@@ -5,7 +5,7 @@ que rend la liste d'un type de document (`list_documents`, ticket 2113e7bc)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -142,6 +142,21 @@ class Item:
     changes_under: str | None = None
 
 
+class Listed(list[Item]):
+    """Les éléments d'une liste, et ce que le lister a constaté en la faisant (`facts`) :
+    le décompte de la réponse le lit (`DocumentType.list_tally`, ticket 59ccd341 — l'objet
+    d'un voisinage, la coupure de son parcours). Une liste ordinaire n'en porte aucun."""
+
+    def __init__(self, items: Iterable[Item] = (), facts: Mapping[str, Any] | None = None) -> None:
+        super().__init__(items)
+        self.facts: dict[str, Any] = dict(facts or {})
+
+
+def list_facts(items: list[Item]) -> Mapping[str, Any]:
+    """Ce que le lister a constaté (`Listed.facts`) ; rien pour une liste ordinaire."""
+    return items.facts if isinstance(items, Listed) else {}
+
+
 @dataclass(frozen=True)
 class ListQuery:
     """Les filtres d'une liste, déjà contrôlés : l'identité partielle et les filtres
@@ -156,3 +171,7 @@ Lister = Callable[[Path, ListQuery], list[Item]]
 # La liste tirée de l'index des documents (ticket 06171fd3) : mêmes éléments que le
 # `Lister`, sans lire les fichiers.
 IndexLister = Callable[[Snapshot, ListQuery], list[Item]]
+# Le décompte ajouté à la réponse d'une liste (ticket 59ccd341), calculé sur tous les
+# éléments retenus — filtres, identité partielle, recherche, droits — et non sur la seule
+# page, avec ce que le lister a constaté : des clés de plus dans la réponse, ou aucune.
+ListTally = Callable[[ListQuery, list[Item], Mapping[str, Any]], dict[str, Any]]

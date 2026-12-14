@@ -98,6 +98,7 @@ from ossie_studio.mcp_surface.document_type_base import (
     Item,
     Lister,
     ListFilter,
+    ListTally,
     Location,
     RuleDeclaration,
     Store,
@@ -217,6 +218,9 @@ class DocumentType:
     list_view: (
         Callable[[Snapshot | None, Path | None, list[Item], KindRights], list[Item]] | None
     ) = None
+    # Le décompte ajouté à la réponse de list_documents (ticket 59ccd341 : le voisinage d'un
+    # objet de la cartographie) ; None : la réponse n'a que la page et son total.
+    list_tally: ListTally | None = None
 
     def kind_action(self, action: str) -> str:
         return (self.kind_actions or {}).get(action, action)
@@ -759,7 +763,16 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         lister=lists.carto_objects,
         index_lister=lists.carto_objects_indexed,
         index_types=("carto_type", "carto_objet"),
-        list_filters=(lists.NATURE, lists.ARCHIMATE, lists.SOURCE, lists.CIBLE),
+        list_filters=(
+            lists.NATURE,
+            lists.ARCHIMATE,
+            lists.SOURCE,
+            lists.CIBLE,
+            lists.VOISIN_DE,
+            lists.PROFONDEUR,
+            lists.VOISIN_TYPE,
+        ),
+        list_tally=lists.neighbourhood_tally,
         identity_paths=("$.cle", "$.type"),
         frozen=("$.source", "$.cible"),
         typed_by="type",

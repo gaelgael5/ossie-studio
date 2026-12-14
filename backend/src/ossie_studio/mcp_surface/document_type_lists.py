@@ -14,8 +14,8 @@ recherche texte, la pagination et les versions sont communes (`document_reads`).
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
-from dataclasses import asdict
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -46,6 +46,7 @@ from ossie_studio.cartographie.sequence import (
     sequence_summary,
 )
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.cartographie.walk import Link, around
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.governance import classification_rules as classification_rule_service
 from ossie_studio.governance import tag_rules as tag_rule_service
@@ -70,6 +71,7 @@ from ossie_studio.mcp_surface.document_type_base import (
     Document,
     DocumentError,
     Item,
+    Listed,
     ListFilter,
     ListQuery,
     Location,
@@ -138,6 +140,29 @@ SOURCE = ListFilter(
 )
 CIBLE = ListFilter(
     "cible", "An object, as 'type/KEY' (or its key alone): the relationships that end on it."
+)
+VOISIN_DE = ListFilter(
+    "voisin_de",
+    "An object, as 'type/KEY' (or its key alone when a single type has it): the relationships "
+    "around it in one call, both directions, each with its 'level' and, when it touches the "
+    "object, its 'direction' (outgoing, incoming; both for one from the object to itself). "
+    "The response adds 'neighbourhood', counted over all results and not only the page: per "
+    "relationship type the incoming and outgoing ones at level 1, the number of objects "
+    "reached, and where the walk was cut. limit: 1 gives the counts alone. Identity {type: "
+    "...} follows a single relationship type. Not with 'source' or 'cible'.",
+)
+PROFONDEUR = ListFilter(
+    "profondeur",
+    "With 'voisin_de': how many levels to walk, '1' (default) to '3'. Beyond 1, every "
+    "relationship between objects reached is returned, those between two neighbours "
+    "included; a relationship's level is that of its end farthest from the object. The walk "
+    "stops at 500 objects reached (neighbourhood.truncated_at_level).",
+    choices=("1", "2", "3"),
+)
+VOISIN_TYPE = ListFilter(
+    "voisin_type",
+    "With 'voisin_de': the type (slug) of the objects to reach; the walk neither keeps nor "
+    "goes through objects of other types.",
 )
 CONTAINS = ListFilter(
     "contains",
@@ -244,25 +269,41 @@ def _end(space: Cartographie, value: str | None) -> dict[str, Any] | None:
 def carto_objects(root: Path, query: ListQuery) -> list[Item]:
     space = read_cartographie(root)
     cat = catalog()
-    out = []
-    for path, obj in space.objects.values():
+
+    def item_of(ref: str) -> Item | None:
+        path, obj = space.objects[ref]
         ctype = space.types.get(obj.type)
         archimate = ctype.archimate if ctype else None
         nature = _nature(cat.get(archimate or ""))
         wanted = {"nature": nature, "archimate": archimate}
         if any(_given(query, f) not in (None, value) for f, value in wanted.items()):
-            continue
+            return None
+        summary: dict[str, Any] = {"archimate": archimate, "nature": nature}
+        if obj.is_relation:
+            summary["source"] = _end(space, obj.source)
+            summary["target"] = _end(space, obj.target)
+        return Item({"type": obj.type, "key": obj.key}, obj.name, path, summary)
+
+    graph = _Graph(
+        space.resolve,
+        space.users,
+        lambda ref: space.objects[ref][1],
+        lambda: [obj for _path, obj in space.objects.values()],
+    )
+    around = _neighbours(graph, query, item_of)
+    if around is not None:
+        return around
+    out = []
+    for ref, (_path, obj) in space.objects.items():
         ends = space.ends(obj)
         if any(
             _given(query, f) is not None and (end is None or space.resolve(_given(query, f)) != end)
             for f, end in (("source", ends[0]), ("cible", ends[1]))
         ):
             continue
-        summary: dict[str, Any] = {"archimate": archimate, "nature": nature}
-        if obj.is_relation:
-            summary["source"] = _end(space, obj.source)
-            summary["target"] = _end(space, obj.target)
-        out.append(Item({"type": obj.type, "key": obj.key}, obj.name, path, summary))
+        item = item_of(ref)
+        if item is not None:
+            out.append(item)
     out.sort(key=lambda i: (i.name.casefold(), i.identity["key"]))
     return out
 
@@ -311,29 +352,182 @@ def carto_types_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
 def carto_objects_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
     space = IndexedCartographie(snap)
     cat = catalog()
-    out = []
-    for obj in space.objects.values():
+
+    def item_of(ref: str) -> Item | None:
+        obj = space.objects[ref]
         fields = space.types.get(obj.type)
         archimate = str(fields.get("archimate") or "") if fields is not None else None
         nature = _nature(cat.get(archimate or ""))
         wanted = {"nature": nature, "archimate": archimate}
         if any(_given(query, f) not in (None, value) for f, value in wanted.items()):
-            continue
+            return None
+        summary: dict[str, Any] = {"archimate": archimate, "nature": nature}
+        if obj.is_relation:
+            summary["source"] = space.end(obj.source)
+            summary["target"] = space.end(obj.target)
+        return Item(
+            {"type": obj.type, "key": obj.key}, obj.name, obj.path, summary, version=obj.blob
+        )
+
+    graph = _Graph(space.resolve, space.users, lambda ref: space.objects[ref], space.objects.values)
+    around = _neighbours(graph, query, item_of)
+    if around is not None:
+        return around
+    out = []
+    for ref, obj in space.objects.items():
         ends = (space.resolve(obj.source), space.resolve(obj.target))
         if any(
             _given(query, f) is not None and (end is None or space.resolve(_given(query, f)) != end)
             for f, end in (("source", ends[0]), ("cible", ends[1]))
         ):
             continue
-        summary: dict[str, Any] = {"archimate": archimate, "nature": nature}
-        if obj.is_relation:
-            summary["source"] = space.end(obj.source)
-            summary["target"] = space.end(obj.target)
-        out.append(
-            Item({"type": obj.type, "key": obj.key}, obj.name, obj.path, summary, version=obj.blob)
-        )
+        item = item_of(ref)
+        if item is not None:
+            out.append(item)
     out.sort(key=lambda i: (i.name.casefold(), i.identity["key"]))
     return out
+
+
+# --- Voisins d'un objet de la cartographie (ticket 59ccd341) -------------------------------
+#
+# Le filtre `voisin_de` : les relations autour d'un objet, en un appel, sur 1 à 3 niveaux,
+# avec un décompte. Le parcours est celui de la vue « Voisinage » (`cartographie/walk.py`),
+# ici sur toutes les relations (ou un seul type) et sur la cartographie de la liste — l'index
+# d'ordinaire, chargé en entier puis filtré en mémoire, sans relire aucun fichier.
+
+# Au-delà, le parcours s'arrête (décision de Gael du 9 décembre 2026) : il ne sert qu'à ne
+# pas exploser sur un objet très relié ; l'agent pagine, la coupure est dite au décompte.
+NEIGHBOURS_MAX = 500
+
+
+@dataclass(frozen=True)
+class _Graph:
+    """Ce que le filtre `voisin_de` lit d'une cartographie, de fichiers ou d'index."""
+
+    resolve: Callable[[str | None], str | None]
+    # Les relations qui désignent un objet, comme source ou cible.
+    users: Callable[[str], list[str]]
+    # L'objet d'un identifiant `type/CLÉ` : type, clé, source et cible.
+    node: Callable[[str], Any]
+    objects: Callable[[], Any]
+
+
+def _neighbours_wanted(graph: _Graph, query: ListQuery) -> tuple[str | None, int, str | None]:
+    """L'objet de `voisin_de` (None : inconnu, la liste est vide comme pour `source` et
+    `cible`), la profondeur et le type des voisins, contrôlés. Refus nommés : `profondeur`
+    ou `voisin_type` sans `voisin_de`, `voisin_de` avec `source` ou `cible`, clé seule
+    portée par plusieurs types (comme `contains`, ticket 3b52c6c7)."""
+    wanted = str(_given(query, VOISIN_DE.name))
+    clashing = [f.name for f in (SOURCE, CIBLE) if _given(query, f.name) is not None]
+    if clashing:
+        raise DocumentError(
+            "list_filter_invalid",
+            f"$.filters.{VOISIN_DE.name}",
+            f"« {VOISIN_DE.name} » rend déjà les deux sens : ne pas le combiner avec "
+            + " ni ".join(f"« {name} »" for name in clashing)
+            + ".",
+            received=[VOISIN_DE.name, *clashing],
+            expected=[VOISIN_DE.name],
+        )
+    type_slug, key = split_ref(wanted)
+    if type_slug is None:
+        types = sorted({obj.type for obj in graph.objects() if obj.key == key})
+        if len(types) > 1:
+            raise DocumentError(
+                "list_filter_invalid",
+                f"$.filters.{VOISIN_DE.name}",
+                f"« {key} » est la clé de plusieurs objets : désigner l'objet par type/CLÉ.",
+                received=wanted,
+                expected=[object_ref(t, key) for t in types],
+            )
+    depth = int(str(_given(query, PROFONDEUR.name) or "1"))
+    neighbour_type = _given(query, VOISIN_TYPE.name)
+    return graph.resolve(wanted), depth, str(neighbour_type) if neighbour_type else None
+
+
+def _neighbours(
+    graph: _Graph, query: ListQuery, item_of: Callable[[str], Item | None]
+) -> Listed | None:
+    """Les relations autour de l'objet de `voisin_de`, chacune avec son niveau et, si elle
+    le touche, son sens ; None sans `voisin_de`. L'identité partielle `{type: …}` donne le
+    seul type de relation suivi ; `voisin_type`, le seul type d'objet atteint."""
+    if _given(query, VOISIN_DE.name) is None:
+        for name in (PROFONDEUR.name, VOISIN_TYPE.name):
+            if _given(query, name) is not None:
+                raise DocumentError(
+                    "list_filter_invalid",
+                    f"$.filters.{name}",
+                    f"Le filtre « {name} » ne vaut qu'avec « {VOISIN_DE.name} ».",
+                    received=_given(query, name),
+                    expected=[VOISIN_DE.name],
+                )
+        return None
+    start, depth, neighbour_type = _neighbours_wanted(graph, query)
+    facts: dict[str, Any] = {"object": start, "depth": depth, "truncated_at_level": None}
+    if start is None:
+        return Listed((), facts)
+    followed = query.identity.get("type")
+
+    def links_of(node: str) -> list[Link]:
+        found: list[Link] = []
+        for relation in graph.users(node):
+            obj = graph.node(relation)
+            if followed is None or obj.type == followed:
+                found.append((relation, graph.resolve(obj.source), graph.resolve(obj.target)))
+        return found
+
+    def admitted(ref: str) -> bool:
+        return neighbour_type is None or graph.node(ref).type == neighbour_type
+
+    found = around(start, links_of, admitted, depth, NEIGHBOURS_MAX)
+    facts["truncated_at_level"] = found.truncated_at
+    out = []
+    for relation, (level, direction) in found.relations.items():
+        item = item_of(relation)
+        if item is None:
+            continue
+        item.summary["level"] = level
+        if direction is not None:
+            item.summary["direction"] = direction
+        out.append(item)
+    out.sort(key=lambda i: (i.summary["level"], i.name.casefold(), i.identity["key"]))
+    return Listed(out, facts)
+
+
+def neighbourhood_tally(
+    query: ListQuery, items: list[Item], facts: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Le décompte de `voisin_de` (ticket 59ccd341), sur tous les éléments retenus — après
+    l'identité partielle, la recherche et les droits —, pas sur la seule page : par type de
+    relation, les entrantes et les sortantes au niveau 1 (une relation de l'objet vers
+    lui-même compte dans les deux) ; le nombre d'objets atteints ; le niveau où le parcours
+    a été coupé (None : rien de coupé). Rien sans `voisin_de`."""
+    if _given(query, VOISIN_DE.name) is None:
+        return {}
+    start = facts.get("object")
+    by_type: dict[str, dict[str, int]] = {}
+    reached: set[str] = set()
+    for item in items:
+        direction = item.summary.get("direction")
+        if direction is not None:
+            counts = by_type.setdefault(str(item.identity["type"]), {"incoming": 0, "outgoing": 0})
+            for side in ("incoming", "outgoing"):
+                if direction in (side, "both"):
+                    counts[side] += 1
+        for side in ("source", "target"):
+            end = item.summary.get(side)
+            if isinstance(end, dict) and end.get("exists") and end.get("ref") != start:
+                reached.add(str(end["ref"]))
+    return {
+        "neighbourhood": {
+            "object": start,
+            "depth": facts.get("depth"),
+            "relations": [{"type": t, **by_type[t]} for t in sorted(by_type)],
+            "objects_reached": len(reached),
+            "truncated_at_level": facts.get("truncated_at_level"),
+            "max_objects": NEIGHBOURS_MAX,
+        }
+    }
 
 
 # --- Modèles, graphiques, règles, processus (ticket 3ad04bfc) ------------------------------
