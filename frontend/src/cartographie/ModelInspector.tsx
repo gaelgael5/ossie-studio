@@ -325,6 +325,17 @@ function ObjectInspector({
 export function constrainedSchema(
   schema: Schema | null,
   choices: CartoLinkChoices | undefined,
+  {
+    keep,
+    plain = false,
+  }: {
+    /** Ticket dac3b05f (panneau de l'onglet Objets, en lecture) : la valeur de l'objet
+     *  reste admise telle quelle, même absente du référentiel ou au-delà des choix
+     *  rendus ; la garder est permis (la fiche la signale), la grille ne la refuse pas. */
+    keep?: Record<string, unknown>
+    /** Le label seul, comme la fiche (ticket 16802124), sans la clé en second. */
+    plain?: boolean
+  } = {},
 ): { schema: Schema | null; locked: string[] } {
   const links = choices?.links ?? []
   const locked = links.filter((l) => l.properties.length > 1).flatMap((l) => l.properties)
@@ -343,8 +354,12 @@ export function constrainedSchema(
       continue
     }
     const values = link.choices.map((c) => c.value[prop])
+    const kept = keep?.[prop]
+    if (kept !== undefined && kept !== null && kept !== '' && !values.some((v) => String(v) === String(kept))) {
+      values.push(kept)
+    }
     const labels: Record<string, string> = {}
-    for (const c of link.choices) labels[String(c.value[prop])] = c.hint ? `${c.label} — ${c.hint}` : c.label
+    for (const c of link.choices) labels[String(c.value[prop])] = c.hint && !plain ? `${c.label} — ${c.hint}` : c.label
     next[prop] = { ...base, enum: values, 'x-labels': labels }
     changed = true
   }

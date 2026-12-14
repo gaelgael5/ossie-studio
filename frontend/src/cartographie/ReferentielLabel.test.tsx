@@ -144,11 +144,11 @@ const TYPES: CartoTypeSummary[] = [
 ]
 const CATALOG = { archimate: '', layers: [], base: [], types: [] } as unknown as CartoCatalog
 
-function objectsTab() {
+function objectsTab(columns: unknown = COLUMNS) {
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string) => {
-      const body = path.endsWith('/objets-colonnes') ? COLUMNS : {}
+      const body = path.endsWith('/objets-colonnes') ? columns : {}
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -190,5 +190,30 @@ describe('vue Objets : le label du référentiel (ticket 16802124)', () => {
     await userEvent.setup().click(within(header).getByRole('button'))
     await userEvent.setup().click(within(header).getByRole('button'))
     expect(rows()[0]).toHaveTextContent('APP-02')
+  })
+})
+
+describe('vue Objets : l’affichage réglé dans les vignettes (ticket dac3b05f)', () => {
+  it('l’icône en couleur devant le label, comme dans les colonnes ; sans réglage, le texte', async () => {
+    objectsTab({
+      ...COLUMNS,
+      properties: [
+        {
+          ...PRESTATION,
+          display: { rendu: 'icone_texte', valeurs: { Daily: { icone: 'camion', couleur: '#2e7d32' } } },
+        },
+      ],
+      icons: { camion: { label: 'Camion', svg: 'M5 12l5 5 9-10' } },
+    })
+    const card = (await screen.findByRole('heading', { name: 'APP-01' })).closest('article')!
+    const icon = await within(card).findByRole('img', { name: 'Camion' })
+    expect(icon).toHaveAttribute('fill', '#2e7d32')
+    expect(within(card).getByText('Libre')).toBeInTheDocument()
+    expect(within(card).queryByText('Daily')).toBeNull()
+    // `pays` sans affichage réglé, Extra sans règle : le texte, comme avant.
+    expect(within(card).getByText('FR')).toBeInTheDocument()
+    const other = screen.getByRole('heading', { name: 'APP-02' }).closest('article')!
+    expect(within(other).getByText('Extra')).toBeInTheDocument()
+    expect(within(other).queryByRole('img', { name: 'Camion' })).toBeNull()
   })
 })
