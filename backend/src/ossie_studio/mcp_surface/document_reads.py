@@ -464,8 +464,18 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
         # La recherche passe par l'index (ticket 06171fd3) : sans parcourir le dépôt.
         index_lister = doc_type.index_lister
         key = await bv.indexed_view()
-        snap = await search.snapshot(
-            ctx.conn, key, doc_type.index_types, facts_prefix=doc_type.index_facts
+        # Une recherche qui n'en consulte qu'une partie ne lit qu'elle (ticket 35cfae90).
+        part = (
+            await doc_type.index_snapshot(ctx.conn, key, query)
+            if doc_type.index_snapshot is not None
+            else None
+        )
+        snap = (
+            part
+            if part is not None
+            else await search.snapshot(
+                ctx.conn, key, doc_type.index_types, facts_prefix=doc_type.index_facts
+            )
         )
         if doc_type.index_raw:
             # Raw en base, par espace (ticket 69c297b7) : plus dans le dépôt.

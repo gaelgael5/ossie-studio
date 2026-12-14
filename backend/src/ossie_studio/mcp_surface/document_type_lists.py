@@ -19,6 +19,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import asyncpg
+
 from ossie_studio.cartographie.catalog import ArchimateType, catalog
 from ossie_studio.cartographie.decision import decision_keys, decision_path, decision_summary
 from ossie_studio.cartographie.diagram import (
@@ -34,7 +36,9 @@ from ossie_studio.cartographie.indexed import (
     DECISION_FACT,
     PROCESS_FACT,
     SEQUENCE_FACT,
+    Consulted,
     IndexedCartographie,
+    partial,
 )
 from ossie_studio.cartographie.indexed import TEXT_FACT as CARTO_TEXT_FACT
 from ossie_studio.cartographie.model import object_path, object_ref, split_ref, type_path
@@ -48,6 +52,7 @@ from ossie_studio.cartographie.sequence import (
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.cartographie.walk import Link, around
 from ossie_studio.doc_index.search import Snapshot
+from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.governance import classification_rules as classification_rule_service
 from ossie_studio.governance import tag_rules as tag_rule_service
 from ossie_studio.governance.builtin_classification_rules import builtin_classification_rules
@@ -392,8 +397,8 @@ def carto_objects_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
 #
 # Le filtre `voisin_de` : les relations autour d'un objet, en un appel, sur 1 à 3 niveaux,
 # avec un décompte. Le parcours est celui de la vue « Voisinage » (`cartographie/walk.py`),
-# ici sur toutes les relations (ou un seul type) et sur la cartographie de la liste — l'index
-# d'ordinaire, chargé en entier puis filtré en mémoire, sans relire aucun fichier.
+# ici sur toutes les relations (ou un seul type) et sur la cartographie de la liste — d'ordinaire
+# la seule partie de l'index que le parcours consulte (`carto_objects_snapshot`).
 
 # Au-delà, le parcours s'arrête (décision de Gael du 9 décembre 2026) : il ne sert qu'à ne
 # pas exploser sur un objet très relié ; l'agent pagine, la coupure est dite au décompte.
@@ -492,6 +497,49 @@ def _neighbours(
         out.append(item)
     out.sort(key=lambda i: (i.summary["level"], i.name.casefold(), i.identity["key"]))
     return Listed(out, facts)
+
+
+def _walk_consulted(query: ListQuery) -> Consulted:
+    """Les objets dont le parcours de `voisin_de` lit les relations, sur une partie de la
+    cartographie (rien si la demande est refusée : la liste dira pourquoi)."""
+
+    def consulted(snap: Snapshot) -> set[str]:
+        space = IndexedCartographie(snap)
+        read: set[str] = set()
+
+        def users(ref: str) -> list[str]:
+            read.add(ref)
+            return space.users(ref)
+
+        graph = _Graph(space.resolve, users, lambda ref: space.objects[ref], space.objects.values)
+        try:
+            _neighbours(graph, query, lambda _ref: None)
+        except DocumentError:
+            return set()
+        return read
+
+    return consulted
+
+
+async def carto_objects_snapshot(
+    conn: asyncpg.Connection, key: ViewKey, query: ListQuery
+) -> Snapshot | None:
+    """La partie de la cartographie que lit une recherche par relation (ticket 35cfae90) :
+    les relations de l'objet de `source` ou `cible`, ou celles que parcourt `voisin_de`,
+    sans charger les autres objets. None sans ces filtres : la liste lit tout."""
+    if _given(query, VOISIN_DE.name) is not None:
+        return await partial(
+            conn, key, [str(_given(query, VOISIN_DE.name))], _walk_consulted(query)
+        )
+    values = [str(v) for f in (SOURCE, CIBLE) if (v := _given(query, f.name)) is not None]
+    if not values:
+        return None
+
+    def consulted(snap: Snapshot) -> set[str]:
+        space = IndexedCartographie(snap)
+        return {ref for value in values if (ref := space.resolve(value)) is not None}
+
+    return await partial(conn, key, values, consulted)
 
 
 def neighbourhood_tally(

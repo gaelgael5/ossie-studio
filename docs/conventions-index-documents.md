@@ -218,6 +218,33 @@ Gael : l'index est « un outil de validation **et un outil de recherche** ».
 - **list_documents** : un type de document qui déclare `index_lister` (registre) est
   listé par l'index, sans parcourir le dépôt. Aujourd'hui : `carto_type`, `carto_objet`.
   Les autres gardent leur `lister`.
+- **Recherche par relation** (ticket 35cfae90) : avec `source`, `cible` ou `voisin_de`,
+  `list_documents` sur `carto_objet` ne charge pas toute la cartographie de la vue
+  (`index_snapshot` du registre, `cartographie/indexed.partial`). Il lit seulement :
+  - les relations qui citent chaque objet consulté (`refs`, index GIN, sous la forme
+    `type/CLÉ` ou clé seule) ;
+  - tous les porteurs de chaque clé lue, tous types confondus (`keys`) ;
+  - pour chaque relation lue, les porteurs de sa clé et des clés de ses extrémités, de
+    proche en proche ;
+  - les types des objets lus.
+
+  Un parcours à plusieurs niveaux recommence tant qu'il consulte un objet dont les
+  relations ne sont pas encore lues. Les mêmes règles s'appliquent qu'au tout (première
+  occurrence d'un identifiant, clé seule portée par un seul type, droits par type) : les
+  résultats sont identiques, et une relation qui ne cite un objet ni par `type/CLÉ` ni par
+  sa clé seule ne peut pas se résoudre vers lui. Sans migration : `refs` et `keys`
+  portaient déjà les extrémités et les identités.
+
+  Mesure sur 50 000 objets et 50 000 relations (100 000 fichiers dans la vue) :
+
+  | Recherche | Avant | Après |
+  |---|---|---|
+  | `source` ou `cible` | 3,4 à 4,1 s | 15 à 20 ms |
+  | `voisin_de`, profondeur 3 (107 objets lus) | 3,7 s | 45 ms |
+
+  Une extrémité écrite en nombre YAML nu (`source: 123` sans guillemets) n'est pas dans
+  `refs` (`carto_ref` ne garde que le texte). Elle n'est trouvée ni ici ni par
+  `users_from_index` ; c'est une limite connue, que corrigerait une réindexation.
 - **Qui utilise** : supprimer un objet de cartographie visé par une relation est refusé
   avec les relations tirées de l'index (`users_from_index`) ; la suppression revérifie
   sur les fichiers.

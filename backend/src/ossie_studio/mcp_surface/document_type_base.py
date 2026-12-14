@@ -5,12 +5,15 @@ que rend la liste d'un type de document (`list_documents`, ticket 2113e7bc)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
+import asyncpg
+
 from ossie_studio.doc_index.search import Snapshot
+from ossie_studio.doc_index.store import ViewKey
 
 # --- Règles de validation déclarées par type de document (ticket d7139b17) --------------------
 
@@ -175,3 +178,6 @@ IndexLister = Callable[[Snapshot, ListQuery], list[Item]]
 # éléments retenus — filtres, identité partielle, recherche, droits — et non sur la seule
 # page, avec ce que le lister a constaté : des clés de plus dans la réponse, ou aucune.
 ListTally = Callable[[ListQuery, list[Item], Mapping[str, Any]], dict[str, Any]]
+# L'instantané réduit qu'une liste tirée de l'index lit à la place de tous les documents de
+# ses types (ticket 35cfae90) ; None : la liste a besoin de tout.
+IndexSnapshot = Callable[[asyncpg.Connection, ViewKey, ListQuery], Awaitable[Snapshot | None]]

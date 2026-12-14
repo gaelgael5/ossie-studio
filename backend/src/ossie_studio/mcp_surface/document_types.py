@@ -95,6 +95,7 @@ from ossie_studio.mcp_surface.document_type_base import (
     DocumentError,
     IdentityField,
     IndexLister,
+    IndexSnapshot,
     Item,
     Lister,
     ListFilter,
@@ -181,6 +182,10 @@ class DocumentType:
     # qu'elle lit dans l'index.
     index_lister: IndexLister | None = None
     index_types: tuple[str, ...] = ()
+    # Ce que la liste tirée de l'index lit quand une recherche n'en consulte qu'une partie
+    # (ticket 35cfae90 : les relations d'un objet) ; sinon tous les documents des
+    # `index_types`.
+    index_snapshot: IndexSnapshot | None = None
     # Le préfixe des fichiers dont la liste lit les faits dans l'index (ticket
     # 4618ee38) : `sources/` pour les schémas raw, assets, extensions, points d'entrée ;
     # ou plusieurs préfixes (ticket 3ad04bfc : un modèle lit ses règles ailleurs).
@@ -763,6 +768,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         lister=lists.carto_objects,
         index_lister=lists.carto_objects_indexed,
         index_types=("carto_type", "carto_objet"),
+        index_snapshot=lists.carto_objects_snapshot,
         list_filters=(
             lists.NATURE,
             lists.ARCHIMATE,
