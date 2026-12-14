@@ -16,8 +16,8 @@ import { SourceExclusions } from '../components/SourceExclusions'
 import { SourceContractsSearch } from '../components/SourceContractsSearch'
 import { SourceDiagramsSearch } from '../components/SourceDiagramsSearch'
 import { WatchBadge, WatchPanel } from '../components/BranchWatch'
+import { SOURCE_TYPES } from '../sourceTypes'
 
-const COLLECTABLE_TYPES = ['git', 'postgres', 'sqlserver', 'snowflake', 'salesforce']
 
 const LINKABLE_TABS: string[] = ['overview', 'collectes', 'scan', 'manifeste']
 
@@ -83,7 +83,7 @@ export function SourceDetailPage() {
   const source = sources.data?.sources.find((s) => s.slug === slug)
   // Types que le serveur sait collecter (sources/manifest.py : git, DB_TYPES).
   // Les bases en étaient absentes : leur bouton restait grisé (917102e5).
-  const collectable = !!source?.type && COLLECTABLE_TYPES.includes(source.type)
+  const collectable = !!source?.type && SOURCE_TYPES.includes(source.type)
   const tabList: Tab[] = ['overview', 'collectes', 'scan', 'manifeste', 'raw']
   const effectiveTab: Tab = tab ?? 'collectes'
 

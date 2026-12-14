@@ -21,10 +21,8 @@ import { IconButton } from '../components/IconButton'
 import { WatchBadge } from '../components/BranchWatch'
 import { KeptConnectionNote, hiddenKeptConnection, useKeptConnectionText } from '../components/KeptConnection'
 import { refreshAfterDraftWrite } from '../draftRefresh'
+import { SOURCE_TYPES } from '../sourceTypes'
 
-// Types que le serveur sait collecter (sources/manifest.py) : les bases en
-// étaient absentes, leur ligne n'avait pas de lien « Collecter » (0d85e746).
-const COLLECTABLE_TYPES = ['git', 'postgres', 'sqlserver', 'snowflake', 'salesforce']
 // Choix « liste propre à cette source » d'une source d'avant les profils de parsing.
 const OWN_PARSERS = '__own__'
 
@@ -318,7 +316,7 @@ export function SourcesPage() {
                       </td>
                       <td>
                         <div className="row">
-                          {source.ok && COLLECTABLE_TYPES.includes(source.type ?? '') ? (
+                          {source.ok && SOURCE_TYPES.includes(source.type ?? '') ? (
                             <Link to={`/sources/${source.slug}`} className="btn btn-sm btn-primary">
                               {t('collect')}
                             </Link>

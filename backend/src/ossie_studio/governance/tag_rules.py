@@ -52,6 +52,7 @@ from ossie_studio.governance.repo import GOVERNANCE_DIR, Tag, read_tags, write_t
 from ossie_studio.governance.tags import is_valid_tag_id, normalize_tag_id
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_yaml
+from ossie_studio.sources.manifest import SOURCE_TYPES as COLLECTED_SOURCE_TYPES
 from ossie_studio.tree_guard import plain_path
 
 TAG_RULES_DIR = f"{GOVERNANCE_DIR}/tag-rules"
@@ -87,12 +88,12 @@ _KNOWN_KEYS = {
     "sources",
 }
 
-# Types de source qu'une règle peut viser (ticket 39e009e0) : ceux que le
-# serveur collecte (sources/manifest.py). Un objet de catalogue SQL n'a pas
-# d'extension de fichier : `files` ne permettait pas de le viser sans attraper
-# aussi le code. Le type `openapi` (dépôt de contrats) a quitté les Sources pour
-# l'espace Contrats (ticket e3ea0336).
-SOURCE_TYPES: tuple[str, ...] = ("git", "postgres", "sqlserver", "snowflake")
+# Types de source qu'une règle peut viser (ticket 39e009e0) : ceux que le serveur
+# collecte, **la même liste** (`sources/manifest.py`, ticket bfd576fb) — un type de
+# source ajouté devient visable sans autre geste. Un objet de catalogue SQL ou d'une
+# org Salesforce n'a pas de fichier d'origine : `files` ne permettait pas de le viser
+# sans attraper aussi le code.
+SOURCE_TYPES: tuple[str, ...] = COLLECTED_SOURCE_TYPES
 
 
 @dataclass(frozen=True)

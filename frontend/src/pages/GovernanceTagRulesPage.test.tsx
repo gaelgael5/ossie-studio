@@ -41,7 +41,18 @@ const HITS = {
   examples: [{ slug: 'app', file: 'orders.schema.yaml', title: 'OrdersController', folder: 'src/Api', inherited: false }],
 }
 
-function mockApi(capabilities: string[] = ['governance:read', 'governance:write', 'sources:read']) {
+const SF_RULE = {
+  id: 'sf-perso',
+  path: 'governance/tag-rules/sf-perso.yaml',
+  errors: [],
+  builtin: false,
+  rule: { ...CTRL.rule, id: 'sf-perso', name: 'Objets personnalisés', files: [], sources: ['salesforce'], when: { name: ['/.*__c$/'] }, inherit_tags: false },
+}
+
+function mockApi(
+  capabilities: string[] = ['governance:read', 'governance:write', 'sources:read'],
+  rules: unknown[] = [PROVIDED, CTRL, BROKEN],
+) {
   const calls: { method: string; path: string; body?: string }[] = []
   vi.stubGlobal(
     'fetch',
@@ -51,7 +62,7 @@ function mockApi(capabilities: string[] = ['governance:read', 'governance:write'
       let body: unknown = {}
       let status = 200
       if (path === '/api/session') body = { authenticated: true, capabilities }
-      else if (path.startsWith(`${BASE}/governance/tag-rules`) && method === 'GET') body = { rules: [PROVIDED, CTRL, BROKEN] }
+      else if (path.startsWith(`${BASE}/governance/tag-rules`) && method === 'GET') body = { rules }
       else if (path.startsWith(`${BASE}/governance/tags`)) body = { tags: [{ id: 'technique/service', owner: '', description: '', links: {}, properties: {} }] }
       else if (path.startsWith(`${BASE}/raw-explorer/tag-rules/usage`)) body = { rules: { ctrl: HITS } }
       else if (path.startsWith(`${BASE}/raw-explorer/tag-rules/preview`)) body = HITS
@@ -215,6 +226,26 @@ describe('GovernanceTagRulesPage', () => {
       sources: ['snowflake'],
       when: { name: ['/FACT_[A-Z]{2,}/'] },
       tags: ['datamart/fait'],
+    })
+  })
+
+  it('règle sur les objets d’une org Salesforce : la case salesforce s’enregistre et se relit (bfd576fb)', async () => {
+    const calls = mockApi(undefined, [PROVIDED, CTRL, SF_RULE])
+    const user = userEvent.setup()
+    renderPage()
+    // Relue : la fiche de la règle montre le type visé, et le formulaire le coche.
+    await user.click(await screen.findByText('Objets personnalisés'))
+    const panel = screen.getByText('governance/tag-rules/sf-perso.yaml').closest('.panel') as HTMLElement
+    expect(within(panel).getByText('salesforce')).toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: 'Modifier la règle' }))
+    expect(screen.getByRole('checkbox', { name: 'salesforce' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'git' })).not.toBeChecked()
+    // Enregistrée : le type part tel quel.
+    await user.click(screen.getByRole('checkbox', { name: 'git' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer dans le brouillon' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toBeTruthy())
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)).toMatchObject({
+      sources: ['salesforce', 'git'],
     })
   })
 
