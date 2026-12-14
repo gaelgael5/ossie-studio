@@ -166,6 +166,7 @@ from ossie_studio.cartographie.model import (
 )
 from ossie_studio.cartographie.object_links import (
     ALLOWED_KEY,
+    CONTRACT,
     LINKS_DIR,
     LinksIndex,
     ObjectLinks,
@@ -783,6 +784,12 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
                 space.problems.extend(absent_constraint_problems(obj, rel, constrained, cindex))
     links = read_links_index(root, space)
     space.object_links = links.links
+    # Gael, 14/12/2026 : A, la migration coche contrat sur les types de flux qui en portent
+    # déjà. Tant qu'un flux du type n'est pas migré, « contrat » vaut déjà coché : sinon le
+    # premier geste sur ce flux (ajouter un contrat) serait refusé, la migration ne passant
+    # qu'après l'écriture (`contract_links_migration`).
+    for slug in links.legacy_types:
+        space.allowed_links[slug] = space.allowed_links.get(slug, frozenset()) | {CONTRACT}
     space.problems.extend(links.problems)
     space.problems.extend(_flow_contract_problems(root, space))
     space.dmn = read_dmn_settings(root)
@@ -842,6 +849,7 @@ def read_links_index(root: Path, space: Cartographie) -> LinksIndex:
         legacy = legacy_contracts(obj.properties, space.archimate_of(obj.type))
         if legacy is not None:
             out.links[ref] = with_legacy_contracts(out.links.get(ref, ObjectLinks()), legacy)
+            out.legacy_types.add(obj.type)
     return out
 
 

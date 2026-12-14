@@ -142,9 +142,14 @@ def move_flow_contracts(root: Path) -> list[str]:
         touched = False
         for file in sorted(folder.glob(f"*{OBJECT_SUFFIX}")) if folder.is_dir() else []:
             try:
-                data = _load(file.read_bytes().decode("utf-8"))
+                text = file.read_bytes().decode("utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
+            # Après chaque écriture du brouillon : un fichier sans le mot n'est pas relu en
+            # YAML (même raccourci que `trigram_cleanup`).
+            if FLOW_CONTRACTS not in text:
+                continue
+            data = _load(text)
             key = data.get("cle") if isinstance(data, dict) else None
             # Un fichier dont la clé ne correspond pas à son nom est déjà signalé
             # (`object_key_mismatch`) : son annexe ne saurait pas où aller.

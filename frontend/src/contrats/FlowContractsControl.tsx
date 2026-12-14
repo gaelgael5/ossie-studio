@@ -44,8 +44,10 @@ function refsOf(data: unknown): FlowContractRef[] {
     : []
 }
 
-/** La liste des contrats d'un flux et son ajout (contrat, puis opération facultative).
- * Rendu dans la ligne de la fiche (`PropertySheet`, contrôle `x-flow-contracts`).
+/** La liste des contrats liés à un objet et son ajout (contrat, puis opération
+ * facultative). Rendu dans la section « Liens » de la fiche (`cartographie/ObjectLinks.tsx`,
+ * ticket 0318d40d) ; le contrôle `x-flow-contracts` de `PropertySheet` ne sert plus qu'à
+ * un schéma écrit à la main qui le porterait encore.
  *
  * Gael (02/12/2026, modèle ArchiMate) : « l'enregistrement ne s'active pas quand je
  * sélectionne le contrat ». Le choix passait par un bouton « Ajouter » distinct, peu

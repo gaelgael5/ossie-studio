@@ -25,7 +25,10 @@ from pathlib import Path
 from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
-from ossie_studio.cartographie.contract_links_migration import move_object_contracts
+from ossie_studio.cartographie.contract_links_migration import (
+    allow_contracts,
+    move_object_contracts,
+)
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import FLOW_CONTRACTS, is_valid_key, object_ref
 from ossie_studio.cartographie.object_link_targets import described_links
@@ -109,6 +112,10 @@ def file_save_object_links(
     # Un flux pas encore migré : ses contrats passent d'abord dans l'annexe. Sinon la
     # migration d'après l'écriture les y remettrait, et un contrat retiré ici reviendrait.
     if move_object_contracts(root, type_slug, key):
+        # Gael, 14/12/2026 : A, la migration coche contrat sur les types de flux qui en
+        # portent déjà. Le dernier flux non migré du type l'est ici, la migration d'après
+        # l'écriture ne le verrait plus : la case est cochée tout de suite.
+        allow_contracts(root, [type_slug])
         space = read_cartographie(root, cat)
     current = space.object_links.get(ref, ObjectLinks())
     links = links_of({kind: wanted.get(kind) or [] for kind in KINDS})

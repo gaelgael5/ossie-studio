@@ -49,6 +49,7 @@ def test_le_registre_declare_les_genres_du_tableau() -> None:
     assert [k.name for k in DOCUMENT_TYPES] == [
         "carto_type",
         "carto_objet",
+        "carto_liens",
         "carto_modele",
         "carto_graphique",
         "carto_regles",

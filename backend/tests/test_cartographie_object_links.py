@@ -48,6 +48,9 @@ from ossie_studio.mcp_surface.document_type_base import DocumentError
 from ossie_studio.mcp_surface.document_types import get_document_type
 from tests.conftest import create_plain_user, login
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.test_cartographie_imports import _declare, _import
+
+IMPORT_TEMPLATE = '{"cle": $.cle, "nom": $.nom}'
 
 FLOW = "cartographie/objets/flux/rel-commandes.yaml"
 FLOW_TEXT = (
@@ -603,6 +606,43 @@ async def test_api_migration_au_brouillon(space: ApiSpace) -> None:
         WHOLE,
     ]
     assert read["allowed"]["contrat"] is True
+
+
+async def test_api_premier_geste_sur_un_flux_non_migre(space: ApiSpace) -> None:
+    """Gael, 14/12/2026 : A. Sur une vue pas encore migrée, « contrat » vaut déjà coché pour
+    le type d'un flux qui en porte : le premier ajout passe, après les contrats d'avant, et
+    la case reste cochée une fois le flux migré."""
+    forge_edit(space, {FLOW: LEGACY})
+    links = _carto(space, "/objets/flux/REL-COMMANDES/liens")
+    assert (await space.client.get(links)).json()["allowed"]["contrat"] is True
+    added = {"contrat": "CTR-AUTRE"}
+    saved = await space.client.put(links, json={"contrats": [POST, WHOLE, added]})
+    assert saved.status_code == 200, saved.text
+    assert [{k: v for k, v in c.items() if k != "broken"} for c in saved.json()["contrats"]] == [
+        POST,
+        WHOLE,
+        added,
+    ]
+    detail = (await space.client.get(_carto(space, "/types/flux"))).json()
+    assert detail["liens_permis"]["contrat"] is True
+    assert "contrats" not in await _yaml_of(space, "flux/REL-COMMANDES")
+
+
+async def test_api_un_nouvel_import_ne_retire_pas_les_liens(space: ApiSpace) -> None:
+    """Critère 3 : l'application créée par un import, liée à un dataset, puis réimportée
+    sous un autre nom : le lien reste."""
+    await space.client.put(_carto(space, "/types/application/liens-permis"), json={"dataset": True})
+    await _declare(space, "application", IMPORT_TEMPLATE)
+    first = await _import(space, "application", b"cle;nom\nAPP-IMPORTEE;Importee\n")
+    assert first.status_code == 200, first.text
+    links = _carto(space, "/objets/application/APP-IMPORTEE/liens")
+    saved = await space.client.put(links, json={"datasets": [ORDERS]})
+    assert saved.status_code == 200, saved.text
+    again = await _import(space, "application", b"cle;nom\nAPP-IMPORTEE;Renommee\n")
+    assert again.json()["modified"] == 1, again.text
+    assert "Renommee" in await _yaml_of(space, "application/APP-IMPORTEE")
+    read = (await space.client.get(links)).json()
+    assert [{k: v for k, v in d.items() if k != "broken"} for d in read["datasets"]] == [ORDERS]
 
 
 async def test_api_sans_droit_d_ecrire_la_cartographie(app: FastAPI, space: ApiSpace) -> None:

@@ -296,3 +296,5 @@ class LinksIndex:
 
     links: dict[str, ObjectLinks] = field(default_factory=dict)
     problems: list[Problem] = field(default_factory=list)
+    # Les types dont un objet porte encore des contrats à l'ancienne place.
+    legacy_types: set[str] = field(default_factory=set)
