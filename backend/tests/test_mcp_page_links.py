@@ -47,9 +47,9 @@ def test_adresse_et_sens_inverse() -> None:
     )
     assert document_path("carto_graphique", {"slug": "x"}) is None
     # La page d'un contrat montre le contrat (pas une de ses versions) ; une liste, rien.
-    assert page_document("/contrats/CTR-SHOP-TO-COLLECT") == {
+    assert page_document("/contrats/CTR-SHOP-TO-STOCK") == {
         "document_type": "contrat",
-        "identity": {"key": "CTR-SHOP-TO-COLLECT"},
+        "identity": {"key": "CTR-SHOP-TO-STOCK"},
     }
     assert page_document("/cartographie/objets/application/APP%20CAISSE%2F1?x=1") == {
         "document_type": "carto_objet",
@@ -136,21 +136,19 @@ async def test_la_page_regardee_vient_du_dernier_message_au_compagnon(
         await db_set_page(
             conn,
             admin_id,
-            "/contrats/CTR-SHOP-TO-COLLECT",
+            "/contrats/CTR-SHOP-TO-STOCK",
             uuid.UUID(space.space_id),
-            {"type": "contrat", "key": "CTR-SHOP-TO-COLLECT"},
+            {"type": "contrat", "key": "CTR-SHOP-TO-STOCK"},
         )
     page = (await _ok(app, AGENT, "get_current_page", {}))["page"]
-    assert page["path"] == "/contrats/CTR-SHOP-TO-COLLECT"
-    assert page["url"] == (
-        "https://carto.example.org/contrats/CTR-SHOP-TO-COLLECT?espace=carto-acme"
-    )
+    assert page["path"] == "/contrats/CTR-SHOP-TO-STOCK"
+    assert page["url"] == ("https://carto.example.org/contrats/CTR-SHOP-TO-STOCK?espace=carto-acme")
     assert page["space"]["slug"] == "carto-acme"
     assert page["document"] == {
         "document_type": "contrat",
-        "identity": {"key": "CTR-SHOP-TO-COLLECT"},
+        "identity": {"key": "CTR-SHOP-TO-STOCK"},
     }
-    assert page["selected"] == {"type": "contrat", "key": "CTR-SHOP-TO-COLLECT"}
+    assert page["selected"] == {"type": "contrat", "key": "CTR-SHOP-TO-STOCK"}
     # Une clé d'API n'a personne derrière : pas de page regardée.
     assert (await call_tool(app, KEY, "get_current_page", {})).is_error
 
