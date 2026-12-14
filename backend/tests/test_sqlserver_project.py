@@ -85,7 +85,8 @@ def test_table_complete() -> None:
 def test_contrainte_et_description_fichiers_separes() -> None:
     files = {
         "db/db.sqlproj": _PROJ,
-        "db/Commande.sql": "CREATE TABLE ventes.Commande ([Id] INT NOT NULL, [ClientId] INT NOT NULL);",
+        "db/Commande.sql": "CREATE TABLE ventes.Commande "
+        "([Id] INT NOT NULL, [ClientId] INT NOT NULL);",
         "db/fk.sql": "ALTER TABLE ventes.Commande ADD CONSTRAINT fk FOREIGN KEY ([ClientId]) "
         "REFERENCES ventes.Client([Id]);",
         "db/desc.sql": "EXEC sp_addextendedproperty @name=N'MS_Description', "
@@ -241,7 +242,8 @@ def test_sqlproj_exclusions_et_ancien_format() -> None:
     assert "db.dbo.donnees.schema.yaml" not in schemas
 
     old = {
-        "db/db.sqlproj": '<Project><ItemGroup><Build Include="Incluse.sql" /></ItemGroup></Project>',
+        "db/db.sqlproj": '<Project><ItemGroup><Build Include="Incluse.sql" />'
+        "</ItemGroup></Project>",
         "db/Incluse.sql": "CREATE TABLE dbo.Incluse ([x] INT NOT NULL);",
         "db/Ignoree.sql": "CREATE TABLE dbo.Ignoree ([x] INT NOT NULL);",
     }
@@ -959,4 +961,3 @@ def test_schema_sql_ecrit_dans_le_schema_raw_tel_que_le_projet_l_ecrit() -> None
     assert schemas["db.staging.commande.schema.yaml"]["x-db-schema"] == "STAGING"
     assert schemas["db.app.client.schema.yaml"]["x-db-schema"] == "app"
     assert schemas["db.ventes.vue.schema.yaml"]["x-db-schema"] == "Ventes"
-
