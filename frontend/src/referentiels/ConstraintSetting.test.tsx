@@ -9,7 +9,7 @@ import { PICKED_ATTRIBUTE } from './fieldPicker'
 import type { RefModel } from './modelRules'
 
 // Ticket f3363062 : le réglage « Contrainte » d'un champ de référentiel, à toute profondeur
-// (le cas de Gael : Clients › Subscriptions › Plan, contraint par Prestations).
+// (le cas d'exemple : Clients › Subscriptions › Plan, contraint par Prestations).
 
 vi.mock('./monaco', () => ({}))
 vi.mock('./YamlEditor', () => ({

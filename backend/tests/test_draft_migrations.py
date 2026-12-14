@@ -131,7 +131,7 @@ def test_apply_write_lien_symbolique_dans_une_migration_reste_tel_quel(
 def test_migration_cartographie_repere_en_dossier_refus_nomme(
     tmp_path: Path, no_migrations: None
 ) -> None:
-    """Cas réel : `cartographie/format.yaml` est un dossier dans Git, un type sur
+    """Cas à couvrir : `cartographie/format.yaml` est un dossier dans Git, un type sur
     BusinessProcess sans `x-details` existe : poser le repère échoue."""
     types = tmp_path / "cartographie" / "types"
     types.mkdir(parents=True)

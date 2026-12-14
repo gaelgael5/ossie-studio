@@ -50,6 +50,6 @@ async def test_grosse_source_supprimee_en_quelques_secondes(
     # Créée puis supprimée dans le brouillon : il n'en reste rien.
     draft = (await sp.client.get(f"{sp.base}/draft")).json()["objects"]
     assert not [o for o in draft if o["path"].startswith("sources/big/")]
-    # Second essai (cas de Gael) : refus nommé, rien d'écrit.
+    # Second essai : refus nommé, rien d'écrit.
     again = await sp.client.delete(f"{sp.base}/sources/big")
     assert (again.status_code, again.json()["error"]) == (404, "source_not_found")

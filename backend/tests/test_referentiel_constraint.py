@@ -3,7 +3,7 @@ f3363062, epic 80ce1589).
 
 Gael (11/12/2026) : « je voudrais que coté referentiel on puisse avoir une contrainte vers
 un autre referentiel. j'enlèverais l'enum et dans la liste de choix j'aurai le label du
-referentiel. » Son cas : Clients > Subscriptions (liste d'objets) > Plan, contraint par
+referentiel. » Le cas d'exemple : Clients > Subscriptions (liste d'objets) > Plan, contraint par
 Prestations (clé `code`, label `label`).
 
 Jeux d'essai discriminants : le label de chaque prestation diffère de sa clé (« Illimité »
@@ -84,7 +84,7 @@ CLIENTS_VALUES = [
     },
     {"code": "C02", "nom": "Beta", "Subscriptions": [{"Numero": "X", "Plan": "Premium"}]},
 ]
-# L'état de Gael avant le ticket : une enum recopiée à la main.
+# L'état d'avant le ticket : une enum recopiée à la main.
 ANCIENS = _clients({"type": "string", "enum": ["Base", "Club", "Premium"]})
 SUCCURSALES: dict[str, Any] = {
     "title": "Succursales",

@@ -410,7 +410,7 @@ async def test_domaine_obligatoire_slugifie_et_change(space: ApiSpace) -> None:
     assert (refused.status_code, refused.json()["error"]) == (422, "contract_domain_invalid")
 
 
-# --- liens d'un domaine (Gael, 07/12/2026 : « référencer le portail dev du groupe ») -----
+# --- liens d'un domaine (Gael, 07/12/2026 : « référencer des liens URL ») -----------------
 
 
 async def test_liens_d_un_domaine_ecrits_relus_et_refus(space: ApiSpace) -> None:

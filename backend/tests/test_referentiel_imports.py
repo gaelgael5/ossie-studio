@@ -253,7 +253,7 @@ def test_filtre_de_lignes_et_accents() -> None:
 
 
 async def test_depot_detecte_encodage_et_separateur_cp1252(space: ApiSpace) -> None:
-    """Ticket 123631e5 : fichier Excel de Gael (cp1252, « ; », espace insécable) ;
+    """Ticket 123631e5 : fichier enregistré par Excel (cp1252, « ; », espace insécable) ;
     sans détection, l'import restait en utf-8 / « , » et rien ne se lisait."""
     await space.client.post(
         _url(space), json={"label": "Suppliers", "slug": "suppliers", "format": "csv"}

@@ -6,8 +6,8 @@ import '../i18n'
 import { ValuesTab } from './ValuesTab'
 import type { RefModel } from './modelRules'
 
-// Ticket f3363062 : la saisie d'un champ contraint par un autre référentiel. Le cas de
-// Gael : Clients › Subscriptions › Plan, contraint par Prestations (label ≠ clé : « Illimité »
+// Ticket f3363062 : la saisie d'un champ contraint par un autre référentiel. Le cas
+// d'exemple : Clients › Subscriptions › Plan, contraint par Prestations (label ≠ clé : « Illimité »
 // pour `Base`). `Flex` a été enregistré avant de disparaître de Prestations.
 
 const MODEL: RefModel = {

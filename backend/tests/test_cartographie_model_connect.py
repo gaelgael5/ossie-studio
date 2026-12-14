@@ -34,8 +34,8 @@ def _object(
     return f"cartographie/objets/{type_slug}/{key.lower()}.yaml", text
 
 
-# MAGASIN et Caisse (renommés d'après l'exemple de Gael) communiquent deux fois ; Caisse
-# et le Transporteur une fois ; le Transporteur sert MAGASIN.
+# MAGASIN et Caisse communiquent deux fois ; Caisse et le Paiement en ligne une fois ;
+# le Paiement en ligne sert MAGASIN.
 FILES: dict[str, str] = dict(
     [
         _type("application", "Application", "ApplicationComponent"),
@@ -43,15 +43,13 @@ FILES: dict[str, str] = dict(
         _type("service", "Service", "Serving"),
         _object("application", "APP-MAGASIN", "MAGASIN"),
         _object("application", "APP-CAISSE", "Caisse"),
-        _object("application", "APP-TRANSPORTEUR", "Transporteur"),
+        _object("application", "APP-PAIEMENT", "Paiement en ligne"),
         _object(
             "flux", "REL-MAGASIN-CAISSE", "Communique les commandes", "APP-MAGASIN", "APP-CAISSE"
         ),
         _object("flux", "REL-CAISSE-MAGASIN", "Renvoie les statuts", "APP-CAISSE", "APP-MAGASIN"),
-        _object(
-            "flux", "REL-CAISSE-TRANS", "Remet au transporteur", "APP-CAISSE", "APP-TRANSPORTEUR"
-        ),
-        _object("service", "REL-TRANS-MAGASIN", "Sert", "APP-TRANSPORTEUR", "APP-MAGASIN"),
+        _object("flux", "REL-CAISSE-PAIE", "Demande le paiement", "APP-CAISSE", "APP-PAIEMENT"),
+        _object("service", "REL-PAIE-MAGASIN", "Sert", "APP-PAIEMENT", "APP-MAGASIN"),
         (
             "cartographie/regles/standard.rules.yaml",
             "lang: fr\nrelationships:\n- type: flux\n  name: $.nom\n",
@@ -97,15 +95,15 @@ def test_un_troisieme_objet_ajoute_ses_relations_un_objet_retire_les_siennes(
 ) -> None:
     """Critères 2 et 3, avec des identifiants `type/CLÉ` comme des clés seules."""
     _root, space = carto
-    three = toolbox(space, elements=["APP-MAGASIN", "application/APP-CAISSE", "APP-TRANSPORTEUR"])
+    three = toolbox(space, elements=["APP-MAGASIN", "application/APP-CAISSE", "APP-PAIEMENT"])
     assert sorted(_relations(three)) == [
         "flux/REL-CAISSE-MAGASIN",
-        "flux/REL-CAISSE-TRANS",
+        "flux/REL-CAISSE-PAIE",
         "flux/REL-MAGASIN-CAISSE",
-        "service/REL-TRANS-MAGASIN",
+        "service/REL-PAIE-MAGASIN",
     ]
-    two = toolbox(space, elements=["APP-CAISSE", "APP-TRANSPORTEUR"])
-    assert _relations(two) == ["flux/REL-CAISSE-TRANS"]
+    two = toolbox(space, elements=["APP-CAISSE", "APP-PAIEMENT"])
+    assert _relations(two) == ["flux/REL-CAISSE-PAIE"]
 
 
 def test_les_relations_deja_posees_et_le_diagramme_vide(carto: tuple[Path, Cartographie]) -> None:
@@ -162,7 +160,7 @@ def test_relier_propose_les_relations_existantes_dans_le_sens_tire(
     assert [b["type"] for b in choices["regles"]] == ["flux"]
     assert choices["cles"]["flux"] == [
         "REL-CAISSE-MAGASIN",
-        "REL-CAISSE-TRANS",
+        "REL-CAISSE-PAIE",
         "REL-MAGASIN-CAISSE",
     ]
 
@@ -227,7 +225,7 @@ async def test_relier_rend_les_types_permis_et_ne_relit_pas_la_cartographie(
 
     monkeypatch.setattr(cartographie_models, "read_cartographie", counting)
     base = f"{api_space.base}/cartographie/modeles/boutique-applicatif"
-    params = {"source": "APP-MAGASIN", "cible": "APP-TRANSPORTEUR"}
+    params = {"source": "APP-MAGASIN", "cible": "APP-PAIEMENT"}
     first = await api_space.client.get(f"{base}/relier", params=params)
     assert first.status_code == 200, first.text
     permises = first.json()["permises"]

@@ -16,11 +16,12 @@ _NAME_PATTERN = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
 
 # Migrations jouées dont seul un COMMENTAIRE a été reformulé après coup, avec les
 # empreintes antérieures acceptées. Seule exception à « une migration jouée ne se modifie
-# jamais » : Ossie doit rester open source, et un commentaire citait le client de test
-# (Gael, 14/12/2026 : « tout remplacer »). Une base qui porte l'ancienne empreinte reçoit
-# la nouvelle au lieu d'être refusée. Écarté : ignorer les commentaires dans l'empreinte,
-# qui changerait l'empreinte de TOUTES les migrations des bases existantes. Une entrée ne
-# s'ajoute qu'après avoir vérifié que le SQL exécuté est identique.
+# jamais » : Ossie doit rester open source, et un commentaire portait un nom qui ne devait
+# pas figurer dans le dépôt (Gael, 14/12/2026 : « tout remplacer »). Une base qui porte
+# l'ancienne empreinte reçoit la nouvelle au lieu d'être refusée. Écarté : ignorer les
+# commentaires dans l'empreinte, qui changerait l'empreinte de TOUTES les migrations des
+# bases existantes. Une entrée ne s'ajoute qu'après avoir vérifié que le SQL exécuté est
+# identique.
 REWORDED: Mapping[str, frozenset[str]] = {
     "0040_oidc_login_routing.sql": frozenset(
         {"fd00c8589574edcc6e89f793acc0c1ee03e62152a191c3093aba7a377e200183"}
