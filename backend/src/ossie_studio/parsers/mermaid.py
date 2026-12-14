@@ -2,8 +2,15 @@
 ee2949c2). Socle commun : `parsers/diagrams.py`.
 
 - **Fichiers reconnus** : `.mmd`, `.mermaid` (non vides) ; un fichier = un diagramme.
-  Les blocs ` ```mermaid ` des fichiers Markdown restent au parseur `markdown` (rendus
-  avec le document).
+- **Blocs d'un Markdown** (ticket 945275bd) : chaque bloc ` ```mermaid ` d'un `.md` ou
+  `.markdown` est un diagramme, copié sous `raw/diagrams/<fichier>/<rang>.mmd`, lu comme
+  un `.mmd`. Le parseur `markdown` recopie toujours le document, bloc compris, sans
+  changement : les deux lisent le même fichier du dépôt, jamais la sortie l'un de
+  l'autre. Clôtures ` ``` ` ou `~~~` (au moins trois, fermées par la même, au moins
+  aussi longue), mot `mermaid` sans la casse, bloc indenté (dans une liste). Un bloc
+  montré à l'intérieur d'un autre bloc de code n'est pas un diagramme. Un bloc vide est
+  ignoré et ne compte pas dans le rang. Un bloc non fermé est signalé
+  (`diagram_unclosed`, avec sa ligne) sans être copié ; les blocs d'avant le sont.
 - **Genre** : le mot d'en-tête (`sequenceDiagram`, `flowchart`/`graph`, `classDiagram`,
   `stateDiagram`, `erDiagram`, `gantt`…), après l'éventuel bloc `---` de configuration,
   les commentaires `%%` et les directives `%%{…}%%`.
@@ -25,6 +32,7 @@ ee2949c2). Socle commun : `parsers/diagrams.py`.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, replace
 from typing import Any
 
 import urban_class
@@ -33,6 +41,7 @@ import yaml
 
 from ossie_studio.parsers.diagrams import (
     CAUSE_SYNTAX,
+    CAUSE_UNCLOSED,
     FORMAT_MERMAID,
     KIND_CLASS,
     KIND_ER,
@@ -47,9 +56,13 @@ from ossie_studio.parsers.diagrams import (
 )
 
 MERMAID_PARSER_ID = "mermaid"
-MERMAID_PARSER_VERSION = "1.1"
+# 1.2 : blocs Mermaid des fichiers Markdown (ticket 945275bd), toutes les sources relues.
+MERMAID_PARSER_VERSION = "1.2"
 _SUFFIXES = (".mmd", ".mermaid")
 _GLOBS = ("**/*.mmd", "**/*.mermaid")
+_MARKDOWN_SUFFIXES = (".md", ".markdown")
+# Fichiers du parseur `markdown` : lus aussi, pour leurs blocs (voir `shared_patterns`).
+_MARKDOWN_GLOBS = ("**/*.md", "**/*.markdown")
 
 # Mot d'en-tête (en minuscules) → genre.
 _HEADERS = {
@@ -115,15 +128,146 @@ _ER_REL = re.compile(
 _C4_LABEL = re.compile(r'^\s*\w+\(\s*(?P<alias>[\w.]+)\s*,\s*"(?P<label>[^"]*)"')
 
 
+def is_markdown(path: str) -> bool:
+    return path.lower().endswith(_MARKDOWN_SUFFIXES)
+
+
 def sniff(path: str, raw: bytes) -> bool:
     """Un `.mmd` / `.mermaid` non vide (un fichier illisible est retenu, pour être
-    signalé)."""
-    if not path.lower().endswith(_SUFFIXES):
+    signalé) ; un Markdown qui porte au moins un bloc Mermaid non vide ou non fermé (un
+    Markdown illisible reste au seul parseur `markdown`)."""
+    lowered = path.lower()
+    if lowered.endswith(_MARKDOWN_SUFFIXES):
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return False
+        return any(not b.closed or b.text.strip() for b in markdown_blocks(text))
+    if not lowered.endswith(_SUFFIXES):
         return False
     try:
         return bool(raw.decode("utf-8-sig").strip())
     except UnicodeDecodeError:
         return True
+
+
+# --- Blocs Mermaid d'un Markdown (ticket 945275bd) -----------------------------------------
+
+# Ouverture d'un bloc de code : indentation (et, au plus, un marqueur de liste sur la même
+# ligne), au moins trois ` ou ~, puis l'info dont le premier mot est le langage.
+_FENCE_OPEN = re.compile(
+    r"^(?P<indent>[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(?P<fence>`{3,}|~{3,})(?P<info>.*)$"
+)
+
+
+@dataclass(frozen=True)
+class MarkdownBlock:
+    """Un bloc ` ```mermaid ` : la ligne de son ouverture (à partir de 1), son texte
+    (sans les clôtures ni l'indentation du bloc) et s'il est fermé."""
+
+    line: int
+    text: str
+    closed: bool
+
+
+@dataclass
+class _Open:
+    char: str
+    length: int
+    width: int
+    mermaid: bool
+    line: int
+    content: list[str]
+
+
+def _closes(line: str, block: _Open) -> bool:
+    """La ligne ferme-t-elle le bloc : la même clôture, au moins aussi longue, seule."""
+    bare = line.strip()
+    return len(bare) >= block.length and bare == block.char * len(bare)
+
+
+def _dedent(line: str, width: int) -> str:
+    """La ligne sans l'indentation du bloc (au plus `width` espaces, une tabulation en
+    valant quatre)."""
+    removed = 0
+    index = 0
+    while index < len(line) and removed < width and line[index] in " \t":
+        removed += 4 - removed % 4 if line[index] == "\t" else 1
+        index += 1
+    return line[index:]
+
+
+def markdown_blocks(text: str) -> list[MarkdownBlock]:
+    """Les blocs Mermaid d'un texte Markdown, dans l'ordre. Les autres blocs de code
+    sont suivis pour ne pas lire ce qu'ils montrent (un exemple ` ```mermaid ` dans un
+    bloc ` ```` `)."""
+    if "mermaid" not in text.lower():
+        return []
+    blocks: list[MarkdownBlock] = []
+    current: _Open | None = None
+    for number, line in enumerate(text.splitlines(keepends=True), start=1):
+        bare = line.rstrip("\r\n")
+        if current is None:
+            found = _FENCE_OPEN.match(bare)
+            if found is None:
+                continue
+            fence, info = found["fence"], found["info"]
+            if fence[0] == "`" and "`" in info:
+                continue  # code en ligne, pas un bloc
+            words = info.split()
+            current = _Open(
+                char=fence[0],
+                length=len(fence),
+                width=len(found["indent"].expandtabs(4)),
+                mermaid=bool(words) and words[0].lower() == "mermaid",
+                line=number,
+                content=[],
+            )
+            continue
+        if _closes(bare, current):
+            if current.mermaid:
+                blocks.append(MarkdownBlock(current.line, "".join(current.content), True))
+            current = None
+            continue
+        if current.mermaid:
+            current.content.append(_dedent(line, current.width))
+    if current is not None and current.mermaid:
+        blocks.append(MarkdownBlock(current.line, "".join(current.content), False))
+    return blocks
+
+
+_DETAIL_LINE = re.compile(r"^line (?P<line>\d+)\b")
+
+
+def _in_file(detail: str, offset: int) -> str:
+    """La précision d'une erreur lue dans un bloc, avec la ligne dans le fichier."""
+    return _DETAIL_LINE.sub(lambda m: f"line {int(m['line']) + offset}", detail, count=1)
+
+
+def read_markdown(path: str, text: str) -> list[Diagram]:
+    """Les diagrammes des blocs Mermaid d'un Markdown, chacun lu comme un `.mmd`. Un
+    bloc vide est ignoré (il ne compte pas dans le rang) ; un bloc non fermé — le
+    dernier, puisqu'il court jusqu'à la fin — est signalé sans être copié."""
+    out: list[Diagram] = []
+    for block in markdown_blocks(text):
+        if not block.closed:
+            detail = f"line {block.line}: ```mermaid block never closed"
+            out.append(
+                Diagram(
+                    text=block.text,
+                    line=block.line,
+                    kind=KIND_OTHER,
+                    error=(CAUSE_UNCLOSED, detail),
+                    copied=False,
+                )
+            )
+            continue
+        if not block.text.strip():
+            continue
+        found = read_mermaid(path, block.text)[0]
+        error = found.error and (found.error[0], _in_file(found.error[1], block.line))
+        out.append(replace(found, line=block.line + 1, error=error or None))
+    return out
 
 
 class _Syntax(Exception):
@@ -351,17 +495,24 @@ def read_mermaid(path: str, text: str) -> list[Diagram]:
 
 
 class MermaidParser(DiagramParser):
-    """Plugin `mermaid` : un diagramme raw par fichier `.mmd` / `.mermaid`, collecte
-    incrémentale."""
+    """Plugin `mermaid` : un diagramme raw par fichier `.mmd` / `.mermaid`, et un par
+    bloc Mermaid d'un Markdown ; collecte incrémentale."""
 
     id = MERMAID_PARSER_ID
     version = MERMAID_PARSER_VERSION
     label = "Diagrammes Mermaid"
     format = FORMAT_MERMAID
-    patterns = _GLOBS
+    patterns = (*_GLOBS, *_MARKDOWN_GLOBS)
+    shared_patterns = _MARKDOWN_GLOBS
 
     def sniff(self, path: str, content: bytes) -> bool:
         return sniff(path, content)
 
     def read_text(self, path: str, text: str) -> list[Diagram]:
+        if is_markdown(path):
+            return read_markdown(path, text)
         return read_mermaid(path, text)
+
+    def reread(self, path: str) -> bool:
+        # Un bloc non fermé n'a pas de copie d'où relire son erreur.
+        return is_markdown(path)

@@ -129,7 +129,12 @@ def conflicting_glob(parseurs: list[str]) -> str | None:
         plugin = by_id.get(pid)
         if plugin is None:
             continue
+        # Motifs partagés avec le parseur qui possède ces fichiers : ils ne se
+        # disputent rien (les blocs Mermaid d'un Markdown, ticket 945275bd).
+        shared = set(getattr(plugin, "shared_patterns", ()))
         for pattern in plugin.globs():
+            if pattern in shared:
+                continue
             other = owner.get(pattern)
             if other is not None and other.id != pid:
                 if not (_by_content(other) and _by_content(plugin)):

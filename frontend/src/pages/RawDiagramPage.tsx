@@ -57,10 +57,12 @@ export function isDiagramSelection(sel: string): boolean {
 export const DIAGRAM_GLYPHS: Record<RawDiagramItem['format'], string> = { plantuml: 'PUML', mermaid: 'MMD' }
 
 /** Le nom du fichier d'origine, et le rang du diagramme quand le fichier en a plusieurs
- * (on ne le sait que si le rang dépasse 1 : `flux.puml #2`). */
+ * (on ne le sait que si le rang dépasse 1 : `flux.puml #2`). Un bloc d'un Markdown porte
+ * toujours son rang : le document n'est pas lui-même un diagramme (`archi.md #1`, ticket
+ * 945275bd). */
 export function diagramName(d: Pick<RawDiagramItem, 'origin' | 'block'>): string {
   const name = d.origin.split('/').pop() ?? d.origin
-  return d.block > 1 ? `${name} #${d.block}` : name
+  return d.block > 1 || /\.(md|markdown)$/i.test(name) ? `${name} #${d.block}` : name
 }
 
 function DiagramFacts({ data }: { data: RawDiagramDetail }) {
