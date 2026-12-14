@@ -36,9 +36,11 @@ from ossie_studio.cartographie.diagram import (
     Graphic,
     ObjectChange,
     View,
+    attach_choices,
     connect_choices,
     delete_diagram,
     drop,
+    generic_link_types,
     graphic_path,
     hydrate,
     list_diagrams,
@@ -157,6 +159,7 @@ def _summary(read: DiagramRead, space: Cartographie) -> dict[str, Any]:
             "views": [],
             "elements": 0,
             "relationships": 0,
+            "generics": {"elements": 0, "links": 0},
             "keys": [],
             "refs": [],
             "unused_documents": 0,
@@ -172,6 +175,8 @@ def _summary(read: DiagramRead, space: Cartographie) -> dict[str, Any]:
         "views": [{"id": v.id, "name": v.name, "viewpoint": v.viewpoint} for v in diagram.views],
         "elements": len(diagram.elements),
         "relationships": len(diagram.relationships),
+        # La maquette (ticket 4a43e2d2) : éléments génériques et liens dessinés seulement.
+        "generics": dict(zip(("elements", "links"), diagram.generics(), strict=True)),
         "keys": [*diagram.elements, *diagram.relationships],
         "refs": _retained_refs(diagram, space),
         "unused_documents": sum(1 for p in read.problems if p.code == "model_document_unused"),
@@ -536,6 +541,52 @@ async def model_drop(
         return drop(read_diagram(root, slug, space), space, key)
 
     return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+
+
+@router.get("/{slug}/liens-dessines")
+async def model_generic_links(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    source: str = "",
+    cible: str = "",
+) -> dict[str, Any]:
+    """Le délégué `allowedGenericRelations` (ticket 4a43e2d2) : les types de relation d'un
+    lien dessiné seulement entre un élément générique et un autre élément, par le type de
+    leurs extrémités (`source`, `cible` : types de l'espace). Rien n'est écrit."""
+
+    def read(root: Path, space: Cartographie) -> dict[str, Any]:
+        read_diagram(root, slug, space)  # le modèle doit exister
+        return {"types": generic_link_types(space, source, cible)}
+
+    return await _read_with_space(conn, crypto, workdir, space_id, branch_id, user, read)
+
+
+@router.get("/{slug}/rattachables")
+async def model_attachable(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    archimate: str = "",
+    type: str = "",
+) -> dict[str, Any]:
+    """« Rattacher à un objet » d'un élément générique (délégué `attach`, ticket 4a43e2d2) :
+    les objets des types qui reposent sur son type ArchiMate, son propre type en tête. Rien
+    n'est écrit : l'objet choisi revient au composant par la pose."""
+
+    def read(root: Path, space: Cartographie) -> dict[str, Any]:
+        read_diagram(root, slug, space)  # le modèle doit exister
+        return attach_choices(space, type, archimate)
+
+    return await _read_with_space(conn, crypto, workdir, space_id, branch_id, user, read)
 
 
 @router.post("/{slug}/coller")

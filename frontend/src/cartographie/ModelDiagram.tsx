@@ -4,7 +4,7 @@ import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
 import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
 import { ARCHIMATE_TAG, archimateLinkedSearch, archimateNavigator, loadUrbanArchimate } from './urbanArchimate'
-import type { ArchimateDelegates, ArchimateElement, ToolboxContext } from './urbanArchimate'
+import type { ArchimateDelegates, ArchimateElement, ArchimateGeneric, ArchimateLinkEnd, ToolboxContext } from './urbanArchimate'
 import type { DiagramSelection } from './ModelInspector'
 
 // Le diagramme d'un modèle (ticket f5421cc7) : l'élément `<urban-archimate>`, qui reçoit
@@ -122,6 +122,20 @@ export function ModelDiagram({
           // Le collage confié à Ossie (urban-archimate 0.12.0, ticket 5c7290d2).
           ...(latest.current.delegates.paste
             ? { paste: (keys: string[], context: ToolboxContext) => latest.current.delegates.paste!(keys, context) }
+            : {}),
+          // La maquette (urban-archimate 0.12.0, ticket 4a43e2d2) : les liens dessinés permis
+          // et « Rattacher à un objet », confiés à Ossie.
+          ...(latest.current.delegates.allowedGenericRelations
+            ? {
+                allowedGenericRelations: (source: ArchimateLinkEnd, cible: ArchimateLinkEnd) =>
+                  latest.current.delegates.allowedGenericRelations!(source, cible),
+              }
+            : {}),
+          ...(latest.current.delegates.attach
+            ? {
+                attach: (generique: ArchimateGeneric, context: ToolboxContext) =>
+                  latest.current.delegates.attach!(generique, context),
+              }
             : {}),
         }
         element.addEventListener('changed', () => latest.current.onChanged?.())

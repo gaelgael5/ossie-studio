@@ -4802,6 +4802,10 @@ button.contract-owner-card {
 .carto-preview-note {
   stroke: var(--border-strong);
 }
+/* Un élément générique (maquette, ticket 4a43e2d2) : pointillé, comme sur le dessin. */
+.carto-preview-generique {
+  stroke-dasharray: 3 2;
+}
 .carto-preview-link {
   stroke: var(--primary);
   stroke-width: 1;

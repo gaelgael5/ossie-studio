@@ -85,7 +85,9 @@ def test_seulement_les_relations_entre_les_elements_du_modele(
     assert sorted(_relations(groups)) == ["flux/REL-PARCEL-PUDO", "flux/REL-PUDO-PARCEL"]
     # Les objets restent tous proposés (on pose ce qu'on veut).
     apps = next(g for g in groups if g["id"] == "application")
-    assert len(apps["outils"]) == 3
+    # L'élément générique du type en tête (ticket 4a43e2d2), puis ses objets.
+    assert apps["outils"][0]["cle"] == "generique:application"
+    assert len(apps["outils"]) == 1 + 3
 
 
 def test_un_troisieme_objet_ajoute_ses_relations_un_objet_retire_les_siennes(

@@ -705,6 +705,9 @@ def _carto_models(provider: _Carto, query: ListQuery) -> list[Item]:
             "description": diagram.description,
             "objects": len(diagram.elements),
             "relations": len(diagram.relationships),
+            # La maquette (ticket 4a43e2d2) : éléments génériques et liens dessinés seulement,
+            # dans les vues, sans objet ni relation de la cartographie derrière eux.
+            "generics": dict(zip(("elements", "links"), diagram.generics(), strict=True)),
             "views": [
                 {"id": v.id, "name": v.name, "viewpoint": v.viewpoint or None}
                 for v in diagram.views

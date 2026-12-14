@@ -134,9 +134,7 @@ def _prune_view(view: View, keys: set[str]) -> View:
     return replace(view, nodes=nodes, connections=connections)
 
 
-def prune_vanished(
-    diagram: Diagram, items: list[Vanished], stray: Iterable[str] = ()
-) -> Diagram:
+def prune_vanished(diagram: Diagram, items: list[Vanished], stray: Iterable[str] = ()) -> Diagram:
     """Le modèle sans les éléments disparus : documents, clés retenues, nœuds et
     connexions des vues ; sans les documents `stray` (`stray_documents`) non plus. Le
     graphique se taille ensuite seul (`Graphic.pruned`)."""
@@ -171,8 +169,11 @@ def placeholders(
     for view in diagram.views:
         elements = _node_elements(view)
         for c in view.connections:
-            if c.relationship not in ends and c.source in elements and c.target in elements:
-                ends[c.relationship] = (elements[c.source], elements[c.target])
+            relationship = c.relationship  # None : lien dessiné seulement (ticket 4a43e2d2)
+            if relationship is None or relationship in ends:
+                continue
+            if c.source in elements and c.target in elements:
+                ends[relationship] = (elements[c.source], elements[c.target])
     docs: list[dict[str, Any]] = []
     undrawn: set[str] = set()
     for item in items:

@@ -15,10 +15,12 @@ import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { ModelDiagram } from './ModelDiagram'
 import { ModelInspector } from './ModelInspector'
-import type { DiagramSelection, ObjectEdit, ObjectRefusal } from './ModelInspector'
+import type { DiagramSelection, GenericSelection, ObjectEdit, ObjectRefusal } from './ModelInspector'
+import { AttachDialog } from './AttachDialog'
+import type { CartoAttachAdmitted, CartoDropResult } from '../apiClient'
 import { SplitPane } from '../components/SplitPane'
 import { MODELS_TAB_PATH } from './ModelsTab'
-import type { ArchimateDelegates, ArchimateElement, ArchimateNewView, ConnectResult } from './urbanArchimate'
+import type { ArchimateDelegates, ArchimateElement, ArchimateGeneric, ArchimateNewView, ConnectResult } from './urbanArchimate'
 import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp } from '../components/WikiHelp'
 import { VanishedBanner, forEditor, vanishedOf, vanishedOfError } from './VanishedItems'
@@ -89,6 +91,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   const [identity, setIdentity] = useState<ModelIdentity | null>(null)
   const [editingProperties, setEditingProperties] = useState(false)
   const [selection, setSelection] = useState<DiagramSelection | null>(null)
+  // Un générique sélectionné se relit dans le dessin à chaque modification (son nom change
+  // sur le dessin, ticket 4a43e2d2) : ce compteur fait redessiner sa fiche.
+  const [, setDrawn] = useState(0)
   // Les objets modifiés dans l'inspecteur (par `type/CLÉ`) et ceux dont la saisie est
   // invalide : ils attendent « Enregistrer ».
   const [edits, setEdits] = useState<Map<string, ObjectEdit>>(() => new Map())
@@ -103,6 +108,19 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   } | null>(null)
   // Le « + » des onglets en cours : la fenêtre « Nouvelle vue » rend sa réponse au composant.
   const [addingView, setAddingView] = useState<{ resolve: (view: ArchimateNewView | null) => void } | null>(null)
+  // « Rattacher à un objet » d'un élément générique en cours (ticket 4a43e2d2) : la fenêtre
+  // des processus (`AttachDialog`) rend l'objet choisi, ou rien.
+  const [picking, setPicking] = useState<{
+    generique: ArchimateGeneric
+    choices: AttachChoice[]
+    admitted: CartoAttachAdmitted
+    resolve: (chosen: AttachChoice | null) => void
+  } | null>(null)
+  // Le titre des types de l'espace, pour la fiche d'un élément générique.
+  const types = useQuery({
+    queryKey: ['carto-types', spaceId, branchId],
+    queryFn: () => api.listCartoTypes(spaceId, branchId),
+  })
   // La liste des points de vue : celle de « Nouveau modèle » (même requête, même cache).
   const catalog = useQuery({
     queryKey: ['carto-catalog'],
@@ -154,7 +172,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // `type/CLÉ` (ticket 421832ee). Un modèle ne retient pas deux objets de même clé :
   // ses documents (et les objets posés depuis l'ouverture) donnent le type.
   const refs = useRef(new Map<string, string>())
-  const documents = (hydrated.data?.documents ?? []) as { data?: { cle?: string; type?: string } }[]
+  const documents = (hydrated.data?.documents ?? []) as { data?: { cle?: string; type?: string; nom?: string } }[]
   // Un élément disparu (ticket c152f66b) n'a plus d'objet : l'inspecteur ne le cherche pas.
   const vanishedKeys = new Set(vanishedOf(hydrated.data).map((v) => v.cle))
   for (const d of documents) {
@@ -224,6 +242,27 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       // Le collage (ticket 5c7290d2) : un seul appel au serveur, quel que soit le nombre
       // d'objets. Les mêmes objets que la pose, rien n'est créé ; le composant montre ce qui
       // n'a pas été posé, avec la raison traduite ici.
+      // La maquette (ticket 4a43e2d2). Un lien dessiné seulement : les types de relation que la
+      // règle effective permet entre les types de ses deux bouts ; rien n'est créé.
+      allowedGenericRelations: async (source, cible) => {
+        const typeOf = (end: { type: string; cle?: string }) => (end.cle ? refs.current.get(end.cle)?.split('/')[0] : undefined) ?? end.type
+        return (await api.listCartoModelGenericLinks(spaceId, branchId, slug, typeOf(source), typeOf(cible))).types
+      },
+      // « Rattacher à un objet » : la fenêtre des processus, sur les objets des types du même
+      // type ArchiMate ; l'objet choisi revient comme une pose (il prend la place du générique).
+      // Créer l'objet depuis là n'est pas prévu (il se crée par sa fiche, puis on rattache).
+      attach: async (generique): Promise<CartoDropResult | null> => {
+        const answer = await api.listCartoModelAttachable(spaceId, branchId, slug, generique.archimate, generique.type)
+        const chosen = await new Promise<AttachChoice | null>((resolve) =>
+          setPicking({ generique, choices: answer.objets, admitted: { archimate: answer.archimate, types: answer.types }, resolve }),
+        )
+        if (!chosen) return null
+        refreshOnChange.current = true
+        const ref = `${chosen.type}/${chosen.cle}`
+        const dropped = await api.dropCartoModelObject(spaceId, branchId, slug, ref)
+        refs.current.set(chosen.cle, ref)
+        return dropped
+      },
       paste: async (keys, { pointDeVue }) => {
         refreshOnChange.current = true
         const asked = keys.map((key) => ({ key, ref: copiedRefs.get(key) ?? refs.current.get(key) ?? key }))
@@ -318,6 +357,14 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     save.error instanceof ApiRequestError && save.error.body.error === 'carto_model_object_refused'
       ? { key: String(save.error.body.error_args?.key ?? ''), problems: saveProblems }
       : null
+  // L'élément générique ou le lien dessiné sélectionné seul : relu dans le dessin en cours
+  // (son nom change sur le dessin), avec le titre de son type et le nom de ses bouts.
+  const names = new Map(documents.filter((d) => d.data?.cle).map((d) => [d.data!.cle!, d.data!.nom || d.data!.cle!]))
+  const generic = genericOf(selection, element.current, displayedView(), {
+    typeTitle: (slug) => types.data?.types.find((ty) => ty.slug === slug)?.title || slug,
+    archimate: (name) => catalog.data?.types.find((a) => a.name === name)?.label ?? name,
+    objectName: (key) => names.get(key) ?? key,
+  })
   const hydratedKeys = hydrated.data as { elements?: unknown[]; relationships?: unknown[] } | undefined
   const summary = {
     name: data?.name ?? slug,
@@ -459,6 +506,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               frozen={save.isPending || awaitingReload}
               onChanged={() => {
                 setDirty(true)
+                if (selection?.generique) setDrawn((n) => n + 1)
                 if (refreshOnChange.current) {
                   refreshOnChange.current = false
                   // Le composant signale la modification avant d'avoir rangé la connexion
@@ -513,6 +561,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 refusal={refusal}
                 onEdit={onEdit}
                 onInvalid={onInvalid}
+                generic={generic}
+                onAttach={(nodeId) => void element.current?.attachGeneric?.(nodeId)}
+                onAssociate={(connectionId) => void element.current?.associateLink?.(connectionId)}
               />
             </aside>
           }
@@ -524,6 +575,26 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           onResolve={(view) => {
             addingView.resolve(view)
             setAddingView(null)
+          }}
+        />
+      ) : null}
+      {picking ? (
+        <AttachDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          choices={picking.choices}
+          admitted={picking.admitted}
+          canCreate={false}
+          reload={async () =>
+            (await api.listCartoModelAttachable(spaceId, branchId, slug, picking.generique.archimate, picking.generique.type)).objets
+          }
+          onChoose={(chosen) => {
+            picking.resolve(chosen)
+            setPicking(null)
+          }}
+          onCancel={() => {
+            picking.resolve(null)
+            setPicking(null)
           }}
         />
       ) : null}
@@ -572,6 +643,50 @@ function pendingKeys(element: ArchimateElement | null): string[] {
 }
 
 type Problem = { code: string; detail: string; field: string }
+
+/** Un objet proposé par « Rattacher à un objet ». */
+type AttachChoice = { cle: string; nom: string; type: string }
+
+type DrawnNode = { id: string; element?: string; generique?: ArchimateGeneric; enfants?: DrawnNode[] }
+type DrawnConnection = { id: string; generique?: ArchimateGeneric; de: string; vers: string }
+type DrawnView = { id: string; noeuds?: DrawnNode[]; connexions?: DrawnConnection[] }
+
+/** L'élément générique ou le lien dessiné seulement sélectionné seul (ticket 4a43e2d2), lu dans
+ *  le dessin en cours ; null pour toute autre sélection. La vue affichée d'abord : un même
+ *  identifiant de nœud peut servir dans deux vues. */
+export function genericOf(
+  selection: DiagramSelection | null,
+  element: ArchimateElement | null,
+  viewId: string | undefined,
+  label: { typeTitle: (slug: string) => string; archimate: (name: string) => string; objectName: (key: string) => string },
+): GenericSelection | null {
+  if (!selection?.generique || !selection.viewElementId || (selection.elements?.length ?? 1) > 1 || !element) return null
+  if (selection.kind !== 'node' && selection.kind !== 'connection') return null
+  let views: DrawnView[]
+  try {
+    views = ((element.save().modele as { vues?: DrawnView[] }).vues ?? []) as DrawnView[]
+  } catch {
+    return null
+  }
+  const id = selection.viewElementId
+  const ordered = [...views.filter((v) => v.id === viewId), ...views.filter((v) => v.id !== viewId)]
+  const walk = (nodes: DrawnNode[] = []): DrawnNode[] => nodes.flatMap((n) => [n, ...walk(n.enfants)])
+  for (const view of ordered) {
+    const nodes = walk(view.noeuds)
+    const drawn = selection.kind === 'node' ? nodes.find((n) => n.id === id) : view.connexions?.find((c) => c.id === id)
+    const generique = drawn?.generique
+    if (!drawn || !generique) continue
+    const base = { id, typeTitle: label.typeTitle(generique.type), archimate: label.archimate(generique.archimate), nom: generique.nom }
+    if (selection.kind === 'node') return { kind: 'node', ...base }
+    const link = drawn as DrawnConnection
+    const end = (nodeId: string) => nodes.find((n) => n.id === nodeId)
+    const nameOf = (node: DrawnNode | undefined) =>
+      node?.element ? label.objectName(node.element) : node?.generique ? node.generique.nom || label.typeTitle(node.generique.type) : ''
+    const [from, to] = [end(link.de), end(link.vers)]
+    return { kind: 'connection', ...base, source: nameOf(from), cible: nameOf(to), objects: Boolean(from?.element && to?.element) }
+  }
+  return null
+}
 
 /** Les problèmes nommés d'un refus de l'API (modèle incohérent, relation refusée). */
 function problemsOf(error: unknown): Problem[] {

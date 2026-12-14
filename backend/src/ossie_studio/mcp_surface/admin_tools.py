@@ -173,8 +173,11 @@ async def snapshot_model(ctx: PrimitiveContext, args: SnapshotModelArgs) -> dict
         "nodes": result["nodes"],
         "connections": result["connections"],
         "skipped": result["skipped"],
+        "generics": result["generics"],
         "note": (
             "This is the model as the page draws it (draft view included). Check that the "
-            "nodes and connections are those you meant; 'skipped' lists what could not be drawn."
+            "nodes and connections are those you meant; 'skipped' lists what could not be drawn. "
+            "'generics' counts the mock-up elements and drawn-only links (marked 'maquette'): "
+            "they stand for no object or relation of the map."
         ),
     }

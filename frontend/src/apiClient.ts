@@ -3174,7 +3174,7 @@ export interface CartoProblem {
 
 /** L'aperçu de la première vue d'un modèle : cadres en coordonnées absolues et traits. */
 export interface CartoModelPreview {
-  boxes: { x: number; y: number; l: number; h: number; label: string; kind: 'element' | 'note' | 'cadre' }[]
+  boxes: { x: number; y: number; l: number; h: number; label: string; kind: 'element' | 'generique' | 'note' | 'cadre' }[]
   links: { x1: number; y1: number; x2: number; y2: number }[]
 }
 
@@ -3191,6 +3191,8 @@ export interface CartoModelSummary {
   views: { id: string; name: string; viewpoint: string }[]
   elements: number
   relationships: number
+  /** La maquette (ticket 4a43e2d2) : éléments génériques et liens dessinés seulement. */
+  generics?: { elements: number; links: number }
   /** Les clés retenues (objets puis relations), telles que le modèle les écrit. */
   keys: string[]
   /** Les mêmes, en `type/CLÉ` lus par les documents du modèle, pour « contient l'objet »
@@ -3211,6 +3213,9 @@ export interface CartoTool {
   cle: string
   libelle: string
   icone?: string
+  /** L'outil « élément générique » d'un type (maquette, ticket 4a43e2d2) : le composant le
+   * pose lui-même, sans délégué, sous le nom `libelle`. */
+  generique?: { type: string; archimate: string }
 }
 
 export interface CartoToolGroup {
@@ -7515,6 +7520,18 @@ export const api = {
   getCartoModelConnect: (spaceId: string, branchId: string, slug: string, source: CartoRef, target: CartoRef) =>
     apiFetch<CartoConnectChoices>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/relier?source=${encodeURIComponent(source)}&cible=${encodeURIComponent(target)}`,
+    ),
+  /** Les types de relation d'un lien dessiné seulement, par le type de ses deux extrémités
+   * (délégué `allowedGenericRelations`, ticket 4a43e2d2). Rien n'est écrit. */
+  listCartoModelGenericLinks: (spaceId: string, branchId: string, slug: string, source: string, target: string) =>
+    apiFetch<{ types: { type: string; archimate: string; libelle?: string; schema?: Record<string, unknown> }[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/liens-dessines?source=${encodeURIComponent(source)}&cible=${encodeURIComponent(target)}`,
+    ),
+  /** Les objets auxquels rattacher un élément générique (« Rattacher à un objet », ticket
+   * 4a43e2d2) : ceux des types qui reposent sur son type ArchiMate, son type en tête. */
+  listCartoModelAttachable: (spaceId: string, branchId: string, slug: string, archimate: string, type: string) =>
+    apiFetch<{ objets: { cle: string; nom: string; type: string }[] } & CartoAttachAdmitted>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/rattachables?archimate=${encodeURIComponent(archimate)}&type=${encodeURIComponent(type)}`,
     ),
   /** Le délégué de collage (ticket 5c7290d2) : un seul appel par collage, quel que soit le
    * nombre d'objets. Une lecture : rien n'est écrit. */

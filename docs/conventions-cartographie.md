@@ -471,6 +471,33 @@ dernière copie (événement `copy`) : une clé copiée désigne le même objet,
 modèle cible a un autre objet de même clé. Droit requis : « Cartographie : lire », comme
 la pose.
 
+**Éléments génériques (maquette)** (ticket 4a43e2d2, urban-archimate 0.12.0) : pour
+maquetter avant de créer les objets. Dans la boîte à outils, chaque type d'élément commence
+par son élément générique (outil `generique:<type>`, nommé comme le type, pictogramme
+pointillé) ; un type sans objet a donc aussi son groupe. Le composant le pose seul, sans
+délégué : un nœud `generique: {type, archimate, nom}`, dessiné en pointillé avec la mention
+« maquette », renommé par double-clic comme une note. Un lien tracé depuis ou vers un
+générique est un lien dessiné seulement (connexion `generique` au lieu de `relationship`) :
+ses types viennent de `GET …/modeles/{slug}/liens-dessines?source=<type>&cible=<type>`
+(délégué `allowedGenericRelations`, la règle effective entre les deux types). Ni l'un ni
+l'autre ne crée d'objet ou de relation dans la cartographie. L'inspecteur montre la fiche
+du générique : « Rattacher à un objet… » (`attachGeneric`, délégué `attach`) ouvre la
+fenêtre « Rattacher » des processus sur `GET …/{slug}/rattachables?archimate=&type=` (les
+objets des types de même type ArchiMate, le type du générique en tête, sans création
+d'objet), puis l'objet choisi revient par la pose et prend la place du générique ; le modèle
+le retient comme une pose ordinaire. « Associer à une relation… » (`associateLink`), permis
+quand les deux bouts sont des objets, ouvre la fenêtre « Relier » : la relation est choisie
+ou créée comme pour un tracé ordinaire et prend la place du lien. Contrôles à la lecture
+(les mêmes que le composant) : un lien dessiné relie deux éléments, jamais une note ou un
+cadre (`model_link_end_not_element`) ; une relation ne touche jamais un générique
+(`model_relationship_on_generic`). Un modèle avec des génériques est valide et se publie ;
+la vignette (`kind: generique`), le résumé d'un modèle et `list_documents(kind:
+carto_modele)` les comptent (`generics: {elements, links}`). Les exports Mermaid et
+PlantUML les montrent marqués « maquette » (sous-titre « type · maquette », bordure
+pointillée en Mermaid ; « «maquette» » sur le libellé d'un lien) et les comptent
+(`generics`, repris par `snapshot_model`) ; `read_document` rend le modèle tel qu'écrit,
+`generique` compris. Un modèle sans générique est relu et réécrit à l'identique.
+
 **Lecture des modèles par l'agent** (primitives communes, ticket 2113e7bc, qui
 remplacent `list_carto_models` et `get_carto_model` du ticket be89037a) :
 `list_documents(kind: carto_modele)` (nom, description, nombre d'objets et de relations

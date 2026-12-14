@@ -19,6 +19,10 @@ pas reprises.
   relations dépendantes « faibles » (accès, influence, association, réalisation,
   spécialisation), pleine sinon ;
 - un cadre → `subgraph` (ses enfants dedans) ; une note → non exportée, comptée ;
+- un élément générique (maquette, ticket 4a43e2d2) → un nœud de son type, son nom (à
+  défaut, le titre du type), sous-titre « type · maquette », bordure pointillée ; un lien
+  dessiné seulement → une flèche de son type, son nom suivi de « «maquette» » (comme
+  l'export du composant). Ils sont comptés à part (`generics`) ;
 - un nœud ou une connexion qui ne se résout pas (objet disparu, relation inconnue) : sauté et
   compté — le modèle s'exporte avec ce qui se lit.
 
@@ -44,6 +48,8 @@ GENRE_FLOWCHART = "flowchart"
 
 # Relations dessinées en pointillé (dépendances et liens « faibles » de la notation).
 _DOTTED = {"Access", "Influence", "Association", "Realization", "Specialization"}
+# La mention d'un élément ou d'un lien de maquette (ticket 4a43e2d2), celle du composant.
+MOCKUP = "maquette"
 # Forme Mermaid 11 selon la fin du nom du type ArchiMate (comportement, événement…).
 _SHAPES: tuple[tuple[str, str], ...] = (
     ("Event", "stadium"),
@@ -72,6 +78,9 @@ class ExportResult:
     nodes: int = 0
     connections: int = 0
     skipped: dict[str, int] = field(default_factory=dict)
+    # Éléments génériques et liens dessinés seulement exportés (déjà comptés dans
+    # `nodes` et `connections`), ticket 4a43e2d2.
+    generics: int = 0
 
 
 def label_text(value: str) -> str:
@@ -105,6 +114,7 @@ class _Writer:
         self.ids: dict[str, str] = {}
         self.used: set[str] = set()
         self.titles: dict[str, str] = {}
+        self.mockups: list[str] = []  # nœuds des éléments génériques
 
     def node_id(self, node_id: str) -> str:
         if node_id in self.ids:
@@ -157,16 +167,24 @@ def model_to_mermaid(
     for node in view.nodes:
         _node(node, "  ", out, objects, archimate_of, cat, result, layers, placed)
     for connection in view.connections:
-        relation = objects.get(connection.relationship)
-        archimate = archimate_of.get(relation.type, "") if relation else ""
+        generic = connection.generic
+        relation = objects.get(connection.relationship or "")
+        if generic is not None:
+            archimate = generic.archimate
+        else:
+            archimate = archimate_of.get(relation.type, "") if relation else ""
         rtype = cat.get(archimate)
         if rtype is None or connection.source not in placed or connection.target not in placed:
             _count(result, "connections")
             continue
         arrow = "-.->" if archimate in _DOTTED else "-->"
         source, target = out.node_id(connection.source), out.node_id(connection.target)
-        assert relation is not None
-        texts = relation_label_texts(relation, (labels or {}).get(relation.type, []))
+        if generic is not None:
+            texts = [*([generic.name] if generic.name else []), f"«{MOCKUP}»"]
+            result.generics += 1
+        else:
+            assert relation is not None
+            texts = relation_label_texts(relation, (labels or {}).get(relation.type, []))
         if texts:
             text = "<br/>".join(label_text(t) for t in texts)
             out.lines.append(f'  {source} {arrow}|"{text}"| {target}')
@@ -183,6 +201,9 @@ def model_to_mermaid(
         out.lines.append(
             f"  linkStyle default stroke:{colors['line']},color:{colors['label_text']}"
         )
+    if out.mockups:
+        out.lines.append("  classDef maquette stroke-dasharray:6 3")
+        out.lines.append(f"  class {','.join(out.mockups)} maquette")
     result.text = "\n".join(out.lines) + "\n"
     return result
 
@@ -239,16 +260,27 @@ def _node(
             _node(child, indent + "  ", out, objects, archimate_of, cat, result, layers, placed)
         out.lines.append(f"{indent}end")
         return
+    generic = node.generic
     obj = objects.get(node.element or "")
-    archimate = archimate_of.get(obj.type, "") if obj else ""
+    if generic is not None:
+        archimate = generic.archimate
+    else:
+        archimate = archimate_of.get(obj.type, "") if obj else ""
     etype = cat.get(archimate)
-    if obj is None or etype is None:
+    if etype is None or (generic is None and obj is None):
         _count(result, "elements")
         return
     mid = out.node_id(node.id)
-    out.element(
-        indent, mid, obj.name or obj.key, out.titles.get(obj.type) or etype.label, archimate
-    )
+    if generic is not None:  # maquette (ticket 4a43e2d2) : marquée comme telle
+        title = out.titles.get(generic.type) or etype.label
+        out.element(indent, mid, generic.name or title, f"{title} · {MOCKUP}", archimate)
+        out.mockups.append(mid)
+        result.generics += 1
+    else:
+        assert obj is not None
+        out.element(
+            indent, mid, obj.name or obj.key, out.titles.get(obj.type) or etype.label, archimate
+        )
     layer = etype.layer or "other"
     out.lines.append(f"{indent}class {mid} {layer}")
     layers.add(layer)

@@ -39,6 +39,10 @@ export interface DiagramSelectionElement {
   cle?: string
   /** 'node' | 'connection' | 'note' | 'cadre'. */
   kind: string
+  /** Son identifiant dans la vue (nœud ou connexion). */
+  viewElementId?: string
+  /** Un élément générique ou un lien dessiné seulement (maquette, ticket 4a43e2d2) : sans clé. */
+  generique?: boolean
 }
 
 /** La sélection signalée par le composant (événement `selection`). `cle` et `kind` sont
@@ -47,7 +51,26 @@ export interface DiagramSelectionElement {
 export interface DiagramSelection {
   cle?: string
   kind?: string | null
+  viewElementId?: string
+  generique?: boolean
   elements?: DiagramSelectionElement[]
+}
+
+/** L'élément générique ou le lien dessiné seulement sélectionné (maquette, ticket 4a43e2d2),
+ * tel que le modèle en cours le dessine. */
+export interface GenericSelection {
+  kind: 'node' | 'connection'
+  /** Son identifiant dans la vue (`viewElementId`), que prennent `attachGeneric` et `associateLink`. */
+  id: string
+  /** Le titre de son type de l'espace (le slug si le type est inconnu). */
+  typeTitle: string
+  /** Le libellé de son type ArchiMate. */
+  archimate: string
+  nom?: string
+  /** Un lien : le nom de ses deux extrémités, et s'il relie deux objets de la cartographie. */
+  source?: string
+  cible?: string
+  objects?: boolean
 }
 
 // L'ordre des genres dans le résumé d'une sélection de plusieurs objets.
@@ -96,6 +119,9 @@ export function ModelInspector({
   refusal,
   onEdit,
   onInvalid,
+  generic,
+  onAttach,
+  onAssociate,
 }: {
   spaceId: string
   branchId: string
@@ -109,6 +135,12 @@ export function ModelInspector({
   refusal: ObjectRefusal | null
   onEdit: (ref: string, edit: ObjectEdit | null) => void
   onInvalid: (ref: string, invalid: boolean) => void
+  /** L'élément générique ou le lien dessiné sélectionné seul (ticket 4a43e2d2). */
+  generic?: GenericSelection | null
+  /** « Rattacher à un objet » d'un élément générique (identifiant du nœud dans la vue). */
+  onAttach?: (nodeId: string) => void
+  /** « Associer à une relation » d'un lien dessiné (identifiant de la connexion dans la vue). */
+  onAssociate?: (connectionId: string) => void
 }) {
   const { t } = useTranslation()
   const can = useKindRights(spaceId)
@@ -116,6 +148,15 @@ export function ModelInspector({
   // s'il était seul (ticket 85ad9e27). Les modifier d'un coup n'est pas prévu.
   const elements = selection?.elements ?? []
   if (elements.length > 1) return <SelectionSummary elements={elements} />
+  if (generic) {
+    return (
+      <GenericInspector
+        generic={generic}
+        readOnly={readOnly}
+        onAction={() => (generic.kind === 'node' ? onAttach?.(generic.id) : onAssociate?.(generic.id))}
+      />
+    )
+  }
   const object = selection?.cle && (selection.kind === 'node' || selection.kind === 'connection')
   if (!object) return <ModelSummary model={model} />
   if (!objectRef) return <p className="empty-note">{t('pgInspNewRelation', { key: selection.cle })}</p>
@@ -152,6 +193,49 @@ function SelectionSummary({ elements }: { elements: DiagramSelectionElement[] })
         {t('pgInspSelectionCount', { parts: parts.join(', ') })}
       </p>
       <p className="pg-head-doc">{t('pgInspSelectionHint')}</p>
+    </section>
+  )
+}
+
+/** Un élément générique ou un lien dessiné seulement (maquette, ticket 4a43e2d2) : ce qu'il
+ * est, son type, son nom, et son action. Il n'a pas d'objet dans la cartographie, donc pas de
+ * fiche ; son nom se change sur le dessin (double-clic), comme celui d'une note. */
+function GenericInspector({ generic, readOnly, onAction }: { generic: GenericSelection; readOnly: boolean; onAction: () => void }) {
+  const { t } = useTranslation()
+  const link = generic.kind === 'connection'
+  const title = link ? t('pgInspGenericLink') : t('pgInspGeneric')
+  // « Associer à une relation » veut deux objets : sinon grisé, avec la raison au survol.
+  const blocked = link && !generic.objects ? t('pgInspGenericAssociateWhy') : null
+  return (
+    <section className="stack pg-inspector-panel" aria-label={title}>
+      <div className="pg-head">
+        <h3 className="pg-head-title">{title}</h3>
+        <p className="pg-head-doc">{link ? t('pgInspGenericLinkHint') : t('pgInspGenericHint')}</p>
+      </div>
+      <dl className="carto-file-list">
+        <dt>{t('pgInspGenericName')}</dt>
+        <dd>{generic.nom || <span className="muted">{t('pgInspGenericUnnamed')}</span>}</dd>
+        <dt>{t('pgInspGenericType')}</dt>
+        <dd>{generic.typeTitle}</dd>
+        <dt>{t('pgInspGenericArchimate')}</dt>
+        <dd>{generic.archimate}</dd>
+        {link ? (
+          <>
+            <dt>{t('pgInspGenericSource')}</dt>
+            <dd>{generic.source}</dd>
+            <dt>{t('pgInspGenericTarget')}</dt>
+            <dd>{generic.cible}</dd>
+          </>
+        ) : null}
+      </dl>
+      {readOnly ? null : (
+        <div className="row">
+          <button type="button" className="btn btn-sm" disabled={Boolean(blocked)} title={blocked ?? undefined} onClick={onAction}>
+            {link ? t('pgInspGenericAssociate') : t('pgInspGenericAttach')}
+          </button>
+        </div>
+      )}
+      {blocked && !readOnly ? <p className="muted small">{blocked}</p> : null}
     </section>
   )
 }
