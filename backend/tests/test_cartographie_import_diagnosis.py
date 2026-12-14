@@ -15,8 +15,8 @@ TYPES = {
     "flux": ("Flux", "Flow"),
 }
 OBJECTS = {
-    ("application", "APP-PUDO-MESSENGER"): "Pudo Messenger",
-    ("application", "APP-AMS-PUDO"): "AMS Pudo",
+    ("application", "APP-SHOP-MESSENGER"): "Shop Messenger",
+    ("application", "APP-E-SHOP"): "E-Shop",
     ("application", "APP-BILLING"): "Billing notification",
     ("processus", "FACTURATION"): "Facturation",
     ("processus", "PRC-YOOZ"): "Yooz",
@@ -47,18 +47,18 @@ def _group(field: str, lines: int, *values: str) -> dict[str, Any]:
 def test_prefixe_commun_et_cles_existantes(tmp_path: Path) -> None:
     space = read_cartographie(_root(tmp_path))
     found = diagnose_endpoints(
-        space, [_group("$.cible", 640, "PUDO-MESSENGER", "AMS-PUDO", "INCONNUE")], 807
+        space, [_group("$.cible", 640, "SHOP-MESSENGER", "E-SHOP", "INCONNUE")], 807
     )
     assert found is not None
-    assert found["field"] == "cible" and found["produced"][:2] == ["PUDO-MESSENGER", "AMS-PUDO"]
+    assert found["field"] == "cible" and found["produced"][:2] == ["SHOP-MESSENGER", "E-SHOP"]
     assert found["near"][:2] == [
         {
-            "value": "PUDO-MESSENGER",
-            "match": "application/APP-PUDO-MESSENGER",
+            "value": "SHOP-MESSENGER",
+            "match": "application/APP-SHOP-MESSENGER",
             "how": "prefix",
             "part": "APP-",
         },
-        {"value": "AMS-PUDO", "match": "application/APP-AMS-PUDO", "how": "prefix", "part": "APP-"},
+        {"value": "E-SHOP", "match": "application/APP-E-SHOP", "how": "prefix", "part": "APP-"},
     ]
     assert found["common"] == {"how": "prefix", "count": 2, "of": 2, "part": "APP-"}
     # Les types qui portent des clés proches d'abord ; jamais les relations.

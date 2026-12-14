@@ -441,31 +441,31 @@ describe('CurationPage', () => {
   })
 
   it('domaine qui référence des assets absents : signalé, filtre compris (bug 206d434c)', async () => {
-    const pudo = {
-      name: 'pudo-au-colis', label: 'Pudo au colis', description: '', consultable: 0, virtual: 3, warnings: [],
+    const shop = {
+      name: 'shop-au-colis', label: 'Shop au colis', description: '', consultable: 0, virtual: 3, warnings: [],
       assets: [
         { source: 'api-boutique', path: 'commande.schema.yaml' },
-        { source: 'colis-21', path: 'boxes.schema.yaml' },
-        { source: 'colis-21', path: 'carriersite.schema.yaml' },
+        { source: 'orders-21', path: 'boxes.schema.yaml' },
+        { source: 'orders-21', path: 'carriersite.schema.yaml' },
       ],
     }
-    const other = { ...pudo, name: 'complet', label: 'Complet', assets: [{ source: 'api-boutique', path: 'commande.schema.yaml' }] }
-    mockApi(undefined, undefined, [pudo, other])
+    const other = { ...shop, name: 'complet', label: 'Complet', assets: [{ source: 'api-boutique', path: 'commande.schema.yaml' }] }
+    mockApi(undefined, undefined, [shop, other])
     renderPage()
-    const banner = await screen.findByText('Pudo au colis : 2 assets référencés absents de la Curation')
+    const banner = await screen.findByText('Shop au colis : 2 assets référencés absents de la Curation')
     const box = banner.closest('[role="status"]')!
-    expect(box).toHaveTextContent('colis-21 / boxes.schema.yaml')
-    expect(box).toHaveTextContent('colis-21 / carriersite.schema.yaml')
+    expect(box).toHaveTextContent('orders-21 / boxes.schema.yaml')
+    expect(box).toHaveTextContent('orders-21 / carriersite.schema.yaml')
     // Comment résoudre (ticket 7787976d) : retenir à nouveau, ou retirer du domaine.
     expect(box).toHaveTextContent('Pour corriger : retenez à nouveau')
     const retain = within(box as HTMLElement).getAllByRole('link', { name: 'Retenir à nouveau' })
-    expect(retain[0]).toHaveAttribute('href', '/sources?tab=raw&source=colis-21&sel=boxes.schema.yaml')
-    expect(within(box as HTMLElement).getAllByRole('link', { name: 'Retirer du domaine' })[0]).toHaveAttribute('href', '/domaines/pudo-au-colis')
+    expect(retain[0]).toHaveAttribute('href', '/sources?tab=raw&source=orders-21&sel=boxes.schema.yaml')
+    expect(within(box as HTMLElement).getAllByRole('link', { name: 'Retirer du domaine' })[0]).toHaveAttribute('href', '/domaines/shop-au-colis')
     // Un domaine complet ne produit aucun bandeau.
     expect(screen.queryByText(/^Complet :/)).not.toBeInTheDocument()
     const user = userEvent.setup()
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Filtrer par domaine' }), 'pudo-au-colis')
-    expect(screen.getByText('Pudo au colis : 2 assets référencés absents de la Curation')).toBeInTheDocument()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Filtrer par domaine' }), 'shop-au-colis')
+    expect(screen.getByText('Shop au colis : 2 assets référencés absents de la Curation')).toBeInTheDocument()
     // Vérification du 11/12/2026 : l'asset présent du domaine reste dans la liste filtrée,
     // un asset hors du domaine n'y est plus.
     expect(screen.getByText('Commande')).toBeInTheDocument()

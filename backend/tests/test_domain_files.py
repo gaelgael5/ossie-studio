@@ -227,7 +227,7 @@ def test_critere_1_un_jeu_de_fichiers_par_dataset(tmp_path: Path) -> None:
 
 def test_critere_2_dataset_tire_d_une_classe_dans_un_vdataset(tmp_path: Path) -> None:
     colis = dataset_from_asset(
-        ("colis-21", "colis.schema.yaml"),
+        ("orders-21", "colis.schema.yaml"),
         {
             "title": "Colis",
             "type": "object",
@@ -244,13 +244,13 @@ def test_critere_2_dataset_tire_d_une_classe_dans_un_vdataset(tmp_path: Path) ->
     ]
     doc = _doc(tmp_path, "expedition.colis.vdataset.yaml")
     _valid_ossie(doc)
-    assert doc["semantic_model"][0]["datasets"][0]["source"] == "raw:colis-21/colis.schema.yaml"
+    assert doc["semantic_model"][0]["datasets"][0]["source"] == "raw:orders-21/colis.schema.yaml"
     # Ce qui sort de la norme est dans l'extension du dataset — sans sa nature, que le
     # suffixe du fichier porte seul.
     assert _doc(tmp_path, "expedition.colis.extend.yaml") == {
         "version": 1,
         "derived": True,
-        "asset": {"source": "colis-21", "path": "colis.schema.yaml"},
+        "asset": {"source": "orders-21", "path": "colis.schema.yaml"},
         "fields": {"Numero": {"datatype": "String", "property": "Numero"}},
     }
     again = read_domain(tmp_path, "expedition")

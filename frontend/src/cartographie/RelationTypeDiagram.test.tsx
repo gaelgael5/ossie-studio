@@ -25,9 +25,9 @@ describe('Diagramme d’un type de relation — relations affichées (ticket 7f3
     render(
       <MemoryRouter>
         <RelationTypeDiagram
-          center={{ name: 'Parcel21', key: 'PARCEL21', ref: 'application/PARCEL21', typeTitle: 'Application', documentation: '' }}
+          center={{ name: 'Payout', key: 'PAYOUT', ref: 'application/PAYOUT', typeTitle: 'Application', documentation: '' }}
           typeTitle="Communique"
-          incoming={[rel('R1', 'Tracing colis', 'OMNIC'), rel('R2', 'Relance', 'OMNIC'), rel('R3', 'Scan', 'PSSA')]}
+          incoming={[rel('R1', 'Tracing colis', 'OMNIC'), rel('R2', 'Relance', 'OMNIC'), rel('R3', 'Scan', 'SCANNER')]}
           outgoing={[rel('R4', 'Notification', 'NOTIF')]}
           labelOf={(r) => r.name}
           onClose={vi.fn()}
@@ -47,7 +47,7 @@ describe('Diagramme d’un type de relation — relations affichées (ticket 7f3
     const sources = within(filter).getByRole('region', { name: 'Sources' })
     expect(within(sources).getAllByRole('checkbox').map((c) => c.getAttribute('aria-label'))).toEqual([
       'Afficher les relations avec OMNIC',
-      'Afficher les relations avec PSSA',
+      'Afficher les relations avec SCANNER',
     ])
     expect(within(filter).getAllByRole('checkbox').every((c) => (c as HTMLInputElement).checked)).toBe(true)
     expect(within(sources).getByRole('button', { name: 'Détailler les relations avec OMNIC' })).toHaveTextContent('2/2')
@@ -77,9 +77,9 @@ describe('Diagramme d’un type de relation — relations affichées (ticket 7f3
     expect(screen.getByRole('complementary', { name: 'Description de Scan' })).toBeInTheDocument()
     await user.click(within(within(filter).getByRole('region', { name: 'Sources' })).getByRole('button', { name: 'Tout décocher' }))
     expect(box('OMNIC')).toBeNull()
-    expect(box('PSSA')).toBeNull()
+    expect(box('SCANNER')).toBeNull()
     expect(edge('Notification')).not.toBeNull()
-    expect(screen.getByRole('complementary', { name: 'Description de Parcel21' })).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: 'Description de Payout' })).toBeInTheDocument()
     await user.click(within(within(filter).getByRole('region', { name: 'Sources' })).getByRole('button', { name: 'Tout cocher' }))
     expect(edge('Scan')).not.toBeNull()
   })

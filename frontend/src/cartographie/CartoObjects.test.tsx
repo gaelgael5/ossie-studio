@@ -599,7 +599,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(screen.getByText(/Clé requise/)).toBeInTheDocument()
     // Saisie à la main : le nom ne la change plus.
     await user.type(key, 'APP-MAIN')
-    await user.type(name, ' Colis 21')
+    await user.type(name, ' Orders 21')
     expect(key).toHaveValue('APP-MAIN')
   })
 

@@ -38,7 +38,7 @@ def _present(root: Path, name: str) -> Path:
 def _domain(root: Path) -> None:
     write_domain(
         root,
-        Domain(name="pudo", label="Pudo au colis", datasets=[_dataset("boxes"), _dataset("site")]),
+        Domain(name="shop", label="Shop au colis", datasets=[_dataset("boxes"), _dataset("site")]),
     )
 
 
@@ -48,11 +48,11 @@ def test_assets_absents_un_avertissement_qui_les_nomme(tmp_path: Path) -> None:
     [finding] = DomainRule().check(tmp_path)
     assert (finding.level, finding.path, finding.message_code) == (
         "warning",
-        "domaines/pudo.domain.yaml",
+        "domaines/shop.domain.yaml",
         "domain_assets_missing",
     )
     assert finding.args == {
-        "domain": "Pudo au colis",
+        "domain": "Shop au colis",
         "count": "1",
         "assets": "colis/boxes.schema.yaml",
     }
@@ -79,7 +79,7 @@ def test_tous_les_assets_presents_rien(tmp_path: Path) -> None:
 
 def test_domaine_illisible_erreur_bloquante(tmp_path: Path) -> None:
     _domain(tmp_path)
-    (tmp_path / "domaines/pudo.boxes.extend.yaml").write_text("fields: [pas un objet\n")
+    (tmp_path / "domaines/shop.boxes.extend.yaml").write_text("fields: [pas un objet\n")
     findings = run_rules(tmp_path, [DomainRule()])
     assert [(f.level, f.message_code) for f in findings] == [("error", "domain_unreadable")]
     assert len(blocking([LoggedFinding(f) for f in findings])) == 1
@@ -96,41 +96,41 @@ def test_fichier_de_dataset_refuse_la_regle_et_le_fichier_nommes(tmp_path: Path)
     fichier, et bloque."""
     _present_all(tmp_path)
     base = tmp_path / "domaines"
-    virtual = (base / "pudo.site.vdataset.yaml").read_text(encoding="utf-8")
-    (base / "pudo.site.dataset.yaml").write_text(virtual, encoding="utf-8")
+    virtual = (base / "shop.site.vdataset.yaml").read_text(encoding="utf-8")
+    (base / "shop.site.dataset.yaml").write_text(virtual, encoding="utf-8")
     [finding] = DomainRule().check(tmp_path)
     assert (finding.level, finding.path, finding.message_code) == (
         "error",
-        "domaines/pudo.domain.yaml",
+        "domaines/shop.domain.yaml",
         "domain_unreadable",
     )
     assert finding.args == {
-        "domain": "pudo",
+        "domain": "shop",
         "code": "dataset_file_duplicate",
-        "detail": "pudo.site.dataset.yaml, pudo.site.vdataset.yaml",
+        "detail": "shop.site.dataset.yaml, shop.site.vdataset.yaml",
     }
-    (base / "pudo.site.dataset.yaml").unlink()
+    (base / "shop.site.dataset.yaml").unlink()
     # Deux datasets dans un fichier de dataset.
     doc = load_schema(virtual)
     doc["semantic_model"][0]["datasets"].append({"name": "Autre", "source": "raw:colis/autre"})
-    (base / "pudo.site.vdataset.yaml").write_text(dump_schema(doc), encoding="utf-8")
+    (base / "shop.site.vdataset.yaml").write_text(dump_schema(doc), encoding="utf-8")
     [finding] = DomainRule().check(tmp_path)
     assert finding.message_code == "domain_unreadable"
     assert finding.args["code"] == "dataset_document_datasets"
-    assert finding.args["detail"].startswith("pudo.site.vdataset.yaml : ")
+    assert finding.args["detail"].startswith("shop.site.vdataset.yaml : ")
 
 
 def test_extension_sans_dataset_avertit_sans_bloquer(tmp_path: Path) -> None:
     """Ticket 8962ed8d, critère 13."""
     _present_all(tmp_path)
-    (tmp_path / "domaines/pudo.fantome.extend.yaml").write_text("version: 1\nderived: true\n")
+    (tmp_path / "domaines/shop.fantome.extend.yaml").write_text("version: 1\nderived: true\n")
     [finding] = DomainRule().check(tmp_path)
     assert (finding.level, finding.path, finding.message_code) == (
         "warning",
-        "domaines/pudo.domain.yaml",
+        "domaines/shop.domain.yaml",
         "domain_extend_orphans",
     )
-    assert finding.args == {"domain": "pudo", "names": "pudo.fantome.extend.yaml"}
+    assert finding.args == {"domain": "shop", "names": "shop.fantome.extend.yaml"}
     assert blocking([LoggedFinding(finding)]) == []
 
 
@@ -141,11 +141,11 @@ def test_empreinte_suit_tous_les_fichiers_du_domaine_sauf_la_mise_en_page(tmp_pa
     _present(tmp_path, "site")
     [before] = DomainRule().check(tmp_path)
     base = tmp_path / "domaines"
-    (base / "pudo.class.yaml").write_text("version: 1\n")
-    (base / "pudo.site.class.yaml").write_text("version: 1\n")
+    (base / "shop.class.yaml").write_text("version: 1\n")
+    (base / "shop.site.class.yaml").write_text("version: 1\n")
     [same] = DomainRule().check(tmp_path)
     assert same.fingerprint == before.fingerprint
-    site = base / "pudo.site.vdataset.yaml"
+    site = base / "shop.site.vdataset.yaml"
     doc = load_schema(site.read_text(encoding="utf-8"))
     doc["semantic_model"][0]["datasets"][0]["description"] = "Un site"
     site.write_text(dump_schema(doc), encoding="utf-8")
@@ -200,7 +200,7 @@ def test_asset_hors_du_dossier_des_assets_compte_comme_absent(tmp_path: Path) ->
         ds = _dataset(f"d{i}")
         ds.asset = AssetRef("colis", path)
         datasets.append(ds)
-    write_domain(tmp_path, Domain(name="pudo", label="Pudo", datasets=datasets))
+    write_domain(tmp_path, Domain(name="shop", label="Shop", datasets=datasets))
     [finding] = DomainRule().check(tmp_path)
     assert finding.message_code == "domain_assets_missing"
     assert finding.args["count"] == str(len(paths))

@@ -127,7 +127,7 @@ def test_domaine_consultable_valide_et_sans_donnee_studio(tmp_path: Path) -> Non
 
 def test_domaine_virtuel_source_raw_et_references(tmp_path: Path) -> None:
     colis = dataset_from_asset(
-        ("colis-21", "colis.schema.yaml"),
+        ("orders-21", "colis.schema.yaml"),
         {
             "title": "Colis",
             "type": "object",
@@ -140,7 +140,7 @@ def test_domaine_virtuel_source_raw_et_references(tmp_path: Path) -> None:
         "Colis",
     )
     adresse = dataset_from_asset(
-        ("colis-21", "adresse.schema.yaml"),
+        ("orders-21", "adresse.schema.yaml"),
         {"title": "Adresse", "type": "object", "properties": {"Ville": {"type": "string"}}},
         "Adresse",
     )
@@ -160,11 +160,11 @@ def test_domaine_virtuel_source_raw_et_references(tmp_path: Path) -> None:
     ]
     virtual = (base / "expedition.colis.vdataset.yaml").read_text(encoding="utf-8")
     _valid_ossie(virtual)
-    assert "raw:colis-21/colis.schema.yaml" in virtual
+    assert "raw:orders-21/colis.schema.yaml" in virtual
     again = read_domain(tmp_path, "expedition")
     assert again is not None and again.warnings == []
     assert [d.name for d in again.datasets] == ["Colis", "Adresse"]
-    assert again.datasets[0].asset == AssetRef("colis-21", "colis.schema.yaml")
+    assert again.datasets[0].asset == AssetRef("orders-21", "colis.schema.yaml")
     assert again.references[0].to_dataset == "Adresse"
     # Écriture déterministe.
     before = {p.name: p.read_bytes() for p in base.iterdir()}
@@ -176,15 +176,15 @@ def test_libelle_dans_domain_yaml_jamais_dans_ossie(tmp_path: Path) -> None:
     # Bug 668d0c75 : libellé libre + slug ; le libellé est hors norme Ossie.
     domain = Domain(
         name="point-relais",
-        label="Point relais PUDO",
+        label="Point relais SHOP",
         datasets=[Dataset("A", "raw:s/a", False, True)],
     )
     texts = render_domain(domain)
-    assert "Point relais PUDO" not in texts["point-relais.a.vdataset.yaml"]
-    assert load_schema(texts["point-relais.domain.yaml"])["label"] == "Point relais PUDO"
+    assert "Point relais SHOP" not in texts["point-relais.a.vdataset.yaml"]
+    assert load_schema(texts["point-relais.domain.yaml"])["label"] == "Point relais SHOP"
     write_domain(tmp_path, domain)
     again = read_domain(tmp_path, "point-relais")
-    assert again is not None and again.label == "Point relais PUDO"
+    assert again is not None and again.label == "Point relais SHOP"
 
 
 def test_domaine_vide_seul_domain_yaml(tmp_path: Path) -> None:
@@ -558,20 +558,20 @@ async def test_editer_libelle_et_description_sans_toucher_au_slug(sp: ApiSpace) 
     """Ticket 82fc14f6 : le bouton « Éditer » change libellé et description ; le
     slug (fichiers, modèle Ossie) reste."""
     api = f"{sp.base}/domains"
-    r = await sp.client.post(api, json={"name": "pudo", "label": "pudo", "description": "x"})
+    r = await sp.client.post(api, json={"name": "shop", "label": "shop", "description": "x"})
     assert r.status_code == 201, r.text
     r = await sp.client.patch(
-        f"{api}/pudo", json={"label": " Pudo au colis ", "description": "Vue par le colis"}
+        f"{api}/shop", json={"label": " Shop au colis ", "description": "Vue par le colis"}
     )
     assert r.status_code == 200, r.text
-    assert r.json()["label"] == "Pudo au colis"
-    assert r.json()["name"] == "pudo"
-    detail = (await sp.client.get(f"{api}/pudo")).json()
-    assert detail["label"] == "Pudo au colis"
+    assert r.json()["label"] == "Shop au colis"
+    assert r.json()["name"] == "shop"
+    detail = (await sp.client.get(f"{api}/shop")).json()
+    assert detail["label"] == "Shop au colis"
     assert detail["description"] == "Vue par le colis"
     # Libellé vidé : l'affichage retombe sur le slug.
-    r = await sp.client.patch(f"{api}/pudo", json={"label": "", "description": ""})
-    assert r.json()["label"] == "pudo"
+    r = await sp.client.patch(f"{api}/shop", json={"label": "", "description": ""})
+    assert r.json()["label"] == "shop"
     missing = await sp.client.patch(f"{api}/inconnu", json={"label": "x"})
     assert missing.status_code == 404
     assert missing.json()["error"] == "domain_not_found"

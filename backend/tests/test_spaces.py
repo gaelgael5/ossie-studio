@@ -214,7 +214,7 @@ async def test_slug_fourni_enregistre(admin_client: AsyncClient, app: FastAPI) -
     created = await admin_client.post(
         "/api/spaces",
         json={
-            "name": "Colis 21",
+            "name": "Orders 21",
             "slug": "colis",
             "connection_id": connection_id,
             "repo_url": REPO,
@@ -230,9 +230,9 @@ async def test_slug_absent_deduit_du_nom(admin_client: AsyncClient, app: FastAPI
     wire_git_probe(app, _ok_probe())
     connection_id = await _make_connection(admin_client)
     created = await admin_client.post(
-        "/api/spaces", json={"name": "Colis 21", "connection_id": connection_id, "repo_url": REPO}
+        "/api/spaces", json={"name": "Orders 21", "connection_id": connection_id, "repo_url": REPO}
     )
-    assert created.json()["slug"] == "colis-21"
+    assert created.json()["slug"] == "orders-21"
 
 
 async def test_slug_invalide_refuse_avant_l_epreuve(
@@ -272,8 +272,8 @@ def test_url_de_depot_sans_identifiant_integre() -> None:
     from ossie_studio.spaces.forms import normalize_repo_url
 
     assert (
-        normalize_repo_url(" https://pickupsa@dev.azure.com/pickupsa/Pickup/_git/Colis21/ ")
-        == "https://dev.azure.com/pickupsa/Pickup/_git/Colis21"
+        normalize_repo_url(" https://acmecorp@dev.azure.com/acmecorp/Acme/_git/Orders21/ ")
+        == "https://dev.azure.com/acmecorp/Acme/_git/Orders21"
     )
     assert normalize_repo_url("https://github.com/o/r.git") == "https://github.com/o/r.git"
 

@@ -778,8 +778,8 @@ test('connecteurs OIDC : bloc des correspondances rôle → profil', async () =>
             mappings: [{ id: 'm1', role_value: 'ossie-admins', profile_id: 'p1', profile_name: 'Admins' }],
             team_claim: 'department',
             teams: [{ id: 't1', name: 'equipe-data', slug: 'equipe-data' }],
-            email_domains: ['pickup-services.com'],
-            login_prompt: 'Continuez avec Pickup',
+            email_domains: ['example.com'],
+            login_prompt: 'Continuez avec Acme',
           },
         ],
         default_scopes: 'openid email profile',
@@ -820,8 +820,8 @@ test('connecteurs OIDC : bloc des correspondances rôle → profil', async () =>
   expect(screen.getByText('equipe-data')).toBeInTheDocument()
   // Connexion par domaine (ticket 145b1414) : domaines affichés avec « @ », phrase.
   expect(screen.getByText('Connexion par domaine — IdP')).toBeInTheDocument()
-  expect(screen.getByLabelText("Domaines d'email attendus")).toHaveValue('@pickup-services.com')
-  expect(screen.getByLabelText('Phrase sur l’écran de connexion')).toHaveValue('Continuez avec Pickup')
+  expect(screen.getByLabelText("Domaines d'email attendus")).toHaveValue('@example.com')
+  expect(screen.getByLabelText('Phrase sur l’écran de connexion')).toHaveValue('Continuez avec Acme')
   // Client secret par son slug + choix d'un secret oidc dans la liste.
   expect(screen.getByText(/Pour la remplacer/)).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: '+ Nouveau connecteur' }))

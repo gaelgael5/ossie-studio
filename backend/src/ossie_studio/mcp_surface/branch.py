@@ -4,7 +4,7 @@ Trois paramètres, un sens chacun (décision de Gael, 7 décembre 2026, sur une
 proposition du compagnon : les agents se trompaient en recopiant deux UUID, et
 confondaient `branch` — alors la version — avec `branch_id`) :
 
-- `space` : l'espace, par son slug (`carto-pickup`) ou son identifiant, parmi ceux
+- `space` : l'espace, par son slug (`carto-acme`) ou son identifiant, parmi ceux
   que `list_spaces` donne à l'appelant. Un espace qu'il ne voit pas est introuvable.
 - `branch` : la branche Git de l'espace, par son nom (`main`). Facultatif : la
   branche de base de l'espace, la seule dans l'usage courant.
@@ -66,7 +66,7 @@ VIEW_DESCRIPTION = (
     "draft (omit it or pass 'draft')."
 )
 SPACE_DESCRIPTION = (
-    "Space, by its slug (e.g. 'carto-pickup') or its id, exactly as list_spaces gives them."
+    "Space, by its slug (e.g. 'carto-acme') or its id, exactly as list_spaces gives them."
 )
 BRANCH_DESCRIPTION = (
     "Git branch of the space, by its name as list_spaces gives it (e.g. 'main'). Omit it "

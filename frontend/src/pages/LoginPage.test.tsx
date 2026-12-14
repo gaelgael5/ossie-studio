@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LoginPage } from './LoginPage'
 
-const PICKUP = { id: 'c1', label: 'Pickup', prompt: 'Continuez avec Pickup' }
+const ACME = { id: 'c1', label: 'Acme', prompt: 'Continuez avec Acme' }
 
 function setup(analyze: unknown, initial = '/login', signupOptions = { inscription: false, mot_de_passe_oublie: false }) {
   const calls: { path: string; body: string }[] = []
@@ -63,41 +63,41 @@ describe('LoginPage — connexion en deux temps (ticket 145b1414)', () => {
     const user = await typeEmail('jean@ailleurs.org')
     const password = await screen.findByLabelText('Mot de passe')
     expect(calls[0].body).toBe(JSON.stringify({ email: 'jean@ailleurs.org' }))
-    expect(screen.queryByText('Continuez avec Pickup')).not.toBeInTheDocument()
+    expect(screen.queryByText('Continuez avec Acme')).not.toBeInTheDocument()
     await user.type(password, 'mot-de-passe-solide')
     await user.click(screen.getByRole('button', { name: 'Se connecter' }))
     await waitFor(() => expect(calls.some((c) => c.path === '/api/login')).toBe(true))
   })
 
   it('domaine connu sans mot de passe : part vers le fournisseur avec login_hint et next', async () => {
-    const { assign } = setup({ next: 'oidc', connectors: [PICKUP] }, '/login?next=%2Fsources')
-    await typeEmail('jean@pickup-services.com')
+    const { assign } = setup({ next: 'oidc', connectors: [ACME] }, '/login?next=%2Fsources')
+    await typeEmail('jean@example.com')
     await waitFor(() =>
       expect(assign).toHaveBeenCalledWith(
-        '/auth/oidc/c1/login?login_hint=jean%40pickup-services.com&next=%2Fsources',
+        '/auth/oidc/c1/login?login_hint=jean%40example.com&next=%2Fsources',
       ),
     )
   })
 
   it('domaine connu avec mot de passe : formulaire puis phrases des connecteurs', async () => {
-    setup({ next: 'password_oidc', connectors: [PICKUP, { id: 'c2', label: 'Autre', prompt: '' }] })
-    await typeEmail('admin@pickup-services.com')
+    setup({ next: 'password_oidc', connectors: [ACME, { id: 'c2', label: 'Autre', prompt: '' }] })
+    await typeEmail('admin@example.com')
     expect(await screen.findByLabelText('Mot de passe')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Continuez avec Pickup' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Continuez avec Acme' })).toHaveAttribute(
       'href',
-      '/auth/oidc/c1/login?login_hint=admin%40pickup-services.com',
+      '/auth/oidc/c1/login?login_hint=admin%40example.com',
     )
     // Sans phrase saisie : la formule par défaut.
     expect(screen.getByRole('link', { name: 'Se connecter avec Autre' })).toBeInTheDocument()
   })
 
   it("plusieurs connecteurs pour le domaine : on choisit, on peut changer d'email", async () => {
-    setup({ next: 'oidc', connectors: [PICKUP, { id: 'c2', label: 'Autre', prompt: '' }] })
-    const user = await typeEmail('jean@pickup-services.com')
-    expect(await screen.findByRole('link', { name: 'Continuez avec Pickup' })).toBeInTheDocument()
+    setup({ next: 'oidc', connectors: [ACME, { id: 'c2', label: 'Autre', prompt: '' }] })
+    const user = await typeEmail('jean@example.com')
+    expect(await screen.findByRole('link', { name: 'Continuez avec Acme' })).toBeInTheDocument()
     expect(screen.queryByLabelText('Mot de passe')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: "Changer d'email" }))
-    expect(await screen.findByLabelText('Adresse email')).toHaveValue('jean@pickup-services.com')
+    expect(await screen.findByLabelText('Adresse email')).toHaveValue('jean@example.com')
   })
 
   it('domaine sans connecteur : sous le mot de passe, les connecteurs sans domaine (ticket 4cdd787d)', async () => {

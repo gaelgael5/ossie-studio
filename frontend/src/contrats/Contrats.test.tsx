@@ -119,14 +119,14 @@ const ANALYSIS_OK = {
   operations: 2,
 }
 
-const RAW_PICKUP = {
-  path: 'api/openapi_pickup_v0.3/contrat.full.openapi.yaml',
-  source: 'docs/specs/openapi_pickup_v0.3.yaml',
-  title: 'Pickup modules inbound events API',
+const RAW_ACME = {
+  path: 'api/openapi_acme_v0.3/contrat.full.openapi.yaml',
+  source: 'docs/specs/openapi_acme_v0.3.yaml',
+  title: 'Acme modules inbound events API',
   version: '0.3',
   operations: 4,
   format: 'openapi',
-  in_source: 'colis-21',
+  in_source: 'orders-21',
 }
 
 function setup(options: { capabilities?: string[]; at?: string; analysis?: Record<string, unknown>; shareable?: boolean } = {}) {
@@ -161,7 +161,7 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
         body = { ...summary(req.key, req.name, req.format), tags: [], tag_vocabulary: [], versions: [], document_list: [], state: 'created' }
       } else if (path.includes('/raw-explorer/search')) {
         const q = new URL(path, 'http://t').searchParams.get('q') ?? ''
-        body = { results: [], contracts: q.includes('pickup') ? [RAW_PICKUP] : [], tree_counts: {}, truncated: false, facets: { tags: [], visibilities: [], kinds: [], badges: [] } }
+        body = { results: [], contracts: q.includes('acme') ? [RAW_ACME] : [], tree_counts: {}, truncated: false, facets: { tags: [], visibilities: [], kinds: [], badges: [] } }
       } else if (path.startsWith(`${BASE}/exposer/nom-propose`)) body = { name: 'v0-3', format: 'openapi' }
       else if (path === `${BASE}/exposer` && method === 'POST') body = DETAIL
       else if (path === `${BASE}/CTR-COMMANDES/versions/analyser`) body = options.analysis ?? ANALYSIS_OK
@@ -378,8 +378,8 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Choisir dans les raws' }))
     const dialog = screen.getByRole('dialog', { name: 'Choisir un contrat dans les raws' })
     expect(within(dialog).getByRole('button', { name: 'Ajouter la version' })).toBeDisabled()
-    await userEvent.type(within(dialog).getByLabelText(/Rechercher par mots-clés/), 'pickup')
-    await userEvent.click(await within(dialog).findByRole('option', { name: /Pickup modules inbound events API · 0.3/ }))
+    await userEvent.type(within(dialog).getByLabelText(/Rechercher par mots-clés/), 'acme')
+    await userEvent.click(await within(dialog).findByRole('option', { name: /Acme modules inbound events API · 0.3/ }))
     const search = new URL(calls.find((c) => c.path.includes('/raw-explorer/search'))!.path, 'http://t')
     expect(search.searchParams.get('family')).toBe('openapi')
     expect(await within(dialog).findByDisplayValue('v0-3')).toBeInTheDocument()
@@ -391,8 +391,8 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
       name: '',
       create: false,
       version: 'v0-3',
-      source: 'colis-21',
-      path: 'docs/specs/openapi_pickup_v0.3.yaml',
+      source: 'orders-21',
+      path: 'docs/specs/openapi_acme_v0.3.yaml',
     })
   })
 

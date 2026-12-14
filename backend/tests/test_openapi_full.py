@@ -97,10 +97,10 @@ def test_un_seul_contrat_dans_le_dossier_prend_le_nom_en_dur() -> None:
 
 
 def test_plusieurs_contrats_dans_un_dossier_gardent_le_suffixe() -> None:
-    names = copy_names(["api/send-event/AMS.yaml", "api/send-event/PSSA.yaml", "openapi.json"])
+    names = copy_names(["api/send-event/ORDER.yaml", "api/send-event/STOCK.yaml", "openapi.json"])
     assert names == {
-        "api/send-event/AMS.yaml": f"api/send-event/AMS.{FULL_CONTRACT_NAME}",
-        "api/send-event/PSSA.yaml": f"api/send-event/PSSA.{FULL_CONTRACT_NAME}",
+        "api/send-event/ORDER.yaml": f"api/send-event/ORDER.{FULL_CONTRACT_NAME}",
+        "api/send-event/STOCK.yaml": f"api/send-event/STOCK.{FULL_CONTRACT_NAME}",
         "openapi.json": FULL_CONTRACT_NAME,
     }
 
@@ -156,8 +156,8 @@ async def test_collecte_copie_les_contrats_valides_tels_quels(
     collector, space, tmp_path, _ = setup
     await _base_branch(collector, space)
     files = {
-        "api/send-event/AMS.yaml": _CONTRAT_COMMANDES,
-        "api/send-event/PSSA.json": _CONTRAT_FACTURES,
+        "api/send-event/ORDER.yaml": _CONTRAT_COMMANDES,
+        "api/send-event/STOCK.json": _CONTRAT_FACTURES,
         "api/colis/colis.yaml": _CONTRAT_RICHE,
         "api/casse/broken.yaml": _MAL_FORME,
     }
@@ -166,10 +166,10 @@ async def test_collecte_copie_les_contrats_valides_tels_quels(
     raw = _raw(tmp_path, space)
     seul = raw / "contracts" / "api" / "colis" / FULL_CONTRACT_NAME
     assert seul.read_text(encoding="utf-8") == _CONTRAT_RICHE
-    ams = raw / "contracts" / "api" / "send-event" / f"AMS.{FULL_CONTRACT_NAME}"
-    pssa = raw / "contracts" / "api" / "send-event" / f"PSSA.{FULL_CONTRACT_NAME}"
-    assert ams.read_text(encoding="utf-8") == _CONTRAT_COMMANDES
-    assert pssa.read_text(encoding="utf-8") == _CONTRAT_FACTURES
+    order = raw / "contracts" / "api" / "send-event" / f"ORDER.{FULL_CONTRACT_NAME}"
+    stock = raw / "contracts" / "api" / "send-event" / f"STOCK.{FULL_CONTRACT_NAME}"
+    assert order.read_text(encoding="utf-8") == _CONTRAT_COMMANDES
+    assert stock.read_text(encoding="utf-8") == _CONTRAT_FACTURES
     # Contrat mal formé : aucune copie (son erreur reste signalée par la collecte).
     assert not (raw / "contracts" / "api" / "casse").exists()
     index = parse_contracts_index((raw / CONTRACTS_INDEX).read_text(encoding="utf-8"))
@@ -188,12 +188,12 @@ async def test_collecte_copie_les_contrats_valides_tels_quels(
     counts = subtree_file_counts(tree, FAMILY_OPENAPI)
     assert counts["api/colis"] == len(folder.objects) + 1
 
-    # Le contrat PSSA disparaît : sa copie aussi ; AMS, désormais seul dans son
+    # Le contrat STOCK disparaît : sa copie aussi ; ORDER, désormais seul dans son
     # dossier, prend le nom en dur (les noms se recalculent à chaque collecte).
-    (work / "api/send-event/PSSA.json").unlink()
+    (work / "api/send-event/STOCK.json").unlink()
     _push(work)
     await _collect(collector, space, url)
-    assert not pssa.exists() and not ams.exists()
+    assert not stock.exists() and not order.exists()
     assert (raw / "contracts" / "api" / "send-event" / FULL_CONTRACT_NAME).read_text(
         encoding="utf-8"
     ) == _CONTRAT_COMMANDES
@@ -324,7 +324,7 @@ components:
 def test_corps_et_reponse_en_ligne_deviennent_des_objets_consultables() -> None:
     doc = yaml.safe_load(
         """openapi: 3.0.3
-info: {title: AMS, version: '1.2'}
+info: {title: ORDER, version: '1.2'}
 paths:
   /event:
     post:

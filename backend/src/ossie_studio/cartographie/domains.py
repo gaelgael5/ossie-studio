@@ -16,7 +16,7 @@ libelle: Parcel
 description: Les flux du cycle de vie colis.
 membres:
 - type: carto_modele
-  id: ecosysteme-ams
+  id: ecosysteme-boutique
 - type: processus
   id: PRC-ANOMALIE
 ```

@@ -2338,7 +2338,7 @@ export const en = {
     loginRoutingHint:
       'People whose email belongs to these domains are sent straight to this provider as soon as they have typed their address. A connector with a domain never appears in the list of providers on the sign-in screen; without a domain, it does, with this phrase on its button.',
     emailDomainsLabel: 'Expected email domains',
-    emailDomainsHint: 'One or more, comma-separated (e.g. @acme-services.com). A domain can belong to one connector only.',
+    emailDomainsHint: 'One or more, comma-separated (e.g. @example.com). A domain can belong to one connector only.',
     loginPromptLabel: 'Phrase on the sign-in screen',
     loginRoutingSaved: 'Saved.',
     teamClaimLabel: 'Team claim path (e.g. department, groups)',
@@ -2690,7 +2690,7 @@ export const en = {
       display_name_required: 'The name is required.',
       api_user_required: 'The API user (or client ID) is required.',
       api_user_invalid: 'The API user (or client ID) must not contain “:”.',
-      email_domain_invalid: 'An email domain is not valid (e.g. @acme-services.com).',
+      email_domain_invalid: 'An email domain is not valid (e.g. @example.com).',
       login_prompt_too_long: 'The phrase is at most 120 characters.',
       classification_rule_id_reserved: 'Identifiers starting with “ossie-” are reserved for provided rules.',
       classification_rule_not_mapping: "The rule must describe an object.",

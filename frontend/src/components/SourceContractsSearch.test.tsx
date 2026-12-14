@@ -7,12 +7,12 @@ import { SourceContractsSearch, anyContractParserChosen, contractParserChosen } 
 
 function source(parsers?: string[]): SourceItem {
   return {
-    slug: 'colis-21',
+    slug: 'orders-21',
     ok: true,
-    label: 'colis 21',
+    label: 'orders 21',
     type: 'git',
     connection: { slug: 'forge', label: 'Forge' },
-    parameters: { repository: 'o/colis21', branch: 'main', ...(parsers ? { parsers } : {}) },
+    parameters: { repository: 'o/orders21', branch: 'main', ...(parsers ? { parsers } : {}) },
   } as unknown as SourceItem
 }
 
@@ -93,7 +93,7 @@ describe('SourceContractsSearch', () => {
     expect(screen.queryByText(/n’est choisi sur cette source/)).not.toBeInTheDocument()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Rechercher les contrats' }))
     expect(await screen.findByText('services/commandes/openapi.yaml')).toBeInTheDocument()
-    expect(calls[0]).toEqual({ method: 'POST', url: '/api/spaces/s1/branches/b1/sources/colis-21/openapi-search' })
+    expect(calls[0]).toEqual({ method: 'POST', url: '/api/spaces/s1/branches/b1/sources/orders-21/openapi-search' })
     expect(screen.getByText('API Commandes')).toBeInTheDocument()
     expect(screen.getByText('OpenAPI 3.0.3')).toBeInTheDocument()
     expect(screen.getByText('GraphQL')).toBeInTheDocument()

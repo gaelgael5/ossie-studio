@@ -232,8 +232,8 @@ function searchBody(u: URL) {
     }
   // Contrats complets : trouvés par chaque mot du texte dans leur nom d'origine ou leur titre.
   const words = q.split(/\s+/).filter(Boolean)
-  const haystack = `${PICKUP_CONTRACT.source} ${PICKUP_CONTRACT.title}`.toLowerCase()
-  const contracts = words.length && words.every((w) => haystack.includes(w)) ? [PICKUP_CONTRACT] : []
+  const haystack = `${ACME_CONTRACT.source} ${ACME_CONTRACT.title}`.toLowerCase()
+  const contracts = words.length && words.every((w) => haystack.includes(w)) ? [ACME_CONTRACT] : []
   return {
     results,
     contracts,
@@ -248,10 +248,10 @@ function searchBody(u: URL) {
   }
 }
 
-const PICKUP_CONTRACT = {
-  path: 'api/openapi_pickup_modules_ingress_v0.3.contrat.full.openapi.yaml',
-  source: 'docs/specs/openapi_pickup_modules_ingress_v0.3.yaml',
-  title: 'Pickup modules inbound events API',
+const ACME_CONTRACT = {
+  path: 'api/openapi_acme_modules_ingress_v0.3.contrat.full.openapi.yaml',
+  source: 'docs/specs/openapi_acme_modules_ingress_v0.3.yaml',
+  title: 'Acme modules inbound events API',
   version: '0.3',
   operations: 4,
   format: 'openapi',
@@ -582,13 +582,13 @@ describe('RawExplorer', () => {
     mockApi({ sources: [...SOURCES.sources, { ...SOURCES.sources[0], slug: 'crm', label: 'CRM' }] })
     const user = userEvent.setup()
     renderExplorer('/sources?tab=raw&source=app')
-    await user.type(await screen.findByLabelText('Rechercher un objet'), 'pickup ingress')
-    expect(await screen.findByText('Pickup modules inbound events API · 0.3')).toBeInTheDocument()
+    await user.type(await screen.findByLabelText('Rechercher un objet'), 'acme ingress')
+    expect(await screen.findByText('Acme modules inbound events API · 0.3')).toBeInTheDocument()
     expect(screen.getByText(/et 1 contrat\(s\) complet\(s\)/)).toBeInTheDocument()
-    await user.click(screen.getByText('Pickup modules inbound events API · 0.3'))
+    await user.click(screen.getByText('Acme modules inbound events API · 0.3'))
     const loc = screen.getByTestId('loc').textContent ?? ''
     expect(loc).toContain('source=crm')
-    expect(loc).toContain('open=api%2Fopenapi_pickup_modules_ingress_v0.3.contrat.full.openapi.yaml')
+    expect(loc).toContain('open=api%2Fopenapi_acme_modules_ingress_v0.3.contrat.full.openapi.yaml')
   })
 
   it('filtre par nature dans le dossier courant', async () => {

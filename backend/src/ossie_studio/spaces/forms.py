@@ -32,7 +32,7 @@ def _is_http_url(value: str) -> bool:
 
 
 def normalize_repo_url(raw: str) -> str:
-    """URL de dépôt sans identifiant intégré (`https://pickupsa@dev.azure.com/…`,
+    """URL de dépôt sans identifiant intégré (`https://acmecorp@dev.azure.com/…`,
     tel que copié depuis Azure) ni barre finale : le jeton de la connexion fait
     foi, et l'URL doit rester comparable à celle de la forge."""
     url = raw.strip().rstrip("/")

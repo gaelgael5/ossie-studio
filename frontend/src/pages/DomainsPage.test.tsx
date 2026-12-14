@@ -139,13 +139,13 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     expect(await screen.findByText(/Aucun domaine/)).toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '+ Nouveau domaine' }))
-    await user.type(screen.getByLabelText('Libellé'), 'Point relais PUDO')
-    expect(screen.getByLabelText('Slug')).toHaveValue('point-relais-pudo')
+    await user.type(screen.getByLabelText('Libellé'), 'Point relais SHOP')
+    expect(screen.getByLabelText('Slug')).toHaveValue('point-relais-shop')
     await user.click(screen.getByRole('button', { name: 'Créer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!)).toEqual({
-      name: 'point-relais-pudo',
-      label: 'Point relais PUDO',
+      name: 'point-relais-shop',
+      label: 'Point relais SHOP',
       description: '',
     })
     await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
@@ -169,14 +169,14 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     expect(screen.getByText('expedition', { selector: 'code' })).toBeInTheDocument()
     const label = screen.getByLabelText('Libellé')
     await user.clear(label)
-    await user.type(label, 'Pudo au colis')
+    await user.type(label, 'Shop au colis')
     const desc = screen.getByLabelText('Description')
     await user.clear(desc)
     await user.type(desc, 'Vue par le colis')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'PATCH')!.body!)).toEqual({
-      label: 'Pudo au colis',
+      label: 'Shop au colis',
       description: 'Vue par le colis',
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())

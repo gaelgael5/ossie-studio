@@ -6,12 +6,12 @@ import type { SourceItem } from '../apiClient'
 import { SourceExclusions } from './SourceExclusions'
 
 const SOURCE = {
-  slug: 'colis-21',
+  slug: 'orders-21',
   ok: true,
-  label: 'colis 21',
+  label: 'orders 21',
   type: 'git',
   connection: { slug: 'forge', label: 'Forge' },
-  parameters: { repository: 'o/colis21', branch: 'main', parsers: ['csharp'], exclusions: ['tests', 'tools'] },
+  parameters: { repository: 'o/orders21', branch: 'main', parsers: ['csharp'], exclusions: ['tests', 'tools'] },
 } as unknown as SourceItem
 
 function setup(onRecollect = vi.fn()) {
@@ -48,7 +48,7 @@ describe('SourceExclusions', () => {
       await screen.findByText('Exclusion de « tests » retirée : ses objets reviendront à la prochaine collecte.'),
     ).toBeInTheDocument()
     const put = calls.find((c) => c.method === 'PUT')!
-    expect(put.url).toBe('/api/spaces/s1/branches/b1/sources/colis-21')
+    expect(put.url).toBe('/api/spaces/s1/branches/b1/sources/orders-21')
     expect(JSON.parse(put.body!).parameters.exclusions).toEqual(['tools'])
     await user.click(screen.getByRole('button', { name: 'Relancer la collecte' }))
     expect(onRecollect).toHaveBeenCalled()

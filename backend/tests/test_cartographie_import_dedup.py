@@ -68,18 +68,18 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
             "title: Flux\nx-archimate: Flow\ntype: object\nproperties:\n  code:\n    type: string\n"
         ),
         "cartographie/objets/flux/cr2-3751.yaml": _flux(
-            "CR2-3751", "SAGE", "CRM", "Paiements", "PARCEL21"
+            "CR2-3751", "SAGE", "CRM", "Paiements", "PAYOUT"
         ),
         # Deux flux existants déjà en double (critère 5).
-        "cartographie/objets/flux/cr2-5000.yaml": _flux("CR2-5000", "PAIE", "PARCEL21", "A"),
-        "cartographie/objets/flux/cr2-5001.yaml": _flux("CR2-5001", "PAIE", "PARCEL21", "B"),
+        "cartographie/objets/flux/cr2-5000.yaml": _flux("CR2-5000", "PAIE", "PAYOUT", "A"),
+        "cartographie/objets/flux/cr2-5001.yaml": _flux("CR2-5001", "PAIE", "PAYOUT", "B"),
         # Un flux sans code (critère 8).
         "cartographie/objets/flux/cr2-4000.yaml": _flux("CR2-4000", "CRM", "PAIE", "Batch"),
         "cartographie/regles/standard.rules.yaml": "lang: fr\n",
         "cartographie/modeles/paiements.modele.yaml": MODEL,
         "cartographie/modeles/paiements.graphique.yaml": GRAPHIC,
     }
-    for key in ("SAGE", "CRM", "PARCEL21", "PAIE"):
+    for key in ("SAGE", "CRM", "PAYOUT", "PAIE"):
         files[f"cartographie/objets/application/{key.lower()}.yaml"] = (
             f"cle: {key}\ntype: application\nnom: {key}\n"
         )
@@ -238,7 +238,7 @@ async def test_l_objet_designe_n_est_pas_supprime_par_le_meme_import(space: ApiS
 async def test_meme_cle_et_memes_bouts_mis_a_jour(space: ApiSpace) -> None:
     """Critère 3 : comme aujourd'hui."""
     await _set(space, SOURCE_CIBLE)
-    report = await _trial(space, _csv("CR2-3751;Paiements v2;SAGE;CRM;PARCEL21"))
+    report = await _trial(space, _csv("CR2-3751;Paiements v2;SAGE;CRM;PAYOUT"))
     assert (report["modified"], report["errors"]) == (1, 0)
     done = await space.client.post(_url(space, "/fichier/import"))
     assert done.status_code == 200, done.text
@@ -252,7 +252,7 @@ async def test_meme_cle_et_memes_bouts_mis_a_jour(space: ApiSpace) -> None:
 async def test_deux_lignes_memes_bouts_en_erreur_toutes_deux(space: ApiSpace) -> None:
     """Critère 4."""
     await _set(space, SOURCE_CIBLE)
-    report = await _trial(space, _csv("CR2-7001;Un;PARCEL21;CRM;", "CR2-7002;Deux;PARCEL21;CRM;"))
+    report = await _trial(space, _csv("CR2-7001;Un;PAYOUT;CRM;", "CR2-7002;Deux;PAYOUT;CRM;"))
     assert (report["new"], report["errors"]) == (0, 2)
     by_key = {e["key"]: e for e in report["error_details"]}
     assert set(by_key) == {"CR2-7001", "CR2-7002"}
@@ -265,7 +265,7 @@ async def test_ligne_qui_retrouve_deux_flux_puis_supprimer_l_un(space: ApiSpace)
     """Critère 5 : sa clé retrouve CR2-5000, l'identifiant aussi CR2-5001 ; l'erreur les
     liste tous deux. Supprimer CR2-5001 (la suppression de la fiche), relancer : passe."""
     await _set(space, SOURCE_CIBLE)
-    content = _csv("CR2-5000;A;PAIE;PARCEL21;")
+    content = _csv("CR2-5000;A;PAIE;PAYOUT;")
     report = await _trial(space, content)
     [error] = report["error_details"]
     assert error["code"] == "import_dedup_several"
@@ -295,10 +295,10 @@ async def test_supprimer_un_flux_dessine_dans_un_modele_est_refuse(space: ApiSpa
 
 
 async def test_comparaison_exacte(space: ApiSpace) -> None:
-    """Critère 7 : `Parcel21` ne retrouve pas le `PARCEL21` de CR2-3751 ; `PARCEL21`, si."""
+    """Critère 7 : `Payout` ne retrouve pas le `PAYOUT` de CR2-3751 ; `PAYOUT`, si."""
     await _set(space, {"name": "code", "fields": ["code"]})
     report = await _trial(
-        space, _csv("CR2-8000;Casse;PAIE;SAGE;Parcel21", "CR2-8001;Exact;PAIE;CRM;PARCEL21")
+        space, _csv("CR2-8000;Casse;PAIE;SAGE;Payout", "CR2-8001;Exact;PAIE;CRM;PAYOUT")
     )
     assert (report["new"], report["errors"]) == (1, 1)
     [error] = report["error_details"]
@@ -318,7 +318,7 @@ async def test_identifiant_dont_un_champ_est_vide_ne_s_applique_pas(space: ApiSp
 
 async def test_sans_identifiant_resultat_inchange(app: FastAPI, space: ApiSpace) -> None:
     """Critère 9 : sans identifiant, compte rendu et déclaration à l'octet près."""
-    content = _csv("CR2-9999;Nouveau;SAGE;CRM;", "CR2-7001;Un;PARCEL21;CRM;")
+    content = _csv("CR2-9999;Nouveau;SAGE;CRM;", "CR2-7001;Un;PAYOUT;CRM;")
     before = await _trial(space, content)
     before_text = await _declaration(app, space)
     assert (before["new"], before["errors"]) == (2, 0)

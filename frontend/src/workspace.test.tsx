@@ -34,7 +34,7 @@ describe('WorkspaceProvider', () => {
           body = {
             spaces: [
               { id: 's1', name: 'Un', slug: 'un' },
-              { id: 's2', name: 'Carto pickup', slug: 'carto-pickup' },
+              { id: 's2', name: 'Carto acme', slug: 'carto-acme' },
             ],
           }
         else if (url.startsWith('/api/spaces/')) body = { branches: [], viewed_branch_id: null }
@@ -43,7 +43,7 @@ describe('WorkspaceProvider', () => {
     )
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MemoryRouter initialEntries={['/themes/perimetre?espace=carto-pickup&x=1']}>
+        <MemoryRouter initialEntries={['/themes/perimetre?espace=carto-acme&x=1']}>
           <WorkspaceProvider>
             <Probe />
           </WorkspaceProvider>

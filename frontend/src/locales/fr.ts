@@ -2342,7 +2342,7 @@ export const fr = {
     loginRoutingHint:
       "Les personnes dont l'email appartient à ces domaines sont envoyées directement vers ce fournisseur dès qu'elles ont saisi leur adresse. Un connecteur qui a un domaine n'apparaît jamais dans la liste des fournisseurs de l'écran de connexion ; sans domaine, il y figure, avec cette phrase sur son bouton.",
     emailDomainsLabel: "Domaines d'email attendus",
-    emailDomainsHint: 'Un ou plusieurs, séparés par des virgules (ex. @acme-services.com). Un domaine ne peut être rattaché qu’à un seul connecteur.',
+    emailDomainsHint: 'Un ou plusieurs, séparés par des virgules (ex. @example.com). Un domaine ne peut être rattaché qu’à un seul connecteur.',
     loginPromptLabel: 'Phrase sur l’écran de connexion',
     loginRoutingSaved: 'Enregistré.',
     teamClaimLabel: 'Chemin du claim de l’équipe (ex. department, groups)',
@@ -2694,7 +2694,7 @@ export const fr = {
       display_name_required: 'Le nom est obligatoire.',
       api_user_required: 'L’utilisateur d’API (ou l’identifiant du client) est obligatoire.',
       api_user_invalid: 'L’utilisateur d’API (ou l’identifiant du client) ne contient pas de « : ».',
-      email_domain_invalid: "Un domaine d'email n'est pas valide (ex. @acme-services.com).",
+      email_domain_invalid: "Un domaine d'email n'est pas valide (ex. @example.com).",
       login_prompt_too_long: 'La phrase ne dépasse pas 120 caractères.',
       classification_rule_id_reserved: 'Les identifiants commençant par « ossie- » sont réservés aux règles fournies.',
       classification_rule_not_mapping: "La règle doit décrire un objet.",

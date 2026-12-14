@@ -456,10 +456,10 @@ async def test_espace_par_son_slug_et_branche_de_base_par_defaut(
 async def test_espace_introuvable_le_refus_donne_les_espaces(app: FastAPI, space: ApiSpace) -> None:
     await _slug(app, space, "modele")
     body = await _refusal_body(
-        app, KEY, "list_documents", {"space": "carto-pickup", "document_type": "source"}
+        app, KEY, "list_documents", {"space": "carto-acme", "document_type": "source"}
     )
     assert body["error"] == "space_not_found"
-    assert body["space"] == "carto-pickup" and body["spaces"] == ["modele"]
+    assert body["space"] == "carto-acme" and body["spaces"] == ["modele"]
     # Un identifiant qui n'est celui d'aucun espace : pareil.
     assert await _refusal(
         app, KEY, "list_documents", {"space": str(uuid.uuid4()), "document_type": "source"}

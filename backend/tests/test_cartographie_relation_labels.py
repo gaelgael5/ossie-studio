@@ -202,7 +202,7 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     assert detail.json()["labels"] == saved.json()["labels"]
     assert "x-etiquettes" not in detail.json()["document"]
     drop = await api_space.client.get(
-        f"{base}/modeles/boutique-applicatif/pose/flux/REL-PUDO-PARCEL"
+        f"{base}/modeles/boutique-applicatif/pose/flux/REL-SHOP-PAYOUT"
     )
     assert drop.status_code == 200, drop.text
     assert drop.json()["schemaType"]["data"]["x-etiquettes"] == saved.json()["labels"]

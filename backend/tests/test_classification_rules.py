@@ -402,7 +402,7 @@ RGPD = Scheme(
         ("FirstName", "string", True),
         ("Name", "string", False),
         ("ZipCode", "string", True),
-        ("CarrierPudoZipCode", "string", False),
+        ("CarrierShopZipCode", "string", False),
         ("SiteInternationalId", "string", False),
         ("IdCardNumber", "string", True),
         ("HasGeographicCoordinates", "boolean", False),
@@ -411,10 +411,10 @@ RGPD = Scheme(
         ("login", "string", True),
     ],
 )
-def test_jeu_rgpd_sur_les_noms_de_colis_21(
+def test_jeu_rgpd_sur_les_noms_d_une_source_reelle(
     tmp_path: Path, name: str, kind: str, classified: bool
 ) -> None:
-    """Noms relevés sur colis 21, dont les faux positifs écartés au réglage."""
+    """Noms relevés sur une source réelle, dont les faux positifs écartés au réglage."""
     from ossie_studio.governance.builtin_classification_rules import (
         builtin_classification_rules,
     )

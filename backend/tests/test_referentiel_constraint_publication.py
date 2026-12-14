@@ -311,7 +311,7 @@ async def test_fichier_modifie_a_la_main_publication_refusee(space: ApiSpace) ->
     """Critère 1, de bout en bout : le fichier de Clients vient de Git avec `Express` ; la
     personne modifie autre chose, la publication est refusée."""
     forge_edit(space, {CLIENTS_VALUES_PATH: json.dumps(WITH_EXPRESS)})
-    await _save(space, "prestations", [*PRESTATIONS_VALUES, {"code": "Pickup"}])
+    await _save(space, "prestations", [*PRESTATIONS_VALUES, {"code": "Collect"}])
     [entry] = await _entries(space)
     assert (entry["path"], entry["level"], entry["blocking"]) == (
         CLIENTS_VALUES_PATH,

@@ -28,13 +28,13 @@ function op(path: string, body: string | null, response: string | null): RawCont
 
 const VIEW: NonNullable<RawContractDetail['readable']> = {
   openapi: '3.0.3', title: 'API', version: '0.1', description: '', servers: [],
-  operations: [op('/anomaly', 'AnomalyEvent', 'ApiResponse'), op('/esd', 'EsdEvent', null)],
-  objects: [{ name: 'AnomalyEvent', file: '' }, { name: 'Parcel', file: '' }, { name: 'ApiResponse', file: '' }, { name: 'EsdEvent', file: '' }],
+  operations: [op('/anomaly', 'AnomalyEvent', 'ApiResponse'), op('/expedition', 'ExpeditionEvent', null)],
+  objects: [{ name: 'AnomalyEvent', file: '' }, { name: 'Parcel', file: '' }, { name: 'ApiResponse', file: '' }, { name: 'ExpeditionEvent', file: '' }],
   schemas: {
     AnomalyEvent: obj('AnomalyEvent', [['uniqueId', null], ['parcel', ref('Parcel')], ['status', null]]),
     Parcel: obj('Parcel', [['parcelNumber', null], ['clientCarrier', null]]),
     ApiResponse: obj('ApiResponse', []),
-    EsdEvent: obj('EsdEvent', [['collectPoint', null]]),
+    ExpeditionEvent: obj('ExpeditionEvent', [['collectPoint', null]]),
   },
 }
 
@@ -68,8 +68,8 @@ describe('Filtre dans la lecture facile', () => {
   it('objet d’une autre action : l’action s’ouvre', async () => {
     render(<ContractReadableView view={VIEW} onOpenObject={vi.fn()} />)
     await userEvent.type(screen.getByLabelText('Filtrer les propriétés'), 'collect')
-    expect(screen.getByRole('button', { name: /\/esd/, pressed: true })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /\/expedition/, pressed: true })).toBeInTheDocument()
     const panel = screen.getByRole('complementary', { name: /propriétés/i })
-    expect(within(panel).getByRole('heading', { name: 'EsdEvent' })).toBeInTheDocument()
+    expect(within(panel).getByRole('heading', { name: 'ExpeditionEvent' })).toBeInTheDocument()
   })
 })

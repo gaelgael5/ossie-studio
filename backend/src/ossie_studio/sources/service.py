@@ -319,7 +319,7 @@ async def delete_source(
 #
 # Avant le ticket 74367161, supprimer une source gardait ses assets : des dossiers
 # `sources/<slug>/` sans manifeste, avec seulement `assets/`. Gael en a deux
-# (`snowflake-pickup`) et aucun geste pour les retirer. Seul ce cas est visé : un
+# (une source Snowflake supprimée) et aucun geste pour les retirer. Seul ce cas est visé : un
 # asset dont le raw manque sous une source qui existe encore n'est pas orphelin de sa
 # source et peut retrouver son raw à la recollecte.
 

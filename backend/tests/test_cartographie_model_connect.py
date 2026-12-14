@@ -34,22 +34,22 @@ def _object(
     return f"cartographie/objets/{type_slug}/{key.lower()}.yaml", text
 
 
-# AMS PUDO et Parcel21 (les objets de l'exemple de Gael) communiquent deux fois ; Parcel21
-# et le Transporteur une fois ; le Transporteur sert AMS PUDO.
+# E-SHOP et Payout (renommés d'après l'exemple de Gael) communiquent deux fois ; Payout
+# et le Transporteur une fois ; le Transporteur sert E-SHOP.
 FILES: dict[str, str] = dict(
     [
         _type("application", "Application", "ApplicationComponent"),
         _type("flux", "Flux", "Flow"),
         _type("service", "Service", "Serving"),
-        _object("application", "APP-AMS-PUDO", "AMS PUDO"),
-        _object("application", "APP-PARCEL21", "Parcel21"),
+        _object("application", "APP-E-SHOP", "E-SHOP"),
+        _object("application", "APP-PAYOUT", "Payout"),
         _object("application", "APP-TRANSPORTEUR", "Transporteur"),
-        _object("flux", "REL-PUDO-PARCEL", "Communique les colis", "APP-AMS-PUDO", "APP-PARCEL21"),
-        _object("flux", "REL-PARCEL-PUDO", "Renvoie les statuts", "APP-PARCEL21", "APP-AMS-PUDO"),
+        _object("flux", "REL-SHOP-PAYOUT", "Communique les colis", "APP-E-SHOP", "APP-PAYOUT"),
+        _object("flux", "REL-PAYOUT-SHOP", "Renvoie les statuts", "APP-PAYOUT", "APP-E-SHOP"),
         _object(
-            "flux", "REL-PARCEL-TRANS", "Remet au transporteur", "APP-PARCEL21", "APP-TRANSPORTEUR"
+            "flux", "REL-PAYOUT-TRANS", "Remet au transporteur", "APP-PAYOUT", "APP-TRANSPORTEUR"
         ),
-        _object("service", "REL-TRANS-PUDO", "Sert", "APP-TRANSPORTEUR", "APP-AMS-PUDO"),
+        _object("service", "REL-TRANS-SHOP", "Sert", "APP-TRANSPORTEUR", "APP-E-SHOP"),
         (
             "cartographie/regles/standard.rules.yaml",
             "lang: fr\nrelationships:\n- type: flux\n  name: $.nom\n",
@@ -79,10 +79,10 @@ def _relations(groups: list[dict[str, Any]]) -> list[str]:
 def test_seulement_les_relations_entre_les_elements_du_modele(
     carto: tuple[Path, Cartographie],
 ) -> None:
-    """Critère 1 : AMS PUDO et Parcel21 posés : seules leurs deux relations."""
+    """Critère 1 : E-SHOP et Payout posés : seules leurs deux relations."""
     _root, space = carto
-    groups = toolbox(space, elements=["APP-AMS-PUDO", "APP-PARCEL21"])
-    assert sorted(_relations(groups)) == ["flux/REL-PARCEL-PUDO", "flux/REL-PUDO-PARCEL"]
+    groups = toolbox(space, elements=["APP-E-SHOP", "APP-PAYOUT"])
+    assert sorted(_relations(groups)) == ["flux/REL-PAYOUT-SHOP", "flux/REL-SHOP-PAYOUT"]
     # Les objets restent tous proposés (on pose ce qu'on veut).
     apps = next(g for g in groups if g["id"] == "application")
     # L'élément générique du type en tête (ticket 4a43e2d2), puis ses objets.
@@ -95,24 +95,22 @@ def test_un_troisieme_objet_ajoute_ses_relations_un_objet_retire_les_siennes(
 ) -> None:
     """Critères 2 et 3, avec des identifiants `type/CLÉ` comme des clés seules."""
     _root, space = carto
-    three = toolbox(
-        space, elements=["APP-AMS-PUDO", "application/APP-PARCEL21", "APP-TRANSPORTEUR"]
-    )
+    three = toolbox(space, elements=["APP-E-SHOP", "application/APP-PAYOUT", "APP-TRANSPORTEUR"])
     assert sorted(_relations(three)) == [
-        "flux/REL-PARCEL-PUDO",
-        "flux/REL-PARCEL-TRANS",
-        "flux/REL-PUDO-PARCEL",
-        "service/REL-TRANS-PUDO",
+        "flux/REL-PAYOUT-SHOP",
+        "flux/REL-PAYOUT-TRANS",
+        "flux/REL-SHOP-PAYOUT",
+        "service/REL-TRANS-SHOP",
     ]
-    two = toolbox(space, elements=["APP-PARCEL21", "APP-TRANSPORTEUR"])
-    assert _relations(two) == ["flux/REL-PARCEL-TRANS"]
+    two = toolbox(space, elements=["APP-PAYOUT", "APP-TRANSPORTEUR"])
+    assert _relations(two) == ["flux/REL-PAYOUT-TRANS"]
 
 
 def test_les_relations_deja_posees_et_le_diagramme_vide(carto: tuple[Path, Cartographie]) -> None:
     """Une relation déjà posée dans la vue n'est plus proposée ; sans élément, pas de groupe."""
     _root, space = carto
-    groups = toolbox(space, elements=["APP-AMS-PUDO", "APP-PARCEL21"], placed=["REL-PUDO-PARCEL"])
-    assert _relations(groups) == ["flux/REL-PARCEL-PUDO"]
+    groups = toolbox(space, elements=["APP-E-SHOP", "APP-PAYOUT"], placed=["REL-SHOP-PAYOUT"])
+    assert _relations(groups) == ["flux/REL-PAYOUT-SHOP"]
     assert all(g["id"] != "relations" for g in toolbox(space))
 
 
@@ -120,7 +118,7 @@ def test_moins_de_deux_objets_poses_aucune_relation(carto: tuple[Path, Cartograp
     """Gael (30/11) : « moins de deux objets la liste des relations est vide », même
     écrit de deux façons (`type/CLÉ` et clé seule) pour le même objet."""
     _root, space = carto
-    for elements in (["APP-AMS-PUDO"], ["APP-AMS-PUDO", "application/APP-AMS-PUDO"]):
+    for elements in (["APP-E-SHOP"], ["APP-E-SHOP", "application/APP-E-SHOP"]):
         assert all(g["id"] != "relations" for g in toolbox(space, elements=elements))
 
 
@@ -136,29 +134,29 @@ def test_relier_propose_les_relations_existantes_dans_le_sens_tire(
     tel que le reçoit le composant (extrémités en clé seule) ; rien n'est écrit."""
     root, space = carto
     read = read_diagram(root, "boutique-applicatif", space)
-    choices = connect_choices(read, space, "APP-AMS-PUDO", "application/APP-PARCEL21")
+    choices = connect_choices(read, space, "APP-E-SHOP", "application/APP-PAYOUT")
     assert (choices["source"]["ref"], choices["cible"]["nom"]) == (
-        "application/APP-AMS-PUDO",
-        "Parcel21",
+        "application/APP-E-SHOP",
+        "Payout",
     )
-    assert [(e["cle"], e["sens"]) for e in choices["existantes"]] == [("REL-PUDO-PARCEL", "direct")]
+    assert [(e["cle"], e["sens"]) for e in choices["existantes"]] == [("REL-SHOP-PAYOUT", "direct")]
     # Tirée dans l'autre sens, seule l'autre relation est proposée.
-    back = connect_choices(read, space, "APP-PARCEL21", "APP-AMS-PUDO")
-    assert [e["cle"] for e in back["existantes"]] == ["REL-PARCEL-PUDO"]
+    back = connect_choices(read, space, "APP-PAYOUT", "APP-E-SHOP")
+    assert [e["cle"] for e in back["existantes"]] == ["REL-PAYOUT-SHOP"]
     assert back["existantes"][0]["objet"] == {
-        "chemin": "cartographie/objets/flux/rel-parcel-pudo.yaml",
+        "chemin": "cartographie/objets/flux/rel-payout-shop.yaml",
         "data": {
-            "cle": "REL-PARCEL-PUDO",
+            "cle": "REL-PAYOUT-SHOP",
             "type": "flux",
             "nom": "Renvoie les statuts",
-            "source": "APP-PARCEL21",
-            "cible": "APP-AMS-PUDO",
+            "source": "APP-PAYOUT",
+            "cible": "APP-E-SHOP",
         },
     }
     # Les types en jeu : schémas, règle propre du flux, clés prises (clé d'une nouvelle).
     assert {s["chemin"] for s in choices["schemasType"]} >= {"cartographie/types/flux.schema.yaml"}
     assert [b["type"] for b in choices["regles"]] == ["flux"]
-    assert choices["cles"]["flux"] == ["REL-PARCEL-PUDO", "REL-PARCEL-TRANS", "REL-PUDO-PARCEL"]
+    assert choices["cles"]["flux"] == ["REL-PAYOUT-SHOP", "REL-PAYOUT-TRANS", "REL-SHOP-PAYOUT"]
 
 
 def test_relier_deux_objets_sans_relation_et_un_objet_inconnu(
@@ -166,10 +164,10 @@ def test_relier_deux_objets_sans_relation_et_un_objet_inconnu(
 ) -> None:
     root, space = carto
     read = read_diagram(root, "boutique-applicatif", space)
-    choices = connect_choices(read, space, "APP-AMS-PUDO", "APP-AMS-PUDO")
+    choices = connect_choices(read, space, "APP-E-SHOP", "APP-E-SHOP")
     assert choices["existantes"] == []
     with pytest.raises(Exception) as refused:
-        connect_choices(read, space, "APP-AMS-PUDO", "APP-ABSENT")
+        connect_choices(read, space, "APP-E-SHOP", "APP-ABSENT")
     assert getattr(refused.value, "code", "") == "object_not_found"
 
 
@@ -184,19 +182,19 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     base = f"{api_space.base}/cartographie/modeles/boutique-applicatif"
     tools = await api_space.client.get(
         f"{base}/outils",
-        params={"elements": ["APP-AMS-PUDO", "APP-PARCEL21"], "posees": ["REL-PUDO-PARCEL"]},
+        params={"elements": ["APP-E-SHOP", "APP-PAYOUT"], "posees": ["REL-SHOP-PAYOUT"]},
     )
     assert tools.status_code == 200, tools.text
-    assert _relations(tools.json()["groupes"]) == ["flux/REL-PARCEL-PUDO"]
+    assert _relations(tools.json()["groupes"]) == ["flux/REL-PAYOUT-SHOP"]
     empty = await api_space.client.get(f"{base}/outils")
     assert _relations(empty.json()["groupes"]) == []
     connect = await api_space.client.get(
-        f"{base}/relier", params={"source": "APP-AMS-PUDO", "cible": "APP-PARCEL21"}
+        f"{base}/relier", params={"source": "APP-E-SHOP", "cible": "APP-PAYOUT"}
     )
     assert connect.status_code == 200, connect.text
-    assert [e["cle"] for e in connect.json()["existantes"]] == ["REL-PUDO-PARCEL"]
+    assert [e["cle"] for e in connect.json()["existantes"]] == ["REL-SHOP-PAYOUT"]
     absent = await api_space.client.get(
-        f"{base}/relier", params={"source": "APP-AMS-PUDO", "cible": "APP-ABSENT"}
+        f"{base}/relier", params={"source": "APP-E-SHOP", "cible": "APP-ABSENT"}
     )
     assert (absent.status_code, absent.json()["error"]) == (404, "carto_object_not_found")
 
@@ -221,7 +219,7 @@ async def test_relier_rend_les_types_permis_et_ne_relit_pas_la_cartographie(
 
     monkeypatch.setattr(cartographie_models, "read_cartographie", counting)
     base = f"{api_space.base}/cartographie/modeles/boutique-applicatif"
-    params = {"source": "APP-AMS-PUDO", "cible": "APP-TRANSPORTEUR"}
+    params = {"source": "APP-E-SHOP", "cible": "APP-TRANSPORTEUR"}
     first = await api_space.client.get(f"{base}/relier", params=params)
     assert first.status_code == 200, first.text
     permises = first.json()["permises"]
@@ -230,7 +228,7 @@ async def test_relier_rend_les_types_permis_et_ne_relit_pas_la_cartographie(
     assert {"flux", "service"} <= set(by_slug)
     assert by_slug["flux"]["type_schema"]["title"] == "Flux"
     again = await api_space.client.get(f"{base}/relier", params=params)
-    tools = await api_space.client.get(f"{base}/outils", params={"elements": ["APP-AMS-PUDO"]})
+    tools = await api_space.client.get(f"{base}/outils", params={"elements": ["APP-E-SHOP"]})
     assert (again.json(), tools.status_code) == (first.json(), 200)
     assert len(reads) == 1
 

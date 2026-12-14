@@ -12,8 +12,8 @@ vi.mock('./urbanArchimate', async (importOriginal) => ({
   loadUrbanArchimate: () => Promise.resolve(),
 }))
 
-// urban-archimate 0.2.0 : la vue VUE-1 porte déjà REL-PUDO-PARCEL ; une relation nouvelle
-// (REL-PUDO-PARCEL-2) attend l'enregistrement.
+// urban-archimate 0.2.0 : la vue VUE-1 porte déjà REL-SHOP-PAYOUT ; une relation nouvelle
+// (REL-SHOP-PAYOUT-2) attend l'enregistrement.
 class FakeArchimate extends HTMLElement {
   static last: FakeArchimate | null = null
   delegates: ArchimateDelegates = {}
@@ -31,12 +31,12 @@ class FakeArchimate extends HTMLElement {
     return {
       modele: {
         id: 'MOD-FLUX',
-        elements: ['APP-AMS-PUDO', 'APP-PARCEL21'],
-        relationships: ['REL-PUDO-PARCEL'],
-        vues: [{ id: 'VUE-1', connexions: [{ id: 'C1', relationship: 'REL-PUDO-PARCEL', de: 'N1', vers: 'N2' }] }],
+        elements: ['APP-E-SHOP', 'APP-PAYOUT'],
+        relationships: ['REL-SHOP-PAYOUT'],
+        vues: [{ id: 'VUE-1', connexions: [{ id: 'C1', relationship: 'REL-SHOP-PAYOUT', de: 'N1', vers: 'N2' }] }],
       },
       graphique: {},
-      nouvellesRelations: [{ cle: 'REL-PUDO-PARCEL-2', type: 'flux', source: 'APP-AMS-PUDO', cible: 'APP-PARCEL21' }],
+      nouvellesRelations: [{ cle: 'REL-SHOP-PAYOUT-2', type: 'flux', source: 'APP-E-SHOP', cible: 'APP-PAYOUT' }],
     }
   }
 }
@@ -51,9 +51,9 @@ const HYDRATED = {
   regles: { chemin: 'r', data: {} },
   graphique: { chemin: 'g', data: {} },
   documents: [
-    { chemin: 'a', data: { cle: 'APP-AMS-PUDO', type: 'application', nom: 'AMS PUDO' } },
-    { chemin: 'b', data: { cle: 'APP-PARCEL21', type: 'application', nom: 'Parcel21' } },
-    { chemin: 'c', data: { cle: 'REL-PUDO-PARCEL', type: 'flux', nom: 'Communique les colis', source: 'APP-AMS-PUDO', cible: 'APP-PARCEL21' } },
+    { chemin: 'a', data: { cle: 'APP-E-SHOP', type: 'application', nom: 'E-SHOP' } },
+    { chemin: 'b', data: { cle: 'APP-PAYOUT', type: 'application', nom: 'Payout' } },
+    { chemin: 'c', data: { cle: 'REL-SHOP-PAYOUT', type: 'flux', nom: 'Communique les colis', source: 'APP-E-SHOP', cible: 'APP-PAYOUT' } },
   ],
   vues: [{ id: 'VUE-1' }],
 }
@@ -64,23 +64,23 @@ const SUMMARY = {
 }
 const FLUX_SCHEMA = { chemin: 'cartographie/types/flux.schema.yaml', data: { title: 'Flux', 'x-archimate': 'Flow', type: 'object' } }
 const CONNECT = {
-  source: { ref: 'application/APP-AMS-PUDO', cle: 'APP-AMS-PUDO', nom: 'AMS PUDO', type_title: 'Application', archimate: 'ApplicationComponent' },
-  cible: { ref: 'application/APP-PARCEL21', cle: 'APP-PARCEL21', nom: 'Parcel21', type_title: 'Application', archimate: 'ApplicationComponent' },
+  source: { ref: 'application/APP-E-SHOP', cle: 'APP-E-SHOP', nom: 'E-SHOP', type_title: 'Application', archimate: 'ApplicationComponent' },
+  cible: { ref: 'application/APP-PAYOUT', cle: 'APP-PAYOUT', nom: 'Payout', type_title: 'Application', archimate: 'ApplicationComponent' },
   existantes: [
     {
-      ref: 'flux/REL-PARCEL-PUDO', cle: 'REL-PARCEL-PUDO', nom: 'Renvoie les statuts', type: 'flux', type_title: 'Flux',
+      ref: 'flux/REL-PAYOUT-SHOP', cle: 'REL-PAYOUT-SHOP', nom: 'Renvoie les statuts', type: 'flux', type_title: 'Flux',
       archimate: 'Flow', sens: 'inverse',
-      objet: { chemin: 'cartographie/objets/flux/rel-parcel-pudo.yaml', data: { cle: 'REL-PARCEL-PUDO', type: 'flux', nom: 'Renvoie les statuts', source: 'APP-PARCEL21', cible: 'APP-AMS-PUDO' } },
+      objet: { chemin: 'cartographie/objets/flux/rel-payout-shop.yaml', data: { cle: 'REL-PAYOUT-SHOP', type: 'flux', nom: 'Renvoie les statuts', source: 'APP-PAYOUT', cible: 'APP-E-SHOP' } },
     },
     {
-      ref: 'flux/REL-PUDO-PARCEL', cle: 'REL-PUDO-PARCEL', nom: 'Communique les colis', type: 'flux', type_title: 'Flux',
+      ref: 'flux/REL-SHOP-PAYOUT', cle: 'REL-SHOP-PAYOUT', nom: 'Communique les colis', type: 'flux', type_title: 'Flux',
       archimate: 'Flow', sens: 'direct',
-      objet: { chemin: 'cartographie/objets/flux/rel-pudo-parcel.yaml', data: { cle: 'REL-PUDO-PARCEL', type: 'flux', nom: 'Communique les colis', source: 'APP-AMS-PUDO', cible: 'APP-PARCEL21' } },
+      objet: { chemin: 'cartographie/objets/flux/rel-shop-payout.yaml', data: { cle: 'REL-SHOP-PAYOUT', type: 'flux', nom: 'Communique les colis', source: 'APP-E-SHOP', cible: 'APP-PAYOUT' } },
     },
   ],
   schemasType: [FLUX_SCHEMA],
   regles: [{ type: 'flux', name: '$.nom' }],
-  cles: { flux: ['REL-PARCEL-PUDO', 'REL-PUDO-PARCEL'] },
+  cles: { flux: ['REL-PAYOUT-SHOP', 'REL-SHOP-PAYOUT'] },
   permises: {
     archimate: ['Flow'],
     types: [{ slug: 'flux', title: 'Flux', archimate: 'Flow', object_schema: { type: 'object' }, type_schema: FLUX_SCHEMA.data }],
@@ -134,7 +134,7 @@ async function element(): Promise<FakeArchimate> {
 async function connect(diagram: FakeArchimate): Promise<{ answer: Promise<ConnectResult | null> }> {
   let answer: Promise<ConnectResult | null> = Promise.resolve(null)
   await act(async () => {
-    answer = diagram.delegates.connect!('APP-AMS-PUDO', 'APP-PARCEL21')
+    answer = diagram.delegates.connect!('APP-E-SHOP', 'APP-PAYOUT')
   })
   await screen.findByRole('dialog', { name: 'Relier' })
   return { answer }
@@ -146,13 +146,13 @@ describe('Diagramme d’un modèle avec urban-archimate 0.2.0', () => {
     const diagram = await element()
     await diagram.delegates.toolbox!({
       vueId: 'VUE-1',
-      elements: ['APP-AMS-PUDO', 'APP-PARCEL21', 'APP-TRANSPORTEUR'],
-      elementsVue: ['APP-AMS-PUDO', 'APP-PARCEL21'],
+      elements: ['APP-E-SHOP', 'APP-PAYOUT', 'APP-TRANSPORTEUR'],
+      elementsVue: ['APP-E-SHOP', 'APP-PAYOUT'],
     })
     const url = new URL(calls.filter((c) => c.includes('/outils')).at(-1)!, 'http://x')
     // Les objets de la zone de travail, pas tous ceux du modèle (Gael, 30/11).
-    expect(url.searchParams.getAll('elements')).toEqual(['application/APP-AMS-PUDO', 'application/APP-PARCEL21'])
-    expect(url.searchParams.getAll('posees')).toEqual(['flux/REL-PUDO-PARCEL'])
+    expect(url.searchParams.getAll('elements')).toEqual(['application/APP-E-SHOP', 'application/APP-PAYOUT'])
+    expect(url.searchParams.getAll('posees')).toEqual(['flux/REL-SHOP-PAYOUT'])
   })
 
   it('relier : les relations existantes, celle déjà posée cochée et grisée ; « Afficher dans le diagramme » rend les cochées (b7e31e48)', async () => {
@@ -160,7 +160,7 @@ describe('Diagramme d’un modèle avec urban-archimate 0.2.0', () => {
     const diagram = await element()
     const { answer } = await connect(diagram)
     const dialog = screen.getByRole('dialog', { name: 'Relier' })
-    expect(await within(dialog).findByRole('heading', { name: 'Relier AMS PUDO et Parcel21' })).toBeInTheDocument()
+    expect(await within(dialog).findByRole('heading', { name: 'Relier E-SHOP et Payout' })).toBeInTheDocument()
     // Un seul appel pour la fenêtre : les types permis viennent avec `relier` (520e0dd8).
     expect(await within(dialog).findByRole('radio', { name: /Flux/ })).toBeInTheDocument()
     expect(calls.some((c) => c.includes('/relations-permises'))).toBe(false)
@@ -199,25 +199,25 @@ describe('Diagramme d’un modèle avec urban-archimate 0.2.0', () => {
     // Le nom d'abord ; la clé vient du nom (bug 59039146).
     const fields = within(dialog).getAllByRole('textbox').filter((f) => /connect-(name|key)/.test(f.id))
     expect(fields.map((f) => f.id)).toEqual(['carto-connect-name', 'carto-connect-key'])
-    expect(within(dialog).getByLabelText(/Clé/)).toHaveValue('TRANSMET-A-PARCEL21')
-    expect(within(dialog).getByLabelText(/Nom/)).toHaveValue('Transmet à Parcel21')
+    expect(within(dialog).getByLabelText(/Clé/)).toHaveValue('TRANSMET-A-PAYOUT')
+    expect(within(dialog).getByLabelText(/Nom/)).toHaveValue('Transmet à Payout')
     await user.click(within(dialog).getByRole('button', { name: 'Créer la relation' }))
     const result = await answer
     expect(result?.relations).toEqual([
-      { data: { cle: 'TRANSMET-A-PARCEL21', type: 'flux', nom: 'Transmet à Parcel21', source: 'APP-AMS-PUDO', cible: 'APP-PARCEL21' } },
+      { data: { cle: 'TRANSMET-A-PAYOUT', type: 'flux', nom: 'Transmet à Payout', source: 'APP-E-SHOP', cible: 'APP-PAYOUT' } },
     ])
     expect(result?.schemasType).toEqual([FLUX_SCHEMA])
   })
 
   it('relier vers un objet verrouillé : créer est grisé avec la raison, afficher une existante reste permis (fb3e6ee5)', async () => {
-    setup(['application/APP-PARCEL21'])
+    setup(['application/APP-PAYOUT'])
     const diagram = await element()
     const { answer } = await connect(diagram)
     const dialog = screen.getByRole('dialog', { name: 'Relier' })
     expect(await within(dialog).findByRole('radio', { name: /Flux/ })).toBeChecked()
     const create = within(dialog).getByRole('button', { name: 'Créer la relation' })
     expect(create).toBeDisabled()
-    expect(create).toHaveAttribute('title', expect.stringContaining('application/APP-PARCEL21'))
+    expect(create).toHaveAttribute('title', expect.stringContaining('application/APP-PAYOUT'))
     const user = userEvent.setup()
     await user.click(within(dialog).getByRole('checkbox', { name: /Renvoie les statuts/ }))
     await user.click(within(dialog).getByRole('button', { name: 'Afficher dans le diagramme' }))
