@@ -33,6 +33,7 @@ import {
   withReference,
 } from './SequenceLinks'
 import { SequenceToolbox } from './SequenceToolbox'
+import { SequenceAutonumber } from './SequenceAutonumber'
 import { DiagramExportDialog } from './DiagramExport'
 import { ExposeButton } from '../snapshots/ExposeButton'
 import { cartoSequenceContentQuery, sequenceOpening, sequenceServerReferences } from './diagramQueries'
@@ -42,6 +43,7 @@ import { useRelatedNames } from './relatedNames'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
 import { participantAlias, sequenceErrorOf } from './urbanSequence'
 import type {
+  SequenceAutonumber as Autonumber,
   SequenceBlockType,
   SequenceElement,
   SequenceItem,
@@ -317,6 +319,8 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     }
     refresh()
   }
+  // Le Mermaid change (ligne `autonumber`) : par `act`, qui revient d'abord au dessin.
+  const setAutonumber = (value: Autonumber) => act((editor) => editor.setAutonumber(value))
   const linkObject = (tool: CartoSequenceObjectTool) =>
     changeDiagram((entries) => withReference(entries, { cle: tool.key, type: tool.type, nom: tool.name }, found))
   const unlinkObject = (index: number) => changeDiagram((entries) => entries.filter((_, i) => i !== index))
@@ -520,7 +524,19 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                       readOnly={!editing}
                       summary={
                         data ? (
-                          <SequenceSummary sequence={data} participants={model.participants.length} messages={messagesCount}>
+                          <SequenceSummary
+                            sequence={data}
+                            participants={model.participants.length}
+                            messages={messagesCount}
+                            settings={
+                              <SequenceAutonumber
+                                value={model.autonumber}
+                                readOnly={!editing}
+                                disabled={!ready}
+                                onChange={setAutonumber}
+                              />
+                            }
+                          >
                             <SequenceLinkedObjects
                               entries={referencesOf(model.extend)}
                               found={found}
@@ -621,17 +637,19 @@ function DeleteSequence({ busy, onDelete }: { busy: boolean; onDelete: () => voi
   )
 }
 
-/** Sans sélection, le panneau montre la séquence : ce qu'elle compte, ses deux fichiers,
- * les dates de publication, puis ses objets liés (`children`). */
+/** Sans sélection, le panneau montre la séquence : ce qu'elle compte, ses réglages
+ * (`settings`), ses deux fichiers, les dates de publication, puis ses objets liés (`children`). */
 function SequenceSummary({
   sequence,
   participants,
   messages,
+  settings,
   children,
 }: {
   sequence: CartoSequenceDetail
   participants: number
   messages: number
+  settings?: ReactNode
   children?: ReactNode
 }) {
   const { t, i18n } = useTranslation()
@@ -646,6 +664,7 @@ function SequenceSummary({
         <span className="carto-prop-chip">{t('cartoSequenceParticipantsCount', { count: participants })}</span>
         <span className="carto-prop-chip">{t('cartoSequenceMessagesCount', { count: messages })}</span>
       </div>
+      {settings}
       <dl className="carto-file-list">
         <dt>{t('cartoFile')}</dt>
         <dd className="mono">{sequence.path}</dd>

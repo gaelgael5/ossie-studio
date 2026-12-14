@@ -116,8 +116,12 @@ export interface SequenceSource {
   extend: SequenceExtend
 }
 
+/** La numérotation automatique (`Autonumber`) : `{ start, step }` écrit `autonumber start
+ * step` (`autonumber start` quand le pas vaut 1). */
+export type SequenceAutonumber = boolean | { start: number; step: number }
+
 export interface SequenceModel {
-  autonumber: boolean | { start: number; step: number }
+  autonumber: SequenceAutonumber
   participants: SequenceParticipant[]
   items: SequenceItem[]
   /** L'entrée d'annexe du diagramme entier (objet, peut être vide). */
@@ -183,6 +187,9 @@ export interface SequenceElement extends HTMLElement, StandardExport {
   setSource: (source: { mermaid: string; extend?: SequenceExtend | Record<string, unknown> | string | null }) => void
   getSource: () => SequenceSource
   getModel: () => SequenceModel
+  /** Active, règle ou retire la ligne `autonumber` du Mermaid (2.0.0) ; émet
+   *  `urban-sequence-change`. Refuse un pas < 1, mais pas un début nul ou négatif. */
+  setAutonumber: (value: SequenceAutonumber) => void
   insertParticipant: (options: { id: string; label?: string; type?: 'participant' | 'actor'; index?: number }) => void
   insertMessage: (options: { from: string; to: string; label?: string; arrow?: SequenceArrow; after?: string }) => void
   insertNote: (options: { position: 'left' | 'right' | 'over'; participants: string[]; text?: string; after?: string }) => void
