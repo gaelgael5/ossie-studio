@@ -38,3 +38,33 @@ def create_type(root: Path, ctype: CartoType, **kwargs: Any) -> CartoType:
     if not ctype.trigram:
         ctype = replace(ctype, trigram=free_trigram(root, ctype.slug))
     return save_type(root, ctype, create=True, **kwargs)
+
+
+async def link_contracts(
+    space: Any,
+    refs: list[dict[str, str]],
+    *,
+    key: str,
+    type_slug: str = "flux",
+    create: dict[str, Any] | None = None,
+) -> Any:
+    """Les contrats d'un objet, par la route des liens (ticket 0318d40d) : la sorte
+    « contrat » est cochée sur le type, l'objet créé s'il est donné (`create`, corps de la
+    création), puis ses liens remplacés. Rend la réponse de l'écriture des liens."""
+    base = f"{space.base}/cartographie"
+    allowed = await space.client.put(
+        f"{base}/types/{type_slug}/liens-permis", json={"contrat": True}
+    )
+    assert allowed.status_code == 200, allowed.text
+    if create is not None:
+        made = await space.client.post(f"{base}/objets", json=create)
+        assert made.status_code == 201, made.text
+    return await space.client.put(f"{base}/objets/{type_slug}/{key}/liens", json={"contrats": refs})
+
+
+async def object_contracts(space: Any, key: str, type_slug: str = "flux") -> list[Any]:
+    """Les contrats liés à l'objet, tels que la fiche les lit (sans `broken`)."""
+    url = f"{space.base}/cartographie/objets/{type_slug}/{key}/liens"
+    read = await space.client.get(url)
+    assert read.status_code == 200, read.text
+    return [{k: v for k, v in c.items() if k != "broken"} for c in read.json()["contrats"]]

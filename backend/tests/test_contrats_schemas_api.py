@@ -12,9 +12,10 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.cartographie.space import read_cartographie
+from tests.carto_helpers import link_contracts, object_contracts
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_contrats_api import _as
-from tests.test_contrats_flows import _FILES
+from tests.test_contrats_flows import _CREATE, _FILES
 
 _SCHEMA = {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}
 _TEXT = json.dumps(_SCHEMA, indent=2) + "\n"
@@ -131,17 +132,8 @@ async def test_retirer_le_schema(space: ApiSpace) -> None:
 
 
 async def _save_flow(space: ApiSpace, refs: list[dict[str, str]]) -> Any:
-    return await space.client.post(
-        f"{space.base}/cartographie/objets",
-        json={
-            "key": "REL-ENVOIE",
-            "type": "flux",
-            "name": "Envoie la commande",
-            "source": "application/APP-BOUTIQUE",
-            "target": "application/APP-COMMANDES",
-            "properties": {"contrats": refs},
-        },
-    )
+    """Le flux créé, puis ses contrats posés par ses liens (ticket 0318d40d)."""
+    return await link_contracts(space, refs, key="REL-ENVOIE", create=_CREATE)
 
 
 _REF = {"contrat": "CTR-COMMANDES", "operation": "POST /commandes", "schema": "commande-creee"}
@@ -156,9 +148,9 @@ async def test_flux_cite_un_schema_sans_version_relu_a_l_identique(space: ApiSpa
     await _add(space)
     await _deposit(space)
     saved = await _save_flow(space, [_REF, {"contrat": "CTR-COMMANDES"}])
-    assert saved.status_code == 201, saved.text
+    assert saved.status_code == 200, saved.text
     detail = await _flow_detail(space)
-    assert detail["properties"]["contrats"] == [_REF, {"contrat": "CTR-COMMANDES"}]
+    assert await object_contracts(space, "REL-ENVOIE") == [_REF, {"contrat": "CTR-COMMANDES"}]
     assert [p["code"] for p in detail["problems"]] == []
     contract = (await space.client.get(_url(space))).json()
     [schema] = contract["schemas"]
@@ -207,7 +199,7 @@ async def test_schema_inconnu_ou_d_une_autre_operation_signale(
             {**_REF, "schema": "lecture"},
         ],
     )
-    assert saved.status_code == 201
+    assert saved.status_code == 200
     codes = [p["code"] for p in (await _flow_detail(space))["problems"]]
     assert sorted(codes) == ["flow_schema_operation_mismatch", "flow_schema_unknown"]
 

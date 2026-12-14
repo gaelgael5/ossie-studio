@@ -145,7 +145,6 @@ from ossie_studio.cartographie.labels import (
 from ossie_studio.cartographie.model import (
     ADDED,
     DISABLED,
-    FLOW_ARCHIMATE,
     FLOW_CONTRACTS,
     OBJECTS_DIR,
     RELATIONS_KEY,
@@ -164,6 +163,20 @@ from ossie_studio.cartographie.model import (
     property_renames,
     split_ref,
     type_path,
+)
+from ossie_studio.cartographie.object_links import (
+    ALLOWED_KEY,
+    LINKS_DIR,
+    LinksIndex,
+    ObjectLinks,
+    allowed_section,
+    delete_links_file,
+    legacy_contracts,
+    links_location,
+    links_problems,
+    parse_allowed,
+    parse_links,
+    with_legacy_contracts,
 )
 from ossie_studio.cartographie.presentations import (
     PRESENTATIONS_KEY,
@@ -287,6 +300,11 @@ class Cartographie:
     # Verrous du type (section `verrous`, ticket 77515264) : objets importés en lecture
     # seule, création bloquée.
     locks: dict[str, TypeLocks] = field(default_factory=dict)
+    # Liens vers un contrat, un dataset ou une page de documentation (ticket 0318d40d) :
+    # les sortes permises par type (section `liens_permis`, aucune par défaut), et les
+    # liens effectifs de chaque objet (`type/CLÉ`), annexe et ancienne place réunies.
+    allowed_links: dict[str, frozenset[str]] = field(default_factory=dict)
+    object_links: dict[str, ObjectLinks] = field(default_factory=dict)
     # La vue porte le repère de format (ticket 2b16e67b) : seul `x-details` dit le
     # standard de détail d'un type ; sans repère, `BusinessProcess` vaut `bpmn`.
     migrated: bool = False
@@ -633,6 +651,7 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             settings = property_settings(data)
             definition = parse_definition(data)
             locks = parse_locks(data)
+            allowed = parse_allowed(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
             space.problems.append(Problem(rel, "type_extend_unreadable", str(exc)))
@@ -662,6 +681,8 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             space.definitions[slug] = definition
         if locks != TypeLocks():
             space.locks[slug] = locks
+        if allowed:
+            space.allowed_links[slug] = allowed
         if object_computed:
             space.object_computed[slug] = object_computed
             computable = set(space.type_properties(slug, cat)) | set(BASE_FIELDS)
@@ -728,7 +749,7 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             space.problems.append(Problem(rel, "object_key_mismatch", obj.key))
         if folder != obj.type:
             space.problems.append(Problem(rel, "object_wrong_folder", obj.type))
-        space.problems.extend(check_object(obj, rel, space.types.get(obj.type), cat))
+        space.problems.extend(_checked_with_legacy(obj, rel, space, cat))
         seen.setdefault(obj.ref, []).append(rel)
         if obj.ref not in space.objects:
             space.put(rel, obj)
@@ -760,6 +781,9 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             constrained = space.constraints.get(obj.type)
             if constrained:
                 space.problems.extend(absent_constraint_problems(obj, rel, constrained, cindex))
+    links = read_links_index(root, space)
+    space.object_links = links.links
+    space.problems.extend(links.problems)
     space.problems.extend(_flow_contract_problems(root, space))
     space.dmn = read_dmn_settings(root)
     space.problems.extend(space.dmn.problems)
@@ -770,76 +794,77 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
     return space
 
 
+def _checked_with_legacy(
+    obj: CartoObject, path: str, space: Cartographie, cat: Catalog
+) -> list[Problem]:
+    """`check_object` pour un objet lu sur le disque. Les contrats d'un flux restés à leur
+    ancienne place (`proprietes.contrats`, avant la migration du ticket 0318d40d) ne sont
+    plus une propriété du type : ils sont vérifiés à part, par le schéma des liens, au lieu
+    d'être signalés « propriété inconnue » sur toutes les vues pas encore migrées."""
+    legacy = legacy_contracts(obj.properties, space.archimate_of(obj.type))
+    if legacy is None:
+        return check_object(obj, path, space.types.get(obj.type), cat)
+    rest = {k: v for k, v in obj.properties.items() if k != FLOW_CONTRACTS}
+    problems = check_object(replace(obj, properties=rest), path, space.types.get(obj.type), cat)
+    return problems + links_problems(path, with_legacy_contracts(ObjectLinks(), legacy))
+
+
+def read_links_index(root: Path, space: Cartographie) -> LinksIndex:
+    """Les liens effectifs de chaque objet (ticket 0318d40d) : son annexe sous
+    `cartographie/liens/`, puis les contrats d'un flux restés dans son fichier. Une annexe
+    sans objet est signalée, jamais supprimée : l'objet peut revenir par un import, ou le
+    fichier a été posé à la main."""
+    out = LinksIndex()
+    by_path = {object_path(obj.type, obj.key): ref for ref, (_p, obj) in space.objects.items()}
+    links_dir = root / LINKS_DIR
+    for file in sorted(links_dir.rglob("*")) if links_dir.is_dir() else []:
+        if not file.is_file():
+            continue
+        rel = file.relative_to(root).as_posix()
+        location = links_location(rel)
+        if location is None:
+            out.problems.append(Problem(rel, "object_links_misplaced"))
+            continue
+        type_slug, stem = location
+        ref = by_path.get(object_path(type_slug, stem))
+        if ref is None:
+            out.problems.append(Problem(rel, "object_links_orphan", f"{type_slug}/{stem}"))
+            continue
+        try:
+            links = parse_links(file.read_text(encoding="utf-8"))
+        except (CartographieError, UnicodeDecodeError) as exc:
+            out.problems.append(Problem(rel, "object_links_unreadable", str(exc)))
+            continue
+        # Signalé sur l'objet : c'est sa fiche qui montre ses liens.
+        out.problems.extend(links_problems(space.objects[ref][0], links))
+        out.links[ref] = links
+    for ref, (_path, obj) in space.objects.items():
+        legacy = legacy_contracts(obj.properties, space.archimate_of(obj.type))
+        if legacy is not None:
+            out.links[ref] = with_legacy_contracts(out.links.get(ref, ObjectLinks()), legacy)
+    return out
+
+
 def _flow_contract_problems(root: Path, space: Cartographie) -> list[Problem]:
-    """Relation Flux → contrats (ticket 38b57b11) : une référence vers un contrat
-    inconnu, ou une opération absente de toutes ses versions, est **signalée** (jamais
-    refusée) — à la lecture, donc sur la fiche, quand un contrat change et à la
-    publication. Une version marquée depuis raw se vérifie sur le contenu en base
-    (ticket fe9b62bd), pris dans la portée posée par l'appelant (`contrats.raw`) ; hors
-    portée, elle n'est pas vérifiable et rien n'est déclaré cassé à cause d'elle."""
-    flows = [
-        (rel, obj)
-        for _ref, (rel, obj) in space.objects.items()
-        if obj.properties.get(FLOW_CONTRACTS) and space.archimate_of(obj.type) == FLOW_ARCHIMATE
+    """Liens d'un objet vers un contrat (ticket 38b57b11, étendus à tout type par le
+    ticket 0318d40d) : une référence vers un contrat inconnu, ou une opération absente
+    de toutes ses versions, est **signalée** (jamais refusée) — à la lecture, donc sur
+    la fiche, quand un contrat change et à la publication. Une version marquée depuis raw
+    se vérifie sur le contenu en base (ticket fe9b62bd), pris dans la portée posée par
+    l'appelant (`contrats.raw`) ; hors portée, elle n'est pas vérifiable et rien n'est
+    déclaré cassé à cause d'elle. Les datasets et pages de documentation cités sont
+    vérifiés de même (`object_link_targets`)."""
+    citing = [
+        (space.objects[ref][0], links)
+        for ref, links in space.object_links.items()
+        if links and ref in space.objects
     ]
-    if not flows:
+    if not citing:
         return []
     # Import tardif : l'espace Contrats lit la cartographie (clés), pas l'inverse.
-    from ossie_studio.contrats.operations import ContractIndex, flow_refs, ref_detail
-    from ossie_studio.contrats.raw import scoped_raw
+    from ossie_studio.cartographie.object_link_targets import broken_links
 
-    index = ContractIndex(root, scoped_raw())
-    out: list[Problem] = []
-    for rel, obj in flows:
-        for broken in index.broken(flow_refs(obj.properties.get(FLOW_CONTRACTS))):
-            # Le schéma et sa version cités (ticket 3d6e0c06) entrent dans le détail.
-            detail = ref_detail(broken.ref) if broken.ref is not None else broken.contract
-            out.append(Problem(rel, broken.code, detail, field=FLOW_CONTRACTS))
-    return out
-
-
-def _new_flow_file_problems(
-    root: Path, space: Cartographie, items: list[tuple[str, CartoObject, CartoObject | None]]
-) -> list[tuple[int, Problem]]:
-    """Une relation Flux qui cite une clé de fichier inconnue du contrat de fichiers
-    (ticket 9d0054a7, critère 5) est **refusée à l'écriture**, quand la référence est
-    nouvelle. Celle que la relation avait déjà (fichier retiré depuis du contrat) reste
-    signalée à la lecture, jamais retirée ni refusée : sinon retirer un fichier d'un
-    contrat empêcherait de modifier quoi que ce soit d'autre sur la relation.
-    `items` : (chemin, objet écrit, objet avant) ; rend (rang dans `items`, problème)."""
-    # Import tardif : l'espace Contrats lit la cartographie (clés), pas l'inverse.
-    from ossie_studio.contrats.files_model import is_valid_item_key
-    from ossie_studio.contrats.operations import ContractIndex, flow_refs, ref_detail
-
-    index: ContractIndex | None = None
-    out: list[tuple[int, Problem]] = []
-    for rank, (path, obj, before) in enumerate(items):
-        if space.archimate_of(obj.type) != FLOW_ARCHIMATE:
-            continue
-        # Une clé mal formée est déjà refusée par le schéma de la propriété : pas deux fois.
-        refs = [
-            r
-            for r in flow_refs(obj.properties.get(FLOW_CONTRACTS))
-            if r.fichier and is_valid_item_key(r.fichier)
-        ]
-        if not refs:
-            continue
-        known = (
-            {(r.contract, r.fichier) for r in flow_refs(before.properties.get(FLOW_CONTRACTS))}
-            if before is not None
-            else set()
-        )
-        for ref in refs:
-            if (ref.contract, ref.fichier) in known:
-                continue
-            # Les fichiers se lisent sans raw : un contrat de fichiers n'a que des versions
-            # écrites dans Ossie.
-            index = index or ContractIndex(root, None)
-            for broken in index.broken([ref]):
-                if broken.code == "flow_file_unknown":
-                    problem = Problem(path, broken.code, ref_detail(ref), field=FLOW_CONTRACTS)
-                    out.append((rank, problem))
-    return out
+    return broken_links(root, citing)
 
 
 def _uses_domains(groups: Iterable[list[Constraint]]) -> bool:
@@ -1481,6 +1506,39 @@ def keep_marks(obj: CartoObject, existing: CartoObject | None) -> CartoObject:
     return keep_lock(keep_tags(obj, existing), existing)
 
 
+def keep_legacy_contracts(
+    space: Cartographie, obj: CartoObject, before: CartoObject | None
+) -> CartoObject:
+    """Les contrats d'un flux pas encore migrés (`proprietes.contrats`, ticket 0318d40d)
+    restent dans le fichier tant que la migration ne les a pas déplacés : la fiche ne les
+    envoie plus (ils ont quitté le schéma du type), et l'agent ou l'import qui relisent le
+    fichier les renvoient tels quels. Les perdre ici les effacerait avant que la migration
+    d'après l'écriture (`contract_links_migration`) ne les range dans l'annexe. Une valeur
+    **différente** de celle du fichier n'est pas gardée : elle est refusée comme propriété
+    inconnue (`_check_written`), un contrat s'ajoute par les liens de l'objet."""
+    if before is None:
+        return obj
+    old = legacy_contracts(before.properties, space.archimate_of(before.type))
+    if old is None or obj.properties.get(FLOW_CONTRACTS, old) != old:
+        return obj
+    return replace(obj, properties={**obj.properties, FLOW_CONTRACTS: old})
+
+
+def _check_written(
+    obj: CartoObject, path: str, space: Cartographie, cat: Catalog, before: CartoObject | None
+) -> list[Problem]:
+    """`check_object` pour une écriture : l'ancienne place des contrats n'est tolérée que
+    si elle est restée celle du fichier (`keep_legacy_contracts`)."""
+    old = (
+        legacy_contracts(before.properties, space.archimate_of(before.type))
+        if before is not None
+        else None
+    )
+    if old is not None and obj.properties.get(FLOW_CONTRACTS) == old:
+        return _checked_with_legacy(obj, path, space, cat)
+    return check_object(obj, path, space.types.get(obj.type), cat)
+
+
 def save_object(
     root: Path, obj: CartoObject, *, create: bool, cat: Catalog | None = None
 ) -> CartoObject:
@@ -1508,8 +1566,8 @@ def save_object(
     if not create and existing is None:
         raise CartographieError("object_not_found", status=404, key=obj.ref)
     before = existing[1] if existing is not None else None
-    obj = keep_marks(obj, before)
-    problems = computed_problems + check_object(obj, path, space.types.get(obj.type), cat)
+    obj = keep_legacy_contracts(space, keep_marks(obj, before), before)
+    problems = computed_problems + _check_written(obj, path, space, cat, before)
     obj, end_problems = _canonical_ends(space, obj, path)
     problems += end_problems
     refused = _relation_not_allowed(space, obj, path, cat)
@@ -1527,9 +1585,6 @@ def save_object(
         problems += absent_constraint_problems(
             obj, path, constrained, constraint_index(root, space), before
         )
-    if obj.properties.get(FLOW_CONTRACTS):
-        before = existing[1] if existing is not None else None
-        problems += [p for _rank, p in _new_flow_file_problems(root, space, [(path, obj, before)])]
     if problems:
         raise CartographieError("object_invalid", problems=problems)
     target = root / path
@@ -1586,21 +1641,6 @@ def save_objects(
     problems, written = _check_batch(
         space, [obj for obj, _create in objects], cat, replace_ends=replace_ends
     )
-    # La clé de fichier inconnue, nouvelle sur une relation Flux (ticket 9d0054a7), comme
-    # `save_object`. `written` suit l'ordre du lot, doublons écartés : on retrouve le rang
-    # de chaque objet par sa désignation.
-    ranks = {obj.ref: index for index, (obj, _create) in reversed(list(enumerate(objects)))}
-    flows: list[tuple[str, CartoObject, CartoObject | None]] = []
-    for obj in written:
-        if obj.properties.get(FLOW_CONTRACTS):
-            existing = space.objects.get(obj.ref)
-            before = existing[1] if existing is not None else None
-            flows.append((object_path(obj.type, obj.key), obj, before))
-    if flows:
-        problems += [
-            replace(problem, index=ranks[flows[rank][1].ref])
-            for rank, problem in _new_flow_file_problems(root, space, flows)
-        ]
     if problems:
         # Les problèmes du premier objet refusé, comme `save_object` sur cet objet.
         first = min(p.index for p in problems)
@@ -1679,7 +1719,8 @@ def _check_batch(
             continue
         path = object_path(obj.type, obj.key)
         existing = space.objects.get(obj.ref)
-        obj = keep_marks(obj, existing[1] if existing is not None else None)
+        before = existing[1] if existing is not None else None
+        obj = keep_legacy_contracts(space, keep_marks(obj, before), before)
         changes = changed_ends(space, existing[1], merged, obj) if existing is not None else []
         if changes and not replace_ends:
             # Un problème par bout changé, avec la valeur actuelle (`detail`) : le message
@@ -1694,7 +1735,7 @@ def _check_batch(
         # passe les mêmes vérifications qu'une création, nouveaux bouts compris
         # (existants, relation permise par la règle) ; le `continue` ci-dessus les
         # sauterait.
-        found = check_object(obj, path, space.types.get(obj.type), cat)
+        found = _check_written(obj, path, space, cat, before)
         canonical, end_problems = _canonical_ends(merged, obj, path)
         found += end_problems
         refused = _relation_not_allowed(merged, canonical, path, cat)
@@ -1718,6 +1759,7 @@ def delete_object(root: Path, ref: str, cat: Catalog | None = None) -> None:
         raise CartographieError("object_in_use", status=409, key=ref, relations=users)
     (root / found[0]).unlink()
     forget_object_rules(root, found[1].type, found[1].key)
+    delete_links_file(root, found[1].type, found[1].key)
 
 
 def delete_objects(root: Path, refs: list[str], cat: Catalog | None = None) -> None:
@@ -1738,6 +1780,7 @@ def delete_objects(root: Path, refs: list[str], cat: Catalog | None = None) -> N
         (root / space.objects[ref][0]).unlink()
         obj = space.objects[ref][1]
         forget_object_rules(root, obj.type, obj.key)
+        delete_links_file(root, obj.type, obj.key)
 
 
 def allowed_between(
@@ -1908,6 +1951,18 @@ def save_locks(root: Path, slug: str, locks: TypeLocks, cat: Catalog | None = No
     if slug not in space.types:
         raise CartographieError("type_not_found", status=404, slug=slug)
     write_extend_sections(root, slug, {LOCKS_KEY: locks.section()})
+
+
+def save_allowed_links(
+    root: Path, slug: str, kinds: Iterable[str], cat: Catalog | None = None
+) -> None:
+    """Remplace les sortes de lien permises du type (ticket 0318d40d) ; aucune : la
+    section part. Décocher ne touche à aucun lien déjà posé : ils restent lus et
+    retirables, seul l'ajout est refusé (`object_link_writes`)."""
+    space = read_cartographie(root, cat or catalog())
+    if slug not in space.types:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    write_extend_sections(root, slug, {ALLOWED_KEY: allowed_section(kinds)})
 
 
 def save_definition(root: Path, slug: str, text: str, cat: Catalog | None = None) -> None:

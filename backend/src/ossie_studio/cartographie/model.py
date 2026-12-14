@@ -430,11 +430,10 @@ def flow_contracts_schema() -> dict[str, Any]:
 
 def properties_schema(ctype: CartoType, base: ArchimateType | None) -> dict[str, Any]:
     """Le schéma des `proprietes` d'un objet de ce type : attributs propres au type
-    ArchiMate (et `contrats` pour un Flux), puis propriétés ajoutées ; rien d'autre
-    n'est accepté."""
+    ArchiMate, puis propriétés ajoutées ; rien d'autre n'est accepté. Les contrats d'un
+    flux n'en font plus partie (ticket 0318d40d) : ce sont des liens, rangés hors du
+    fichier de l'objet (`object_links`)."""
     properties: dict[str, Any] = {a.name: a.schema() for a in (base.attributes if base else ())}
-    if base is not None and base.name == FLOW_ARCHIMATE:
-        properties[FLOW_CONTRACTS] = flow_contracts_schema()
     properties.update(ctype.properties)
     schema: dict[str, Any] = {
         "type": "object",

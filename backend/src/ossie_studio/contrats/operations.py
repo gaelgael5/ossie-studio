@@ -32,7 +32,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ossie_studio.cartographie.model import FLOW_ARCHIMATE, FLOW_CONTRACTS
 from ossie_studio.cartographie.space import Cartographie
 from ossie_studio.contrats.files import read_version_spec
 from ossie_studio.contrats.format import (
@@ -374,12 +373,16 @@ class FlowUse:
 
 
 def flow_uses(space: Cartographie, index: ContractIndex) -> list[FlowUse]:
-    """Toutes les références des relations Flux vers des contrats, chacune vérifiée."""
+    """Toutes les références d'objets de la cartographie vers des contrats, chacune
+    vérifiée. Depuis le ticket 0318d40d, tout type peut lier un contrat (son réglage
+    `liens_permis`), et les liens sont lus dans l'annexe de l'objet, contrats d'un flux
+    pas encore migrés compris (`Cartographie.object_links`)."""
     out: list[FlowUse] = []
     for ref, (path, obj) in sorted(space.objects.items()):
-        if space.archimate_of(obj.type) != FLOW_ARCHIMATE:
+        links = space.object_links.get(ref)
+        if links is None:
             continue
-        for item in flow_refs(obj.properties.get(FLOW_CONTRACTS)):
+        for item in flow_refs(list(links.contracts)):
             broken = index.broken([item])
             out.append(
                 FlowUse(

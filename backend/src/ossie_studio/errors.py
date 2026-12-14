@@ -596,6 +596,10 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_tag_invalid",
     "carto_object_locked",
     "carto_type_creation_blocked",
+    # Lien d'une sorte que le type de l'objet ne permet pas (ticket 0318d40d).
+    "carto_object_link_not_allowed",
+    # Fichier des liens d'un objet illisible, quand une écriture doit le relire.
+    "carto_object_links_unreadable",
     "export_format_unknown",
     "export_genre_unknown",
     "export_version_unknown",

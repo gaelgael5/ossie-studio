@@ -542,6 +542,8 @@
   "contract_tag_invalid",
   "carto_object_locked",
   "carto_type_creation_blocked",
+  "carto_object_link_not_allowed",
+  "carto_object_links_unreadable",
   "export_format_unknown",
   "export_genre_unknown",
   "export_version_unknown",

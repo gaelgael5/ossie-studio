@@ -54,6 +54,9 @@ from ossie_studio.api.cartographie_neighbourhood import (
 from ossie_studio.api.cartographie_object_columns import (
     router as api_cartographie_object_columns_router,
 )
+from ossie_studio.api.cartographie_object_links import (
+    router as api_cartographie_object_links_router,
+)
 from ossie_studio.api.cartographie_object_lock import router as api_cartographie_object_lock_router
 from ossie_studio.api.cartographie_object_related import (
     router as api_cartographie_object_related_router,
@@ -157,6 +160,9 @@ from ossie_studio.api.welcome import router as api_welcome_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
 from ossie_studio.branch_watch.scheduler import BranchWatcher
 from ossie_studio.branch_watch.service import KnownCommits
+from ossie_studio.cartographie import (  # noqa: F401 — migration au brouillon
+    contract_links_migration as _carto_contract_links,
+)
 from ossie_studio.cartographie import format as _carto_format  # noqa: F401 — migration au brouillon
 from ossie_studio.cartographie import trigram_cleanup as _carto_trigram  # noqa: F401 — idem
 from ossie_studio.companions import journal as companion_journal
@@ -492,6 +498,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_object_tags_router)
     app.include_router(api_cartographie_object_related_router)
     app.include_router(api_cartographie_object_lock_router)
+    app.include_router(api_cartographie_object_links_router)
     app.include_router(api_cartographie_sequence_export_router)
     app.include_router(api_cartographie_process_export_router)
     app.include_router(api_cartographie_object_columns_router)

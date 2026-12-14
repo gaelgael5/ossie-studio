@@ -7,7 +7,10 @@ Deux endroits désignent un dataset par son nom sans passer par le domaine :
   (`definitions/links.py`) ;
 - les objets de la cartographie dont une propriété est contrainte au domaine
   (`cartographie/constraints.py`, `contraintes: {prop: {domaine: <nom>}}`) : la
-  valeur de la propriété est un nom de dataset.
+  valeur de la propriété est un nom de dataset ;
+- les liens d'un objet vers un dataset (ticket 0318d40d), rangés dans l'annexe de
+  l'objet (`cartographie/object_link_uses.py`) : ils suivent même sur un objet
+  verrouillé, puisque le fichier de l'objet n'est pas touché.
 
 Gael n'a pas tranché ; la valeur par défaut retenue par le ticket est de faire
 suivre, impacts montrés dans la même confirmation que les liens du domaine. Ce
@@ -41,6 +44,11 @@ from ossie_studio.cartographie.model import (
     CartoObject,
     parse_object,
 )
+from ossie_studio.cartographie.object_link_uses import (
+    CitingLinks,
+    file_links_citing_dataset,
+    file_write_citing_links,
+)
 from ossie_studio.cartographie.referentiel_links import EXTEND_SUFFIX, read_extend_data
 from ossie_studio.cartographie.space import save_object
 from ossie_studio.cartographie.type_lock_rules import locked_object
@@ -73,9 +81,10 @@ class CitingObject:
 class Citations:
     definitions: list[CitingDefinition] = field(default_factory=list)
     objects: list[CitingObject] = field(default_factory=list)
+    links: list[CitingLinks] = field(default_factory=list)
 
     def __bool__(self) -> bool:
-        return bool(self.definitions or self.objects)
+        return bool(self.definitions or self.objects or self.links)
 
 
 def _renamed_entries(data: dict[str, Any], domain: str, old: str, new: str) -> bool:
@@ -163,6 +172,7 @@ def file_find_citations(root: Path, domain: str, old: str, new: str) -> Citation
     return Citations(
         file_citing_definitions(root, domain, old, new),
         file_citing_objects(root, domain, old, new),
+        file_links_citing_dataset(root, domain, old, new),
     )
 
 
@@ -183,3 +193,4 @@ def file_write_citations(root: Path, citations: Citations) -> None:
             # Garde de dernier recours : l'appelant doit avoir refusé le renommage.
             raise CartographieError("object_locked", status=403, key=citing.obj.ref)
         save_object(root, citing.obj, create=False)
+    file_write_citing_links(root, citations.links)

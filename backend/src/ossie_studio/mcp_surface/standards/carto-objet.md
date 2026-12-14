@@ -36,19 +36,11 @@ Content — the object's file, keys in this order:
   a value absent from the list is refused (`property_referentiel_unknown`); list the values with
   `list_documents(document_type: referentiel_valeur, referentiel: ...)`. An unchanged value that
   has since left the list is not refused, only reported on the object.
-- A relationship whose type is based on ArchiMate `Flow` also has the base property
-  **`contrats`**: a list of `{contrat: CTR-KEY, operation: ...}` pointing to contracts of the
-  Contracts space, `operation` optional — `METHOD /path` (OpenAPI), `Query.x`, `Mutation.x` or
-  `Subscription.x` (GraphQL), the `operation` name (WSDL), the message name of a protocol
-  (Avro), looked up in every version of the contract. A reference to an unknown contract or a missing operation is **not refused**: it is
-  reported on the relationship (`flow_contract_unknown`, `flow_operation_unknown`) and at
-  publication.
-  For a files contract (format `fichiers`), an entry cites a **file** instead of an operation:
-  `{contrat: CTR-KEY, fichier: file-key}`, `fichier` optional and never together with
-  `operation`. The file is looked up in every version of the contract. Citing a file key that no
-  version holds is **refused** when the reference is new (`flow_file_unknown`); a file removed
-  from the contract later only makes the existing reference reported, never removed. Point to the
-  contract and the file only, never to values of a column.
+- Links to contracts, datasets and pages of the Documentation space are **not** properties:
+  they are stored beside the object and written as a `carto_liens` document (standard
+  `carto-liens`), even on a locked object. `proprietes.contrats`, the former place of the
+  contracts of a Flow relationship, is refused when it changes; a file that still holds it (not
+  yet migrated) keeps it unchanged until the next write of the draft moves it to the links.
 
 An object used by a relationship or kept by a model cannot be deleted: delete the relationships in
 the same batch, or remove it from the models first.

@@ -40,6 +40,8 @@ from ossie_studio.cartographie.model import (
     object_ref,
     parse_type,
 )
+from ossie_studio.cartographie.object_link_writes import file_save_object_links, wanted_from
+from ossie_studio.cartographie.object_links import SECTIONS
 from ossie_studio.cartographie.process import (
     Process,
     delete_process,
@@ -415,6 +417,38 @@ class CartoObjectStore:
     def delete(self, root: Path, location: Location) -> None:
         identity = location.identity
         carto_diagram.delete_object(root, object_ref(identity["type"], identity["key"]))
+
+
+class CartoLinksStore:
+    """Les liens d'un objet vers un contrat, un dataset ou une page de documentation
+    (ticket 0318d40d) : l'annexe `cartographie/liens/<type>/<clé>.yaml`, écrite par le
+    service de la fiche (`object_link_writes`) : même réglage par type, et jamais le refus
+    du verrou, puisque le fichier de l'objet n'est pas écrit."""
+
+    _SECTIONS = ("version", *SECTIONS.values())
+
+    def read(self, root: Path, location: Location) -> Document | None:
+        return _file_document(root, location.path, _yaml)
+
+    def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        data = _mapping(content, "liens d'un objet")
+        _unknown(data, self._SECTIONS, "liens d'un objet")
+        for name in SECTIONS.values():
+            if data.get(name) is not None and not isinstance(data[name], list):
+                raise DocumentError(
+                    "write_content_invalid",
+                    f"$.{name}",
+                    f"« {name} » est une liste.",
+                    expected={"type": "array"},
+                    received=data[name],
+                )
+        identity = location.identity
+        file_save_object_links(root, identity["type"], identity["key"], wanted_from(data))
+        return []
+
+    def delete(self, root: Path, location: Location) -> None:
+        identity = location.identity
+        file_save_object_links(root, identity["type"], identity["key"], {})
 
 
 class CartoModelStore:

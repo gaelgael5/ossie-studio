@@ -81,6 +81,14 @@ def citation_impacts(citations: Citations, rights: CitationRights) -> list[Impac
         (c.obj.ref, FORBIDDEN if not rights.carto_write else LOCKED if c.locked else FOLLOWS)
         for c in citations.objects
     ]
+    # Un lien d'objet vers le dataset (ticket 0318d40d) suit même sur un objet verrouillé :
+    # seule son annexe est réécrite. Le droit d'écrire la cartographie reste exigé.
+    linked = {c.obj.ref for c in citations.objects}
+    objects += [
+        (c.ref, FOLLOWS if rights.carto_write else FORBIDDEN)
+        for c in citations.links
+        if c.ref not in linked
+    ]
     return [
         *_shown(DEFINITION, definitions, rights.definitions_read),
         *_shown(CARTO_OBJECT, objects, rights.carto_read),
@@ -96,7 +104,7 @@ def check_citations(
     outside = citation_impacts(citations, rights)
     every = domain_impacts + outside
     forbidden_definitions = 0 if rights.definitions_write else len(citations.definitions)
-    forbidden_objects = 0 if rights.carto_write else len(citations.objects)
+    forbidden_objects = 0 if rights.carto_write else len(citations.objects) + len(citations.links)
     if forbidden_definitions or forbidden_objects:
         raise RenameRefused(
             "dataset_rename_forbidden",

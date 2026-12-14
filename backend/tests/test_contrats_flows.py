@@ -21,6 +21,7 @@ from ossie_studio.cartographie.model import parse_type, properties_schema
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.contrats.raw import RawContracts, raw_scope
 from ossie_studio.doc_index.rules import CartoRule
+from tests.carto_helpers import link_contracts, object_contracts
 from tests.raw_helpers import raw_copies, source_manifest, store_source_raw
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
@@ -61,18 +62,13 @@ _FILES = {
 _REFS = [{"contrat": "CTR-COMMANDES", "operation": "POST /commandes"}, {"contrat": "CTR-COMMANDES"}]
 
 
-def test_seul_un_flux_a_la_propriete_contrats() -> None:
-    """Critère 5."""
+def test_contrats_ne_sont_plus_une_propriete_du_flux() -> None:
+    """Ticket 0318d40d : les contrats sont des liens rangés hors du fichier de l'objet ;
+    la propriété `contrats` quitte le schéma du Flux (et la grille « Attributs »)."""
     cat = catalog()
-    space_types = {
-        "flux": ("Flow", True),
-        "service": ("Serving", False),
-        "application": ("ApplicationComponent", False),
-    }
-    for slug, (archimate, expected) in space_types.items():
+    for slug, archimate in (("flux", "Flow"), ("service", "Serving")):
         ctype = parse_type(slug, f"title: X\nx-archimate: {archimate}\ntype: object\n")
-        schema = properties_schema(ctype, cat.get(archimate))
-        assert ("contrats" in schema["properties"]) is expected, slug
+        assert "contrats" not in properties_schema(ctype, cat.get(archimate))["properties"]
 
 
 def _write(root: Path, files: dict[str, str]) -> None:
@@ -121,27 +117,27 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     return space
 
 
+_CREATE = {
+    "key": "REL-ENVOIE",
+    "type": "flux",
+    "name": "Envoie la commande",
+    "source": "application/APP-BOUTIQUE",
+    "target": "application/APP-COMMANDES",
+}
+
+
 async def _save_flow(space: ApiSpace, refs: list[dict[str, str]]) -> Any:
-    return await space.client.post(
-        f"{space.base}/cartographie/objets",
-        json={
-            "key": "REL-ENVOIE",
-            "type": "flux",
-            "name": "Envoie la commande",
-            "source": "application/APP-BOUTIQUE",
-            "target": "application/APP-COMMANDES",
-            "properties": {"contrats": refs},
-        },
-    )
+    """Le flux créé, puis ses contrats posés par ses liens (ticket 0318d40d)."""
+    return await link_contracts(space, refs, key="REL-ENVOIE", create=_CREATE)
 
 
 async def test_ecrire_deux_contrats_relus_a_l_identique(space: ApiSpace) -> None:
     """Critère 1 : écrite en liste, relue à l'identique ; une référence cassée est
     acceptée (signalée, pas refusée)."""
     saved = await _save_flow(space, [*_REFS, {"contrat": "CTR-INCONNU"}])
-    assert saved.status_code == 201, saved.text
+    assert saved.status_code == 200, saved.text
     detail = (await space.client.get(f"{space.base}/cartographie/objets/flux/REL-ENVOIE")).json()
-    assert detail["properties"]["contrats"] == [*_REFS, {"contrat": "CTR-INCONNU"}]
+    assert await object_contracts(space, "REL-ENVOIE") == [*_REFS, {"contrat": "CTR-INCONNU"}]
     codes = [p["code"] for p in detail["problems"]]
     assert codes == ["flow_contract_unknown"]
 
@@ -213,7 +209,7 @@ async def test_flux_vers_une_version_marquee_suit_la_base(app: FastAPI, space: A
     await store_source_raw(
         app, space.space_id, "depot", raw_copies({"api/openapi.yaml": ("openapi", _V2)})
     )
-    assert (await _save_flow(space, _GET)).status_code == 201
+    assert (await _save_flow(space, _GET)).status_code == 200
     detail = (await space.client.get(f"{space.base}/contrats/CTR-COMMANDES")).json()
     assert detail["operations"] == ["GET /commandes/{id}", "POST /commandes"]
     assert [(f["operation"], f["broken"]) for f in detail["flows"]] == [("GET /commandes/{id}", "")]

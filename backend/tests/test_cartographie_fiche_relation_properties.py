@@ -74,7 +74,11 @@ FILES: dict[str, str] = {
         "properties:\n  criticite:\n    type: string\n    title: Criticité\n"
     ),
     FLUX: FLUX_SCHEMA,
-    FLUX_EXTEND: "referentiels:\n- referentiel: formats\n  proprietes:\n    format: code\n",
+    # « contrat » coché (ticket 0318d40d) : la fiche écrit les contrats liés d'un flux.
+    FLUX_EXTEND: (
+        "liens_permis:\n- contrat\n"
+        "referentiels:\n- referentiel: formats\n  proprietes:\n    format: code\n"
+    ),
     "referentiels/formats/modele.schema.yaml": json.dumps(FORMATS_MODEL),
     "referentiels/formats/valeurs.json": json.dumps(
         [{"code": "JSON", "nom": "JSON (texte)"}, {"code": "CSV", "nom": "Valeurs séparées"}]
@@ -376,14 +380,21 @@ def test_la_publication_et_le_controle_suivent_le_reglage(tmp_path: Path) -> Non
 
 
 def test_les_contrats_d_un_flux_ecrits_sur_la_ligne(root: Path) -> None:
-    """La propriété de base `contrats` d'un flux (ticket 38b57b11) est une propriété du
-    type de relation comme les autres : cochée d'office, rendue comme une liste d'objets
-    l'est pour une propriété de l'objet. Ligne figée pour la montrer à Gael."""
+    """Les contrats d'un flux (ticket 38b57b11), liés hors du fichier de l'objet depuis le
+    ticket 0318d40d, restent une ligne de l'arbre du type de relation quand il permet les
+    contrats : cochée d'office, rendue comme une liste d'objets l'est pour une propriété de
+    l'objet. Ligne figée pour la montrer à Gael."""
     contracts = (
-        "  contrats:\n  - contrat: API-CLIENTS\n    operation: lireClient\n"
-        "  - contrat: FICHIERS-CRM\n    fichier: export-quotidien\n"
+        "version: 1\ncontrats:\n- contrat: API-CLIENTS\n  operation: lireClient\n"
+        "- contrat: FICHIERS-CRM\n  fichier: export-quotidien\n"
     )
-    _write(root, {F1: _flux("F1", "PORTAIL", "CRM", "  protocole: REST\n" + contracts)})
+    _write(
+        root,
+        {
+            F1: _flux("F1", "PORTAIL", "CRM", "  protocole: REST\n"),
+            "cartographie/liens/flux/f1.yaml": contracts,
+        },
+    )
     sent = _section(_fiche(read_cartographie(root), _gabarit()), "Flux : transmet à")
     assert sent.split("\n")[0] == (
         f"{CRM_LINE} — Contrats : contrat: API-CLIENTS, operation: lireClient, "

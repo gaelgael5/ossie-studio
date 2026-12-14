@@ -1,0 +1,54 @@
+# Links of a map object (carto_liens)
+
+The links of an object (or relationship) of the map to contracts, datasets and pages of the
+Documentation space. They are stored **beside** the object, in
+`cartographie/liens/<type>/<key in lowercase>.yaml`, never in the object's file.
+
+Identity: `type` and `key` of an **existing** object (the same identity as its `carto_objet`).
+
+Which kinds of link an object accepts is set **per type**, by a person on the type's page (tab
+« Relations »), and stored in the type's `<slug>.extend.yaml`, section `liens_permis`: a list
+among `contrat`, `dataset`, `documentation`. **No kind is allowed by default.** Rules on a write:
+
+- an entry **added** of a kind the type does not allow is refused
+  (`carto_object_link_not_allowed`); an entry already there stays readable and can be removed
+  even after its kind is unticked;
+- a **locked** object (imported and locked by its type, locked on its page, or a relationship
+  with a locked end) accepts links: only this file is written, the object's file never;
+- the right needed is the right to change the object's type (`cartographie:write`).
+
+Content, every section optional (an empty or deleted document removes all the links):
+
+- `version`: `1`.
+- `contrats`: a list of `{contrat: CTR-KEY, operation: ..., schema: ..., version: ...}` or
+  `{contrat: CTR-KEY, fichier: file-key}`, the shape the former `contrats` property of a Flow
+  relationship had. `operation` optional — `METHOD /path` (OpenAPI), `Query.x`, `Mutation.x` or
+  `Subscription.x` (GraphQL), the `operation` name (WSDL), the message name of a protocol
+  (Avro), looked up in every version of the contract. `schema` only under an operation,
+  `version` only under a schema. A files contract (format `fichiers`) cites a **file** instead
+  of an operation, never both. An unknown contract, operation or schema is **not refused**: it is
+  reported on the object (`flow_contract_unknown`, `flow_operation_unknown`,
+  `flow_schema_unknown`…) and at publication. A **new** file key that no version of the files
+  contract holds is refused (`flow_file_unknown`).
+- `datasets`: a list of `{domaine: <domain>, dataset: <dataset name>}`. A missing dataset is
+  reported (`object_link_dataset_unknown`), not refused. Renaming the dataset in its domain
+  rewrites the link, locked object included.
+- `documentation`: a list of `{document: <path of the page>}`, the identity of a page of the
+  Documentation space (its path without extension, e.g. `architecture/guide`). A missing page is
+  reported (`object_link_document_unknown`), not refused.
+
+The order of each list is kept as written. Deleting the object deletes its links.
+
+The pages of a contract, a dataset and a Documentation page list the objects that cite them.
+
+```yaml example
+document_type: carto_liens
+identity: {type: flux, key: FLX-COMMANDE}
+content:
+  version: 1
+  contrats:
+  - contrat: CTR-COMMANDES
+    operation: POST /commandes
+  documentation:
+  - document: architecture/commandes
+```
