@@ -74,10 +74,10 @@ targeted list is written first, in the same batch):
     required: [code]
     properties:
       code: {type: string}
-      Contracts:
+      Subscriptions:
         type: array
         items:
           type: object
           properties:
-            Type: {type: string, x-referentiel: prestations}
+            Plan: {type: string, x-referentiel: prestations}
 ```

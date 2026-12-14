@@ -764,7 +764,7 @@ function ModelTab({
   // réglage refusé qui fait attendre l'enregistrement.
   const [picked, setPicked] = useState<string | null>(null)
   // Le champ choisi à toute profondeur (ticket f3363062) : la contrainte d'un champ des
-  // éléments d'une liste (Clients › Contracts › Type) se règle dans l'Inspecteur.
+  // éléments d'une liste (Clients › Subscriptions › Plan) se règle dans l'Inspecteur.
   const [pickedPath, setPickedPath] = useState<string[] | null>(null)
   const [inspectorInvalid, setInspectorInvalid] = useState(false)
   // Les référentiels que la contrainte d'un champ peut viser : la liste de la page (même

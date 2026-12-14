@@ -49,7 +49,7 @@ from ossie_studio.slugs import is_valid_slug
 KEY_KEYWORD = "x-key"
 LABEL_KEYWORD = "x-label"
 CONSTRAINT_KEYWORD = "x-referentiel"
-# Segment du chemin d'un champ qui désigne les éléments d'un tableau (« Contracts[] »).
+# Segment du chemin d'un champ qui désigne les éléments d'un tableau (« Subscriptions[] »).
 ITEMS = "[]"
 TAGS_KEYWORD = "x-tags"
 INTERNAL_KEYWORD = "x-interne"
@@ -58,7 +58,7 @@ SIMPLE_TYPES = frozenset({"string", "integer", "number", "boolean"})
 # `svg-path` (ticket 95fec2d9) : le tracé d'une icône (attribut `d` d'un path SVG),
 # affiché en icône dans les grilles et les listes ; mot-clé standard, valeur libre.
 STRING_FORMATS = frozenset({"date", "date-time", "svg-path"})
-# Séparateur des chemins affichés : « FR+site \u203a paliers[2] \u203a delai_jours ».
+# Séparateur des chemins affichés : « FR+web \u203a paliers[2] \u203a reduction_pct ».
 SEPARATOR = " \u203a "
 
 _BaseDumper = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
@@ -216,12 +216,12 @@ def _check_label(model: dict[str, Any], properties: dict[str, Any]) -> list[Prob
 # comme les liens de la cartographie (`cartographie/referentiel_links.py`) : écart voulu, le
 # ticket demande la contrainte « sur le champ, dans le modèle du référentiel », à toute
 # profondeur. Elle suit ainsi un renommage dans l'éditeur visuel sans règle de plus, et un
-# champ des éléments d'une liste (Clients > Contracts > Type) se règle comme un autre.
+# champ des éléments d'une liste (Clients > Subscriptions > Plan) se règle comme un autre.
 
 
 def walk_fields(schema: Any, parts: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any]]:
     """Chaque champ sous `schema`, à toute profondeur : (chemin, schéma du champ). Les
-    éléments d'un tableau sont le segment `ITEMS` : (« Contracts », « [] », « Type »)."""
+    éléments d'un tableau sont le segment `ITEMS` : (« Subscriptions », « [] », « Plan »)."""
     if not isinstance(schema, dict):
         return
     if schema.get("type") == "object" and isinstance(schema.get("properties"), dict):
@@ -234,7 +234,7 @@ def walk_fields(schema: Any, parts: tuple[str, ...] = ()) -> Iterator[tuple[tupl
 
 
 def shown_path(parts: tuple[str, ...]) -> str:
-    """« Contracts[] > Type » : la forme des chemins des problèmes du modèle."""
+    """« Subscriptions[] > Plan » : la forme des chemins des problèmes du modèle."""
     out = ""
     for part in parts:
         out = out + ITEMS if part == ITEMS else _join(out, part)

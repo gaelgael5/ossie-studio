@@ -53,7 +53,7 @@ def values_publication_problems(
 ) -> list[tuple[str, Args]]:
     """(code, arguments) de chaque valeur absente de son référentiel visé, nouvelle ou non
     (`before` vide). Le problème nomme la valeur, le chemin complet, référentiel compris
-    (« Clients > C01 > Contracts[2] > Type », écrit avec `SEPARATOR`) et le référentiel visé.
+    (« Clients > C01 > Subscriptions[2] > Plan », écrit avec `SEPARATOR`) et le référentiel visé.
     Un référentiel visé qui ne peut pas l'être ne fait rien signaler ici : le modèle l'est."""
     title = str(model.get("title") or name)
     absent, _none = split_absent(model, values, [], index)

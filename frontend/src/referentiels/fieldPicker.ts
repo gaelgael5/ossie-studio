@@ -57,7 +57,7 @@ export function markPicked(root: Element, name: string | null): void {
 }
 
 // Ticket f3363062 : la contrainte d'un champ se règle à toute profondeur (Clients ›
-// Contracts › Type, dans les éléments d'une liste). Le geste désigne alors la suite des
+// Subscriptions › Plan, dans les éléments d'une liste). Le geste désigne alors la suite des
 // cartes qui contiennent la cible, de la plus extérieure à la plus intérieure ; la
 // sélection de premier niveau ci-dessus reste celle des autres réglages de l'Inspecteur.
 
