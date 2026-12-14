@@ -28,3 +28,6 @@ frontend/public/licences-interface.json
 
 # Résultat des deux passes des tests du serveur (backend/tests/passes_plugin.py)
 /backend/.resultat-tests.txt
+
+# Jeton du serveur MCP local : jamais versionné (dépôt open source).
+.mcp.json
