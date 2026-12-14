@@ -29,10 +29,10 @@ afterEach(() => {
 
 describe('Marque de l’application', () => {
   it('nom réglé : il remplace « Ossie Studio » dans la marque et l’onglet', async () => {
-    setup('Carto DPD')
-    expect(await screen.findByText('Carto DPD')).toBeInTheDocument()
+    setup('Carto Acme')
+    expect(await screen.findByText('Carto Acme')).toBeInTheDocument()
     expect(screen.queryByText('Ossie Studio')).toBeNull()
-    await waitFor(() => expect(document.title).toBe('Carto DPD'))
+    await waitFor(() => expect(document.title).toBe('Carto Acme'))
   })
 
   it('aucun nom réglé : le nom par défaut', async () => {

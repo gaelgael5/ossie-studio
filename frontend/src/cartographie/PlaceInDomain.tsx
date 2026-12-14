@@ -255,7 +255,7 @@ function domainIn(data: AnyList | undefined, member: DomainMember): string | nul
 
 /**
  * La pastille du domaine près du titre d'un modèle, d'une séquence, d'un processus ou d'une
- * décision (ticket 6de133fd) : « Domaine : Parcel » ou « Sans domaine ». Avec le droit de
+ * décision (ticket 6de133fd) : « Domaine : Logistique » ou « Sans domaine ». Avec le droit de
  * ranger, elle ouvre la fenêtre de choix ; sinon elle se lit sans se changer (critère 6).
  */
 export function DomainChip({

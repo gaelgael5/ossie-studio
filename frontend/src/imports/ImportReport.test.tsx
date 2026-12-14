@@ -184,7 +184,7 @@ describe('notes de lecture du fichier (ticket a05d54fb)', () => {
 // remplacée ; l'essai la compte à part, « pour que la personne les voie avant d'importer ».
 describe('relations remplacées (ticket 91d9830f)', () => {
   const inUse =
-    'CR2-3752 : cible actuelle application/SAGE, le fichier donne application/CRM ; dessinée dans le modèle Paiements. Relation encore utilisée : elle n’est pas remplacée.'
+    'FLX-3752 : cible actuelle application/SAGE, le fichier donne application/CRM ; dessinée dans le modèle Paiements. Relation encore utilisée : elle n’est pas remplacée.'
   const report: ImportTrial = {
     ok: false,
     partial: true,
@@ -196,14 +196,14 @@ describe('relations remplacées (ticket 91d9830f)', () => {
     unchanged: 0,
     errors: 1,
     error_details: [
-      { where: 'ligne 3', code: 'import_relation_ends_in_use', message: inUse, path: null, expected: null, field: 'cible', key: 'CR2-3752' },
+      { where: 'ligne 3', code: 'import_relation_ends_in_use', message: inUse, path: null, expected: null, field: 'cible', key: 'FLX-3752' },
     ],
     error_groups: [
       { code: 'import_relation_ends_in_use', field: 'cible', message: inUse, lines: 1, count: 1, distinct: 1, values: [{ value: 'CRM', count: 1, where: 'ligne 3' }] },
     ],
     differences: [
-      { key: 'CR2-3751', kind: 'replaced', where: 'ligne 2', changes: [{ property: 'cible', before: 'application/SAGE', after: 'application/CRM' }] },
-      { key: 'CR2-3754', kind: 'modified', where: 'ligne 4', changes: [{ property: 'nom', before: 'A', after: 'B' }] },
+      { key: 'FLX-3751', kind: 'replaced', where: 'ligne 2', changes: [{ property: 'cible', before: 'application/SAGE', after: 'application/CRM' }] },
+      { key: 'FLX-3754', kind: 'modified', where: 'ligne 4', changes: [{ property: 'nom', before: 'A', after: 'B' }] },
     ],
   }
 
@@ -216,7 +216,7 @@ describe('relations remplacées (ticket 91d9830f)', () => {
     expect(screen.getByText('1 modifiée(s)')).toBeInTheDocument()
     const differences = screen.getByRole('list', { name: 'Différences avec les valeurs actuelles' })
     const [replaced, modified] = within(differences).getAllByRole('listitem')
-    expect(replaced).toHaveTextContent('CR2-3751 (ligne 2) — remplacée cible : application/SAGE → application/CRM')
+    expect(replaced).toHaveTextContent('FLX-3751 (ligne 2) — remplacée cible : application/SAGE → application/CRM')
     expect(modified).not.toHaveTextContent('remplacée')
   })
 

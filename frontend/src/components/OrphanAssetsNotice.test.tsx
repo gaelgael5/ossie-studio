@@ -6,8 +6,8 @@ import { OrphanAssetsNotice } from './OrphanAssetsNotice'
 
 const BASE = '/api/spaces/s1/branches/b1/sources/orphan-assets'
 const FILES = [
-  'sources/snowflake-acme/assets/carrier-dim-account.schema.yaml',
-  'sources/snowflake-acme/assets/carrier-dim-carrier.schema.yaml',
+  'sources/snowflake-acme/assets/sales-dim-account.schema.yaml',
+  'sources/snowflake-acme/assets/sales-dim-customer.schema.yaml',
 ]
 
 function setup(capabilities: string[], sources: unknown[] = [{ source: 'snowflake-acme', files: FILES }]) {

@@ -86,7 +86,7 @@ describe('Inspecteur : contrainte d’un champ par un référentiel (ticket f336
   })
 
   it('un champ avec une enum : le choix attend qu’on la retire (critère 6)', () => {
-    show(clients({ type: 'string', enum: ['Delivery', 'Swap'] }), ['Contracts', 'Type'])
+    show(clients({ type: 'string', enum: ['Daily', 'Suite'] }), ['Contracts', 'Type'])
     expect(screen.getByRole('combobox', { name: 'Contrainte' })).toBeDisabled()
     expect(screen.getByText('Ce champ a une liste de valeurs (enum) : retirez-la pour le contraindre par un référentiel.')).toBeInTheDocument()
   })

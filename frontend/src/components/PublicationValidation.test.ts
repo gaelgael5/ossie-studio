@@ -134,9 +134,9 @@ describe('problemMessage (règle referentiel, ticket 6ee89aff)', () => {
     ({ level: 'error', rule: 'referentiel', message_code, args }) as PublicationProblem
 
   it('une valeur absente du référentiel visé nomme la valeur, le chemin et le référentiel visé', () => {
-    const absent = ref('value_referentiel_absent', { where: 'Clients › C01 › Contracts[1] › Type', value: 'Express', target: 'Prestations' })
+    const absent = ref('value_referentiel_absent', { where: 'Clients › C01 › Contracts[1] › Type', value: 'Extra', target: 'Prestations' })
     expect(problemMessage(t, absent)).toBe(
-      'Clients › C01 › Contracts[1] › Type : la valeur « Express » est absente du référentiel Prestations ; choisissez une valeur de Prestations ou rajoutez-la à Prestations',
+      'Clients › C01 › Contracts[1] › Type : la valeur « Extra » est absente du référentiel Prestations ; choisissez une valeur de Prestations ou rajoutez-la à Prestations',
     )
   })
 

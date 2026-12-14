@@ -96,7 +96,7 @@ class SpaceObjects:
         ne vise pas les tables d'une autre base par ce biais, et la table homonyme
         d'une autre source donnerait une flèche fausse, pire qu'une flèche absente."""
         # Le fichier d'un objet d'une base garde le point entre schéma et objet
-        # (`carrier.dim-account`, ticket 37a9e957) : la cible est cherchée sous chaque
+        # (`sales.dim-account`, ticket 37a9e957) : la cible est cherchée sous chaque
         # découpe possible du pointeur. Une seule trouvée : c'est elle ; plusieurs (le
         # schéma `A` et la table `B.C` à côté du schéma `A.B` et de la table `C`) : le
         # pointeur ne dit pas laquelle, pas de flèche fausse.
@@ -108,7 +108,7 @@ class SpaceObjects:
         if exact:
             return exact.pop() if len(exact) == 1 else None
         # Les autres sources (une classe, un objet Salesforce) et les objets d'une base
-        # collectés avant le ticket 37a9e957 (`carrier-dim-account`, tout ce qui n'est
+        # collectés avant le ticket 37a9e957 (`sales-dim-account`, tout ce qui n'est
         # ni lettre ni chiffre devenu « - ») jusqu'à leur collecte suivante.
         key = table.casefold()
         for candidate in (

@@ -21,8 +21,8 @@ from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 FLUX_TEMPLATE = '{"cle": $.cle, "nom": $.nom, "source": $.source, "cible": $.cible}'
 FLUX_DIR = "cartographie/objets/flux"
-# CR2-3752 est dessinée dans le modèle Paiements ; CR2-3753 est citée par l'association
-# ASSO-1 ; CR2-3751 n'est utilisée nulle part.
+# FLX-3752 est dessinée dans le modèle Paiements ; FLX-3753 est citée par l'association
+# ASSO-1 ; FLX-3751 n'est utilisée nulle part.
 MODEL = """\
 id: MOD-PAIEMENTS
 nom: Paiements
@@ -31,9 +31,9 @@ graphique: cartographie/modeles/paiements.graphique.yaml
 documents:
 - cartographie/objets/application/paie.yaml
 - cartographie/objets/application/sage.yaml
-- cartographie/objets/flux/cr2-3752.yaml
+- cartographie/objets/flux/flx-3752.yaml
 elements: [PAIE, SAGE]
-relationships: [CR2-3752]
+relationships: [FLX-3752]
 vues:
 - id: VUE-1
   nom: Vue
@@ -41,7 +41,7 @@ vues:
   - {id: N1, element: PAIE}
   - {id: N2, element: SAGE}
   connexions:
-  - {id: C1, relationship: CR2-3752, de: N1, vers: N2}
+  - {id: C1, relationship: FLX-3752, de: N1, vers: N2}
 """
 GRAPHIC = """\
 vues:
@@ -71,18 +71,18 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
             "title: Association\nx-archimate: Association\ntype: object\n"
         ),
         # Tags gouvernés et verrou posés à la main : un remplacement les garde.
-        f"{FLUX_DIR}/cr2-3751.yaml": _flux(
-            "CR2-3751", "PAIE", "SAGE", "tags:\n- critique\nlocked: true\n"
+        f"{FLUX_DIR}/flx-3751.yaml": _flux(
+            "FLX-3751", "PAIE", "SAGE", "tags:\n- critique\nlocked: true\n"
         ),
         # Bouts écrits en clés seules (forme d'avant) : ils valent application/PAIE et
         # application/SAGE (critère 4).
-        f"{FLUX_DIR}/cr2-3752.yaml": (
-            "cle: CR2-3752\ntype: flux\nnom: Flux CR2-3752\nsource: PAIE\ncible: SAGE\n"
+        f"{FLUX_DIR}/flx-3752.yaml": (
+            "cle: FLX-3752\ntype: flux\nnom: Flux FLX-3752\nsource: PAIE\ncible: SAGE\n"
         ),
-        f"{FLUX_DIR}/cr2-3753.yaml": _flux("CR2-3753", "PAIE", "SAGE"),
+        f"{FLUX_DIR}/flx-3753.yaml": _flux("FLX-3753", "PAIE", "SAGE"),
         "cartographie/objets/association/asso-1.yaml": (
             "cle: ASSO-1\ntype: association\nnom: Note\nsource: application/CRM\n"
-            "cible: flux/CR2-3753\n"
+            "cible: flux/FLX-3753\n"
         ),
         "cartographie/regles/standard.rules.yaml": "lang: fr\n",
         "cartographie/modeles/paiements.modele.yaml": MODEL,
@@ -160,31 +160,31 @@ async def _draft_states(app: FastAPI, prefix: str) -> list[tuple[str, str]]:
 
 
 async def test_cible_changee_relation_non_utilisee_remplacee(app: FastAPI, space: ApiSpace) -> None:
-    """Critère 1 : la cible de CR2-3751 passe de application/SAGE à application/CRM ;
+    """Critère 1 : la cible de FLX-3751 passe de application/SAGE à application/CRM ;
     relation non utilisée. À l'essai, comptée « remplacée » (pas « modifiée ») ; à
     l'import, la relation a la nouvelle cible et garde sa clé, ses tags et son verrou.
     Condition d'arrêt du ticket : l'historique Git voit une modification du même fichier,
     pas une suppression suivie d'une création."""
-    content = _csv("CR2-3751;Flux CR2-3751;application/PAIE;application/CRM")
+    content = _csv("FLX-3751;Flux FLX-3751;application/PAIE;application/CRM")
     trial = await _trial(space, content)
     assert (trial["replaced"], trial["modified"], trial["errors"]) == (1, 0, 0)
     [difference] = [d for d in trial["differences"] if d["kind"] != "kept"]
-    assert (difference["key"], difference["kind"]) == ("CR2-3751", "replaced")
+    assert (difference["key"], difference["kind"]) == ("FLX-3751", "replaced")
     assert difference["changes"] == [
         {"property": "cible", "before": "application/SAGE", "after": "application/CRM"}
     ]
     done = await _import(space, content)
     assert done.status_code == 200, done.text
     assert (done.json()["replaced"], done.json()["modified"]) == (1, 0)
-    relation = await _relation(space, "CR2-3751")
+    relation = await _relation(space, "FLX-3751")
     assert (relation["key"], relation["source"], relation["target"]) == (
-        "CR2-3751",
+        "FLX-3751",
         "application/PAIE",
         "application/CRM",
     )
     assert "tags:\n- critique\n" in relation["yaml"]
     assert "locked: true" in relation["yaml"]
-    assert await _draft_states(app, FLUX_DIR) == [(f"{FLUX_DIR}/cr2-3751.yaml", "modified")]
+    assert await _draft_states(app, FLUX_DIR) == [(f"{FLUX_DIR}/flx-3751.yaml", "modified")]
     # Le journal de l'exécution compte la ligne remplacée.
     run = await space.client.get(_url(space, f"/fichier/executions/{done.json()['run_id']}"))
     assert run.json()["counts"]["replaced"] == 1
@@ -193,16 +193,16 @@ async def test_cible_changee_relation_non_utilisee_remplacee(app: FastAPI, space
 async def test_cible_changee_relation_dessinee_dans_un_modele(
     app: FastAPI, space: ApiSpace
 ) -> None:
-    """Critère 2 : CR2-3752 est dessinée dans le modèle Paiements. La ligne est en
+    """Critère 2 : FLX-3752 est dessinée dans le modèle Paiements. La ligne est en
     erreur ; le message nomme le bout, l'ancienne et la nouvelle valeur, et le modèle ;
     la relation n'est pas modifiée, même avec la stratégie « tous les absents »."""
     strategy = await space.client.put(_url(space, "/fichier/suppression"), json={"deletion": "all"})
     assert strategy.status_code == 200, strategy.text
     content = _csv(
-        "CR2-3752;Flux CR2-3752;PAIE;CRM",
+        "FLX-3752;Flux FLX-3752;PAIE;CRM",
         # Une ligne valide, pour que l'import (partiel) s'applique.
-        "CR2-3751;Flux CR2-3751;PAIE;SAGE",
-        "CR2-3753;Flux CR2-3753;PAIE;SAGE",
+        "FLX-3751;Flux FLX-3751;PAIE;SAGE",
+        "FLX-3753;Flux FLX-3753;PAIE;SAGE",
     )
     trial = await _trial(space, content)
     assert (trial["replaced"], trial["errors"]) == (0, 1)
@@ -211,19 +211,19 @@ async def test_cible_changee_relation_dessinee_dans_un_modele(
         "ligne 2",
         "import_relation_ends_in_use",
         "cible",
-        "CR2-3752",
+        "FLX-3752",
     )
     assert error["message"] == (
-        "CR2-3752 : cible actuelle application/SAGE, le fichier donne application/CRM ; "
+        "FLX-3752 : cible actuelle application/SAGE, le fichier donne application/CRM ; "
         "dessinée dans le modèle Paiements. Relation encore utilisée : elle n'est pas "
         "remplacée."
     )
     done = await _import(space, content)
     assert done.status_code == 200, done.text
     assert done.json()["deleted"] == 0
-    relation = await _relation(space, "CR2-3752")
+    relation = await _relation(space, "FLX-3752")
     assert (relation["source"], relation["target"]) == ("application/PAIE", "application/SAGE")
-    assert all(path != f"{FLUX_DIR}/cr2-3752.yaml" for path, _s in await _draft_states(app, ""))
+    assert all(path != f"{FLUX_DIR}/flx-3752.yaml" for path, _s in await _draft_states(app, ""))
 
 
 async def test_source_changee_relation_utilisee(space: ApiSpace) -> None:
@@ -232,22 +232,22 @@ async def test_source_changee_relation_utilisee(space: ApiSpace) -> None:
     trial = await _trial(
         space,
         _csv(
-            "CR2-3752;Flux CR2-3752;application/PAYOUT;application/SAGE",
-            "CR2-3753;Flux CR2-3753;PAYOUT;SAGE",
+            "FLX-3752;Flux FLX-3752;application/PAYOUT;application/SAGE",
+            "FLX-3753;Flux FLX-3753;PAYOUT;SAGE",
         ),
     )
     assert (trial["replaced"], trial["errors"]) == (0, 2)
     messages = {e["key"]: (e["field"], e["message"]) for e in trial["error_details"]}
     assert messages == {
-        "CR2-3752": (
+        "FLX-3752": (
             "source",
-            "CR2-3752 : source actuelle application/PAIE, le fichier donne "
+            "FLX-3752 : source actuelle application/PAIE, le fichier donne "
             "application/PAYOUT ; dessinée dans le modèle Paiements. Relation encore "
             "utilisée : elle n'est pas remplacée.",
         ),
-        "CR2-3753": (
+        "FLX-3753": (
             "source",
-            "CR2-3753 : source actuelle application/PAIE, le fichier donne "
+            "FLX-3753 : source actuelle application/PAIE, le fichier donne "
             "application/PAYOUT ; citée par la relation association/ASSO-1. Relation "
             "encore utilisée : elle n'est pas remplacée.",
         ),
@@ -257,7 +257,7 @@ async def test_source_changee_relation_utilisee(space: ApiSpace) -> None:
 async def test_source_seule_changee_relation_non_utilisee_remplacee(space: ApiSpace) -> None:
     """Critère 3, relation non utilisée : seule la source change, la relation est
     remplacée (la source suit, la cible reste)."""
-    content = _csv("CR2-3751;Flux CR2-3751;PAYOUT;SAGE")
+    content = _csv("FLX-3751;Flux FLX-3751;PAYOUT;SAGE")
     trial = await _trial(space, content)
     assert (trial["replaced"], trial["errors"]) == (1, 0)
     assert trial["differences"][0]["changes"] == [
@@ -265,28 +265,28 @@ async def test_source_seule_changee_relation_non_utilisee_remplacee(space: ApiSp
     ]
     done = await _import(space, content)
     assert done.status_code == 200, done.text
-    relation = await _relation(space, "CR2-3751")
+    relation = await _relation(space, "FLX-3751")
     assert (relation["source"], relation["target"]) == ("application/PAYOUT", "application/SAGE")
 
 
 async def test_memes_bouts_mise_a_jour_comme_avant(space: ApiSpace) -> None:
     """Critère 4 : mêmes bouts, nom changé : « modifiée », pas « remplacée », même pour une
-    relation dessinée. Le fichier de CR2-3752 écrit ses bouts en clés seules, la ligne en
+    relation dessinée. Le fichier de FLX-3752 écrit ses bouts en clés seules, la ligne en
     `type/CLÉ` : comparés résolus, ils sont les mêmes."""
-    content = _csv("CR2-3752;Nouveau nom;application/PAIE;application/SAGE")
+    content = _csv("FLX-3752;Nouveau nom;application/PAIE;application/SAGE")
     trial = await _trial(space, content)
     assert (trial["modified"], trial["replaced"], trial["errors"]) == (1, 0, 0)
     assert trial["differences"][0]["kind"] == "modified"
     done = await _import(space, content)
     assert done.status_code == 200, done.text
-    relation = await _relation(space, "CR2-3752")
+    relation = await _relation(space, "FLX-3752")
     assert (relation["name"], relation["target"]) == ("Nouveau nom", "application/SAGE")
 
 
 async def test_nouvelle_cible_inexistante_refusee(space: ApiSpace) -> None:
     """Une relation remplacée passe les vérifications d'une création : une nouvelle cible
     qui n'existe pas est refusée comme pour une nouvelle relation."""
-    trial = await _trial(space, _csv("CR2-3751;Flux CR2-3751;PAIE;application/ABSENTE"))
+    trial = await _trial(space, _csv("FLX-3751;Flux FLX-3751;PAIE;application/ABSENTE"))
     assert (trial["replaced"], trial["errors"]) == (0, 1)
     [error] = trial["error_details"]
     assert (error["code"], error["field"]) == ("carto_object_invalid", "$.cible")

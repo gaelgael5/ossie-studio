@@ -31,7 +31,7 @@ ACME = ExplorerContract(
 TRACKING = ExplorerContract(
     path=f"tracking/openapi_tracking_v0.39.{FULL}",
     source="docs/specs/tracking/openapi_tracking_v0.39.yaml",
-    title="FastTrack - Tracking API — Évènements",
+    title="Shipment Tracking API — Évènements",
     version="2.0.0",
     operations=16,
 )

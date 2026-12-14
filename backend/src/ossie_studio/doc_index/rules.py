@@ -301,7 +301,7 @@ class ReferentielRule:
     Chaque référentiel est lu une fois, avant toute vérification ; les contraintes se
     vérifient contre ces lectures (`TargetIndex.of_read`), jamais en relisant le fichier
     du référentiel visé. Condition d'arrêt du ticket : les clés du référentiel visé se
-    lisent sans relire les fichiers. Ainsi, supprimer « Swap » de Prestations fait tomber
+    lisent sans relire les fichiers. Ainsi, supprimer « Suite » de Prestations fait tomber
     le problème sur le fichier des valeurs de Clients, que le brouillon n'a pas touché
     (décision 2 de Gael : la suppression passe, « par contre la publication ne passe pas
     à cause des incohérences »)."""

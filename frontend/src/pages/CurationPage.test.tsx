@@ -446,7 +446,7 @@ describe('CurationPage', () => {
       assets: [
         { source: 'api-boutique', path: 'commande.schema.yaml' },
         { source: 'orders-21', path: 'boxes.schema.yaml' },
-        { source: 'orders-21', path: 'carriersite.schema.yaml' },
+        { source: 'orders-21', path: 'storesite.schema.yaml' },
       ],
     }
     const other = { ...shop, name: 'complet', label: 'Complet', assets: [{ source: 'api-boutique', path: 'commande.schema.yaml' }] }
@@ -455,7 +455,7 @@ describe('CurationPage', () => {
     const banner = await screen.findByText('Shop au colis : 2 assets référencés absents de la Curation')
     const box = banner.closest('[role="status"]')!
     expect(box).toHaveTextContent('orders-21 / boxes.schema.yaml')
-    expect(box).toHaveTextContent('orders-21 / carriersite.schema.yaml')
+    expect(box).toHaveTextContent('orders-21 / storesite.schema.yaml')
     // Comment résoudre (ticket 7787976d) : retenir à nouveau, ou retirer du domaine.
     expect(box).toHaveTextContent('Pour corriger : retenez à nouveau')
     const retain = within(box as HTMLElement).getAllByRole('link', { name: 'Retenir à nouveau' })

@@ -23,12 +23,12 @@ const CHOICES: CartoLinkChoices = {
       truncated: false,
       labelled: true,
       choices: [
-        { value: { prestation: 'Delivery' }, label: 'Livraison', hint: 'Delivery' },
-        { value: { prestation: 'Dropoff' }, label: 'Dépôt', hint: 'Dropoff' },
+        { value: { prestation: 'Daily' }, label: 'Libre', hint: 'Daily' },
+        { value: { prestation: 'Dual' }, label: 'Découverte', hint: 'Dual' },
         // Deux labels identiques : la clé en indice les distingue.
-        { value: { prestation: 'Dropoff2' }, label: 'Dépôt', hint: 'Dropoff2' },
+        { value: { prestation: 'Dual2' }, label: 'Découverte', hint: 'Dual2' },
         // Label vide côté serveur : la clé, sans indice.
-        { value: { prestation: 'Swap' }, label: 'Swap', hint: '' },
+        { value: { prestation: 'Suite' }, label: 'Suite', hint: '' },
       ],
     },
     {
@@ -54,7 +54,7 @@ const CHOICES: CartoLinkChoices = {
 const DISPLAY: CartoDisplay = {
   slug: 'application',
   rules: [
-    { property: 'prestation', value: 'Delivery', icon: 'camion', color: '#2e7d32' },
+    { property: 'prestation', value: 'Daily', icon: 'camion', color: '#2e7d32' },
     { property: 'pays', value: 'FR', icon: 'camion', color: '#2e7d32' },
   ],
   icons: [{ code: 'camion', label: 'Camion', svg: 'M5 12l5 5 9-10' }],
@@ -72,18 +72,18 @@ function fiche(values: Props, readOnly: boolean, extra: { display?: CartoDisplay
 }
 
 describe('fiche d’un objet : le label du référentiel (ticket 16802124)', () => {
-  it('la liste de choix montre le label, la clé en second ; choisir « Livraison » enregistre Delivery', async () => {
+  it('la liste de choix montre le label, la clé en second ; choisir « Libre » enregistre Daily', async () => {
     const onChange = fiche({}, false)
     const select = screen.getByRole('combobox', { name: 'prestation' })
     expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
       'Choisir une valeur…',
-      'Livraison — Delivery',
-      'Dépôt — Dropoff',
-      'Dépôt — Dropoff2',
-      'Swap',
+      'Libre — Daily',
+      'Découverte — Dual',
+      'Découverte — Dual2',
+      'Suite',
     ])
-    await userEvent.setup().selectOptions(select, 'Livraison — Delivery')
-    expect(onChange).toHaveBeenLastCalledWith({ prestation: 'Delivery' })
+    await userEvent.setup().selectOptions(select, 'Libre — Daily')
+    expect(onChange).toHaveBeenLastCalledWith({ prestation: 'Daily' })
   })
 
   it('clé composée avec un label : la liste montre le label de la même façon', () => {
@@ -92,25 +92,25 @@ describe('fiche d’un objet : le label du référentiel (ticket 16802124)', () 
   })
 
   it('en lecture, avec une icône réglée : le label, pas la clé ; sans label, la clé (critère 4)', () => {
-    fiche({ prestation: 'Delivery', pays: 'FR' }, true, { display: DISPLAY })
-    expect(screen.getByTestId('carto-value-icon-prestation')).toHaveTextContent('Livraison')
-    expect(screen.getByTestId('carto-value-icon-prestation')).not.toHaveTextContent('Delivery')
+    fiche({ prestation: 'Daily', pays: 'FR' }, true, { display: DISPLAY })
+    expect(screen.getByTestId('carto-value-icon-prestation')).toHaveTextContent('Libre')
+    expect(screen.getByTestId('carto-value-icon-prestation')).not.toHaveTextContent('Daily')
     expect(screen.getByTestId('carto-value-icon-pays')).toHaveTextContent('FR')
   })
 
   it('en lecture, rendu en badge : le label, la couleur de la règle cherchée par la clé', () => {
     const settings = {
-      prestation: { affichage: { rendu: 'badge', valeurs: { Delivery: { couleur: '#123456' } } } },
+      prestation: { affichage: { rendu: 'badge', valeurs: { Daily: { couleur: '#123456' } } } },
     }
-    fiche({ prestation: 'Delivery' }, true, { settings })
+    fiche({ prestation: 'Daily' }, true, { settings })
     const shown = screen.getByTestId('carto-value-display-prestation')
-    expect(shown).toHaveTextContent('Livraison')
-    expect(shown).not.toHaveTextContent('Delivery')
+    expect(shown).toHaveTextContent('Libre')
+    expect(shown).not.toHaveTextContent('Daily')
   })
 
   it('en lecture sans réglage d’affichage : la liste figée montre le label', () => {
-    fiche({ prestation: 'Dropoff' }, true)
-    expect(screen.getByRole('combobox', { name: 'prestation' })).toHaveDisplayValue('Dépôt — Dropoff')
+    fiche({ prestation: 'Dual' }, true)
+    expect(screen.getByRole('combobox', { name: 'prestation' })).toHaveDisplayValue('Découverte — Dual')
   })
 })
 
@@ -124,8 +124,8 @@ function obj(key: string, properties: { name: string; value: string }[]): CartoO
 }
 
 const OBJECTS = [
-  obj('APP-01', [{ name: 'prestation', value: 'Delivery' }, { name: 'pays', value: 'FR' }]),
-  obj('APP-02', [{ name: 'prestation', value: 'Express' }]),
+  obj('APP-01', [{ name: 'prestation', value: 'Daily' }, { name: 'pays', value: 'FR' }]),
+  obj('APP-02', [{ name: 'prestation', value: 'Extra' }]),
 ]
 const PRESTATION = {
   name: 'prestation', title: 'Prestation', kind: 'list', array: false, enum: null,
@@ -133,11 +133,11 @@ const PRESTATION = {
 }
 const COLUMNS = {
   properties: [PRESTATION],
-  values: { 'application/APP-01': { prestation: 'Delivery', pays: 'FR' }, 'application/APP-02': { prestation: 'Express' } },
+  values: { 'application/APP-01': { prestation: 'Daily', pays: 'FR' }, 'application/APP-02': { prestation: 'Extra' } },
   icons: {},
-  // Le serveur ne donne un label que s'il y en a un : Express (label vide) et pays (sans
+  // Le serveur ne donne un label que s'il y en a un : Extra (label vide) et pays (sans
   // x-label) n'en ont pas.
-  labels: { 'application/APP-01': { prestation: 'Livraison' } },
+  labels: { 'application/APP-01': { prestation: 'Libre' } },
 }
 const TYPES: CartoTypeSummary[] = [
   { slug: 'application', title: 'Application', archimate: 'ApplicationComponent', path: '', properties: 2, objects: 2, state: null },
@@ -171,11 +171,11 @@ describe('vue Objets : le label du référentiel (ticket 16802124)', () => {
   it('vignette : le label à la place de la valeur ; sans label, la valeur', async () => {
     objectsTab()
     const card = (await screen.findByRole('heading', { name: 'APP-01' })).closest('article')!
-    expect(await within(card).findByText('Livraison')).toBeInTheDocument()
-    expect(within(card).queryByText('Delivery')).toBeNull()
+    expect(await within(card).findByText('Libre')).toBeInTheDocument()
+    expect(within(card).queryByText('Daily')).toBeNull()
     expect(within(card).getByText('FR')).toBeInTheDocument()
     const other = screen.getByRole('heading', { name: 'APP-02' }).closest('article')!
-    expect(within(other).getByText('Express')).toBeInTheDocument()
+    expect(within(other).getByText('Extra')).toBeInTheDocument()
   })
 
   it('colonne de la liste : le label ; le tri reste sur la clé', async () => {
@@ -183,10 +183,10 @@ describe('vue Objets : le label du référentiel (ticket 16802124)', () => {
     objectsTab()
     const header = await screen.findByRole('columnheader', { name: /Prestation/ })
     const rows = () => screen.getAllByRole('row').slice(1)
-    expect(within(rows()[0]).getByText('Livraison')).toBeInTheDocument()
-    expect(within(rows()[0]).queryByText('Delivery')).toBeNull()
-    expect(within(rows()[1]).getByText('Express')).toBeInTheDocument()
-    // Tri décroissant par la clé : Express > Delivery ; par le label, Livraison > Express mettrait APP-01 en tête.
+    expect(within(rows()[0]).getByText('Libre')).toBeInTheDocument()
+    expect(within(rows()[0]).queryByText('Daily')).toBeNull()
+    expect(within(rows()[1]).getByText('Extra')).toBeInTheDocument()
+    // Tri décroissant par la clé : Extra > Daily ; par le label, Libre > Extra mettrait APP-01 en tête.
     await userEvent.setup().click(within(header).getByRole('button'))
     await userEvent.setup().click(within(header).getByRole('button'))
     expect(rows()[0]).toHaveTextContent('APP-02')

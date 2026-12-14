@@ -45,10 +45,10 @@ PRESTATIONS: dict[str, Any] = {
     },
 }
 PRESTATIONS_VALUES = [
-    {"code": "Delivery", "libelle": "Livraison à domicile", "court": "Livraison"},
-    {"code": "Dropoff", "libelle": "Dépôt en agence", "court": "Dépôt"},
+    {"code": "Daily", "libelle": "Libre complet", "court": "Libre"},
+    {"code": "Dual", "libelle": "Découverte en ligne", "court": "Découverte"},
     # Critère 5 : un label vide montre la clé.
-    {"code": "Swap", "libelle": "Échange standard", "court": ""},
+    {"code": "Suite", "libelle": "Édition standard", "court": ""},
 ]
 SITES_MODEL: dict[str, Any] = {
     "title": "Sites",
@@ -100,9 +100,9 @@ def _files() -> dict[str, str | None]:
         "cartographie/types/application.extend.yaml": LINKS,
         "cartographie/objets/application/app-01.yaml": _object(
             "APP-01",
-            "  prestation: Delivery\n  pays: FR\n  site_pays: FR\n  site: LYON\n",
+            "  prestation: Daily\n  pays: FR\n  site_pays: FR\n  site: LYON\n",
         ),
-        "cartographie/objets/application/app-02.yaml": _object("APP-02", "  prestation: Swap\n"),
+        "cartographie/objets/application/app-02.yaml": _object("APP-02", "  prestation: Suite\n"),
     }
 
 
@@ -157,14 +157,14 @@ def test_propriete_du_label_supprimee_refusee_comme_pour_la_cle() -> None:
 
 def test_labels_des_valeurs_vide_ou_absent_montre_la_cle() -> None:
     assert value_labels(PRESTATIONS, PRESTATIONS_VALUES) == {
-        ("Delivery",): "Livraison",
-        ("Dropoff",): "Dépôt",
+        ("Daily",): "Libre",
+        ("Dual",): "Découverte",
     }
     assert value_labels(PAYS_MODEL, PAYS_VALUES) == {}
     assert value_labels(SITES_MODEL, SITES_VALUES) == {("FR", "LYON"): "Site de Lyon"}
     assert label_of({"court": "  "}, "court") is None
     assert label_of({"court": 3}, "court") == "3"
-    assert label_of({"court": "Livraison"}, None) is None
+    assert label_of({"court": "Libre"}, None) is None
 
 
 # --- Écran du référentiel (API) -------------------------------------------------------------
@@ -229,9 +229,9 @@ async def test_liste_de_choix_montre_le_label_la_cle_en_indice(space: ApiSpace) 
     prestations = by_name["prestations"]
     assert prestations["labelled"] is True
     assert prestations["choices"] == [
-        {"value": {"prestation": "Delivery"}, "label": "Livraison", "hint": "Delivery"},
-        {"value": {"prestation": "Dropoff"}, "label": "Dépôt", "hint": "Dropoff"},
-        {"value": {"prestation": "Swap"}, "label": "Swap", "hint": ""},
+        {"value": {"prestation": "Daily"}, "label": "Libre", "hint": "Daily"},
+        {"value": {"prestation": "Dual"}, "label": "Découverte", "hint": "Dual"},
+        {"value": {"prestation": "Suite"}, "label": "Suite", "hint": ""},
     ]
     assert by_name["pays"]["labelled"] is False
     assert by_name["pays"]["choices"] == [
@@ -246,7 +246,7 @@ async def test_liste_de_choix_montre_le_label_la_cle_en_indice(space: ApiSpace) 
     ]
 
 
-async def test_choisir_livraison_enregistre_la_cle(space: ApiSpace) -> None:
+async def test_choisir_libre_enregistre_la_cle(space: ApiSpace) -> None:
     """Critère 2 et interdit du ticket : c'est la clé qui est enregistrée ; le label
     n'est pas une valeur permise."""
     created = await space.client.post(
@@ -255,19 +255,19 @@ async def test_choisir_livraison_enregistre_la_cle(space: ApiSpace) -> None:
             "type": "application",
             "key": "APP-09",
             "name": "N",
-            "properties": {"prestation": "Delivery"},
+            "properties": {"prestation": "Daily"},
         },
     )
     assert created.status_code in (200, 201), created.text
     fiche = (await space.client.get(_carto(space, "/objets/application/APP-09"))).json()
-    assert fiche["properties"]["prestation"] == "Delivery"
+    assert fiche["properties"]["prestation"] == "Daily"
     by_label = await space.client.post(
         _carto(space, "/objets"),
         json={
             "type": "application",
             "key": "APP-10",
             "name": "N",
-            "properties": {"prestation": "Livraison"},
+            "properties": {"prestation": "Libre"},
         },
     )
     assert by_label.status_code == 400, by_label.text
@@ -277,14 +277,14 @@ async def test_choisir_livraison_enregistre_la_cle(space: ApiSpace) -> None:
 
 async def test_colonnes_et_vignettes_recoivent_le_label(space: ApiSpace) -> None:
     """Critères 3 à 6 : par objet, le label des propriétés liées ; la valeur reste la
-    clé (filtre et tri) ; sans label (pays) ou label vide (Swap), rien : la clé."""
+    clé (filtre et tri) ; sans label (pays) ou label vide (Suite), rien : la clé."""
     answer = await space.client.get(_carto(space, "/objets-colonnes"))
     assert answer.status_code == 200, answer.text
     body = answer.json()
-    assert body["values"]["application/APP-01"]["prestation"] == "Delivery"
+    assert body["values"]["application/APP-01"]["prestation"] == "Daily"
     assert body["labels"] == {
         "application/APP-01": {
-            "prestation": "Livraison",
+            "prestation": "Libre",
             "site_pays": "Site de Lyon",
             "site": "Site de Lyon",
         }

@@ -27,7 +27,7 @@ describe('Diagramme d’un type de relation — relations affichées (ticket 7f3
         <RelationTypeDiagram
           center={{ name: 'Payout', key: 'PAYOUT', ref: 'application/PAYOUT', typeTitle: 'Application', documentation: '' }}
           typeTitle="Communique"
-          incoming={[rel('R1', 'Tracing colis', 'OMNIC'), rel('R2', 'Relance', 'OMNIC'), rel('R3', 'Scan', 'SCANNER')]}
+          incoming={[rel('R1', 'Tracing colis', 'PARTNER'), rel('R2', 'Relance', 'PARTNER'), rel('R3', 'Scan', 'SCANNER')]}
           outgoing={[rel('R4', 'Notification', 'NOTIF')]}
           labelOf={(r) => r.name}
           onClose={vi.fn()}
@@ -46,29 +46,29 @@ describe('Diagramme d’un type de relation — relations affichées (ticket 7f3
     const { filter } = setup()
     const sources = within(filter).getByRole('region', { name: 'Sources' })
     expect(within(sources).getAllByRole('checkbox').map((c) => c.getAttribute('aria-label'))).toEqual([
-      'Afficher les relations avec OMNIC',
+      'Afficher les relations avec PARTNER',
       'Afficher les relations avec SCANNER',
     ])
     expect(within(filter).getAllByRole('checkbox').every((c) => (c as HTMLInputElement).checked)).toBe(true)
-    expect(within(sources).getByRole('button', { name: 'Détailler les relations avec OMNIC' })).toHaveTextContent('2/2')
+    expect(within(sources).getByRole('button', { name: 'Détailler les relations avec PARTNER' })).toHaveTextContent('2/2')
   })
 
   it('décocher un objet masque sa boîte et ses flèches ; une relation, sa seule flèche', async () => {
     const { user, filter, edge, box } = setup()
-    await user.click(within(filter).getByRole('checkbox', { name: 'Afficher les relations avec OMNIC' }))
-    expect(box('OMNIC')).toBeNull()
+    await user.click(within(filter).getByRole('checkbox', { name: 'Afficher les relations avec PARTNER' }))
+    expect(box('PARTNER')).toBeNull()
     expect(edge('Tracing colis')).toBeNull()
     expect(edge('Relance')).toBeNull()
     expect(edge('Scan')).not.toBeNull()
     expect(screen.getByText(/2 relations masquées\./)).toBeInTheDocument()
     // Recochée, puis une seule relation masquée : la case de l'objet est à moitié cochée.
-    await user.click(within(filter).getByRole('checkbox', { name: 'Afficher les relations avec OMNIC' }))
-    await user.click(within(filter).getByRole('button', { name: 'Détailler les relations avec OMNIC' }))
+    await user.click(within(filter).getByRole('checkbox', { name: 'Afficher les relations avec PARTNER' }))
+    await user.click(within(filter).getByRole('button', { name: 'Détailler les relations avec PARTNER' }))
     await user.click(within(filter).getByRole('checkbox', { name: 'Relance' }))
     expect(edge('Relance')).toBeNull()
     expect(edge('Tracing colis')).not.toBeNull()
-    expect(box('OMNIC')).not.toBeNull()
-    expect((within(filter).getByRole('checkbox', { name: 'Afficher les relations avec OMNIC' }) as HTMLInputElement).indeterminate).toBe(true)
+    expect(box('PARTNER')).not.toBeNull()
+    expect((within(filter).getByRole('checkbox', { name: 'Afficher les relations avec PARTNER' }) as HTMLInputElement).indeterminate).toBe(true)
   })
 
   it('« Tout décocher » des sources ne laisse que les cibles ; la flèche choisie masquée, le panneau revient au centre', async () => {
@@ -76,7 +76,7 @@ describe('Diagramme d’un type de relation — relations affichées (ticket 7f3
     await user.click(edge('Scan')!)
     expect(screen.getByRole('complementary', { name: 'Description de Scan' })).toBeInTheDocument()
     await user.click(within(within(filter).getByRole('region', { name: 'Sources' })).getByRole('button', { name: 'Tout décocher' }))
-    expect(box('OMNIC')).toBeNull()
+    expect(box('PARTNER')).toBeNull()
     expect(box('SCANNER')).toBeNull()
     expect(edge('Notification')).not.toBeNull()
     expect(screen.getByRole('complementary', { name: 'Description de Payout' })).toBeInTheDocument()

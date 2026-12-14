@@ -494,7 +494,7 @@ toute mise à jour). Bouts comparés résolus (`SAGE` vaut `application/SAGE`,
 - **Encore utilisée** (dessinée dans un modèle, citée en source ou en cible par une autre
   relation de l'état final) : pas remplacée, la ligne est en erreur
   `import_relation_ends_in_use` (champ : le bout qui change) ; le message dit le bout,
-  d'où à où, et ce qui l'utilise : « CR2-3751 : cible actuelle application/SAGE, le
+  d'où à où, et ce qui l'utilise : « FLX-3751 : cible actuelle application/SAGE, le
   fichier donne application/CRM ; dessinée dans le modèle Paiements. Relation encore
   utilisée : elle n'est pas remplacée. » Ici, le modèle retient (contrairement à la
   suppression d'un absent).

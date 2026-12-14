@@ -91,16 +91,16 @@ components:
 
 
 def test_un_seul_contrat_dans_le_dossier_prend_le_nom_en_dur() -> None:
-    assert copy_names(["api/OAS/geo/Geo.yaml"]) == {
-        "api/OAS/geo/Geo.yaml": f"api/OAS/geo/{FULL_CONTRACT_NAME}"
+    assert copy_names(["api/specs/geo/Geo.yaml"]) == {
+        "api/specs/geo/Geo.yaml": f"api/specs/geo/{FULL_CONTRACT_NAME}"
     }
 
 
 def test_plusieurs_contrats_dans_un_dossier_gardent_le_suffixe() -> None:
-    names = copy_names(["api/send-event/ORDER.yaml", "api/send-event/STOCK.yaml", "openapi.json"])
+    names = copy_names(["api/events/ORDER.yaml", "api/events/STOCK.yaml", "openapi.json"])
     assert names == {
-        "api/send-event/ORDER.yaml": f"api/send-event/ORDER.{FULL_CONTRACT_NAME}",
-        "api/send-event/STOCK.yaml": f"api/send-event/STOCK.{FULL_CONTRACT_NAME}",
+        "api/events/ORDER.yaml": f"api/events/ORDER.{FULL_CONTRACT_NAME}",
+        "api/events/STOCK.yaml": f"api/events/STOCK.{FULL_CONTRACT_NAME}",
         "openapi.json": FULL_CONTRACT_NAME,
     }
 
@@ -156,8 +156,8 @@ async def test_collecte_copie_les_contrats_valides_tels_quels(
     collector, space, tmp_path, _ = setup
     await _base_branch(collector, space)
     files = {
-        "api/send-event/ORDER.yaml": _CONTRAT_COMMANDES,
-        "api/send-event/STOCK.json": _CONTRAT_FACTURES,
+        "api/events/ORDER.yaml": _CONTRAT_COMMANDES,
+        "api/events/STOCK.json": _CONTRAT_FACTURES,
         "api/colis/colis.yaml": _CONTRAT_RICHE,
         "api/casse/broken.yaml": _MAL_FORME,
     }
@@ -166,8 +166,8 @@ async def test_collecte_copie_les_contrats_valides_tels_quels(
     raw = _raw(tmp_path, space)
     seul = raw / "contracts" / "api" / "colis" / FULL_CONTRACT_NAME
     assert seul.read_text(encoding="utf-8") == _CONTRAT_RICHE
-    order = raw / "contracts" / "api" / "send-event" / f"ORDER.{FULL_CONTRACT_NAME}"
-    stock = raw / "contracts" / "api" / "send-event" / f"STOCK.{FULL_CONTRACT_NAME}"
+    order = raw / "contracts" / "api" / "events" / f"ORDER.{FULL_CONTRACT_NAME}"
+    stock = raw / "contracts" / "api" / "events" / f"STOCK.{FULL_CONTRACT_NAME}"
     assert order.read_text(encoding="utf-8") == _CONTRAT_COMMANDES
     assert stock.read_text(encoding="utf-8") == _CONTRAT_FACTURES
     # Contrat mal formé : aucune copie (son erreur reste signalée par la collecte).
@@ -190,11 +190,11 @@ async def test_collecte_copie_les_contrats_valides_tels_quels(
 
     # Le contrat STOCK disparaît : sa copie aussi ; ORDER, désormais seul dans son
     # dossier, prend le nom en dur (les noms se recalculent à chaque collecte).
-    (work / "api/send-event/STOCK.json").unlink()
+    (work / "api/events/STOCK.json").unlink()
     _push(work)
     await _collect(collector, space, url)
     assert not stock.exists() and not order.exists()
-    assert (raw / "contracts" / "api" / "send-event" / FULL_CONTRACT_NAME).read_text(
+    assert (raw / "contracts" / "api" / "events" / FULL_CONTRACT_NAME).read_text(
         encoding="utf-8"
     ) == _CONTRAT_COMMANDES
 

@@ -408,10 +408,10 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
   it('écran du modèle : la pastille dit son domaine, près du titre (ticket 6de133fd)', async () => {
     setup({
       at: '/cartographie/modeles/boutique-applicatif',
-      models: [{ ...MODELS[0], domain: 'parcel' }, MODELS[1]],
-      domains: { domains: [{ slug: 'parcel', label: 'Parcel', description: '', path: '', counts: {} }], problems: [] },
+      models: [{ ...MODELS[0], domain: 'logistique' }, MODELS[1]],
+      domains: { domains: [{ slug: 'logistique', label: 'Logistique', description: '', path: '', counts: {} }], problems: [] },
     })
-    const chip = await screen.findByRole('button', { name: 'Domaine : Parcel' })
+    const chip = await screen.findByRole('button', { name: 'Domaine : Logistique' })
     expect(chip.closest('.carto-type-head')).not.toBeNull()
     const user = userEvent.setup()
     await user.click(chip)
@@ -422,10 +422,10 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
     setup({
       at: '/cartographie/modeles/boutique-applicatif',
       capabilities: ['cartographie:read'],
-      models: [{ ...MODELS[0], domain: 'parcel' }, MODELS[1]],
-      domains: { domains: [{ slug: 'parcel', label: 'Parcel', description: '', path: '', counts: {} }], problems: [] },
+      models: [{ ...MODELS[0], domain: 'logistique' }, MODELS[1]],
+      domains: { domains: [{ slug: 'logistique', label: 'Logistique', description: '', path: '', counts: {} }], problems: [] },
     })
-    expect(await screen.findByText('Domaine : Parcel')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Domaine : Parcel' })).not.toBeInTheDocument()
+    expect(await screen.findByText('Domaine : Logistique')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Domaine : Logistique' })).not.toBeInTheDocument()
   })
 })
