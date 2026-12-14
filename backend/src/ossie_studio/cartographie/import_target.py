@@ -373,8 +373,8 @@ class CartoImportTarget:
         models: list[str],
         users: list[str],
     ) -> str:
-        """« FLX-3751 : cible actuelle application/SAGE, le fichier donne
-        application/CRM ; dessinée dans le modèle Paiements » (exemple du ticket
+        """« FLX-0101 : cible actuelle application/TRESO, le fichier donne
+        application/CRM ; dessinée dans le modèle Virements » (exemple du ticket
         91d9830f) : quel bout change, d'où à où, et ce qui utilise la relation."""
         ends = " ; ".join(
             f"{end} actuelle {old or '(aucune)'}, le fichier donne {new or '(aucune)'}"

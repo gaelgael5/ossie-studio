@@ -29,7 +29,7 @@ vi.mock('./TemplateEditor', () => ({
 
 const CARTO = '/api/spaces/s1/branches/b1/cartographie/types/flux/imports'
 const REFERENTIEL = '/api/spaces/s1/branches/b1/referentiels/degressifs/imports'
-const OBJECT = '/api/spaces/s1/branches/b1/cartographie/objets/flux/FLX-5001'
+const OBJECT = '/api/spaces/s1/branches/b1/cartographie/objets/flux/FLX-0501'
 const DETAIL = {
   slug: 'fichier',
   label: 'Fichier',
@@ -45,8 +45,8 @@ const DETAIL = {
   paths: [],
 }
 const OBJECTS = [
-  { key: 'FLX-5000', ref: 'flux/FLX-5000', type: 'flux', type_title: 'Flux', name: 'A', by: ['source-cible'], by_key: true },
-  { key: 'FLX-5001', ref: 'flux/FLX-5001', type: 'flux', type_title: 'Flux', name: 'B', by: ['source-cible'], by_key: false },
+  { key: 'FLX-0500', ref: 'flux/FLX-0500', type: 'flux', type_title: 'Flux', name: 'A', by: ['source-cible'], by_key: true },
+  { key: 'FLX-0501', ref: 'flux/FLX-0501', type: 'flux', type_title: 'Flux', name: 'B', by: ['source-cible'], by_key: false },
 ]
 const SEVERAL: ImportTrial = {
   ok: false,
@@ -60,11 +60,11 @@ const SEVERAL: ImportTrial = {
     {
       where: 'ligne 2',
       code: 'import_dedup_several',
-      message: 'La ligne correspond à plusieurs objets existants : FLX-5000 (A) (par sa clé, identifiant « source-cible »), FLX-5001 (B).',
+      message: 'La ligne correspond à plusieurs objets existants : FLX-0500 (A) (par sa clé, identifiant « source-cible »), FLX-0501 (B).',
       path: null,
       expected: null,
       field: 'source-cible',
-      key: 'FLX-5000',
+      key: 'FLX-0500',
       objects: OBJECTS,
     },
   ],
@@ -72,7 +72,7 @@ const SEVERAL: ImportTrial = {
     {
       code: 'import_dedup_several',
       field: 'source-cible',
-      message: 'La ligne correspond à plusieurs objets existants : FLX-5000 (A)…',
+      message: 'La ligne correspond à plusieurs objets existants : FLX-0500 (A)…',
       lines: 1,
       count: 1,
       distinct: 0,
@@ -125,9 +125,9 @@ function setup(
           status = 409
           body = {
             error: 'carto_object_in_model',
-            error_args: { key: 'flux/FLX-5001', models: 'Paiements', slugs: ['paiements'] },
+            error_args: { key: 'flux/FLX-0501', models: 'Virements', slugs: ['virements'] },
           }
-        } else body = { deleted: 'flux/FLX-5001', revision: 'draft:3' }
+        } else body = { deleted: 'flux/FLX-0501', revision: 'draft:3' }
       } else if (path.startsWith(`${base}/fichier`)) body = DETAIL
       return Promise.resolve({
         ok: status < 400,
@@ -217,13 +217,13 @@ describe('Import d’un type de la cartographie — dédoublonnage (ticket 468a7
     const group = await screen.findByRole('region', { name: 'correspond à plusieurs objets existants' })
     await user.click(within(group).getByRole('button', { name: 'Voir les lignes (1)' }))
     const list = within(group).getByRole('list', { name: 'Objets existants en cause' })
-    expect(within(list).getByRole('link', { name: 'FLX-5000' })).toHaveAttribute('href', '/cartographie/objets/flux/FLX-5000')
-    expect(within(list).getByRole('link', { name: 'FLX-5001' })).toHaveAttribute('href', '/cartographie/objets/flux/FLX-5001')
+    expect(within(list).getByRole('link', { name: 'FLX-0500' })).toHaveAttribute('href', '/cartographie/objets/flux/FLX-0500')
+    expect(within(list).getByRole('link', { name: 'FLX-0501' })).toHaveAttribute('href', '/cartographie/objets/flux/FLX-0501')
     expect(list).toHaveTextContent('par sa clé, identifiant « source-cible »')
-    await user.click(within(list).getByRole('button', { name: 'Supprimer FLX-5001' }))
+    await user.click(within(list).getByRole('button', { name: 'Supprimer FLX-0501' }))
     // Une suppression se confirme : rien n'est parti avant.
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
-    const confirm = screen.getByRole('alertdialog', { name: 'Supprimer l’objet FLX-5001 (Flux) du brouillon ?' })
+    const confirm = screen.getByRole('alertdialog', { name: 'Supprimer l’objet FLX-0501 (Flux) du brouillon ?' })
     await user.click(within(confirm).getByRole('button', { name: 'Supprimer' }))
     await waitFor(() => expect(calls.filter((c) => c.path.endsWith('/essai'))).toHaveLength(2))
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([OBJECT])
@@ -237,9 +237,9 @@ describe('Import d’un type de la cartographie — dédoublonnage (ticket 468a7
     await user.click(await screen.findByRole('tab', { name: '3. Template JSLT' }))
     await user.click(await screen.findByRole('button', { name: /^Tester l’exécution/ }))
     await user.click(await screen.findByRole('button', { name: 'Voir les lignes (1)' }))
-    await user.click(screen.getByRole('button', { name: 'Supprimer FLX-5001' }))
+    await user.click(screen.getByRole('button', { name: 'Supprimer FLX-0501' }))
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Supprimer' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Cet objet est retenu par un modèle : Paiements.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cet objet est retenu par un modèle : Virements.')
     expect(calls.filter((c) => c.path.endsWith('/essai'))).toHaveLength(1)
   })
 
@@ -250,7 +250,7 @@ describe('Import d’un type de la cartographie — dédoublonnage (ticket 468a7
     await user.click(await screen.findByRole('button', { name: 'Importer le fichier d’exemple (f.csv)' }))
     const panel = await screen.findByRole('region', { name: 'Importer' })
     await user.click(await within(panel).findByRole('button', { name: 'Voir les lignes (1)' }))
-    await user.click(within(panel).getByRole('button', { name: 'Supprimer FLX-5001' }))
+    await user.click(within(panel).getByRole('button', { name: 'Supprimer FLX-0501' }))
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Supprimer' }))
     await waitFor(() => expect(calls.filter((c) => c.path.endsWith('/essai'))).toHaveLength(1))
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([OBJECT])
@@ -295,7 +295,7 @@ describe('Import d’un type de la cartographie — dédoublonnage (ticket 468a7
     await user.click(await screen.findByRole('button', { name: /^Tester l’exécution/ }))
     await user.click(await screen.findByRole('button', { name: 'Voir les lignes (1)' }))
     expect(screen.getByRole('list', { name: 'Objets existants en cause' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Supprimer FLX-5001' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Supprimer FLX-0501' })).not.toBeInTheDocument()
   })
 
   it('référentiel : pas d’onglet « Dédoublonnage » (hors du ticket)', async () => {
@@ -315,7 +315,7 @@ describe('Compte rendu sans suppression possible (page d’une exécution passé
     )
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Voir les lignes (1)' }))
-    expect(screen.getByRole('link', { name: 'FLX-5001' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'FLX-0501' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Supprimer/ })).not.toBeInTheDocument()
   })
 })
