@@ -12,8 +12,13 @@ nouvelle cible résout une ancienne référence encore en attente ; on ne défai
 jamais un `$ref` déjà posé), et **idempotent** (une collecte sans changement ne
 réécrit rien).
 
-Portée v1 : **au sein d'une même source** (`raw/` de la source). L'inter-sources
-et les signatures d'objets de bibliothèque viendront plus tard.
+Portée : **au sein d'une même source** (`raw/` de la source) ici. Le lien vers une
+autre source — le code Apex d'un dépôt vers les objets d'une org Salesforce collectée
+à part (ticket 590c6db9) — est posé ensuite par `sources/org_links.py` : un `$ref`
+accompagné de `x-ref-source: <slug>`, qui garde le marqueur `x-unresolved-type` et se
+recalcule à chaque fois (il n'est pas monotone). **La même source d'abord** : une
+référence déjà reliée à une autre source se relie ici dès que la source porte la cible.
+Les signatures d'objets de bibliothèque viendront plus tard.
 
 **Homonymes** (epic « résolution des références C# entre projets », 22/11/2026) :
 quand plusieurs objets portent le nom visé, on départage comme le compilateur et
@@ -58,6 +63,9 @@ from ossie_studio.parsers.conventions import (
 
 UNRESOLVED_KEY = "x-unresolved-type"
 REF_KEY = "$ref"
+# Source (slug) du fichier visé par un `$ref` posé vers une autre source (ticket 590c6db9) ;
+# absente, le `$ref` vise un fichier de la même source.
+REF_SOURCE_KEY = "x-ref-source"
 # Langages (`x-language`) dont les noms de types ne tiennent pas compte de la casse.
 CASE_INSENSITIVE_LANGUAGES = frozenset({"apex"})
 # Langages où un même nom désigne plusieurs types selon le nombre d'arguments de type
@@ -346,7 +354,8 @@ def _resolve_node(
     if not isinstance(node, dict):
         return node
     name = node.get(UNRESOLVED_KEY)
-    if isinstance(name, str) and REF_KEY not in node:
+    # Un lien vers une autre source garde son marqueur : la même source passe d'abord.
+    if isinstance(name, str) and (REF_KEY not in node or REF_SOURCE_KEY in node):
         written = node.get(TYPE_ARITY_KEY)
         if isinstance(written, int) and not isinstance(written, bool):
             arity: int | None = written
@@ -355,7 +364,8 @@ def _resolve_node(
         target = index.resolve_in(name, ctx, arity)
         if target is not None:
             # L'arité ne servait qu'à trouver la cible : elle part avec le marqueur.
-            resolved = {k: v for k, v in node.items() if k not in (UNRESOLVED_KEY, TYPE_ARITY_KEY)}
+            dropped = (UNRESOLVED_KEY, TYPE_ARITY_KEY, REF_SOURCE_KEY)
+            resolved = {k: v for k, v in node.items() if k not in dropped}
             resolved[REF_KEY] = target
             counter[0] += 1
             return {k: _resolve_node(v, index, counter, ctx) for k, v in resolved.items()}

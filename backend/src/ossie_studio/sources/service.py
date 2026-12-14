@@ -15,11 +15,13 @@ from ossie_studio.roundtrip import write_document
 from ossie_studio.sources.exclusion_prune import db_prune_excluded_raw
 from ossie_studio.sources.manifest import (
     GIT_TYPE,
+    SALESFORCE_TYPE,
     ManifestError,
     SourceManifest,
     dump_manifest,
     parse_manifest,
 )
+from ossie_studio.sources.org_links import declared_org
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
     MANIFEST_FILENAME,
@@ -27,6 +29,7 @@ from ossie_studio.sources.paths import (
     safe_source_path,
 )
 from ossie_studio.sources.raw_store import db_delete_raw
+from ossie_studio.sources.source_error import SourceError
 from ossie_studio.sources.source_impacts import source_datasets
 
 log = structlog.get_logger(__name__)
@@ -105,8 +108,27 @@ def read_sources_tree(workdir: Path) -> list[SourceEntry]:
     return entries
 
 
+def check_declared_org(workdir: Path, manifest: SourceManifest) -> None:
+    """La source `salesforce` que nomme une source Git (ticket 590c6db9, critère 7) doit
+    exister dans la vue et être une org : sinon l'enregistrement est refusé, avec un message
+    qui nomme la source. Lue dans la même écriture que le manifeste."""
+    org = declared_org(manifest.parameters) if manifest.type == GIT_TYPE else ""
+    if not org:
+        return
+    path = safe_source_path(workdir, org) / MANIFEST_FILENAME
+    try:
+        declared = parse_manifest(path.read_text(encoding="utf-8")) if path.is_file() else None
+    except (ManifestError, OSError, UnicodeDecodeError):
+        declared = None
+    if declared is None:
+        raise SourceError("invalid_request", 400, fields=["salesforce_org_unknown"], org=org)
+    if declared.type != SALESFORCE_TYPE:
+        raise SourceError("invalid_request", 400, fields=["salesforce_org_not_salesforce"], org=org)
+
+
 def _write_manifest_fn(manifest: SourceManifest, *, must_be_new: bool) -> Callable[[Path], None]:
     def write(workdir: Path) -> None:
+        check_declared_org(workdir, manifest)
         target = safe_source_path(workdir, manifest.slug)
         # Le manifeste, et non le dossier : des assets orphelins d'une source
         # supprimée avant le ticket 74367161 sont retrouvés en la redéclarant.

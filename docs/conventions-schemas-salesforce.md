@@ -275,8 +275,12 @@ dans [Conventions des schémas générés](conventions-schemas-generes.md) : ce 
 des objets de code (`x-language: apex`), pas des objets Salesforce. Collectées dans
 la **même source** que les objets, leurs références pointent vers eux quelle que
 soit la casse du code : un champ `account` ou `ACCOUNT` d'une classe donne
-`$ref: Account.schema.yaml`. Une source d'org (extracteur `salesforce`) est une
-autre source : une classe Apex d'un dépôt ne s'y relie pas.
+`$ref: Account.schema.yaml`. Un objet que le dépôt ne définit pas se relie à
+celui d'une **org collectée à part** (extracteur `salesforce`, ticket 590c6db9) :
+`$ref` + `x-ref-source: <slug de l'org>`, en gardant `x-unresolved-type`. L'org est
+celle déclarée sur la source Git (`salesforce_org`), sinon la seule de l'espace.
+Détail dans [Conventions des schémas générés](conventions-schemas-generes.md),
+« Références et héritage ».
 
 ## Voie org : l'extracteur `salesforce`
 

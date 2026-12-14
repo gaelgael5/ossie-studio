@@ -370,6 +370,7 @@ export function SourcesPage() {
           spaceId={ws.spaceId as string}
           branchId={ws.branchId as string}
           source={editing.source}
+          orgs={(sources.data?.sources ?? []).filter((s) => s.type === 'salesforce')}
           onClose={() => setEditing(null)}
           onSaved={async () => {
             setEditing(null)
@@ -492,6 +493,7 @@ function GitSourceModal({
   spaceId,
   branchId,
   source,
+  orgs,
   onClose,
   onSaved,
   onDeclaredCollect,
@@ -499,6 +501,8 @@ function GitSourceModal({
   spaceId: string
   branchId: string
   source?: SourceItem
+  /** Les orgs Salesforce déclarées sur la branche : cibles possibles du code Apex (590c6db9). */
+  orgs: SourceItem[]
   onClose: () => void
   onSaved: () => void
   onDeclaredCollect: (slug: string) => void
@@ -510,6 +514,10 @@ function GitSourceModal({
   const pair = useLabelSlug({ label: source?.label, slug: source?.slug })
   const { label } = pair
   const slug = pair.finalSlug
+  // Org Salesforce à laquelle relier le code Apex (590c6db9). Vide : l'org unique de
+  // l'espace, s'il n'y en a qu'une ; le choix s'applique à la prochaine collecte.
+  const savedOrg = typeof p.salesforce_org === 'string' ? p.salesforce_org : ''
+  const [salesforceOrg, setSalesforceOrg] = useState(savedOrg)
   // On garde l'id de la connexion dans l'état (pour lister dépôts et branches) ;
   // le manifeste, lui, reçoit le slug.
   const [connectionId, setConnectionId] = useState('')
@@ -578,6 +586,7 @@ function GitSourceModal({
     ...(parseExclusionInput(excludedDirs).length > 0
       ? { exclusions: parseExclusionInput(excludedDirs) }
       : {}),
+    ...(salesforceOrg ? { salesforce_org: salesforceOrg } : {}),
   }
   // Connexion d'un collègue non partagée (ticket 2539ed94) : tant que je n'en choisis pas
   // une des miennes, la source garde la sienne, avec son dépôt et sa branche.
@@ -756,6 +765,32 @@ function GitSourceModal({
             <span className="field-hint">{t('excludedDirsHint')}</span>
           </div>
           {editMode ? <TriRulesEditor state={tri} /> : null}
+          {orgs.length > 0 || salesforceOrg ? (
+            <div className="field">
+              <label className="field-label" htmlFor="g-org">
+                {t('fieldSalesforceOrg')}
+              </label>
+              <select
+                id="g-org"
+                className="input"
+                value={salesforceOrg}
+                onChange={(e) => setSalesforceOrg(e.target.value)}
+              >
+                <option value="">{t('salesforceOrgAuto')}</option>
+                {/* Une org déclarée puis retirée reste affichée : le serveur refusera
+                    l'enregistrement tant qu'on ne la change pas. */}
+                {salesforceOrg && !orgs.some((o) => o.slug === salesforceOrg) ? (
+                  <option value={salesforceOrg}>{salesforceOrg}</option>
+                ) : null}
+                {orgs.map((o) => (
+                  <option key={o.slug} value={o.slug}>
+                    {o.label ?? o.slug}
+                  </option>
+                ))}
+              </select>
+              <span className="field-hint">{t('salesforceOrgHint')}</span>
+            </div>
+          ) : null}
           <div className="field">
             <label className="field-label" htmlFor="g-profile">
               {t('fieldParsingProfile')}

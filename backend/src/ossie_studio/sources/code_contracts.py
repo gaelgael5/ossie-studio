@@ -68,6 +68,7 @@ from ossie_studio.parsers.conventions import (
 )
 from ossie_studio.sources.contract_links import route_key
 from ossie_studio.sources.module_functions import is_functions_index
+from ossie_studio.sources.schema_resolve import REF_SOURCE_KEY
 
 CODE_CONTRACT_SUFFIX = ".code.openapi.yaml"
 # L'ancien contrat des points d'entrée hors de tout module (a3be8bb0), plus écrit depuis
@@ -245,14 +246,20 @@ class _Components:
 
     def convert(self, value: Any, *, local: str = "") -> Any:
         """Un schéma raw en schéma OpenAPI : `$ref` vers raw → `components`, `$ref`
-        interne réancré sous le composant, extensions propres à raw retirées."""
+        interne réancré sous le composant, extensions propres à raw retirées. Un lien vers
+        une autre source (`x-ref-source`, ticket 590c6db9 : objet d'une org Salesforce)
+        n'est pas dans ce contrat : il reste le type nommé (`x-unresolved-type`), comme
+        avant que le lien soit posé, sans compter parmi les schémas manquants."""
         if isinstance(value, list):
             return [self.convert(v, local=local) for v in value]
         if not isinstance(value, dict):
             return value
         out: dict[str, Any] = {}
+        other_source = REF_SOURCE_KEY in value
         for k, v in value.items():
             if k == "$ref" and isinstance(v, str):
+                if other_source:
+                    continue
                 if v.startswith("#"):
                     out[k] = (local + v[1:]) if local else v
                 else:

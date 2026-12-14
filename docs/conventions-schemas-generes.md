@@ -64,6 +64,31 @@ x-visibility: public
   ce langage se relie à sa cible **sans tenir compte de la casse** — `account` et
   `ACCOUNT` donnent `$ref: Account.schema.yaml`. Les autres langages gardent le nom
   exact.
+- **Référence vers une autre source** (`x-ref-source`, ticket 590c6db9 ; Apex
+  seulement) : un type du code Apex d'un dépôt Git que la source ne définit pas se
+  relie à l'objet de même nom d'une **org Salesforce collectée à part**. Le lien
+  garde le nom tel qu'écrit :
+
+  ```yaml
+  account:
+    $ref: Account.schema.yaml
+    x-ref-source: org-acme
+    x-unresolved-type: account
+  ```
+
+  `$ref` vise un fichier de la source `x-ref-source` (dans un export, le chemin
+  devient `../../org-acme/assets/Account.schema.yaml`). Ce lien est **recalculé**,
+  pas figé : la collecte du dépôt, la collecte d'une org et la suppression d'une
+  source le refont ; quand l'objet disparaît de l'org ou que l'org change, le nœud
+  revient à `x-unresolved-type` seul, sans perte. La **même source passe avant** :
+  dès que le dépôt définit lui-même l'objet (parseur `sfdx`), le lien redevient un
+  `$ref` local sans `x-ref-source`. L'org visée : celle déclarée dans le manifeste
+  du dépôt (`parameters.salesforce_org`, champ « Org Salesforce » de l'écran de la
+  source Git), sinon la seule org collectée dans l'espace ; avec plusieurs orgs et
+  sans déclaration, rien n'est relié et la collecte le signale
+  (`org_ambiguous`). Une déclaration changée s'applique à la prochaine collecte du
+  dépôt. Les clefs étrangères SFDX (`x-references`) ne suivent pas ce lien : elles
+  restent dans leur source.
 
 Exemple (héritage) :
 

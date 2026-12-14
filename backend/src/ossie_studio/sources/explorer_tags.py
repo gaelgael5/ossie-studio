@@ -53,7 +53,7 @@ def _base_names(
         if ref.external:
             names.append(ref.target)
             continue
-        found = space.by_ref(ref.target, key[0])
+        found = space.by_ref(ref.target, key[0], ref.source)
         names.append(titles.get((found.slug, found.file), "") if found else ref.target)
     return [n for n in names if n]
 
@@ -128,7 +128,7 @@ def apply_tag_rules(
             if ref.kind == "inherits" and not ref.external:
                 # La mère dans la source de la fille d'abord (ticket d12754d7) : sinon
                 # deux sources au même `$id` transmettaient le tag par l'autre source.
-                found = space.by_ref(ref.target, key[0])
+                found = space.by_ref(ref.target, key[0], ref.source)
                 if found is not None and (found.slug, found.file) != key:
                     children.setdefault((found.slug, found.file), []).append(key)
 

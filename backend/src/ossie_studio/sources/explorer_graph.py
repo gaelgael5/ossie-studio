@@ -74,7 +74,7 @@ class ReferenceGraph:
         found: Target | None = (
             self.space.by_table(ref.target, slug)
             if ref.kind in self._TABLE_KINDS
-            else self.space.by_ref(ref.target, slug)
+            else self.space.by_ref(ref.target, slug, ref.source)
         )
         return (found.slug, found.file) if found else None
 

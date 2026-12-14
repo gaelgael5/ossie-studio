@@ -17,6 +17,7 @@ Contrats (ticket e3ea0336).
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
@@ -79,6 +80,7 @@ from ossie_studio.sources.manifest import (
     SourceManifest,
     manifest_from_mapping,
 )
+from ossie_studio.sources.org_links import db_relink_space
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, is_valid_source_slug
 from ossie_studio.sources.progress import CollectProgress
 from ossie_studio.sources.raw_store import db_get_raw_collection
@@ -391,7 +393,15 @@ async def after_source_deleted(
     demande une recollecte, qui redescend le code) ; l'index de travail est parti avec
     le raw (ticket e59f8a26). Jamais publiée : personne d'autre ne voit sa surveillance,
     elle part aussi. Publiée : elle attend la publication (`forget_published_removals`).
-    Rend True si tout le nettoyage a eu lieu."""
+    Rend True si tout le nettoyage a eu lieu.
+
+    Une org retirée de l'espace ne doit plus être visée (ticket 590c6db9) : les liens du code
+    des autres sources se recalculent aussitôt. Un échec n'empêche pas le reste du nettoyage ;
+    la collecte suivante de la source Git les recalcule de toute façon."""
+    try:
+        await db_relink_space(conn, space.id, asyncio.to_thread)
+    except Exception:
+        log.exception("org_links_relink_failed", space_id=str(space.id), slug=slug)
     manager = workdir.manager
     head = await manager.published_head(space.id, branch_slug, space.repo_url, username, token)
     rel = f"{SOURCES_DIR}/{slug}/{MANIFEST_FILENAME}"

@@ -79,6 +79,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_kotlin_java_parser.py",
         "test_python_parser.py",
         "test_sfdx_parser.py",
+        "test_org_links.py",
         "test_typescript_parser.py",
         "test_*_cartography.py",
         "test_csharp_*.py",

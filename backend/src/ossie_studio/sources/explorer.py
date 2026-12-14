@@ -64,6 +64,7 @@ from ossie_studio.sources.paths import (
     plain_assets_dir,
     safe_source_path,
 )
+from ossie_studio.sources.schema_resolve import REF_SOURCE_KEY
 from ossie_studio.sources.sql_extract import sql_schemas
 from ossie_studio.sources.text_search import query_words, text_matches
 from ossie_studio.sources.tri import (
@@ -120,6 +121,8 @@ class SchemaRef:
     # colonne visée ; "" pour une référence que le schéma déclare.
     virtual: str = ""
     column: str = ""
+    # Source du fichier visé (`x-ref-source`, ticket 590c6db9) ; "" : la source de l'objet.
+    source: str = ""
 
 
 @dataclass(frozen=True)
@@ -429,11 +432,14 @@ DESCRIPTION_MAX = 280
 TOP_FIELDS = 6
 
 
-def _ref_of(node: dict[str, Any]) -> tuple[str, bool] | None:
+def _ref_of(node: dict[str, Any]) -> tuple[str, bool, str] | None:
+    """(cible, externe, source de la cible) d'une référence. Un lien vers une autre source
+    garde son nom écrit (`x-unresolved-type`) : le `$ref` passe d'abord."""
     if "$ref" in node:
-        return str(node["$ref"]), False
+        source = node.get(REF_SOURCE_KEY)
+        return str(node["$ref"]), False, source if isinstance(source, str) else ""
     if "x-unresolved-type" in node:
-        return str(node["x-unresolved-type"]), True
+        return str(node["x-unresolved-type"]), True, ""
     return None
 
 
@@ -456,7 +462,7 @@ def schema_refs(schema: dict[str, Any]) -> tuple[SchemaRef, ...]:
     out: list[SchemaRef] = []
     for part in schema.get("allOf") or []:
         if isinstance(part, dict) and (found := _ref_of(part)) is not None:
-            out.append(SchemaRef("", "inherits", found[0], "", found[1]))
+            out.append(SchemaRef("", "inherits", found[0], "", found[1], source=found[2]))
     required = required_names(schema)
     props = schema.get("properties")
     for name, prop in props.items() if isinstance(props, dict) else []:
@@ -466,13 +472,13 @@ def schema_refs(schema: dict[str, Any]) -> tuple[SchemaRef, ...]:
         if prop.get("type") == "array" and isinstance(items, dict):
             if (found := _ref_of(items)) is not None:
                 many = "1..N" if _min_items(prop) >= 1 else "0..N"
-                out.append(SchemaRef(name, "list", found[0], many, found[1]))
+                out.append(SchemaRef(name, "list", found[0], many, found[1], source=found[2]))
         elif prop.get("type") == "object" and isinstance(extra, dict):
             if (found := _ref_of(extra)) is not None:
-                out.append(SchemaRef(name, "map", found[0], "0..N", found[1]))
+                out.append(SchemaRef(name, "map", found[0], "0..N", found[1], source=found[2]))
         elif (found := _ref_of(prop)) is not None:
             one = "1" if name in required else "0..1"
-            out.append(SchemaRef(name, "field", found[0], one, found[1]))
+            out.append(SchemaRef(name, "field", found[0], one, found[1], source=found[2]))
         fks = prop.get("x-references")
         for fk in fks if isinstance(fks, list) else [fks] if isinstance(fks, dict) else []:
             table = str(fk.get("table") or "")

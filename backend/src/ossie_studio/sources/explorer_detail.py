@@ -26,6 +26,7 @@ from ossie_studio.sources.explorer import (
     object_folder,
     visibility_of,
 )
+from ossie_studio.sources.schema_resolve import REF_SOURCE_KEY
 from ossie_studio.sources.sql_extract import table_keys
 
 # Natures de référence (clés stables, traduites côté interface).
@@ -72,11 +73,20 @@ class SpaceObjects:
                 self._by_table.setdefault(table, {}).setdefault(entries.slug, target)
                 self._by_title.setdefault(obj.title, []).append(target)
 
-    def by_ref(self, ref: str, slug: str) -> Target | None:
+    def by_ref(self, ref: str, slug: str, source: str = "") -> Target | None:
         """Cible d'un `$ref` porté par un objet de la source `slug` : par `$id`
         exact, puis par nom de fichier ; pour chaque clé, dans sa source d'abord.
         La clé exacte passe avant la source : un `$ref` qui nomme
-        `autre/ligne.schema.yaml` vise cet objet, pas un `ligne.schema.yaml` local."""
+        `autre/ligne.schema.yaml` vise cet objet, pas un `ligne.schema.yaml` local.
+
+        `source` : la source que le lien nomme (`x-ref-source`, ticket 590c6db9) ; la
+        cible n'est cherchée que là. Absente de l'espace vu : pas de cible."""
+        if source:
+            for key in (ref, ref.rsplit("/", 1)[-1]):
+                found = self._by_id.get(key, {}).get(source)
+                if found is not None:
+                    return found
+            return None
         for key in (ref, ref.rsplit("/", 1)[-1]):
             in_sources = self._by_id.get(key, {})
             if slug in in_sources:
@@ -136,6 +146,12 @@ def _target_payload(target: Target | None) -> dict[str, str] | None:
     }
 
 
+def _ref_source(node: dict[str, Any]) -> str:
+    """La source que nomme un lien vers une autre source (`x-ref-source`), "" sinon."""
+    value = node.get(REF_SOURCE_KEY)
+    return value if isinstance(value, str) else ""
+
+
 def _annotations(node: dict[str, Any]) -> list[str]:
     value = node.get("x-annotations")
     if isinstance(value, list):
@@ -153,7 +169,7 @@ def _field_type(prop: dict[str, Any], space: SpaceObjects, slug: str) -> dict[st
     source de l'objet qui porte le champ."""
     if "$ref" in prop:
         ref = str(prop["$ref"])
-        target = space.by_ref(ref, slug)
+        target = space.by_ref(ref, slug, _ref_source(prop))
         return {"label": target.title if target else ref, "target": _target_payload(target)}
     if "x-unresolved-type" in prop:
         return {"label": str(prop["x-unresolved-type"]), "external": True}
@@ -184,7 +200,7 @@ def _references(schema: dict[str, Any], space: SpaceObjects, slug: str) -> list[
                     "field": "",
                     "kind": REF_INHERITS,
                     "label": ref,
-                    "target": _target_payload(space.by_ref(ref, slug)),
+                    "target": _target_payload(space.by_ref(ref, slug, _ref_source(part))),
                 }
             )
         elif isinstance(part, dict) and "x-unresolved-type" in part:
@@ -231,7 +247,7 @@ def _prop_reference(
             "field": name,
             "kind": kind,
             "label": ref,
-            "target": _target_payload(space.by_ref(ref, slug)),
+            "target": _target_payload(space.by_ref(ref, slug, _ref_source(node))),
         }
     if "x-unresolved-type" in node:
         return {

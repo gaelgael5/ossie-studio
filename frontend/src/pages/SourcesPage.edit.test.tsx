@@ -193,3 +193,88 @@ describe('SourcesPage — modifier une source dont la connexion n’est pas visi
     expect(within(dialog).queryByText(/non partagée/)).not.toBeInTheDocument()
   })
 })
+
+// Ticket 590c6db9 : le code Apex d'un dépôt se relie aux objets d'une org collectée à
+// part. Automatique (rien d'écrit) : l'org unique de l'espace ; sinon on la choisit ici.
+describe('SourcesPage — org Salesforce d’une source Git (590c6db9)', () => {
+  const GIT = {
+    slug: 'app', label: 'Application', type: 'git', ok: true,
+    connection: { slug: 'gh', label: 'GitHub', kind: 'forge', forge: 'github' },
+    parameters: { repository: 'acme/app', branch: 'main', parsing_profile: 'p1' },
+    triage_count: 0, classification: [],
+  }
+  const ORG = {
+    slug: 'org-acme', label: 'Org Acme', type: 'salesforce', ok: true,
+    connection: { slug: 'acme', label: 'Acme', kind: 'db', engine: 'salesforce' },
+    parameters: {}, triage_count: 0, classification: [],
+  }
+  function setup(sources: unknown[]) {
+    vi.spyOn(api, 'listSources').mockResolvedValue({ sources } as never)
+    vi.spyOn(api, 'listSchemes').mockResolvedValue({ schemes: [] } as never)
+    vi.spyOn(api, 'getCurationRules').mockResolvedValue({ rules: [] } as never)
+    vi.spyOn(api, 'listCodePlugins').mockResolvedValue({ plugins: [] })
+    vi.spyOn(api, 'listParsingProfiles').mockResolvedValue({ profiles: [{ slug: 'p1', label: 'Profil 1', parsers: ['x'] }] })
+    vi.spyOn(api, 'listConnections').mockResolvedValue({
+      connections: [{ id: 'f1', slug: 'gh', label: 'GitHub', identity: 'moi' }],
+    } as never)
+    vi.spyOn(api, 'listConnectionRepositories').mockResolvedValue({ repositories: [] } as never)
+    vi.spyOn(api, 'listConnectionBranches').mockResolvedValue({ branches: ['main'], default: 'main' } as never)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/sources']}>
+          <Routes>
+            <Route path="/sources" element={<SourcesPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    return vi.spyOn(api, 'updateSource').mockResolvedValue(GIT as never)
+  }
+  async function openGit() {
+    await screen.findByText('Application')
+    const row = screen.getByText('Application').closest('tr') as HTMLElement
+    await userEvent.click(within(row).getByRole('button', { name: 'Modifier' }))
+    return screen.findByRole('dialog')
+  }
+
+  it('choisir l’org l’écrit dans le manifeste ; « Automatique » n’écrit rien', async () => {
+    const update = setup([GIT, ORG])
+    const dialog = await openGit()
+    const select = within(dialog).getByLabelText('Org Salesforce')
+    expect(select).toHaveValue('')
+    await userEvent.selectOptions(select, 'org-acme')
+    const save = within(dialog).getByRole('button', { name: 'Enregistrer' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await userEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][3].parameters).toMatchObject({ salesforce_org: 'org-acme' })
+  })
+
+  it('sans org sur la branche, le champ ne s’affiche pas et rien n’est écrit', async () => {
+    const update = setup([GIT])
+    const dialog = await openGit()
+    expect(within(dialog).queryByLabelText('Org Salesforce')).not.toBeInTheDocument()
+    const save = within(dialog).getByRole('button', { name: 'Enregistrer' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await userEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][3].parameters).not.toHaveProperty('salesforce_org')
+  })
+
+  it('org déclarée puis retirée : elle reste affichée, et le refus du serveur se lit', async () => {
+    setup([{ ...GIT, parameters: { ...GIT.parameters, salesforce_org: 'org-old' } }])
+    vi.spyOn(api, 'updateSource').mockRejectedValue(
+      new ApiRequestError(
+        { error: 'invalid_request', error_args: { fields: ['salesforce_org_unknown'], org: 'org-old' } },
+        400,
+      ),
+    )
+    const dialog = await openGit()
+    expect(within(dialog).getByLabelText('Org Salesforce')).toHaveValue('org-old')
+    const save = within(dialog).getByRole('button', { name: 'Enregistrer' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await userEvent.click(save)
+    expect(await within(dialog).findByText(/« org-old » : aucune source de ce slug/)).toBeInTheDocument()
+  })
+})
