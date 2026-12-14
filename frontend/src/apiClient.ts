@@ -6023,6 +6023,20 @@ export interface ImportTrial {
   models_citing?: ImportModelCiting[]
   /** Colonnes renommées à la lecture du fichier (ticket a05d54fb). */
   reading_notes?: ImportReadingNote[]
+  /** Cartographie (ticket 976a3dc3) : lignes forcées par la personne, et toutes les lignes
+   * qu'une case « forcer » remplace, forcées ou non. Absents pour un référentiel. */
+  forced?: number
+  forceable_lines?: ImportForceableLine[]
+}
+
+/** Une relation encore utilisée dont le fichier change la source ou la cible (ticket
+ * 976a3dc3) : en erreur, ou déjà forcée (`forced`) et alors remplacée. */
+export interface ImportForceableLine {
+  where: string
+  key: string
+  field: string
+  message: string
+  forced: boolean
 }
 
 /** Un en-tête en double, la colonne lue sous un autre nom (ticket a05d54fb) ;
@@ -6103,6 +6117,8 @@ export interface ImportShown {
   rest?: ImportRest
   /** Les identifiants de dédoublonnage affichés, non enregistrés (ticket 468a71e0). */
   dedup?: ImportDedupIdentifier[]
+  /** Les relations forcées dans le résultat de l'essai (ticket 976a3dc3), par leur clé. */
+  force?: string[]
 }
 
 /** Un identifiant de dédoublonnage d'un import (ticket 468a71e0) : un nom, et les champs
@@ -9387,6 +9403,8 @@ export interface ImportsApi {
     rest?: ImportRest,
     /** Les identifiants de dédoublonnage affichés (ticket 468a71e0) ; absents : les enregistrés. */
     dedup?: ImportDedupIdentifier[],
+    /** Les relations forcées (ticket 976a3dc3), par leur clé ; absentes : aucune. */
+    force?: string[],
   ) => Promise<ImportTrial>
   /** `review` : les lignes taguées ont été vues, celles de `refuse` ne sont pas écrites. */
   /** `shown` : le contenu affiché, non enregistré, à appliquer à cet import seulement
@@ -9399,7 +9417,7 @@ export interface ImportsApi {
    * l'enregistré), le fichier donné (sinon l'exemple). */
   errorsCsv: (
     slug: string,
-    options?: { template?: string; file?: File; rest?: ImportRest; dedup?: ImportDedupIdentifier[] },
+    options?: { template?: string; file?: File; rest?: ImportRest; dedup?: ImportDedupIdentifier[]; force?: string[] },
   ) => Promise<Blob>
   /** « API REST » (ticket cca4fc61) : enregistre contrat, opération, requête et secret. */
   setRest: (slug: string, rest: ImportRest) => Promise<ReferentielImportDetail>
@@ -9457,10 +9475,17 @@ export function importsApi(
       // Une lecture : pas de fusion du brouillon avant écriture (comme le CSV).
       return apiDownload(one(slug, '/exemple/detection'), form).then(async (blob) => JSON.parse(await blob.text()) as ImportReading)
     },
-    trial: (slug, template, deletion, pending, rest, dedup) =>
+    trial: (slug, template, deletion, pending, rest, dedup, force) =>
       apiFetch(one(slug, '/essai'), {
         method: 'POST',
-        body: JSON.stringify({ template, deletion, ...pending, ...(rest ? { rest } : {}), ...(dedup ? { dedup } : {}) }),
+        body: JSON.stringify({
+          template,
+          deletion,
+          ...pending,
+          ...(rest ? { rest } : {}),
+          ...(dedup ? { dedup } : {}),
+          ...(force && force.length > 0 ? { force } : {}),
+        }),
       }),
     /** Importer : le fichier donné, ou sans fichier le fichier d'exemple (ticket a909dc66). */
     errorsCsv: (slug, options = {}) => {
@@ -9469,6 +9494,7 @@ export function importsApi(
       if (options.file) form.append('file', options.file)
       if (options.rest) form.append('rest', JSON.stringify(options.rest))
       if (options.dedup) form.append('dedup', JSON.stringify(options.dedup))
+      for (const key of options.force ?? []) form.append('force', key)
       return apiDownload(one(slug, '/erreurs.csv'), form)
     },
     setRest: (slug, rest) => apiFetch(one(slug, '/rest'), { method: 'PUT', body: JSON.stringify(rest) }),
@@ -9491,6 +9517,7 @@ export function importsApi(
       if (shown?.reading) form.append('reading', JSON.stringify(shown.reading))
       if (shown?.rest) form.append('rest', JSON.stringify(shown.rest))
       if (shown?.dedup) form.append('dedup', JSON.stringify(shown.dedup))
+      for (const key of shown?.force ?? []) form.append('force', key)
       return apiUpload(one(slug, '/import'), form, 'POST')
     },
     setDeletion: (slug, deletion) =>

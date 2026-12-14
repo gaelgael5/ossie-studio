@@ -14,13 +14,22 @@ import { BusyButton } from '../components/BusyButton'
 // un disparu se repère sur le dessin à son nom, « ⚠ Disparu : CLÉ ». Le retrait est un
 // geste de la personne (jamais de remplacement automatique par un autre objet : rien ne
 // prouve que VNT-0007-1 est l'ancien VNT-0007).
+//
+// Relation aux bouts changés (cause « bouts », ticket 976a3dc3) : un import forcé a changé
+// sa source ou sa cible sans toucher au modèle. Elle existe toujours ; son trait garde les
+// anciens nœuds et se repère à son nom, « ⚠ Incohérent : CLÉ ». Le bandeau la nomme à part,
+// avec ses bouts actuels : « disparu » serait faux.
 
 export interface VanishedItem {
   cle: string
   type: string | null
   relation: boolean
-  /** « absent » : l'objet n'existe plus ; « extremite » : une extrémité de la relation. */
+  /** « absent » : l'objet n'existe plus ; « extremite » : une extrémité de la relation ;
+   * « bouts » : la relation existe, ses bouts ne sont plus ceux du trait (ticket 976a3dc3). */
   cause: string
+  /** Cause « bouts » : la source et la cible actuelles (`type/CLÉ`). */
+  source?: string
+  cible?: string
   /** Faux : une relation qu'aucune vue ne dessine, seulement nommée ici. */
   dessine?: boolean
 }
@@ -28,6 +37,13 @@ export interface VanishedItem {
 function asItems(value: unknown): VanishedItem[] {
   return Array.isArray(value) ? (value as VanishedItem[]) : []
 }
+
+/** Une relation qui existe toujours, mais dont le trait relie d'anciens bouts. */
+export function isMoved(item: VanishedItem): boolean {
+  return item.cause === MOVED
+}
+
+const MOVED = 'bouts'
 
 /** Les disparus d'un modèle hydraté. */
 export function vanishedOf(hydrated: Record<string, unknown> | undefined): VanishedItem[] {
@@ -44,13 +60,14 @@ export function vanishedOfError(error: unknown): VanishedItem[] {
 export function forEditor(hydrated: Record<string, unknown>, t: TFunction): Record<string, unknown> {
   const items = vanishedOf(hydrated)
   if (items.length === 0) return hydrated
-  const keys = new Set(items.map((v) => v.cle))
+  const names = new Map(items.map((v) => [v.cle, isMoved(v) ? 'cartoMovedName' : 'cartoVanishedName']))
   const rest = { ...hydrated }
   delete rest.disparus
   type Doc = { chemin?: string; data: { cle?: string; [k: string]: unknown } }
-  const documents = ((rest.documents ?? []) as Doc[]).map((d) =>
-    d.data.cle && keys.has(d.data.cle) ? { ...d, data: { ...d.data, nom: t('cartoVanishedName', { key: d.data.cle }) } } : d,
-  )
+  const documents = ((rest.documents ?? []) as Doc[]).map((d) => {
+    const name = d.data.cle ? names.get(d.data.cle) : undefined
+    return name ? { ...d, data: { ...d.data, nom: t(name, { key: d.data.cle }) } } : d
+  })
   return { ...rest, documents }
 }
 
@@ -67,21 +84,12 @@ export function VanishedBanner({
 }) {
   const { t } = useTranslation()
   if (items.length === 0) return null
+  const gone = items.filter((v) => !isMoved(v))
+  const moved = items.filter(isMoved)
   return (
-    <div className="carto-model-warn stack" role="alert" aria-label={t('cartoVanishedLabel')}>
-      <strong>{t('cartoVanishedTitle', { count: items.length })}</strong>
-      <ul className="small">
-        {items.map((v) => (
-          <li key={v.cle}>
-            <span className="mono">{v.type ? `${v.type}/${v.cle}` : v.cle}</span>
-            {' — '}
-            {v.relation ? t('cartoVanishedRelation') : t('cartoVanishedElement')}
-            {v.cause === 'extremite' ? ` · ${t('cartoVanishedEnd')}` : ''}
-            {v.dessine === false ? ` · ${t('cartoVanishedNotDrawn')}` : ''}
-          </li>
-        ))}
-      </ul>
-      <span className="small">{t(canWrite ? 'cartoVanishedHint' : 'cartoVanishedReadOnly')}</span>
+    <div className="carto-model-warn stack" role="alert" aria-label={t(gone.length > 0 ? 'cartoVanishedLabel' : 'cartoMovedLabel')}>
+      {gone.length > 0 ? <VanishedList items={gone} canWrite={canWrite} /> : null}
+      {moved.length > 0 ? <MovedList items={moved} canWrite={canWrite} /> : null}
       {canWrite ? (
         <div className="row">
           <BusyButton
@@ -96,5 +104,46 @@ export function VanishedBanner({
         </div>
       ) : null}
     </div>
+  )
+}
+
+function VanishedList({ items, canWrite }: { items: VanishedItem[]; canWrite: boolean }) {
+  const { t } = useTranslation()
+  return (
+    <>
+      <strong>{t('cartoVanishedTitle', { count: items.length })}</strong>
+      <ul className="small">
+        {items.map((v) => (
+          <li key={v.cle}>
+            <span className="mono">{v.type ? `${v.type}/${v.cle}` : v.cle}</span>
+            {' — '}
+            {v.relation ? t('cartoVanishedRelation') : t('cartoVanishedElement')}
+            {v.cause === 'extremite' ? ` · ${t('cartoVanishedEnd')}` : ''}
+            {v.dessine === false ? ` · ${t('cartoVanishedNotDrawn')}` : ''}
+          </li>
+        ))}
+      </ul>
+      <span className="small">{t(canWrite ? 'cartoVanishedHint' : 'cartoVanishedReadOnly')}</span>
+    </>
+  )
+}
+
+/** Les relations aux bouts changés (ticket 976a3dc3), avec leurs bouts actuels. */
+function MovedList({ items, canWrite }: { items: VanishedItem[]; canWrite: boolean }) {
+  const { t } = useTranslation()
+  return (
+    <>
+      <strong>{t('cartoMovedTitle', { count: items.length })}</strong>
+      <ul className="small" aria-label={t('cartoMovedLabel')}>
+        {items.map((v) => (
+          <li key={v.cle}>
+            <span className="mono">{v.type ? `${v.type}/${v.cle}` : v.cle}</span>
+            {v.source && v.cible ? ` — ${t('cartoMovedNow', { source: v.source, cible: v.cible })}` : ''}
+            {v.dessine === false ? ` · ${t('cartoVanishedNotDrawn')}` : ''}
+          </li>
+        ))}
+      </ul>
+      <span className="small">{t(canWrite ? 'cartoMovedHint' : 'cartoMovedReadOnly')}</span>
+    </>
   )
 }

@@ -23,7 +23,7 @@ import { MODELS_TAB_PATH } from './ModelsTab'
 import type { ArchimateDelegates, ArchimateElement, ArchimateGeneric, ArchimateNewView, ConnectResult } from './urbanArchimate'
 import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp } from '../components/WikiHelp'
-import { VanishedBanner, forEditor, vanishedOf, vanishedOfError } from './VanishedItems'
+import { VanishedBanner, forEditor, isMoved, vanishedOf, vanishedOfError } from './VanishedItems'
 import { DiagramExportDialog } from './DiagramExport'
 import { ModelPropertiesDialog } from './ModelPropertiesDialog'
 import { AddViewDialog } from './AddViewDialog'
@@ -173,8 +173,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // ses documents (et les objets posés depuis l'ouverture) donnent le type.
   const refs = useRef(new Map<string, string>())
   const documents = (hydrated.data?.documents ?? []) as { data?: { cle?: string; type?: string; nom?: string } }[]
-  // Un élément disparu (ticket c152f66b) n'a plus d'objet : l'inspecteur ne le cherche pas.
-  const vanishedKeys = new Set(vanishedOf(hydrated.data).map((v) => v.cle))
+  // Un élément disparu (ticket c152f66b) n'a plus d'objet : l'inspecteur ne le cherche pas. Une
+  // relation aux bouts changés (ticket 976a3dc3) existe toujours : elle garde sa fiche.
+  const vanishedKeys = new Set(vanishedOf(hydrated.data).filter((v) => !isMoved(v)).map((v) => v.cle))
   for (const d of documents) {
     if (d.data?.cle && d.data.type && !vanishedKeys.has(d.data.cle)) {
       refs.current.set(d.data.cle, `${d.data.type}/${d.data.cle}`)

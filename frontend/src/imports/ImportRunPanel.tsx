@@ -156,7 +156,8 @@ export function ImportRunPanel({
     run.mutate({ source })
   }
   const blocked = review !== null || run.isPending
-  const unsaved = shown !== undefined && Object.values(shown).some((v) => v !== undefined)
+  // Les relations forcées (ticket 976a3dc3) sont un choix de l'essai, pas un contenu non enregistré.
+  const unsaved = shown !== undefined && Object.entries(shown).some(([name, v]) => name !== 'force' && v !== undefined)
   const exampleName = shown?.example?.name ?? detail.example_name
   const rest = isApiImportFormat(detail.format)
   const toolbar = (
@@ -304,7 +305,7 @@ export function ImportRunPanel({
             onDeleteObject={onDeleteObject}
             download={
               done.errors
-                ? { fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest, dedup: shown?.dedup }), name: `erreurs-${detail.slug}.csv` }
+                ? { fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest, dedup: shown?.dedup, force: shown?.force }), name: `erreurs-${detail.slug}.csv` }
                 : undefined
             }
           />
@@ -317,7 +318,7 @@ export function ImportRunPanel({
           itemPath={imports.itemPath}
           onDeleteObject={onDeleteObject}
           // Le fichier importé (ou l'exemple) avec le template enregistré (ticket 941de5c4).
-          download={{ fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest, dedup: shown?.dedup }), name: `erreurs-${detail.slug}.csv` }}
+          download={{ fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest, dedup: shown?.dedup, force: shown?.force }), name: `erreurs-${detail.slug}.csv` }}
         />
       ) : null}
     </section>

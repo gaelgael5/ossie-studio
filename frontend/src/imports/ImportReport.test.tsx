@@ -184,7 +184,7 @@ describe('notes de lecture du fichier (ticket a05d54fb)', () => {
 // remplacée ; l'essai la compte à part, « pour que la personne les voie avant d'importer ».
 describe('relations remplacées (ticket 91d9830f)', () => {
   const inUse =
-    'FLX-0102 : cible actuelle application/TRESO, le fichier donne application/CRM ; dessinée dans le modèle Virements. Relation encore utilisée : elle n’est pas remplacée.'
+    'Le fichier déplace la cible de FLX-0102 de application/TRESO vers application/CRM. L’import ne la remplace pas : elle est dessinée dans le modèle Virements, dont le trait relie encore l’ancienne cible. Cochez « forcer » pour la remplacer quand même : les modèles garderont l’ancien trait, à corriger à la main.'
   const report: ImportTrial = {
     ok: false,
     partial: true,
@@ -220,10 +220,10 @@ describe('relations remplacées (ticket 91d9830f)', () => {
     expect(modified).not.toHaveTextContent('remplacée')
   })
 
-  it('relation encore utilisée : le groupe a le libellé, la ligne dit le bout, d’où à où, et le modèle', async () => {
+  it('compte rendu sans liste des forçables (journal d’avant 976a3dc3) : le groupe a le libellé, la ligne dit le bout, d’où à où, et le modèle', async () => {
     render(<ImportReport report={report} />)
     const group = within(screen.getByLabelText('Erreurs regroupées')).getByRole('region')
-    expect(group).toHaveTextContent('relation encore utilisée : sa source ou sa cible ne peut pas être remplacée')
+    expect(group).toHaveTextContent('relation encore utilisée dont le fichier change la source ou la cible : remplaçable en la forçant')
     await userEvent.setup().click(within(group).getByRole('button', { name: 'Voir les lignes (1)' }))
     expect(within(group).getByText(/ligne 3/).closest('li')).toHaveTextContent(inUse)
   })
@@ -231,5 +231,62 @@ describe('relations remplacées (ticket 91d9830f)', () => {
   it('aucune relation remplacée (référentiel, ou bouts inchangés) : pas de compteur', () => {
     render(<ImportReport report={{ ...report, replaced: 0 }} />)
     expect(screen.queryByText(/remplacée\(s\)/)).not.toBeInTheDocument()
+  })
+})
+
+describe('forcer les relations encore utilisées (ticket 976a3dc3)', () => {
+  const message = (key: string) =>
+    `Le fichier déplace la cible de ${key} de application/TRESO vers application/CRM. L’import ne la remplace pas : elle est dessinée dans le modèle Virements.`
+  const report: ImportTrial = {
+    ok: false,
+    partial: true,
+    template_problems: [],
+    lines: 3,
+    new: 0,
+    modified: 0,
+    replaced: 1,
+    unchanged: 0,
+    errors: 1,
+    forced: 1,
+    error_details: [
+      { where: 'ligne 3', code: 'import_relation_ends_in_use', message: message('FLX-0103'), path: null, expected: null, field: 'cible', key: 'FLX-0103' },
+    ],
+    error_groups: [
+      { code: 'import_relation_ends_in_use', field: 'cible', message: message('…'), lines: 1, count: 1, distinct: 1, values: [] },
+    ],
+    forceable_lines: [
+      { where: 'ligne 2', key: 'FLX-0102', field: 'cible', message: message('FLX-0102'), forced: true },
+      { where: 'ligne 3', key: 'FLX-0103', field: 'cible', message: message('FLX-0103'), forced: false },
+    ],
+  }
+
+  it('une case par relation, visible sans rien déplier, et le message ; pas de second bloc parmi les erreurs', async () => {
+    const onToggle = vi.fn()
+    render(<ImportReport report={report} force={{ forced: new Set(['FLX-0102']), onToggle, onAll: vi.fn() }} />)
+    const block = screen.getByRole('region', { name: '2 relations encore utilisées changent de source ou de cible : vous pouvez les remplacer quand même' })
+    expect(within(block).getByRole('checkbox', { name: 'Forcer le remplacement de FLX-0102 (ligne 2)' })).toBeChecked()
+    const second = within(block).getByRole('checkbox', { name: 'Forcer le remplacement de FLX-0103 (ligne 3)' })
+    expect(second).not.toBeChecked()
+    expect(second.closest('li')).toHaveTextContent(message('FLX-0103'))
+    expect(screen.queryByLabelText('Erreurs regroupées')).not.toBeInTheDocument()
+    expect(screen.getByText('1 forcée')).toBeInTheDocument()
+    await userEvent.setup().click(second)
+    expect(onToggle).toHaveBeenCalledWith('FLX-0103')
+  })
+
+  it('« Tout forcer » envoie toutes les clés de la liste, puis se grise quand tout est coché', async () => {
+    const onAll = vi.fn()
+    const { rerender } = render(<ImportReport report={report} force={{ forced: new Set(['FLX-0102']), onToggle: vi.fn(), onAll }} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Tout forcer' }))
+    expect(onAll).toHaveBeenCalledWith(['FLX-0102', 'FLX-0103'])
+    rerender(<ImportReport report={report} force={{ forced: new Set(['FLX-0102', 'FLX-0103']), onToggle: vi.fn(), onAll }} />)
+    expect(screen.getByRole('button', { name: 'Tout forcer' })).toBeDisabled()
+  })
+
+  it('sans choix possible (import fait) : les relations forcées sont marquées, pas de case', () => {
+    render(<ImportReport report={report} after />)
+    const block = screen.getByRole('region', { name: '2 relations encore utilisées dont le fichier change la source ou la cible' })
+    expect(within(block).queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(within(block).getByText('forcée').closest('li')).toHaveTextContent('ligne 2')
   })
 })

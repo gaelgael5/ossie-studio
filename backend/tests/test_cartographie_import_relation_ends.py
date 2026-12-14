@@ -6,7 +6,10 @@ la relation prend les bouts de la ligne sous la même clé. Une relation encore 
 (dessinée dans un modèle, citée par une autre relation) est gardée et la ligne est en
 erreur, avec un message qui dit quel bout change, d'où à où, et ce qui l'utilise. Les
 numéros de critère sont ceux du ticket ; le critère 5 (agent) est dans
-`test_mcp_document_writes.py`."""
+`test_mcp_document_writes.py`.
+
+Ticket 976a3dc3 (fin du fichier) : la personne peut forcer ces lignes, une par une ou
+toutes ; les modèles ne sont pas touchés et signalent le trait incohérent."""
 
 from __future__ import annotations
 
@@ -16,7 +19,9 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
+from jsonschema import Draft202012Validator
 
+from ossie_studio.cartographie.diagram import contract_schema
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 FLUX_TEMPLATE = '{"cle": $.cle, "nom": $.nom, "source": $.source, "cible": $.cible}'
@@ -116,23 +121,27 @@ def _csv(*rows: str) -> bytes:
     return ("cle;nom;source;cible\n" + "\n".join(rows) + "\n").encode()
 
 
-async def _trial(space: ApiSpace, content: bytes) -> dict[str, Any]:
+async def _trial(space: ApiSpace, content: bytes, force: list[str] | None = None) -> dict[str, Any]:
     answer = await space.client.put(
         _url(space, "/fichier/exemple"), files={"file": ("f.csv", content, "text/csv")}
     )
     assert answer.status_code == 200, answer.text
-    answer = await space.client.post(
-        _url(space, "/fichier/essai"), json={"template": FLUX_TEMPLATE}
-    )
+    body: dict[str, Any] = {"template": FLUX_TEMPLATE}
+    if force is not None:
+        body["force"] = force
+    answer = await space.client.post(_url(space, "/fichier/essai"), json=body)
     assert answer.status_code == 200, answer.text
     report: dict[str, Any] = answer.json()
     return report
 
 
-async def _import(space: ApiSpace, content: bytes) -> Any:
+async def _import(space: ApiSpace, content: bytes, force: list[str] | None = None) -> Any:
+    data: dict[str, Any] = {"mode": "merge"}
+    if force is not None:
+        data["force"] = force
     return await space.client.post(
         _url(space, "/fichier/import"),
-        data={"mode": "merge"},
+        data=data,
         files={"file": ("f.csv", content, "text/csv")},
     )
 
@@ -213,10 +222,12 @@ async def test_cible_changee_relation_dessinee_dans_un_modele(
         "cible",
         "FLX-0102",
     )
+    # Message du ticket 976a3dc3 : ce qui change, pourquoi l'import s'arrête, comment forcer.
     assert error["message"] == (
-        "FLX-0102 : cible actuelle application/TRESO, le fichier donne application/CRM ; "
-        "dessinée dans le modèle Virements. Relation encore utilisée : elle n'est pas "
-        "remplacée."
+        "Le fichier déplace la cible de FLX-0102 de application/TRESO vers application/CRM. "
+        "L'import ne la remplace pas : elle est dessinée dans le modèle Virements, dont le "
+        "trait relie encore l'ancienne cible. Cochez « forcer » pour la remplacer quand "
+        "même : les modèles garderont l'ancien trait, à corriger à la main."
     )
     done = await _import(space, content)
     assert done.status_code == 200, done.text
@@ -241,15 +252,18 @@ async def test_source_changee_relation_utilisee(space: ApiSpace) -> None:
     assert messages == {
         "FLX-0102": (
             "source",
-            "FLX-0102 : source actuelle application/PAIE, le fichier donne "
-            "application/CAISSE ; dessinée dans le modèle Virements. Relation encore "
-            "utilisée : elle n'est pas remplacée.",
+            "Le fichier déplace la source de FLX-0102 de application/PAIE vers "
+            "application/CAISSE. L'import ne la remplace pas : elle est dessinée dans le "
+            "modèle Virements, dont le trait relie encore l'ancienne source. Cochez "
+            "« forcer » pour la remplacer quand même : les modèles garderont l'ancien "
+            "trait, à corriger à la main.",
         ),
         "FLX-0103": (
             "source",
-            "FLX-0103 : source actuelle application/PAIE, le fichier donne "
-            "application/CAISSE ; citée par la relation association/ASSO-1. Relation "
-            "encore utilisée : elle n'est pas remplacée.",
+            "Le fichier déplace la source de FLX-0103 de application/PAIE vers "
+            "application/CAISSE. L'import ne la remplace pas : elle est citée par la "
+            "relation association/ASSO-1. Cochez « forcer » pour la remplacer quand même : "
+            "la citation vise sa clé et reste valide.",
         ),
     }
 
@@ -291,3 +305,134 @@ async def test_nouvelle_cible_inexistante_refusee(space: ApiSpace) -> None:
     [error] = trial["error_details"]
     assert (error["code"], error["field"]) == ("carto_object_invalid", "$.cible")
     assert "ABSENTE n'existe ni dans l'espace" in error["message"]
+
+
+# --- Forcer ligne par ligne (ticket 976a3dc3) -------------------------------------------
+#
+# Gael, 14/12/2026 : « quand c'est un import il faut plutôt demander si on veut forcer la
+# modification » ; « La relation change, les modèles gardent l'ancien trait et le
+# signalent comme incohérent à l'ouverture, à corriger à la main. Les validations à la
+# publication sont là pour corriger. »
+
+MODEL_FILES = "cartographie/modeles/"
+MODEL_FILE = "cartographie/modeles/virements.modele.yaml"
+# FLX-0102 (dessinée dans Virements) et FLX-0103 (citée par ASSO-1) changent de cible ;
+# FLX-0101, inchangée, garde l'import partiel possible quand les deux sont en erreur.
+CONFLICTS = _csv(
+    "FLX-0102;Flux FLX-0102;PAIE;CRM",
+    "FLX-0103;Flux FLX-0103;PAIE;CRM",
+    "FLX-0101;Flux FLX-0101;PAIE;TRESO",
+)
+
+
+def _forceable(report: dict[str, Any]) -> list[tuple[str, str, bool]]:
+    return [(line["where"], line["key"], line["forced"]) for line in report["forceable_lines"]]
+
+
+async def _hydrated(space: ApiSpace) -> dict[str, Any]:
+    answer = await space.client.get(f"{space.base}/cartographie/modeles/virements/hydrate")
+    assert answer.status_code == 200, answer.text
+    found: dict[str, Any] = answer.json()
+    return found
+
+
+async def _validation(space: ApiSpace) -> list[dict[str, Any]]:
+    log = (await space.client.get(f"{space.base}/draft/validation")).json()
+    entries: list[dict[str, Any]] = log["entries"]
+    return entries
+
+
+async def test_sans_case_cochee_rien_n_est_force(space: ApiSpace) -> None:
+    """Critère 1 : sans case cochée, les deux lignes restent en erreur, listées comme
+    forçables, et l'import ne remplace rien."""
+    trial = await _trial(space, CONFLICTS)
+    assert (trial["replaced"], trial["errors"], trial["forced"]) == (0, 2, 0)
+    assert _forceable(trial) == [("ligne 2", "FLX-0102", False), ("ligne 3", "FLX-0103", False)]
+    done = await _import(space, CONFLICTS)
+    assert done.status_code == 200, done.text
+    for key in ("FLX-0102", "FLX-0103"):
+        assert (await _relation(space, key))["target"] == "application/TRESO"
+
+
+async def test_une_case_cochee_sur_deux(app: FastAPI, space: ApiSpace) -> None:
+    """Critère 2 : FLX-0102 forcée, FLX-0103 non. L'essai compte une remplacée et une
+    erreur, et garde la ligne forcée dans la liste, cochée ; l'import remplace la ligne
+    cochée et garde l'autre. Critère 4 : le fichier du modèle n'a pas changé, le modèle
+    s'ouvre et nomme le trait incohérent, et la publication le signale (CRM n'est pas dans
+    le modèle)."""
+    trial = await _trial(space, CONFLICTS, force=["FLX-0102"])
+    assert (trial["replaced"], trial["errors"], trial["forced"]) == (1, 1, 1)
+    assert _forceable(trial) == [("ligne 2", "FLX-0102", True), ("ligne 3", "FLX-0103", False)]
+    [replaced] = [d for d in trial["differences"] if d["kind"] == "replaced"]
+    assert replaced["key"] == "FLX-0102"
+    done = await _import(space, CONFLICTS, force=["FLX-0102"])
+    assert done.status_code == 200, done.text
+    assert (done.json()["replaced"], done.json()["errors"]) == (1, 1)
+    assert (await _relation(space, "FLX-0102"))["target"] == "application/CRM"
+    assert (await _relation(space, "FLX-0103"))["target"] == "application/TRESO"
+    assert await _draft_states(app, MODEL_FILES) == []
+    hydrated = await _hydrated(space)
+    assert hydrated["disparus"] == [
+        {
+            "cle": "FLX-0102",
+            "type": "flux",
+            "relation": True,
+            "cause": "bouts",
+            "source": "application/PAIE",
+            "cible": "application/CRM",
+            "dessine": True,
+        }
+    ]
+    # Le trait est transmis entre ses anciens nœuds : le composant l'accepte.
+    [drawn] = [d["data"] for d in hydrated["documents"] if d["data"]["cle"] == "FLX-0102"]
+    assert (drawn["source"], drawn["cible"]) == ("PAIE", "TRESO")
+    hydrated.pop("disparus")
+    errors = [e.message for e in Draft202012Validator(contract_schema()).iter_errors(hydrated)]
+    assert errors == []
+    found = [(e["path"], e["level"]) for e in await _validation(space)
+             if e["message_code"] == "model_relation_end_not_retained"]  # fmt: skip
+    assert found == [(MODEL_FILE, "error")]
+
+
+async def test_tout_forcer(space: ApiSpace) -> None:
+    """Critère 3 : « Tout forcer » envoie les deux clés ; les deux lignes sont remplacées.
+    Critère 5 : ASSO-1, qui cite FLX-0103 par sa clé, reste valide."""
+    trial = await _trial(space, CONFLICTS, force=["FLX-0102", "FLX-0103"])
+    assert (trial["replaced"], trial["errors"], trial["forced"]) == (2, 0, 2)
+    done = await _import(space, CONFLICTS, force=["FLX-0102", "FLX-0103"])
+    assert done.status_code == 200, done.text
+    assert done.json()["replaced"] == 2
+    for key in ("FLX-0102", "FLX-0103"):
+        assert (await _relation(space, key))["target"] == "application/CRM"
+    association = await space.client.get(f"{space.base}/cartographie/objets/association/ASSO-1")
+    assert association.status_code == 200, association.text
+    assert association.json()["target"] == "flux/FLX-0103"
+    asso = "cartographie/objets/association/asso-1.yaml"
+    assert [e for e in await _validation(space) if e["path"] == asso] == []
+
+
+async def test_trait_entre_des_bouts_echanges(app: FastAPI, space: ApiSpace) -> None:
+    """Critère 4, nouveaux bouts tous deux dans le modèle : la source et la cible de
+    FLX-0102 sont échangées. Aucun bout n'échappe au modèle, mais le trait relie encore
+    PAIE à TRESO : le modèle s'ouvre en le nommant, et la publication le signale."""
+    done = await _import(space, _csv("FLX-0102;Flux FLX-0102;TRESO;PAIE"), force=["FLX-0102"])
+    assert done.status_code == 200, done.text
+    relation = await _relation(space, "FLX-0102")
+    assert (relation["source"], relation["target"]) == ("application/TRESO", "application/PAIE")
+    assert await _draft_states(app, MODEL_FILES) == []
+    hydrated = await _hydrated(space)
+    assert [(d["cle"], d["cause"]) for d in hydrated["disparus"]] == [("FLX-0102", "bouts")]
+    found = [(e["path"], e["level"]) for e in await _validation(space)
+             if e["message_code"] == "model_connection_relation_ends"]  # fmt: skip
+    assert found == [(MODEL_FILE, "error")]
+
+
+async def test_la_fiche_ne_force_rien(space: ApiSpace) -> None:
+    """Critère 6 : la fiche ne reçoit ni bouts ni forçage ; une demande qui en porte est
+    refusée et la relation ne bouge pas (l'agent : `test_mcp_document_writes.py`)."""
+    answer = await space.client.put(
+        f"{space.base}/cartographie/objets/flux/FLX-0102",
+        json={"name": "Flux FLX-0102", "target": "application/CRM", "force": ["FLX-0102"]},
+    )
+    assert answer.status_code == 422, answer.text
+    assert (await _relation(space, "FLX-0102"))["target"] == "application/TRESO"

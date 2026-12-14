@@ -20,6 +20,15 @@ même clé (nom, propriétés et bouts de la ligne), comptée « remplacée » �
 règle des bouts figés. Une relation **encore utilisée** (dessinée dans un modèle, citée
 par une autre relation) est gardée et la ligne est en erreur (`_replacement_problems`).
 
+**Forcer** (ticket 976a3dc3, Gael 14/12/2026 : « quand c'est un import il faut plutôt
+demander si on veut forcer la modification ») : la personne coche « forcer » ligne par
+ligne, ou « Tout forcer », dans le résultat de l'essai ; l'essai et l'import reçoivent les
+clés de ces relations (`with_forced`), qui sont alors remplacées comme une relation non
+utilisée. Rien n'est forcé sans ce geste. Les modèles ne sont pas touchés : ils gardent
+l'ancien trait et le signalent à l'ouverture (`vanished.CAUSE_ENDS`). Le forçage vit dans
+cette cible seulement : la fiche et l'agent passent par `space.check_batch` sans
+`replace_ends`, où les bouts restent figés quoi qu'on leur envoie.
+
 **Suppressions** (ticket 6d36073b) : les objets absents du fichier suivent la
 stratégie de suppression de l'import (module commun). Un objet est **encore
 utilisé** quand une relation qui reste (dans l'état final) le vise, en source ou en
@@ -58,11 +67,11 @@ sans changer pour les référentiels.
 from __future__ import annotations
 
 import json
-from collections.abc import Hashable
+from collections.abc import Hashable, Iterable
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from urban_json import FunctionRegistry
 
@@ -204,11 +213,23 @@ class CartoImportTarget:
     # Les identifiants de dédoublonnage de l'import en cours (ticket 468a71e0) ; vide :
     # comparaison par la clé seule, comme avant.
     dedup: tuple[DedupIdentifier, ...] = ()
+    # Les clés des relations que la personne force (ticket 976a3dc3) : désignées par leur
+    # clé et non par leur ligne, car la cascade de `engine.transform` rappelle `check` sur
+    # les lignes restantes, aux rangs décalés, et « Importer un fichier… » peut envoyer un
+    # autre fichier que celui de l'essai.
+    forced: frozenset[str] = frozenset()
+    # Le code d'erreur qu'une case « forcer » lève (le compte rendu liste ces lignes à part).
+    forceable: ClassVar[str] = RELATION_ENDS_IN_USE
 
     def with_dedup(self, identifiers: tuple[DedupIdentifier, ...]) -> CartoImportTarget:
         """La même cible, avec les identifiants d'un import : la cible se construit par
         type (`target_of`), les identifiants se règlent par import."""
         return replace(self, dedup=tuple(identifiers))
+
+    def with_forced(self, keys: Iterable[str]) -> CartoImportTarget:
+        """La même cible, avec les relations forcées par la personne pour cet essai ou
+        cet import (ticket 976a3dc3), posées comme les identifiants de dédoublonnage."""
+        return replace(self, forced=frozenset(keys))
 
     def current(self) -> list[dict[str, Any]]:
         return [_document(o, self.space) for _p, o in self.space.objects_of(self.slug)]
@@ -335,7 +356,31 @@ class CartoImportTarget:
         un modèle ne retient rien), le modèle retient ici : le ticket le demande, un
         trait dessiné entre deux boîtes changerait de bouts sans que le dessin suive.
         Une relation citante que le même import supprimerait retient quand même :
-        prudence, le plan de suppression se calcule après la validation."""
+        prudence, le plan de suppression se calcule après la validation.
+
+        Une relation forcée par la personne (`forced`, ticket 976a3dc3) n'est pas en
+        erreur : elle est remplacée, et listée par `forced_lines`."""
+        return [
+            ItemProblem(index, RELATION_ENDS_IN_USE, message, field, key)
+            for index, key, field, message in self._ends_in_use(produced)
+            if key not in self.forced
+        ]
+
+    def forced_lines(self, produced: list[Any]) -> dict[int, dict[str, Any]]:
+        """Les lignes forcées qui seraient sinon en erreur (rang → clé, bout, message) :
+        le compte rendu les garde dans le bloc des relations encore utilisées, case
+        cochée, pour que la personne puisse la décocher (ticket 976a3dc3)."""
+        if not self.forced:
+            return {}
+        return {
+            index: {"key": key, "field": field, "message": message}
+            for index, key, field, message in self._ends_in_use(produced)
+            if key in self.forced
+        }
+
+    def _ends_in_use(self, produced: list[Any]) -> list[tuple[int, str, str, str]]:
+        """(rang, clé, premier bout qui change, message) de chaque ligne qui remplacerait
+        une relation encore utilisée, forcée ou non (voir `_replacement_problems`)."""
         merged = Cartographie(types=self.space.types, objects=dict(self.space.objects))
         lines: list[tuple[int, CartoObject]] = []
         for index, item in enumerate(produced):
@@ -343,7 +388,7 @@ class CartoImportTarget:
             if obj is not None and obj.key:
                 merged.put(object_path(obj.type, obj.key), obj)
                 lines.append((index, obj))
-        problems: list[ItemProblem] = []
+        found: list[tuple[int, str, str, str]] = []
         for index, obj in lines:
             existing = self.space.objects.get(obj.ref)
             if existing is None:
@@ -355,16 +400,9 @@ class CartoImportTarget:
             users = [u for u in merged.users(obj.ref) if u != obj.ref]
             if not models and not users:
                 continue
-            problems.append(
-                ItemProblem(
-                    index,
-                    RELATION_ENDS_IN_USE,
-                    self._in_use_message(obj.key, changes, models, users),
-                    changes[0][0],
-                    obj.key,
-                )
-            )
-        return problems
+            message = self._in_use_message(obj.key, changes, models, users)
+            found.append((index, obj.key, changes[0][0], message))
+        return found
 
     @staticmethod
     def _in_use_message(
@@ -373,23 +411,50 @@ class CartoImportTarget:
         models: list[str],
         users: list[str],
     ) -> str:
-        """« FLX-0101 : cible actuelle application/TRESO, le fichier donne
-        application/CRM ; dessinée dans le modèle Virements » (exemple du ticket
-        91d9830f) : quel bout change, d'où à où, et ce qui utilise la relation."""
-        ends = " ; ".join(
-            f"{end} actuelle {old or '(aucune)'}, le fichier donne {new or '(aucune)'}"
-            for end, old, new in changes
+        """Le message du ticket 976a3dc3, qui remplace « FLX-0101 : cible actuelle …,
+        le fichier donne … ; dessinée dans le modèle … » (91d9830f), jugé peu clair par
+        Gael : « pourquoi refuse-t-il de le mettre à jour ? ». Il dit, dans l'ordre, ce
+        que le fichier change, pourquoi l'import s'arrête sur cette ligne, et comment la
+        remplacer quand même :
+
+        « Le fichier déplace la cible de FLX-0101 de application/TRESO vers
+        application/CRM. L'import ne la remplace pas : elle est dessinée dans le modèle
+        Virements, dont le trait relie encore l'ancienne cible. Cochez « forcer » pour la
+        remplacer quand même : les modèles garderont l'ancien trait, à corriger à la
+        main. »"""
+        moves = " et ".join(
+            f"la {end} de {key} de {old or '(aucune)'} vers {new or '(aucune)'}"
+            if index == 0
+            else f"sa {end} de {old or '(aucune)'} vers {new or '(aucune)'}"
+            for index, (end, old, new) in enumerate(changes)
         )
-        uses: list[str] = []
+        if len(changes) == 1:
+            former = f"l'ancienne {changes[0][0]}"
+        else:
+            former = "les anciens bouts"
+        reasons: list[str] = []
         if models:
-            word = "le modèle" if len(models) == 1 else "les modèles"
-            uses.append(f"dessinée dans {word} {', '.join(models)}")
+            if len(models) == 1:
+                reasons.append(
+                    f"dessinée dans le modèle {models[0]}, dont le trait relie encore {former}"
+                )
+            else:
+                reasons.append(
+                    f"dessinée dans les modèles {', '.join(models)}, dont le trait relie "
+                    f"encore {former}"
+                )
         if users:
             word = "la relation" if len(users) == 1 else "les relations"
-            uses.append(f"citée par {word} {', '.join(users)}")
+            reasons.append(f"citée par {word} {', '.join(users)}")
+        if models:
+            outcome = "les modèles garderont l'ancien trait, à corriger à la main"
+        else:
+            # La citation vise la clé, qui ne change pas : elle reste valide (critère 5).
+            outcome = "la citation vise sa clé et reste valide"
         return (
-            f"{key} : {ends} ; {' ; '.join(uses)}. Relation encore utilisée : elle n'est "
-            "pas remplacée."
+            f"Le fichier déplace {moves}. L'import ne la remplace pas : elle est "
+            f"{', et '.join(reasons)}. Cochez « forcer » pour la remplacer quand même : "
+            f"{outcome}."
         )
 
     def _dedup_problems(self, produced: list[Any]) -> list[ItemProblem]:
