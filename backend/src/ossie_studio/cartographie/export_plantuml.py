@@ -16,6 +16,9 @@ est exporté est ce que montre **une vue** (`export_mermaid._view`) :
 - une jonction → `Junction_And` ou `Junction_Or`, libellé d'une espace (un cercle au
   libellé vide est refusé) ;
 - un cadre → `Grouping(id, "nom") { … }` ; une note → non exportée, comptée ;
+- un élément générique (maquette, ticket 4a43e2d2) → la macro de son type, son nom (à
+  défaut, le titre du type) suivi de « «maquette» » ; un lien dessiné seulement → la
+  relation de son type, son nom suivi de « «maquette» » ; comptés à part (`generics`) ;
 - un type sans macro connue → élément générique (`Grouping`), compté comme `generic`.
 """
 
@@ -25,7 +28,7 @@ import re
 
 from ossie_studio.cartographie.catalog import Catalog
 from ossie_studio.cartographie.diagram import Diagram, Node
-from ossie_studio.cartographie.export_mermaid import ExportError, ExportResult, _view
+from ossie_studio.cartographie.export_mermaid import MOCKUP, ExportError, ExportResult, _view
 from ossie_studio.cartographie.labels import TypeLabel, relation_label_texts
 from ossie_studio.cartographie.model import CartoObject
 
@@ -91,6 +94,7 @@ def model_to_plantuml(
     version: str = PLANTUML_VERSIONS[0],
     *,
     labels: dict[str, list[TypeLabel]] | None = None,
+    titles: dict[str, str] | None = None,
 ) -> ExportResult:
     """Le texte PlantUML d'une vue du modèle (mêmes entrées que `model_to_mermaid`)."""
     if version not in PLANTUML_VERSIONS:
@@ -101,13 +105,17 @@ def model_to_plantuml(
     lines = ["@startuml", "!include <archimate/Archimate>", ""]
     placed: set[str] = set()
     for node in view.nodes:
-        _node(node, "", lines, ids, objects, archimate_of, cat, result, placed)
+        _node(node, "", lines, ids, objects, archimate_of, cat, result, placed, titles or {})
     lines.append("")
     for connection in view.connections:
-        relation = objects.get(connection.relationship)
-        archimate = archimate_of.get(relation.type, "") if relation else ""
+        generic = connection.generic
+        relation = objects.get(connection.relationship or "")
+        if generic is not None:
+            archimate = generic.archimate
+        else:
+            archimate = archimate_of.get(relation.type, "") if relation else ""
         if (
-            relation is None
+            (relation is None and generic is None)
             or cat.get(archimate) is None
             or connection.source not in placed
             or connection.target not in placed
@@ -115,10 +123,15 @@ def model_to_plantuml(
             _count(result, "connections")
             continue
         macro = f"Rel_{archimate}"
-        if archimate == "Access":
-            macro += _ACCESS_SUFFIX.get(str(relation.properties.get("acces", "")), "")
         source, target = ids.of(connection.source), ids.of(connection.target)
-        texts = relation_label_texts(relation, (labels or {}).get(relation.type, []))
+        if generic is not None:  # lien dessiné seulement (ticket 4a43e2d2)
+            texts = [*([generic.name] if generic.name else []), f"«{MOCKUP}»"]
+            result.generics += 1
+        else:
+            assert relation is not None
+            if archimate == "Access":
+                macro += _ACCESS_SUFFIX.get(str(relation.properties.get("acces", "")), "")
+            texts = relation_label_texts(relation, (labels or {}).get(relation.type, []))
         # Une étiquette par ligne : `\n` dans une chaîne PlantUML est un retour à la ligne.
         text = "\\n".join(label_text(t) for t in texts)
         lines.append(f'{macro}({source}, {target}, "{text}")')
@@ -138,23 +151,41 @@ def _node(
     cat: Catalog,
     result: ExportResult,
     placed: set[str],
+    titles: dict[str, str],
 ) -> None:
+    def nested(child: Node, child_indent: str) -> None:
+        _node(child, child_indent, lines, ids, objects, archimate_of, cat, result, placed, titles)
+
     if node.note is not None:
         _count(result, "notes")
         return
     if node.frame is not None:
         lines.append(f'{indent}Grouping({ids.of(node.id)}, "{label_text(node.frame)}") {{')
         for child in node.children:
-            _node(child, indent + "  ", lines, ids, objects, archimate_of, cat, result, placed)
+            nested(child, indent + "  ")
         lines.append(f"{indent}}}")
         return
+    generic = node.generic
     obj = objects.get(node.element or "")
-    archimate = archimate_of.get(obj.type, "") if obj else ""
+    if generic is not None:
+        archimate = generic.archimate
+    else:
+        archimate = archimate_of.get(obj.type, "") if obj else ""
     etype = cat.get(archimate)
-    if obj is None or etype is None:
+    if etype is None or (generic is None and obj is None):
         _count(result, "elements")
         return
-    if archimate == "Junction":
+    if generic is not None:  # maquette (ticket 4a43e2d2) : marquée comme telle
+        macro = macro_of(archimate, etype.layer)
+        if macro is None or archimate == "Junction":
+            macro = "Grouping"
+        name = generic.name or titles.get(generic.type) or etype.label
+        # `\n` dans une chaîne PlantUML est un retour à la ligne.
+        text = f"{label_text(name)}\\n«{MOCKUP}»"
+        lines.append(f'{indent}{macro}({ids.of(node.id)}, "{text}")')
+        result.generics += 1
+    elif archimate == "Junction":
+        assert obj is not None
         kind = "Or" if obj.properties.get("jonction") == "Or" else "And"
         # La bibliothèque attend un libellé, et PlantUML refuse un cercle au libellé vide
         # (« Syntax Error », vérifié sur plantuml.com) : une espace.
@@ -164,11 +195,12 @@ def _node(
         if macro is None:
             _count(result, "generic")
             macro = "Grouping"
+        assert obj is not None
         lines.append(f'{indent}{macro}({ids.of(node.id)}, "{label_text(obj.name or obj.key)}")')
     placed.add(node.id)
     result.nodes += 1
     for child in node.children:
-        _node(child, indent, lines, ids, objects, archimate_of, cat, result, placed)
+        nested(child, indent)
 
 
 def _count(result: ExportResult, what: str) -> None:

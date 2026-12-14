@@ -14,6 +14,7 @@ import type {
 import { ApiRequestError, errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { CodeViewer } from '../components/CodeViewer'
+import { CopyButton } from '../components/CopyButton'
 import { sectionsMentioning } from '../components/SafeMarkdown'
 import { MarkdownView } from '../components/MarkdownView'
 import { FieldRuleClasses, RemovedFieldClasses } from '../components/FieldRuleClasses'
@@ -207,6 +208,9 @@ export function RawExclusive(props: ExclusiveProps) {
               {t('rawOpenInForge')}
             </a>
           ) : null}
+          {/* Le texte du fichier `.schema.yaml`, tel que l'onglet YAML le montre : à coller
+              dans un contrat (« Importer depuis un schéma ») plutôt que d'en faire un asset. */}
+          <CopyButton text={d.json} button label={t('rawCopySchema')} />
           <AssetButton />
         </div>
       </header>

@@ -36,13 +36,16 @@ from ossie_studio.cartographie.diagram import (
     Graphic,
     ObjectChange,
     View,
+    attach_choices,
     connect_choices,
     delete_diagram,
     drop,
+    generic_link_types,
     graphic_path,
     hydrate,
     list_diagrams,
     list_rules,
+    paste,
     preview,
     read_diagram,
     rules_path,
@@ -97,6 +100,15 @@ class ObjectChangeBody(BaseModel):
     properties: dict[str, Any] = {}
 
 
+class PasteBody(BaseModel):
+    """Le collage d'une sélection copiée dans une vue (ticket 5c7290d2) : le point de vue
+    de la vue cible et les objets copiés (`type/CLÉ`, ou clé seule)."""
+
+    model_config = ConfigDict(extra="forbid")
+    point_de_vue: str = ""
+    objets: list[str] = Field(default_factory=list, max_length=10_000)
+
+
 class DrawingBody(BaseModel):
     """Ce que rend `save()` du composant : le modèle sans les `data`, le graphique, les
     nouvelles relations (contrat d'urban-archimate) ; et les objets modifiés dans
@@ -147,6 +159,7 @@ def _summary(read: DiagramRead, space: Cartographie) -> dict[str, Any]:
             "views": [],
             "elements": 0,
             "relationships": 0,
+            "generics": {"elements": 0, "links": 0},
             "keys": [],
             "refs": [],
             "unused_documents": 0,
@@ -162,6 +175,8 @@ def _summary(read: DiagramRead, space: Cartographie) -> dict[str, Any]:
         "views": [{"id": v.id, "name": v.name, "viewpoint": v.viewpoint} for v in diagram.views],
         "elements": len(diagram.elements),
         "relationships": len(diagram.relationships),
+        # La maquette (ticket 4a43e2d2) : éléments génériques et liens dessinés seulement.
+        "generics": dict(zip(("elements", "links"), diagram.generics(), strict=True)),
         "keys": [*diagram.elements, *diagram.relationships],
         "refs": _retained_refs(diagram, space),
         "unused_documents": sum(1 for p in read.problems if p.code == "model_document_unused"),
@@ -528,11 +543,79 @@ async def model_drop(
     return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
 
 
+@router.get("/{slug}/liens-dessines")
+async def model_generic_links(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    source: str = "",
+    cible: str = "",
+) -> dict[str, Any]:
+    """Le délégué `allowedGenericRelations` (ticket 4a43e2d2) : les types de relation d'un
+    lien dessiné seulement entre un élément générique et un autre élément, par le type de
+    leurs extrémités (`source`, `cible` : types de l'espace). Rien n'est écrit."""
+
+    def read(root: Path, space: Cartographie) -> dict[str, Any]:
+        read_diagram(root, slug, space)  # le modèle doit exister
+        return {"types": generic_link_types(space, source, cible)}
+
+    return await _read_with_space(conn, crypto, workdir, space_id, branch_id, user, read)
+
+
+@router.get("/{slug}/rattachables")
+async def model_attachable(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    archimate: str = "",
+    type: str = "",
+) -> dict[str, Any]:
+    """« Rattacher à un objet » d'un élément générique (délégué `attach`, ticket 4a43e2d2) :
+    les objets des types qui reposent sur son type ArchiMate, son propre type en tête. Rien
+    n'est écrit : l'objet choisi revient au composant par la pose."""
+
+    def read(root: Path, space: Cartographie) -> dict[str, Any]:
+        read_diagram(root, slug, space)  # le modèle doit exister
+        return attach_choices(space, type, archimate)
+
+    return await _read_with_space(conn, crypto, workdir, space_id, branch_id, user, read)
+
+
+@router.post("/{slug}/coller")
+async def model_paste(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: PasteBody,
+) -> dict[str, Any]:
+    """Le délégué de collage (ticket 5c7290d2), un seul appel par collage : les objets
+    copiés que la vue cible admet, avec ce que rend la pose, et les refusés avec leur
+    raison. Une lecture, comme la pose : rien n'est écrit. La cartographie vient du cache
+    de la boîte à outils."""
+
+    def read(root: Path, space: Cartographie) -> dict[str, Any]:
+        return paste(read_diagram(root, slug, space), space, body.objets, body.point_de_vue)
+
+    return await _read_with_space(conn, crypto, workdir, space_id, branch_id, user, read)
+
+
 # La cartographie lue, par vue et par empreinte de `cartographie/` (ticket 520e0dd8,
 # Gael : « la fenêtre qui affiche les flux existants est un peu longue à s'afficher »).
 # Relire et valider tous les objets coûte près d'une seconde sur un millier d'objets, et
 # la boîte à outils la relit à chaque objet posé. Seules les lectures du diagramme
-# (`outils`, `relier`) s'en servent, et ne la modifient pas ; les écritures relisent
+# (`outils`, `relier`, `coller`) s'en servent, et ne la modifient pas ; les écritures relisent
 # le dépôt. Peu d'entrées : un espace garde des milliers d'objets en mémoire.
 _SPACES: ListIndex[Cartographie] = ListIndex(max_entries=16)
 

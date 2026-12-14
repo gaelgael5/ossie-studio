@@ -14,6 +14,11 @@ import { FoldedProperties, missingRequired } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
 import { cartoObjectPath } from './ObjectsTab'
 import { linkedProperties, useLinkChoices } from './ReferentielFields'
+import { constrainedSchema } from './ModelInspector'
+import { displaySettingsOf } from '../propertyGrid/display'
+import type { CartoLinkChoices } from '../apiClient'
+import type { PropertySettings } from '../propertyGrid/valueKinds'
+import type { Schema } from '../propertyGrid/controls'
 
 // Onglet « Résumé » d'un type (epic « Property grid », ticket 83c2cf15) : le panneau de
 // droite est la fiche de l'objet sélectionné, en lecture d'abord, groupée par catégories ;
@@ -88,6 +93,10 @@ function ObjectSheet({
   const linked = useMemo(() => [...linkedProperties(choices)], [choices])
   const marks = useMemo(() => new Map(linked.map((p) => [p, t('pgMarkReferentiel')])), [linked, t])
   const schema = detail.schema
+  const shownSchema = useMemo(
+    () => displayedSchema(schema, choices, detail.proprietes, detail.properties ?? {}),
+    [schema, choices, detail.proprietes, detail.properties],
+  )
   const changed = [...new Set([...Object.keys(properties), ...Object.keys(saved)])].filter(
     (p) => !sameValue(properties[p], saved[p]),
   ).length
@@ -170,7 +179,7 @@ function ObjectSheet({
         </pre>
       ) : schema ? (
         <FoldedProperties
-          schema={schema}
+          schema={shownSchema ?? schema}
           values={properties}
           saved={saved}
           opened={opened}
@@ -194,4 +203,24 @@ function ObjectSheet({
       )}
     </section>
   )
+}
+
+/** Ticket dac3b05f : l'affichage réglé d'une propriété liée à un référentiel à clé simple
+ *  (icône, badge) s'applique dans ce panneau comme sur la fiche de l'objet et dans
+ *  l'Inspecteur d'un modèle. Même source que l'Inspecteur : la propriété devient
+ *  l'énumération de ses valeurs admises, avec leur label (`constrainedSchema`), et le
+ *  registre des rendus applique l'affichage réglé. Seules les propriétés dont l'affichage
+ *  est réglé : les autres s'affichent comme avant. Elles restent verrouillées ici (elles se
+ *  choisissent sur la fiche) ; la valeur de l'objet reste admise telle quelle. */
+export function displayedSchema(
+  schema: Schema | null | undefined,
+  choices: CartoLinkChoices | undefined,
+  settings: Record<string, PropertySettings> | undefined,
+  values: Props,
+): Schema | null {
+  const links = (choices?.links ?? []).filter(
+    (l) => l.properties.length === 1 && displaySettingsOf(settings?.[l.properties[0]]) !== null,
+  )
+  if (!schema || !choices || links.length === 0) return schema ?? null
+  return constrainedSchema(schema, { ...choices, links }, { keep: values, plain: true }).schema
 }

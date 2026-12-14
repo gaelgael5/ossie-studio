@@ -614,11 +614,11 @@ async def test_champ_json_d_un_formulaire_avec_nombre_non_fini_refuse(
              "pagination": {"page_size": float("nan")}}  # fmt: skip
     text = json.dumps(shown)
     assert "NaN" in text
-    for path, field in (("/api/import", "rest"), ("/api/erreurs.csv", "rest")):
-        answer = await space.client.post(_ref(space, path), data={field: text})
+    for path, form_field in (("/api/import", "rest"), ("/api/erreurs.csv", "rest")):
+        answer = await space.client.post(_ref(space, path), data={form_field: text})
         assert answer.status_code == 422, (path, answer.text)
         assert answer.json()["error_args"]["problems"] == [
-            {"field": field, "type": "json_number_not_finite"}
+            {"field": form_field, "type": "json_number_not_finite"}
         ]
     answer = await space.client.post(
         _ref(space, "/api/import"), data={"reading": '{"skip": Infinity}'}

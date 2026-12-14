@@ -145,7 +145,7 @@ let enrichment: unknown = EMPTY_ENRICHMENT
 const STATUT = { ...SUMMARY, path: 'statut.schema.yaml', title: 'Statut', kind: 'enum', property_count: 0 }
 const STATUT_MEMBERS = [
   { name: 'Unknown', value: 0, description: 'Inconnu' },
-  { name: 'Temp', value: 1 },
+  { name: 'Borrowed', value: 1 },
 ]
 
 function mockApi(
@@ -262,7 +262,7 @@ describe('CurationPage', () => {
     renderPage('/curation?source=api-boutique&path=statut.schema.yaml')
     const table = await screen.findByRole('table', { name: 'Valeurs de Statut' })
     const rows = within(table).getAllByRole('row').map((r) => r.textContent)
-    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Temp1—'])
+    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Borrowed1—'])
     expect(screen.queryByText('Aucune propriété retenue.')).not.toBeInTheDocument()
   })
 
@@ -441,31 +441,31 @@ describe('CurationPage', () => {
   })
 
   it('domaine qui référence des assets absents : signalé, filtre compris (bug 206d434c)', async () => {
-    const pudo = {
-      name: 'pudo-au-colis', label: 'Pudo au colis', description: '', consultable: 0, virtual: 3, warnings: [],
+    const shop = {
+      name: 'vente-a-l-article', label: 'Vente à l’article', description: '', consultable: 0, virtual: 3, warnings: [],
       assets: [
         { source: 'api-boutique', path: 'commande.schema.yaml' },
-        { source: 'colis-21', path: 'boxes.schema.yaml' },
-        { source: 'colis-21', path: 'carriersite.schema.yaml' },
+        { source: 'shop-backend', path: 'paniers.schema.yaml' },
+        { source: 'shop-backend', path: 'produit.schema.yaml' },
       ],
     }
-    const other = { ...pudo, name: 'complet', label: 'Complet', assets: [{ source: 'api-boutique', path: 'commande.schema.yaml' }] }
-    mockApi(undefined, undefined, [pudo, other])
+    const other = { ...shop, name: 'complet', label: 'Complet', assets: [{ source: 'api-boutique', path: 'commande.schema.yaml' }] }
+    mockApi(undefined, undefined, [shop, other])
     renderPage()
-    const banner = await screen.findByText('Pudo au colis : 2 assets référencés absents de la Curation')
+    const banner = await screen.findByText('Vente à l’article : 2 assets référencés absents de la Curation')
     const box = banner.closest('[role="status"]')!
-    expect(box).toHaveTextContent('colis-21 / boxes.schema.yaml')
-    expect(box).toHaveTextContent('colis-21 / carriersite.schema.yaml')
+    expect(box).toHaveTextContent('shop-backend / paniers.schema.yaml')
+    expect(box).toHaveTextContent('shop-backend / produit.schema.yaml')
     // Comment résoudre (ticket 7787976d) : retenir à nouveau, ou retirer du domaine.
     expect(box).toHaveTextContent('Pour corriger : retenez à nouveau')
     const retain = within(box as HTMLElement).getAllByRole('link', { name: 'Retenir à nouveau' })
-    expect(retain[0]).toHaveAttribute('href', '/sources?tab=raw&source=colis-21&sel=boxes.schema.yaml')
-    expect(within(box as HTMLElement).getAllByRole('link', { name: 'Retirer du domaine' })[0]).toHaveAttribute('href', '/domaines/pudo-au-colis')
+    expect(retain[0]).toHaveAttribute('href', '/sources?tab=raw&source=shop-backend&sel=paniers.schema.yaml')
+    expect(within(box as HTMLElement).getAllByRole('link', { name: 'Retirer du domaine' })[0]).toHaveAttribute('href', '/domaines/vente-a-l-article')
     // Un domaine complet ne produit aucun bandeau.
     expect(screen.queryByText(/^Complet :/)).not.toBeInTheDocument()
     const user = userEvent.setup()
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Filtrer par domaine' }), 'pudo-au-colis')
-    expect(screen.getByText('Pudo au colis : 2 assets référencés absents de la Curation')).toBeInTheDocument()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Filtrer par domaine' }), 'vente-a-l-article')
+    expect(screen.getByText('Vente à l’article : 2 assets référencés absents de la Curation')).toBeInTheDocument()
     // Vérification du 11/12/2026 : l'asset présent du domaine reste dans la liste filtrée,
     // un asset hors du domaine n'y est plus.
     expect(screen.getByText('Commande')).toBeInTheDocument()

@@ -56,6 +56,42 @@ export interface ArchimateDelegates {
   /** La recherche confiée à l'hôte (0.6.0) : reçoit TOUS les objets posés dans les vues,
    * rend les clés à garder, dans l'ordre. Absent, le composant cherche seul. */
   search?: (texte: string, candidats: ArchimateSearchCandidate[]) => string[] | Promise<string[]>
+  /** Le collage confié à l'hôte (0.12.0, ticket 5c7290d2) : un appel par collage, avec les
+   * clés copiées à poser dans la vue cible ; rend les objets acceptés (données actuelles) et
+   * les refusés avec leur raison. Le composant montre lui-même ce qui n'a pas été posé. */
+  paste?: (keys: string[], context: ToolboxContext) => Promise<ArchimatePasteResult>
+  /** Les types de relation d'un lien dessiné seulement (0.12.0, ticket 4a43e2d2) : une
+   * extrémité au moins est un élément générique, sans clé à donner à `connect`. Absent, un
+   * générique ne peut pas être relié. */
+  allowedGenericRelations?: (source: ArchimateLinkEnd, cible: ArchimateLinkEnd) => Promise<AllowedRelationType[]>
+  /** « Rattacher à un objet » d'un élément générique (0.12.0, ticket 4a43e2d2) : l'hôte
+   * choisit l'objet dans sa fenêtre et le rend comme une pose ; `null` annule. */
+  attach?: (generique: ArchimateGeneric, context: ToolboxContext) => Promise<CartoDropResult | null>
+}
+
+/** Un élément générique ou un lien dessiné seulement (maquette, `Generic` du composant). */
+export interface ArchimateGeneric {
+  /** Le type de l'espace qu'aurait un objet de ce type. */
+  type: string
+  /** Le type ArchiMate sous lequel il est dessiné. */
+  archimate: string
+  nom?: string
+}
+
+/** Une extrémité d'un lien tracé avec un élément générique (`LinkEnd` du composant). */
+export interface ArchimateLinkEnd {
+  type: string
+  archimate: string
+  /** La clé de l'objet, quand l'extrémité est un objet. */
+  cle?: string
+}
+
+/** Ce que rend le délégué `paste` (`PasteResult` du composant). */
+export interface ArchimatePasteResult {
+  objects: { chemin: string; data: Record<string, unknown> }[]
+  schemas?: { chemin: string; data: Record<string, unknown> }[]
+  rules?: { elements?: Record<string, unknown>[]; relationships?: Record<string, unknown>[] }
+  refused?: { key: string; reason: string }[]
 }
 
 /** La vue que rend le délégué `addView` (`NewView` du composant). */
@@ -118,6 +154,12 @@ export interface ArchimateElement extends HTMLElement, StandardExport {
    *  première vue qui le pose si la vue affichée ne le pose pas. Émet `selection`, comme
    *  un clic. `false` : aucune vue ne le pose. */
   select: (cle: string) => Promise<boolean>
+  /** « Rattacher à un objet » d'un élément générique (0.12.0) : `nodeId` est son identifiant
+   *  dans la vue (`viewElementId` de la sélection) ; `false` si l'hôte a annulé. */
+  attachGeneric?: (nodeId: string) => Promise<boolean>
+  /** « Associer à une relation » d'un lien dessiné entre deux objets (0.12.0) : choisie comme
+   *  un nouveau tracé (fenêtre « Relier »), la relation prend sa place. */
+  associateLink?: (connectionId: string) => Promise<void>
 }
 
 /** La recherche d'un modèle étendue aux objets liés. Chaque objet du dessin est un objet

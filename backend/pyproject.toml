@@ -25,10 +25,6 @@ dependencies = [
     "tree-sitter-typescript>=0.23.2",
     "tree-sitter-java>=0.23.5",
     "tree-sitter-kotlin>=1.1.0",
-    # Grammaire Apex (ticket a2f5afa8) : elle n'a pas de paquet à elle sur PyPI. Épinglé
-    # sur la dernière version qui embarque les grammaires compilées (les 1.x les
-    # téléchargent à l'exécution) ; sa version entre dans celle du parseur `apex`.
-    "tree-sitter-language-pack==0.13.0",
     "sqlglot==30.33.0",
     "defusedxml==0.7.1",
     "mcp>=2.3.0,<3",
@@ -76,6 +72,13 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    # Grammaire Apex (tickets a2f5afa8 et d1b32028) : elle n'a pas de paquet à elle sur
+    # PyPI. Sur un poste et en intégration continue, elle est prise dans ce paquet de 172
+    # grammaires compilées ; l'image du serveur ne compile que la sienne, depuis la source
+    # de ce même paquet, à la version de uv.lock (`grammars/apex`). Épinglé sur la
+    # dernière version qui embarque les grammaires compilées (les 1.x les téléchargent à
+    # l'exécution) ; sa version entre dans celle du parseur `apex`.
+    "tree-sitter-language-pack==0.13.0",
     "pytest>=8",
     "pytest-asyncio>=0.23",
     "pytest-cov>=5",
@@ -103,7 +106,8 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 # Blocs de tests (tests/blocks.py) : option --bloc ; le plugin doit être importable
-# avant les conftest, d'où pythonpath. Voir docs/tests-serveur.md.
+# avant les conftest, d'où pythonpath. Voir le runbook « Tests du serveur : quoi lancer,
+# et quand » (docflow ossie-studio, Documentation).
 pythonpath = ["."]
 # Deux passes (tests/passes_plugin.py, base modèle copiée puis base neuve pour les
 # tests mis de côté) : ticket 1d21cf28. Passage en parallèle avec -n (pytest-xdist,

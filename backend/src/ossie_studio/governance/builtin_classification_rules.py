@@ -10,12 +10,13 @@ Elles visent le schéma d'id `rgpd` et ses valeurs telles que Gael les a nommée
 (« Donnée personnelle », « Catégorie particulière », « Infraction pénale »).
 Sans ce schéma, elles sont signalées invalides et ne classent rien.
 
-Les motifs ont été mesurés sur colis 21 (2 668 noms de champs) puis resserrés
-pour écarter les faux positifs constatés : codes postaux de sites ou de relais,
-`InternationalId` de site, `disabilityAccess` (accessibilité d'un relais, pas la
-santé d'une personne), `HasGeographicCoordinates`, `MOBILEAPP_USER`,
-`TokenUsername`, `IndexSignature`. Les règles marquées « ⚠ » gardent un risque
-de faux positif, dit dans leur description.
+Les motifs sont génériques, en anglais et en français, et ne visent que des noms de
+champs qui désignent d'ordinaire une personne. La correspondance porte sur le nom entier,
+sans casse : un mot court ou courant (`rue`, `tel`, `city`, `signature`) n'est visé que
+seul, jamais comme fragment, pour ne pas classer `TrueValue`, `Hotel`, `Velocity` ou
+`IndexSignature`. `Name` seul n'est pas visé : il désigne aussi bien un produit qu'un
+lieu. Les règles marquées « ⚠ » gardent un risque de faux positif, dit dans leur
+description.
 
 Changer cette liste change ce que l'explorateur affiche : augmenter
 `BUILTIN_CLASSIFICATION_RULES_VERSION` pour que les index se reconstruisent.
@@ -32,15 +33,15 @@ from ossie_studio.governance.classification_rules import (
     parse_rule,
 )
 
-BUILTIN_CLASSIFICATION_RULES_VERSION = "1"
+BUILTIN_CLASSIFICATION_RULES_VERSION = "2"
 
 _RULES: list[dict[str, Any]] = [
     {
         "id": "rgpd-email",
         "name": "RGPD — adresses email",
         "description": (
-            "Adresses électroniques des destinataires, expéditeurs, contacts (Email, "
-            "ReceiverMail, SHIPTO_MAIL…)."
+            "Adresses électroniques d'une personne ou d'un contact (Email, ContactMail, "
+            "customer_email…)."
         ),
         "match": "all",
         "when": {
@@ -54,7 +55,7 @@ _RULES: list[dict[str, Any]] = [
         "id": "rgpd-telephone",
         "name": "RGPD — téléphones",
         "description": (
-            "Numéros de téléphone et de fax d'une personne (Phone, ReceiverPhone1, MobilePhone…)."
+            "Numéros de téléphone et de fax d'une personne (Phone, HomePhone, MobilePhone…)."
         ),
         "match": "all",
         "when": {
@@ -75,18 +76,21 @@ _RULES: list[dict[str, Any]] = [
         "when": {
             "field": [
                 "*firstname*",
+                "*first_name*",
                 "*lastname*",
+                "*last_name*",
+                "*surname*",
+                "*givenname*",
+                "*familyname*",
                 "*prenom*",
                 "nomfamille*",
+                "nom_famille*",
+                "nomdefamille*",
                 "civility",
                 "civilite",
-                "*receivername",
-                "*sendername",
-                "pickername",
                 "*customername",
-                "*recipientname",
                 "*contactname",
-                "contactpers",
+                "*personname",
                 "*fullname*",
             ],
             "type": ["string"],
@@ -114,6 +118,12 @@ _RULES: list[dict[str, Any]] = [
                 "*identitycard*",
                 "*passport*",
                 "*numerocni*",
+                "*passeport*",
+                "*carteidentite*",
+                "*cartedidentite*",
+                "*driverlicense*",
+                "*driverslicense*",
+                "*permisdeconduire*",
                 "nationalid",
                 "*socialsecurity*",
                 "nir",
@@ -128,7 +138,8 @@ _RULES: list[dict[str, Any]] = [
         "name": "RGPD — adresse postale d'une personne",
         "description": (
             "Adresse postale. ⚠ City, ZipCode ou Street décrivent aussi l'adresse "
-            "d'un site ou d'un relais : désactiver la règle si ces faux positifs gênent."
+            "d'une entreprise ou d'un magasin : désactiver la règle si ces faux positifs "
+            "gênent."
         ),
         "match": "all",
         "when": {
@@ -136,31 +147,35 @@ _RULES: list[dict[str, Any]] = [
                 "street",
                 "street?",
                 "streetname",
+                "street_name",
                 "streetnumber",
+                "street_number",
                 "streetcomplement",
-                "*senderstreet",
-                "*receiverstreet",
+                "*customerstreet",
+                "rue",
+                "nomrue",
+                "numerorue",
                 "address",
                 "address?",
-                "receiveraddress?",
-                "senderaddress?",
+                "addressline?",
+                "address_line?",
+                "homeaddress",
+                "*customeraddress?",
                 "adresse",
                 "adresse?",
+                "adressepostale",
+                "complementadresse",
                 "zipcode",
+                "zip_code",
+                "*customerzipcode",
                 "postalcode",
+                "postal_code",
                 "codepostal",
-                "codepostaldestinataire",
-                "codepostalexpediteur",
-                "consigneezipcode",
-                "receiver*zipcode",
-                "sender*zipcode",
+                "code_postal",
                 "city",
                 "ville",
-                "doorcode",
-                "floornb",
-                "builiding",
                 "building",
-                "interphone",
+                "batiment",
             ],
             "type": ["string"],
         },
@@ -171,8 +186,8 @@ _RULES: list[dict[str, Any]] = [
         "id": "rgpd-geolocalisation",
         "name": "RGPD — géolocalisation",
         "description": (
-            "Position géographique. ⚠ Celle d'un relais n'est pas une donnée personnelle ; "
-            "celle d'un livreur ou d'un client l'est."
+            "Position géographique. ⚠ Celle d'un lieu (magasin, entrepôt) n'est pas une "
+            "donnée personnelle ; celle d'une personne l'est."
         ),
         "match": "all",
         "when": {"field": ["latitude", "longitude", "gps"]},
@@ -194,16 +209,18 @@ _RULES: list[dict[str, Any]] = [
     {
         "id": "rgpd-signature-photo",
         "name": "RGPD — signature et photo",
-        "description": "Signature (preuve de remise) et photo d'une personne.",
+        "description": "Signature manuscrite et photo d'une personne.",
         "match": "all",
         "when": {
             "field": [
                 "signature",
-                "*receiversignature",
                 "*customersignature",
+                "signatureimage",
                 "photo",
                 "*photo",
                 "*picture",
+                "avatar",
+                "*avatar",
             ]
         },
         "scheme": "rgpd",
@@ -211,12 +228,24 @@ _RULES: list[dict[str, Any]] = [
     },
     {
         "id": "rgpd-appareil-fidelite",
-        "name": "RGPD — appareil et carte de fidélité",
+        "name": "RGPD — identifiant d'appareil et adresse IP",
         "description": (
-            "Identifiant d'appareil (IMEI) et carte de fidélité, rattachables à une personne."
+            "Identifiant d'appareil, adresse IP ou MAC, rattachables à une personne. ⚠ "
+            "L'adresse d'un serveur peut porter le même nom de champ."
         ),
         "match": "all",
-        "when": {"field": ["imei", "*imei", "loyaltycard*", "*loyaltycard"]},
+        "when": {
+            "field": [
+                "*deviceid",
+                "*device_id",
+                "advertisingid",
+                "ipaddress",
+                "ip_address",
+                "clientip",
+                "macaddress",
+                "mac_address",
+            ]
+        },
         "scheme": "rgpd",
         "values": ["Donnée personnelle"],
     },

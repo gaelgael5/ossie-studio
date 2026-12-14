@@ -283,7 +283,7 @@ async def test_collecte_relie_le_code_au_contrat(
 def test_exemple_des_conventions() -> None:
     from tests.test_application_formats import _doc_example
 
-    example = _doc_example("Point d'entrée et contrat OpenAPI")
+    example = _doc_example("point-d-entree-et-contrat-openapi.yaml")
     contract = {
         "servers": [{"url": "https://boutique.example/api"}],
         "paths": {"/commandes/{commandeId}": {"get": _op("lireCommande")}},

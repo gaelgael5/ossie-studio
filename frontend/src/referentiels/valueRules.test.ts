@@ -14,7 +14,7 @@ import {
 
 describe('valeurs d’un référentiel : règles de la page (ticket fbe04555)', () => {
   it('chemin d’un champ comme le serveur', () => {
-    expect(fieldPath(['paliers', 2, 'delai_jours'])).toBe('paliers[2] › delai_jours')
+    expect(fieldPath(['paliers', 2, 'reduction_pct'])).toBe('paliers[2] › reduction_pct')
     expect(fieldPath([])).toBe('')
   })
 

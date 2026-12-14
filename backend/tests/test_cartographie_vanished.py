@@ -88,7 +88,7 @@ def test_relation_disparue_seule_la_connexion_est_concernee(root: Path) -> None:
 
 
 def test_element_disparu_ses_connexions_tombent_avec_lui(root: Path) -> None:
-    # Cas de Gael : l'objet supprimé par un import ; la relation qui le vise aussi.
+    # Cas courant : l'objet supprimé par un import ; la relation qui le vise aussi.
     (root / COMMANDE).unlink()
     (root / RELATION).unlink()
     assert _gone(root) == [

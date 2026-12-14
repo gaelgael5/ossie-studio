@@ -7,7 +7,7 @@ ne dit pas — descriptions, nom de la relation enfant, valeurs de picklist par
 record type — arrive par `DescribeExtras`, lu ailleurs (Tooling API, description
 des objets parents).
 
-Table des types : `docs/conventions-schemas-salesforce.md`.
+Table des types : Conventions des schémas Salesforce (docflow ossie-studio, Documentation).
 """
 
 from __future__ import annotations

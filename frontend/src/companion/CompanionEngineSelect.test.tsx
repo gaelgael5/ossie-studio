@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import { CompanionDock } from './CompanionDock'
-import { CompanionProvider } from './CompanionProvider'
+import { CompanionProvider, imposedToSave } from './CompanionProvider'
 import { CompanionToggle } from './CompanionToggle'
 
 // Ticket 9ab86ed6 : dans le volet, choisir une connexion puis un modèle ; changer vide la
@@ -36,6 +36,10 @@ let stored: object[] = []
 let refuseSend: object | null = null
 const puts: object[] = []
 const modelReads: string[] = []
+// Modèles que Copilot propose à la personne (ticket 6f84fe9f) ; null : liste illisible.
+let copilotModels: object[] | null = []
+// Réponse d'un message jamais finie : un tour reste en cours.
+let hangSend = false
 
 function json(status: number, body: unknown) {
   return Promise.resolve(new Response(status === 204 ? null : JSON.stringify(body), { status }))
@@ -48,6 +52,11 @@ beforeEach(() => {
   refuseSend = null
   puts.length = 0
   modelReads.length = 0
+  copilotModels = [
+    { id: 'gpt-5', display_name: 'GPT-5' },
+    { id: 'claude-sonnet-4.5', display_name: 'Claude Sonnet 4.5' },
+  ]
+  hangSend = false
   localStorage.clear()
   vi.stubGlobal(
     'fetch',
@@ -66,7 +75,14 @@ beforeEach(() => {
         modelReads.push(path)
         return json(200, { models: [{ id: 'm-annonce', display_name: 'Modèle annoncé' }] })
       }
+      if (path.includes('/companion-choice/companions/')) {
+        modelReads.push(path)
+        return copilotModels === null
+          ? json(502, { error: 'companion_models_unavailable' })
+          : json(200, { models: copilotModels })
+      }
       if (path.endsWith('/messages') && refuseSend) return json(409, refuseSend)
+      if (path.endsWith('/messages') && hangSend) return new Promise<Response>(() => {})
       if (path.endsWith('/conversation')) return json(200, { messages: stored })
       if (path.endsWith('/turn')) return json(200, { state: 'idle' })
       return json(200, {})
@@ -95,12 +111,22 @@ async function openPanel(label = 'Claude') {
 }
 
 describe('Sélecteur du moteur du compagnon', () => {
-  it('Copilot seul : aucun sélecteur, le volet est celui d’avant', async () => {
+  it('Copilot seul : pas de sélecteur de moteur, seulement son modèle', async () => {
     companions = [COPILOT]
     engine = { choice: null, valid: false, options: [{ companion_id: 'github-copilot', label: 'GitHub Copilot' }] }
     const { panel } = await openPanel('GitHub Copilot')
     expect(await within(panel).findByRole('textbox', { name: 'Message au compagnon' })).toBeInTheDocument()
     expect(within(panel).queryByRole('combobox', { name: 'Moteur' })).not.toBeInTheDocument()
+    // Ticket 6f84fe9f : « Par défaut » et la liste de la personne, lue pour elle.
+    const model = within(panel).getByRole('combobox', { name: 'Modèle' })
+    expect(await within(model).findByRole('option', { name: 'GPT-5' })).toBeInTheDocument()
+    expect(model).toHaveValue('')
+    expect(within(model).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Par défaut',
+      'GPT-5',
+      'Claude Sonnet 4.5',
+    ])
+    expect(modelReads).toEqual(['/api/me/companion-choice/companions/github-copilot/models'])
   })
 
   it('sans choix : le volet demande de choisir, puis enregistre connexion et modèle sans confirmation', async () => {
@@ -215,5 +241,127 @@ describe('Sélecteur du moteur du compagnon', () => {
     engine = { choice: { companion_id: 'claude', connection_id: null, model: 'claude-autre' }, valid: false, options: [] }
     await user.type(input, 'bonjour{Enter}')
     expect(await within(panel).findByText(/Choisissez une connexion, puis un modèle/)).toBeInTheDocument()
+  })
+})
+
+// Ticket 6f84fe9f : le modèle de Copilot, choisi dans le volet parmi ceux qu'il propose à
+// la personne ; changer vide la conversation après confirmation.
+describe('Modèle de Copilot', () => {
+  const COPILOT_OPTION = { companion_id: 'github-copilot', label: 'GitHub Copilot' }
+  const BONJOUR = { id: 1, role: 'user', content: 'bonjour', tools: [], error: null }
+
+  beforeEach(() => {
+    companions = [COPILOT]
+    engine = { choice: null, valid: false, options: [COPILOT_OPTION] }
+  })
+
+  it('conversation vide : le modèle est pris sans confirmation', async () => {
+    const { user, panel } = await openPanel('GitHub Copilot')
+    const model = within(panel).getByRole('combobox', { name: 'Modèle' })
+    await within(model).findByRole('option', { name: 'GPT-5' })
+    await user.selectOptions(model, 'GPT-5')
+    await waitFor(() => expect(puts).toEqual([{ companion_id: 'github-copilot', model: 'gpt-5' }]))
+    expect(within(panel).queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('conversation non vide : confirmation ; annuler ne change rien, accepter efface', async () => {
+    engine = { choice: { companion_id: 'github-copilot', connection_id: null, model: 'gpt-5' }, valid: true, options: [COPILOT_OPTION] }
+    stored = [BONJOUR]
+    const { user, panel } = await openPanel('GitHub Copilot')
+    await within(panel).findByText('bonjour')
+    const model = within(panel).getByRole('combobox', { name: 'Modèle' })
+    await within(model).findByRole('option', { name: 'GPT-5' })
+    expect(model).toHaveValue('gpt-5')
+    await user.selectOptions(model, 'Par défaut')
+    const dialog = within(panel).getByRole('alertdialog', { name: 'Modèle' })
+    expect(dialog).toHaveTextContent(/efface la conversation/)
+    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    expect(puts).toEqual([])
+    expect(model).toHaveValue('gpt-5')
+    expect(within(panel).getByText('bonjour')).toBeInTheDocument()
+
+    await user.selectOptions(model, 'Claude Sonnet 4.5')
+    await user.click(within(panel).getByRole('button', { name: 'Changer et effacer' }))
+    await waitFor(() =>
+      expect(puts).toEqual([{ companion_id: 'github-copilot', model: 'claude-sonnet-4.5' }]),
+    )
+    await waitFor(() => expect(within(panel).queryByText('bonjour')).not.toBeInTheDocument())
+  })
+
+  it('rechoisir le modèle en cours ne change rien', async () => {
+    engine = { choice: { companion_id: 'github-copilot', connection_id: null, model: 'gpt-5' }, valid: true, options: [COPILOT_OPTION] }
+    stored = [BONJOUR]
+    const { user, panel } = await openPanel('GitHub Copilot')
+    const model = within(panel).getByRole('combobox', { name: 'Modèle' })
+    await within(model).findByRole('option', { name: 'GPT-5' })
+    await user.selectOptions(model, 'GPT-5')
+    expect(within(panel).queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(puts).toEqual([])
+  })
+
+  it('modèle choisi qui n’est plus proposé : le volet dit que le modèle par défaut est utilisé', async () => {
+    engine = { choice: { companion_id: 'github-copilot', connection_id: null, model: 'o3' }, valid: true, options: [COPILOT_OPTION] }
+    const { panel } = await openPanel('GitHub Copilot')
+    expect(await within(panel).findByText(/« o3 » ne vous est plus proposé.*modèle par défaut/)).toBeInTheDocument()
+    expect(within(panel).getByRole('combobox', { name: 'Modèle' })).toHaveValue('o3')
+    expect(within(panel).getByRole('textbox', { name: 'Message au compagnon' })).toBeInTheDocument()
+  })
+
+  it('liste illisible : le volet le dit, la conversation reste utilisable', async () => {
+    copilotModels = null
+    engine = { choice: { companion_id: 'github-copilot', connection_id: null, model: 'gpt-5' }, valid: true, options: [COPILOT_OPTION] }
+    const { panel } = await openPanel('GitHub Copilot')
+    expect(await within(panel).findByText(/La liste de vos modèles n’a pas pu être lue/)).toBeInTheDocument()
+    expect(within(panel).getByRole('combobox', { name: 'Modèle' })).toBeDisabled()
+    expect(within(panel).queryByText(/ne vous est plus proposé/)).not.toBeInTheDocument()
+    expect(within(panel).getByRole('textbox', { name: 'Message au compagnon' })).toBeEnabled()
+  })
+
+  it('pendant un tour, le sélecteur est désactivé', async () => {
+    hangSend = true
+    const { user, panel } = await openPanel('GitHub Copilot')
+    const model = within(panel).getByRole('combobox', { name: 'Modèle' })
+    await within(model).findByRole('option', { name: 'GPT-5' })
+    expect(model).toBeEnabled()
+    await user.type(within(panel).getByRole('textbox', { name: 'Message au compagnon' }), 'bonjour{Enter}')
+    await waitFor(() => expect(model).toBeDisabled())
+  })
+
+  it('avec d’autres moteurs : le modèle de Copilot suit le choix de Copilot comme moteur', async () => {
+    companions = [COPILOT, CLAUDE]
+    engine = {
+      choice: { companion_id: 'github-copilot', connection_id: null, model: 'gpt-5' },
+      valid: true,
+      options: [COPILOT_OPTION, DIRECT],
+    }
+    const { user, panel } = await openPanel('GitHub Copilot')
+    const models = within(panel).getAllByRole('combobox', { name: 'Modèle' })
+    expect(models).toHaveLength(1)
+    expect(await within(models[0]).findByRole('option', { name: 'GPT-5' })).toBeInTheDocument()
+    // Une connexion prise dans la liste des moteurs : seul son modèle reste à choisir.
+    await user.selectOptions(within(panel).getByRole('combobox', { name: 'Moteur' }), 'Anthropic direct')
+    const after = within(panel).getAllByRole('combobox', { name: 'Modèle' })
+    expect(after).toHaveLength(1)
+    expect(within(after[0]).getByRole('option', { name: 'claude-autre' })).toBeInTheDocument()
+  })
+
+  it('Copilot imposé par une règle : le modèle choisi par la personne n’est pas réimposé', () => {
+    const imposed = { companion_id: 'github-copilot', label: 'GitHub Copilot', connection_id: null, model: '' }
+    const base = { options: [COPILOT_OPTION], imposed, stale: false }
+    expect(
+      imposedToSave({
+        ...base,
+        choice: { companion_id: 'github-copilot', connection_id: null, model: 'gpt-5' },
+        valid: true,
+      } as never),
+    ).toBeNull()
+    // Un autre moteur enregistré : Copilot est imposé, sans modèle.
+    expect(
+      imposedToSave({
+        ...base,
+        choice: { companion_id: 'claude', connection_id: 'c-direct', model: 'claude-autre' },
+        valid: false,
+      } as never),
+    ).toEqual({ companion_id: 'github-copilot' })
   })
 })

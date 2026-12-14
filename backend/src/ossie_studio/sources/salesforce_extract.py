@@ -1,6 +1,7 @@
 """Extracteur d'org Salesforce (ticket 8ee7db0e) : transforme un objet normalisé
 (lu dans l'org par `sources/salesforce_org.py`) en schéma, au format raw commun des
-objets Salesforce (`docs/conventions-schemas-salesforce.md`).
+objets Salesforce (Conventions des schémas Salesforce, docflow ossie-studio,
+Documentation).
 
 Comme pour l'extracteur de catalogue SQL, il n'y a pas de fichier original :
 l'« original » d'un objet est sa description **normalisée**, sérialisée de façon

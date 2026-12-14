@@ -9,6 +9,10 @@ pas, le serveur le refuse aussi, quoi qu'envoie le navigateur. Aucune clé n'est
 Changer de moteur, de connexion ou de modèle vide la conversation et ferme la session
 (règle du ticket 6f84fe9f) : la confirmation est à l'écran ; ici, le même geste que
 « Nouvelle conversation ». Rechoisir le choix en cours n'efface rien.
+
+Copilot propose lui-même ses modèles à chaque personne (ticket 6f84fe9f) : la liste est
+lue avec le jeton GitHub de la personne connectée (`CompanionSessions.engine_models`), et
+un modèle n'est enregistré que s'il y figure. Vide : le modèle par défaut du moteur.
 """
 
 from __future__ import annotations
@@ -24,13 +28,14 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.common import CurrentUser
-from ossie_studio.api.companions import UserOnly, reset_conversations
+from ossie_studio.api.companions import UserOnly, companion_status, reset_conversations
 from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import BY_ID, CATALOG, GITHUB_COPILOT
 from ossie_studio.companions.choice import (
     EngineChoice,
     db_get_choice,
     db_save_choice,
+    protocol_of,
     resolve_choice_option,
 )
 from ossie_studio.companions.choice_rules import (
@@ -48,6 +53,8 @@ from ossie_studio.companions.connections import (
     resolve_usable_connections,
 )
 from ossie_studio.companions.errors import CompanionError
+from ossie_studio.companions.runtime import EngineModel
+from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.companions.settings import db_list_accepted
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
@@ -65,7 +72,8 @@ HttpDep = Annotated[Callable[[], httpx.AsyncClient], Depends(get_http_client_fac
 class ChoiceBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     companion_id: str = Field(max_length=64)
-    # Moteur sur connexion : la connexion et le modèle ; absents pour Copilot.
+    # Moteur sur connexion : la connexion et le modèle. Copilot : jamais de connexion, et
+    # un modèle parmi ceux qu'il propose à la personne, ou vide pour son défaut (6f84fe9f).
     connection_id: uuid.UUID | None = None
     model: str = Field(default="", max_length=MODEL_MAX)
 
@@ -113,8 +121,9 @@ async def _payload(conn: asyncpg.Connection, crypto: CryptoService, user: User) 
     usable = await _usable(conn, crypto, user, accepted)
     rule = await db_rule_for_user(conn, user.id)
     # Copilot est proposé si la personne l'a relié (décision 6) ; ses modèles ne se filtrent
-    # pas (hors de l'epic) et ne sont pas choisis ici. Et s'il est permis par sa règle
-    # (ticket ecde63ad), qu'il se permet en entier.
+    # pas côté administrateur (hors de l'epic) : la personne choisit parmi ceux que Copilot
+    # lui propose, lus par `engine_models` (ticket 6f84fe9f). Et s'il est permis par sa
+    # règle (ticket ecde63ad), qu'il se permet en entier, quel que soit le modèle.
     linked = GITHUB_COPILOT in accepted and await _copilot_linked(conn, user)
     copilot_allowed = companion_permitted(rule, GITHUB_COPILOT)
     copilot = linked and copilot_allowed
@@ -220,6 +229,8 @@ def _imposed(options: list[dict[str, Any]]) -> dict[str, Any] | None:
     (only,) = options
     picked = {"companion_id": only["companion_id"], "label": only["label"]}
     if "connection_id" not in only:
+        # Copilot imposé : le moteur l'est, pas son modèle — la personne garde le sien
+        # (ticket 6f84fe9f) ; l'écran ne réenregistre pas un choix Copilot déjà fait.
         return {**picked, "connection_id": None, "model": ""}
     models = only["models"]
     if models is None or len(models) != 1:
@@ -242,13 +253,15 @@ async def _checked(
     if companion.id not in await db_list_accepted(conn):
         raise ApiError(errors.COMPANION_NOT_ACCEPTED, status_code=403)
     if not companion.protocol:
-        if body.connection_id is not None or body.model.strip():
+        if body.connection_id is not None:
             raise ApiError("invalid_request", status_code=400)
         # Copilot non permis par la règle de la personne (ticket ecde63ad) : refusé comme
         # une connexion hors de sa liste, quoi qu'envoie le navigateur.
         if not await resolve_companion_permitted(conn, user.id, companion.id):
             raise ApiError(errors.COMPANION_CHOICE_REQUIRED, status_code=409)
-        return EngineChoice(companion.id)
+        # Le modèle est revérifié contre la liste de la personne par `_offered`, hors de
+        # toute connexion tenue : la lire passe par le moteur et par GitHub.
+        return EngineChoice(companion.id, None, body.model.strip())
     choice = EngineChoice(companion.id, body.connection_id, body.model.strip())
     try:
         # La même vérification qu'à l'ouverture d'une session (`choice.py`).
@@ -258,6 +271,26 @@ async def _checked(
     return choice
 
 
+async def _engine_models(request: Request, user: User, companion_id: str) -> list[EngineModel]:
+    """Les modèles que le moteur propose à la personne connectée, lus avec son jeton."""
+    sessions: CompanionSessions = request.app.state.companion_sessions
+    try:
+        return await sessions.engine_models(user.id, companion_id)
+    except CompanionError as exc:
+        raise ApiError(exc.code, status_code=companion_status(exc.code)) from None
+
+
+async def _offered(request: Request, user: User, wanted: EngineChoice) -> None:
+    """Un modèle de Copilot n'est enregistré que s'il est proposé à cette personne
+    maintenant (ticket 6f84fe9f) : ce que l'écran ne propose pas, le serveur le refuse.
+    Liste illisible : le choix n'est pas changé, la conversation non plus."""
+    if protocol_of(wanted.companion_id) or not wanted.model:
+        return
+    models = await _engine_models(request, user, wanted.companion_id)
+    if wanted.model not in {m.id for m in models}:
+        raise ApiError(errors.COMPANION_CHOICE_REQUIRED, status_code=409)
+
+
 @router.put("")
 async def save_choice(
     body: ChoiceBody, request: Request, crypto: CryptoDep, user: UserOnly
@@ -265,6 +298,8 @@ async def save_choice(
     pool = request.app.state.pool
     async with pool.acquire() as conn:
         wanted = await _checked(conn, crypto, user, body)
+    await _offered(request, user, wanted)
+    async with pool.acquire() as conn:
         previous = await db_get_choice(conn, user.id)
         changed = previous != wanted
         if changed:
@@ -316,3 +351,22 @@ async def connection_models(
     except ModelsProbeError as exc:
         raise ApiError(exc.code, status_code=502, status=exc.status) from None
     return {"models": [{"id": m.id, "display_name": m.display_name} for m in models]}
+
+
+@router.get("/companions/{companion_id}/models")
+async def engine_models(
+    companion_id: str, request: Request, conn: ConnDep, user: CurrentUser
+) -> dict[str, Any]:
+    """Les modèles qu'un moteur propose lui-même à la personne connectée — Copilot, selon
+    son abonnement et la politique de son organisation (ticket 6f84fe9f) —, lus avec son
+    propre jeton : deux personnes peuvent avoir deux listes. Aucun paramètre ne désigne un
+    autre compte. Seulement pour un moteur accepté et permis à la personne."""
+    companion = BY_ID.get(companion_id)
+    if companion is None or companion.protocol:
+        raise ApiError(errors.COMPANION_UNKNOWN, status_code=404)
+    if companion.id not in await db_list_accepted(conn):
+        raise ApiError(errors.COMPANION_NOT_ACCEPTED, status_code=403)
+    if not await resolve_companion_permitted(conn, user.id, companion.id):
+        raise ApiError(errors.COMPANION_CHOICE_REQUIRED, status_code=409)
+    models = await _engine_models(request, user, companion.id)
+    return {"models": [{"id": m.id, "display_name": m.name} for m in models]}

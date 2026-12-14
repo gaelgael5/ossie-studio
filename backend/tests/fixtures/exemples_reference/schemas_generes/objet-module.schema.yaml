@@ -1,0 +1,15 @@
+$id: module-src-boutique-api-boutique-api.schema.yaml
+title: Boutique.Api
+x-kind: module
+x-language: csharp
+x-module:
+  dependencies:
+  - module: module-src-boutique-domain-boutique-domain.schema.yaml
+    project: src/Boutique.Domain/Boutique.Domain.csproj
+  - project: ../Partage/Outils.csproj
+  nature: web
+  project: src/Boutique.Api/Boutique.Api.csproj
+  targets:
+  - net8.0
+x-source:
+- file: src/Boutique.Api/Boutique.Api.csproj

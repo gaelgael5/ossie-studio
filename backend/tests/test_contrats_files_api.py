@@ -245,6 +245,34 @@ async def test_coller_des_colonnes_toutes_ou_aucune(space: ApiSpace) -> None:
     _refused(await _add_columns(space, [{"name": "Z"}]), 409, "contract_version_frozen")
 
 
+async def test_importer_un_schema_cree_les_listes_des_enum(space: ApiSpace) -> None:
+    """Importer depuis un schéma (Gael, 14/12/2026) : les listes de valeurs des `enum` sont
+    créées dans la même écriture que les colonnes qui les citent ; toutes ou aucune."""
+    await _example(space)
+    url = _url(space, "/versions/1.0/fichiers/fichier-b/colonnes/ajouter")
+    values = [{"value": "neuf"}, {"value": "occasion"}]
+    body = {
+        "columns": [{"name": "Etat", "list_key": "etat"}, {"name": "Note"}],
+        "lists": [{"key": "etat", "name": "Etat", "values": values}],
+    }
+    written = _ok(await space.client.post(url, json=body))["specification"]["spec"]
+    assert [c["name"] for c in written["files"][1]["columns"]] == ["Etat", "Note"]
+    assert written["files"][1]["columns"][0]["list_key"] == "etat"
+    created = next(v for v in written["lists"] if v["key"] == "etat")
+    assert [v["value"] for v in created["values"]] == ["neuf", "occasion"]
+    before = await _spec(space)
+    # Une clé de liste déjà prise, une clé invalide, une valeur en double : rien n'est écrit.
+    taken = {"columns": [{"name": "Autre", "list_key": "etat"}], "lists": [body["lists"][0]]}
+    _refused(await space.client.post(url, json=taken), 422, "contract_files_duplicate")
+    bad_key = {"columns": [{"name": "Autre", "list_key": "Mauvaise Cle"}],
+               "lists": [{"key": "Mauvaise Cle", "values": [{"value": "a"}]}]}  # fmt: skip
+    _refused(await space.client.post(url, json=bad_key), 422, "contract_files_key_invalid")
+    twice = {"columns": [{"name": "Autre", "list_key": "sens"}],
+             "lists": [{"key": "sens", "values": [{"value": "a"}, {"value": "a"}]}]}  # fmt: skip
+    _refused(await space.client.post(url, json=twice), 422, "contract_files_duplicate")
+    assert await _spec(space) == before
+
+
 # --- Critères 4 et 5 : colonne qui contient une liste, listes de valeurs ---------------------
 
 

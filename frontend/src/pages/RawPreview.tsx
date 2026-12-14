@@ -27,6 +27,7 @@ import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { EnumMembersTable } from '../components/EnumMembersTable'
 import { CodeViewer } from '../components/CodeViewer'
+import { CopyButton } from '../components/CopyButton'
 import { FieldRuleClasses, RemovedFieldClasses } from '../components/FieldRuleClasses'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 
@@ -355,6 +356,7 @@ function Shortcuts({ detail, onDiff }: { detail: RawObjectDetail; onDiff: () => 
   return (
     <div className="raw-shortcuts">
       <AssetButton />
+      <CopyButton text={detail.json} button label={t('rawCopySchema')} />
       {detail.forge_url ? (
         <a href={detail.forge_url} className="btn btn-sm" target="_blank" rel="noreferrer">
           {t('rawOpenInForge')}

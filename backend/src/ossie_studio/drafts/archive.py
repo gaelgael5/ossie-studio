@@ -73,7 +73,7 @@ from ossie_studio.sources.connection_use import foreign_manifests
 from ossie_studio.sources.manifest import ManifestError, SourceManifest, parse_manifest
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR
 from ossie_studio.spaces.views import DraftState, ViewContext
-from ossie_studio.tree_guard import crosses_link
+from ossie_studio.tree_guard import crosses_link_to
 
 log = structlog.get_logger(__name__)
 
@@ -389,8 +389,13 @@ def internal_referentiel_paths(root: Path, archived: list[DraftObject]) -> list[
 
 def linked_paths(root: Path, archived: list[DraftObject]) -> list[str]:
     """Les chemins de l'archive qui passent par un lien symbolique de la vue (le fichier
-    lui-même, ou un dossier parent)."""
-    return [o.path for o in archived if crosses_link(root, root / o.path)]
+    lui-même, ou un dossier parent). Supprimer le lien lui-même est permis : seuls ses
+    dossiers parents comptent (ticket 15e80eea)."""
+    return [
+        o.path
+        for o in archived
+        if crosses_link_to(root, root / o.path, itself=o.content is not None)
+    ]
 
 
 def archived_manifests(archived: list[DraftObject]) -> dict[str, SourceManifest]:

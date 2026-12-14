@@ -154,6 +154,9 @@ describe('RawDiagramPage', () => {
     expect(isDiagramSelection('docs/flux.mmd')).toBe(false)
     expect(diagramName({ origin: 'docs/archi/flux.puml', block: 2 })).toBe('flux.puml #2')
     expect(diagramName({ origin: 'docs/flux.mmd', block: 1 })).toBe('flux.mmd')
+    // Un bloc d'un Markdown porte toujours son rang (945275bd).
+    expect(diagramName({ origin: 'docs/archi.md', block: 1 })).toBe('archi.md #1')
+    expect(diagramName({ origin: 'docs/Guide.Markdown', block: 2 })).toBe('Guide.Markdown #2')
   })
 
   it('Mermaid : le rendu, les participants d’une séquence, le texte dans un onglet', async () => {

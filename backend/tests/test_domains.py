@@ -126,10 +126,10 @@ def test_domaine_consultable_valide_et_sans_donnee_studio(tmp_path: Path) -> Non
 
 
 def test_domaine_virtuel_source_raw_et_references(tmp_path: Path) -> None:
-    colis = dataset_from_asset(
-        ("colis-21", "colis.schema.yaml"),
+    article = dataset_from_asset(
+        ("shop-backend", "article.schema.yaml"),
         {
-            "title": "Colis",
+            "title": "Article",
             "type": "object",
             "x-kind": "class",
             "properties": {
@@ -137,34 +137,34 @@ def test_domaine_virtuel_source_raw_et_references(tmp_path: Path) -> None:
                 "Adresse": {"$ref": "adresse.schema.yaml"},
             },
         },
-        "Colis",
+        "Article",
     )
     adresse = dataset_from_asset(
-        ("colis-21", "adresse.schema.yaml"),
+        ("shop-backend", "adresse.schema.yaml"),
         {"title": "Adresse", "type": "object", "properties": {"Ville": {"type": "string"}}},
         "Adresse",
     )
     domain = Domain(
-        name="expedition",
-        datasets=[colis, adresse],
-        references=[Reference("Colis_Adresse", "Colis", "Adresse", "Adresse", "field", "n:1")],
+        name="catalogue",
+        datasets=[article, adresse],
+        references=[Reference("Article_Adresse", "Article", "Adresse", "Adresse", "field", "n:1")],
     )
     write_domain(tmp_path, domain)
     base = tmp_path / "domaines"
     assert sorted(p.name for p in base.iterdir()) == [
-        "expedition.adresse.extend.yaml",
-        "expedition.adresse.vdataset.yaml",
-        "expedition.colis.extend.yaml",
-        "expedition.colis.vdataset.yaml",
-        "expedition.domain.yaml",
+        "catalogue.adresse.extend.yaml",
+        "catalogue.adresse.vdataset.yaml",
+        "catalogue.article.extend.yaml",
+        "catalogue.article.vdataset.yaml",
+        "catalogue.domain.yaml",
     ]
-    virtual = (base / "expedition.colis.vdataset.yaml").read_text(encoding="utf-8")
+    virtual = (base / "catalogue.article.vdataset.yaml").read_text(encoding="utf-8")
     _valid_ossie(virtual)
-    assert "raw:colis-21/colis.schema.yaml" in virtual
-    again = read_domain(tmp_path, "expedition")
+    assert "raw:shop-backend/article.schema.yaml" in virtual
+    again = read_domain(tmp_path, "catalogue")
     assert again is not None and again.warnings == []
-    assert [d.name for d in again.datasets] == ["Colis", "Adresse"]
-    assert again.datasets[0].asset == AssetRef("colis-21", "colis.schema.yaml")
+    assert [d.name for d in again.datasets] == ["Article", "Adresse"]
+    assert again.datasets[0].asset == AssetRef("shop-backend", "article.schema.yaml")
     assert again.references[0].to_dataset == "Adresse"
     # Écriture déterministe.
     before = {p.name: p.read_bytes() for p in base.iterdir()}
@@ -175,16 +175,16 @@ def test_domaine_virtuel_source_raw_et_references(tmp_path: Path) -> None:
 def test_libelle_dans_domain_yaml_jamais_dans_ossie(tmp_path: Path) -> None:
     # Bug 668d0c75 : libellé libre + slug ; le libellé est hors norme Ossie.
     domain = Domain(
-        name="point-relais",
-        label="Point relais PUDO",
+        name="retrait-magasin",
+        label="Retrait en magasin DRIVE",
         datasets=[Dataset("A", "raw:s/a", False, True)],
     )
     texts = render_domain(domain)
-    assert "Point relais PUDO" not in texts["point-relais.a.vdataset.yaml"]
-    assert load_schema(texts["point-relais.domain.yaml"])["label"] == "Point relais PUDO"
+    assert "Retrait en magasin DRIVE" not in texts["retrait-magasin.a.vdataset.yaml"]
+    assert load_schema(texts["retrait-magasin.domain.yaml"])["label"] == "Retrait en magasin DRIVE"
     write_domain(tmp_path, domain)
-    again = read_domain(tmp_path, "point-relais")
-    assert again is not None and again.label == "Point relais PUDO"
+    again = read_domain(tmp_path, "retrait-magasin")
+    assert again is not None and again.label == "Retrait en magasin DRIVE"
 
 
 def test_domaine_vide_seul_domain_yaml(tmp_path: Path) -> None:
@@ -473,26 +473,27 @@ async def test_creer_regrouper_ouvrir_retirer_supprimer(sp: ApiSpace) -> None:
     api = f"{sp.base}/domains"
     assert (await sp.client.get(api)).json() == {"domains": []}
     r = await sp.client.post(
-        api, json={"name": "expedition", "label": "Expédition des colis", "description": "Colis"}
+        api,
+        json={"name": "catalogue", "label": "Catalogue des nouveautés", "description": "Article"},
     )
     assert r.status_code == 201, r.text
-    assert r.json()["label"] == "Expédition des colis"
-    assert (await sp.client.post(api, json={"name": "expedition"})).status_code == 409
+    assert r.json()["label"] == "Catalogue des nouveautés"
+    assert (await sp.client.post(api, json={"name": "catalogue"})).status_code == 409
     assert (await sp.client.post(api, json={"name": "Pas Bon"})).status_code == 400
 
     # « Ajouter avec ses références » sur Order : Customer (retenu) vient avec.
     body = {"assets": [{"source": "app", "path": "order.schema.yaml"}], "with_references": True}
-    preview = await sp.client.post(f"{api}/expedition/preview", json=body)
+    preview = await sp.client.post(f"{api}/catalogue/preview", json=body)
     assert preview.status_code == 200, preview.text
     data = preview.json()
     assert sorted(d["name"] for d in data["added"]) == ["Customer", "Order"]
     assert [(lk["kind"], lk["from_dataset"], lk["to_dataset"]) for lk in data["links"]] == [
         ("reference", "Order", "Customer")
     ]
-    added = await sp.client.post(f"{api}/expedition/assets", json=body)
+    added = await sp.client.post(f"{api}/catalogue/assets", json=body)
     assert added.status_code == 200, added.text
 
-    detail = (await sp.client.get(f"{api}/expedition")).json()
+    detail = (await sp.client.get(f"{api}/catalogue")).json()
     assert detail["virtual"] == 2 and detail["consultable"] == 0
     order = next(d for d in detail["datasets"] if d["name"] == "Order")
     assert order["source"] == "raw:app/order.schema.yaml" and order["derived"] is True
@@ -502,23 +503,23 @@ async def test_creer_regrouper_ouvrir_retirer_supprimer(sp: ApiSpace) -> None:
     assert order_ref in listing[0]["assets"]
 
     # Le même ajout ne duplique rien.
-    again = (await sp.client.post(f"{api}/expedition/preview", json=body)).json()
+    again = (await sp.client.post(f"{api}/catalogue/preview", json=body)).json()
     assert again["added"] == [] and sorted(again["already"]) == ["Customer", "Order"]
 
     # Un asset non retenu est refusé.
     r = await sp.client.post(
-        f"{api}/expedition/preview",
+        f"{api}/catalogue/preview",
         json={"assets": [{"source": "app", "path": "status.schema.yaml"}]},
     )
     assert r.status_code == 404
 
-    r = await sp.client.delete(f"{api}/expedition/datasets/Customer")
+    r = await sp.client.delete(f"{api}/catalogue/datasets/Customer")
     assert r.status_code == 204
-    detail = (await sp.client.get(f"{api}/expedition")).json()
+    detail = (await sp.client.get(f"{api}/catalogue")).json()
     assert [d["name"] for d in detail["datasets"]] == ["Order"] and detail["references"] == []
 
-    assert (await sp.client.delete(f"{api}/expedition")).status_code == 204
-    assert (await sp.client.get(f"{api}/expedition")).status_code == 404
+    assert (await sp.client.delete(f"{api}/catalogue")).status_code == 204
+    assert (await sp.client.get(f"{api}/catalogue")).status_code == 404
 
 
 async def test_regrouper_dans_un_domaine_neuf_en_un_commit(sp: ApiSpace) -> None:
@@ -530,26 +531,26 @@ async def test_regrouper_dans_un_domaine_neuf_en_un_commit(sp: ApiSpace) -> None
     body = {
         "assets": [{"source": "app", "path": "order.schema.yaml"}],
         "create": True,
-        "description": "Expédition",
+        "description": "Catalogue",
     }
     # L'aperçu ne crée rien.
-    preview = await sp.client.post(f"{api}/expedition/preview", json=body)
+    preview = await sp.client.post(f"{api}/catalogue/preview", json=body)
     assert preview.status_code == 200, preview.text
     assert (await sp.client.get(api)).json() == {"domains": []}
     # Ticket 8f1b381c : un saut de ligne final (`%0A`) n'est pas un nom de domaine.
     for action in ("preview", "assets"):
-        r = await sp.client.post(f"{api}/expedition%0A/{action}", json=body)
+        r = await sp.client.post(f"{api}/catalogue%0A/{action}", json=body)
         assert (r.status_code, r.json()["error"]) == (400, "domain_name_invalid")
     assert (await sp.client.get(api)).json() == {"domains": []}
     # Sans `create`, un domaine absent est introuvable.
-    r = await sp.client.post(f"{api}/expedition/assets", json={**body, "create": False})
+    r = await sp.client.post(f"{api}/catalogue/assets", json={**body, "create": False})
     assert r.status_code == 404
-    r = await sp.client.post(f"{api}/expedition/assets", json=body)
+    r = await sp.client.post(f"{api}/catalogue/assets", json=body)
     assert r.status_code == 200, r.text
     [domain] = (await sp.client.get(api)).json()["domains"]
     assert (domain["name"], domain["description"], domain["virtual"]) == (
-        "expedition",
-        "Expédition",
+        "catalogue",
+        "Catalogue",
         1,
     )
 
@@ -558,20 +559,20 @@ async def test_editer_libelle_et_description_sans_toucher_au_slug(sp: ApiSpace) 
     """Ticket 82fc14f6 : le bouton « Éditer » change libellé et description ; le
     slug (fichiers, modèle Ossie) reste."""
     api = f"{sp.base}/domains"
-    r = await sp.client.post(api, json={"name": "pudo", "label": "pudo", "description": "x"})
+    r = await sp.client.post(api, json={"name": "shop", "label": "shop", "description": "x"})
     assert r.status_code == 201, r.text
     r = await sp.client.patch(
-        f"{api}/pudo", json={"label": " Pudo au colis ", "description": "Vue par le colis"}
+        f"{api}/shop", json={"label": " Vente à l'article ", "description": "Vue par l'article"}
     )
     assert r.status_code == 200, r.text
-    assert r.json()["label"] == "Pudo au colis"
-    assert r.json()["name"] == "pudo"
-    detail = (await sp.client.get(f"{api}/pudo")).json()
-    assert detail["label"] == "Pudo au colis"
-    assert detail["description"] == "Vue par le colis"
+    assert r.json()["label"] == "Vente à l'article"
+    assert r.json()["name"] == "shop"
+    detail = (await sp.client.get(f"{api}/shop")).json()
+    assert detail["label"] == "Vente à l'article"
+    assert detail["description"] == "Vue par l'article"
     # Libellé vidé : l'affichage retombe sur le slug.
-    r = await sp.client.patch(f"{api}/pudo", json={"label": "", "description": ""})
-    assert r.json()["label"] == "pudo"
+    r = await sp.client.patch(f"{api}/shop", json={"label": "", "description": ""})
+    assert r.json()["label"] == "shop"
     missing = await sp.client.patch(f"{api}/inconnu", json={"label": "x"})
     assert missing.status_code == 404
     assert missing.json()["error"] == "domain_not_found"

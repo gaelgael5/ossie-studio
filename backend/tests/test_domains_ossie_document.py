@@ -85,35 +85,35 @@ def ventes() -> Domain:
     )  # fmt: skip
 
 
-def expedition() -> Domain:
-    colis = Dataset(
-        "Colis", "raw:depot-essai/colis.schema.yaml", False, True,
-        asset=AssetRef("depot-essai", "colis.schema.yaml"),
-        description="Un colis à expédier.",
+def catalogue() -> Domain:
+    article = Dataset(
+        "Article", "raw:depot-essai/article.schema.yaml", False, True,
+        asset=AssetRef("depot-essai", "article.schema.yaml"),
+        description="Un article du catalogue.",
         fields=[
-            DomainField("Numero", "Numero", "Numéro du colis", datatype="String",
+            DomainField("Numero", "Numero", "Numéro de l'article", datatype="String",
                         property="Numero"),
-            DomainField("AdresseId", "AdresseId", datatype="String", property="AdresseId"),
-            DomainField("Poids", "Poids", label="Poids (kg)", datatype="Float", property="Poids"),
+            DomainField("AchatId", "AchatId", datatype="String", property="AchatId"),
+            DomainField("Prix", "Prix", label="Prix (€)", datatype="Float", property="Prix"),
         ],
         primary_key=["Numero"],
     )  # fmt: skip
-    adresse = Dataset(
-        "Adresse", "raw:depot-essai/adresse.schema.yaml", False, True,
-        asset=AssetRef("depot-essai", "adresse.schema.yaml"),
+    achat = Dataset(
+        "Achat", "raw:depot-essai/achat.schema.yaml", False, True,
+        asset=AssetRef("depot-essai", "achat.schema.yaml"),
         fields=[
             DomainField("Id", "Id", datatype="String", property="Id"),
-            DomainField("Ville", "Ville", datatype="String", property="Ville"),
+            DomainField("Client", "Client", datatype="String", property="Client"),
         ],
         primary_key=["Id"],
     )  # fmt: skip
     return Domain(
-        name="expedition",
-        datasets=[colis, adresse],
-        relationships=[Relationship("colis_adresse", "Colis", "Adresse", ["AdresseId"], ["Id"])],
+        name="catalogue",
+        datasets=[article, achat],
+        relationships=[Relationship("article_achat", "Article", "Achat", ["AchatId"], ["Id"])],
         # Une référence ne s'exprime pas en relation Ossie 0.1.1 : jamais dans le document.
-        references=[Reference("Colis_Adresse", "Colis", "AdresseId", "Adresse", "field", "n:1")],
-        metrics=[Metric("poids_total", "SUM(Colis.Poids)", ["Colis"], "Float")],
+        references=[Reference("Article_Achat", "Article", "AchatId", "Achat", "field", "n:1")],
+        metrics=[Metric("montant_total", "SUM(Article.Prix)", ["Article"], "Float")],
     )
 
 
@@ -189,7 +189,7 @@ def _model(text: str) -> dict[str, Any]:
 # --- Critère 4 : le même contenu que l'ancien `<nom>.ossie.yaml` ----------------------------
 
 
-@pytest.mark.parametrize("make", [ventes, expedition, mixte], ids=lambda f: f.__name__)
+@pytest.mark.parametrize("make", [ventes, catalogue, mixte], ids=lambda f: f.__name__)
 def test_meme_contenu_que_l_ancien_format(tmp_path: Path, make) -> None:  # type: ignore[no-untyped-def]
     domain = _stored(tmp_path, make())
     for consultable, suffix in ((True, ".ossie.yaml"), (False, ".virtuel.ossie.yaml")):
@@ -204,7 +204,7 @@ def test_meme_contenu_que_l_ancien_format(tmp_path: Path, make) -> None:  # type
 
 def test_les_references_sont_celles_de_l_ancien_code() -> None:
     assert sorted(p.name for p in REFERENCES.iterdir()) == [
-        "expedition.virtuel.ossie.yaml",
+        "catalogue.virtuel.ossie.yaml",
         "mixte.ossie.yaml",
         "mixte.virtuel.ossie.yaml",
         "ventes.ossie.yaml",
@@ -227,19 +227,19 @@ def test_domaine_consultable(tmp_path: Path) -> None:
 
 
 def test_domaine_virtuel(tmp_path: Path) -> None:
-    domain = _stored(tmp_path, expedition())
+    domain = _stored(tmp_path, catalogue())
     text = assemble_ossie_document(domain, False)
     model = _model(text)
-    assert [d["name"] for d in model["datasets"]] == ["Colis", "Adresse"]
-    assert model["datasets"][0]["source"] == "raw:depot-essai/colis.schema.yaml"
-    assert [r["name"] for r in model["relationships"]] == ["colis_adresse"]
-    assert [m["name"] for m in model["metrics"]] == ["poids_total"]
-    assert "Colis_Adresse" not in text and "n:1" not in text  # une référence n'y est pas
+    assert [d["name"] for d in model["datasets"]] == ["Article", "Achat"]
+    assert model["datasets"][0]["source"] == "raw:depot-essai/article.schema.yaml"
+    assert [r["name"] for r in model["relationships"]] == ["article_achat"]
+    assert [m["name"] for m in model["metrics"]] == ["montant_total"]
+    assert "Article_Achat" not in text and "n:1" not in text  # une référence n'y est pas
     with pytest.raises(DomainError) as refused:
         assemble_ossie_document(domain, True)
     assert (refused.value.code, refused.value.detail) == (
         "domain_ossie_empty",
-        "expedition.ossie.yaml",
+        "catalogue.ossie.yaml",
     )
 
 
@@ -295,7 +295,7 @@ def _fresh_caches() -> None:
 async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     space = await make_api_space(client, app, tmp_path)
     files: dict[str, str | None] = {}
-    for make in (ventes, expedition, mixte):
+    for make in (ventes, catalogue, mixte):
         files.update({f"domaines/{n}": t for n, t in render_domain(make()).items()})
     forge_edit(space, files)
     return space
@@ -318,7 +318,7 @@ async def _draft(sp: ApiSpace) -> list[dict[str, Any]]:
     [
         ("ventes", None, "ventes.ossie.yaml"),
         ("ventes", "consultable", "ventes.ossie.yaml"),
-        ("expedition", "virtual", "expedition.virtuel.ossie.yaml"),
+        ("catalogue", "virtual", "catalogue.virtuel.ossie.yaml"),
         ("mixte", "consultable", "mixte.ossie.yaml"),
         ("mixte", "virtual", "mixte.virtuel.ossie.yaml"),
     ],
@@ -356,7 +356,7 @@ async def test_sans_dataset_de_la_sorte_un_code_stable(sp: ApiSpace) -> None:
         ("vide", "consultable", "vide.ossie.yaml"),
         ("vide", "virtual", "vide.virtuel.ossie.yaml"),
         ("ventes", "virtual", "ventes.virtuel.ossie.yaml"),
-        ("expedition", "consultable", "expedition.ossie.yaml"),
+        ("catalogue", "consultable", "catalogue.ossie.yaml"),
     ):
         refused = await sp.client.get(_url(sp, name, kind))
         assert refused.status_code == 404, refused.text

@@ -52,7 +52,7 @@ export function itemsOf(schema: Schema | undefined): Schema | undefined {
   return items && typeof items === 'object' ? (items as Schema) : undefined
 }
 
-/** La clé d'une valeur pour l'affichage : « FR · site » (vide si incomplète). */
+/** La clé d'une valeur pour l'affichage : « FR · web » (vide si incomplète). */
 export function keyLabel(value: Value, key: string[]): string {
   const parts = key.map((k) => value[k])
   if (parts.some((p) => p === undefined || p === null || p === '')) return ''
@@ -96,7 +96,7 @@ export function matchesFilter(value: Value, property: string, expected: string):
   return shown(value[property]) === expected
 }
 
-/** Le chemin d'un champ dans une valeur, comme le serveur : « paliers[2] › delai_jours ». */
+/** Le chemin d'un champ dans une valeur, comme le serveur : « paliers[2] › reduction_pct ». */
 export function fieldPath(path: PathPart[]): string {
   let out = ''
   for (const part of path) {

@@ -20,34 +20,34 @@ from ossie_studio.spaces.branch_service import KIND_CHILD, db_create_branch
 from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space
 
 MODEL: dict[str, Any] = {
-    "title": "Délais",
+    "title": "Dégressifs",
     "type": "object",
-    "x-key": ["pays", "mode"],
-    "required": ["pays", "mode"],
+    "x-key": ["pays", "canal"],
+    "required": ["pays", "canal"],
     "properties": {
         "pays": {"type": "string"},
-        "mode": {"type": "string", "enum": ["site", "domicile"]},
+        "canal": {"type": "string", "enum": ["web", "magasin"]},
         "paliers": {
             "type": "array",
             "items": {
                 "type": "object",
-                "required": ["poids_max", "delai_jours"],
+                "required": ["montant_min", "reduction_pct"],
                 "properties": {
-                    "poids_max": {"type": "number"},
-                    "delai_jours": {"type": "integer"},
+                    "montant_min": {"type": "number"},
+                    "reduction_pct": {"type": "integer"},
                 },
             },
         },
     },
 }
 VALUES: list[dict[str, Any]] = [
-    {"pays": "FR", "mode": "site"},
-    {"pays": "BE", "mode": "site"},
+    {"pays": "FR", "canal": "web"},
+    {"pays": "BE", "canal": "web"},
 ]
 NEW: dict[str, Any] = {
     "pays": "DE",
-    "mode": "domicile",
-    "paliers": [{"poids_max": 30, "delai_jours": 5}, {"poids_max": 1, "delai_jours": 2}],
+    "canal": "magasin",
+    "paliers": [{"montant_min": 30, "reduction_pct": 5}, {"montant_min": 1, "reduction_pct": 2}],
 }
 
 
@@ -57,15 +57,15 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     forge_edit(
         api_space,
         {
-            model_path("delais"): dump_model(MODEL),
-            values_path("delais"): dump_values(MODEL, VALUES),
+            model_path("degressifs"): dump_model(MODEL),
+            values_path("degressifs"): dump_values(MODEL, VALUES),
         },
     )
     return api_space
 
 
 def _url(space: ApiSpace, rest: str = "") -> str:
-    return f"{space.base}/referentiels/delais/valeurs{rest}"
+    return f"{space.base}/referentiels/degressifs/valeurs{rest}"
 
 
 async def test_lire_les_valeurs_triees(space: ApiSpace) -> None:
@@ -82,15 +82,15 @@ async def test_ajouter_et_enregistrer_dans_le_brouillon(space: ApiSpace) -> None
     body = saved.json()
     assert body["revision"].startswith("draft:")
     # Triées par clé ; l'ordre des éléments du tableau est celui donné.
-    assert [(v["pays"], v["mode"]) for v in body["values"]] == [
-        ("BE", "site"),
-        ("DE", "domicile"),
-        ("FR", "site"),
+    assert [(v["pays"], v["canal"]) for v in body["values"]] == [
+        ("BE", "web"),
+        ("DE", "magasin"),
+        ("FR", "web"),
     ]
-    assert [p["poids_max"] for p in body["values"][1]["paliers"]] == [30, 1]
+    assert [p["montant_min"] for p in body["values"][1]["paliers"]] == [30, 1]
     assert (await space.client.get(_url(space))).json()["count"] == 3
     # Brouillon seulement : la forge n'a que les deux valeurs publiées.
-    published = forge_read(space, values_path("delais"))
+    published = forge_read(space, values_path("degressifs"))
     assert published is not None and '"DE"' not in published
 
 
@@ -98,24 +98,24 @@ async def test_ajouter_et_enregistrer_dans_le_brouillon(space: ApiSpace) -> None
 
 
 async def test_cle_deja_presente_et_element_incomplet(space: ApiSpace) -> None:
-    twin = {"pays": "FR", "mode": "site"}
+    twin = {"pays": "FR", "canal": "web"}
     broken = copy.deepcopy(NEW)
-    del broken["paliers"][1]["delai_jours"]
+    del broken["paliers"][1]["reduction_pct"]
     candidate = [*VALUES, twin, broken]
     check = (
         await space.client.post(_url(space, "/verification"), json={"values": candidate})
     ).json()
     assert check["ok"] is False
     assert {
-        "path": "FR+site",
+        "path": "FR+web",
         "code": "key_duplicate",
-        "detail": "FR+site",
+        "detail": "FR+web",
         "index": 2,
         "field": "",
     } in check["problems"]
-    field = f"paliers[1]{SEPARATOR}delai_jours"
+    field = f"paliers[1]{SEPARATOR}reduction_pct"
     assert {
-        "path": f"DE+domicile{SEPARATOR}{field}",
+        "path": f"DE+magasin{SEPARATOR}{field}",
         "code": "value_required",
         "detail": "",
         "index": 3,
@@ -138,7 +138,7 @@ async def test_verification_d_une_liste_valide(space: ApiSpace) -> None:
 
 
 async def test_plusieurs_centaines_de_valeurs(space: ApiSpace) -> None:
-    many = [{"pays": f"P{i:03d}", "mode": "site"} for i in range(400)]
+    many = [{"pays": f"P{i:03d}", "canal": "web"} for i in range(400)]
     assert (await space.client.post(_url(space, "/verification"), json={"values": many})).json()[
         "ok"
     ]
@@ -155,7 +155,7 @@ async def test_racine_en_lecture_seule(app: FastAPI, space: ApiSpace) -> None:
         root = await db_create_branch(
             conn, uuid.UUID(space.space_id), "main", "main", KIND_CHILD, git_ref="main"
         )
-    url = f"/api/spaces/{space.space_id}/branches/{root.id}/referentiels/delais/valeurs"
+    url = f"/api/spaces/{space.space_id}/branches/{root.id}/referentiels/degressifs/valeurs"
     # Bug e7deb2b9 : plus de refus « branche racine » (brouillon de la personne).
     answer = await space.client.put(url, json={"values": VALUES})
     assert answer.json().get("error") != "branch_root_readonly", answer.text

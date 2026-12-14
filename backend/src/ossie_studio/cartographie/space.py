@@ -1543,8 +1543,8 @@ def changed_ends(
 ) -> list[tuple[str, str | None, str | None]]:
     """Les bouts d'une relation existante que l'écriture `obj` change : (bout — `source`
     ou `cible` —, valeur actuelle, valeur reçue). Comparés résolus (`type/CLÉ`), l'actuel
-    dans `before`, le reçu dans `after` (l'espace et le lot) : `SAGE` écrit en clé seule
-    vaut `application/SAGE`. Une valeur qui ne se résout pas est montrée telle qu'écrite.
+    dans `before`, le reçu dans `after` (l'espace et le lot) : `TRESO` écrit en clé seule
+    vaut `application/TRESO`. Une valeur qui ne se résout pas est montrée telle qu'écrite.
 
     Une seule définition (ticket 91d9830f) : le refus de l'agent (la fiche n'envoie pas les
     bouts), le compte « remplacée(s) » de l'essai et le refus d'une relation encore

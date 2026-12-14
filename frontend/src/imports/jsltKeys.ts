@@ -1,5 +1,4 @@
-// Repris de Miles (`portail/frontend/src/dataModels/jsltKeys.ts`, commit aa88631) pour
-// l'onglet Imports des référentiels (ticket cda9c43a). Toute correction est à reporter.
+// Raccourcis de l'éditeur de template de l'onglet Imports des référentiels (ticket cda9c43a).
 /**
  * Les raccourcis de l'éditeur de template, à part du composant.
  *

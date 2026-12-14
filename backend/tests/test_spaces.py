@@ -214,25 +214,26 @@ async def test_slug_fourni_enregistre(admin_client: AsyncClient, app: FastAPI) -
     created = await admin_client.post(
         "/api/spaces",
         json={
-            "name": "Colis 21",
-            "slug": "colis",
+            "name": "Shop Backend",
+            "slug": "stock",
             "connection_id": connection_id,
             "repo_url": REPO,
         },
     )
     assert created.status_code == 201, created.text
-    assert created.json()["slug"] == "colis"
+    assert created.json()["slug"] == "stock"
     listing = (await admin_client.get("/api/spaces")).json()["spaces"]
-    assert listing[0]["slug"] == "colis"
+    assert listing[0]["slug"] == "stock"
 
 
 async def test_slug_absent_deduit_du_nom(admin_client: AsyncClient, app: FastAPI) -> None:
     wire_git_probe(app, _ok_probe())
     connection_id = await _make_connection(admin_client)
     created = await admin_client.post(
-        "/api/spaces", json={"name": "Colis 21", "connection_id": connection_id, "repo_url": REPO}
+        "/api/spaces",
+        json={"name": "Shop Backend", "connection_id": connection_id, "repo_url": REPO},
     )
-    assert created.json()["slug"] == "colis-21"
+    assert created.json()["slug"] == "shop-backend"
 
 
 async def test_slug_invalide_refuse_avant_l_epreuve(
@@ -253,13 +254,13 @@ async def test_slug_deja_pris_refuse(admin_client: AsyncClient, app: FastAPI) ->
     connection_id = await _make_connection(admin_client)
     await admin_client.post(
         "/api/spaces",
-        json={"name": "Premier", "slug": "colis", "connection_id": connection_id, "repo_url": REPO},
+        json={"name": "Premier", "slug": "stock", "connection_id": connection_id, "repo_url": REPO},
     )
     second = await admin_client.post(
         "/api/spaces",
         json={
             "name": "Second",
-            "slug": "colis",
+            "slug": "stock",
             "connection_id": connection_id,
             "repo_url": REPO + "-2",
         },
@@ -272,8 +273,8 @@ def test_url_de_depot_sans_identifiant_integre() -> None:
     from ossie_studio.spaces.forms import normalize_repo_url
 
     assert (
-        normalize_repo_url(" https://pickupsa@dev.azure.com/pickupsa/Pickup/_git/Colis21/ ")
-        == "https://dev.azure.com/pickupsa/Pickup/_git/Colis21"
+        normalize_repo_url(" https://acmecorp@dev.azure.com/acmecorp/Acme/_git/ShopBackend/ ")
+        == "https://dev.azure.com/acmecorp/Acme/_git/ShopBackend"
     )
     assert normalize_repo_url("https://github.com/o/r.git") == "https://github.com/o/r.git"
 

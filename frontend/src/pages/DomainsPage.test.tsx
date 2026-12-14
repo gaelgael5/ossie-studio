@@ -9,9 +9,9 @@ vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId:
 
 const BASE = '/api/spaces/s1/branches/b1/domains'
 const DETAIL = {
-  name: 'expedition',
-  label: 'Expédition',
-  description: 'Colis',
+  name: 'catalogue',
+  label: 'Catalogue',
+  description: 'Commandes',
   consultable: 0,
   virtual: 2,
   assets: [],
@@ -26,7 +26,7 @@ const DETAIL = {
 }
 const MANUAL = {
   name: 'Tarif',
-  source: 'logistique.public.tarif',
+  source: 'ventes.public.tarif',
   consultable: true,
   derived: false,
   asset: null,
@@ -58,7 +58,7 @@ function setup(
       calls.push({ method, path, body: init?.body as string | undefined })
       let body: unknown = {}
       let status = method === 'DELETE' ? 204 : 200
-      if (path.startsWith(`${BASE}/expedition/datasets`) && !path.includes('/referentiel-link') && method !== 'DELETE') {
+      if (path.startsWith(`${BASE}/catalogue/datasets`) && !path.includes('/referentiel-link') && method !== 'DELETE') {
         const sent = JSON.parse(String(init?.body))
         if (options.refusal) {
           status = options.refusal.status
@@ -68,7 +68,7 @@ function setup(
           status = 409
           body = {
             error: 'dataset_change_impacts',
-            error_args: { impacts: options.impacts ?? [{ kind: 'relationship', name: 'sac_tarif', effect: 'follows' }] },
+            error_args: { impacts: options.impacts ?? [{ kind: 'relationship', name: 'panier_tarif', effect: 'follows' }] },
           }
         } else body = { dataset: { ...MANUAL, ...sent }, impacts: [] }
       } else if (path.endsWith('/curation-assets/referentiels')) {
@@ -85,8 +85,8 @@ function setup(
         body = { definitions: options.definitions ?? [], problems: [], domains: [], total: 1 }
       else if (path === BASE && method === 'GET') body = { domains }
       else if (path === BASE) body = { ...DETAIL, datasets: undefined }
-      else if (path === `${BASE}/expedition` && method === 'PATCH') body = { ...DETAIL, ...JSON.parse(String(init?.body)) }
-      else if (path === `${BASE}/expedition`) body = options.detail ?? DETAIL
+      else if (path === `${BASE}/catalogue` && method === 'PATCH') body = { ...DETAIL, ...JSON.parse(String(init?.body)) }
+      else if (path === `${BASE}/catalogue`) body = options.detail ?? DETAIL
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(status === 204 ? '' : JSON.stringify(body)) })
     }),
   )
@@ -113,7 +113,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
       excerpt: 'A commandé dans les douze derniers mois.',
       cited_datasets: ['Customer'],
     }
-    const calls = setup('/domaines/expedition', [], {
+    const calls = setup('/domaines/catalogue', [], {
       capabilities: ['curation:read', 'definitions:read'],
       definitions: [actif],
     })
@@ -122,11 +122,11 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     expect(link).toHaveAttribute('title', 'A commandé dans les douze derniers mois.')
     expect(link.closest('div')).toHaveTextContent('Définition : Client actif')
     expect(screen.getAllByRole('link', { name: 'Client actif' })).toHaveLength(1)
-    expect(calls.some((c) => c.path === '/api/spaces/s1/branches/b1/definitions?dataset_domain=expedition')).toBe(true)
+    expect(calls.some((c) => c.path === '/api/spaces/s1/branches/b1/definitions?dataset_domain=catalogue')).toBe(true)
   })
 
   it('sans `definitions:read` : ni définitions ni appel à leur API (ticket 68678a0d)', async () => {
-    const calls = setup('/domaines/expedition', [], { definitions: [{ key: 'a', term: 'A', excerpt: '', cited_datasets: ['Order'] }] })
+    const calls = setup('/domaines/catalogue', [], { definitions: [{ key: 'a', term: 'A', excerpt: '', cited_datasets: ['Order'] }] })
     expect(await screen.findByText('Datasets virtuels (2)')).toBeInTheDocument()
     expect(screen.queryByText(/Définition :/)).not.toBeInTheDocument()
     expect(calls.some((c) => c.path.includes('/definitions'))).toBe(false)
@@ -139,13 +139,13 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     expect(await screen.findByText(/Aucun domaine/)).toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '+ Nouveau domaine' }))
-    await user.type(screen.getByLabelText('Libellé'), 'Point relais PUDO')
-    expect(screen.getByLabelText('Slug')).toHaveValue('point-relais-pudo')
+    await user.type(screen.getByLabelText('Libellé'), 'Retrait en magasin DRIVE')
+    expect(screen.getByLabelText('Slug')).toHaveValue('retrait-en-magasin-drive')
     await user.click(screen.getByRole('button', { name: 'Créer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!)).toEqual({
-      name: 'point-relais-pudo',
-      label: 'Point relais PUDO',
+      name: 'retrait-en-magasin-drive',
+      label: 'Retrait en magasin DRIVE',
       description: '',
     })
     await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
@@ -156,61 +156,61 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
   it('toute la ligne de la liste ouvre le domaine', async () => {
     setup('/domaines', [{ ...DETAIL, datasets: undefined }])
     const user = userEvent.setup()
-    await user.click(await screen.findByText('Colis'))
+    await user.click(await screen.findByText('Commandes'))
     expect((await screen.findAllByText('Order')).length).toBeGreaterThan(0)
   })
 
   it('« Éditer » change libellé et description, sans ouvrir le domaine', async () => {
     const calls = setup('/domaines', [{ ...DETAIL, datasets: undefined }])
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Éditer le domaine Expédition' }))
+    await user.click(await screen.findByRole('button', { name: 'Éditer le domaine Catalogue' }))
     // Le bouton n'a pas ouvert le domaine : la liste est toujours là.
-    expect(screen.getByRole('dialog', { name: 'Éditer le domaine Expédition' })).toBeInTheDocument()
-    expect(screen.getByText('expedition', { selector: 'code' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Éditer le domaine Catalogue' })).toBeInTheDocument()
+    expect(screen.getByText('catalogue', { selector: 'code' })).toBeInTheDocument()
     const label = screen.getByLabelText('Libellé')
     await user.clear(label)
-    await user.type(label, 'Pudo au colis')
+    await user.type(label, 'Vente à l’article')
     const desc = screen.getByLabelText('Description')
     await user.clear(desc)
-    await user.type(desc, 'Vue par le colis')
+    await user.type(desc, 'Vue par l’article')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'PATCH')!.body!)).toEqual({
-      label: 'Pudo au colis',
-      description: 'Vue par le colis',
+      label: 'Vente à l’article',
+      description: 'Vue par l’article',
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it('supprimer le domaine revient tout de suite à la liste, sans relire la fiche supprimée', async () => {
-    const domains = [{ name: 'expedition', label: 'Expédition', description: '', consultable: 0, virtual: 2, assets: [], warnings: [] }]
-    const calls = setup('/domaines/expedition', domains)
+    const domains = [{ name: 'catalogue', label: 'Catalogue', description: '', consultable: 0, virtual: 2, assets: [], warnings: [] }]
+    const calls = setup('/domaines/catalogue', domains)
     const user = userEvent.setup()
-    await screen.findByRole('heading', { name: 'Expédition' })
+    await screen.findByRole('heading', { name: 'Catalogue' })
     await user.click(screen.getByRole('button', { name: 'Supprimer le domaine' }))
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Supprimer le domaine' }))
     expect(await screen.findByRole('heading', { name: 'Domaines' })).toBeInTheDocument()
-    const deleted = calls.findIndex((c) => c.method === 'DELETE' && c.path === `${BASE}/expedition`)
+    const deleted = calls.findIndex((c) => c.method === 'DELETE' && c.path === `${BASE}/catalogue`)
     expect(deleted).toBeGreaterThanOrEqual(0)
     // La fiche supprimée n'est plus demandée ; la liste, si.
     const after = calls.slice(deleted + 1)
-    expect(after.some((c) => c.method === 'GET' && c.path === `${BASE}/expedition`)).toBe(false)
+    expect(after.some((c) => c.method === 'GET' && c.path === `${BASE}/catalogue`)).toBe(false)
     await waitFor(() => expect(calls.slice(deleted + 1).some((c) => c.method === 'GET' && c.path === BASE)).toBe(true))
   })
 
   // Ticket 02705240 : lire le domaine suffit pour télécharger son document Ossie complet.
   it('écran du domaine : « Télécharger le document Ossie » avec le seul droit de lire (ticket 02705240)', async () => {
-    setup('/domaines/expedition', [], { capabilities: ['curation:read'] })
-    await screen.findByRole('heading', { name: 'Expédition' })
+    setup('/domaines/catalogue', [], { capabilities: ['curation:read'] })
+    await screen.findByRole('heading', { name: 'Catalogue' })
     const button = await screen.findByRole('button', { name: 'Télécharger le document Ossie' })
     // Seulement des datasets virtuels : pas de choix, le fichier du document virtuel.
-    expect(button).toHaveAttribute('title', 'expedition.virtuel.ossie.yaml')
+    expect(button).toHaveAttribute('title', 'catalogue.virtuel.ossie.yaml')
     expect(screen.queryByRole('combobox', { name: 'Document Ossie à télécharger' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Éditer' })).toBeNull()
   })
 
   it('écran du domaine : datasets virtuels, liens, retrait d’un dataset', async () => {
-    const calls = setup('/domaines/expedition')
+    const calls = setup('/domaines/catalogue')
     expect(await screen.findByText('Datasets virtuels (2)')).toBeInTheDocument()
     expect(screen.getByText('Order.customer → Customer (référence, n:1)')).toBeInTheDocument()
     expect(screen.getAllByRole('link', { name: 'Voir l’asset' })[0]).toHaveAttribute(
@@ -224,13 +224,13 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     expect(confirm).toHaveTextContent('retire aussi ses 1 relation(s), référence(s) et métrique(s)')
     await user.click(within(confirm).getByRole('button', { name: 'Retirer' }))
     await waitFor(() =>
-      expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/expedition/datasets/Customer`)).toBe(true),
+      expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/catalogue/datasets/Customer`)).toBe(true),
     )
   })
 
   it('champs d’un dataset dérivé : lien hérité de l’asset, partiel signalé (ticket 65235f64)', async () => {
     const link = (property: string, extra: Record<string, unknown> = {}) => ({
-      referentiel: 'delais', title: 'Délais', schema: 'referentiels/delais/modele.schema.yaml', property,
+      referentiel: 'degressifs', title: 'Dégressifs', schema: 'referentiels/degressifs/modele.schema.yaml', property,
       group: 'g1', key_index: 1, key_size: 2, linked_keys: 2, status: 'ok', missing: [], members: [property],
       inherited: true, ...extra,
     })
@@ -242,12 +242,12 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
         { name: 'montant', expression: 'montant', description: '', label: '', datatype: 'Decimal', property: 'montant', referentiel: null },
       ],
     }
-    setup('/domaines/expedition', [], { detail: { ...DETAIL, datasets: [order] } })
+    setup('/domaines/catalogue', [], { detail: { ...DETAIL, datasets: [order] } })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Champs de Order' }))
     const table = screen.getByRole('table', { name: 'Champs de Order' })
     expect(table).toHaveTextContent('statuts · code')
-    expect(table).toHaveTextContent('delais · pays · clé 1/2')
+    expect(table).toHaveTextContent('degressifs · pays · clé 1/2')
     expect(table).toHaveTextContent('Lien partiel : la clé demande aussi canal.')
     expect(screen.getAllByText('hérité de l’asset')).toHaveLength(2)
     // Lecture seule : aucun bouton pour lier ou délier sur un dataset dérivé.
@@ -264,7 +264,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
       ],
     }
     const customer = { ...DETAIL.datasets[1], asset_state: 'missing', available_fields: [] }
-    const calls = setup('/domaines/expedition', [], { detail: { ...DETAIL, datasets: [order, customer] } })
+    const calls = setup('/domaines/catalogue', [], { detail: { ...DETAIL, datasets: [order, customer] } })
     expect(
       await screen.findByText('1 dataset dont l’objet raw a disparu : Order. Rien n’est supprimé.'),
     ).toBeInTheDocument()
@@ -283,9 +283,9 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     await user.click(within(available).getByRole('checkbox', { name: /total/ }))
     await user.click(add)
     await waitFor(() =>
-      expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/expedition/datasets/Order/fields`)).toBe(true),
+      expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/catalogue/datasets/Order/fields`)).toBe(true),
     )
-    const sent = calls.find((c) => c.path === `${BASE}/expedition/datasets/Order/fields`)!
+    const sent = calls.find((c) => c.path === `${BASE}/catalogue/datasets/Order/fields`)!
     expect(JSON.parse(sent.body!)).toEqual({ fields: ['total'] })
   })
 
@@ -295,7 +295,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
       asset_tags: ['propre'],
       raw_tags: [{ tag: 'technique/api', rule_name: 'Contrôleurs', via_title: '' }],
     }
-    setup('/domaines/expedition', [], { detail: { ...DETAIL, datasets: [order, DETAIL.datasets[1]] } })
+    setup('/domaines/catalogue', [], { detail: { ...DETAIL, datasets: [order, DETAIL.datasets[1]] } })
     const row = await screen.findByLabelText('Tags de Order')
     expect(row).toHaveTextContent('Tags de l’asset :propre')
     expect(row).toHaveTextContent('hérités du raw :technique/api')
@@ -312,24 +312,24 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
       name: 'Statut',
       enum_members: [
         { name: 'Unknown', value: 0, description: 'Inconnu' },
-        { name: 'Temp', value: 1 },
-        { name: 'Backup' },
+        { name: 'Borrowed', value: 1 },
+        { name: 'Returned' },
       ],
     }
-    setup('/domaines/expedition', [], { detail: { ...DETAIL, datasets: [DETAIL.datasets[0], statut] } })
+    setup('/domaines/catalogue', [], { detail: { ...DETAIL, datasets: [DETAIL.datasets[0], statut] } })
     expect(await screen.findByText('3 valeurs')).toBeInTheDocument()
     expect(screen.queryByText('0 champ')).not.toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Champs de Statut' }))
     const table = screen.getByRole('table', { name: 'Valeurs de Statut' })
     const rows = within(table).getAllByRole('row').map((r) => r.textContent)
-    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Temp1—', 'Backup——'])
+    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Borrowed1—', 'Returned——'])
     expect(screen.queryByText('Aucun champ.')).not.toBeInTheDocument()
   })
 
   it('métriques de modèle : liste, création sur un dataset dérivé (ticket 68acadff)', async () => {
     const metrics = [{ name: 'nb_commandes', expression: 'COUNT(*)', datasets: ['Order'], datatype: 'Integer', description: '' }]
-    const calls = setup('/domaines/expedition', [], { detail: { ...DETAIL, metrics } })
+    const calls = setup('/domaines/catalogue', [], { detail: { ...DETAIL, metrics } })
     const panel = await screen.findByRole('region', { name: 'Métriques (1)' })
     expect(panel).toHaveTextContent('nb_commandes')
     expect(panel).toHaveTextContent('sur Order')
@@ -346,8 +346,8 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     await user.type(within(form).getByLabelText('Expression SQL'), 'SUM(montant)')
     await user.selectOptions(within(form).getByLabelText('Type'), 'Decimal')
     await user.click(within(form).getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/expedition/metrics`)).toBe(true))
-    const sent = calls.find((c) => c.path === `${BASE}/expedition/metrics`)!
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/catalogue/metrics`)).toBe(true))
+    const sent = calls.find((c) => c.path === `${BASE}/catalogue/metrics`)!
     expect(JSON.parse(sent.body!)).toEqual({
       name: 'ca',
       expression: 'SUM(montant)',
@@ -368,7 +368,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
         },
       ],
     }
-    const calls = setup('/domaines/expedition', [], { detail: { ...DETAIL, consultable: 1, datasets: [linked] } })
+    const calls = setup('/domaines/catalogue', [], { detail: { ...DETAIL, consultable: 1, datasets: [linked] } })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Champs de Tarif' }))
     await user.click(screen.getByRole('button', { name: 'Lier code à un référentiel' }))
@@ -394,13 +394,13 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
   })
 
   it('dataset manuel : création consultable, types servis par le serveur (ticket 1c68a20a)', async () => {
-    const calls = setup('/domaines/expedition')
+    const calls = setup('/domaines/catalogue')
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '+ Dataset manuel' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouveau dataset manuel' })
     expect(dialog).toBeInTheDocument()
     await user.type(screen.getByLabelText('Nom'), 'Tarif')
-    await user.type(screen.getByLabelText('Source'), 'logistique.public.tarif')
+    await user.type(screen.getByLabelText('Source'), 'ventes.public.tarif')
     await user.type(screen.getAllByLabelText('Champ')[0], 'code')
     await user.type(screen.getAllByLabelText('Expression (colonne ou SQL)')[0], 'code')
     const type = screen.getAllByLabelText('Type')[0]
@@ -412,11 +412,11 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     await user.type(screen.getAllByLabelText('Expression (colonne ou SQL)')[1], 'created_at')
     await user.selectOptions(screen.getAllByLabelText('Type')[1], 'DateTimeTz')
     await user.click(screen.getByRole('button', { name: 'Créer le dataset' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/expedition/datasets`)).toBe(true))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/catalogue/datasets`)).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!)).toEqual({
       name: 'Tarif',
       consultable: true,
-      source: 'logistique.public.tarif',
+      source: 'ventes.public.tarif',
       description: '',
       fields: [
         { name: 'code', expression: 'code', datatype: 'String', description: '', previous: '' },
@@ -430,15 +430,15 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
   })
 
   it('dataset manuel : virtuel sans source ni expression, source manuel: affichée', async () => {
-    const calls = setup('/domaines/expedition')
+    const calls = setup('/domaines/catalogue')
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '+ Dataset manuel' }))
-    await user.type(screen.getByLabelText('Nom'), 'Suivi')
+    await user.type(screen.getByLabelText('Nom'), 'Avis')
     await user.click(screen.getByLabelText(/Consultable/))
     expect(screen.queryByLabelText('Source')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Expression (colonne ou SQL)')).not.toBeInTheDocument()
-    expect(screen.getByText('manuel:expedition/Suivi')).toBeInTheDocument()
-    await user.type(screen.getAllByLabelText('Champ')[0], 'etape')
+    expect(screen.getByText('manuel:catalogue/Avis')).toBeInTheDocument()
+    await user.type(screen.getAllByLabelText('Champ')[0], 'note')
     await user.click(screen.getByRole('button', { name: 'Créer le dataset' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     const sent = JSON.parse(calls.find((c) => c.method === 'POST')!.body!)
@@ -447,7 +447,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
 
   it('dataset manuel : renommer un champ lié montre les liens touchés, puis confirme', async () => {
     const detail = { ...DETAIL, datasets: [...DETAIL.datasets, MANUAL] }
-    const calls = setup('/domaines/expedition', [], { detail, impactsOnce: true })
+    const calls = setup('/domaines/catalogue', [], { detail, impactsOnce: true })
     const user = userEvent.setup()
     // Un dataset dérivé n'a pas de bouton « Modifier » ; le manuel, si.
     expect(await screen.findByRole('button', { name: 'Modifier le dataset Tarif' })).toBeInTheDocument()
@@ -457,13 +457,13 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     await user.clear(name)
     await user.type(name, 'ident')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    expect(await screen.findByText('Relation « sac_tarif » : suit le renommage')).toBeInTheDocument()
+    expect(await screen.findByText('Relation « panier_tarif » : suit le renommage')).toBeInTheDocument()
     // Un seul bouton de confirmation : celui de la fenêtre (Gael, 06/12/2026).
     expect(screen.queryByRole('button', { name: 'Enregistrer quand même' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: "Confirmer l'enregistrement" }))
     await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2))
     const [first, second] = calls.filter((c) => c.method === 'PUT').map((c) => JSON.parse(c.body!))
-    expect(calls.find((c) => c.method === 'PUT')!.path).toBe(`${BASE}/expedition/datasets/Tarif`)
+    expect(calls.find((c) => c.method === 'PUT')!.path).toBe(`${BASE}/catalogue/datasets/Tarif`)
     expect(first.fields[0]).toEqual({ name: 'ident', expression: 'code', datatype: 'String', description: '', previous: 'code' })
     // La clé primaire suit le champ renommé.
     expect([first.primary_key, first.confirm, second.confirm]).toEqual([['ident'], false, true])
@@ -479,7 +479,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
 
   it('dataset dérivé : renommer montre les impacts ; changer le nom les retire sans rien écrire', async () => {
     const detail = { ...DETAIL, datasets: [...DETAIL.datasets, MANUAL] }
-    const calls = setup('/domaines/expedition', [], { detail, impactsOnce: true, impacts: RENAME_IMPACTS })
+    const calls = setup('/domaines/catalogue', [], { detail, impactsOnce: true, impacts: RENAME_IMPACTS })
     const user = userEvent.setup()
     // Le renommage est proposé aux dérivés ; le manuel se renomme par « Modifier ».
     await user.click(await screen.findByRole('button', { name: 'Renommer le dataset Order' }))
@@ -501,12 +501,12 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     expect(within(dialog).getByRole('button', { name: 'Renommer' })).toBeEnabled()
     const puts = calls.filter((c) => c.method === 'PUT')
     expect(puts).toHaveLength(1)
-    expect(puts[0].path).toBe(`${BASE}/expedition/datasets/Order`)
+    expect(puts[0].path).toBe(`${BASE}/catalogue/datasets/Order`)
     expect(JSON.parse(puts[0].body!)).toEqual({ name: 'Commande', confirm: false })
   })
 
   it('dataset dérivé : confirmer le renommage envoie `confirm` et ferme', async () => {
-    const calls = setup('/domaines/expedition', [], { impactsOnce: true, impacts: RENAME_IMPACTS })
+    const calls = setup('/domaines/catalogue', [], { impactsOnce: true, impacts: RENAME_IMPACTS })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Renommer le dataset Order' }))
     const input = screen.getByLabelText('Nouveau nom')
@@ -536,7 +536,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
         ],
       },
     }
-    const calls = setup('/domaines/expedition', [], { refusal })
+    const calls = setup('/domaines/catalogue', [], { refusal })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Renommer le dataset Order' }))
     const input = screen.getByLabelText('Nouveau nom')

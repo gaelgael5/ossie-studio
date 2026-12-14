@@ -330,8 +330,8 @@ def _constraint_texts(field_name: str, target: str) -> dict[str, str]:
 
 
 def _constraint_jsonpath(content_path: str, path: str) -> str:
-    """Le JSONPath du mot-clé : `Contracts[] > Type` donne
-    `…properties.Contracts.items.properties.Type.x-referentiel`."""
+    """Le JSONPath du mot-clé : `Subscriptions[] > Plan` donne
+    `…properties.Subscriptions.items.properties.Plan.x-referentiel`."""
     where = content_path
     for part in path.split(SEPARATOR) if path else []:
         name, _, rest = part.partition("[")

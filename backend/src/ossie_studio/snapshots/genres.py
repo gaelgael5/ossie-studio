@@ -266,7 +266,8 @@ def _model_drawn(root: Path, slug: str) -> tuple[str, list[tuple[str, str, bool]
     lines: set[str] = set()
     for view in diagram.views:
         nodes.update(node.element.lower() for _where, node in view.walk() if node.element)
-        lines.update(c.relationship.lower() for c in view.connections)
+        # Un lien dessiné seulement (maquette, ticket 4a43e2d2) ne désigne aucune relation.
+        lines.update(c.relationship.lower() for c in view.connections if c.relationship)
     drawn: list[tuple[str, str, bool]] = []
     for doc in dict.fromkeys(diagram.documents):
         place = object_location(doc)

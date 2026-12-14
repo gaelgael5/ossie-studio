@@ -67,7 +67,9 @@ from ossie_studio.parsers.conventions import (
     schema_file,
 )
 from ossie_studio.sources.contract_links import route_key
+from ossie_studio.sources.jvm_modules import LANGUAGES as JVM_LANGUAGES
 from ossie_studio.sources.module_functions import is_functions_index
+from ossie_studio.sources.schema_resolve import REF_SOURCE_KEY
 
 CODE_CONTRACT_SUFFIX = ".code.openapi.yaml"
 # L'ancien contrat des points d'entrée hors de tout module (a3be8bb0), plus écrit depuis
@@ -245,14 +247,20 @@ class _Components:
 
     def convert(self, value: Any, *, local: str = "") -> Any:
         """Un schéma raw en schéma OpenAPI : `$ref` vers raw → `components`, `$ref`
-        interne réancré sous le composant, extensions propres à raw retirées."""
+        interne réancré sous le composant, extensions propres à raw retirées. Un lien vers
+        une autre source (`x-ref-source`, ticket 590c6db9 : objet d'une org Salesforce)
+        n'est pas dans ce contrat : il reste le type nommé (`x-unresolved-type`), comme
+        avant que le lien soit posé, sans compter parmi les schémas manquants."""
         if isinstance(value, list):
             return [self.convert(v, local=local) for v in value]
         if not isinstance(value, dict):
             return value
         out: dict[str, Any] = {}
+        other_source = REF_SOURCE_KEY in value
         for k, v in value.items():
             if k == "$ref" and isinstance(v, str):
+                if other_source:
+                    continue
                 if v.startswith("#"):
                     out[k] = (local + v[1:]) if local else v
                 else:
@@ -319,6 +327,15 @@ def _http_points(functions: Any) -> Iterator[_Point]:
                 yield _Point(function, entry)
 
 
+def _family(language: str) -> str:
+    """Les langages qui partagent leurs modules. Un module Gradle ou Maven est `kotlin`
+    dès qu'il a le plugin Kotlin, `java` sinon ; ses classes des deux langages lui
+    appartiennent (accord de Gael du 14/12/2026, ticket 72995883), comme dans la
+    cartographie. Les autres langages restent séparés : un fichier TypeScript rangé dans
+    le dossier d'un projet C# n'est pas une classe de ce projet."""
+    return "jvm" if language in JVM_LANGUAGES else language
+
+
 def _modules(final: Mapping[str, str]) -> dict[str, tuple[str, str]]:
     """Clé de module → (langage, chemin du fichier de projet)."""
     out: dict[str, tuple[str, str]] = {}
@@ -349,7 +366,8 @@ def _grouped(final: Mapping[str, str]) -> dict[str, _Group]:
     modules = _modules(final)
 
     def projects(language: str) -> dict[str, str]:
-        return {k: project for k, (lang, project) in modules.items() if lang == language}
+        family = _family(language)
+        return {k: project for k, (lang, project) in modules.items() if _family(lang) == family}
 
     groups: dict[str, _Group] = {}
     for path in sorted(final):
@@ -407,6 +425,29 @@ def _reason(status: int) -> str:
 
 def _scheme_name(name: str) -> str:
     return _COMPONENT_NAME.sub("_", name).strip("_") or DEFAULT_SCHEME
+
+
+def _route_attribute(mark: Any, operation: dict[str, Any]) -> None:
+    """L'attribut de route maison qui marque l'opération (ticket 59235e4e). Gael veut
+    savoir quelles opérations sont exposées à l'extérieur ; Ossie ne devine pas ce que
+    veut dire le nom de l'attribut : il le donne tel quel, avec la description de sa
+    classe, sans l'interpréter."""
+    if not isinstance(mark, dict) or not isinstance(mark.get("name"), str):
+        return
+    operation["x-ossie-route-attribute"] = mark["name"]
+    if isinstance(mark.get("description"), str) and mark["description"]:
+        operation["x-ossie-route-attribute-description"] = mark["description"]
+    if mark.get("inferred") is True:
+        operation["x-ossie-route-inferred"] = True
+
+
+def _dependencies(names: Any, operation: dict[str, Any]) -> None:
+    """Les dépendances non interprétées du point d'entrée (FastAPI `Depends(…)`),
+    données telles quelles : elles ne disent rien de l'autorisation (décision de Gael
+    du 14/12/2026) — `get_db` et `require_admin` s'écrivent pareil."""
+    kept = [n for n in names or [] if isinstance(n, str) and n]
+    if kept:
+        operation["x-ossie-dependencies"] = kept
 
 
 def _security_scheme(name: str) -> dict[str, Any]:
@@ -652,10 +693,12 @@ def build_contract(
         _parameters(point, route_params, components, operation)
         operation["responses"] = _responses(point, components)
         _security(point.entry.get("authorization"), schemes, operation)
+        _dependencies(point.entry.get("dependencies"), operation)
         if point.entry.get("deprecated") is True:
             operation["deprecated"] = True
         if isinstance(point.entry.get("area"), str):
             operation["x-ossie-area"] = point.entry["area"]
+        _route_attribute(point.entry.get("routeAttribute"), operation)
         operation["x-ossie-function"] = point.name
         source: dict[str, Any] = {"file": point.file} if point.file else {}
         if point.line:

@@ -31,7 +31,7 @@ interface Row {
 }
 
 /** Les valeurs qui ne diffèrent que par la casse en une ligne (ticket 3a0d04cc, Gael :
- * « avoir une coche pour être case sensitive » ; « Imad ELHAMDI » et « Imad Elhamdi »
+ * « avoir une coche pour être case sensitive » ; « Alice LEBLANC » et « Alice Leblanc »
  * sont la même personne). La ligne prend la graphie la plus fréquente, à égalité la
  * première dans l'ordre des caractères (« Java » avant « java ») ; son nombre est la
  * somme. Les accents comptent toujours (« Gaël » ≠ « Gael ») : seule la casse est

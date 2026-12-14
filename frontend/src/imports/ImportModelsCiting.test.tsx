@@ -6,8 +6,8 @@ import type { ImportTrial } from '../apiClient'
 
 const BASE: ImportTrial = { ok: true, template_problems: [], lines: 1, new: 1, deleted: 2, errors: 0 }
 const CITING = [
-  { slug: 'mpr', name: 'mpr', objects: ['communique/MPR-0001'] },
-  { slug: 'flux', name: 'Flux applicatifs', objects: ['communique/MPR-0001', 'communique/MPR-0002'] },
+  { slug: 'commandes', name: 'commandes', objects: ['communique/VNT-0007'] },
+  { slug: 'flux', name: 'Flux applicatifs', objects: ['communique/VNT-0007', 'communique/VNT-0008'] },
 ]
 
 function show(report: ImportTrial, after = false) {
@@ -24,7 +24,7 @@ describe('Import : modèles qui citent un objet supprimé (ticket c2639308)', ()
     const note = screen.getByRole('note', { name: 'Modèles qui citent un objet supprimé' })
     expect(note).toHaveTextContent('2 modèles citent un objet que cet import va supprimer')
     expect(screen.getByRole('link', { name: 'Flux applicatifs' })).toHaveAttribute('href', '/cartographie/modeles/flux')
-    expect(note).toHaveTextContent('objets : communique/MPR-0001, communique/MPR-0002')
+    expect(note).toHaveTextContent('objets : communique/VNT-0007, communique/VNT-0008')
   })
 
   it('après l’import, le message est au passé et renvoie vers la réparation', () => {

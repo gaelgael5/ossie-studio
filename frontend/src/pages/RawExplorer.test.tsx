@@ -232,8 +232,8 @@ function searchBody(u: URL) {
     }
   // Contrats complets : trouvés par chaque mot du texte dans leur nom d'origine ou leur titre.
   const words = q.split(/\s+/).filter(Boolean)
-  const haystack = `${PICKUP_CONTRACT.source} ${PICKUP_CONTRACT.title}`.toLowerCase()
-  const contracts = words.length && words.every((w) => haystack.includes(w)) ? [PICKUP_CONTRACT] : []
+  const haystack = `${ACME_CONTRACT.source} ${ACME_CONTRACT.title}`.toLowerCase()
+  const contracts = words.length && words.every((w) => haystack.includes(w)) ? [ACME_CONTRACT] : []
   return {
     results,
     contracts,
@@ -248,10 +248,10 @@ function searchBody(u: URL) {
   }
 }
 
-const PICKUP_CONTRACT = {
-  path: 'api/openapi_pickup_modules_ingress_v0.3.contrat.full.openapi.yaml',
-  source: 'docs/specs/openapi_pickup_modules_ingress_v0.3.yaml',
-  title: 'Pickup modules inbound events API',
+const ACME_CONTRACT = {
+  path: 'api/openapi_acme_bookshop_reviews_v0.3.contrat.full.openapi.yaml',
+  source: 'docs/specs/openapi_acme_bookshop_reviews_v0.3.yaml',
+  title: 'Acme bookshop reader feedback API',
   version: '0.3',
   operations: 4,
   format: 'openapi',
@@ -582,13 +582,13 @@ describe('RawExplorer', () => {
     mockApi({ sources: [...SOURCES.sources, { ...SOURCES.sources[0], slug: 'crm', label: 'CRM' }] })
     const user = userEvent.setup()
     renderExplorer('/sources?tab=raw&source=app')
-    await user.type(await screen.findByLabelText('Rechercher un objet'), 'pickup ingress')
-    expect(await screen.findByText('Pickup modules inbound events API · 0.3')).toBeInTheDocument()
+    await user.type(await screen.findByLabelText('Rechercher un objet'), 'acme reviews')
+    expect(await screen.findByText('Acme bookshop reader feedback API · 0.3')).toBeInTheDocument()
     expect(screen.getByText(/et 1 contrat\(s\) complet\(s\)/)).toBeInTheDocument()
-    await user.click(screen.getByText('Pickup modules inbound events API · 0.3'))
+    await user.click(screen.getByText('Acme bookshop reader feedback API · 0.3'))
     const loc = screen.getByTestId('loc').textContent ?? ''
     expect(loc).toContain('source=crm')
-    expect(loc).toContain('open=api%2Fopenapi_pickup_modules_ingress_v0.3.contrat.full.openapi.yaml')
+    expect(loc).toContain('open=api%2Fopenapi_acme_bookshop_reviews_v0.3.contrat.full.openapi.yaml')
   })
 
   it('filtre par nature dans le dossier courant', async () => {
@@ -753,6 +753,25 @@ describe('RawExplorer', () => {
     await user.click(within(legend).getByText('Voir les changements'))
     expect(screen.getByTestId('loc').textContent).toBe(before)
     expect(screen.getByRole('tab', { name: /^Changements/ })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  // Copier le schéma pour en faire un contrat plutôt qu'un asset (Gael, 14/12/2026) : le
+  // texte du `.schema.yaml`, tel que l'onglet YAML le montre, même sans droit d'écriture.
+  it.each([
+    ['aperçu latéral', '/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml'],
+    ['fiche pleine page', '/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml&open=order.schema.yaml'],
+  ])('« Copier le schéma » (%s) : le texte du schéma part dans le presse-papiers', async (_where, entry) => {
+    // Après `userEvent.setup()`, qui pose son propre presse-papiers.
+    const user = userEvent.setup()
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    vi.stubGlobal('isSecureContext', true)
+    mockApi()
+    renderExplorer(entry)
+    const [copy] = await screen.findAllByRole('button', { name: 'Copier le schéma' })
+    await user.click(copy)
+    expect(writeText).toHaveBeenCalledWith('{"title": "Order"}')
+    expect(await screen.findByText('✓ copié')).toBeInTheDocument()
   })
 
   it('un ancien lien `view=review` reçu de l’extérieur ouvre les vignettes (ticket 1ba0e611)', async () => {
@@ -1062,17 +1081,17 @@ describe('RawExplorer', () => {
 
   it('enum : la fiche montre nom, valeur et description de chaque membre (ticket a972e813)', async () => {
     DETAIL_OVERRIDE.value = {
-      title: 'SeuilTypeEnum',
+      title: 'LoanStatusEnum',
       kind: 'enum',
       fields: [],
-      enum: ['Unknown', 'Temp'],
-      enum_members: [{ name: 'Unknown', value: 0, description: 'Inconnu' }, { name: 'Temp', value: 1 }],
+      enum: ['Unknown', 'Borrowed'],
+      enum_members: [{ name: 'Unknown', value: 0, description: 'Inconnu' }, { name: 'Borrowed', value: 1 }],
     }
     mockApi()
     renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
-    const table = await screen.findByRole('table', { name: 'Valeurs de SeuilTypeEnum' })
+    const table = await screen.findByRole('table', { name: 'Valeurs de LoanStatusEnum' })
     const rows = within(table).getAllByRole('row').map((r) => r.textContent)
-    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Temp1—'])
+    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Borrowed1—'])
   })
 
   it('enum collectée avant les membres : les noms seuls, comme avant (ticket a972e813)', async () => {

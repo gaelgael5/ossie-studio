@@ -24,7 +24,8 @@ from typing import Any, Protocol
 
 from ossie_studio.drafts.store import DraftObject
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, load_schema
-from ossie_studio.sources.paths import is_raw_path
+from ossie_studio.sources.paths import ASSETS_DIR, is_raw_path
+from ossie_studio.sources.schema_resolve import REF_SOURCE_KEY
 from ossie_studio.tree_guard import is_plain_file
 
 REF_KEY = "$ref"
@@ -43,9 +44,14 @@ def _source_json(view: Path, folder: str) -> Iterator[Path]:
 
 
 def refs_in(node: Any) -> Iterator[str]:
+    """Les `$ref` d'un asset, relatifs à son répertoire (`sources/<slug>/assets/`). Un lien
+    vers une autre source (`x-ref-source`, ticket 590c6db9) vise l'asset de cette source-là."""
     if isinstance(node, dict):
         ref = node.get(REF_KEY)
-        if isinstance(ref, str):
+        source = node.get(REF_SOURCE_KEY)
+        if isinstance(ref, str) and isinstance(source, str) and source:
+            yield posixpath.join("..", "..", source, ASSETS_DIR, ref)
+        elif isinstance(ref, str):
             yield ref
         for value in node.values():
             yield from refs_in(value)

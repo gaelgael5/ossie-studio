@@ -351,13 +351,22 @@ async def test_boite_a_outils_objets_existants_par_type(space: ApiSpace) -> None
         ("document-metier", "Document métier"),
         ("relations", ""),
     ]
+    # En tête de chaque type d'élément, son élément générique (maquette, ticket 4a43e2d2) :
+    # nommé comme le type, il se pose sans délégué.
+    generic, *tools = groups[1]["outils"]
+    assert generic == {
+        "cle": "generique:document-metier",
+        "libelle": "Document métier",
+        "icone": tools[0]["icone"],
+        "generique": {"type": "document-metier", "archimate": "BusinessObject"},
+    }
     # L'outil porte l'identifiant `type/CLÉ` (ticket 421832ee), rendu tel quel à la pose.
-    assert [t["cle"] for t in groups[1]["outils"]] == [
+    assert [t["cle"] for t in tools] == [
         "document-metier/OBJ-COMMANDE",
         "document-metier/OBJ-FACTURE",
     ]
-    assert groups[1]["outils"][1]["libelle"] == "Facture"
-    assert groups[1]["outils"][1]["icone"].startswith("<svg")  # pictogramme du type ArchiMate
+    assert tools[1]["libelle"] == "Facture"
+    assert tools[1]["icone"].startswith("<svg")  # pictogramme du type ArchiMate
     assert groups[2]["outils"] == [
         {
             "cle": "acces/REL-ECRIT-COMMANDE",

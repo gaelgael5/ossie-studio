@@ -37,7 +37,8 @@ references:
 **Une référence** porte l'identifiant que l'application emploie déjà, jamais un chemin :
 `type` est le nom du type de document du registre (`mcp_surface/document_types.py`) et
 `id` l'identité du document telle que l'index des documents l'écrit (champs d'identité
-dans l'ordre du registre, séparés par `/` ; `docs/conventions-index-documents.md`).
+dans l'ordre du registre, séparés par `/` ; Conventions — index des documents, docflow
+ossie-studio, Documentation).
 `<type>:<id>` est donc la clé du document dans l'index (`Reference.key`).
 
 Le type, la forme de l'identité, et ce qui fait que l'élément existe :

@@ -31,7 +31,12 @@ import structlog
 
 from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import BY_ID
-from ossie_studio.companions.choice import ConnectionTarget, protocol_of, resolve_connection_target
+from ossie_studio.companions.choice import (
+    ConnectionTarget,
+    db_get_choice,
+    protocol_of,
+    resolve_connection_target,
+)
 from ossie_studio.companions.choice_rules import resolve_companion_permitted
 from ossie_studio.companions.confirmations import Confirmations
 from ossie_studio.companions.copilot_token import CopilotTokens
@@ -42,6 +47,8 @@ from ossie_studio.companions.personalization import db_get_personalization
 from ossie_studio.companions.runtime import (
     CompanionEvent,
     CompanionRuntime,
+    EngineModel,
+    ModelCatalog,
     RuntimeSession,
     SessionSpec,
 )
@@ -245,6 +252,17 @@ class CompanionSessions:
             await self.reset(user_id, companion_id)
             raise CompanionError(errors.COMPANION_CHOICE_REQUIRED)
 
+    async def engine_models(self, user_id: uuid.UUID, companion_id: str) -> list[EngineModel]:
+        """Les modèles que ce moteur propose à cette personne (Copilot, ticket 6f84fe9f),
+        lus avec son propre jeton, renouvelé s'il le faut : jamais la liste d'une autre.
+        Ne touche pas à la session ouverte. Lève `CompanionError` : moteur sans liste à
+        lui (`COMPANION_UNKNOWN`), jeton absent ou échu, liste illisible."""
+        runtime = self._runtime(companion_id)
+        if not isinstance(runtime, ModelCatalog):
+            raise CompanionError(errors.COMPANION_UNKNOWN)
+        token = await self._tokens.resolve(user_id, companion_id)
+        return await runtime.models(token)
+
     def _runtime(self, companion_id: str) -> CompanionRuntime:
         runtime = self._runtimes.get(companion_id)
         if companion_id not in BY_ID or runtime is None:
@@ -275,6 +293,16 @@ class CompanionSessions:
             # Skills d'Ossie pour faire des DSL (08/12/2026), données à chaque session.
             builtin = await builtin_skills(conn, custom.skills)
             mcp_token = await db_issue_mcp_token(conn, user_id, companion_id, mcp_url)
+            # Modèle choisi pour Copilot (ticket 6f84fe9f), lu ici, une fois, comme le reste
+            # de la personnalisation : le changer vide la conversation et ferme la session
+            # (`companion_choice.save_choice`), la suivante s'ouvre avec le nouveau. Le moteur
+            # le revérifie contre la liste de la personne et prend son modèle par défaut
+            # s'il n'est plus proposé. Un moteur sur connexion a le sien dans `target`.
+            model = (
+                target.model
+                if target is not None
+                else await _own_model(conn, user_id, companion_id)
+            )
         confirmations = Confirmations(
             user_id, companion_id, lambda: self._allowed(user_id, companion_id)
         )
@@ -293,7 +321,7 @@ class CompanionSessions:
             skills=custom.skills,
             builtin_skills=builtin,
             connection=target.connection if target is not None else None,
-            model=target.model if target is not None else "",
+            model=model,
         )
         # MCP supplémentaires (ticket e1c4c9ae) : ceux que la personne a activés parmi le
         # catalogue validé, lus ici, une fois. Un MCP sans accès utilisable, refusé ou
@@ -400,6 +428,15 @@ class CompanionSessions:
             await self._revoke(token)
         if pending and not self._unrevoked:
             log.info("companion_revoke_caught_up", count=len(pending))
+
+
+async def _own_model(conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str) -> str:
+    """Le modèle choisi par la personne pour un moteur qui propose lui-même ses modèles
+    (Copilot) ; vide sans choix pour ce moteur : son modèle par défaut."""
+    choice = await db_get_choice(conn, user_id)
+    if choice is None or choice.companion_id != companion_id:
+        return ""
+    return choice.model
 
 
 def _outdated(live: _Live, binding: str) -> bool:

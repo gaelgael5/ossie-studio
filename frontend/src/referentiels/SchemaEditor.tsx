@@ -8,14 +8,14 @@ import type { Parsed } from './modelRules'
 import { markPicked, markPickedPath, pickedField, pickedPath } from './fieldPicker'
 import { lazyChunk } from '../lazyChunk'
 
-// Monaco ne se charge qu'à l'ouverture de l'onglet Modèle (comme dans Miles).
+// Monaco ne se charge qu'à l'ouverture de l'onglet Modèle.
 const YamlEditor = lazyChunk(async () => {
   await import('./monaco')
   return import('./YamlEditor')
 })
 
 /**
- * L'éditeur de modèle repris de Miles (`portail/frontend/src/dataModels/SchemaEditor.tsx`) :
+ * L'éditeur de modèle :
  * l'éditeur visuel JSONJoy à gauche, le YAML dans Monaco à droite, sur le même modèle en
  * mémoire. Le parent tient le texte et sa lecture ; rien n'est écrit ici.
  *

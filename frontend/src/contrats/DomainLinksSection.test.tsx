@@ -6,7 +6,8 @@ import '../i18n'
 import type { ContratDomain } from '../apiClient'
 import { DomainLinksSection } from './DomainLinksSection'
 
-// Liens d'un domaine de contrats (Gael, 07/12/2026 : « référencer le portail dev du groupe »).
+// Liens d'un domaine de contrats (Gael, 07/12/2026 : « référencer des liens URL », par exemple
+// vers un portail développeur).
 
 const URL_LINKS = '/api/spaces/s1/branches/b1/contrats/domaines/ventes/liens'
 

@@ -10,7 +10,7 @@ appartenir à aucun contrat (`split_contract_file` les écarte, aucun préfixe
 `<domaine>.<clé>.` ne les couvre).
 
 Le fichier porte aussi des liens (`liens`, Gael, 07/12/2026 : « sur un domaine on doit
-être capable de référencer des liens URL, ex. pour référencer le portail dev du groupe ») :
+être capable de référencer des liens URL », par exemple vers un portail développeur) :
 une liste `{libelle, url}`, http(s) seulement.
 
 La liste des domaines est l'union des fichiers de domaine et des domaines où des

@@ -5,23 +5,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainDetail } from '../apiClient'
 import { DomainMetrics } from './DomainMetrics'
 
-const BASE = '/api/spaces/s1/branches/b1/domains/expedition'
+const BASE = '/api/spaces/s1/branches/b1/domains/catalogue'
 
 const DOMAIN = {
-  name: 'expedition',
-  label: 'Expédition',
+  name: 'catalogue',
+  label: 'Catalogue',
   description: '',
   consultable: 1,
   virtual: 0,
   warnings: [],
   assets: [],
   datatypes: ['Integer'],
-  datasets: [{ name: 'Colis', consultable: true, derived: false, fields: [] }],
+  datasets: [{ name: 'Article', consultable: true, derived: false, fields: [] }],
   relationships: [],
   references: [],
   metrics: [
-    { name: 'nb_colis', expression: 'COUNT(*)', datasets: ['Colis'], datatype: 'Integer', description: '' },
-    { name: 'poids_total', expression: 'SUM(poids)', datasets: ['Colis'], datatype: '', description: 'en kg' },
+    { name: 'nb_articles', expression: 'COUNT(*)', datasets: ['Article'], datatype: 'Integer', description: '' },
+    { name: 'prix_total', expression: 'SUM(prix)', datasets: ['Article'], datatype: '', description: 'en euros' },
   ],
 } as unknown as DomainDetail
 
@@ -51,16 +51,16 @@ describe('Domaine — passer d’une métrique à une autre (ticket 8c15da0a)', 
     const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const calls = setup()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Modifier la métrique nb_colis' }))
+    await user.click(screen.getByRole('button', { name: 'Modifier la métrique nb_articles' }))
     expect(screen.getByLabelText('Expression SQL')).toHaveValue('COUNT(*)')
-    await user.click(screen.getByRole('button', { name: 'Modifier la métrique poids_total' }))
-    expect(screen.getByLabelText('Nom')).toHaveValue('poids_total')
-    expect(screen.getByLabelText('Expression SQL')).toHaveValue('SUM(poids)')
+    await user.click(screen.getByRole('button', { name: 'Modifier la métrique prix_total' }))
+    expect(screen.getByLabelText('Nom')).toHaveValue('prix_total')
+    expect(screen.getByLabelText('Expression SQL')).toHaveValue('SUM(prix)')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     const put = calls.find((c) => c.method === 'PUT')!
-    expect(put.path).toBe(`${BASE}/metrics/poids_total`)
-    expect(JSON.parse(put.body!)).toMatchObject({ name: 'poids_total', expression: 'SUM(poids)', description: 'en kg' })
+    expect(put.path).toBe(`${BASE}/metrics/prix_total`)
+    expect(JSON.parse(put.body!)).toMatchObject({ name: 'prix_total', expression: 'SUM(prix)', description: 'en euros' })
     // Ticket aa63e0f2 : enregistrer relit aussi le compteur du brouillon de l'en-tête.
     await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
     expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })
@@ -70,8 +70,8 @@ describe('Domaine — passer d’une métrique à une autre (ticket 8c15da0a)', 
   it('supprimer une métrique relit le compteur du brouillon (ticket aa63e0f2)', async () => {
     const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const calls = setup()
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Supprimer la métrique nb_colis' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/metrics/nb_colis`)).toBe(true))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Supprimer la métrique nb_articles' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/metrics/nb_articles`)).toBe(true))
     await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
     invalidated.mockRestore()
   })
@@ -81,7 +81,7 @@ describe('Domaine — passer d’une métrique à une autre (ticket 8c15da0a)', 
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: '+ Nouvelle métrique' }))
     expect(screen.getByLabelText('Nom')).toHaveValue('')
-    await user.click(screen.getByRole('button', { name: 'Modifier la métrique poids_total' }))
-    expect(screen.getByLabelText('Nom')).toHaveValue('poids_total')
+    await user.click(screen.getByRole('button', { name: 'Modifier la métrique prix_total' }))
+    expect(screen.getByLabelText('Nom')).toHaveValue('prix_total')
   })
 })

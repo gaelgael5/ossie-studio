@@ -25,6 +25,7 @@ from tree_sitter import Node
 from ossie_studio.parsers.application import dump_functions
 from ossie_studio.parsers.base import (
     CIBLE_RAW,
+    OutputAction,
     ParsedObject,
     ParseNote,
     ParserError,
@@ -36,6 +37,13 @@ from ossie_studio.parsers.base import (
 from ossie_studio.parsers.conventions import dump_schema, schema_file
 from ossie_studio.parsers.enum_members import ENUM_MEMBERS_KEY, enum_member, literal_value
 from ossie_studio.parsers.jvm_entrypoints import Annotation, entry_point
+from ossie_studio.parsers.jvm_http import HttpContract, JvmMethod, JvmParam, JvmScope, http_contract
+from ossie_studio.parsers.source_constants import (
+    NO_CONSTANTS,
+    Constants,
+    ConstantsRun,
+    constants_index,
+)
 from ossie_studio.parsers.treesitter import grammar_version, node_text
 from ossie_studio.parsers.treesitter import parse as ts_parse
 from ossie_studio.parsers.treesitter import parse_range as ts_parse_range
@@ -80,6 +88,19 @@ _TYPES: dict[str, dict[str, Any]] = {
     "LocalTime": {"type": "string", "format": "time"},
     "Object": {},
     "Any": {},
+    # Fichier reçu d'un formulaire (Spring MVC, WebFlux).
+    "MultipartFile": {"type": "string", "format": "binary"},
+    "FilePart": {"type": "string", "format": "binary"},
+    # Pagination de Spring Data, lue dans la requête : un objet en requête se lit, selon
+    # OpenAPI (`style: form`, `explode: true`), comme `page=…&size=…&sort=…`.
+    "Pageable": {
+        "type": "object",
+        "properties": {
+            "page": {"type": "integer", "format": "int32", "minimum": 0},
+            "size": {"type": "integer", "format": "int32", "minimum": 1},
+            "sort": {"type": "array", "items": {"type": "string"}},
+        },
+    },
     "Unit": {"type": "null"},
     "void": {"type": "null"},
     "Void": {"type": "null"},
@@ -167,7 +188,9 @@ class _Param:
     name: str
     type_text: str
     type_ref: _TypeRef
-    optional: bool = False
+    optional: bool = False  # valeur par défaut Kotlin
+    annotations: tuple[Annotation, ...] = ()
+    nullable: bool = False  # `Optional<T>` (Java), `T?` (Kotlin)
 
 
 @dataclass
@@ -184,6 +207,10 @@ class _Method:
     line: int
     entry: dict[str, Any] | None = None
     file: str = ""
+    # Annotations de la méthode et de sa classe, arguments tels qu'écrits : le point
+    # d'entrée se lit à la construction, avec les constantes de la source.
+    raw: list[Annotation] = field(default_factory=list)
+    owner: list[Annotation] = field(default_factory=list)
 
 
 @dataclass
@@ -583,6 +610,7 @@ def _java_methods(
         params: list[_Param] = []
         plist = decl.child_by_field_name("parameters")
         for param in plist.named_children if plist is not None else []:
+            pmods = next((c for c in param.named_children if c.type == "modifiers"), None)
             if param.type == "formal_parameter":
                 ptype = param.child_by_field_name("type")
                 pname = _text(src, param.child_by_field_name("name"))
@@ -598,9 +626,14 @@ def _java_methods(
             else:
                 continue
             ref, _ = _java_type_ref(src, ptype)
+            nullable = False
             if param.type == "spread_parameter":
                 ref = _TypeRef("array", inner=ref)
-            params.append(_Param(pname, text, ref))
+            elif ref.kind == "named" and ref.name == "Optional" and ptype is not None:
+                # `Optional<T>` : la valeur est `T`, facultative.
+                ref, nullable = _java_optional(src, ptype), True
+            annotations = tuple(_java_raw_annotations(src, pmods))
+            params.append(_Param(pname, text, ref, annotations=annotations, nullable=nullable))
         annos = _java_raw_annotations(src, modifiers)
         methods.append(
             _Method(
@@ -614,10 +647,18 @@ def _java_methods(
                 doc=_doc_comment(src, decl),
                 annotations=[a.name for a in annos],
                 line=(name_node or decl).start_point[0] + 1,
-                entry=entry_point(annos, owner),
+                raw=annos,
+                owner=owner,
             )
         )
     return methods
+
+
+def _java_optional(src: bytes, node: Node) -> _TypeRef:
+    """Le `T` d'un `Optional<T>`."""
+    args_node = next((c for c in node.named_children if c.type == "type_arguments"), None)
+    args = [c for c in (args_node.named_children if args_node else []) if c.type != ","]
+    return _java_type_ref(src, args[0])[0] if args else _TypeRef("empty")
 
 
 def _kotlin_methods(src: bytes, body: Node, *, owner: list[Annotation]) -> list[_Method]:
@@ -638,15 +679,27 @@ def _kotlin_methods(src: bytes, body: Node, *, owner: list[Annotation]) -> list[
             (c for c in decl.named_children if c.type == "function_value_parameters"), None
         )
         params: list[_Param] = []
+        pending: list[Annotation] = []  # annotations du paramètre qui suit
         for node in plist.named_children if plist is not None else []:
             if node.type == "parameter":
                 names = ("identifier", "simple_identifier")
                 types = ("user_type", "nullable_type", "function_type")
                 ident = next((c for c in node.named_children if c.type in names), None)
                 ptype = next((c for c in node.named_children if c.type in types), None)
-                ref, _ = _kotlin_type_ref(src, ptype)
-                params.append(_Param(_text(src, ident), _clean_type(_text(src, ptype)), ref))
-            elif node.type != "parameter_modifiers" and params:
+                ref, nullable = _kotlin_type_ref(src, ptype)
+                params.append(
+                    _Param(
+                        _text(src, ident),
+                        _clean_type(_text(src, ptype)),
+                        ref,
+                        annotations=tuple(pending),
+                        nullable=nullable,
+                    )
+                )
+                pending = []
+            elif node.type == "parameter_modifiers":
+                pending = _kotlin_raw_annotations(src, node)
+            elif params:
                 params[-1].optional = True  # une valeur par défaut suit le paramètre
         type_node = None
         if plist is not None:
@@ -683,7 +736,8 @@ def _kotlin_methods(src: bytes, body: Node, *, owner: list[Annotation]) -> list[
                 doc=_doc_comment(src, decl),
                 annotations=[a.name for a in annos],
                 line=(name_node or decl).start_point[0] + 1,
-                entry=entry_point(annos, owner),
+                raw=annos,
+                owner=owner,
             )
         )
     return methods
@@ -1282,8 +1336,52 @@ def _build_schema(info: _Type, known: dict[str, str]) -> dict[str, Any]:
     return schema
 
 
-def _function_entry(method: _Method, info: _Type, known: dict[str, str]) -> dict[str, Any]:
+def _http_contract(
+    method: _Method,
+    point: dict[str, Any],
+    info: _Type,
+    known: dict[str, str],
+    constants: Constants,
+) -> HttpContract:
+    """Le contrat HTTP d'une méthode de contrôleur (`jvm_http`, ticket 72995883)."""
     generics = set(info.generics)
+    params = []
+    for param in method.params:
+        ref = param.type_ref
+        name = (
+            (ref.inner.name if ref.inner is not None else "") if ref.kind == "array" else ref.name
+        )
+        optional = param.optional or param.nullable
+        params.append(JvmParam(param.name, ref.kind, name, param.annotations, optional))
+    returns = method.result
+    view = JvmMethod(
+        params=tuple(params),
+        annotations=tuple(method.raw),
+        returns_text=method.returns_text,
+        returns_schema=(
+            _ref_schema(returns, generics=generics, known=known) if returns is not None else None
+        ),
+    )
+    return http_contract(
+        view,
+        method.owner,
+        owner_name=info.name,
+        scope=JvmScope(constants, info.qualified),
+        schema_of=lambda n: _ref_schema(_TypeRef("named", name=n), generics=generics, known=known),
+    )
+
+
+def _function_entry(
+    method: _Method, info: _Type, known: dict[str, str], constants: Constants = NO_CONSTANTS
+) -> dict[str, Any]:
+    generics = set(info.generics)
+    scope = JvmScope(constants, info.qualified)
+    point = method.entry or entry_point(method.raw, method.owner, scope.value)
+    bindings: dict[str, dict[str, Any]] = {}
+    if point is not None and point.get("kind") == "http":
+        contract = _http_contract(method, point, info, known, constants)
+        point = {**point, **contract.entry}
+        bindings = contract.bindings
     entry: dict[str, Any] = {"name": method.name, "visibility": method.visibility}
     if method.static:
         entry["static"] = True
@@ -1297,7 +1395,11 @@ def _function_entry(method: _Method, info: _Type, known: dict[str, str]) -> dict
                 "type": param.type_text,
                 "schema": _ref_schema(param.type_ref, generics=generics, known=known),
             }
-            if param.optional:
+            binding = bindings.get(param.name, {})
+            item.update(binding)
+            # Paramètre HTTP : facultatif exactement quand l'appelant peut l'omettre.
+            http = binding.get("in") not in (None, "none")
+            if not binding.get("required") if http else param.optional:
                 item["optional"] = True
             entry["parameters"].append(item)
     if method.result is not None:
@@ -1311,16 +1413,178 @@ def _function_entry(method: _Method, info: _Type, known: dict[str, str]) -> dict
         entry["annotations"] = method.annotations
     if method.file:
         entry["source"] = {"file": method.file, "line": method.line}
-    if method.entry:
-        entry["entryPoint"] = dict(method.entry)
+    if point:
+        entry["entryPoint"] = dict(point)
     return entry
 
 
-def _functions_document(info: _Type, known: dict[str, str]) -> dict[str, Any] | None:
+def _functions_document(
+    info: _Type, known: dict[str, str], constants: Constants = NO_CONSTANTS
+) -> dict[str, Any] | None:
     """Le `<clé>.extend.yaml` d'un type : ses méthodes ; None s'il n'en a pas."""
     if not info.methods:
         return None
-    return {"methods": [_function_entry(m, info, known) for m in info.methods]}
+    return {"methods": [_function_entry(m, info, known, constants) for m in info.methods]}
+
+
+# --- Index des constantes (`constants-kotlin-java.yaml`, ticket 72995883) ---------------------
+
+CONSTANTS_INDEX = "constants-kotlin-java.yaml"
+_CONSTANTS_VERSION = 1
+_INTEGER = re.compile(r"-?\d+")
+# Nœuds dont les noms changent ce qu'on lit d'une méthode HTTP.
+_USE_NODES = frozenset(
+    {
+        "annotation",
+        "marker_annotation",
+        "formal_parameters",
+        "function_value_parameters",
+        "class_parameters",
+    }
+)
+_USE_LEAVES = frozenset({"identifier", "type_identifier", "simple_identifier"})
+# On ne descend pas dans le corps du code : aucune constante n'y est déclarée.
+_CODE_NODES = frozenset(
+    {
+        "method_declaration",
+        "constructor_declaration",
+        "function_declaration",
+        "getter",
+        "setter",
+        "lambda_expression",
+    }
+)
+
+
+def _type_name(src: bytes, node: Node) -> str:
+    name = node.child_by_field_name("name") or next(
+        (c for c in node.named_children if c.type in ("identifier", "type_identifier")), None
+    )
+    return _text(src, name)
+
+
+def _declared_constants(src: bytes, node: Node, owner: str) -> list[tuple[str, str, str]]:
+    """(nom qualifié, classe qui le porte, texte de la valeur) des constantes déclarées
+    par ce nœud : `static final` (ou constante d'interface) Java, `const val` Kotlin."""
+    found: list[tuple[str, str, str]] = []
+    if node.type in ("field_declaration", "constant_declaration"):
+        modifiers = next((c for c in node.named_children if c.type == "modifiers"), None)
+        tokens = _child_tokens(modifiers) if modifiers is not None else set()
+        if node.type == "constant_declaration" or {"static", "final"} <= tokens:
+            for declr in node.named_children:
+                value = declr.child_by_field_name("value")
+                if declr.type == "variable_declarator" and value is not None:
+                    name = _text(src, declr.child_by_field_name("name"))
+                    found.append((f"{owner}.{name}" if owner else name, owner, _text(src, value)))
+    elif node.type == "property_declaration":
+        modifiers = next((c for c in node.named_children if c.type == "modifiers"), None)
+        if modifiers is not None and "const" in _text(src, modifiers).split():
+            variable = next(
+                (c for c in node.named_children if c.type == "variable_declaration"), None
+            )
+            value = node.named_children[-1] if node.named_children else None
+            if variable is not None and value is not None and value is not variable:
+                name = _text(src, variable.named_children[0]) if variable.named_children else ""
+                found.append((f"{owner}.{name}" if owner else name, owner, _text(src, value)))
+    return found
+
+
+def _collect_constants(src: bytes, node: Node, owner: str, out: list[tuple[str, str, str]]) -> None:
+    for child in node.named_children:
+        if child.type in _CODE_NODES:
+            continue
+        found = _declared_constants(src, child, owner)
+        if found:
+            out += found
+            continue
+        deeper = owner
+        if child.type in _JAVA_KINDS or child.type in _KOTLIN_TYPE_NODES:
+            name = _type_name(src, child)
+            deeper = f"{owner}.{name}" if owner and name else (name or owner)
+        _collect_constants(src, child, deeper, out)
+
+
+def _resolve_constants(declared: list[tuple[str, str, str]]) -> dict[str, str | int]:
+    """Les valeurs lisibles : littéral entier ou chaîne, constante du même fichier, ou
+    concaténation par `+` ; une constante d'un autre fichier n'est pas suivie."""
+    values: dict[str, str | int] = {}
+    pending = list(declared)
+    while pending:
+        left: list[tuple[str, str, str]] = []
+        for qualified, owner, text in pending:
+            if _INTEGER.fullmatch(text.strip()):
+                values[qualified] = int(text)
+                continue
+            read = JvmScope(Constants(values), owner).value(text)
+            if read is None:
+                left.append((qualified, owner, text))
+            else:
+                values[qualified] = read
+        if len(left) == len(pending):
+            break
+        pending = left
+    return values
+
+
+def _jvm_uses(src: bytes, root: Node) -> set[str]:
+    """Les noms écrits dans les annotations et les paramètres des méthodes."""
+    found: set[str] = set()
+
+    def collect(node: Node) -> None:
+        if node.type in _USE_LEAVES:
+            found.add(_text(src, node))
+        for child in node.named_children:
+            collect(child)
+
+    def walk(node: Node) -> None:
+        if node.type in _USE_NODES:
+            collect(node)
+            return
+        for child in node.named_children:
+            walk(child)
+
+    walk(root)
+    return found
+
+
+def _file_constants(path: str, src: bytes) -> dict[str, Any]:
+    """L'entrée d'un fichier dans l'index des constantes."""
+    language = _grammar_for(path)
+    root = ts_parse(language, src).root_node
+    if language == "kotlin":
+        base = _kotlin_package(src, root) or _module_of(path)
+        types = _kotlin_extract(src, root, prefix=_module_of(path))
+    else:
+        base = _java_package(src, root) or _module_of(path)
+        types = _java_extract(src, root, prefix=_module_of(path))
+    declared: list[tuple[str, str, str]] = []
+    _collect_constants(src, root, base, declared)
+    entry: dict[str, Any] = {}
+    constants = _resolve_constants(declared)
+    if constants:
+        entry["constants"] = constants
+    enums = sorted(info.qualified for info in types if info.kind == "enum")
+    if enums:
+        entry["enums"] = enums
+    uses = sorted(_jvm_uses(src, root))
+    if uses:
+        entry["uses"] = uses
+    return entry
+
+
+def _constants_index(
+    previous_text: str | None, files: dict[str, bytes], crcs: dict[str, str], force: bool
+) -> ConstantsRun:
+    """L'index `constants-kotlin-java.yaml` (voir `source_constants.constants_index`)."""
+    return constants_index(
+        previous_text,
+        files,
+        crcs,
+        force,
+        language="kotlin-java",
+        version=_CONSTANTS_VERSION,
+        read=_file_constants,
+    )
 
 
 def _grammar_for(path: str) -> str:
@@ -1337,7 +1601,15 @@ class KotlinJavaParser:
     # 1.3 : membres des enums (`x-enum-members`, ticket a972e813), relus une fois.
     # 1.4 : classes Kotlin annotées que la grammaire lit comme une expression
     # (ticket dfcc5745) : l'objet manquant, ou ses annotations, apparaissent.
-    version = f"1.4-java{grammar_version('java')}-kt{grammar_version('kotlin')}"
+    # 1.5 : contrat HTTP des points d'entrée Spring et index des constantes (ticket
+    # 72995883) — tout est relu une fois.
+    version = f"1.5-java{grammar_version('java')}-kt{grammar_version('kotlin')}"
+
+    def __init__(self, constants: Constants | None = None) -> None:
+        # Les constantes et énumérations de **tous** les fichiers du passage, lues par
+        # `run()` dans son index ; une instance par passage (celle du registre reste
+        # vide).
+        self._constants = constants or NO_CONSTANTS
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
@@ -1348,7 +1620,14 @@ class KotlinJavaParser:
     def run(self, context: PluginContext) -> PluginResult:
         from ossie_studio.sources.collect_core import schema_plugin_run
 
-        return schema_plugin_run(context, self)
+        crcs = {row.path: row.crc for row in context.files}
+        previous = context.raw.read_index(CONSTANTS_INDEX)
+        constants = _constants_index(previous, context.contents, crcs, context.force)
+        parser = KotlinJavaParser(constants.table)
+        result = schema_plugin_run(context, parser, stale=lambda _previous: constants.stale)
+        if constants.text != previous:
+            result.writes.append(OutputAction(path=CONSTANTS_INDEX, content=constants.text))
+        return result
 
     def handles(self, path: str) -> bool:
         return matches_globs(_GLOBS, path)
@@ -1392,7 +1671,7 @@ class KotlinJavaParser:
             known[info.qualified] = info.qualified
         objects: list[ParsedObject] = []
         for info in sorted(types, key=lambda t: t.qualified):
-            functions = _functions_document(info, known)
+            functions = _functions_document(info, known, self._constants)
             objects.append(
                 ParsedObject(
                     key=_slug(info.qualified),

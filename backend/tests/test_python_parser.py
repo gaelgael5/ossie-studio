@@ -220,7 +220,7 @@ def test_fichier_sans_classe_ne_produit_rien() -> None:
 
 
 def test_version_inclut_la_grammaire() -> None:
-    assert PythonParser().version.startswith("1.3-ts")
+    assert PythonParser().version.startswith("1.5-ts")
 
 
 def test_module_comme_espace_de_noms() -> None:

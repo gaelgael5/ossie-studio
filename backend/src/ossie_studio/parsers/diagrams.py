@@ -87,7 +87,9 @@ class Diagram:
     ligne comprises), sa première ligne dans le fichier, son genre, son titre, ses
     éléments nommés (participants, classes, composants… selon le genre) et, pour une
     séquence, ses participants détaillés. `error` : (cause, précision) s'il est mal
-    formé ; `imports` : les `!include` non suivis."""
+    formé ; `imports` : les `!include` non suivis. `copied` faux : signalé sans être
+    recopié — un bloc ` ```mermaid ` non fermé d'un Markdown, dont on ne sait pas où
+    s'arrête le diagramme (ticket 945275bd)."""
 
     text: str
     line: int
@@ -97,6 +99,7 @@ class Diagram:
     participants: tuple[Participant, ...] = ()
     error: tuple[str, str] | None = None
     imports: tuple[str, ...] = ()
+    copied: bool = True
 
 
 @dataclass(frozen=True)
@@ -322,11 +325,16 @@ def diagram_plugin_run(
     fmt: str,
     claims: Callable[[str, bytes], bool],
     read: Reader,
+    reread: Callable[[str], bool] | None = None,
 ) -> PluginResult:
     """Collecte incrémentale des diagrammes d'un format, sur le motif de
     `schema_plugin_run` (GraphQL, WSDL) : manifeste technique propre au parseur,
     checksum par fichier d'origine, version du parseur, copies écrites et retirées,
-    statut et erreurs par fichier, avertissements. N'écrit rien : rend des actions."""
+    statut et erreurs par fichier, avertissements. N'écrit rien : rend des actions.
+
+    `reread` : fichiers dont les erreurs, quand ils n'ont pas changé, se relisent dans
+    le fichier plutôt que dans leurs copies — un Markdown, dont un bloc non fermé n'a
+    pas de copie (ticket 945275bd)."""
     # Import local : le socle des collectes importe les parseurs.
     from ossie_studio.sources.collect_core import (
         TechEntry,
@@ -362,13 +370,16 @@ def diagram_plugin_run(
             result.statuses[file.path] = STATUT_INCHANGE
             # Un diagramme mal formé le reste tant que son fichier ne change pas : la
             # collecte le signale encore, d'après sa copie (sans relire le dépôt).
-            kept = [
-                Diagram(text="", line=1, kind=KIND_OTHER, error=(f.error, f.error_detail))
-                for dest in old.destinations
-                if (copy := context.raw.read_output(dest)) is not None
-                and (f := analyze_copy(dest.removeprefix(f"{DIAGRAMS_DIR}/"), copy)) is not None
-                and f.error
-            ]
+            if reread is not None and reread(file.path):
+                kept = [d for d in _read_content(read, file.path, context) if d.error]
+            else:
+                kept = [
+                    Diagram(text="", line=1, kind=KIND_OTHER, error=(f.error, f.error_detail))
+                    for dest in old.destinations
+                    if (copy := context.raw.read_output(dest)) is not None
+                    and (f := analyze_copy(dest.removeprefix(f"{DIAGRAMS_DIR}/"), copy)) is not None
+                    and f.error
+                ]
             if kept:
                 result.errors.extend(_errors_of(file.path, kept))
                 result.statuses[file.path] = STATUT_ERREUR
@@ -385,6 +396,8 @@ def diagram_plugin_run(
         diagrams = read(file.path, text)
         destinations = []
         for block, diagram in enumerate(diagrams, start=1):
+            if not diagram.copied:
+                continue
             dest = f"{DIAGRAMS_DIR}/{copy_path(file.path, block, fmt)}"
             destinations.append(dest)
             produced.add(dest)
@@ -420,10 +433,22 @@ def diagram_plugin_run(
     return result
 
 
+def _read_content(read: Reader, path: str, context: PluginContext) -> list[Diagram]:
+    try:
+        text = context.contents[path].decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return []
+    return read(path, text)
+
+
 class DiagramParser:
     """Ce que partagent les plugins `plantuml` et `mermaid` : identité, cible, motifs,
     et la collecte commune. Chaque format fournit `sniff` (le fichier est-il un
-    diagramme de ce format ?) et `read_text` (ses diagrammes)."""
+    diagramme de ce format ?) et `read_text` (ses diagrammes).
+
+    `shared_patterns` : motifs (parmi `patterns`) dont les fichiers appartiennent à un
+    autre parseur, qui les traite aussi — les Markdown, recopiés par `markdown`, dont
+    `mermaid` lit les blocs (ticket 945275bd). Ils ne font pas de conflit de motifs."""
 
     id: str
     version: str
@@ -431,6 +456,7 @@ class DiagramParser:
     format: str
     cible = CIBLE_RAW
     patterns: tuple[str, ...] = ()
+    shared_patterns: tuple[str, ...] = ()
 
     def sniff(self, path: str, content: bytes) -> bool:
         raise NotImplementedError
@@ -450,6 +476,11 @@ class DiagramParser:
     def claims(self, path: str, content: bytes) -> bool:
         return self.handles(path) and self.sniff(path, content)
 
+    def reread(self, path: str) -> bool:
+        """Erreurs d'un fichier inchangé relues dans le fichier (voir `diagram_plugin_run`)."""
+        del path
+        return False
+
     def run(self, context: PluginContext) -> PluginResult:
         return diagram_plugin_run(
             context,
@@ -458,6 +489,7 @@ class DiagramParser:
             fmt=self.format,
             claims=self.claims,
             read=self.read_text,
+            reread=self.reread,
         )
 
     def inspect(self, path: str, raw: bytes) -> list[FoundDiagram]:

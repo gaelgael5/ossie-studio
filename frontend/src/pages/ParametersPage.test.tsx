@@ -25,7 +25,7 @@ const DEFAULT = {
 const PUBLIC_URL = {
   public_url: '',
   public_url_configured: '',
-  public_url_effective: 'http://192.168.10.243:8083',
+  public_url_effective: 'http://192.0.2.20:8083',
   public_url_source: 'relevee',
 }
 const publicUrl: { answer: unknown } = { answer: null }
@@ -166,7 +166,7 @@ describe('ParametersPage — adresse publique (déplacée depuis Inscriptions le
   it('montre l’adresse utilisée, enregistre la saisie sur sa propre route, puis permet d’y revenir', async () => {
     const calls = setup([{ settings: [DEFAULT] }])
     const input = await screen.findByLabelText('Adresse publique de l’application')
-    expect(await screen.findByText(/relevée chez l’administrateur : http:\/\/192.168.10.243:8083/)).toBeInTheDocument()
+    expect(await screen.findByText(/relevée chez l’administrateur : http:\/\/192\.0\.2\.20:8083/)).toBeInTheDocument()
     const save = screen.getByRole('button', { name: 'Enregistrer l’adresse publique' })
     expect(save).toBeDisabled()
     publicUrl.answer = { ...PUBLIC_URL, public_url: 'https://studio.exemple.fr', public_url_effective: 'https://studio.exemple.fr', public_url_source: 'page' }
@@ -193,10 +193,10 @@ describe('ParametersPage — adresse publique (déplacée depuis Inscriptions le
     const user = userEvent.setup()
     const input = await screen.findByRole('textbox', { name: 'Nom de l’application' })
     expect(input).toHaveAttribute('placeholder', 'Ossie Studio')
-    await user.type(input, 'Carto DPD')
+    await user.type(input, 'Carto Acme')
     await user.click(screen.getByRole('button', { name: 'Enregistrer le nom de l’application' }))
     await waitFor(() =>
-      expect(calls.some((c) => c.path === '/api/app-title' && c.init?.method === 'PUT' && c.init.body === JSON.stringify({ title: 'Carto DPD' }))).toBe(true),
+      expect(calls.some((c) => c.path === '/api/app-title' && c.init?.method === 'PUT' && c.init.body === JSON.stringify({ title: 'Carto Acme' }))).toBe(true),
     )
     await user.click(await screen.findByRole('button', { name: 'Revenir au nom par défaut' }))
     await waitFor(() => expect(appTitle.title).toBe(''))
@@ -204,10 +204,10 @@ describe('ParametersPage — adresse publique (déplacée depuis Inscriptions le
 
   it('sans le droit de modifier : le nom se lit, sans bouton', async () => {
     mockCaps.current = ['settings:read']
-    appTitle.title = 'Carto DPD'
+    appTitle.title = 'Carto Acme'
     setup([{ settings: [DEFAULT] }])
     const input = await screen.findByRole('textbox', { name: 'Nom de l’application' })
-    await waitFor(() => expect(input).toHaveValue('Carto DPD'))
+    await waitFor(() => expect(input).toHaveValue('Carto Acme'))
     expect(input).toHaveAttribute('readonly')
     expect(screen.queryByRole('button', { name: 'Enregistrer le nom de l’application' })).toBeNull()
   })

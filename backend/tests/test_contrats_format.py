@@ -285,42 +285,42 @@ def test_deux_contrats_de_meme_cle(tmp_path: Path) -> None:
 def test_creer_deposer_rediger_retirer(tmp_path: Path) -> None:
     root = tmp_path / "espace"
     root.mkdir()
-    created = Contract("CTR-COLIS", "API Colis", "graphql", domain="ventes")
+    created = Contract("CTR-ARTICLES", "API Articles", "graphql", domain="ventes")
     assert save_contract(root, created, create=True) == []
     assert [p.code for p in save_contract(root, created, create=True)] == ["contract_key_duplicate"]
     updated, replaced = deposit_version(
-        root, "CTR-COLIS", "v1", "schema.graphql", _SDL.encode(), now="2026-01-02T03:04:05Z"
+        root, "CTR-ARTICLES", "v1", "schema.graphql", _SDL.encode(), now="2026-01-02T03:04:05Z"
     )
     assert not replaced
     assert updated.versions == (
         ContractVersion("v1", file="versions/v1.graphql", updated_at="2026-01-02T03:04:05Z"),
     )
-    assert (root / "contrats/ventes.ctr-colis.v1.version.graphql").read_text("utf-8") == _SDL
+    assert (root / "contrats/ventes.ctr-articles.v1.version.graphql").read_text("utf-8") == _SDL
     # Un fichier déposé ne produit rien dans raw : aucune source n'est touchée.
     assert not (root / "sources").exists()
-    _, replaced = deposit_version(root, "CTR-COLIS", "v1", "schema.graphql", _SDL.encode())
+    _, replaced = deposit_version(root, "CTR-ARTICLES", "v1", "schema.graphql", _SDL.encode())
     assert replaced
 
     for key in ("auth", "erreurs", "quotas", "faq"):
-        add_document(root, RawContracts(), "CTR-COLIS", ContractDocument(key, f"Sujet {key}"))
+        add_document(root, RawContracts(), "CTR-ARTICLES", ContractDocument(key, f"Sujet {key}"))
     with pytest.raises(ContractError) as exc:
-        add_document(root, RawContracts(), "CTR-COLIS", ContractDocument("auth", "Encore"))
+        add_document(root, RawContracts(), "CTR-ARTICLES", ContractDocument("auth", "Encore"))
     assert exc.value.code == "contract_document_duplicate"
     # Ajouté, un document rédigé a son fichier (vide), pour être rédigé ensuite.
-    assert (root / "contrats/ventes.ctr-colis.faq.document.md").read_text("utf-8") == ""
-    save_document_text(root, "CTR-COLIS", "auth", "# Authentification\n")
-    assert (root / "contrats/ventes.ctr-colis.auth.document.md").read_text("utf-8") == (
+    assert (root / "contrats/ventes.ctr-articles.faq.document.md").read_text("utf-8") == ""
+    save_document_text(root, "CTR-ARTICLES", "auth", "# Authentification\n")
+    assert (root / "contrats/ventes.ctr-articles.auth.document.md").read_text("utf-8") == (
         "# Authentification\n"
     )
     assert read_contracts(root).problems == []
     assert len(read_contracts(root).contracts[0].documents) == 4  # sans limite
 
-    remove_document(root, "CTR-COLIS", "faq")
-    assert not (root / "contrats/ventes.ctr-colis.faq.document.md").exists()
-    after = remove_version(root, "CTR-COLIS", "v1")
+    remove_document(root, "CTR-ARTICLES", "faq")
+    assert not (root / "contrats/ventes.ctr-articles.faq.document.md").exists()
+    after = remove_version(root, "CTR-ARTICLES", "v1")
     assert after.versions == ()
-    assert not (root / "contrats/ventes.ctr-colis.v1.version.graphql").exists()
-    delete_contract(root, "CTR-COLIS")
+    assert not (root / "contrats/ventes.ctr-articles.v1.version.graphql").exists()
+    delete_contract(root, "CTR-ARTICLES")
     assert list((root / "contrats").iterdir()) == []
 
 
@@ -669,33 +669,31 @@ def test_domaine_obligatoire(tmp_path: Path) -> None:
 def test_changer_de_domaine_renomme_les_fichiers(tmp_path: Path) -> None:
     root = _space(tmp_path)
     before = sorted(f.name for f in (root / "contrats").iterdir())
-    moved = move_contract(root, "CTR-COMMANDES", "logistique")
-    assert moved.domain == "logistique"
+    moved = move_contract(root, "CTR-COMMANDES", "catalogue")
+    assert moved.domain == "catalogue"
     after = sorted(f.name for f in (root / "contrats").iterdir())
-    assert after == [n.replace("ventes.", "logistique.", 1) for n in before]
+    assert after == [n.replace("ventes.", "catalogue.", 1) for n in before]
     # Le manifeste n'est pas réécrit : seul son nom change.
     assert read_contract(root, "CTR-COMMANDES") == moved
     assert read_contracts(root, _raw()).problems == []
-    assert contract_domains(root) == ["logistique"]
+    assert contract_domains(root) == ["catalogue"]
     with pytest.raises(ContractError) as exc:
         move_contract(root, "CTR-COMMANDES", "Pas Un Slug")
     assert exc.value.code == "contract_domain_invalid"
     # Même domaine : rien ne change.
-    assert move_contract(root, "CTR-COMMANDES", "logistique") == moved
+    assert move_contract(root, "CTR-COMMANDES", "catalogue") == moved
 
 
 def test_liste_des_domaines_et_cle_unique(tmp_path: Path) -> None:
     root = tmp_path / "espace"
     root.mkdir()
-    for key, domain in (("CTR-A", "ventes"), ("CTR-B", "logistique"), ("CTR-C", "ventes")):
+    for key, domain in (("CTR-A", "ventes"), ("CTR-B", "catalogue"), ("CTR-C", "ventes")):
         assert save_contract(root, Contract(key, key, "openapi", domain=domain), create=True) == []
-    assert contract_domains(root) == ["logistique", "ventes"]
+    assert contract_domains(root) == ["catalogue", "ventes"]
     # La clé reste unique parmi tous les contrats, quel que soit le domaine.
     taken = save_contract(root, Contract("CTR-A", "A", "openapi", domain="achats"), create=True)
     assert [p.code for p in taken] == ["contract_key_duplicate"]
-    assert read_contract(root, "CTR-B") == Contract(
-        "CTR-B", "CTR-B", "openapi", domain="logistique"
-    )
+    assert read_contract(root, "CTR-B") == Contract("CTR-B", "CTR-B", "openapi", domain="catalogue")
 
 
 def test_un_json_recu_est_range_en_yaml() -> None:

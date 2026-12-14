@@ -1,0 +1,11 @@
+cle: PRC-PRISE-COMMANDE
+type: processus-de-vente
+nom: Prise de commande
+documentation: |
+  Du panier validé jusqu'à la commande **enregistrée et confirmée**.
+
+  - contrôle du stock disponible ;
+  - envoi de la confirmation par courriel.
+proprietes:
+  canal: site
+  volume_jour: 160

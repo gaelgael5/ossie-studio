@@ -1,5 +1,6 @@
 """Passage en parallèle des tests (ticket 131ead21) : le lien entre pytest-xdist et les
-deux passes (``passes_plugin.py``). Voir docs/tests-serveur.md.
+deux passes (``passes_plugin.py``). Voir le runbook « Tests du serveur : quoi lancer, et
+quand » (docflow ossie-studio, Documentation).
 
 Avec ``-n N``, pytest-xdist lance N lanceurs (des processus pytest) qui se partagent la
 première passe ; le processus de départ devient le chef d'orchestre. Ce qui en découle :

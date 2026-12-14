@@ -30,7 +30,17 @@ SOURCE_TYPES = (GIT_TYPE, *DB_TYPES, SALESFORCE_TYPE)
 # Clés autorisées, par type. Toute autre clé est refusée (manifeste strict).
 # `parsing_profile` : le profil de parsing suivi (Gael, 08/12/2026) ; il remplace la
 # liste `parsers`, gardée pour les manifestes d'avant les profils.
-_GIT_KEYS = {"repository", "branch", "directories", "parsers", "parsing_profile", "exclusions"}
+# `salesforce_org` : la source `salesforce` dont le code Apex vise les objets (ticket 590c6db9) ;
+# absente, la seule org de l'espace.
+_GIT_KEYS = {
+    "repository",
+    "branch",
+    "directories",
+    "parsers",
+    "parsing_profile",
+    "exclusions",
+    "salesforce_org",
+}
 # `relation_profiles` : profils de relations virtuelles choisis (ticket b5f333b4).
 _DB_KEYS = {"database", "schemas", "exclusions", "relation_profiles"}
 # `quota_reserve_percent` : part du quota quotidien d'appels d'API à laisser à l'org
@@ -159,6 +169,9 @@ def _validate_git_params(params: dict[str, Any]) -> list[str]:
         errors.append("parsers_required")
     if "exclusions" in params and _str_list(params["exclusions"]) is None:
         errors.append("exclusions_invalid")
+    org = params.get("salesforce_org")
+    if "salesforce_org" in params and not (isinstance(org, str) and is_valid_source_slug(org)):
+        errors.append("salesforce_org_invalid")
     return errors
 
 

@@ -20,7 +20,7 @@
  * (nav, onglets), un lettrage en chasse fixe pour les étiquettes et les
  * identifiants, une trame de points sur le fond, des angles vifs et des
  * traits nets plutôt que des ombres. Les règles d'usage sont dans
- * docs/identite-visuelle.md.
+ * Identité visuelle — « Cartographe » (docflow ossie-studio, Documentation).
  *
  * Les couleurs sont des tokens : aucune couleur d'interface ne s'écrit en dur
  * dans une page (styles.test.ts le vérifie pour les tokens référencés).
@@ -2562,7 +2562,7 @@ td .raw-ref-menu {
 .curation-head-text {
   /* Base de 22rem : quand le titre et les boutons ne tiennent plus sur une
      ligne, les boutons passent dessous au lieu d'écraser le titre (vu au
-     navigateur headless : « ParcelInf… » recouvert, méta sur une colonne étroite). */
+     navigateur headless : « OrderInf… » recouvert, méta sur une colonne étroite). */
   flex: 1 1 22rem;
   min-width: 0;
 }
@@ -3388,7 +3388,7 @@ td.cell-error {
   background: var(--danger-bg);
   color: var(--danger-fg);
 }
-/* Éditeur de template JSLT, repris de Miles : gouttière et ligne fautive. */
+/* Éditeur de template JSLT : gouttière et ligne fautive. */
 .template-editor {
   display: flex;
   align-items: stretch;
@@ -4801,6 +4801,10 @@ button.contract-owner-card {
 }
 .carto-preview-note {
   stroke: var(--border-strong);
+}
+/* Un élément générique (maquette, ticket 4a43e2d2) : pointillé, comme sur le dessin. */
+.carto-preview-generique {
+  stroke-dasharray: 3 2;
 }
 .carto-preview-link {
   stroke: var(--primary);

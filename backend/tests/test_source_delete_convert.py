@@ -210,7 +210,7 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     cur = f"{sp.base}/sources/app/curation"
     r = await sp.client.post(f"{cur}/retain", json={"path": "order.schema.yaml", "fields": None})
     assert r.status_code == 200, r.text
-    for domain in ("ventes", "logistique"):
+    for domain in ("ventes", "catalogue"):
         r = await sp.client.post(f"{sp.base}/domains", json={"name": domain})
         assert r.status_code == 201, r.text
         r = await sp.client.post(
@@ -232,7 +232,7 @@ async def test_recensement_puis_conversion_dans_les_deux_domaines(sp: ApiSpace) 
     impacts = (await sp.client.get(f"{sp.base}/sources/app/impacts")).json()
     rows = [(d["domain"], d["asset"], d["convertible"]) for d in impacts["datasets"]]
     assert sorted(rows) == [
-        ("logistique", "order.schema.yaml", True),
+        ("catalogue", "order.schema.yaml", True),
         ("ventes", "order.schema.yaml", True),
     ]
     r = await sp.client.request(
@@ -240,7 +240,7 @@ async def test_recensement_puis_conversion_dans_les_deux_domaines(sp: ApiSpace) 
     )
     assert r.status_code == 204, r.text
     assert (await sp.client.get(f"{sp.base}/sources")).json()["sources"] == []
-    for domain in ("ventes", "logistique"):
+    for domain in ("ventes", "catalogue"):
         (ds,) = await _datasets(sp, domain)
         assert (ds["derived"], ds["asset"]) == (False, None)
         assert ds["source"] == f"manuel:{domain}/{ds['name']}"

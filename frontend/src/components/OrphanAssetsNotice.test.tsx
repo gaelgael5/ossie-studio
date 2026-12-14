@@ -6,11 +6,11 @@ import { OrphanAssetsNotice } from './OrphanAssetsNotice'
 
 const BASE = '/api/spaces/s1/branches/b1/sources/orphan-assets'
 const FILES = [
-  'sources/snowflake-pickup/assets/carrier-dim-account.schema.yaml',
-  'sources/snowflake-pickup/assets/carrier-dim-carrier.schema.yaml',
+  'sources/snowflake-acme/assets/sales-dim-account.schema.yaml',
+  'sources/snowflake-acme/assets/sales-dim-customer.schema.yaml',
 ]
 
-function setup(capabilities: string[], sources: unknown[] = [{ source: 'snowflake-pickup', files: FILES }]) {
+function setup(capabilities: string[], sources: unknown[] = [{ source: 'snowflake-acme', files: FILES }]) {
   const calls: { method: string; path: string }[] = []
   let current = sources
   vi.stubGlobal(
@@ -42,14 +42,14 @@ describe('Assets orphelins d’une source supprimée (ticket 014d0d80)', () => {
   it('confirmation qui liste les fichiers, puis suppression dans le brouillon', async () => {
     const calls = setup(['sources:read', 'sources:declare'])
     expect(
-      await screen.findByText('La source « snowflake-pickup » n’existe plus : 2 fichiers d’assets restent orphelins.'),
+      await screen.findByText('La source « snowflake-acme » n’existe plus : 2 fichiers d’assets restent orphelins.'),
     ).toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Supprimer les assets orphelins' }))
     expect(screen.getByText(FILES[0])).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Supprimer' }))
     await waitFor(() => expect(screen.queryByText(/n’existe plus/)).not.toBeInTheDocument())
-    expect(calls).toContainEqual({ method: 'DELETE', path: `${BASE}/snowflake-pickup` })
+    expect(calls).toContainEqual({ method: 'DELETE', path: `${BASE}/snowflake-acme` })
   })
 
   it('annuler : rien n’est écrit', async () => {

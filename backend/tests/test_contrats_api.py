@@ -119,10 +119,10 @@ async def test_creer_et_deposer_une_version_openapi(space: ApiSpace) -> None:
 
 _SWAGGER_YAML = """swagger: '2.0'
 info:
-  title: API Colis
+  title: API Articles
   version: 3.0.1
 paths:
-  /colis:
+  /articles:
     post:
       consumes: [application/x-www-form-urlencoded]
       parameters:
@@ -130,9 +130,9 @@ paths:
       responses:
         '201':
           description: créé
-          schema: {$ref: '#/definitions/Colis'}
+          schema: {$ref: '#/definitions/Article'}
 definitions:
-  Colis:
+  Article:
     type: object
     properties:
       poids: {type: number}
@@ -142,10 +142,10 @@ definitions:
 async def test_deposer_un_swagger2_le_convertit_et_garde_l_original(space: ApiSpace) -> None:
     """Ticket 88b24cc4 (Gael, 05/12/2026) : un Swagger 2.0 déposé est converti en
     OpenAPI 3 ; le fichier reçu est gardé tel quel sous versions/swagger2/."""
-    await _create(space, "CTR-COLIS", "openapi")
+    await _create(space, "CTR-ARTICLES", "openapi")
     body = (
         await space.client.post(
-            _url(space, "/CTR-COLIS/versions/analyser"),
+            _url(space, "/CTR-ARTICLES/versions/analyser"),
             json={"filename": "swagger.yaml", "content": _SWAGGER_YAML},
         )
     ).json()
@@ -156,7 +156,7 @@ async def test_deposer_un_swagger2_le_convertit_et_garde_l_original(space: ApiSp
     )
     assert (body["suggested_name"], body["schemas"], body["operations"]) == ("3.0.1", 1, 1)
     deposited = await space.client.put(
-        _url(space, "/CTR-COLIS/versions/3.0.1"),
+        _url(space, "/CTR-ARTICLES/versions/3.0.1"),
         json={"filename": "swagger.yaml", "content": _SWAGGER_YAML},
     )
     assert deposited.status_code == 200, deposited.text
@@ -168,26 +168,27 @@ async def test_deposer_un_swagger2_le_convertit_et_garde_l_original(space: ApiSp
     )
     paths = await _draft_paths(space)
     assert {
-        "contrats/ventes.ctr-colis.3.0.1.version.yaml",
-        "contrats/ventes.ctr-colis.3.0.1.swagger2.yaml",
+        "contrats/ventes.ctr-articles.3.0.1.version.yaml",
+        "contrats/ventes.ctr-articles.3.0.1.swagger2.yaml",
     } <= paths
-    read = (await space.client.get(_url(space, "/CTR-COLIS/versions/3.0.1"))).json()
+    read = (await space.client.get(_url(space, "/CTR-ARTICLES/versions/3.0.1"))).json()
     assert read["text"].startswith("openapi: 3.0.3")
     assert "requestBody" in read["text"] and read["readable"] is not None
 
 
 async def test_deposer_un_sdl_graphql(space: ApiSpace) -> None:
     """Critère 2 : version proposée `v1`, texte brut affiché."""
-    await _create(space, "CTR-COLIS", "graphql")
+    await _create(space, "CTR-ARTICLES", "graphql")
     analysis = await space.client.post(
-        _url(space, "/CTR-COLIS/versions/analyser"),
+        _url(space, "/CTR-ARTICLES/versions/analyser"),
         json={"filename": "schema.graphql", "content": _SDL},
     )
     assert analysis.json()["suggested_name"] == "v1"
     await space.client.put(
-        _url(space, "/CTR-COLIS/versions/v1"), json={"filename": "schema.graphql", "content": _SDL}
+        _url(space, "/CTR-ARTICLES/versions/v1"),
+        json={"filename": "schema.graphql", "content": _SDL},
     )
-    shown = (await space.client.get(_url(space, "/CTR-COLIS/versions/v1"))).json()
+    shown = (await space.client.get(_url(space, "/CTR-ARTICLES/versions/v1"))).json()
     assert (shown["text"], shown["readable"]) == (_SDL, None)
 
 
@@ -290,7 +291,7 @@ async def test_description_ecrite_relue_et_retiree(space: ApiSpace) -> None:
     # Gael, 07/12/2026 : « sur les contrats il manque un champ pour la description ».
     await _create(space, "CTR-A", "openapi")
     assert (await space.client.get(_url(space, "/CTR-A"))).json()["description"] == ""
-    text = "Les commandes en ligne.\n\n| Qui | Quoi |\n|---|---|\n| Logistique | Livrer |"
+    text = "Les commandes en ligne.\n\n| Qui | Quoi |\n|---|---|\n| Catalogue | Vendre |"
     saved = await space.client.put(
         _url(space, "/CTR-A/description"), json={"description": f"  {text}\n"}
     )
@@ -388,28 +389,28 @@ async def test_domaine_obligatoire_slugifie_et_change(space: ApiSpace) -> None:
     assert created.status_code == 201, created.text
     assert created.json()["domain"] == "ventes-en-ligne"
     assert created.json()["path"] == "contrats/ventes-en-ligne.ctr-a.contrat.yaml"
-    moved = await space.client.put(_url(space, "/CTR-A/domaine"), json={"domain": "Logistique"})
+    moved = await space.client.put(_url(space, "/CTR-A/domaine"), json={"domain": "Catalogue"})
     assert moved.status_code == 200, moved.text
     assert (moved.json()["domain"], moved.json()["path"]) == (
-        "logistique",
-        "contrats/logistique.ctr-a.contrat.yaml",
+        "catalogue",
+        "contrats/catalogue.ctr-a.contrat.yaml",
     )
     paths = await _draft_paths(space)
-    assert "contrats/logistique.ctr-a.contrat.yaml" in paths
+    assert "contrats/catalogue.ctr-a.contrat.yaml" in paths
     assert "contrats/ventes-en-ligne.ctr-a.contrat.yaml" not in paths
     listed = (await space.client.get(_url(space))).json()
     # Le domaine quitté reste, avec son fichier et son libellé ; chacun a le sien (07/12/2026).
     assert listed["domains"] == [
-        {"slug": "logistique", "label": "Logistique", "contracts": 1, "links": []},
+        {"slug": "catalogue", "label": "Catalogue", "contracts": 1, "links": []},
         {"slug": "ventes-en-ligne", "label": "Ventes en ligne", "contracts": 0, "links": []},
     ]
-    assert listed["contracts"][0]["domain_label"] == "Logistique"
-    assert [c["domain"] for c in listed["contracts"]] == ["logistique"]
+    assert listed["contracts"][0]["domain_label"] == "Catalogue"
+    assert [c["domain"] for c in listed["contracts"]] == ["catalogue"]
     refused = await space.client.put(_url(space, "/CTR-A/domaine"), json={"domain": ""})
     assert (refused.status_code, refused.json()["error"]) == (422, "contract_domain_invalid")
 
 
-# --- liens d'un domaine (Gael, 07/12/2026 : « référencer le portail dev du groupe ») -----
+# --- liens d'un domaine (Gael, 07/12/2026 : « référencer des liens URL ») -----------------
 
 
 async def test_liens_d_un_domaine_ecrits_relus_et_refus(space: ApiSpace) -> None:

@@ -24,9 +24,9 @@ const OBJECTS = [
   obj('PRC-B', 'processus', 'Processus'),
 ]
 const VALUES: Record<string, Record<string, unknown>> = {
-  'application/APP-A': { referent: 'Imad ELHAMDI' },
-  'application/APP-B': { referent: 'Imad Elhamdi' },
-  'application/APP-C': { referent: 'EL HAMDI imad', tags: ['Java', 'Go'] },
+  'application/APP-A': { referent: 'Alice LEBLANC' },
+  'application/APP-B': { referent: 'Alice Leblanc' },
+  'application/APP-C': { referent: 'LE BLANC alice', tags: ['Java', 'Go'] },
 }
 const REFERENT = {
   name: 'referent', title: 'Référent architecture', kind: 'text', array: false, enum: null,
@@ -37,20 +37,20 @@ const TAGS = { ...REFERENT, name: 'tags', title: 'Tags', array: true, schema: { 
 const keysOf = (conditions: Condition[]) => filterObjects(OBJECTS, conditions, VALUES).map((o) => o.key)
 
 describe('filtres avancés : la logique', () => {
-  it('contient « hamdi » : les 3 applications, quelle que soit la casse', () => {
-    expect(keysOf([{ prop: 'referent', op: 'contains', value: 'hamdi' }])).toEqual(['APP-A', 'APP-B', 'APP-C'])
+  it('contient « blanc » : les 3 applications, quelle que soit la casse', () => {
+    expect(keysOf([{ prop: 'referent', op: 'contains', value: 'blanc' }])).toEqual(['APP-A', 'APP-B', 'APP-C'])
   })
 
-  it('est vide : les 2 processus ; est égal à « imad elhamdi » : deux graphies', () => {
+  it('est vide : les 2 processus ; est égal à « alice leblanc » : deux graphies', () => {
     expect(keysOf([{ prop: 'referent', op: 'empty' }])).toEqual(['PRC-A', 'PRC-B'])
-    expect(keysOf([{ prop: 'referent', op: 'eq', value: 'imad elhamdi' }])).toEqual(['APP-A', 'APP-B'])
+    expect(keysOf([{ prop: 'referent', op: 'eq', value: 'alice leblanc' }])).toEqual(['APP-A', 'APP-B'])
   })
 
   it('deux conditions : intersection (Type est parmi Application ET Référent contient)', () => {
     expect(
       keysOf([
         { prop: '@type', op: 'in', values: ['application'] },
-        { prop: 'referent', op: 'contains', value: 'el hamdi' },
+        { prop: 'referent', op: 'contains', value: 'le blanc' },
       ]),
     ).toEqual(['APP-C'])
   })
@@ -112,12 +112,12 @@ describe('colonnes et filtres : l’écran', () => {
     await user.click(await screen.findByRole('checkbox', { name: /Référent architecture/ }))
     expect(screen.getByRole('columnheader', { name: /Référent architecture/ })).toBeInTheDocument()
     expect(rows()).toHaveLength(5)
-    expect(rows().filter((r) => r.includes('HAMDI') || r.includes('Elhamdi'))).toHaveLength(3)
+    expect(rows().filter((r) => r.includes('BLANC') || r.includes('Leblanc'))).toHaveLength(3)
     // Gardée d'une visite à l'autre.
     expect(JSON.parse(window.localStorage.getItem('ossie.carto.objects.view')!).columns).toEqual(['referent'])
   })
 
-  it('filtre « contient hamdi » : pastille, retrait par la croix', async () => {
+  it('filtre « contient blanc » : pastille, retrait par la croix', async () => {
     setup()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Liste' }))
@@ -126,11 +126,11 @@ describe('colonnes et filtres : l’écran', () => {
     await waitFor(() => expect(within(editor).getByRole('combobox', { name: 'Propriété' })).toBeInTheDocument())
     await user.selectOptions(within(editor).getByRole('combobox', { name: 'Propriété' }), 'referent')
     await user.selectOptions(within(editor).getByRole('combobox', { name: 'Opérateur' }), 'contains')
-    await user.type(within(editor).getByLabelText('Valeur'), 'hamdi')
+    await user.type(within(editor).getByLabelText('Valeur'), 'blanc')
     await user.click(within(editor).getByRole('button', { name: 'Ajouter le filtre' }))
-    expect(screen.getByText(/Référent architecture contient hamdi/)).toBeInTheDocument()
+    expect(screen.getByText(/Référent architecture contient blanc/)).toBeInTheDocument()
     expect(rows()).toHaveLength(3)
-    await user.click(screen.getByRole('button', { name: 'Retirer le filtre « Référent architecture contient hamdi »' }))
+    await user.click(screen.getByRole('button', { name: 'Retirer le filtre « Référent architecture contient blanc »' }))
     expect(rows()).toHaveLength(5)
   })
 

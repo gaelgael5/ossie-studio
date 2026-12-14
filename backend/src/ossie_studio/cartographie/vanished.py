@@ -12,7 +12,7 @@ Désormais :
   pour qu'ils restent visibles à leur place au lieu d'être effacés en silence ;
 - `prune_vanished` les retire, à la demande de la personne seulement (bouton « Retirer
   les éléments disparus »). Jamais de remplacement automatique d'une clé par une autre :
-  rien ne prouve que `MPR-0001-1` est l'ancien `MPR-0001`.
+  rien ne prouve que `VNT-0007-1` est l'ancien `VNT-0007`.
 
 Les contrôles d'enregistrement (`check_diagram`) ne changent pas : un modèle enregistré ne
 cite jamais un document absent."""
@@ -134,9 +134,7 @@ def _prune_view(view: View, keys: set[str]) -> View:
     return replace(view, nodes=nodes, connections=connections)
 
 
-def prune_vanished(
-    diagram: Diagram, items: list[Vanished], stray: Iterable[str] = ()
-) -> Diagram:
+def prune_vanished(diagram: Diagram, items: list[Vanished], stray: Iterable[str] = ()) -> Diagram:
     """Le modèle sans les éléments disparus : documents, clés retenues, nœuds et
     connexions des vues ; sans les documents `stray` (`stray_documents`) non plus. Le
     graphique se taille ensuite seul (`Graphic.pruned`)."""
@@ -171,8 +169,11 @@ def placeholders(
     for view in diagram.views:
         elements = _node_elements(view)
         for c in view.connections:
-            if c.relationship not in ends and c.source in elements and c.target in elements:
-                ends[c.relationship] = (elements[c.source], elements[c.target])
+            relationship = c.relationship  # None : lien dessiné seulement (ticket 4a43e2d2)
+            if relationship is None or relationship in ends:
+                continue
+            if c.source in elements and c.target in elements:
+                ends[relationship] = (elements[c.source], elements[c.target])
     docs: list[dict[str, Any]] = []
     undrawn: set[str] = set()
     for item in items:

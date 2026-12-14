@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Lance les tests du serveur par bloc, ou ceux qu'un changement demande.
 
-Règle complète : docs/tests-serveur.md. Commandes (depuis n'importe où dans le dépôt) :
+Règle complète : le runbook « Tests du serveur : quoi lancer, et quand » (docflow
+ossie-studio, Documentation). Commandes (depuis n'importe où dans le dépôt) :
 
     scripts/tests-serveur.py liste                 les blocs et leurs motifs
     scripts/tests-serveur.py bloc NOM [NOM...]     ces blocs seulement (« sans-base » existe)

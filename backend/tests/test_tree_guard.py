@@ -71,6 +71,7 @@ from ossie_studio.sources.module_views import module_view_path, store_module_lin
 from ossie_studio.tree_guard import (
     LinkedPathError,
     crosses_link,
+    crosses_link_to,
     is_plain_dir,
     is_plain_file,
     plain_path,
@@ -168,6 +169,25 @@ def test_crosses_link_racine_derriere_un_lien_n_est_pas_refusee(tmp_path: Path) 
     os.symlink(str(root), tmp_path / "volume")
     via = tmp_path / "volume"
     assert crosses_link(via, via / "dossier" / "a.yaml") is False
+
+
+def test_crosses_link_to_supprimer_le_lien_lui_meme(tmp_path: Path) -> None:
+    """Ticket 15e80eea (décision de Gael du 11/12/2026) : pour une suppression, seul le
+    chemin jusqu'au lien compte ; un dossier parent lié, une sortie de la racine ou la
+    racine elle-même restent refusés."""
+    root = tmp_path / "vue"
+    (root / "governance").mkdir(parents=True)
+    outside = tmp_path / "dehors"
+    outside.mkdir()
+    os.symlink(str(outside / "secret.env"), root / "governance" / "regles.yaml")
+    os.symlink(str(outside), root / "lie")
+    link = root / "governance" / "regles.yaml"
+    assert crosses_link_to(root, link)  # écrire : refusé
+    assert not crosses_link_to(root, link, itself=False)  # supprimer : permis
+    assert crosses_link_to(root, root / "lie" / "a.yaml", itself=False)
+    assert crosses_link_to(root, root / "governance" / "..", itself=False)
+    assert crosses_link_to(root, tmp_path / "ailleurs.yaml", itself=False)
+    assert crosses_link_to(root, root, itself=False)
 
 
 def test_crosses_link_segment_illisible_rend_vrai(tmp_path: Path) -> None:

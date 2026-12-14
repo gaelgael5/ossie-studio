@@ -31,15 +31,15 @@ STATUTS: dict[str, Any] = {
     "required": ["code"],
     "properties": {"code": {"type": "string"}, "libelle": {"type": "string"}},
 }
-DELAIS: dict[str, Any] = {
-    "title": "Délais par pays et canal",
+DEGRESSIFS: dict[str, Any] = {
+    "title": "Dégressifs par pays et canal",
     "type": "object",
     "x-key": ["pays", "canal"],
     "required": ["pays", "canal"],
     "properties": {
         "pays": {"type": "string"},
         "canal": {"type": "string"},
-        "delai": {"type": "integer"},
+        "reduction": {"type": "integer"},
         "zones": {"type": "array", "items": {"type": "string"}},
     },
 }
@@ -71,7 +71,7 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
         }
     )
     files[model_path("statuts-commande")] = dump_model(STATUTS)
-    files[model_path("delais-pays-canal")] = dump_model(DELAIS)
+    files[model_path("degressifs-pays-canal")] = dump_model(DEGRESSIFS)
     await forge_collect(space.app, space, files)
     retained = await space.client.post(
         f"{space.base}/sources/app/curation/retain", json={"path": ASSET, "fields": None}
@@ -114,11 +114,11 @@ async def _draft_file(app: FastAPI, sp: ApiSpace, rel: str) -> dict[str, Any]:
 async def test_catalogue_des_referentiels(sp: ApiSpace) -> None:
     body = (await sp.client.get(f"{sp.base}/curation-assets/referentiels")).json()
     assert body["readonly"] is False
-    delais = next(r for r in body["referentiels"] if r["name"] == "delais-pays-canal")
-    assert delais["schema"] == "referentiels/delais-pays-canal/modele.schema.yaml"
-    assert delais["key"] == ["pays", "canal"]
+    degressifs = next(r for r in body["referentiels"] if r["name"] == "degressifs-pays-canal")
+    assert degressifs["schema"] == "referentiels/degressifs-pays-canal/modele.schema.yaml"
+    assert degressifs["key"] == ["pays", "canal"]
     # Propriétés simples seulement (pas de tableau).
-    assert [p["name"] for p in delais["properties"]] == ["pays", "canal", "delai"]
+    assert [p["name"] for p in degressifs["properties"]] == ["pays", "canal", "reduction"]
 
 
 # --- Critère 1 : clé simple ------------------------------------------------------------------
@@ -149,11 +149,11 @@ async def test_lier_a_une_cle_simple(app: FastAPI, sp: ApiSpace) -> None:
 
 
 async def test_cle_composee_groupe_complet_obligatoire(sp: ApiSpace) -> None:
-    partial = await _link(sp, "delais-pays-canal", {"pays": "pays"})
+    partial = await _link(sp, "degressifs-pays-canal", {"pays": "pays"})
     assert partial.status_code == 400
     assert partial.json()["error"] == "referentiel_link_incomplete"
     assert partial.json()["error_args"]["missing"] == ["canal"]
-    done = await _link(sp, "delais-pays-canal", {"pays": "pays", "canal": "canal"})
+    done = await _link(sp, "degressifs-pays-canal", {"pays": "pays", "canal": "canal"})
     assert done.status_code == 200, done.text
     props = await _props(sp)
     assert props["pays"]["group"] and props["pays"]["group"] == props["canal"]["group"]
@@ -163,14 +163,14 @@ async def test_cle_composee_groupe_complet_obligatoire(sp: ApiSpace) -> None:
 
 
 async def test_propriete_hors_cle_d_un_referentiel_a_cle_composee(sp: ApiSpace) -> None:
-    done = await _link(sp, "delais-pays-canal", {"montant": "delai"})
+    done = await _link(sp, "degressifs-pays-canal", {"montant": "reduction"})
     assert done.status_code == 200, done.text
     link = (await _props(sp))["montant"]
     assert (link["status"], link["group"], link["key_index"]) == ("ok", "", 0)
 
 
 async def test_propriete_complexe_refusee(sp: ApiSpace) -> None:
-    refused = await _link(sp, "delais-pays-canal", {"montant": "zones"})
+    refused = await _link(sp, "degressifs-pays-canal", {"montant": "zones"})
     assert refused.status_code == 400
     assert refused.json()["error"] == "referentiel_link_property"
 
@@ -180,22 +180,22 @@ async def test_propriete_complexe_refusee(sp: ApiSpace) -> None:
 
 async def test_propriete_deja_liee(sp: ApiSpace) -> None:
     await _link(sp, "statuts-commande", {"statut": "code"})
-    again = await _link(sp, "delais-pays-canal", {"statut": "delai"})
+    again = await _link(sp, "degressifs-pays-canal", {"statut": "reduction"})
     assert again.status_code == 409
     assert again.json()["error"] == "referentiel_link_taken"
-    in_group = await _link(sp, "delais-pays-canal", {"pays": "pays", "statut": "canal"})
+    in_group = await _link(sp, "degressifs-pays-canal", {"pays": "pays", "statut": "canal"})
     assert in_group.status_code == 409
     # « Modifier » : le groupe remplacé libère la propriété.
-    edited = await _link(sp, "delais-pays-canal", {"statut": "delai"}, replace="statut")
+    edited = await _link(sp, "degressifs-pays-canal", {"statut": "reduction"}, replace="statut")
     assert edited.status_code == 200, edited.text
-    assert (await _props(sp))["statut"]["referentiel"] == "delais-pays-canal"
+    assert (await _props(sp))["statut"]["referentiel"] == "degressifs-pays-canal"
 
 
 # --- Critère 5 : délier tout le groupe -----------------------------------------------------------
 
 
 async def test_delier_tout_le_groupe(sp: ApiSpace) -> None:
-    await _link(sp, "delais-pays-canal", {"pays": "pays", "canal": "canal"})
+    await _link(sp, "degressifs-pays-canal", {"pays": "pays", "canal": "canal"})
     done = await sp.client.delete(_url(sp), params={"path": ASSET, "field": "pays"})
     assert done.status_code == 200, done.text
     assert done.json()["fields"] == ["canal", "pays"]

@@ -172,6 +172,12 @@ export function ObjectsTab({
   // Ticket 16802124 : le label des valeurs liées à un référentiel qui a un `x-label`,
   // affiché à la place de la valeur (vignettes, colonnes) ; filtre et tri gardent la clé.
   const labels = extra.data?.labels ?? {}
+  // Ticket dac3b05f : les propriétés à affichage réglé (icône, badge), rendues dans les
+  // vignettes comme dans les colonnes de la liste (`ColumnCell`).
+  const displayed = useMemo(
+    () => new Map((extra.data?.properties ?? []).filter((p) => p.display).map((p) => [p.name, p])),
+    [extra.data],
+  )
   const allChoices = extra.data ? choices(t, extra.data.properties, types) : undefined
   const [columnSort, setColumnSort] = useState<{ prop: string; dir: 1 | -1 } | null>(null)
   const setSort = (next: Sort) => {
@@ -392,6 +398,7 @@ export function ObjectsTab({
               </h2>
             ) : null}
             {display === 'cards' ? (
+              <DisplayIcons icons={extra.data?.icons}>
               <div className="carto-grid carto-object-grid">
                 {group.items.map((o) => (
                   <ObjectCard
@@ -399,11 +406,14 @@ export function ObjectsTab({
                     object={o}
                     icon={icons.get(o.archimate)}
                     labels={labels[o.ref]}
+                    columns={displayed}
+                    values={values[o.ref]}
                     onRelate={editable ? () => setRelating(o) : null}
                   />
                 ))}
                 {addCard}
               </div>
+              </DisplayIcons>
             ) : (
               <DisplayIcons icons={extra.data?.icons}>
                 <ObjectTable
@@ -555,12 +565,19 @@ export function ObjectCard({
   object,
   icon,
   labels,
+  columns,
+  values,
   onRelate,
 }: {
   object: CartoObjectSummary
   icon: string | undefined
   /** Propriété → label de sa valeur dans le référentiel lié (ticket 16802124). */
   labels?: Record<string, string>
+  /** Ticket dac3b05f : les propriétés à affichage réglé, par nom ; leur valeur se rend
+   *  comme dans les colonnes de la liste (icône, badge). Absent : le texte, comme avant. */
+  columns?: Map<string, CartoObjectColumn>
+  /** Les valeurs de l'objet, telles que les colonnes les lisent. */
+  values?: Record<string, unknown>
   onRelate: (() => void) | null
 }) {
   const { t, i18n } = useTranslation()
@@ -593,11 +610,20 @@ export function ObjectCard({
       <ObjectTagBadges tags={object.tags} />
       {object.properties.length > 0 ? (
         <div className="carto-chips">
-          {object.properties.map((p) => (
-            <span key={p.name} className="carto-prop-chip">
-              <span className="muted">{p.name}</span> {labels?.[p.name] ?? p.value}
-            </span>
-          ))}
+          {object.properties.map((p) => {
+            const column = columns?.get(p.name)
+            const value = values?.[p.name]
+            return (
+              <span key={p.name} className="carto-prop-chip">
+                <span className="muted">{p.name}</span>{' '}
+                {column && value !== undefined ? (
+                  <ColumnCell column={column} value={value} label={labels?.[p.name]} />
+                ) : (
+                  (labels?.[p.name] ?? p.value)
+                )}
+              </span>
+            )
+          })}
         </div>
       ) : null}
       <div className="carto-card-foot">

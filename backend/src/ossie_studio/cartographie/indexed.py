@@ -10,11 +10,14 @@ L'index garde ce que le service de la cartographie lit d'un type et d'un objet
 - une extrémité écrite en clé seule se résout si un seul type porte cette clé.
 
 « Qui utilise cet objet » (`users_from_index`) se calcule par recherche inverse sur les
-références sortantes de l'index : seules les relations qui citent l'objet sont lues.
+références sortantes de l'index : seules les relations qui citent l'objet sont lues. Une
+recherche par relation (`partial`, ticket 35cfae90) lit de même la seule partie de la
+cartographie qu'elle consulte.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -284,3 +287,79 @@ async def users_from_index(conn: asyncpg.Connection, key: ViewKey, ref: str) -> 
                 if end == ref or (end_type is None and end_key == obj_key and unique):
                     out.add(obj.ref)
     return sorted(out)
+
+
+# --- La partie de la cartographie qu'une recherche par relation consulte (ticket 35cfae90) ---
+#
+# Une recherche « relations de X » (filtres `source`, `cible`, `voisin_de`) chargeait toute la
+# cartographie de la vue pour en garder quelques relations. Ici, seules les relations qui
+# citent les objets consultés sont lues (recherche inverse sur `refs`, index GIN), avec les
+# objets nécessaires pour résoudre exactement comme sur toute la cartographie :
+# - tous les porteurs d'une clé consultée, tous types confondus (une clé seule ne se résout
+#   que si un seul type la porte ; le premier fichier d'un identifiant l'emporte) ;
+# - pour chaque relation chargée, les porteurs de sa clé et des clés de ses extrémités, de
+#   proche en proche (une extrémité peut être une relation : visibilité, résumé).
+# Une relation qui ne cite pas un objet, ni par `type/CLÉ` ni par sa clé seule, ne peut pas
+# se résoudre vers lui : la partie lue rend donc les mêmes relations que le tout.
+
+# Ce qu'une recherche consulte d'une cartographie : les objets (`type/CLÉ`) dont elle lit
+# les relations (`IndexedCartographie.users`, ou l'objet d'un filtre `source`/`cible`).
+Consulted = Callable[[Snapshot], set[str]]
+
+
+async def partial(
+    conn: asyncpg.Connection, key: ViewKey, values: Iterable[str], consulted: Consulted
+) -> Snapshot:
+    """La cartographie de la vue réduite à ce que consulte une recherche par relation :
+    les porteurs des clés de `values` (les objets désignés par la recherche), les relations
+    de chaque objet que `consulted` lit, jusqu'à ce qu'il n'en lise plus aucun de nouveau
+    (un parcours à plusieurs niveaux découvre ses objets en avançant), et les types des
+    objets lus. Chaque lecture passe par un index (`keys`, `refs`) : rien ne parcourt la
+    vue entière."""
+    docs: dict[str, IndexedDoc] = {}
+    held: set[str] = set()
+    complete: set[str] = set()
+
+    def take(found: dict[str, list[IndexedDoc]]) -> set[str]:
+        """Range les objets trouvés ; rend les clés que les relations parmi eux désignent
+        (la leur et celles de leurs extrémités)."""
+        keys: set[str] = set()
+        for file_docs in found.values():
+            for doc in file_docs:
+                if doc.document_type != "carto_objet" or doc.path in docs:
+                    continue
+                docs[doc.path] = doc
+                obj = indexed_object(doc)
+                if obj is not None and obj.is_relation:
+                    keys.add(obj.key)
+                    keys.update(split_ref(end)[1] for end in (obj.source, obj.target) if end)
+        return keys
+
+    async def hold(keys: Iterable[str]) -> None:
+        wanted = {k for k in keys if k} - held
+        while wanted:
+            held.update(wanted)
+            by_key = [doc_key("carto_objet", ANY_TYPE, k) for k in sorted(wanted)]
+            wanted = take(await search.holding_any(conn, key, by_key)) - held
+
+    await hold(split_ref(value)[1] for value in values)
+    while True:
+        snap = Snapshot(search.in_path_order(docs.values()))
+        missing = consulted(snap) - complete
+        if not missing:
+            break
+        complete |= missing
+        forms: set[str] = set()
+        for ref in missing:
+            type_slug, obj_key = split_ref(ref)
+            forms.add(doc_key("carto_objet", type_slug or ANY_TYPE, obj_key))
+            forms.add(doc_key("carto_objet", ANY_TYPE, obj_key))
+        await hold(take(await search.citing(conn, key, sorted(forms))))
+    # Le type d'un objet (celui qu'il déclare) donne sa nature et son type ArchiMate.
+    slugs = {obj.type for doc in docs.values() if (obj := indexed_object(doc)) is not None}
+    by_slug = [doc_key("carto_type", slug) for slug in sorted(slugs)]
+    found = await search.holding_any(conn, key, by_slug) if by_slug else {}
+    types = [
+        d for file_docs in found.values() for d in file_docs if d.document_type == "carto_type"
+    ]
+    return Snapshot(search.in_path_order([*types, *docs.values()]))

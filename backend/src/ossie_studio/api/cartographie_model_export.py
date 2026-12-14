@@ -97,9 +97,18 @@ def _export(
         )
     else:
         build = FORMATS[fmt]["build"]
-        # Les étiquettes des types de relation : la flèche porte ce que montre le dessin.
+        # Les étiquettes des types de relation : la flèche porte ce que montre le dessin ;
+        # le titre des types : le nom d'un élément générique sans nom (ticket 4a43e2d2).
+        titles = {s: t.title for s, t in space.types.items() if t.title}
         result = build(
-            diagram, objects, archimate_of, catalog(), view or None, version, labels=space.labels
+            diagram,
+            objects,
+            archimate_of,
+            catalog(),
+            view or None,
+            version,
+            labels=space.labels,
+            titles=titles,
         )
     chosen = next(v for v in diagram.views if v.id == result.view)
     suffix = f"-{slugify(chosen.name or chosen.id)}" if len(diagram.views) > 1 else ""
@@ -111,6 +120,8 @@ def _export(
         "nodes": result.nodes,
         "connections": result.connections,
         "skipped": result.skipped,
+        # Éléments et liens de maquette exportés (ticket 4a43e2d2), marqués « maquette ».
+        "generics": result.generics,
     }
 
 

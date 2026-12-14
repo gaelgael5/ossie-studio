@@ -1004,6 +1004,10 @@ export interface RawContractOperation {
   operation_id: string
   tags: string[]
   deprecated: boolean
+  /** Contrat reconstruit depuis le code (ticket 59235e4e) : l'attribut de route maison
+   * qui a placé l'opération, tel qu'écrit, et la description de sa classe ; absent
+   * ailleurs. `inferred` : retenu sur son seul nom, sa classe n'étant pas dans la source. */
+  route_attribute?: { name: string; description: string; inferred: boolean }
   parameters: {
     name: string
     in: string
@@ -3174,7 +3178,7 @@ export interface CartoProblem {
 
 /** L'aperçu de la première vue d'un modèle : cadres en coordonnées absolues et traits. */
 export interface CartoModelPreview {
-  boxes: { x: number; y: number; l: number; h: number; label: string; kind: 'element' | 'note' | 'cadre' }[]
+  boxes: { x: number; y: number; l: number; h: number; label: string; kind: 'element' | 'generique' | 'note' | 'cadre' }[]
   links: { x1: number; y1: number; x2: number; y2: number }[]
 }
 
@@ -3191,6 +3195,8 @@ export interface CartoModelSummary {
   views: { id: string; name: string; viewpoint: string }[]
   elements: number
   relationships: number
+  /** La maquette (ticket 4a43e2d2) : éléments génériques et liens dessinés seulement. */
+  generics?: { elements: number; links: number }
   /** Les clés retenues (objets puis relations), telles que le modèle les écrit. */
   keys: string[]
   /** Les mêmes, en `type/CLÉ` lus par les documents du modèle, pour « contient l'objet »
@@ -3211,6 +3217,9 @@ export interface CartoTool {
   cle: string
   libelle: string
   icone?: string
+  /** L'outil « élément générique » d'un type (maquette, ticket 4a43e2d2) : le composant le
+   * pose lui-même, sans délégué, sous le nom `libelle`. */
+  generique?: { type: string; archimate: string }
 }
 
 export interface CartoToolGroup {
@@ -3224,6 +3233,15 @@ export interface CartoDropResult {
   objet: { chemin: string; data: Record<string, unknown> }
   schemaType?: { chemin: string; data: Record<string, unknown> }
   regles?: Record<string, unknown>
+}
+
+/** Ce que rend le serveur au collage (ticket 5c7290d2) : chaque objet accepté ou refusé
+ * porte l'identifiant demandé (`ref`) ; une raison de refus est un code, traduit par l'écran. */
+export interface CartoPasteAnswer {
+  objects: { ref: CartoRef; chemin: string; data: Record<string, unknown> }[]
+  schemas: { chemin: string; data: Record<string, unknown> }[]
+  rules: { elements: Record<string, unknown>[]; relationships: Record<string, unknown>[] }
+  refused: { ref: CartoRef; code: 'object_not_found' | 'viewpoint_forbidden'; point_de_vue?: string }[]
 }
 
 export interface CartoModelBody {
@@ -6409,6 +6427,11 @@ export const api = {
     apiFetch<{ models: AnnouncedModel[] }>(
       `/api/me/companion-choice/connections/${encodeURIComponent(connectionId)}/models`,
     ),
+  /** Modèles qu'un moteur propose lui-même à la personne connectée (Copilot, ticket 6f84fe9f). */
+  getCompanionEngineModels: (companionId: string) =>
+    apiFetch<{ models: AnnouncedModel[] }>(
+      `/api/me/companion-choice/companions/${encodeURIComponent(companionId)}/models`,
+    ),
   setMyCompanionProfile: (id: string, agentProfileId: string | null) =>
     apiFetch<MyCompanions>(`/api/me/companions/${encodeURIComponent(id)}/agent-profile`, {
       method: 'PUT',
@@ -7502,6 +7525,25 @@ export const api = {
     apiFetch<CartoConnectChoices>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/relier?source=${encodeURIComponent(source)}&cible=${encodeURIComponent(target)}`,
     ),
+  /** Les types de relation d'un lien dessiné seulement, par le type de ses deux extrémités
+   * (délégué `allowedGenericRelations`, ticket 4a43e2d2). Rien n'est écrit. */
+  listCartoModelGenericLinks: (spaceId: string, branchId: string, slug: string, source: string, target: string) =>
+    apiFetch<{ types: { type: string; archimate: string; libelle?: string; schema?: Record<string, unknown> }[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/liens-dessines?source=${encodeURIComponent(source)}&cible=${encodeURIComponent(target)}`,
+    ),
+  /** Les objets auxquels rattacher un élément générique (« Rattacher à un objet », ticket
+   * 4a43e2d2) : ceux des types qui reposent sur son type ArchiMate, son type en tête. */
+  listCartoModelAttachable: (spaceId: string, branchId: string, slug: string, archimate: string, type: string) =>
+    apiFetch<{ objets: { cle: string; nom: string; type: string }[] } & CartoAttachAdmitted>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/rattachables?archimate=${encodeURIComponent(archimate)}&type=${encodeURIComponent(type)}`,
+    ),
+  /** Le délégué de collage (ticket 5c7290d2) : un seul appel par collage, quel que soit le
+   * nombre d'objets. Une lecture : rien n'est écrit. */
+  pasteCartoModelObjects: (spaceId: string, branchId: string, slug: string, viewpoint: string, refs: CartoRef[]) =>
+    apiFetch<CartoPasteAnswer>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/coller`,
+      { method: 'POST', body: JSON.stringify({ point_de_vue: viewpoint, objets: refs }) },
+    ),
   dropCartoModelObject: (spaceId: string, branchId: string, slug: string, key: string) =>
     apiFetch<CartoDropResult>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/pose/${cartoRefPath(key)}`,
@@ -7955,10 +7997,13 @@ export const api = {
     version: string,
     fileKey: string,
     columns: ContratFilesColumn[],
+    /** Importer depuis un schéma : les listes nouvelles que ces colonnes citent, créées dans
+     * la même écriture. */
+    lists: ContratFilesValueList[] = [],
   ) =>
     apiFetch<ContratSpecificationWrite>(
       `${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/colonnes/ajouter`,
-      { method: 'POST', body: JSON.stringify({ columns }) },
+      { method: 'POST', body: JSON.stringify(lists.length > 0 ? { columns, lists } : { columns }) },
     ),
   /** Choisit la colonne qui commande d'un fichier (vide : aucune) ; en changer supprime les règles. */
   setContratFilesControl: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, column: string) =>

@@ -1,0 +1,9 @@
+links:
+  module-src-boutique-domain-boutique-domain.schema.yaml:
+    from: auto
+    to:
+      at: 0.5
+      side: top
+  module-src-boutique-infra-boutique-infra.schema.yaml:
+    from: auto
+    to: auto

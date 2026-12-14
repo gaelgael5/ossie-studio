@@ -63,6 +63,17 @@ def crosses_link(root: Path, path: Path) -> bool:
     return False
 
 
+def crosses_link_to(root: Path, path: Path, *, itself: bool = True) -> bool:
+    """`crosses_link`, pour écrire (`itself` vrai) ou supprimer (`itself` faux) `path`.
+    Supprimer un lien lui-même ne passe par aucun lien : seuls ses dossiers parents
+    comptent (décision de Gael du 11/12/2026, ticket 15e80eea), y compris dans une vue
+    extraite avant `core.symlinks=false`, où le lien est encore un vrai lien.
+    `Path.unlink` retire le lien sans toucher sa cible."""
+    if itself:
+        return crosses_link(root, path)
+    return path.name == ".." or crosses_link(root, path.parent)
+
+
 def is_plain_file(root: Path, path: Path) -> bool:
     """Un fichier ordinaire sous `root`, atteint sans passer par un lien."""
     return not crosses_link(root, path) and path.is_file()

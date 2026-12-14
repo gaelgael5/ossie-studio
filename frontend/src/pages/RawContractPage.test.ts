@@ -82,7 +82,7 @@ describe('buildOperationGraph (ticket 82686dc0)', () => {
 })
 
 describe('corps décrit en ligne (ticket c62f94e9)', () => {
-  // Contrat AMS : le corps est un objet en ligne { transactions: [Transaction] }.
+  // Contrat réel : le corps est un objet en ligne { transactions: [Transaction] }.
   const inlineOp: RawContractOperation = {
     ...op(false),
     method: 'POST',
@@ -155,32 +155,32 @@ describe('liste décrite sur place et son item (ticket 21566af3)', () => {
   const schemas: Record<string, RawContractObject> = {
     R: {
       ...obj('R', []),
-      properties: [{ name: 'parcels', required: false, description: '', schema: ref('~R/parcels') }],
+      properties: [{ name: 'orders', required: false, description: '', schema: ref('~R/orders') }],
     },
-    '~R/parcels': {
-      ...obj('~R/parcels', []),
+    '~R/orders': {
+      ...obj('~R/orders', []),
       inline: 'list',
-      title: 'parcels',
+      title: 'orders',
       properties: [
         {
           name: 'item',
           required: true,
           description: '',
-          schema: { kind: 'list', of: ref('~R/parcels/item') },
+          schema: { kind: 'list', of: ref('~R/orders/item') },
         },
       ],
     },
-    '~R/parcels/item': { ...obj('~R/parcels/item', []), inline: 'object', title: 'item' },
+    '~R/orders/item': { ...obj('~R/orders/item', []), inline: 'object', title: 'item' },
   }
   const withTitles = { ...labels, title: (n: string) => schemas[n]?.title ?? n, list: 'liste' }
 
-  it('R → parcels (liste) → item, en dépliant', () => {
-    const g = buildModelGraph([{ name: 'R', card: '1' }], schemas, new Set(['R', '~R/parcels']), withTitles)
+  it('R → orders (liste) → item, en dépliant', () => {
+    const g = buildModelGraph([{ name: 'R', card: '1' }], schemas, new Set(['R', '~R/orders']), withTitles)
     expect(g.nodes.map((n) => [n.title, n.level, n.sub, n.tone])).toEqual([
       ['R', 0, '1 champ(s)', ''],
-      ['parcels', 1, 'liste', 'list'],
+      ['orders', 1, 'liste', 'list'],
       ['item', 2, '0 champ(s)', ''],
     ])
-    expect(g.edges).toContainEqual({ from: 'obj:~R/parcels', to: 'obj:~R/parcels/item', label: 'item · n' })
+    expect(g.edges).toContainEqual({ from: 'obj:~R/orders', to: 'obj:~R/orders/item', label: 'item · n' })
   })
 })

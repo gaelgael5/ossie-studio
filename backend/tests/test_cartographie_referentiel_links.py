@@ -49,16 +49,16 @@ PAYS_MODEL = (
     "required: [code]\nproperties:\n  code:\n    type: string\n  libelle:\n    type: string\n"
 )
 PAYS_VALUES = [{"code": "DE", "libelle": "Allemagne"}, {"code": "FR", "libelle": "France"}]
-SITES_MODEL = (
-    "title: Sites\ntype: object\nx-key: [pays, site]\nx-tags: [contrainte]\n"
-    "required: [pays, site]\nproperties:\n  pays:\n    type: string\n"
-    "  site:\n    type: string\n  niveau:\n    type: integer\n"
+SUCCURSALES_MODEL = (
+    "title: Succursales\ntype: object\nx-key: [pays, succursale]\nx-tags: [contrainte]\n"
+    "required: [pays, succursale]\nproperties:\n  pays:\n    type: string\n"
+    "  succursale:\n    type: string\n  niveau:\n    type: integer\n"
 )
-SITES_VALUES = [{"pays": "FR", "site": "LYON"}, {"pays": "FR", "site": "PARIS"}]
+SUCCURSALES_VALUES = [{"pays": "FR", "succursale": "LILLE"}, {"pays": "FR", "succursale": "PARIS"}]
 APP_TYPE = (
     "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
-    "properties:\n  pays:\n    type: string\n  site_pays:\n    type: string\n"
-    "  site:\n    type: string\n  niveau:\n    type: integer\n"
+    "properties:\n  pays:\n    type: string\n  succursale_pays:\n    type: string\n"
+    "  succursale:\n    type: string\n  niveau:\n    type: integer\n"
 )
 LINKS = "referentiels:\n- referentiel: pays\n  proprietes:\n    pays: code\n"
 
@@ -67,8 +67,8 @@ def _files(**extra: str | None) -> dict[str, str | None]:
     files: dict[str, str | None] = {
         "referentiels/pays/modele.schema.yaml": PAYS_MODEL,
         "referentiels/pays/valeurs.json": json.dumps(PAYS_VALUES),
-        "referentiels/sites/modele.schema.yaml": SITES_MODEL,
-        "referentiels/sites/valeurs.json": json.dumps(SITES_VALUES),
+        "referentiels/succursales/modele.schema.yaml": SUCCURSALES_MODEL,
+        "referentiels/succursales/valeurs.json": json.dumps(SUCCURSALES_VALUES),
         "cartographie/types/application.schema.yaml": APP_TYPE,
         "cartographie/types/processus.schema.yaml": (
             "title: Processus\nx-archimate: BusinessProcess\ntype: object\n"
@@ -112,14 +112,16 @@ def test_tags_libres_dans_le_modele(tmp_path: Path) -> None:
         assert [p.code for p in check_model({**base, "x-tags": bad})] == ["tags_invalid"]
     root = _root(tmp_path)
     tags = {s["name"]: s["tags"] for s in summaries(root)}
-    assert tags == {"pays": ["entreprise"], "sites": ["contrainte"]}
+    assert tags == {"pays": ["entreprise"], "succursales": ["contrainte"]}
 
 
 # --- Fichier d'extension --------------------------------------------------------------------
 
 
 def test_extension_lue_et_ecrite() -> None:
-    links = [ReferentielLink("sites", {"site_pays": "pays", "site": "site"})]
+    links = [
+        ReferentielLink("succursales", {"succursale_pays": "pays", "succursale": "succursale"})
+    ]
     links.append(ReferentielLink("pays", {"pays": "code"}))
     text = dump_extend(links)
     assert text.startswith("referentiels:\n- referentiel: pays\n")
@@ -136,8 +138,8 @@ def test_lecture_signale_liens_casses_et_valeurs_absentes(tmp_path: Path) -> Non
         tmp_path,
         **{
             "cartographie/types/application.extend.yaml": (
-                LINKS + "- referentiel: inconnu\n  proprietes:\n    site: code\n"
-                "- referentiel: sites\n  proprietes:\n    niveau: site\n"
+                LINKS + "- referentiel: inconnu\n  proprietes:\n    succursale: code\n"
+                "- referentiel: succursales\n  proprietes:\n    niveau: succursale\n"
             ),
             "cartographie/types/fantome.extend.yaml": LINKS,
         },
@@ -149,7 +151,7 @@ def test_lecture_signale_liens_casses_et_valeurs_absentes(tmp_path: Path) -> Non
     assert _codes(found) == [
         ("cartographie/objets/application/app-02.yaml", "property_referentiel_unknown", "pays"),
         ("cartographie/types/application.extend.yaml", "referentiel_link_incomplete", "niveau"),
-        ("cartographie/types/application.extend.yaml", "referentiel_link_unknown", "site"),
+        ("cartographie/types/application.extend.yaml", "referentiel_link_unknown", "succursale"),
         ("cartographie/types/fantome.extend.yaml", "type_extend_orphan", ""),
     ]
     absent = next(p for p in found if p.code == "property_referentiel_unknown")
@@ -158,17 +160,21 @@ def test_lecture_signale_liens_casses_et_valeurs_absentes(tmp_path: Path) -> Non
 
 def test_lien_valide_ou_refuse(tmp_path: Path) -> None:
     root = _root(tmp_path)
-    composite = ReferentielLink("sites", {"site_pays": "pays", "site": "site"})
+    composite = ReferentielLink(
+        "succursales", {"succursale_pays": "pays", "succursale": "succursale"}
+    )
     save_links(root, "application", [ReferentielLink("pays", {"pays": "code"}), composite])
     assert len(read_cartographie(root).links["application"]) == 2
     refusals = {
-        "referentiel_link_incomplete": [ReferentielLink("sites", {"site": "site"})],
+        "referentiel_link_incomplete": [
+            ReferentielLink("succursales", {"succursale": "succursale"})
+        ],
         "referentiel_link_type_mismatch": [ReferentielLink("pays", {"niveau": "code"})],
         "referentiel_link_field": [ReferentielLink("pays", {"absente": "code"})],
         "referentiel_link_unknown": [ReferentielLink("inconnu", {"pays": "code"})],
         "referentiel_link_taken": [
             ReferentielLink("pays", {"pays": "code"}),
-            ReferentielLink("sites", {"pays": "pays", "site": "site"}),
+            ReferentielLink("succursales", {"pays": "pays", "succursale": "succursale"}),
         ],
     }
     for code, links in refusals.items():
@@ -208,14 +214,16 @@ def test_valeur_absente_refusee_a_l_ecriture(tmp_path: Path) -> None:
 def test_cle_composee(tmp_path: Path) -> None:
     root = _root(tmp_path)
     save_links(
-        root, "application", [ReferentielLink("sites", {"site_pays": "pays", "site": "site"})]
+        root,
+        "application",
+        [ReferentielLink("succursales", {"succursale_pays": "pays", "succursale": "succursale"})],
     )
-    save_object(root, _app("APP-03", site_pays="FR", site="LYON"), create=True)
+    save_object(root, _app("APP-03", succursale_pays="FR", succursale="LILLE"), create=True)
     with pytest.raises(CartographieError) as caught:
-        save_object(root, _app("APP-04", site_pays="FR", site="NICE"), create=True)
-    assert caught.value.problems[0].detail == "sites : FR+NICE"
+        save_object(root, _app("APP-04", succursale_pays="FR", succursale="NICE"), create=True)
+    assert caught.value.problems[0].detail == "succursales : FR+NICE"
     with pytest.raises(CartographieError):  # une partie seulement : absente
-        save_object(root, _app("APP-05", site="LYON"), create=True)
+        save_object(root, _app("APP-05", succursale="LILLE"), create=True)
 
 
 # --- Valeur non simple (ticket 3fdce9f3) ------------------------------------------------------
@@ -262,12 +270,14 @@ def test_valeur_non_simple_a_l_ecriture_refusee_par_le_schema(tmp_path: Path, va
 def test_valeur_non_simple_dans_une_cle_composee(tmp_path: Path) -> None:
     root = _root(tmp_path)
     save_links(
-        root, "application", [ReferentielLink("sites", {"site_pays": "pays", "site": "site"})]
+        root,
+        "application",
+        [ReferentielLink("succursales", {"succursale_pays": "pays", "succursale": "succursale"})],
     )
     with pytest.raises(CartographieError) as caught:
-        save_object(root, _app("APP-07", site_pays=["FR"], site="LYON"), create=True)
+        save_object(root, _app("APP-07", succursale_pays=["FR"], succursale="LILLE"), create=True)
     # Le schéma nomme le défaut ; le référentiel se tait (pas de second message).
-    assert _only_codes(caught) == [("property_invalid", "site_pays")]
+    assert _only_codes(caught) == [("property_invalid", "succursale_pays")]
 
 
 def test_valeur_non_simple_a_l_essai_d_import_sans_plantage(tmp_path: Path) -> None:
@@ -300,7 +310,9 @@ def test_type_renomme_retire_ou_supprime(tmp_path: Path) -> None:
     )
     save_type(root, renamed, create=False)
     assert read_cartographie(root).links["application"][0].properties == {"pays_code": "code"}
-    removed = CartoType("application", current.title, current.archimate, {"site": props["site"]})
+    removed = CartoType(
+        "application", current.title, current.archimate, {"succursale": props["succursale"]}
+    )
     with pytest.raises(CartographieError) as caught:
         save_type(root, removed, create=False)
     assert caught.value.code in ("property_linked", "property_in_use")
@@ -356,9 +368,12 @@ async def test_bloc_liens_du_type(space: ApiSpace) -> None:
         1,
     )
     assert link["target"]["tags"] == ["entreprise"]
-    assert [r["name"] for r in body["referentiels"]] == ["pays", "sites"]
+    assert [r["name"] for r in body["referentiels"]] == ["pays", "succursales"]
     assert {"name": "niveau", "title": "niveau", "type": "integer"} in body["properties"]
-    composite = {"referentiel": "sites", "proprietes": {"site_pays": "pays", "site": "site"}}
+    composite = {
+        "referentiel": "succursales",
+        "proprietes": {"succursale_pays": "pays", "succursale": "succursale"},
+    }
     saved = await space.client.put(
         _carto(space, "/types/application/referentiels"),
         json={"links": [{"referentiel": "pays", "proprietes": {"pays": "code"}}, composite]},
@@ -368,7 +383,9 @@ async def test_bloc_liens_du_type(space: ApiSpace) -> None:
     assert saved.json()["state"] == "modified"
     refused = await space.client.put(
         _carto(space, "/types/application/referentiels"),
-        json={"links": [{"referentiel": "sites", "proprietes": {"site": "site"}}]},
+        json={
+            "links": [{"referentiel": "succursales", "proprietes": {"succursale": "succursale"}}]
+        },
     )
     assert refused.status_code == 400, refused.text
     assert refused.json()["error"] == "carto_type_links_invalid"
@@ -379,8 +396,11 @@ async def test_bloc_liens_du_type(space: ApiSpace) -> None:
         "label": "FR",
         "hint": "France",
     }
-    assert by_name["sites"]["properties"] == ["site_pays", "site"]
-    assert by_name["sites"]["choices"][0]["value"] == {"site_pays": "FR", "site": "LYON"}
+    assert by_name["succursales"]["properties"] == ["succursale_pays", "succursale"]
+    assert by_name["succursales"]["choices"][0]["value"] == {
+        "succursale_pays": "FR",
+        "succursale": "LILLE",
+    }
 
 
 async def test_fiche_et_ecriture_a_l_ecran(space: ApiSpace) -> None:
@@ -556,10 +576,10 @@ async def test_supprimer_un_referentiel(space: ApiSpace) -> None:
     assert refused.json()["error"] == "referentiel_in_use"
     assert refused.json()["error_args"]["types"] == "Application"
     assert (await space.client.get(f"{space.base}/referentiels/pays")).status_code == 200
-    deleted = await space.client.delete(f"{space.base}/referentiels/sites")
+    deleted = await space.client.delete(f"{space.base}/referentiels/succursales")
     assert deleted.status_code == 200, deleted.text
-    assert deleted.json()["deleted"] == "sites"
-    assert (await space.client.get(f"{space.base}/referentiels/sites")).status_code == 404
+    assert deleted.json()["deleted"] == "succursales"
+    assert (await space.client.get(f"{space.base}/referentiels/succursales")).status_code == 404
     listed = (await space.client.get(f"{space.base}/referentiels")).json()["referentiels"]
     names = [r["name"] for r in listed]
     assert names == ["pays"]

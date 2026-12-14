@@ -45,24 +45,24 @@ PRESTATIONS: dict[str, Any] = {
     },
 }
 PRESTATIONS_VALUES = [
-    {"code": "Delivery", "libelle": "Livraison à domicile", "court": "Livraison"},
-    {"code": "Dropoff", "libelle": "Dépôt en agence", "court": "Dépôt"},
+    {"code": "Base", "libelle": "Illimité complet", "court": "Illimité"},
+    {"code": "Club", "libelle": "Essai en ligne", "court": "Essai"},
     # Critère 5 : un label vide montre la clé.
-    {"code": "Swap", "libelle": "Échange standard", "court": ""},
+    {"code": "Premium", "libelle": "Édition standard", "court": ""},
 ]
-SITES_MODEL: dict[str, Any] = {
-    "title": "Sites",
+SUCCURSALES_MODEL: dict[str, Any] = {
+    "title": "Succursales",
     "type": "object",
-    "x-key": ["pays", "site"],
+    "x-key": ["pays", "succursale"],
     "x-label": "nom",
-    "required": ["pays", "site"],
+    "required": ["pays", "succursale"],
     "properties": {
         "pays": {"type": "string"},
-        "site": {"type": "string"},
+        "succursale": {"type": "string"},
         "nom": {"type": "string"},
     },
 }
-SITES_VALUES = [{"pays": "FR", "site": "LYON", "nom": "Site de Lyon"}]
+SUCCURSALES_VALUES = [{"pays": "FR", "succursale": "LILLE", "nom": "Succursale de Lille"}]
 PAYS_MODEL: dict[str, Any] = {
     "title": "Pays",
     "type": "object",
@@ -74,13 +74,14 @@ PAYS_VALUES = [{"code": "FR", "libelle": "France"}]
 APP_TYPE = (
     "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
     "properties:\n  prestation:\n    type: string\n  pays:\n    type: string\n"
-    "  site_pays:\n    type: string\n  site:\n    type: string\n"
+    "  succursale_pays:\n    type: string\n  succursale:\n    type: string\n"
 )
 LINKS = (
     "referentiels:\n"
     "- referentiel: pays\n  proprietes:\n    pays: code\n"
     "- referentiel: prestations\n  proprietes:\n    prestation: code\n"
-    "- referentiel: sites\n  proprietes:\n    site_pays: pays\n    site: site\n"
+    "- referentiel: succursales\n  proprietes:\n"
+    "    succursale_pays: pays\n    succursale: succursale\n"
 )
 
 
@@ -92,17 +93,17 @@ def _files() -> dict[str, str | None]:
     return {
         "referentiels/prestations/modele.schema.yaml": json.dumps(PRESTATIONS),
         "referentiels/prestations/valeurs.json": json.dumps(PRESTATIONS_VALUES),
-        "referentiels/sites/modele.schema.yaml": json.dumps(SITES_MODEL),
-        "referentiels/sites/valeurs.json": json.dumps(SITES_VALUES),
+        "referentiels/succursales/modele.schema.yaml": json.dumps(SUCCURSALES_MODEL),
+        "referentiels/succursales/valeurs.json": json.dumps(SUCCURSALES_VALUES),
         "referentiels/pays/modele.schema.yaml": json.dumps(PAYS_MODEL),
         "referentiels/pays/valeurs.json": json.dumps(PAYS_VALUES),
         "cartographie/types/application.schema.yaml": APP_TYPE,
         "cartographie/types/application.extend.yaml": LINKS,
         "cartographie/objets/application/app-01.yaml": _object(
             "APP-01",
-            "  prestation: Delivery\n  pays: FR\n  site_pays: FR\n  site: LYON\n",
+            "  prestation: Base\n  pays: FR\n  succursale_pays: FR\n  succursale: LILLE\n",
         ),
-        "cartographie/objets/application/app-02.yaml": _object("APP-02", "  prestation: Swap\n"),
+        "cartographie/objets/application/app-02.yaml": _object("APP-02", "  prestation: Premium\n"),
     }
 
 
@@ -157,14 +158,16 @@ def test_propriete_du_label_supprimee_refusee_comme_pour_la_cle() -> None:
 
 def test_labels_des_valeurs_vide_ou_absent_montre_la_cle() -> None:
     assert value_labels(PRESTATIONS, PRESTATIONS_VALUES) == {
-        ("Delivery",): "Livraison",
-        ("Dropoff",): "Dépôt",
+        ("Base",): "Illimité",
+        ("Club",): "Essai",
     }
     assert value_labels(PAYS_MODEL, PAYS_VALUES) == {}
-    assert value_labels(SITES_MODEL, SITES_VALUES) == {("FR", "LYON"): "Site de Lyon"}
+    assert value_labels(SUCCURSALES_MODEL, SUCCURSALES_VALUES) == {
+        ("FR", "LILLE"): "Succursale de Lille"
+    }
     assert label_of({"court": "  "}, "court") is None
     assert label_of({"court": 3}, "court") == "3"
-    assert label_of({"court": "Livraison"}, None) is None
+    assert label_of({"court": "Illimité"}, None) is None
 
 
 # --- Écran du référentiel (API) -------------------------------------------------------------
@@ -229,24 +232,24 @@ async def test_liste_de_choix_montre_le_label_la_cle_en_indice(space: ApiSpace) 
     prestations = by_name["prestations"]
     assert prestations["labelled"] is True
     assert prestations["choices"] == [
-        {"value": {"prestation": "Delivery"}, "label": "Livraison", "hint": "Delivery"},
-        {"value": {"prestation": "Dropoff"}, "label": "Dépôt", "hint": "Dropoff"},
-        {"value": {"prestation": "Swap"}, "label": "Swap", "hint": ""},
+        {"value": {"prestation": "Base"}, "label": "Illimité", "hint": "Base"},
+        {"value": {"prestation": "Club"}, "label": "Essai", "hint": "Club"},
+        {"value": {"prestation": "Premium"}, "label": "Premium", "hint": ""},
     ]
     assert by_name["pays"]["labelled"] is False
     assert by_name["pays"]["choices"] == [
         {"value": {"pays": "FR"}, "label": "FR", "hint": "France"}
     ]
-    assert by_name["sites"]["choices"] == [
+    assert by_name["succursales"]["choices"] == [
         {
-            "value": {"site_pays": "FR", "site": "LYON"},
-            "label": "Site de Lyon",
-            "hint": "FR+LYON",
+            "value": {"succursale_pays": "FR", "succursale": "LILLE"},
+            "label": "Succursale de Lille",
+            "hint": "FR+LILLE",
         }
     ]
 
 
-async def test_choisir_livraison_enregistre_la_cle(space: ApiSpace) -> None:
+async def test_choisir_libre_enregistre_la_cle(space: ApiSpace) -> None:
     """Critère 2 et interdit du ticket : c'est la clé qui est enregistrée ; le label
     n'est pas une valeur permise."""
     created = await space.client.post(
@@ -255,19 +258,19 @@ async def test_choisir_livraison_enregistre_la_cle(space: ApiSpace) -> None:
             "type": "application",
             "key": "APP-09",
             "name": "N",
-            "properties": {"prestation": "Delivery"},
+            "properties": {"prestation": "Base"},
         },
     )
     assert created.status_code in (200, 201), created.text
     fiche = (await space.client.get(_carto(space, "/objets/application/APP-09"))).json()
-    assert fiche["properties"]["prestation"] == "Delivery"
+    assert fiche["properties"]["prestation"] == "Base"
     by_label = await space.client.post(
         _carto(space, "/objets"),
         json={
             "type": "application",
             "key": "APP-10",
             "name": "N",
-            "properties": {"prestation": "Livraison"},
+            "properties": {"prestation": "Illimité"},
         },
     )
     assert by_label.status_code == 400, by_label.text
@@ -277,16 +280,16 @@ async def test_choisir_livraison_enregistre_la_cle(space: ApiSpace) -> None:
 
 async def test_colonnes_et_vignettes_recoivent_le_label(space: ApiSpace) -> None:
     """Critères 3 à 6 : par objet, le label des propriétés liées ; la valeur reste la
-    clé (filtre et tri) ; sans label (pays) ou label vide (Swap), rien : la clé."""
+    clé (filtre et tri) ; sans label (pays) ou label vide (Premium), rien : la clé."""
     answer = await space.client.get(_carto(space, "/objets-colonnes"))
     assert answer.status_code == 200, answer.text
     body = answer.json()
-    assert body["values"]["application/APP-01"]["prestation"] == "Delivery"
+    assert body["values"]["application/APP-01"]["prestation"] == "Base"
     assert body["labels"] == {
         "application/APP-01": {
-            "prestation": "Livraison",
-            "site_pays": "Site de Lyon",
-            "site": "Site de Lyon",
+            "prestation": "Illimité",
+            "succursale_pays": "Succursale de Lille",
+            "succursale": "Succursale de Lille",
         }
     }
 

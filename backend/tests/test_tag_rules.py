@@ -720,8 +720,8 @@ async def test_api_regles_fournies_listees_et_desactivables(sp: ApiSpace, app: F
 
 
 def _sql_file(name: str) -> str:
-    # Nom de fichier distinct pour FACT_parcel et FACT_PARCEL (casse).
-    return f"carrier-{name.lower()}{'-min' if name != name.upper() else ''}.schema.yaml"
+    # Nom de fichier distinct pour FACT_sales et FACT_SALES (casse).
+    return f"shop-{name.lower()}{'-min' if name != name.upper() else ''}.schema.yaml"
 
 
 def _sql_schema(name: str, kind: str = "table") -> str:
@@ -738,21 +738,21 @@ def _sql_schema(name: str, kind: str = "table") -> str:
 
 def _with_snowflake(tmp_path: Path) -> list[SourceEntries]:
     files = _files()
-    files["sources/app/raw/fact_parcel.schema.yaml"] = _schema("FACT_PARCEL")  # classe C# homonyme
+    files["sources/app/raw/fact_sales.schema.yaml"] = _schema("FACT_SALES")  # classe C# homonyme
     raw = "sources/dwh/raw"
     files["sources/dwh/manifest.yaml"] = _manifest("dwh", "snowflake", database="DB")
     names = {
-        "FACT_PARCEL": "table",
+        "FACT_SALES": "table",
         "FACT_X": "table",
-        "FACT_parcel": "table",
-        "XFACT_PARCEL": "table",
+        "FACT_sales": "table",
+        "XFACT_SALES": "table",
         "FACT_V": "view",
-        "DIM_ACCOUNT": "table",
+        "DIM_CUSTOMER": "table",
     }
     for name, kind in names.items():
         files[f"{raw}/{_sql_file(name)}"] = _sql_schema(name, kind)
     files[f"{raw}/manifest-snowflake.yaml"] = _tech(
-        {f"CARRIER.{n}": ([_sql_file(n)], "snowflake") for n in names}
+        {f"SHOP.{n}": ([_sql_file(n)], "snowflake") for n in names}
     )
     for rel, text in files.items():
         target = tmp_path / rel
@@ -778,8 +778,8 @@ def test_regle_sur_les_tables_snowflake_par_expression_reguliere(tmp_path: Path)
         for o in s.objects
         if o.tags
     }
-    # Ni FACT_parcel (casse), ni XFACT_ (nom entier), ni la vue, ni la classe C#.
-    assert tagged == {"FACT_PARCEL", "FACT_X"}
+    # Ni FACT_sales (casse), ni XFACT_ (nom entier), ni la vue, ni la classe C#.
+    assert tagged == {"FACT_SALES", "FACT_X"}
 
 
 def test_sources_et_fichiers_se_combinent_en_et(tmp_path: Path) -> None:
@@ -801,11 +801,11 @@ def test_regle_existante_sans_sources_inchangee(tmp_path: Path) -> None:
         for o in s.objects
         if o.tags
     }
-    assert "FACT_PARCEL" not in tagged and "OrdersController" in tagged
+    assert "FACT_SALES" not in tagged and "OrdersController" in tagged
 
 
 def test_motifs_glob_et_regex() -> None:
-    assert pattern_matches("FACT_PARCEL", "/FACT_[A-Z]+/")
+    assert pattern_matches("FACT_SALES", "/FACT_[A-Z]+/")
     assert not pattern_matches("FACT_", "/FACT_[A-Z]+/")
     assert not pattern_matches("XFACT_A", "/FACT_[A-Z]+/")
     assert pattern_matches("customer_email", "/.*EMAIL/", fold=True)
@@ -907,8 +907,8 @@ def test_motif_que_re2_ne_compile_pas_refuse(pattern: str) -> None:
 def test_motif_sans_la_casse_et_classes_de_caracteres_sous_re2() -> None:
     """`fold=True` passe par RE2 sans la casse. Sous RE2, `\\w`, `\\d`, `\\s` ne lisent que
     l'ASCII (changement assumé, annoncé) ; une lettre accentuée s'écrit `\\pL`."""
-    assert pattern_matches("FACT_PARCEL", "/fact_[a-z]+/", fold=True)
-    assert not pattern_matches("FACT_PARCEL", "/fact_[a-z]+/")
+    assert pattern_matches("FACT_SALES", "/fact_[a-z]+/", fold=True)
+    assert not pattern_matches("FACT_SALES", "/fact_[a-z]+/")
     assert pattern_matches("aBabC", "/(ab|AB)+c/", fold=True)
     assert not pattern_matches("café", r"/\w+/")
     assert pattern_matches("café", r"/\pL+/")
@@ -946,7 +946,82 @@ def test_motif_legitime_toujours_accepte(pattern: str) -> None:
         for text in _HOSTILE:
             pattern_matches(text, pattern, fold=True)
         assert time.perf_counter() - started < 0.05 * len(_HOSTILE)
-    assert pattern_matches("FACT_PARCEL", r"/FACT_[A-Z]+/")
+    assert pattern_matches("FACT_SALES", r"/FACT_[A-Z]+/")
     assert pattern_matches("GetHandler", r"/(Get|Set)Handler/")
     assert not pattern_matches("PutHandler", r"/(Get|Set)Handler/")
     assert pattern_matches("customer_email", r"/.*EMAIL/", fold=True)
+
+
+# --- Sources de type salesforce (ticket bfd576fb) ---------------------------------------
+
+
+def _sobject(name: str) -> str:
+    return dump_schema(
+        {
+            "$id": f"{name.lower()}.schema.yaml",
+            "title": name,
+            "type": "object",
+            "x-kind": "sobject",
+            "properties": {"Id": {"type": "string"}},
+        }
+    )
+
+
+def _with_salesforce(tmp_path: Path) -> list[SourceEntries]:
+    """`app` : un dépôt SFDX (source git) qui décrit `Facture__c` ; `org` : une org
+    collectée (source salesforce) avec `Facture__c`, `Account` et `AccountHistory`."""
+    files = _files()
+    files["sources/app/raw/facture__c.schema.yaml"] = _sobject("Facture__c")
+    files["sources/app/raw/manifest-sfdx.yaml"] = _tech(
+        {
+            "force-app/main/default/objects/Facture__c/Facture__c.object-meta.xml": (
+                ["facture__c.schema.yaml"],
+                "sfdx",
+            )
+        }
+    )
+    files["sources/org/manifest.yaml"] = _manifest("org", "salesforce")
+    names = ("Facture__c", "Account", "AccountHistory")
+    for name in names:
+        files[f"sources/org/raw/{name.lower()}.schema.yaml"] = _sobject(name)
+    files["sources/org/raw/manifest-salesforce.yaml"] = _tech(
+        {name: ([f"{name.lower()}.schema.yaml"], "salesforce") for name in names}
+    )
+    for rel, text in files.items():
+        target = tmp_path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    return [collect_source_entries(tmp_path, slug) for slug in ("app", "lib", "org")]
+
+
+def _tagged(sources: list[SourceEntries]) -> set[tuple[str, str]]:
+    return {(s.slug, o.title) for s in sources for o in s.objects if o.tags}
+
+
+def test_regle_sur_les_objets_d_une_org_salesforce(tmp_path: Path) -> None:
+    rule, errors = parse_rule(
+        "objets-personnalises",
+        {"sources": ["salesforce"], "when": {"name": ["/.*__c$/"]}, "tags": ["sf/perso"]},
+    )
+    assert rule is not None, errors
+    # L'objet de même nom décrit dans le dépôt SFDX (source git) n'est pas visé.
+    assert _tagged(apply_tag_rules(_with_salesforce(tmp_path), [rule])) == {("org", "Facture__c")}
+
+
+def test_objets_salesforce_des_deux_origines(tmp_path: Path) -> None:
+    rule, errors = parse_rule(
+        "objets-salesforce",
+        {"sources": ["git", "salesforce"], "when": {"kind": ["sobject"]}, "tags": ["sf/objet"]},
+    )
+    assert rule is not None, errors
+    assert _tagged(apply_tag_rules(_with_salesforce(tmp_path), [rule])) == {
+        ("app", "Facture__c"),
+        ("org", "Facture__c"),
+        ("org", "Account"),
+        ("org", "AccountHistory"),
+    }
+
+
+def test_type_de_source_inconnu_toujours_refuse() -> None:
+    rule, errors = parse_rule("r", {"sources": ["mongodb"], "tags": ["s"], "when": {"name": ["X"]}})
+    assert rule is None and "tag_rule_sources_invalid" in errors

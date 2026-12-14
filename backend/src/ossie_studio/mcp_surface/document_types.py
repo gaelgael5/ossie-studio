@@ -95,9 +95,11 @@ from ossie_studio.mcp_surface.document_type_base import (
     DocumentError,
     IdentityField,
     IndexLister,
+    IndexSnapshot,
     Item,
     Lister,
     ListFilter,
+    ListTally,
     Location,
     RuleDeclaration,
     Store,
@@ -180,6 +182,10 @@ class DocumentType:
     # qu'elle lit dans l'index.
     index_lister: IndexLister | None = None
     index_types: tuple[str, ...] = ()
+    # Ce que la liste tirée de l'index lit quand une recherche n'en consulte qu'une partie
+    # (ticket 35cfae90 : les relations d'un objet) ; sinon tous les documents des
+    # `index_types`.
+    index_snapshot: IndexSnapshot | None = None
     # Le préfixe des fichiers dont la liste lit les faits dans l'index (ticket
     # 4618ee38) : `sources/` pour les schémas raw, assets, extensions, points d'entrée ;
     # ou plusieurs préfixes (ticket 3ad04bfc : un modèle lit ses règles ailleurs).
@@ -217,6 +223,9 @@ class DocumentType:
     list_view: (
         Callable[[Snapshot | None, Path | None, list[Item], KindRights], list[Item]] | None
     ) = None
+    # Le décompte ajouté à la réponse de list_documents (ticket 59ccd341 : le voisinage d'un
+    # objet de la cartographie) ; None : la réponse n'a que la page et son total.
+    list_tally: ListTally | None = None
 
     def kind_action(self, action: str) -> str:
         return (self.kind_actions or {}).get(action, action)
@@ -759,7 +768,17 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         lister=lists.carto_objects,
         index_lister=lists.carto_objects_indexed,
         index_types=("carto_type", "carto_objet"),
-        list_filters=(lists.NATURE, lists.ARCHIMATE, lists.SOURCE, lists.CIBLE),
+        index_snapshot=lists.carto_objects_snapshot,
+        list_filters=(
+            lists.NATURE,
+            lists.ARCHIMATE,
+            lists.SOURCE,
+            lists.CIBLE,
+            lists.VOISIN_DE,
+            lists.PROFONDEUR,
+            lists.VOISIN_TYPE,
+        ),
+        list_tally=lists.neighbourhood_tally,
         identity_paths=("$.cle", "$.type"),
         frozen=("$.source", "$.cible"),
         typed_by="type",
@@ -1146,8 +1165,8 @@ DOCUMENT_TYPES = (
         validation=(_READABLE,),
         description=(
             "A relation profile: naming conventions that give the virtual relations of SQL "
-            "sources without declared foreign keys (e.g. ACCOUNT_HK points to "
-            "ACCOUNT_HUB.ACCOUNT_HK). The profile provided by Ossie ('Data Vault 2.0') is "
+            "sources without declared foreign keys (e.g. CUSTOMER_HK points to "
+            "CUSTOMER_HUB.CUSTOMER_HK). The profile provided by Ossie ('Data Vault 2.0') is "
             "listed too: writing its id customizes it, deleting the customization restores it."
         ),
         label="profil de relations",

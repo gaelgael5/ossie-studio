@@ -23,7 +23,7 @@ Seuls les référentiels visés sont lus, chacun une fois par écriture (`Target
 condition d'arrêt du ticket, jamais tous les référentiels à chaque écriture.
 
 « Déjà là » se juge par la clé de la valeur et le chemin du champ **sans les rangs**
-(« Contracts[] > Type ») : retirer un contrat de la liste décale les rangs des suivants,
+(« Subscriptions[] > Plan ») : retirer un contrat de la liste décale les rangs des suivants,
 qui ne deviennent pas « nouveaux » pour autant.
 """
 
@@ -228,8 +228,8 @@ class Occurrence:
     index: int  # rang de la valeur dans la liste
     key: tuple[Any, ...] | None
     label: str  # clé lisible de la valeur (« C01 »)
-    field: str  # chemin dans la valeur (« Contracts[2] > Type »)
-    schema_path: str  # même chemin sans les rangs (« Contracts[] > Type »)
+    field: str  # chemin dans la valeur (« Subscriptions[2] > Plan »)
+    schema_path: str  # même chemin sans les rangs (« Subscriptions[] > Plan »)
     target: str
     value: Any
 

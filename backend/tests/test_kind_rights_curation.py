@@ -86,7 +86,7 @@ def test_nettoyage_des_genres_non_types() -> None:
         DATASET: [],
     }
     for bad in (
-        {"dataset:colis": [UPDATE]},  # genre non typé avec un type
+        {"dataset:article": [UPDATE]},  # genre non typé avec un type
         {"diagramme": [CREATE]},  # genre typé sans type
         {DOMAIN: ["view"]},  # pas de « voir » sur ces genres
         {DATASET: [REVIEW]},  # relire : seulement sur les assets
@@ -99,12 +99,12 @@ def test_nettoyage_des_genres_non_types() -> None:
 
 
 def _domain_files(tmp: Path) -> dict[str, str | None]:
-    """Un domaine « logistique » avec un dataset manuel « Colis », écrit par la brique des
+    """Un domaine « catalogue » avec un dataset manuel « Article », écrit par la brique des
     domaines puis poussé sur la forge (visible de tout brouillon)."""
     root = tmp / "domaine-forge"
-    domain = Domain(name="logistique")
+    domain = Domain(name="catalogue")
     save_manual_dataset(
-        domain, DatasetInput("Colis", consultable=False, fields=[FieldInput("etape")])
+        domain, DatasetInput("Article", consultable=False, fields=[FieldInput("note")])
     )
     write_domain(root, domain)
     return {
@@ -133,17 +133,17 @@ async def test_critere_2_modifier_dataset_seulement(app: FastAPI, space: ApiSpac
     await _member(app, "ada@example.org", (CUR_READ, {DATASET: [UPDATE]}))
     async with _as(app, "ada@example.org") as ada:
         renamed = await ada.put(
-            _domains(space, "/logistique/datasets/Colis"),
-            json={"name": "Paquet", "consultable": False, "fields": [{"name": "etape"}]},
+            _domains(space, "/catalogue/datasets/Article"),
+            json={"name": "Produit", "consultable": False, "fields": [{"name": "note"}]},
         )
         assert renamed.status_code == 200, renamed.text
         created = await ada.post(
-            _domains(space, "/logistique/datasets"),
-            json={"name": "Suivi", "consultable": False, "fields": [{"name": "x"}]},
+            _domains(space, "/catalogue/datasets"),
+            json={"name": "Avis", "consultable": False, "fields": [{"name": "x"}]},
         )
         assert (created.status_code, created.json()["error"]) == (403, "kind_forbidden")
         assert created.json()["error_args"] == {"kind": DATASET, "action": CREATE}
-        deleted = await ada.delete(_domains(space, "/logistique/datasets/Paquet"))
+        deleted = await ada.delete(_domains(space, "/catalogue/datasets/Produit"))
         assert (deleted.status_code, deleted.json()["error"]) == (403, "kind_forbidden")
         # Domaine : aucun réglage, le repli `curation:write` manque → le refus d'avant.
         domain = await ada.post(_domains(space), json={"name": "ventes"})
@@ -173,7 +173,7 @@ async def test_regrouper_dans_un_nouveau_domaine_sans_droit_domaine(
         # Dans un domaine existant, le contrôle du domaine ne joue pas : l'asset inconnu
         # est refusé plus loin (404), pas par les droits.
         existing = await bob.post(
-            _domains(space, "/logistique/assets"),
+            _domains(space, "/catalogue/assets"),
             json={"assets": [{"source": "s", "path": "a.json"}]},
         )
         assert existing.status_code == 404, existing.text
@@ -218,7 +218,7 @@ async def test_critere_5_union_de_deux_equipes(app: FastAPI, space: ApiSpace) ->
         (CUR_READ, {DATASET: [DELETE]}),
     )
     async with _as(app, "eve@example.org") as eve:
-        deleted = await eve.delete(_domains(space, "/logistique/datasets/Colis"))
+        deleted = await eve.delete(_domains(space, "/catalogue/datasets/Article"))
         assert deleted.status_code == 204, deleted.text
 
 

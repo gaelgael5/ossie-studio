@@ -243,7 +243,8 @@ export function pickCompanion(
 
 /** Le choix imposé par la règle (ticket ecde63ad) reste-t-il à enregistrer ? Pas s'il l'est
  * déjà ; pas non plus pour Copilot sans choix enregistré quand rien n'a changé : c'était déjà
- * le moteur du volet, et l'enregistrer viderait sa conversation pour rien. */
+ * le moteur du volet, et l'enregistrer viderait sa conversation pour rien. Copilot imposé :
+ * le moteur l'est, pas son modèle — celui que la personne a choisi reste (ticket 6f84fe9f). */
 export function imposedToSave(engine: CompanionEngineChoice | null): CompanionEngineChoiceInput | null {
   const imposed = engine?.imposed
   if (!engine || !imposed) return null
@@ -252,7 +253,7 @@ export function imposedToSave(engine: CompanionEngineChoice | null): CompanionEn
     choice !== null &&
     choice.companion_id === imposed.companion_id &&
     choice.connection_id === imposed.connection_id &&
-    choice.model === imposed.model
+    (imposed.connection_id === null || choice.model === imposed.model)
   if (engine.valid && same) return null
   if (choice === null && imposed.connection_id === null && !engine.stale) return null
   return imposed.connection_id === null

@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import unicodedata
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +55,7 @@ from ossie_studio.mcp_surface.document_type_base import (
     ListFilter,
     ListQuery,
     Location,
+    list_facts,
 )
 from ossie_studio.mcp_surface.document_types import DocumentType, get_document_type
 from ossie_studio.mcp_surface.raw_documents import RawReader
@@ -440,25 +442,40 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
         else None
     )
 
-    def page_of(items: list[Item], root: Path | None, hidden: set[str]) -> dict[str, Any]:
+    def page_of(
+        items: list[Item], root: Path | None, hidden: set[str], facts: Mapping[str, Any]
+    ) -> dict[str, Any]:
         matching = [
             i
             for i in items
             if _matches(i, args.identity, needle) and i.identity.get("referentiel") not in hidden
         ]
         page = matching[args.offset : args.offset + args.limit]
+        # Décompte du type de document (ticket 59ccd341) : sur tous les éléments retenus.
+        tally = doc_type.list_tally(query, matching, facts) if doc_type.list_tally else {}
         return {
             "total": len(matching),
             "has_more": args.offset + len(page) < len(matching),
             "documents": [_listed(doc_type, bv, root, item) for item in page],
+            **tally,
         }
 
     if doc_type.index_lister is not None:
         # La recherche passe par l'index (ticket 06171fd3) : sans parcourir le dépôt.
         index_lister = doc_type.index_lister
         key = await bv.indexed_view()
-        snap = await search.snapshot(
-            ctx.conn, key, doc_type.index_types, facts_prefix=doc_type.index_facts
+        # Une recherche qui n'en consulte qu'une partie ne lit qu'elle (ticket 35cfae90).
+        part = (
+            await doc_type.index_snapshot(ctx.conn, key, query)
+            if doc_type.index_snapshot is not None
+            else None
+        )
+        snap = (
+            part
+            if part is not None
+            else await search.snapshot(
+                ctx.conn, key, doc_type.index_types, facts_prefix=doc_type.index_facts
+            )
         )
         if doc_type.index_raw:
             # Raw en base, par espace (ticket 69c297b7) : plus dans le dépôt.
@@ -472,10 +489,12 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
             items = index_lister(snap, query)
         except DOMAIN_ERRORS as exc:
             raise document_error(exc, doc_type.standard) from None
+        facts = list_facts(items)
         if list_view is not None and rights is not None:
             items = list_view(snap, None, items, rights)
         hidden = internal.internal_names_indexed(snap.files) if guard else set()
-        return {"view": bv.view, "document_type": doc_type.name, **page_of(items, None, hidden)}
+        listed = page_of(items, None, hidden, facts)
+        return {"view": bv.view, "document_type": doc_type.name, **listed}
 
     # Sans liste par l'index, celle des fichiers : tout type en a l'une ou l'autre (un
     # type qui lit raw n'a que celle de l'index, raw vivant en base).
@@ -487,9 +506,10 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
             items = lister(root, query)
         except DOMAIN_ERRORS as exc:
             raise document_error(exc, doc_type.standard) from None
+        facts = list_facts(items)
         if list_view is not None and rights is not None:
             items = list_view(None, root, items, rights)
-        return page_of(items, root, internal.internal_names(root) if guard else set())
+        return page_of(items, root, internal.internal_names(root) if guard else set(), facts)
 
     found = await bv.read(read, offload=_heavy(doc_type))
     return {"view": bv.view, "document_type": doc_type.name, **found}

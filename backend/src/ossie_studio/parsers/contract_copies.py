@@ -76,8 +76,8 @@ def copy_names(sources: Iterable[str], *, kind: CopyKind = OPENAPI_COPIES) -> di
     """Contrat d'origine → chemin de sa copie sous `contracts/`.
 
     Un seul contrat de ce format dans le dossier : exactement le nom en dur (p. ex.
-    `contrat.full.openapi.yaml`). Plusieurs (cas réel : `api/OAS/send-event` porte
-    les contrats AMS et PSSA) : `<radical>.<nom en dur>`, pour que chacun ait sa
+    `contrat.full.openapi.yaml`). Plusieurs (par exemple `api/events` porte
+    deux contrats) : `<radical>.<nom en dur>`, pour que chacun ait sa
     copie sans perdre le suffixe qui le signale."""
     by_folder: dict[str, list[str]] = {}
     for source in sorted(set(sources)):

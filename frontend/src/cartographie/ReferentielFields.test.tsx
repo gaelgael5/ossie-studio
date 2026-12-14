@@ -21,12 +21,12 @@ const CHOICES: CartoLinkChoices = {
       ],
     },
     {
-      referentiel: 'sites',
-      proprietes: { site_pays: 'pays', site: 'site' },
-      properties: ['site_pays', 'site'],
+      referentiel: 'succursales',
+      proprietes: { succursale_pays: 'pays', succursale: 'succursale' },
+      properties: ['succursale_pays', 'succursale'],
       readable: true,
       truncated: false,
-      choices: [{ value: { site_pays: 'FR', site: 'LYON' }, label: 'FR+LYON', hint: '' }],
+      choices: [{ value: { succursale_pays: 'FR', succursale: 'LILLE' }, label: 'FR+LILLE', hint: '' }],
     },
   ],
 }
@@ -43,7 +43,7 @@ function setup(values: Props, detailLinks: CartoObjectReferentielLink[] = [], sa
 
 describe('Fiche d’un objet — valeurs des référentiels (ticket 43478978)', () => {
   it('les propriétés liées sortent de la liste générale', () => {
-    expect([...linkedProperties(CHOICES)]).toEqual(['pays', 'site_pays', 'site'])
+    expect([...linkedProperties(CHOICES)]).toEqual(['pays', 'succursale_pays', 'succursale'])
   })
 
   it('choisir une valeur ; une clé composée se remplit d’un coup', async () => {
@@ -51,8 +51,8 @@ describe('Fiche d’un objet — valeurs des référentiels (ticket 43478978)', 
     const user = userEvent.setup()
     await user.selectOptions(screen.getByRole('combobox', { name: 'pays' }), 'FR — France')
     expect(onChange).toHaveBeenLastCalledWith({ nom: 'x', pays: 'FR' })
-    await user.selectOptions(screen.getByRole('combobox', { name: 'site_pays + site' }), 'FR+LYON')
-    expect(onChange).toHaveBeenLastCalledWith({ nom: 'x', site_pays: 'FR', site: 'LYON' })
+    await user.selectOptions(screen.getByRole('combobox', { name: 'succursale_pays + succursale' }), 'FR+LILLE')
+    expect(onChange).toHaveBeenLastCalledWith({ nom: 'x', succursale_pays: 'FR', succursale: 'LILLE' })
   })
 
   it('valeur enregistrée présente : état et lien vers le référentiel', () => {

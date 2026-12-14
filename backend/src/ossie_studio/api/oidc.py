@@ -70,7 +70,7 @@ class ConnectorCreate(BaseModel):
     client_id: str = ""
     client_secret_slug: str = ""
     scopes: str = DEFAULT_SCOPES
-    # Orientation à la connexion (ticket 145b1414), saisie libre : « @pickup-services.com ».
+    # Orientation à la connexion (ticket 145b1414), saisie libre : « @example.com ».
     email_domains: str = ""
     login_prompt: str = ""
 

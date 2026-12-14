@@ -36,17 +36,27 @@ from ossie_studio.parsers.base import (
     matches_globs,
 )
 from ossie_studio.parsers.conventions import (
-    SchemaReadError,
     dump_schema,
-    load_schema,
     schema_file,
 )
 from ossie_studio.parsers.enum_members import ENUM_MEMBERS_KEY, enum_member, literal_value
 from ossie_studio.parsers.py_entrypoints import (
-    Decorator,
+    FASTAPI,
+    FLASK,
+    Call,
+    Expr,
     Router,
+    Scope,
     entry_points,
     router_from_call,
+)
+from ossie_studio.parsers.py_http import Function, Param, http_contract
+from ossie_studio.parsers.source_constants import (
+    NO_CONSTANTS,
+    Constants,
+    ConstantsRun,
+    constants_index,
+    load_index,
 )
 from ossie_studio.parsers.treesitter import grammar_version, node_text
 from ossie_studio.parsers.treesitter import parse as ts_parse
@@ -54,7 +64,13 @@ from ossie_studio.parsers.treesitter import parse as ts_parse
 _GLOBS = ["**/*.py"]
 # Fonctions publiques de module et points d'entrée, par fichier (rangés par le socle).
 FUNCTIONS_INDEX = "functions-python.yaml"
-_FUNCTIONS_VERSION = 1
+# 2 : provenance, réponses, autorisation et tags des points d'entrée HTTP (ticket
+# 4adb0ec3) — tout est relu une fois. 3 : `Depends(…)` en dépendances non interprétées.
+_FUNCTIONS_VERSION = 3
+# Constantes et énumérations de la source, et les noms que chaque fichier emploie :
+# quand une constante change, les fichiers qui la nomment sont relus.
+CONSTANTS_INDEX = "constants-python.yaml"
+_CONSTANTS_VERSION = 1
 _STATIC_DECORATORS = frozenset({"staticmethod", "classmethod"})
 _ACCESSOR_DECORATORS = frozenset({"property", "cached_property", "setter", "deleter"})
 _SLUG = re.compile(r"[^a-zA-Z0-9]+")
@@ -69,6 +85,8 @@ _PRIMITIVES: dict[str, dict[str, Any]] = {
     "Decimal": {"type": "number"},
     "complex": {"type": "string"},
     "UUID": {"type": "string", "format": "uuid"},
+    # Fichier envoyé à une route FastAPI (ticket 4adb0ec3).
+    "UploadFile": {"type": "string", "format": "binary"},
     "datetime": {"type": "string", "format": "date-time"},
     "date": {"type": "string", "format": "date"},
     "time": {"type": "string", "format": "time"},
@@ -196,6 +214,8 @@ class _Param:
     type_text: str
     type_ref: _TypeRef
     optional: bool
+    default: Expr | None = None  # valeur par défaut telle qu'écrite
+    metadata: tuple[Expr, ...] = ()  # arguments d'`Annotated[T, …]`
 
 
 @dataclass
@@ -213,6 +233,8 @@ class _Func:
     line: int
     entry: dict[str, Any] | None = None
     file: str = ""
+    calls: list[Call] = field(default_factory=list)
+    bindings: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 # --- Navigation de l'arbre ---------------------------------------------------
@@ -453,12 +475,29 @@ def _type_text(src: bytes, node: Node | None) -> str:
     return re.sub(r"\s+", " ", _text(src, node)).strip().strip("\"'")
 
 
+def _annotated(src: bytes, node: Node | None) -> tuple[Node | None, list[Node]]:
+    """`Annotated[T, m1, m2]` → (T, [m1, m2]) ; tout autre type → (lui-même, [])."""
+    inner = node
+    while inner is not None and inner.type == "type" and inner.named_children:
+        inner = inner.named_children[0]
+    if inner is None or inner.type not in ("subscript", "generic_type"):
+        return node, []
+    base, args = _generic_parts(inner)
+    if base is None or base.type not in ("identifier", "attribute") or not args:
+        return node, []
+    if _base_name(src, base) not in _ANNOTATED:
+        return node, []
+    return args[0], [a for a in args[1:] if a.type != "comment"]
+
+
 def _params(src: bytes, node: Node | None, *, skip_first: bool) -> list[_Param]:
-    """Les paramètres (sans `self` / `cls` pour une méthode)."""
+    """Les paramètres (sans `self` / `cls` pour une méthode). Le type d'un
+    `Annotated[T, …]` est `T` ; ses autres arguments sont gardés (`metadata`)."""
     params: list[_Param] = []
     first = True
     for param in node.named_children if node is not None else []:
         type_node: Node | None = None
+        default: Node | None = None
         optional = False
         if param.type == "identifier":
             name = _text(src, param)
@@ -469,6 +508,7 @@ def _params(src: bytes, node: Node | None, *, skip_first: bool) -> list[_Param]:
         elif param.type in ("default_parameter", "typed_default_parameter"):
             name = _text(src, param.child_by_field_name("name"))
             type_node = param.child_by_field_name("type")
+            default = param.child_by_field_name("value")
             optional = True
         elif param.type in ("list_splat_pattern", "dictionary_splat_pattern"):
             name = _text(src, param)
@@ -479,36 +519,127 @@ def _params(src: bytes, node: Node | None, *, skip_first: bool) -> list[_Param]:
             first = False
             continue
         first = False
-        params.append(_Param(name, _type_text(src, type_node), _type_ref(src, type_node), optional))
+        type_node, metadata = _annotated(src, type_node)
+        params.append(
+            _Param(
+                name,
+                _type_text(src, type_node),
+                _type_ref(src, type_node),
+                optional,
+                _expr(src, default) if default is not None else None,
+                tuple(_expr(src, m) for m in metadata),
+            )
+        )
     return params
 
 
-def _parse_decorator(src: bytes, node: Node) -> Decorator:
-    """`@objet.attribut(…)` / `@nom(…)` / `@nom`, arguments tels qu'écrits."""
-    expr = node.named_children[0] if node.named_children else None
-    call_args = None
-    if expr is not None and expr.type == "call":
-        call_args = expr.child_by_field_name("arguments")
-        expr = expr.child_by_field_name("function")
-    target, name = "", _text(src, expr)
-    if expr is not None and expr.type == "attribute":
-        target = _text(src, expr.child_by_field_name("object"))
-        name = _text(src, expr.child_by_field_name("attribute"))
-    positional: list[str] = []
-    named: dict[str, str] = {}
-    for arg in call_args.named_children if call_args is not None else []:
+# --- Expressions lues sans exécuter le code (arguments, valeurs par défaut) ----------
+
+
+def _string_value(src: bytes, node: Node) -> str | None:
+    """Le texte d'une chaîne littérale ; None pour une f-string (interpolée)."""
+    parts: list[str] = []
+    for child in node.named_children:
+        if child.type == "interpolation":
+            return None
+        if child.type in ("string_content", "escape_sequence"):
+            parts.append(_text(src, child))
+    return "".join(parts)
+
+
+def _type_schema(src: bytes, node: Node) -> dict[str, Any]:
+    return _ref_schema(_type_ref(src, node), known={})[0]
+
+
+def _expr(src: bytes, node: Node) -> Expr:
+    """Une expression telle qu'écrite (voir `py_entrypoints.Expr`)."""
+    text = _text(src, node)
+    kind = node.type
+    if kind in ("type", "parenthesized_expression") and len(node.named_children) == 1:
+        return _expr(src, node.named_children[0])
+    if kind == "string":
+        value = _string_value(src, node)
+        return Expr("text", text, value=value) if value is not None else Expr("other", text)
+    if kind == "concatenated_string":
+        return Expr("concat", text, items=tuple(_expr(src, c) for c in node.named_children))
+    if kind == "binary_operator":
+        operator = _text(src, node.child_by_field_name("operator"))
+        if operator == "+":
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            items: list[Expr] = []
+            for side in (left, right):
+                if side is None:
+                    continue
+                part = _expr(src, side)
+                items += list(part.items) if part.kind == "concat" else [part]
+            return Expr("concat", text, items=tuple(items))
+        if operator == "|":
+            return Expr("other", text, schema=_type_schema(src, node))
+        return Expr("other", text)
+    if kind == "integer":
+        try:
+            return Expr("number", text, value=int(text.replace("_", ""), 0))
+        except ValueError:
+            return Expr("other", text)
+    if kind in ("true", "false"):
+        return Expr("bool", text, value=kind == "true")
+    if kind == "none":
+        return Expr("none", text)
+    if kind == "ellipsis":
+        return Expr("ellipsis", text)
+    if kind in ("identifier", "attribute"):
+        return Expr("name", text, schema=_type_schema(src, node))
+    if kind in ("subscript", "generic_type"):
+        return Expr("other", text, schema=_type_schema(src, node))
+    if kind in ("list", "tuple", "set"):
+        items = [_expr(src, c) for c in node.named_children if c.type != "comment"]
+        return Expr("list", text, items=tuple(items))
+    if kind == "dictionary":
+        pairs: list[tuple[Expr, Expr]] = []
+        for pair in node.named_children:
+            key_node = pair.child_by_field_name("key")
+            value_node = pair.child_by_field_name("value")
+            if pair.type == "pair" and key_node is not None and value_node is not None:
+                pairs.append((_expr(src, key_node), _expr(src, value_node)))
+        return Expr("dict", text, pairs=tuple(pairs))
+    if kind == "call":
+        return Expr("call", text, call=_call(src, node))
+    return Expr("other", text)
+
+
+def _call(src: bytes, node: Node) -> Call:
+    """`objet.attribut(…)`, `nom(…)` ou, pour un décorateur sans parenthèses, `nom`."""
+    text = re.sub(r"\s+", " ", _text(src, node)).strip()
+    function = node
+    arguments: Node | None = None
+    if node.type == "call":
+        arguments = node.child_by_field_name("arguments")
+        function = node.child_by_field_name("function") or node
+    target, name = "", _text(src, function)
+    if function.type == "attribute":
+        target = _text(src, function.child_by_field_name("object"))
+        name = _text(src, function.child_by_field_name("attribute"))
+    positional: list[Expr] = []
+    named: dict[str, Expr] = {}
+    for arg in arguments.named_children if arguments is not None else []:
         if arg.type == "keyword_argument":
-            named[_text(src, arg.child_by_field_name("name"))] = _text(
-                src, arg.child_by_field_name("value")
-            )
-        elif arg.type != "comment":
-            positional.append(_text(src, arg))
-    return Decorator(target, name, tuple(positional), named)
+            key, value = arg.child_by_field_name("name"), arg.child_by_field_name("value")
+            if key is not None and value is not None:
+                named[_text(src, key)] = _expr(src, value)
+        elif arg.type not in ("comment", "list_splat", "dictionary_splat"):
+            positional.append(_expr(src, arg))
+    return Call(target, name, tuple(positional), named, text)
 
 
-def _definitions(src: bytes, body: Node | None) -> list[tuple[Node, list[Decorator]]]:
+def _parse_decorator(src: bytes, node: Node) -> Call:
+    """`@objet.attribut(…)` / `@nom(…)` / `@nom`, arguments lus en expressions."""
+    expr = node.named_children[0] if node.named_children else None
+    return _call(src, expr) if expr is not None else Call("", "")
+
+
+def _definitions(src: bytes, body: Node | None) -> list[tuple[Node, list[Call]]]:
     """Les `def` d'un bloc, avec leurs décorateurs."""
-    out: list[tuple[Node, list[Decorator]]] = []
+    out: list[tuple[Node, list[Call]]] = []
     for child in body.named_children if body is not None else []:
         if child.type == "function_definition":
             out.append((child, []))
@@ -522,7 +653,7 @@ def _definitions(src: bytes, body: Node | None) -> list[tuple[Node, list[Decorat
     return out
 
 
-def _func(src: bytes, node: Node, decorators: list[Decorator], *, method: bool) -> _Func:
+def _func(src: bytes, node: Node, decorators: list[Call], *, method: bool) -> _Func:
     names = {d.name for d in decorators if not d.target}
     static = method and bool(names & _STATIC_DECORATORS)
     returns = node.child_by_field_name("return_type")
@@ -542,6 +673,7 @@ def _func(src: bytes, node: Node, decorators: list[Decorator], *, method: bool) 
         doc=_docstring(src, node.child_by_field_name("body")),
         decorators=[f"{d.target}.{d.name}" if d.target else d.name for d in decorators],
         line=(name_node or node).start_point[0] + 1,
+        calls=list(decorators),
     )
 
 
@@ -556,51 +688,137 @@ def _methods(src: bytes, body: Node | None) -> list[_Func]:
     return methods
 
 
-def _routers(src: bytes, root: Node) -> dict[str, Router]:
-    """Les applications et routeurs créés au niveau du module (`router = APIRouter(…)`)."""
-    found: dict[str, Router] = {}
+def _module_assignments(root: Node) -> list[tuple[Node, Node]]:
+    """Les affectations simples de niveau module (`NOM = valeur`, `NOM: T = valeur`)."""
+    out: list[tuple[Node, Node]] = []
     for stmt in root.named_children:
         is_expr = stmt.type == "expression_statement" and bool(stmt.named_children)
         assign = stmt.named_children[0] if is_expr else None
         if assign is None or assign.type != "assignment":
             continue
         left, right = assign.child_by_field_name("left"), assign.child_by_field_name("right")
-        if left is None or left.type != "identifier" or right is None or right.type != "call":
+        if left is not None and left.type == "identifier" and right is not None:
+            out.append((left, right))
+    return out
+
+
+def _routers(src: bytes, root: Node, scope: Scope) -> dict[str, Router]:
+    """Les applications et routeurs créés au niveau du module (`router = APIRouter(…)`)."""
+    found: dict[str, Router] = {}
+    for left, right in _module_assignments(root):
+        if right.type != "call":
             continue
-        factory = _text(src, right.child_by_field_name("function")).rsplit(".", 1)[-1]
-        args = right.child_by_field_name("arguments")
-        named = {
-            _text(src, a.child_by_field_name("name")): _text(src, a.child_by_field_name("value"))
-            for a in (args.named_children if args is not None else [])
-            if a.type == "keyword_argument"
-        }
-        router = router_from_call(factory, named)
+        call = _call(src, right)
+        router = router_from_call(Call("", call.name, call.positional, call.named), scope)
         if router is not None:
             found[_text(src, left)] = router
     return found
 
 
-def file_functions(path: str, raw: bytes) -> list[dict[str, Any]]:
+_FRAMEWORK_IMPORT = re.compile(r"^(fastapi|flask)\b")
+
+
+def _framework_hint(src: bytes, root: Node) -> str | None:
+    """Le cadre importé par le fichier (`from fastapi import …`, `import flask`) : il
+    départage un routeur qui n'est pas créé dans le fichier."""
+    found: set[str] = set()
+    for stmt in root.named_children:
+        if stmt.type == "import_from_statement":
+            module = stmt.child_by_field_name("module_name")
+            names = [_text(src, module)] if module is not None else []
+        elif stmt.type == "import_statement":
+            names = [_text(src, c) for c in stmt.named_children]
+        else:
+            continue
+        for text in names:
+            match = _FRAMEWORK_IMPORT.match(text)
+            if match:
+                found.add(match.group(1))
+    return found.pop() if len(found) == 1 else None
+
+
+def _framework(decorator: Call, router: Router | None, hint: str | None) -> str:
+    if router is not None and router.framework is not None:
+        return router.framework
+    if hint is not None:
+        return hint
+    return FLASK if decorator.name == "route" else FASTAPI
+
+
+def _function_view(fn: _Func) -> Function:
+    """Ce que le contrat HTTP lit d'une fonction."""
+    params: list[Param] = []
+    for param in fn.params:
+        ref = param.type_ref
+        if ref.kind == "array" and ref.inner is not None:
+            names: tuple[str, ...] = (ref.inner.name,)
+        elif ref.kind == "union":
+            names = tuple(o.name if o.kind == "named" else "" for o in ref.options)
+        else:
+            names = (ref.name,) if ref.kind == "named" else ()
+        params.append(
+            Param(param.name, ref.kind, names, param.type_text, param.default, param.metadata)
+        )
+    result = fn.result
+    return Function(
+        params=tuple(params),
+        decorators=tuple(fn.calls),
+        returns_text=fn.returns_text,
+        returns_name=result.name if result is not None and result.kind == "named" else "",
+        returns_schema=_ref_schema(result, known={})[0] if result is not None else None,
+    )
+
+
+def file_functions(
+    path: str, raw: bytes, constants: Constants = NO_CONSTANTS
+) -> list[dict[str, Any]]:
     """Les fonctions publiques de niveau module et les points d'entrée d'un fichier,
-    au format de raw (une entrée par verbe pour une route à plusieurs verbes)."""
+    au format de raw (une entrée par verbe pour une route à plusieurs verbes). Un point
+    d'entrée HTTP porte sa provenance, ses réponses, son autorisation et ses tags
+    (`py_http`, ticket 4adb0ec3), lus avec les constantes de la source."""
     root = ts_parse("python", raw).root_node
-    routers = _routers(raw, root)
+    scope = Scope(constants, _module_of(path))
+    routers = _routers(raw, root, scope)
+    hint = _framework_hint(raw, root)
     out: list[dict[str, Any]] = []
     for node, decorators in _definitions(raw, root):
         fn = _func(raw, node, decorators, method=False)
         fn.file = path
-        points = [p for d in decorators for p in entry_points(d, routers)]
+        view = _function_view(fn)
+        points: list[tuple[dict[str, Any], dict[str, dict[str, Any]]]] = []
+        for decorator in decorators:
+            found = entry_points(decorator, routers, scope)
+            if not found or found[0].get("kind") != "http":
+                points += [(p, {}) for p in found]
+                continue
+            router = routers.get(decorator.target)
+            contract = http_contract(
+                decorator,
+                router,
+                view,
+                framework=_framework(decorator, router, hint),
+                route=found[0].get("route"),
+                scope=scope,
+            )
+            points += [({**p, **contract.entry}, contract.bindings) for p in found]
         if not points and fn.name.startswith("_"):
             continue
         # Tâche Celery liée (`bind=True`) : le premier paramètre est la tâche elle-même.
         bound = any(
-            d.name in ("task", "shared_task") and d.named.get("bind") == "True" for d in decorators
+            d.name in ("task", "shared_task")
+            and (b := d.named.get("bind")) is not None
+            and b.kind == "bool"
+            and b.value is True
+            for d in decorators
         )
         if bound:
             fn.params = fn.params[1:]
-        targets: list[dict[str, Any] | None] = list(points) or [None]
-        for point in targets:
+        targets: list[tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]] = list(points) or [
+            (None, {})
+        ]
+        for point, bindings in targets:
             fn.entry = point
+            fn.bindings = bindings
             out.append(_function_entry(fn, known={}))
     return out
 
@@ -618,7 +836,12 @@ def _function_entry(fn: _Func, *, known: dict[str, str]) -> dict[str, Any]:
             if param.type_text:
                 item["type"] = param.type_text
                 item["schema"] = _ref_schema(param.type_ref, known=known)[0]
-            if param.optional:
+            binding = fn.bindings.get(param.name, {})
+            item.update(binding)
+            # Paramètre HTTP : facultatif exactement quand l'appelant peut l'omettre
+            # (`= Query(...)` a une valeur par défaut en Python, mais il est exigé).
+            http = binding.get("in") not in (None, "none")
+            if not binding.get("required") if http else param.optional:
                 item["optional"] = True
             entry["parameters"].append(item)
     if fn.result is not None:
@@ -637,26 +860,136 @@ def _function_entry(fn: _Func, *, known: dict[str, str]) -> dict[str, Any]:
     return entry
 
 
-def _functions_index(
+# --- Constantes de la source (index `constants-python.yaml`) --------------------------------
+
+
+def _constant_value(src: bytes, node: Node) -> str | int | None:
+    """La valeur d'une constante littérale (texte, nombre, textes juxtaposés)."""
+    value = Scope().value(_expr(src, node))
+    return None if isinstance(value, bool) else value
+
+
+def _class_constants(
+    src: bytes, node: Node, prefix: str, constants: dict[str, str | int], enums: list[str]
+) -> None:
+    """Les attributs littéraux d'une classe (`ADMIN = "admin"`, membres d'énumération),
+    et ceux de ses classes internes."""
+    name = _text(src, node.child_by_field_name("name"))
+    qualified = f"{prefix}.{name}" if prefix else name
+    bases, _ = _bases_and_total(src, node.child_by_field_name("superclasses"))
+    if set(bases) & _ENUM_BASES:
+        enums.append(qualified)
+    body = node.child_by_field_name("body")
+    for stmt in body.named_children if body is not None else []:
+        inner = stmt
+        if stmt.type == "decorated_definition":
+            inner = stmt.child_by_field_name("definition") or stmt
+        if inner.type == "class_definition":
+            _class_constants(src, inner, qualified, constants, enums)
+            continue
+        assign = stmt.named_children[0] if stmt.type == "expression_statement" else None
+        if assign is None or assign.type != "assignment":
+            continue
+        left, right = assign.child_by_field_name("left"), assign.child_by_field_name("right")
+        if left is not None and left.type == "identifier" and right is not None:
+            value = _constant_value(src, right)
+            if value is not None:
+                constants[f"{qualified}.{_text(src, left)}"] = value
+
+
+def _uses(src: bytes, root: Node) -> set[str]:
+    """Les noms qu'un fichier emploie là où une constante ou une énumération change ce
+    qu'on lit : décorateurs, paramètres des fonctions, appels de niveau module
+    (`APIRouter(prefix=…)`). Un nom pointé compte par chacun de ses segments."""
+    found: set[str] = set()
+
+    def collect(node: Node) -> None:
+        if node.type == "identifier":
+            found.add(_text(src, node))
+        for child in node.named_children:
+            collect(child)
+
+    def walk(node: Node) -> None:
+        if node.type in ("decorator", "parameters"):
+            collect(node)
+            return
+        for child in node.named_children:
+            walk(child)
+
+    walk(root)
+    for _left, right in _module_assignments(root):
+        if right.type == "call":
+            collect(right)
+    return found
+
+
+def _file_constants(path: str, src: bytes) -> dict[str, Any]:
+    """L'entrée d'un fichier dans l'index des constantes."""
+    root = ts_parse("python", src).root_node
+    module = _module_of(path)
+    constants: dict[str, str | int] = {}
+    enums: list[str] = []
+    for left, right in _module_assignments(root):
+        value = _constant_value(src, right)
+        if value is not None:
+            constants[f"{module}.{_text(src, left)}" if module else _text(src, left)] = value
+    for stmt in root.named_children:
+        inner = stmt
+        if stmt.type == "decorated_definition":
+            inner = stmt.child_by_field_name("definition") or stmt
+        if inner.type == "class_definition":
+            _class_constants(src, inner, module, constants, enums)
+    entry: dict[str, Any] = {}
+    if constants:
+        entry["constants"] = constants
+    if enums:
+        entry["enums"] = sorted(enums)
+    uses = sorted(_uses(src, root))
+    if uses:
+        entry["uses"] = uses
+    return entry
+
+
+def _constants_index(
     previous_text: str | None, files: dict[str, bytes], crcs: dict[str, str], force: bool
+) -> ConstantsRun:
+    """L'index `constants-python.yaml` (voir `source_constants.constants_index`)."""
+    return constants_index(
+        previous_text,
+        files,
+        crcs,
+        force,
+        language="python",
+        version=_CONSTANTS_VERSION,
+        read=_file_constants,
+    )
+
+
+def _functions_index(
+    previous_text: str | None,
+    files: dict[str, bytes],
+    crcs: dict[str, str],
+    force: bool,
+    *,
+    table: Constants = NO_CONSTANTS,
+    stale: set[str] | frozenset[str] = frozenset(),
 ) -> str:
     """L'index `functions-python.yaml` : par fichier, son empreinte et ses
-    fonctions. Un fichier inchangé reprend son entrée."""
-    previous: dict[str, Any] = {}
-    if previous_text:
-        try:
-            data = load_schema(previous_text)
-        except SchemaReadError:
-            data = None
-        if isinstance(data, dict) and data.get("version") == _FUNCTIONS_VERSION:
-            previous = data.get("files") or {}
+    fonctions. Un fichier inchangé reprend son entrée, sauf s'il emploie une constante
+    qui a changé (`stale`)."""
+    previous = load_index(previous_text, _FUNCTIONS_VERSION)
     entries: dict[str, Any] = {}
     for path in sorted(files):
         old = previous.get(path)
-        if not force and isinstance(old, dict) and old.get("checksum") == crcs.get(path):
+        if (
+            not force
+            and path not in stale
+            and isinstance(old, dict)
+            and old.get("checksum") == crcs.get(path)
+        ):
             entries[path] = old
             continue
-        functions = file_functions(path, files[path])
+        functions = file_functions(path, files[path], table)
         if functions:
             entries[path] = {"checksum": crcs.get(path, ""), "functions": functions}
     return dump_schema({"language": "python", "version": _FUNCTIONS_VERSION, "files": entries})
@@ -931,7 +1264,9 @@ class PythonParser:
     label = "Python"
     # 1.2 : méthodes, fonctions et points d'entrée (cartographie applicative).
     # 1.3 : membres des enums (`x-enum-members`, ticket a972e813), relus une fois.
-    version = f"1.3-ts{grammar_version('python')}"
+    # 1.4 : contrat HTTP des points d'entrée et index des constantes (ticket 4adb0ec3).
+    # 1.5 : `Depends(…)` en dépendances non interprétées, hors de l'autorisation.
+    version = f"1.5-ts{grammar_version('python')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
@@ -943,11 +1278,22 @@ class PythonParser:
         from ossie_studio.sources.collect_core import schema_plugin_run
 
         result = schema_plugin_run(context, self)
+        crcs = {row.path: row.crc for row in context.files}
+        previous_constants = context.raw.read_index(CONSTANTS_INDEX)
+        constants = _constants_index(previous_constants, context.contents, crcs, context.force)
+        if constants.text != previous_constants:
+            result.writes.append(OutputAction(path=CONSTANTS_INDEX, content=constants.text))
         # Fonctions de module et points d'entrée : l'index du plugin, par fichier ;
         # le socle les range dans le `.extend.yaml` de leur module.
         previous = context.raw.read_index(FUNCTIONS_INDEX)
-        crcs = {row.path: row.crc for row in context.files}
-        text = _functions_index(previous, context.contents, crcs, context.force)
+        text = _functions_index(
+            previous,
+            context.contents,
+            crcs,
+            context.force,
+            table=constants.table,
+            stale=constants.stale,
+        )
         if text != previous:
             result.writes.append(OutputAction(path=FUNCTIONS_INDEX, content=text))
         return result

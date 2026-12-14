@@ -11,6 +11,7 @@ import { useSession } from '../hooks'
 import { slugify } from '../slug'
 import { useWorkspace } from '../workspace'
 import { refreshAfterDraftWrite } from '../draftRefresh'
+import { SOURCE_TYPES } from '../sourceTypes'
 
 // Règles de tags (epic « Tags de gouvernance posés par règles ») : une règle
 // pose des tags gouvernés sur les objets raw d'après leur classe de base, leurs
@@ -57,8 +58,6 @@ const EMPTY_FORM: FormState = {
   enabled: true,
 }
 
-// Types de source qu'une règle peut viser (governance/tag_rules.SOURCE_TYPES).
-const SOURCE_TYPES = ['git', 'postgres', 'sqlserver', 'snowflake']
 
 /** « a, b ; c » → [a, b, c] : virgules, points-virgules ou retours à la ligne.
  *  Une expression régulière `/…/` reste entière même si elle contient une

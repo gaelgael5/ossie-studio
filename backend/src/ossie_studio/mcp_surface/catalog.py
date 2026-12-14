@@ -346,8 +346,9 @@ CATALOG: tuple[Primitive, ...] = (
             "the objects that reference an object instead of reading every schema. Limits: a "
             "reference left unresolved (external type) has no incoming side; across two "
             "sources only SQL foreign keys are linked. Truncated beyond 40 nodes. Not for the map: "
-            "the relationships of a carto_objet are listed by list_documents "
-            "(document_type='carto_objet', filters 'source' or 'cible')." + _DRAFT_NOTE
+            "the relationships around a carto_objet are listed by list_documents "
+            "(document_type='carto_objet', filter 'voisin_de', both directions, 1 to 3 levels "
+            "with 'profondeur'; or 'source' / 'cible' for one direction)." + _DRAFT_NOTE
         ),
         idempotent=True,
     ),
@@ -666,7 +667,9 @@ CATALOG: tuple[Primitive, ...] = (
             "referentiel_valeur), 'search' (part of the name or identity, case and accents "
             "ignored; any simple property of a reference-list value), and the document type's own "
             "'filters' declared by list_document_types (e.g. {source: 'APP-CAISSE'}: the "
-            "relationships starting from that object; {contains: 'type/KEY'}: the models keeping "
+            "relationships starting from that object; {voisin_de: 'type/KEY', profondeur: '2'}: "
+            "the relationships around it, both directions, with their level and a "
+            "'neighbourhood' count in the response; {contains: 'type/KEY'}: the models keeping "
             "it; {equals: {pays: 'FR'}}: reference-list values). Paginated (limit, offset, "
             "has_more). Each document: document_type, identity, name, path, version (to give to "
             "write_documents / patch_document), unpublished when read from the draft, and a "

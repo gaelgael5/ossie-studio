@@ -360,12 +360,13 @@ def raw_scope(raw: RawContracts) -> Iterator[RawContracts]:
 
 @asynccontextmanager
 async def db_raw_scope(
-    conn: asyncpg.Connection, space_id: uuid.UUID
+    conn: asyncpg.Connection, space_id: uuid.UUID, pending: frozenset[str] = frozenset()
 ) -> AsyncIterator[RawContracts]:
     """Portée posée par une couche qui ne sait pas d'avance ce que liront ses lectures
     (les primitives MCP) : le catalogue est chargé, les contenus le sont à la demande,
-    par `reread`."""
-    raw = await db_raw_contracts(conn, space_id)
+    par `reread`. `pending` : les sources en attente de publication pour la vue lue
+    (`sources.pending`, ticket 15183a72), comme la passe de validation."""
+    raw = (await db_raw_contracts(conn, space_id)).with_pending(pending)
 
     async def load(current: RawContracts) -> RawContracts:
         return await db_with_contents(conn, space_id, current, current.missing())

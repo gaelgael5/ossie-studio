@@ -394,27 +394,55 @@ RGPD = Scheme(
 @pytest.mark.parametrize(
     ("name", "kind", "classified"),
     [
-        ("ReceiverEmail", "string", True),
-        ("EmailSent", "boolean", False),
-        ("SHIPTO_MAIL", "string", True),
-        ("ReceiverPhone1", "string", True),
-        ("MOBILEAPP_USER", "string", False),
+        # Ce que le jeu classe (noms inventés, en anglais et en français).
+        ("ContactEmail", "string", True),
+        ("customer_email", "string", True),
+        ("HomePhone", "string", True),
         ("FirstName", "string", True),
-        ("Name", "string", False),
+        ("last_name", "string", True),
+        ("Surname", "string", True),
+        ("Prenom", "string", True),
+        ("Rue", "string", True),
+        ("AddressLine1", "string", True),
         ("ZipCode", "string", True),
-        ("CarrierPudoZipCode", "string", False),
-        ("SiteInternationalId", "string", False),
+        ("postal_code", "string", True),
+        ("CodePostal", "string", True),
+        ("Ville", "string", True),
         ("IdCardNumber", "string", True),
-        ("HasGeographicCoordinates", "boolean", False),
-        ("disabilityAccess", "boolean", False),
-        ("TokenUsername", "string", False),
+        ("NumeroPasseport", "string", True),
+        ("BirthDate", "string", True),
         ("login", "string", True),
+        ("Signature", "string", True),
+        ("Avatar", "string", True),
+        ("DeviceId", "string", True),
+        ("ip_address", "string", True),
+        ("Iban", "string", True),
+        ("HealthStatus", "string", True),
+        # Ce qu'il ne classe pas : mots trop courts ou trop courants pour un fragment,
+        # nom d'un objet, booléen.
+        ("EmailSent", "boolean", False),
+        ("Mailing", "string", False),
+        ("Name", "string", False),
+        ("ProductName", "string", False),
+        ("FileName", "string", False),
+        ("Nombre", "string", False),
+        ("TrueValue", "string", False),
+        ("Hotel", "string", False),
+        ("Velocity", "string", False),
+        ("StoreZipCode", "string", False),
+        ("WarehouseAddress", "string", False),
+        ("IndexSignature", "string", False),
+        ("ServerIpAddress", "string", False),
+        ("MobileApp", "string", False),
+        ("TokenUsername", "string", False),
+        ("HasGeographicCoordinates", "boolean", False),
     ],
 )
-def test_jeu_rgpd_sur_les_noms_de_colis_21(
+def test_jeu_rgpd_classe_les_noms_de_personne_et_ecarte_les_faux_positifs(
     tmp_path: Path, name: str, kind: str, classified: bool
 ) -> None:
-    """Noms relevés sur colis 21, dont les faux positifs écartés au réglage."""
+    """Échantillon inventé : des noms qui désignent une personne, et des noms voisins
+    (même mot en fragment, objet, booléen) que les motifs génériques ne doivent pas classer."""
     from ossie_studio.governance.builtin_classification_rules import (
         builtin_classification_rules,
     )

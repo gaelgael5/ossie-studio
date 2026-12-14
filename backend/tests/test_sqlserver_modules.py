@@ -214,7 +214,7 @@ def test_reference_entre_projets() -> None:
 def test_exemple_des_conventions() -> None:
     from tests.test_application_formats import _doc_example
 
-    example = _doc_example("Projet SQL Server : module `sql`, procédures et fonctions")
+    example = _doc_example("projet-sql-server.yaml")
     from ossie_studio.parsers.sqlserver_project import routine_function
 
     path = f"{FOLDER}/Programmabilite/LireCommande.sql"

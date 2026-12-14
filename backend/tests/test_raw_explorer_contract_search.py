@@ -21,24 +21,24 @@ from ossie_studio.sources.text_search import fold, query_words, text_matches
 from tests.test_raw_explorer import _git_files, _write
 
 FULL = "contrat.full.openapi.yaml"
-PICKUP = ExplorerContract(
-    path=f"openapi_pickup_modules_ingress_v0.3.{FULL}",
-    source="docs/specs/openapi_pickup_modules_ingress_v0.3.yaml",
-    title="Pickup modules inbound events API (Anglais)",
+ACME = ExplorerContract(
+    path=f"openapi_acme_bookshop_reviews_v0.3.{FULL}",
+    source="docs/specs/openapi_acme_bookshop_reviews_v0.3.yaml",
+    title="Acme bookshop reader feedback API (Anglais)",
     version="0.3",
     operations=4,
 )
-TRACKING = ExplorerContract(
-    path=f"tracking/openapi_tracking_v0.39.{FULL}",
-    source="docs/specs/tracking/openapi_tracking_v0.39.yaml",
-    title="FastTrack - Tracking API — Évènements",
+STATUS = ExplorerContract(
+    path=f"catalog/openapi_stock_level_v1.4.{FULL}",
+    source="docs/specs/catalog/openapi_stock_level_v1.4.yaml",
+    title="Stock Level API — Évènements",
     version="2.0.0",
     operations=16,
 )
 SDL = ExplorerContract(
     path="graph/contrat.full.graphql",
-    source="docs/graph/pickup.graphql",
-    title="Pickup graph",
+    source="docs/graph/acme.graphql",
+    title="Acme graph",
     version="",
     operations=2,
     format="graphql",
@@ -48,8 +48,8 @@ SDL = ExplorerContract(
 def _index(tmp_path: Path) -> SourceIndex:
     _write(tmp_path, _git_files())
     index = build_source_index(tmp_path, "app", "origin")
-    index.folders["src/Domain"].contracts = [PICKUP]
-    index.folders["src"].contracts = [TRACKING, SDL]
+    index.folders["src/Domain"].contracts = [ACME]
+    index.folders["src"].contracts = [STATUS, SDL]
     return index
 
 
@@ -59,35 +59,35 @@ def _found(index: SourceIndex, criteria: SearchCriteria, path: str = "") -> list
 
 def test_un_contrat_se_trouve_par_les_mots_de_son_nom_d_origine(tmp_path: Path) -> None:
     index = _index(tmp_path)
-    assert _found(index, SearchCriteria(text="pickup ingress")) == [PICKUP.path]
-    assert _found(index, SearchCriteria(text="INGR modules")) == [PICKUP.path]
+    assert _found(index, SearchCriteria(text="acme reviews")) == [ACME.path]
+    assert _found(index, SearchCriteria(text="REVI bookshop")) == [ACME.path]
 
 
 def test_par_son_titre_sans_casse_ni_accents(tmp_path: Path) -> None:
     index = _index(tmp_path)
-    assert _found(index, SearchCriteria(text="inbound events")) == [PICKUP.path]
-    assert _found(index, SearchCriteria(text="evenements tracking")) == [TRACKING.path]
+    assert _found(index, SearchCriteria(text="reader feedback")) == [ACME.path]
+    assert _found(index, SearchCriteria(text="evenements stock")) == [STATUS.path]
 
 
 def test_tous_les_mots_doivent_apparaitre(tmp_path: Path) -> None:
     index = _index(tmp_path)
-    assert _found(index, SearchCriteria(text="pickup tracking")) == []
-    # « pickup » seul : le contrat OpenAPI et le contrat GraphQL.
-    assert sorted(_found(index, SearchCriteria(text="pickup"))) == sorted([PICKUP.path, SDL.path])
+    assert _found(index, SearchCriteria(text="acme stock")) == []
+    # « acme » seul : le contrat OpenAPI et le contrat GraphQL.
+    assert sorted(_found(index, SearchCriteria(text="acme"))) == sorted([ACME.path, SDL.path])
 
 
 def test_la_famille_filtre_les_contrats_par_format(tmp_path: Path) -> None:
     index = _index(tmp_path)
-    assert _found(index, SearchCriteria(text="pickup", family="graphql")) == [SDL.path]
-    assert _found(index, SearchCriteria(text="pickup", family="openapi")) == [PICKUP.path]
+    assert _found(index, SearchCriteria(text="acme", family="graphql")) == [SDL.path]
+    assert _found(index, SearchCriteria(text="acme", family="openapi")) == [ACME.path]
 
 
 def test_un_critere_propre_aux_objets_ecarte_les_contrats(tmp_path: Path) -> None:
     index = _index(tmp_path)
     for criteria in (
-        SearchCriteria(text="pickup", tag="technique/service"),
-        SearchCriteria(text="pickup", kind="enum"),
-        SearchCriteria(text="pickup", changed=True),
+        SearchCriteria(text="acme", tag="technique/service"),
+        SearchCriteria(text="acme", kind="enum"),
+        SearchCriteria(text="acme", changed=True),
         SearchCriteria(tag="technique/service"),
     ):
         assert _found(index, criteria) == []
@@ -100,13 +100,13 @@ def test_sans_texte_aucun_contrat(tmp_path: Path) -> None:
 def test_la_portee_d_un_dossier_compte_ses_sous_dossiers(tmp_path: Path) -> None:
     index = _index(tmp_path)
     criteria = SearchCriteria(text="api")
-    assert _found(index, criteria, "src/Domain") == [PICKUP.path]
-    assert sorted(_found(index, criteria, "src")) == sorted([TRACKING.path, PICKUP.path])
+    assert _found(index, criteria, "src/Domain") == [ACME.path]
+    assert sorted(_found(index, criteria, "src")) == sorted([STATUS.path, ACME.path])
     assert _found(index, criteria, "sr") == []
 
 
 def test_l_arbre_filtre_mene_aux_contrats_trouves(tmp_path: Path) -> None:
-    counts = match_counts(_index(tmp_path), SearchCriteria(text="ingress"))
+    counts = match_counts(_index(tmp_path), SearchCriteria(text="reviews"))
     assert counts == {"": 1, "src": 1, "src/Domain": 1}
 
 
@@ -123,7 +123,7 @@ def test_les_objets_suivent_la_meme_regle_un_mot_comme_avant(tmp_path: Path) -> 
 
 def test_comparaison_plein_texte() -> None:
     assert fold("Évènement ÇA") == "evenement ca"
-    assert query_words("  Pickup   Modules ") == ["pickup", "modules"]
+    assert query_words("  Acme   Modules ") == ["acme", "modules"]
     assert text_matches([], ["x"])
     assert text_matches(["ab", "cd"], ["xxabxx", "", "yycd"])
     assert not text_matches(["ab", "zz"], ["ab"])

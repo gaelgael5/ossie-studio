@@ -573,7 +573,7 @@ async def test_referentiel_et_domaine_hors_json_la_vue_se_compare(
     """Ticket f19d34e8 : un modèle de référentiel en `!!binary` et un domaine à alias
     récursif donnaient des faits que `json.dumps` refusait au rangement : toute la
     comparaison échouait. Ils sont illisibles, la vue se compare."""
-    model = "referentiels/delais/modele.schema.yaml"
+    model = "referentiels/degressifs/modele.schema.yaml"
     domain = "domaines/ventes.domain.yaml"
     forge_edit(
         space,

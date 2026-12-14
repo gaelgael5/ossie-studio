@@ -29,27 +29,27 @@ def _fresh_caches() -> None:
 
 
 TABLES = {
-    "BV.ACCOUNT_HUB": ["ACCOUNT_HK", "ACCOUNT_BK"],
-    "BV.CARRIER_HUB": ["CARRIER_HK"],
-    "BV.SAT_ACCOUNT": ["ACCOUNT_HK", "NAME"],
-    "BV.LINK_ACCOUNT_CARRIER": ["LINK_HK", "ACCOUNT_HK", "CARRIER_HK"],
-    "BV.SAT_FOO": ["FOO_HK"],
-    "BV.DECLARED": ["ACCOUNT_HK"],
+    "VAULT.CUSTOMER_HUB": ["CUSTOMER_HK", "CUSTOMER_BK"],
+    "VAULT.PRODUCT_HUB": ["PRODUCT_HK"],
+    "VAULT.SAT_CUSTOMER": ["CUSTOMER_HK", "NAME"],
+    "VAULT.LINK_CUSTOMER_PRODUCT": ["LINK_HK", "CUSTOMER_HK", "PRODUCT_HK"],
+    "VAULT.SAT_FOO": ["FOO_HK"],
+    "VAULT.DECLARED": ["CUSTOMER_HK"],
 }
 
 
 def _files(slug: str = "dwh", profiles: list[str] | None = None) -> dict[str, str]:
     raw = f"sources/{slug}/raw"
-    params: dict[str, object] = {"database": "DB_DVT_PRD"}
+    params: dict[str, object] = {"database": "DB_SHOP_DEV"}
     if profiles is not None:
         params["relation_profiles"] = profiles
     files = {f"sources/{slug}/manifest.yaml": _manifest(slug, "snowflake", **params)}
     for key, cols in TABLES.items():
         props: dict[str, object] = {c: {"type": "string"} for c in cols}
-        if key == "BV.DECLARED":  # clé étrangère déclarée : elle l'emporte
-            props["ACCOUNT_HK"] = {
+        if key == "VAULT.DECLARED":  # clé étrangère déclarée : elle l'emporte
+            props["CUSTOMER_HK"] = {
                 "type": "string",
-                "x-references": {"table": "BV.CARRIER_HUB", "column": "CARRIER_HK"},
+                "x-references": {"table": "VAULT.PRODUCT_HUB", "column": "PRODUCT_HK"},
             }
         files[f"{raw}/{_slug(key)}.schema.yaml"] = dump_schema(
             {
@@ -81,23 +81,25 @@ def _virtual(entries: SourceEntries) -> set[tuple[str, str, str]]:
 def test_data_vault_satellites_et_liens_vers_leurs_hubs(tmp_path: Path) -> None:
     (out,) = apply_relation_profiles([_entries(tmp_path)], {"dwh": builtin_profiles()})
     assert _virtual(out) == {
-        ("SAT_ACCOUNT", "ACCOUNT_HK", "BV.ACCOUNT_HUB"),
-        ("LINK_ACCOUNT_CARRIER", "ACCOUNT_HK", "BV.ACCOUNT_HUB"),
-        ("LINK_ACCOUNT_CARRIER", "CARRIER_HK", "BV.CARRIER_HUB"),
+        ("SAT_CUSTOMER", "CUSTOMER_HK", "VAULT.CUSTOMER_HUB"),
+        ("LINK_CUSTOMER_PRODUCT", "CUSTOMER_HK", "VAULT.CUSTOMER_HUB"),
+        ("LINK_CUSTOMER_PRODUCT", "PRODUCT_HK", "VAULT.PRODUCT_HUB"),
     }
     ref = next(r for o in out.objects for r in o.refs if r.virtual)
     assert (
-        ref.virtual == "Data Vault 2.0" and ref.column == "ACCOUNT_HK" and ref.kind == "foreign_key"
+        ref.virtual == "Data Vault 2.0"
+        and ref.column == "CUSTOMER_HK"
+        and ref.kind == "foreign_key"
     )
     # Les flèches se résolvent vers la table visée (fichier SQL normalisé).
     space = SpaceObjects([out], "origin")
-    target = space.by_table("BV.ACCOUNT_HUB", out.slug)
-    assert target is not None and target.title == "ACCOUNT_HUB"
+    target = space.by_table("VAULT.CUSTOMER_HUB", out.slug)
+    assert target is not None and target.title == "CUSTOMER_HUB"
 
 
 def test_hub_ne_se_reference_pas_et_cible_absente_signalee(tmp_path: Path) -> None:
     hits, unresolved = resolve_source(_entries(tmp_path), builtin_profiles())
-    assert not any(h.title == "ACCOUNT_HUB" for h in hits)
+    assert not any(h.title == "CUSTOMER_HUB" for h in hits)
     assert {(u.title, u.field, u.reason) for u in unresolved} >= {
         ("SAT_FOO", "FOO_HK", "not_found")
     }
@@ -108,7 +110,7 @@ def test_hub_ne_se_reference_pas_et_cible_absente_signalee(tmp_path: Path) -> No
 def test_cle_etrangere_declaree_l_emporte(tmp_path: Path) -> None:
     (out,) = apply_relation_profiles([_entries(tmp_path)], {"dwh": builtin_profiles()})
     declared = next(o for o in out.objects if o.title == "DECLARED")
-    assert [(r.target, r.virtual) for r in declared.refs] == [("BV.CARRIER_HUB", "")]
+    assert [(r.target, r.virtual) for r in declared.refs] == [("VAULT.PRODUCT_HUB", "")]
 
 
 def test_sans_profil_rien_ne_change_et_retrait_efface(tmp_path: Path) -> None:
@@ -181,12 +183,12 @@ async def test_api_profil_apercu_et_index(sp: ApiSpace, app: FastAPI) -> None:
     # L'index de l'explorateur porte les références virtuelles (détail d'un objet).
     detail = await sp.client.get(
         f"{sp.base}/raw-explorer/dwh/object",
-        params={"file": f"{_slug('BV.SAT_ACCOUNT')}.schema.yaml"},
+        params={"file": f"{_slug('VAULT.SAT_CUSTOMER')}.schema.yaml"},
     )
     assert detail.status_code == 200, detail.text
     virtual = [x for x in detail.json()["references"] if x.get("virtual")]
-    assert virtual and virtual[0]["label"] == "BV.ACCOUNT_HUB.ACCOUNT_HK"
-    assert virtual[0]["target"]["title"] == "ACCOUNT_HUB"
+    assert virtual and virtual[0]["label"] == "VAULT.CUSTOMER_HUB.CUSTOMER_HK"
+    assert virtual[0]["target"]["title"] == "CUSTOMER_HUB"
     assert (await sp.client.delete(f"{gov}/etoile")).status_code == 204
 
 
@@ -195,13 +197,13 @@ async def test_api_profil_fourni_modifie_puis_retabli(sp: ApiSpace, app: FastAPI
     sources qui l'ont coché suivent ; le supprimer rétablit l'original."""
     await forge_collect(app, sp, _files(profiles=["ossie-datavault"]))
     gov = f"{sp.base}/governance/relation-profiles"
-    sat = {"file": f"{_slug('BV.SAT_ACCOUNT')}.schema.yaml"}
+    sat = {"file": f"{_slug('VAULT.SAT_CUSTOMER')}.schema.yaml"}
 
     async def virtual() -> list[str]:
         r = await sp.client.get(f"{sp.base}/raw-explorer/dwh/object", params=sat)
         return [x["label"] for x in r.json()["references"] if x.get("virtual")]
 
-    assert await virtual() == ["BV.ACCOUNT_HUB.ACCOUNT_HK"]
+    assert await virtual() == ["VAULT.CUSTOMER_HUB.CUSTOMER_HK"]
     # Une règle qui ne trouve plus rien : l'index suit la version de l'espace.
     body = {
         "name": "Data Vault maison",
@@ -217,7 +219,7 @@ async def test_api_profil_fourni_modifie_puis_retabli(sp: ApiSpace, app: FastAPI
     assert (await sp.client.delete(f"{gov}/ossie-datavault")).status_code == 204
     listing = (await sp.client.get(gov)).json()["profiles"]
     assert listing[0]["profile"]["name"] == "Data Vault 2.0" and not listing[0]["customized"]
-    assert await virtual() == ["BV.ACCOUNT_HUB.ACCOUNT_HK"]
+    assert await virtual() == ["VAULT.CUSTOMER_HUB.CUSTOMER_HK"]
     # Rien à rétablir : 404 ; préfixe réservé pour un profil qui n'est pas fourni.
     assert (await sp.client.delete(f"{gov}/ossie-datavault")).status_code == 404
     bad = await sp.client.put(f"{gov}/ossie-autre", json=body)

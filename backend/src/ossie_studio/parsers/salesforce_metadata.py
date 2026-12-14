@@ -7,7 +7,7 @@ Ce module ne lit aucun dépôt : il reçoit le contenu des fichiers (le parseur
 SFDX les rassemble) et ne connaît que le vocabulaire du XML de métadonnées.
 Lecture XML sûre (`defusedxml` : ni entité, ni DTD).
 
-Table des types : `docs/conventions-schemas-salesforce.md`.
+Table des types : Conventions des schémas Salesforce (docflow ossie-studio, Documentation).
 """
 
 from __future__ import annotations

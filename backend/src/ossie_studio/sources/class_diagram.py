@@ -26,8 +26,8 @@ clé stable d'une collecte à l'autre (`DiagramClass.place`, l'identifiant de so
 graphe) ; `ClassDiagram.extend(positions)` rejoue des positions rangées par clé,
 `ClassDiagram.positions(extend)` les relit dans l'annexe rendue par le composant, comme
 `domains/diagram.py` le fait pour un domaine. Le rangement lui-même attend la réponse de
-Gael (il s'oppose à `docs/regle-git-source-de-verite.md`) : aujourd'hui la route ne passe
-aucune position.
+Gael (il s'oppose à la Règle — le travail vit dans Git, l'application est jetable,
+docflow ossie-studio, Documentation) : aujourd'hui la route ne passe aucune position.
 """
 
 from __future__ import annotations

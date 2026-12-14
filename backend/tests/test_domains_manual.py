@@ -30,16 +30,16 @@ from tests.space_fixture import ApiSpace, admin_workdir, forge_read, make_api_sp
 from tests.test_domains import _valid_ossie
 
 
-def _colis(**extra: Any) -> dict[str, Any]:
+def _article(**extra: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
-        "name": "Colis",
+        "name": "Article",
         "consultable": True,
-        "source": "logistique.public.colis",
-        "description": "Colis expédiés",
+        "source": "ventes.public.article",
+        "description": "Articles du catalogue",
         "fields": [
             {"name": "id", "expression": "id", "datatype": "Integer"},
             {"name": "cree_le", "expression": "created_at", "datatype": "DateTimeTz"},
-            {"name": "poids", "expression": "poids_g / 1000.0"},
+            {"name": "prix", "expression": "prix_centimes / 100.0"},
         ],
         "primary_key": ["id"],
     }
@@ -73,12 +73,12 @@ def test_refus_nommes() -> None:
 
 
 def test_virtuel_expression_et_source_automatiques() -> None:
-    domain = Domain(name="expedition")
+    domain = Domain(name="catalogue")
     ds, impacts = save_manual_dataset(
-        domain, DatasetInput("Suivi", consultable=False, fields=[FieldInput("etape")])
+        domain, DatasetInput("Avis", consultable=False, fields=[FieldInput("note")])
     )
-    assert ds.source == "manuel:expedition/Suivi"
-    assert ds.fields[0].expression == "etape" and ds.fields[0].datatype == ""
+    assert ds.source == "manuel:catalogue/Avis"
+    assert ds.fields[0].expression == "note" and ds.fields[0].datatype == ""
     assert ds.derived is False and ds.asset is None and impacts == []
 
 
@@ -143,7 +143,7 @@ def _fresh_caches() -> None:
 @pytest.fixture
 async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     space = await make_api_space(client, app, tmp_path)
-    r = await space.client.post(f"{space.base}/domains", json={"name": "expedition"})
+    r = await space.client.post(f"{space.base}/domains", json={"name": "catalogue"})
     assert r.status_code == 201, r.text
     return space
 
@@ -182,25 +182,25 @@ async def _names(app: FastAPI, sp: ApiSpace) -> list[str]:
 
 
 async def test_creer_consultable_puis_basculer_en_virtuel(sp: ApiSpace, app: FastAPI) -> None:
-    api = f"{sp.base}/domains/expedition/datasets"
-    r = await sp.client.post(api, json=_colis())
+    api = f"{sp.base}/domains/catalogue/datasets"
+    r = await sp.client.post(api, json=_article())
     assert r.status_code == 201, r.text
     assert r.json()["dataset"]["derived"] is False
-    detail = (await sp.client.get(f"{sp.base}/domains/expedition")).json()
-    colis = detail["datasets"][0]
-    assert (colis["consultable"], colis["asset"], colis["source"]) == (
+    detail = (await sp.client.get(f"{sp.base}/domains/catalogue")).json()
+    article = detail["datasets"][0]
+    assert (article["consultable"], article["asset"], article["source"]) == (
         True,
         None,
-        "logistique.public.colis",
+        "ventes.public.article",
     )
-    assert [f["datatype"] for f in colis["fields"]] == ["Integer", "DateTimeTz", ""]
+    assert [f["datatype"] for f in article["fields"]] == ["Integer", "DateTimeTz", ""]
     # Rien n'est publié : le brouillon seul porte le dataset, document Ossie valide
     # sans aucun type ; les types sont dans le `.extend.yaml` du dataset.
-    assert forge_read(sp, "domaines/expedition.colis.dataset.yaml") is None
-    ossie = await _read(app, sp, "domaines/expedition.colis.dataset.yaml")
+    assert forge_read(sp, "domaines/catalogue.article.dataset.yaml") is None
+    ossie = await _read(app, sp, "domaines/catalogue.article.dataset.yaml")
     assert ossie is not None and "datatype" not in ossie
     _valid_ossie(ossie)
-    extend = load_schema(await _read(app, sp, "domaines/expedition.colis.extend.yaml") or "")
+    extend = load_schema(await _read(app, sp, "domaines/catalogue.article.extend.yaml") or "")
     assert extend == {
         "version": 1,
         "derived": False,
@@ -208,36 +208,36 @@ async def test_creer_consultable_puis_basculer_en_virtuel(sp: ApiSpace, app: Fas
     }
 
     # Consultable sans source : refusé, rien d'écrit.
-    bad = await sp.client.post(api, json=_colis(name="Autre", source=""))
+    bad = await sp.client.post(api, json=_article(name="Autre", source=""))
     assert (bad.status_code, bad.json()["error"]) == (400, "dataset_source_required")
-    taken = await sp.client.post(api, json=_colis())
+    taken = await sp.client.post(api, json=_article())
     assert (taken.status_code, taken.json()["error"]) == (409, "dataset_name_taken")
     wrong_type = await sp.client.post(
-        api, json=_colis(name="X", fields=[{"name": "a", "expression": "a", "datatype": "Text"}])
+        api, json=_article(name="X", fields=[{"name": "a", "expression": "a", "datatype": "Text"}])
     )
     assert wrong_type.json()["error"] == "field_datatype_invalid"
 
     # Décocher « consultable » : virtuel, source manuel:, document virtuel valide.
-    r = await sp.client.put(f"{api}/Colis", json=_colis(consultable=False, source=""))
+    r = await sp.client.put(f"{api}/Article", json=_article(consultable=False, source=""))
     assert r.status_code == 200, r.text
-    assert r.json()["dataset"]["source"] == "manuel:expedition/Colis"
-    detail = (await sp.client.get(f"{sp.base}/domains/expedition")).json()
+    assert r.json()["dataset"]["source"] == "manuel:catalogue/Article"
+    detail = (await sp.client.get(f"{sp.base}/domains/catalogue")).json()
     assert (detail["consultable"], detail["virtual"]) == (0, 1)
     assert detail["datasets"][0]["fields"][1]["expression"] == "cree_le"
     # Le fichier change de suffixe avec la nature du dataset, dans la même écriture.
-    assert await _read(app, sp, "domaines/expedition.colis.dataset.yaml") is None
-    _valid_ossie(await _read(app, sp, "domaines/expedition.colis.vdataset.yaml") or "")
+    assert await _read(app, sp, "domaines/catalogue.article.dataset.yaml") is None
+    _valid_ossie(await _read(app, sp, "domaines/catalogue.article.vdataset.yaml") or "")
     assert await _names(app, sp) == [
-        "expedition.colis.extend.yaml",
-        "expedition.colis.vdataset.yaml",
-        "expedition.domain.yaml",
+        "catalogue.article.extend.yaml",
+        "catalogue.article.vdataset.yaml",
+        "catalogue.domain.yaml",
     ]
 
 
 async def test_nom_de_fichier_pris_vide_et_renommage(sp: ApiSpace, app: FastAPI) -> None:
     """Ticket 8962ed8d, critères 5, 6 et 7 par l'API : deux noms de même slug, un nom
     sans lettre ni chiffre, puis un renommage qui renomme les fichiers."""
-    api = f"{sp.base}/domains/expedition/datasets"
+    api = f"{sp.base}/domains/catalogue/datasets"
     client_web = {
         "name": "Client web",
         "source": "crm.client",
@@ -252,11 +252,11 @@ async def test_nom_de_fichier_pris_vide_et_renommage(sp: ApiSpace, app: FastAPI)
     assert (await sp.client.post(api, json=commande)).status_code == 201
     before = await _names(app, sp)
     assert before == [
-        "expedition.client-web.dataset.yaml",
-        "expedition.client-web.extend.yaml",
-        "expedition.commande.dataset.yaml",
-        "expedition.commande.extend.yaml",
-        "expedition.domain.yaml",
+        "catalogue.client-web.dataset.yaml",
+        "catalogue.client-web.extend.yaml",
+        "catalogue.commande.dataset.yaml",
+        "catalogue.commande.extend.yaml",
+        "catalogue.domain.yaml",
     ]
 
     # Critère 5 : le second est refusé, le message nomme le premier, rien n'est écrit.
@@ -270,7 +270,7 @@ async def test_nom_de_fichier_pris_vide_et_renommage(sp: ApiSpace, app: FastAPI)
 
     # Critère 7 : une relation vers « Client web », puis le renommage.
     def add_relation(root: Path) -> None:
-        domain = read_domain(root, "expedition")
+        domain = read_domain(root, "catalogue")
         assert domain is not None
         domain.relationships.append(
             Relationship("commande_client", "Commande", "Client web", ["client_id"], ["id"])
@@ -283,61 +283,63 @@ async def test_nom_de_fichier_pris_vide_et_renommage(sp: ApiSpace, app: FastAPI)
     done = await sp.client.put(f"{api}/Client web", json=renamed)
     assert done.status_code == 200, done.text
     assert await _names(app, sp) == [
-        "expedition.client.dataset.yaml",
-        "expedition.client.extend.yaml",
-        "expedition.commande.dataset.yaml",
-        "expedition.commande.extend.yaml",
-        "expedition.domain.yaml",
+        "catalogue.client.dataset.yaml",
+        "catalogue.client.extend.yaml",
+        "catalogue.commande.dataset.yaml",
+        "catalogue.commande.extend.yaml",
+        "catalogue.domain.yaml",
     ]
-    detail = (await sp.client.get(f"{sp.base}/domains/expedition")).json()
+    detail = (await sp.client.get(f"{sp.base}/domains/catalogue")).json()
     assert [d["name"] for d in detail["datasets"]] == ["Client", "Commande"]
     assert detail["relationships"][0]["to_dataset"] == "Client"
     assert detail["warnings"] == []
 
 
 async def test_renommer_un_champ_lie_demande_confirmation(sp: ApiSpace, app: FastAPI) -> None:
-    api = f"{sp.base}/domains/expedition/datasets"
-    assert (await sp.client.post(api, json=_colis())).status_code == 201
-    sac = {
-        "name": "Sac",
-        "source": "logistique.public.sac",
-        "fields": [{"name": "colis_id", "expression": "colis_id"}],
+    api = f"{sp.base}/domains/catalogue/datasets"
+    assert (await sp.client.post(api, json=_article())).status_code == 201
+    panier = {
+        "name": "Panier",
+        "source": "ventes.public.panier",
+        "fields": [{"name": "article_id", "expression": "article_id"}],
     }
-    assert (await sp.client.post(api, json=sac)).status_code == 201
+    assert (await sp.client.post(api, json=panier)).status_code == 201
 
-    # Une relation Sac → Colis posée dans le domaine (l'écran des relations est
+    # Une relation Panier → Article posée dans le domaine (l'écran des relations est
     # un autre ticket : écrite ici directement dans le brouillon).
     def add_relation(root: Path) -> None:
-        domain = read_domain(root, "expedition")
+        domain = read_domain(root, "catalogue")
         assert domain is not None
-        domain.relationships.append(Relationship("sac_colis", "Sac", "Colis", ["colis_id"], ["id"]))
+        domain.relationships.append(
+            Relationship("panier_article", "Panier", "Article", ["article_id"], ["id"])
+        )
         write_domain(root, domain)
 
     await _commit(app, sp, add_relation)
-    renamed = _colis()
+    renamed = _article()
     renamed["fields"][0] = {"name": "ident", "expression": "id", "previous": "id"}
     renamed["fields"][1]["previous"] = "cree_le"
-    renamed["fields"][2]["previous"] = "poids"
+    renamed["fields"][2]["previous"] = "prix"
     renamed["primary_key"] = ["ident"]
-    asked = await sp.client.put(f"{api}/Colis", json=renamed)
+    asked = await sp.client.put(f"{api}/Article", json=renamed)
     assert asked.status_code == 409, asked.text
     assert asked.json()["error"] == "dataset_change_impacts"
     assert asked.json()["error_args"]["impacts"] == [
-        {"kind": "relationship", "name": "sac_colis", "effect": "follows"}
+        {"kind": "relationship", "name": "panier_article", "effect": "follows"}
     ]
-    done = await sp.client.put(f"{api}/Colis", json={**renamed, "confirm": True})
+    done = await sp.client.put(f"{api}/Article", json={**renamed, "confirm": True})
     assert done.status_code == 200, done.text
-    rel = (await sp.client.get(f"{sp.base}/domains/expedition")).json()["relationships"][0]
-    assert (rel["to_dataset"], rel["to_columns"]) == ("Colis", ["ident"])
+    rel = (await sp.client.get(f"{sp.base}/domains/catalogue")).json()["relationships"][0]
+    assert (rel["to_dataset"], rel["to_columns"]) == ("Article", ["ident"])
 
-    # Basculer Colis en virtuel laisserait une relation entre deux documents :
+    # Basculer Article en virtuel laisserait une relation entre deux documents :
     # refusé, la relation nommée.
     cross = await sp.client.put(
-        f"{api}/Colis", json={**renamed, "consultable": False, "source": "", "confirm": True}
+        f"{api}/Article", json={**renamed, "consultable": False, "source": "", "confirm": True}
     )
     assert cross.status_code == 400, cross.text
     assert cross.json()["error"] == "relationship_cross_document"
-    assert cross.json()["error_args"]["detail"] == "sac_colis"
+    assert cross.json()["error_args"]["detail"] == "panier_article"
 
 
 async def test_dataset_et_ses_citations_ne_figent_pas_le_serveur(
@@ -352,7 +354,7 @@ async def test_dataset_et_ses_citations_ne_figent_pas_le_serveur(
 
     monkeypatch.setattr(api, "file_write_citations", _slowed(file_write_citations))
     answer, pause = await _longest_pause(
-        sp.client.post(f"{sp.base}/domains/expedition/datasets", json=_colis())
+        sp.client.post(f"{sp.base}/domains/catalogue/datasets", json=_article())
     )
     assert answer.status_code == 201, answer.text
     assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant l'écriture du dataset"

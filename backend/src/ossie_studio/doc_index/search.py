@@ -7,7 +7,8 @@ dépôt :
 - `snapshot` : les documents de certains types, avec leur fichier et sa version
   (empreinte Git) — de quoi bâtir une liste (`list_documents`, écrans) ;
 - `citing` : les fichiers qui citent une identité (recherche inverse sur les références
-  sortantes) — « qui utilise ce document » ; `holding` : ceux qui la portent ;
+  sortantes) — « qui utilise ce document » ; `holding` (`holding_any`) : ceux qui la
+  portent (une de ces identités) ;
 - `find` : les documents d'un type dont l'identité contient une identité partielle
   (une clé de cartographie sans son type, par exemple).
 
@@ -265,6 +266,18 @@ async def holding(conn: asyncpg.Connection, key: ViewKey, identity_key: str) -> 
     """Les documents des fichiers de la vue qui portent cette identité."""
     found = await _files(conn, key, "keys", [identity_key])
     return [doc for docs in found.values() for doc in docs]
+
+
+async def holding_any(
+    conn: asyncpg.Connection, key: ViewKey, identity_keys: Iterable[str]
+) -> dict[str, list[IndexedDoc]]:
+    """Les fichiers de la vue qui portent une de ces identités : chemin → ses documents."""
+    return await _files(conn, key, "keys", identity_keys)
+
+
+def in_path_order(docs: Iterable[IndexedDoc]) -> tuple[IndexedDoc, ...]:
+    """Des documents dans l'ordre de `snapshot` (celui des chemins)."""
+    return tuple(sorted(docs, key=lambda d: _path_order(d.path)))
 
 
 async def find(

@@ -17,7 +17,7 @@ Ce module porte :
 - la **partie commune** (`common_part`) : ce que les deux voies savent écrire à
   l'identique, base des tests croisés et de la comparaison org ↔ dépôt.
 
-Description écrite : `docs/conventions-schemas-salesforce.md`.
+Description écrite : Conventions des schémas Salesforce (docflow ossie-studio, Documentation).
 """
 
 from __future__ import annotations

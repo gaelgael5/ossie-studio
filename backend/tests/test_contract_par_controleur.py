@@ -29,46 +29,46 @@ from ossie_studio.sources.explorer import (
     code_contracts,
 )
 
-FOLDER = "src/Pssa.Colis21.TrackingWeb"
-PROJECT = f"{FOLDER}/Pssa.Colis21.TrackingWeb.csproj"
+FOLDER = "src/Acme.Library.Lending"
+PROJECT = f"{FOLDER}/Acme.Library.Lending.csproj"
 CONTROLLERS = f"{FOLDER}/Controllers"
 MODULE = module_key(PROJECT)
-NS = "pssa-colis21-trackingweb-controllers"
+NS = "acme-library-lending-controllers"
 
-PUDO_API = """using Microsoft.AspNetCore.Mvc;
-namespace Pssa.Colis21.TrackingWeb.Controllers
+BOOKS_API = """using Microsoft.AspNetCore.Mvc;
+namespace Acme.Library.Lending.Controllers
 {
     [ApiController]
-    [Route("/area/tracking/api/pudo")]
-    public class PudoAPIController : ControllerBase
+    [Route("/library/api/books")]
+    public class BooksApiController : ControllerBase
     {
-        [HttpGet("{pudoId}/parcels")]
-        public IActionResult Parcels(string pudoId) => Ok();
+        [HttpGet("{bookId}/copies")]
+        public IActionResult Copies(string bookId) => Ok();
 
-        [HttpPost("locker-status")]
-        public IActionResult LockerStatus([FromBody] LockerStatusRequest request) => Ok();
+        [HttpPost("loan-status")]
+        public IActionResult LoanStatus([FromBody] LoanStatusRequest request) => Ok();
     }
 
-    public class LockerStatusRequest { public string Code { get; set; } }
+    public class LoanStatusRequest { public string Code { get; set; } }
 }
 """
-PARCEL_TRACKER = """using Microsoft.AspNetCore.Mvc;
-namespace Pssa.Colis21.TrackingWeb.Controllers;
+RESERVATION_QUEUE = """using Microsoft.AspNetCore.Mvc;
+namespace Acme.Library.Lending.Controllers;
 
 [ApiController]
-[Route("/area/tracking/api/parceltracker")]
-public class ParcelTrackerController(IModuleContext context) : ControllerBase
+[Route("/library/api/reservationqueue")]
+public class ReservationQueueController(ILibraryContext context) : ControllerBase
 {
     [HttpGet]
-    public IActionResult Get(string parcel) => Ok();
+    public IActionResult Get(string book) => Ok();
 }
 """
-PUDO_STATUS = """using Microsoft.AspNetCore.Mvc;
-namespace Pssa.Colis21.TrackingWeb.Controllers;
+BOOKS_STATUS = """using Microsoft.AspNetCore.Mvc;
+namespace Acme.Library.Lending.Controllers;
 
 [ApiController]
-[Route("/area/tracking/api/tracking")]
-public class PudoStatusController(IModuleContext context) : ControllerBase
+[Route("/library/api/status")]
+public class BooksStatusController(ILibraryContext context) : ControllerBase
 {
     [HttpPost]
     public string[] Post(string[] statuses)
@@ -78,19 +78,19 @@ public class PudoStatusController(IModuleContext context) : ControllerBase
 }
 """
 # Contrôleur MVC : `Controller`, action `[HttpGet("{id}", Name = …)]` qui rend une vue.
-PUDO = """using Microsoft.AspNetCore.Mvc;
-namespace Pssa.Colis21.TrackingWeb.Controllers;
+BOOKS = """using Microsoft.AspNetCore.Mvc;
+namespace Acme.Library.Lending.Controllers;
 
-[Route("/area/tracking/pudo")]
-public class PudoController : Controller
+[Route("/library/books")]
+public class BooksController : Controller
 {
-    [HttpGet("{id}", Name = "tracking_pudo")]
+    [HttpGet("{id}", Name = "library_books")]
     public IActionResult Index(string id) { return View(); }
 }
 """
 # Contrôleur sans aucune route : aucun contrat.
 HELPER = """using Microsoft.AspNetCore.Mvc;
-namespace Pssa.Colis21.TrackingWeb.Controllers;
+namespace Acme.Library.Lending.Controllers;
 
 public class HelperController : Controller
 {
@@ -98,16 +98,16 @@ public class HelperController : Controller
 }
 """
 PROGRAM = """var app = WebApplication.Create(args);
-app.MapGet("/area/tracking/health", () => "ok").AllowAnonymous();
-app.MapPost("/area/tracking/ping", () => Results.Ok());
+app.MapGet("/library/health", () => "ok").AllowAnonymous();
+app.MapPost("/library/ping", () => Results.Ok());
 app.Run();
 """
 
 SOURCES = {
-    f"{CONTROLLERS}/PudoAPIController.cs": PUDO_API,
-    f"{CONTROLLERS}/ParcelTrackerController.cs": PARCEL_TRACKER,
-    f"{CONTROLLERS}/PudoStatusController.cs": PUDO_STATUS,
-    f"{CONTROLLERS}/PudoController.cs": PUDO,
+    f"{CONTROLLERS}/BooksApiController.cs": BOOKS_API,
+    f"{CONTROLLERS}/ReservationQueueController.cs": RESERVATION_QUEUE,
+    f"{CONTROLLERS}/BooksStatusController.cs": BOOKS_STATUS,
+    f"{CONTROLLERS}/BooksController.cs": BOOKS,
     f"{CONTROLLERS}/HelperController.cs": HELPER,
     f"{FOLDER}/Program.cs": PROGRAM,
 }
@@ -119,10 +119,10 @@ def _contract(name: str) -> str:
 
 PROGRAM_CONTRACT = code_contract_file(file_contract_key(f"{FOLDER}/Program.cs"))
 CONTRACTS = {
-    _contract("PudoAPIController"): "PudoAPIController",
-    _contract("ParcelTrackerController"): "ParcelTrackerController",
-    _contract("PudoStatusController"): "PudoStatusController",
-    _contract("PudoController"): "PudoController",
+    _contract("BooksApiController"): "BooksApiController",
+    _contract("ReservationQueueController"): "ReservationQueueController",
+    _contract("BooksStatusController"): "BooksStatusController",
+    _contract("BooksController"): "BooksController",
 }
 
 
@@ -137,7 +137,7 @@ def _raw(sources: dict[str, str] | None = None) -> dict[str, str]:
             raw[f"{obj.key}.extend.yaml"] = obj.extend
     raw[FUNCTIONS_INDEX] = _functions_index(None, files, {}, True)
     module = module_schema(
-        project=PROJECT, name="Pssa.Colis21.TrackingWeb", language="csharp", nature="web"
+        project=PROJECT, name="Acme.Library.Lending", language="csharp", nature="web"
     )
     raw[schema_file(MODULE)] = dump_schema(module)
     return raw
@@ -177,17 +177,15 @@ def test_un_contrat_par_controleur_aucun_pour_le_controleur_sans_route() -> None
         assert info["title"] == title
         assert info["x-ossie-module"] == schema_file(MODULE)
         assert info["x-ossie-class"] == name.replace(".code.openapi.yaml", ".schema.yaml")
-    assert _paths(docs[_contract("PudoAPIController")]) == {
-        ("GET", "/area/tracking/api/pudo/{pudoId}/parcels"),
-        ("POST", "/area/tracking/api/pudo/locker-status"),
+    assert _paths(docs[_contract("BooksApiController")]) == {
+        ("GET", "/library/api/books/{bookId}/copies"),
+        ("POST", "/library/api/books/loan-status"),
     }
-    assert _paths(docs[_contract("ParcelTrackerController")]) == {
-        ("GET", "/area/tracking/api/parceltracker")
+    assert _paths(docs[_contract("ReservationQueueController")]) == {
+        ("GET", "/library/api/reservationqueue")
     }
-    assert _paths(docs[_contract("PudoStatusController")]) == {
-        ("POST", "/area/tracking/api/tracking")
-    }
-    assert _paths(docs[_contract("PudoController")]) == {("GET", "/area/tracking/pudo/{id}")}
+    assert _paths(docs[_contract("BooksStatusController")]) == {("POST", "/library/api/status")}
+    assert _paths(docs[_contract("BooksController")]) == {("GET", "/library/books/{id}")}
 
 
 def test_minimal_api_un_contrat_pour_le_fichier() -> None:
@@ -195,35 +193,35 @@ def test_minimal_api_un_contrat_pour_le_fichier() -> None:
     clé se relit en chemin."""
     raw, _, _ = _collect(_raw())
     document = load_schema(raw[PROGRAM_CONTRACT])
-    assert PROGRAM_CONTRACT == "file~src~Pssa.Colis21.TrackingWeb~Program.cs.code.openapi.yaml"
+    assert PROGRAM_CONTRACT == "file~src~Acme.Library.Lending~Program.cs.code.openapi.yaml"
     assert contract_origin_file(file_contract_key(f"{FOLDER}/Program.cs")) == f"{FOLDER}/Program.cs"
-    assert contract_origin_file(f"{NS}-pudocontroller") is None
+    assert contract_origin_file(f"{NS}-bookscontroller") is None
     assert document["info"]["title"] == f"{FOLDER}/Program.cs"
     assert document["info"]["x-ossie-file"] == f"{FOLDER}/Program.cs"
     assert document["info"]["x-ossie-module"] == schema_file(MODULE)
     assert "x-ossie-class" not in document["info"]
-    assert _paths(document) == {("GET", "/area/tracking/health"), ("POST", "/area/tracking/ping")}
+    assert _paths(document) == {("GET", "/library/health"), ("POST", "/library/ping")}
 
 
 def test_meme_route_dans_deux_controleurs_sans_collision() -> None:
     """2 : deux contrôleurs qui déclarent le même `GET /x` : chacun garde son
     opération, aucune collision signalée."""
-    other = PARCEL_TRACKER.replace("ParcelTrackerController", "ParcelTrackerV2Controller")
-    sources = {**SOURCES, f"{CONTROLLERS}/ParcelTrackerV2Controller.cs": other}
+    other = RESERVATION_QUEUE.replace("ReservationQueueController", "ReservationQueueV2Controller")
+    sources = {**SOURCES, f"{CONTROLLERS}/ReservationQueueV2Controller.cs": other}
     raw, _, _ = _collect(_raw(sources))
-    for name in ("ParcelTrackerController", "ParcelTrackerV2Controller"):
+    for name in ("ReservationQueueController", "ReservationQueueV2Controller"):
         document = load_schema(raw[_contract(name)])
-        operation = document["paths"]["/area/tracking/api/parceltracker"]["get"]
+        operation = document["paths"]["/library/api/reservationqueue"]["get"]
         assert operation["x-ossie-source"]["file"] == f"{CONTROLLERS}/{name}.cs"
         assert "x-ossie-collisions" not in document
     # Dans un même contrôleur, la collision reste signalée.
-    twice = PUDO.replace(
+    twice = BOOKS.replace(
         "public IActionResult Index(string id) { return View(); }",
         "public IActionResult Index(string id) { return View(); }\n"
         '    [HttpGet("{id}")]\n    public IActionResult Autre(string id) { return View(); }',
     )
-    raw, _, _ = _collect(_raw({**SOURCES, f"{CONTROLLERS}/PudoController.cs": twice}))
-    [collision] = load_schema(raw[_contract("PudoController")])["x-ossie-collisions"]
+    raw, _, _ = _collect(_raw({**SOURCES, f"{CONTROLLERS}/BooksController.cs": twice}))
+    [collision] = load_schema(raw[_contract("BooksController")])["x-ossie-collisions"]
     assert (collision["kept"]["name"], [d["name"] for d in collision["dropped"]]) == (
         "Index",
         ["Autre"],
@@ -236,7 +234,7 @@ def test_ancien_contrat_par_module_retire_et_collecte_rejouee_sans_ecriture() ->
     n'écrit rien."""
     raw = _raw()
     old_module = code_contract_file(MODULE)
-    raw[old_module] = "openapi: 3.1.0\ninfo: {title: Pssa.Colis21.TrackingWeb, version: 0.0.0}\n"
+    raw[old_module] = "openapi: 3.1.0\ninfo: {title: Acme.Library.Lending, version: 0.0.0}\n"
     raw[SOURCE_CONTRACT] = "openapi: 3.1.0\ninfo: {title: hors module, version: 0.0.0}\n"
     raw, written, deleted = _collect(raw)
     assert sorted(deleted) == sorted([old_module, SOURCE_CONTRACT])
@@ -249,14 +247,16 @@ def test_controleur_sans_derniere_route_perd_son_contrat() -> None:
     """4 : un contrôleur dont on retire la dernière route : son contrat est retiré à
     la collecte suivante, les autres ne sont pas réécrits."""
     raw, _, _ = _collect(_raw())
-    without = PUDO.replace('    [HttpGet("{id}", Name = "tracking_pudo")]\n', "")
-    parsed = _raw({**SOURCES, f"{CONTROLLERS}/PudoController.cs": without})
+    without = BOOKS.replace('    [HttpGet("{id}", Name = "library_books")]\n', "")
+    parsed = _raw({**SOURCES, f"{CONTROLLERS}/BooksController.cs": without})
     changed = {p: t for p, t in parsed.items() if raw.get(p) != t}
     gone = [p for p in raw if p not in parsed and not p.endswith(".code.openapi.yaml")]
     actions = [OutputAction(path=p, content=t) for p, t in changed.items()]
     writes, deletes = sync_code_contracts(raw, actions, gone)
     assert [w.path for w in writes if w.path.endswith(".code.openapi.yaml")] == []
-    assert [d for d in deletes if d.endswith(".code.openapi.yaml")] == [_contract("PudoController")]
+    assert [d for d in deletes if d.endswith(".code.openapi.yaml")] == [
+        _contract("BooksController")
+    ]
 
 
 def test_explorateur_lit_les_contrats_par_leur_nom() -> None:
@@ -274,12 +274,12 @@ def test_explorateur_lit_les_contrats_par_leur_nom() -> None:
     ]
     found = {c.path: c for c in code_contracts(names, schemas, _origins())}
     assert set(found) == {*CONTRACTS, PROGRAM_CONTRACT, old_module, SOURCE_CONTRACT}
-    pudo = found[_contract("PudoController")]
-    assert (pudo.title, pudo.source, pudo.module, pudo.module_title, pudo.scope) == (
-        "PudoController",
-        f"{CONTROLLERS}/PudoController.cs",
+    books = found[_contract("BooksController")]
+    assert (books.title, books.source, books.module, books.module_title, books.scope) == (
+        "BooksController",
+        f"{CONTROLLERS}/BooksController.cs",
         schema_file(MODULE),
-        "Pssa.Colis21.TrackingWeb",
+        "Acme.Library.Lending",
         CODE_SCOPE_CLASS,
     )
     program = found[PROGRAM_CONTRACT]
@@ -291,7 +291,7 @@ def test_explorateur_lit_les_contrats_par_leur_nom() -> None:
     )
     legacy = found[old_module]
     assert (legacy.title, legacy.source, legacy.module, legacy.scope) == (
-        "Pssa.Colis21.TrackingWeb",
+        "Acme.Library.Lending",
         PROJECT,
         schema_file(MODULE),
         CODE_SCOPE_MODULE,

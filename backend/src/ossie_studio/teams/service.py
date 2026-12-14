@@ -92,6 +92,32 @@ async def db_get_or_create_team_by_name(
     return team_id
 
 
+async def db_claim_team(
+    conn: asyncpg.Connection, name: str, connector_id: uuid.UUID
+) -> uuid.UUID | None:
+    """L'équipe que le claim d'équipe de ce connecteur désigne par `name` : créée si le nom
+    est libre, rendue si elle vient déjà de **ce** connecteur (origine `oidc`, même
+    `source_connector_id`), None sinon (ticket 81798eaa, décision de Gael du 11/12/2026) :
+    une équipe créée à la main, ou venue d'un autre connecteur, ne se remplit qu'à la main.
+    Sans cela, qui règle un connecteur ferait rattacher n'importe quel compte de son
+    fournisseur d'identité à une équipe et à ses droits, en écrivant son nom."""
+    row = await conn.fetchrow(
+        # Libellé initial = nom (décision de Gael, ticket 9b3c392d).
+        "INSERT INTO teams (name, label, slug, origin, source_connector_id) "
+        "VALUES ($1, $1, $2, 'oidc', $3) "
+        "ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name "
+        "RETURNING id, origin, source_connector_id",
+        name,
+        slugify(name),
+        connector_id,
+    )
+    assert row is not None
+    if row["origin"] == "oidc" and row["source_connector_id"] == connector_id:
+        team_id: uuid.UUID = row["id"]
+        return team_id
+    return None
+
+
 async def db_create_team_manual(
     conn: asyncpg.Connection, name: str, slug: str | None = None
 ) -> Team:
@@ -282,7 +308,10 @@ async def apply_team_mapping(
     équipes d'**origine OIDC** de la personne.
 
     - **Chaque valeur** du claim = une équipe (créée si jamais vue, origine OIDC,
-      rattachée au connecteur) ; une valeur déjà connue réutilise l'équipe existante.
+      rattachée au connecteur) ; une valeur déjà connue réutilise l'équipe existante
+      **seulement si elle vient de ce connecteur** (`db_claim_team`, ticket 81798eaa).
+      Une valeur qui nomme une équipe créée à la main ou venue d'un autre connecteur est
+      ignorée, et le journal le dit : le rattachement à cette équipe se fait à la main.
     - Synchro de l'ensemble : les rattachements OIDC manquants sont **ajoutés**, ceux
       qui ont disparu du claim sont **retirés**. Les rattachements **manuels** ne sont
       **jamais** touchés (ni ajoutés, ni retirés, ni rétrogradés).
@@ -294,12 +323,18 @@ async def apply_team_mapping(
         return  # claim absent / vide / forme inattendue → rattachements conservés
     if await conn.fetchval("SELECT 1 FROM users WHERE id = $1", user_id) is None:
         return
-    # Équipes cibles (chaque valeur = une équipe OIDC ; créée si jamais vue).
+    # Équipes cibles (chaque valeur = une équipe OIDC de ce connecteur ; créée si jamais vue).
     target_ids: list[uuid.UUID] = []
     for value in values:
-        team_id = await db_get_or_create_team_by_name(
-            conn, value, origin="oidc", source_connector_id=connector_id
-        )
+        team_id = await db_claim_team(conn, value, connector_id)
+        if team_id is None:
+            log.warning(
+                "oidc_team_claim_ignored",
+                user_id=str(user_id),
+                connector_id=str(connector_id),
+                team=value,
+            )
+            continue
         if team_id not in target_ids:
             target_ids.append(team_id)
     async with conn.transaction():

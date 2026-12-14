@@ -227,56 +227,62 @@ async def test_classer_un_asset_et_ses_champs(sp: ApiSpace) -> None:
 
 async def test_description_de_la_source_reprise_sans_etre_recopiee(sp: ApiSpace) -> None:
     # Bug f578d601 : un objet documenté par sa source (commentaire SQL de
-    # DIM_ACCOUNT) était présenté comme non décrit une fois retenu.
+    # DIM_CUSTOMER) était présenté comme non décrit une fois retenu.
     files = _files()
-    files["sources/app/raw/account.schema.yaml"] = dump_schema(
+    files["sources/app/raw/dim_customer.schema.yaml"] = dump_schema(
         {
-            "$id": "account.schema.yaml",
-            "title": "DIM_ACCOUNT",
+            "$id": "dim_customer.schema.yaml",
+            "title": "DIM_CUSTOMER",
             "type": "object",
             "x-kind": "view",
-            "description": "Comptes clients.",
+            "description": "Clients de la boutique.",
             "properties": {
-                "ACTIVATIONDATE": {
+                "SIGNUPDATE": {
                     "type": "string",
-                    "description": "Date when the account was activated",
+                    "description": "Date when the customer signed up",
                 },
-                "BACKUP": {"type": "string"},
+                "NICKNAME": {"type": "string"},
             },
         }
     )
     await forge_collect(sp.app, sp, files)
     cur = f"{sp.base}/sources/app/curation"
-    r = await sp.client.post(f"{cur}/retain", json={"path": "account.schema.yaml", "fields": None})
+    r = await sp.client.post(
+        f"{cur}/retain", json={"path": "dim_customer.schema.yaml", "fields": None}
+    )
     assert r.status_code == 200, r.text
     api = f"{sp.base}/curation-assets"
-    account = next(
-        a for a in (await sp.client.get(api)).json()["assets"] if a["title"] == "DIM_ACCOUNT"
+    customer = next(
+        a for a in (await sp.client.get(api)).json()["assets"] if a["title"] == "DIM_CUSTOMER"
     )
-    assert account["described"] is True
-    assert account["undescribed"] == 1  # BACKUP seul
+    assert customer["described"] is True
+    assert customer["undescribed"] == 1  # NICKNAME seul
     detail = (
-        await sp.client.get(f"{api}/asset", params={"source": "app", "path": "account.schema.yaml"})
+        await sp.client.get(
+            f"{api}/asset", params={"source": "app", "path": "dim_customer.schema.yaml"}
+        )
     ).json()
-    assert detail["description"] == "" and detail["source_description"] == "Comptes clients."
+    assert detail["description"] == "" and detail["source_description"] == "Clients de la boutique."
     props = {p["name"]: p for p in detail["properties"]}
-    assert props["ACTIVATIONDATE"]["description"] == ""
-    assert props["ACTIVATIONDATE"]["source_description"] == "Date when the account was activated"
+    assert props["SIGNUPDATE"]["description"] == ""
+    assert props["SIGNUPDATE"]["source_description"] == "Date when the customer signed up"
     # Rédiger une description la fait prévaloir, sans effacer celle de la source.
     r = await sp.client.put(
         f"{cur}/enrich",
         json={
-            "path": "account.schema.yaml",
-            "fields": {"ACTIVATIONDATE": {"description": "Activation."}},
+            "path": "dim_customer.schema.yaml",
+            "fields": {"SIGNUPDATE": {"description": "Inscription."}},
         },
     )
     assert r.status_code == 200, r.text
     detail = (
-        await sp.client.get(f"{api}/asset", params={"source": "app", "path": "account.schema.yaml"})
+        await sp.client.get(
+            f"{api}/asset", params={"source": "app", "path": "dim_customer.schema.yaml"}
+        )
     ).json()
     props = {p["name"]: p for p in detail["properties"]}
-    assert props["ACTIVATIONDATE"]["description"] == "Activation."
-    assert props["ACTIVATIONDATE"]["source_description"] == "Date when the account was activated"
+    assert props["SIGNUPDATE"]["description"] == "Inscription."
+    assert props["SIGNUPDATE"]["source_description"] == "Date when the customer signed up"
 
 
 @pytest.mark.parametrize("form", LINK_FORMS)

@@ -37,8 +37,8 @@ from tests.salesforce_samples import (
     ACCOUNT_EXTRAS,
     FACTURE_DESCRIBE,
     FACTURE_EXTRAS,
-    LOGISTICS,
     OBJECTS,
+    PAIEMENTS,
     SFDX_REPO,
 )
 
@@ -111,7 +111,7 @@ def test_schemas_attendus_du_depot_d_exemple() -> None:
         "Account.schema.yaml",
         "Contact.schema.yaml",
         "Facture__c.schema.yaml",
-        "Livraison__c.schema.yaml",
+        "Paiement__c.schema.yaml",
     ]
     assert schemas(raw) == expected
     for text in expected.values():
@@ -133,17 +133,17 @@ def test_ce_que_le_depot_d_exemple_couvre() -> None:
     # Picklist sur un jeu de valeurs global : les valeurs du jeu.
     assert account["properties"]["Segment__c"]["enum"] == ["PME", "ETI", "Grand compte"]
     # Second dossier de paquets : son objet, et son champ sur un autre objet standard.
-    assert sorted(read["Livraison__c.schema.yaml"]["properties"]) == [
+    assert sorted(read["Paiement__c.schema.yaml"]["properties"]) == [
         "Date_prevue__c",
         "Facture__c",
         "Name",
         "Zone__c",
     ]
-    assert sorted(read["Contact.schema.yaml"]["properties"]) == ["Livreur__c"]
+    assert sorted(read["Contact.schema.yaml"]["properties"]) == ["Vendeur__c"]
     # Descriptions et textes d'aide repris tels qu'écrits.
     assert facture["description"] == "Facture émise à un client."
-    livraison = read["Livraison__c.schema.yaml"]["properties"]
-    assert livraison["Date_prevue__c"]["x-sf-help-text"] == "Date annoncée au client."
+    paiement = read["Paiement__c.schema.yaml"]["properties"]
+    assert paiement["Date_prevue__c"]["x-sf-help-text"] == "Date annoncée au client."
 
 
 def test_manifeste_technique_un_checksum_par_fichier() -> None:
@@ -159,7 +159,7 @@ def test_manifeste_technique_un_checksum_par_fichier() -> None:
     # Chaque fichier d'un objet a l'objet pour destination ; un jeu de valeurs, aucune.
     assert manifest.entries[MONTANT].destinations == ["Facture__c.schema.yaml"]
     assert manifest.entries[SEGMENTS].destinations == []
-    contact = f"{LOGISTICS}/objects/Contact/fields/Livreur__c.field-meta.xml"
+    contact = f"{PAIEMENTS}/objects/Contact/fields/Vendeur__c.field-meta.xml"
     assert manifest.entries[contact].destinations == ["Contact.schema.yaml"]
 
 
@@ -240,9 +240,9 @@ def test_un_champ_ajoute_ou_retire_retransforme_son_objet() -> None:
 def test_un_dossier_d_objet_supprime_retire_son_schema() -> None:
     raw = Raw()
     collect(raw, SFDX_REPO)
-    repo = {p: d for p, d in SFDX_REPO.items() if "/objects/Livraison__c/" not in p}
+    repo = {p: d for p, d in SFDX_REPO.items() if "/objects/Paiement__c/" not in p}
     result = collect(raw, repo)
-    assert result.deletes == ["Livraison__c.schema.yaml"]
+    assert result.deletes == ["Paiement__c.schema.yaml"]
     assert (result.added, result.modified, result.deleted) == (0, 0, 1)
     assert written(result) == []
     assert sorted(schemas(raw)) == [
@@ -290,7 +290,7 @@ def test_xml_mal_forme_signale_avec_le_fichier_en_cause() -> None:
     assert sorted(schemas(raw)) == [
         "Account.schema.yaml",
         "Contact.schema.yaml",
-        "Livraison__c.schema.yaml",
+        "Paiement__c.schema.yaml",
     ]
     assert result.statuses[MONTANT] == STATUT_ERREUR
     assert result.statuses[f"{FACTURE}/Facture__c.object-meta.xml"] == STATUT_ERREUR
@@ -355,7 +355,7 @@ def test_jeu_de_valeurs_mal_forme() -> None:
 
 def test_composant_en_double_dans_deux_dossiers_de_paquets() -> None:
     repo = dict(SFDX_REPO)
-    doublon = f"{LOGISTICS}/objects/Account/fields/Segment__c.field-meta.xml"
+    doublon = f"{PAIEMENTS}/objects/Account/fields/Segment__c.field-meta.xml"
     repo[doublon] = repo[f"{OBJECTS}/Account/fields/Segment__c.field-meta.xml"]
     raw = Raw()
     result = collect(raw, repo)
@@ -378,16 +378,16 @@ def test_entite_xml_refusee() -> None:
 
 def test_un_objet_reparti_sur_deux_dossiers_de_paquets_donne_un_schema() -> None:
     repo = dict(SFDX_REPO)
-    repo[f"{LOGISTICS}/objects/Facture__c/fields/Livree__c.field-meta.xml"] = (
+    repo[f"{PAIEMENTS}/objects/Facture__c/fields/Reglee__c.field-meta.xml"] = (
         b'<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">'
-        b"<fullName>Livree__c</fullName><defaultValue>false</defaultValue>"
-        b"<label>Livr\xc3\xa9e</label><type>Checkbox</type></CustomField>"
+        b"<fullName>Reglee__c</fullName><defaultValue>false</defaultValue>"
+        b"<label>R\xc3\xa9gl\xc3\xa9e</label><type>Checkbox</type></CustomField>"
     )
     raw = Raw()
     result = collect(raw, repo)
     assert result.errors == []
     facture = load_schema(raw.files["Facture__c.schema.yaml"])
-    assert facture["properties"]["Livree__c"]["x-sf-label"] == "Livrée"
+    assert facture["properties"]["Reglee__c"]["x-sf-label"] == "Réglée"
     assert "Montant__c" in facture["properties"]
     # L'objet reste entier : son fichier d'objet est dans l'autre dossier de paquets.
     assert "x-sf-partial" not in facture
@@ -423,7 +423,7 @@ def test_dossier_de_paquets_retire_du_projet() -> None:
     repo["sfdx-project.json"] = b'{"packageDirectories": [{"path": "force-app"}]}'
     result = collect(raw, repo)
     # Ce que le second dossier apportait part de raw.
-    assert sorted(result.deletes) == ["Contact.schema.yaml", "Livraison__c.schema.yaml"]
+    assert sorted(result.deletes) == ["Contact.schema.yaml", "Paiement__c.schema.yaml"]
     assert sorted(schemas(raw)) == ["Account.schema.yaml", "Facture__c.schema.yaml"]
 
 
@@ -513,7 +513,7 @@ def test_parseur_choisi_comme_les_autres() -> None:
 
 def test_contrat_parser_sur_un_depot_entier() -> None:
     objects = SfdxParser().parse(SFDX_REPO)
-    assert [o.key for o in objects] == ["Account", "Contact", "Facture__c", "Livraison__c"]
+    assert [o.key for o in objects] == ["Account", "Contact", "Facture__c", "Paiement__c"]
     facture = next(o for o in objects if o.key == "Facture__c")
     assert facture.sources == sorted(p for p in SFDX_REPO if p.startswith(f"{FACTURE}/"))
     assert SfdxParser().handles(MONTANT)

@@ -15,12 +15,18 @@ from __future__ import annotations
 import asyncio
 import tempfile
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from typing import Any
 
 import httpx
 import structlog
 from copilot import CopilotClient, RuntimeConnection, ToolSet
-from copilot.rpc import PermissionDecisionApproveOnce, PermissionDecisionReject
+from copilot.rpc import (
+    ModelPolicyState,
+    ModelsListRequest,
+    PermissionDecisionApproveOnce,
+    PermissionDecisionReject,
+)
 from copilot.session_events import (
     AssistantMessageData,
     AssistantMessageDeltaData,
@@ -35,7 +41,13 @@ from ossie_studio.companions.copilot_skills import SkillsFolder
 from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.instructions import session_instructions
 from ossie_studio.companions.mcp_copilot import with_external_mcp
-from ossie_studio.companions.runtime import CompanionEvent, Confirmer, SessionSpec, ToolRequest
+from ossie_studio.companions.runtime import (
+    CompanionEvent,
+    Confirmer,
+    EngineModel,
+    SessionSpec,
+    ToolRequest,
+)
 from ossie_studio.crypto import SecretValue
 from ossie_studio.forges.github_copilot import check_copilot_access
 
@@ -43,6 +55,13 @@ log = structlog.get_logger(__name__)
 
 # Nom du serveur MCP dans la session : les outils y sont vus « ossie-<primitive> ».
 MCP_SERVER = "ossie"
+
+# Lecture de la liste des modèles d'une personne (ticket 6f84fe9f) : au-delà, la liste est
+# dite illisible plutôt que de faire attendre le volet ou l'ouverture d'une session.
+MODELS_TIMEOUT_SECONDS = 20.0
+# Le mode automatique du moteur, qui choisit le modèle à chaque requête : ce n'est pas un
+# modèle, et les modes automatiques sont hors du ticket 6f84fe9f. « Par défaut » le remplace.
+_AUTO_MODEL = "auto"
 
 INSTRUCTIONS = (
     "You are a companion inside Ossie-studio, a tool that builds a semantic layer from data "
@@ -129,6 +148,20 @@ def permission_handler(confirm: Confirmer) -> Any:
     return on_request
 
 
+def offered_models(found: Any) -> list[EngineModel]:
+    """Les modèles d'une réponse de `models.list` que la personne peut choisir : ni ceux
+    que la politique de son organisation désactive, ni le mode automatique."""
+    offered: list[EngineModel] = []
+    for model in found.models:
+        policy = getattr(model, "policy", None)
+        if model.id == _AUTO_MODEL or (
+            policy is not None and policy.state == ModelPolicyState.DISABLED
+        ):
+            continue
+        offered.append(EngineModel(model.id, model.name or model.id))
+    return offered
+
+
 # MCP supplémentaires de la personne (ticket e1c4c9ae) : `with_external_mcp` les ajoute
 # aux options ci-dessous — un serveur HTTP distant de plus par MCP, avec les seuls outils
 # cochés par l'administrateur — et revérifie chacun de leurs appels. Sans MCP
@@ -136,7 +169,7 @@ def permission_handler(confirm: Confirmer) -> Any:
 @with_external_mcp
 def session_options(spec: SessionSpec) -> dict[str, Any]:
     """Options d'ouverture d'une session pour cette personne (testées sans moteur)."""
-    return {
+    options: dict[str, Any] = {
         "github": {"token": spec.provider_token.reveal(), "telemetry_enabled": False},
         "mcp": {
             "servers": {
@@ -158,6 +191,11 @@ def session_options(spec: SessionSpec) -> dict[str, Any]:
         # (ticket 89ec7140) : fixées ici, à l'ouverture, pour toute la session.
         "system_message": {"mode": "append", "content": session_instructions(INSTRUCTIONS, spec)},
     }
+    # Modèle choisi par la personne (ticket 6f84fe9f), déjà revérifié contre sa liste
+    # (`CopilotRuntime.offered_spec`) ; sans choix, rien : le modèle par défaut du moteur.
+    if spec.model:
+        options["model"] = spec.model
+    return options
 
 
 class CopilotRuntime:
@@ -169,8 +207,50 @@ class CopilotRuntime:
     async def check_access(self, token: SecretValue) -> None:
         await check_copilot_access(self._http_factory, token)
 
+    async def models(self, token: SecretValue) -> list[EngineModel]:
+        """Les modèles Copilot proposés au titulaire de `token`, et à lui seul (ticket
+        6f84fe9f) : ils dépendent de son abonnement et de la politique de son organisation.
+        Le moteur est un processus partagé : `CopilotClient.list_models()` rendrait la liste
+        du compte du client — il n'en a aucun (`use_logged_in_user: False`) — et la garde en
+        cache pour tout le monde. `models.list` résout au contraire le jeton qu'on lui donne,
+        à chaque appel ; rien n'est gardé ici d'une personne à l'autre."""
+        try:
+            found = await self._list_models(token)
+        except Exception as exc:
+            log.warning("companion_copilot_models_unavailable", error=type(exc).__name__)
+            raise CompanionError(errors.COMPANION_MODELS_UNAVAILABLE) from exc
+        return offered_models(found)
+
+    async def _list_models(self, token: SecretValue) -> Any:
+        client = await self._started()
+        request = ModelsListRequest(git_hub_token=token.reveal())
+        return await client.rpc.models.list(request, timeout=MODELS_TIMEOUT_SECONDS)
+
+    async def offered_spec(self, spec: SessionSpec) -> SessionSpec:
+        """La spécification avec le modèle choisi s'il est encore proposé à la personne ;
+        sinon avec le modèle par défaut du moteur (ticket 6f84fe9f : abonnement changé,
+        politique de l'organisation). Pas d'échec, pas d'écran vide : le volet, qui lit la
+        même liste, signale que le modèle choisi n'est plus proposé. Une liste illisible
+        mène aussi au modèle par défaut — jamais un modèle qu'on n'a pas pu revérifier."""
+        if not spec.model:
+            return spec
+        try:
+            offered = {m.id for m in await self.models(spec.provider_token)}
+        except CompanionError:
+            offered = set()
+        if spec.model in offered:
+            return spec
+        log.info(
+            "companion_copilot_model_fallback",
+            user_id=str(spec.user_id),
+            model=spec.model,
+            listed=bool(offered),
+        )
+        return replace(spec, model="")
+
     async def open(self, spec: SessionSpec) -> CopilotSession:
         client = await self._started()
+        spec = await self.offered_spec(spec)
         # Skills d'Ossie (faire des DSL, 08/12/2026) et skills cochées par la personne
         # (ticket e79a0079) : écrites dans un répertoire
         # propre à cette session, donné au moteur avec elle (`copilot_skills.py`). La

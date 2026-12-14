@@ -134,16 +134,16 @@ describe('problemMessage (règle referentiel, ticket 6ee89aff)', () => {
     ({ level: 'error', rule: 'referentiel', message_code, args }) as PublicationProblem
 
   it('une valeur absente du référentiel visé nomme la valeur, le chemin et le référentiel visé', () => {
-    const absent = ref('value_referentiel_absent', { where: 'Clients › C01 › Contracts[1] › Type', value: 'Express', target: 'Prestations' })
+    const absent = ref('value_referentiel_absent', { where: 'Clients › C01 › Subscriptions[1] › Plan', value: 'Flex', target: 'Prestations' })
     expect(problemMessage(t, absent)).toBe(
-      'Clients › C01 › Contracts[1] › Type : la valeur « Express » est absente du référentiel Prestations ; choisissez une valeur de Prestations ou rajoutez-la à Prestations',
+      'Clients › C01 › Subscriptions[1] › Plan : la valeur « Flex » est absente du référentiel Prestations ; choisissez une valeur de Prestations ou rajoutez-la à Prestations',
     )
   })
 
   it('un modèle qui vise un référentiel absent nomme le référentiel, le champ et la cible', () => {
-    const unknown = ref('constraint_target_unknown', { referentiel: 'Clients', where: 'Contracts[] › Type', target: 'fantome' })
+    const unknown = ref('constraint_target_unknown', { referentiel: 'Clients', where: 'Subscriptions[] › Plan', target: 'fantome' })
     expect(problemMessage(t, unknown)).toBe(
-      'référentiel Clients, champ Contracts[] › Type : le référentiel visé « fantome » n’existe pas ou est illisible ; corrigez la contrainte du champ',
+      'référentiel Clients, champ Subscriptions[] › Plan : le référentiel visé « fantome » n’existe pas ou est illisible ; corrigez la contrainte du champ',
     )
   })
 

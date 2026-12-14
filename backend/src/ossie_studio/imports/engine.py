@@ -69,7 +69,7 @@ MAX_DEPTH = 6
 PATH_SAMPLE = 50
 DIFF_MAX = 200
 # Nœuds évalués au plus par ligne : le langage n'a pas de boucle, mais un
-# document énorme ferait tourner un template sans fin visible (comme Miles).
+# document énorme ferait tourner un template sans fin visible.
 BUDGET = 100_000
 # Lignes envoyées ensemble au processus d'évaluation (ticket f285aac7), et délai d'un lot :
 # une ligne coûte au plus BUDGET nœuds (de l'ordre de 0,2 s), un lot ordinaire quelques
@@ -324,7 +324,7 @@ def detect_encoding(raw: bytes) -> str:
     son BOM, UTF-8 s'il se décode ainsi, sinon cp1252.
 
     cp1252 en dernier recours, et non latin-1 : c'est ce qu'écrit Excel sous
-    Windows en Europe de l'Ouest (Gael, fichier `carriers`), et il décode aussi
+    Windows en Europe de l'Ouest (Gael, fichier `fournisseurs`), et il décode aussi
     les guillemets typographiques et l'euro que latin-1 lirait de travers."""
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         return "utf-16"
@@ -404,7 +404,7 @@ def _walk(value: Any, path: str, found: dict[str, str], depth: int) -> None:
 
 def detect_paths(example: Example) -> list[dict[str, str]]:
     """Les chemins vus dans les premières lignes, pour l'auto-complétion du template
-    (même forme que Miles : chemin, genre, description)."""
+    (forme attendue par l'éditeur : chemin, genre, description)."""
     found: dict[str, str] = {}
     for record in example.records[:PATH_SAMPLE]:
         _walk(record.data, ROOT, found, 0)

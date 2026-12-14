@@ -294,7 +294,7 @@ async def test_connection(
     conn: asyncpg.Connection, crypto: CryptoService, http: HttpFactory, server: MailServer
 ) -> None:
     """Un appel AUTHENTIFIÉ (liste des listes) : un 200 sans identifiant ne prouverait
-    rien (écueil vu sur devpod, bug 90cfaca8)."""
+    rien (écueil vu en développement, bug 90cfaca8)."""
     if not server.url:
         raise MailError("url_required")
     token = await _credentials(conn, crypto, server)

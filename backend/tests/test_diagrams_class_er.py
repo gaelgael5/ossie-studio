@@ -140,8 +140,9 @@ def test_les_elements_sont_ceux_que_lit_le_parseur_du_composant() -> None:
 
 def test_version_du_parseur_incrementee() -> None:
     """La lecture des classes et des entités a changé : la version du parseur aussi, les
-    copies déjà collectées sont retraitées."""
-    assert MERMAID_PARSER_VERSION == "1.1"
+    copies déjà collectées sont retraitées. 1.2 : les blocs Mermaid des fichiers Markdown
+    sont lus aussi (945275bd)."""
+    assert MERMAID_PARSER_VERSION == "1.2"
 
 
 def test_ce_que_le_parseur_du_composant_refuse_est_une_erreur_de_syntaxe() -> None:

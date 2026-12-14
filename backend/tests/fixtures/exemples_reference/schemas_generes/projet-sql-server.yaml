@@ -1,0 +1,22 @@
+functions:
+- annotations:
+  - PROCEDURE
+  name: dbo.LireCommande
+  parameters:
+  - name: '@Id'
+    schema:
+      format: uuid
+      type: string
+      x-db-type: UNIQUEIDENTIFIER
+    type: UNIQUEIDENTIFIER
+  - name: '@Statut'
+    optional: true
+    schema:
+      maxLength: 50
+      type: string
+      x-db-type: NVARCHAR(50)
+    type: NVARCHAR(50) OUTPUT
+  source:
+    file: db/Boutique.Database/Programmabilite/LireCommande.sql
+    line: 1
+  visibility: public

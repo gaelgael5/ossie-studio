@@ -87,7 +87,7 @@ def test_l_ancienne_regle_reste_celle_d_avant() -> None:
     assert legacy_property_name("Cœur de métier") == "c_ur_de_metier"
     assert legacy_property_name("Straße") == "stra_e"
     # Sans œ, æ ni ß, les deux règles donnent le même nom.
-    for label in ("Délai (jours)", "2e adresse", "Pays", "date_de_debut", "", "???"):
+    for label in ("Réduction (pct)", "2e adresse", "Pays", "date_de_debut", "", "???"):
         assert legacy_property_name(label) == property_name(label)
 
 
@@ -99,7 +99,7 @@ def test_rapprochement_le_nouveau_nom_d_abord_l_ancien_en_repli() -> None:
         # Les deux présentes : le nouveau nom gagne, quel que soit l'ordre du modèle.
         assert auto_property(column, ["main_d_uvre", "main_d_oeuvre"]) == "main_d_oeuvre"
         assert auto_property(column, ["main_d_oeuvre", "main_d_uvre"]) == "main_d_oeuvre"
-        assert auto_property(column, ["pays", "mode"]) is None
+        assert auto_property(column, ["pays", "canal"]) is None
     assert effective_mapping(
         ["Cœur de métier", "Straße", "Ex æquo"], ["c_ur_de_metier", "strasse", "ex_quo", "ex_aequo"]
     ) == {"Cœur de métier": "c_ur_de_metier", "Straße": "strasse", "Ex æquo": "ex_aequo"}
@@ -141,7 +141,7 @@ def test_le_rapprochement_ne_change_que_pour_une_propriete_au_nouveau_nom() -> N
 def test_colonne_vide_ou_sans_caractere_exploitable() -> None:
     for column in ("", "???", "\u2019\u2019"):
         assert property_name(column) == "colonne"
-        assert auto_property(column, ["pays", "mode"]) is None
+        assert auto_property(column, ["pays", "canal"]) is None
     rows = compare(["", "Pays"], ["pays"])
     assert [(r["property"], r["proposed"]) for r in rows] == [(None, "colonne"), ("pays", "pays")]
 

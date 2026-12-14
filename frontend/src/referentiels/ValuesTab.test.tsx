@@ -8,28 +8,28 @@ import { readDraftView, writeDraftView } from '../draftView'
 import type { ReactNode } from 'react'
 import { UnsavedProvider, useSaveShortcut } from './unsaved'
 
-const BASE = '/api/spaces/s1/branches/b1/referentiels/delais/valeurs'
+const BASE = '/api/spaces/s1/branches/b1/referentiels/degressifs/valeurs'
 const MODEL: RefModel = {
-  title: 'Délais',
+  title: 'Dégressifs',
   type: 'object',
-  'x-key': ['pays', 'mode'],
-  required: ['pays', 'mode'],
+  'x-key': ['pays', 'canal'],
+  required: ['pays', 'canal'],
   properties: {
     pays: { type: 'string' },
-    mode: { type: 'string', enum: ['site', 'domicile'] },
+    canal: { type: 'string', enum: ['web', 'magasin'] },
     paliers: {
       type: 'array',
       items: {
         type: 'object',
-        required: ['poids_max', 'delai_jours'],
-        properties: { poids_max: { type: 'number' }, delai_jours: { type: 'integer' } },
+        required: ['montant_min', 'reduction_pct'],
+        properties: { montant_min: { type: 'number' }, reduction_pct: { type: 'integer' } },
       },
     },
   },
 }
 const VALUES = [
-  { pays: 'BE', mode: 'site' },
-  { pays: 'FR', mode: 'site', paliers: [{ poids_max: 1, delai_jours: 2 }] },
+  { pays: 'BE', canal: 'web' },
+  { pays: 'FR', canal: 'web', paliers: [{ montant_min: 1, reduction_pct: 2 }] },
 ]
 
 type Problem = { path: string; code: string; detail: string; index: number; field: string }
@@ -64,7 +64,7 @@ function setup(
       <ValuesTab
         spaceId="s1"
         branchId="b1"
-        name="delais"
+        name="degressifs"
         model={MODEL}
         readOnly={options.readOnly ?? false}
         onErrorCount={onErrorCount}
@@ -99,8 +99,8 @@ describe('Référentiels — onglet Valeurs (ticket fbe04555)', () => {
     // Lecture d'abord (epic « Property grid ») : un clic ouvre le champ de la ligne.
     await user.click(within(panel).getByRole('button', { name: 'Modifier pays' }))
     await user.type(within(panel).getByRole('textbox', { name: 'pays' }), 'DE{Enter}')
-    await user.click(within(panel).getByRole('button', { name: 'Modifier mode' }))
-    await user.click(within(panel).getByRole('radio', { name: 'domicile' }))
+    await user.click(within(panel).getByRole('button', { name: 'Modifier canal' }))
+    await user.click(within(panel).getByRole('radio', { name: 'magasin' }))
     // Un tableau d'objets se déplie sur place ; ses éléments en retrait.
     await user.click(within(panel).getByRole('button', { name: /0 élément/ }))
     await user.click(within(panel).getByRole('button', { name: '+ Ajouter un élément' }))
@@ -109,10 +109,10 @@ describe('Référentiels — onglet Valeurs (ticket fbe04555)', () => {
       await user.click(within(panel).getAllByRole('button', { name: `Modifier ${name}` })[index])
       await user.type(within(panel).getByRole('textbox', { name }), `${value}{Enter}`)
     }
-    await fill('poids_max', 0, '30')
-    await fill('delai_jours', 0, '5')
-    await fill('poids_max', 1, '1')
-    await fill('delai_jours', 1, '2')
+    await fill('montant_min', 0, '30')
+    await fill('reduction_pct', 0, '5')
+    await fill('montant_min', 1, '1')
+    await fill('reduction_pct', 1, '2')
     // Réordonner : le second élément passe en premier.
     await user.click(within(panel).getByRole('button', { name: 'Monter l’élément 1' }))
     await user.click(within(panel).getByRole('button', { name: 'Appliquer à la valeur' }))
@@ -126,10 +126,10 @@ describe('Référentiels — onglet Valeurs (ticket fbe04555)', () => {
       ...VALUES,
       {
         pays: 'DE',
-        mode: 'domicile',
+        canal: 'magasin',
         paliers: [
-          { poids_max: 1, delai_jours: 2 },
-          { poids_max: 30, delai_jours: 5 },
+          { montant_min: 1, reduction_pct: 2 },
+          { montant_min: 30, reduction_pct: 5 },
         ],
       },
     ])
@@ -139,7 +139,7 @@ describe('Référentiels — onglet Valeurs (ticket fbe04555)', () => {
     const { calls } = setup({
       verify: (values) =>
         values.length > 2
-          ? [{ path: 'FR+site', code: 'key_duplicate', detail: 'FR+site', index: 2, field: '' }]
+          ? [{ path: 'FR+web', code: 'key_duplicate', detail: 'FR+web', index: 2, field: '' }]
           : [],
     })
     await screen.findByText('BE')
@@ -148,8 +148,8 @@ describe('Référentiels — onglet Valeurs (ticket fbe04555)', () => {
     const panel = screen.getByRole('dialog', { name: 'Nouvelle valeur' })
     await user.click(within(panel).getByRole('button', { name: 'Modifier pays' }))
     await user.type(within(panel).getByRole('textbox', { name: 'pays' }), 'FR{Enter}')
-    await user.click(within(panel).getByRole('button', { name: 'Modifier mode' }))
-    await user.click(within(panel).getByRole('radio', { name: 'site' }))
+    await user.click(within(panel).getByRole('button', { name: 'Modifier canal' }))
+    await user.click(within(panel).getByRole('radio', { name: 'web' }))
     expect(await within(panel).findAllByText('clé déjà présente')).toHaveLength(2)
     await user.click(within(panel).getByRole('button', { name: 'Appliquer à la valeur' }))
     expect(await screen.findByText('erreur')).toBeInTheDocument()
@@ -163,11 +163,11 @@ describe('Référentiels — onglet Valeurs (ticket fbe04555)', () => {
         values.some((v) => Array.isArray(v.paliers) && v.paliers.length === 2)
           ? [
               {
-                path: 'FR+site › paliers[1] › delai_jours',
+                path: 'FR+web › paliers[1] › reduction_pct',
                 code: 'value_required',
                 detail: '',
                 index: 1,
-                field: 'paliers[1] › delai_jours',
+                field: 'paliers[1] › reduction_pct',
               },
             ]
           : [],
@@ -175,15 +175,15 @@ describe('Référentiels — onglet Valeurs (ticket fbe04555)', () => {
     await screen.findByText('FR')
     const user = userEvent.setup()
     await user.click(screen.getByText('FR'))
-    const panel = screen.getByRole('dialog', { name: 'Valeur FR · site' })
+    const panel = screen.getByRole('dialog', { name: 'Valeur FR · web' })
     // Clé figée sur une valeur existante : la ligne ne s'ouvre pas.
     expect(within(panel).queryByRole('button', { name: 'Modifier pays' })).not.toBeInTheDocument()
     expect(within(panel).getByTestId('pg-row-pays')).toHaveTextContent('FR')
     await user.click(within(panel).getByRole('button', { name: /1 élément/ }))
     await user.click(within(panel).getByRole('button', { name: '+ Ajouter un élément' }))
-    await user.click(within(panel).getAllByRole('button', { name: 'Modifier poids_max' })[1])
-    await user.type(within(panel).getByRole('textbox', { name: 'poids_max' }), '5{Enter}')
-    await waitFor(() => expect(within(panel).getByTestId('pg-row-paliers.1.delai_jours')).toHaveTextContent('requis'))
+    await user.click(within(panel).getAllByRole('button', { name: 'Modifier montant_min' })[1])
+    await user.type(within(panel).getByRole('textbox', { name: 'montant_min' }), '5{Enter}')
+    await waitFor(() => expect(within(panel).getByTestId('pg-row-paliers.1.reduction_pct')).toHaveTextContent('requis'))
   })
 
   it('« Annuler les modifications » : rien n’est écrit', async () => {
@@ -211,7 +211,7 @@ describe('Référentiels — onglet Valeurs (ticket fbe04555)', () => {
   })
 
   it('plusieurs centaines de valeurs : pagination et recherche', async () => {
-    const many = Array.from({ length: 320 }, (_, i) => ({ pays: `P${String(i).padStart(3, '0')}`, mode: 'site' }))
+    const many = Array.from({ length: 320 }, (_, i) => ({ pays: `P${String(i).padStart(3, '0')}`, canal: 'web' }))
     setup({ values: many })
     expect(await screen.findByText('Page 1 / 7 — 320 valeur(s)')).toBeInTheDocument()
     expect(screen.getAllByRole('row')).toHaveLength(51)
@@ -237,7 +237,7 @@ describe('Référentiels — onglet Valeurs (ticket fbe04555)', () => {
           items: {
             type: 'object',
             properties: {
-              poids_max: { type: 'number' },
+              montant_min: { type: 'number' },
               zones: { type: 'array', items: { type: 'object', properties: { code: { type: 'string' } } } },
             },
           },
@@ -250,19 +250,19 @@ describe('Référentiels — onglet Valeurs (ticket fbe04555)', () => {
         const method = init?.method ?? 'GET'
         let body: unknown = {}
         if (path === BASE && method === 'GET')
-          body = { values: [{ pays: 'FR', mode: 'site', paliers: [{ poids_max: 1 }, { poids_max: 5, zones: [{ code: 'Z1' }] }] }], count: 1 }
+          body = { values: [{ pays: 'FR', canal: 'web', paliers: [{ montant_min: 1 }, { montant_min: 5, zones: [{ code: 'Z1' }] }] }], count: 1 }
         else if (path === `${BASE}/verification`) body = { ok: true, problems: [] }
         return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
       }),
     )
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <ValuesTab spaceId="s1" branchId="b1" name="delais" model={nested} readOnly={false} onErrorCount={() => undefined} />
+        <ValuesTab spaceId="s1" branchId="b1" name="degressifs" model={nested} readOnly={false} onErrorCount={() => undefined} />
       </QueryClientProvider>,
     )
     const user = userEvent.setup()
     await user.click(await screen.findByText('FR'))
-    const panel = screen.getByRole('dialog', { name: 'Valeur FR · site' })
+    const panel = screen.getByRole('dialog', { name: 'Valeur FR · web' })
     await user.click(within(panel).getByRole('button', { name: /2 éléments/ }))
     await user.click(within(panel).getByRole('button', { name: /1 élément/ }))
     expect(within(panel).getByTestId('pg-row-paliers.1.zones.0.code')).toHaveTextContent('Z1')
@@ -274,22 +274,22 @@ describe('Référentiels — onglet Valeurs (ticket fbe04555)', () => {
 // --- Epic « Property grid » (ticket 68a5bd56) : panneau de valeur en lecture d'abord -------
 
 const RICH: RefModel = {
-  title: 'Sites',
+  title: 'Entrepôts',
   type: 'object',
   'x-key': ['code'],
   required: ['code'],
   properties: {
     code: { type: 'string' },
-    zone: { type: 'string', enum: ['nord', 'sud'] },
+    secteur: { type: 'string', enum: ['nord', 'sud'] },
     niveau: { type: 'integer', minimum: 1, maximum: 5 },
-    capacite: { type: 'integer', minimum: 0, maximum: 1000 },
+    surface: { type: 'integer', minimum: 0, maximum: 1000 },
     actif: { type: 'boolean' },
     langues: { type: 'array', items: { type: 'string' } },
     ouverture: { type: 'string', format: 'date' },
-    quais: { type: 'array', items: { type: 'object', properties: { numero: { type: 'integer' } } } },
+    allees: { type: 'array', items: { type: 'object', properties: { numero: { type: 'integer' } } } },
   },
 }
-const SITE = { code: 'LYS', zone: 'nord', niveau: 3, capacite: 120, actif: true, langues: ['fr'], ouverture: '2026-01-15', quais: [{ numero: 1 }, { numero: 2 }, { numero: 3 }] }
+const ENTREPOT = { code: 'ENT1', secteur: 'nord', niveau: 3, surface: 120, actif: true, langues: ['fr'], ouverture: '2026-01-15', allees: [{ numero: 1 }, { numero: 2 }, { numero: 3 }] }
 
 function setupRich(options: { readOnly?: boolean } = {}) {
   vi.stubGlobal(
@@ -297,14 +297,14 @@ function setupRich(options: { readOnly?: boolean } = {}) {
     vi.fn((path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'
       let body: unknown = {}
-      if (path === BASE && method === 'GET') body = { values: [SITE], count: 1 }
+      if (path === BASE && method === 'GET') body = { values: [ENTREPOT], count: 1 }
       else if (path === `${BASE}/verification`) body = { ok: true, problems: [] }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <ValuesTab spaceId="s1" branchId="b1" name="delais" model={RICH} readOnly={options.readOnly ?? false} onErrorCount={() => undefined} />
+      <ValuesTab spaceId="s1" branchId="b1" name="degressifs" model={RICH} readOnly={options.readOnly ?? false} onErrorCount={() => undefined} />
     </QueryClientProvider>,
   )
 }
@@ -313,8 +313,8 @@ describe('Référentiels — panneau de valeur en lecture d’abord (ticket 68a5
   it('lecture : aucun champ ; un clic n’ouvre que sa ligne ; clé marquée et figée (critères 1 et 4)', async () => {
     setupRich()
     const user = userEvent.setup()
-    await user.click(await screen.findByText('LYS'))
-    const panel = screen.getByRole('dialog', { name: 'Valeur LYS' })
+    await user.click(await screen.findByText('ENT1'))
+    const panel = screen.getByRole('dialog', { name: 'Valeur ENT1' })
     expect(within(panel).queryByRole('textbox')).not.toBeInTheDocument()
     expect(within(panel).queryAllByRole('region')).toEqual([])
     expect(within(panel).getByTestId('pg-row-code')).toHaveTextContent('code *')
@@ -327,10 +327,10 @@ describe('Référentiels — panneau de valeur en lecture d’abord (ticket 68a5
   it('contrôles déduits du modèle : énumération, entier borné, booléen, tableau (critère 2)', async () => {
     setupRich()
     const user = userEvent.setup()
-    await user.click(await screen.findByText('LYS'))
-    const panel = screen.getByRole('dialog', { name: 'Valeur LYS' })
-    await user.click(within(panel).getByRole('button', { name: 'Modifier zone' }))
-    expect(within(panel).getByRole('radiogroup', { name: 'zone' })).toBeInTheDocument()
+    await user.click(await screen.findByText('ENT1'))
+    const panel = screen.getByRole('dialog', { name: 'Valeur ENT1' })
+    await user.click(within(panel).getByRole('button', { name: 'Modifier secteur' }))
+    expect(within(panel).getByRole('radiogroup', { name: 'secteur' })).toBeInTheDocument()
     await user.keyboard('{Escape}')
     await user.click(within(panel).getByRole('button', { name: 'Modifier niveau' }))
     expect(within(panel).getByRole('radiogroup', { name: 'niveau' })).toHaveTextContent('3 / 5')
@@ -345,13 +345,13 @@ describe('Référentiels — panneau de valeur en lecture d’abord (ticket 68a5
   it('hors des bornes : message sous le champ, compteur, enregistrement refusé (critère 3)', async () => {
     setupRich()
     const user = userEvent.setup()
-    await user.click(await screen.findByText('LYS'))
-    const panel = screen.getByRole('dialog', { name: 'Valeur LYS' })
-    await user.click(within(panel).getByRole('button', { name: 'Modifier capacite' }))
-    const field = within(panel).getByRole('textbox', { name: 'capacite' })
+    await user.click(await screen.findByText('ENT1'))
+    const panel = screen.getByRole('dialog', { name: 'Valeur ENT1' })
+    await user.click(within(panel).getByRole('button', { name: 'Modifier surface' }))
+    const field = within(panel).getByRole('textbox', { name: 'surface' })
     await user.clear(field)
     await user.type(field, '5000{Enter}')
-    await waitFor(() => expect(within(panel).getByTestId('pg-row-capacite')).toHaveTextContent('Au plus 1000.'))
+    await waitFor(() => expect(within(panel).getByTestId('pg-row-surface')).toHaveTextContent('Au plus 1000.'))
     expect(await within(panel).findByText('1 modification · 1 erreur')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
   })
@@ -359,19 +359,19 @@ describe('Référentiels — panneau de valeur en lecture d’abord (ticket 68a5
   it('un tableau d’objets de 3 éléments : « 3 éléments », dépliable (critère 5)', async () => {
     setupRich()
     const user = userEvent.setup()
-    await user.click(await screen.findByText('LYS'))
-    const panel = screen.getByRole('dialog', { name: 'Valeur LYS' })
+    await user.click(await screen.findByText('ENT1'))
+    const panel = screen.getByRole('dialog', { name: 'Valeur ENT1' })
     const fold = within(panel).getByRole('button', { name: /3 éléments/ })
     expect(fold).toHaveAttribute('aria-expanded', 'false')
     await user.click(fold)
-    expect(within(panel).getByTestId('pg-row-quais.2.numero')).toHaveTextContent('3')
+    expect(within(panel).getByTestId('pg-row-allees.2.numero')).toHaveTextContent('3')
   })
 
   it('lecture seule : aucun champ ne s’ouvre (critère 6)', async () => {
     setupRich({ readOnly: true })
     const user = userEvent.setup()
-    await user.click(await screen.findByText('LYS'))
-    const panel = screen.getByRole('dialog', { name: 'Valeur LYS' })
+    await user.click(await screen.findByText('ENT1'))
+    const panel = screen.getByRole('dialog', { name: 'Valeur ENT1' })
     expect(within(panel).queryByRole('button', { name: /^Modifier / })).not.toBeInTheDocument()
     expect(within(panel).getByTestId('pg-row-niveau')).toHaveTextContent('3 / 5')
   })
@@ -424,7 +424,7 @@ function setupLive(initial: Record<string, unknown>[], model: RefModel = COUNTRI
     }),
   )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const tab = <ValuesTab spaceId="s1" branchId="b1" name="delais" model={model} readOnly={false} onErrorCount={() => undefined} />
+  const tab = <ValuesTab spaceId="s1" branchId="b1" name="degressifs" model={model} readOnly={false} onErrorCount={() => undefined} />
   render(
     <QueryClientProvider client={client}>
       {shortcut ? (
@@ -682,7 +682,7 @@ describe('Référentiels — onglet Valeurs : modifications en attente et relect
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const tab = (branchId: string) => (
       <QueryClientProvider client={client}>
-        <ValuesTab spaceId="s1" branchId={branchId} name="delais" model={COUNTRIES} readOnly={false} onErrorCount={() => undefined} />
+        <ValuesTab spaceId="s1" branchId={branchId} name="degressifs" model={COUNTRIES} readOnly={false} onErrorCount={() => undefined} />
       </QueryClientProvider>
     )
     const view = render(tab('b1'))
@@ -936,7 +936,7 @@ describe('Référentiels — onglet Valeurs en vue « Publiée » (ticket 8c590f
     )
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <ValuesTab spaceId="s1" branchId="b1" name="delais" model={MODEL} readOnly onErrorCount={vi.fn()} />
+        <ValuesTab spaceId="s1" branchId="b1" name="degressifs" model={MODEL} readOnly onErrorCount={vi.fn()} />
       </QueryClientProvider>,
     )
     expect(await screen.findByText('BE')).toBeInTheDocument()

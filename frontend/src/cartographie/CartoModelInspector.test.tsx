@@ -290,6 +290,30 @@ describe('Diagramme d’un modèle — inspecteur (ticket 5468fbed)', () => {
     ])
   })
 
+  it('plusieurs objets sélectionnés (« Tout sélectionner », Ctrl + A) : leur nombre par genre, pas la fiche du premier (ticket 85ad9e27)', async () => {
+    setup()
+    const d = await diagram()
+    const nodes = ['APP-BOUTIQUE', 'OBJ-COMMANDE', 'OBJ-FACTURE'].map((cle) => ({ cle, kind: 'node' }))
+    const all = [...nodes, { cle: 'REL-ECRIT', kind: 'connection' }, { cle: 'REL-LIT', kind: 'connection' }]
+    // Le composant signale le premier objet en `cle` / `kind`, et tous en `elements`.
+    act(() => d.select({ cle: 'APP-BOUTIQUE', kind: 'node', viewElementId: 'N1', elements: all, count: 5 }))
+    expect(await within(inspector()).findByRole('status')).toHaveTextContent('Sélectionnés : 3 éléments, 2 relations')
+    expect(within(inspector()).getByRole('region', { name: 'Sélection' })).toBeInTheDocument()
+    expect(within(inspector()).queryByRole('heading', { name: /APP-BOUTIQUE/ })).not.toBeInTheDocument()
+    // Notes et cadres comptés à part, au singulier quand il n'y en a qu'un.
+    const more = [...all, { kind: 'note' }, { kind: 'cadre' }, { kind: 'cadre' }]
+    act(() => d.select({ cle: 'APP-BOUTIQUE', kind: 'node', elements: more, count: 8 }))
+    expect(await within(inspector()).findByRole('status')).toHaveTextContent(
+      'Sélectionnés : 3 éléments, 2 relations, 1 note, 2 cadres',
+    )
+    // Un seul objet ensuite : sa fiche, comme avant (critère 3).
+    act(() => d.select({ cle: 'APP-BOUTIQUE', kind: 'node', viewElementId: 'N1', elements: [nodes[0]], count: 1 }))
+    await within(inspector()).findByRole('heading', { name: /APP-BOUTIQUE/ })
+    // Plus rien : le modèle.
+    act(() => d.select({ cle: undefined, kind: null, elements: [], count: 0 }))
+    expect(await within(inspector()).findByRole('region', { name: 'Modèle' })).toBeInTheDocument()
+  })
+
   it('une relation tracée et pas encore enregistrée : un message', async () => {
     setup()
     const d = await diagram()

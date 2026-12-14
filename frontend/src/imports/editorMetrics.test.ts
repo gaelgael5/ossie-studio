@@ -1,5 +1,4 @@
-// Repris de Miles (`portail/frontend/src/dataModels/editorMetrics.test.ts`, commit aa88631) pour
-// l'onglet Imports des référentiels (ticket cda9c43a). Toute correction est à reporter.
+// Mesures de l'éditeur de template de l'onglet Imports des référentiels (ticket cda9c43a).
 import {
   FALLBACK,
   lineCount,

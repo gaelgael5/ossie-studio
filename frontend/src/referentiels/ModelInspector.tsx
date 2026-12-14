@@ -72,7 +72,7 @@ export function ModelInspector({
     [name, savedSchema, saved],
   )
   if (name === null || !schema || typeof schema !== 'object') return <p className="empty-note">{t('pgInspPick')}</p>
-  // Ticket f3363062 : le champ désigné, à toute profondeur (Contracts › Type) ; seulement
+  // Ticket f3363062 : le champ désigné, à toute profondeur (Subscriptions › Plan) ; seulement
   // s'il est dans la propriété de premier niveau choisie, sinon c'est elle.
   const parts = (path && path[0] === name ? fieldPath(model, path) : null) ?? [name]
   const constraint = referentiels ? (

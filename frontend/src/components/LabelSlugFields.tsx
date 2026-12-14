@@ -2,10 +2,12 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { finalizeSlug, sanitizeSlugInput, slugify } from '../slug'
 
-// RÈGLE (docs/regles-interface.md) : partout où l'on saisit un libellé et un
-// slug, le libellé vient d'abord, le slug se déduit du libellé à chaque frappe,
-// et Tab mène du libellé au slug, que l'utilisateur peut corriger. Ce composant
-// est le seul point qui l'implémente : aucun formulaire ne recode la paire.
+// RÈGLE (Identité visuelle — « Cartographe », docflow ossie-studio, Documentation,
+// section « Règle — saisir un libellé et un slug ») : partout où l'on saisit un
+// libellé et un slug, le libellé vient d'abord, le slug se déduit du libellé à
+// chaque frappe, et Tab mène du libellé au slug, que l'utilisateur peut corriger.
+// Ce composant est le seul point qui l'implémente : aucun formulaire ne recode
+// la paire.
 
 export interface LabelSlug {
   label: string

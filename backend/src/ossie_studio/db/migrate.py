@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,6 +13,20 @@ log = structlog.get_logger(__name__)
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 _NAME_PATTERN = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
+
+# Migrations jouées dont seul un COMMENTAIRE a été reformulé après coup, avec les
+# empreintes antérieures acceptées. Seule exception à « une migration jouée ne se modifie
+# jamais » : Ossie doit rester open source, et un commentaire portait un nom qui ne devait
+# pas figurer dans le dépôt (Gael, 14/12/2026 : « tout remplacer »). Une base qui porte
+# l'ancienne empreinte reçoit la nouvelle au lieu d'être refusée. Écarté : ignorer les
+# commentaires dans l'empreinte, qui changerait l'empreinte de TOUTES les migrations des
+# bases existantes. Une entrée ne s'ajoute qu'après avoir vérifié que le SQL exécuté est
+# identique.
+REWORDED: Mapping[str, frozenset[str]] = {
+    "0040_oidc_login_routing.sql": frozenset(
+        {"fd00c8589574edcc6e89f793acc0c1ee03e62152a191c3093aba7a377e200183"}
+    ),
+}
 
 
 class MigrationChangedError(Exception):
@@ -64,7 +79,11 @@ async def db_applied_migrations(conn: asyncpg.Connection) -> dict[int, str]:
     return {row["version"]: row["fingerprint"] for row in rows}
 
 
-async def run_migrations(pool: asyncpg.Pool, directory: Path = MIGRATIONS_DIR) -> int:
+async def run_migrations(
+    pool: asyncpg.Pool,
+    directory: Path = MIGRATIONS_DIR,
+    reworded: Mapping[str, frozenset[str]] = REWORDED,
+) -> int:
     """Applique les migrations en attente ; rend la version de schéma courante.
 
     Idempotent : une migration déjà appliquée est ignorée. Chaque migration
@@ -80,6 +99,15 @@ async def run_migrations(pool: asyncpg.Pool, directory: Path = MIGRATIONS_DIR) -
     for migration in migrations:
         known = applied.get(migration.version)
         if known is not None:
+            if known != migration.fingerprint and known in reworded.get(migration.name, ()):
+                async with pool.acquire() as conn:
+                    await conn.execute(
+                        "UPDATE schema_migrations SET fingerprint = $1 WHERE version = $2",
+                        migration.fingerprint,
+                        migration.version,
+                    )
+                log.info("migration_reworded", version=migration.version, name=migration.name)
+                continue
             if known != migration.fingerprint:
                 msg = (
                     f"La migration {migration.name} a déjà été appliquée avec une "

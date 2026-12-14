@@ -1,11 +1,10 @@
-// Repris de Miles (`portail/frontend/src/dataModels/editorMetrics.ts`, commit aa88631) pour
-// l'onglet Imports des référentiels (ticket cda9c43a). Toute correction est à reporter.
+// Mesures de l'éditeur de template de l'onglet Imports des référentiels (ticket cda9c43a).
 /**
  * Les mesures dont la gouttière et le surlignement ont besoin, lues sur la zone de
  * saisie elle-même.
  *
  * Lues et non recopiées : la hauteur de ligne et le rembourrage viennent de la feuille
- * de style du composant (`urban-json-editor`), que Miles sert mais n'écrit pas. Les
+ * de style du composant (`urban-json-editor`), que le serveur sert mais qu'on n'écrit pas. Les
  * figer ici ferait glisser les numéros d'un pixel par ligne à la première mise à jour
  * du composant, et l'écart ne se verrait qu'en bas d'un long template.
  *
@@ -51,7 +50,7 @@ export function metricsOf(area: HTMLTextAreaElement | null): EditorMetrics {
  * Le haut du TEXTE de la zone de saisie, compté depuis le haut du contenu de `box`.
  *
  * Mesuré et non déduit : entre le cadre et le texte s'empilent des épaisseurs qui
- * n'appartiennent pas à Miles — la bordure du composant, et tout retrait que sa feuille
+ * ne sont pas à nous — la bordure du composant, et tout retrait que sa feuille
  * ou celle du socle poseraient autour de lui. Les additionner à la main revient à tenir
  * une copie de feuilles de style qu'on n'écrit pas : c'est exactement ce qui a mis le
  * texte 6px sous ses numéros (`.jslt-editor-host { margin-top: 6px }` du socle, mesuré

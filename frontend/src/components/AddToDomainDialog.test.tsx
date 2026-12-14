@@ -61,10 +61,10 @@ describe('AddToDomainDialog (ticket 36d35a88)', () => {
     expect(screen.getByText('Un domaine avec ce slug existe déjà.')).toBeInTheDocument()
     await user.clear(screen.getByLabelText('Libellé'))
     // Bug 668d0c75 : libellé libre, slug déduit.
-    await user.type(screen.getByLabelText('Libellé'), 'Expédition des colis')
-    expect(screen.getByLabelText('Slug')).toHaveValue('expedition-des-colis')
+    await user.type(screen.getByLabelText('Libellé'), 'Catalogue des nouveautés')
+    expect(screen.getByLabelText('Slug')).toHaveValue('catalogue-des-nouveautes')
     await user.clear(screen.getByLabelText('Slug'))
-    await user.type(screen.getByLabelText('Slug'), 'expedition')
+    await user.type(screen.getByLabelText('Slug'), 'catalogue')
     await user.click(preview)
     expect(await screen.findByText('Order')).toBeInTheDocument()
     expect(screen.getByText(/Status/)).toBeInTheDocument() // ignoré, signalé
@@ -75,16 +75,16 @@ describe('AddToDomainDialog (ticket 36d35a88)', () => {
     await user.click(screen.getByRole('button', { name: 'Regrouper' }))
     await waitFor(() => expect(calls.some((c) => c.path.endsWith('/assets'))).toBe(true))
     const sent = calls.find((c) => c.path.endsWith('/assets'))!
-    expect(sent.path).toBe(`${BASE}/expedition/assets`)
+    expect(sent.path).toBe(`${BASE}/catalogue/assets`)
     expect(JSON.parse(sent.body!)).toEqual({
       assets: [{ source: 'app', path: 'order.schema.yaml' }],
       with_references: true,
       create: true,
-      label: 'Expédition des colis',
+      label: 'Catalogue des nouveautés',
       description: '',
       links: [],
     })
-    expect(await screen.findByText('Regroupé dans le domaine « Expédition des colis ».')).toBeInTheDocument()
+    expect(await screen.findByText('Regroupé dans le domaine « Catalogue des nouveautés ».')).toBeInTheDocument()
   })
 
   it('domaine existant : pas de création demandée', async () => {

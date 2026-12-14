@@ -63,6 +63,17 @@ from ossie_studio.sources.download import SourceDownloader, SourceDownloadError
 from ossie_studio.sources.jvm_modules import jvm_module_actions, read_jvm_projects
 from ossie_studio.sources.module_functions import sync_module_functions
 from ossie_studio.sources.npm_modules import npm_module_actions, read_npm_projects
+from ossie_studio.sources.org_links import (
+    NOTE_SOURCE,
+    LinkCount,
+    OrgPlan,
+    db_org_plan,
+    db_relink_space,
+    declared_org,
+    has_linked_code,
+    link_org_refs,
+    plan_note,
+)
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR
 from ossie_studio.sources.progress import CollectProgress
 from ossie_studio.sources.python_modules import python_module_actions, read_python_projects
@@ -127,6 +138,17 @@ async def _guarded_step[T](
         log_crash("collect_step_crashed", exc, step=step, space_id=space_id, slug=slug)
         agg.errors.append(PluginError(step, STEP_CRASHED, crash_detail(exc)))
         return fallback
+
+
+async def _link_orgs(
+    agg: _Aggregate, after: dict[str, str], plan: OrgPlan, where: dict[str, str]
+) -> dict[str, str]:
+    """L'état raw final avec ses liens vers l'org choisie (`org_links`), étape gardée."""
+    unchanged: tuple[dict[str, str], LinkCount] = ({}, LinkCount())
+    rewritten, _ = await _guarded_step(
+        agg, "org-links", unchanged, link_org_refs, after, plan.targets, **where
+    )
+    return {**after, **rewritten}
 
 
 def _passed(step: ModuleStep) -> ModuleStep:
@@ -222,7 +244,7 @@ def is_excluded(rel: str, exclusions: list[str] | None) -> bool:
     - une exclusion **sans** `/` est un nom de dossier, exclu où qu'il soit
       (`tests`, `node_modules`) ;
     - une exclusion **avec** `/` est un chemin depuis la racine du dépôt,
-      exclu avec tout ce qu'il contient (`src/Pssa.Colis21.Tests`) ;
+      exclu avec tout ce qu'il contient (`src/Acme.ShopBackend.Tests`) ;
     - une exclusion avec `*` est un motif sur le chemin (`**/test/**`).
 
     Les défauts (`node_modules`, `vendor`, `.git`) s'appliquent toujours : une
@@ -726,6 +748,18 @@ class SourceCollector:
             for path, content in _next_raw_state(raw_files, writes, deletes).items()
             if not is_view_name(path)
         }
+        # 5 bis. Le code relié aux objets d'une org collectée à part (ticket 590c6db9), sur
+        # l'état final. Les orgs sont relues sous le verrou de l'inscription, plus bas : une
+        # org collectée ou retirée pendant cette collecte est vue.
+        org_plan: OrgPlan | None = None
+        linked_code = await asyncio.to_thread(has_linked_code, after)
+        if linked_code or declared_org(source_meta.parameters):
+            async with self._db(conn) as db:
+                org_plan = await db_org_plan(db, space.id, source_meta.parameters)
+            after = await _link_orgs(agg, after, org_plan, where)
+            note = plan_note(org_plan.choice, linked_code)
+            if note is not None:
+                agg.notes.append(ParseNote(NOTE_SOURCE, *note))
         files = [
             FileStatus(
                 path=path,
@@ -745,6 +779,20 @@ class SourceCollector:
                 # jamais un sans l'autre (abandon, arrêt, ticket 3abe7ca7), et la ligne de
                 # la collecte, verrouillée, sérialise l'écriture de l'index (par espace).
                 async with db.transaction():
+                    if org_plan is not None:
+                        # La ligne de la collecte d'abord (ordre des verrous), puis les orgs
+                        # relues : un recalcul hors collecte (`db_relink_space`) attend la fin
+                        # de cette inscription et relit, une org changée depuis le calcul
+                        # le refait ici.
+                        await db.execute(
+                            "SELECT 1 FROM raw_collections "
+                            "WHERE space_id = $1 AND source_slug = $2 FOR UPDATE",
+                            space.id,
+                            source_slug,
+                        )
+                        now = await db_org_plan(db, space.id, source_meta.parameters)
+                        if now != org_plan:
+                            after = await _link_orgs(agg, after, now, where)
                     await db_store_collection(
                         db,
                         space.id,
@@ -821,6 +869,36 @@ class SourceCollector:
             resolved=resolved,
             files=files,
             notes=agg.notes,
+        )
+
+    async def _relink_space(
+        self,
+        space_id: uuid.UUID,
+        source_slug: str,
+        report: CollectReport,
+        conn: asyncpg.Connection | None,
+    ) -> None:
+        """Après la collecte d'une org : les liens du code des sources de l'espace vers les
+        objets des orgs se recalculent (ticket 590c6db9), sans attendre leur propre collecte.
+        Des liens retirés faute de savoir quelle org viser sont dits dans le compte rendu de
+        l'org, avec la source concernée. Un échec n'annule pas la collecte, déjà inscrite."""
+        try:
+            async with self._db(conn) as db:
+                relinked = await db_relink_space(db, space_id, asyncio.to_thread)
+        except Exception as exc:
+            log_crash("collect_step_crashed", exc, step="org-links", space_id=str(space_id))
+            report.errors.append(PluginError("org-links", STEP_CRASHED, crash_detail(exc)))
+            return
+        for item in relinked:
+            note = plan_note(item.choice, True) if item.count.removed else None
+            if note is not None:
+                report.notes.append(ParseNote(item.source, *note))
+        log.info(
+            "org_links_recomputed",
+            space_id=str(space_id),
+            slug=source_slug,
+            sources=[r.source for r in relinked],
+            linked=sum(r.count.linked for r in relinked),
         )
 
     async def _had_collection(
@@ -1213,4 +1291,5 @@ class SourceCollector:
                 )
             report.notes += [ParseNote(n.source, n.cause, n.detail) for n in read.notes]
             report.api_usage = read.usage()
+            await self._relink_space(space.id, source_slug, report, conn)
             return report

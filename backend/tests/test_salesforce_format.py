@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import copy
-import re
 from pathlib import Path
 from typing import Any
 
@@ -57,7 +56,14 @@ from tests.salesforce_samples import (
     valid_for,
 )
 
-DOC = Path(__file__).resolve().parents[2] / "docs" / "conventions-schemas-salesforce.md"
+# Exemples de référence : le document « Conventions des schémas Salesforce » (docflow
+# ossie-studio, Documentation, 09a64bb7-7fc3-4b71-bdad-caa86f934e2b) les reprend mot pour
+# mot. La documentation vit hors du dépôt : ces fichiers en sont la copie que le code
+# vérifie. Qui change le format change les deux, sinon la doc décrit un format que le
+# code n'écrit plus.
+EXAMPLES = (
+    Path(__file__).resolve().parent / "fixtures" / "exemples_reference" / "schemas_salesforce"
+)
 
 # ── Familles ───────────────────────────────────────────────────────────────────
 
@@ -642,10 +648,7 @@ def test_malformed_or_unsafe_xml_is_refused() -> None:
 
 
 def _doc_example(name: str) -> str:
-    text = DOC.read_text(encoding="utf-8")
-    match = re.search(rf"<!-- exemple: {re.escape(name)} -->\n```yaml\n(.*?)```", text, re.S)
-    assert match is not None, f"exemple {name} absent de la documentation"
-    return match.group(1)
+    return (EXAMPLES / f"{name}.schema.yaml").read_text(encoding="utf-8")
 
 
 def _routes(name: str) -> tuple[dict[str, Any], dict[str, Any]]:

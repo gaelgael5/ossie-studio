@@ -138,7 +138,7 @@ def test_fleche_avec_les_etiquettes_du_dessin() -> None:
     objects = {
         **_objects(),
         "REL-SERT": CartoObject(
-            "MPR-0001-1", "sert", "pousse les events colis",
+            "VNT-0007-1", "sert", "transmet les ventes du jour",
             properties={"canal": ["kafka", "rest"]}, source="APP-CRM", target="PRC-VENTE",
         ),
     }  # fmt: skip
@@ -157,17 +157,17 @@ def test_fleche_avec_les_etiquettes_du_dessin() -> None:
     }
     mermaid = model_to_mermaid(diagram, objects, ARCHIMATE, catalog(), labels=labels).text
     assert (
-        '  n_N1 -->|"MPR-0001-1<br/>pousse les events colis<br/>kafka, rest<br/>via #lt;bus#gt;"|'
-        " n_N2" in mermaid.splitlines()
+        '  n_N1 -->|"VNT-0007-1<br/>transmet les ventes du jour<br/>kafka, rest<br/>'
+        'via #lt;bus#gt;"| n_N2' in mermaid.splitlines()
     )
     plantuml = model_to_plantuml(diagram, objects, ARCHIMATE, catalog(), labels=labels).text
     assert (
-        'Rel_Serving(n_N1, n_N2, "MPR-0001-1\\npousse les events colis\\nkafka, rest'
+        'Rel_Serving(n_N1, n_N2, "VNT-0007-1\\ntransmet les ventes du jour\\nkafka, rest'
         '\\nvia <bus>")' in plantuml.splitlines()
     )
     # Sans étiquette réglée : le nom de la relation, comme sur le dessin.
     plain = model_to_mermaid(diagram, objects, ARCHIMATE, catalog()).text
-    assert '  n_N1 -->|"pousse les events colis"| n_N2' in plain.splitlines()
+    assert '  n_N1 -->|"transmet les ventes du jour"| n_N2' in plain.splitlines()
 
 
 def test_identifiants_surs_et_uniques() -> None:

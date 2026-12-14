@@ -27,8 +27,8 @@ def _root(tmp_path: Path) -> Path:
     ):
         create_type(tmp_path, CartoType(slug, title, archimate, properties))
     for key, slug, value in (
-        ("APP-A", "application", "Imad ELHAMDI"),
-        ("APP-B", "application", "Imad Elhamdi"),
+        ("APP-A", "application", "Alice LEBLANC"),
+        ("APP-B", "application", "Alice Leblanc"),
         ("APP-C", "application", ""),
         ("PRC-A", "processus", None),
     ):
@@ -50,7 +50,7 @@ def test_une_colonne_par_nom_avec_les_types_qui_la_portent(tmp_path: Path) -> No
 def test_valeurs_non_vides_par_objet(tmp_path: Path) -> None:
     root = _root(tmp_path)
     values = object_columns(root, read_cartographie(root))["values"]
-    assert values["application/APP-A"] == {"referent": "Imad ELHAMDI"}
+    assert values["application/APP-A"] == {"referent": "Alice LEBLANC"}
     assert "application/APP-C" not in values  # valeur vide : absente
     assert "processus/PRC-A" not in values
 

@@ -10,7 +10,9 @@ deux dépôts ; le modèle stocké est le modèle hydraté sans les `data`.
 description, chemin du fichier de règles et du fichier graphique, `documents`
 (chemins des objets chargés), ce qu'on en **retient** (`elements`,
 `relationships` : des clés) et les `vues`, dont les nœuds et connexions désignent
-les objets par leur clé (notes et cadres n'existent que dans la vue). Deux types
+les objets par leur clé (notes et cadres n'existent que dans la vue, comme les éléments
+génériques et les liens dessinés seulement, ticket 4a43e2d2 : `generique`, un type et
+un nom, rattaché à aucun objet ni à aucune relation de la cartographie). Deux types
 pouvant porter la même clé (ticket 421832ee), une clé d'un modèle se lit par ses
 `documents` (le chemin d'un objet porte son type) : un modèle ne retient pas deux
 objets de même clé (`model_key_ambiguous`). Le format du standard ne change pas :
@@ -31,9 +33,11 @@ position des libellés), par vue puis par nœud ou connexion.
 Contrôles à la lecture, chacun avec l'identifiant en cause (`detail`) et sa place
 dans le fichier (`field`) : une clé retenue absente des documents ; une relation
 retenue dont la source ou la cible n'est pas retenue ; un nœud ou une connexion
-qui désigne une clé non retenue, ou un nœud inconnu ; un document dont aucun objet
-n'est retenu ; une entrée du graphique sans nœud ni connexion (ignorée et
-signalée : un avertissement, qui ne refuse rien).
+qui désigne une clé non retenue, ou un nœud inconnu ; un lien dessiné seulement qui
+touche une note ou un cadre, une relation qui touche un élément générique (mêmes règles
+que le composant, ticket 4a43e2d2) ; un document dont aucun objet n'est retenu ; une
+entrée du graphique sans nœud ni connexion (ignorée et signalée : un avertissement, qui
+ne refuse rien).
 
 Écriture : un fichier neuf suit l'ordre de `document()` ; un fichier existant n'est
 réécrit que si son contenu change, et alors en aller-retour (`roundtrip.py`) : seules
@@ -57,7 +61,7 @@ import urban_archimate
 import yaml
 from jsonschema import Draft202012Validator
 
-from ossie_studio.cartographie.catalog import Catalog, catalog
+from ossie_studio.cartographie.catalog import ArchimateType, Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import (
     CARTO_DIR,
@@ -67,7 +71,7 @@ from ossie_studio.cartographie.model import (
     split_ref,
     type_path,
 )
-from ossie_studio.cartographie.rules import viewpoints
+from ossie_studio.cartographie.rules import Viewpoint, viewpoints
 from ossie_studio.cartographie.space import Cartographie, read_cartographie, save_object
 from ossie_studio.cartographie.space import delete_object as delete_space_object
 from ossie_studio.cartographie.vanished import (
@@ -274,22 +278,49 @@ def _ordered(data: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
 # --- Le modèle ----------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Generic:
+    """Un élément générique ou un lien dessiné seulement (maquette, ticket 4a43e2d2) : un
+    type de l'espace, le type ArchiMate sous lequel il est dessiné et un nom. Il n'existe
+    que dans la vue, comme une note : aucun objet, aucune relation de la cartographie."""
+
+    type: str
+    archimate: str
+    name: str | None = None  # nom
+
+    def document(self) -> dict[str, Any]:
+        doc: dict[str, Any] = {"type": self.type, "archimate": self.archimate}
+        if self.name is not None:
+            doc["nom"] = self.name
+        return doc
+
+    @staticmethod
+    def parse(data: Any) -> Generic | None:
+        if not isinstance(data, dict):
+            return None
+        return Generic(type=data["type"], archimate=data["archimate"], name=data.get("nom"))
+
+
 @dataclass
 class Node:
-    """Un nœud de vue : place un objet (`element`), une note ou un cadre. Son
-    identifiant est propre à la vue : un même objet peut y figurer deux fois."""
+    """Un nœud de vue : place un objet (`element`), une note, un cadre ou un élément
+    générique (`generic`). Son identifiant est propre à la vue : un même objet peut y
+    figurer deux fois."""
 
     id: str
     element: str | None = None
     note: str | None = None
     frame: str | None = None  # cadre
     children: list[Node] = field(default_factory=list)
+    generic: Generic | None = None  # generique
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {"id": self.id}
         for key, value in (("element", self.element), ("note", self.note), ("cadre", self.frame)):
             if value is not None:
                 doc[key] = value
+        if self.generic is not None:
+            doc["generique"] = self.generic.document()
         if self.children:
             doc["enfants"] = [child.document() for child in self.children]
         return doc
@@ -302,25 +333,31 @@ class Node:
             note=data.get("note"),
             frame=data.get("cadre"),
             children=[Node.parse(child) for child in data.get("enfants") or []],
+            generic=Generic.parse(data.get("generique")),
         )
 
 
 @dataclass
 class Connection:
-    """Une connexion de vue : place une relation (`relationship`) entre deux nœuds."""
+    """Une connexion de vue : place une relation (`relationship`) entre deux nœuds, ou un
+    lien dessiné seulement (`generic`, aucune relation derrière lui, ticket 4a43e2d2) ;
+    exactement l'un des deux."""
 
     id: str
-    relationship: str
+    relationship: str | None
     source: str  # de : identifiant du nœud
     target: str  # vers
+    generic: Generic | None = None  # generique
 
     def document(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "relationship": self.relationship,
-            "de": self.source,
-            "vers": self.target,
-        }
+        doc: dict[str, Any] = {"id": self.id}
+        if self.relationship is not None:
+            doc["relationship"] = self.relationship
+        if self.generic is not None:
+            doc["generique"] = self.generic.document()
+        doc["de"] = self.source
+        doc["vers"] = self.target
+        return doc
 
 
 @dataclass
@@ -388,6 +425,15 @@ class Diagram:
             doc["vues"] = [view.document() for view in self.views]
         return doc
 
+    def generics(self) -> tuple[int, int]:
+        """Le nombre d'éléments génériques et de liens dessinés seulement de ses vues
+        (maquette, ticket 4a43e2d2)."""
+        elements = sum(
+            1 for view in self.views for _w, node in view.walk() if node.generic is not None
+        )
+        links = sum(1 for view in self.views for c in view.connections if c.generic is not None)
+        return elements, links
+
 
 def parse_diagram(text: str, path: str = "") -> Diagram:
     """Lit le document d'un modèle. Lève CartographieError « model_unreadable » ou
@@ -413,7 +459,13 @@ def diagram_from(data: dict[str, Any]) -> Diagram:
                 viewpoint=v.get("point_de_vue") or "",
                 nodes=[Node.parse(n) for n in v.get("noeuds") or []],
                 connections=[
-                    Connection(c["id"], c["relationship"], c["de"], c["vers"])
+                    Connection(
+                        c["id"],
+                        c.get("relationship"),
+                        c["de"],
+                        c["vers"],
+                        generic=Generic.parse(c.get("generique")),
+                    )
                     for c in v.get("connexions") or []
                 ],
             )
@@ -799,20 +851,34 @@ def check_diagram(
         if view.viewpoint and view.viewpoint not in known_viewpoints:
             add("model_viewpoint_unknown", view.viewpoint, f"{place}.point_de_vue")
         node_ids: set[str] = set()
+        # Ce que place chaque nœud : un lien dessiné relie deux éléments (objets ou
+        # génériques), une relation jamais un générique (mêmes règles que le composant).
+        generic_nodes: set[str] = set()
+        boxes: set[str] = set()  # notes et cadres
         for where, node in view.walk():  # contrôle 3 (nœuds)
             if node.id in node_ids:
                 add("model_node_duplicate", node.id, f"{place}.{where}")
             node_ids.add(node.id)
             if node.element is not None and node.element not in diagram.elements:
                 add("model_node_not_retained", node.id, f"{place}.{where}.element")
+            if node.generic is not None:
+                generic_nodes.add(node.id)
+            elif node.element is None:
+                boxes.add(node.id)
         connection_ids: set[str] = set()
         for ci, connection in enumerate(view.connections):  # contrôle 3 (connexions)
             where = f"{place}.connexions[{ci}]"
             if connection.id in connection_ids:
                 add("model_connection_duplicate", connection.id, where)
             connection_ids.add(connection.id)
-            if connection.relationship not in diagram.relationships:
+            ends = {connection.source, connection.target}
+            if connection.generic is not None:  # lien dessiné seulement (ticket 4a43e2d2)
+                if ends & boxes:
+                    add("model_link_end_not_element", connection.id, f"{where}.generique")
+            elif connection.relationship not in diagram.relationships:
                 add("model_connection_not_retained", connection.id, f"{where}.relationship")
+            elif ends & generic_nodes:
+                add("model_relationship_on_generic", connection.id, f"{where}.relationship")
             for end, node_id in (("de", connection.source), ("vers", connection.target)):
                 if node_id not in node_ids:
                     add("model_connection_node_unknown", connection.id, f"{where}.{end}")
@@ -1215,6 +1281,10 @@ def preview(diagram: Diagram, graphic: Graphic, space: Cartographie) -> dict[str
         if node.element is not None:
             found = objects.get(node.element)
             label, kind = (found.name if found else node.element), "element"
+        elif node.generic is not None:  # maquette (ticket 4a43e2d2)
+            ctype = space.types.get(node.generic.type)
+            title = ctype.title if ctype else node.generic.type
+            label, kind = (node.generic.name or title), "generique"
         elif node.note is not None:
             label, kind = node.note, "note"
         else:
@@ -1234,6 +1304,16 @@ def preview(diagram: Diagram, graphic: Graphic, space: Cartographie) -> dict[str
 
 # Le groupe des relations existantes : son libellé est donné par l'écran (traduit).
 RELATIONS_GROUP = "relations"
+# L'identifiant de l'outil « élément générique » d'un type (ticket 4a43e2d2) : propre à
+# Ossie, le composant ne le rend à aucun délégué (il pose l'élément lui-même).
+GENERIC_TOOL = "generique:"
+
+
+def view_allows(vp: Viewpoint | None, base: ArchimateType | None) -> bool:
+    """Ce qu'une vue admet, pour la boîte à outils comme pour le collage (ticket 5c7290d2) :
+    un type de l'espace dont le type ArchiMate est connu et, si la vue a un point de vue,
+    permis par lui."""
+    return base is not None and (vp is None or vp.allows(base.name))
 
 
 def toolbox(
@@ -1248,6 +1328,11 @@ def toolbox(
     de l'espace, rangé par type, puis les relations existantes. Le point de vue de la
     vue (s'il en a un) filtre les types. Aucun outil de création d'objet (Gael :
     « juste ceux qui existent déjà ») ; notes et cadres viennent du composant.
+
+    En tête de chaque type d'élément, son élément générique (maquette, ticket 4a43e2d2,
+    Gael : « pour chaque type de la boîte à outils ajouter un composant générique
+    accroché à aucun objet de la carto ») : il se pose sans appeler Ossie, sous le nom du
+    type ; un type sans objet a donc lui aussi son groupe.
 
     Relations existantes (ticket da6d73de, Gael : « que celles existantes par rapport
     aux éléments qui sont dans le diagramme ») : seulement celles dont la source et la
@@ -1266,7 +1351,7 @@ def toolbox(
     relations: list[dict[str, Any]] = []
     for ctype in sorted(space.types.values(), key=lambda t: (t.title.casefold(), t.slug)):
         base = cat.get(ctype.archimate)
-        if base is None or (vp is not None and not vp.allows(base.name)):
+        if base is None or not view_allows(vp, base):
             continue
         objects = sorted(
             space.objects_of(ctype.slug), key=lambda po: (po[1].name.casefold(), po[1].key)
@@ -1279,8 +1364,8 @@ def toolbox(
                 for _path, obj in objects
                 if obj.ref not in shown and set(space.ends(obj)) <= wanted
             ]
-        elif objects:
-            tools = [
+        else:
+            tools = [_generic_tool(ctype.slug, ctype.title, base)] + [
                 {"cle": o.ref, "libelle": o.name or o.key, "icone": base.icon()}
                 for _p, o in objects
             ]
@@ -1289,6 +1374,70 @@ def toolbox(
         relations.sort(key=lambda tool: str(tool["libelle"]).casefold())
         groups.append({"id": RELATIONS_GROUP, "libelle": "", "outils": relations})
     return groups
+
+
+def _generic_tool(slug: str, title: str, base: ArchimateType) -> dict[str, Any]:
+    """L'outil « élément générique » d'un type : son libellé est le nom de l'élément posé."""
+    return {
+        "cle": f"{GENERIC_TOOL}{slug}",
+        "libelle": title or slug,
+        "icone": base.icon(),
+        "generique": {"type": slug, "archimate": base.name},
+    }
+
+
+def generic_link_types(
+    space: Cartographie, source_type: str, target_type: str, cat: Catalog | None = None
+) -> list[dict[str, Any]]:
+    """Les types de relation d'un lien dessiné seulement (délégué `allowedGenericRelations`,
+    ticket 4a43e2d2) : une extrémité au moins est un élément générique, il n'y a donc pas
+    deux objets à donner à la fenêtre « Relier ». Ce sont ceux de la règle effective de
+    l'espace entre les types des deux extrémités, comme pour un tracé ordinaire ; un type
+    inconnu de l'espace n'en permet aucun. Rien n'est créé : le lien n'existe que dans la
+    vue."""
+    cat = cat or catalog()
+    out = []
+    for slug in space.effective(source_type, target_type, cat):
+        ctype = space.types[slug]
+        out.append(
+            {
+                "type": slug,
+                "archimate": ctype.archimate,
+                "libelle": ctype.title or slug,
+                "schema": space.component_type(slug),
+            }
+        )
+    return out
+
+
+def attach_choices(
+    space: Cartographie, generic_type: str, archimate: str, cat: Catalog | None = None
+) -> dict[str, Any]:
+    """Les objets auxquels rattacher un élément générique (« Rattacher à un objet », ticket
+    4a43e2d2) : ceux des types de l'espace qui reposent sur son type ArchiMate, le type du
+    générique en tête, rangés par type (forme de la fenêtre « Rattacher » des processus).
+    Un type ArchiMate inconnu ou de relation n'en admet aucun. Rien n'est écrit : l'objet
+    choisi revient au composant par la pose."""
+    cat = cat or catalog()
+    base = cat.get(archimate)
+    if base is None or base.is_relation:
+        return {"objets": [], "archimate": [], "types": []}
+    types = sorted(
+        (t for t in space.types.values() if t.archimate == base.name),
+        key=lambda t: (t.slug != generic_type, t.title.casefold(), t.slug),
+    )
+    objects = [
+        {"cle": obj.key, "nom": obj.name or obj.key, "type": ctype.slug}
+        for ctype in types
+        for _p, obj in sorted(
+            space.objects_of(ctype.slug), key=lambda po: (po[1].name.casefold(), po[1].key)
+        )
+    ]
+    return {
+        "objets": objects,
+        "archimate": [{"name": base.name, "label": base.label}],
+        "types": [{"slug": t.slug, "title": t.title, "archimate": t.archimate} for t in types],
+    }
 
 
 def _relation_tool(space: Cartographie, obj: CartoObject, icon: str) -> dict[str, Any]:
@@ -1324,6 +1473,62 @@ def drop(
     if block is not None:
         out["regles"] = block
     return out
+
+
+# Les raisons d'un refus au collage : l'écran les traduit pour la personne.
+PASTE_GONE = "object_not_found"
+PASTE_VIEWPOINT = "viewpoint_forbidden"
+
+
+def paste(
+    read: DiagramRead,
+    space: Cartographie,
+    refs: Iterable[str],
+    viewpoint: str = "",
+    cat: Catalog | None = None,
+) -> dict[str, Any]:
+    """Ce que rend le délégué de collage d'urban-archimate (ticket 5c7290d2) pour les
+    objets copiés (`type/CLÉ`, ou clé seule) et la vue cible : en une fois, les objets
+    acceptés avec les mêmes données que la pose (objet, schéma de son type, bloc de règles
+    propre à son type, sans doublon), et les refusés avec leur raison — objet qui n'existe
+    plus, type que la vue n'admet pas (`view_allows`, la règle de la boîte à outils).
+    Comme la pose, rien n'est écrit : coller pose dans la vue les objets qui existent."""
+    cat = cat or catalog()
+    vp = viewpoints().get(viewpoint) if viewpoint else None
+    rules = with_default(read.rules or Rules(), space, cat)
+    objects: list[dict[str, Any]] = []
+    schemas: dict[str, dict[str, Any]] = {}
+    blocks: dict[str, dict[str, dict[str, Any]]] = {"elements": {}, "relationships": {}}
+    refused: list[dict[str, Any]] = []
+    for ref in dict.fromkeys(refs):
+        found = space.find(ref)
+        if found is None:
+            refused.append({"ref": ref, "code": PASTE_GONE})
+            continue
+        path, obj = found
+        ctype = space.types.get(obj.type)
+        base = cat.get(ctype.archimate) if ctype is not None else None
+        if not view_allows(vp, base):
+            refused.append({"ref": ref, "code": PASTE_VIEWPOINT, "point_de_vue": viewpoint})
+            continue
+        objects.append({"ref": ref, "chemin": path, "data": model_document(space, obj)})
+        if ctype is None or ctype.slug in schemas:
+            continue
+        schemas[ctype.slug] = {
+            "chemin": type_path(ctype.slug),
+            "data": space.component_type(ctype.slug),
+        }
+        is_relation = _is_relation(space, cat, obj)
+        block = _type_block(rules, obj.type, is_relation, space)
+        if block is not None:
+            section = "relationships" if is_relation else "elements"
+            blocks[section][str(block.get("type"))] = block
+    return {
+        "objects": objects,
+        "schemas": list(schemas.values()),
+        "rules": {section: list(by_type.values()) for section, by_type in blocks.items()},
+        "refused": refused,
+    }
 
 
 def _end_info(space: Cartographie, ref: str) -> dict[str, Any]:

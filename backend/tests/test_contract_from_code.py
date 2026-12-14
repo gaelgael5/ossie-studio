@@ -443,7 +443,7 @@ def test_ecrit_seulement_ce_qui_change_et_retire_le_perime() -> None:
 def test_exemples_des_conventions() -> None:
     from tests.test_application_formats import _doc_example
 
-    extend = _doc_example("Point d'entrée HTTP : provenance, réponses, autorisation")
+    extend = _doc_example("point-d-entree-http.yaml")
     assert load_schema(dump_functions(extend)) == extend  # valide au JSON Schema
     commande = {
         "$id": "boutique-api-commande.schema.yaml",
@@ -466,7 +466,7 @@ def test_exemples_des_conventions() -> None:
         module="module-src-boutique-api-boutique-api",
         class_key="boutique-api-areas-back-commandescontroller",
     )
-    assert contract == _doc_example("Contrat OpenAPI reconstruit depuis le code")
+    assert contract == _doc_example("contrat-openapi-reconstruit.openapi.yaml")
     assert _oas_errors(contract) == []
 
 

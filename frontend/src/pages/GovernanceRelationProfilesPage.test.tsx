@@ -45,7 +45,7 @@ describe('GovernanceRelationProfilesPage (b5f333b4)', () => {
     } as never)
     const preview = vi.spyOn(api, 'previewRelationProfile').mockResolvedValue({
       relations: 3,
-      examples: [{ file: 'f', title: 'SAT_ACCOUNT', field: 'ACCOUNT_HK', target: 'BV.ACCOUNT_HUB', column: 'ACCOUNT_HK', profile: 'Étoile' }],
+      examples: [{ file: 'f', title: 'SAT_CUSTOMER', field: 'CUSTOMER_HK', target: 'VAULT.CUSTOMER_HUB', column: 'CUSTOMER_HK', profile: 'Étoile' }],
       unresolved: 1,
       unresolved_examples: [{ file: 'g', title: 'SAT_FOO', field: 'FOO_HK', wanted: 'FOO_HUB', reason: 'not_found' }],
     })
@@ -61,7 +61,7 @@ describe('GovernanceRelationProfilesPage (b5f333b4)', () => {
     expect(screen.getByLabelText('Identifiant (nom du fichier)')).toHaveValue('etoile')
     await user.click(screen.getByRole('button', { name: 'Aperçu' }))
     expect(await screen.findByText('3 relation(s) trouvée(s) ; 1 colonne(s) reconnue(s) sans cible.')).toBeInTheDocument()
-    expect(screen.getByText('SAT_ACCOUNT.ACCOUNT_HK → BV.ACCOUNT_HUB.ACCOUNT_HK')).toBeInTheDocument()
+    expect(screen.getByText('SAT_CUSTOMER.CUSTOMER_HK → VAULT.CUSTOMER_HUB.CUSTOMER_HK')).toBeInTheDocument()
     expect(screen.getByText(/SAT_FOO.FOO_HK → FOO_HUB : table introuvable/)).toBeInTheDocument()
     expect(preview).toHaveBeenCalledWith('s1', 'b1', 'dwh', expect.objectContaining({ name: 'Étoile' }))
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
