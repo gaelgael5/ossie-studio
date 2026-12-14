@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from ossie_studio.crypto import SecretValue
 
@@ -117,9 +117,12 @@ class SessionSpec:
     # d'Ossie-studio, qui, lui, est toujours là (`mcp_url`, `mcp_token`).
     extra_mcp: tuple[ExternalMcp, ...] = field(default=(), repr=False)
     # Connexion de modèles et modèle choisis par la personne (ticket 9ab86ed6), relus et
-    # revérifiés côté serveur à chaque ouverture (`choice.py`). Copilot n'en a pas : None
-    # et vide, son comportement est inchangé.
+    # revérifiés côté serveur à chaque ouverture (`choice.py`). Copilot n'a pas de
+    # connexion : None.
     connection: SessionConnection | None = field(default=None, repr=False)
+    # Pour Copilot (ticket 6f84fe9f), le modèle choisi par la personne parmi ceux que le
+    # moteur lui propose ; vide : le modèle par défaut du moteur, comme avant. Le moteur le
+    # revérifie à l'ouverture contre la liste de la personne (`ModelCatalog`).
     model: str = ""
 
 
@@ -183,6 +186,15 @@ class ExternalConfirm(CompanionEvent):
         return data
 
 
+@dataclass(frozen=True)
+class EngineModel:
+    """Un modèle que le moteur propose à une personne (ticket 6f84fe9f) : l'identifiant
+    passé tel quel à l'ouverture d'une session, et le nom lisible montré dans le volet."""
+
+    id: str
+    name: str = ""
+
+
 class RuntimeSession(Protocol):
     def send(self, prompt: str) -> AsyncIterator[CompanionEvent]:
         """Envoie un message et rend la réponse au fil de l'eau, jusqu'à `done`."""
@@ -202,3 +214,15 @@ class CompanionRuntime(Protocol):
         ...
 
     async def stop(self) -> None: ...
+
+
+@runtime_checkable
+class ModelCatalog(Protocol):
+    """Un moteur qui propose lui-même ses modèles à chaque personne (Copilot, ticket
+    6f84fe9f), au lieu des connexions de modèles réglées par un administrateur."""
+
+    async def models(self, token: SecretValue) -> list[EngineModel]:
+        """Les modèles proposés au titulaire de `token`, et à lui seul : jamais une liste
+        partagée entre personnes. Lève `CompanionError(COMPANION_MODELS_UNAVAILABLE)` si
+        la liste ne peut pas être lue."""
+        ...

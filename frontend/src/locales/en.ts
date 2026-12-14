@@ -3496,6 +3496,9 @@ export const en = {
     companionModelLabel: 'Model',
     companionModelChoose: '— Choose a model —',
     companionModelsLoading: 'Loading models…',
+    companionModelDefault: 'Default',
+    companionModelGone:
+      'The model “{{model}}” is no longer offered to you: the companion uses the default model. Choose another one if you wish.',
     companionPersonalKey: '{{label}} (your key)',
     companionEngineChangeConfirmText: 'Changing the engine or the model clears the current conversation: the companion will start over without the previous exchanges.',
     companionEngineChangeConfirm: 'Change and clear',
@@ -8433,6 +8436,8 @@ export const en = {
       companion_limit_reached: 'Limit reached (spending or number of calls): try again later, or ask an administrator to raise it.',
       companion_choice_rule_not_found: 'This rule no longer exists.',
       companion_model_no_tools: 'This model cannot call tools: the companion could not read anything in Ossie-studio. Choose another model.',
+      companion_models_unavailable:
+        'Your list of models could not be read. The conversation stays usable with the current model; try again later to change it.',
       companion_oauth_denied: 'The GitHub sign-in was refused or abandoned: nothing was saved.',
       watch_interval_too_short: 'The check interval must be at least {{minimum}} minutes.',
       companion_oauth_failed: 'Linking with GitHub failed (expired link or misconfigured app): nothing was saved. Try again.',

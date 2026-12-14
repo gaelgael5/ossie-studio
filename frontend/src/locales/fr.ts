@@ -3502,6 +3502,9 @@ export const fr = {
     companionModelLabel: 'Modèle',
     companionModelChoose: '— Choisir un modèle —',
     companionModelsLoading: 'Lecture des modèles…',
+    companionModelDefault: 'Par défaut',
+    companionModelGone:
+      'Le modèle « {{model}} » ne vous est plus proposé : le compagnon utilise le modèle par défaut. Choisissez-en un autre si vous le souhaitez.',
     companionPersonalKey: '{{label}} (votre clé)',
     companionEngineChangeConfirmText: 'Changer de moteur ou de modèle efface la conversation en cours : le compagnon repartira sans les échanges précédents.',
     companionEngineChangeConfirm: 'Changer et effacer',
@@ -8450,6 +8453,8 @@ export const fr = {
       companion_limit_reached: 'Plafond atteint (dépense ou nombre d’appels) : réessayez plus tard, ou demandez à un administrateur de le relever.',
       companion_choice_rule_not_found: 'Cette règle n’existe plus.',
       companion_model_no_tools: 'Ce modèle ne sait pas appeler d’outils : le compagnon ne pourrait rien lire dans Ossie-studio. Choisissez un autre modèle.',
+      companion_models_unavailable:
+        'La liste de vos modèles n’a pas pu être lue. La conversation reste utilisable avec le modèle en cours ; réessayez plus tard pour en changer.',
       companion_oauth_denied: 'La connexion à GitHub a été refusée ou abandonnée : rien n’a été enregistré.',
       watch_interval_too_short: 'L’intervalle de vérification doit être d’au moins {{minimum}} minutes.',
       companion_oauth_failed: 'La liaison avec GitHub a échoué (lien expiré ou application mal réglée) : rien n’a été enregistré. Recommencez.',

@@ -863,6 +863,8 @@ ERROR_CODES: tuple[str, ...] = (
     # Règles de choix du moteur (ticket ecde63ad).
     "companion_choice_rule_not_found",
     "companion_model_no_tools",
+    # Liste des modèles du moteur illisible pour la personne (ticket 6f84fe9f).
+    "companion_models_unavailable",
     "companion_oauth_denied",
     "companion_oauth_failed",
     # Skills des compagnons : catalogue, choix et propositions (ticket e79a0079).

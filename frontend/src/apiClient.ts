@@ -6409,6 +6409,11 @@ export const api = {
     apiFetch<{ models: AnnouncedModel[] }>(
       `/api/me/companion-choice/connections/${encodeURIComponent(connectionId)}/models`,
     ),
+  /** Modèles qu'un moteur propose lui-même à la personne connectée (Copilot, ticket 6f84fe9f). */
+  getCompanionEngineModels: (companionId: string) =>
+    apiFetch<{ models: AnnouncedModel[] }>(
+      `/api/me/companion-choice/companions/${encodeURIComponent(companionId)}/models`,
+    ),
   setMyCompanionProfile: (id: string, agentProfileId: string | null) =>
     apiFetch<MyCompanions>(`/api/me/companions/${encodeURIComponent(id)}/agent-profile`, {
       method: 'PUT',

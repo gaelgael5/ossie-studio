@@ -9,11 +9,11 @@ import { ErrorList } from '../components/ErrorList'
 import { useCompanion } from './CompanionProvider'
 
 // Sélecteur du moteur, dans le volet (ticket 9ab86ed6) : Copilot, ou une connexion puis un
-// modèle. Créé par ce ticket ; le ticket 6f84fe9f (modèles de Copilot) l'étendra au lieu
-// d'en créer un second. Règles reprises de 6f84fe9f : changer vide la conversation après
-// confirmation quand elle n'est pas vide ; annuler ne change rien ; rechoisir le choix en
-// cours n'efface rien ; désactivé pendant un tour. Les options viennent du serveur, qui
-// revérifie tout choix : l'écran ne propose que ce qu'il accepterait.
+// modèle ; et, pour Copilot, le modèle parmi ceux qu'il propose à la personne (ticket
+// 6f84fe9f). Règles de 6f84fe9f : changer vide la conversation après confirmation quand
+// elle n'est pas vide ; annuler ne change rien ; rechoisir le choix en cours n'efface rien ;
+// désactivé pendant un tour. Les options viennent du serveur, qui revérifie tout choix :
+// l'écran ne propose que ce qu'il accepterait.
 
 function optionKey(o: { companion_id: string; connection_id?: string | null }): string {
   return `${o.companion_id}:${o.connection_id ?? ''}`
@@ -41,13 +41,26 @@ export function CompanionEngineSelect() {
   const [error, setError] = useState<unknown>(null)
   const engine = companion?.engine
   const options = engine?.options ?? []
-  // Copilot seul (ou rien) : pas de sélecteur, le volet reste celui d'avant. Un seul choix
-  // possible (ticket ecde63ad, décision 5) : il est imposé, affiché sans sélecteur
-  // (`CompanionEngineRuleNotes`).
-  if (!companion || !options.some((o) => o.connection_id) || engine?.imposed) return null
+  if (!companion) return null
+  // Copilot seul (ou rien) : pas de sélecteur de moteur. Un seul choix possible (ticket
+  // ecde63ad, décision 5) : il est imposé, affiché sans sélecteur (`CompanionEngineRuleNotes`).
+  const showEngine = options.some((o) => o.connection_id) && !engine?.imposed
   const current = engine?.valid ? (engine.choice ?? null) : null
   const selectedKey = draft ?? (current ? optionKey(current) : '')
   const selected = options.find((o) => optionKey(o) === selectedKey)
+  // Le moteur du volet propose lui-même ses modèles (Copilot, ticket 6f84fe9f) : son modèle
+  // se choisit ici, même imposé (la règle impose le moteur, pas son modèle), dès qu'il est
+  // le moteur retenu — choisi, ou pris sans choix enregistré quand il n'y a pas d'autre
+  // moteur à choisir.
+  const active = companion.companion
+  const ownModels =
+    active !== null &&
+    !active.connection_engine &&
+    active.linked &&
+    draft === null &&
+    options.some((o) => !o.connection_id && o.companion_id === active.id) &&
+    (current?.companion_id === active.id || (current === null && !showEngine))
+  if (!showEngine && !ownModels) return null
   const busy = companion.sending || companion.choosing
 
   const save = async (input: CompanionEngineChoiceInput) => {
@@ -88,33 +101,43 @@ export function CompanionEngineSelect() {
   const engineId = 'companion-engine'
   return (
     <div className="companion-engine stack stack-tight">
-      <div className="row">
-        <label className="field-label" htmlFor={engineId}>
-          {t('companionEngineLabel')}
-        </label>
-        <select
-          id={engineId}
-          className="select"
-          value={selectedKey}
-          disabled={busy || pending !== null}
-          onChange={(e) => onEngine(e.target.value)}
-        >
-          {selectedKey === '' ? <option value="">{t('companionEngineChoose')}</option> : null}
-          {options.map((o) => (
-            <option key={optionKey(o)} value={optionKey(o)}>
-              {o.personal_key ? t('companionPersonalKey', { label: o.label }) : o.label}
-            </option>
-          ))}
-        </select>
-        {selected?.connection_id ? (
-          <ModelSelect
-            option={selected}
-            value={draft ? '' : (current?.model ?? '')}
+      {showEngine ? (
+        <div className="row">
+          <label className="field-label" htmlFor={engineId}>
+            {t('companionEngineLabel')}
+          </label>
+          <select
+            id={engineId}
+            className="select"
+            value={selectedKey}
             disabled={busy || pending !== null}
-            onChange={onModel}
-          />
-        ) : null}
-      </div>
+            onChange={(e) => onEngine(e.target.value)}
+          >
+            {selectedKey === '' ? <option value="">{t('companionEngineChoose')}</option> : null}
+            {options.map((o) => (
+              <option key={optionKey(o)} value={optionKey(o)}>
+                {o.personal_key ? t('companionPersonalKey', { label: o.label }) : o.label}
+              </option>
+            ))}
+          </select>
+          {selected?.connection_id ? (
+            <ModelSelect
+              option={selected}
+              value={draft ? '' : (current?.model ?? '')}
+              disabled={busy || pending !== null}
+              onChange={onModel}
+            />
+          ) : null}
+        </div>
+      ) : null}
+      {ownModels && active ? (
+        <OwnModelSelect
+          companionId={active.id}
+          value={current?.model ?? ''}
+          disabled={busy || pending !== null}
+          onChange={(model) => apply({ companion_id: active.id, model })}
+        />
+      ) : null}
       {engine?.stale ? (
         <p className="info-note small">{t('companionEngineStale')}</p>
       ) : engine?.choice && !engine.valid ? (
@@ -200,6 +223,60 @@ function ModelSelect({
         ))}
       </select>
       <ErrorList messages={announced.error ? errorMessages(t, announced.error) : []} />
+    </>
+  )
+}
+
+// Modèle d'un moteur qui propose lui-même ses modèles (Copilot, ticket 6f84fe9f) : la liste
+// est celle de la personne, lue par le serveur avec son propre jeton. « Par défaut » : le
+// modèle par défaut du moteur, comme sans choix.
+function OwnModelSelect({
+  companionId,
+  value,
+  disabled,
+  onChange,
+}: {
+  companionId: string
+  value: string
+  disabled: boolean
+  onChange: (model: string) => void
+}) {
+  const { t } = useTranslation()
+  const listed = useQuery({
+    queryKey: ['companion-engine-models', companionId],
+    queryFn: () => api.getCompanionEngineModels(companionId),
+  })
+  const models = listed.data?.models ?? []
+  const known = models.some((m) => m.id === value)
+  // Abonnement ou politique de l'organisation changés : la session s'ouvre avec le modèle
+  // par défaut (serveur), et le volet le dit. Liste illisible : le volet le dit aussi, et la
+  // conversation continue avec le modèle en cours ; le choix ne peut pas changer.
+  const gone = value !== '' && listed.isSuccess && !known
+  const selectId = 'companion-own-model'
+  return (
+    <>
+      <div className="row">
+        <label className="field-label" htmlFor={selectId}>
+          {t('companionModelLabel')}
+        </label>
+        <select
+          id={selectId}
+          className="select"
+          value={value}
+          disabled={disabled || !listed.isSuccess}
+          onChange={(e) => onChange(e.target.value)}
+        >
+          <option value="">{listed.isLoading ? t('companionModelsLoading') : t('companionModelDefault')}</option>
+          {value && !known ? <option value={value}>{value}</option> : null}
+          {models.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.display_name || m.id}
+            </option>
+          ))}
+        </select>
+      </div>
+      {gone ? <p className="info-note small">{t('companionModelGone', { model: value })}</p> : null}
+      <ErrorList messages={listed.error ? errorMessages(t, listed.error) : []} />
     </>
   )
 }

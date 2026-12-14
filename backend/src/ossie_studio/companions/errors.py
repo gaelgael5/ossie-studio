@@ -47,6 +47,10 @@ COMPANION_LIMIT_REACHED = "companion_limit_reached"
 # en refusant une requête qui en porte (ticket a9f3cfea). Sans outils, le compagnon ne peut
 # rien lire d'Ossie-studio ; le volet dit de choisir un autre modèle.
 COMPANION_MODEL_NO_TOOLS = "companion_model_no_tools"
+# La liste des modèles que le moteur propose à la personne n'a pas pu être lue (ticket
+# 6f84fe9f : moteur indisponible, jeton refusé par le moteur) : le volet le dit, la
+# conversation reste utilisable avec le modèle en cours, le choix n'est pas changé.
+COMPANION_MODELS_UNAVAILABLE = "companion_models_unavailable"
 
 ERROR_CODES: tuple[str, ...] = (
     COMPANION_UNKNOWN,
@@ -66,6 +70,7 @@ ERROR_CODES: tuple[str, ...] = (
     COMPANION_MODEL_REFUSED,
     COMPANION_LIMIT_REACHED,
     COMPANION_MODEL_NO_TOOLS,
+    COMPANION_MODELS_UNAVAILABLE,
     COMPANION_OAUTH_DENIED,
     COMPANION_OAUTH_FAILED,
 )

@@ -133,7 +133,15 @@ _STATUS = {
     companion_errors.COMPANION_KEY_REFUSED: 502,
     companion_errors.COMPANION_MODEL_REFUSED: 502,
     companion_errors.COMPANION_LIMIT_REACHED: 502,
+    # Liste des modèles du moteur illisible (ticket 6f84fe9f) : rendue par le choix du moteur.
+    companion_errors.COMPANION_MODELS_UNAVAILABLE: 502,
 }
+
+
+def companion_status(code: str) -> int:
+    """Le statut HTTP d'un refus nommé du compagnon (`_STATUS`), pour les autres routes du
+    volet ; un code non rangé est une panne du fournisseur, jamais un 500."""
+    return _STATUS.get(code, 502)
 
 
 class ContextObject(BaseModel):
