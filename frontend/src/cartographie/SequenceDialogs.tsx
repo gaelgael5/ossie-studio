@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
@@ -17,6 +17,9 @@ import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
 import { loadUrbanSequence, sequenceErrorOf } from './urbanSequence'
 import type { PlantUmlWarning } from './urbanSequence'
 import { CreatedInDomainNote, usePlaceCreated } from './CartoDomains'
+import { SequencePaste } from './SequencePaste'
+import { detectSequenceFormat, mermaidFrontMatter, mermaidTitle } from './sequenceFormat'
+import type { SequenceFormat } from './sequenceFormat'
 import type { DomainTarget } from './CartoDomains'
 
 // Fenêtres de l'écran Séquences (epic « Cartographie — diagrammes de séquence »), reprises
@@ -31,9 +34,13 @@ import type { DomainTarget } from './CartoDomains'
 // « depuis raw » (ticket 4ddec033) choisit un diagramme de séquence collecté dans raw
 // (`RawSequencePicker`) qui suit le même chemin ; l'import en fait une copie et note son
 // origine (source, chemin de la copie) dans l'annexe. Ce choix demande aussi de pouvoir
-// lire raw (`sources:read`).
+// lire raw (`sources:read`). Le troisième choix, « Coller » (ticket 03a34bd2), prend un
+// texte collé dont le format est détecté (`sequenceFormat.ts`) et suit le même chemin.
 
 const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
+// Un texte collé est converti et vérifié quand la saisie s'arrête, pas à chaque touche :
+// chaque vérification est un appel au serveur.
+const PASTE_DELAY_MS = 300
 const SEQUENCES_DIR = 'cartographie/sequences'
 
 function useInvalidate() {
@@ -207,6 +214,8 @@ interface Chosen {
   warnings: PlantUmlWarning[]
   origin?: CartoSequenceOrigin
   where?: string
+  /** Un texte collé sans titre : la personne saisit le nom et la clé. */
+  untitled?: boolean
 }
 
 /** Ce qui est lu avant conversion et vérification : le nom montré, la taille, le texte,
@@ -220,9 +229,17 @@ interface Loaded {
   proposedName?: string
   origin?: CartoSequenceOrigin
   where?: string
+  /** Un texte collé : le nom proposé est le titre du diagramme, jamais un nom de fichier. */
+  pasted?: boolean
 }
 
-type ImportMode = 'file' | 'raw'
+type ImportMode = 'file' | 'paste' | 'raw'
+
+const MODE_LABELS: Record<ImportMode, string> = {
+  file: 'cartoImportFromFile',
+  paste: 'cartoImportFromPaste',
+  raw: 'cartoImportFromRaw',
+}
 
 /** Le refus d'une vérification, dit avec le message de l'erreur du même code. */
 function checkError(t: (key: string, options?: Record<string, unknown>) => string, error: CartoSequenceCheck['error']): string {
@@ -262,17 +279,42 @@ export function ImportSequenceDialog({
   const [key, setKey] = useState('')
   const [name, setName] = useState('')
   const [detail, setDetail] = useState('')
+  const [pasted, setPasted] = useState('')
+  // Le format choisi à la main vaut pour la détection qu'il corrige : un texte détecté
+  // autrement (ou vidé) reprend la détection, une simple retouche du texte le garde.
+  const [override, setOverride] = useState<{ detected: string; format: SequenceFormat } | null>(null)
+  // Le texte collé change pendant une conversion ou une vérification : seule la dernière
+  // demande est montrée (le onSuccess du hook vaut pour chaque appel).
+  const generation = useRef(0)
+  // Le nom et la clé saisis par la personne pour un texte collé : un texte se retouche,
+  // ce qu'elle a saisi ne doit pas être remplacé à chaque vérification.
+  const typed = useRef({ name: false, key: false })
   const check = useMutation({
-    mutationFn: (chosen: { filename: string; content: string; name?: string }) =>
+    mutationFn: (chosen: {
+      filename: string
+      content: string
+      name?: string
+      generation: number
+      pasted: boolean
+      untitled: boolean
+    }) =>
       api.checkCartoSequenceImport(spaceId, branchId, {
         content: chosen.content,
         filename: chosen.filename,
         ...(chosen.name ? { name: chosen.name } : {}),
       }),
-    onSuccess: (result) => {
+    onSuccess: (result, chosen) => {
+      if (chosen.generation !== generation.current) return
       setChecked(result)
-      setKey(result.suggested_key ?? '')
-      setName(result.name ?? '')
+      if (!chosen.pasted) {
+        setKey(result.suggested_key ?? '')
+        setName(result.name ?? '')
+        return
+      }
+      // Sans titre, le serveur proposerait « Séquence » : ce qui n'a pas été saisi se vide
+      // (pas de nom resté d'un texte précédent), la personne le saisit.
+      if (!typed.current.key) setKey(chosen.untitled ? '' : (result.suggested_key ?? ''))
+      if (!typed.current.name) setName(chosen.untitled ? '' : (result.name ?? ''))
     },
   })
   const importing = useMutation({
@@ -298,36 +340,87 @@ export function ImportSequenceDialog({
     mutationFn: (d: IndexedRawDiagram) => api.getRawDiagram(spaceId, branchId, d.source, d.path),
   })
   const clear = () => {
+    generation.current += 1
     setFile(null)
     setChecked(null)
     setConversionError(null)
     check.reset()
     rawText.reset()
   }
+  const resetNaming = () => {
+    typed.current = { name: false, key: false }
+    setKey('')
+    setName('')
+  }
   /** Le même chemin pour un fichier et un diagramme de raw : le PlantUML converti en
    *  Mermaid (ce qui n'est pas converti est montré), puis le Mermaid vérifié. */
   const load = async (loaded: Loaded) => {
+    const mine = ++generation.current
     const base = { name: loaded.name, size: loaded.size, origin: loaded.origin, where: loaded.where }
-    const toCheck = (content: string) => ({ filename: loaded.filename, content, name: loaded.proposedName })
+    const toCheck = (content: string) => {
+      const name = loaded.pasted ? (loaded.proposedName ?? mermaidTitle(content) ?? undefined) : loaded.proposedName
+      const pasted = Boolean(loaded.pasted)
+      return { filename: loaded.filename, content, name, generation: mine, pasted, untitled: pasted && !name }
+    }
     setChecked(null)
     setConversionError(null)
     check.reset()
     if (!loaded.plantuml) {
-      setFile({ ...base, content: loaded.text, plantuml: false, warnings: [] })
-      check.mutate(toCheck(loaded.text))
+      const checking = toCheck(loaded.text)
+      setFile({ ...base, content: loaded.text, plantuml: false, warnings: [], untitled: checking.untitled })
+      check.mutate(checking)
       return
     }
     let converted: { mermaid: string; warnings: PlantUmlWarning[] }
     try {
       converted = (await loadUrbanSequence()).fromPlantUml(loaded.text)
     } catch (e) {
+      if (mine !== generation.current) return
       setFile({ ...base, content: '', plantuml: true, warnings: [] })
       setConversionError(plantUmlError(t, e))
       return
     }
-    setFile({ ...base, content: converted.mermaid, plantuml: true, warnings: converted.warnings })
-    check.mutate(toCheck(converted.mermaid))
+    if (mine !== generation.current) return
+    const checking = toCheck(converted.mermaid)
+    setFile({ ...base, content: converted.mermaid, plantuml: true, warnings: converted.warnings, untitled: checking.untitled })
+    check.mutate(checking)
   }
+  const detected = useMemo(() => detectSequenceFormat(pasted), [pasted])
+  const detectedAs = detected.kind === 'sequence' ? detected.format : detected.kind
+  const pasteFormat = override?.detected === detectedAs ? override.format : detected.kind === 'sequence' ? detected.format : null
+  const pasteBody = detected.kind === 'empty' ? '' : detected.text
+  /** Le texte collé, au format retenu : un Mermaid perd son front matter (que le serveur
+   *  refuse), dont le titre devient le nom proposé. */
+  const loadPasted = (text: string, format: SequenceFormat) => {
+    const front = format === 'mermaid' ? mermaidFrontMatter(text) : null
+    const body = front ? front.mermaid : text
+    return load({
+      name: '',
+      size: new Blob([body]).size,
+      text: body,
+      plantuml: format === 'plantuml',
+      filename: '',
+      proposedName: front?.title ?? undefined,
+      pasted: true,
+    })
+  }
+  useEffect(() => {
+    if (mode !== 'paste') return
+    // Pendant le délai de saisie, la vérification montrée est celle de l'ancien texte :
+    // l'import attend la nouvelle, et une réponse tardive pour l'ancien texte est ignorée.
+    generation.current += 1
+    setChecked(null)
+    if (!pasteBody || !pasteFormat) {
+      clear()
+      if (!pasteBody) resetNaming()
+      return
+    }
+    const timer = setTimeout(() => void loadPasted(pasteBody, pasteFormat), PASTE_DELAY_MS)
+    return () => clearTimeout(timer)
+    // `clear` et `loadPasted` changent à chaque rendu ; seuls le texte et le format retenus
+    // relancent la conversion.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, pasteBody, pasteFormat])
   const choose = async (chosen: File | undefined) => {
     if (!chosen) return
     const text = await chosen.text()
@@ -357,6 +450,8 @@ export function ImportSequenceDialog({
   const switchMode = (next: ImportMode) => {
     if (next !== mode) {
       clear()
+      // Le nom proposé pour un fichier ne vaut pas pour un texte collé, et inversement.
+      resetNaming()
       setMode(next)
     }
     setPicking(next === 'raw')
@@ -376,25 +471,37 @@ export function ImportSequenceDialog({
     )
   }
   const raw = mode === 'raw'
+  const nameHint = file?.untitled
+    ? 'cartoImportNameHintUntitled'
+    : raw || mode === 'paste'
+      ? 'cartoImportNameHintRaw'
+      : 'cartoImportNameHint'
   return (
     <Dialog title={t(fromRaw ? 'cartoImportSequenceTitleRaw' : 'cartoImportSequenceTitle')} onClose={onClose}>
       <ErrorList messages={[rawText.error, check.error, importing.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
-      {fromRaw ? (
-        <div className="carto-filter-group" role="group" aria-label={t('cartoImportFrom')}>
-          {(['file', 'raw'] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              className={`curation-chip${mode === value ? ' active' : ''}`}
-              aria-pressed={mode === value}
-              onClick={() => switchMode(value)}
-            >
-              {t(value === 'file' ? 'cartoImportFromFile' : 'cartoImportFromRaw')}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {raw ? (
+      {/* « Coller » n'a besoin d'aucun autre droit : le choix est toujours offert. */}
+      <div className="carto-filter-group" role="group" aria-label={t('cartoImportFrom')}>
+        {(fromRaw ? (['file', 'paste', 'raw'] as const) : (['file', 'paste'] as const)).map((value) => (
+          <button
+            key={value}
+            type="button"
+            className={`curation-chip${mode === value ? ' active' : ''}`}
+            aria-pressed={mode === value}
+            onClick={() => switchMode(value)}
+          >
+            {t(MODE_LABELS[value])}
+          </button>
+        ))}
+      </div>
+      {mode === 'paste' ? (
+        <SequencePaste
+          text={pasted}
+          onText={setPasted}
+          detected={detected}
+          format={pasteFormat}
+          onFormat={(format) => setOverride({ detected: detectedAs, format })}
+        />
+      ) : raw ? (
         <button type="button" className="carto-dropzone carto-raw-chosen" onClick={() => setPicking(true)}>
           <span className="carto-file-badge mono">{file?.plantuml ? '.puml' : '.mmd'}</span>
           {rawText.isPending ? (
@@ -468,19 +575,36 @@ export function ImportSequenceDialog({
       ) : null}
       {checked?.valid ? (
         <>
-          <KeyField value={key} onChange={setKey} taken={taken} />
+          <KeyField
+            value={key}
+            onChange={(v) => {
+              typed.current.key = true
+              setKey(v)
+            }}
+            taken={taken}
+          />
           <div className="field">
             <label className="field-label" htmlFor="carto-sequence-name">
               {t('cartoName')}
             </label>
-            <input id="carto-sequence-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
-            <span className="field-hint">{t(raw ? 'cartoImportNameHintRaw' : 'cartoImportNameHint')}</span>
+            <input
+              id="carto-sequence-name"
+              className="input"
+              value={name}
+              onChange={(e) => {
+                typed.current.name = true
+                setName(e.target.value)
+              }}
+            />
+            <span className="field-hint">{t(nameHint)}</span>
           </div>
           <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoDecisionDetailHintImport')} />
         </>
       ) : null}
       {raw ? <p className="info-note">{t('cartoImportRawCopy')}</p> : null}
-      <p className="info-note">{t(file?.plantuml ? 'cartoImportPlantUmlKept' : 'cartoImportMermaidKeptAsIs')}</p>
+      <p className="info-note">
+        {t(mode === 'paste' ? 'cartoImportPasteKept' : file?.plantuml ? 'cartoImportPlantUmlKept' : 'cartoImportMermaidKeptAsIs')}
+      </p>
       <CreatedInDomainNote domain={domain} />
       <div className="row modal-foot">
         <button type="button" className="btn" onClick={onClose}>
