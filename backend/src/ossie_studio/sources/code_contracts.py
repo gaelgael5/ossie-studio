@@ -67,6 +67,7 @@ from ossie_studio.parsers.conventions import (
     schema_file,
 )
 from ossie_studio.sources.contract_links import route_key
+from ossie_studio.sources.jvm_modules import LANGUAGES as JVM_LANGUAGES
 from ossie_studio.sources.module_functions import is_functions_index
 from ossie_studio.sources.schema_resolve import REF_SOURCE_KEY
 
@@ -326,6 +327,15 @@ def _http_points(functions: Any) -> Iterator[_Point]:
                 yield _Point(function, entry)
 
 
+def _family(language: str) -> str:
+    """Les langages qui partagent leurs modules. Un module Gradle ou Maven est `kotlin`
+    dès qu'il a le plugin Kotlin, `java` sinon ; ses classes des deux langages lui
+    appartiennent (accord de Gael du 14/12/2026, ticket 72995883), comme dans la
+    cartographie. Les autres langages restent séparés : un fichier TypeScript rangé dans
+    le dossier d'un projet C# n'est pas une classe de ce projet."""
+    return "jvm" if language in JVM_LANGUAGES else language
+
+
 def _modules(final: Mapping[str, str]) -> dict[str, tuple[str, str]]:
     """Clé de module → (langage, chemin du fichier de projet)."""
     out: dict[str, tuple[str, str]] = {}
@@ -356,7 +366,8 @@ def _grouped(final: Mapping[str, str]) -> dict[str, _Group]:
     modules = _modules(final)
 
     def projects(language: str) -> dict[str, str]:
-        return {k: project for k, (lang, project) in modules.items() if lang == language}
+        family = _family(language)
+        return {k: project for k, (lang, project) in modules.items() if _family(lang) == family}
 
     groups: dict[str, _Group] = {}
     for path in sorted(final):

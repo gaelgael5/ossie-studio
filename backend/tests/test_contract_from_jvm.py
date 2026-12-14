@@ -433,10 +433,9 @@ async def test_collecte_ecrit_le_contrat_des_controleurs_spring(
     text = (raw / CONTRACT).read_text("utf-8")
     doc = load_document(text.encode("utf-8"))  # 12 : se charge
     assert _oas_errors(doc) == []  # 12 : valide OpenAPI 3.1
-    # Module Gradle Kotlin, classe Java : le générateur ne rattache une classe qu'aux
-    # modules de son langage (`x-language`), le contrat reste sans module. Défaut du
-    # générateur signalé à Gael (ticket 72995883), pas contourné ici.
-    assert "x-ossie-module" not in doc["info"]
+    # Module Gradle Kotlin, classe Java : Java et Kotlin partagent leurs modules (accord
+    # de Gael du 14/12/2026), le contrat est rattaché au module.
+    assert doc["info"]["x-ossie-module"] == f"{module_key(BUILD)}.schema.yaml"
     # Méthodes de classe : le socle relie les types, le modèle est recopié.
     creer = doc["paths"]["/api/commandes"]["post"]
     assert creer["responses"]["201"]["content"]["application/json"]["schema"] == {

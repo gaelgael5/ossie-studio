@@ -683,7 +683,8 @@ tags:
   déclarent la même route gardent chacun leur opération, dans leur contrat, sans
   collision signalée ; un objet raw introuvable → `x-ossie-missing-schemas` ;
 - **origine** : `info.x-ossie-origin: code` ; `info.x-ossie-module` (le module de la
-  classe ou du fichier, absent hors module) ; `info.x-ossie-class` (le schéma de la
+  classe ou du fichier, absent hors module ; Java et Kotlin partagent leurs modules : une
+  classe Java d'un module Gradle `kotlin` y est rattachée) ; `info.x-ossie-class` (le schéma de la
   classe) ou `info.x-ossie-file` (le fichier des fonctions libres) ; chaque opération
   porte `x-ossie-source` (fichier, ligne), `x-ossie-function` et `x-ossie-area` ;
 - **attribut de route maison** (ticket 59235e4e) : `x-ossie-route-attribute` (son nom),
