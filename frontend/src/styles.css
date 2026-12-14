@@ -4549,20 +4549,23 @@ td.cell-error {
   flex-direction: column;
 }
 .carto-rel-diagram-body {
-  --rel-left: minmax(220px, 18%);
-  --rel-right: minmax(260px, 26%);
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: var(--rel-left) minmax(0, 1fr) var(--rel-right);
+  grid-template-columns: minmax(220px, 18%) minmax(0, 1fr) minmax(260px, 26%);
   gap: 12px;
 }
-/* Ticket 3109d5f0 : un panneau replié n'est plus qu'une bande, le dessin prend la place. */
+/* Ticket 3109d5f0 : un panneau replié n'est plus qu'une bande, le dessin prend la place.
+   Colonnes écrites en clair plutôt qu'en variables locales : la règle des styles veut que
+   toute variable CSS employée soit déclarée dans `:root` (styles.test.ts). */
 .carto-rel-diagram-body.left-collapsed {
-  --rel-left: 28px;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(260px, 26%);
 }
 .carto-rel-diagram-body.right-collapsed {
-  --rel-right: 28px;
+  grid-template-columns: minmax(220px, 18%) minmax(0, 1fr) 28px;
+}
+.carto-rel-diagram-body.left-collapsed.right-collapsed {
+  grid-template-columns: 28px minmax(0, 1fr) 28px;
 }
 .carto-rel-diagram-body > .collapsible-side {
   display: grid;
