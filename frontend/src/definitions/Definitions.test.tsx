@@ -510,9 +510,10 @@ describe('Définitions — propriétés des types qui y renvoient (ticket 0a62d4
       },
     })
     const rubric = await screen.findByRole('region', { name: 'Propriétés qui y renvoient' })
+    // Avec la fiche de la définition, pour y revenir (bug b2a1ef3b).
     expect(within(rubric).getByRole('link', { name: 'Application › statut_client' })).toHaveAttribute(
       'href',
-      '/cartographie/types/application',
+      '/cartographie/types/application?retour=%2Fdefinitions%2Fclient-actif',
     )
     expect(within(rubric).getByText('(Statut client)')).toBeInTheDocument()
   })

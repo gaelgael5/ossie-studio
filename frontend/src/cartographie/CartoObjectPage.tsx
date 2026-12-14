@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { objectProblemLine } from './problemLine'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { BackLink, useOrigin, withOrigin } from '../navigation/origin'
+import { BackLink, OriginLink, useOrigin, withOrigin } from '../navigation/origin'
 import { api } from '../apiClient'
 import type { ConditionState } from '../apiClient'
 import { type HistorySource, HistoryBlock } from './ValueHistory'
@@ -1158,10 +1158,11 @@ function PropertiesSection({
             propertyGrid en édition ; le type se modifie dans sa propre fiche (la
             fenêtre par-dessus l'objet était un malentendu). */}
         <div className="row carto-section-actions">
+          {/* La page du type ramène à cette fiche (bug b2a1ef3b). */}
           {typeSlug ? (
-            <Link to={`/cartographie/types/${encodeURIComponent(typeSlug)}`} className="link-strong small">
+            <OriginLink to={`/cartographie/types/${encodeURIComponent(typeSlug)}`} className="link-strong small">
               {t('cartoEditType')}
-            </Link>
+            </OriginLink>
           ) : null}
         </div>
       </div>

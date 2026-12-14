@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CartographiePage } from '../pages/CartographiePage'
 import { CartoObjectPage } from './CartoObjectPage'
+import { CartoTypePage } from './CartoTypePage'
 
 // L'éditeur JSLT (Web Component) : un simple champ de saisie (ticket 12892431).
 vi.mock('../imports/JsltEditor', () => ({
@@ -266,6 +267,7 @@ function setup(
           <Route path="/cartographie/objets" element={<CartographiePage />} />
           <Route path="/cartographie/objets/nouveau" element={<CartoObjectPage />} />
           <Route path="/cartographie/objets/:type/:key" element={<CartoObjectPage />} />
+          <Route path="/cartographie/types/:slug" element={<CartoTypePage />} />
           <Route path="/autre/:key" element={<Shown />} />
           <Route path="/themes/:slug" element={<Theme />} />
         </Routes>
@@ -390,7 +392,11 @@ describe('Cartographie — « Modifier l’objet » et « Modifier le type » (t
     setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
     // Créé par un import (ticket 3a6ab906) : « importé par », lien vers l'onglet Imports du type.
-    expect(screen.getByRole('link', { name: 'Applications' })).toHaveAttribute('href', '/cartographie/types/application?onglet=imports')
+    // La page du type ramène à cette fiche (bug b2a1ef3b).
+    expect(screen.getByRole('link', { name: 'Applications' })).toHaveAttribute(
+      'href',
+      '/cartographie/types/application?onglet=imports&retour=%2Fcartographie%2Fobjets%2Fapplication%2FAPP-BOUTIQUE',
+    )
     const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
     expect(within(sheet).queryByRole('button', { name: /^Modifier / })).toBeNull()
     expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
@@ -428,8 +434,39 @@ describe('Cartographie — « Modifier l’objet » et « Modifier le type » (t
   it('« Modifier le type ↗ » mène à la fiche du type, sans fenêtre par-dessus', async () => {
     setup('/cartographie/objets/application/APP-BOUTIQUE')
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
-    expect(screen.getByRole('link', { name: 'Modifier le type ↗' })).toHaveAttribute('href', '/cartographie/types/application')
+    expect(screen.getByRole('link', { name: 'Modifier le type ↗' })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/^\/cartographie\/types\/application(\?|$)/),
+    )
     expect(screen.queryByRole('button', { name: 'Modifier le type' })).toBeNull()
+  })
+
+  // Bug b2a1ef3b (Gael, 14/12/2026 : « Le bouton pour revenir ne propose pas de revenir vers
+  // la page précédente ») : la page du type ouverte depuis une fiche ramène à cette fiche,
+  // comme la fiche d'un flux ouverte depuis un objet.
+  it('« Modifier le type ↗ » puis le retour ramène à la fiche de l’objet (bug b2a1ef3b)', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE')
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('link', { name: 'Modifier le type ↗' }))
+    const back = await screen.findByRole('link', { name: '← Boutique en ligne' })
+    expect(screen.getByText('ouverte depuis la fiche de l’objet')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '← Retour aux types' })).toBeNull()
+    await user.click(back)
+    expect(await screen.findByRole('heading', { name: 'Boutique en ligne' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Modifier le type ↗' })).toBeInTheDocument()
+  })
+
+  it('la page d’un type ouverte directement garde « ← Retour aux types » (bug b2a1ef3b)', async () => {
+    setup('/cartographie/types/application')
+    expect(await screen.findByRole('link', { name: '← Retour aux types' })).toHaveAttribute('href', '/cartographie/types')
+    expect(screen.queryByText('ouverte depuis la fiche de l’objet')).toBeNull()
+  })
+
+  it('ouverte depuis un autre écran (les séquences), la page d’un type y ramène, sans nom d’objet (bug b2a1ef3b)', async () => {
+    setup('/cartographie/types/application?retour=%2Fcartographie%2Fsequences%3Fq%3Dpaiement')
+    expect(await screen.findByRole('link', { name: '← Retour' })).toHaveAttribute('href', '/cartographie/sequences?q=paiement')
+    expect(screen.queryByText('ouverte depuis la fiche de l’objet')).toBeNull()
   })
 })
 

@@ -37,6 +37,7 @@ import { IconButton } from '../components/IconButton'
 import { TypeInspector } from './TypeInspector'
 import type { SaveProblem } from './TypeInspector'
 import { TYPE_TRIGRAM_FIELD as TYPE_TRIGRAM_KEY, TypeTrigramField, typeTrigramBlocks } from './TypeTrigramField'
+import { ObjectOriginBack } from './ObjectOriginBack'
 import { ProblemSummary } from './ProblemSummary'
 import { RelationRepair, isRepairable, withoutRepaired } from './RelationRepair'
 import { DetailDocumentLinks, TypeDetailStandards, declaredDetails, detailsValue, orderedDetails } from './TypeDetailStandards'
@@ -112,9 +113,9 @@ function CartoTypeScreen({ spaceId, branchId, slug }: { spaceId: string; branchI
       <ErrorList messages={errors} />
       {detail.isLoading || catalog.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {detail.error ? (
-        <Link to="/cartographie/types" className="btn btn-sm">
+        <ObjectOriginBack spaceId={spaceId} branchId={branchId} to="/cartographie/types">
           {t('cartoBackToTypes')}
-        </Link>
+        </ObjectOriginBack>
       ) : null}
       {detail.data && catalog.data ? (
         <TypeEditor
@@ -745,9 +746,9 @@ function TypeEditor({
           {detail.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
           {detail.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
         </p>
-        <Link to="/cartographie/types" className="btn btn-sm">
+        <ObjectOriginBack spaceId={spaceId} branchId={branchId} to="/cartographie/types">
           {t('cartoBackToTypes')}
-        </Link>
+        </ObjectOriginBack>
       </div>
       )}
       {changedElsewhere && !readOnly ? (

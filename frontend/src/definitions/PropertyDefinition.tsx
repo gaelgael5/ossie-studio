@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
+import { OriginLink } from '../navigation/origin'
 import type { DefinitionPropertyLink } from '../apiClient'
 import { Combobox } from '../components/Combobox'
 import type { ComboOption } from '../components/Combobox'
@@ -134,9 +135,10 @@ export function DefinitionPropertiesReading({ properties }: { properties: Defini
       <ul className="carto-model-uses">
         {properties.map((p) => (
           <li key={`${p.type}/${p.property}`}>
-            <Link to={`/cartographie/types/${encodeURIComponent(p.type)}`}>
+            {/* La page du type ramène à cette définition (bug b2a1ef3b). */}
+            <OriginLink to={`/cartographie/types/${encodeURIComponent(p.type)}`}>
               {p.type_title} › {p.property}
-            </Link>
+            </OriginLink>
             {p.property_title ? <span className="muted small"> ({p.property_title})</span> : null}
           </li>
         ))}

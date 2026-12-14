@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { OriginLink } from '../navigation/origin'
 import type { CartoImportedBy } from '../apiClient'
 
 // Marque « importé » d'un objet de la cartographie (epic 34d2d753, ticket 3a6ab906). Gael,
@@ -32,7 +32,8 @@ export function ImportedLine({ imports }: { imports: CartoImportedBy[] | undefin
       {imports.map((i, index) => (
         <span key={`${i.type}/${i.slug}`}>
           {index > 0 ? ', ' : ''}
-          <Link to={`/cartographie/types/${encodeURIComponent(i.type)}?onglet=imports`}>{i.label || i.slug}</Link>
+          {/* La page du type ramène à la fiche (bug b2a1ef3b). */}
+          <OriginLink to={`/cartographie/types/${encodeURIComponent(i.type)}?onglet=imports`}>{i.label || i.slug}</OriginLink>
         </span>
       ))}
     </span>
