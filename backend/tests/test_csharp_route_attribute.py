@@ -15,6 +15,7 @@ from ossie_studio.parsers.conventions import load_schema
 from ossie_studio.parsers.csharp import CONSTANTS_INDEX, CSharpParser, _constants_index
 from ossie_studio.parsers.openapi_full import readable_contract
 from ossie_studio.sources.code_contracts import _http_points, build_contract
+from tests.test_contract_par_controleur import _collect, _raw
 from tests.test_sqlserver_project import FakeRaw
 
 PUBLISHED = """using System;
@@ -320,3 +321,18 @@ def test_index_des_classes_d_attribut() -> None:
         first.text, {**files, "a.cs": reworded.encode()}, {**crcs, "a.cs": "2"}, False
     )
     assert again.stale == {"b.cs"}
+
+
+def test_de_bout_en_bout_le_contrat_ecrit_par_la_collecte() -> None:
+    """La chaîne réelle : `.extend.yaml` écrit par le parseur, contrat écrit par
+    l'étape de la collecte, vue lisible servie à l'écran."""
+    files = {"src/Web/PublishedRouteAttribute.cs": PUBLISHED, "src/Orders/Orders.cs": ORDERS}
+    raw, written, _ = _collect(_raw(files))
+    [contract] = [p for p in written if p.endswith("orderscontroller.code.openapi.yaml")]
+    doc = load_schema(raw[contract])
+    assert "x-ossie-collisions" not in doc
+    operation = doc["paths"]["/shop/api/orders/lines/{orderId}"]["get"]
+    assert operation["x-ossie-route-attribute"] == "PublishedRoute"
+    assert operation["x-ossie-route-attribute-description"] == MARK["description"]
+    view = readable_contract(doc, {})
+    assert [o["route_attribute"]["name"] for o in view["operations"]] == ["PublishedRoute"] * 2
