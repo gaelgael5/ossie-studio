@@ -14,15 +14,30 @@ ee2949c2). Socle commun : `parsers/diagrams.py`.
 - **Éléments nommés** : participants d'une séquence (déclarés, puis cités par un
   message), classes, composants, nœuds, cas d'utilisation, objets, entités, états,
   éléments C4 (leur libellé). Rien pour une activité, un gantt, une carte mentale.
-- **`!include`** (et ses variantes, `!import`) : signalé, jamais suivi.
+- **`!include` local** (`!include`, `!include_many`, `!include_once`, `!includesub`) :
+  le fichier cité est copié tel quel dans raw, sous `raw/plantuml-includes/<chemin dans
+  la source>` (ticket docflow eb301079). Le lecteur du navigateur en a besoin pour
+  dessiner le diagramme. Un include d'URL, de bibliothèque standard (`<C4/…>`) ou
+  `!import` reste signalé (`external_import`) et n'est jamais suivi.
 """
 
 from __future__ import annotations
 
+import posixpath
 import re
-from dataclasses import replace
+from collections.abc import Callable, Generator
+from dataclasses import dataclass, field, replace
 
+from ossie_studio.parsers.base import (
+    STATUT_ERREUR,
+    STATUT_TRAITE,
+    OutputAction,
+    PluginContext,
+    PluginError,
+    PluginResult,
+)
 from ossie_studio.parsers.diagrams import (
+    CAUSE_EXTERNAL_IMPORT,
     CAUSE_UNCLOSED,
     FORMAT_PLANTUML,
     KIND_CLASS,
@@ -37,7 +52,9 @@ from ossie_studio.parsers.diagrams import (
 )
 
 PLANTUML_PARSER_ID = "plantuml"
-PLANTUML_PARSER_VERSION = "1.0"
+# 1.1 : les fichiers inclus sont copiés (ticket eb301079). La version change pour que
+# la collecte suivante relise toutes les sources, même inchangées.
+PLANTUML_PARSER_VERSION = "1.1"
 _SUFFIXES = (".puml", ".plantuml", ".pu", ".iuml")
 _GLOBS = ("**/*.puml", "**/*.plantuml", "**/*.pu", "**/*.iuml", "**/*.txt")
 
@@ -348,9 +365,208 @@ def read_plantuml(path: str, text: str) -> list[Diagram]:
     return out
 
 
+# --- Fichiers inclus (ticket docflow eb301079) --------------------------------------------
+
+# Décision de Gael, 14/12/2026 (étude 9b17aa42, question 4) : les fichiers inclus sont
+# collectés. Le moteur PlantUML du navigateur n'a pas de système de fichiers : il demande
+# chaque `!include` local à l'hôte, qui le lit ici.
+INCLUDES_DIR = "plantuml-includes"
+CAUSE_INCLUDE_MISSING = "include_missing"
+CAUSE_INCLUDE_OUTSIDE = "include_outside_source"
+# Le moteur redessine au plus 20 fois pour résoudre des inclusions en chaîne : au-delà,
+# il ne dessinerait pas, une copie de plus ne servirait à rien.
+MAX_INCLUDE_DEPTH = 20
+
+# `!includeurl` vise toujours une URL, `!import` une archive : ni l'un ni l'autre n'est un
+# fichier de la source à copier. Ils restent dans `_INCLUDE` (avertissement).
+_LOCAL_INCLUDE = re.compile(
+    r"^\s*!(?:include|include_many|include_once|includesub)\s+(?P<target>.+?)\s*$",
+    re.IGNORECASE,
+)
+_URL = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+_DRIVE = re.compile(r"^[a-z]:[\\/]", re.IGNORECASE)
+
+
+def include_target(written: str) -> str | None:
+    """Le fichier local que cite la cible d'un `!include` telle qu'écrite, sans son
+    sélecteur (`fichier!1`, `fichier!PARTIE`) ni ses guillemets ; None pour une URL, une
+    bibliothèque standard (`<C4/C4_Container>`) ou un chemin calculé (`$DOSSIER/x.iuml`,
+    `%dirpath()`), qu'on ne peut pas lire sans exécuter le préprocesseur."""
+    target = unquote(written.strip())
+    if not target or target.startswith("<") or _URL.match(target):
+        return None
+    if "$" in target or "%" in target:
+        return None
+    return target.split("!", 1)[0].strip() or None
+
+
+def resolve_include(including: str, target: str) -> str | None:
+    """Le chemin, dans la source, de `target` cité par le fichier `including` (relatif à
+    son dossier, comme PlantUML) ; None s'il sort de la source : chemin absolu, lecteur
+    Windows, ou `..` qui remonte au-dessus de la racine. Un tel chemin n'est jamais lu,
+    pour qu'un diagramme ne fasse pas copier un fichier hors de la source."""
+    target = target.replace("\\", "/")
+    if target.startswith("/") or _DRIVE.match(target):
+        return None
+    joined = posixpath.normpath(posixpath.join(posixpath.dirname(including), target))
+    if joined == ".." or joined.startswith("../") or joined.startswith("/"):
+        return None
+    return joined
+
+
+def local_includes(text: str) -> list[str]:
+    """Les cibles locales des `!include` d'un texte PlantUML, dans l'ordre, sans doublon
+    (commentaires ignorés)."""
+    found = []
+    for line in _strip_comments(text.splitlines()):
+        matched = _LOCAL_INCLUDE.match(line)
+        if matched is not None and (target := include_target(matched["target"])) is not None:
+            found.append(target)
+    return list(dict.fromkeys(found))
+
+
+@dataclass
+class IncludeClosure:
+    """Les fichiers qu'un diagramme inclut, de proche en proche : `files` (chemin dans la
+    source → texte intégral), `missing` (chemin attendu, fichier qui le cite) et
+    `outside` (cible telle qu'écrite, fichier qui la cite) pour un chemin hors de la
+    source."""
+
+    files: dict[str, str] = field(default_factory=dict)
+    missing: list[tuple[str, str]] = field(default_factory=list)
+    outside: list[tuple[str, str]] = field(default_factory=list)
+
+
+# Le parcours rend, à chaque niveau, les chemins à lire, et reçoit leurs textes (absents
+# du dictionnaire : introuvables). La collecte lit dans la source, la lecture de l'API
+# dans raw, en base et par lots : un seul parcours pour les deux, donc une seule règle.
+IncludeWalk = Generator[list[str], dict[str, str], IncludeClosure]
+
+
+def walk_includes(origin: str, text: str) -> IncludeWalk:
+    """Parcourt les inclusions du diagramme `text` du fichier `origin`, en largeur,
+    jusqu'à `MAX_INCLUDE_DEPTH` niveaux. Un fichier déjà vu n'est pas relu : un cycle
+    (A inclut B qui inclut A) s'arrête. Le fichier d'origine peut être inclus à son tour
+    (B inclut A) : il est alors copié entier, comme un autre."""
+    closure = IncludeClosure()
+    seen: set[str] = set()
+    level = [(origin, text)]
+    for _depth in range(MAX_INCLUDE_DEPTH):
+        wanted: list[tuple[str, str]] = []  # (chemin résolu, fichier qui le cite)
+        for including, body in level:
+            for target in local_includes(body):
+                resolved = resolve_include(including, target)
+                if resolved is None:
+                    closure.outside.append((target, including))
+                elif resolved not in seen:
+                    seen.add(resolved)
+                    wanted.append((resolved, including))
+        if not wanted:
+            break
+        texts = yield [path for path, _by in wanted]
+        level = []
+        for path, by in wanted:
+            if path in texts:
+                closure.files[path] = texts[path]
+                level.append((path, texts[path]))
+            else:
+                closure.missing.append((path, by))
+    return closure
+
+
+def include_closure(origin: str, text: str, read: Callable[[str], str | None]) -> IncludeClosure:
+    """`walk_includes` mené avec une lecture synchrone (`read` : None si absent)."""
+    walk = walk_includes(origin, text)
+    try:
+        wanted = next(walk)
+        while True:
+            texts = {p: t for p in wanted if (t := read(p)) is not None}
+            wanted = walk.send(texts)
+    except StopIteration as done:
+        closure: IncludeClosure = done.value
+        return closure
+
+
+def _decoded(context: PluginContext, path: str) -> str | None:
+    data = context.contents.get(path)
+    if data is None:
+        return None
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
+
+
+def _include_errors(source: str, closure: IncludeClosure) -> list[PluginError]:
+    """Les erreurs de collecte du diagramme `source` : un fichier inclus absent (avec le
+    chemin attendu, et qui le cite s'il ne s'agit pas du diagramme lui-même), une cible
+    hors de la source. Non bloquantes : le diagramme est copié quand même."""
+    out = []
+    for path, by in closure.missing:
+        detail = path if by == source else f"{path} (!include in {by})"
+        out.append(PluginError(source=source, cause=CAUSE_INCLUDE_MISSING, detail=detail))
+    for target, by in closure.outside:
+        detail = target if by == source else f"{target} (!include in {by})"
+        out.append(PluginError(source=source, cause=CAUSE_INCLUDE_OUTSIDE, detail=detail))
+    return out
+
+
+def add_includes(
+    context: PluginContext, result: PluginResult, claims: Callable[[str, bytes], bool]
+) -> None:
+    """Complète la collecte des diagrammes : copie les fichiers inclus, signale les
+    absents, retire les copies qui ne sont plus citées.
+
+    Calculé à chaque collecte, pour tous les diagrammes, relus ou non : un `.iuml` sans
+    bloc `@start` n'est le fichier d'aucun diagramme, la collecte incrémentale ne
+    verrait pas qu'il a changé. Seuls les fichiers cités sont copiés, jamais tous les
+    `.iuml` de la source. Le parseur ne voit que les fichiers de ses motifs (`.puml`,
+    `.iuml`, `.txt`…) : un fichier inclus d'une autre extension est signalé absent."""
+    copies: dict[str, str] = {}
+    errors: list[PluginError] = []
+    local: dict[str, set[str]] = {}  # diagramme → cibles locales (pour les avertissements)
+    for file in context.files:
+        text = _decoded(context, file.path)
+        if text is None or not claims(file.path, context.contents[file.path]):
+            continue
+        found: list[PluginError] = []
+        for diagram in read_plantuml(file.path, text):
+            if not diagram.copied:
+                continue
+            local.setdefault(file.path, set()).update(local_includes(diagram.text))
+            closure = include_closure(file.path, diagram.text, lambda p: _decoded(context, p))
+            copies.update(closure.files)
+            found += [e for e in _include_errors(file.path, closure) if e not in found]
+        if found:
+            errors += found
+            result.statuses[file.path] = STATUT_ERREUR
+    for path in copies:
+        result.statuses.setdefault(path, STATUT_TRAITE)
+    result.errors.extend(errors)
+    # Un include local est maintenant suivi : il ne reste un avertissement « non suivi »
+    # que pour une URL, une bibliothèque standard ou un chemin calculé.
+    result.notes = [
+        n
+        for n in result.notes
+        if not (
+            n.cause == CAUSE_EXTERNAL_IMPORT
+            and include_target(n.detail) in local.get(n.source, set())
+        )
+    ]
+    produced = {f"{INCLUDES_DIR}/{path}": text for path, text in copies.items()}
+    for dest, text in sorted(produced.items()):
+        if context.raw.read_output(dest) != text:
+            result.writes.append(OutputAction(path=dest, content=text))
+    prefix = f"{INCLUDES_DIR}/"
+    for dest in sorted(context.raw.list_outputs()):
+        if dest.startswith(prefix) and dest not in produced:
+            result.deletes.append(dest)
+
+
 class PlantUmlParser(DiagramParser):
     """Plugin `plantuml` : diagrammes PlantUML reconnus par leur extension et leur
-    contenu, un diagramme raw par bloc, collecte incrémentale."""
+    contenu, un diagramme raw par bloc, collecte incrémentale ; les fichiers inclus
+    copiés à côté (`add_includes`)."""
 
     id = PLANTUML_PARSER_ID
     version = PLANTUML_PARSER_VERSION
@@ -363,3 +579,8 @@ class PlantUmlParser(DiagramParser):
 
     def read_text(self, path: str, text: str) -> list[Diagram]:
         return read_plantuml(path, text)
+
+    def run(self, context: PluginContext) -> PluginResult:
+        result = super().run(context)
+        add_includes(context, result, self.claims)
+        return result

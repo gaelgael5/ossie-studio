@@ -22,7 +22,6 @@ from ossie_studio.doc_index.extract import index_file
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers import mermaid, plantuml
 from ossie_studio.parsers.diagrams import (
-    CAUSE_EXTERNAL_IMPORT,
     CAUSE_SYNTAX,
     CAUSE_UNCLOSED,
     analyze_copy,
@@ -30,7 +29,7 @@ from ossie_studio.parsers.diagrams import (
     parse_copy_path,
 )
 from ossie_studio.parsers.mermaid import read_mermaid
-from ossie_studio.parsers.plantuml import read_plantuml
+from ossie_studio.parsers.plantuml import CAUSE_INCLUDE_MISSING, read_plantuml
 from ossie_studio.parsers.registry import (
     code_plugins,
     conflicting_glob,
@@ -307,7 +306,8 @@ async def test_collecte_quatre_diagrammes_ignore_le_txt(
     setup: tuple[SourceCollector, GitSpace, Path, Path],
 ) -> None:
     """Critère 1 : 2 blocs PlantUML + un flowchart + une séquence = 4 diagrammes raw ;
-    le `.txt` quelconque est ignoré sans bruit. Critère `!include` : avertissement."""
+    le `.txt` quelconque est ignoré sans bruit. Un `!include` local est suivi depuis le
+    ticket eb301079 : `commun.iuml`, absent de la source, est une erreur non bloquante."""
     collector, space, tmp_path, _ = setup
     await _base_branch(collector, space)
     url, _ = _make_bare_with(tmp_path, "src", _repo_files())
@@ -325,11 +325,11 @@ async def test_collecte_quatre_diagrammes_ignore_le_txt(
     assert (raw / "diagrams/docs/commande.mmd/1.mmd").read_text("utf-8") == _SEQUENCE
     statuts = {f.path: f.statut for f in report.files}
     assert statuts["docs/notes.txt"] == "ignoré"
-    assert statuts["docs/archi/flux.puml"] == "traité"
-    assert report.errors == []
-    assert {(n.source, n.cause, n.detail) for n in report.notes} == {
-        ("docs/archi/flux.puml", CAUSE_EXTERNAL_IMPORT, "commun.iuml"),
-    }
+    assert statuts["docs/archi/flux.puml"] == "erreur"
+    assert [(e.source, e.cause, e.detail) for e in report.errors] == [
+        ("docs/archi/flux.puml", CAUSE_INCLUDE_MISSING, "docs/archi/commun.iuml"),
+    ]
+    assert report.notes == []
     # Manifestes techniques : un par parseur, checksum et version.
     tech = yaml.safe_load((raw / "manifest-plantuml.yaml").read_text("utf-8"))
     assert "docs/archi/flux.puml" in str(tech)
@@ -367,7 +367,12 @@ async def test_diagramme_mal_forme_signale_la_collecte_continue(
     url, _ = _make_bare_with(tmp_path, "src", files)
     report = await _collect(collector, space, url)
     causes = {e.source: e.cause for e in report.errors}
-    assert causes == {"docs/casse.puml": CAUSE_UNCLOSED, "docs/casse.mmd": CAUSE_SYNTAX}
+    # `commun.iuml`, inclus par `flux.puml`, manque à la source (ticket eb301079).
+    assert causes == {
+        "docs/casse.puml": CAUSE_UNCLOSED,
+        "docs/casse.mmd": CAUSE_SYNTAX,
+        "docs/archi/flux.puml": CAUSE_INCLUDE_MISSING,
+    }
     statuts = {f.path: f.statut for f in report.files}
     assert statuts["docs/casse.puml"] == "erreur"
     raw = _raw(tmp_path, space)
@@ -379,7 +384,11 @@ async def test_diagramme_mal_forme_signale_la_collecte_continue(
 
     again = await _collect(collector, space, url)
     assert again.read == 0
-    assert {e.source for e in again.errors} == {"docs/casse.puml", "docs/casse.mmd"}
+    assert {e.source for e in again.errors} == {
+        "docs/casse.puml",
+        "docs/casse.mmd",
+        "docs/archi/flux.puml",
+    }
 
 
 async def test_diagramme_modifie_seul_retransforme(
