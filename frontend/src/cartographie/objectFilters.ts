@@ -6,8 +6,8 @@ import { asciiLower } from '../slug'
 // une valeur de cette propriété. La solution doit être générique »). Logique pure : quelles
 // conditions, quels opérateurs selon le genre de la propriété, et si un objet les remplit.
 //
-// Le texte se compare sans la casse ni les accents (« hamdi » trouve « Imad ELHAMDI » et
-// « EL HAMDI imad ») : le cas pratique est de retrouver des variantes mal écrites. Une
+// Le texte se compare sans la casse ni les accents (« blanc » trouve « Alice LEBLANC » et
+// « LE BLANC alice ») : le cas pratique est de retrouver des variantes mal écrites. Une
 // propriété tableau remplit la condition si au moins un élément la remplit. Plusieurs
 // conditions se combinent en ET (le OU est hors ticket).
 

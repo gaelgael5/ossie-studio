@@ -14,14 +14,14 @@ const BASE = '/api/spaces/s1/branches/b1'
 const tag = (referentiel: string, title: string, value: string) => ({
   code: 'property_referentiel_unknown', property: referentiel, properties: [referentiel], referentiel, title, value,
 })
-const SAMUEL = tag('product_owner', 'Product owner', 'Samuel Rizzo')
-const RACHID = tag('referent_architecture', 'Référent architecture', 'Rachid Tadhak')
+const BRUNO = tag('product_owner', 'Product owner', 'Bruno Petit')
+const CLAIRE = tag('referent_architecture', 'Référent architecture', 'Claire Moreau')
 const REVIEW: ImportTrial = {
   ok: true, template_problems: [], lines: 120, new: 0, modified: 3, unchanged: 117, errors: 0, tagged: 3, refused: 0,
   tagged_lines: [
-    { where: 'ligne 15', key: 'APP-15', kind: 'modified', tags: [SAMUEL], refused: false },
-    { where: 'ligne 41', key: 'DATA-PLATFORM', kind: 'modified', tags: [RACHID], refused: false },
-    { where: 'ligne 101', key: 'APP-101', kind: 'modified', tags: [SAMUEL], refused: false },
+    { where: 'ligne 15', key: 'APP-15', kind: 'modified', tags: [BRUNO], refused: false },
+    { where: 'ligne 41', key: 'APP-CATALOGUE', kind: 'modified', tags: [CLAIRE], refused: false },
+    { where: 'ligne 101', key: 'APP-101', kind: 'modified', tags: [BRUNO], refused: false },
   ],
   differences: [],
 }
@@ -80,17 +80,17 @@ async function openReview() {
 const keys = (review: HTMLElement) => within(review).getAllByRole('listitem').map((li) => li.querySelector('strong')?.textContent).filter(Boolean)
 
 describe('Ajouter au référentiel depuis les lignes taguées (ticket dbec182b)', () => {
-  it('Samuel Rizzo ajouté : les lignes 15 et 101 disparaissent, la 41 reste ; puis plus rien', async () => {
+  it('Bruno Petit ajouté : les lignes 15 et 101 disparaissent, la 41 reste ; puis plus rien', async () => {
     const { puts } = setup()
     const { user, review } = await openReview()
-    await user.click((await within(review).findAllByRole('button', { name: 'Ajouter « Samuel Rizzo » au référentiel Product owner' }))[0] as HTMLElement)
-    await waitFor(() => expect(keys(review)).toEqual(['DATA-PLATFORM']))
+    await user.click((await within(review).findAllByRole('button', { name: 'Ajouter « Bruno Petit » au référentiel Product owner' }))[0] as HTMLElement)
+    await waitFor(() => expect(keys(review)).toEqual(['APP-CATALOGUE']))
     expect(puts[0]).toEqual({
       path: `${BASE}/referentiels/product_owner/valeurs`,
-      body: { values: [{ code: 'Déjà là' }, { code: 'Samuel Rizzo' }] },
+      body: { values: [{ code: 'Déjà là' }, { code: 'Bruno Petit' }] },
     })
     expect(review).toHaveTextContent('1 ligne(s) ont une valeur absente')
-    await user.click(within(review).getByRole('button', { name: 'Ajouter « Rachid Tadhak » au référentiel Référent architecture' }))
+    await user.click(within(review).getByRole('button', { name: 'Ajouter « Claire Moreau » au référentiel Référent architecture' }))
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Lignes taguées à vérifier' })).not.toBeInTheDocument())
     expect(screen.getByText('Plus aucune ligne taguée : l’import peut être relancé sans avertissement.')).toBeInTheDocument()
   })
@@ -99,10 +99,10 @@ describe('Ajouter au référentiel depuis les lignes taguées (ticket dbec182b)'
     const { run } = setup()
     const { user, review } = await openReview()
     await user.click(within(review).getByRole('checkbox', { name: 'Refuser la ligne 15 (APP-15)' }))
-    await user.click(within(review).getByRole('checkbox', { name: 'Refuser la ligne 41 (DATA-PLATFORM)' }))
-    await user.click((await within(review).findAllByRole('button', { name: /Ajouter « Samuel Rizzo »/ }))[0] as HTMLElement)
-    await waitFor(() => expect(keys(review)).toEqual(['DATA-PLATFORM']))
-    expect(within(review).getByRole('checkbox', { name: 'Refuser la ligne 41 (DATA-PLATFORM)' })).toBeChecked()
+    await user.click(within(review).getByRole('checkbox', { name: 'Refuser la ligne 41 (APP-CATALOGUE)' }))
+    await user.click((await within(review).findAllByRole('button', { name: /Ajouter « Bruno Petit »/ }))[0] as HTMLElement)
+    await waitFor(() => expect(keys(review)).toEqual(['APP-CATALOGUE']))
+    expect(within(review).getByRole('checkbox', { name: 'Refuser la ligne 41 (APP-CATALOGUE)' })).toBeChecked()
     run.mockResolvedValueOnce({ ...REVIEW, deletion: 'keep', file: 'exemple.csv', revision: null, run_id: 1, last_import: null })
     await user.click(within(review).getByRole('button', { name: 'Importer (1 ligne refusée)' }))
     await waitFor(() => expect(run).toHaveBeenLastCalledWith('fichier', undefined, { refuse: ['ligne 41'] }, undefined))
@@ -120,16 +120,16 @@ describe('Ajouter au référentiel depuis les lignes taguées (ticket dbec182b)'
   it('échec de l’écriture : message, les lignes restent', async () => {
     setup({ failSave: true })
     const { user, review } = await openReview()
-    await user.click((await within(review).findAllByRole('button', { name: /Ajouter « Samuel Rizzo »/ }))[0] as HTMLElement)
+    await user.click((await within(review).findAllByRole('button', { name: /Ajouter « Bruno Petit »/ }))[0] as HTMLElement)
     expect(await within(review).findByRole('alert')).toBeInTheDocument()
-    expect(keys(review)).toEqual(['APP-15', 'DATA-PLATFORM', 'APP-101'])
+    expect(keys(review)).toEqual(['APP-15', 'APP-CATALOGUE', 'APP-101'])
   })
 
   it('référentiel à clé composée : pas de bouton, la raison est dite', async () => {
     setup({ models: { product_owner: MODEL({ 'x-key': ['nom', 'prenom'] }) } })
     const { review } = await openReview()
-    await within(review).findByRole('button', { name: /Ajouter « Rachid Tadhak »/ })
-    expect(within(review).queryByRole('button', { name: /Ajouter « Samuel Rizzo »/ })).not.toBeInTheDocument()
+    await within(review).findByRole('button', { name: /Ajouter « Claire Moreau »/ })
+    expect(within(review).queryByRole('button', { name: /Ajouter « Bruno Petit »/ })).not.toBeInTheDocument()
     expect(within(review).getAllByTitle(/clé composée/)).toHaveLength(2)
   })
 
@@ -143,8 +143,8 @@ describe('Ajouter au référentiel depuis les lignes taguées (ticket dbec182b)'
 
 describe('règles', () => {
   it('rejeu : une ligne qui manque encore une valeur reste', () => {
-    const lines = [{ where: 'l1', key: 'A', kind: 'new' as const, tags: [SAMUEL, RACHID], refused: false }]
-    expect(replay(lines, new Map([['product_owner', new Set(['Samuel Rizzo'])]]))[0]?.tags).toEqual([RACHID])
+    const lines = [{ where: 'l1', key: 'A', kind: 'new' as const, tags: [BRUNO, CLAIRE], refused: false }]
+    expect(replay(lines, new Map([['product_owner', new Set(['Bruno Petit'])]]))[0]?.tags).toEqual([CLAIRE])
   })
 
   it('inéligible : interne, obligatoires sans défaut', () => {
