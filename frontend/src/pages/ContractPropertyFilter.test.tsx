@@ -17,7 +17,7 @@ function obj(name: string, props: [string, string][], extra: Partial<RawContract
 
 const SCHEMAS = {
   Order: obj('Order', [['orderNumber', 'Numéro de la commande'], ['clientAccount', '']]),
-  IncidentEvent: obj('IncidentEvent', [['uniqueId', 'Identifiant unique de la commande'], ['éventType', 'Type']]),
+  ReviewPosted: obj('ReviewPosted', [['reviewRef', 'Référence de l’avis sur la commande'], ['éditionType', 'Type']]),
   body: obj('body', [['orderId', '']], { inline: 'body' }),
 }
 
@@ -26,8 +26,8 @@ describe('findProperties', () => {
     expect(findProperties(SCHEMAS, 'ORDER').map((m) => `${m.object}/${m.property}`)).toEqual([
       'Order/', 'Order/orderNumber', 'body/orderId',
     ])
-    expect(findProperties(SCHEMAS, 'commande').map((m) => m.property)).toEqual(['orderNumber', 'uniqueId'])
-    expect(findProperties(SCHEMAS, 'eventtype').map((m) => m.property)).toEqual(['éventType'])
+    expect(findProperties(SCHEMAS, 'commande').map((m) => m.property)).toEqual(['orderNumber', 'reviewRef'])
+    expect(findProperties(SCHEMAS, 'editiontype').map((m) => m.property)).toEqual(['éditionType'])
   })
 
   it('saisie vide ou blanche : rien', () => {

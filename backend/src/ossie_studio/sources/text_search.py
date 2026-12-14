@@ -2,12 +2,12 @@
 
 Gael (02/12/2026) : « quand on intègre des contrats via git, quand je fais des
 recherches sur des mots clés rien ne ressort ». Un nom de contrat d'origine s'écrit
-`openapi_acme_modules_ingress_v0.3`, son titre « Acme modules inbound events
-API » : on doit le retrouver en tapant « acme ingress » comme « Acme Modules ».
+`openapi_acme_bookshop_reviews_v0.3`, son titre « Acme bookshop reader feedback
+API » : on doit le retrouver en tapant « acme reviews » comme « Acme Bookshop ».
 
 Règle : chaque mot tapé doit apparaître, dans n'importe lequel des champs, sans
 tenir compte de la casse ni des accents. Les mots sont cherchés comme sous-chaînes
-(« ingr » trouve « ingress ») : les noms techniques collent leurs mots par des `_`,
+(« revi » trouve « reviews ») : les noms techniques collent leurs mots par des `_`,
 des `-` ou des `.`, et un découpage en mots entiers les rendrait introuvables.
 """
 

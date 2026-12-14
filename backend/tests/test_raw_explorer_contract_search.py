@@ -22,16 +22,16 @@ from tests.test_raw_explorer import _git_files, _write
 
 FULL = "contrat.full.openapi.yaml"
 ACME = ExplorerContract(
-    path=f"openapi_acme_modules_ingress_v0.3.{FULL}",
-    source="docs/specs/openapi_acme_modules_ingress_v0.3.yaml",
-    title="Acme modules inbound events API (Anglais)",
+    path=f"openapi_acme_bookshop_reviews_v0.3.{FULL}",
+    source="docs/specs/openapi_acme_bookshop_reviews_v0.3.yaml",
+    title="Acme bookshop reader feedback API (Anglais)",
     version="0.3",
     operations=4,
 )
 STATUS = ExplorerContract(
-    path=f"orders/openapi_order_status_v1.4.{FULL}",
-    source="docs/specs/orders/openapi_order_status_v1.4.yaml",
-    title="Order Status API — Évènements",
+    path=f"catalog/openapi_stock_level_v1.4.{FULL}",
+    source="docs/specs/catalog/openapi_stock_level_v1.4.yaml",
+    title="Stock Level API — Évènements",
     version="2.0.0",
     operations=16,
 )
@@ -59,19 +59,19 @@ def _found(index: SourceIndex, criteria: SearchCriteria, path: str = "") -> list
 
 def test_un_contrat_se_trouve_par_les_mots_de_son_nom_d_origine(tmp_path: Path) -> None:
     index = _index(tmp_path)
-    assert _found(index, SearchCriteria(text="acme ingress")) == [ACME.path]
-    assert _found(index, SearchCriteria(text="INGR modules")) == [ACME.path]
+    assert _found(index, SearchCriteria(text="acme reviews")) == [ACME.path]
+    assert _found(index, SearchCriteria(text="REVI bookshop")) == [ACME.path]
 
 
 def test_par_son_titre_sans_casse_ni_accents(tmp_path: Path) -> None:
     index = _index(tmp_path)
-    assert _found(index, SearchCriteria(text="inbound events")) == [ACME.path]
-    assert _found(index, SearchCriteria(text="evenements status")) == [STATUS.path]
+    assert _found(index, SearchCriteria(text="reader feedback")) == [ACME.path]
+    assert _found(index, SearchCriteria(text="evenements stock")) == [STATUS.path]
 
 
 def test_tous_les_mots_doivent_apparaitre(tmp_path: Path) -> None:
     index = _index(tmp_path)
-    assert _found(index, SearchCriteria(text="acme status")) == []
+    assert _found(index, SearchCriteria(text="acme stock")) == []
     # « acme » seul : le contrat OpenAPI et le contrat GraphQL.
     assert sorted(_found(index, SearchCriteria(text="acme"))) == sorted([ACME.path, SDL.path])
 
@@ -106,7 +106,7 @@ def test_la_portee_d_un_dossier_compte_ses_sous_dossiers(tmp_path: Path) -> None
 
 
 def test_l_arbre_filtre_mene_aux_contrats_trouves(tmp_path: Path) -> None:
-    counts = match_counts(_index(tmp_path), SearchCriteria(text="ingress"))
+    counts = match_counts(_index(tmp_path), SearchCriteria(text="reviews"))
     assert counts == {"": 1, "src": 1, "src/Domain": 1}
 
 

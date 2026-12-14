@@ -28,13 +28,13 @@ function op(path: string, body: string | null, response: string | null): RawCont
 
 const VIEW: NonNullable<RawContractDetail['readable']> = {
   openapi: '3.0.3', title: 'API', version: '0.1', description: '', servers: [],
-  operations: [op('/incident', 'IncidentEvent', 'ApiResponse'), op('/shipping', 'ShippingEvent', null)],
-  objects: [{ name: 'IncidentEvent', file: '' }, { name: 'Order', file: '' }, { name: 'ApiResponse', file: '' }, { name: 'ShippingEvent', file: '' }],
+  operations: [op('/review', 'ReviewPosted', 'ApiResponse'), op('/wishlist', 'WishlistUpdated', null)],
+  objects: [{ name: 'ReviewPosted', file: '' }, { name: 'Order', file: '' }, { name: 'ApiResponse', file: '' }, { name: 'WishlistUpdated', file: '' }],
   schemas: {
-    IncidentEvent: obj('IncidentEvent', [['uniqueId', null], ['order', ref('Order')], ['status', null]]),
+    ReviewPosted: obj('ReviewPosted', [['reviewRef', null], ['order', ref('Order')], ['status', null]]),
     Order: obj('Order', [['orderNumber', null], ['clientAccount', null]]),
     ApiResponse: obj('ApiResponse', []),
-    ShippingEvent: obj('ShippingEvent', [['storeLocation', null]]),
+    WishlistUpdated: obj('WishlistUpdated', [['bookshelfCode', null]]),
   },
 }
 
@@ -67,9 +67,9 @@ describe('Filtre dans la lecture facile', () => {
 
   it('objet d’une autre action : l’action s’ouvre', async () => {
     render(<ContractReadableView view={VIEW} onOpenObject={vi.fn()} />)
-    await userEvent.type(screen.getByLabelText('Filtrer les propriétés'), 'store')
-    expect(screen.getByRole('button', { name: /\/shipping/, pressed: true })).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Filtrer les propriétés'), 'shelf')
+    expect(screen.getByRole('button', { name: /\/wishlist/, pressed: true })).toBeInTheDocument()
     const panel = screen.getByRole('complementary', { name: /propriétés/i })
-    expect(within(panel).getByRole('heading', { name: 'ShippingEvent' })).toBeInTheDocument()
+    expect(within(panel).getByRole('heading', { name: 'WishlistUpdated' })).toBeInTheDocument()
   })
 })

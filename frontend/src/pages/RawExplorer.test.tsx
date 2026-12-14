@@ -249,9 +249,9 @@ function searchBody(u: URL) {
 }
 
 const ACME_CONTRACT = {
-  path: 'api/openapi_acme_modules_ingress_v0.3.contrat.full.openapi.yaml',
-  source: 'docs/specs/openapi_acme_modules_ingress_v0.3.yaml',
-  title: 'Acme modules inbound events API',
+  path: 'api/openapi_acme_bookshop_reviews_v0.3.contrat.full.openapi.yaml',
+  source: 'docs/specs/openapi_acme_bookshop_reviews_v0.3.yaml',
+  title: 'Acme bookshop reader feedback API',
   version: '0.3',
   operations: 4,
   format: 'openapi',
@@ -582,13 +582,13 @@ describe('RawExplorer', () => {
     mockApi({ sources: [...SOURCES.sources, { ...SOURCES.sources[0], slug: 'crm', label: 'CRM' }] })
     const user = userEvent.setup()
     renderExplorer('/sources?tab=raw&source=app')
-    await user.type(await screen.findByLabelText('Rechercher un objet'), 'acme ingress')
-    expect(await screen.findByText('Acme modules inbound events API · 0.3')).toBeInTheDocument()
+    await user.type(await screen.findByLabelText('Rechercher un objet'), 'acme reviews')
+    expect(await screen.findByText('Acme bookshop reader feedback API · 0.3')).toBeInTheDocument()
     expect(screen.getByText(/et 1 contrat\(s\) complet\(s\)/)).toBeInTheDocument()
-    await user.click(screen.getByText('Acme modules inbound events API · 0.3'))
+    await user.click(screen.getByText('Acme bookshop reader feedback API · 0.3'))
     const loc = screen.getByTestId('loc').textContent ?? ''
     expect(loc).toContain('source=crm')
-    expect(loc).toContain('open=api%2Fopenapi_acme_modules_ingress_v0.3.contrat.full.openapi.yaml')
+    expect(loc).toContain('open=api%2Fopenapi_acme_bookshop_reviews_v0.3.contrat.full.openapi.yaml')
   })
 
   it('filtre par nature dans le dossier courant', async () => {

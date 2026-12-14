@@ -122,7 +122,7 @@ const ANALYSIS_OK = {
 const RAW_ACME = {
   path: 'api/openapi_acme_v0.3/contrat.full.openapi.yaml',
   source: 'docs/specs/openapi_acme_v0.3.yaml',
-  title: 'Acme modules inbound events API',
+  title: 'Acme bookshop reader feedback API',
   version: '0.3',
   operations: 4,
   format: 'openapi',
@@ -379,7 +379,7 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     const dialog = screen.getByRole('dialog', { name: 'Choisir un contrat dans les raws' })
     expect(within(dialog).getByRole('button', { name: 'Ajouter la version' })).toBeDisabled()
     await userEvent.type(within(dialog).getByLabelText(/Rechercher par mots-clés/), 'acme')
-    await userEvent.click(await within(dialog).findByRole('option', { name: /Acme modules inbound events API · 0.3/ }))
+    await userEvent.click(await within(dialog).findByRole('option', { name: /Acme bookshop reader feedback API · 0.3/ }))
     const search = new URL(calls.find((c) => c.path.includes('/raw-explorer/search'))!.path, 'http://t')
     expect(search.searchParams.get('family')).toBe('openapi')
     expect(await within(dialog).findByDisplayValue('v0-3')).toBeInTheDocument()
