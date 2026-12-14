@@ -77,10 +77,15 @@ def application_view(entries: SourceEntries) -> dict[str, Any]:
         for _project, target in mod.module.dependencies if mod.module else ():
             if target in dependents and key not in dependents[target]:
                 dependents[target].append(key)
-    # Le contrat reconstruit de chaque module (ticket 4896fcb6) : l'aperçu du module
-    # mène à lui (« Voir le contrat reconstruit »). Il n'est pas un bloc de la vue : les
-    # blocs « contrat » sont les contrats déposés, reliés aux modules qui ont des routes.
-    rebuilt = {c.module: c.path for c in entries.contracts if c.origin == CODE_ORIGIN}
+    # Les contrats reconstruits de chaque module (ticket 4896fcb6), un par contrôleur
+    # depuis le ticket 15b74980 : l'aperçu du module les liste (« Contrats reconstruits
+    # · n »). Ils ne sont pas des blocs de la vue : les blocs « contrat » sont les
+    # contrats déposés, reliés aux modules qui ont des routes. L'ancien contrat du
+    # module (collecte d'avant ce ticket) y figure seul, titré du module.
+    rebuilt: dict[str, list[dict[str, str]]] = {}
+    for c in entries.contracts:
+        if c.origin == CODE_ORIGIN and c.module:
+            rebuilt.setdefault(c.module, []).append({"path": c.path, "title": c.title})
     payload = []
     for key, mod in sorted(modules.items(), key=lambda kv: kv[1].title.casefold()):
         facts = mod.module
@@ -102,7 +107,9 @@ def application_view(entries: SourceEntries) -> dict[str, Any]:
                 ],
                 "dependents": sorted(dependents[key]),
                 "counts": _counts(mod, members[key]),
-                "code_contract": rebuilt.get(mod.file),
+                "code_contracts": sorted(
+                    rebuilt.get(mod.file, []), key=lambda c: (c["title"].casefold(), c["path"])
+                ),
                 # Ancres choisies des liens partant du module (`.view`, a1fd0663).
                 "anchors": {
                     target: {"from": anchor_value(start), "to": anchor_value(end)}

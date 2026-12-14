@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -179,30 +179,38 @@ describe('Module choisi : lui et ses voisins directs (ticket 4896fcb6)', () => {
     expect(onOverview).toHaveBeenCalledTimes(1)
   })
 
-  it('aperçu : « Voir le contrat reconstruit » ouvre le contrat du module', async () => {
+  // Ticket 15b74980 : un contrat par contrôleur, listés dans l'aperçu du module.
+  it('aperçu : « Contrats reconstruits · n » liste les contrats des contrôleurs, chacun cliquable', async () => {
+    const contracts = [
+      { path: 'api-pudocontroller.code.openapi.yaml', title: 'PudoController' },
+      { path: 'api-pudostatuscontroller.code.openapi.yaml', title: 'PudoStatusController' },
+    ]
     vi.stubGlobal(
       'fetch',
-      vi.fn(() =>
-        ok({ ...mod('Api', 'web'), code_contract: 'module-api.code.openapi.yaml', dependents: [], entry_points: [], classes: [] }),
-      ),
+      vi.fn(() => ok({ ...mod('Api', 'web'), code_contracts: contracts, dependents: [], entry_points: [], classes: [] })),
     )
     const onOpenContract = vi.fn()
     wrap(
       <RawModulePreview spaceId="s1" branchId="b1" slug="app" file="module-api.schema.yaml" onCollapse={() => {}}
         onOpenContract={onOpenContract} />,
     )
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Voir le contrat reconstruit' }))
-    expect(onOpenContract).toHaveBeenCalledWith('module-api.code.openapi.yaml')
+    const list = await screen.findByRole('region', { name: 'Contrats reconstruits · 2' })
+    expect(within(list).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'PudoController',
+      'PudoStatusController',
+    ])
+    await userEvent.setup().click(within(list).getByRole('button', { name: 'PudoStatusController' }))
+    expect(onOpenContract).toHaveBeenCalledWith('api-pudostatuscontroller.code.openapi.yaml')
   })
 
-  it('aperçu d’un module sans contrat reconstruit : pas de lien', async () => {
+  it('aperçu d’un module sans contrat reconstruit : pas de liste', async () => {
     vi.stubGlobal('fetch', vi.fn(() => ok({ ...mod('Domain', 'library'), dependents: [], entry_points: [], classes: [] })))
     wrap(
       <RawModulePreview spaceId="s1" branchId="b1" slug="app" file="module-domain.schema.yaml" onCollapse={() => {}}
         onOpenContract={() => {}} />,
     )
     expect(await screen.findByText('src/Domain/Domain.csproj')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Voir le contrat reconstruit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /Contrats reconstruits/ })).not.toBeInTheDocument()
   })
 })
 

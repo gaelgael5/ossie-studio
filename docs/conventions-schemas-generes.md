@@ -469,12 +469,25 @@ methods:
 ### Contrat OpenAPI reconstruit depuis le code
 
 Écrit par le **socle** à la collecte (ticket a3be8bb0), après le rapprochement avec
-les contrats déposés : un document OpenAPI 3.1 par module qui a au moins un point
-d'entrée HTTP, `<clé du module>.code.openapi.yaml` à côté des fichiers du module
-(`source.code.openapi.yaml` pour les fichiers hors de tout module). Il n'est **pas**
-listé dans `contracts-index.yaml` : le rapprochement ne le voit jamais. Réécrit
-seulement quand son contenu change ; retiré quand le module n'a plus de point
-d'entrée HTTP. Celui de l'exemple précédent, avec l'objet raw `Commande` :
+les contrats déposés : **un document OpenAPI 3.1 par contrôleur** (ticket 15b74980,
+Gael : « Plus facile de trouver les deltas »), c'est-à-dire :
+
+- par **classe** qui porte au moins un point d'entrée HTTP (contrôleur ASP.NET ou
+  Spring, classe à routes…) : `<clé de la classe>.code.openapi.yaml`, à côté de
+  `<clé>.schema.yaml` et `<clé>.extend.yaml` ; titre : le nom de la classe ;
+- par **fichier source** qui porte des fonctions libres à route (minimal API
+  `MapGet`, routes FastAPI ou Flask hors classe, lues dans `functions-<parseur>.yaml`) :
+  `file~<chemin>.code.openapi.yaml`, le chemin du fichier avec ses `/` remplacés par
+  `~` (`src/Boutique.Api/Program.cs` → `file~src~Boutique.Api~Program.cs.code.openapi.yaml`) ;
+  titre : le chemin. La clé se relit en chemin : l'explorateur range le contrat dans le
+  dossier du fichier sans l'ouvrir.
+
+Il n'est **pas** listé dans `contracts-index.yaml` : le rapprochement ne le voit
+jamais. Réécrit seulement quand son contenu change ; retiré quand sa classe ou son
+fichier n'a plus de point d'entrée HTTP. Tout autre `*.code.openapi.yaml` de la racine
+de raw est retiré à la collecte, dont les anciens contrats par module
+(`<clé du module>.code.openapi.yaml`, `source.code.openapi.yaml`) écrits avant ce
+découpage. Celui du contrôleur de l'exemple précédent, avec l'objet raw `Commande` :
 
 ```yaml
 components:
@@ -500,8 +513,9 @@ components:
       x-ossie-inferred: true
 info:
   description: 'Contrat reconstruit depuis le code par la collecte : il décrit ce que le code déclare, pas un contrat publié.'
-  title: Boutique.Api
+  title: CommandesController
   version: 0.0.0
+  x-ossie-class: boutique-api-areas-back-commandescontroller.schema.yaml
   x-ossie-module: module-src-boutique-api-boutique-api.schema.yaml
   x-ossie-origin: code
 openapi: 3.1.0
@@ -629,10 +643,13 @@ tags:
   `x-ossie-authorization-unresolved` ;
 - **rien n'est perdu en silence** : route inconnue → `x-ossie-unplaced` (nom, verbe,
   fichier, ligne) ; deux points d'entrée pour un même verbe et un même chemin (casse et
-  noms de paramètres ignorés) → le premier par fichier, ligne et nom est gardé, les
-  autres vont dans `x-ossie-collisions` ; un objet raw introuvable →
-  `x-ossie-missing-schemas` ;
-- **origine** : `info.x-ossie-origin: code`, `info.x-ossie-module` ; chaque opération
+  noms de paramètres ignorés) **dans un même contrat** → le premier par fichier, ligne
+  et nom est gardé, les autres vont dans `x-ossie-collisions` ; deux contrôleurs qui
+  déclarent la même route gardent chacun leur opération, dans leur contrat, sans
+  collision signalée ; un objet raw introuvable → `x-ossie-missing-schemas` ;
+- **origine** : `info.x-ossie-origin: code` ; `info.x-ossie-module` (le module de la
+  classe ou du fichier, absent hors module) ; `info.x-ossie-class` (le schéma de la
+  classe) ou `info.x-ossie-file` (le fichier des fonctions libres) ; chaque opération
   porte `x-ossie-source` (fichier, ligne), `x-ossie-function` et `x-ossie-area`.
 
 ### Quels modules pour une source

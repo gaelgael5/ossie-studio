@@ -4,9 +4,18 @@ depuis le code », ticket a3be8bb0).
 Étape du **socle**, après les parseurs, la résolution des types et le rapprochement
 avec les contrats déposés : elle lit les points d'entrée HTTP des `.extend.yaml`
 (méthodes des classes) et des index de fonctions libres (`functions-<parseur>.yaml`),
-et écrit **un document OpenAPI 3.1 par module** qui en a au moins un :
-`<clé du module>.code.openapi.yaml`, à côté des fichiers du module. Les points
-d'entrée d'un fichier hors de tout module vont dans `source.code.openapi.yaml`.
+et écrit **un document OpenAPI 3.1 par contrôleur** (ticket 15b74980) :
+
+- une classe qui porte au moins un point d'entrée HTTP → `<clé de la classe>.code.openapi.yaml`,
+  à côté de ses fichiers (`<clé>.schema.yaml`, `<clé>.extend.yaml`), titré du nom de la
+  classe, avec son module dans `info.x-ossie-module` (quand elle est dans un module) ;
+- les fonctions libres d'un fichier source (minimal API, routes hors classe) →
+  `file~<chemin, « / » remplacé par « ~ »>.code.openapi.yaml` (`file_contract_key`).
+
+Gael (13/12/2026, ticket 15b74980) : « Je préférerais que les contrats soient coupés
+par controller. Plus facile de trouver les deltas. » Avant, un document par module
+(`<clé du module>.code.openapi.yaml`, `source.code.openapi.yaml` hors module) mêlait
+tous ses contrôleurs : la modification de l'un se perdait dans le diff du module.
 
 Aucun vocabulaire propre à un langage : C#, Python et Java écrivent le même format
 de point d'entrée (provenance des paramètres, réponses, autorisation), lu ici.
@@ -21,12 +30,15 @@ de point d'entrée (provenance des paramètres, réponses, autorisation), lu ici
   inconnue → pas de champ `security`. Les politiques et les textes non lus vont dans
   des extensions `x-ossie-…` de l'opération.
 - Rien n'est perdu en silence : route inconnue → `x-ossie-unplaced` ; deux points
-  d'entrée pour un même verbe et un même chemin → le premier (fichier, ligne, nom)
-  est gardé, les autres vont dans `x-ossie-collisions`.
+  d'entrée pour un même verbe et un même chemin **dans un même contrat** → le premier
+  (fichier, ligne, nom) est gardé, les autres vont dans `x-ossie-collisions`. Deux
+  contrôleurs qui déclarent la même route ne se gênent plus : chacun a son document
+  (accepté par le ticket 15b74980).
 
 Ces documents ne sont **pas** listés dans `contracts-index.yaml` : le rapprochement
 (`contract_links.py`) ne les voit pas. Un document n'est réécrit que si son contenu
-change ; celui d'un module qui n'a plus de point d'entrée HTTP est retiré.
+change ; celui d'une classe ou d'un fichier qui n'a plus de point d'entrée HTTP est
+retiré, comme tout contrat d'un ancien découpage (par module) à la première collecte.
 """
 
 from __future__ import annotations
@@ -58,8 +70,18 @@ from ossie_studio.sources.contract_links import route_key
 from ossie_studio.sources.module_functions import is_functions_index
 
 CODE_CONTRACT_SUFFIX = ".code.openapi.yaml"
-# Le contrat des points d'entrée hors de tout module.
+# L'ancien contrat des points d'entrée hors de tout module (a3be8bb0), plus écrit depuis
+# le découpage par contrôleur (15b74980) : la collecte suivante le retire, l'explorateur
+# le montre encore d'ici là.
 SOURCE_CONTRACT = f"source{CODE_CONTRACT_SUFFIX}"
+# Clé du contrat des fonctions libres d'un fichier : le chemin du fichier, réversible,
+# pour que l'explorateur range la tuile dans son dossier et retrouve son module par le
+# seul nom du fichier (ses faits indexés n'en disent rien, et en ajouter demanderait de
+# réindexer toutes les sources). « ~ » n'apparaît dans aucune clé de classe (lettres,
+# chiffres, tirets) et presque jamais dans un chemin : un chemin qui en porte ne gêne que
+# le rangement de la tuile.
+FILE_CONTRACT_PREFIX = "file~"
+_FILE_SEPARATOR = "~"
 OPENAPI_VERSION = "3.1.0"
 ORIGIN = "code"
 
@@ -100,8 +122,21 @@ def is_code_contract(path: str) -> bool:
     return path.endswith(CODE_CONTRACT_SUFFIX) and "/" not in path
 
 
-def code_contract_file(module_key: str | None) -> str:
-    return f"{module_key}{CODE_CONTRACT_SUFFIX}" if module_key else SOURCE_CONTRACT
+def code_contract_file(key: str) -> str:
+    """Le contrat d'une classe (sa clé) ou d'un fichier (`file_contract_key`)."""
+    return f"{key}{CODE_CONTRACT_SUFFIX}"
+
+
+def file_contract_key(origin: str) -> str:
+    """`src/Api/Program.cs` → `file~src~Api~Program.cs`."""
+    return FILE_CONTRACT_PREFIX + origin.replace("/", _FILE_SEPARATOR)
+
+
+def contract_origin_file(key: str) -> str | None:
+    """L'inverse de `file_contract_key` ; None pour une autre clé (classe, module)."""
+    if not key.startswith(FILE_CONTRACT_PREFIX):
+        return None
+    return key[len(FILE_CONTRACT_PREFIX) :].replace(_FILE_SEPARATOR, "/")
 
 
 def _load(text: str | None) -> Any:
@@ -294,25 +329,48 @@ def _modules(final: Mapping[str, str]) -> dict[str, tuple[str, str]]:
     return out
 
 
-def _grouped(final: Mapping[str, str]) -> dict[str | None, list[_Point]]:
-    """Les points d'entrée HTTP de raw par module (None : hors de tout module). Une
-    méthode de classe va au module de son fichier ; une fonction libre est lue dans
-    l'index de son parseur (celles hors module n'ont pas de `.extend.yaml`)."""
+@dataclass
+class _Group:
+    """Les points d'entrée d'un contrat : ceux d'une classe, ou les fonctions libres
+    d'un fichier source."""
+
+    title: str
+    module: str | None
+    class_key: str | None = None
+    file: str | None = None
+    points: list[_Point] = field(default_factory=list)
+
+
+def _grouped(final: Mapping[str, str]) -> dict[str, _Group]:
+    """Les points d'entrée HTTP de raw par contrat : clé de la classe, ou
+    `file_contract_key` du fichier des fonctions libres. Le module d'une classe est
+    celui du fichier de ses méthodes ; une fonction libre est lue dans l'index de son
+    parseur (celles hors module n'ont pas de `.extend.yaml`)."""
     modules = _modules(final)
 
     def projects(language: str) -> dict[str, str]:
         return {k: project for k, (lang, project) in modules.items() if lang == language}
 
-    groups: dict[str | None, list[_Point]] = {}
+    groups: dict[str, _Group] = {}
     for path in sorted(final):
         if is_extend_name(path) and not key_of(path).startswith(MODULE_PREFIX):
             document = _load(final[path])
             if not isinstance(document, dict):
                 continue
-            schema = _load(final.get(schema_file(key_of(path))))
-            language = str(schema.get("x-language", "")) if isinstance(schema, dict) else ""
-            for point in _http_points(document.get("methods")):
-                groups.setdefault(module_of(point.file, projects(language)), []).append(point)
+            points = sorted(_http_points(document.get("methods")), key=_Point.order)
+            if not points:
+                continue
+            key = key_of(path)
+            schema = _load(final.get(schema_file(key)))
+            schema = schema if isinstance(schema, dict) else {}
+            language = str(schema.get("x-language", ""))
+            file = next((p.file for p in points if p.file), "")
+            groups[key] = _Group(
+                title=str(schema.get("title") or key),
+                module=module_of(file, projects(language)) if file else None,
+                class_key=key,
+                points=points,
+            )
         elif is_functions_index(path):
             data = _load(final[path])
             if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
@@ -320,9 +378,21 @@ def _grouped(final: Mapping[str, str]) -> dict[str | None, list[_Point]]:
             language = str(data.get("language", ""))
             for origin, entry in sorted(data["files"].items()):
                 functions = entry.get("functions") if isinstance(entry, dict) else None
-                key = module_of(str(origin), projects(language))
-                groups.setdefault(key, []).extend(_http_points(functions))
-    return {key: points for key, points in groups.items() if points}
+                points = list(_http_points(functions))
+                if not points:
+                    continue
+                # Deux chemins qui ne diffèrent que par « / » et « ~ » partagent une clé :
+                # leurs points vont dans le même document plutôt que de s'écraser.
+                group = groups.setdefault(
+                    file_contract_key(str(origin)),
+                    _Group(
+                        title=str(origin),
+                        module=module_of(str(origin), projects(language)),
+                        file=str(origin),
+                    ),
+                )
+                group.points.extend(points)
+    return groups
 
 
 # --- Opérations ------------------------------------------------------------------------------
@@ -535,9 +605,16 @@ def _operation_id(point: _Point, taken: set[str]) -> str:
 
 
 def build_contract(
-    points: list[_Point], final: Mapping[str, str], *, title: str, module: str | None
+    points: list[_Point],
+    final: Mapping[str, str],
+    *,
+    title: str,
+    module: str | None,
+    class_key: str | None = None,
+    file: str | None = None,
 ) -> dict[str, Any]:
-    """Le document OpenAPI 3.1 d'un groupe de points d'entrée."""
+    """Le document OpenAPI 3.1 d'un groupe de points d'entrée : ceux de la classe
+    `class_key`, ou les fonctions libres du fichier `file`."""
     components = _Components(final)
     schemes: dict[str, dict[str, Any]] = {}
     paths: dict[str, dict[str, Any]] = {}
@@ -596,6 +673,12 @@ def build_contract(
     }
     if module:
         info["x-ossie-module"] = schema_file(module)
+    # La classe ou le fichier d'origine : ce qui distingue un contrat d'un autre depuis
+    # le découpage par contrôleur (ticket 15b74980).
+    if class_key:
+        info["x-ossie-class"] = schema_file(class_key)
+    if file:
+        info["x-ossie-file"] = file
     document: dict[str, Any] = {"openapi": OPENAPI_VERSION, "info": info, "paths": paths}
     component_block: dict[str, Any] = {}
     if components.schemas:
@@ -620,19 +703,23 @@ def sync_code_contracts(
 ) -> tuple[list[OutputAction], list[str]]:
     """`existing` : `raw/` avant la collecte ; `writes`/`deletes` : actions de la
     collecte. Rend les actions complétées des contrats reconstruits : écrits quand
-    leur contenu change, retirés quand leur module n'a plus de point d'entrée HTTP."""
+    leur contenu change, retirés quand leur classe ou leur fichier n'a plus de point
+    d'entrée HTTP. Tout autre `*.code.openapi.yaml` de la racine, dont les contrats
+    par module d'avant le ticket 15b74980, est retiré."""
     removed = set(deletes)
     before = {path: text for path, text in existing.items() if path not in removed}
     final = dict(before)
     final.update({action.path: action.content for action in writes})
-    modules = {key: _load(final.get(schema_file(key))) for key in _modules(final)}
 
     wanted: dict[str, str] = {}
-    for key, points in _grouped(final).items():
-        module = modules.get(key) if key else None
-        title = str(module.get("title") or key) if isinstance(module, dict) else ""
+    for key, group in _grouped(final).items():
         document = build_contract(
-            points, final, title=title or "Points d'entrée hors module", module=key
+            group.points,
+            final,
+            title=group.title,
+            module=group.module,
+            class_key=group.class_key,
+            file=group.file,
         )
         wanted[code_contract_file(key)] = dump_schema(document)
 

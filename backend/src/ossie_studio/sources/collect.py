@@ -704,9 +704,9 @@ class SourceCollector:
             deletes,
             **where,
         )
-        # Contrat OpenAPI reconstruit depuis le code, un par module ayant des points
-        # d'entrée HTTP (ticket a3be8bb0) ; jamais listé dans `contracts-index.yaml`,
-        # donc ignoré du rapprochement ci-dessus.
+        # Contrat OpenAPI reconstruit depuis le code (ticket a3be8bb0), un par contrôleur
+        # ayant des points d'entrée HTTP (ticket 15b74980) ; jamais listé dans
+        # `contracts-index.yaml`, donc ignoré du rapprochement ci-dessus.
         writes, deletes = await _guarded_step(
             agg,
             "code-contracts",
