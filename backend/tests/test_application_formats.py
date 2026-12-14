@@ -41,10 +41,11 @@ from ossie_studio.sources.explorer import build_source_index
 from tests.test_raw_explorer import _git_files, _write
 
 # Exemples de référence : le document « Conventions des schémas générés » (docflow
-# ossie-studio, Documentation, ddc5104c-8602-41a8-a8bc-d86e053ce33b) les reprend sous
-# « Objet module », « Fonctions » et « Vue d'un module ». La documentation vit hors du
-# dépôt : ces fichiers en sont la copie que le validateur juge. Qui change le format
-# change les deux, sinon la doc montre des exemples que l'outil refuserait.
+# ossie-studio, Documentation, ddc5104c-8602-41a8-a8bc-d86e053ce33b) les reprend, chacun
+# sous le titre de section dont le fichier porte le nom. La documentation vit hors du
+# dépôt : ces fichiers en sont la copie que le validateur juge, ici et dans les tests du
+# contrat reconstruit, des liens de contrat et des projets SQL Server. Qui change le
+# format change les deux, sinon la doc montre des exemples que l'outil refuserait.
 EXAMPLES = Path(__file__).resolve().parent / "fixtures" / "exemples_reference" / "schemas_generes"
 
 API = "src/Boutique.Api/Boutique.Api.csproj"

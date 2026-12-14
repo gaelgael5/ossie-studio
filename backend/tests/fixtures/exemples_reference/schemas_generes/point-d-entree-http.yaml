@@ -1,0 +1,109 @@
+methods:
+- entryPoint:
+    area: Back
+    authorization:
+      requires:
+      - roles:
+        - Admin
+        - Manager
+      - policy: Interne
+    kind: http
+    route: /back/commandes
+    tags:
+    - Back/Commandes
+    verb: GET
+  name: Chercher
+  parameters:
+  - in: query
+    name: statut
+    schema:
+      type: string
+    type: string
+  - in: query
+    name: page
+    optional: true
+    schema:
+      format: int32
+      type: integer
+    type: int
+  - httpName: X-Trace
+    in: header
+    name: trace
+    schema:
+      type: string
+    type: string
+  returns:
+    schema:
+      items:
+        $ref: boutique-api-commande.schema.yaml
+      type: array
+    type: List<Commande>
+  source:
+    file: src/Boutique.Api/Areas/Back/CommandesController.cs
+    line: 13
+  visibility: public
+- entryPoint:
+    area: Back
+    authorization:
+      anonymous: true
+    consumes:
+    - application/json
+    kind: http
+    responses:
+    - schema:
+        $ref: boutique-api-commande.schema.yaml
+      status: 201
+      type: Commande
+    - status: 404
+    route: /back/commandes
+    tags:
+    - Back/Commandes
+    verb: POST
+  name: Creer
+  parameters:
+  - in: body
+    name: commande
+    required: true
+    schema:
+      x-unresolved-type: NouvelleCommande
+    type: NouvelleCommande
+  - in: none
+    name: ct
+    schema:
+      x-unresolved-type: CancellationToken
+    type: CancellationToken
+  returns:
+    type: IActionResult
+  source:
+    file: src/Boutique.Api/Areas/Back/CommandesController.cs
+    line: 20
+  visibility: public
+- entryPoint:
+    area: Back
+    authorization:
+      requires:
+      - roles:
+        - Admin
+        - Manager
+    kind: http
+    route: /back/commandes/{id:guid}
+    tags:
+    - Back/Commandes
+    verb: GET
+  name: Lire
+  parameters:
+  - in: path
+    name: id
+    required: true
+    schema:
+      format: uuid
+      type: string
+    type: Guid
+  returns:
+    schema:
+      $ref: boutique-api-commande.schema.yaml
+    type: ActionResult<Commande>
+  source:
+    file: src/Boutique.Api/Areas/Back/CommandesController.cs
+    line: 9
+  visibility: public

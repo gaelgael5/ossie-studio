@@ -1,0 +1,22 @@
+methods:
+- entryPoint:
+    contract:
+      status: absent
+    kind: http
+    route: /api/commandes/{id}/statut
+    verb: PUT
+  name: Changer
+  visibility: public
+- entryPoint:
+    contract:
+      operations:
+      - file: api/contrat.full.openapi.yaml
+        operationId: lireCommande
+        path: /commandes/{commandeId}
+        verb: GET
+      status: linked
+    kind: http
+    route: /api/commandes/{id}
+    verb: GET
+  name: Lire
+  visibility: public
