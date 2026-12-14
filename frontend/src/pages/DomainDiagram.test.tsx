@@ -238,7 +238,7 @@ describe('Diagramme d’un domaine', () => {
     expect(schema).toEqual({ title: 'Article', type: 'object', properties: { id: { type: 'integer' } } })
     expect(calls).toContain(`${BASE}/catalogue/diagram/schema?cle=catalogue%2FArticle`)
     // Un dataset qui n'existe plus : le délégué échoue, le composant le dira.
-    await expect(element.schemaResolver?.({ cle: 'catalogue/Tarif', type: 'dataset', nom: 'Tarif' })).rejects.toBeTruthy()
+    await expect(element.schemaResolver?.({ cle: 'catalogue/Prix', type: 'dataset', nom: 'Prix' })).rejects.toBeTruthy()
   })
 
   it('la sélection est interceptée et montre les propriétés du dataset ou de la relationship', async () => {
@@ -284,9 +284,9 @@ describe('Diagramme d’un domaine', () => {
     // Une colonne ajoutée ailleurs : même texte, autre empreinte ; et un dataset de plus.
     served.diagram = {
       ...DIAGRAM,
-      mermaid: DIAGRAM.mermaid.replace('  Commande\n', '  Commande\n  Tarif\n'),
-      extend: { version: 1, items: { ...DIAGRAM.extend.items, Tarif: reference('Tarif') } },
-      entities: [...DIAGRAM.entities, { id: 'Tarif', domain: 'catalogue', dataset: 'Tarif', consultable: true, key: 'catalogue/Tarif', found: true }],
+      mermaid: DIAGRAM.mermaid.replace('  Commande\n', '  Commande\n  Prix\n'),
+      extend: { version: 1, items: { ...DIAGRAM.extend.items, Prix: reference('Prix') } },
+      entities: [...DIAGRAM.entities, { id: 'Prix', domain: 'catalogue', dataset: 'Prix', consultable: true, key: 'catalogue/Prix', found: true }],
       revision: 'bbbb',
     }
     await act(() => client.refetchQueries({ queryKey: ['domainDiagram'] }))
@@ -297,12 +297,12 @@ describe('Diagramme d’un domaine', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Recharger' }))
     await waitFor(() => expect(element.sources).toHaveLength(2))
     const reloaded = element.sources[1]
-    expect(reloaded.mermaid).toContain('Tarif')
+    expect(reloaded.mermaid).toContain('Prix')
     expect(reloaded.extend?.items).toEqual({
       Article: { ...reference('Article'), position: { x: 208, y: 106 } },
       Commande: { ...reference('Commande'), position: { x: 16, y: 16 } },
       // Le nouveau dataset n'a pas de place : le composant le range sous les autres.
-      Tarif: reference('Tarif'),
+      Prix: reference('Prix'),
     })
     expect(screen.queryByText('Le modèle a changé depuis l’ouverture du diagramme.')).toBeNull()
   })
@@ -653,7 +653,7 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
   it.each([
     ['retirer une boîte', { action: 'remove', args: { ids: ['Article'] } }],
     ['retirer une référence', { action: 'remove', args: { ids: ['r-9'] } }],
-    ['ajouter une entité', { action: 'insertBox', args: { label: 'Tarif' } }],
+    ['ajouter une entité', { action: 'insertBox', args: { label: 'Prix' } }],
     ['modifier un attribut', { action: 'update', args: { id: 'Article#1', patch: { label: 'x' } } }],
   ])('toute autre demande de structure (%s) est refusée et renvoie à la curation', async (_label, request) => {
     const { writes } = setup('/domaines/catalogue?vue=diagramme')

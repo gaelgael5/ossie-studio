@@ -75,10 +75,10 @@ def test_refus_nommes() -> None:
 def test_virtuel_expression_et_source_automatiques() -> None:
     domain = Domain(name="catalogue")
     ds, impacts = save_manual_dataset(
-        domain, DatasetInput("Suivi", consultable=False, fields=[FieldInput("etape")])
+        domain, DatasetInput("Avis", consultable=False, fields=[FieldInput("note")])
     )
-    assert ds.source == "manuel:catalogue/Suivi"
-    assert ds.fields[0].expression == "etape" and ds.fields[0].datatype == ""
+    assert ds.source == "manuel:catalogue/Avis"
+    assert ds.fields[0].expression == "note" and ds.fields[0].datatype == ""
     assert ds.derived is False and ds.asset is None and impacts == []
 
 

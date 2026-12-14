@@ -80,20 +80,20 @@ def _catalogue() -> Domain:
                     ("id", "Integer"),
                     ("commande_id", "Integer"),
                     ("pays", "String"),
-                    ("mode", "String"),
+                    ("canal", "String"),
                 ],
                 primary_key=["id"],
             ),
             _dataset("Commande", [("id", "Integer"), ("client", "String")], primary_key=["id"]),
             _dataset(
-                "Tarif",
-                [("pays", "String"), ("mode", "String"), ("prix", "Decimal")],
-                primary_key=["pays", "mode"],
+                "Prix",
+                [("pays", "String"), ("canal", "String"), ("montant", "Decimal")],
+                primary_key=["pays", "canal"],
             ),
         ],
         relationships=[
             Relationship("article_commande", "Article", "Commande", ["commande_id"], ["id"]),
-            Relationship("article_tarif", "Article", "Tarif", ["pays", "mode"], ["pays", "mode"]),
+            Relationship("article_prix", "Article", "Prix", ["pays", "canal"], ["pays", "canal"]),
         ],
     )
 
@@ -181,13 +181,13 @@ def test_le_parseur_du_composant_retrouve_entites_et_relations(name: str) -> Non
 def test_trois_entites_deux_relations_dans_le_bon_sens() -> None:
     """Critère 1 : `from` (côté plusieurs) `}o--||` `to` (côté un), libellé = le nom."""
     diagram = domain_diagram(_catalogue())
-    assert [e.id for e in diagram.entities] == ["Article", "Commande", "Tarif"]
-    assert [r.name for r in diagram.relations] == ["article_commande", "article_tarif"]
+    assert [e.id for e in diagram.entities] == ["Article", "Commande", "Prix"]
+    assert [r.name for r in diagram.relations] == ["article_commande", "article_prix"]
     assert {r.kind for r in diagram.relations} == {"relationship"}
     lines = diagram.mermaid.splitlines()
-    assert lines[:4] == ["erDiagram", "  Article", "  Commande", "  Tarif"]
+    assert lines[:4] == ["erDiagram", "  Article", "  Commande", "  Prix"]
     assert f'  Article {MANY_TO_ONE} Commande : "article_commande"' in lines
-    assert f'  Article {MANY_TO_ONE} Tarif : "article_tarif"' in lines
+    assert f'  Article {MANY_TO_ONE} Prix : "article_prix"' in lines
     # Chaque relation est précédée de son identifiant, celui que l'écran reçoit.
     for relation in diagram.relations:
         assert RELATION_ID.match(relation.id)
@@ -205,13 +205,13 @@ def test_annexe_chaque_entite_reference_son_dataset() -> None:
                 "contenu": "reference",
                 "reference": {"cle": f"catalogue/{name}", "type": "dataset", "nom": name},
             }
-            for name in ("Article", "Commande", "Tarif")
+            for name in ("Article", "Commande", "Prix")
         },
     }
     assert [e.key for e in diagram.entities] == [
         "catalogue/Article",
         "catalogue/Commande",
-        "catalogue/Tarif",
+        "catalogue/Prix",
     ]
     # Un nom libre garde sa clé telle quelle : seule la boîte reçoit un nom Mermaid sûr.
     libres = domain_diagram(_noms_libres())
@@ -247,7 +247,7 @@ def test_schema_d_un_dataset_types_et_cles() -> None:
     """Ce que le délégué `schemaResolver` rend : une propriété par champ, dans l'ordre,
     `PK` pour la clé primaire déclarée, `FK` pour les `from_columns`."""
     domain = _catalogue()
-    article, commande, tarif = domain.datasets
+    article, commande, prix = domain.datasets
     assert dataset_schema(domain, article) == {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "Article",
@@ -256,14 +256,14 @@ def test_schema_d_un_dataset_types_et_cles() -> None:
             "id": {"type": "integer", "x-ossie-type": "Integer", "x-keys": ["PK"]},
             "commande_id": {"type": "integer", "x-ossie-type": "Integer", "x-keys": ["FK"]},
             "pays": {"type": "string", "x-ossie-type": "String", "x-keys": ["FK"]},
-            "mode": {"type": "string", "x-ossie-type": "String", "x-keys": ["FK"]},
+            "canal": {"type": "string", "x-ossie-type": "String", "x-keys": ["FK"]},
         },
     }
     assert list(dataset_schema(domain, article)["properties"]) == [
         "id",
         "commande_id",
         "pays",
-        "mode",
+        "canal",
     ]
     # La colonne visée (`to_columns`) n'est pas une clé étrangère ; clé composée : chaque
     # colonne porte sa marque.
@@ -271,9 +271,9 @@ def test_schema_d_un_dataset_types_et_cles() -> None:
         "type": "string",
         "x-ossie-type": "String",
     }
-    properties = dataset_schema(domain, tarif)["properties"]
-    assert properties["pays"]["x-keys"] == ["PK"] and properties["mode"]["x-keys"] == ["PK"]
-    assert properties["prix"] == {"type": "number", "x-ossie-type": "Decimal"}
+    properties = dataset_schema(domain, prix)["properties"]
+    assert properties["pays"]["x-keys"] == ["PK"] and properties["canal"]["x-keys"] == ["PK"]
+    assert properties["montant"] == {"type": "number", "x-ossie-type": "Decimal"}
 
 
 def test_schema_types_ossie_cles_uniques_et_dataset_virtuel() -> None:

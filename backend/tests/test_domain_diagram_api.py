@@ -50,19 +50,26 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     for body in (
         _dataset(
             "Article",
-            [("id", "Integer"), ("commande_id", "Integer"), ("pays", "String"), ("mode", "String")],
+            [
+                ("id", "Integer"),
+                ("commande_id", "Integer"),
+                ("pays", "String"),
+                ("canal", "String"),
+            ],
             ["id"],
         ),
         COMMANDE,
         _dataset(
-            "Tarif", [("pays", "String"), ("mode", "String"), ("prix", "Decimal")], ["pays", "mode"]
+            "Prix",
+            [("pays", "String"), ("canal", "String"), ("montant", "Decimal")],
+            ["pays", "canal"],
         ),
     ):
         created = await space.client.post(f"{api}/catalogue/datasets", json=body)
         assert created.status_code == 201, created.text
     for name, target, from_columns, to_columns in (
         ("article_commande", "Commande", ["commande_id"], ["id"]),
-        ("article_tarif", "Tarif", ["pays", "mode"], ["pays", "mode"]),
+        ("article_prix", "Prix", ["pays", "canal"], ["pays", "canal"]),
     ):
         linked = await space.client.post(
             f"{api}/catalogue/relationships",
@@ -111,7 +118,7 @@ async def test_trois_entites_deux_relations(sp: ApiSpace) -> None:
             "found": True,
             "place": name,
         }
-        for name in ("Article", "Commande", "Tarif")
+        for name in ("Article", "Commande", "Prix")
     ]
     assert body["extend"] == {
         "version": 1,
@@ -120,12 +127,12 @@ async def test_trois_entites_deux_relations(sp: ApiSpace) -> None:
                 "contenu": "reference",
                 "reference": {"cle": f"catalogue/{name}", "type": "dataset", "nom": name},
             }
-            for name in ("Article", "Commande", "Tarif")
+            for name in ("Article", "Commande", "Prix")
         },
     }
     assert [(rel["kind"], rel["name"]) for rel in body["relations"]] == [
         ("relationship", "article_commande"),
-        ("relationship", "article_tarif"),
+        ("relationship", "article_prix"),
     ]
     assert body["skipped"] == []
     # Chaque relation servie est écrite dans le texte sous son identifiant.
@@ -147,10 +154,10 @@ async def test_le_contenu_d_une_entite_vient_du_schema_de_son_dataset(sp: ApiSpa
         "id": {"type": "integer", "x-ossie-type": "Integer", "x-keys": ["PK"]},
         "commande_id": {"type": "integer", "x-ossie-type": "Integer", "x-keys": ["FK"]},
         "pays": {"type": "string", "x-ossie-type": "String", "x-keys": ["FK"]},
-        "mode": {"type": "string", "x-ossie-type": "String", "x-keys": ["FK"]},
+        "canal": {"type": "string", "x-ossie-type": "String", "x-keys": ["FK"]},
     }
     # L'ordre des colonnes est celui du dataset (un objet JSON garde l'ordre d'écriture).
-    assert list(schema["properties"]) == ["id", "commande_id", "pays", "mode"]
+    assert list(schema["properties"]) == ["id", "commande_id", "pays", "canal"]
 
 
 async def test_une_colonne_ajoutee_change_l_empreinte_et_le_schema(sp: ApiSpace) -> None:
@@ -196,34 +203,34 @@ async def test_dataset_virtuel_ajoute_puis_dataset_retire(sp: ApiSpace) -> None:
     changer les identifiants des autres ; un dataset retiré emporte son entité et ses
     relations."""
     before = await _diagram(sp)
-    virtual = _dataset("Brouillon de tarif", [("id", "Integer")], ["id"], consultable=False)
+    virtual = _dataset("Brouillon de prix", [("id", "Integer")], ["id"], consultable=False)
     created = await sp.client.post(_api(sp, "/datasets"), json=virtual)
     assert created.status_code == 201, created.text
     body = await _diagram(sp)
     assert body["entities"] == [
         *before["entities"],
         {
-            "id": "Brouillon_de_tarif",
+            "id": "Brouillon_de_prix",
             "domain": "catalogue",
-            "dataset": "Brouillon de tarif",
+            "dataset": "Brouillon de prix",
             "consultable": False,
-            "key": "catalogue/Brouillon de tarif",
+            "key": "catalogue/Brouillon de prix",
             "found": True,
-            "place": "Brouillon de tarif",
+            "place": "Brouillon de prix",
         },
     ]
     # Un dataset virtuel est marqué dans son libellé, dans le texte comme dans son schéma.
-    assert '  Brouillon_de_tarif["Brouillon de tarif (virtuel)"]\n' in body["mermaid"]
-    schema = await _schema(sp, "catalogue/Brouillon de tarif")
-    assert schema["title"] == "Brouillon de tarif (virtuel)"
+    assert '  Brouillon_de_prix["Brouillon de prix (virtuel)"]\n' in body["mermaid"]
+    schema = await _schema(sp, "catalogue/Brouillon de prix")
+    assert schema["title"] == "Brouillon de prix (virtuel)"
     assert body["relations"] == before["relations"]
     assert body["revision"] != before["revision"]
 
     removed = await sp.client.delete(_api(sp, "/datasets/Commande"))
     assert removed.status_code == 204, removed.text
     body = await _diagram(sp)
-    assert [e["dataset"] for e in body["entities"]] == ["Article", "Tarif", "Brouillon de tarif"]
-    assert [rel["name"] for rel in body["relations"]] == ["article_tarif"]
+    assert [e["dataset"] for e in body["entities"]] == ["Article", "Prix", "Brouillon de prix"]
+    assert [rel["name"] for rel in body["relations"]] == ["article_prix"]
     assert "Commande" not in body["mermaid"] and "article_commande" not in body["mermaid"]
     assert "Commande" not in body["extend"]["items"]
     # L'identifiant de la relation restante n'a pas changé.

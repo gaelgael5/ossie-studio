@@ -12,7 +12,7 @@ Un fichier par domaine, **côté domaine**, comme un thème (`themes/format.py`)
 
 ```
 cartographie/domaines/<slug>.yaml
-libelle: Logistique
+libelle: Ventes
 description: Les flux du cycle de vie des commandes.
 membres:
 - type: carto_modele
