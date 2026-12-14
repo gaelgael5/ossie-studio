@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ContratFilesColumn } from '../apiClient'
-import { readSchemaColumns, type SchemaReading } from './schemaColumns'
+import { listKey, readSchemaColumns, type SchemaReading } from './schemaColumns'
 
 // Importer des colonnes depuis un schéma (Gael, 14/12/2026). Exemple inventé : le livre
 // d'une librairie en ligne, écrit comme un schéma de la collecte (YAML, clés triées).
@@ -11,8 +11,8 @@ function column(name: string, extra: Partial<ContratFilesColumn> = {}): ContratF
   return { name, type: 'texte', length: null, format: '', example: '', description: '', obligation: 'facultative', list_key: '', multiple: null, ...extra }
 }
 
-function reading(text: string, existing: string[] = []): SchemaReading {
-  const read = readSchemaColumns(text, { existing, columnTypes: TYPES })
+function reading(text: string, existing: string[] = [], existingLists: string[] = []): SchemaReading {
+  const read = readSchemaColumns(text, { existing, existingLists, columnTypes: TYPES })
   if (!read.ok) throw new Error(`lecture refusée : ${read.error} ${read.detail}`)
   return read.reading
 }
@@ -76,7 +76,7 @@ describe('readSchemaColumns', () => {
     const r = reading(LIVRE)
     expect(r.columns).toEqual([
       column('disponible', { type: 'booleen' }),
-      column('etat'),
+      column('etat', { list_key: 'etat' }),
       column('id', { format: 'uuid', obligation: 'obligatoire' }),
       column('isbn', { length: 13, format: '^[0-9]{13}$', example: '9780000000002', description: 'Numéro ISBN-13.', obligation: 'obligatoire' }),
       column('pages', { type: 'entier' }),
@@ -90,8 +90,11 @@ describe('readSchemaColumns', () => {
       { name: 'editeur', reason: 'object', detail: '' },
       { name: 'reliure', reason: 'reference', detail: 'ReliureExterne' },
     ])
-    // Les valeurs permises ne sont pas perdues en silence.
-    expect(r.enums).toEqual([{ name: 'etat', values: ['neuf', 'occasion'] }])
+    // Les valeurs permises deviennent une liste nouvelle, rattachée à la colonne.
+    expect(r.lists).toEqual([
+      { key: 'etat', name: 'etat', description: '', values: [{ value: 'neuf', description: '' }, { value: 'occasion', description: '' }] },
+    ])
+    expect(r.unlisted).toEqual([])
     expect(r.inherited).toEqual([])
   })
 
@@ -149,15 +152,45 @@ properties:
 
   it('une énumération sans type prend celui de ses valeurs', () => {
     const r = reading('properties:\n  sens: {enum: [entree, sortie]}\n  niveau: {enum: [1, 2, 3]}\n  melange: {enum: [1, a]}\n')
-    expect(r.columns.map((c) => [c.name, c.type])).toEqual([
-      ['sens', 'texte'],
-      ['niveau', 'entier'],
+    expect(r.columns.map((c) => [c.name, c.type, c.list_key])).toEqual([
+      ['sens', 'texte', 'sens'],
+      ['niveau', 'entier', 'niveau'],
     ])
     expect(r.skipped).toEqual([{ name: 'melange', reason: 'untyped', detail: '' }])
-    expect(r.enums).toEqual([
-      { name: 'sens', values: ['entree', 'sortie'] },
-      { name: 'niveau', values: ['1', '2', '3'] },
+    expect(r.lists.map((l) => [l.key, l.values.map((v) => v.value)])).toEqual([
+      ['sens', ['entree', 'sortie']],
+      ['niveau', ['1', '2', '3']],
     ])
+  })
+
+  it('listes : clé tirée du nom sans reprendre une clé prise ; `null` ignoré ; valeurs refusées signalées', () => {
+    const r = reading(
+      `properties:
+  EtatCommande: {type: [string, 'null'], enum: [ouverte, close, null]}
+  Canal: {type: string, enum: [web, magasin]}
+  Taille: {type: string, enum: [S, ' M', S]}
+`,
+      [],
+      ['canal'],
+    )
+    expect(r.columns.map((c) => [c.name, c.list_key])).toEqual([
+      ['EtatCommande', 'etat-commande'],
+      ['Canal', 'canal-2'],
+      ['Taille', ''],
+    ])
+    expect(r.lists.map((l) => [l.key, l.name, l.values.map((v) => v.value)])).toEqual([
+      ['etat-commande', 'EtatCommande', ['ouverte', 'close']],
+      ['canal-2', 'Canal', ['web', 'magasin']],
+    ])
+    expect(r.unlisted).toEqual([{ name: 'Taille', values: ['S', ' M', 'S'] }])
+  })
+
+  it('clé de liste : minuscules, chiffres et tirets simples', () => {
+    const none = new Set<string>()
+    expect(listKey('Moyen_de paiement', none)).toBe('moyen-de-paiement')
+    expect(listKey('Créneau', none)).toBe('creneau')
+    expect(listKey('__', none)).toBe('liste')
+    expect(listKey('code', new Set(['code', 'code-2']))).toBe('code-3')
   })
 
   it('une colonne déjà dans le fichier n’est pas importée une deuxième fois', () => {

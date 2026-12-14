@@ -463,6 +463,11 @@ describe('Fiche d’un contrat de fichiers (ticket c568a195)', () => {
     $ref: client.schema.yaml
   Commentaire:
     type: string
+  Etat:
+    enum:
+    - neuf
+    - occasion
+    type: string
   Identifiant:
     type: string
   Prix:
@@ -487,31 +492,49 @@ type: object
     await userEvent.paste(SCHEMA)
     const preview = within(dialog).getByRole('table', { name: 'Colonnes à ajouter' })
     // Numérotées à la suite des trois colonnes du fichier ; le type et l'obligation par leur libellé.
+    // Les valeurs permises d'Etat deviennent une liste nouvelle, rattachée à la colonne.
     expect(within(preview).getAllByRole('row').slice(1).map((r) => r.textContent)).toEqual([
       '4CommentaireTexteFacultative',
-      '5PrixNombre décimalFacultative',
-      '6QuantiteEntierFacultative',
-      "7ReferenceTexte20ObligatoireRéférence de l'article.",
+      '5EtatTexteFacultativenouvelle liste etat : neuf, occasion',
+      '6PrixNombre décimalFacultative',
+      '7QuantiteEntierFacultative',
+      "8ReferenceTexte20ObligatoireRéférence de l'article.",
     ])
     const skipped = within(dialog).getByRole('list', { name: 'Propriétés non importées' })
     expect(skipped).toHaveTextContent('Client : renvoie à un autre objet (client.schema.yaml)')
     expect(skipped).toHaveTextContent('Identifiant : déjà une colonne du fichier.')
     await userEvent.click(within(dialog).getByLabelText('Ajouter la colonne Commentaire'))
     expect(within(preview).getAllByRole('row')[1]).toHaveTextContent('—Commentaire')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter 3 colonnes' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter 4 colonnes' }))
     await waitFor(() => expect(calls).toHaveLength(1))
+    // Une seule écriture : la liste nouvelle et les colonnes qui la citent.
     expect(calls[0]).toEqual({
       method: 'POST',
       path: `${SPEC_URL}/fichiers/fichier-a/colonnes/ajouter`,
       body: {
         columns: [
+          column('Etat', { list_key: 'etat' }),
           column('Prix', { type: 'decimal' }),
           column('Quantite', { type: 'entier' }),
           column('Reference', { length: 20, obligation: 'obligatoire', description: "Référence de l'article." }),
         ],
+        lists: [{ key: 'etat', name: 'Etat', description: '', values: [{ value: 'neuf', description: '' }, { value: 'occasion', description: '' }] }],
       },
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('importer depuis un schéma : une colonne décochée n’emporte pas sa liste', async () => {
+    const calls = setup()
+    const fileA = await fileBlock('FICHIER_A')
+    await userEvent.click(within(fileA).getByRole('button', { name: 'Importer depuis un schéma' }))
+    const dialog = screen.getByRole('dialog', { name: 'Importer des colonnes dans FICHIER_A depuis un schéma' })
+    await userEvent.click(within(dialog).getByLabelText('Schéma JSON ou YAML'))
+    await userEvent.paste(SCHEMA)
+    for (const name of ['Commentaire', 'Etat', 'Quantite', 'Reference']) await userEvent.click(within(dialog).getByLabelText(`Ajouter la colonne ${name}`))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter 1 colonne' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0].body).toEqual({ columns: [column('Prix', { type: 'decimal' })] })
   })
 
   it('importer depuis un fichier de schéma ; un texte illisible le dit, sans ajout possible', async () => {

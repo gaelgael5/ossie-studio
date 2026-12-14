@@ -7997,10 +7997,13 @@ export const api = {
     version: string,
     fileKey: string,
     columns: ContratFilesColumn[],
+    /** Importer depuis un schéma : les listes nouvelles que ces colonnes citent, créées dans
+     * la même écriture. */
+    lists: ContratFilesValueList[] = [],
   ) =>
     apiFetch<ContratSpecificationWrite>(
       `${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/colonnes/ajouter`,
-      { method: 'POST', body: JSON.stringify({ columns }) },
+      { method: 'POST', body: JSON.stringify(lists.length > 0 ? { columns, lists } : { columns }) },
     ),
   /** Choisit la colonne qui commande d'un fichier (vide : aucune) ; en changer supprime les règles. */
   setContratFilesControl: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, column: string) =>

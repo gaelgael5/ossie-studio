@@ -157,9 +157,20 @@ class PutColumnBody(_Body):
     position: int | None = Field(default=None, ge=0)
 
 
+class NewListBody(_Body):
+    key: str = Field(max_length=_TEXT)
+    name: str = Field(default="", max_length=_TEXT)
+    description: str = Field(default="", max_length=_LONG_TEXT)
+    values: list[ListValueBody] = Field(default_factory=list, max_length=_ITEMS)
+
+
 class AddColumnsBody(_Body):
-    # Coller depuis un tableur : les colonnes à ajouter, dans l'ordre, à la fin du fichier.
+    # Coller depuis un tableur, importer depuis un schéma : les colonnes à ajouter, dans
+    # l'ordre, à la fin du fichier.
     columns: list[ColumnBody] = Field(min_length=1, max_length=_ITEMS)
+    # Importer depuis un schéma (Gael, 14/12/2026) : les listes de valeurs nouvelles que ces
+    # colonnes citent (une par `enum` du schéma), créées dans la même écriture.
+    lists: list[NewListBody] = Field(default_factory=list, max_length=_ITEMS)
 
 
 class MoveColumnBody(_Body):
@@ -297,7 +308,7 @@ def _rule(body: RuleBody) -> Rule:
     )
 
 
-def _value_list(key: str, body: ListBody) -> ValueList:
+def _value_list(key: str, body: ListBody | NewListBody) -> ValueList:
     return ValueList(
         key=key,
         name=body.name.strip(),
@@ -571,10 +582,15 @@ async def add_columns_route(
     """Ajoute plusieurs colonnes à la fin du fichier, dans l'ordre, en une écriture : toutes
     ou aucune (coller le tableau des colonnes d'une spécification depuis un tableur). Mêmes
     contrôles qu'une colonne ajoutée seule : un nom déjà pris, dans le fichier ou deux fois
-    dans l'appel, est refusé (« contract_files_duplicate »)."""
+    dans l'appel, est refusé (« contract_files_duplicate »). `lists` : des listes de valeurs
+    créées avant les colonnes, dans la même écriture (importer depuis un schéma) ; une clé
+    déjà prise est refusée, comme à la création d'une liste."""
     columns = [_column(c) for c in body.columns]
+    value_lists = [_value_list(item.key.strip(), item) for item in body.lists]
 
     def change(spec: FilesSpec) -> FilesSpec:
+        for value_list in value_lists:
+            spec = put_list(spec, value_list, create=True)
         for column in columns:
             spec = put_column(spec, file_key, column)
         return spec

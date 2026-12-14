@@ -1939,13 +1939,14 @@ export const en = {
     contratFilesSchemaText: 'JSON or YAML schema',
     contratFilesSchemaPlaceholder: 'Paste the schema here (Ctrl+V), or load a file above',
     contratFilesSchemaHelp:
-      'Each property of the schema becomes a column: its name, type, maximum length, pattern, example and description; it is mandatory when the schema requires it. The schema of a collected object can be copied from its page (“Copy the schema”). Columns are added at the end of the file.',
+      'Each property of the schema becomes a column: its name, type, maximum length, pattern, example and description; it is mandatory when the schema requires it; its allowed values become a new value list attached to the column. The schema of a collected object can be copied from its page (“Copy the schema”). Columns are added at the end of the file.',
     contratFilesSchemaPreview: 'Columns to add',
     contratFilesSchemaKeepHeader: 'Add',
     contratFilesSchemaKeep: 'Add the column {{name}}',
     contratFilesSchemaNone: 'No column to add.',
     contratFilesSchemaInherited: 'Inherits from {{parents}}: inherited fields are not in this schema; import the parent schema too.',
-    contratFilesSchemaEnums: 'Allowed values not carried over: create a value list and attach it to the column.',
+    contratFilesSchemaEnums: 'Allowed values not turned into a list (empty value, several lines, blank at an edge or duplicate): fix them in the schema, or enter them by hand.',
+    contratFilesSchemaNewList: 'new list {{key}}: {{values}}',
     contratFilesSchemaEnum: '{{name}}: {{values}}',
     contratFilesSchemaSkipped: 'Properties not imported',
     contratFilesSchemaSkip: {

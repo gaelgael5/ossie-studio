@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
-import type { ContratFilesFile } from '../apiClient'
+import type { ContratFilesFile, ContratFilesValueList } from '../apiClient'
 import { Dialog } from './FilesDialogs'
 import { obligationLabel, typeLabel, useApplyWrite, type SpecContext } from './filesSpec'
 import { SCHEMA_MAX_BYTES, SCHEMA_MAX_COLUMNS, readSchemaColumns } from './schemaColumns'
@@ -36,15 +36,22 @@ export function SchemaColumnsDialog({ ctx, file, onClose }: { ctx: SpecContext; 
   const read = useMemo(
     () =>
       text.trim()
-        ? readSchemaColumns(text, { existing: file.columns.map((c) => c.name), columnTypes: ctx.spec.column_types })
+        ? readSchemaColumns(text, {
+            existing: file.columns.map((c) => c.name),
+            existingLists: ctx.spec.spec.lists.map((l) => l.key),
+            columnTypes: ctx.spec.column_types,
+          })
         : null,
-    [text, file.columns, ctx.spec.column_types],
+    [text, file.columns, ctx.spec.spec.lists, ctx.spec.column_types],
   )
   const reading = read?.ok ? read.reading : null
   const kept = (reading?.columns ?? []).filter((c) => !excluded.has(c.name))
+  // Les listes nouvelles des seules colonnes cochées.
+  const keptLists = (reading?.lists ?? []).filter((l) => kept.some((c) => c.list_key === l.key))
+  const newLists = new Map((reading?.lists ?? []).map((l) => [l.key, l]))
   const tooMany = kept.length > SCHEMA_MAX_COLUMNS
   const add = useMutation({
-    mutationFn: () => api.addContratFilesColumns(ctx.spaceId, ctx.branchId, ctx.contractKey, ctx.version, file.key, kept),
+    mutationFn: () => api.addContratFilesColumns(ctx.spaceId, ctx.branchId, ctx.contractKey, ctx.version, file.key, kept, keptLists),
     onSuccess: async (written) => {
       await apply(written)
       onClose()
@@ -136,6 +143,7 @@ export function SchemaColumnsDialog({ ctx, file, onClose }: { ctx: SpecContext; 
                     <th>{t('contratFilesColumnLength')}</th>
                     <th>{t('contratFilesColumnFormat')}</th>
                     <th>{t('contratFilesColumnObligation')}</th>
+                    <th>{t('contratFilesColumnList')}</th>
                     <th>{t('contratFilesColumnExample')}</th>
                     <th>{t('contratFilesColumnDescription')}</th>
                   </tr>
@@ -161,6 +169,7 @@ export function SchemaColumnsDialog({ ctx, file, onClose }: { ctx: SpecContext; 
                           {column.format}
                         </td>
                         <td>{obligationLabel(t, column.obligation)}</td>
+                        <ListCell list={newLists.get(column.list_key)} />
                         <td className="contrat-files-clip" title={column.example}>
                           {column.example}
                         </td>
@@ -179,11 +188,11 @@ export function SchemaColumnsDialog({ ctx, file, onClose }: { ctx: SpecContext; 
           {reading.inherited.length > 0 ? (
             <p className="field-hint">{t('contratFilesSchemaInherited', { parents: reading.inherited.join(', ') })}</p>
           ) : null}
-          {reading.enums.length > 0 ? (
+          {reading.unlisted.length > 0 ? (
             <div className="stack stack-tight">
               <p className="field-hint">{t('contratFilesSchemaEnums')}</p>
               <ul className="stack stack-tight small" aria-label={t('contratFilesSchemaEnums')}>
-                {reading.enums.map(({ name, values }) => (
+                {reading.unlisted.map(({ name, values }) => (
                   <li key={name}>{t('contratFilesSchemaEnum', { name, values: values.join(', ') })}</li>
                 ))}
               </ul>
@@ -203,5 +212,17 @@ export function SchemaColumnsDialog({ ctx, file, onClose }: { ctx: SpecContext; 
         </>
       ) : null}
     </Dialog>
+  )
+}
+
+/** La liste nouvelle d'une colonne : sa clé et ses valeurs. */
+function ListCell({ list }: { list: ContratFilesValueList | undefined }) {
+  const { t } = useTranslation()
+  if (!list) return <td />
+  const values = list.values.map((v) => v.value).join(', ')
+  return (
+    <td className="contrat-files-clip" title={values}>
+      {t('contratFilesSchemaNewList', { key: list.key, values })}
+    </td>
   )
 }

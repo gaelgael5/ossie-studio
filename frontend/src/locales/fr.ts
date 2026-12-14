@@ -1943,13 +1943,14 @@ export const fr = {
     contratFilesSchemaText: 'Schéma JSON ou YAML',
     contratFilesSchemaPlaceholder: 'Collez ici le schéma (Ctrl+V), ou chargez un fichier ci-dessus',
     contratFilesSchemaHelp:
-      "Chaque propriété du schéma devient une colonne : son nom, son type, sa longueur maximale, son motif, son exemple et sa description ; elle est obligatoire quand le schéma l'exige. Le schéma d'un objet de la collecte se copie depuis sa fiche (« Copier le schéma »). Les colonnes s'ajoutent à la fin du fichier.",
+      "Chaque propriété du schéma devient une colonne : son nom, son type, sa longueur maximale, son motif, son exemple et sa description ; elle est obligatoire quand le schéma l'exige ; ses valeurs permises deviennent une liste de valeurs nouvelle, rattachée à la colonne. Le schéma d'un objet de la collecte se copie depuis sa fiche (« Copier le schéma »). Les colonnes s'ajoutent à la fin du fichier.",
     contratFilesSchemaPreview: 'Colonnes à ajouter',
     contratFilesSchemaKeepHeader: 'Ajouter',
     contratFilesSchemaKeep: 'Ajouter la colonne {{name}}',
     contratFilesSchemaNone: 'Aucune colonne à ajouter.',
     contratFilesSchemaInherited: 'Hérite de {{parents}} : les champs hérités ne sont pas dans ce schéma ; importez aussi le schéma du parent.',
-    contratFilesSchemaEnums: 'Valeurs permises non reprises : créez une liste de valeurs et rattachez-la à la colonne.',
+    contratFilesSchemaEnums: 'Valeurs permises non reprises en liste (valeur vide, sur plusieurs lignes, avec un blanc au bord ou en double) : à corriger dans le schéma, ou à saisir à la main.',
+    contratFilesSchemaNewList: 'nouvelle liste {{key}} : {{values}}',
     contratFilesSchemaEnum: '{{name}} : {{values}}',
     contratFilesSchemaSkipped: 'Propriétés non importées',
     contratFilesSchemaSkip: {
