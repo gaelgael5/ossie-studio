@@ -50,7 +50,7 @@ function summary(key: string, name: string, format: string, extra: Record<string
 
 const LIST = [
   summary('CTR-COMMANDES', 'API Commandes', 'openapi', { versions_raw: 1, versions_signaled: 1, documents: 3, latest_version: 'v2' }),
-  summary('CTR-ARTICLES', 'Articles', 'graphql', { domain: 'logistique', path: 'contrats/logistique.ctr-articles.contrat.yaml' }),
+  summary('CTR-ARTICLES', 'Articles', 'graphql', { domain: 'catalogue', path: 'contrats/catalogue.ctr-articles.contrat.yaml' }),
   summary('CTR-SOAP', 'Service SOAP', 'wsdl'),
 ]
 
@@ -136,7 +136,7 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
   const contracts = LIST.map((c) => ({ ...c }))
   const domains = () =>
     [
-      { slug: 'logistique', label: 'Logistique' },
+      { slug: 'catalogue', label: 'Catalogue' },
       { slug: 'ventes', label: 'Ventes' },
     ].map((d) => ({ ...d, contracts: contracts.filter((c) => c.domain === d.slug).length }))
   vi.stubGlobal(
@@ -154,7 +154,7 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
       } else if (path === `${BASE}/CTR-COMMANDES/domaine` && method === 'PUT') {
         const req = JSON.parse(String(init?.body)) as { domain: string }
         contracts.find((c) => c.key === 'CTR-COMMANDES')!.domain = req.domain
-        body = { ...DETAIL, domain: req.domain, domain_label: 'Logistique', path: `contrats/${req.domain}.ctr-commandes.contrat.yaml` }
+        body = { ...DETAIL, domain: req.domain, domain_label: 'Catalogue', path: `contrats/${req.domain}.ctr-commandes.contrat.yaml` }
       }
       else if (path === BASE && method === 'POST') {
         const req = JSON.parse(String(init?.body)) as { key: string; name: string; format: string }
@@ -242,11 +242,11 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     expect(screen.queryByRole('link', { name: 'Articles' })).not.toBeInTheDocument()
     // Le domaine en en-tête, ses contrats correspondants dessous ; l'autre domaine disparaît.
     expect(within(screen.getByRole('region', { name: 'Ventes' })).getByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Logistique' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Catalogue' })).not.toBeInTheDocument()
     // Le libellé d'un domaine correspond : le domaine et ses contrats.
     await userEvent.clear(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }))
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }), 'logis')
-    expect(within(screen.getByRole('region', { name: 'Logistique' })).getByRole('link', { name: 'Articles' })).toBeInTheDocument()
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }), 'catal')
+    expect(within(screen.getByRole('region', { name: 'Catalogue' })).getByRole('link', { name: 'Articles' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Ventes' })).not.toBeInTheDocument()
     // Recherche vidée : retour aux vignettes de domaines.
     await userEvent.clear(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }))
@@ -520,7 +520,7 @@ describe('Espace Contrats — domaines (07/12/2026)', () => {
     setup()
     const ventes = await screen.findByRole('link', { name: 'Ventes' })
     expect(card('Ventes')).toHaveTextContent('2 contrats')
-    expect(card('Logistique')).toHaveTextContent('1 contrat')
+    expect(card('Catalogue')).toHaveTextContent('1 contrat')
     // Pas de contrat ni de « + Nouveau contrat » à la racine.
     expect(screen.queryByRole('link', { name: 'Articles' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Nouveau contrat' })).not.toBeInTheDocument()
@@ -548,14 +548,14 @@ describe('Espace Contrats — domaines (07/12/2026)', () => {
     await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
     const section = screen.getByRole('region', { name: 'Domaine' })
     const select = within(section).getByRole('combobox', { name: 'Domaine' })
-    await waitFor(() => expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Logistique', 'Ventes']))
+    await waitFor(() => expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Catalogue', 'Ventes']))
     expect(select).toHaveValue('ventes')
-    await userEvent.selectOptions(select, 'logistique')
+    await userEvent.selectOptions(select, 'catalogue')
     // Rien ne part à la sélection : à l'enregistrement seulement.
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
     await userEvent.click(within(section).getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/domaine'))).toBe(true))
-    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)).toEqual({ domain: 'logistique' })
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)).toEqual({ domain: 'catalogue' })
     await waitFor(() => expect(within(section).queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument())
     // Retour à l'ancien domaine : le contrat n'y est plus ; il est dans le nouveau.
     await userEvent.click(screen.getByRole('link', { name: 'Contrats' }))
@@ -563,7 +563,7 @@ describe('Espace Contrats — domaines (07/12/2026)', () => {
     expect(await screen.findByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'API Commandes' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('link', { name: 'Contrats' }))
-    await userEvent.click(await screen.findByRole('link', { name: 'Logistique' }))
+    await userEvent.click(await screen.findByRole('link', { name: 'Catalogue' }))
     expect(await screen.findByRole('link', { name: 'API Commandes' })).toBeInTheDocument()
   })
 

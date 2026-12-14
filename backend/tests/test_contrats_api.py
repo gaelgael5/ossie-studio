@@ -291,7 +291,7 @@ async def test_description_ecrite_relue_et_retiree(space: ApiSpace) -> None:
     # Gael, 07/12/2026 : « sur les contrats il manque un champ pour la description ».
     await _create(space, "CTR-A", "openapi")
     assert (await space.client.get(_url(space, "/CTR-A"))).json()["description"] == ""
-    text = "Les commandes en ligne.\n\n| Qui | Quoi |\n|---|---|\n| Logistique | Livrer |"
+    text = "Les commandes en ligne.\n\n| Qui | Quoi |\n|---|---|\n| Catalogue | Vendre |"
     saved = await space.client.put(
         _url(space, "/CTR-A/description"), json={"description": f"  {text}\n"}
     )
@@ -389,23 +389,23 @@ async def test_domaine_obligatoire_slugifie_et_change(space: ApiSpace) -> None:
     assert created.status_code == 201, created.text
     assert created.json()["domain"] == "ventes-en-ligne"
     assert created.json()["path"] == "contrats/ventes-en-ligne.ctr-a.contrat.yaml"
-    moved = await space.client.put(_url(space, "/CTR-A/domaine"), json={"domain": "Logistique"})
+    moved = await space.client.put(_url(space, "/CTR-A/domaine"), json={"domain": "Catalogue"})
     assert moved.status_code == 200, moved.text
     assert (moved.json()["domain"], moved.json()["path"]) == (
-        "logistique",
-        "contrats/logistique.ctr-a.contrat.yaml",
+        "catalogue",
+        "contrats/catalogue.ctr-a.contrat.yaml",
     )
     paths = await _draft_paths(space)
-    assert "contrats/logistique.ctr-a.contrat.yaml" in paths
+    assert "contrats/catalogue.ctr-a.contrat.yaml" in paths
     assert "contrats/ventes-en-ligne.ctr-a.contrat.yaml" not in paths
     listed = (await space.client.get(_url(space))).json()
     # Le domaine quitté reste, avec son fichier et son libellé ; chacun a le sien (07/12/2026).
     assert listed["domains"] == [
-        {"slug": "logistique", "label": "Logistique", "contracts": 1, "links": []},
+        {"slug": "catalogue", "label": "Catalogue", "contracts": 1, "links": []},
         {"slug": "ventes-en-ligne", "label": "Ventes en ligne", "contracts": 0, "links": []},
     ]
-    assert listed["contracts"][0]["domain_label"] == "Logistique"
-    assert [c["domain"] for c in listed["contracts"]] == ["logistique"]
+    assert listed["contracts"][0]["domain_label"] == "Catalogue"
+    assert [c["domain"] for c in listed["contracts"]] == ["catalogue"]
     refused = await space.client.put(_url(space, "/CTR-A/domaine"), json={"domain": ""})
     assert (refused.status_code, refused.json()["error"]) == (422, "contract_domain_invalid")
 

@@ -49,14 +49,14 @@ def test_un_fichier_de_domaine_n_est_pas_un_fichier_de_contrat(tmp_path: Path) -
 
 def test_liste_union_des_fichiers_et_des_contrats(tmp_path: Path) -> None:
     resolve_create_domain(tmp_path, "Paiement client")
-    _contract(tmp_path, "CTR-A", "logistique")
+    _contract(tmp_path, "CTR-A", "catalogue")
     domains = list_domains(tmp_path, read_contracts(tmp_path).contracts)
     assert [(d.slug, d.label, d.contracts) for d in domains] == [
-        ("logistique", "logistique", 1),
+        ("catalogue", "catalogue", 1),
         ("paiement-client", "Paiement client", 0),
     ]
     assert domain_label(tmp_path, "paiement-client") == "Paiement client"
-    assert domain_label(tmp_path, "logistique") == "logistique"
+    assert domain_label(tmp_path, "catalogue") == "catalogue"
 
 
 def test_libelle_illisible_rend_le_slug(tmp_path: Path) -> None:
@@ -90,12 +90,12 @@ def test_liens_du_fichier_de_domaine(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert [lk.url for lk in read_domain(tmp_path, "ventes").links] == ["https://ok.example.com"]
-    _contract(tmp_path, "CTR-B", "logistique")
-    saved = save_domain_links(tmp_path, "logistique", [("", "https://log.example.com")])
-    assert (saved.label, saved.links[0].label) == ("logistique", "https://log.example.com")
-    assert (tmp_path / "contrats/logistique.yaml").is_file()
+    _contract(tmp_path, "CTR-B", "catalogue")
+    saved = save_domain_links(tmp_path, "catalogue", [("", "https://catalogue.example.com")])
+    assert (saved.label, saved.links[0].label) == ("catalogue", "https://catalogue.example.com")
+    assert (tmp_path / "contrats/catalogue.yaml").is_file()
     # La liste vide retire les liens (ticket 799adf87, critère 3).
-    assert save_domain_links(tmp_path, "logistique", []).links == ()
+    assert save_domain_links(tmp_path, "catalogue", []).links == ()
 
 
 @pytest.mark.parametrize(

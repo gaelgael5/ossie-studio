@@ -382,13 +382,13 @@ async def test_api_renommer_un_derive_confirme_puis_suivi(sp: ApiSpace, app: Fas
     assert (await sp.client.post(api, json={"name": "ventes"})).status_code == 201
     body = {"assets": [{"source": "app", "path": ASSET}]}
     assert (await sp.client.post(f"{api}/ventes/assets", json=body)).status_code == 200
-    manual = {"name": "Suivi", "consultable": False, "fields": [{"name": "statut"}]}
+    manual = {"name": "Retour", "consultable": False, "fields": [{"name": "statut"}]}
     assert (await sp.client.post(f"{api}/ventes/datasets", json=manual)).status_code == 201
 
     def cite(root: Path) -> None:
         domain = read_domain(root, "ventes")
         assert domain is not None
-        domain.references.append(Reference("Suivi_statut", "Suivi", "statut", "Order", "field"))
+        domain.references.append(Reference("Retour_statut", "Retour", "statut", "Order", "field"))
         write_domain(root, domain)
         _write(
             root,
@@ -407,7 +407,7 @@ async def test_api_renommer_un_derive_confirme_puis_suivi(sp: ApiSpace, app: Fas
     assert await _revision(sp) == revision
 
     # Nom pris ou invalide : refusé, rien d'écrit.
-    taken = await sp.client.put(url, json={"name": "Suivi"})
+    taken = await sp.client.put(url, json={"name": "Retour"})
     assert (taken.status_code, taken.json()["error"]) == (409, "dataset_name_taken")
     bad = await sp.client.put(url, json={"name": " "})
     assert (bad.status_code, bad.json()["error"]) == (400, "dataset_name_invalid")
@@ -418,7 +418,7 @@ async def test_api_renommer_un_derive_confirme_puis_suivi(sp: ApiSpace, app: Fas
     assert asked.status_code == 409, asked.text
     assert asked.json()["error"] == "dataset_change_impacts"
     assert asked.json()["error_args"]["impacts"] == [
-        {"kind": "reference", "name": "Suivi_statut", "effect": "follows"},
+        {"kind": "reference", "name": "Retour_statut", "effect": "follows"},
         {"kind": "definition", "name": "commande", "effect": "follows"},
     ]
     assert await _revision(sp) == revision
@@ -454,7 +454,7 @@ async def test_api_renommer_un_derive_confirme_puis_suivi(sp: ApiSpace, app: Fas
         ("Commande", "montant")
     ]
     names = [d["name"] for d in (await sp.client.get(f"{api}/ventes")).json()["datasets"]]
-    assert sorted(names) == ["Commande", "Suivi"]
+    assert sorted(names) == ["Commande", "Retour"]
 
 
 async def _space_citing_carto(sp: ApiSpace, app: FastAPI) -> str:  # noqa: F811

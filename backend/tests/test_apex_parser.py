@@ -320,19 +320,19 @@ def test_socle_nom_simple_et_classe_interne() -> None:
     schemas = {
         "Task.schema.yaml": _schema("Task"),
         "planning-task.schema.yaml": _schema("Task", language="apex", namespace="Planning"),
-        "suivi-etape.schema.yaml": _schema("Etape", language="apex", namespace="Suivi"),
+        "avis-note.schema.yaml": _schema("Note", language="apex", namespace="Avis"),
     }
     index = SchemaIndex(schemas)
     apex = RefContext(ignore_case=True)
     # Un nom simple vise l'objet de premier niveau, jamais la classe interne d'un autre.
     assert index.resolve_in("task", apex) == "Task.schema.yaml"
-    assert index.resolve_in("etape", apex) is None
+    assert index.resolve_in("note", apex) is None
     # Qualifié, il vise la classe interne.
     assert index.resolve_in("PLANNING.task", apex) == "planning-task.schema.yaml"
-    assert index.resolve_in("suivi.Etape", apex) == "suivi-etape.schema.yaml"
-    assert index.resolve_in("Autre.Etape", apex) is None
-    # Une fin de nom ne suffit pas : `vi.Etape` n'est pas `Suivi.Etape`.
-    assert index.resolve_in("vi.Etape", apex) is None
+    assert index.resolve_in("avis.Note", apex) == "avis-note.schema.yaml"
+    assert index.resolve_in("Autre.Note", apex) is None
+    # Une fin de nom ne suffit pas : `vis.Note` n'est pas `Avis.Note`.
+    assert index.resolve_in("vis.Note", apex) is None
 
 
 def test_socle_deux_cibles_pour_un_nom_rien_n_est_devine() -> None:
@@ -509,7 +509,7 @@ def test_types_emboites_sans_fin_signales_sans_arreter_la_collecte() -> None:
 
 def test_meme_type_dans_deux_fichiers() -> None:
     raw = Raw()
-    other = "packages/logistique/main/default/classes/Avoir.cls"
+    other = "packages/paiements/main/default/classes/Avoir.cls"
     result = collect(raw, {**REPO, other: b"public class AVOIR {}"})
     first = f"{FOLDER}/Avoir.cls"
     assert sorted((e.source, e.cause, e.detail) for e in result.errors) == [

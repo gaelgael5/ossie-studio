@@ -6,7 +6,7 @@ import { valueLabel } from './ConflictChoice'
 
 describe('valueLabel — nom court d’une valeur en conflit', () => {
   it('avec une clé : ses champs, dans l’ordre de la clé', () => {
-    expect(valueLabel({ mode: 'site', pays: 'BE', libelle: 'x' }, ['pays', 'mode'], ['libelle'])).toBe('BE · site')
+    expect(valueLabel({ canal: 'web', pays: 'BE', libelle: 'x' }, ['pays', 'canal'], ['libelle'])).toBe('BE · web')
   })
 
   it('sans clé : les deux premières colonnes renseignées', () => {

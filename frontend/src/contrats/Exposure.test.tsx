@@ -55,12 +55,12 @@ function setup(target: Parameters<typeof ExposurePanel>[0]['target'], path: stri
           contracts: [
             contract('CTR-COMMANDES', 'API Commandes', 'openapi'),
             contract('CTR-SOAP', 'Service SOAP', 'wsdl'),
-            contract('CTR-STOCKS', 'API Stocks', 'openapi', 'logistique'),
+            contract('CTR-STOCKS', 'API Stocks', 'openapi', 'catalogue'),
           ],
           problems: [],
           formats: [],
           domains: [
-            { slug: 'logistique', label: 'Logistique', contracts: 1 },
+            { slug: 'catalogue', label: 'Catalogue', contracts: 1 },
             { slug: 'ventes', label: 'Ventes', contracts: 2 },
           ],
         }
@@ -136,7 +136,7 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
     await userEvent.selectOptions(domain, 'ventes')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Un contrat existant' }))
     expect(await within(dialog).findByLabelText('Contrat')).toBeInTheDocument()
-    await userEvent.selectOptions(domain, 'logistique')
+    await userEvent.selectOptions(domain, 'catalogue')
     expect(within(dialog).getByRole('button', { name: 'Un nouveau contrat' })).toHaveAttribute('aria-pressed', 'true')
     expect(within(dialog).queryByLabelText('Contrat')).not.toBeInTheDocument()
     expect(within(dialog).getByLabelText('Nom')).toHaveValue('API Commandes v3')
@@ -163,14 +163,14 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
     const dialog = screen.getByRole('dialog', { name: 'Exposer ce contrat' })
     const domain = await within(dialog).findByRole('combobox', { name: 'Domaine' })
     await waitFor(() => expect(within(domain).getAllByRole('option')).toHaveLength(4))
-    // Le contrat WSDL existe, mais dans « ventes » : pas proposé dans « logistique ».
-    await userEvent.selectOptions(domain, 'logistique')
+    // Le contrat WSDL existe, mais dans « ventes » : pas proposé dans « catalogue ».
+    await userEvent.selectOptions(domain, 'catalogue')
     expect(await within(dialog).findByText('Aucun contrat de ce format dans ce domaine : créez-en un.')).toBeInTheDocument()
     await waitFor(() => expect(within(dialog).getByLabelText('Nom de la version')).not.toHaveValue(''))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Exposer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     const post = JSON.parse(calls.find((c) => c.method === 'POST')!.body!) as { create: boolean; domain: string }
-    expect([post.create, post.domain]).toEqual([true, 'logistique'])
+    expect([post.create, post.domain]).toEqual([true, 'catalogue'])
   })
 
   it('nouveau contrat : nommé d’après le titre du contrat collecté, clé déduite', async () => {
@@ -182,7 +182,7 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
     await waitFor(() => expect(within(domain).getAllByRole('option')).toHaveLength(4))
     await userEvent.selectOptions(domain, '+ Nouveau domaine…')
     expect(within(dialog).getByRole('button', { name: 'Exposer' })).toBeDisabled()
-    await userEvent.type(within(dialog).getByLabelText('Libellé du domaine'), 'Livraison')
+    await userEvent.type(within(dialog).getByLabelText('Libellé du domaine'), 'Fidélité')
     expect(await within(dialog).findByLabelText('Nom')).toHaveValue('API Articles')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('CTR-API-ARTICLES')
     await waitFor(() => expect(within(dialog).getByLabelText('Nom de la version')).not.toHaveValue(''))
@@ -190,7 +190,7 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     const post = JSON.parse(calls.find((c) => c.method === 'POST')!.body!) as { key: string; name: string; create: boolean; domain: string }
     // Le libellé tel que saisi : le serveur le slugifie et le garde pour un domaine neuf.
-    expect([post.key, post.name, post.create, post.domain]).toEqual(['CTR-API-ARTICLES', 'API Articles', true, 'Livraison'])
+    expect([post.key, post.name, post.create, post.domain]).toEqual(['CTR-API-ARTICLES', 'API Articles', true, 'Fidélité'])
   })
 
   it('exposer un document à côté d’un contrat', async () => {

@@ -669,33 +669,31 @@ def test_domaine_obligatoire(tmp_path: Path) -> None:
 def test_changer_de_domaine_renomme_les_fichiers(tmp_path: Path) -> None:
     root = _space(tmp_path)
     before = sorted(f.name for f in (root / "contrats").iterdir())
-    moved = move_contract(root, "CTR-COMMANDES", "logistique")
-    assert moved.domain == "logistique"
+    moved = move_contract(root, "CTR-COMMANDES", "catalogue")
+    assert moved.domain == "catalogue"
     after = sorted(f.name for f in (root / "contrats").iterdir())
-    assert after == [n.replace("ventes.", "logistique.", 1) for n in before]
+    assert after == [n.replace("ventes.", "catalogue.", 1) for n in before]
     # Le manifeste n'est pas réécrit : seul son nom change.
     assert read_contract(root, "CTR-COMMANDES") == moved
     assert read_contracts(root, _raw()).problems == []
-    assert contract_domains(root) == ["logistique"]
+    assert contract_domains(root) == ["catalogue"]
     with pytest.raises(ContractError) as exc:
         move_contract(root, "CTR-COMMANDES", "Pas Un Slug")
     assert exc.value.code == "contract_domain_invalid"
     # Même domaine : rien ne change.
-    assert move_contract(root, "CTR-COMMANDES", "logistique") == moved
+    assert move_contract(root, "CTR-COMMANDES", "catalogue") == moved
 
 
 def test_liste_des_domaines_et_cle_unique(tmp_path: Path) -> None:
     root = tmp_path / "espace"
     root.mkdir()
-    for key, domain in (("CTR-A", "ventes"), ("CTR-B", "logistique"), ("CTR-C", "ventes")):
+    for key, domain in (("CTR-A", "ventes"), ("CTR-B", "catalogue"), ("CTR-C", "ventes")):
         assert save_contract(root, Contract(key, key, "openapi", domain=domain), create=True) == []
-    assert contract_domains(root) == ["logistique", "ventes"]
+    assert contract_domains(root) == ["catalogue", "ventes"]
     # La clé reste unique parmi tous les contrats, quel que soit le domaine.
     taken = save_contract(root, Contract("CTR-A", "A", "openapi", domain="achats"), create=True)
     assert [p.code for p in taken] == ["contract_key_duplicate"]
-    assert read_contract(root, "CTR-B") == Contract(
-        "CTR-B", "CTR-B", "openapi", domain="logistique"
-    )
+    assert read_contract(root, "CTR-B") == Contract("CTR-B", "CTR-B", "openapi", domain="catalogue")
 
 
 def test_un_json_recu_est_range_en_yaml() -> None:
