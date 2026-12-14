@@ -46,11 +46,11 @@ STATUTS: dict[str, Any] = {
     "required": ["code"],
     "properties": {"code": {"type": "string"}, "libelle": {"type": "string"}},
 }
-VALEURS = [{"code": "NOUVELLE"}, {"code": "LIVREE"}, {"code": "ANNULEE"}]
+VALEURS = [{"code": "OUVERTE"}, {"code": "FACTUREE"}, {"code": "ABANDONNEE"}]
 LINK = {"x-referentiel": {"schema": model_path("statuts"), "property": "code"}}
 # L'énumération du code, telle qu'un parseur l'écrit : un schéma qui porte `enum`.
 ENUM = {"$id": "statut.schema.yaml", "title": "Statut", "x-kind": "enum",
-        "enum": ["NOUVELLE", "LIVREE", "EXPEDIEE"]}  # fmt: skip
+        "enum": ["OUVERTE", "FACTUREE", "CONFIRMEE"]}  # fmt: skip
 
 
 def test_valeurs_declarees_selon_leur_forme() -> None:
@@ -101,8 +101,8 @@ def test_ecart_dans_les_deux_sens(tmp_path: Path) -> None:
     checks = value_checks(tmp_path, "app", asset, targets, raw=RAW.text)
     statut = checks["statut"]
     assert (statut.referentiel, statut.property) == ("statuts", "code")
-    assert statut.missing == ["EXPEDIEE"]  # déclarée, absente du référentiel
-    assert statut.unused == ["ANNULEE"]  # du référentiel, jamais déclarée
+    assert statut.missing == ["CONFIRMEE"]  # déclarée, absente du référentiel
+    assert statut.unused == ["ABANDONNEE"]  # du référentiel, jamais déclarée
     assert checks["canal"].missing == ["WEB"]
 
 
@@ -116,7 +116,7 @@ def test_publication_avertit_des_valeurs_absentes(tmp_path: Path) -> None:
         if f.message_code == "asset_referentiel_values_missing"
     ]  # fmt: skip
     assert {(f.path, f.level, f.args["field"], f.args["values"]) for f in found} == {
-        (rel, "warning", "statut", "EXPEDIEE"),
+        (rel, "warning", "statut", "CONFIRMEE"),
         (rel, "warning", "canal", "WEB"),
     }
 
@@ -150,9 +150,9 @@ async def test_curation_montre_l_ecart_sur_la_propriete(
     assert props["statut"]["referentiel_values"] == {
         "referentiel": "statuts",
         "property": "code",
-        "declared": ["NOUVELLE", "LIVREE", "EXPEDIEE"],
-        "missing": ["EXPEDIEE"],
-        "unused": ["ANNULEE"],
+        "declared": ["OUVERTE", "FACTUREE", "CONFIRMEE"],
+        "missing": ["CONFIRMEE"],
+        "unused": ["ABANDONNEE"],
     }
     assert props["montant"]["referentiel_values"] is None
 

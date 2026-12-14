@@ -18,22 +18,22 @@ from ossie_studio.sources.referentiel_links import LinkTarget
 from tests.space_fixture import ApiSpace, admin_workdir
 from tests.test_curation_referentiel_links import ASSET, _fresh_caches, sp  # noqa: F401
 
-DELAIS = LinkTarget(
-    name="delais-pays-canal",
-    title="Délais",
-    schema="referentiels/delais-pays-canal/modele.schema.yaml",
+DEGRESSIFS = LinkTarget(
+    name="degressifs-pays-canal",
+    title="Dégressifs",
+    schema="referentiels/degressifs-pays-canal/modele.schema.yaml",
     key=["pays", "canal"],
-    properties={"pays": "string", "canal": "string", "delai": "integer"},
+    properties={"pays": "string", "canal": "string", "reduction": "integer"},
 )
 
 
 def test_cle_composee_reprise_en_partie_signalee_partielle() -> None:
-    link = {"schema": DELAIS.schema, "property": "pays", "group": "g1"}
+    link = {"schema": DEGRESSIFS.schema, "property": "pays", "group": "g1"}
     ds = Dataset(
         "Order", "raw:app/order.schema.yaml", False, True, asset=AssetRef("app", ASSET),
         fields=[DomainField("pays", "pays", property="pays", referentiel=link)],
     )  # fmt: skip
-    view = field_link_views(ds, {DELAIS.name: DELAIS})["pays"]
+    view = field_link_views(ds, {DEGRESSIFS.name: DEGRESSIFS})["pays"]
     assert (view.status, view.key_index, view.key_size, view.linked_keys) == ("partial", 1, 2, 1)
     assert view.missing == ["canal"]
 
@@ -66,7 +66,7 @@ async def test_dataset_derive_herite_du_lien_et_le_suit(sp: ApiSpace, app: FastA
         links,
         json={
             "path": ASSET,
-            "referentiel": "delais-pays-canal",
+            "referentiel": "degressifs-pays-canal",
             "links": {"pays": "pays", "canal": "canal"},
         },
     )
@@ -132,12 +132,13 @@ async def test_dataset_manuel_lier_delier_renommer(sp: ApiSpace, app: FastAPI) -
     assert r.status_code == 200, r.text
     # Clé composée : un seul champ associé est refusé, la propriété manquante nommée.
     r = await sp.client.put(
-        link, json={"referentiel": "delais-pays-canal", "links": {"pays": "pays"}}
+        link, json={"referentiel": "degressifs-pays-canal", "links": {"pays": "pays"}}
     )
     assert (r.status_code, r.json()["error"]) == (400, "referentiel_link_incomplete")
     assert r.json()["error_args"]["missing"] == ["canal"]
     r = await sp.client.put(
-        link, json={"referentiel": "delais-pays-canal", "links": {"pays": "pays", "canal": "canal"}}
+        link,
+        json={"referentiel": "degressifs-pays-canal", "links": {"pays": "pays", "canal": "canal"}},
     )
     assert r.status_code == 200, r.text
     # Un seul référentiel par champ.

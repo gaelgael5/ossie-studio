@@ -230,7 +230,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
 
   it('champs d’un dataset dérivé : lien hérité de l’asset, partiel signalé (ticket 65235f64)', async () => {
     const link = (property: string, extra: Record<string, unknown> = {}) => ({
-      referentiel: 'delais', title: 'Délais', schema: 'referentiels/delais/modele.schema.yaml', property,
+      referentiel: 'degressifs', title: 'Dégressifs', schema: 'referentiels/degressifs/modele.schema.yaml', property,
       group: 'g1', key_index: 1, key_size: 2, linked_keys: 2, status: 'ok', missing: [], members: [property],
       inherited: true, ...extra,
     })
@@ -247,7 +247,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     await user.click(await screen.findByRole('button', { name: 'Champs de Order' }))
     const table = screen.getByRole('table', { name: 'Champs de Order' })
     expect(table).toHaveTextContent('statuts · code')
-    expect(table).toHaveTextContent('delais · pays · clé 1/2')
+    expect(table).toHaveTextContent('degressifs · pays · clé 1/2')
     expect(table).toHaveTextContent('Lien partiel : la clé demande aussi canal.')
     expect(screen.getAllByText('hérité de l’asset')).toHaveLength(2)
     // Lecture seule : aucun bouton pour lier ou délier sur un dataset dérivé.

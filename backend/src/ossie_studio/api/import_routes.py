@@ -278,9 +278,9 @@ class ImportAdapter:
     current: Callable[[Path, str], tuple[ImportTarget, list[Any]]]
     # Écrit les éléments après import (fusion, ou remplacement si permis).
     write_items: Callable[[Path, str, ImportTarget, list[Any], list[Any]], None]
-    # Ce que disent les messages du brouillon : « de delais », « du type application »…
+    # Ce que disent les messages du brouillon : « de degressifs », « du type application »…
     of: Callable[[str], str]
-    # … et pour un import : « dans delais », « dans le type application ».
+    # … et pour un import : « dans degressifs », « dans le type application ».
     into: Callable[[str], str]
     # Les propriétés du modèle auxquelles comparer les colonnes (ticket 221d832b).
     properties: Callable[[Path, str], list[str]]

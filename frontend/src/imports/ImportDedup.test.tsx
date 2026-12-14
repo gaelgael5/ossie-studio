@@ -28,7 +28,7 @@ vi.mock('./TemplateEditor', () => ({
 }))
 
 const CARTO = '/api/spaces/s1/branches/b1/cartographie/types/flux/imports'
-const REFERENTIEL = '/api/spaces/s1/branches/b1/referentiels/delais/imports'
+const REFERENTIEL = '/api/spaces/s1/branches/b1/referentiels/degressifs/imports'
 const OBJECT = '/api/spaces/s1/branches/b1/cartographie/objets/flux/FLX-5001'
 const DETAIL = {
   slug: 'fichier',
@@ -137,13 +137,13 @@ function setup(
       })
     }),
   )
-  const imports = kind === 'carto' ? cartoImports('s1', 'b1', 'flux') : referentielImports('s1', 'b1', 'delais')
+  const imports = kind === 'carto' ? cartoImports('s1', 'b1', 'flux') : referentielImports('s1', 'b1', 'degressifs')
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
         <UnsavedProvider>
           <TopSave />
-          <ImportsTab spaceId="s1" branchId="b1" name={kind === 'carto' ? 'flux' : 'delais'} imports={imports} readOnly={options.readOnly ?? false} />
+          <ImportsTab spaceId="s1" branchId="b1" name={kind === 'carto' ? 'flux' : 'degressifs'} imports={imports} readOnly={options.readOnly ?? false} />
         </UnsavedProvider>
       </MemoryRouter>
     </QueryClientProvider>,

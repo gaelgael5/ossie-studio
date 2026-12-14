@@ -246,13 +246,13 @@ def test_xlsx_une_feuille_avec_en_tete() -> None:
 def test_xlsx_plusieurs_feuilles_demande_laquelle() -> None:
     from ossie_studio.imports.engine import ExampleError, sheet_names
 
-    raw = _xlsx({"Pays": [["code"], ["FR"]], "Modes": [["mode"], ["site"], ["relais"]]})
-    assert sheet_names(raw) == ["Pays", "Modes"]
+    raw = _xlsx({"Pays": [["code"], ["FR"]], "Canaux": [["canal"], ["web"], ["mobile"]]})
+    assert sheet_names(raw) == ["Pays", "Canaux"]
     with pytest.raises(ExampleError) as missing:
         read_example(ImportDeclaration("x", "X", "xlsx"), raw)
-    assert missing.value.code == "example_sheet_required" and "Modes" in missing.value.detail
-    modes = read_example(ImportDeclaration("x", "X", "xlsx", sheet="Modes"), raw)
-    assert [r.data["mode"] for r in modes.records] == ["site", "relais"]
+    assert missing.value.code == "example_sheet_required" and "Canaux" in missing.value.detail
+    canaux = read_example(ImportDeclaration("x", "X", "xlsx", sheet="Canaux"), raw)
+    assert [r.data["canal"] for r in canaux.records] == ["web", "mobile"]
     with pytest.raises(ExampleError) as bad:
         read_example(ImportDeclaration("x", "X", "xlsx"), b"pas un classeur")
     assert bad.value.code == "example_xlsx"
@@ -261,13 +261,13 @@ def test_xlsx_plusieurs_feuilles_demande_laquelle() -> None:
 def test_colonnes_comparees_aux_proprietes() -> None:
     from ossie_studio.imports.columns import compare, infer_type, property_name
 
-    assert property_name("Délai (jours)") == "delai_jours"
+    assert property_name("Réduction (pct)") == "reduction_pct"
     assert property_name("2e adresse") == "c_2e_adresse"
-    rows = compare(["Pays", "Mode", "Délai (jours)"], ["pays", "mode"])
+    rows = compare(["Pays", "Canal", "Réduction (pct)"], ["pays", "canal"])
     assert [(r["column"], r["property"], r["proposed"]) for r in rows] == [
         ("Pays", "pays", "pays"),
-        ("Mode", "mode", "mode"),
-        ("Délai (jours)", None, "delai_jours"),
+        ("Canal", "canal", "canal"),
+        ("Réduction (pct)", None, "reduction_pct"),
     ]
     assert infer_type(["3", "12", ""]) == "integer"
     assert infer_type([1, 2.5]) == "number"
@@ -282,11 +282,13 @@ def test_resoudre_le_template() -> None:
     from ossie_studio.imports.engine import check_template
 
     flat = resolve_template(
-        [("pays", "string"), ("mode", "string"), ("delai", "integer")],
+        [("pays", "string"), ("canal", "string"), ("reduction", "integer")],
         None,
-        {"Pays": ["FR"], "Mode": ["site"], "Delai": ["2"]},
+        {"Pays": ["FR"], "Canal": ["web"], "Reduction": ["2"]},
     )
-    assert flat == '{\n  "pays": $.Pays,\n  "mode": $.Mode,\n  "delai": $.Delai#integer\n}\n'
+    assert (
+        flat == '{\n  "pays": $.Pays,\n  "canal": $.Canal,\n  "reduction": $.Reduction#integer\n}\n'
+    )
     assert check_template(flat) == []
     # xlsx : les nombres arrivent comme nombres, aucune conversion ; un texte
     # attendu pour un nombre lu est converti.
@@ -307,12 +309,12 @@ def test_correspondances_choisies_a_la_main() -> None:
     vers une propriété disparue est ignoré ; la résolution suit les choix."""
     from ossie_studio.imports.columns import compare, effective_mapping, resolve_template
 
-    props = ["pays", "mode", "delai"]
-    cols = ["Pays", "Mode", "Durée"]
-    assert effective_mapping(cols, props, {"Durée": "delai", "Mode": ""}) == {
+    props = ["pays", "canal", "reduction"]
+    cols = ["Pays", "Canal", "Durée"]
+    assert effective_mapping(cols, props, {"Durée": "reduction", "Canal": ""}) == {
         "Pays": "pays",
-        "Mode": None,
-        "Durée": "delai",
+        "Canal": None,
+        "Durée": "reduction",
     }
     # La propriété prise par un choix n'est plus attribuée par le nom.
     assert effective_mapping(["Pays", "Code"], props, {"Code": "pays"}) == {
@@ -320,19 +322,21 @@ def test_correspondances_choisies_a_la_main() -> None:
         "Code": "pays",
     }
     assert effective_mapping(cols, props, {"Durée": "disparue"})["Durée"] is None
-    rows = compare(cols, props, {"Durée": "delai"})
+    rows = compare(cols, props, {"Durée": "reduction"})
     assert [(r["property"], r["chosen"]) for r in rows] == [
         ("pays", False),
-        ("mode", False),
-        ("delai", True),
+        ("canal", False),
+        ("reduction", True),
     ]
     resolved = resolve_template(
-        [("pays", "string"), ("mode", "string"), ("delai", "integer")],
+        [("pays", "string"), ("canal", "string"), ("reduction", "integer")],
         None,
-        {"Pays": ["FR"], "Mode": ["site"], "Durée": ["2"]},
-        {"Durée": "delai", "Mode": ""},
+        {"Pays": ["FR"], "Canal": ["web"], "Durée": ["2"]},
+        {"Durée": "reduction", "Canal": ""},
     )
-    assert resolved == '{\n  "pays": $.Pays,\n  "mode": null,\n  "delai": $["Durée"]#integer\n}\n'
+    assert (
+        resolved == '{\n  "pays": $.Pays,\n  "canal": null,\n  "reduction": $["Durée"]#integer\n}\n'
+    )
 
 
 # --- Import partiel (ticket e55c6b19) ---------------------------------------------------------
@@ -540,9 +544,10 @@ def test_note_de_lecture_dans_l_apercu_et_dans_le_compte_rendu() -> None:
     expected = [{"code": "header_renamed", "column": "nom", "renamed": "nom_2", "position": 4}]
     assert preview(example)["notes"] == expected
     assert run_template(FakeTarget(), CURRENT, TEMPLATE, example)["reading_notes"] == expected
-    assert run_template(FakeTarget(), CURRENT, TEMPLATE, read_example(DECL, CSV))[
-        "reading_notes"
-    ] == []
+    assert (
+        run_template(FakeTarget(), CURRENT, TEMPLATE, read_example(DECL, CSV))["reading_notes"]
+        == []
+    )
 
 
 # Décision de Gael du 11/12/2026 (ticket bc637374) : une ligne plus longue que l'en-tête

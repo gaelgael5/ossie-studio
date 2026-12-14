@@ -12,7 +12,7 @@
     ["n² total", "n2_total"],
     ["ﬁche", "fiche"],
     ["aдb", "a_b"],
-    ["Délai (jours)", "delai_jours"],
+    ["Réduction (pct)", "reduction_pct"],
     ["Date de début", "date_de_debut"],
     ["date_de_debut", "date_de_debut"],
     ["Été / Hiver", "ete_hiver"],

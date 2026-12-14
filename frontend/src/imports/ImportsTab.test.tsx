@@ -50,10 +50,10 @@ vi.mock('./TemplateEditor', () => ({
   ),
 }))
 
-const BASE = '/api/spaces/s1/branches/b1/referentiels/delais/imports'
+const BASE = '/api/spaces/s1/branches/b1/referentiels/degressifs/imports'
 const DETAIL = {
-  slug: 'transporteur',
-  label: 'Transporteur',
+  slug: 'fournisseur',
+  label: 'Fournisseur',
   format: 'csv',
   separator: ';',
   encoding: 'utf-8',
@@ -61,7 +61,7 @@ const DETAIL = {
   deletion: 'keep',
   last_import: null,
   template: '{\n}\n',
-  example_name: 'transporteur.exemple.csv',
+  example_name: 'fournisseur.exemple.csv',
   example_size: 42,
   paths: [],
 }
@@ -74,11 +74,11 @@ const TRIAL = {
   unchanged: 1,
   errors: 1,
   error_details: [
-    { where: 'ligne 4', code: 'template_conversion', message: '', path: '$.Delai', expected: 'integer', field: '' },
+    { where: 'ligne 4', code: 'template_conversion', message: '', path: '$.Reduction', expected: 'integer', field: '' },
   ],
   differences: [
-    { key: 'FR+site', kind: 'modified', where: 'ligne 2', changes: [{ property: 'delai', before: 1, after: 2 }] },
-    { key: 'IT+site', kind: 'new', where: 'ligne 5', value: { pays: 'IT' } },
+    { key: 'FR+web', kind: 'modified', where: 'ligne 2', changes: [{ property: 'reduction', before: 1, after: 2 }] },
+    { key: 'IT+web', kind: 'new', where: 'ligne 5', value: { pays: 'IT' } },
   ],
 }
 
@@ -91,14 +91,14 @@ const DONE = {
   kept: 0,
   kept_in_use: 0,
   deletion: 'keep',
-  file: 'transporteur.exemple.csv',
+  file: 'fournisseur.exemple.csv',
   revision: 'draft:7',
   run_id: 41,
   last_import: '2026-11-24T10:00:00+00:00',
 }
 
 // Une valeur de plus de 50 caractères pour l'aperçu (ticket 49f41fa2).
-const LONG_MODE = 'retrait en magasin avec signature et contrôle d’identité'
+const LONG_CANAL = 'commande en ligne avec paiement en trois fois et retrait en boutique'
 
 function setup(
   options: {
@@ -126,7 +126,7 @@ function setup(
       let status = 200
       if (path === BASE && method === 'GET') body = { imports }
       else if (path === BASE) body = { ...DETAIL, ...JSON.parse(String(init?.body)), example_size: 0 }
-      else if (path.startsWith(`${BASE}/transporteur/apercu?`)) {
+      else if (path.startsWith(`${BASE}/fournisseur/apercu?`)) {
         // Aperçu filtré (ticket 32e41ab7) : le serveur filtre tout le fichier.
         const params = new URLSearchParams(path.split('?')[1])
         if (params.get('lignes') === '5-2') {
@@ -134,65 +134,65 @@ function setup(
           body = { error: 'import_lines_invalid' }
         } else
           body = {
-            columns: ['Pays', 'Mode', 'Delai'],
-            rows: [{ Pays: 'DE', Mode: 'domicile', Delai: 'x' }],
+            columns: ['Pays', 'Canal', 'Reduction'],
+            rows: [{ Pays: 'DE', Canal: 'magasin', Reduction: 'x' }],
             numbers: [3],
             matched: 1,
             count: 4,
             paths: [],
           }
-      } else if (path === `${BASE}/transporteur/apercu` && options.previewFails) {
+      } else if (path === `${BASE}/fournisseur/apercu` && options.previewFails) {
         status = 400
         body = { error: 'example_encoding', detail: "'utf-8' codec can't decode byte 0xa0" }
-      } else if (path === `${BASE}/transporteur/apercu`) {
+      } else if (path === `${BASE}/fournisseur/apercu`) {
         const reading = init?.body ? JSON.parse(String(init.body)) : { separator: ';' }
         body =
           reading.separator === ';'
             ? {
-                columns: ['Pays', 'Mode', 'Delai'],
+                columns: ['Pays', 'Canal', 'Reduction'],
                 rows: [
-                  { Pays: 'FR', Mode: 'site', Delai: '2' },
-                  { Pays: 'BE', Mode: LONG_MODE, Delai: '3' },
+                  { Pays: 'FR', Canal: 'web', Reduction: '2' },
+                  { Pays: 'BE', Canal: LONG_CANAL, Reduction: '3' },
                 ],
                 count: 4,
-                paths: [{ path: '$.Pays', kind: 'string', description: '' }, { path: '$.Delai', kind: 'string', description: '' }],
+                paths: [{ path: '$.Pays', kind: 'string', description: '' }, { path: '$.Reduction', kind: 'string', description: '' }],
                 comparison: [
                   { column: 'Pays', property: 'pays', proposed: 'pays' },
-                  { column: 'Mode', property: 'mode', proposed: 'mode' },
-                  { column: 'Delai', property: null, proposed: 'delai' },
+                  { column: 'Canal', property: 'canal', proposed: 'canal' },
+                  { column: 'Reduction', property: null, proposed: 'reduction' },
                 ],
-                properties: ['pays', 'mode', 'duree'],
+                properties: ['pays', 'canal', 'duree'],
                 ...(options.sheets ? { sheets: options.sheets } : {}),
                 ...(options.notes ? { notes: options.notes } : {}),
               }
-            : { columns: ['Pays;Mode;Delai'], rows: [{ 'Pays;Mode;Delai': 'FR;site;2' }], count: 4, paths: [] }
-      } else if (path === `${BASE}/transporteur/resoudre`) body = { template: '{"pays": $.Pays}\n' }
-      else if (path === `${BASE}/transporteur/proprietes`) body = { property: 'delai', type: 'integer', revision: 'draft:9' }
-      else if (path === `${BASE}/transporteur/essai`) body = options.trial ?? TRIAL
-      else if (path === `${BASE}/transporteur/exemple/detection`)
+            : { columns: ['Pays;Canal;Reduction'], rows: [{ 'Pays;Canal;Reduction': 'FR;web;2' }], count: 4, paths: [] }
+      } else if (path === `${BASE}/fournisseur/resoudre`) body = { template: '{"pays": $.Pays}\n' }
+      else if (path === `${BASE}/fournisseur/proprietes`) body = { property: 'reduction', type: 'integer', revision: 'draft:9' }
+      else if (path === `${BASE}/fournisseur/essai`) body = options.trial ?? TRIAL
+      else if (path === `${BASE}/fournisseur/exemple/detection`)
         body = options.detection ?? { separator: ';', encoding: 'utf-8', header: true, sheet: '' }
-      else if (path === `${BASE}/transporteur/lecture` && method === 'PUT') {
+      else if (path === `${BASE}/fournisseur/lecture` && method === 'PUT') {
         // Comme le vrai serveur, la fiche relue porte la lecture enregistrée (ticket a226b6c0).
         detail = { ...detail, ...JSON.parse(String(init?.body)) }
         body = detail
       }
-      else if (path === `${BASE}/transporteur/suppression`) {
+      else if (path === `${BASE}/fournisseur/suppression`) {
         detail = { ...detail, ...JSON.parse(String(init?.body)) }
         body = detail
       }
-      else if (path === `${BASE}/transporteur/import`) {
+      else if (path === `${BASE}/fournisseur/import`) {
         status = options.run?.status ?? 200
         body = options.run?.body ?? DONE
         if (status === 200) detail = { ...detail, last_import: DONE.last_import }
       }
-      else if (path === `${BASE}/transporteur` && method === 'DELETE') status = 204
-      else if (path === `${BASE}/transporteur` && method === 'PATCH') {
+      else if (path === `${BASE}/fournisseur` && method === 'DELETE') status = 204
+      else if (path === `${BASE}/fournisseur` && method === 'PATCH') {
         // La fiche relue après un renommage porte le nouveau libellé, comme sur le vrai
         // serveur : sans cela, la relecture est identique et le défaut a226b6c0 ne se voit pas.
         detail = { ...detail, ...JSON.parse(String(init?.body)) }
         body = detail
       }
-      else if (path.startsWith(`${BASE}/transporteur`)) body = detail
+      else if (path.startsWith(`${BASE}/fournisseur`)) body = detail
       else if (path.startsWith(`${BASE}/`)) body = { ...DETAIL, slug: path.slice(BASE.length + 1), example_size: 0 }
       return Promise.resolve({
         ok: status < 400,
@@ -207,7 +207,7 @@ function setup(
       <MemoryRouter>
         <UnsavedProvider>
           <TopSave />
-          <ImportsTab spaceId="s1" branchId="b1" name="delais" imports={options.api ?? referentielImports('s1', 'b1', 'delais')} readOnly={options.readOnly ?? false} />
+          <ImportsTab spaceId="s1" branchId="b1" name="degressifs" imports={options.api ?? referentielImports('s1', 'b1', 'degressifs')} readOnly={options.readOnly ?? false} />
         </UnsavedProvider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -224,13 +224,13 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: '+ Ajouter' }))
     const dialog = screen.getByRole('dialog', { name: 'Ajouter un import' })
-    await user.type(within(dialog).getByLabelText('Libellé'), 'API transporteur')
+    await user.type(within(dialog).getByLabelText('Libellé'), 'API fournisseur')
     await user.selectOptions(within(dialog).getByLabelText('Format'), 'json')
     await user.click(within(dialog).getByRole('button', { name: 'Créer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
     expect(JSON.parse(String(calls.find((c) => c.method === 'POST' && c.path === BASE)!.body))).toEqual({
-      label: 'API transporteur',
-      slug: 'api-transporteur',
+      label: 'API fournisseur',
+      slug: 'api-fournisseur',
       format: 'json',
     })
   })
@@ -240,16 +240,16 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('tab', { name: '2. Aperçu' }))
     await screen.findByText('Aperçu (4 ligne(s))')
-    await user.type(screen.getByRole('searchbox', { name: 'Filtrer les lignes (texte)…' }), 'domicile')
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Colonne filtrée' }), 'Mode')
+    await user.type(screen.getByRole('searchbox', { name: 'Filtrer les lignes (texte)…' }), 'magasin')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Colonne filtrée' }), 'Canal')
     expect(await screen.findByText('1 ligne retenue sur 4 (affichée : 1)')).toBeInTheDocument()
     const table = screen.getByRole('table', { name: 'Aperçu du fichier d’exemple' })
     const rows = within(table).getAllByRole('row')
     expect(rows).toHaveLength(2)
     expect(rows[1].firstChild).toHaveTextContent('3')
     const asked = calls.filter((c) => c.path.includes('/apercu?')).map((c) => c.path).pop() ?? ''
-    expect(new URLSearchParams(asked.split('?')[1]).get('q')).toBe('domicile')
-    expect(new URLSearchParams(asked.split('?')[1]).get('colonne')).toBe('Mode')
+    expect(new URLSearchParams(asked.split('?')[1]).get('q')).toBe('magasin')
+    expect(new URLSearchParams(asked.split('?')[1]).get('colonne')).toBe('Canal')
     await user.type(screen.getByRole('textbox', { name: 'Numéros de ligne' }), '5-2')
     expect(await screen.findByText(/Numéros de ligne non compris/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Effacer les filtres' }))
@@ -266,23 +266,23 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     await user.click(await screen.findByRole('tab', { name: '2. Aperçu' }))
     expect(await screen.findByText('Aperçu (4 ligne(s))')).toBeInTheDocument()
     const table = screen.getByRole('table', { name: 'Aperçu du fichier d’exemple' })
-    expect(within(table).getByText('Delai')).toBeInTheDocument()
+    expect(within(table).getByText('Reduction')).toBeInTheDocument()
     // Numéros de ligne (ticket 49f41fa2).
     expect(within(table).getByRole('columnheader', { name: '#' })).toBeInTheDocument()
     expect(within(table).getAllByRole('row')[1].firstChild).toHaveTextContent('1')
     // Plus de 50 caractères : le début et « … », tout au clic, replié au suivant.
     const long = within(table).getByRole('button', { expanded: false })
-    expect(long).toHaveTextContent(`${LONG_MODE.slice(0, 50)}…`)
+    expect(long).toHaveTextContent(`${LONG_CANAL.slice(0, 50)}…`)
     await user.click(long)
     expect(long).toHaveAttribute('aria-expanded', 'true')
-    expect(long).toHaveTextContent(LONG_MODE)
+    expect(long).toHaveTextContent(LONG_CANAL)
     await user.click(long)
-    expect(long).toHaveTextContent(`${LONG_MODE.slice(0, 50)}…`)
+    expect(long).toHaveTextContent(`${LONG_CANAL.slice(0, 50)}…`)
     expect(within(screen.getByRole('list', { name: 'Chemins détectés' })).getByText('$.Pays')).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: '1. Fichier d’exemple' }))
     await user.selectOptions(screen.getByLabelText('Séparateur'), ',')
     await user.click(screen.getByRole('tab', { name: '2. Aperçu' }))
-    expect(await screen.findByRole('columnheader', { name: 'Pays;Mode;Delai' })).toBeInTheDocument()
+    expect(await screen.findByRole('columnheader', { name: 'Pays;Canal;Reduction' })).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: '1. Fichier d’exemple' }))
     expect(calls.some((c) => c.path.endsWith('/apercu') && String(c.body).includes('","'))).toBe(true)
     // Les réglages changés s'enregistrent sur demande.
@@ -295,14 +295,14 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     await screen.findByRole('table', { name: /Colonnes du fichier/ })
     const user = userEvent.setup()
     expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
-    const file = new File(['Pays;Mode\nFR;site\n'], 'transporteur.csv', { type: 'text/csv' })
+    const file = new File(['Pays;Canal\nFR;web\n'], 'fournisseur.csv', { type: 'text/csv' })
     await user.upload(screen.getByLabelText('Remplacer le fichier d’exemple'), file)
-    expect(await screen.findByText(/Nouveau fichier d’exemple : transporteur\.csv/)).toBeInTheDocument()
+    expect(await screen.findByText(/Nouveau fichier d’exemple : fournisseur\.csv/)).toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeEnabled())
     // Rien d'écrit ; l'aperçu lit le fichier en attente (base64).
     expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/exemple'))).toBe(false)
     await waitFor(() =>
-      expect(calls.some((c) => c.path === `${BASE}/transporteur/apercu` && String(c.body).includes(`"example":"${btoa('Pays;Mode\nFR;site\n')}"`))).toBe(true),
+      expect(calls.some((c) => c.path === `${BASE}/fournisseur/apercu` && String(c.body).includes(`"example":"${btoa('Pays;Canal\nFR;web\n')}"`))).toBe(true),
     )
     await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/exemple'))).toBe(true))
@@ -312,7 +312,7 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
   })
 
   it('le catalogue de l’éditeur d’un référentiel reste celui des imports ; celui d’un type de la cartographie y ajoute sequence, object et type (ticket b2dbad17)', async () => {
-    expect(referentielImports('s1', 'b1', 'delais').catalogUrl).toBeUndefined()
+    expect(referentielImports('s1', 'b1', 'degressifs').catalogUrl).toBeUndefined()
     expect(cartoImports('s1', 'b1', 'flux').catalogUrl).toBe('/api/jslt-functions/identifiants')
     const user = userEvent.setup()
     setup()
@@ -323,7 +323,7 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
   it('le template d’un import de la cartographie se complète avec sequence, object et type (ticket b2dbad17)', async () => {
     const user = userEvent.setup()
     // Mêmes réponses, adresse du référentiel : seul le catalogue de la cartographie change.
-    setup({ api: { ...referentielImports('s1', 'b1', 'delais'), catalogUrl: cartoImports('s1', 'b1', 'flux').catalogUrl } })
+    setup({ api: { ...referentielImports('s1', 'b1', 'degressifs'), catalogUrl: cartoImports('s1', 'b1', 'flux').catalogUrl } })
     await user.click(await screen.findByRole('tab', { name: '3. Template JSLT' }))
     expect(screen.getByLabelText('Template JSLT')).toHaveAttribute('data-catalog', '/api/jslt-functions/identifiants')
   })
@@ -332,7 +332,7 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     const calls = setup()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('tab', { name: '3. Template JSLT' }))
-    await waitFor(() => expect(screen.getByTestId('paths')).toHaveTextContent('$.Pays,$.Delai'))
+    await waitFor(() => expect(screen.getByTestId('paths')).toHaveTextContent('$.Pays,$.Reduction'))
     const editor = screen.getByLabelText('Template JSLT')
     await user.clear(editor)
     await user.type(editor, '{{"pays": $.Pays}')
@@ -345,7 +345,7 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     expect(errors).toHaveTextContent('ligne 4')
     expect(errors).toHaveTextContent('conversion impossible')
     const diffs = screen.getByRole('list', { name: 'Différences avec les valeurs actuelles' })
-    expect(diffs).toHaveTextContent('delai : 1 → 2')
+    expect(diffs).toHaveTextContent('reduction : 1 → 2')
     expect(diffs).toHaveTextContent('nouvelle valeur')
     // L'essai suit la stratégie de suppression enregistrée (ticket 6d36073b).
     expect(JSON.parse(String(calls.find((c) => c.path.endsWith('/essai'))!.body))).toEqual({
@@ -392,7 +392,7 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     await user.click(await screen.findByRole('button', { name: 'Renommer' }))
     const input = screen.getByLabelText('Libellé')
     await user.clear(input)
-    await user.type(input, 'Globex Express')
+    await user.type(input, 'Globex Achats')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
     await user.click(screen.getByRole('button', { name: 'Supprimer' }))
@@ -421,11 +421,11 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
   })
 })
 
-const EXAMPLE = 'Importer le fichier d’exemple (transporteur.exemple.csv)'
+const EXAMPLE = 'Importer le fichier d’exemple (fournisseur.exemple.csv)'
 
 describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
   const importCall = (calls: { method: string; path: string; body?: BodyInit | null }[]) =>
-    calls.find((c) => c.method === 'POST' && c.path === `${BASE}/transporteur/import`)
+    calls.find((c) => c.method === 'POST' && c.path === `${BASE}/fournisseur/import`)
 
   async function openTemplate() {
     const user = userEvent.setup()
@@ -442,18 +442,18 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     // Pas de « Web API » : les API des référentiels sont en lecture seule.
     expect(panel).not.toHaveTextContent('POST /api')
     await user.click(screen.getByRole('button', { name: EXAMPLE }))
-    expect(await within(panel).findByText(/Import de transporteur.exemple.csv enregistré/)).toBeInTheDocument()
+    expect(await within(panel).findByText(/Import de fournisseur.exemple.csv enregistré/)).toBeInTheDocument()
     expect(within(panel).getByText('1 nouvelle(s)')).toBeInTheDocument()
     const form = importCall(calls)!.body as FormData
-    expect(form.get('mode')).toBeNull()
+    expect(form.get('canal')).toBeNull()
     expect(form.get('file')).toBeNull()
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
   it('suppressions et absents gardés dans le compte rendu ; lien vers les éléments gardés car utilisés', async () => {
     const differences = [
-      { key: 'NL+site', kind: 'deleted', where: '', value: {} },
-      { key: 'DE+site', kind: 'kept', where: '', value: {}, reason: 'not_created' },
+      { key: 'NL+web', kind: 'deleted', where: '', value: {} },
+      { key: 'DE+web', kind: 'kept', where: '', value: {}, reason: 'not_created' },
     ]
     const body = { ...DONE, deletion: 'created', deleted: 1, kept: 2, kept_in_use: 1, differences }
     setup({ run: { status: 200, body }, detail: { deletion: 'created' } })
@@ -464,11 +464,11 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     expect(await within(panel).findByText('1 supprimée(s)')).toBeInTheDocument()
     expect(within(panel).getByText('2 absent(s) gardé(s)')).toBeInTheDocument()
     const diffs = within(panel).getByRole('list', { name: 'Différences avec les valeurs actuelles' })
-    expect(diffs).toHaveTextContent('NL+site — supprimée')
-    expect(diffs).toHaveTextContent('DE+site — absent, gardé (non créé par cet import)')
+    expect(diffs).toHaveTextContent('NL+web — supprimée')
+    expect(diffs).toHaveTextContent('DE+web — absent, gardé (non créé par cet import)')
     expect(within(panel).getByRole('link', { name: 'voir le détail' })).toHaveAttribute(
       'href',
-      '/referentiels/delais/imports/transporteur/executions/41',
+      '/referentiels/degressifs/imports/fournisseur/executions/41',
     )
   })
 
@@ -499,7 +499,7 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     const user = await openTemplate()
     // « Importer un fichier… » ouvre le choix ; l'import part dès le fichier choisi.
     expect(screen.getByRole('button', { name: 'Importer un fichier…' })).toBeEnabled()
-    const file = new File(['Pays;Mode;Delai\nFR;site;2\n'], 'novembre.csv', { type: 'text/csv' })
+    const file = new File(['Pays;Canal;Reduction\nFR;web;2\n'], 'novembre.csv', { type: 'text/csv' })
     await user.upload(screen.getByLabelText('Fichier à importer'), file)
     await waitFor(() => expect(importCall(calls)).toBeDefined())
     expect(((importCall(calls)!.body as FormData).get('file') as File).name).toBe('novembre.csv')
@@ -533,8 +533,8 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     expect(screen.getByRole('button', { name: /^Importer un fichier…/ })).toBeEnabled()
     expect(screen.getAllByText(/L’import applique le contenu affiché/).length).toBeGreaterThan(0)
     await user.click(screen.getByRole('button', { name: (n) => n.startsWith(EXAMPLE) }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/transporteur/import`)).toBe(true))
-    const form = calls.find((c) => c.path === `${BASE}/transporteur/import`)!.body as FormData
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/fournisseur/import`)).toBe(true))
+    const form = calls.find((c) => c.path === `${BASE}/fournisseur/import`)!.body as FormData
     expect(String(form.get('template'))).toMatch(/ $/)
     expect(form.get('deletion')).toBeNull()
     expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/template'))).toBe(false)
@@ -554,9 +554,9 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
 // Décision de Gael (ticket a05d54fb) : un en-tête en double est renommé ; l'aperçu le dit.
 describe('Imports — en-tête en double renommé (ticket a05d54fb)', () => {
   it('l’aperçu montre la note de lecture de la colonne renommée', async () => {
-    setup({ notes: [{ code: 'header_renamed', column: 'Delai', renamed: 'Delai_2', position: 4 }] })
+    setup({ notes: [{ code: 'header_renamed', column: 'Reduction', renamed: 'Delai_2', position: 4 }] })
     const notes = await screen.findByRole('list', { name: 'Notes de lecture du fichier' })
-    expect(notes).toHaveTextContent('Colonne 4 : l’en-tête « Delai » est en double, la colonne est lue sous le nom « Delai_2 ».')
+    expect(notes).toHaveTextContent('Colonne 4 : l’en-tête « Reduction » est en double, la colonne est lue sous le nom « Delai_2 ».')
   })
 
   it('sans renommage, aucune note', async () => {
@@ -571,12 +571,12 @@ describe('Imports — colonnes et modèle (ticket 221d832b)', () => {
     const calls = setup()
     const table = await screen.findByRole('table', { name: 'Colonnes du fichier et propriétés du modèle' })
     expect(within(table).getByLabelText('Propriété de la colonne Pays')).toHaveValue('pays')
-    const add = within(table).getByRole('button', { name: 'Ajouter la colonne Delai au modèle' })
+    const add = within(table).getByRole('button', { name: 'Ajouter la colonne Reduction au modèle' })
     expect(within(table).getAllByRole('button')).toHaveLength(1)
     await userEvent.setup().click(add)
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/transporteur/proprietes`)).toBe(true))
-    const post = calls.find((c) => c.path === `${BASE}/transporteur/proprietes`)!
-    expect(JSON.parse(String(post.body))).toEqual({ column: 'Delai' })
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/fournisseur/proprietes`)).toBe(true))
+    const post = calls.find((c) => c.path === `${BASE}/fournisseur/proprietes`)!
+    expect(JSON.parse(String(post.body))).toEqual({ column: 'Reduction' })
   })
 
   it('« Ajouter au modèle » en file : un 2e clic sans attendre, envoyés un par un (ticket 1ad8c077)', async () => {
@@ -588,31 +588,31 @@ describe('Imports — colonnes et modèle (ticket 221d832b)', () => {
       'fetch',
       vi.fn(async (path: string, init?: RequestInit) => {
         const response = await original(path, init)
-        if (path === `${BASE}/transporteur/apercu`) {
+        if (path === `${BASE}/fournisseur/apercu`) {
           const body = JSON.parse(await response.text())
-          body.comparison = body.comparison.map((c: { column: string }) => (c.column === 'Mode' ? { ...c, property: null } : c))
+          body.comparison = body.comparison.map((c: { column: string }) => (c.column === 'Canal' ? { ...c, property: null } : c))
           body.properties = ['pays', 'duree']
           return { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) } as unknown as Response
         }
-        if (path === `${BASE}/transporteur/proprietes`) await new Promise<void>((done) => answers.push(done))
+        if (path === `${BASE}/fournisseur/proprietes`) await new Promise<void>((done) => answers.push(done))
         return response
       }),
     )
     const user = userEvent.setup()
     const table = await screen.findByRole('table', { name: 'Colonnes du fichier et propriétés du modèle' })
-    const delai = await within(table).findByRole('button', { name: 'Ajouter la colonne Delai au modèle' })
-    const mode = await within(table).findByRole('button', { name: 'Ajouter la colonne Mode au modèle' })
-    await user.click(delai)
-    expect(delai).toBeDisabled()
-    expect(delai).toHaveTextContent('Ajout en cours… (delai)')
-    expect(mode).toBeEnabled()
-    await user.click(mode)
-    const posts = () => calls.filter((c) => c.path === `${BASE}/transporteur/proprietes`).map((c) => JSON.parse(String(c.body)).column)
+    const reduction = await within(table).findByRole('button', { name: 'Ajouter la colonne Reduction au modèle' })
+    const canal = await within(table).findByRole('button', { name: 'Ajouter la colonne Canal au modèle' })
+    await user.click(reduction)
+    expect(reduction).toBeDisabled()
+    expect(reduction).toHaveTextContent('Ajout en cours… (reduction)')
+    expect(canal).toBeEnabled()
+    await user.click(canal)
+    const posts = () => calls.filter((c) => c.path === `${BASE}/fournisseur/proprietes`).map((c) => JSON.parse(String(c.body)).column)
     await waitFor(() => expect(answers).toHaveLength(1))
-    expect(posts()).toEqual(['Delai'])
+    expect(posts()).toEqual(['Reduction'])
     answers[0]()
     await waitFor(() => expect(answers).toHaveLength(2))
-    expect(posts()).toEqual(['Delai', 'Mode'])
+    expect(posts()).toEqual(['Reduction', 'Canal'])
     answers[1]()
   })
 
@@ -620,22 +620,22 @@ describe('Imports — colonnes et modèle (ticket 221d832b)', () => {
     setup({ readOnly: true })
     const table = await screen.findByRole('table', { name: 'Colonnes du fichier et propriétés du modèle' })
     expect(within(table).queryByRole('button')).not.toBeInTheDocument()
-    expect(within(table).getByLabelText('Propriété de la colonne Delai')).toHaveValue('')
-    expect(within(table).getByLabelText('Propriété de la colonne Delai')).toBeDisabled()
+    expect(within(table).getByLabelText('Propriété de la colonne Reduction')).toHaveValue('')
+    expect(within(table).getByLabelText('Propriété de la colonne Reduction')).toBeDisabled()
   })
 
   it('choisir la propriété d’une colonne (ticket 47716786)', async () => {
     const calls = setup()
     const table = await screen.findByRole('table', { name: 'Colonnes du fichier et propriétés du modèle' })
     const user = userEvent.setup()
-    await user.selectOptions(within(table).getByLabelText('Propriété de la colonne Delai'), 'duree')
+    await user.selectOptions(within(table).getByLabelText('Propriété de la colonne Reduction'), 'duree')
     expect(calls.some((c) => c.path.endsWith('/correspondances'))).toBe(false)
     // Ticket 2c181a9d : plus de bouton sous le tableau, l'en-tête enregistre.
     expect(screen.queryByRole('button', { name: 'Enregistrer les correspondances' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/transporteur/correspondances`)).toBe(true))
-    const put = calls.find((c) => c.path === `${BASE}/transporteur/correspondances`)!
-    expect(JSON.parse(String(put.body))).toEqual({ mapping: { Delai: 'duree' } })
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/fournisseur/correspondances`)).toBe(true))
+    const put = calls.find((c) => c.path === `${BASE}/fournisseur/correspondances`)!
+    expect(JSON.parse(String(put.body))).toEqual({ mapping: { Reduction: 'duree' } })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled())
   })
 
@@ -643,7 +643,7 @@ describe('Imports — colonnes et modèle (ticket 221d832b)', () => {
     const calls = setup()
     const user = userEvent.setup()
     const table = await screen.findByRole('table', { name: 'Colonnes du fichier et propriétés du modèle' })
-    await user.selectOptions(within(table).getByLabelText('Propriété de la colonne Delai'), 'duree')
+    await user.selectOptions(within(table).getByLabelText('Propriété de la colonne Reduction'), 'duree')
     await user.selectOptions(screen.getByLabelText('Stratégie de suppression'), 'all')
     await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/correspondances'))).toBe(true))
@@ -658,7 +658,7 @@ describe('Imports — « Résoudre le template » (ticket 0598c41b)', () => {
     await user.click(await screen.findByRole('tab', { name: '3. Template JSLT' }))
     await user.click(screen.getByRole('button', { name: 'Résoudre le template' }))
     await waitFor(() => expect(screen.getByLabelText('Template JSLT')).toHaveValue('{"pays": $.Pays}\n'))
-    expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/transporteur/resoudre`)).toBe(true)
+    expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/fournisseur/resoudre`)).toBe(true)
     expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/template'))).toBe(false)
   })
 
@@ -677,7 +677,7 @@ describe('Imports — « Résoudre le template » (ticket 0598c41b)', () => {
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
     await user.click(within(dialog).getByRole('button', { name: 'Nettoyer' }))
     await waitFor(() =>
-      expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/transporteur/exemple`)).toBe(true),
+      expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/fournisseur/exemple`)).toBe(true),
     )
   })
 
@@ -703,7 +703,7 @@ describe('Imports — ouvrir un autre import avec des modifications en attente (
     await user.click(screen.getByRole('button', { name: 'Autre' }))
     expect(screen.getByRole('dialog', { name: 'Modifications non enregistrées' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Rester' }))
-    expect(screen.getByRole('heading', { name: 'Transporteur' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Fournisseur' })).toBeInTheDocument()
     expect((screen.getByLabelText('Template JSLT') as HTMLTextAreaElement).value.endsWith('x')).toBe(true)
   })
 
@@ -726,7 +726,7 @@ describe('Imports — ouvrir un autre import avec des modifications en attente (
     await user.type(screen.getByLabelText('Template JSLT'), 'x')
     await user.click(screen.getByRole('button', { name: 'Autre' }))
     await user.click(screen.getByRole('button', { name: 'Enregistrer et continuer' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/transporteur/template`)).toBe(true))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/fournisseur/template`)).toBe(true))
     // La doublure rend le libellé de DETAIL : l'import ouvert se reconnaît à son slug.
     expect(await screen.findByText('autre')).toBeInTheDocument()
   })
@@ -772,15 +772,15 @@ describe('Imports — réglages de lecture en attente gardés quand la fiche est
   const encoding = () => (screen.getByLabelText('Encodage') as HTMLSelectElement).value
   const topSave = () => screen.getByRole('button', { name: 'Enregistrer en haut' })
   const readingWrites = (calls: { method: string; path: string; body?: BodyInit | null }[]) =>
-    calls.filter((c) => c.method === 'PUT' && c.path === `${BASE}/transporteur/lecture`)
+    calls.filter((c) => c.method === 'PUT' && c.path === `${BASE}/fournisseur/lecture`)
 
   async function rename(user: ReturnType<typeof userEvent.setup>) {
     await user.click(screen.getByRole('button', { name: 'Renommer' }))
     const input = screen.getByLabelText('Libellé')
     await user.clear(input)
-    await user.type(input, 'Globex Express')
+    await user.type(input, 'Globex Achats')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    await screen.findByRole('heading', { name: 'Globex Express' })
+    await screen.findByRole('heading', { name: 'Globex Achats' })
   }
 
   it('séparateur changé puis renommage : le séparateur reste, « Enregistrer » du haut reste actif', async () => {
@@ -797,7 +797,7 @@ describe('Imports — réglages de lecture en attente gardés quand la fiche est
     const calls = setup({ detection: { separator: ',', encoding: 'cp1252', header: true, sheet: '' } })
     const user = userEvent.setup()
     await screen.findByLabelText('Séparateur')
-    const file = new File(['Pays,Mode\nFR,site\n'], 'nouveau.csv', { type: 'text/csv' })
+    const file = new File(['Pays,Canal\nFR,web\n'], 'nouveau.csv', { type: 'text/csv' })
     await user.upload(screen.getByLabelText('Remplacer le fichier d’exemple'), file)
     await screen.findByText(/Nouveau fichier d’exemple : nouveau\.csv/)
     expect([separator(), encoding()]).toEqual([',', 'cp1252'])
@@ -817,9 +817,9 @@ describe('Imports — réglages de lecture en attente gardés quand la fiche est
     await user.selectOptions(await screen.findByLabelText('Séparateur'), ',')
     await user.click(screen.getByRole('tab', { name: '3. Template JSLT' }))
     await user.click(screen.getByRole('button', { name: (n) => n.startsWith(EXAMPLE) }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/transporteur/import`)).toBe(true))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/fournisseur/import`)).toBe(true))
     await waitFor(() =>
-      expect(calls.filter((c) => c.method === 'GET' && c.path === `${BASE}/transporteur`).length).toBeGreaterThan(1),
+      expect(calls.filter((c) => c.method === 'GET' && c.path === `${BASE}/fournisseur`).length).toBeGreaterThan(1),
     )
     await user.click(screen.getByRole('tab', { name: '1. Fichier d’exemple' }))
     expect(separator()).toBe(',')
@@ -837,7 +837,7 @@ describe('Imports — réglages de lecture en attente gardés quand la fiche est
   })
 
   it('classeur Excel : la feuille choisie et non enregistrée reste après un renommage', async () => {
-    setup({ detail: { format: 'xlsx', sheet: '' }, sheets: ['Délais', 'Archives'] })
+    setup({ detail: { format: 'xlsx', sheet: '' }, sheets: ['Dégressifs', 'Archives'] })
     const user = userEvent.setup()
     await user.selectOptions(await screen.findByLabelText('Feuille'), 'Archives')
     await waitFor(() => expect(topSave()).toBeEnabled())

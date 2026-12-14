@@ -18,7 +18,7 @@ class Problem:
     code: str
     detail: str = ""
     # Problème d'une valeur : son rang dans la liste vérifiée (-1 : sans objet) et
-    # le chemin du champ dans la valeur (« paliers[2] », puis « delai_jours » ; vide : la
+    # le chemin du champ dans la valeur (« paliers[2] », puis « reduction_pct » ; vide : la
     # valeur entière, par exemple une clé en double). L'écran s'en sert pour
     # désigner la ligne et la cellule.
     index: int = -1

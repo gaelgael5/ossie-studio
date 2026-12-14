@@ -26,14 +26,14 @@ from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 AGENT = "import-registre"
 MODEL: dict[str, Any] = {
-    "title": "Délais",
+    "title": "Dégressifs",
     "type": "object",
-    "x-key": ["pays", "mode"],
-    "required": ["pays", "mode"],
+    "x-key": ["pays", "canal"],
+    "required": ["pays", "canal"],
     "properties": {
         "pays": {"type": "string"},
-        "mode": {"type": "string"},
-        "delai": {"type": "integer"},
+        "canal": {"type": "string"},
+        "reduction": {"type": "integer"},
     },
 }
 
@@ -48,8 +48,8 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
                 "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
                 "properties:\n  criticite:\n    type: string\n    enum: [haute, basse]\n"
             ),
-            model_path("delais"): dump_model(MODEL),
-            values_path("delais"): dump_values(MODEL, []),
+            model_path("degressifs"): dump_model(MODEL),
+            values_path("degressifs"): dump_values(MODEL, []),
         },
     )
     async with app.state.pool.acquire() as conn:
@@ -84,7 +84,7 @@ async def _declare(space: ApiSpace, base: str, template: str, example: str) -> N
 
 
 async def _import_errors(space: ApiSpace, base: str) -> list[dict[str, Any]]:
-    refused = await space.client.post(f"{base}/fichier/import", data={"mode": "merge"})
+    refused = await space.client.post(f"{base}/fichier/import", data={"canal": "merge"})
     assert refused.status_code == 422, refused.text
     errors: list[dict[str, Any]] = refused.json()["error_args"]["report"]["error_details"]
     return errors
@@ -135,21 +135,21 @@ async def test_objet_de_cartographie_meme_refus(app: FastAPI, space: ApiSpace) -
 
 
 async def test_valeur_de_referentiel_meme_refus(app: FastAPI, space: ApiSpace) -> None:
-    base = f"{space.base}/referentiels/delais/imports"
-    template = '{"pays": $.Pays, "mode": $.Mode, "delai": $.Delai}'
-    await _declare(space, base, template, "Pays;Mode;Delai\nLU;site;deux\n")
+    base = f"{space.base}/referentiels/degressifs/imports"
+    template = '{"pays": $.Pays, "canal": $.Canal, "reduction": $.Reduction}'
+    await _declare(space, base, template, "Pays;Canal;Reduction\nLU;web;deux\n")
     [imported] = await _import_errors(space, base)
     [mcp] = await _mcp_errors(
         app,
         space,
         {
             "document_type": "referentiel_valeur",
-            "identity": {"referentiel": "delais", "key": {"pays": "LU", "mode": "site"}},
-            "content": {"pays": "LU", "mode": "site", "delai": "deux"},
+            "identity": {"referentiel": "degressifs", "key": {"pays": "LU", "canal": "web"}},
+            "content": {"pays": "LU", "canal": "web", "reduction": "deux"},
         },
     )
     _same(imported, mcp)
-    assert imported["message"] == "Valeur LU+site : delai doit être de type integer."
+    assert imported["message"] == "Valeur LU+web : reduction doit être de type integer."
 
 
 def test_plus_de_validation_propre_a_l_import() -> None:

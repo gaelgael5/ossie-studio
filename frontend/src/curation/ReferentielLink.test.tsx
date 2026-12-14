@@ -20,14 +20,14 @@ const TARGETS = {
       ],
     },
     {
-      name: 'delais-pays-canal',
-      title: 'Délais',
-      schema: 'referentiels/delais-pays-canal/modele.schema.yaml',
+      name: 'degressifs-pays-canal',
+      title: 'Dégressifs',
+      schema: 'referentiels/degressifs-pays-canal/modele.schema.yaml',
       key: ['pays', 'canal'],
       properties: [
         { name: 'pays', type: 'string' },
         { name: 'canal', type: 'string' },
-        { name: 'delai', type: 'integer' },
+        { name: 'reduction', type: 'integer' },
       ],
     },
   ],
@@ -130,7 +130,7 @@ describe('Lier une propriété d’asset à un référentiel (ticket 8269c642)',
     const user = userEvent.setup()
     const select = await screen.findByLabelText('Référentiel')
     await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(3))
-    await user.selectOptions(select, 'delais-pays-canal')
+    await user.selectOptions(select, 'degressifs-pays-canal')
     await user.selectOptions(screen.getByLabelText('Propriété'), 'pays')
     expect(screen.getByRole('note')).toHaveTextContent('le couple pays + canal')
     const lier = screen.getByRole('button', { name: 'Lier' })
@@ -153,8 +153,8 @@ describe('Lier une propriété d’asset à un référentiel (ticket 8269c642)',
     const user = userEvent.setup()
     const select = await screen.findByLabelText('Référentiel')
     await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(3))
-    await user.selectOptions(select, 'delais-pays-canal')
-    await user.selectOptions(screen.getByLabelText('Propriété'), 'delai')
+    await user.selectOptions(select, 'degressifs-pays-canal')
+    await user.selectOptions(screen.getByLabelText('Propriété'), 'reduction')
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Lier' })).toBeEnabled()
   })
@@ -163,7 +163,7 @@ describe('Lier une propriété d’asset à un référentiel (ticket 8269c642)',
     const calls = mockFetch()
     const partial: ReferentielLink = {
       ...LINKED,
-      referentiel: 'delais-pays-canal',
+      referentiel: 'degressifs-pays-canal',
       property: 'pays',
       group: 'g1',
       key_size: 3,
@@ -184,7 +184,7 @@ describe('Lier une propriété d’asset à un référentiel (ticket 8269c642)',
       />,
     )
     const user = userEvent.setup()
-    const badge = screen.getByRole('button', { name: 'delais-pays-canal · pays · clé 2/3' })
+    const badge = screen.getByRole('button', { name: 'degressifs-pays-canal · pays · clé 2/3' })
     expect(screen.getByText('Lien partiel : la clé demande aussi zone.')).toBeInTheDocument()
     await user.click(badge)
     await user.click(screen.getByRole('menuitem', { name: 'Délier' }))

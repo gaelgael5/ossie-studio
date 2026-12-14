@@ -54,7 +54,7 @@ const REPORT = {
       expected: null,
       field: '$.proprietes.criticite',
     },
-    { where: 'ligne 3', code: 'template_conversion', message: '', path: '$.Delai', expected: 'integer', field: '' },
+    { where: 'ligne 3', code: 'template_conversion', message: '', path: '$.Reduction', expected: 'integer', field: '' },
   ],
   differences: [],
 } as unknown as ImportTrial

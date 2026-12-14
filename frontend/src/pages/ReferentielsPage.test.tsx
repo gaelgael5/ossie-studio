@@ -40,27 +40,27 @@ vi.mock('../referentiels/SchemaEditor', () => ({
 
 const BASE = '/api/spaces/s1/branches/b1/referentiels'
 const MODEL = {
-  title: 'Délais',
+  title: 'Dégressifs',
   type: 'object',
-  'x-key': ['pays', 'mode'],
-  required: ['pays', 'mode', 'libelle'],
+  'x-key': ['pays', 'canal'],
+  required: ['pays', 'canal', 'libelle'],
   properties: {
     pays: { type: 'string' },
-    mode: { type: 'string' },
+    canal: { type: 'string' },
     libelle: { type: 'string' },
     paliers: {
       type: 'array',
-      items: { type: 'object', properties: { poids_max: { type: 'number' }, delai_jours: { type: 'integer' } } },
+      items: { type: 'object', properties: { montant_min: { type: 'number' }, reduction_pct: { type: 'integer' } } },
     },
   },
 }
 const DETAIL = {
-  name: 'delais',
-  title: 'Délais',
+  name: 'degressifs',
+  title: 'Dégressifs',
   model: MODEL,
   model_yaml: stringify(MODEL),
-  model_path: 'referentiels/delais/modele.schema.yaml',
-  count: 412,
+  model_path: 'referentiels/degressifs/modele.schema.yaml',
+  count: 318,
   unpublished: false,
   readonly: false,
 }
@@ -83,8 +83,8 @@ const ICONS_DETAIL = {
 const PREVIEW = {
   ok: true,
   model_problems: [],
-  values: 412,
-  valid: 412,
+  values: 318,
+  valid: 318,
   removed: [{ property: 'libelle', values: 37 }],
   problems: [],
   problem_count: 0,
@@ -108,34 +108,34 @@ function setup(
         body = {
           readonly: options.readonly ?? false,
           referentiels: [
-            { name: 'delais', title: 'Délais', key: ['pays', 'mode'], tags: ['entreprise'], count: 412, unpublished: true },
+            { name: 'degressifs', title: 'Dégressifs', key: ['pays', 'canal'], tags: ['entreprise'], count: 318, unpublished: true },
             { name: 'tarifs', title: 'Tarifs', key: ['code'], tags: ['contrainte'], count: 3 },
           ],
         }
       else if (path === BASE) body = { ...DETAIL, name: 'tarifs', title: 'Tarifs' }
-      else if (path === `${BASE}/delais/modele/apercu`) body = options.preview ?? PREVIEW
-      else if (path === `${BASE}/delais/modele`) body = { ...DETAIL, model: JSON.parse(String(init?.body)).model }
-      else if (path === `${BASE}/delais/valeurs`) body = { values: [{ pays: 'FR', mode: 'site' }], count: 1 }
-      else if (path === `${BASE}/delais/valeurs/verification`)
-        body = { ok: false, problems: [{ path: 'FR+site \u203a libelle', code: 'value_required', detail: '', index: 0, field: 'libelle' }] }
-      else if (path === `${BASE}/delais/historique`)
-        body = { commits: [{ sha: 'abcdef1234567890', author: 'Gael', date: '2026-11-24T08:00:00+00:00', message: 'référentiel : crée delais' }] }
+      else if (path === `${BASE}/degressifs/modele/apercu`) body = options.preview ?? PREVIEW
+      else if (path === `${BASE}/degressifs/modele`) body = { ...DETAIL, model: JSON.parse(String(init?.body)).model }
+      else if (path === `${BASE}/degressifs/valeurs`) body = { values: [{ pays: 'FR', canal: 'web' }], count: 1 }
+      else if (path === `${BASE}/degressifs/valeurs/verification`)
+        body = { ok: false, problems: [{ path: 'FR+web \u203a libelle', code: 'value_required', detail: '', index: 0, field: 'libelle' }] }
+      else if (path === `${BASE}/degressifs/historique`)
+        body = { commits: [{ sha: 'abcdef1234567890', author: 'Gael', date: '2026-11-24T08:00:00+00:00', message: 'référentiel : crée degressifs' }] }
       // Ticket e2518639 : suppression, refusée si un type de la cartographie y est lié.
-      else if (path === `${BASE}/delais` && method === 'DELETE' && options.deleteRefused)
+      else if (path === `${BASE}/degressifs` && method === 'DELETE' && options.deleteRefused)
         return Promise.resolve({
           ok: false,
           status: 409,
-          text: () => Promise.resolve(JSON.stringify({ error: 'referentiel_in_use', error_args: { name: 'delais', types: 'Application' } })),
+          text: () => Promise.resolve(JSON.stringify({ error: 'referentiel_in_use', error_args: { name: 'degressifs', types: 'Application' } })),
         })
       // Ticket 6ee89aff : refusée aussi si un autre référentiel le vise par une contrainte.
-      else if (path === `${BASE}/delais` && method === 'DELETE' && options.deleteTargeted)
+      else if (path === `${BASE}/degressifs` && method === 'DELETE' && options.deleteTargeted)
         return Promise.resolve({
           ok: false,
           status: 409,
-          text: () => Promise.resolve(JSON.stringify({ error: 'referentiel_targeted', error_args: { name: 'delais', referentiels: 'Clients, Tarifs' } })),
+          text: () => Promise.resolve(JSON.stringify({ error: 'referentiel_targeted', error_args: { name: 'degressifs', referentiels: 'Clients, Tarifs' } })),
         })
-      else if (path === `${BASE}/delais` && method === 'DELETE') body = { deleted: 'delais', revision: 'draft:9' }
-      else if (path === `${BASE}/delais`) body = { ...DETAIL, readonly: options.readonly ?? false, ...options.detail }
+      else if (path === `${BASE}/degressifs` && method === 'DELETE') body = { deleted: 'degressifs', revision: 'draft:9' }
+      else if (path === `${BASE}/degressifs`) body = { ...DETAIL, readonly: options.readonly ?? false, ...options.detail }
       else if (path === `${BASE}/tarifs`) body = { ...DETAIL, name: 'tarifs', title: 'Tarifs' }
       // Ticket 95fec2d9 : le référentiel des icônes créé avant le genre « tracé SVG ».
       else if (path === `${BASE}/icones/modele`) body = { ...ICONS_DETAIL, model: JSON.parse(String(init?.body)).model }
@@ -165,66 +165,66 @@ afterEach(() => {
 describe('Référentiels — page et onglet Modèle (ticket 829a86a7)', () => {
   it('liste, puis création avec libellé et slug', async () => {
     const calls = setup('/referentiels')
-    expect(await screen.findByText('Délais')).toBeInTheDocument()
-    expect(screen.getByText('412 valeurs')).toBeInTheDocument()
+    expect(await screen.findByText('Dégressifs')).toBeInTheDocument()
+    expect(screen.getByText('318 valeurs')).toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: '+ Nouveau référentiel' }))
     const dialog = screen.getByRole('dialog')
-    await user.type(within(dialog).getByLabelText('Libellé'), 'Tarifs postaux')
-    expect(within(dialog).getByLabelText('Slug')).toHaveValue('tarifs-postaux')
+    await user.type(within(dialog).getByLabelText('Libellé'), 'Grille tarifaire')
+    expect(within(dialog).getByLabelText('Slug')).toHaveValue('grille-tarifaire')
     await user.click(within(dialog).getByRole('button', { name: 'Créer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'POST' && c.path === BASE)!.body!)).toEqual({
-      label: 'Tarifs postaux',
-      slug: 'tarifs-postaux',
+      label: 'Grille tarifaire',
+      slug: 'grille-tarifaire',
     })
   })
 
   it('bandeau de la clé, réordonnée, puis enregistrement', async () => {
-    const calls = setup('/referentiels/delais/parametrage')
-    expect(await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })).toBeInTheDocument()
+    const calls = setup('/referentiels/degressifs/parametrage')
+    expect(await screen.findByText('referentiels/degressifs/modele.schema.yaml', { exact: false })).toBeInTheDocument()
     const bar = screen.getByRole('region', { name: 'Clé' })
     expect(within(bar).getAllByText('CLÉ')).toHaveLength(2)
     const user = userEvent.setup()
     await user.click(within(bar).getByRole('button', { name: 'Descendre pays' }))
-    expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).toMatch(/x-key:\n {2}- mode\n {2}- pays/)
+    expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).toMatch(/x-key:\n {2}- canal\n {2}- pays/)
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     const sent = JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)
-    expect(sent.model['x-key']).toEqual(['mode', 'pays'])
+    expect(sent.model['x-key']).toEqual(['canal', 'pays'])
   })
 
   it('une propriété de la clé ne se supprime pas depuis l’éditeur visuel', async () => {
-    setup('/referentiels/delais/parametrage')
-    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    setup('/referentiels/degressifs/parametrage')
+    await screen.findByText('referentiels/degressifs/modele.schema.yaml', { exact: false })
     visualChange.current = (m) => {
       const properties = { ...(m.properties as Record<string, unknown>) }
-      delete properties.mode
+      delete properties.canal
       return { ...m, properties }
     }
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'visuel' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('« mode » est dans la clé')
+    expect(screen.getByRole('alert')).toHaveTextContent('« canal » est dans la clé')
     // Le modèle n'a pas bougé : rien à enregistrer.
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
   })
 
   it('aperçu de l’effet sur les valeurs avant d’enregistrer', async () => {
-    const calls = setup('/referentiels/delais/parametrage')
-    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    const calls = setup('/referentiels/degressifs/parametrage')
+    await screen.findByText('referentiels/degressifs/modele.schema.yaml', { exact: false })
     visualChange.current = (m) => {
       const properties = { ...(m.properties as Record<string, unknown>) }
       delete properties.libelle
-      return { ...m, properties, required: ['pays', 'mode'] }
+      return { ...m, properties, required: ['pays', 'canal'] }
     }
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'visuel' }))
     expect(await screen.findByText('Retirer « libelle » la retirerait de 37 valeur(s).')).toBeInTheDocument()
-    expect(calls.some((c) => c.path === `${BASE}/delais/modele/apercu`)).toBe(true)
+    expect(calls.some((c) => c.path === `${BASE}/degressifs/modele/apercu`)).toBe(true)
   })
 
   it('aperçu : une propriété renommée, même imbriquée, est annoncée (ticket fdc18553)', async () => {
-    setup('/referentiels/delais/parametrage', {
+    setup('/referentiels/degressifs/parametrage', {
       preview: {
         ...PREVIEW,
         removed: [],
@@ -234,8 +234,8 @@ describe('Référentiels — page et onglet Modèle (ticket 829a86a7)', () => {
         ],
       },
     })
-    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
-    visualChange.current = (m) => ({ ...m, title: 'Délais modifiés' })
+    await screen.findByText('referentiels/degressifs/modele.schema.yaml', { exact: false })
+    visualChange.current = (m) => ({ ...m, title: 'Dégressifs modifiés' })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'visuel' }))
     expect(
@@ -247,33 +247,33 @@ describe('Référentiels — page et onglet Modèle (ticket 829a86a7)', () => {
   })
 
   it('modèle invalide : chaque problème dit où et quoi (ticket c7407566)', async () => {
-    setup('/referentiels/delais/parametrage', {
+    setup('/referentiels/degressifs/parametrage', {
       preview: {
         ...PREVIEW,
         ok: false,
         model_problems: [
-          { path: 'Contracts[]', code: 'property_ref_unsupported', detail: '#/$defs/Contract' },
+          { path: 'Subscriptions[]', code: 'property_ref_unsupported', detail: '#/$defs/Subscription' },
           { path: 'vide', code: 'property_type_unsupported', detail: '' },
           { path: '', code: 'code_inconnu', detail: '' },
         ],
       },
     })
-    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
-    visualChange.current = (m) => ({ ...m, title: 'Délais modifiés' })
+    await screen.findByText('referentiels/degressifs/modele.schema.yaml', { exact: false })
+    visualChange.current = (m) => ({ ...m, title: 'Dégressifs modifiés' })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'visuel' }))
     expect(await screen.findByText('Modèle invalide : 3 problème(s).')).toBeInTheDocument()
     const items = screen.getAllByRole('listitem').map((li) => li.textContent)
     expect(items).toContain(
-      'Contracts[] : les références (#/$defs/Contract) et les définitions ne sont pas prises en charge dans un référentiel : décrivez l’objet directement à cet endroit (type Objet, avec ses champs)',
+      'Subscriptions[] : les références (#/$defs/Subscription) et les définitions ne sont pas prises en charge dans un référentiel : décrivez l’objet directement à cet endroit (type Objet, avec ses champs)',
     )
     expect(items).toContain('vide : aucun type : choisissez texte, entier, nombre, booléen, objet ou liste')
     expect(items).toContain('Modèle : problème « code_inconnu »')
   })
 
   it('YAML illisible : signalé, saisie gardée, enregistrement bloqué', async () => {
-    setup('/referentiels/delais/parametrage')
-    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    setup('/referentiels/degressifs/parametrage')
+    await screen.findByText('referentiels/degressifs/modele.schema.yaml', { exact: false })
     const yaml = screen.getByLabelText('YAML') as HTMLTextAreaElement
     const user = userEvent.setup()
     await user.clear(yaml)
@@ -284,29 +284,29 @@ describe('Référentiels — page et onglet Modèle (ticket 829a86a7)', () => {
   })
 
   it('lecture seule : ni création ni enregistrement', async () => {
-    setup('/referentiels/delais/parametrage', { readonly: true })
+    setup('/referentiels/degressifs/parametrage', { readonly: true })
     expect(await screen.findByText('lecture seule')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Nouveau référentiel' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
   })
 
   it('sans le droit de modifier : consultation seule', async () => {
-    setup('/referentiels/delais/parametrage', { capabilities: ['referentiels:read'] })
-    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    setup('/referentiels/degressifs/parametrage', { capabilities: ['referentiels:read'] })
+    await screen.findByText('referentiels/degressifs/modele.schema.yaml', { exact: false })
     expect(screen.queryByRole('button', { name: '+ Nouveau référentiel' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Modifier la clé' })).not.toBeInTheDocument()
   })
 
   it('onglet Historique : les commits publiés', async () => {
-    setup('/referentiels/delais/parametrage')
+    setup('/referentiels/degressifs/parametrage')
     const user = userEvent.setup()
     await user.click(await screen.findByRole('tab', { name: 'Historique' }))
-    expect(await screen.findByText('référentiel : crée delais')).toBeInTheDocument()
+    expect(await screen.findByText('référentiel : crée degressifs')).toBeInTheDocument()
     expect(screen.getByText('abcdef123456')).toBeInTheDocument()
   })
 
   it('valeurs à l’ouverture : compteur d’erreurs, aucun onglet de paramétrage', async () => {
-    setup('/referentiels/delais')
+    setup('/referentiels/degressifs')
     expect(await screen.findByText('1 erreur')).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'Modèle' })).not.toBeInTheDocument()
   })
@@ -315,10 +315,10 @@ describe('Référentiels — page et onglet Modèle (ticket 829a86a7)', () => {
 describe('Référentiels — liste filtrable, valeurs et paramétrage (ticket aa65d9aa)', () => {
   it('le filtre garde les référentiels dont le libellé ou le nom correspond, sans casse ni accents', async () => {
     setup('/referentiels')
-    await screen.findByText('Délais')
+    await screen.findByText('Dégressifs')
     const user = userEvent.setup()
-    await user.type(screen.getByRole('searchbox', { name: 'Filtrer les référentiels' }), 'DELAI')
-    expect(screen.getByText('Délais')).toBeInTheDocument()
+    await user.type(screen.getByRole('searchbox', { name: 'Filtrer les référentiels' }), 'DEGRESSIF')
+    expect(screen.getByText('Dégressifs')).toBeInTheDocument()
     expect(screen.queryByText('Tarifs')).not.toBeInTheDocument()
     await user.clear(screen.getByRole('searchbox'))
     await user.type(screen.getByRole('searchbox'), 'zzz')
@@ -326,40 +326,40 @@ describe('Référentiels — liste filtrable, valeurs et paramétrage (ticket aa
   })
 
   it('le crayon ouvre le paramétrage, « ← Valeurs » revient aux valeurs', async () => {
-    setup('/referentiels/delais')
+    setup('/referentiels/degressifs')
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('link', { name: 'Paramétrer Délais' }))
+    await user.click(await screen.findByRole('link', { name: 'Paramétrer Dégressifs' }))
     expect(await screen.findByRole('tab', { name: 'Modèle' })).toBeInTheDocument()
     await user.click(screen.getByRole('link', { name: '← Valeurs' }))
     await waitFor(() => expect(screen.queryByRole('tab', { name: 'Modèle' })).not.toBeInTheDocument())
   })
 
   it('sans le droit de modifier : pas de crayon', async () => {
-    setup('/referentiels/delais', { capabilities: ['referentiels:read'] })
-    await screen.findByText('Délais')
-    expect(screen.queryByRole('link', { name: 'Paramétrer Délais' })).not.toBeInTheDocument()
+    setup('/referentiels/degressifs', { capabilities: ['referentiels:read'] })
+    await screen.findByText('Dégressifs')
+    expect(screen.queryByRole('link', { name: 'Paramétrer Dégressifs' })).not.toBeInTheDocument()
   })
 })
 
 describe('Référentiels — aller sur Imports avec un modèle non enregistré (bug 9cf80cdb)', () => {
   const modify = async () => {
-    expect(await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })).toBeInTheDocument()
+    expect(await screen.findByText('referentiels/degressifs/modele.schema.yaml', { exact: false })).toBeInTheDocument()
     await userEvent.setup().click(within(screen.getByRole('region', { name: 'Clé' })).getByRole('button', { name: 'Descendre pays' }))
   }
 
   it('la fenêtre le demande ; Rester garde l’onglet Modèle et la modification', async () => {
-    setup('/referentiels/delais/parametrage')
+    setup('/referentiels/degressifs/parametrage')
     await modify()
     const user = userEvent.setup()
     await user.click(screen.getByRole('tab', { name: /Imports/ }))
     expect(screen.getByRole('dialog', { name: 'Modifications non enregistrées' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Rester' }))
     expect(screen.getByRole('tab', { name: /Modèle/ })).toHaveAttribute('aria-selected', 'true')
-    expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).toMatch(/x-key:\n {2}- mode\n {2}- pays/)
+    expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).toMatch(/x-key:\n {2}- canal\n {2}- pays/)
   })
 
   it('Enregistrer et continuer : le modèle est enregistré, puis Imports s’ouvre', async () => {
-    const calls = setup('/referentiels/delais/parametrage')
+    const calls = setup('/referentiels/degressifs/parametrage')
     await modify()
     const user = userEvent.setup()
     await user.click(screen.getByRole('tab', { name: /Imports/ }))
@@ -369,7 +369,7 @@ describe('Référentiels — aller sur Imports avec un modèle non enregistré (
   })
 
   it('Continuer sans enregistrer : le modèle revient à la version enregistrée', async () => {
-    const calls = setup('/referentiels/delais/parametrage')
+    const calls = setup('/referentiels/degressifs/parametrage')
     await modify()
     const user = userEvent.setup()
     await user.click(screen.getByRole('tab', { name: /Imports/ }))
@@ -377,11 +377,11 @@ describe('Référentiels — aller sur Imports avec un modèle non enregistré (
     expect(screen.getByRole('tab', { name: /Imports/ })).toHaveAttribute('aria-selected', 'true')
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
     await user.click(screen.getByRole('tab', { name: /Modèle/ }))
-    expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).toMatch(/x-key:\n {2}- pays\n {2}- mode/)
+    expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).toMatch(/x-key:\n {2}- pays\n {2}- canal/)
   })
 
   it('l’Historique ne dépend pas du modèle non enregistré : pas de fenêtre', async () => {
-    setup('/referentiels/delais/parametrage')
+    setup('/referentiels/degressifs/parametrage')
     await modify()
     await userEvent.setup().click(screen.getByRole('tab', { name: 'Historique' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -391,17 +391,17 @@ describe('Référentiels — aller sur Imports avec un modèle non enregistré (
 describe('Référentiels — tags (ticket 43478978)', () => {
   it('les tags s’affichent dans la liste et la filtrent', async () => {
     setup('/referentiels')
-    expect(await screen.findByText('Délais')).toBeInTheDocument()
+    expect(await screen.findByText('Dégressifs')).toBeInTheDocument()
     const user = userEvent.setup()
     await user.selectOptions(screen.getByRole('combobox', { name: 'Filtrer par tag' }), 'contrainte')
-    expect(screen.queryByText('Délais')).not.toBeInTheDocument()
+    expect(screen.queryByText('Dégressifs')).not.toBeInTheDocument()
     expect(screen.getByText('Tarifs')).toBeInTheDocument()
     await user.selectOptions(screen.getByRole('combobox', { name: 'Filtrer par tag' }), '')
-    expect(screen.getByText('Délais')).toBeInTheDocument()
+    expect(screen.getByText('Dégressifs')).toBeInTheDocument()
   })
 
   it('ajouter et retirer un tag dans le modèle, puis enregistrer', async () => {
-    const calls = setup('/referentiels/delais/parametrage')
+    const calls = setup('/referentiels/degressifs/parametrage')
     const bar = await screen.findByRole('region', { name: 'Tags' })
     expect(within(bar).getByText('aucun tag')).toBeInTheDocument()
     const user = userEvent.setup()
@@ -414,10 +414,10 @@ describe('Référentiels — tags (ticket 43478978)', () => {
     await user.click(within(bar).getByRole('button', { name: 'Ajouter' }))
     await user.click(within(bar).getByRole('button', { name: 'Retirer le tag Contrainte' }))
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/delais/modele`)).toBe(true))
-    const saved = JSON.parse(calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/delais/modele`)!.body!)
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/degressifs/modele`)).toBe(true))
+    const saved = JSON.parse(calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/degressifs/modele`)!.body!)
     expect(saved.model['x-tags']).toEqual(['entreprise'])
-    expect(saved.model['x-key']).toEqual(['pays', 'mode'])
+    expect(saved.model['x-key']).toEqual(['pays', 'canal'])
   })
 })
 
@@ -439,16 +439,16 @@ describe('Référentiels — icônes existantes en tracé SVG (ticket 95fec2d9)'
   })
 
   it('un autre référentiel : pas de proposition', async () => {
-    setup('/referentiels/delais/parametrage')
-    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    setup('/referentiels/degressifs/parametrage')
+    await screen.findByText('referentiels/degressifs/modele.schema.yaml', { exact: false })
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 })
 
 describe('Référentiels — liste des imports sous celle des référentiels (ticket 645e7995)', () => {
   it('onglet Imports : la liste est dans la colonne de gauche, sous les référentiels ; absente des autres onglets', async () => {
-    setup('/referentiels/delais/parametrage')
-    expect(await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })).toBeInTheDocument()
+    setup('/referentiels/degressifs/parametrage')
+    expect(await screen.findByText('referentiels/degressifs/modele.schema.yaml', { exact: false })).toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: 'Imports' })).not.toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(screen.getByRole('tab', { name: /Imports/ }))
@@ -463,36 +463,36 @@ describe('Référentiels — liste des imports sous celle des référentiels (ti
 
 describe('Référentiels — supprimer un référentiel (ticket e2518639)', () => {
   it('dans le paramétrage : confirmation, suppression, retour à la liste', async () => {
-    const calls = setup('/referentiels/delais/parametrage')
+    const calls = setup('/referentiels/degressifs/parametrage')
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Supprimer le référentiel' }))
-    expect(screen.getByText(/Supprimer « Délais », ses valeurs et ses imports/)).toBeInTheDocument()
+    expect(screen.getByText(/Supprimer « Dégressifs », ses valeurs et ses imports/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Supprimer' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/delais`)).toBe(true))
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/degressifs`)).toBe(true))
     expect(await screen.findByText('Choisissez un référentiel', { exact: false })).toBeInTheDocument()
   })
 
   it('lié par un type de la cartographie : le refus nomme le type, rien ne change', async () => {
-    setup('/referentiels/delais/parametrage', { deleteRefused: true })
+    setup('/referentiels/degressifs/parametrage', { deleteRefused: true })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Supprimer le référentiel' }))
     await user.click(screen.getByRole('button', { name: 'Supprimer' }))
     expect(await screen.findByText(/Suppression refusée.*Application/)).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Délais' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dégressifs' })).toBeInTheDocument()
   })
 
   it('visé par un autre référentiel : le refus nomme les référentiels qui le visent, rien ne change (ticket 6ee89aff)', async () => {
-    setup('/referentiels/delais/parametrage', { deleteTargeted: true })
+    setup('/referentiels/degressifs/parametrage', { deleteTargeted: true })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Supprimer le référentiel' }))
     await user.click(screen.getByRole('button', { name: 'Supprimer' }))
     expect(await screen.findByText(/Suppression refusée : d’autres référentiels le visent.*Clients, Tarifs/)).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Délais' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dégressifs' })).toBeInTheDocument()
   })
 
   it('sans le droit d’écrire : pas de bouton', async () => {
-    setup('/referentiels/delais', { capabilities: ['referentiels:read'] })
-    await screen.findByRole('heading', { name: 'Délais' })
+    setup('/referentiels/degressifs', { capabilities: ['referentiels:read'] })
+    await screen.findByRole('heading', { name: 'Dégressifs' })
     expect(screen.queryByRole('button', { name: 'Supprimer le référentiel' })).toBeNull()
   })
 })
@@ -505,8 +505,8 @@ describe('Référentiels — bouton Aide (ticket 2557e78c)', () => {
   })
 
   it('dans la fiche d’un référentiel, une seule aide : celle de la fiche', async () => {
-    setup('/referentiels/delais')
-    await screen.findByRole('heading', { name: 'Délais' })
+    setup('/referentiels/degressifs')
+    await screen.findByRole('heading', { name: 'Dégressifs' })
     const links = screen.getAllByRole('link', { name: 'Aide' })
     expect(links).toHaveLength(1)
     expect(links[0]).toHaveAttribute('href', 'https://github.com/gaelgael5/ossie-studio/wiki/Fiche-r%C3%A9f%C3%A9rentiel')
@@ -515,28 +515,28 @@ describe('Référentiels — bouton Aide (ticket 2557e78c)', () => {
 
 describe('Référentiels — label (`x-label`, ticket 16802124)', () => {
   const sentModel = (calls: { method: string; path: string; body?: string }[]) =>
-    JSON.parse(calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/delais/modele`)!.body!).model
+    JSON.parse(calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/degressifs/modele`)!.body!).model
   const yamlText = () => (screen.getByLabelText('YAML') as HTMLTextAreaElement).value
   const withoutLabel = (m: Record<string, unknown>) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== 'x-label'))
 
   it('choisir le label parmi les propriétés simples, puis enregistrer : le modèle porte x-label', async () => {
-    const calls = setup('/referentiels/delais/parametrage')
+    const calls = setup('/referentiels/degressifs/parametrage')
     const bar = await screen.findByRole('region', { name: 'Label' })
     const select = within(bar).getByRole('combobox', { name: 'Label' })
     expect(select).toHaveDisplayValue('Aucun (la clé s’affiche)')
     // Les propriétés simples seulement : pas la liste d'objets `paliers`.
-    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Aucun (la clé s’affiche)', 'pays', 'mode', 'libelle'])
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Aucun (la clé s’affiche)', 'pays', 'canal', 'libelle'])
     const user = userEvent.setup()
     await user.selectOptions(select, 'libelle')
     expect(yamlText()).toMatch(/\nx-label: libelle\n/)
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/delais/modele`)).toBe(true))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/degressifs/modele`)).toBe(true))
     expect(sentModel(calls)['x-label']).toBe('libelle')
-    expect(sentModel(calls)['x-key']).toEqual(['pays', 'mode'])
+    expect(sentModel(calls)['x-key']).toEqual(['pays', 'canal'])
   })
 
   it('« Aucun » retire x-label du modèle', async () => {
-    setup('/referentiels/delais/parametrage')
+    setup('/referentiels/degressifs/parametrage')
     const select = within(await screen.findByRole('region', { name: 'Label' })).getByRole('combobox', { name: 'Label' })
     const user = userEvent.setup()
     await user.selectOptions(select, 'libelle')
@@ -545,12 +545,12 @@ describe('Référentiels — label (`x-label`, ticket 16802124)', () => {
   })
 
   it('une modification dans l’éditeur visuel garde le label ; un renommage le fait suivre', async () => {
-    setup('/referentiels/delais/parametrage')
+    setup('/referentiels/degressifs/parametrage')
     const select = within(await screen.findByRole('region', { name: 'Label' })).getByRole('combobox', { name: 'Label' })
     const user = userEvent.setup()
     await user.selectOptions(select, 'libelle')
     // L'éditeur visuel ignore les mots-clés x- : il renvoie le modèle sans x-label.
-    visualChange.current = (m) => ({ ...withoutLabel(m), title: 'Délais modifiés' })
+    visualChange.current = (m) => ({ ...withoutLabel(m), title: 'Dégressifs modifiés' })
     await user.click(screen.getByRole('button', { name: 'visuel' }))
     expect(yamlText()).toMatch(/\nx-label: libelle\n/)
     visualChange.current = (m) => {
@@ -564,14 +564,14 @@ describe('Référentiels — label (`x-label`, ticket 16802124)', () => {
   })
 
   it('la propriété du label ne se supprime pas depuis l’éditeur visuel (même règle que la clé)', async () => {
-    setup('/referentiels/delais/parametrage')
+    setup('/referentiels/degressifs/parametrage')
     const select = within(await screen.findByRole('region', { name: 'Label' })).getByRole('combobox', { name: 'Label' })
     const user = userEvent.setup()
     await user.selectOptions(select, 'libelle')
     visualChange.current = (m) => {
       const properties = { ...(m.properties as Record<string, unknown>) }
       delete properties.libelle
-      return { ...m, properties, required: ['pays', 'mode'] }
+      return { ...m, properties, required: ['pays', 'canal'] }
     }
     await user.click(screen.getByRole('button', { name: 'visuel' }))
     expect(screen.getByRole('alert')).toHaveTextContent('« libelle » est le label : choisissez un autre label (ou Aucun) avant de la supprimer.')
@@ -579,15 +579,15 @@ describe('Référentiels — label (`x-label`, ticket 16802124)', () => {
   })
 
   it('label refusé par le serveur : le problème dit quoi corriger', async () => {
-    setup('/referentiels/delais/parametrage', {
+    setup('/referentiels/degressifs/parametrage', {
       preview: {
         ...PREVIEW,
         ok: false,
         model_problems: [{ path: 'x-label › paliers', code: 'label_property_not_simple', detail: '' }],
       },
     })
-    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
-    visualChange.current = (m) => ({ ...m, title: 'Délais modifiés' })
+    await screen.findByText('referentiels/degressifs/modele.schema.yaml', { exact: false })
+    visualChange.current = (m) => ({ ...m, title: 'Dégressifs modifiés' })
     await userEvent.setup().click(screen.getByRole('button', { name: 'visuel' }))
     expect(await screen.findByText('Modèle invalide : 1 problème(s).')).toBeInTheDocument()
     expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toContain(
@@ -598,27 +598,27 @@ describe('Référentiels — label (`x-label`, ticket 16802124)', () => {
 
 describe('Référentiels — contrainte vers un autre référentiel (ticket f3363062)', () => {
   it('un modèle venu de Git qui vise un référentiel absent est signalé (critère 8)', async () => {
-    setup('/referentiels/delais/parametrage', {
-      detail: { constraint_problems: [{ path: 'paliers[] › transporteur', code: 'constraint_target_unknown', detail: 'fantome' }] },
+    setup('/referentiels/degressifs/parametrage', {
+      detail: { constraint_problems: [{ path: 'paliers[] › fournisseur', code: 'constraint_target_unknown', detail: 'fantome' }] },
     })
     const alert = await screen.findByText('Ce modèle vise un référentiel qui ne peut pas l’être : corrigez-le avant d’enregistrer.')
-    expect(alert.closest('[role="alert"]')).toHaveTextContent('paliers[] › transporteur : le référentiel visé « fantome » n’existe pas')
+    expect(alert.closest('[role="alert"]')).toHaveTextContent('paliers[] › fournisseur : le référentiel visé « fantome » n’existe pas')
   })
 
   it('enum et contrainte sur un même champ : le refus dit quoi corriger (critère 6)', async () => {
-    setup('/referentiels/delais/parametrage', {
+    setup('/referentiels/degressifs/parametrage', {
       preview: {
         ...PREVIEW,
         ok: false,
-        model_problems: [{ path: 'paliers[] › mode', code: 'constraint_with_enum', detail: 'modes' }],
+        model_problems: [{ path: 'paliers[] › canal', code: 'constraint_with_enum', detail: 'canaux' }],
       },
     })
-    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
-    visualChange.current = (m) => ({ ...m, title: 'Délais modifiés' })
+    await screen.findByText('referentiels/degressifs/modele.schema.yaml', { exact: false })
+    visualChange.current = (m) => ({ ...m, title: 'Dégressifs modifiés' })
     await userEvent.setup().click(screen.getByRole('button', { name: 'visuel' }))
     expect(await screen.findByText('Modèle invalide : 1 problème(s).')).toBeInTheDocument()
     expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toContain(
-      'paliers[] › mode : ce champ a une liste de valeurs (enum) et une contrainte vers « modes » : retirez l’enum, la liste de choix vient du référentiel',
+      'paliers[] › canal : ce champ a une liste de valeurs (enum) et une contrainte vers « canaux » : retirez l’enum, la liste de choix vient du référentiel',
     )
   })
 })

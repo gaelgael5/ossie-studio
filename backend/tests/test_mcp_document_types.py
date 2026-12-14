@@ -30,11 +30,11 @@ from ossie_studio.referentiels.repo import read_referentiel, write_referentiel
 from tests.carto_helpers import create_type
 
 MODEL = {
-    "title": "Délais",
+    "title": "Dégressifs",
     "type": "object",
-    "x-key": ["pays", "mode"],
-    "required": ["pays", "mode"],
-    "properties": {"pays": {"type": "string"}, "mode": {"type": "string"}},
+    "x-key": ["pays", "canal"],
+    "required": ["pays", "canal"],
+    "properties": {"pays": {"type": "string"}, "canal": {"type": "string"}},
 }
 PAYS = {
     "title": "Pays",
@@ -144,16 +144,16 @@ def test_processus(tmp_path: Path) -> None:
 
 
 def test_referentiel_modele_et_valeur(tmp_path: Path) -> None:
-    write_referentiel(tmp_path, "delais", MODEL, [{"pays": "FR", "mode": "site"}], create=True)
+    write_referentiel(tmp_path, "degressifs", MODEL, [{"pays": "FR", "canal": "web"}], create=True)
     write_referentiel(tmp_path, "pays", PAYS, [{"code": "FR"}], create=True)
-    model = get_document_type("referentiel_modele").locate(tmp_path, {"referentiel": "delais"})
+    model = get_document_type("referentiel_modele").locate(tmp_path, {"referentiel": "degressifs"})
     assert _written(tmp_path, model.path)
     value = get_document_type("referentiel_valeur").locate(
-        tmp_path, {"referentiel": "delais", "key": {"mode": "site", "pays": "FR"}}
+        tmp_path, {"referentiel": "degressifs", "key": {"canal": "web", "pays": "FR"}}
     )
     # Le fichier des valeurs, et la valeur visée dans l'ordre de la clé du modèle.
-    assert _written(tmp_path, value.path) and value.path.endswith("delais/valeurs.json")
-    assert value.entry == ("FR", "site")
+    assert _written(tmp_path, value.path) and value.path.endswith("degressifs/valeurs.json")
+    assert value.entry == ("FR", "web")
     # Une clé d'un seul champ se donne seule.
     assert get_document_type("referentiel_valeur").locate(
         tmp_path, {"referentiel": "pays", "key": "FR"}
@@ -196,10 +196,10 @@ def test_certification_par_son_slug(tmp_path: Path) -> None:
         ("carto_objet", {"key": "APP-CAISSE"}, "type"),
         ("carto_modele", {"slug": "../vente"}, "slug"),
         ("processus", {"key": "prc-vente"}, "key"),
-        ("referentiel_modele", {"referentiel": "Délais"}, "referentiel"),
+        ("referentiel_modele", {"referentiel": "Dégressifs"}, "referentiel"),
         ("referentiel_valeur", {"referentiel": "absent", "key": "X"}, "referentiel"),
-        ("referentiel_valeur", {"referentiel": "delais", "key": {"pays": "FR"}}, "key"),
-        ("referentiel_valeur", {"referentiel": "delais", "key": "FR"}, "key"),
+        ("referentiel_valeur", {"referentiel": "degressifs", "key": {"pays": "FR"}}, "key"),
+        ("referentiel_valeur", {"referentiel": "degressifs", "key": "FR"}, "key"),
         ("tag", {"id": "../pii"}, "id"),
         ("classification", {"id": "a/b"}, "id"),
         ("tag", {"id": "pii", "extra": 1}, "extra"),
@@ -210,7 +210,7 @@ def test_identite_invalide(
     tmp_path: Path, name: str, identity: dict[str, object], field: str
 ) -> None:
     create_type(tmp_path, CartoType("application", "Application", "ApplicationComponent", {}))
-    write_referentiel(tmp_path, "delais", MODEL, [], create=True)
+    write_referentiel(tmp_path, "degressifs", MODEL, [], create=True)
     with pytest.raises(DocumentError) as refused:
         get_document_type(name).locate(tmp_path, identity)
     assert (refused.value.code, refused.value.field) == ("write_identity_invalid", field)
@@ -363,26 +363,26 @@ def test_validateur_processus(tmp_path: Path) -> None:
 
 
 def test_validateurs_referentiel(tmp_path: Path) -> None:
-    _roundtrip(tmp_path, "referentiel_modele", {"referentiel": "delais"}, MODEL)
+    _roundtrip(tmp_path, "referentiel_modele", {"referentiel": "degressifs"}, MODEL)
     kind = get_document_type("referentiel_valeur")
-    fr = kind.locate(tmp_path, {"referentiel": "delais", "key": {"pays": "FR", "mode": "site"}})
-    be = kind.locate(tmp_path, {"referentiel": "delais", "key": {"pays": "BE", "mode": "site"}})
-    kind.store.write(tmp_path, fr, {"pays": "FR", "mode": "site"}, create=True)
+    fr = kind.locate(tmp_path, {"referentiel": "degressifs", "key": {"pays": "FR", "canal": "web"}})
+    be = kind.locate(tmp_path, {"referentiel": "degressifs", "key": {"pays": "BE", "canal": "web"}})
+    kind.store.write(tmp_path, fr, {"pays": "FR", "canal": "web"}, create=True)
     before = kind.store.read(tmp_path, fr)
     # Écrire une autre valeur ne rend pas la première périmée : sa version est la sienne.
-    kind.store.write(tmp_path, be, {"mode": "site"}, create=True)  # la clé se déduit de l'identité
+    kind.store.write(tmp_path, be, {"canal": "web"}, create=True)  # la clé se déduit de l'identité
     after = kind.store.read(tmp_path, fr)
     assert before is not None and after is not None and before.version == after.version
     assert kind.store.read(tmp_path, be) is not None
     with pytest.raises(DocumentError) as mismatch:
-        kind.store.write(tmp_path, fr, {"pays": "DE", "mode": "site"}, create=False)
+        kind.store.write(tmp_path, fr, {"pays": "DE", "canal": "web"}, create=False)
     assert mismatch.value.code == "write_identity_mismatch"
     kind.store.delete(tmp_path, be)
     assert kind.store.read(tmp_path, be) is None and kind.store.read(tmp_path, fr) is not None
     with pytest.raises(DocumentError) as refused:
         get_document_type("referentiel_modele").store.delete(
             tmp_path,
-            get_document_type("referentiel_modele").locate(tmp_path, {"referentiel": "delais"}),
+            get_document_type("referentiel_modele").locate(tmp_path, {"referentiel": "degressifs"}),
         )
     assert refused.value.code == "write_delete_unsupported"
 

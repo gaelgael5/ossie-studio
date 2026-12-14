@@ -9,21 +9,21 @@ describe('éditeur visuel JSONJoy de Miles avec React 19 (tickets 829a86a7, c3e2
   it('affiche les propriétés, y compris imbriquées', () => {
     const schema = {
       type: 'object',
-      'x-key': ['pays', 'mode'],
-      required: ['pays', 'mode'],
+      'x-key': ['pays', 'canal'],
+      required: ['pays', 'canal'],
       properties: {
         pays: { type: 'string' },
-        mode: { type: 'string' },
+        canal: { type: 'string' },
         paliers: {
           type: 'array',
-          items: { type: 'object', properties: { poids_max: { type: 'number' } } },
+          items: { type: 'object', properties: { montant_min: { type: 'number' } } },
         },
       },
     } as JsonSchema
     const onChange = vi.fn()
     render(<SchemaFieldsEditor value={schema} onChange={onChange} locale={fr} />)
     expect(screen.getAllByText('pays').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('mode').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('canal').length).toBeGreaterThan(0)
     expect(screen.getAllByText('paliers').length).toBeGreaterThan(0)
   })
 })
