@@ -3388,7 +3388,7 @@ td.cell-error {
   background: var(--danger-bg);
   color: var(--danger-fg);
 }
-/* Éditeur de template JSLT, repris de Miles : gouttière et ligne fautive. */
+/* Éditeur de template JSLT : gouttière et ligne fautive. */
 .template-editor {
   display: flex;
   align-items: stretch;

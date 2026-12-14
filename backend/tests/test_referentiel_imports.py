@@ -1,6 +1,6 @@
 """Onglet Imports côté serveur (ticket cda9c43a) : déclarer un import, déposer un
 fichier d'exemple (CSV, JSON), aperçu et chemins détectés, essayer un template
-JSLT (moteur urban-json repris de Miles), enregistrer le template ; aucune valeur
+JSLT (moteur urban-json), enregistrer le template ; aucune valeur
 du référentiel n'est modifiée."""
 
 from __future__ import annotations

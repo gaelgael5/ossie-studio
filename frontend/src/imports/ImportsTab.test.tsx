@@ -19,8 +19,8 @@ function TopSave() {
   )
 }
 
-// L'éditeur de Miles (Web Component servi par le serveur) est doublé par un champ,
-// comme dans Miles : la gouttière et le composant ont leurs propres tests.
+// L'éditeur de template (Web Component servi par le serveur) est doublé par un champ :
+// la gouttière et le composant ont leurs propres tests.
 vi.mock('./TemplateEditor', () => ({
   TemplateEditor: ({
     value,

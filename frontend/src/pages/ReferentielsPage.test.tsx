@@ -8,7 +8,7 @@ import { ReferentielsPage } from './ReferentielsPage'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 
-// L'éditeur de Miles (JSONJoy + Monaco) est remplacé par un double : un champ pour
+// L'éditeur de modèle (JSONJoy + Monaco) est remplacé par un double : un champ pour
 // le YAML et un bouton qui simule une modification faite dans l'éditeur visuel.
 const visualChange = { current: (m: Record<string, unknown>) => m }
 vi.mock('../referentiels/SchemaEditor', () => ({

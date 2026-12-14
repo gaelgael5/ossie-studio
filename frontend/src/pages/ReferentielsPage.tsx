@@ -44,7 +44,7 @@ import { WikiHelp } from '../components/WikiHelp'
 
 // Référentiels (epic dc0bba30, ticket 829a86a7). Gael : « La partie modélisation
 // doit pouvoir gérer un objet JSON avec plusieurs propriétés » ; l'éditeur du modèle
-// est celui de Miles ; le menu vient juste après « Espaces ».
+// associe JSONJoy et Monaco ; le menu vient juste après « Espaces ».
 
 // Ticket aa65d9aa (Gael, 25/11) : un clic sur un référentiel ouvre ses VALEURS,
 // le travail courant ; le crayon de la ligne ouvre son PARAMÉTRAGE (modèle,

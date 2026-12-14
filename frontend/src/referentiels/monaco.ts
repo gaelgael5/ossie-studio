@@ -4,8 +4,7 @@ import { monaco } from '../monaco/setup'
 import draft07 from './json-schema-draft-07.json'
 
 /**
- * L'aide YAML de l'onglet Modèle d'un référentiel (repris de Miles,
- * `portail/frontend/src/dataModels/monaco.ts`), par-dessus le réglage commun de
+ * L'aide YAML de l'onglet Modèle d'un référentiel, par-dessus le réglage commun de
  * Monaco (`../monaco/setup`). Ce module n'est importé que par l'onglet Modèle,
  * chargé à la demande : le reste de l'application ne le paie pas.
  */

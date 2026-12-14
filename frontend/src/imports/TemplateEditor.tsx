@@ -1,5 +1,4 @@
-// Repris de Miles (`portail/frontend/src/dataModels/TemplateEditor.tsx`, commit aa88631) pour
-// l'onglet Imports des référentiels (ticket cda9c43a). Toute correction est à reporter.
+// Éditeur de template de l'onglet Imports des référentiels (ticket cda9c43a).
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
@@ -36,13 +35,13 @@ const UNMEASURED: Placement = {
  * L'éditeur de template avec ce qui l'entoure : les numéros de ligne à gauche, et la
  * ligne fautive surlignée (Gael, 31/10/2026).
  *
- * Autour et non dedans : le Web Component vient d'`urban-json-editor`, que Miles sert
- * mais n'écrit pas. Lui ajouter une gouttière voudrait dire modifier son DOM interne,
+ * Autour et non dedans : le Web Component vient d'`urban-json-editor`, que le serveur
+ * sert mais qu'on n'écrit pas. Lui ajouter une gouttière voudrait dire modifier son DOM interne,
  * qui changerait sous nos pieds à la première mise à jour. Ici, tout s'aligne sur sa
  * zone de saisie par ses propres mesures.
  *
  * C'est aussi ce qui rend la chose éprouvable : le composant est doublé dans les tests
- * par un champ de saisie, et la gouttière, elle, est le code de Miles.
+ * par un champ de saisie, et la gouttière, elle, est notre code.
  */
 export function TemplateEditor({
   value,

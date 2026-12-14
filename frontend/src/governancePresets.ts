@@ -1,6 +1,6 @@
 import type { SchemeInput } from './apiClient'
 
-// Presets repris d'Entropy. Le `name` d'un niveau est canonique (stable, stocké
+// Presets fournis. Le `name` d'un niveau est canonique (stable, stocké
 // dans les assets) ; le libellé d'affichage est choisi selon la langue au moment
 // de l'import, puis éditable.
 interface PresetLevel {

@@ -529,7 +529,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_imports_router)
     # Contrats d'import, « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).
     app.include_router(api_import_contracts_router)
-    # Éditeur de template JSLT (urban-json-editor, comme Miles) : ses assets sous /api,
+    # Éditeur de template JSLT (urban-json-editor) : ses assets sous /api,
     # seul préfixe relayé par le nginx du front ; jamais par un CDN.
     app.include_router(api_jslt_editor_router)
     urban_json_editor.mount(app, JSLT_EDITOR_PATH)

@@ -1,10 +1,7 @@
 """Moteur JSLT des imports : analyse, profil d'écriture, évaluation bornée.
 
-Repris de l'application Miles (`socle/python/src/miles_socle/transform/engine.py`, commit
-`aa88631`, 4 novembre 2026), pour les imports des référentiels (ticket docflow
-cda9c43a : « reprendre ce qu'on a fait pour Miles » — même moteur, même profil
-d'écriture). Seuls les imports internes changent. Toute correction faite d'un côté
-est à reporter de l'autre.
+Le moteur d'urban-json, encadré pour les imports des référentiels (ticket docflow
+cda9c43a) : un registre de fonctions isolé et une évaluation bornée.
 """
 
 from __future__ import annotations
@@ -66,12 +63,12 @@ class UnsupportedConstructError(Exception):
     Le cas mesuré le 31/10/2026 : `nin`, `contains`, `size` et `empty` dans un filtre
     `[?(…)]`. La grammaire les ANNONCE — le message d'erreur du moteur les liste comme
     attendus — et le constructeur d'AST lève `NotImplementedError` dessus. Sans cette
-    reprise, l'exception traversait Miles jusqu'à un 500 : une saisie de l'utilisateur
+    reprise, l'exception remontait jusqu'à un 500 : une saisie de l'utilisateur
     ne doit jamais produire une erreur serveur, elle produit un refus qui la nomme.
 
     Distincte de `TemplateSyntaxError` : le texte n'a rien de fautif, c'est le moteur
     qui ne sait pas encore le faire. Le jour où il saura, le refus disparaîtra de
-    lui-même sans qu'on touche à Miles.
+    lui-même sans qu'on touche à ce module.
     """
 
     def __init__(self, message: str) -> None:
@@ -242,7 +239,7 @@ class _Evaluator(JsltEvaluationVisitor):
 
 
 def function_registry() -> FunctionRegistry:
-    """Le registre unique de Miles : celui qu'évalue le moteur et que décrit le catalogue."""
+    """Le registre unique : celui qu'évalue le moteur et que décrit le catalogue."""
     return _REGISTRY
 
 
@@ -276,7 +273,7 @@ def derived_registry(wrappers: Mapping[str, Wrapper]) -> FunctionRegistry:
 
 
 def _registry() -> FunctionRegistry:
-    """Registre de Miles : les fonctions cœur du moteur, et sa conversion stricte.
+    """Registre des imports : les fonctions cœur du moteur, et sa conversion stricte.
 
     Isolé, jamais le registre par défaut du moteur lui-même, que `load_plugins` peut
     avoir garni de tout plugin installé (HTTP, SQL…). Seules entrent les fonctions
@@ -299,14 +296,14 @@ def _registry() -> FunctionRegistry:
             continue
         # Le GENRE avant tout appel à `get` : depuis urban-json 0.2.1, les « fonctions de
         # sortie » (`to_block`, déclarées dans `$directives.output.mode`) font LEVER `get`
-        # au lieu de rendre nul. Elles ne sont pas reprises — Miles n'admet pas
+        # au lieu de rendre nul. Elles ne sont pas reprises — ce moteur n'admet pas
         # `$directives`, et les admettre élargirait ce que le moteur accepte.
         if info.kind != "function":
             continue
         # `info.function` ET NON `get(name)` : depuis urban-json 0.2.1, `get` rend une
         # enveloppe de contrôle d'arité dont le `__module__` est celui du registre. Le
         # filtre ci-dessous ne rejetait donc plus rien, et une fonction de plugin — HTTP,
-        # SQL — entrait dans le profil d'écriture de Miles. Garde du 22/10/2026 tombée en
+        # SQL — entrait dans le profil d'écriture des imports. Garde du 22/10/2026 tombée en
         # silence à la faveur d'une montée de version ; détail dans LESSONS.md.
         if not info.function.__module__.startswith(_CORE_MODULE):
             continue
@@ -315,7 +312,7 @@ def _registry() -> FunctionRegistry:
         # Toute la description, pas seulement nom et chemins : depuis urban-json 0.8.0,
         # `ifelse`, `map`, `filter`, `reduce`… reçoivent des arguments NON évalués
         # (`lazy_args`). Les recopier sans eux faisait échouer ces fonctions dans le
-        # moteur de Miles (« 'str' object is not callable »), alors qu'elles marchaient
+        # moteur des imports (« 'str' object is not callable »), alors qu'elles marchaient
         # dans celui d'urban-json. Garde ajoutée au passage 0.2.1 → 0.8.0.
         registry.register(
             name,
