@@ -76,7 +76,7 @@ def test_shared_or_unmapped_file_selects_everything() -> None:
 
 
 def test_screen_and_docs_only_select_nothing() -> None:
-    blocks, _ = blocks_for_change(["frontend/src/App.tsx", "docs/x.md"], ROOT)
+    blocks, _ = blocks_for_change(["frontend/src/App.tsx", "README.md"], ROOT)
     assert blocks == set()
     blocks, _ = blocks_for_change([], ROOT)
     assert blocks == set()
