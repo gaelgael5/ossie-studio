@@ -10,10 +10,10 @@ Elles visent le schéma d'id `rgpd` et ses valeurs telles que Gael les a nommée
 (« Donnée personnelle », « Catégorie particulière », « Infraction pénale »).
 Sans ce schéma, elles sont signalées invalides et ne classent rien.
 
-Les motifs ont été mesurés sur colis 21 (2 668 noms de champs) puis resserrés
+Les motifs ont été mesurés sur une source réelle (2 668 noms de champs) puis resserrés
 pour écarter les faux positifs constatés : codes postaux de sites ou de relais,
-`InternationalId` de site, `disabilityAccess` (accessibilité d'un relais, pas la
-santé d'une personne), `HasGeographicCoordinates`, `MOBILEAPP_USER`,
+`InternationalId` de site, `disabilityFriendly` (accessibilité d'un lieu, pas la
+santé d'une personne), `HasGeographicCoordinates`, `MOBILEPORTAL_USER`,
 `TokenUsername`, `IndexSignature`. Les règles marquées « ⚠ » gardent un risque
 de faux positif, dit dans leur description.
 
@@ -40,7 +40,7 @@ _RULES: list[dict[str, Any]] = [
         "name": "RGPD — adresses email",
         "description": (
             "Adresses électroniques des destinataires, expéditeurs, contacts (Email, "
-            "ReceiverMail, SHIPTO_MAIL…)."
+            "ContactMail, BILLTO_MAIL…)."
         ),
         "match": "all",
         "when": {
@@ -54,7 +54,7 @@ _RULES: list[dict[str, Any]] = [
         "id": "rgpd-telephone",
         "name": "RGPD — téléphones",
         "description": (
-            "Numéros de téléphone et de fax d'une personne (Phone, ReceiverPhone1, MobilePhone…)."
+            "Numéros de téléphone et de fax d'une personne (Phone, ContactPhone2, MobilePhone…)."
         ),
         "match": "all",
         "when": {

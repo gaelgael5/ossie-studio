@@ -155,7 +155,7 @@ def carto_object_path(type_slug: str, key: str) -> str:
     """Le lien vers la page d'un objet de la cartographie, à écrire dans un document
     produit (fiche d'un producteur de contenu, epic bc81f597) : le **chemin seul**, sans
     l'adresse du site ni l'espace. Gael (11/12/2026) : « il faut raccourcir l'url on enlève
-    le host et pas besoin de préciser que c'est la carto-pickup ». Une fiche vit dans le
+    le host et pas besoin de préciser que c'est [l'espace de cartographie] ». Une fiche vit dans le
     dépôt de son espace : l'espace est implicite, et une fiche reste juste si l'adresse
     publique change. Écarté : l'adresse complète (`absolute`), longue et répétée sur chaque
     ligne de la fiche, donc autant de jetons pour l'indexation."""
@@ -213,7 +213,7 @@ class DocumentUrlArgs(BranchArgs):
     )
     identity: dict[str, Any] = Field(
         description=(
-            "All the identity fields the document type requires, e.g. {slug: 'perimetre-colis'} "
+            "All the identity fields the document type requires, e.g. {slug: 'perimetre-vente'} "
             "for theme, {type: 'application', key: 'APP-CAISSE'} for carto_objet."
         )
     )

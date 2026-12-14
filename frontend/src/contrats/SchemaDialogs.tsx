@@ -83,7 +83,7 @@ export function AddSchemaDialog({
               <input
                 className="input mono"
                 value={operation}
-                placeholder="POST /parcels"
+                placeholder="POST /orders"
                 onChange={(e) => setOperation(e.target.value)}
               />
               <span className="muted small">{t('contratSchemaOperationFree')}</span>

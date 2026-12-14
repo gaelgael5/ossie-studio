@@ -86,12 +86,12 @@ def ventes() -> Domain:
 
 
 def expedition() -> Domain:
-    colis = Dataset(
-        "Colis", "raw:depot-essai/colis.schema.yaml", False, True,
-        asset=AssetRef("depot-essai", "colis.schema.yaml"),
-        description="Un colis à expédier.",
+    article = Dataset(
+        "Article", "raw:depot-essai/article.schema.yaml", False, True,
+        asset=AssetRef("depot-essai", "article.schema.yaml"),
+        description="Un article à expédier.",
         fields=[
-            DomainField("Numero", "Numero", "Numéro du colis", datatype="String",
+            DomainField("Numero", "Numero", "Numéro de l'article", datatype="String",
                         property="Numero"),
             DomainField("AdresseId", "AdresseId", datatype="String", property="AdresseId"),
             DomainField("Poids", "Poids", label="Poids (kg)", datatype="Float", property="Poids"),
@@ -109,11 +109,15 @@ def expedition() -> Domain:
     )  # fmt: skip
     return Domain(
         name="expedition",
-        datasets=[colis, adresse],
-        relationships=[Relationship("colis_adresse", "Colis", "Adresse", ["AdresseId"], ["Id"])],
+        datasets=[article, adresse],
+        relationships=[
+            Relationship("article_adresse", "Article", "Adresse", ["AdresseId"], ["Id"])
+        ],
         # Une référence ne s'exprime pas en relation Ossie 0.1.1 : jamais dans le document.
-        references=[Reference("Colis_Adresse", "Colis", "AdresseId", "Adresse", "field", "n:1")],
-        metrics=[Metric("poids_total", "SUM(Colis.Poids)", ["Colis"], "Float")],
+        references=[
+            Reference("Article_Adresse", "Article", "AdresseId", "Adresse", "field", "n:1")
+        ],
+        metrics=[Metric("poids_total", "SUM(Article.Poids)", ["Article"], "Float")],
     )
 
 
@@ -230,11 +234,11 @@ def test_domaine_virtuel(tmp_path: Path) -> None:
     domain = _stored(tmp_path, expedition())
     text = assemble_ossie_document(domain, False)
     model = _model(text)
-    assert [d["name"] for d in model["datasets"]] == ["Colis", "Adresse"]
-    assert model["datasets"][0]["source"] == "raw:depot-essai/colis.schema.yaml"
-    assert [r["name"] for r in model["relationships"]] == ["colis_adresse"]
+    assert [d["name"] for d in model["datasets"]] == ["Article", "Adresse"]
+    assert model["datasets"][0]["source"] == "raw:depot-essai/article.schema.yaml"
+    assert [r["name"] for r in model["relationships"]] == ["article_adresse"]
     assert [m["name"] for m in model["metrics"]] == ["poids_total"]
-    assert "Colis_Adresse" not in text and "n:1" not in text  # une référence n'y est pas
+    assert "Article_Adresse" not in text and "n:1" not in text  # une référence n'y est pas
     with pytest.raises(DomainError) as refused:
         assemble_ossie_document(domain, True)
     assert (refused.value.code, refused.value.detail) == (

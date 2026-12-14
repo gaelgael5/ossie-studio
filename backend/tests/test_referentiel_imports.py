@@ -96,8 +96,10 @@ async def test_ajouter_un_import_csv(space: ApiSpace) -> None:
 
 async def test_renommer_puis_supprimer(space: ApiSpace) -> None:
     await _csv_import(space)
-    renamed = await space.client.patch(_url(space, "/transporteur"), json={"label": "Colissimo"})
-    assert renamed.json()["label"] == "Colissimo"
+    renamed = await space.client.patch(
+        _url(space, "/transporteur"), json={"label": "Globex Express"}
+    )
+    assert renamed.json()["label"] == "Globex Express"
     assert renamed.json()["slug"] == "transporteur"
     assert (await space.client.delete(_url(space, "/transporteur"))).status_code == 204
     assert (await space.client.get(_url(space))).json()["imports"] == []
@@ -193,7 +195,9 @@ async def test_le_nom_d_origine_du_fichier_d_exemple(app: FastAPI, space: ApiSpa
     # Le fichier reste rangé sous son nom fixe.
     paths = (await space.client.get(_url(space, "/transporteur"))).json()["paths"]
     assert "referentiels/delais/imports/transporteur.exemple.csv" in paths
-    renamed = await space.client.patch(_url(space, "/transporteur"), json={"label": "Colissimo"})
+    renamed = await space.client.patch(
+        _url(space, "/transporteur"), json={"label": "Globex Express"}
+    )
     assert renamed.json()["example_name"] == "autre.csv"
     cleared = await space.client.delete(_url(space, "/transporteur/exemple"))
     assert cleared.status_code == 200, cleared.text
@@ -253,23 +257,23 @@ async def test_depot_detecte_encodage_et_separateur_cp1252(space: ApiSpace) -> N
     """Ticket 123631e5 : fichier Excel de Gael (cp1252, « ; », espace insécable) ;
     sans détection, l'import restait en utf-8 / « , » et rien ne se lisait."""
     await space.client.post(
-        _url(space), json={"label": "Carriers", "slug": "carriers", "format": "csv"}
+        _url(space), json={"label": "Suppliers", "slug": "suppliers", "format": "csv"}
     )
-    raw = "_id;Label\r\nDPD\xa0 Switzerland;DPD\xa0 Switzerland\r\nUPS;UPS\r\n".encode("cp1252")
+    raw = "_id;Label\r\nAcme\xa0 Logistics;Acme\xa0 Logistics\r\nGlobex;Globex\r\n".encode("cp1252")
     detail = (
         await space.client.put(
-            _url(space, "/carriers/exemple"), files={"file": ("c.csv", raw, "text/csv")}
+            _url(space, "/suppliers/exemple"), files={"file": ("c.csv", raw, "text/csv")}
         )
     ).json()
     assert (detail["encoding"], detail["separator"]) == ("cp1252", ";")
-    view = (await space.client.post(_url(space, "/carriers/apercu"))).json()
+    view = (await space.client.post(_url(space, "/suppliers/apercu"))).json()
     assert [p["path"] for p in view["paths"]] == ["$._id", "$.Label"]
-    assert view["rows"][0]["Label"] == "DPD\xa0 Switzerland"
+    assert view["rows"][0]["Label"] == "Acme\xa0 Logistics"
 
 
 async def test_depot_utf8_bom_virgule_sans_bom_dans_la_colonne(space: ApiSpace) -> None:
     await space.client.post(_url(space), json={"label": "B", "slug": "bom", "format": "csv"})
-    raw = "\ufeffcode,nom\nDHL,DHL Express\n".encode()
+    raw = "\ufeffcode,nom\nINIT,Initech Freight\n".encode()
     detail = (
         await space.client.put(
             _url(space, "/bom/exemple"), files={"file": ("b.csv", raw, "text/csv")}
@@ -285,7 +289,7 @@ async def test_depot_une_colonne_garde_le_separateur(space: ApiSpace) -> None:
     detail = (
         await space.client.put(
             _url(space, "/transporteur/exemple"),
-            files={"file": ("u.csv", b"code\nDHL\nUPS\n", "text/csv")},
+            files={"file": ("u.csv", b"code\nINIT\nGLOBEX\n", "text/csv")},
         )
     ).json()
     assert (detail["encoding"], detail["separator"]) == ("utf-8", ";")

@@ -385,9 +385,9 @@ def test_contrat_sans_version_l_operation_se_saisit(tmp_path: Path) -> None:
     add_schema(
         tmp_path,
         "CTR-B",
-        OperationSchema("colis", "Colis", "POST /parcels", "json-schema"),
+        OperationSchema("commande", "Commande", "POST /orders", "json-schema"),
         verifiable_operations(tmp_path, None, contract),
     )
     contract = read_contract(tmp_path, "CTR-B")
-    assert contract is not None and contract.schema("colis") is not None
+    assert contract is not None and contract.schema("commande") is not None
     assert [p.code for p in check_contract(tmp_path, contract)] == []

@@ -13,7 +13,7 @@ import { BusyButton } from '../components/BusyButton'
 // Le composant urban-archimate n'a pas de marque propre à un élément (couleur, style) :
 // un disparu se repère sur le dessin à son nom, « ⚠ Disparu : CLÉ ». Le retrait est un
 // geste de la personne (jamais de remplacement automatique par un autre objet : rien ne
-// prouve que MPR-0001-1 est l'ancien MPR-0001).
+// prouve que ORD-0001-1 est l'ancien ORD-0001).
 
 export interface VanishedItem {
   cle: string

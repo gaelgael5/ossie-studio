@@ -3,7 +3,7 @@ dans le brouillon) tient en quelques secondes.
 
 Mesure sur test1, 3 000 fichiers : 15,6 s, dont 14,8 s pour relire la version publiée
 de chaque fichier retiré du brouillon, un `git cat-file` par fichier (index des
-documents, `DraftWorkdir._index`). Lus en un seul processus : 1,4 s. Pour `colis21`
+documents, `DraftWorkdir._index`). Lus en un seul processus : 1,4 s. Pour un gros dépôt réel
 (Gael, 02/12/2026), 93 s, au-delà du délai du proxy (504, « (unknown) » à l'écran)."""
 
 from __future__ import annotations

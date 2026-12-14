@@ -325,7 +325,7 @@ class DraftWorkdir:
         # Retour à la version publiée : son contenu est celui de la tête, lu en UN seul
         # processus pour tous les fichiers (ticket 00e3c301). Un `git cat-file` par
         # fichier faisait 95 % de la suppression d'une source de 3 000 fichiers créée
-        # dans le brouillon (15 s sur test1 ; 93 s pour `colis21`, au-delà du proxy).
+        # dans le brouillon (15 s sur test1 ; 93 s sur un gros dépôt réel, au-delà du proxy).
         writes.update(await show_blobs(ctx.path, ctx.env, ctx.head, sorted(reverted)))
         if not writes:
             return

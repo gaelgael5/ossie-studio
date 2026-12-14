@@ -304,26 +304,26 @@ async def test_meme_cle_dans_deux_types(space: ApiSpace) -> None:
     """Deux types portent la même clé ; une relation désigne son extrémité par
     `type/CLÉ` ; une clé seule ambiguë est refusée ; la suppression vise le bon objet."""
     first = await _create(
-        space, key="SMO", type="application", name="SMO", properties={"criticite": "haute"}
+        space, key="FCH", type="application", name="FCH", properties={"criticite": "haute"}
     )
-    second = await _create(space, key="SMO", type="document-metier", name="Fiche SMO")
+    second = await _create(space, key="FCH", type="document-metier", name="Fiche FCH")
     assert (first.status_code, second.status_code) == (201, 201), second.text
-    assert first.json()["ref"] == "application/SMO"
-    both = sorted((o["type"], o["ref"]) for o in await _objects(space) if o["key"] == "SMO")
-    assert both == [("application", "application/SMO"), ("document-metier", "document-metier/SMO")]
+    assert first.json()["ref"] == "application/FCH"
+    both = sorted((o["type"], o["ref"]) for o in await _objects(space) if o["key"] == "FCH")
+    assert both == [("application", "application/FCH"), ("document-metier", "document-metier/FCH")]
     relation = await _create(
         space,
-        key="REL-LIT-SMO",
+        key="REL-LIT-FCH",
         type="acces",
         name="Lit la fiche",
         source="processus-de-vente/PRC-PRISE-COMMANDE",
-        target="document-metier/SMO",
+        target="document-metier/FCH",
     )
     assert relation.status_code == 201, relation.text
-    assert relation.json()["target"] == "document-metier/SMO"
-    assert relation.json()["ends"]["target"]["name"] == "Fiche SMO"
+    assert relation.json()["target"] == "document-metier/FCH"
+    assert relation.json()["ends"]["target"]["name"] == "Fiche FCH"
     for target, code in (
-        ("SMO", "relation_endpoint_ambiguous"),
+        ("FCH", "relation_endpoint_ambiguous"),
         ("document-metier/INCONNU", "relation_endpoint_unknown"),
     ):
         refused = await _create(
@@ -333,10 +333,10 @@ async def test_meme_cle_dans_deux_types(space: ApiSpace) -> None:
         assert refused.status_code == 400, refused.text
         [problem] = refused.json()["error_args"]["problems"]
         assert (problem["code"], problem["field"], problem["detail"]) == (code, "cible", target)
-    in_use = await space.client.delete(_url(space, "/document-metier/SMO"))
+    in_use = await space.client.delete(_url(space, "/document-metier/FCH"))
     assert in_use.status_code == 409 and in_use.json()["error"] == "carto_object_in_use"
-    assert (await space.client.delete(_url(space, "/application/SMO"))).status_code == 200
-    assert [o["ref"] for o in await _objects(space) if o["key"] == "SMO"] == ["document-metier/SMO"]
+    assert (await space.client.delete(_url(space, "/application/FCH"))).status_code == 200
+    assert [o["ref"] for o in await _objects(space) if o["key"] == "FCH"] == ["document-metier/FCH"]
 
 
 # --- Bug c2fd0ee1 : nombres non finis (NaN, Infinity) --------------------------------------

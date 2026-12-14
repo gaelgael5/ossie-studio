@@ -22,8 +22,8 @@ from tests.conftest import create_plain_user, login
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 PASSWORD = "motdepasse-solide"
-PARCEL = "cartographie/domaines/parcel.yaml"
-AVISAGE = "cartographie/domaines/avisage.yaml"
+LOGISTIQUE = "cartographie/domaines/logistique.yaml"
+ALERTES = "cartographie/domaines/alertes.yaml"
 
 MODEL_FILE = "cartographie/modeles/vue-client.modele.yaml"
 ELEMENTS: dict[str, str | None] = {
@@ -100,38 +100,38 @@ async def test_espace_sans_domaine(space: ApiSpace) -> None:
 async def test_creer_ranger_deplacer_sortir(space: ApiSpace) -> None:
     """Critères 1, 2, 3 : créer, ranger, changer de domaine (un seul à la fois), sortir."""
     forge_edit(space, ELEMENTS)
-    created = await _create(space, "parcel", " Parcel ", " Le cycle de vie colis. ")
+    created = await _create(space, "logistique", " Logistique ", " Le cycle de vie des commandes. ")
     assert created.status_code == 201, created.text
     assert {k: v for k, v in created.json().items() if k != "revision"} == {
-        "slug": "parcel",
-        "label": "Parcel",
-        "description": "Le cycle de vie colis.",
-        "path": PARCEL,
+        "slug": "logistique",
+        "label": "Logistique",
+        "description": "Le cycle de vie des commandes.",
+        "path": LOGISTIQUE,
         "counts": ZERO,
     }
-    assert (await _create(space, "avisage", "Avisage")).status_code == 201
+    assert (await _create(space, "alertes", "Alertes")).status_code == 201
     listed = (await space.client.get(_url(space))).json()
-    assert [d["slug"] for d in listed["domains"]] == ["avisage", "parcel"]  # par libellé
+    assert [d["slug"] for d in listed["domains"]] == ["alertes", "logistique"]  # par libellé
 
     for element in (MODEL, SEQ, PRC, DMN):
-        placed = await _place(space, element, "parcel")
+        placed = await _place(space, element, "logistique")
         assert placed.status_code == 200, placed.text
-    parcel = next(d for d in placed.json()["domains"] if d["slug"] == "parcel")
-    assert parcel["counts"] == {"carto_modele": 1, "sequence": 1, "processus": 1, "decision": 1}
-    assert set((await _domains_of_lists(space)).values()) == {"parcel"}
+    logistique = next(d for d in placed.json()["domains"] if d["slug"] == "logistique")
+    assert logistique["counts"] == {"carto_modele": 1, "sequence": 1, "processus": 1, "decision": 1}
+    assert set((await _domains_of_lists(space)).values()) == {"logistique"}
 
-    # Le modèle passe dans « Avisage » : il quitte « Parcel », dans la même écriture.
-    assert (await _place(space, MODEL, "avisage")).status_code == 200
+    # Le modèle passe dans « Alertes » : il quitte « Logistique », dans la même écriture.
+    assert (await _place(space, MODEL, "alertes")).status_code == 200
     lists = await _domains_of_lists(space)
-    assert lists["carto_modele:vue-client"] == "avisage"
-    assert lists["sequence:SEQ-COMMANDE"] == "parcel"
+    assert lists["carto_modele:vue-client"] == "alertes"
+    assert lists["sequence:SEQ-COMMANDE"] == "logistique"
 
     # Sorti de tout domaine.
     assert (await _place(space, MODEL, None)).status_code == 200
     assert (await _domains_of_lists(space))["carto_modele:vue-client"] is None
 
     # Les fichiers des éléments ne sont jamais touchés ; seuls ceux des domaines changent.
-    assert await _draft(space) == {PARCEL: "created", AVISAGE: "created"}
+    assert await _draft(space) == {LOGISTIQUE: "created", ALERTES: "created"}
     # La validation avant publication ne dit rien des fichiers de domaine (le faux modèle de
     # ce test, minimal, a ses propres erreurs : elles ne concernent que lui).
     validation = await space.client.get(f"{space.base}/draft/validation")
@@ -144,11 +144,11 @@ async def test_refus(space: ApiSpace) -> None:
     """Critère 4 : slug invalide ou pris, libellé vide ou trop long, élément introuvable,
     genre qui ne se range pas, domaine inconnu."""
     forge_edit(space, ELEMENTS)
-    assert (await _create(space, "parcel", "Parcel")).status_code == 201
-    taken = await _create(space, "parcel", "Autre")
+    assert (await _create(space, "logistique", "Logistique")).status_code == 201
+    taken = await _create(space, "logistique", "Autre")
     assert (taken.status_code, taken.json()["error"]) == (409, "carto_domain_slug_taken")
     for slug, label, code in (
-        ("Parcel Bis", "Parcel", "carto_domain_slug_invalid"),
+        ("Logistique Bis", "Logistique", "carto_domain_slug_invalid"),
         ("autre", "  ", "carto_domain_label_missing"),
         ("autre", "x" * 201, "carto_domain_label_too_long"),
     ):
@@ -156,9 +156,9 @@ async def test_refus(space: ApiSpace) -> None:
         assert (refused.status_code, refused.json()["error"]) == (422, code)
     unknown = await _place(space, MODEL, "absent")
     assert (unknown.status_code, unknown.json()["error"]) == (404, "carto_domain_not_found")
-    missing = await _place(space, {"type": "sequence", "id": "SEQ-ABSENTE"}, "parcel")
+    missing = await _place(space, {"type": "sequence", "id": "SEQ-ABSENTE"}, "logistique")
     assert (missing.status_code, missing.json()["error"]) == (422, "carto_domain_member_missing")
-    objet = await _place(space, {"type": "carto_objet", "id": "application/APP-CRM"}, "parcel")
+    objet = await _place(space, {"type": "carto_objet", "id": "application/APP-CRM"}, "logistique")
     assert (objet.status_code, objet.json()["error"]) == (422, "carto_domain_member_invalid")
     renamed = await space.client.put(_url(space, "/absent"), json={"label": "X"})
     assert (renamed.status_code, renamed.json()["error"]) == (404, "carto_domain_not_found")
@@ -168,15 +168,15 @@ async def test_renommer_et_supprimer(space: ApiSpace) -> None:
     """Critère 5 : supprimer un domaine rend ses éléments « sans domaine » sans les toucher ;
     renommer change le libellé, pas le slug."""
     forge_edit(space, ELEMENTS)
-    assert (await _create(space, "parcel", "Parcel")).status_code == 201
-    assert (await _place(space, MODEL, "parcel")).status_code == 200
-    renamed = await space.client.put(_url(space, "/parcel"), json={"label": "Colis"})
+    assert (await _create(space, "logistique", "Logistique")).status_code == 201
+    assert (await _place(space, MODEL, "logistique")).status_code == 200
+    renamed = await space.client.put(_url(space, "/logistique"), json={"label": "Commandes"})
     assert (renamed.status_code, renamed.json()["slug"], renamed.json()["label"]) == (
         200,
-        "parcel",
-        "Colis",
+        "logistique",
+        "Commandes",
     )
-    assert (await space.client.delete(_url(space, "/parcel"))).status_code == 204
+    assert (await space.client.delete(_url(space, "/logistique"))).status_code == 204
     assert (await _domains_of_lists(space))["carto_modele:vue-client"] is None
     assert MODEL_FILE not in await _draft(space)
 
@@ -188,16 +188,16 @@ async def test_fichiers_ecrits_a_la_main(space: ApiSpace) -> None:
         space,
         {
             **ELEMENTS,
-            PARCEL: (
-                "libelle: Parcel\nmembres:\n- type: carto_modele\n  id: vue-client\n"
+            LOGISTIQUE: (
+                "libelle: Logistique\nmembres:\n- type: carto_modele\n  id: vue-client\n"
                 "- type: sequence\n  id: SEQ-DISPARUE\n- type: carto_objet\n  id: application/X\n"
             ),
-            AVISAGE: "libelle: Avisage\nmembres:\n- type: carto_modele\n  id: vue-client\n",
+            ALERTES: "libelle: Alertes\nmembres:\n- type: carto_modele\n  id: vue-client\n",
             "cartographie/domaines/casse.yaml": "libelle: [non ferme\n",
         },
     )
     listed = (await space.client.get(_url(space))).json()
-    assert [d["slug"] for d in listed["domains"]] == ["avisage", "parcel"]
+    assert [d["slug"] for d in listed["domains"]] == ["alertes", "logistique"]
     codes = sorted(p["code"] for p in listed["problems"])
     assert codes == [
         "carto_domain_member_invalid",
@@ -206,18 +206,18 @@ async def test_fichiers_ecrits_a_la_main(space: ApiSpace) -> None:
         "carto_domain_unreadable",
     ]
     # Rangé deux fois : montré dans le premier par ordre de slug.
-    assert (await _domains_of_lists(space))["carto_modele:vue-client"] == "avisage"
+    assert (await _domains_of_lists(space))["carto_modele:vue-client"] == "alertes"
 
 
 async def test_le_lecteur_de_la_cartographie_ignore_les_domaines(space: ApiSpace) -> None:
     """Critère 8 : un fichier sous `cartographie/domaines/` n'est ni un type ni un objet."""
-    forge_edit(space, {**ELEMENTS, PARCEL: "libelle: Parcel\nmembres: []\n"})
+    forge_edit(space, {**ELEMENTS, LOGISTIQUE: "libelle: Logistique\nmembres: []\n"})
     types = await space.client.get(f"{space.base}/cartographie/types")
     assert types.status_code == 200, types.text
     assert "domaines" not in types.text
     objects = await space.client.get(f"{space.base}/cartographie/objets")
     assert objects.status_code == 200, objects.text
-    assert "parcel" not in objects.text
+    assert "logistique" not in objects.text
 
 
 def test_fichier_du_domaine_memes_membres_memes_octets(tmp_path: Path) -> None:
@@ -227,19 +227,19 @@ def test_fichier_du_domaine_memes_membres_memes_octets(tmp_path: Path) -> None:
         file = tmp_path / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text or "", encoding="utf-8")
-    create_domain(tmp_path, "parcel", " Parcel ", " Le cycle de vie colis. ")
-    create_domain(tmp_path, "avisage", "Avisage")
+    create_domain(tmp_path, "logistique", " Logistique ", " Le cycle de vie des commandes. ")
+    create_domain(tmp_path, "alertes", "Alertes")
     for element in (DMN, PRC, SEQ, MODEL):
-        place(tmp_path, Reference(element["type"], element["id"]), "parcel")
-    place(tmp_path, Reference("carto_modele", "vue-client"), "avisage")
-    assert (tmp_path / PARCEL).read_text(encoding="utf-8") == (
-        "libelle: Parcel\ndescription: Le cycle de vie colis.\nmembres:\n"
+        place(tmp_path, Reference(element["type"], element["id"]), "logistique")
+    place(tmp_path, Reference("carto_modele", "vue-client"), "alertes")
+    assert (tmp_path / LOGISTIQUE).read_text(encoding="utf-8") == (
+        "libelle: Logistique\ndescription: Le cycle de vie des commandes.\nmembres:\n"
         "- type: sequence\n  id: SEQ-COMMANDE\n"
         "- type: processus\n  id: PRC-PRISE-COMMANDE\n"
         "- type: decision\n  id: DMN-REMISE\n"
     )
-    assert (tmp_path / AVISAGE).read_text(encoding="utf-8") == (
-        "libelle: Avisage\nmembres:\n- type: carto_modele\n  id: vue-client\n"
+    assert (tmp_path / ALERTES).read_text(encoding="utf-8") == (
+        "libelle: Alertes\nmembres:\n- type: carto_modele\n  id: vue-client\n"
     )
 
 
@@ -273,15 +273,15 @@ async def _as(app: FastAPI, email: str, capabilities: list[str]) -> AsyncClient:
 
 async def test_droits(app: FastAPI, space: ApiSpace) -> None:
     """Critère 9 : `cartographie:read` lit ; sans `cartographie:write`, rien ne s'écrit."""
-    forge_edit(space, {**ELEMENTS, PARCEL: "libelle: Parcel\nmembres: []\n"})
+    forge_edit(space, {**ELEMENTS, LOGISTIQUE: "libelle: Logistique\nmembres: []\n"})
     reader = await _as(app, "ana@example.org", ["spaces:read", "cartographie:read"])
     try:
         assert (await reader.get(_url(space))).status_code == 200
         for call in (
             reader.post(_url(space), json={"slug": "x", "label": "X"}),
-            reader.put(_url(space, "/parcel"), json={"label": "X"}),
-            reader.delete(_url(space, "/parcel")),
-            reader.put(_url(space, "/-/rattachement"), json={**MODEL, "domain": "parcel"}),
+            reader.put(_url(space, "/logistique"), json={"label": "X"}),
+            reader.delete(_url(space, "/logistique")),
+            reader.put(_url(space, "/-/rattachement"), json={**MODEL, "domain": "logistique"}),
         ):
             assert (await call).status_code == 403
     finally:

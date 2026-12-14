@@ -215,10 +215,10 @@ def test_liens_forge() -> None:
         "https://gitlab.com/g/app/-/blob/dev/a%20b.cs"
     )
     url = forge_file_url(
-        "azure_devops", "https://dev.azure.com/org", "Pickup/Colis21", "master", "src/A.cs", 3
+        "azure_devops", "https://dev.azure.com/org", "Acme/ShopBackend", "master", "src/A.cs", 3
     )
     assert url == (
-        "https://dev.azure.com/org/Pickup/_git/Colis21?path=/src/A.cs&version=GBmaster"
+        "https://dev.azure.com/org/Acme/_git/ShopBackend?path=/src/A.cs&version=GBmaster"
         "&line=3&lineEnd=3&lineStartColumn=1&lineEndColumn=1"
     )
     assert forge_file_url("inconnue", "x", "a/b", "m", "f") is None

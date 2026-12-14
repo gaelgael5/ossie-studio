@@ -362,7 +362,7 @@ def _object_detail(
 def _inline_object(doc: dict[str, Any], content: Any) -> tuple[dict[str, Any], str] | None:
     """Schéma d'objet décrit EN LIGNE dans un corps ou une réponse (pas une
     référence nommée), et sa cardinalité : « 1 », ou « n » pour une liste
-    d'objets en ligne. Ticket c62f94e9 : sur le contrat AMS, le corps est un
+    d'objets en ligne. Ticket c62f94e9 : sur un contrat réel, le corps est un
     objet en ligne `{transactions: [Transaction]}` — sans ce repli le graphe de
     l'action n'avait rien à gauche et ses propriétés n'étaient pas consultables."""
     content = _map(content)
@@ -378,6 +378,23 @@ def _inline_object(doc: dict[str, Any], content: Any) -> tuple[dict[str, Any], s
     if isinstance(schema.get("properties"), dict) or "allOf" in schema:
         return schema, card
     return None
+
+
+def _route_attribute(op: dict[str, Any]) -> dict[str, Any]:
+    """L'attribut de route maison d'une opération d'un contrat reconstruit depuis le
+    code (ticket 59235e4e), pour la pastille de l'écran ; rien pour un autre contrat,
+    pour que la forme des opérations des contrats déposés ne change pas."""
+    name = op.get("x-ossie-route-attribute")
+    if not isinstance(name, str) or not name:
+        return {}
+    description = op.get("x-ossie-route-attribute-description")
+    return {
+        "route_attribute": {
+            "name": name,
+            "description": description if isinstance(description, str) else "",
+            "inferred": op.get("x-ossie-route-inferred") is True,
+        }
+    }
 
 
 def readable_contract(doc: dict[str, Any], schema_files: dict[str, str]) -> dict[str, Any]:
@@ -418,6 +435,7 @@ def readable_contract(doc: dict[str, Any], schema_files: dict[str, str]) -> dict
             index = len(operations)
             operations.append(
                 {
+                    **_route_attribute(op),
                     "method": method.upper(),
                     "path": str(path),
                     "summary": str(op.get("summary") or ""),

@@ -16,13 +16,13 @@ from tests.fake_idp import FakeIdP
 
 
 def test_domaines_normalises_sans_arobase_ni_doublon() -> None:
-    form = parse_login_routing("@Pickup-Services.com, pickup-services.com ;\n@pickup.fr", " Hey ")
+    form = parse_login_routing("@Example.com, example.com ;\n@example.net", " Hey ")
     assert form.errors == []
-    assert form.email_domains == ["pickup-services.com", "pickup.fr"]
+    assert form.email_domains == ["example.com", "example.net"]
     assert form.login_prompt == "Hey"
 
 
-@pytest.mark.parametrize("raw", ["pickup", "@", "pick up.com", "-x.com", "a@b.com"])
+@pytest.mark.parametrize("raw", ["acme", "@", "ex ample.com", "-x.com", "a@b.com"])
 def test_domaine_invalide_refuse(raw: str) -> None:
     assert "email_domain_invalid" in parse_login_routing(raw, "").errors
 
@@ -32,7 +32,7 @@ def test_phrase_trop_longue_refusee() -> None:
 
 
 def test_domaine_de_l_email() -> None:
-    assert email_domain(" Jean@Pickup-Services.COM ") == "pickup-services.com"
+    assert email_domain(" Jean@Example.COM ") == "example.com"
     assert email_domain("sans-arobase") == ""
 
 
@@ -68,24 +68,22 @@ async def _connector(client: AsyncClient, label: str, issuer: str, domains: str)
 async def test_creation_et_modification_des_domaines(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    cid = await _connector(
-        admin_client, "Pickup", "http://idp.test/realms/test", "@pickup-services.com"
-    )
+    cid = await _connector(admin_client, "Acme", "http://idp.test/realms/test", "@example.com")
     listed = (await admin_client.get("/api/oidc/connectors")).json()["connectors"][0]
-    assert listed["email_domains"] == ["pickup-services.com"]
-    assert listed["login_prompt"] == "Continuez avec Pickup"
+    assert listed["email_domains"] == ["example.com"]
+    assert listed["login_prompt"] == "Continuez avec Acme"
 
     response = await admin_client.put(
         f"/api/oidc/connectors/{cid}/login-routing",
-        json={"email_domains": "@pickup.fr @pickup.com", "login_prompt": ""},
+        json={"email_domains": "@example.net @acme.example", "login_prompt": ""},
     )
     assert response.status_code == 200, response.text
     assert await db_fetchval(app, "SELECT email_domains FROM oidc_connectors") == [
-        "pickup.fr",
-        "pickup.com",
+        "example.net",
+        "acme.example",
     ]
     bad = await admin_client.put(
-        f"/api/oidc/connectors/{cid}/login-routing", json={"email_domains": "pickup"}
+        f"/api/oidc/connectors/{cid}/login-routing", json={"email_domains": "acme"}
     )
     assert bad.status_code == 400
     assert bad.json()["error_args"]["fields"] == ["email_domain_invalid"]
@@ -101,7 +99,7 @@ async def test_creation_et_modification_des_domaines(
 async def test_modifier_les_domaines_exige_le_droit(
     admin_client: AsyncClient, client: AsyncClient
 ) -> None:
-    cid = await _connector(admin_client, "Pickup", "http://idp.test/realms/test", "pickup.fr")
+    cid = await _connector(admin_client, "Acme", "http://idp.test/realms/test", "example.net")
     await client.post("/api/logout")
     response = await client.put(
         f"/api/oidc/connectors/{cid}/login-routing", json={"email_domains": "x.fr"}
@@ -118,7 +116,7 @@ async def _analyze(client: AsyncClient, email: str) -> Any:
 async def test_domaine_inconnu_demande_le_mot_de_passe_meme_sans_compte(
     admin_client: AsyncClient,
 ) -> None:
-    await _connector(admin_client, "Pickup", "http://idp.test/realms/test", "pickup-services.com")
+    await _connector(admin_client, "Acme", "http://idp.test/realms/test", "example.com")
     await admin_client.post("/api/logout")
     # Compte existant ou non : même réponse, l'écran ne révèle pas qui a un compte.
     assert await _analyze(admin_client, ADMIN_EMAIL) == {"next": "password", "connectors": []}
@@ -130,13 +128,11 @@ async def test_domaine_inconnu_demande_le_mot_de_passe_meme_sans_compte(
 
 
 async def test_domaine_connu_sans_mot_de_passe_va_vers_oidc(admin_client: AsyncClient) -> None:
-    cid = await _connector(
-        admin_client, "Pickup", "http://idp.test/realms/test", "pickup-services.com"
-    )
-    body = await _analyze(admin_client, "Jean@Pickup-Services.com")
+    cid = await _connector(admin_client, "Acme", "http://idp.test/realms/test", "example.com")
+    body = await _analyze(admin_client, "Jean@Example.com")
     assert body == {
         "next": "oidc",
-        "connectors": [{"id": cid, "label": "Pickup", "prompt": "Continuez avec Pickup"}],
+        "connectors": [{"id": cid, "label": "Acme", "prompt": "Continuez avec Acme"}],
     }
 
 
@@ -145,7 +141,7 @@ async def test_domaine_connu_avec_mot_de_passe_propose_les_deux(
 ) -> None:
     # Le premier administrateur a un mot de passe local ; son domaine devient fédéré.
     domain = ADMIN_EMAIL.split("@")[1]
-    await _connector(admin_client, "Pickup", "http://idp.test/realms/test", domain)
+    await _connector(admin_client, "Globex", "http://idp.test/realms/test", domain)
     # Second connecteur sur le même domaine, posé en base : le faux IdP ne sert
     # qu'un issuer et la création interroge la découverte.
     pool = app.state.pool
@@ -153,22 +149,22 @@ async def test_domaine_connu_avec_mot_de_passe_propose_les_deux(
         await conn.execute(
             "INSERT INTO oidc_connectors (label, issuer, client_id, client_secret_slug,"
             " slug, email_domains)"
-            " VALUES ('Autre', 'http://other.test', 'c', 'oidc-pickup', 'autre', $1)",
+            " VALUES ('Autre', 'http://other.test', 'c', 'oidc-globex', 'autre', $1)",
             [domain],
         )
     body = await _analyze(admin_client, ADMIN_EMAIL)
     assert body["next"] == "password_oidc"
-    assert [c["label"] for c in body["connectors"]] == ["Autre", "Pickup"]
+    assert [c["label"] for c in body["connectors"]] == ["Autre", "Globex"]
 
 
 async def test_login_hint_transmis_au_fournisseur(admin_client: AsyncClient) -> None:
-    cid = await _connector(admin_client, "Pickup", "http://idp.test/realms/test", "pickup.fr")
+    cid = await _connector(admin_client, "Acme", "http://idp.test/realms/test", "example.net")
     start = await admin_client.get(
-        f"/auth/oidc/{cid}/login", params={"login_hint": "jean@pickup.fr", "next": "/sources"}
+        f"/auth/oidc/{cid}/login", params={"login_hint": "jean@example.net", "next": "/sources"}
     )
     assert start.status_code == 303
     query = parse_qs(urlparse(start.headers["location"]).query)
-    assert query["login_hint"] == ["jean@pickup.fr"]
+    assert query["login_hint"] == ["jean@example.net"]
 
 
 # --- Ticket 4cdd787d : un domaine, un connecteur ; liste des connecteurs sans domaine ------
@@ -196,23 +192,23 @@ async def _bare_connector(app: FastAPI, label: str, domains: list[str]) -> str:
 
 
 async def test_un_domaine_ne_va_qu_a_un_connecteur(admin_client: AsyncClient, app: FastAPI) -> None:
-    pickup = await _connector(admin_client, "Pickup", "http://idp.test/realms/test", "pickup.fr")
+    acme = await _connector(admin_client, "Acme", "http://idp.test/realms/test", "example.net")
     other = await _bare_connector(app, "Autre", [])
     refused = await admin_client.put(
         f"/api/oidc/connectors/{other}/login-routing",
-        json={"email_domains": "autre.fr @Pickup.fr", "login_prompt": ""},
+        json={"email_domains": "autre.fr @Example.net", "login_prompt": ""},
     )
     assert refused.status_code == 409
     assert refused.json()["error"] == "oidc_domain_taken"
-    assert refused.json()["error_args"] == {"domain": "pickup.fr", "connector": "Pickup"}
+    assert refused.json()["error_args"] == {"domain": "example.net", "connector": "Acme"}
     assert (
         await db_fetchval(app, "SELECT email_domains FROM oidc_connectors WHERE slug = 'autre'")
         == []
     )
     # Réenregistrer le même connecteur avec son propre domaine : pas de conflit avec lui-même.
     kept = await admin_client.put(
-        f"/api/oidc/connectors/{pickup}/login-routing",
-        json={"email_domains": "pickup.fr pickup.com", "login_prompt": ""},
+        f"/api/oidc/connectors/{acme}/login-routing",
+        json={"email_domains": "example.net acme.example", "login_prompt": ""},
     )
     assert kept.status_code == 200, kept.text
 
@@ -220,7 +216,7 @@ async def test_un_domaine_ne_va_qu_a_un_connecteur(admin_client: AsyncClient, ap
 async def test_creation_refusee_si_le_domaine_est_pris(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    await _bare_connector(app, "Autre", ["pickup.fr"])
+    await _bare_connector(app, "Autre", ["example.net"])
     await admin_client.post(
         "/api/secrets",
         json={"slug": "oidc-x", "label": "x", "category": "oidc", "value": "s3cret-value"},
@@ -228,22 +224,22 @@ async def test_creation_refusee_si_le_domaine_est_pris(
     refused = await admin_client.post(
         "/api/oidc/connectors",
         json={
-            "label": "Pickup",
+            "label": "Acme",
             "issuer": "http://idp.test/realms/test",
             "client_id": "client-x",
             "client_secret_slug": "oidc-x",
-            "email_domains": "pickup.fr",
+            "email_domains": "example.net",
         },
     )
     assert refused.status_code == 409
-    assert refused.json()["error_args"] == {"domain": "pickup.fr", "connector": "Autre"}
+    assert refused.json()["error_args"] == {"domain": "example.net", "connector": "Autre"}
     assert await db_fetchval(app, "SELECT count(*) FROM oidc_connectors") == 1
 
 
 async def test_la_liste_publique_ne_montre_que_les_connecteurs_sans_domaine(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    await _connector(admin_client, "Pickup", "http://idp.test/realms/test", "pickup.fr")
+    await _connector(admin_client, "Acme", "http://idp.test/realms/test", "example.net")
     google = await _bare_connector(app, "Google", [])
     await admin_client.post("/api/logout")
     listed = (await admin_client.get("/api/auth/connectors")).json()
@@ -254,15 +250,15 @@ async def test_la_liste_publique_ne_montre_que_les_connecteurs_sans_domaine(
     assert await _analyze(admin_client, ADMIN_EMAIL) == expected
     assert await _analyze(admin_client, "personne@inconnu.org") == expected
     # Domaine d'un connecteur : lui seul, jamais la liste.
-    body = await _analyze(admin_client, "jean@pickup.fr")
-    assert body["next"] == "oidc" and [c["label"] for c in body["connectors"]] == ["Pickup"]
+    body = await _analyze(admin_client, "jean@example.net")
+    assert body["next"] == "oidc" and [c["label"] for c in body["connectors"]] == ["Acme"]
 
 
 async def test_analyse_identique_quelle_que_soit_la_casse_saisie(admin_client: AsyncClient) -> None:
     # Ticket 75931cee : le compte (ici l'administrateur, qui a un mot de passe local) est le
     # même quelle que soit la casse ; « oidc » au lieu de « password_oidc » le lui cacherait.
     domain = ADMIN_EMAIL.split("@")[1]
-    await _connector(admin_client, "Pickup", "http://idp.test/realms/test", domain)
+    await _connector(admin_client, "Acme", "http://idp.test/realms/test", domain)
     typed = (ADMIN_EMAIL, ADMIN_EMAIL.upper(), f"  {ADMIN_EMAIL.title()} ")
     answers = [await _analyze(admin_client, email) for email in typed]
     assert answers[0]["next"] == "password_oidc"

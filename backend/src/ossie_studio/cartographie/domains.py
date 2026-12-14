@@ -12,13 +12,13 @@ Un fichier par domaine, **côté domaine**, comme un thème (`themes/format.py`)
 
 ```
 cartographie/domaines/<slug>.yaml
-libelle: Parcel
-description: Les flux du cycle de vie colis.
+libelle: Logistique
+description: Les flux du cycle de vie des commandes.
 membres:
 - type: carto_modele
-  id: ecosysteme-ams
+  id: ecosysteme-boutique
 - type: processus
-  id: PRC-ANOMALIE
+  id: PRC-INCIDENT
 ```
 
 Les membres sont des références de thème (`themes.format.Reference`) : mêmes types, mêmes

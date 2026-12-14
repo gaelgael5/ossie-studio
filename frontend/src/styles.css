@@ -2562,7 +2562,7 @@ td .raw-ref-menu {
 .curation-head-text {
   /* Base de 22rem : quand le titre et les boutons ne tiennent plus sur une
      ligne, les boutons passent dessous au lieu d'écraser le titre (vu au
-     navigateur headless : « ParcelInf… » recouvert, méta sur une colonne étroite). */
+     navigateur headless : « OrderInf… » recouvert, méta sur une colonne étroite). */
   flex: 1 1 22rem;
   min-width: 0;
 }

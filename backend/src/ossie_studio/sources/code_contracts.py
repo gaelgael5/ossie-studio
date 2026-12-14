@@ -416,6 +416,20 @@ def _scheme_name(name: str) -> str:
     return _COMPONENT_NAME.sub("_", name).strip("_") or DEFAULT_SCHEME
 
 
+def _route_attribute(mark: Any, operation: dict[str, Any]) -> None:
+    """L'attribut de route maison qui marque l'opération (ticket 59235e4e). Gael veut
+    savoir quelles opérations sont exposées à l'extérieur ; Ossie ne devine pas ce que
+    veut dire le nom de l'attribut : il le donne tel quel, avec la description de sa
+    classe, sans l'interpréter."""
+    if not isinstance(mark, dict) or not isinstance(mark.get("name"), str):
+        return
+    operation["x-ossie-route-attribute"] = mark["name"]
+    if isinstance(mark.get("description"), str) and mark["description"]:
+        operation["x-ossie-route-attribute-description"] = mark["description"]
+    if mark.get("inferred") is True:
+        operation["x-ossie-route-inferred"] = True
+
+
 def _security_scheme(name: str) -> dict[str, Any]:
     """Le schéma de sécurité déduit d'un nom (le code ne dit pas comment il
     s'authentifie) : `Basic` → http basic, un cookie → clé dans un cookie, sinon
@@ -663,6 +677,7 @@ def build_contract(
             operation["deprecated"] = True
         if isinstance(point.entry.get("area"), str):
             operation["x-ossie-area"] = point.entry["area"]
+        _route_attribute(point.entry.get("routeAttribute"), operation)
         operation["x-ossie-function"] = point.name
         source: dict[str, Any] = {"file": point.file} if point.file else {}
         if point.line:

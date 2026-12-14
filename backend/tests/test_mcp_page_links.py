@@ -42,20 +42,20 @@ def test_adresse_et_sens_inverse() -> None:
         "/cartographie/objets/application/APP%20CAISSE%2F1"
     )
     assert document_path("contrat_version", {"key": "CTR-A", "version": "v2"}) == "/contrats/CTR-A"
-    assert document_path("schema_raw", {"source": "colis 21", "name": "x"}) == (
-        "/curation?source=colis+21"
+    assert document_path("schema_raw", {"source": "shop backend", "name": "x"}) == (
+        "/curation?source=shop+backend"
     )
     assert document_path("carto_graphique", {"slug": "x"}) is None
     # La page d'un contrat montre le contrat (pas une de ses versions) ; une liste, rien.
-    assert page_document("/contrats/CTR-ESD-PUDO-TO-COLLECT") == {
+    assert page_document("/contrats/CTR-SHOP-TO-STOCK") == {
         "document_type": "contrat",
-        "identity": {"key": "CTR-ESD-PUDO-TO-COLLECT"},
+        "identity": {"key": "CTR-SHOP-TO-STOCK"},
     }
     assert page_document("/cartographie/objets/application/APP%20CAISSE%2F1?x=1") == {
         "document_type": "carto_objet",
         "identity": {"type": "application", "key": "APP CAISSE/1"},
     }
-    assert page_document("/contrats/domaines/colis-21") is None
+    assert page_document("/contrats/domaines/shop-backend") is None
     assert page_document("/governance/tags") is None
     assert page_document("/sources") is None
 
@@ -67,7 +67,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
         lecture = await conn.fetchval("SELECT id FROM agent_profiles WHERE slug = 'lecture'")
         admin_id = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
         await conn.execute(
-            "UPDATE git_spaces SET slug = 'carto-pickup' WHERE id = $1",
+            "UPDATE git_spaces SET slug = 'carto-acme' WHERE id = $1",
             uuid.UUID(api_space.space_id),
         )
     callers = {
@@ -104,22 +104,22 @@ async def test_adresse_d_un_document_pour_un_lien_a_cliquer(app: FastAPI, space:
         app,
         AGENT,
         "get_document_url",
-        {"space": "carto-pickup", "document_type": "theme", "identity": {"slug": "perimetre"}},
+        {"space": "carto-acme", "document_type": "theme", "identity": {"slug": "perimetre"}},
     )
-    assert found["path"] == "/themes/perimetre?espace=carto-pickup"
-    assert found["url"] == "https://carto.example.org/themes/perimetre?espace=carto-pickup"
+    assert found["path"] == "/themes/perimetre?espace=carto-acme"
+    assert found["url"] == "https://carto.example.org/themes/perimetre?espace=carto-acme"
     incomplete = await _refusal(
         app,
         AGENT,
         "get_document_url",
-        {"space": "carto-pickup", "document_type": "carto_objet", "identity": {"key": "APP-A"}},
+        {"space": "carto-acme", "document_type": "carto_objet", "identity": {"key": "APP-A"}},
     )
     assert (incomplete["error"], incomplete["missing"]) == ("identity_incomplete", ["type"])
     unknown = await _refusal(
         app,
         AGENT,
         "get_document_url",
-        {"space": "carto-pickup", "document_type": "carto_regles", "identity": {"slug": "x"}},
+        {"space": "carto-acme", "document_type": "carto_regles", "identity": {"slug": "x"}},
     )
     assert unknown["error"] == "document_page_unknown"
 
@@ -136,21 +136,19 @@ async def test_la_page_regardee_vient_du_dernier_message_au_compagnon(
         await db_set_page(
             conn,
             admin_id,
-            "/contrats/CTR-ESD-PUDO-TO-COLLECT",
+            "/contrats/CTR-SHOP-TO-STOCK",
             uuid.UUID(space.space_id),
-            {"type": "contrat", "key": "CTR-ESD-PUDO-TO-COLLECT"},
+            {"type": "contrat", "key": "CTR-SHOP-TO-STOCK"},
         )
     page = (await _ok(app, AGENT, "get_current_page", {}))["page"]
-    assert page["path"] == "/contrats/CTR-ESD-PUDO-TO-COLLECT"
-    assert page["url"] == (
-        "https://carto.example.org/contrats/CTR-ESD-PUDO-TO-COLLECT?espace=carto-pickup"
-    )
-    assert page["space"]["slug"] == "carto-pickup"
+    assert page["path"] == "/contrats/CTR-SHOP-TO-STOCK"
+    assert page["url"] == ("https://carto.example.org/contrats/CTR-SHOP-TO-STOCK?espace=carto-acme")
+    assert page["space"]["slug"] == "carto-acme"
     assert page["document"] == {
         "document_type": "contrat",
-        "identity": {"key": "CTR-ESD-PUDO-TO-COLLECT"},
+        "identity": {"key": "CTR-SHOP-TO-STOCK"},
     }
-    assert page["selected"] == {"type": "contrat", "key": "CTR-ESD-PUDO-TO-COLLECT"}
+    assert page["selected"] == {"type": "contrat", "key": "CTR-SHOP-TO-STOCK"}
     # Une clé d'API n'a personne derrière : pas de page regardée.
     assert (await call_tool(app, KEY, "get_current_page", {})).is_error
 
@@ -164,7 +162,7 @@ async def test_la_page_regardee_ne_revele_pas_un_espace_invisible(
     fake = FakeRuntime(app)
     app.state.companion_runtimes[GITHUB_COPILOT] = fake
     await _accept(app)
-    # Paul ne lit qu'un autre espace, par son équipe : `carto-pickup` lui est invisible.
+    # Paul ne lit qu'un autre espace, par son équipe : `carto-acme` lui est invisible.
     paul = await _ready(app, "paul@example.org", [])
     async with app.state.pool.acquire() as conn:
         paul_id = await conn.fetchval("SELECT id FROM users WHERE email = 'paul@example.org'")
@@ -207,7 +205,7 @@ async def test_la_page_regardee_ne_revele_pas_un_espace_invisible(
     assert page["path"] == "/cartographie"
     assert page["space"] is None and page["url"] == "https://carto.example.org/cartographie"
     leaked = json.dumps(page)
-    assert "carto-pickup" not in leaked and space.space_id not in leaked
+    assert "carto-acme" not in leaked and space.space_id not in leaked
 
     # Visible, il est rendu ; l'accès perdu ensuite, il ne l'est plus (contrôle à la
     # lecture, la page mémorisée porte encore l'espace).
@@ -230,8 +228,8 @@ async def test_la_page_regardee_ne_revele_pas_un_espace_invisible(
     await attach(True)
     _events(await paul.post(MESSAGES, json={"text": "et là ?", "context": context}))
     page = (await _ok(app, "paul-agent", "get_current_page", {}))["page"]
-    assert page["space"]["slug"] == "carto-pickup"
-    assert page["url"] == "https://carto.example.org/cartographie?espace=carto-pickup"
+    assert page["space"]["slug"] == "carto-acme"
+    assert page["url"] == "https://carto.example.org/cartographie?espace=carto-acme"
     await attach(False)
     page = (await _ok(app, "paul-agent", "get_current_page", {}))["page"]
     assert page["space"] is None and page["url"] == "https://carto.example.org/cartographie"

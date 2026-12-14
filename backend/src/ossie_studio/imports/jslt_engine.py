@@ -383,7 +383,7 @@ def _string(value: Any) -> str:
 
 
 def _uri(value: str) -> None:
-    # Une URI porte au moins un schéma ; « colis/42 » n'en est pas une.
+    # Une URI porte au moins un schéma ; « commande/42 » n'en est pas une.
     if not urlsplit(value).scheme:
         raise ValueError
 

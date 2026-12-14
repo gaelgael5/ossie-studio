@@ -14,7 +14,7 @@ it('clé invalide et valeur refusée : expliquées, avec la valeur en cause', ()
         lines: 2,
         errors: 2,
         error_details: [
-          { where: 'ligne 3', code: 'object_key_invalid', message: 'smo', path: null, expected: null, field: '' },
+          { where: 'ligne 3', code: 'object_key_invalid', message: 'fch', path: null, expected: null, field: '' },
           {
             where: 'ligne 15',
             code: 'property_invalid',
@@ -28,7 +28,7 @@ it('clé invalide et valeur refusée : expliquées, avec la valeur en cause', ()
     />,
   )
   expect(screen.getByText(/ligne 3/).closest('li')).toHaveTextContent(
-    'ligne 3 — clé invalide : majuscules, chiffres et tirets simples (ex. SMO, APP-01) : smo',
+    'ligne 3 — clé invalide : majuscules, chiffres et tirets simples (ex. FCH, APP-01) : fch',
   )
   expect(screen.getByText(/ligne 15/).closest('li')).toHaveTextContent(
     "ligne 15 — valeur refusée par le type de la propriété (application_phare) : 'true' is not of type 'boolean'",
@@ -77,12 +77,12 @@ describe('erreurs regroupées par cause et par valeur (ticket 6a8b5e78)', () => 
     lines: 807,
     errors: 802,
     error_details: [
-      { where: 'ligne 3', code: 'carto_object_invalid', message: message.replace('…', 'PUDO-MESSENGER'), path: null, expected: null, field: '$.cible', value: 'PUDO-MESSENGER' },
-      { where: 'ligne 3', code: 'carto_object_invalid', message: 'La source AMS-PUDO…', path: null, expected: null, field: '$.source', value: 'AMS-PUDO' },
+      { where: 'ligne 3', code: 'carto_object_invalid', message: message.replace('…', 'NOTIF-CLIENT'), path: null, expected: null, field: '$.cible', value: 'NOTIF-CLIENT' },
+      { where: 'ligne 3', code: 'carto_object_invalid', message: 'La source MAGASIN…', path: null, expected: null, field: '$.source', value: 'MAGASIN' },
     ],
     error_groups: [
-      { code: 'carto_object_invalid', field: '$.cible', message, lines: 640, count: 640, distinct: 38, values: [{ value: 'PUDO-MESSENGER', count: 24, where: 'ligne 3' }, { value: 'AMS-PUDO', count: 19, where: 'ligne 4' }] },
-      { code: 'carto_object_invalid', field: '$.source', message: "La source … n'existe ni dans l'espace", lines: 12, count: 12, distinct: 1, values: [{ value: 'AMS-PUDO', count: 12, where: 'ligne 3' }] },
+      { code: 'carto_object_invalid', field: '$.cible', message, lines: 640, count: 640, distinct: 38, values: [{ value: 'NOTIF-CLIENT', count: 24, where: 'ligne 3' }, { value: 'MAGASIN', count: 19, where: 'ligne 4' }] },
+      { code: 'carto_object_invalid', field: '$.source', message: "La source … n'existe ni dans l'espace", lines: 12, count: 12, distinct: 1, values: [{ value: 'MAGASIN', count: 12, where: 'ligne 3' }] },
     ],
   }
 
@@ -92,7 +92,7 @@ describe('erreurs regroupées par cause et par valeur (ticket 6a8b5e78)', () => 
     const [first, second] = within(groups).getAllByRole('region')
     expect(first).toHaveTextContent(message)
     expect(first).toHaveTextContent('cible · 640 lignes · 38 valeurs distinctes')
-    expect(first).toHaveTextContent('PUDO-MESSENGER ×24')
+    expect(first).toHaveTextContent('NOTIF-CLIENT ×24')
     expect(first).toHaveTextContent('et 36 autre(s)')
     expect(second).toHaveTextContent('source · 12 lignes · 1 valeur distincte')
     expect(screen.queryByRole('list', { name: 'Erreurs du template' })).not.toBeInTheDocument()
@@ -113,11 +113,11 @@ describe('diagnostic d’ensemble des extrémités introuvables (ticket 94ad0499
           diagnosis: {
             field: 'cible',
             lines: 640,
-            produced: ['PUDO-MESSENGER', 'AMS-PUDO'],
-            existing: [{ type: 'application', title: 'Application', count: 120, keys: ['APP-AMS-PUDO', 'APP-PUDO-MESSENGER'] }],
+            produced: ['NOTIF-CLIENT', 'MAGASIN'],
+            existing: [{ type: 'application', title: 'Application', count: 120, keys: ['APP-MAGASIN', 'APP-NOTIF-CLIENT'] }],
             near: [
-              { value: 'PUDO-MESSENGER', match: 'application/APP-PUDO-MESSENGER', how: 'prefix', part: 'APP-' },
-              { value: 'AMS-PUDO', match: 'application/APP-AMS-PUDO', how: 'prefix', part: 'APP-' },
+              { value: 'NOTIF-CLIENT', match: 'application/APP-NOTIF-CLIENT', how: 'prefix', part: 'APP-' },
+              { value: 'MAGASIN', match: 'application/APP-MAGASIN', how: 'prefix', part: 'APP-' },
             ],
             common: { how: 'prefix', count: 2, of: 2, part: 'APP-' },
           },
@@ -127,8 +127,8 @@ describe('diagnostic d’ensemble des extrémités introuvables (ticket 94ad0499
     const box = screen.getByRole('region', { name: 'Diagnostic' })
     expect(box).toHaveTextContent('Diagnostic — cible introuvable sur 640 lignes')
     expect(box).toHaveTextContent('Les clés existantes ont le préfixe « APP- » en plus (2 rapprochements sur 2).')
-    expect(box).toHaveTextContent('Application (120) : APP-AMS-PUDO, APP-PUDO-MESSENGER')
-    expect(within(box).getByRole('list', { name: 'Rapprochements' })).toHaveTextContent('PUDO-MESSENGER → application/APP-PUDO-MESSENGER (préfixe « APP- » en plus)')
+    expect(box).toHaveTextContent('Application (120) : APP-MAGASIN, APP-NOTIF-CLIENT')
+    expect(within(box).getByRole('list', { name: 'Rapprochements' })).toHaveTextContent('NOTIF-CLIENT → application/APP-NOTIF-CLIENT (préfixe « APP- » en plus)')
   })
 })
 
@@ -184,7 +184,7 @@ describe('notes de lecture du fichier (ticket a05d54fb)', () => {
 // remplacée ; l'essai la compte à part, « pour que la personne les voie avant d'importer ».
 describe('relations remplacées (ticket 91d9830f)', () => {
   const inUse =
-    'CR2-3752 : cible actuelle application/SAGE, le fichier donne application/CRM ; dessinée dans le modèle Paiements. Relation encore utilisée : elle n’est pas remplacée.'
+    'FLX-3752 : cible actuelle application/SAGE, le fichier donne application/CRM ; dessinée dans le modèle Paiements. Relation encore utilisée : elle n’est pas remplacée.'
   const report: ImportTrial = {
     ok: false,
     partial: true,
@@ -196,14 +196,14 @@ describe('relations remplacées (ticket 91d9830f)', () => {
     unchanged: 0,
     errors: 1,
     error_details: [
-      { where: 'ligne 3', code: 'import_relation_ends_in_use', message: inUse, path: null, expected: null, field: 'cible', key: 'CR2-3752' },
+      { where: 'ligne 3', code: 'import_relation_ends_in_use', message: inUse, path: null, expected: null, field: 'cible', key: 'FLX-3752' },
     ],
     error_groups: [
       { code: 'import_relation_ends_in_use', field: 'cible', message: inUse, lines: 1, count: 1, distinct: 1, values: [{ value: 'CRM', count: 1, where: 'ligne 3' }] },
     ],
     differences: [
-      { key: 'CR2-3751', kind: 'replaced', where: 'ligne 2', changes: [{ property: 'cible', before: 'application/SAGE', after: 'application/CRM' }] },
-      { key: 'CR2-3754', kind: 'modified', where: 'ligne 4', changes: [{ property: 'nom', before: 'A', after: 'B' }] },
+      { key: 'FLX-3751', kind: 'replaced', where: 'ligne 2', changes: [{ property: 'cible', before: 'application/SAGE', after: 'application/CRM' }] },
+      { key: 'FLX-3754', kind: 'modified', where: 'ligne 4', changes: [{ property: 'nom', before: 'A', after: 'B' }] },
     ],
   }
 
@@ -216,7 +216,7 @@ describe('relations remplacées (ticket 91d9830f)', () => {
     expect(screen.getByText('1 modifiée(s)')).toBeInTheDocument()
     const differences = screen.getByRole('list', { name: 'Différences avec les valeurs actuelles' })
     const [replaced, modified] = within(differences).getAllByRole('listitem')
-    expect(replaced).toHaveTextContent('CR2-3751 (ligne 2) — remplacée cible : application/SAGE → application/CRM')
+    expect(replaced).toHaveTextContent('FLX-3751 (ligne 2) — remplacée cible : application/SAGE → application/CRM')
     expect(modified).not.toHaveTextContent('remplacée')
   })
 

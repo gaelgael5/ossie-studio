@@ -511,7 +511,7 @@ async def test_apercu_et_arbre_par_l_api(
     assert preview.status_code == 200, preview.text
     fiche = preview.json()["fiche"]
     # Le chemin seul, même avec une adresse publique réglée (Gael, 11/12/2026 : « on enlève
-    # le host et pas besoin de préciser que c'est la carto-pickup »).
+    # le host et pas besoin de préciser que c'est [l'espace de cartographie] »).
     assert "[Paiement](/cartographie/objets/application/PAIEMENT)" in fiche
     assert BASE not in fiche and "espace=" not in fiche and slug not in fiche
     assert preview.json()["tokens"] == estimate_tokens(fiche)

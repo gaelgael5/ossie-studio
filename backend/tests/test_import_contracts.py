@@ -325,21 +325,21 @@ def test_refus_avant_toute_ecriture(tmp_path: Path) -> None:
 
 
 def test_remplacer_une_version(tmp_path: Path) -> None:
-    create_contract(tmp_path, "CTR-COLIS", "Colis", "v1", "schema.graphql", _SDL.encode())
+    create_contract(tmp_path, "CTR-ARTICLES", "Articles", "v1", "schema.graphql", _SDL.encode())
     with pytest.raises(ContractError) as taken:
         deposit_version(
-            tmp_path, "CTR-COLIS", "v1", "s.graphql", _SDL.encode(), replace_existing=False
+            tmp_path, "CTR-ARTICLES", "v1", "s.graphql", _SDL.encode(), replace_existing=False
         )
     assert taken.value.code == "contract_version_taken"
     intro = json.dumps(_INTROSPECTION).encode()
     updated, replaced = deposit_version(
-        tmp_path, "CTR-COLIS", "v1", "schema.json", intro, replace_existing=True
+        tmp_path, "CTR-ARTICLES", "v1", "schema.json", intro, replace_existing=True
     )
     assert replaced and [v.file for v in updated.versions] == ["versions/v1.json"]
-    assert not (tmp_path / "contrats-imports/ctr-colis/versions/v1.graphql").exists()
+    assert not (tmp_path / "contrats-imports/ctr-articles/versions/v1.graphql").exists()
     with pytest.raises(ContractError) as mismatch:
         deposit_version(
-            tmp_path, "CTR-COLIS", "v2", "api.yaml", OPENAPI.encode(), replace_existing=False
+            tmp_path, "CTR-ARTICLES", "v2", "api.yaml", OPENAPI.encode(), replace_existing=False
         )
     assert (mismatch.value.code, mismatch.value.detail) == (
         "contract_version_format_mismatch",
@@ -349,17 +349,17 @@ def test_remplacer_une_version(tmp_path: Path) -> None:
 
 def test_manifeste_modifie_a_la_main_ne_fait_rien_lire_ailleurs(tmp_path: Path) -> None:
     """Un fichier de version qui sort de versions/ n'est ni disponible ni téléchargeable."""
-    create_contract(tmp_path, "CTR-COLIS", "Colis", "v1", "schema.graphql", _SDL.encode())
-    contract = read_contract(tmp_path, "CTR-COLIS")
+    create_contract(tmp_path, "CTR-ARTICLES", "Articles", "v1", "schema.graphql", _SDL.encode())
+    contract = read_contract(tmp_path, "CTR-ARTICLES")
     assert contract is not None
     [version] = contract.versions
     assert version_content_path(tmp_path, contract, version) == (
-        "contrats-imports/ctr-colis/versions/v1.graphql"
+        "contrats-imports/ctr-articles/versions/v1.graphql"
     )
-    manifest = tmp_path / manifest_path("CTR-COLIS")
+    manifest = tmp_path / manifest_path("CTR-ARTICLES")
     manifest.write_text(manifest.read_text().replace("versions/v1.graphql", "../../secret.graphql"))
     (tmp_path / "secret.graphql").write_text(_SDL)
-    tampered = read_contract(tmp_path, "CTR-COLIS")
+    tampered = read_contract(tmp_path, "CTR-ARTICLES")
     assert tampered is not None
     assert version_content_path(tmp_path, tampered, tampered.versions[0]) is None
 

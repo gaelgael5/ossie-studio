@@ -70,7 +70,7 @@ describe('Domaine — télécharger le document Ossie (ticket 02705240)', () => 
   })
 
   it('seulement des datasets virtuels : le document virtuel, sous essai.virtuel.ossie.yaml', async () => {
-    const { calls } = setup(domainWith([{ name: 'Colis', consultable: false }]))
+    const { calls } = setup(domainWith([{ name: 'Articles', consultable: false }]))
     expect(screen.queryByRole('combobox')).toBeNull()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Télécharger le document Ossie' }))
     await waitFor(() => expect(downloadBlob).toHaveBeenCalledTimes(1))
@@ -82,7 +82,7 @@ describe('Domaine — télécharger le document Ossie (ticket 02705240)', () => 
     const { calls } = setup(
       domainWith([
         { name: 'Commandes', consultable: true },
-        { name: 'Colis', consultable: false },
+        { name: 'Articles', consultable: false },
       ]),
     )
     const choice = screen.getByRole('combobox', { name: 'Document Ossie à télécharger' })

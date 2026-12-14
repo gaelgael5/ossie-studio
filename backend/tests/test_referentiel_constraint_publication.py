@@ -8,7 +8,7 @@ signalé, « par contre la publication ne passe pas à cause des incohérences �
 référentiel visé par un autre est refusé tant que la contrainte existe.
 
 Jeux d'essai discriminants : la valeur absente n'est pas au premier rang (C01 >
-Contracts[1]), le client qui utilise « Swap » n'est pas celui qui porte l'autre
+Contracts[1]), le client qui utilise « Suite » n'est pas celui qui porte l'autre
 contrat, et un référentiel qui se vise lui-même (Équipes > parent) est cohérent."""
 
 from __future__ import annotations
@@ -41,12 +41,12 @@ PRESTATIONS: dict[str, Any] = {
     "properties": {"code": {"type": "string"}, "label": {"type": "string"}},
 }
 PRESTATIONS_VALUES = [
-    {"code": "Delivery", "label": "Livraison"},
-    {"code": "Dropoff", "label": "Dépôt"},
-    {"code": "Shop2Shop", "label": "Shop to shop"},
-    {"code": "Swap", "label": "Swap"},
+    {"code": "Daily", "label": "Libre"},
+    {"code": "Dual", "label": "Découverte"},
+    {"code": "Solo", "label": "Standard"},
+    {"code": "Suite", "label": "Suite"},
 ]
-WITHOUT_SWAP = [v for v in PRESTATIONS_VALUES if v["code"] != "Swap"]
+WITHOUT_SUITE = [v for v in PRESTATIONS_VALUES if v["code"] != "Suite"]
 
 
 def _clients(target: str = "prestations") -> dict[str, Any]:
@@ -72,17 +72,17 @@ def _clients(target: str = "prestations") -> dict[str, Any]:
 
 
 CLIENTS = _clients()
-# Cohérent : chaque Type est une prestation ; « Swap » n'est utilisé que par C02.
+# Cohérent : chaque Type est une prestation ; « Suite » n'est utilisé que par C02.
 CLIENTS_VALUES = [
     {
         "code": "C01",
-        "Contracts": [{"Ref": "A", "Type": "Delivery"}, {"Ref": "B", "Type": "Dropoff"}],
+        "Contracts": [{"Ref": "A", "Type": "Daily"}, {"Ref": "B", "Type": "Dual"}],
     },
-    {"code": "C02", "Contracts": [{"Ref": "X", "Type": "Swap"}]},
+    {"code": "C02", "Contracts": [{"Ref": "X", "Type": "Suite"}]},
 ]
-# Modifié à la main (critère 1) : « Express » au rang 1 de C01.
-WITH_EXPRESS = copy.deepcopy(CLIENTS_VALUES)
-WITH_EXPRESS[0]["Contracts"][1]["Type"] = "Express"
+# Modifié à la main (critère 1) : « Extra » au rang 1 de C01.
+WITH_EXTRA = copy.deepcopy(CLIENTS_VALUES)
+WITH_EXTRA[0]["Contracts"][1]["Type"] = "Extra"
 EQUIPES: dict[str, Any] = {
     "title": "Équipes",
     "type": "object",
@@ -147,15 +147,15 @@ def test_valeurs_coherentes_aucun_probleme(tmp_path: Path) -> None:
 
 
 def test_valeur_absente_bloque_et_nomme_valeur_chemin_referentiel(tmp_path: Path) -> None:
-    """Critère 1 : un fichier de Clients modifié à la main avec un Type `Express`."""
-    assert _found(_view(tmp_path, _files(clients=WITH_EXPRESS))) == [
+    """Critère 1 : un fichier de Clients modifié à la main avec un Type `Extra`."""
+    assert _found(_view(tmp_path, _files(clients=WITH_EXTRA))) == [
         (
             CLIENTS_VALUES_PATH,
             "error",
             "value_referentiel_absent",
             {
                 "where": f"Clients{S}C01{S}Contracts[1]{S}Type",
-                "value": "Express",
+                "value": "Extra",
                 "target": "Prestations",
             },
         )
@@ -163,16 +163,16 @@ def test_valeur_absente_bloque_et_nomme_valeur_chemin_referentiel(tmp_path: Path
 
 
 def test_valeur_supprimee_du_vise_bloque_sur_ce_qui_l_utilise(tmp_path: Path) -> None:
-    """Critère 2 : « Swap » retiré de Prestations ; le problème tombe sur Clients (C02),
+    """Critère 2 : « Suite » retiré de Prestations ; le problème tombe sur Clients (C02),
     pas sur Prestations."""
-    assert _found(_view(tmp_path, _files(prestations=WITHOUT_SWAP))) == [
+    assert _found(_view(tmp_path, _files(prestations=WITHOUT_SUITE))) == [
         (
             CLIENTS_VALUES_PATH,
             "error",
             "value_referentiel_absent",
             {
                 "where": f"Clients{S}C02{S}Contracts[0]{S}Type",
-                "value": "Swap",
+                "value": "Suite",
                 "target": "Prestations",
             },
         )
@@ -196,7 +196,7 @@ def test_modele_qui_vise_un_absent_ou_un_compose_bloque_sur_le_modele(
 ) -> None:
     """Critère 5 : bloquant sur le modèle ; les valeurs, elles, ne sont pas vérifiées
     contre un référentiel qui ne peut pas être visé (un seul problème)."""
-    files = _files(clients=WITH_EXPRESS, clients_model=_clients(target))
+    files = _files(clients=WITH_EXTRA, clients_model=_clients(target))
     assert _found(_view(tmp_path, files)) == [
         (
             CLIENTS_MODEL_PATH,
@@ -242,7 +242,7 @@ def test_cle_du_vise_lue_sans_relire_son_fichier(
 ) -> None:
     """Condition d'arrêt du ticket : chaque référentiel est lu une fois par la règle, et
     les contraintes se vérifient contre ces lectures, jamais en relisant le fichier visé."""
-    root = _view(tmp_path, _files(prestations=WITHOUT_SWAP))
+    root = _view(tmp_path, _files(prestations=WITHOUT_SUITE))
     reads: list[str] = []
     real = rules_module.read_referentiel
 
@@ -308,10 +308,10 @@ async def _save(space: ApiSpace, name: str, values: list[Any]) -> None:
 
 
 async def test_fichier_modifie_a_la_main_publication_refusee(space: ApiSpace) -> None:
-    """Critère 1, de bout en bout : le fichier de Clients vient de Git avec `Express` ; la
+    """Critère 1, de bout en bout : le fichier de Clients vient de Git avec `Extra` ; la
     personne modifie autre chose, la publication est refusée."""
-    forge_edit(space, {CLIENTS_VALUES_PATH: json.dumps(WITH_EXPRESS)})
-    await _save(space, "prestations", [*PRESTATIONS_VALUES, {"code": "Pickup"}])
+    forge_edit(space, {CLIENTS_VALUES_PATH: json.dumps(WITH_EXTRA)})
+    await _save(space, "prestations", [*PRESTATIONS_VALUES, {"code": "Plus"}])
     [entry] = await _entries(space)
     assert (entry["path"], entry["level"], entry["blocking"]) == (
         CLIENTS_VALUES_PATH,
@@ -322,7 +322,7 @@ async def test_fichier_modifie_a_la_main_publication_refusee(space: ApiSpace) ->
         "value_referentiel_absent",
         {
             "where": f"Clients{S}C01{S}Contracts[1]{S}Type",
-            "value": "Express",
+            "value": "Extra",
             "target": "Prestations",
         },
     )
@@ -335,10 +335,10 @@ async def test_fichier_modifie_a_la_main_publication_refusee(space: ApiSpace) ->
 async def test_supprimer_une_valeur_utilisee_puis_corriger_dans_le_meme_brouillon(
     space: ApiSpace,
 ) -> None:
-    """Critères 2, 3 et 6 : la suppression de « Swap » passe, C02 est signalé à l'écran et
+    """Critères 2, 3 et 6 : la suppression de « Suite » passe, C02 est signalé à l'écran et
     bloque la publication ; corrigé dans le même brouillon, la publication passe."""
     assert await _entries(space) == []  # critère 6 : cohérent au départ
-    await _save(space, "prestations", WITHOUT_SWAP)
+    await _save(space, "prestations", WITHOUT_SUITE)
     checked = await space.client.post(
         _url(space, "/clients/valeurs/verification"), json={"values": CLIENTS_VALUES}
     )
@@ -346,7 +346,7 @@ async def test_supprimer_une_valeur_utilisee_puis_corriger_dans_le_meme_brouillo
         {
             "path": f"C02{S}Contracts[0]{S}Type",
             "code": "value_referentiel_absent",
-            "detail": "Prestations : Swap",
+            "detail": "Prestations : Suite",
             "index": 1,
             "field": f"Contracts[0]{S}Type",
         }
@@ -355,19 +355,19 @@ async def test_supprimer_une_valeur_utilisee_puis_corriger_dans_le_meme_brouillo
     assert (entry["path"], entry["blocking"], entry["args"]["value"]) == (
         CLIENTS_VALUES_PATH,
         True,
-        "Swap",
+        "Suite",
     )
     refused = await _publish(space)
     assert refused.status_code == 409, refused.text
     fixed = copy.deepcopy(CLIENTS_VALUES)
-    fixed[1]["Contracts"][0]["Type"] = "Shop2Shop"
+    fixed[1]["Contracts"][0]["Type"] = "Solo"
     await _save(space, "clients", fixed)
     assert await _entries(space) == []
     assert "validation_errors" not in await _reasons(space)
     published = await _publish(space)
     assert published.status_code == 200, published.text
-    assert "Swap" not in (forge_read(space, PRESTATIONS_VALUES_PATH) or "")
-    assert "Shop2Shop" in (forge_read(space, CLIENTS_VALUES_PATH) or "")
+    assert "Suite" not in (forge_read(space, PRESTATIONS_VALUES_PATH) or "")
+    assert "Solo" in (forge_read(space, CLIENTS_VALUES_PATH) or "")
 
 
 async def test_modele_venu_de_git_qui_vise_un_absent_bloque(space: ApiSpace) -> None:

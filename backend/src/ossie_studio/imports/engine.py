@@ -324,7 +324,7 @@ def detect_encoding(raw: bytes) -> str:
     son BOM, UTF-8 s'il se décode ainsi, sinon cp1252.
 
     cp1252 en dernier recours, et non latin-1 : c'est ce qu'écrit Excel sous
-    Windows en Europe de l'Ouest (Gael, fichier `carriers`), et il décode aussi
+    Windows en Europe de l'Ouest (Gael, fichier `fournisseurs`), et il décode aussi
     les guillemets typographiques et l'euro que latin-1 lirait de travers."""
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         return "utf-16"

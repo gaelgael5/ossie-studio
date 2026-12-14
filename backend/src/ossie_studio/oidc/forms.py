@@ -44,7 +44,7 @@ def _is_http_url(value: str) -> bool:
     return parsed.scheme in ("http", "https") and bool(parsed.netloc)
 
 
-# Un domaine d'email : au moins deux étiquettes (« pickup-services.com »). On ne
+# Un domaine d'email : au moins deux étiquettes (« example.com »). On ne
 # cherche pas l'exhaustivité RFC — juste refuser une saisie qui ne pourra jamais
 # correspondre à la partie droite d'une adresse.
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -60,7 +60,7 @@ class LoginRoutingForm:
 
 
 def parse_login_routing(email_domains: str, login_prompt: str) -> LoginRoutingForm:
-    """Domaines saisis tels que l'administrateur les écrit (« @pickup-services.com »,
+    """Domaines saisis tels que l'administrateur les écrit (« @example.com »,
     séparés par des virgules ou des espaces) → liste normalisée sans « @ », en
     minuscules et sans doublon ; codes d'erreur sinon."""
     errors: list[str] = []

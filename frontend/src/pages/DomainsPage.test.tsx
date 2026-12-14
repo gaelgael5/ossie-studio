@@ -11,7 +11,7 @@ const BASE = '/api/spaces/s1/branches/b1/domains'
 const DETAIL = {
   name: 'expedition',
   label: 'Expédition',
-  description: 'Colis',
+  description: 'Commandes',
   consultable: 0,
   virtual: 2,
   assets: [],
@@ -68,7 +68,7 @@ function setup(
           status = 409
           body = {
             error: 'dataset_change_impacts',
-            error_args: { impacts: options.impacts ?? [{ kind: 'relationship', name: 'sac_tarif', effect: 'follows' }] },
+            error_args: { impacts: options.impacts ?? [{ kind: 'relationship', name: 'panier_tarif', effect: 'follows' }] },
           }
         } else body = { dataset: { ...MANUAL, ...sent }, impacts: [] }
       } else if (path.endsWith('/curation-assets/referentiels')) {
@@ -139,13 +139,13 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     expect(await screen.findByText(/Aucun domaine/)).toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '+ Nouveau domaine' }))
-    await user.type(screen.getByLabelText('Libellé'), 'Point relais PUDO')
-    expect(screen.getByLabelText('Slug')).toHaveValue('point-relais-pudo')
+    await user.type(screen.getByLabelText('Libellé'), 'Retrait en magasin DRIVE')
+    expect(screen.getByLabelText('Slug')).toHaveValue('retrait-en-magasin-drive')
     await user.click(screen.getByRole('button', { name: 'Créer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!)).toEqual({
-      name: 'point-relais-pudo',
-      label: 'Point relais PUDO',
+      name: 'retrait-en-magasin-drive',
+      label: 'Retrait en magasin DRIVE',
       description: '',
     })
     await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
@@ -156,7 +156,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
   it('toute la ligne de la liste ouvre le domaine', async () => {
     setup('/domaines', [{ ...DETAIL, datasets: undefined }])
     const user = userEvent.setup()
-    await user.click(await screen.findByText('Colis'))
+    await user.click(await screen.findByText('Commandes'))
     expect((await screen.findAllByText('Order')).length).toBeGreaterThan(0)
   })
 
@@ -169,15 +169,15 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     expect(screen.getByText('expedition', { selector: 'code' })).toBeInTheDocument()
     const label = screen.getByLabelText('Libellé')
     await user.clear(label)
-    await user.type(label, 'Pudo au colis')
+    await user.type(label, 'Vente à l’article')
     const desc = screen.getByLabelText('Description')
     await user.clear(desc)
-    await user.type(desc, 'Vue par le colis')
+    await user.type(desc, 'Vue par l’article')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'PATCH')!.body!)).toEqual({
-      label: 'Pudo au colis',
-      description: 'Vue par le colis',
+      label: 'Vente à l’article',
+      description: 'Vue par l’article',
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
@@ -457,7 +457,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     await user.clear(name)
     await user.type(name, 'ident')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    expect(await screen.findByText('Relation « sac_tarif » : suit le renommage')).toBeInTheDocument()
+    expect(await screen.findByText('Relation « panier_tarif » : suit le renommage')).toBeInTheDocument()
     // Un seul bouton de confirmation : celui de la fenêtre (Gael, 06/12/2026).
     expect(screen.queryByRole('button', { name: 'Enregistrer quand même' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: "Confirmer l'enregistrement" }))

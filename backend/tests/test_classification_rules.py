@@ -394,27 +394,27 @@ RGPD = Scheme(
 @pytest.mark.parametrize(
     ("name", "kind", "classified"),
     [
-        ("ReceiverEmail", "string", True),
+        ("ContactEmail", "string", True),
         ("EmailSent", "boolean", False),
-        ("SHIPTO_MAIL", "string", True),
-        ("ReceiverPhone1", "string", True),
-        ("MOBILEAPP_USER", "string", False),
+        ("BILLTO_MAIL", "string", True),
+        ("ContactPhone2", "string", True),
+        ("MOBILEPORTAL_USER", "string", False),
         ("FirstName", "string", True),
         ("Name", "string", False),
         ("ZipCode", "string", True),
-        ("CarrierPudoZipCode", "string", False),
-        ("SiteInternationalId", "string", False),
+        ("StoreAreaZipCode", "string", False),
+        ("StoreInternationalId", "string", False),
         ("IdCardNumber", "string", True),
         ("HasGeographicCoordinates", "boolean", False),
-        ("disabilityAccess", "boolean", False),
+        ("disabilityFriendly", "boolean", False),
         ("TokenUsername", "string", False),
         ("login", "string", True),
     ],
 )
-def test_jeu_rgpd_sur_les_noms_de_colis_21(
+def test_jeu_rgpd_sur_les_noms_d_une_source_reelle(
     tmp_path: Path, name: str, kind: str, classified: bool
 ) -> None:
-    """Noms relevés sur colis 21, dont les faux positifs écartés au réglage."""
+    """Noms relevés sur une source réelle, dont les faux positifs écartés au réglage."""
     from ossie_studio.governance.builtin_classification_rules import (
         builtin_classification_rules,
     )

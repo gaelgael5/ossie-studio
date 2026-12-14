@@ -244,7 +244,7 @@ def is_excluded(rel: str, exclusions: list[str] | None) -> bool:
     - une exclusion **sans** `/` est un nom de dossier, exclu où qu'il soit
       (`tests`, `node_modules`) ;
     - une exclusion **avec** `/` est un chemin depuis la racine du dépôt,
-      exclu avec tout ce qu'il contient (`src/Pssa.Colis21.Tests`) ;
+      exclu avec tout ce qu'il contient (`src/Acme.ShopBackend.Tests`) ;
     - une exclusion avec `*` est un motif sur le chemin (`**/test/**`).
 
     Les défauts (`node_modules`, `vendor`, `.git`) s'appliquent toujours : une

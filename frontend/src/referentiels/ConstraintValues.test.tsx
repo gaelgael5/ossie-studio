@@ -7,8 +7,8 @@ import { ValuesTab } from './ValuesTab'
 import type { RefModel } from './modelRules'
 
 // Ticket f3363062 : la saisie d'un champ contraint par un autre référentiel. Le cas de
-// Gael : Clients › Contracts › Type, contraint par Prestations (label ≠ clé : « Livraison »
-// pour `Delivery`). `Express` a été enregistré avant de disparaître de Prestations.
+// Gael : Clients › Contracts › Type, contraint par Prestations (label ≠ clé : « Libre »
+// pour `Daily`). `Extra` a été enregistré avant de disparaître de Prestations.
 
 const MODEL: RefModel = {
   title: 'Clients',
@@ -25,8 +25,8 @@ const MODEL: RefModel = {
   },
 }
 const VALUES = [
-  { code: 'C01', principale: 'Dropoff', Contracts: [{ Ref: 'A', Type: 'Delivery' }, { Ref: 'B', Type: 'Express' }] },
-  { code: 'C02', principale: 'Swap', Contracts: [] },
+  { code: 'C01', principale: 'Dual', Contracts: [{ Ref: 'A', Type: 'Daily' }, { Ref: 'B', Type: 'Extra' }] },
+  { code: 'C02', principale: 'Suite', Contracts: [] },
 ]
 const CHOICES = {
   prestations: {
@@ -34,10 +34,10 @@ const CHOICES = {
     labelled: true,
     error: null,
     items: [
-      { key: 'Delivery', label: 'Livraison' },
-      { key: 'Dropoff', label: 'Dépôt' },
-      { key: 'Shop2Shop', label: 'Shop to shop' },
-      { key: 'Swap', label: 'Swap' },
+      { key: 'Daily', label: 'Libre' },
+      { key: 'Dual', label: 'Découverte' },
+      { key: 'Solo', label: 'Standard' },
+      { key: 'Suite', label: 'Suite' },
     ],
   },
 }
@@ -45,7 +45,7 @@ type Problem = { path: string; code: string; detail: string; index: number; fiel
 const KEPT: Problem = {
   path: 'C01 › Contracts[1] › Type',
   code: 'value_referentiel_absent',
-  detail: 'Prestations : Express',
+  detail: 'Prestations : Extra',
   index: 0,
   field: 'Contracts[1] › Type',
 }
@@ -85,11 +85,11 @@ afterEach(() => vi.unstubAllGlobals())
 describe('Valeurs : champ contraint par un autre référentiel (ticket f3363062)', () => {
   it('la colonne d’un champ contraint montre le label, pas la clé', async () => {
     setup(() => ({ problems: [], warnings: [] }))
-    expect(await screen.findByText('Dépôt')).toBeInTheDocument()
-    expect(screen.queryByText('Dropoff')).not.toBeInTheDocument()
+    expect(await screen.findByText('Découverte')).toBeInTheDocument()
+    expect(screen.queryByText('Dual')).not.toBeInTheDocument()
   })
 
-  it('choisir « Livraison » dans un contrat enregistre Delivery (critère 2)', async () => {
+  it('choisir « Libre » dans un contrat enregistre Daily (critère 2)', async () => {
     const calls = setup(() => ({ problems: [], warnings: [KEPT] }))
     const user = userEvent.setup()
     await user.click(await screen.findByText('C02'))
@@ -101,15 +101,15 @@ describe('Valeurs : champ contraint par un autre référentiel (ticket f3363062)
     // un choix pour C02 (le serveur la refuserait). Quatre choix : boutons segmentés,
     // le rendu commun d'une énumération courte.
     const choice = within(panel).getByRole('radiogroup', { name: 'Type' })
-    expect(within(choice).getAllByRole('radio').map((o) => o.textContent)).toEqual(['—', 'Livraison', 'Dépôt', 'Shop to shop', 'Swap'])
-    await user.click(within(choice).getByRole('radio', { name: 'Livraison' }))
+    expect(within(choice).getAllByRole('radio').map((o) => o.textContent)).toEqual(['—', 'Libre', 'Découverte', 'Standard', 'Suite'])
+    await user.click(within(choice).getByRole('radio', { name: 'Libre' }))
     await user.click(within(panel).getByRole('button', { name: 'Appliquer à la valeur' }))
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     const put = calls.find((c) => c.method === 'PUT')!
     const c02 = (JSON.parse(put.body!).values as Record<string, unknown>[]).find((v) => v.code === 'C02')!
     // C'est la clé qui est enregistrée, jamais le label (interdit du ticket).
-    expect(c02.Contracts).toEqual([{ Type: 'Delivery' }])
+    expect(c02.Contracts).toEqual([{ Type: 'Daily' }])
   })
 
   it('une valeur déjà là absente : la ligne est signalée, l’enregistrement reste possible (critère 5)', async () => {
@@ -124,15 +124,15 @@ describe('Valeurs : champ contraint par un autre référentiel (ticket f3363062)
     await user.click(within(panel).getByRole('button', { name: /2 éléments/ }))
     await user.click(within(panel).getAllByRole('button', { name: 'Modifier Type' })[1])
     const choice = within(panel).getByRole('combobox', { name: 'Type' })
-    expect(within(choice).getAllByRole('option').map((o) => o.textContent)).toContain('Express (absente de Prestations)')
-    expect(choice).toHaveDisplayValue('Express (absente de Prestations)')
+    expect(within(choice).getAllByRole('option').map((o) => o.textContent)).toContain('Extra (absente de Prestations)')
+    expect(choice).toHaveDisplayValue('Extra (absente de Prestations)')
     await user.keyboard('{Escape}')
     expect(within(panel).getByRole('status', { name: 'signalée' })).toHaveTextContent(
-      'Contracts[1] › Type : valeur absente du référentiel (Prestations : Express), gardée et signalée',
+      'Contracts[1] › Type : valeur absente du référentiel (Prestations : Extra), gardée et signalée',
     )
     // Une autre modification de C01 s'applique et s'enregistre (le signalement ne bloque pas).
     await user.click(within(panel).getByRole('button', { name: 'Modifier principale' }))
-    await user.click(within(panel).getByRole('radio', { name: 'Livraison' }))
+    await user.click(within(panel).getByRole('radio', { name: 'Libre' }))
     await user.click(within(panel).getByRole('button', { name: 'Appliquer à la valeur' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled())
   })

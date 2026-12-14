@@ -9,7 +9,7 @@ import { ErrorList } from './ErrorList'
 
 // Assets restés sous une source qui n'existe plus (ticket 014d0d80) : avant le ticket
 // 74367161, supprimer une source gardait ses assets, et rien ne permettait de les
-// retirer (Gael, `snowflake-pickup`). Un bandeau par source, avec confirmation qui
+// retirer (Gael, une source Snowflake supprimée). Un bandeau par source, avec confirmation qui
 // liste les fichiers ; la suppression va dans le brouillon. Affiché sur la page
 // Publier et dans la Curation. Un asset dont seul le raw manque, sous une source qui
 // existe encore, n'est pas concerné (il peut retrouver son raw à la recollecte).

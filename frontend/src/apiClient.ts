@@ -1004,6 +1004,10 @@ export interface RawContractOperation {
   operation_id: string
   tags: string[]
   deprecated: boolean
+  /** Contrat reconstruit depuis le code (ticket 59235e4e) : l'attribut de route maison
+   * qui a placé l'opération, tel qu'écrit, et la description de sa classe ; absent
+   * ailleurs. `inferred` : retenu sur son seul nom, sa classe n'étant pas dans la source. */
+  route_attribute?: { name: string; description: string; inferred: boolean }
   parameters: {
     name: string
     in: string

@@ -16,12 +16,12 @@ const DOMAIN = {
   warnings: [],
   assets: [],
   datatypes: ['Integer'],
-  datasets: [{ name: 'Colis', consultable: true, derived: false, fields: [] }],
+  datasets: [{ name: 'Article', consultable: true, derived: false, fields: [] }],
   relationships: [],
   references: [],
   metrics: [
-    { name: 'nb_colis', expression: 'COUNT(*)', datasets: ['Colis'], datatype: 'Integer', description: '' },
-    { name: 'poids_total', expression: 'SUM(poids)', datasets: ['Colis'], datatype: '', description: 'en kg' },
+    { name: 'nb_articles', expression: 'COUNT(*)', datasets: ['Article'], datatype: 'Integer', description: '' },
+    { name: 'poids_total', expression: 'SUM(poids)', datasets: ['Article'], datatype: '', description: 'en kg' },
   ],
 } as unknown as DomainDetail
 
@@ -51,7 +51,7 @@ describe('Domaine — passer d’une métrique à une autre (ticket 8c15da0a)', 
     const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const calls = setup()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Modifier la métrique nb_colis' }))
+    await user.click(screen.getByRole('button', { name: 'Modifier la métrique nb_articles' }))
     expect(screen.getByLabelText('Expression SQL')).toHaveValue('COUNT(*)')
     await user.click(screen.getByRole('button', { name: 'Modifier la métrique poids_total' }))
     expect(screen.getByLabelText('Nom')).toHaveValue('poids_total')
@@ -70,8 +70,8 @@ describe('Domaine — passer d’une métrique à une autre (ticket 8c15da0a)', 
   it('supprimer une métrique relit le compteur du brouillon (ticket aa63e0f2)', async () => {
     const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const calls = setup()
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Supprimer la métrique nb_colis' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/metrics/nb_colis`)).toBe(true))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Supprimer la métrique nb_articles' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/metrics/nb_articles`)).toBe(true))
     await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
     invalidated.mockRestore()
   })

@@ -21,10 +21,10 @@ const DOMAIN = {
   assets: [],
   datatypes: [],
   datasets: [
-    { name: 'Colis', consultable: true, derived: false, fields: [field('id'), field('pays'), field('mode')] },
+    { name: 'Article', consultable: true, derived: false, fields: [field('id'), field('pays'), field('mode')] },
     { name: 'Tarif', consultable: true, derived: false, fields: [field('pays'), field('mode'), field('prix')] },
   ],
-  relationships: [{ name: 'ancienne', from_dataset: 'Colis', to_dataset: 'Tarif', from_columns: ['pays'], to_columns: ['pays'] }],
+  relationships: [{ name: 'ancienne', from_dataset: 'Article', to_dataset: 'Tarif', from_columns: ['pays'], to_columns: ['pays'] }],
   references: [],
 } as unknown as DomainDetail
 
@@ -52,7 +52,7 @@ describe('Domaine — relations à la main (ticket 4e856094)', () => {
     const calls = setup()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: '+ Nouvelle relation' }))
-    await user.type(screen.getByLabelText('Nom de la relation'), 'colis_tarif')
+    await user.type(screen.getByLabelText('Nom de la relation'), 'article_tarif')
     await user.selectOptions(screen.getByLabelText('Dataset côté un'), 'Tarif')
     await user.selectOptions(screen.getByLabelText('Champ 1 côté plusieurs'), 'pays')
     await user.selectOptions(screen.getByLabelText('Champ 1 côté un'), 'pays')
@@ -64,8 +64,8 @@ describe('Domaine — relations à la main (ticket 4e856094)', () => {
     const post = calls.find((c) => c.method === 'POST')!
     expect(post.path).toBe(`${BASE}/relationships`)
     expect(JSON.parse(post.body!)).toEqual({
-      name: 'colis_tarif',
-      from_dataset: 'Colis',
+      name: 'article_tarif',
+      from_dataset: 'Article',
       to_dataset: 'Tarif',
       from_columns: ['pays', 'mode'],
       to_columns: ['pays', 'mode'],
@@ -93,7 +93,7 @@ describe('Domaine — relations à la main (ticket 4e856094)', () => {
 // Ticket 8c15da0a : le formulaire gardait le contenu de la première ligne ouverte et
 // l'enregistrait sous le nom de la seconde.
 describe('Domaine — passer d’une relation à une autre (ticket 8c15da0a)', () => {
-  const SECOND = { name: 'par_mode', from_dataset: 'Colis', to_dataset: 'Tarif', from_columns: ['mode'], to_columns: ['mode'] }
+  const SECOND = { name: 'par_mode', from_dataset: 'Article', to_dataset: 'Tarif', from_columns: ['mode'], to_columns: ['mode'] }
   const TWO = { ...DOMAIN, relationships: [...DOMAIN.relationships, SECOND] } as DomainDetail
 
   function setupTwo() {

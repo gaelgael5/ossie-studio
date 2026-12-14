@@ -16,17 +16,17 @@ function obj(name: string, props: [string, string][], extra: Partial<RawContract
 }
 
 const SCHEMAS = {
-  Parcel: obj('Parcel', [['parcelNumber', 'Numéro du colis'], ['clientCarrier', '']]),
-  AnomalyEvent: obj('AnomalyEvent', [['uniqueId', 'Identifiant unique du colis'], ['éventType', 'Type']]),
-  body: obj('body', [['parcelId', '']], { inline: 'body' }),
+  Order: obj('Order', [['orderNumber', 'Numéro de la commande'], ['clientAccount', '']]),
+  IncidentEvent: obj('IncidentEvent', [['uniqueId', 'Identifiant unique de la commande'], ['éventType', 'Type']]),
+  body: obj('body', [['orderId', '']], { inline: 'body' }),
 }
 
 describe('findProperties', () => {
   it('nom ou description, sans casse ni accents ; objets et objets décrits sur place', () => {
-    expect(findProperties(SCHEMAS, 'PARCEL').map((m) => `${m.object}/${m.property}`)).toEqual([
-      'Parcel/', 'Parcel/parcelNumber', 'body/parcelId',
+    expect(findProperties(SCHEMAS, 'ORDER').map((m) => `${m.object}/${m.property}`)).toEqual([
+      'Order/', 'Order/orderNumber', 'body/orderId',
     ])
-    expect(findProperties(SCHEMAS, 'colis').map((m) => m.property)).toEqual(['parcelNumber', 'uniqueId'])
+    expect(findProperties(SCHEMAS, 'commande').map((m) => m.property)).toEqual(['orderNumber', 'uniqueId'])
     expect(findProperties(SCHEMAS, 'eventtype').map((m) => m.property)).toEqual(['éventType'])
   })
 
@@ -40,12 +40,12 @@ describe('ContractPropertyFilter', () => {
   it('résultats cliquables : ouvre l’objet', async () => {
     const onPick = vi.fn()
     const onQuery = vi.fn()
-    render(<ContractPropertyFilter schemas={SCHEMAS} query="parcel" onQuery={onQuery} onPick={onPick} titleOf={(n) => (n === 'body' ? 'Le paquet envoyé' : n)} />)
+    render(<ContractPropertyFilter schemas={SCHEMAS} query="order" onQuery={onQuery} onPick={onPick} titleOf={(n) => (n === 'body' ? 'Le paquet envoyé' : n)} />)
     expect(screen.getByText('3 résultats — cliquez pour ouvrir l’objet.')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Le paquet envoyé › parcelId' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Le paquet envoyé › orderId' }))
     expect(onPick).toHaveBeenCalledWith('body')
     await userEvent.type(screen.getByLabelText('Filtrer les propriétés'), 'x')
-    expect(onQuery).toHaveBeenCalledWith('parcelx')
+    expect(onQuery).toHaveBeenCalledWith('orderx')
   })
 
   it('aucun résultat ; au-delà du plafond, invitation à préciser', () => {

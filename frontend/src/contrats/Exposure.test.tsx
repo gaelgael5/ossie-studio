@@ -174,7 +174,7 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
   })
 
   it('nouveau contrat : nommé d’après le titre du contrat collecté, clé déduite', async () => {
-    const calls = setup({ kind: 'version', format: 'graphql', title: 'API Colis' }, 'api/schema.graphql')
+    const calls = setup({ kind: 'version', format: 'graphql', title: 'API Articles' }, 'api/schema.graphql')
     await userEvent.click(await screen.findByRole('button', { name: 'Exposer…' }))
     const dialog = screen.getByRole('dialog', { name: 'Exposer ce contrat' })
     // Le domaine est obligatoire (07/12/2026) : ici un domaine neuf, saisi.
@@ -183,14 +183,14 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
     await userEvent.selectOptions(domain, '+ Nouveau domaine…')
     expect(within(dialog).getByRole('button', { name: 'Exposer' })).toBeDisabled()
     await userEvent.type(within(dialog).getByLabelText('Libellé du domaine'), 'Livraison')
-    expect(await within(dialog).findByLabelText('Nom')).toHaveValue('API Colis')
-    expect(within(dialog).getByLabelText('Clé')).toHaveValue('CTR-API-COLIS')
+    expect(await within(dialog).findByLabelText('Nom')).toHaveValue('API Articles')
+    expect(within(dialog).getByLabelText('Clé')).toHaveValue('CTR-API-ARTICLES')
     await waitFor(() => expect(within(dialog).getByLabelText('Nom de la version')).not.toHaveValue(''))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Exposer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     const post = JSON.parse(calls.find((c) => c.method === 'POST')!.body!) as { key: string; name: string; create: boolean; domain: string }
     // Le libellé tel que saisi : le serveur le slugifie et le garde pour un domaine neuf.
-    expect([post.key, post.name, post.create, post.domain]).toEqual(['CTR-API-COLIS', 'API Colis', true, 'Livraison'])
+    expect([post.key, post.name, post.create, post.domain]).toEqual(['CTR-API-ARTICLES', 'API Articles', true, 'Livraison'])
   })
 
   it('exposer un document à côté d’un contrat', async () => {

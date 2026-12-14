@@ -61,8 +61,8 @@ describe('AddToDomainDialog (ticket 36d35a88)', () => {
     expect(screen.getByText('Un domaine avec ce slug existe déjà.')).toBeInTheDocument()
     await user.clear(screen.getByLabelText('Libellé'))
     // Bug 668d0c75 : libellé libre, slug déduit.
-    await user.type(screen.getByLabelText('Libellé'), 'Expédition des colis')
-    expect(screen.getByLabelText('Slug')).toHaveValue('expedition-des-colis')
+    await user.type(screen.getByLabelText('Libellé'), 'Expédition des articles')
+    expect(screen.getByLabelText('Slug')).toHaveValue('expedition-des-articles')
     await user.clear(screen.getByLabelText('Slug'))
     await user.type(screen.getByLabelText('Slug'), 'expedition')
     await user.click(preview)
@@ -80,11 +80,11 @@ describe('AddToDomainDialog (ticket 36d35a88)', () => {
       assets: [{ source: 'app', path: 'order.schema.yaml' }],
       with_references: true,
       create: true,
-      label: 'Expédition des colis',
+      label: 'Expédition des articles',
       description: '',
       links: [],
     })
-    expect(await screen.findByText('Regroupé dans le domaine « Expédition des colis ».')).toBeInTheDocument()
+    expect(await screen.findByText('Regroupé dans le domaine « Expédition des articles ».')).toBeInTheDocument()
   })
 
   it('domaine existant : pas de création demandée', async () => {
