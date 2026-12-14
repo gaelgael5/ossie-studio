@@ -1,6 +1,7 @@
 """Contrat HTTP des points d'entrée Python (ticket 4adb0ec3) : fonctions pures qui
-remplissent le format commun des points d'entrée (`docs/conventions-schemas-generes.md`,
-« Point d'entrée HTTP ») depuis ce que le parseur `python` a lu, sans exécuter le code.
+remplissent le format commun des points d'entrée (« Conventions des schémas générés »,
+docflow ossie-studio, Documentation, « Point d'entrée HTTP ») depuis ce que le parseur
+`python` a lu, sans exécuter le code.
 
 **FastAPI**
 - provenance : `Query()`, `Path()`, `Body()`, `Header()`, `Cookie()`, `Form()`,

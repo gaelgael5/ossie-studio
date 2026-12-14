@@ -15,8 +15,8 @@ const STAR = 'M12 2l3 7h7l-6 4 2 7-6-4-6 4 2-7-6-4h7z'
 
 function object(proprietes: Record<string, unknown>, properties: Record<string, unknown> = {}) {
   return {
-    key: 'PARCEL21', type: 'application', ref: 'application/PARCEL21', type_title: 'Application', archimate: 'ApplicationComponent',
-    name: 'Parcel 21', documentation: '', source: null, target: null, path: 'p',
+    key: 'APP-LIBRAIRIE', type: 'application', ref: 'application/APP-LIBRAIRIE', type_title: 'Application', archimate: 'ApplicationComponent',
+    name: 'Librairie', documentation: '', source: null, target: null, path: 'p',
     properties: { criticite: 'Gold', niveau: 'Silver', pays: 'FR', ...properties },
     schema: {
       type: 'object',
@@ -80,7 +80,7 @@ function setup(detail: ReturnType<typeof object>) {
     'fetch',
     vi.fn((path: string) => {
       let body: unknown = {}
-      if (path === `${BASE}/objets/application/PARCEL21`) body = detail
+      if (path === `${BASE}/objets/application/APP-LIBRAIRIE`) body = detail
       else if (path === `${BASE}/types/application/referentiels/valeurs`) body = CHOICES
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -88,7 +88,7 @@ function setup(detail: ReturnType<typeof object>) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
-        <ObjectSheetPanel spaceId="s1" branchId="b1" objectRef="application/PARCEL21" typeSlug="application" categories={null} writable />
+        <ObjectSheetPanel spaceId="s1" branchId="b1" objectRef="application/APP-LIBRAIRIE" typeSlug="application" categories={null} writable />
       </MemoryRouter>
     </QueryClientProvider>,
   )

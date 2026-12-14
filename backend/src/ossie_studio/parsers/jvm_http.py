@@ -1,6 +1,7 @@
 """Contrat HTTP des points d'entrée Spring, Java et Kotlin (ticket 72995883) :
 fonctions pures qui remplissent le format commun des points d'entrée
-(`docs/conventions-schemas-generes.md`, « Point d'entrée HTTP ») depuis les
+(« Conventions des schémas générés », docflow ossie-studio, Documentation, « Point
+d'entrée HTTP ») depuis les
 annotations lues par le parseur `kotlin-java`, sans compiler ni exécuter le code.
 
 - **provenance** : `@PathVariable` → chemin, `@RequestParam` → requête,
