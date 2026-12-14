@@ -40,30 +40,30 @@ __all__ = ["setup"]
 
 _CONTRAT_RICHE = """openapi: 3.0.3
 info:
-  title: API Colis
+  title: API Articles
   version: 2.0.0
-  description: Suivre ses colis.
+  description: Consulter ses articles.
 servers:
   - url: https://api.exemple.fr
 paths:
-  /colis/{id}:
+  /articles/{id}:
     parameters:
       - $ref: '#/components/parameters/Id'
     get:
-      summary: Lire un colis
+      summary: Lire un article
       parameters:
         - name: lang
           in: query
           schema: {type: string, enum: [fr, en]}
       responses:
         '200':
-          description: le colis
+          description: l'article
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Colis'}
+              schema: {$ref: '#/components/schemas/Article'}
         '404':
           $ref: '#/components/responses/Introuvable'
-  /colis:
+  /articles:
     post:
       requestBody:
         required: true
@@ -71,16 +71,16 @@ paths:
           application/json:
             schema:
               type: array
-              items: {$ref: '#/components/schemas/Colis'}
+              items: {$ref: '#/components/schemas/Article'}
       responses:
         '201': {description: créés}
 components:
   parameters:
     Id: {name: id, in: path, schema: {type: string}}
   responses:
-    Introuvable: {description: pas de colis}
+    Introuvable: {description: pas d'article}
   schemas:
-    Colis:
+    Article:
       type: object
       properties:
         numero: {type: string}
@@ -120,25 +120,29 @@ def test_copie_disparue_supprimee_et_index_vide_reecrit() -> None:
 
 def test_vue_lisible_resout_parametres_et_reponses_partages() -> None:
     doc = yaml.safe_load(_CONTRAT_RICHE)
-    view = readable_contract(doc, {"Colis": "x-colis.schema.yaml"})
+    view = readable_contract(doc, {"Article": "x-article.schema.yaml"})
     assert (view["title"], view["version"], view["servers"]) == (
-        "API Colis",
+        "API Articles",
         "2.0.0",
         ["https://api.exemple.fr"],
     )
     get, post = view["operations"]
-    assert (get["method"], get["path"], get["summary"]) == ("GET", "/colis/{id}", "Lire un colis")
+    assert (get["method"], get["path"], get["summary"]) == (
+        "GET",
+        "/articles/{id}",
+        "Lire un article",
+    )
     params = {p["name"]: p for p in get["parameters"]}
     assert params["id"]["in"] == "path" and params["id"]["required"] is True
     assert params["lang"]["required"] is False
     assert params["lang"]["schema"]["enum"] == ["fr", "en"]
     ok, missing = get["responses"]
-    assert ok["schema"] == {"kind": "ref", "name": "Colis", "file": "x-colis.schema.yaml"}
-    assert (missing["code"], missing["description"]) == ("404", "pas de colis")
+    assert ok["schema"] == {"kind": "ref", "name": "Article", "file": "x-article.schema.yaml"}
+    assert (missing["code"], missing["description"]) == ("404", "pas d'article")
     assert post["body"]["required"] is True
     assert post["body"]["schema"]["kind"] == "list"
-    assert post["body"]["schema"]["of"]["name"] == "Colis"
-    assert view["objects"] == [{"name": "Colis", "file": "x-colis.schema.yaml"}]
+    assert post["body"]["schema"]["of"]["name"] == "Article"
+    assert view["objects"] == [{"name": "Article", "file": "x-article.schema.yaml"}]
 
 
 def test_vue_lisible_contrat_sans_operation() -> None:
@@ -158,13 +162,13 @@ async def test_collecte_copie_les_contrats_valides_tels_quels(
     files = {
         "api/events/ORDER.yaml": _CONTRAT_COMMANDES,
         "api/events/STOCK.json": _CONTRAT_FACTURES,
-        "api/colis/colis.yaml": _CONTRAT_RICHE,
+        "api/articles/articles.yaml": _CONTRAT_RICHE,
         "api/casse/broken.yaml": _MAL_FORME,
     }
     url, work = _make_bare_with(tmp_path, "src", files)
     await _collect(collector, space, url)
     raw = _raw(tmp_path, space)
-    seul = raw / "contracts" / "api" / "colis" / FULL_CONTRACT_NAME
+    seul = raw / "contracts" / "api" / "articles" / FULL_CONTRACT_NAME
     assert seul.read_text(encoding="utf-8") == _CONTRAT_RICHE
     order = raw / "contracts" / "api" / "events" / f"ORDER.{FULL_CONTRACT_NAME}"
     stock = raw / "contracts" / "api" / "events" / f"STOCK.{FULL_CONTRACT_NAME}"
@@ -173,8 +177,8 @@ async def test_collecte_copie_les_contrats_valides_tels_quels(
     # Contrat mal formé : aucune copie (son erreur reste signalée par la collecte).
     assert not (raw / "contracts" / "api" / "casse").exists()
     index = parse_contracts_index((raw / CONTRACTS_INDEX).read_text(encoding="utf-8"))
-    assert index[f"api/colis/{FULL_CONTRACT_NAME}"].operations == 2
-    assert index[f"api/colis/{FULL_CONTRACT_NAME}"].title == "API Colis"
+    assert index[f"api/articles/{FULL_CONTRACT_NAME}"].operations == 2
+    assert index[f"api/articles/{FULL_CONTRACT_NAME}"].title == "API Articles"
 
     # L'explorateur range la copie dans le dossier de ses schémas (source Git).
     view = raw.parent.parent.parent
@@ -182,11 +186,11 @@ async def test_collecte_copie_les_contrats_valides_tels_quels(
         "version: 2\nslug: api\nlabel: API\ntype: git\n", encoding="utf-8"
     )
     tree = build_source_index(view, "api")
-    folder = tree.folders["api/colis"]
-    assert [c.path for c in folder.contracts] == [f"api/colis/{FULL_CONTRACT_NAME}"]
+    folder = tree.folders["api/articles"]
+    assert [c.path for c in folder.contracts] == [f"api/articles/{FULL_CONTRACT_NAME}"]
     assert folder.objects  # les schémas découpés sont toujours là
     counts = subtree_file_counts(tree, FAMILY_OPENAPI)
-    assert counts["api/colis"] == len(folder.objects) + 1
+    assert counts["api/articles"] == len(folder.objects) + 1
 
     # Le contrat STOCK disparaît : sa copie aussi ; ORDER, désormais seul dans son
     # dossier, prend le nom en dur (les noms se recalculent à chaque collecte).
@@ -204,14 +208,14 @@ async def test_exclure_un_repertoire_retire_la_copie_du_contrat(
 ) -> None:
     collector, space, tmp_path, _ = setup
     await _base_branch(collector, space)
-    url, _ = _make_bare_with(tmp_path, "src", {"api/colis/colis.yaml": _CONTRAT_RICHE})
+    url, _ = _make_bare_with(tmp_path, "src", {"api/articles/articles.yaml": _CONTRAT_RICHE})
     await _collect(collector, space, url)
     # Raw en base, seule copie depuis la bascule (ticket 1e5b3664) : l'exclusion l'y élague.
     async with collector._pool.acquire() as conn:
         removed = await db_prune_excluded_raw(conn, space.id, "api", ["api"])
         stored = await db_load_raw_files(conn, space.id, "api")
-    assert f"contracts/api/colis/{FULL_CONTRACT_NAME}" in removed
-    assert f"contracts/api/colis/{FULL_CONTRACT_NAME}" not in stored
+    assert f"contracts/api/articles/{FULL_CONTRACT_NAME}" in removed
+    assert f"contracts/api/articles/{FULL_CONTRACT_NAME}" not in stored
     assert parse_contracts_index(stored[CONTRACTS_INDEX]) == {}
 
 
@@ -227,16 +231,21 @@ async def test_api_dossier_et_vue_lisible_du_contrat(sp: ApiSpace, app: FastAPI)
     """Raw en base (ticket e9016242) : contrat lisible et texte (téléchargement) sans
     aucun fichier sous raw/ dans le dépôt."""
     raw = "sources/app/raw"
-    copy = f"api/colis/{FULL_CONTRACT_NAME}"
+    copy = f"api/articles/{FULL_CONTRACT_NAME}"
     await forge_collect(
         app,
         sp,
         {
             "sources/app/manifest.yaml": _manifest("app"),
             # Le schéma découpé, au nom que le parseur lui donne.
-            f"{raw}/api-colis-colis-2-0-0-colis.schema.yaml": _schema("Colis", fields=1),
+            f"{raw}/api-articles-articles-2-0-0-article.schema.yaml": _schema("Article", fields=1),
             f"{raw}/manifest-openapi.yaml": _tech(
-                {"api/colis/colis.yaml": (["api-colis-colis-2-0-0-colis.schema.yaml"], "openapi")}
+                {
+                    "api/articles/articles.yaml": (
+                        ["api-articles-articles-2-0-0-article.schema.yaml"],
+                        "openapi",
+                    )
+                }
             ),
             f"{raw}/contracts/{copy}": _CONTRAT_RICHE,
             f"{raw}/{CONTRACTS_INDEX}": yaml.safe_dump(
@@ -244,8 +253,8 @@ async def test_api_dossier_et_vue_lisible_du_contrat(sp: ApiSpace, app: FastAPI)
                     "contracts": [
                         {
                             "path": copy,
-                            "source": "api/colis/colis.yaml",
-                            "title": "API Colis",
+                            "source": "api/articles/articles.yaml",
+                            "title": "API Articles",
                             "version": "2.0.0",
                             "operations": 2,
                         }
@@ -255,12 +264,12 @@ async def test_api_dossier_et_vue_lisible_du_contrat(sp: ApiSpace, app: FastAPI)
         },
     )
     base = f"{sp.base}/raw-explorer"
-    r = await sp.client.get(f"{base}/app/folder", params={"path": "api/colis"})
+    r = await sp.client.get(f"{base}/app/folder", params={"path": "api/articles"})
     assert r.status_code == 200, r.text
     assert [c["path"] for c in r.json()["contracts"]] == [copy]
     r = await sp.client.get(f"{base}/app/tree", params={"family": "openapi"})
     folders = {f["path"]: f["files"] for f in r.json()["folders"]}
-    assert folders["api/colis"] == 2  # le schéma découpé + le contrat complet
+    assert folders["api/articles"] == 2  # le schéma découpé + le contrat complet
 
     r = await sp.client.get(f"{base}/app/contract", params={"path": copy})
     assert r.status_code == 200, r.text
@@ -268,11 +277,13 @@ async def test_api_dossier_et_vue_lisible_du_contrat(sp: ApiSpace, app: FastAPI)
     assert body["yaml"] == _CONTRAT_RICHE
     view = body["readable"]
     assert [(o["method"], o["path"]) for o in view["operations"]] == [
-        ("GET", "/colis/{id}"),
-        ("POST", "/colis"),
+        ("GET", "/articles/{id}"),
+        ("POST", "/articles"),
     ]
     # L'objet du contrat est relié à son schéma découpé.
-    assert view["objects"] == [{"name": "Colis", "file": "api-colis-colis-2-0-0-colis.schema.yaml"}]
+    assert view["objects"] == [
+        {"name": "Article", "file": "api-articles-articles-2-0-0-article.schema.yaml"}
+    ]
 
     r = await sp.client.get(f"{base}/app/contract", params={"path": "absent/" + FULL_CONTRACT_NAME})
     assert r.status_code == 404
@@ -292,14 +303,14 @@ components:
       required: [id]
       properties:
         id: {type: string, description: Identifiant}
-    Colis:
-      description: Un colis.
+    Article:
+      description: Un article.
       allOf:
         - $ref: '#/components/schemas/Base'
         - type: object
           properties:
             poids: {type: number}
-            suivant: {$ref: '#/components/schemas/Colis'}
+            suivant: {$ref: '#/components/schemas/Article'}
             etat: {type: string, enum: [OK, KO]}
             depot:
               allOf:
@@ -307,8 +318,8 @@ components:
                 - description: Le dépôt.
 """
     )
-    detail = readable_contract(doc, {"Colis": "c.schema.yaml"})["schemas"]["Colis"]
-    assert detail["description"] == "Un colis." and detail["file"] == "c.schema.yaml"
+    detail = readable_contract(doc, {"Article": "c.schema.yaml"})["schemas"]["Article"]
+    assert detail["description"] == "Un article." and detail["file"] == "c.schema.yaml"
     assert detail["extends"] == ["Base"]
     props = {p["name"]: p for p in detail["properties"]}
     assert set(props) == {"id", "poids", "suivant", "etat", "depot"}
@@ -316,7 +327,7 @@ components:
     # comme la référence seule.
     assert props["depot"]["schema"] == {"kind": "ref", "name": "Base", "file": ""}
     assert props["id"]["required"] is True and props["id"]["description"] == "Identifiant"
-    assert props["suivant"]["schema"] == {"kind": "ref", "name": "Colis", "file": "c.schema.yaml"}
+    assert props["suivant"]["schema"] == {"kind": "ref", "name": "Article", "file": "c.schema.yaml"}
     assert props["etat"]["schema"]["enum"] == ["OK", "KO"]
     assert detail["shape"]["kind"] == "object"
 
@@ -386,21 +397,21 @@ components:
 def test_liste_sans_nom_devient_une_liste_avec_un_item_consultable() -> None:
     doc = yaml.safe_load(
         """openapi: 3.0.3
-info: {title: Get All Parcel, version: '1.1.0'}
+info: {title: Get All Orders, version: '1.1.0'}
 paths: {}
 components:
   schemas:
     ResponseBodyV1:
       type: object
       properties:
-        parcels:
+        orders:
           type: array
-          description: Les colis.
+          description: Les commandes.
           items:
             type: object
-            required: [parcelNumber]
+            required: [orderNumber]
             properties:
-              parcelNumber: {type: string, description: Numéro du colis}
+              orderNumber: {type: string, description: Numéro de la commande}
               events:
                 type: array
                 items:
@@ -418,33 +429,33 @@ components:
     schemas = readable_contract(doc, {})["schemas"]
     props = {p["name"]: p for p in schemas["ResponseBodyV1"]["properties"]}
     # La liste sans nom devient un nœud liste…
-    assert props["parcels"]["schema"] == {
+    assert props["orders"]["schema"] == {
         "kind": "ref",
-        "name": "~ResponseBodyV1/parcels",
+        "name": "~ResponseBodyV1/orders",
         "file": "",
     }
-    liste = schemas["~ResponseBodyV1/parcels"]
+    liste = schemas["~ResponseBodyV1/orders"]
     assert (liste["inline"], liste["title"], liste["description"]) == (
         "list",
-        "parcels",
-        "Les colis.",
+        "orders",
+        "Les commandes.",
     )
     (item_prop,) = liste["properties"]
     assert item_prop["name"] == "item"
     assert item_prop["schema"] == {
         "kind": "list",
-        "of": {"kind": "ref", "name": "~ResponseBodyV1/parcels/item", "file": ""},
+        "of": {"kind": "ref", "name": "~ResponseBodyV1/orders/item", "file": ""},
     }
     # … qui contient « item », consultable comme un objet.
-    item = schemas["~ResponseBodyV1/parcels/item"]
+    item = schemas["~ResponseBodyV1/orders/item"]
     assert (item["inline"], item["title"]) == ("object", "item")
     item_props = {p["name"]: p for p in item["properties"]}
-    assert item_props["parcelNumber"]["required"] is True
-    assert item_props["parcelNumber"]["description"] == "Numéro du colis"
+    assert item_props["orderNumber"]["required"] is True
+    assert item_props["orderNumber"]["description"] == "Numéro de la commande"
     # Imbriqués, à toute profondeur.
-    assert schemas["~ResponseBodyV1/parcels/item/events"]["inline"] == "list"
-    assert schemas["~ResponseBodyV1/parcels/item/events/item"]["properties"][0]["name"] == "code"
-    assert schemas["~ResponseBodyV1/parcels/item/carrier"]["inline"] == "object"
+    assert schemas["~ResponseBodyV1/orders/item/events"]["inline"] == "list"
+    assert schemas["~ResponseBodyV1/orders/item/events/item"]["properties"][0]["name"] == "code"
+    assert schemas["~ResponseBodyV1/orders/item/carrier"]["inline"] == "object"
     # Inchangés : liste de valeurs simples, liste d'objets nommés.
     assert props["tags"]["schema"]["kind"] == "list"
     assert props["refs"]["schema"] == {

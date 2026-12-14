@@ -18,10 +18,10 @@ from ossie_studio.parsers.conventions import dump_schema, load_schema
 def _dataset(name: str) -> Dataset:
     return Dataset(
         name.title(),
-        f"raw:colis/{name}",
+        f"raw:articles/{name}",
         False,
         True,
-        asset=AssetRef("colis", f"{name}.schema.yaml"),
+        asset=AssetRef("articles", f"{name}.schema.yaml"),
         fields=[DomainField("id", "id")],
     )
 
@@ -30,15 +30,17 @@ def _present(root: Path, name: str) -> Path:
     """Un asset retenu avec son objet raw (sans raw, il serait orphelin : ticket
     108a4a81)."""
     for folder in ("assets", "raw"):
-        (root / f"sources/colis/{folder}").mkdir(parents=True, exist_ok=True)
-        (root / f"sources/colis/{folder}/{name}.schema.yaml").write_text(f"title: {name}\n")
-    return root / f"sources/colis/assets/{name}.schema.yaml"
+        (root / f"sources/articles/{folder}").mkdir(parents=True, exist_ok=True)
+        (root / f"sources/articles/{folder}/{name}.schema.yaml").write_text(f"title: {name}\n")
+    return root / f"sources/articles/assets/{name}.schema.yaml"
 
 
 def _domain(root: Path) -> None:
     write_domain(
         root,
-        Domain(name="shop", label="Shop au colis", datasets=[_dataset("boxes"), _dataset("site")]),
+        Domain(
+            name="shop", label="Vente à l'article", datasets=[_dataset("boxes"), _dataset("site")]
+        ),
     )
 
 
@@ -52,9 +54,9 @@ def test_assets_absents_un_avertissement_qui_les_nomme(tmp_path: Path) -> None:
         "domain_assets_missing",
     )
     assert finding.args == {
-        "domain": "Shop au colis",
+        "domain": "Vente à l'article",
         "count": "1",
-        "assets": "colis/boxes.schema.yaml",
+        "assets": "articles/boxes.schema.yaml",
     }
     # Avertissement : informe, ne bloque jamais la publication (ticket d7139b17).
     assert blocking([LoggedFinding(finding)]) == []
@@ -112,7 +114,7 @@ def test_fichier_de_dataset_refuse_la_regle_et_le_fichier_nommes(tmp_path: Path)
     (base / "shop.site.dataset.yaml").unlink()
     # Deux datasets dans un fichier de dataset.
     doc = load_schema(virtual)
-    doc["semantic_model"][0]["datasets"].append({"name": "Autre", "source": "raw:colis/autre"})
+    doc["semantic_model"][0]["datasets"].append({"name": "Autre", "source": "raw:articles/autre"})
     (base / "shop.site.vdataset.yaml").write_text(dump_schema(doc), encoding="utf-8")
     [finding] = DomainRule().check(tmp_path)
     assert finding.message_code == "domain_unreadable"
@@ -186,9 +188,9 @@ def test_asset_hors_du_dossier_des_assets_compte_comme_absent(tmp_path: Path) ->
     outside = tmp_path / "secret.schema.yaml"
     outside.write_text("title: secret\n")
     _present(tmp_path, "site")
-    (tmp_path / "sources/colis/assets/sub").mkdir()
-    (tmp_path / "sources/colis/assets/sub/site.schema.yaml").write_text("title: site\n")
-    (tmp_path / "sources/colis/assets/lien.schema.yaml").symlink_to(outside)
+    (tmp_path / "sources/articles/assets/sub").mkdir()
+    (tmp_path / "sources/articles/assets/sub/site.schema.yaml").write_text("title: site\n")
+    (tmp_path / "sources/articles/assets/lien.schema.yaml").symlink_to(outside)
     paths = [
         "../../../secret.schema.yaml",
         str(outside),
@@ -198,7 +200,7 @@ def test_asset_hors_du_dossier_des_assets_compte_comme_absent(tmp_path: Path) ->
     datasets = [_dataset("site")]
     for i, path in enumerate(paths):
         ds = _dataset(f"d{i}")
-        ds.asset = AssetRef("colis", path)
+        ds.asset = AssetRef("articles", path)
         datasets.append(ds)
     write_domain(tmp_path, Domain(name="shop", label="Shop", datasets=datasets))
     [finding] = DomainRule().check(tmp_path)

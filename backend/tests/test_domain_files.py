@@ -226,35 +226,35 @@ def test_critere_1_un_jeu_de_fichiers_par_dataset(tmp_path: Path) -> None:
 
 
 def test_critere_2_dataset_tire_d_une_classe_dans_un_vdataset(tmp_path: Path) -> None:
-    colis = dataset_from_asset(
-        ("orders-21", "colis.schema.yaml"),
+    article = dataset_from_asset(
+        ("orders-21", "article.schema.yaml"),
         {
-            "title": "Colis",
+            "title": "Article",
             "type": "object",
             "x-kind": "class",
             "properties": {"Numero": {"type": "string"}},
         },
-        "Colis",
+        "Article",
     )
-    write_domain(tmp_path, Domain(name="expedition", datasets=[colis]))
+    write_domain(tmp_path, Domain(name="expedition", datasets=[article]))
     assert _names(tmp_path) == [
-        "expedition.colis.extend.yaml",
-        "expedition.colis.vdataset.yaml",
+        "expedition.article.extend.yaml",
+        "expedition.article.vdataset.yaml",
         "expedition.domain.yaml",
     ]
-    doc = _doc(tmp_path, "expedition.colis.vdataset.yaml")
+    doc = _doc(tmp_path, "expedition.article.vdataset.yaml")
     _valid_ossie(doc)
-    assert doc["semantic_model"][0]["datasets"][0]["source"] == "raw:orders-21/colis.schema.yaml"
+    assert doc["semantic_model"][0]["datasets"][0]["source"] == "raw:orders-21/article.schema.yaml"
     # Ce qui sort de la norme est dans l'extension du dataset — sans sa nature, que le
     # suffixe du fichier porte seul.
-    assert _doc(tmp_path, "expedition.colis.extend.yaml") == {
+    assert _doc(tmp_path, "expedition.article.extend.yaml") == {
         "version": 1,
         "derived": True,
-        "asset": {"source": "orders-21", "path": "colis.schema.yaml"},
+        "asset": {"source": "orders-21", "path": "article.schema.yaml"},
         "fields": {"Numero": {"datatype": "String", "property": "Numero"}},
     }
     again = read_domain(tmp_path, "expedition")
-    assert again is not None and again.datasets == [colis] and not colis.consultable
+    assert again is not None and again.datasets == [article] and not article.consultable
 
 
 def test_critere_3_domaine_sans_dataset(tmp_path: Path) -> None:
@@ -713,13 +713,13 @@ def test_mises_en_page_ni_domaines_ni_datasets(tmp_path: Path) -> None:
 
 
 def test_changer_de_nature_deplace_le_fichier(tmp_path: Path) -> None:
-    domain = Domain(name="d", datasets=[Dataset("Colis", "t.colis", True, False)])
+    domain = Domain(name="d", datasets=[Dataset("Article", "t.article", True, False)])
     write_domain(tmp_path, domain)
-    assert "d.colis.dataset.yaml" in _names(tmp_path)
+    assert "d.article.dataset.yaml" in _names(tmp_path)
     domain.datasets[0].consultable = False
-    domain.datasets[0].source = "manuel:d/Colis"
+    domain.datasets[0].source = "manuel:d/Article"
     write_domain(tmp_path, domain)
-    assert _names(tmp_path) == ["d.colis.extend.yaml", "d.colis.vdataset.yaml", "d.domain.yaml"]
+    assert _names(tmp_path) == ["d.article.extend.yaml", "d.article.vdataset.yaml", "d.domain.yaml"]
     again = read_domain(tmp_path, "d")
     assert again is not None and again.datasets[0].consultable is False
 

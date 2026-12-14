@@ -132,13 +132,13 @@ describe('Schémas complémentaires sur la fiche du contrat (ticket 91d29a37)', 
     await userEvent.click(within(await section()).getByRole('button', { name: '+ Ajouter un schéma' }))
     const dialog = screen.getByRole('dialog', { name: 'Ajouter un schéma complémentaire' })
     expect(within(dialog).queryByRole('combobox', { name: 'Opération' })).not.toBeInTheDocument()
-    await userEvent.type(within(dialog).getByRole('textbox', { name: /Opération/ }), ' POST /parcels ')
-    await userEvent.type(within(dialog).getByRole('textbox', { name: /Clé/ }), 'colis')
-    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Nom' }), 'Colis')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Opération/ }), ' POST /orders ')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Clé/ }), 'commande')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Nom' }), 'Commande')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter le schéma' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/CTR-A/schemas`)).toBe(true))
     const post = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/CTR-A/schemas`)!
-    expect(JSON.parse(post.body!).operation).toBe('POST /parcels')
+    expect(JSON.parse(post.body!).operation).toBe('POST /orders')
   })
 
   it('déposer une version : nom proposé, dépôt ; un JSON Schema invalide est refusé avec le message', async () => {

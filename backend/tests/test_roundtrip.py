@@ -251,7 +251,7 @@ def test_domaine_commente_garde_ses_commentaires(tmp_path: Path) -> None:
     domain = read_domain(tmp_path, "shop")
     assert domain is not None
     domain.datasets[0].description = "Un site de retrait."
-    write_domain(tmp_path, replace(domain, label="Shop au colis"))
+    write_domain(tmp_path, replace(domain, label="Vente à l'article"))
     after = head.read_text()
     assert after.startswith("# domaine relu en comité\n")
     assert [line for line in _changed(before, after) if "label" not in line] == []

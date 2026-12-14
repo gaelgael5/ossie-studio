@@ -86,7 +86,7 @@ def test_nettoyage_des_genres_non_types() -> None:
         DATASET: [],
     }
     for bad in (
-        {"dataset:colis": [UPDATE]},  # genre non typé avec un type
+        {"dataset:article": [UPDATE]},  # genre non typé avec un type
         {"diagramme": [CREATE]},  # genre typé sans type
         {DOMAIN: ["view"]},  # pas de « voir » sur ces genres
         {DATASET: [REVIEW]},  # relire : seulement sur les assets
@@ -99,12 +99,12 @@ def test_nettoyage_des_genres_non_types() -> None:
 
 
 def _domain_files(tmp: Path) -> dict[str, str | None]:
-    """Un domaine « logistique » avec un dataset manuel « Colis », écrit par la brique des
+    """Un domaine « logistique » avec un dataset manuel « Article », écrit par la brique des
     domaines puis poussé sur la forge (visible de tout brouillon)."""
     root = tmp / "domaine-forge"
     domain = Domain(name="logistique")
     save_manual_dataset(
-        domain, DatasetInput("Colis", consultable=False, fields=[FieldInput("etape")])
+        domain, DatasetInput("Article", consultable=False, fields=[FieldInput("etape")])
     )
     write_domain(root, domain)
     return {
@@ -133,7 +133,7 @@ async def test_critere_2_modifier_dataset_seulement(app: FastAPI, space: ApiSpac
     await _member(app, "ada@example.org", (CUR_READ, {DATASET: [UPDATE]}))
     async with _as(app, "ada@example.org") as ada:
         renamed = await ada.put(
-            _domains(space, "/logistique/datasets/Colis"),
+            _domains(space, "/logistique/datasets/Article"),
             json={"name": "Paquet", "consultable": False, "fields": [{"name": "etape"}]},
         )
         assert renamed.status_code == 200, renamed.text
@@ -218,7 +218,7 @@ async def test_critere_5_union_de_deux_equipes(app: FastAPI, space: ApiSpace) ->
         (CUR_READ, {DATASET: [DELETE]}),
     )
     async with _as(app, "eve@example.org") as eve:
-        deleted = await eve.delete(_domains(space, "/logistique/datasets/Colis"))
+        deleted = await eve.delete(_domains(space, "/logistique/datasets/Article"))
         assert deleted.status_code == 204, deleted.text
 
 

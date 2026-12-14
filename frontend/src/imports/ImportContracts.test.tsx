@@ -43,7 +43,7 @@ const LIST = [
     uses: USES,
     use_count: 2,
   }),
-  item('CTR-COLIS', 'Colis', 'graphql', { state: 'created' }),
+  item('CTR-ARTICLES', 'Articles', 'graphql', { state: 'created' }),
 ]
 
 const ANALYSIS_OK = {
@@ -153,10 +153,10 @@ describe('Page « Connecteurs Imports »', () => {
       'href',
       '/cartographie/types/application',
     )
-    const colis = row('Colis')
-    expect(within(colis).getByText('GraphQL')).toBeInTheDocument()
-    expect(within(colis).getByText('Aucun')).toBeInTheDocument()
-    expect(within(colis).getByText('nouveau')).toBeInTheDocument()
+    const articles = row('Articles')
+    expect(within(articles).getByText('GraphQL')).toBeInTheDocument()
+    expect(within(articles).getByText('Aucun')).toBeInTheDocument()
+    expect(within(articles).getByText('nouveau')).toBeInTheDocument()
   })
 
   it('ajouter par dépôt : analyse, nom et clé proposés, version préremplie', async () => {
@@ -256,7 +256,7 @@ describe('Ajout depuis l’onglet Imports (liste des contrats + « Ajouter »)',
     wrap(<PickerHost format="openapi" />)
     const select = await screen.findByLabelText('Contrat')
     await waitFor(() => expect(within(select).getByRole('option', { name: 'API Commandes (CTR-COMMANDES)' })).toBeInTheDocument())
-    expect(within(select).queryByRole('option', { name: 'Colis (CTR-COLIS)' })).not.toBeInTheDocument()
+    expect(within(select).queryByRole('option', { name: 'Articles (CTR-ARTICLES)' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Ajouter' }))
     const dialog = screen.getByRole('dialog', { name: 'Ajouter un contrat d’import' })
     await pickFile(dialog, 'swagger.yaml', 'swagger: "2.0"\n')

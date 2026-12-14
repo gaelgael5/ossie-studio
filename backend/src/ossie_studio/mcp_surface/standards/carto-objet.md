@@ -69,7 +69,7 @@ An object has no trigram: the trigram belongs to its **type** (`x-trigram`, stan
     type: role
     nom: Préparateur de commandes
     documentation: |
-      Prépare les colis en entrepôt.
+      Prépare les commandes en entrepôt.
 - document_type: carto_objet
   identity: {type: affectation, key: REL-PREPARATEUR-PRISE-COMMANDE}
   content:

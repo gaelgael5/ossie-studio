@@ -27,7 +27,7 @@ describe('Diagramme d’un type de relation — relations affichées (ticket 7f3
         <RelationTypeDiagram
           center={{ name: 'Payout', key: 'PAYOUT', ref: 'application/PAYOUT', typeTitle: 'Application', documentation: '' }}
           typeTitle="Communique"
-          incoming={[rel('R1', 'Tracing colis', 'PARTNER'), rel('R2', 'Relance', 'PARTNER'), rel('R3', 'Scan', 'SCANNER')]}
+          incoming={[rel('R1', 'Suivi commande', 'PARTNER'), rel('R2', 'Relance', 'PARTNER'), rel('R3', 'Scan', 'SCANNER')]}
           outgoing={[rel('R4', 'Notification', 'NOTIF')]}
           labelOf={(r) => r.name}
           onClose={vi.fn()}
@@ -57,7 +57,7 @@ describe('Diagramme d’un type de relation — relations affichées (ticket 7f3
     const { user, filter, edge, box } = setup()
     await user.click(within(filter).getByRole('checkbox', { name: 'Afficher les relations avec PARTNER' }))
     expect(box('PARTNER')).toBeNull()
-    expect(edge('Tracing colis')).toBeNull()
+    expect(edge('Suivi commande')).toBeNull()
     expect(edge('Relance')).toBeNull()
     expect(edge('Scan')).not.toBeNull()
     expect(screen.getByText(/2 relations masquées\./)).toBeInTheDocument()
@@ -66,7 +66,7 @@ describe('Diagramme d’un type de relation — relations affichées (ticket 7f3
     await user.click(within(filter).getByRole('button', { name: 'Détailler les relations avec PARTNER' }))
     await user.click(within(filter).getByRole('checkbox', { name: 'Relance' }))
     expect(edge('Relance')).toBeNull()
-    expect(edge('Tracing colis')).not.toBeNull()
+    expect(edge('Suivi commande')).not.toBeNull()
     expect(box('PARTNER')).not.toBeNull()
     expect((within(filter).getByRole('checkbox', { name: 'Afficher les relations avec PARTNER' }) as HTMLInputElement).indeterminate).toBe(true)
   })

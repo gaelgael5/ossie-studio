@@ -429,7 +429,7 @@ describe('Cartographie — « + » des onglets : la fenêtre « Nouvelle vue » 
     })
     const dialog = await screen.findByRole('dialog', { name: 'Nouvelle vue' })
     expect(within(dialog).getByRole('button', { name: 'Ajouter' })).toBeDisabled()
-    await user.type(within(dialog).getByLabelText('Nom de la vue'), '  Flux colis ')
+    await user.type(within(dialog).getByLabelText('Nom de la vue'), '  Flux commandes ')
     // La liste est celle du catalogue, comme dans « Nouveau modèle », avec la raison au survol.
     await user.click(within(dialog).getByRole('button', { name: 'Point de vue' }))
     const option = await within(dialog).findByRole('option', { name: 'Coopération applicative' })
@@ -437,7 +437,7 @@ describe('Cartographie — « + » des onglets : la fenêtre « Nouvelle vue » 
     expect(within(dialog).getByText('Montrer comment les applications collaborent.')).toBeInTheDocument()
     await user.click(option)
     await user.click(within(dialog).getByRole('button', { name: 'Ajouter' }))
-    await expect(answer).resolves.toEqual({ nom: 'Flux colis', pointDeVue: 'application-cooperation' })
+    await expect(answer).resolves.toEqual({ nom: 'Flux commandes', pointDeVue: 'application-cooperation' })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 

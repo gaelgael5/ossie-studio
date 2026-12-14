@@ -199,7 +199,7 @@ function setup(
           readonly: false,
           processes: [
             { key: 'PRC-PRISE-COMMANDE-DETAIL', name: 'Prise de commande (BPMN)', detail_of: { key: 'PRC-PRISE-COMMANDE', ref: 'processus-de-vente/PRC-PRISE-COMMANDE', name: 'Prise de commande', exists: true } },
-            { key: 'PRC-RETOUR', name: 'Retour colis', detail_of: null },
+            { key: 'PRC-RETOUR', name: 'Retour article', detail_of: null },
           ],
         }
       else if (path === `${BASE}/processus/PRC-RETOUR/rattacher`) body = {}
@@ -926,7 +926,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     await user.click(within(section).getByRole('button', { name: 'Rattacher un existant…' }))
     const choice = within(section).getByRole('combobox', { name: 'Document à rattacher' })
     // Le BPMN déjà rattaché n'est pas reproposé.
-    expect(within(choice).getAllByRole('option').map((o) => o.textContent)).toEqual(['Choisir un document…', 'Retour colis (PRC-RETOUR)'])
+    expect(within(choice).getAllByRole('option').map((o) => o.textContent)).toEqual(['Choisir un document…', 'Retour article (PRC-RETOUR)'])
     await user.selectOptions(choice, 'PRC-RETOUR')
     await user.click(within(section).getByRole('button', { name: 'Rattacher' }))
     await waitFor(() => expect(calls.some((c) => c.path === `${BASE}/processus/PRC-RETOUR/rattacher`)).toBe(true))

@@ -100,12 +100,12 @@ async def test_espace_sans_domaine(space: ApiSpace) -> None:
 async def test_creer_ranger_deplacer_sortir(space: ApiSpace) -> None:
     """Critères 1, 2, 3 : créer, ranger, changer de domaine (un seul à la fois), sortir."""
     forge_edit(space, ELEMENTS)
-    created = await _create(space, "logistique", " Logistique ", " Le cycle de vie colis. ")
+    created = await _create(space, "logistique", " Logistique ", " Le cycle de vie des commandes. ")
     assert created.status_code == 201, created.text
     assert {k: v for k, v in created.json().items() if k != "revision"} == {
         "slug": "logistique",
         "label": "Logistique",
-        "description": "Le cycle de vie colis.",
+        "description": "Le cycle de vie des commandes.",
         "path": LOGISTIQUE,
         "counts": ZERO,
     }
@@ -170,11 +170,11 @@ async def test_renommer_et_supprimer(space: ApiSpace) -> None:
     forge_edit(space, ELEMENTS)
     assert (await _create(space, "logistique", "Logistique")).status_code == 201
     assert (await _place(space, MODEL, "logistique")).status_code == 200
-    renamed = await space.client.put(_url(space, "/logistique"), json={"label": "Colis"})
+    renamed = await space.client.put(_url(space, "/logistique"), json={"label": "Commandes"})
     assert (renamed.status_code, renamed.json()["slug"], renamed.json()["label"]) == (
         200,
         "logistique",
-        "Colis",
+        "Commandes",
     )
     assert (await space.client.delete(_url(space, "/logistique"))).status_code == 204
     assert (await _domains_of_lists(space))["carto_modele:vue-client"] is None
@@ -227,13 +227,13 @@ def test_fichier_du_domaine_memes_membres_memes_octets(tmp_path: Path) -> None:
         file = tmp_path / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text or "", encoding="utf-8")
-    create_domain(tmp_path, "logistique", " Logistique ", " Le cycle de vie colis. ")
+    create_domain(tmp_path, "logistique", " Logistique ", " Le cycle de vie des commandes. ")
     create_domain(tmp_path, "alertes", "Alertes")
     for element in (DMN, PRC, SEQ, MODEL):
         place(tmp_path, Reference(element["type"], element["id"]), "logistique")
     place(tmp_path, Reference("carto_modele", "vue-client"), "alertes")
     assert (tmp_path / LOGISTIQUE).read_text(encoding="utf-8") == (
-        "libelle: Logistique\ndescription: Le cycle de vie colis.\nmembres:\n"
+        "libelle: Logistique\ndescription: Le cycle de vie des commandes.\nmembres:\n"
         "- type: sequence\n  id: SEQ-COMMANDE\n"
         "- type: processus\n  id: PRC-PRISE-COMMANDE\n"
         "- type: decision\n  id: DMN-REMISE\n"

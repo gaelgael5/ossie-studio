@@ -41,7 +41,7 @@ S = SEPARATOR
 
 MODEL: dict[str, Any] = {
     "title": "Délais de livraison",
-    "description": "Délai par pays et mode de livraison,\nselon le poids du colis.",
+    "description": "Délai par pays et mode de livraison,\nselon le poids de l'article.",
     "type": "object",
     "x-key": ["pays", "mode"],
     "required": ["pays", "mode", "libelle"],
@@ -69,7 +69,7 @@ MODEL: dict[str, Any] = {
 FR_SITE: dict[str, Any] = {
     "pays": "FR",
     "mode": "site",
-    "libelle": "Retrait en point relais",
+    "libelle": "Retrait en magasin",
     "actif": True,
     "ouverture": "2026-01-15",
     "paliers": [

@@ -51,12 +51,12 @@ const DETAIL = {
   warnings: [],
   datasets: [
     {
-      name: 'Colis',
-      source: 'logistique.public.colis',
+      name: 'Article',
+      source: 'logistique.public.article',
       consultable: true,
       derived: false,
       asset: null,
-      description: 'Un colis expédié',
+      description: 'Un article expédié',
       fields: [
         { name: 'id', expression: 'id', description: '', label: '', datatype: 'Integer', property: '' },
         { name: 'commande_id', expression: 'commande_id', description: '', label: '', datatype: 'Integer', property: '' },
@@ -76,28 +76,28 @@ const DETAIL = {
       unique_keys: [],
     },
   ],
-  relationships: [{ name: 'colis_commande', from_dataset: 'Colis', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] }],
-  references: [{ name: 'colis_parent', from_dataset: 'Colis', field: 'parent', to_dataset: 'Colis', kind: 'field', cardinality: '' }],
+  relationships: [{ name: 'article_commande', from_dataset: 'Article', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] }],
+  references: [{ name: 'article_parent', from_dataset: 'Article', field: 'parent', to_dataset: 'Article', kind: 'field', cardinality: '' }],
   datatypes: ['String', 'Integer'],
 }
 const reference = (dataset: string) => ({ contenu: 'reference', reference: { cle: `expedition/${dataset}`, type: 'dataset', nom: dataset } })
 const DIAGRAM = {
-  mermaid: 'erDiagram\n  Colis\n  Commande\n  %% @r-1\n  Colis }o--|| Commande : "colis_commande"\n',
-  extend: { version: 1, items: { Colis: reference('Colis'), Commande: reference('Commande') } },
+  mermaid: 'erDiagram\n  Article\n  Commande\n  %% @r-1\n  Article }o--|| Commande : "article_commande"\n',
+  extend: { version: 1, items: { Article: reference('Article'), Commande: reference('Commande') } },
   entities: [
-    { id: 'Colis', domain: 'expedition', dataset: 'Colis', consultable: true, key: 'expedition/Colis', found: true, place: 'Colis' },
+    { id: 'Article', domain: 'expedition', dataset: 'Article', consultable: true, key: 'expedition/Article', found: true, place: 'Article' },
     { id: 'Commande', domain: 'expedition', dataset: 'Commande', consultable: true, key: 'expedition/Commande', found: true, place: 'Commande' },
   ],
-  relations: [{ id: 'r-1', kind: 'relationship', name: 'colis_commande', domain: 'expedition', from: 'expedition/Colis', to: 'expedition/Commande' }],
+  relations: [{ id: 'r-1', kind: 'relationship', name: 'article_commande', domain: 'expedition', from: 'expedition/Article', to: 'expedition/Commande' }],
   skipped: [],
   revision: 'aaaa',
 }
-// Le diagramme d'un dataset (ticket 947f7416) : Colis, son voisin Commande, la relation et
-// une référence de Colis vers lui-même (pointillé).
+// Le diagramme d'un dataset (ticket 947f7416) : Article, son voisin Commande, la relation et
+// une référence de Article vers lui-même (pointillé).
 const DATASET_DIAGRAM = {
   ...DIAGRAM,
-  mermaid: `${DIAGRAM.mermaid}  %% @r-2\n  Colis }o..|| Colis : "colis_parent"\n`,
-  relations: [...DIAGRAM.relations, { id: 'r-2', kind: 'reference', name: 'colis_parent', domain: 'expedition', from: 'expedition/Colis', to: 'expedition/Colis' }],
+  mermaid: `${DIAGRAM.mermaid}  %% @r-2\n  Article }o..|| Article : "article_parent"\n`,
+  relations: [...DIAGRAM.relations, { id: 'r-2', kind: 'reference', name: 'article_parent', domain: 'expedition', from: 'expedition/Article', to: 'expedition/Article' }],
   revision: 'dddd',
 }
 const EMPTY = { mermaid: 'erDiagram\n', extend: { version: 1, items: {} }, entities: [], relations: [], skipped: [], revision: 'vide' }
@@ -112,7 +112,7 @@ function Address() {
 function setup(url: string, diagram: unknown = DIAGRAM, capabilities = ['curation:read', 'curation:write'], init: { datasetDiagram?: unknown; detail?: unknown; kindRights?: unknown } = {}) {
   const served = {
     diagram,
-    // Le diagramme du dataset Colis et de ses voisins ; les tests du ticket 92480ae3 le changent.
+    // Le diagramme du dataset Article et de ses voisins ; les tests du ticket 92480ae3 le changent.
     datasetDiagram: DATASET_DIAGRAM as unknown,
     detail: DETAIL as unknown,
     // Les droits par genre réglés par l'équipe ; absents, l'écran suit les capacités de la session.
@@ -141,13 +141,13 @@ function setup(url: string, diagram: unknown = DIAGRAM, capabilities = ['curatio
         body = served.failure.body
       } else if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/expedition/diagram`) body = served.diagram
-      else if (path === `${BASE}/expedition/datasets/Colis/diagram`) body = served.datasetDiagram
+      else if (path === `${BASE}/expedition/datasets/Article/diagram`) body = served.datasetDiagram
       else if (path === '/api/spaces/s1/kind-rights' && served.kindRights) body = served.kindRights
       else if (path.startsWith(`${BASE}/expedition/datasets/`) && path.endsWith('/diagram')) {
         status = 404
         body = { error: 'dataset_not_found', error_args: { detail: 'Fantôme' } }
       } else if (path === `${BASE}/expedition/class-diagrams`) body = { diagrams: [], datasets: [] }
-      else if (path === `${BASE}/expedition/diagram/schema?cle=expedition%2FColis`) body = { title: 'Colis', type: 'object', properties: { id: { type: 'integer' } } }
+      else if (path === `${BASE}/expedition/diagram/schema?cle=expedition%2FArticle`) body = { title: 'Article', type: 'object', properties: { id: { type: 'integer' } } }
       else if (path.startsWith(`${BASE}/expedition/diagram/schema`)) {
         status = 404
         body = { error: 'domain_dataset_not_found', error_args: {} }
@@ -234,9 +234,9 @@ describe('Diagramme d’un domaine', () => {
   it('le délégué de chargement demande au serveur le schéma du dataset référencé', async () => {
     const { calls } = setup('/domaines/expedition?vue=diagramme')
     const element = await drawn()
-    const schema = await element.schemaResolver?.({ cle: 'expedition/Colis', type: 'dataset', nom: 'Colis' })
-    expect(schema).toEqual({ title: 'Colis', type: 'object', properties: { id: { type: 'integer' } } })
-    expect(calls).toContain(`${BASE}/expedition/diagram/schema?cle=expedition%2FColis`)
+    const schema = await element.schemaResolver?.({ cle: 'expedition/Article', type: 'dataset', nom: 'Article' })
+    expect(schema).toEqual({ title: 'Article', type: 'object', properties: { id: { type: 'integer' } } })
+    expect(calls).toContain(`${BASE}/expedition/diagram/schema?cle=expedition%2FArticle`)
     // Un dataset qui n'existe plus : le délégué échoue, le composant le dira.
     await expect(element.schemaResolver?.({ cle: 'expedition/Tarif', type: 'dataset', nom: 'Tarif' })).rejects.toBeTruthy()
   })
@@ -247,10 +247,10 @@ describe('Diagramme d’un domaine', () => {
     const panel = screen.getByRole('complementary', { name: 'Propriétés' })
     expect(within(panel).getByText('Cliquez une entité ou une relation pour voir ses propriétés.')).toBeInTheDocument()
 
-    const selected = emit(element, 'urban-class-select', { items: [{ id: 'Colis', kind: 'box' }] })
+    const selected = emit(element, 'urban-class-select', { items: [{ id: 'Article', kind: 'box' }] })
     expect(selected.defaultPrevented).toBe(true)
-    expect(within(panel).getByRole('heading', { name: 'Colis' })).toBeInTheDocument()
-    expect(within(panel).getByText('Un colis expédié')).toBeInTheDocument()
+    expect(within(panel).getByRole('heading', { name: 'Article' })).toBeInTheDocument()
+    expect(within(panel).getByText('Un article expédié')).toBeInTheDocument()
     const rows = within(within(panel).getByRole('table')).getAllByRole('row')
     expect(rows.map((row) => row.textContent)).toEqual(['ChampTypeClés', 'idIntegerPK', 'commande_idIntegerFK'])
 
@@ -259,8 +259,8 @@ describe('Diagramme d’un domaine', () => {
     expect(within(panel).getByRole('heading', { name: 'Commande' })).toBeInTheDocument()
 
     emit(element, 'urban-class-select', { items: [{ id: 'r-1', kind: 'relation' }] })
-    expect(within(panel).getByRole('heading', { name: 'colis_commande' })).toBeInTheDocument()
-    expect(panel).toHaveTextContent('De Colis (commande_id)')
+    expect(within(panel).getByRole('heading', { name: 'article_commande' })).toBeInTheDocument()
+    expect(panel).toHaveTextContent('De Article (commande_id)')
     expect(panel).toHaveTextContent('Vers Commande (id)')
 
     emit(element, 'urban-class-select', { items: [] })
@@ -270,7 +270,7 @@ describe('Diagramme d’un domaine', () => {
   it('un lien tracé dans le dessin n’ajoute rien : l’événement est annulé', async () => {
     setup('/domaines/expedition?vue=diagramme')
     const element = await drawn()
-    const traced = emit(element, 'urban-class-connect', { from: 'Colis', to: 'Commande' })
+    const traced = emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande' })
     expect(traced.defaultPrevented).toBe(true)
     expect(element.sources).toHaveLength(1)
   })
@@ -278,7 +278,7 @@ describe('Diagramme d’un domaine', () => {
   it('le modèle change ailleurs : un bandeau le dit, « Recharger » redessine en gardant les places', async () => {
     const { served, client } = setup('/domaines/expedition?vue=diagramme')
     const element = await drawn()
-    element.places = { Colis: { x: 208, y: 106 }, Commande: { x: 16, y: 16 } }
+    element.places = { Article: { x: 208, y: 106 }, Commande: { x: 16, y: 16 } }
     expect(screen.queryByText('Le modèle a changé depuis l’ouverture du diagramme.')).toBeNull()
 
     // Une colonne ajoutée ailleurs : même texte, autre empreinte ; et un dataset de plus.
@@ -299,7 +299,7 @@ describe('Diagramme d’un domaine', () => {
     const reloaded = element.sources[1]
     expect(reloaded.mermaid).toContain('Tarif')
     expect(reloaded.extend?.items).toEqual({
-      Colis: { ...reference('Colis'), position: { x: 208, y: 106 } },
+      Article: { ...reference('Article'), position: { x: 208, y: 106 } },
       Commande: { ...reference('Commande'), position: { x: 16, y: 16 } },
       // Le nouveau dataset n'a pas de place : le composant le range sous les autres.
       Tarif: reference('Tarif'),
@@ -326,19 +326,19 @@ describe('Diagramme d’un domaine', () => {
 
   it('ticket 947f7416 : l’action « Diagramme » d’un dataset ouvre le diagramme du dataset et de ses voisins', async () => {
     const { calls } = setup('/domaines/expedition')
-    await userEvent.click(await screen.findByRole('link', { name: 'Diagramme de Colis' }))
-    expect(screen.getByTestId('address')).toHaveTextContent('/domaines/expedition?vue=diagramme&dataset=Colis')
+    await userEvent.click(await screen.findByRole('link', { name: 'Diagramme de Article' }))
+    expect(screen.getByTestId('address')).toHaveTextContent('/domaines/expedition?vue=diagramme&dataset=Article')
     const element = await drawn()
-    expect(calls).toContain(`${BASE}/expedition/datasets/Colis/diagram`)
+    expect(calls).toContain(`${BASE}/expedition/datasets/Article/diagram`)
     expect(element.sources[0].mermaid).toBe(DATASET_DIAGRAM.mermaid)
     expect(element.readonly).toBe(false)
-    expect(screen.getByRole('region', { name: 'Diagramme de Colis' })).toContainElement(element)
+    expect(screen.getByRole('region', { name: 'Diagramme de Article' })).toContainElement(element)
     // Critère 2 : une référence se reconnaît dans le panneau Propriétés.
     emit(element, 'urban-class-select', { items: [{ id: 'r-2', kind: 'relation' }] })
     const panel = screen.getByRole('complementary', { name: 'Propriétés' })
-    expect(within(panel).getByRole('heading', { name: 'colis_parent' })).toBeInTheDocument()
+    expect(within(panel).getByRole('heading', { name: 'article_parent' })).toBeInTheDocument()
     expect(panel).toHaveTextContent('référence')
-    expect(panel).toHaveTextContent('De Colis par le champ parent')
+    expect(panel).toHaveTextContent('De Article par le champ parent')
     // Critère 10 : un clic sur une boîte voisine montre ce dataset.
     emit(element, 'urban-class-select', { items: [{ id: 'Commande', kind: 'box' }] })
     expect(within(panel).getByRole('heading', { name: 'Commande' })).toBeInTheDocument()
@@ -373,7 +373,7 @@ describe('Diagramme d’un domaine', () => {
     const element = await drawn()
     const button = screen.getByRole('button', { name: 'Enregistrer la mise en page' })
     expect(button).toBeDisabled()
-    element.places = { Colis: { x: 208.4, y: 106 }, Commande: { x: 16, y: 15.6 } }
+    element.places = { Article: { x: 208.4, y: 106 }, Commande: { x: 16, y: 15.6 } }
     emit(element, 'urban-class-change', { mermaid: DIAGRAM.mermaid, extend: DIAGRAM.extend })
     expect(screen.getByText('Mise en page modifiée')).toBeInTheDocument()
     expect(button).toBeEnabled()
@@ -381,7 +381,7 @@ describe('Diagramme d’un domaine', () => {
     await waitFor(() =>
       expect(writes).toEqual([
         // Toutes les boîtes, par nom de dataset (la clé `place` du serveur), en entiers.
-        { method: 'PUT', path: `${BASE}/expedition/diagram/layout`, body: { positions: { Colis: { x: 208, y: 106 }, Commande: { x: 16, y: 16 } } } },
+        { method: 'PUT', path: `${BASE}/expedition/diagram/layout`, body: { positions: { Article: { x: 208, y: 106 }, Commande: { x: 16, y: 16 } } } },
       ]),
     )
     await waitFor(() => expect(screen.queryByText('Mise en page modifiée')).toBeNull())
@@ -391,14 +391,14 @@ describe('Diagramme d’un domaine', () => {
   })
 
   it('2edcc93e, critère 2 : le diagramme d’un dataset range sa mise en page à part, aussi par Ctrl+S', async () => {
-    const { writes } = setup('/domaines/expedition?vue=diagramme&dataset=Colis')
+    const { writes } = setup('/domaines/expedition?vue=diagramme&dataset=Article')
     const element = await drawn()
-    element.places = { Colis: { x: 40, y: 50 }, Commande: { x: 300, y: 50 } }
+    element.places = { Article: { x: 40, y: 50 }, Commande: { x: 300, y: 50 } }
     emit(element, 'urban-class-change', { mermaid: DATASET_DIAGRAM.mermaid, extend: DATASET_DIAGRAM.extend })
     await userEvent.keyboard('{Control>}s{/Control}')
     await waitFor(() =>
       expect(writes).toEqual([
-        { method: 'PUT', path: `${BASE}/expedition/datasets/Colis/diagram/layout`, body: { positions: { Colis: { x: 40, y: 50 }, Commande: { x: 300, y: 50 } } } },
+        { method: 'PUT', path: `${BASE}/expedition/datasets/Article/diagram/layout`, body: { positions: { Article: { x: 40, y: 50 }, Commande: { x: 300, y: 50 } } } },
       ]),
     )
   })
@@ -407,7 +407,7 @@ describe('Diagramme d’un domaine', () => {
     const { writes } = setup('/domaines/expedition?vue=diagramme')
     const element = await drawn()
     const apply = vi.fn()
-    expect(emit(element, 'urban-class-request', { action: 'remove', args: { id: 'Colis' }, apply }).defaultPrevented).toBe(true)
+    expect(emit(element, 'urban-class-request', { action: 'remove', args: { id: 'Article' }, apply }).defaultPrevented).toBe(true)
     expect(apply).not.toHaveBeenCalled()
     // Le message renvoie à la curation et à la fiche du dataset (ticket 9493835b).
     expect(screen.getByText(STRUCTURE_ELSEWHERE)).toBeInTheDocument()
@@ -420,7 +420,7 @@ describe('Diagramme d’un domaine', () => {
     const { served, writes } = setup('/domaines/expedition?vue=diagramme')
     const element = await drawn()
     served.refuse = true
-    element.places = { Colis: { x: 1, y: 2 }, Commande: { x: 3, y: 4 } }
+    element.places = { Article: { x: 1, y: 2 }, Commande: { x: 3, y: 4 } }
     emit(element, 'urban-class-change', { mermaid: DIAGRAM.mermaid, extend: DIAGRAM.extend })
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer la mise en page' }))
     await waitFor(() => expect(writes).toHaveLength(1))
@@ -431,13 +431,13 @@ describe('Diagramme d’un domaine', () => {
   it('2edcc93e : « Recharger » garde aussi une place déplacée et pas encore enregistrée', async () => {
     const { served, client } = setup('/domaines/expedition?vue=diagramme')
     const element = await drawn()
-    element.places = { Colis: { x: 500, y: 9 }, Commande: { x: 16, y: 16 } }
+    element.places = { Article: { x: 500, y: 9 }, Commande: { x: 16, y: 16 } }
     emit(element, 'urban-class-change', { mermaid: DIAGRAM.mermaid, extend: DIAGRAM.extend })
     served.diagram = { ...DIAGRAM, revision: 'cccc' }
     await act(() => client.refetchQueries({ queryKey: ['domainDiagram'] }))
     await userEvent.click(await screen.findByRole('button', { name: 'Recharger' }))
     await waitFor(() => expect(element.sources).toHaveLength(2))
-    expect(element.sources[1].extend?.items.Colis.position).toEqual({ x: 500, y: 9 })
+    expect(element.sources[1].extend?.items.Article.position).toEqual({ x: 500, y: 9 })
     expect(screen.getByText('Mise en page modifiée')).toBeInTheDocument()
   })
 
@@ -445,7 +445,7 @@ describe('Diagramme d’un domaine', () => {
   // sous sa clé (le domaine entier, un dataset et ses voisins).
   it.each([
     ['du domaine', '/domaines/expedition?vue=diagramme', 'expedition'],
-    ['d’un dataset et de ses voisins', '/domaines/expedition?vue=diagramme&dataset=Colis', 'expedition%2FColis'],
+    ['d’un dataset et de ses voisins', '/domaines/expedition?vue=diagramme&dataset=Article', 'expedition%2FArticle'],
   ])('91a40b5e : « Exposer sur un site tiers » sur le diagramme %s', async (_label, url, key) => {
     const { served, calls } = setup(url)
     served.snapshots = { items: [], can_expose: true, published: true }
@@ -473,7 +473,7 @@ describe('Diagramme d’un domaine', () => {
   }
   it.each([
     ['du domaine', '/domaines/expedition?vue=diagramme'],
-    ['d’un dataset et de ses voisins', '/domaines/expedition?vue=diagramme&dataset=Colis'],
+    ['d’un dataset et de ses voisins', '/domaines/expedition?vue=diagramme&dataset=Article'],
   ])('d3278ec4 : lectrice des domaines, diagramme %s : liste en lecture, ni Exposer, ni Recadrer, ni Supprimer', async (_label, url) => {
     const { served } = setup(url, DIAGRAM, ['curation:read'])
     served.snapshots = { items: [SNAPSHOT], can_expose: false, published: true, frame: {}, formats: ['png', 'svg'] }
@@ -512,11 +512,11 @@ const STRUCTURE_ELSEWHERE =
   'Les datasets et leurs champs se modifient dans la curation ou sur la fiche du dataset ; ici, on trace, modifie et retire les relations.'
 const WITH_NEW = {
   ...DIAGRAM,
-  mermaid: `${DIAGRAM.mermaid}  %% @r-2\n  Colis }o--|| Commande : "colis_commande_bis"\n`,
-  relations: [...DIAGRAM.relations, { id: 'r-2', kind: 'relationship', name: 'colis_commande_bis', domain: 'expedition', from: 'expedition/Colis', to: 'expedition/Commande' }],
+  mermaid: `${DIAGRAM.mermaid}  %% @r-2\n  Article }o--|| Commande : "article_commande_bis"\n`,
+  relations: [...DIAGRAM.relations, { id: 'r-2', kind: 'relationship', name: 'article_commande_bis', domain: 'expedition', from: 'expedition/Article', to: 'expedition/Commande' }],
   revision: 'bbbb',
 }
-const WITHOUT = { ...DIAGRAM, mermaid: 'erDiagram\n  Colis\n  Commande\n', relations: [], revision: 'cccc' }
+const WITHOUT = { ...DIAGRAM, mermaid: 'erDiagram\n  Article\n  Commande\n', relations: [], revision: 'cccc' }
 
 /** Double-clic sur un élément du dessin, comme le composant le reçoit : depuis un nœud de
  * son ombre qui porte l'identifiant de l'élément. */
@@ -531,19 +531,19 @@ function doubleClick(element: FakeClass, id: string) {
 }
 
 describe('9493835b : relations entre datasets depuis le diagramme du domaine', () => {
-  it('critère 1 : tracer de Colis vers Commande ouvre le formulaire prérempli ; enregistrer écrit le domaine et redessine en gardant les places', async () => {
+  it('critère 1 : tracer de Article vers Commande ouvre le formulaire prérempli ; enregistrer écrit le domaine et redessine en gardant les places', async () => {
     const { served, writes } = setup('/domaines/expedition?vue=diagramme')
     const element = await drawn()
-    const traced = emit(element, 'urban-class-connect', { from: 'Colis', to: 'Commande', genre: 'er' })
+    const traced = emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande', genre: 'er' })
     expect(traced.defaultPrevented).toBe(true)
     const form = await screen.findByRole('form', { name: '+ Nouvelle relation' })
     // Côté plusieurs : la boîte de départ.
-    expect(within(form).getByLabelText('Dataset côté plusieurs (porte la clé étrangère)')).toHaveValue('Colis')
+    expect(within(form).getByLabelText('Dataset côté plusieurs (porte la clé étrangère)')).toHaveValue('Article')
     expect(within(form).getByLabelText('Dataset côté un')).toHaveValue('Commande')
-    await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'colis_commande_bis')
+    await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'article_commande_bis')
     await userEvent.selectOptions(within(form).getByLabelText('Champ 1 côté plusieurs'), 'commande_id')
     await userEvent.selectOptions(within(form).getByLabelText('Champ 1 côté un'), 'id')
-    element.places = { Colis: { x: 400, y: 40 }, Commande: { x: 10, y: 300 } }
+    element.places = { Article: { x: 400, y: 40 }, Commande: { x: 10, y: 300 } }
     served.diagram = WITH_NEW
     await userEvent.click(within(form).getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(element.sources).toHaveLength(2))
@@ -551,12 +551,12 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
       {
         method: 'POST',
         path: `${BASE}/expedition/relationships`,
-        body: { name: 'colis_commande_bis', from_dataset: 'Colis', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
+        body: { name: 'article_commande_bis', from_dataset: 'Article', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
       },
     ])
     const last = element.sources[1]
     expect(last.mermaid).toBe(WITH_NEW.mermaid)
-    expect(last.extend?.items.Colis.position).toEqual({ x: 400, y: 40 })
+    expect(last.extend?.items.Article.position).toEqual({ x: 400, y: 40 })
     expect(last.extend?.items.Commande.position).toEqual({ x: 10, y: 300 })
     expect(screen.queryByRole('form', { name: '+ Nouvelle relation' })).toBeNull()
     // Pas de bandeau « le modèle a changé » : c'est la page qui l'a changé.
@@ -566,7 +566,7 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
   it('critère 2 : annuler le formulaire n’écrit rien et ne dessine rien', async () => {
     const { writes } = setup('/domaines/expedition?vue=diagramme')
     const element = await drawn()
-    emit(element, 'urban-class-connect', { from: 'Colis', to: 'Commande', genre: 'er' })
+    emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande', genre: 'er' })
     const form = await screen.findByRole('form', { name: '+ Nouvelle relation' })
     await userEvent.click(within(form).getByRole('button', { name: 'Annuler' }))
     expect(screen.queryByRole('form', { name: '+ Nouvelle relation' })).toBeNull()
@@ -582,7 +582,7 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
   ])('critères 3 et 4 : le refus %s est dit dans le formulaire, rien n’est redessiné', async (code, message) => {
     const { served } = setup('/domaines/expedition?vue=diagramme')
     const element = await drawn()
-    emit(element, 'urban-class-connect', { from: 'Colis', to: 'Commande', genre: 'er' })
+    emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande', genre: 'er' })
     const form = await screen.findByRole('form', { name: '+ Nouvelle relation' })
     await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'lien')
     served.failure = { status: 400, body: { error: code, error_args: { detail: '1 / 2' } } }
@@ -597,23 +597,23 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
     const { served, writes } = setup('/domaines/expedition?vue=diagramme')
     const element = await drawn()
     doubleClick(element, 'r-1')
-    const form = await screen.findByRole('form', { name: 'Modifier la relation colis_commande' })
-    expect(within(form).getByLabelText('Nom de la relation')).toHaveValue('colis_commande')
+    const form = await screen.findByRole('form', { name: 'Modifier la relation article_commande' })
+    expect(within(form).getByLabelText('Nom de la relation')).toHaveValue('article_commande')
     expect(within(form).getByLabelText('Champ 1 côté plusieurs')).toHaveValue('commande_id')
     await userEvent.clear(within(form).getByLabelText('Nom de la relation'))
-    await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'colis_de_la_commande')
+    await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'article_de_la_commande')
     served.diagram = { ...DIAGRAM, revision: 'eeee' }
     await userEvent.click(within(form).getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(element.sources).toHaveLength(2))
     expect(writes).toEqual([
       {
         method: 'PUT',
-        path: `${BASE}/expedition/relationships/colis_commande`,
-        body: { name: 'colis_de_la_commande', from_dataset: 'Colis', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
+        path: `${BASE}/expedition/relationships/article_commande`,
+        body: { name: 'article_de_la_commande', from_dataset: 'Article', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
       },
     ])
     // Double-clic sur une boîte : rien ne s'ouvre.
-    doubleClick(element, 'Colis')
+    doubleClick(element, 'Article')
     expect(screen.queryByRole('form', { name: /relation/ })).toBeNull()
   })
 
@@ -622,8 +622,8 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
     const element = await drawn()
     emit(element, 'urban-class-select', { items: [{ id: 'r-1', kind: 'relation' }] })
     const panel = screen.getByRole('complementary', { name: 'Propriétés' })
-    await userEvent.click(within(panel).getByRole('button', { name: 'Modifier la relation colis_commande' }))
-    expect(await screen.findByRole('form', { name: 'Modifier la relation colis_commande' })).toBeInTheDocument()
+    await userEvent.click(within(panel).getByRole('button', { name: 'Modifier la relation article_commande' }))
+    expect(await screen.findByRole('form', { name: 'Modifier la relation article_commande' })).toBeInTheDocument()
   })
 
   it('critère 5 : Suppr sur une relation demande confirmation ; annuler ne change rien, confirmer la retire du domaine', async () => {
@@ -631,8 +631,8 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
     const element = await drawn()
     const apply = vi.fn()
     emit(element, 'urban-class-request', { action: 'remove', args: { ids: ['r-1'] }, apply })
-    let dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation colis_commande' })
-    expect(dialog).toHaveTextContent('Retirer la relation « colis_commande » du domaine ? Les datasets ne sont pas touchés.')
+    let dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation article_commande' })
+    expect(dialog).toHaveTextContent('Retirer la relation « article_commande » du domaine ? Les datasets ne sont pas touchés.')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }))
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(writes).toEqual([])
@@ -640,21 +640,21 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
     expect(screen.queryByText(STRUCTURE_ELSEWHERE)).toBeNull()
 
     emit(element, 'urban-class-request', { action: 'remove', args: { ids: ['r-1'] }, apply })
-    dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation colis_commande' })
+    dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation article_commande' })
     served.diagram = WITHOUT
     await userEvent.click(within(dialog).getByRole('button', { name: 'Retirer la relation' }))
     await waitFor(() => expect(element.sources).toHaveLength(2))
-    expect(writes).toEqual([{ method: 'DELETE', path: `${BASE}/expedition/relationships/colis_commande`, body: undefined }])
+    expect(writes).toEqual([{ method: 'DELETE', path: `${BASE}/expedition/relationships/article_commande`, body: undefined }])
     expect(element.sources[1].mermaid).toBe(WITHOUT.mermaid)
     // Le composant n'a jamais rien fait lui-même.
     expect(apply).not.toHaveBeenCalled()
   })
 
   it.each([
-    ['retirer une boîte', { action: 'remove', args: { ids: ['Colis'] } }],
+    ['retirer une boîte', { action: 'remove', args: { ids: ['Article'] } }],
     ['retirer une référence', { action: 'remove', args: { ids: ['r-9'] } }],
     ['ajouter une entité', { action: 'insertBox', args: { label: 'Tarif' } }],
-    ['modifier un attribut', { action: 'update', args: { id: 'Colis#1', patch: { label: 'x' } } }],
+    ['modifier un attribut', { action: 'update', args: { id: 'Article#1', patch: { label: 'x' } } }],
   ])('toute autre demande de structure (%s) est refusée et renvoie à la curation', async (_label, request) => {
     const { writes } = setup('/domaines/expedition?vue=diagramme')
     const element = await drawn()
@@ -673,7 +673,7 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
     }
     const { writes } = setup('/domaines/expedition?vue=diagramme', other)
     const element = await drawn()
-    emit(element, 'urban-class-connect', { from: 'Colis', to: 'Client', genre: 'er' })
+    emit(element, 'urban-class-connect', { from: 'Article', to: 'Client', genre: 'er' })
     expect(await screen.findByText('Une relation relie deux datasets du domaine expedition : « Client » n’en fait pas partie.')).toBeInTheDocument()
     expect(screen.queryByRole('form', { name: /relation/ })).toBeNull()
     expect(writes).toEqual([])
@@ -683,23 +683,23 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
     const { writes } = setup('/domaines/expedition?vue=diagramme', DIAGRAM, ['curation:read'])
     const element = await drawn()
     expect(element.readonly).toBe(true)
-    emit(element, 'urban-class-connect', { from: 'Colis', to: 'Commande', genre: 'er' })
+    emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande', genre: 'er' })
     emit(element, 'urban-class-request', { action: 'remove', args: { ids: ['r-1'] }, apply: vi.fn() })
     doubleClick(element, 'r-1')
     emit(element, 'urban-class-select', { items: [{ id: 'r-1', kind: 'relation' }] })
     const panel = screen.getByRole('complementary', { name: 'Propriétés' })
-    expect(within(panel).getByRole('heading', { name: 'colis_commande' })).toBeInTheDocument()
-    expect(within(panel).queryByRole('button', { name: 'Modifier la relation colis_commande' })).toBeNull()
-    expect(within(panel).queryByRole('button', { name: 'Retirer la relation colis_commande' })).toBeNull()
+    expect(within(panel).getByRole('heading', { name: 'article_commande' })).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: 'Modifier la relation article_commande' })).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'Retirer la relation article_commande' })).toBeNull()
     expect(screen.queryByRole('form', { name: /relation/ })).toBeNull()
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(writes).toEqual([])
   })
 })
 
-// Ticket 92480ae3 : les mêmes gestes sur le diagramme d'un dataset (Colis et ses voisins
+// Ticket 92480ae3 : les mêmes gestes sur le diagramme d'un dataset (Article et ses voisins
 // directs), avec le droit de modifier les domaines.
-const DATASET_URL = '/domaines/expedition?vue=diagramme&dataset=Colis'
+const DATASET_URL = '/domaines/expedition?vue=diagramme&dataset=Article'
 const box = (name: string) => ({ id: name, domain: 'expedition', dataset: name, consultable: true, key: `expedition/${name}`, found: true, place: name })
 const LIVRAISON = {
   ...DETAIL.datasets[0],
@@ -707,37 +707,37 @@ const LIVRAISON = {
   source: 'logistique.public.livraison',
   fields: [
     { name: 'id', expression: 'id', description: '', label: '', datatype: 'Integer', property: '' },
-    { name: 'colis_id', expression: 'colis_id', description: '', label: '', datatype: 'Integer', property: '' },
+    { name: 'article_id', expression: 'article_id', description: '', label: '', datatype: 'Integer', property: '' },
     { name: 'commande_id', expression: 'commande_id', description: '', label: '', datatype: 'Integer', property: '' },
   ],
 }
-const LIVRAISON_COLIS = { name: 'livraison_colis', from_dataset: 'Livraison', to_dataset: 'Colis', from_columns: ['colis_id'], to_columns: ['id'] }
-const DETAIL_3 = { ...DETAIL, consultable: 3, datasets: [...DETAIL.datasets, LIVRAISON], relationships: [...DETAIL.relationships, LIVRAISON_COLIS] }
-// Colis, son voisin Commande (colis_commande) et son voisin Livraison (livraison_colis, seul
-// lien de Livraison avec Colis).
+const LIVRAISON_ARTICLE = { name: 'livraison_article', from_dataset: 'Livraison', to_dataset: 'Article', from_columns: ['article_id'], to_columns: ['id'] }
+const DETAIL_3 = { ...DETAIL, consultable: 3, datasets: [...DETAIL.datasets, LIVRAISON], relationships: [...DETAIL.relationships, LIVRAISON_ARTICLE] }
+// Article, son voisin Commande (article_commande) et son voisin Livraison (livraison_article, seul
+// lien de Livraison avec Article).
 const NEIGHBOURS = {
-  mermaid: `${DIAGRAM.mermaid}  Livraison\n  %% @r-3\n  Livraison }o--|| Colis : "livraison_colis"\n`,
+  mermaid: `${DIAGRAM.mermaid}  Livraison\n  %% @r-3\n  Livraison }o--|| Article : "livraison_article"\n`,
   extend: { version: 1, items: { ...DIAGRAM.extend.items, Livraison: reference('Livraison') } },
-  entities: [box('Colis'), box('Commande'), box('Livraison')],
-  relations: [...DIAGRAM.relations, { id: 'r-3', kind: 'relationship', name: 'livraison_colis', domain: 'expedition', from: 'expedition/Livraison', to: 'expedition/Colis' }],
+  entities: [box('Article'), box('Commande'), box('Livraison')],
+  relations: [...DIAGRAM.relations, { id: 'r-3', kind: 'relationship', name: 'livraison_article', domain: 'expedition', from: 'expedition/Livraison', to: 'expedition/Article' }],
   skipped: [],
   revision: 'n-1',
 }
 const CHANGED_BANNER = 'Le modèle a changé depuis l’ouverture du diagramme.'
 
 describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset', () => {
-  it('critère 1 : tracer de Colis vers son voisin Commande crée la relation et redessine le diagramme du dataset en gardant les places', async () => {
+  it('critère 1 : tracer de Article vers son voisin Commande crée la relation et redessine le diagramme du dataset en gardant les places', async () => {
     const { served, writes, calls } = setup(DATASET_URL)
     const element = await drawn()
-    const traced = emit(element, 'urban-class-connect', { from: 'Colis', to: 'Commande', genre: 'er' })
+    const traced = emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande', genre: 'er' })
     expect(traced.defaultPrevented).toBe(true)
     const form = await screen.findByRole('form', { name: '+ Nouvelle relation' })
-    expect(within(form).getByLabelText('Dataset côté plusieurs (porte la clé étrangère)')).toHaveValue('Colis')
+    expect(within(form).getByLabelText('Dataset côté plusieurs (porte la clé étrangère)')).toHaveValue('Article')
     expect(within(form).getByLabelText('Dataset côté un')).toHaveValue('Commande')
-    await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'colis_commande_bis')
+    await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'article_commande_bis')
     await userEvent.selectOptions(within(form).getByLabelText('Champ 1 côté plusieurs'), 'commande_id')
     await userEvent.selectOptions(within(form).getByLabelText('Champ 1 côté un'), 'id')
-    element.places = { Colis: { x: 400, y: 40 }, Commande: { x: 10, y: 300 } }
+    element.places = { Article: { x: 400, y: 40 }, Commande: { x: 10, y: 300 } }
     served.datasetDiagram = { ...WITH_NEW, revision: 'dddd-2' }
     await userEvent.click(within(form).getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(element.sources).toHaveLength(2))
@@ -745,15 +745,15 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
       {
         method: 'POST',
         path: `${BASE}/expedition/relationships`,
-        body: { name: 'colis_commande_bis', from_dataset: 'Colis', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
+        body: { name: 'article_commande_bis', from_dataset: 'Article', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
       },
     ])
     // Redessiné depuis le diagramme du dataset, pas celui du domaine entier.
-    expect(calls.filter((c) => c === `${BASE}/expedition/datasets/Colis/diagram`).length).toBeGreaterThanOrEqual(2)
+    expect(calls.filter((c) => c === `${BASE}/expedition/datasets/Article/diagram`).length).toBeGreaterThanOrEqual(2)
     expect(calls).not.toContain(`${BASE}/expedition/diagram`)
     const last = element.sources[1]
     expect(last.mermaid).toBe(WITH_NEW.mermaid)
-    expect(last.extend?.items.Colis.position).toEqual({ x: 400, y: 40 })
+    expect(last.extend?.items.Article.position).toEqual({ x: 400, y: 40 })
     expect(last.extend?.items.Commande.position).toEqual({ x: 10, y: 300 })
     expect(screen.queryByRole('form', { name: '+ Nouvelle relation' })).toBeNull()
     expect(screen.queryByText(CHANGED_BANNER)).toBeNull()
@@ -792,7 +792,7 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
   it('critère 3 : annuler le formulaire n’écrit rien et ne dessine rien', async () => {
     const { writes } = setup(DATASET_URL)
     const element = await drawn()
-    emit(element, 'urban-class-connect', { from: 'Colis', to: 'Commande', genre: 'er' })
+    emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande', genre: 'er' })
     const form = await screen.findByRole('form', { name: '+ Nouvelle relation' })
     await userEvent.click(within(form).getByRole('button', { name: 'Annuler' }))
     expect(screen.queryByRole('form', { name: '+ Nouvelle relation' })).toBeNull()
@@ -807,7 +807,7 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
   ])('critère 4 : le refus %s est dit dans le formulaire, rien n’est redessiné', async (code, message) => {
     const { served } = setup(DATASET_URL)
     const element = await drawn()
-    emit(element, 'urban-class-connect', { from: 'Colis', to: 'Commande', genre: 'er' })
+    emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande', genre: 'er' })
     const form = await screen.findByRole('form', { name: '+ Nouvelle relation' })
     await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'lien')
     served.failure = { status: 400, body: { error: code, error_args: { detail: '1 / 2' } } }
@@ -823,22 +823,22 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
     const element = await drawn()
     emit(element, 'urban-class-select', { items: [{ id: 'r-1', kind: 'relation' }] })
     const panel = screen.getByRole('complementary', { name: 'Propriétés' })
-    await userEvent.click(within(panel).getByRole('button', { name: 'Modifier la relation colis_commande' }))
-    let form = await screen.findByRole('form', { name: 'Modifier la relation colis_commande' })
+    await userEvent.click(within(panel).getByRole('button', { name: 'Modifier la relation article_commande' }))
+    let form = await screen.findByRole('form', { name: 'Modifier la relation article_commande' })
     await userEvent.click(within(form).getByRole('button', { name: 'Annuler' }))
     doubleClick(element, 'r-1')
-    form = await screen.findByRole('form', { name: 'Modifier la relation colis_commande' })
+    form = await screen.findByRole('form', { name: 'Modifier la relation article_commande' })
     expect(within(form).getByLabelText('Champ 1 côté plusieurs')).toHaveValue('commande_id')
     await userEvent.clear(within(form).getByLabelText('Nom de la relation'))
-    await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'colis_de_la_commande')
+    await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'article_de_la_commande')
     served.datasetDiagram = { ...DATASET_DIAGRAM, revision: 'dddd-3' }
     await userEvent.click(within(form).getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(element.sources).toHaveLength(2))
     expect(writes).toEqual([
       {
         method: 'PUT',
-        path: `${BASE}/expedition/relationships/colis_commande`,
-        body: { name: 'colis_de_la_commande', from_dataset: 'Colis', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
+        path: `${BASE}/expedition/relationships/article_commande`,
+        body: { name: 'article_de_la_commande', from_dataset: 'Article', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
       },
     ])
     expect(screen.queryByText(CHANGED_BANNER)).toBeNull()
@@ -851,8 +851,8 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
     // « Retirer » dans les propriétés, puis annuler : rien ne change.
     emit(element, 'urban-class-select', { items: [{ id: 'r-3', kind: 'relation' }] })
     const panel = screen.getByRole('complementary', { name: 'Propriétés' })
-    await userEvent.click(await within(panel).findByRole('button', { name: 'Retirer la relation livraison_colis' }))
-    let dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation livraison_colis' })
+    await userEvent.click(await within(panel).findByRole('button', { name: 'Retirer la relation livraison_article' }))
+    let dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation livraison_article' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }))
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(writes).toEqual([])
@@ -860,16 +860,16 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
 
     // Suppr, puis confirmer.
     emit(element, 'urban-class-request', { action: 'remove', args: { ids: ['r-3'] }, apply })
-    dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation livraison_colis' })
-    element.places = { Colis: { x: 400, y: 40 }, Commande: { x: 10, y: 300 }, Livraison: { x: 700, y: 500 } }
+    dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation livraison_article' })
+    element.places = { Article: { x: 400, y: 40 }, Commande: { x: 10, y: 300 }, Livraison: { x: 700, y: 500 } }
     served.datasetDiagram = { ...DATASET_DIAGRAM, revision: 'n-3' }
     await userEvent.click(within(dialog).getByRole('button', { name: 'Retirer la relation' }))
     await waitFor(() => expect(element.sources).toHaveLength(2))
-    expect(writes).toEqual([{ method: 'DELETE', path: `${BASE}/expedition/relationships/livraison_colis`, body: undefined }])
+    expect(writes).toEqual([{ method: 'DELETE', path: `${BASE}/expedition/relationships/livraison_article`, body: undefined }])
     const last = element.sources[1]
     expect(last.mermaid).toBe(DATASET_DIAGRAM.mermaid)
-    expect(Object.keys(last.extend?.items ?? {})).toEqual(['Colis', 'Commande'])
-    expect(last.extend?.items.Colis.position).toEqual({ x: 400, y: 40 })
+    expect(Object.keys(last.extend?.items ?? {})).toEqual(['Article', 'Commande'])
+    expect(last.extend?.items.Article.position).toEqual({ x: 400, y: 40 })
     expect(last.extend?.items.Commande.position).toEqual({ x: 10, y: 300 })
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(screen.queryByText(CHANGED_BANNER)).toBeNull()
@@ -886,7 +886,7 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
     expect(await screen.findByText(STRUCTURE_ELSEWHERE)).toBeInTheDocument()
     emit(element, 'urban-class-select', { items: [{ id: 'r-2', kind: 'relation' }] })
     const panel = screen.getByRole('complementary', { name: 'Propriétés' })
-    expect(within(panel).getByRole('heading', { name: 'colis_parent' })).toBeInTheDocument()
+    expect(within(panel).getByRole('heading', { name: 'article_parent' })).toBeInTheDocument()
     expect(within(panel).queryByRole('button', { name: /Modifier la relation/ })).toBeNull()
     expect(within(panel).queryByRole('button', { name: /Retirer la relation/ })).toBeNull()
     expect(screen.queryByRole('form', { name: /relation/ })).toBeNull()
@@ -902,14 +902,14 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
     const element = await drawn()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer la mise en page' })).toBeInTheDocument())
     expect(element.readonly).toBe(false)
-    emit(element, 'urban-class-connect', { from: 'Colis', to: 'Commande', genre: 'er' })
+    emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande', genre: 'er' })
     emit(element, 'urban-class-request', { action: 'remove', args: { ids: ['r-1'] }, apply: vi.fn() })
     doubleClick(element, 'r-1')
     emit(element, 'urban-class-select', { items: [{ id: 'r-1', kind: 'relation' }] })
     const panel = screen.getByRole('complementary', { name: 'Propriétés' })
-    expect(within(panel).getByRole('heading', { name: 'colis_commande' })).toBeInTheDocument()
-    expect(within(panel).queryByRole('button', { name: 'Modifier la relation colis_commande' })).toBeNull()
-    expect(within(panel).queryByRole('button', { name: 'Retirer la relation colis_commande' })).toBeNull()
+    expect(within(panel).getByRole('heading', { name: 'article_commande' })).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: 'Modifier la relation article_commande' })).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'Retirer la relation article_commande' })).toBeNull()
     expect(screen.queryByRole('form', { name: /relation/ })).toBeNull()
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(writes).toEqual([])

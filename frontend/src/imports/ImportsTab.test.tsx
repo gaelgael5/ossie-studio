@@ -98,7 +98,7 @@ const DONE = {
 }
 
 // Une valeur de plus de 50 caractères pour l'aperçu (ticket 49f41fa2).
-const LONG_MODE = 'livraison en point relais avec signature et contrôle d’identité'
+const LONG_MODE = 'retrait en magasin avec signature et contrôle d’identité'
 
 function setup(
   options: {

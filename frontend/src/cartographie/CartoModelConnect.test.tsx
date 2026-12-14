@@ -53,12 +53,12 @@ const HYDRATED = {
   documents: [
     { chemin: 'a', data: { cle: 'APP-E-SHOP', type: 'application', nom: 'E-SHOP' } },
     { chemin: 'b', data: { cle: 'APP-PAYOUT', type: 'application', nom: 'Payout' } },
-    { chemin: 'c', data: { cle: 'REL-SHOP-PAYOUT', type: 'flux', nom: 'Communique les colis', source: 'APP-E-SHOP', cible: 'APP-PAYOUT' } },
+    { chemin: 'c', data: { cle: 'REL-SHOP-PAYOUT', type: 'flux', nom: 'Communique les commandes', source: 'APP-E-SHOP', cible: 'APP-PAYOUT' } },
   ],
   vues: [{ id: 'VUE-1' }],
 }
 const SUMMARY = {
-  slug: 'flux', id: 'MOD-FLUX', name: 'Flux colis', description: '', path: 'p', graphic: 'g', rules: 'r',
+  slug: 'flux', id: 'MOD-FLUX', name: 'Flux commandes', description: '', path: 'p', graphic: 'g', rules: 'r',
   rules_name: 'standard', views: [], elements: 2, relationships: 1, keys: [], refs: [], unused_documents: 0, errors: 0,
   preview: { boxes: [], links: [] }, dates: null, state: null, problems: [],
 }
@@ -73,9 +73,9 @@ const CONNECT = {
       objet: { chemin: 'cartographie/objets/flux/rel-payout-shop.yaml', data: { cle: 'REL-PAYOUT-SHOP', type: 'flux', nom: 'Renvoie les statuts', source: 'APP-PAYOUT', cible: 'APP-E-SHOP' } },
     },
     {
-      ref: 'flux/REL-SHOP-PAYOUT', cle: 'REL-SHOP-PAYOUT', nom: 'Communique les colis', type: 'flux', type_title: 'Flux',
+      ref: 'flux/REL-SHOP-PAYOUT', cle: 'REL-SHOP-PAYOUT', nom: 'Communique les commandes', type: 'flux', type_title: 'Flux',
       archimate: 'Flow', sens: 'direct',
-      objet: { chemin: 'cartographie/objets/flux/rel-shop-payout.yaml', data: { cle: 'REL-SHOP-PAYOUT', type: 'flux', nom: 'Communique les colis', source: 'APP-E-SHOP', cible: 'APP-PAYOUT' } },
+      objet: { chemin: 'cartographie/objets/flux/rel-shop-payout.yaml', data: { cle: 'REL-SHOP-PAYOUT', type: 'flux', nom: 'Communique les commandes', source: 'APP-E-SHOP', cible: 'APP-PAYOUT' } },
     },
   ],
   schemasType: [FLUX_SCHEMA],
@@ -164,13 +164,13 @@ describe('Diagramme d’un modèle avec urban-archimate 0.2.0', () => {
     // Un seul appel pour la fenêtre : les types permis viennent avec `relier` (520e0dd8).
     expect(await within(dialog).findByRole('radio', { name: /Flux/ })).toBeInTheDocument()
     expect(calls.some((c) => c.includes('/relations-permises'))).toBe(false)
-    const placed = within(dialog).getByRole('checkbox', { name: /Communique les colis/ })
+    const placed = within(dialog).getByRole('checkbox', { name: /Communique les commandes/ })
     expect(placed).toBeChecked()
     expect(placed).toBeDisabled()
     const user = userEvent.setup()
     // La recherche filtre sur le nom, la clé et le type.
     await user.type(within(dialog).getByRole('searchbox', { name: 'Chercher une relation (nom, clé, type)' }), 'statuts')
-    expect(within(dialog).queryByRole('checkbox', { name: /Communique les colis/ })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('checkbox', { name: /Communique les commandes/ })).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole('checkbox', { name: /Renvoie les statuts/ }))
     await user.click(within(dialog).getByRole('button', { name: 'Afficher dans le diagramme' }))
     expect(await answer).toEqual({

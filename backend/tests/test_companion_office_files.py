@@ -32,7 +32,7 @@ def _slide(*paragraphs: str) -> str:
 def _pptx() -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
-        archive.writestr("ppt/slides/slide2.xml", _slide("Flux colis", "API Acme → SAP"))
+        archive.writestr("ppt/slides/slide2.xml", _slide("Flux commandes", "API Acme → SAP"))
         archive.writestr("ppt/slides/slide1.xml", _slide("Revue d'architecture"))
         archive.writestr(
             "ppt/slides/_rels/slide2.xml.rels",
@@ -46,7 +46,7 @@ def _pptx() -> bytes:
 def test_texte_d_une_presentation_par_diapositive_avec_les_notes() -> None:
     assert pptx_text(_pptx()) == (
         "## Slide 1\nRevue d'architecture\n\n"
-        "## Slide 2\nFlux colis\nAPI Acme → SAP\nSpeaker notes: Insister sur la latence"
+        "## Slide 2\nFlux commandes\nAPI Acme → SAP\nSpeaker notes: Insister sur la latence"
     )
     with pytest.raises(OfficeError):
         pptx_text(b"pas une archive")

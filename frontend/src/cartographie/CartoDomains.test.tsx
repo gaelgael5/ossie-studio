@@ -126,7 +126,7 @@ function setup(options: Options = {}) {
   const domains = options.noDomain
     ? []
     : [
-        { slug: 'logistique', label: 'Logistique', description: 'Les flux du cycle de vie colis.' },
+        { slug: 'logistique', label: 'Logistique', description: 'Les flux du cycle de vie des commandes.' },
         { slug: 'alertes', label: 'Alertes', description: '' },
       ]
   const members = new Map<string, string>(
@@ -134,7 +134,7 @@ function setup(options: Options = {}) {
       ? []
       : [
           ['carto_modele:ecosysteme-boutique', 'logistique'],
-          ['carto_modele:suivi-colis', 'logistique'],
+          ['carto_modele:suivi-commandes', 'logistique'],
           ['carto_modele:avis-client', 'alertes'],
           ['sequence:SEQ-DEPOT', 'logistique'],
           ['processus:PRC-TRI', 'logistique'],
@@ -144,13 +144,13 @@ function setup(options: Options = {}) {
   )
   const models = [
     model('ecosysteme-boutique', 'Écosystème boutique'),
-    model('suivi-colis', 'Suivi des colis'),
+    model('suivi-commandes', 'Suivi des commandes'),
     model('avis-client', 'Avis client'),
     model('facturation', 'Facturation'),
   ]
-  const sequences = [sequence('SEQ-DEPOT', 'Dépôt de colis', true), sequence('SEQ-AVIS', 'Avis de passage', false)]
+  const sequences = [sequence('SEQ-DEPOT', 'Dépôt de commande', true), sequence('SEQ-AVIS', 'Avis de passage', false)]
   const processes = [
-    process('PRC-TRI', 'Tri des colis', ['Centre de tri']),
+    process('PRC-TRI', 'Tri des commandes', ['Centre de tri']),
     process('PRC-RELANCE', 'Relance client', ['Service client']),
     process('PRC-LIBRE', 'Processus libre', ['Centre de tri']),
   ]
@@ -317,7 +317,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     expect(within(card('Logistique')).getByText('2 modèles')).toBeInTheDocument()
     expect(within(card('Alertes')).getByText('1 modèle')).toBeInTheDocument()
     expect(within(card('Sans domaine')).getByText('1 modèle')).toBeInTheDocument()
-    expect(within(card('Logistique')).getByText('Les flux du cycle de vie colis.')).toBeInTheDocument()
+    expect(within(card('Logistique')).getByText('Les flux du cycle de vie des commandes.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '+ Nouveau domaine' })).toBeInTheDocument()
     // Les modèles eux-mêmes attendent qu'on ouvre leur domaine.
     expect(queryCard('Écosystème boutique')).toBeNull()
@@ -330,7 +330,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     await user.click(await screen.findByRole('link', { name: 'Logistique' }))
     expect(screen.getByTestId('where')).toHaveTextContent('/cartographie/modeles?domaine=logistique')
     await screen.findByRole('link', { name: 'Écosystème boutique' })
-    expect(card('Suivi des colis')).toBeInTheDocument()
+    expect(card('Suivi des commandes')).toBeInTheDocument()
     expect(queryCard('Avis client')).toBeNull()
     expect(queryCard('Facturation')).toBeNull()
     expect(screen.getByRole('heading', { level: 2, name: 'Logistique' })).toBeInTheDocument()
@@ -367,7 +367,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     await screen.findByRole('link', { name: 'Logistique' })
     await user.type(screen.getByRole('searchbox', { name: 'Rechercher un modèle…' }), 'suivi')
     const logistique = screen.getByRole('region', { name: 'Logistique' })
-    expect(within(logistique).getByRole('link', { name: 'Suivi des colis' })).toBeInTheDocument()
+    expect(within(logistique).getByRole('link', { name: 'Suivi des commandes' })).toBeInTheDocument()
     expect(within(logistique).queryByRole('link', { name: 'Écosystème boutique' })).not.toBeInTheDocument()
     expect(within(logistique).getByRole('link', { name: 'Logistique' })).toHaveAttribute('href', '/cartographie/modeles?domaine=logistique')
     expect(screen.queryByRole('region', { name: 'Alertes' })).not.toBeInTheDocument()
@@ -395,13 +395,13 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     await screen.findByRole('heading', { level: 2, name: 'Logistique' })
     expect(screen.getByRole('searchbox', { name: 'Rechercher un modèle…' })).toHaveValue('')
     expect(card('Écosystème boutique')).toBeInTheDocument()
-    expect(card('Suivi des colis')).toBeInTheDocument()
+    expect(card('Suivi des commandes')).toBeInTheDocument()
   })
 
   it('importer un processus depuis un domaine ouvert : il y est rangé', async () => {
     const calls = start({ at: '/cartographie/processus?domaine=logistique' })
     const user = userEvent.setup()
-    await screen.findByRole('link', { name: 'Tri des colis' })
+    await screen.findByRole('link', { name: 'Tri des commandes' })
     await user.click(screen.getByRole('button', { name: '⇪ Importer un fichier BPMN' }))
     const dialog = screen.getByRole('dialog', { name: 'Importer un fichier BPMN' })
     expect(within(dialog).getByText('Il sera rangé dans le domaine « Logistique ».')).toBeInTheDocument()
@@ -427,12 +427,12 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     const user = userEvent.setup()
     await user.click(await screen.findByRole('link', { name: 'Sans domaine' }))
     await screen.findByRole('link', { name: 'Processus libre' })
-    expect(queryCard('Tri des colis')).toBeNull()
+    expect(queryCard('Tri des commandes')).toBeNull()
     await user.click(screen.getByRole('link', { name: 'Processus' }))
     await user.click(await screen.findByRole('link', { name: 'Logistique' }))
-    await screen.findByRole('link', { name: 'Tri des colis' })
+    await screen.findByRole('link', { name: 'Tri des commandes' })
     await user.type(screen.getByRole('searchbox', { name: 'Rechercher un processus…' }), 'zzz')
-    expect(queryCard('Tri des colis')).toBeNull()
+    expect(queryCard('Tri des commandes')).toBeNull()
     expect(screen.getByText('Aucun processus ne correspond au filtre.')).toBeInTheDocument()
   })
 
@@ -448,8 +448,8 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     expect(screen.queryByRole('region', { name: 'Logistique' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Toutes' }))
     await user.click(screen.getByRole('link', { name: 'Logistique' }))
-    await screen.findByRole('link', { name: 'Dépôt de colis' })
-    const add = screen.getByRole('link', { name: 'Dépôt de colis' }).closest('.carto-grid') as HTMLElement
+    await screen.findByRole('link', { name: 'Dépôt de commande' })
+    const add = screen.getByRole('link', { name: 'Dépôt de commande' }).closest('.carto-grid') as HTMLElement
     await user.click(within(add).getByRole('button', { name: '+ Nouvelle séquence' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle séquence' })
     await user.type(within(dialog).getByLabelText('Nom'), 'Livraison')
@@ -537,16 +537,16 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     await user.click(screen.getByRole('button', { name: 'Renommer' }))
     const edit = screen.getByRole('dialog', { name: 'Renommer le domaine « Logistique »' })
     await user.clear(within(edit).getByLabelText('Libellé'))
-    await user.type(within(edit).getByLabelText('Libellé'), 'Colis')
+    await user.type(within(edit).getByLabelText('Libellé'), 'Commandes')
     await user.click(within(edit).getByRole('button', { name: 'Enregistrer' }))
-    expect(await screen.findByRole('heading', { level: 2, name: 'Colis' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Commandes' })).toBeInTheDocument()
     expect(JSON.parse(calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/domaines/logistique`)!.body!)).toEqual({
-      label: 'Colis',
-      description: 'Les flux du cycle de vie colis.',
+      label: 'Commandes',
+      description: 'Les flux du cycle de vie des commandes.',
     })
 
     await user.click(screen.getByRole('button', { name: 'Supprimer le domaine' }))
-    const confirm = screen.getByRole('dialog', { name: 'Supprimer le domaine « Colis »' })
+    const confirm = screen.getByRole('dialog', { name: 'Supprimer le domaine « Commandes »' })
     // 2 modèles, 1 séquence, 1 processus, 1 décision : supprimer depuis les Modèles les libère tous.
     expect(
       within(confirm).getByText('5 éléments (modèles, séquences, processus et décisions) redeviennent « sans domaine ». Aucun élément n’est supprimé.'),
@@ -556,7 +556,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/domaines/logistique`)).toBe(true)
     // Les modèles de « Logistique » sont désormais sans domaine.
     await waitFor(() => expect(within(card('Sans domaine')).getByText('3 modèles')).toBeInTheDocument())
-    expect(queryCard('Colis')).toBeNull()
+    expect(queryCard('Commandes')).toBeNull()
   })
 
   it('lecture seule : ni « + Nouveau domaine », ni renommer, ni supprimer, ni « + Nouveau » (critère 6)', async () => {
@@ -639,12 +639,12 @@ describe('Ranger un élément dans un domaine (ticket 6de133fd)', () => {
   it('« Aucun domaine » : la carte passe dans « Sans domaine » (critère 3)', async () => {
     const calls = start({ at: '/cartographie/modeles?domaine=logistique' })
     const user = userEvent.setup()
-    await screen.findByRole('link', { name: 'Suivi des colis' })
-    const dialog = await openPlace(user, 'Suivi des colis', 'Actions du modèle')
+    await screen.findByRole('link', { name: 'Suivi des commandes' })
+    const dialog = await openPlace(user, 'Suivi des commandes', 'Actions du modèle')
     await user.click(within(dialog).getByRole('radio', { name: 'Aucun domaine' }))
     await user.click(within(dialog).getByRole('button', { name: 'Ranger' }))
-    await waitFor(() => expect(queryCard('Suivi des colis')).toBeNull())
-    expect(placements(calls)).toEqual([{ type: 'carto_modele', id: 'suivi-colis', domain: null }])
+    await waitFor(() => expect(queryCard('Suivi des commandes')).toBeNull())
+    expect(placements(calls)).toEqual([{ type: 'carto_modele', id: 'suivi-commandes', domain: null }])
     await user.click(screen.getByRole('link', { name: 'Modèles' }))
     await waitFor(() => expect(within(card('Sans domaine')).getByText('2 modèles')).toBeInTheDocument())
   })
@@ -733,7 +733,7 @@ describe('La pastille du domaine sur l’écran d’un élément (ticket 6de133f
 
   it('sans le droit de ranger, la pastille se lit sans se changer (critère 6)', async () => {
     setup({ capabilities: ['cartographie:read'] })
-    renderChip({ type: 'carto_modele', id: 'suivi-colis' }, 'Suivi des colis', false)
+    renderChip({ type: 'carto_modele', id: 'suivi-commandes' }, 'Suivi des commandes', false)
     expect(await screen.findByText('Domaine : Logistique')).toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })

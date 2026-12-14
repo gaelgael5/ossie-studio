@@ -285,42 +285,42 @@ def test_deux_contrats_de_meme_cle(tmp_path: Path) -> None:
 def test_creer_deposer_rediger_retirer(tmp_path: Path) -> None:
     root = tmp_path / "espace"
     root.mkdir()
-    created = Contract("CTR-COLIS", "API Colis", "graphql", domain="ventes")
+    created = Contract("CTR-ARTICLES", "API Articles", "graphql", domain="ventes")
     assert save_contract(root, created, create=True) == []
     assert [p.code for p in save_contract(root, created, create=True)] == ["contract_key_duplicate"]
     updated, replaced = deposit_version(
-        root, "CTR-COLIS", "v1", "schema.graphql", _SDL.encode(), now="2026-01-02T03:04:05Z"
+        root, "CTR-ARTICLES", "v1", "schema.graphql", _SDL.encode(), now="2026-01-02T03:04:05Z"
     )
     assert not replaced
     assert updated.versions == (
         ContractVersion("v1", file="versions/v1.graphql", updated_at="2026-01-02T03:04:05Z"),
     )
-    assert (root / "contrats/ventes.ctr-colis.v1.version.graphql").read_text("utf-8") == _SDL
+    assert (root / "contrats/ventes.ctr-articles.v1.version.graphql").read_text("utf-8") == _SDL
     # Un fichier déposé ne produit rien dans raw : aucune source n'est touchée.
     assert not (root / "sources").exists()
-    _, replaced = deposit_version(root, "CTR-COLIS", "v1", "schema.graphql", _SDL.encode())
+    _, replaced = deposit_version(root, "CTR-ARTICLES", "v1", "schema.graphql", _SDL.encode())
     assert replaced
 
     for key in ("auth", "erreurs", "quotas", "faq"):
-        add_document(root, RawContracts(), "CTR-COLIS", ContractDocument(key, f"Sujet {key}"))
+        add_document(root, RawContracts(), "CTR-ARTICLES", ContractDocument(key, f"Sujet {key}"))
     with pytest.raises(ContractError) as exc:
-        add_document(root, RawContracts(), "CTR-COLIS", ContractDocument("auth", "Encore"))
+        add_document(root, RawContracts(), "CTR-ARTICLES", ContractDocument("auth", "Encore"))
     assert exc.value.code == "contract_document_duplicate"
     # Ajouté, un document rédigé a son fichier (vide), pour être rédigé ensuite.
-    assert (root / "contrats/ventes.ctr-colis.faq.document.md").read_text("utf-8") == ""
-    save_document_text(root, "CTR-COLIS", "auth", "# Authentification\n")
-    assert (root / "contrats/ventes.ctr-colis.auth.document.md").read_text("utf-8") == (
+    assert (root / "contrats/ventes.ctr-articles.faq.document.md").read_text("utf-8") == ""
+    save_document_text(root, "CTR-ARTICLES", "auth", "# Authentification\n")
+    assert (root / "contrats/ventes.ctr-articles.auth.document.md").read_text("utf-8") == (
         "# Authentification\n"
     )
     assert read_contracts(root).problems == []
     assert len(read_contracts(root).contracts[0].documents) == 4  # sans limite
 
-    remove_document(root, "CTR-COLIS", "faq")
-    assert not (root / "contrats/ventes.ctr-colis.faq.document.md").exists()
-    after = remove_version(root, "CTR-COLIS", "v1")
+    remove_document(root, "CTR-ARTICLES", "faq")
+    assert not (root / "contrats/ventes.ctr-articles.faq.document.md").exists()
+    after = remove_version(root, "CTR-ARTICLES", "v1")
     assert after.versions == ()
-    assert not (root / "contrats/ventes.ctr-colis.v1.version.graphql").exists()
-    delete_contract(root, "CTR-COLIS")
+    assert not (root / "contrats/ventes.ctr-articles.v1.version.graphql").exists()
+    delete_contract(root, "CTR-ARTICLES")
     assert list((root / "contrats").iterdir()) == []
 
 

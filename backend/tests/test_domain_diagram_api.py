@@ -49,7 +49,7 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     assert (await space.client.post(api, json={"name": "expedition"})).status_code == 201
     for body in (
         _dataset(
-            "Colis",
+            "Article",
             [("id", "Integer"), ("commande_id", "Integer"), ("pays", "String"), ("mode", "String")],
             ["id"],
         ),
@@ -61,14 +61,14 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
         created = await space.client.post(f"{api}/expedition/datasets", json=body)
         assert created.status_code == 201, created.text
     for name, target, from_columns, to_columns in (
-        ("colis_commande", "Commande", ["commande_id"], ["id"]),
-        ("colis_tarif", "Tarif", ["pays", "mode"], ["pays", "mode"]),
+        ("article_commande", "Commande", ["commande_id"], ["id"]),
+        ("article_tarif", "Tarif", ["pays", "mode"], ["pays", "mode"]),
     ):
         linked = await space.client.post(
             f"{api}/expedition/relationships",
             json={
                 "name": name,
-                "from_dataset": "Colis",
+                "from_dataset": "Article",
                 "to_dataset": target,
                 "from_columns": from_columns,
                 "to_columns": to_columns,
@@ -111,7 +111,7 @@ async def test_trois_entites_deux_relations(sp: ApiSpace) -> None:
             "found": True,
             "place": name,
         }
-        for name in ("Colis", "Commande", "Tarif")
+        for name in ("Article", "Commande", "Tarif")
     ]
     assert body["extend"] == {
         "version": 1,
@@ -120,12 +120,12 @@ async def test_trois_entites_deux_relations(sp: ApiSpace) -> None:
                 "contenu": "reference",
                 "reference": {"cle": f"expedition/{name}", "type": "dataset", "nom": name},
             }
-            for name in ("Colis", "Commande", "Tarif")
+            for name in ("Article", "Commande", "Tarif")
         },
     }
     assert [(rel["kind"], rel["name"]) for rel in body["relations"]] == [
-        ("relationship", "colis_commande"),
-        ("relationship", "colis_tarif"),
+        ("relationship", "article_commande"),
+        ("relationship", "article_tarif"),
     ]
     assert body["skipped"] == []
     # Chaque relation servie est écrite dans le texte sous son identifiant.
@@ -140,9 +140,9 @@ async def test_le_contenu_d_une_entite_vient_du_schema_de_son_dataset(sp: ApiSpa
     """Critère 1 du ticket 5d908702, côté serveur : la clé portée par l'annexe rend le JSON
     Schema du dataset, colonnes à jour."""
     body = await _diagram(sp)
-    key = body["extend"]["items"]["Colis"]["reference"]["cle"]
+    key = body["extend"]["items"]["Article"]["reference"]["cle"]
     schema = await _schema(sp, key)
-    assert schema["title"] == "Colis" and schema["type"] == "object"
+    assert schema["title"] == "Article" and schema["type"] == "object"
     assert schema["properties"] == {
         "id": {"type": "integer", "x-ossie-type": "Integer", "x-keys": ["PK"]},
         "commande_id": {"type": "integer", "x-ossie-type": "Integer", "x-keys": ["FK"]},
@@ -180,13 +180,13 @@ async def test_reference_cassee(sp: ApiSpace) -> None:
     for key in (
         "expedition/Commande",  # retiré du domaine
         "expedition/Absent",
-        "autre/Colis",  # la clé d'un autre domaine n'est pas résolue ici
-        "Colis",  # pas une clé de dataset
+        "autre/Article",  # la clé d'un autre domaine n'est pas résolue ici
+        "Article",  # pas une clé de dataset
         "",
     ):
         r = await sp.client.get(_api(sp, "/diagram/schema"), params={"cle": key})
         assert (r.status_code, r.json()["error"]) == (404, "domain_dataset_not_found"), key
-    assert (await _schema(sp, "expedition/Colis"))["title"] == "Colis"
+    assert (await _schema(sp, "expedition/Article"))["title"] == "Article"
     # Sans clé : la requête est refusée, pas une erreur du serveur.
     assert (await sp.client.get(_api(sp, "/diagram/schema"))).status_code == 422
 
@@ -222,15 +222,15 @@ async def test_dataset_virtuel_ajoute_puis_dataset_retire(sp: ApiSpace) -> None:
     removed = await sp.client.delete(_api(sp, "/datasets/Commande"))
     assert removed.status_code == 204, removed.text
     body = await _diagram(sp)
-    assert [e["dataset"] for e in body["entities"]] == ["Colis", "Tarif", "Brouillon de tarif"]
-    assert [rel["name"] for rel in body["relations"]] == ["colis_tarif"]
-    assert "Commande" not in body["mermaid"] and "colis_commande" not in body["mermaid"]
+    assert [e["dataset"] for e in body["entities"]] == ["Article", "Tarif", "Brouillon de tarif"]
+    assert [rel["name"] for rel in body["relations"]] == ["article_tarif"]
+    assert "Commande" not in body["mermaid"] and "article_commande" not in body["mermaid"]
     assert "Commande" not in body["extend"]["items"]
     # L'identifiant de la relation restante n'a pas changé.
     assert body["relations"] == [before["relations"][1]]
     # La colonne de la relationship retirée n'est plus une clé étrangère.
-    colis = await _schema(sp, "expedition/Colis")
-    assert "x-keys" not in colis["properties"]["commande_id"]
+    article = await _schema(sp, "expedition/Article")
+    assert "x-keys" not in article["properties"]["commande_id"]
 
 
 async def test_domaine_vide_et_domaine_inconnu(sp: ApiSpace) -> None:
@@ -262,7 +262,7 @@ async def test_memes_droits_que_la_lecture_du_domaine(sp: ApiSpace, app: FastAPI
     ):
         person = await _as(app, email, capabilities)
         try:
-            for rest in ("", "/diagram", "/diagram/schema?cle=expedition/Colis"):
+            for rest in ("", "/diagram", "/diagram/schema?cle=expedition/Article"):
                 r = await person.get(_api(sp, rest))
                 assert r.status_code == expected, (email, rest, r.text)
             if expected == 404:

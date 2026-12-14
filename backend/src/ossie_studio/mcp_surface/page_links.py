@@ -213,7 +213,7 @@ class DocumentUrlArgs(BranchArgs):
     )
     identity: dict[str, Any] = Field(
         description=(
-            "All the identity fields the document type requires, e.g. {slug: 'perimetre-colis'} "
+            "All the identity fields the document type requires, e.g. {slug: 'perimetre-vente'} "
             "for theme, {type: 'application', key: 'APP-CAISSE'} for carto_objet."
         )
     )

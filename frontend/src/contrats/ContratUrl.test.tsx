@@ -83,12 +83,12 @@ describe('Version par URL (ticket 88b24cc4)', () => {
   it('une page Swagger UI à deux contrats : les deux proposés, le choisi est lu', async () => {
     const calls = setup({
       [`POST ${BASE}/CTR-A/versions/url/analyser`]: {
-        body: { choices: [{ url: `${URL}/a`, name: 'Commandes' }, { url: `${URL}/b`, name: 'Colis' }] },
+        body: { choices: [{ url: `${URL}/a`, name: 'Commandes' }, { url: `${URL}/b`, name: 'Articles' }] },
       },
     })
     const dialog = await openDialog()
     await readUrl(dialog)
-    await userEvent.click(await within(dialog).findByRole('button', { name: 'Colis' }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Articles' }))
     expect(within(dialog).getByRole('button', { name: 'Commandes' })).toBeInTheDocument()
     const posts = calls.filter((c) => c.path.endsWith('/versions/url/analyser'))
     expect(JSON.parse(posts[posts.length - 1]!.body!)).toEqual({ url: `${URL}/b` })

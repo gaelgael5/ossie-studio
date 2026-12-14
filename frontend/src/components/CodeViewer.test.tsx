@@ -5,7 +5,7 @@ describe('codeLanguageOf : la coloration suit le type du fichier (Gael, 13/12/20
   it('GraphQL, XML (WSDL, XSD), diagrammes en texte simple, le reste en YAML', () => {
     expect(codeLanguageOf('raw/contrats/commandes/contrat.full.graphql')).toBe('graphql')
     expect(codeLanguageOf('schema.GraphQLS')).toBe('graphql')
-    expect(codeLanguageOf('raw/contrats/colis/contrat.full.wsdl')).toBe('xml')
+    expect(codeLanguageOf('raw/contrats/articles/contrat.full.wsdl')).toBe('xml')
     expect(codeLanguageOf('types.xsd')).toBe('xml')
     expect(codeLanguageOf('raw/diagrams/doc.md/1.puml')).toBe('plaintext')
     expect(codeLanguageOf('raw/diagrams/doc.md/2.mmd')).toBe('plaintext')

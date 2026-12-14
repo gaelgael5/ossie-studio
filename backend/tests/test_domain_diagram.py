@@ -75,7 +75,7 @@ def _expedition() -> Domain:
         name="expedition",
         datasets=[
             _dataset(
-                "Colis",
+                "Article",
                 [
                     ("id", "Integer"),
                     ("commande_id", "Integer"),
@@ -92,8 +92,8 @@ def _expedition() -> Domain:
             ),
         ],
         relationships=[
-            Relationship("colis_commande", "Colis", "Commande", ["commande_id"], ["id"]),
-            Relationship("colis_tarif", "Colis", "Tarif", ["pays", "mode"], ["pays", "mode"]),
+            Relationship("article_commande", "Article", "Commande", ["commande_id"], ["id"]),
+            Relationship("article_tarif", "Article", "Tarif", ["pays", "mode"], ["pays", "mode"]),
         ],
     )
 
@@ -181,13 +181,13 @@ def test_le_parseur_du_composant_retrouve_entites_et_relations(name: str) -> Non
 def test_trois_entites_deux_relations_dans_le_bon_sens() -> None:
     """Critère 1 : `from` (côté plusieurs) `}o--||` `to` (côté un), libellé = le nom."""
     diagram = domain_diagram(_expedition())
-    assert [e.id for e in diagram.entities] == ["Colis", "Commande", "Tarif"]
-    assert [r.name for r in diagram.relations] == ["colis_commande", "colis_tarif"]
+    assert [e.id for e in diagram.entities] == ["Article", "Commande", "Tarif"]
+    assert [r.name for r in diagram.relations] == ["article_commande", "article_tarif"]
     assert {r.kind for r in diagram.relations} == {"relationship"}
     lines = diagram.mermaid.splitlines()
-    assert lines[:4] == ["erDiagram", "  Colis", "  Commande", "  Tarif"]
-    assert f'  Colis {MANY_TO_ONE} Commande : "colis_commande"' in lines
-    assert f'  Colis {MANY_TO_ONE} Tarif : "colis_tarif"' in lines
+    assert lines[:4] == ["erDiagram", "  Article", "  Commande", "  Tarif"]
+    assert f'  Article {MANY_TO_ONE} Commande : "article_commande"' in lines
+    assert f'  Article {MANY_TO_ONE} Tarif : "article_tarif"' in lines
     # Chaque relation est précédée de son identifiant, celui que l'écran reçoit.
     for relation in diagram.relations:
         assert RELATION_ID.match(relation.id)
@@ -205,11 +205,11 @@ def test_annexe_chaque_entite_reference_son_dataset() -> None:
                 "contenu": "reference",
                 "reference": {"cle": f"expedition/{name}", "type": "dataset", "nom": name},
             }
-            for name in ("Colis", "Commande", "Tarif")
+            for name in ("Article", "Commande", "Tarif")
         },
     }
     assert [e.key for e in diagram.entities] == [
-        "expedition/Colis",
+        "expedition/Article",
         "expedition/Commande",
         "expedition/Tarif",
     ]
@@ -235,11 +235,11 @@ def test_annexe_chaque_entite_reference_son_dataset() -> None:
 
 
 def test_cle_d_un_dataset() -> None:
-    assert dataset_key("expedition", "Colis") == "expedition/Colis"
-    assert split_dataset_key("expedition/Colis") == ("expedition", "Colis")
+    assert dataset_key("expedition", "Article") == "expedition/Article"
+    assert split_dataset_key("expedition/Article") == ("expedition", "Article")
     # Le nom d'un dataset est libre : seul le premier `/` sépare le domaine.
     assert split_dataset_key("essai/a/b") == ("essai", "a/b")
-    for wrong in ("", "expedition", "/Colis", "expedition/"):
+    for wrong in ("", "expedition", "/Article", "expedition/"):
         assert split_dataset_key(wrong) is None
 
 
@@ -247,10 +247,10 @@ def test_schema_d_un_dataset_types_et_cles() -> None:
     """Ce que le délégué `schemaResolver` rend : une propriété par champ, dans l'ordre,
     `PK` pour la clé primaire déclarée, `FK` pour les `from_columns`."""
     domain = _expedition()
-    colis, commande, tarif = domain.datasets
-    assert dataset_schema(domain, colis) == {
+    article, commande, tarif = domain.datasets
+    assert dataset_schema(domain, article) == {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "Colis",
+        "title": "Article",
         "type": "object",
         "properties": {
             "id": {"type": "integer", "x-ossie-type": "Integer", "x-keys": ["PK"]},
@@ -259,7 +259,7 @@ def test_schema_d_un_dataset_types_et_cles() -> None:
             "mode": {"type": "string", "x-ossie-type": "String", "x-keys": ["FK"]},
         },
     }
-    assert list(dataset_schema(domain, colis)["properties"]) == [
+    assert list(dataset_schema(domain, article)["properties"]) == [
         "id",
         "commande_id",
         "pays",
@@ -361,7 +361,7 @@ def test_domaine_vide() -> None:
 
 def test_relationship_sans_dataset_non_dessinee() -> None:
     domain = _expedition()
-    domain.relationships.append(Relationship("perdue", "Colis", "Absent", ["id"], ["id"]))
+    domain.relationships.append(Relationship("perdue", "Article", "Absent", ["id"], ["id"]))
     diagram = domain_diagram(domain)
     assert diagram.skipped == ("perdue",)
     assert "perdue" not in diagram.mermaid and "Absent" not in diagram.mermaid

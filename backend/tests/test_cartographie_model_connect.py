@@ -44,7 +44,7 @@ FILES: dict[str, str] = dict(
         _object("application", "APP-E-SHOP", "E-SHOP"),
         _object("application", "APP-PAYOUT", "Payout"),
         _object("application", "APP-TRANSPORTEUR", "Transporteur"),
-        _object("flux", "REL-SHOP-PAYOUT", "Communique les colis", "APP-E-SHOP", "APP-PAYOUT"),
+        _object("flux", "REL-SHOP-PAYOUT", "Communique les commandes", "APP-E-SHOP", "APP-PAYOUT"),
         _object("flux", "REL-PAYOUT-SHOP", "Renvoie les statuts", "APP-PAYOUT", "APP-E-SHOP"),
         _object(
             "flux", "REL-PAYOUT-TRANS", "Remet au transporteur", "APP-PAYOUT", "APP-TRANSPORTEUR"

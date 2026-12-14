@@ -215,15 +215,15 @@ async def test_slug_fourni_enregistre(admin_client: AsyncClient, app: FastAPI) -
         "/api/spaces",
         json={
             "name": "Orders 21",
-            "slug": "colis",
+            "slug": "stock",
             "connection_id": connection_id,
             "repo_url": REPO,
         },
     )
     assert created.status_code == 201, created.text
-    assert created.json()["slug"] == "colis"
+    assert created.json()["slug"] == "stock"
     listing = (await admin_client.get("/api/spaces")).json()["spaces"]
-    assert listing[0]["slug"] == "colis"
+    assert listing[0]["slug"] == "stock"
 
 
 async def test_slug_absent_deduit_du_nom(admin_client: AsyncClient, app: FastAPI) -> None:
@@ -253,13 +253,13 @@ async def test_slug_deja_pris_refuse(admin_client: AsyncClient, app: FastAPI) ->
     connection_id = await _make_connection(admin_client)
     await admin_client.post(
         "/api/spaces",
-        json={"name": "Premier", "slug": "colis", "connection_id": connection_id, "repo_url": REPO},
+        json={"name": "Premier", "slug": "stock", "connection_id": connection_id, "repo_url": REPO},
     )
     second = await admin_client.post(
         "/api/spaces",
         json={
             "name": "Second",
-            "slug": "colis",
+            "slug": "stock",
             "connection_id": connection_id,
             "repo_url": REPO + "-2",
         },

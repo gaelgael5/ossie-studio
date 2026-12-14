@@ -29,10 +29,10 @@ function op(path: string, body: string | null, response: string | null): RawCont
 const VIEW: NonNullable<RawContractDetail['readable']> = {
   openapi: '3.0.3', title: 'API', version: '0.1', description: '', servers: [],
   operations: [op('/anomaly', 'AnomalyEvent', 'ApiResponse'), op('/expedition', 'ExpeditionEvent', null)],
-  objects: [{ name: 'AnomalyEvent', file: '' }, { name: 'Parcel', file: '' }, { name: 'ApiResponse', file: '' }, { name: 'ExpeditionEvent', file: '' }],
+  objects: [{ name: 'AnomalyEvent', file: '' }, { name: 'Order', file: '' }, { name: 'ApiResponse', file: '' }, { name: 'ExpeditionEvent', file: '' }],
   schemas: {
-    AnomalyEvent: obj('AnomalyEvent', [['uniqueId', null], ['parcel', ref('Parcel')], ['status', null]]),
-    Parcel: obj('Parcel', [['parcelNumber', null], ['clientCarrier', null]]),
+    AnomalyEvent: obj('AnomalyEvent', [['uniqueId', null], ['order', ref('Order')], ['status', null]]),
+    Order: obj('Order', [['orderNumber', null], ['clientCarrier', null]]),
     ApiResponse: obj('ApiResponse', []),
     ExpeditionEvent: obj('ExpeditionEvent', [['collectPoint', null]]),
   },
@@ -55,14 +55,14 @@ describe('locateMatch', () => {
 describe('Filtre dans la lecture facile', () => {
   it('saisie : l’objet est sélectionné, son bloc du bas ouvert, les propriétés filtrées', async () => {
     render(<ContractReadableView view={VIEW} onOpenObject={vi.fn()} />)
-    await userEvent.type(screen.getByLabelText('Filtrer les propriétés'), 'parcelnum')
+    await userEvent.type(screen.getByLabelText('Filtrer les propriétés'), 'ordernum')
     const panel = screen.getByRole('complementary', { name: /propriétés/i })
-    expect(within(panel).getByRole('heading', { name: 'Parcel' })).toBeInTheDocument()
-    expect(within(panel).getByText('parcelNumber')).toBeInTheDocument()
+    expect(within(panel).getByRole('heading', { name: 'Order' })).toBeInTheDocument()
+    expect(within(panel).getByText('orderNumber')).toBeInTheDocument()
     expect(within(panel).queryByText('clientCarrier')).not.toBeInTheDocument()
     expect(within(panel).getByText('1 autre propriété masquée par le filtre.')).toBeInTheDocument()
     // Le bloc « modèle » de l'objet (la partie du bas) est ouvert.
-    expect(screen.getAllByText('Modèle : Parcel').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Modèle : Order').length).toBeGreaterThan(0)
   })
 
   it('objet d’une autre action : l’action s’ouvre', async () => {

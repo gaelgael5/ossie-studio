@@ -57,7 +57,7 @@ describe('Arbre des fichiers du brouillon (ticket 8810604c)', () => {
 describe('Blocs de l’écran de publication (ticket 9774a263)', () => {
   const files = [
     ...FILES,
-    { path: 'sources/colis/raw/a.schema.yaml', state: 'created' },
+    { path: 'sources/articles/raw/a.schema.yaml', state: 'created' },
     { path: 'governance/classifications/x.yaml', state: 'deleted' },
     { path: 'contrats-imports/crm/contrat.yaml', state: 'created' },
     // Un thème (enabler c652580c) : son manifeste a son bloc, pas « Autres ».

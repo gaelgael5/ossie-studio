@@ -76,16 +76,16 @@ describe('texte Mermaid généré par le backend pour urban-class', () => {
   it('entité-relation : Mermaid comprend les entités et le sens des relations', async () => {
     const db = await understood<ErDb>(textOf('er/expedition.mmd'))
     const entities = db.getEntities()
-    expect([...entities.keys()]).toEqual(['Colis', 'Commande', 'Tarif'])
+    expect([...entities.keys()]).toEqual(['Article', 'Commande', 'Tarif'])
     // Entités « par référence » (ticket 5d908702) : le texte ne porte aucun attribut, le
     // contenu vient du dataset au chargement.
     expect([...entities.values()].map((e) => e.attributes)).toEqual([[], [], []])
-    // `Colis }o--|| Commande` : plusieurs colis (côté gauche) pour une seule commande.
+    // `Article }o--|| Commande` : plusieurs articles (côté gauche) pour une seule commande.
     expect(
       db.getRelationships().map((r) => [r.roleA, r.relSpec.cardB, r.relSpec.cardA]),
     ).toEqual([
-      ['colis_commande', 'ZERO_OR_MORE', 'ONLY_ONE'],
-      ['colis_tarif', 'ZERO_OR_MORE', 'ONLY_ONE'],
+      ['article_commande', 'ZERO_OR_MORE', 'ONLY_ONE'],
+      ['article_tarif', 'ZERO_OR_MORE', 'ONLY_ONE'],
     ])
   })
 

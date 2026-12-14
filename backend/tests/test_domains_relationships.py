@@ -42,7 +42,7 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     api = f"{space.base}/domains"
     assert (await space.client.post(api, json={"name": "expedition"})).status_code == 201
     for body in (
-        _dataset("Colis", ["id", "commande_id", "pays", "mode"]),
+        _dataset("Article", ["id", "commande_id", "pays", "mode"]),
         _dataset("Commande", ["id", "client"]),
         _dataset("Tarif", ["pays", "mode", "prix"]),
         _dataset("Brouillon", ["id"], consultable=False),
@@ -76,8 +76,8 @@ def _api(sp: ApiSpace, rest: str = "") -> str:
 async def test_relation_simple_et_composee(app: FastAPI, sp: ApiSpace) -> None:
     """Critère 1 : écrites sous la forme Ossie, valides au schéma 0.1.1."""
     simple = {
-        "name": "colis_commande",
-        "from_dataset": "Colis",
+        "name": "article_commande",
+        "from_dataset": "Article",
         "to_dataset": "Commande",
         "from_columns": ["commande_id"],
         "to_columns": ["id"],
@@ -85,8 +85,8 @@ async def test_relation_simple_et_composee(app: FastAPI, sp: ApiSpace) -> None:
     r = await sp.client.post(_api(sp, "/relationships"), json=simple)
     assert r.status_code == 201, r.text
     composite = {
-        "name": "colis_tarif",
-        "from_dataset": "Colis",
+        "name": "article_tarif",
+        "from_dataset": "Article",
         "to_dataset": "Tarif",
         "from_columns": ["pays", "mode"],
         "to_columns": ["pays", "mode"],
@@ -94,33 +94,33 @@ async def test_relation_simple_et_composee(app: FastAPI, sp: ApiSpace) -> None:
     r = await sp.client.post(_api(sp, "/relationships"), json=composite)
     assert r.status_code == 201, r.text
     names = [rel["name"] for rel in r.json()["relationships"]]
-    assert names == ["colis_commande", "colis_tarif"]
+    assert names == ["article_commande", "article_tarif"]
     head, text = await _ossie(app, sp)
     assert head["relationships"] == [
         {
-            "name": "colis_commande",
-            "from": "Colis",
+            "name": "article_commande",
+            "from": "Article",
             "to": "Commande",
             "from_columns": ["commande_id"],
             "to_columns": ["id"],
         },
         {
-            "name": "colis_tarif",
-            "from": "Colis",
+            "name": "article_tarif",
+            "from": "Article",
             "to": "Tarif",
             "from_columns": ["pays", "mode"],
             "to_columns": ["pays", "mode"],
         },
     ]
     _valid_ossie(text)
-    assert "colis_tarif" in text and "commande_id" in text
+    assert "article_tarif" in text and "commande_id" in text
     taken = await sp.client.post(_api(sp, "/relationships"), json=simple)
     assert (taken.status_code, taken.json()["error"]) == (409, "relationship_name_taken")
 
 
 async def test_refus_nommes(sp: ApiSpace) -> None:
     """Critères 2 et 3, et champ non déclaré."""
-    base = {"name": "x", "from_dataset": "Colis", "to_dataset": "Tarif"}
+    base = {"name": "x", "from_dataset": "Article", "to_dataset": "Tarif"}
     mismatch = await sp.client.post(
         _api(sp, "/relationships"),
         json={**base, "from_columns": ["pays", "mode"], "to_columns": ["pays"]},
@@ -139,34 +139,34 @@ async def test_refus_nommes(sp: ApiSpace) -> None:
         json={**base, "from_columns": ["absent"], "to_columns": ["pays"]},
     )
     assert (unknown.status_code, unknown.json()["error"]) == (400, "relationship_column_unknown")
-    assert unknown.json()["error_args"]["detail"] == "Colis.absent"
+    assert unknown.json()["error_args"]["detail"] == "Article.absent"
 
 
 async def test_modifier_puis_supprimer(sp: ApiSpace) -> None:
     """Critère 4 : supprimée, elle disparaît."""
     body = {
-        "name": "colis_commande",
-        "from_dataset": "Colis",
+        "name": "article_commande",
+        "from_dataset": "Article",
         "to_dataset": "Commande",
         "from_columns": ["commande_id"],
         "to_columns": ["id"],
     }
     await sp.client.post(_api(sp, "/relationships"), json=body)
     renamed = await sp.client.put(
-        _api(sp, "/relationships/colis_commande"), json={**body, "name": "colis_de_commande"}
+        _api(sp, "/relationships/article_commande"), json={**body, "name": "article_de_commande"}
     )
     assert renamed.status_code == 200, renamed.text
-    assert [r["name"] for r in renamed.json()["relationships"]] == ["colis_de_commande"]
-    gone = await sp.client.delete(_api(sp, "/relationships/colis_de_commande"))
+    assert [r["name"] for r in renamed.json()["relationships"]] == ["article_de_commande"]
+    gone = await sp.client.delete(_api(sp, "/relationships/article_de_commande"))
     assert gone.status_code == 200 and gone.json()["relationships"] == []
-    missing = await sp.client.delete(_api(sp, "/relationships/colis_de_commande"))
+    missing = await sp.client.delete(_api(sp, "/relationships/article_de_commande"))
     assert (missing.status_code, missing.json()["error"]) == (404, "relationship_not_found")
 
 
 async def test_references_supprimer_et_recreer(sp: ApiSpace) -> None:
     ref = {
-        "name": "colis_commande",
-        "from_dataset": "Colis",
+        "name": "article_commande",
+        "from_dataset": "Article",
         "field": "commande_id",
         "to_dataset": "Commande",
         "kind": "field",
@@ -174,7 +174,7 @@ async def test_references_supprimer_et_recreer(sp: ApiSpace) -> None:
     created = await sp.client.post(_api(sp, "/references"), json=ref)
     assert created.status_code == 201, created.text
     assert created.json()["references"][0]["to_dataset"] == "Commande"
-    deleted = await sp.client.delete(_api(sp, "/references/colis_commande"))
+    deleted = await sp.client.delete(_api(sp, "/references/article_commande"))
     assert deleted.status_code == 200 and deleted.json()["references"] == []
     orphan = await sp.client.post(_api(sp, "/references"), json={**ref, "to_dataset": "Absent"})
     assert (orphan.status_code, orphan.json()["error"]) == (400, "reference_dataset_missing")

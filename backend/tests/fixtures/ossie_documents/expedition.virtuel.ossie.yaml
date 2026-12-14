@@ -1,8 +1,8 @@
 semantic_model:
 - datasets:
-  - description: Un colis à expédier.
+  - description: Un article à expédier.
     fields:
-    - description: Numéro du colis
+    - description: Numéro de l'article
       expression:
         dialects:
         - dialect: ANSI_SQL
@@ -19,10 +19,10 @@ semantic_model:
           expression: Poids
       label: Poids (kg)
       name: Poids
-    name: Colis
+    name: Article
     primary_key:
     - Numero
-    source: raw:depot-essai/colis.schema.yaml
+    source: raw:depot-essai/article.schema.yaml
   - fields:
     - expression:
         dialects:
@@ -42,14 +42,14 @@ semantic_model:
   - expression:
       dialects:
       - dialect: ANSI_SQL
-        expression: SUM(Colis.Poids)
+        expression: SUM(Article.Poids)
     name: poids_total
   name: expedition
   relationships:
-  - from: Colis
+  - from: Article
     from_columns:
     - AdresseId
-    name: colis_adresse
+    name: article_adresse
     to: Adresse
     to_columns:
     - Id
