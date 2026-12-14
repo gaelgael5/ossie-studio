@@ -10,6 +10,7 @@ import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { ColumnDialog, FileDialog, ListDialog } from './FilesDialogs'
 import { PasteColumnsDialog } from './FilesPasteDialog'
+import { SchemaColumnsDialog } from './FilesSchemaDialog'
 import { RulesBlock } from './FilesRules'
 import { VersionsPanel } from './FilesVersions'
 import {
@@ -410,6 +411,7 @@ function ColumnsTable({ ctx, file, index }: { ctx: SpecContext; file: ContratFil
   const [editing, setEditing] = useState<ContratFilesColumn | 'new' | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [pasting, setPasting] = useState(false)
+  const [importing, setImporting] = useState(false)
   const move = useMutation({
     mutationFn: ({ name, position }: { name: string; position: number }) =>
       api.moveContratFilesColumn(ctx.spaceId, ctx.branchId, ctx.contractKey, ctx.version, file.key, name, position),
@@ -500,10 +502,14 @@ function ColumnsTable({ ctx, file, index }: { ctx: SpecContext; file: ContratFil
           <button type="button" className="btn btn-sm" onClick={() => setPasting(true)}>
             {t('contratFilesPasteColumns')}
           </button>
+          <button type="button" className="btn btn-sm" onClick={() => setImporting(true)}>
+            {t('contratFilesSchemaColumns')}
+          </button>
         </div>
       ) : null}
       {editing !== null ? <ColumnDialog ctx={ctx} file={file} column={editing === 'new' ? null : editing} onClose={() => setEditing(null)} /> : null}
       {pasting ? <PasteColumnsDialog ctx={ctx} file={file} onClose={() => setPasting(false)} /> : null}
+      {importing ? <SchemaColumnsDialog ctx={ctx} file={file} onClose={() => setImporting(false)} /> : null}
     </div>
   )
 }

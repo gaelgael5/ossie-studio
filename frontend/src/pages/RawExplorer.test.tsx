@@ -755,6 +755,25 @@ describe('RawExplorer', () => {
     expect(screen.getByRole('tab', { name: /^Changements/ })).toHaveAttribute('aria-selected', 'true')
   })
 
+  // Copier le schéma pour en faire un contrat plutôt qu'un asset (Gael, 14/12/2026) : le
+  // texte du `.schema.yaml`, tel que l'onglet YAML le montre, même sans droit d'écriture.
+  it.each([
+    ['aperçu latéral', '/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml'],
+    ['fiche pleine page', '/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml&open=order.schema.yaml'],
+  ])('« Copier le schéma » (%s) : le texte du schéma part dans le presse-papiers', async (_where, entry) => {
+    // Après `userEvent.setup()`, qui pose son propre presse-papiers.
+    const user = userEvent.setup()
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    vi.stubGlobal('isSecureContext', true)
+    mockApi()
+    renderExplorer(entry)
+    const [copy] = await screen.findAllByRole('button', { name: 'Copier le schéma' })
+    await user.click(copy)
+    expect(writeText).toHaveBeenCalledWith('{"title": "Order"}')
+    expect(await screen.findByText('✓ copié')).toBeInTheDocument()
+  })
+
   it('un ancien lien `view=review` reçu de l’extérieur ouvre les vignettes (ticket 1ba0e611)', async () => {
     mockApi()
     renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&view=review')

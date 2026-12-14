@@ -400,7 +400,7 @@ describe('Fiche d’un contrat de fichiers (ticket c568a195)', () => {
     setup({ capabilities: ['contrats:read'] })
     const fileB = await fileBlock('FICHIER_B')
     expect(within(fileB).getByRole('table', { name: 'Colonnes de FICHIER_B' })).toBeInTheDocument()
-    for (const name of ['+ Ajouter un fichier', '+ Ajouter une partie', '+ Ajouter une liste', 'Modifier le fichier', '+ Ajouter une colonne']) {
+    for (const name of ['+ Ajouter un fichier', '+ Ajouter une partie', '+ Ajouter une liste', 'Modifier le fichier', '+ Ajouter une colonne', 'Coller depuis un tableur', 'Importer depuis un schéma']) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
     expect(screen.queryByRole('button', { name: /^Monter|^Modifier|^Retirer/ })).toBeNull()
@@ -454,6 +454,81 @@ describe('Fiche d’un contrat de fichiers (ticket c568a195)', () => {
     await userEvent.selectOptions(within(dialog).getByLabelText('Contenu de la colonne collée 2'), 'ignore')
     expect(problems).not.toHaveTextContent('Numérique')
     expect(within(dialog).getByRole('button', { name: 'Ajouter 2 colonnes' })).toBeDisabled()
+    expect(calls).toHaveLength(0)
+  })
+
+  // Importer depuis un schéma (Gael, 14/12/2026) : collé, ou chargé depuis un fichier.
+  const SCHEMA = `properties:
+  Client:
+    $ref: client.schema.yaml
+  Commentaire:
+    type: string
+  Identifiant:
+    type: string
+  Prix:
+    type: number
+  Quantite:
+    type: integer
+  Reference:
+    description: Référence de l'article.
+    maxLength: 20
+    type: string
+required:
+- Reference
+type: object
+`
+
+  it('importer depuis un schéma collé : aperçu, case décochée, un seul ajout', async () => {
+    const calls = setup()
+    const fileA = await fileBlock('FICHIER_A')
+    await userEvent.click(within(fileA).getByRole('button', { name: 'Importer depuis un schéma' }))
+    const dialog = screen.getByRole('dialog', { name: 'Importer des colonnes dans FICHIER_A depuis un schéma' })
+    await userEvent.click(within(dialog).getByLabelText('Schéma JSON ou YAML'))
+    await userEvent.paste(SCHEMA)
+    const preview = within(dialog).getByRole('table', { name: 'Colonnes à ajouter' })
+    // Numérotées à la suite des trois colonnes du fichier ; le type et l'obligation par leur libellé.
+    expect(within(preview).getAllByRole('row').slice(1).map((r) => r.textContent)).toEqual([
+      '4CommentaireTexteFacultative',
+      '5PrixNombre décimalFacultative',
+      '6QuantiteEntierFacultative',
+      "7ReferenceTexte20ObligatoireRéférence de l'article.",
+    ])
+    const skipped = within(dialog).getByRole('list', { name: 'Propriétés non importées' })
+    expect(skipped).toHaveTextContent('Client : renvoie à un autre objet (client.schema.yaml)')
+    expect(skipped).toHaveTextContent('Identifiant : déjà une colonne du fichier.')
+    await userEvent.click(within(dialog).getByLabelText('Ajouter la colonne Commentaire'))
+    expect(within(preview).getAllByRole('row')[1]).toHaveTextContent('—Commentaire')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter 3 colonnes' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toEqual({
+      method: 'POST',
+      path: `${SPEC_URL}/fichiers/fichier-a/colonnes/ajouter`,
+      body: {
+        columns: [
+          column('Prix', { type: 'decimal' }),
+          column('Quantite', { type: 'entier' }),
+          column('Reference', { length: 20, obligation: 'obligatoire', description: "Référence de l'article." }),
+        ],
+      },
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('importer depuis un fichier de schéma ; un texte illisible le dit, sans ajout possible', async () => {
+    const calls = setup()
+    const fileA = await fileBlock('FICHIER_A')
+    await userEvent.click(within(fileA).getByRole('button', { name: 'Importer depuis un schéma' }))
+    const dialog = screen.getByRole('dialog', { name: 'Importer des colonnes dans FICHIER_A depuis un schéma' })
+    const json = JSON.stringify({ type: 'object', properties: { Code: { type: 'string' } } })
+    await userEvent.upload(within(dialog).getByLabelText('Charger un fichier (.json, .yaml ou .yml)'), new File([json], 'article.schema.json', { type: 'application/json' }))
+    expect(await within(dialog).findByText('Fichier chargé : article.schema.json')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Schéma JSON ou YAML')).toHaveValue(json)
+    expect(within(dialog).getByRole('button', { name: 'Ajouter 1 colonne' })).toBeEnabled()
+    await userEvent.clear(within(dialog).getByLabelText('Schéma JSON ou YAML'))
+    await userEvent.paste('properties: [a')
+    expect(within(dialog).getByText(/^Texte illisible, ni JSON ni YAML/)).toBeInTheDocument()
+    expect(within(dialog).queryByText('Fichier chargé : article.schema.json')).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Ajouter 0 colonne' })).toBeDisabled()
     expect(calls).toHaveLength(0)
   })
 
