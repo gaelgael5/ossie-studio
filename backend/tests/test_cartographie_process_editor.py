@@ -69,7 +69,7 @@ FILES: dict[str, str] = dict(
         _type("agregation", "Agrégation", "Aggregation"),
         _object("processus-metier", "PRC-PRISE-COMMANDE", "Prise de commande"),
         _object("role", "ROL-VENDEUR", "Vendeur"),
-        _object("role", "ROL-LIVREUR", "Livreur"),
+        _object("role", "ROL-CONSEILLER", "Conseiller"),
         _object("acteur", "ACT-CLIENT", "Client"),
         _object("acteur", "ORG-BOUTIQUE", "Boutique"),
         _object("collaboration", "COL-VENTE-EN-LIGNE", "Vente en ligne"),
@@ -110,7 +110,8 @@ def test_boite_a_outils_lies_au_processus_d_abord(carto: Cartographie) -> None:
     # Affectés, accédés, le servant : rôles, objets métier, applications, dans cet ordre.
     assert _keys(linked) == ["ROL-VENDEUR", "OBJ-COMMANDE", "APP-BOUTIQUE"]
     assert _keys(others) == [
-        "ORG-BOUTIQUE", "ACT-CLIENT", "ROL-LIVREUR", "COL-SAV", "COL-VENTE-EN-LIGNE", "OBJ-FACTURE",
+        "ORG-BOUTIQUE", "ACT-CLIENT", "ROL-CONSEILLER", "COL-SAV",
+        "COL-VENTE-EN-LIGNE", "OBJ-FACTURE",
     ]  # fmt: skip
     vendeur = linked["outils"][0]
     assert vendeur["libelle"] == "Vendeur" and vendeur["description"] == "ROL-VENDEUR · Rôle"
@@ -204,7 +205,7 @@ def test_poser_un_autre_type_ou_un_objet_absent_est_refuse(carto: Cartographie) 
 
 def test_objets_rattachables_par_element(carto: Cartographie) -> None:
     lanes = attach_choices(carto, "bpmn:Lane")
-    assert [o["cle"] for o in lanes] == ["ROL-LIVREUR", "ROL-VENDEUR"]
+    assert [o["cle"] for o in lanes] == ["ROL-CONSEILLER", "ROL-VENDEUR"]
     assert lanes[1] == {"cle": "ROL-VENDEUR", "nom": "Vendeur", "type": "role"}
     participants = attach_choices(carto, "bpmn:Participant")
     assert [o["cle"] for o in participants] == ["ORG-BOUTIQUE", "ACT-CLIENT"]
@@ -280,7 +281,7 @@ async def test_api_processus_non_rattache_et_rattachables(space: ApiSpace) -> No
     lanes = await space.client.get(
         _url(space, "/PRC-RETOURS/rattachables"), params={"element": "bpmn:Lane"}
     )
-    assert [o["cle"] for o in lanes.json()["objets"]] == ["ROL-LIVREUR", "ROL-VENDEUR"]
+    assert [o["cle"] for o in lanes.json()["objets"]] == ["ROL-CONSEILLER", "ROL-VENDEUR"]
     assert lanes.json()["archimate"] == [{"name": "BusinessRole", "label": "Rôle métier"}]
     assert [t["slug"] for t in lanes.json()["types"]] == ["role"]
 

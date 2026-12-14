@@ -52,7 +52,9 @@ async def test_un_agent_cree_des_objets_sans_cle(app: FastAPI, space: ApiSpace) 
     réponse rend l'identité complète, le fichier et sa version. Deux créations sans clé dans
     le même lot ne sont pas en double : deux clés."""
     _activate(space)
-    error, body = await _write(app, space, [_new("role", "Préparatrice"), _new("role", "Livreur")])
+    error, body = await _write(
+        app, space, [_new("role", "Préparatrice"), _new("role", "Conseiller")]
+    )
     assert not error, body
     first, second = body["documents"]
     assert first["identity"] == {"type": "role", "key": "ROL-00001"}
