@@ -65,8 +65,8 @@ _GLOBS = ["**/*.py"]
 # Fonctions publiques de module et points d'entrée, par fichier (rangés par le socle).
 FUNCTIONS_INDEX = "functions-python.yaml"
 # 2 : provenance, réponses, autorisation et tags des points d'entrée HTTP (ticket
-# 4adb0ec3) — tout est relu une fois.
-_FUNCTIONS_VERSION = 2
+# 4adb0ec3) — tout est relu une fois. 3 : `Depends(…)` en dépendances non interprétées.
+_FUNCTIONS_VERSION = 3
 # Constantes et énumérations de la source, et les noms que chaque fichier emploie :
 # quand une constante change, les fichiers qui la nomment sont relus.
 CONSTANTS_INDEX = "constants-python.yaml"
@@ -1265,7 +1265,8 @@ class PythonParser:
     # 1.2 : méthodes, fonctions et points d'entrée (cartographie applicative).
     # 1.3 : membres des enums (`x-enum-members`, ticket a972e813), relus une fois.
     # 1.4 : contrat HTTP des points d'entrée et index des constantes (ticket 4adb0ec3).
-    version = f"1.4-ts{grammar_version('python')}"
+    # 1.5 : `Depends(…)` en dépendances non interprétées, hors de l'autorisation.
+    version = f"1.5-ts{grammar_version('python')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)

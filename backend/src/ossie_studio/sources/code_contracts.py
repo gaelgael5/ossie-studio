@@ -441,6 +441,15 @@ def _route_attribute(mark: Any, operation: dict[str, Any]) -> None:
         operation["x-ossie-route-inferred"] = True
 
 
+def _dependencies(names: Any, operation: dict[str, Any]) -> None:
+    """Les dépendances non interprétées du point d'entrée (FastAPI `Depends(…)`),
+    données telles quelles : elles ne disent rien de l'autorisation (décision de Gael
+    du 14/12/2026) — `get_db` et `require_admin` s'écrivent pareil."""
+    kept = [n for n in names or [] if isinstance(n, str) and n]
+    if kept:
+        operation["x-ossie-dependencies"] = kept
+
+
 def _security_scheme(name: str) -> dict[str, Any]:
     """Le schéma de sécurité déduit d'un nom (le code ne dit pas comment il
     s'authentifie) : `Basic` → http basic, un cookie → clé dans un cookie, sinon
@@ -684,6 +693,7 @@ def build_contract(
         _parameters(point, route_params, components, operation)
         operation["responses"] = _responses(point, components)
         _security(point.entry.get("authorization"), schemes, operation)
+        _dependencies(point.entry.get("dependencies"), operation)
         if point.entry.get("deprecated") is True:
             operation["deprecated"] = True
         if isinstance(point.entry.get("area"), str):

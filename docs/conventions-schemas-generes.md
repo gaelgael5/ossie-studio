@@ -488,6 +488,11 @@ methods:
   Introuvable : texte gardé dans `unresolved` (autorisation) ou `route: null` ;
 - **un point d'entrée par verbe** : `[HttpGet][HttpHead]`, `[AcceptVerbs("PUT",
   "PATCH")]` donnent chacun leur méthode (même nom) ;
+- **`dependencies`** : les dépendances **non interprétées** (aujourd'hui les
+  `Depends(…)` de FastAPI), leurs noms tels qu'écrits, dans l'ordre, une fois chacun. Elles
+  ne disent **rien** de l'autorisation (décision de Gael du 14/12/2026) : `get_db` (ouvrir
+  la base) et `require_admin` (vérifier un rôle) s'écrivent pareil, et Ossie ne devine pas
+  d'après un nom. Le lecteur les voit et juge lui-même ;
 - **attribut de route maison** (ticket 59235e4e) : une classe de la source qui dérive
   de `RouteAttribute`, sur un niveau ou plusieurs, au besoin déclarée dans un autre
   fichier, donne le gabarit comme `[Route]` (sur l'action comme sur la classe ; le
@@ -675,7 +680,8 @@ tags:
   d'authentification nommé, `default` sinon. Les schémas de `securitySchemes` sont
   **déduits** du nom (`x-ossie-inferred`) : le code ne dit pas comment il
   s'authentifie. Les politiques vont dans `x-ossie-policies`, les textes non lus dans
-  `x-ossie-authorization-unresolved` ;
+  `x-ossie-authorization-unresolved` ; les dépendances non interprétées dans
+  `x-ossie-dependencies`, sans effet sur `security` ;
 - **rien n'est perdu en silence** : route inconnue → `x-ossie-unplaced` (nom, verbe,
   fichier, ligne) ; deux points d'entrée pour un même verbe et un même chemin (casse et
   noms de paramètres ignorés) **dans un même contrat** → le premier par fichier, ligne
@@ -854,10 +860,12 @@ que C# (« Point d'entrée HTTP » plus haut), lus sans exécuter le code
   type de retour). Champs de formulaire sans fichier : `consumes:
   [application/x-www-form-urlencoded]` ;
 - **autorisation FastAPI** : `Security(dep, scopes=[…])` → une exigence par scope (tous
-  exigés) ; tout autre `Depends(…)` / `Security(…)` — paramètre, `dependencies=` du
-  décorateur ou de l'`APIRouter` du fichier — garde le nom de sa dépendance dans
-  `unresolved`, **sans rôle déduit** (on ne devine pas ce que fait `require_admin`).
-  Aucun des deux : autorisation inconnue ;
+  exigés) ; `Security(dep)` sans scope garde le nom de sa dépendance dans `unresolved`,
+  **sans rôle déduit**. Un `Depends(…)` — paramètre, `dependencies=` du décorateur ou de
+  l'`APIRouter` du fichier — n'est **pas** une exigence : son nom va dans `dependencies`
+  (parseur 1.5, décision de Gael du 14/12/2026), car on ne devine pas ce que fait
+  `require_admin`. Sans `Security` : autorisation inconnue. Les dépendances d'une
+  dépendance ne sont pas lues ;
 - **Flask** : seuls les paramètres de la route sont HTTP, typés par leur convertisseur
   (`<int:id>` → entier, `<float:x>` → nombre, `<uuid:id>` → uuid, sinon chaîne) ; les
   autres → `in: none`. Le corps lu par `request.json` n'est pas déclaré : pas de corps.

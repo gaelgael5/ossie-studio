@@ -258,23 +258,61 @@ def test_fastapi_autorisation() -> None:
         "requires": [{"roles": ["commandes:ecrire"]}]
     }
     assert _params(modifier)["user"]["in"] == "none"
-    # 5. `dependencies=[Depends(require_admin)]` : le nom de la dépendance en texte, aucun
-    # rôle déduit.
+    # 5. `dependencies=[Depends(require_admin)]` (décision de Gael du 14/12/2026) : une
+    # dépendance non interprétée, son nom tel qu'écrit ; l'autorisation reste inconnue
+    # (ni « exigée » ni « anonyme ») : `Depends(get_db)` s'écrit pareil.
     [supprimer] = functions["supprimer"]
-    assert supprimer["entryPoint"]["authorization"] == {
-        "requires": [{"unresolved": ["require_admin"]}]
-    }
+    assert "authorization" not in supprimer["entryPoint"]
+    assert supprimer["entryPoint"]["dependencies"] == ["require_admin"]
     assert supprimer["entryPoint"]["responses"] == [{"status": 204}]
+    [creer] = functions["creer"]
+    assert "authorization" not in creer["entryPoint"]
+    assert creer["entryPoint"]["dependencies"] == ["get_db"]
     # 6. Ni dépendance ni décorateur d'autorisation : autorisation inconnue.
     assert "authorization" not in functions["lire"][0]["entryPoint"]
+    assert "dependencies" not in functions["lire"][0]["entryPoint"]
 
     doc = _contract("app/commandes.py", _functions()["app/commandes.py"])
     paths = doc["paths"]
     assert paths["/commandes/{id}"]["put"]["security"] == [{"default": ["commandes:ecrire"]}]
+    assert "x-ossie-dependencies" not in paths["/commandes/{id}"]["put"]
     delete = paths["/commandes/{id}"]["delete"]
-    assert delete["security"] != []  # 5 : jamais « anonyme »
-    assert delete["x-ossie-authorization-unresolved"] == ["require_admin"]
+    assert "security" not in delete  # 5 : inconnue, jamais « anonyme »
+    assert "x-ossie-authorization-unresolved" not in delete
+    assert delete["x-ossie-dependencies"] == ["require_admin"]
+    assert paths["/commandes"]["post"]["x-ossie-dependencies"] == ["get_db"]
     assert "security" not in paths["/commandes/{id}"]["get"]  # 6
+    assert "x-ossie-dependencies" not in paths["/commandes/{id}"]["get"]
+
+
+def test_fastapi_dependances_non_interpretees() -> None:
+    """Routeur, décorateur, paramètre (valeur par défaut ou `Annotated`), classe
+    (`Depends()`) : chaque `Depends` donne son nom, dans l'ordre, une fois ; un
+    `Security(dep)` sans scope reste une exigence d'autorisation non lue."""
+    source = b"""from typing import Annotated
+from fastapi import APIRouter, Depends, Security
+router = APIRouter(prefix="/v", dependencies=[Depends(verifier_cle)])
+
+@router.get("/a", dependencies=[Depends(journal), Depends(verifier_cle)])
+def a(
+    db: Annotated[Session, Depends(get_db)],
+    page: Pagination = Depends(),
+    u: User = Security(utilisateur_courant),
+    q: str = "",
+): ...
+"""
+    [a] = file_functions("app/v.py", source)
+    entry = a["entryPoint"]
+    assert entry["dependencies"] == ["verifier_cle", "journal", "get_db", "Pagination"]
+    assert entry["authorization"] == {"requires": [{"unresolved": ["utilisateur_courant"]}]}
+    params = _params(a)
+    assert [params[n]["in"] for n in ("db", "page", "u", "q")] == ["none", "none", "none", "query"]
+    doc = _contract("app/v.py", [a])
+    operation = doc["paths"]["/v/a"]["get"]
+    assert operation["x-ossie-dependencies"] == ["verifier_cle", "journal", "get_db", "Pagination"]
+    assert operation["x-ossie-authorization-unresolved"] == ["utilisateur_courant"]
+    assert [p["name"] for p in operation["parameters"]] == ["q"]
+    assert _oas_errors(doc) == []
 
 
 def test_fastapi_contrat_reconstruit() -> None:
@@ -467,6 +505,12 @@ async def test_collecte_ecrit_le_contrat_des_routes_python(
     assert placed["entryPoint"]["responses"][0]["schema"] == {
         "$ref": "services-api-src-boutique-modeles-commande.schema.yaml"
     }
+    # Dépendance non interprétée : écrite dans le `.extend.yaml` (format validé) et dans
+    # le contrat, sans exigence d'autorisation.
+    [supprimer] = [f for f in module["functions"] if f["name"] == "supprimer"]
+    assert supprimer["entryPoint"]["dependencies"] == ["require_admin"]
+    delete = doc["paths"]["/commandes/{id}"]["delete"]
+    assert (delete["x-ossie-dependencies"], "security" in delete) == (["require_admin"], False)
     assert _oas_errors(load_document((raw / STOCKS_CONTRACT).read_bytes())) == []
     # 10. Deux collectes identiques : mêmes octets, rien de réécrit.
     again = await _collect(collector, space, url)

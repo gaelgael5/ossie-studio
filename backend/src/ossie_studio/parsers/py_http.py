@@ -14,9 +14,13 @@ remplissent le format commun des points d'entrée (`docs/conventions-schemas-gen
 - réponses : `status_code=`, `response_model=` (à défaut, l'annotation de retour ; une
   classe `…Response` n'a pas de schéma), `responses={404: {"model": Erreur}}` ;
 - autorisation : `Security(dep, scopes=[…])` → une exigence par scope (FastAPI les
-  exige toutes) ; tout autre `Depends(…)` / `Security(…)` — paramètre, `dependencies=`
-  du décorateur ou de l'`APIRouter` du fichier — garde le nom de sa dépendance en texte
+  exige toutes) ; `Security(dep)` sans scope garde le nom de sa dépendance en texte
   (`unresolved`), **sans en déduire de rôle** ;
+- dépendances non interprétées (décision de Gael du 14/12/2026) : un `Depends(…)` —
+  paramètre, `dependencies=` du décorateur ou de l'`APIRouter` du fichier — n'est pas
+  une exigence d'autorisation : `Depends(get_db)` et `Depends(require_admin)` s'écrivent
+  pareil, et on ne devine pas d'après le nom. Le nom de la dépendance, tel qu'écrit, va
+  dans `dependencies` du point d'entrée ;
 - tags : ceux de l'`APIRouter`, puis ceux du décorateur.
 
 **Flask**
@@ -213,38 +217,58 @@ def _http_name(param: Param, marker: Call | None, scope: Scope) -> str | None:
     return alias if alias and alias != param.name else None
 
 
-def _dependency_items(call: Call, param: Param | None, scope: Scope) -> list[dict[str, Any]]:
-    """Les exigences d'un `Depends(…)` / `Security(…)` : les scopes d'un `Security`
-    (tous exigés : une exigence chacun), sinon le nom de la dépendance en texte."""
-    if call.name == "Security" and "scopes" in call.named:
+@dataclass
+class _Needs:
+    """Ce que demandent les dépendances d'un point d'entrée : les exigences
+    d'autorisation (`Security`) et les dépendances non interprétées (`Depends`)."""
+
+    requires: list[dict[str, Any]] = field(default_factory=list)
+    dependencies: list[str] = field(default_factory=list)
+
+    def add(self, call: Call, param: Param | None, scope: Scope) -> None:
+        if call.name == "Security":
+            self.requires += _security_items(call, param, scope)
+            return
+        name = _dependency_name(call, param)
+        if name not in self.dependencies:
+            self.dependencies.append(name)
+
+
+def _dependency_name(call: Call, param: Param | None) -> str:
+    """Le nom de la dépendance d'un `Depends(…)` / `Security(…)`, tel qu'écrit."""
+    dependency = first_argument(call, "dependency")
+    if dependency is not None:
+        return dependency.text
+    if param is not None and param.type_text:
+        return param.type_text  # `commons: Commons = Depends()` : la classe elle-même
+    return call.text or f"{call.name}()"
+
+
+def _security_items(call: Call, param: Param | None, scope: Scope) -> list[dict[str, Any]]:
+    """Les exigences d'un `Security(…)` : ses scopes (tous exigés : une exigence
+    chacun), sinon le nom de sa dépendance en texte."""
+    if "scopes" in call.named:
         items: list[dict[str, Any]] = []
         for written, read in scope.texts(call.named["scopes"]):
             items.append({"roles": [read]} if read is not None else {"unresolved": [written]})
         if items:
             return items
-    dependency = first_argument(call, "dependency")
-    if dependency is not None:
-        text = dependency.text
-    elif param is not None and param.type_text:
-        text = param.type_text  # `commons: Commons = Depends()` : la classe elle-même
-    else:
-        text = call.text or f"{call.name}()"
-    return [{"unresolved": [text]}]
+    return [{"unresolved": [_dependency_name(call, param)]}]
 
 
 def _fastapi_param(
     param: Param, route: set[str] | None, scope: Scope
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """(provenance, exigences d'autorisation) d'un paramètre FastAPI. Route inconnue :
-    un paramètre simple sans marqueur n'a pas de provenance (chemin ou requête, on ne
-    devine pas)."""
+) -> tuple[dict[str, Any], Call | None]:
+    """(provenance, marqueur `Depends` / `Security`) d'un paramètre FastAPI. Route
+    inconnue : un paramètre simple sans marqueur n'a pas de provenance (chemin ou
+    requête, on ne devine pas)."""
     marker, from_default = _marker(param)
     if marker is not None and marker.name in DEPENDENCIES:
-        return {"in": "none"}, _dependency_items(marker, param, scope)
+        return {"in": "none"}, marker
     if marker is not None:
         where: str | None = MARKERS[marker.name]
     elif param.kind == "named" and param.names and param.names[0] in NOT_HTTP:
-        return {"in": "none"}, []
+        return {"in": "none"}, None
     elif route is not None and param.name in route:
         where = "path"
     elif _uploads(param):
@@ -254,14 +278,14 @@ def _fastapi_param(
     else:
         where = "body"
     if where is None:
-        return {}, []
+        return {}, None
     binding: dict[str, Any] = {"in": where}
     http_name = _http_name(param, marker, scope)
     if http_name:
         binding["httpName"] = http_name
     if where == "path" or _required(param, marker, from_default):
         binding["required"] = True
-    return binding, []
+    return binding, None
 
 
 def _flask_param(param: Param, route: set[str] | None, types: dict[str, str]) -> dict[str, Any]:
@@ -362,14 +386,12 @@ def _decorator_items(decorators: tuple[Call, ...], scope: Scope) -> list[dict[st
     return items
 
 
-def _expression_items(exprs: tuple[Expr, ...], scope: Scope) -> list[dict[str, Any]]:
-    """Les exigences d'une liste `dependencies=[Depends(…), Security(…)]`."""
-    items: list[dict[str, Any]] = []
+def _expressions(exprs: tuple[Expr, ...], scope: Scope, needs: _Needs) -> None:
+    """Les dépendances d'une liste `dependencies=[Depends(…), Security(…)]`."""
     for expr in exprs:
         call = call_of(expr)
         if call is not None and call.name in DEPENDENCIES:
-            items += _dependency_items(call, None, scope)
-    return items
+            needs.add(call, None, scope)
 
 
 def _list(expr: Expr | None) -> tuple[Expr, ...]:
@@ -393,11 +415,11 @@ def http_contract(
     """Le contrat d'un point d'entrée HTTP posé par `decorator` sur `function`."""
     contract = HttpContract()
     names = route_parameters(route) if route is not None else None
-    items: list[dict[str, Any]] = []
+    needs = _Needs()
     if router is not None:
-        items += _expression_items(router.dependencies, scope)
+        _expressions(router.dependencies, scope, needs)
     if framework == FASTAPI:
-        items += _expression_items(_list(decorator.named.get("dependencies")), scope)
+        _expressions(_list(decorator.named.get("dependencies")), scope, needs)
     raw_route = None
     if framework == FLASK:
         prefix = router.prefix if router is not None else ""
@@ -408,11 +430,12 @@ def http_contract(
         if framework == FLASK:
             binding = _flask_param(param, names, types)
         else:
-            binding, param_items = _fastapi_param(param, names, scope)
-            items += param_items
+            binding, marker = _fastapi_param(param, names, scope)
+            if marker is not None:
+                needs.add(marker, param, scope)
         if binding:
             contract.bindings[param.name] = binding
-    items += _decorator_items(function.decorators, scope)
+    items = needs.requires + _decorator_items(function.decorators, scope)
     entry = contract.entry
     tags = list(router.tags) if router is not None else []
     if framework == FLASK and router is not None and router.name:
@@ -440,4 +463,6 @@ def http_contract(
             unique.append(item)
     if unique:
         entry["authorization"] = {"requires": unique}
+    if needs.dependencies:
+        entry["dependencies"] = needs.dependencies
     return contract
