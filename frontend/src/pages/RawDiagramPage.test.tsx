@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { RawDiagramPage, diagramName, isDiagramSelection, withoutFrontMatter } from './RawDiagramPage'
 import { renderMermaid } from '../components/mermaidRender'
 import { convertPlantUml } from '../urbanClass'
+import { renderPlantUml } from '../plantuml/render'
 import type { ClassSource } from '../urbanClass'
 
 // Mermaid ne se dessine pas sous jsdom : la doublure rend un SVG témoin, ou l'erreur
@@ -21,6 +22,10 @@ vi.mock('../urbanClass', async (importOriginal) => ({
   loadUrbanClass: () => Promise.resolve(),
   convertPlantUml: vi.fn(),
 }))
+
+// Le moteur PlantUML tourne dans un Web Worker, absent de jsdom : doublé ici. Son rendu
+// se vérifie par le banc des genres (`plantuml/engine.bench.test.ts`).
+vi.mock('../plantuml/render', () => ({ renderPlantUml: vi.fn() }))
 
 // La conversion PlantUML → Mermaid d'une séquence vient du composant urban-sequence (servi
 // par le serveur) : doublée ici, elle se vérifie dans un navigateur.
@@ -142,6 +147,8 @@ beforeEach(() => {
   vi.mocked(renderMermaid).mockReset()
   vi.mocked(convertPlantUml).mockReset()
   fromPlantUml.mockReset()
+  vi.mocked(renderPlantUml).mockReset()
+  vi.mocked(renderPlantUml).mockResolvedValue({ svg: '<svg data-testid="dessin-puml"></svg>', warnings: [] })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -193,11 +200,14 @@ describe('RawDiagramPage', () => {
     expect(screen.getByText(/sequenceDiagram/)).toBeInTheDocument()
   })
 
-  it('PlantUML d’un autre genre : texte source et « rendu à venir », aucun rendu ni appel extérieur', async () => {
-    const { calls } = setup({ ...PLANTUML, kind: 'component' })
+  it('PlantUML d’un autre genre : dessiné par le moteur du navigateur, avec ses fichiers inclus (035c5fe0)', async () => {
+    const includes = [{ path: 'docs/archi/macros.iuml', text: '!procedure X()\n!endprocedure\n' }]
+    const { calls } = setup({ ...PLANTUML, kind: 'component', includes, missing_includes: ['docs/archi/perdu.iuml'] })
     expect(await screen.findByRole('heading', { name: 'flux.puml #2' })).toBeInTheDocument()
-    expect(screen.getByRole('note')).toHaveTextContent(/Rendu à venir/)
-    expect(screen.getByText(/interface Payable/)).toBeInTheDocument()
+    expect(await screen.findByTestId('dessin-puml')).toBeInTheDocument()
+    expect(renderPlantUml).toHaveBeenCalledWith({ text: PLANTUML.text, origin: 'docs/archi/flux.puml', includes })
+    // Tant qu'un fichier inclus manque, un avertissement s'affiche.
+    expect(screen.getByRole('status')).toHaveTextContent('fichier inclus absent de la collecte : docs/archi/perdu.iuml')
     expect(screen.getByText('diagramme n° 2 du fichier', { exact: false })).toBeInTheDocument()
     const elements = screen.getByRole('list', { name: 'Éléments nommés du diagramme' })
     expect(within(elements).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Commande', 'Payable'])
@@ -323,16 +333,23 @@ describe('RawDiagramPage : diagrammes de classes PlantUML (ticket bdc64705)', ()
     expect(document.querySelector('urban-class')).toBeNull()
   })
 
-  it('les entités PlantUML gardent « rendu à venir »', async () => {
+  it('les entités PlantUML sont dessinées par le moteur du navigateur (035c5fe0)', async () => {
     setup({ ...PLANTUML, kind: 'er', text: '@startuml\nentity Client {\n}\n@enduml\n' })
-    expect(await screen.findByRole('note')).toHaveTextContent(/Rendu à venir/)
+    expect(await screen.findByTestId('dessin-puml')).toBeInTheDocument()
     expect(convertPlantUml).not.toHaveBeenCalled()
     expect(document.querySelector('urban-class')).toBeNull()
   })
 
-  it('un diagramme de classes dont le bloc ne se ferme pas garde le chemin d’avant', async () => {
+  it('un diagramme de classes dont le bloc ne se ferme pas passe au moteur : son refus, puis le texte source', async () => {
+    vi.mocked(renderPlantUml).mockResolvedValue({
+      error: { code: 'syntax', line: 3, params: { detail: 'fin de bloc attendue', kind: 'class' } },
+      warnings: [],
+    })
     setup({ ...PLANTUML, error: 'diagram_unclosed', error_detail: 'line 1: @startuml without @enduml' })
-    expect(await screen.findByRole('note')).toHaveTextContent(/Rendu à venir/)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Diagramme non dessiné : ligne 3 : PlantUML refuse ce texte : fin de bloc attendue. Voici son texte source.',
+    )
+    expect(screen.getByText(/interface Payable/)).toBeInTheDocument()
     expect(screen.getByText('line 1: @startuml without @enduml')).toBeInTheDocument()
     expect(convertPlantUml).not.toHaveBeenCalled()
     expect(document.querySelector('urban-class')).toBeNull()
@@ -387,9 +404,9 @@ describe('RawDiagramPage : séquences PlantUML (Gael, 13/12/2026)', () => {
     expect(renderMermaid).not.toHaveBeenCalled()
   })
 
-  it('une séquence dont le bloc ne se ferme pas garde le chemin d’avant', async () => {
+  it('une séquence dont le bloc ne se ferme pas passe au moteur du navigateur, pas à la conversion (035c5fe0)', async () => {
     setup({ ...SEQUENCE_PUML, error: 'diagram_unclosed' })
-    expect(await screen.findByRole('note')).toHaveTextContent(/Rendu à venir/)
+    expect(await screen.findByTestId('dessin-puml')).toBeInTheDocument()
     expect(fromPlantUml).not.toHaveBeenCalled()
   })
 })

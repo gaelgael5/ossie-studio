@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { collect, detectFromText } from './licences.mjs'
+import { collect, detectFromText, embedded } from './licences.mjs'
 
 // Ticket d66ecb98 : la liste des paquets npm distribués, générée depuis package-lock.json.
 
@@ -49,5 +49,31 @@ describe('licences.mjs (ticket d66ecb98)', () => {
     expect(detectFromText('GNU GENERAL PUBLIC LICENSE Version 3')).toBe('GPL')
     expect(detectFromText('SIL OPEN FONT LICENSE Version 1.1')).toBe('OFL-1.1')
     expect(detectFromText('rien de connu')).toBe('')
+  })
+
+  it('ajoute les composants embarqués hors du lockfile, avec le texte de leur fichier (ticket 035c5fe0)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'licences-'))
+    mkdirSync(join(root, 'scripts'))
+    mkdirSync(join(root, 'stdlib'))
+    writeFileSync(join(root, 'stdlib', 'LICENCES.txt'), 'provenance et empreinte\n')
+    writeFileSync(join(root, 'scripts', 'licences-embarquees.json'), JSON.stringify([
+      { name: 'Graphviz', version: '14.1.1', license: 'EPL-1.0', url: 'https://graphviz.org', text: 'compilé' },
+      { name: 'Bibliothèque', version: '1.0', license: 'MIT', url: 'https://example.org', textFile: 'stdlib/LICENCES.txt' },
+    ]))
+    expect(embedded(root)).toEqual([
+      { name: 'Graphviz', version: '14.1.1', license: 'EPL-1.0', url: 'https://graphviz.org', text: 'compilé' },
+      { name: 'Bibliothèque', version: '1.0', license: 'MIT', url: 'https://example.org', text: 'provenance et empreinte' },
+    ])
+    expect(embedded(mkdtempSync(join(tmpdir(), 'licences-')))).toEqual([])
+  })
+
+  it('la liste du dépôt nomme le moteur PlantUML et ses bibliothèques, licence vérifiée', () => {
+    const names = embedded(join(import.meta.dirname, '..')).map((c) => [c.name, c.license])
+    expect(names).toEqual([
+      ['Graphviz', 'EPL-1.0'],
+      ['Viz.js', 'MIT'],
+      ['C4-PlantUML', 'MIT'],
+      ['Archimate-PlantUML', 'MIT'],
+    ])
   })
 })

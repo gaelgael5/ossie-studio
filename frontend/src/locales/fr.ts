@@ -7395,12 +7395,39 @@ export const fr = {
     // Diagrammes PlantUML et Mermaid collectés (ticket ee2949c2).
     rawSectionDiagrams: 'Diagrammes',
     rawCriteriaDiagrams: '{{count}} diagramme(s) trouvé(s)',
+    // Lecteur PlantUML dans le navigateur (ticket 035c5fe0).
+    plantumlRender: {
+      warnings_one: '{{count}} avertissement de lecture :',
+      warnings_other: '{{count}} avertissements de lecture :',
+      atLine: 'ligne {{line}} : {{message}}',
+      notDrawn: 'Diagramme non dessiné : {{reason}}. Voici son texte source.',
+      warning: {
+        url_include_replaced:
+          'include d’une adresse web remplacé par la bibliothèque embarquée {{include}} ({{library}}) : le dessin peut différer si le dépôt visait une autre version',
+        url_include_dropped: 'include d’une adresse web non suivi (aucun appel vers l’extérieur) : {{url}}',
+        remote_theme_dropped: 'thème distant non chargé (aucun appel vers l’extérieur) : thème par défaut',
+        include_missing: 'fichier inclus absent de la collecte : {{path}}',
+        sdl_shapes_simplified:
+          '{{count}} forme(s) SDL (:texte|, :texte<, :texte>) dessinée(s) comme des actions simples : le moteur les refuse dans un if ou une boucle',
+        remote_content_removed: '{{count}} référence(s) à une ressource extérieure retirée(s) du dessin (image, style)',
+        emoji_not_embedded: 'émojis non dessinés : leur jeu d’images n’est pas embarqué (licence non vérifiée)',
+      },
+      error: {
+        unsupported_kind: 'genre non pris en charge par le moteur PlantUML embarqué',
+        kind_not_recognized: 'genre non reconnu par cette version du moteur ({{directive}})',
+        syntax: 'PlantUML refuse ce texte : {{detail}}',
+        include_failed: 'fichier inclus introuvable : {{target}}',
+        library_not_embedded:
+          'bibliothèque non embarquée « {{library}} » : licence des icônes non libre ou non vérifiée',
+        theme_missing: 'thème introuvable',
+        engine_failed: 'le moteur PlantUML a échoué ({{detail}})',
+        timeout: 'le moteur PlantUML n’a pas répondu à temps',
+      },
+    },
     rawDiagram: {
       rendering: 'Rendu du diagramme…',
       renderFailed: 'Le diagramme ne se dessine pas : Mermaid signale une erreur. Le texte reste lisible dans l’onglet « Texte source ».',
       zenumlUnsupported: 'ZenUML n’est pas dessiné : cette extension de Mermaid n’est pas incluse dans Ossie. Voici son texte source.',
-      plantumlPending:
-        'Rendu à venir : les diagrammes PlantUML seront dessinés par un lecteur interne, encore à l’étude. Voici leur texte source.',
       tabRender: 'Rendu',
       classRender: 'Diagramme « {{name}} »',
       plantumlConvertFailed:

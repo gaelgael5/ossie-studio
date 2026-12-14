@@ -7382,12 +7382,38 @@ export const en = {
     // Collected PlantUML and Mermaid diagrams (ticket ee2949c2).
     rawSectionDiagrams: 'Diagrams',
     rawCriteriaDiagrams: '{{count}} diagram(s) found',
+    // PlantUML reader in the browser (ticket 035c5fe0).
+    plantumlRender: {
+      warnings_one: '{{count}} reading warning:',
+      warnings_other: '{{count}} reading warnings:',
+      atLine: 'line {{line}}: {{message}}',
+      notDrawn: 'Diagram not drawn: {{reason}}. Here is its source text.',
+      warning: {
+        url_include_replaced:
+          'include of a web address replaced by the embedded library {{include}} ({{library}}): the drawing may differ if the repository targeted another version',
+        url_include_dropped: 'include of a web address not followed (no outside call): {{url}}',
+        remote_theme_dropped: 'remote theme not loaded (no outside call): default theme',
+        include_missing: 'included file missing from the collection: {{path}}',
+        sdl_shapes_simplified:
+          '{{count}} SDL shape(s) (:text|, :text<, :text>) drawn as simple actions: the engine refuses them inside an if or a loop',
+        remote_content_removed: '{{count}} reference(s) to an outside resource removed from the drawing (image, style)',
+        emoji_not_embedded: 'emojis not drawn: their image set is not embedded (licence not verified)',
+      },
+      error: {
+        unsupported_kind: 'kind not supported by the embedded PlantUML engine',
+        kind_not_recognized: 'kind not recognised by this version of the engine ({{directive}})',
+        syntax: 'PlantUML refuses this text: {{detail}}',
+        include_failed: 'included file not found: {{target}}',
+        library_not_embedded: 'library not embedded “{{library}}”: icon licence not free or not verified',
+        theme_missing: 'theme not found',
+        engine_failed: 'the PlantUML engine failed ({{detail}})',
+        timeout: 'the PlantUML engine did not answer in time',
+      },
+    },
     rawDiagram: {
       rendering: 'Rendering the diagram…',
       renderFailed: 'The diagram cannot be drawn: Mermaid reports an error. The text stays readable in the “Source text” tab.',
       zenumlUnsupported: 'ZenUML is not drawn: this Mermaid extension is not included in Ossie. Here is its source text.',
-      plantumlPending:
-        'Rendering to come: PlantUML diagrams will be drawn by an internal reader, still under study. Here is their source text.',
       tabRender: 'Rendering',
       classRender: 'Diagram “{{name}}”',
       plantumlConvertFailed:

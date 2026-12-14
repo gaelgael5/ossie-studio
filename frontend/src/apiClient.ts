@@ -1089,9 +1089,12 @@ export interface RawDiagramItem {
   error_detail: string
 }
 
-/** Un diagramme et son texte intégral. */
+/** Un diagramme et son texte intégral. Un diagramme PlantUML porte aussi ses fichiers
+ * inclus collectés (chemin dans la source → texte) et ceux qui manquent (ticket eb301079). */
 export interface RawDiagramDetail extends RawDiagramItem {
   text: string
+  includes?: { path: string; text: string }[]
+  missing_includes?: string[]
 }
 
 /** Un diagramme trouvé dans l'index des documents (`/raw-explorer/diagrams`). */
