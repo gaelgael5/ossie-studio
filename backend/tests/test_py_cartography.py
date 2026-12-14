@@ -12,7 +12,7 @@ from typing import Any
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers.application import module_key
 from ossie_studio.parsers.conventions import load_schema, schema_file
-from ossie_studio.parsers.py_entrypoints import Decorator, Router, entry_points, normalize
+from ossie_studio.parsers.py_entrypoints import Call, Router, entry_points, lit, normalize
 from ossie_studio.parsers.python import PythonParser, file_functions
 from ossie_studio.sources.collect import SourceCollector
 from ossie_studio.sources.explorer import clear_caches, collect_source_entries
@@ -156,10 +156,11 @@ def test_fastapi_flask_celery() -> None:
     ]
     # Route non littérale : point d'entrée gardé, route inconnue.
     assert functions["creer"][0]["entryPoint"] == {"kind": "http", "verb": "POST", "route": None}
-    # Flask : un point d'entrée par verbe, `<int:panier_id>` → `{panier_id}`.
+    # Flask : un point d'entrée par verbe, `<int:panier_id>` → `{panier_id}` ; le nom
+    # du Blueprint donne le tag (ticket 4adb0ec3).
     assert [f["entryPoint"] for f in functions["panier"]] == [
-        {"kind": "http", "verb": "GET", "route": "/paniers/{panier_id}"},
-        {"kind": "http", "verb": "DELETE", "route": "/paniers/{panier_id}"},
+        {"kind": "http", "verb": "GET", "route": "/paniers/{panier_id}", "tags": ["paniers"]},
+        {"kind": "http", "verb": "DELETE", "route": "/paniers/{panier_id}", "tags": ["paniers"]},
     ]
     # Critère 3 : tâches Celery ; tâche liée, sans son premier paramètre.
     [purger] = functions["purger"]
@@ -187,13 +188,13 @@ def test_methodes_publiques_et_objet_de_service() -> None:
 def test_regles_pures() -> None:
     assert normalize("/x/<int:id>/<nom>") == "/x/{id}/{nom}"
     routers = {"api": Router("APIRouter", None)}  # préfixe non littéral
-    assert entry_points(Decorator("api", "get", ('"/x"',)), routers) == [
+    assert entry_points(Call("api", "get", (lit("/x"),)), routers) == [
         {"kind": "http", "verb": "GET", "route": None}
     ]
-    assert entry_points(Decorator("app", "route", ('"/x"',)), {}) == [
+    assert entry_points(Call("app", "route", (lit("/x"),)), {}) == [
         {"kind": "http", "verb": "GET", "route": "/x"}
     ]
-    assert entry_points(Decorator("client", "get", ('"/x"',)), {}) == []
+    assert entry_points(Call("client", "get", (lit("/x"),)), {}) == []
 
 
 # --- Collecte de bout en bout --------------------------------------------------------------

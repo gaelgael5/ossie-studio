@@ -342,8 +342,8 @@ methods:
 
 ### Point d'entrée HTTP : provenance, réponses, autorisation
 
-Écrit par le **parseur** (ticket a3be8bb0, C# d'abord ; Python et Java écriront les
-mêmes champs) : de quoi reconstruire un contrat OpenAPI. Aucun champ n'est propre à
+Écrit par le **parseur** (ticket a3be8bb0, C# d'abord ; Python, ticket 4adb0ec3 ;
+Java écrira les mêmes champs) : de quoi reconstruire un contrat OpenAPI. Aucun champ n'est propre à
 un langage, sauf `area`, facultatif.
 
 ```yaml
@@ -784,6 +784,45 @@ Ticket 3343afe4, sur le même modèle :
   créé dans le fichier par `FastAPI()`, `APIRouter()`, `Flask()`, `Blueprint()`,
   `Celery()` ou nommé comme une application ou un routeur compte. Le préfixe d'un
   `include_router(..., prefix=...)` posé dans un autre fichier n'est pas recomposé.
+
+**Contrat HTTP des routes** (ticket 4adb0ec3, parseur `python` 1.4) : les mêmes champs
+que C# (« Point d'entrée HTTP » plus haut), lus sans exécuter le code
+(`parsers/py_http.py`) :
+
+- **provenance FastAPI** : `Query()`, `Path()`, `Body()`, `Header()`, `Cookie()`,
+  `Form()`, `File()`, en valeur par défaut ou dans `Annotated[T, …]`, avec `alias=`
+  (`httpName`) ; un `Header()` sans alias change `_` en `-`, comme FastAPI. Sans
+  marqueur : nom présent dans la route → chemin, `UploadFile` → formulaire (chaîne
+  binaire), type simple ou énumération de la source → requête, autre type → corps.
+  `Depends()`, `Security()`, `Request`, `Response`, `BackgroundTasks` → `in: none`.
+  Route illisible : un paramètre simple sans marqueur reste sans provenance ;
+- **obligatoire** : chemin ; marqueur sans valeur par défaut ou avec `...` ; paramètre
+  sans valeur par défaut. `optional` suit l'appelant (`page: int = Query(...)` est
+  obligatoire) ;
+- **réponses FastAPI** : `status_code=` (`201`, `status.HTTP_201_CREATED`,
+  `HTTPStatus.CREATED`, constante), `response_model=` (à défaut l'annotation de retour ;
+  une classe `…Response` n'a pas de schéma ; 204 et 304 non plus), `responses={404:
+  {"model": Erreur}}`. Rien de déclaré : pas de `responses` (le contrat prend 200 et le
+  type de retour). Champs de formulaire sans fichier : `consumes:
+  [application/x-www-form-urlencoded]` ;
+- **autorisation FastAPI** : `Security(dep, scopes=[…])` → une exigence par scope (tous
+  exigés) ; tout autre `Depends(…)` / `Security(…)` — paramètre, `dependencies=` du
+  décorateur ou de l'`APIRouter` du fichier — garde le nom de sa dépendance dans
+  `unresolved`, **sans rôle déduit** (on ne devine pas ce que fait `require_admin`).
+  Aucun des deux : autorisation inconnue ;
+- **Flask** : seuls les paramètres de la route sont HTTP, typés par leur convertisseur
+  (`<int:id>` → entier, `<float:x>` → nombre, `<uuid:id>` → uuid, sinon chaîne) ; les
+  autres → `in: none`. Le corps lu par `request.json` n'est pas déclaré : pas de corps.
+  `@login_required`, `@jwt_required()` → authentification exigée sans rôle (`{}`) ;
+  `@roles_required("a", "b")` → a **et** b ; `@roles_accepted("a", "b")` → a **ou** b ;
+- **tags** : ceux de l'`APIRouter` puis du décorateur ; Flask : le nom du `Blueprint` ;
+- **constantes** : `ADMIN = "admin"` de niveau module, attribut de classe ou membre
+  d'énumération (`Roles.ADMIN`), déclarés dans la même source, se lisent (index
+  `constants-python.yaml`) : `X` écrit dans le module `m` vise `m.X`, sinon toute
+  constante qualifiée qui finit par `.X`, lue si toutes ont la même valeur.
+  Introuvable : texte gardé dans `unresolved` (autorisation), tel quel (tag), ou
+  `route: null`. Quand une constante ou une énumération change, les fichiers qui la
+  nomment sont relus.
 
 ### Apex : classes d'un dépôt Salesforce, méthodes, points d'entrée REST
 

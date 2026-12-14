@@ -14,11 +14,17 @@ routeur (créé dans le fichier par `FastAPI()`, `APIRouter()`, `Flask()`,
 `Blueprint()`, `Celery()`, ou nommé `app`, `router`, `api`, `bp`, `blueprint`,
 `…_router`, `…_bp`). Une route non littérale garde son point d'entrée avec
 `route: null`. Une route à plusieurs verbes donne un point d'entrée par verbe.
+
+Les arguments sont lus en expressions (`Expr`), sans jamais exécuter le code : un
+texte, un nombre, un nom, une liste, un dictionnaire, un appel. Un nom se lit par la
+table des constantes de la source (`Constants`, ticket 4adb0ec3) ; introuvable, il
+reste non résolu.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -39,43 +45,173 @@ FACTORIES = {
     "Blueprint": "url_prefix",
     "Celery": "",
 }
+FASTAPI, FLASK = "fastapi", "flask"
+_FRAMEWORKS = {"FastAPI": FASTAPI, "APIRouter": FASTAPI, "Flask": FLASK, "Blueprint": FLASK}
 _ROUTER_NAME = re.compile(r"^(?:app|router|api|bp|blueprint|application)$|_router$|_bp$|_app$")
 _CELERY_NAME = re.compile(r"^(?:app|celery|celery_app|worker)$|_celery$|_app$")
-_STRING = re.compile(r"""^[rbuRBU]?(['"])(.*)\1$""", re.DOTALL)
-_FLASK_PARAM = re.compile(r"<(?:[\w]+:)?(\w+)>")
-_VERB = re.compile(r"""['"](\w+)['"]""")
+_FLASK_PARAM = re.compile(r"<(?:([\w]+)(?:\([^)>]*\))?:)?(\w+)>")
+
+
+# --- Expressions lues ---------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
-class Decorator:
-    """`@objet.attribut(arguments)` tels qu'écrits : `target` est l'objet (vide
-    pour `@shared_task`), `name` l'attribut ou le nom seul."""
+class Expr:
+    """Une expression telle qu'écrite, lue sans l'exécuter.
+
+    `kind` : `text` (chaîne littérale, `value`), `number` (`value`), `bool`, `none`,
+    `ellipsis` (`...`), `name` (identifiant ou attribut pointé), `concat` (`a + b` ou
+    chaînes juxtaposées, `items`), `list` (liste, tuple, ensemble : `items`), `dict`
+    (`pairs`), `call` (`call`), `other`. `schema` : l'expression lue comme un type
+    (`list[Commande]` d'un `response_model=`), quand elle peut en être un."""
+
+    kind: str
+    text: str
+    value: str | int | bool | None = None
+    items: tuple[Expr, ...] = ()
+    pairs: tuple[tuple[Expr, Expr], ...] = ()
+    call: Call | None = None
+    schema: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class Call:
+    """`objet.attribut(arguments)` tel qu'écrit : `target` est l'objet (vide pour
+    `Depends(...)` ou `@shared_task`), `name` l'attribut ou le nom seul. Un
+    décorateur sans parenthèses (`@login_required`) est un appel sans argument."""
 
     target: str
     name: str
-    positional: tuple[str, ...] = ()
-    named: dict[str, str] = field(default_factory=dict)
+    positional: tuple[Expr, ...] = ()
+    named: dict[str, Expr] = field(default_factory=dict)
+    text: str = ""
+
+
+# Un décorateur est un appel (`@router.get("/x")`, `@login_required`).
+Decorator = Call
+
+
+def lit(value: str) -> Expr:
+    """Une chaîne littérale (`"value"`)."""
+    return Expr("text", repr(value), value=value)
+
+
+def constant(text: str) -> Expr:
+    """Un nom (`ROLE_ADMIN`, `Roles.ADMIN`)."""
+    return Expr("name", text)
+
+
+def call_of(expr: Expr | None) -> Call | None:
+    return expr.call if expr is not None and expr.kind == "call" else None
+
+
+def first_argument(call: Call, keyword: str) -> Expr | None:
+    """Le premier argument positionnel, ou l'argument nommé `keyword`."""
+    return call.positional[0] if call.positional else call.named.get(keyword)
+
+
+# --- Constantes de la source --------------------------------------------------------------
+
+
+class Constants:
+    """Les constantes de module et de classe d'une source (`ADMIN = "admin"`,
+    `class Roles: ADMIN = "admin"`), par nom qualifié (`app.roles.ADMIN`,
+    `app.roles.Roles.ADMIN`), et les noms qualifiés des énumérations.
+
+    Un nom écrit `X` dans le module `m` vise `m.X` s'il existe, sinon toute constante
+    dont le nom qualifié finit par `.X` (`Roles.ADMIN` vise `app.roles.Roles.ADMIN`,
+    `roles.ADMIN` vise `app.roles.ADMIN`) : lue si toutes les candidates ont la même
+    valeur, non résolue sinon — on ne devine pas."""
+
+    def __init__(
+        self, values: Mapping[str, str | int] | None = None, enums: Iterable[str] = ()
+    ) -> None:
+        self.values = dict(values or {})
+        self.enums = frozenset(enums)
+
+    @staticmethod
+    def _candidates(names: Iterable[str], text: str, module: str) -> list[str]:
+        local = f"{module}.{text}" if module else text
+        pool = list(names)
+        if local in pool:
+            return [local]
+        return [q for q in pool if q == text or q.endswith("." + text)]
+
+    def value(self, text: str, module: str = "") -> str | int | None:
+        found = {self.values[q] for q in self._candidates(self.values, text, module)}
+        return found.pop() if len(found) == 1 else None
+
+    def is_enum(self, text: str, module: str = "") -> bool:
+        return bool(text) and bool(self._candidates(self.enums, text, module))
+
+
+NO_CONSTANTS = Constants()
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Ce qu'il faut pour lire une expression : la table des constantes et le module
+    du fichier lu (une constante du même module l'emporte)."""
+
+    constants: Constants = NO_CONSTANTS
+    module: str = ""
+
+    def value(self, expr: Expr | None) -> str | int | None:
+        """La valeur d'une expression : texte, nombre, constante, concaténation de
+        textes ; None quand elle ne se lit pas sans exécuter le code."""
+        if expr is None:
+            return None
+        if expr.kind in ("text", "number"):
+            return expr.value if isinstance(expr.value, (str, int)) else None
+        if expr.kind == "name":
+            return self.constants.value(expr.text, self.module)
+        if expr.kind == "concat":
+            parts = [self.value(item) for item in expr.items]
+            if all(isinstance(part, str) for part in parts):
+                return "".join(str(part) for part in parts)
+        return None
+
+    def text(self, expr: Expr | None) -> str | None:
+        value = self.value(expr)
+        return value if isinstance(value, str) else None
+
+    def texts(self, expr: Expr | None) -> list[tuple[str, str | None]]:
+        """Les éléments d'une liste (ou l'expression seule) : (texte écrit, valeur lue
+        ou None)."""
+        if expr is None:
+            return []
+        items = expr.items if expr.kind == "list" else (expr,)
+        return [(item.text, self.text(item)) for item in items]
+
+
+# --- Routes ---------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Router:
-    """Une application ou un routeur créé dans le fichier."""
+    """Une application ou un routeur créé dans le fichier : préfixe (None quand il ne
+    se lit pas), `tags` et `dependencies` d'un `APIRouter(...)`, nom d'un
+    `Blueprint(...)`."""
 
     factory: str
-    prefix: str | None = ""  # None : préfixe non littéral
+    prefix: str | None = ""
+    tags: tuple[str, ...] = ()
+    dependencies: tuple[Expr, ...] = ()
+    name: str | None = None
 
-
-def literal(raw: str | None) -> str | None:
-    """Le texte d'un argument littéral (`"x"`, `'x'`), None sinon (f-string,
-    constante, concaténation)."""
-    if raw is None:
-        return None
-    match = _STRING.match(raw.strip())
-    return match.group(2) if match else None
+    @property
+    def framework(self) -> str | None:
+        return _FRAMEWORKS.get(self.factory)
 
 
 def normalize(path: str) -> str:
-    return _FLASK_PARAM.sub(r"{\1}", path)
+    return _FLASK_PARAM.sub(r"{\2}", path)
+
+
+def converters(path: str | None) -> dict[str, str]:
+    """Les convertisseurs Flask d'une route : `<int:id>` → `{"id": "int"}` ; sans
+    convertisseur, `string`."""
+    return {m.group(2): m.group(1) or "string" for m in _FLASK_PARAM.finditer(path or "")}
 
 
 def join_routes(prefix: str | None, path: str | None) -> str | None:
@@ -85,23 +221,53 @@ def join_routes(prefix: str | None, path: str | None) -> str | None:
     return normalize("/" + "/".join(parts))
 
 
-def router_from_call(factory: str, named: dict[str, str]) -> Router | None:
-    """Le routeur créé par `X = FastAPI(...)`, `APIRouter(prefix=...)`…"""
+def router_from_call(call: Call, scope: Scope = Scope()) -> Router | None:
+    """Le routeur créé par `X = FastAPI(...)`, `APIRouter(prefix=...)`,
+    `Blueprint("nom", __name__, url_prefix=...)`…"""
+    factory = call.name
     if factory not in FACTORIES:
         return None
     key = FACTORIES[factory]
-    if not key or key not in named:
-        return Router(factory)
-    return Router(factory, literal(named[key]))
+    prefix: str | None = ""
+    if key and key in call.named:
+        prefix = scope.text(call.named[key])
+    tags = tuple(
+        written if read is None else read for written, read in scope.texts(call.named.get("tags"))
+    )
+    dependencies = call.named.get("dependencies")
+    blueprint: str | None = None
+    if factory == "Blueprint":
+        first = first_argument(call, "name")
+        blueprint = (scope.text(first) or first.text) if first is not None else None
+    return Router(
+        factory,
+        prefix,
+        tags if factory == "APIRouter" else (),
+        dependencies.items if dependencies is not None and dependencies.kind == "list" else (),
+        blueprint,
+    )
 
 
-def _verbs(raw: str | None) -> list[str]:
-    if raw is None:
-        return []
-    return [v.upper() for v in _VERB.findall(raw) if v.lower() in HTTP_METHODS]
+def route_path(decorator: Call, scope: Scope = Scope()) -> str | None:
+    """Le chemin écrit d'un décorateur de route (vide sans argument, None quand il ne
+    se lit pas)."""
+    raw = decorator.positional[0] if decorator.positional else decorator.named.get("path")
+    if raw is None and decorator.name == "route":
+        raw = decorator.named.get("rule")
+    return scope.text(raw) if raw is not None else ""
 
 
-def entry_points(decorator: Decorator, routers: dict[str, Router]) -> list[dict[str, Any]]:
+def _verbs(expr: Expr | None, scope: Scope) -> list[str]:
+    out: list[str] = []
+    for _written, read in scope.texts(expr):
+        if read is not None and read.lower() in HTTP_METHODS and read.upper() not in out:
+            out.append(read.upper())
+    return out
+
+
+def entry_points(
+    decorator: Call, routers: dict[str, Router], scope: Scope = Scope()
+) -> list[dict[str, Any]]:
     """Les points d'entrée d'un décorateur de fonction (aucun s'il n'en pose pas)."""
     if decorator.target == "" and decorator.name == "shared_task":
         return [{"kind": "task"}]
@@ -114,15 +280,11 @@ def entry_points(decorator: Decorator, routers: dict[str, Router]) -> list[dict[
     if router is None and not _ROUTER_NAME.search(decorator.target):
         return []
     prefix = router.prefix if router is not None else ""
-    raw_path = decorator.positional[0] if decorator.positional else decorator.named.get("path")
-    if raw_path is None and decorator.name == "route":
-        raw_path = decorator.named.get("rule")
-    path = literal(raw_path) if raw_path is not None else ""
     if decorator.name in HTTP_METHODS:
         verbs = [HTTP_METHODS[decorator.name]]
     elif decorator.name in ("route", "api_route"):
-        verbs = _verbs(decorator.named.get("methods")) or ["GET"]
+        verbs = _verbs(decorator.named.get("methods"), scope) or ["GET"]
     else:
         return []
-    route = join_routes(prefix, path)
+    route = join_routes(prefix, route_path(decorator, scope))
     return [{"kind": "http", "verb": verb, "route": route} for verb in verbs]
