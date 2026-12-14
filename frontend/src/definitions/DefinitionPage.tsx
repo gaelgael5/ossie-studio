@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
 import type {
+  DefinitionCulture,
   DefinitionDatasetLink,
   DefinitionDetail,
   DefinitionLanguage,
@@ -22,6 +23,8 @@ import { useSession } from '../hooks'
 import { lazyChunk } from '../lazyChunk'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
+import { DefinitionCulturesEditor, DefinitionCulturesReading, culturesComplete, culturesToSave } from './DefinitionCultures'
+import type { CultureDraft } from './DefinitionCultures'
 import { DefinitionDataEditor, DefinitionDataReading } from './DefinitionData'
 import { DefinitionLanguageEditor, DefinitionLanguageReading } from './DefinitionLanguage'
 import { DefinitionObjectsEditor, DefinitionObjectsReading } from './DefinitionObjects'
@@ -35,11 +38,20 @@ import { DEFINITIONS_PATH, definitionPath } from './paths'
 // Le terme d'abord, la clé proposée depuis le terme et figée après la création (règle
 // des écrans : `LabelSlugFields`). La définition se rédige et se lit avec l'éditeur des
 // descriptions (BlockNote). Écritures dans le brouillon de la personne.
+// « Ajouter une culture », en haut de la fiche (ticket 85b7abe2) : passe en édition avec un
+// panneau de culture vide, qui prend le focus ; les cultures s'enregistrent avec le reste.
 
 const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 const EDITOR_ID = 'definition'
 // Ce qui se relit après une écriture : la liste, la fiche et le brouillon.
 const INVALIDATED = [DEFINITIONS_QUERY, 'definition', 'draft', 'draftChanges']
+
+// Les panneaux de culture en édition se distinguent par un numéro, pas par leur code
+// (pas encore choisi dans un panneau neuf).
+let cultureIds = 0
+function cultureDrafts(cultures: DefinitionCulture[] = []): CultureDraft[] {
+  return cultures.map((c) => ({ ...c, id: ++cultureIds }))
+}
 
 export function DefinitionPage() {
   const { t } = useTranslation()
@@ -118,6 +130,9 @@ function DefinitionSheet({
   // Langue choisie (null : la détectée s'applique) et case des pluriels (ticket 071aa423).
   const [language, setLanguage] = useState<DefinitionLanguage | null>(detail?.language_chosen ?? null)
   const [pluralsEnabled, setPluralsEnabled] = useState(detail?.plurals_enabled ?? true)
+  // Le terme dans d'autres cultures (ticket 85b7abe2) ; `focusCulture` : le panneau ajouté.
+  const [cultures, setCultures] = useState<CultureDraft[]>(() => cultureDrafts(detail?.cultures))
+  const [focusCulture, setFocusCulture] = useState<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   // Les domaines déjà utilisés, proposés à la saisie.
   const list = useQuery({
@@ -142,10 +157,19 @@ function DefinitionSheet({
     fields: fieldRefs,
     language,
     plurals_enabled: pluralsEnabled,
+    cultures: culturesToSave(cultures),
   })
   const dirty = isNew
     ? Boolean(
-        names.label.trim() || text.trim() || synonyms.length || domain.trim() || owner.trim() || refs.length || datasets.length || dataFields.length,
+        names.label.trim() ||
+          text.trim() ||
+          synonyms.length ||
+          domain.trim() ||
+          owner.trim() ||
+          refs.length ||
+          datasets.length ||
+          dataFields.length ||
+          cultures.length,
       )
     : names.label !== detail.term ||
       text !== detail.text ||
@@ -155,8 +179,10 @@ function DefinitionSheet({
       refs.join('\n') !== detail.objects.map((o) => o.ref).join('\n') ||
       dataKey(datasets, dataFields) !== dataKey(detail.datasets, detail.fields) ||
       language !== (detail.language_chosen ?? null) ||
-      pluralsEnabled !== (detail.plurals_enabled ?? true)
-  const saveable = Boolean(names.label.trim()) && Boolean(text.trim()) && (!isNew || Boolean(names.finalSlug))
+      pluralsEnabled !== (detail.plurals_enabled ?? true) ||
+      JSON.stringify(culturesToSave(cultures)) !== JSON.stringify(detail.cultures ?? [])
+  const saveable =
+    Boolean(names.label.trim()) && Boolean(text.trim()) && (!isNew || Boolean(names.finalSlug)) && culturesComplete(cultures)
 
   const invalidate = () => Promise.all(INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
   const save = useMutation({
@@ -208,10 +234,25 @@ function DefinitionSheet({
     setDataFields(detail.fields)
     setLanguage(detail.language_chosen ?? null)
     setPluralsEnabled(detail.plurals_enabled ?? true)
+    setCultures(cultureDrafts(detail.cultures))
+    setFocusCulture(null)
     setEditorRound((n) => n + 1)
     save.reset()
     setEditing(false)
   }
+
+  // Bouton du haut : un panneau de culture vide, en édition, qui prend le focus.
+  const addCulture = () => {
+    const [added] = cultureDrafts([{ culture: '', term: '', text: '', example: '' }])
+    setCultures((all) => [...all, added])
+    setFocusCulture(added.id)
+    setEditing(true)
+  }
+  const addCultureButton = (
+    <button type="button" className="btn" onClick={addCulture}>
+      {t('definitionCultureAdd')}
+    </button>
+  )
 
   const title = isNew ? names.label.trim() || t('definitionNewTitle') : editing ? names.label : detail.term
   return (
@@ -236,6 +277,7 @@ function DefinitionSheet({
                 <button type="button" className="btn" onClick={() => setEditing(true)}>
                   {t('definitionEdit')}
                 </button>
+                {addCultureButton}
                 {confirmDelete ? (
                   <>
                     <span className="muted small">{t('definitionDeleteConfirm')}</span>
@@ -260,6 +302,7 @@ function DefinitionSheet({
               </>
             ) : (
               <>
+                {addCultureButton}
                 <button type="button" className="btn" onClick={cancel}>
                   {t('refCancel')}
                 </button>
@@ -287,80 +330,83 @@ function DefinitionSheet({
         </ul>
       ) : null}
       {editing ? (
-        <section className="panel carto-section stack" aria-label={t('definitionIdentity')}>
-          <LabelSlugFields
-            idPrefix="definition"
-            state={names}
-            labelText={t('definitionTerm')}
-            slugText={t('definitionKey')}
-            slugLocked={!isNew}
-          />
-          <div className="field">
-            <span className="field-label">
-              {t('definitionText')} <span className="text-danger">*</span>
-            </span>
-            <div className="carto-doc">
-              <Suspense fallback={<p className="muted">{t('loading')}</p>}>
-                <MarkdownEditor
-                  key={editorRound}
-                  initial={text}
-                  label={t('definitionText')}
-                  onReady={() => undefined}
-                  onChange={setText}
+        <>
+          <section className="panel carto-section stack" aria-label={t('definitionIdentity')}>
+            <LabelSlugFields
+              idPrefix="definition"
+              state={names}
+              labelText={t('definitionTerm')}
+              slugText={t('definitionKey')}
+              slugLocked={!isNew}
+            />
+            <div className="field">
+              <span className="field-label">
+                {t('definitionText')} <span className="text-danger">*</span>
+              </span>
+              <div className="carto-doc">
+                <Suspense fallback={<p className="muted">{t('loading')}</p>}>
+                  <MarkdownEditor
+                    key={editorRound}
+                    initial={text}
+                    label={t('definitionText')}
+                    onReady={() => undefined}
+                    onChange={setText}
+                  />
+                </Suspense>
+              </div>
+            </div>
+            <SynonymsEditor value={synonyms} onChange={setSynonyms} />
+            <DefinitionLanguageEditor
+              spaceId={spaceId}
+              branchId={branchId}
+              definitionKey={detail?.key ?? ''}
+              term={names.label}
+              synonyms={synonyms}
+              language={language}
+              onLanguage={setLanguage}
+              pluralsEnabled={pluralsEnabled}
+              onPluralsEnabled={setPluralsEnabled}
+              detected={detail?.language_detected ?? 'fr'}
+            />
+            <div className="form-grid">
+              <div className="field">
+                <label className="field-label" htmlFor="definition-domain">
+                  {t('definitionDomain')}
+                </label>
+                <input
+                  id="definition-domain"
+                  className="input"
+                  list="definition-domains"
+                  value={domain}
+                  onChange={(e) => setDomain(e.target.value)}
                 />
-              </Suspense>
+                <datalist id="definition-domains">
+                  {(list.data?.domains ?? []).map((d) => (
+                    <option key={d} value={d} />
+                  ))}
+                </datalist>
+                <span className="field-hint">{t('definitionDomainHint')}</span>
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="definition-owner">
+                  {t('definitionOwner')}
+                </label>
+                <input id="definition-owner" className="input" value={owner} onChange={(e) => setOwner(e.target.value)} />
+                <span className="field-hint">{t('definitionOwnerHint')}</span>
+              </div>
             </div>
-          </div>
-          <SynonymsEditor value={synonyms} onChange={setSynonyms} />
-          <DefinitionLanguageEditor
-            spaceId={spaceId}
-            branchId={branchId}
-            definitionKey={detail?.key ?? ''}
-            term={names.label}
-            synonyms={synonyms}
-            language={language}
-            onLanguage={setLanguage}
-            pluralsEnabled={pluralsEnabled}
-            onPluralsEnabled={setPluralsEnabled}
-            detected={detail?.language_detected ?? 'fr'}
-          />
-          <div className="form-grid">
-            <div className="field">
-              <label className="field-label" htmlFor="definition-domain">
-                {t('definitionDomain')}
-              </label>
-              <input
-                id="definition-domain"
-                className="input"
-                list="definition-domains"
-                value={domain}
-                onChange={(e) => setDomain(e.target.value)}
-              />
-              <datalist id="definition-domains">
-                {(list.data?.domains ?? []).map((d) => (
-                  <option key={d} value={d} />
-                ))}
-              </datalist>
-              <span className="field-hint">{t('definitionDomainHint')}</span>
-            </div>
-            <div className="field">
-              <label className="field-label" htmlFor="definition-owner">
-                {t('definitionOwner')}
-              </label>
-              <input id="definition-owner" className="input" value={owner} onChange={(e) => setOwner(e.target.value)} />
-              <span className="field-hint">{t('definitionOwnerHint')}</span>
-            </div>
-          </div>
-          <DefinitionObjectsEditor spaceId={spaceId} branchId={branchId} value={objects} onChange={setObjects} />
-          <DefinitionDataEditor
-            spaceId={spaceId}
-            branchId={branchId}
-            datasets={datasets}
-            fields={dataFields}
-            onDatasets={setDatasets}
-            onFields={setDataFields}
-          />
-        </section>
+            <DefinitionObjectsEditor spaceId={spaceId} branchId={branchId} value={objects} onChange={setObjects} />
+            <DefinitionDataEditor
+              spaceId={spaceId}
+              branchId={branchId}
+              datasets={datasets}
+              fields={dataFields}
+              onDatasets={setDatasets}
+              onFields={setDataFields}
+            />
+          </section>
+          <DefinitionCulturesEditor value={cultures} onChange={setCultures} focusId={focusCulture} />
+        </>
       ) : (
         <DefinitionReading spaceId={spaceId} branchId={branchId} detail={detail!} />
       )}
@@ -378,6 +424,7 @@ function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; bra
           <MarkdownView markdown={detail.text} label={t('definitionText')} />
         </div>
       </section>
+      <DefinitionCulturesReading cultures={detail.cultures ?? []} />
       <section className="panel carto-section" aria-label={t('definitionDetails')}>
         <h2 className="carto-detail-title">{t('definitionDetails')}</h2>
         <dl className="ref-import-run-facts">

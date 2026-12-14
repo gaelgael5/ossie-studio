@@ -4475,9 +4475,20 @@ export interface DefinitionObjectLink {
   found: boolean | null
 }
 
+/** La définition dans une autre culture (ticket 85b7abe2) : le code BCP 47 (`en-GB`), le
+ *  terme, sa définition en Markdown et un exemple ; seuls le code et le terme sont obligatoires. */
+export interface DefinitionCulture {
+  culture: string
+  term: string
+  text: string
+  example: string
+}
+
 export interface DefinitionDetail extends DefinitionSummary {
   /** La définition, en Markdown. */
   text: string
+  /** Le terme dans d'autres cultures (ticket 85b7abe2), dans l'ordre où elles ont été ajoutées. */
+  cultures?: DefinitionCulture[]
   objects: DefinitionObjectLink[]
   datasets: DefinitionDatasetLink[]
   fields: DefinitionFieldLink[]
@@ -4539,6 +4550,8 @@ export interface DefinitionFields {
   /** Ticket 071aa423 : null, la langue détectée s'applique et rien ne s'écrit. */
   language: DefinitionLanguage | null
   plurals_enabled: boolean
+  /** Le terme dans d'autres cultures (ticket 85b7abe2) ; une liste vide les retire toutes. */
+  cultures: DefinitionCulture[]
 }
 
 export interface DefinitionList {

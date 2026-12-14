@@ -31,6 +31,10 @@ Langue et pluriels (ticket 071aa423) : chaque définition est rendue avec sa lan
 ou détectée) et ses pluriels calculés (`plurals`), dans la liste comme dans la fiche — la
 liste nourrit le surlignage de l'écran, qui repère ces pluriels sans les recalculer.
 `/apercu` les calcule pendant la saisie, sans rien écrire.
+
+Cultures (ticket 85b7abe2) : la fiche rend le mot, la définition et l'exemple de la
+définition dans d'autres cultures (`cultures`), écrits avec le reste de la définition ; la
+recherche `q` les parcourt aussi.
 """
 
 from __future__ import annotations
@@ -52,6 +56,7 @@ from ossie_studio.definitions.format import (
     DEFINITIONS_DIR,
     LANGUAGE_INVALID,
     LANGUAGES,
+    Culture,
     Definition,
     DefinitionError,
     DefinitionProblem,
@@ -119,6 +124,17 @@ class FieldBody(BaseModel):
     field: str
 
 
+class CultureBody(BaseModel):
+    """La définition dans une autre culture (ticket 85b7abe2) : le code BCP 47 (`en-GB`),
+    le mot, sa définition (Markdown) et un exemple."""
+
+    model_config = ConfigDict(extra="forbid")
+    culture: str
+    term: str
+    text: str = Field(default="", max_length=MAX_TEXT_CHARS)
+    example: str = Field(default="", max_length=MAX_TEXT_CHARS)
+
+
 class DefinitionFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
     term: str
@@ -137,6 +153,8 @@ class DefinitionFields(BaseModel):
     language: str | None = None
     # Strict : « non » ou 0 ne valent pas faux, refusés (422) plutôt que devinés.
     plurals_enabled: StrictBool = True
+    # Le mot dans d'autres cultures (ticket 85b7abe2) ; l'omettre retire celles qui existent.
+    cultures: list[CultureBody] = Field(default_factory=list)
 
 
 class CreateBody(DefinitionFields):
@@ -256,6 +274,10 @@ def _detail(root: Path, key: str, sight: Sight = Sight()) -> dict[str, Any]:
         "datasets": datasets,
         "fields": fields,
         "properties": properties,
+        "cultures": [
+            {"culture": c.culture, "term": c.term, "text": c.text, "example": c.example}
+            for c in definition.cultures
+        ],
     }
 
 
@@ -324,6 +346,7 @@ def _definition(key: str, body: DefinitionFields) -> Definition:
         fields=tuple(FieldRef(f.source, f.asset, f.field) for f in body.fields),
         language=body.language or "",
         plurals=body.plurals_enabled,
+        cultures=tuple(Culture(c.culture, c.term, c.text, c.example) for c in body.cultures),
     )
 
 
@@ -347,9 +370,10 @@ async def list_definitions(
 ) -> dict[str, object]:
     """Les définitions de l'espace (vue de la personne), triées par terme, avec les
     problèmes vus à la lecture (dont ceux des fichiers illisibles) et les domaines
-    utilisés. `q` cherche dans le terme, les synonymes et le texte, sans casse ni
-    accents ; `domain` ne garde que ce domaine ; `object` (`type/CLÉ`) ne garde que les
-    définitions qui citent cet objet de la cartographie (fiche de l'objet).
+    utilisés. `q` cherche dans le terme, les synonymes, le texte et les cultures (mot,
+    définition, exemple), sans casse ni accents ; `domain` ne garde que ce domaine ;
+    `object` (`type/CLÉ`) ne garde que les définitions qui citent cet objet de la
+    cartographie (fiche de l'objet).
 
     Côté données (ticket 68678a0d) : `dataset_domain` ne garde que les définitions qui
     citent un dataset de ce domaine de données, et dit lesquels (`cited_datasets`) ;
@@ -472,7 +496,7 @@ async def get_definition(
     key: str,
 ) -> dict[str, object]:
     """La fiche d'une définition : terme, texte (Markdown), synonymes, domaine,
-    responsable, les objets de la cartographie qu'elle cite (introuvables marqués
+    responsable, cultures, les objets de la cartographie qu'elle cite (introuvables marqués
     `found: false` ; ni nom ni existence sans `cartographie:read`, `found: null`), les
     datasets et les champs d'assets (même règle avec `curation:read`), et les problèmes
     vus à la lecture."""

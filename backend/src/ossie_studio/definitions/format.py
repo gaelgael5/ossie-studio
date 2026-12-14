@@ -32,6 +32,12 @@ champs:                       ← champs d'assets (ticket 68678a0d)
 - source: crm
   asset: clients.schema.yaml
   champ: statut_client
+cultures:                     ← le mot dans d'autres cultures (ticket 85b7abe2)
+- culture: en-GB
+  terme: Active customer
+  definition: |
+    Customer who placed an order in the last 12 months.
+  exemple: Every active customer receives the newsletter.
 ```
 
 **Unicité**, comparée sans casse ni accents (`fold`) : deux définitions n'ont pas le même
@@ -40,11 +46,20 @@ synonyme d'une autre). Une écriture qui l'enfreindrait est refusée en nommant 
 définition existante ; des fichiers modifiés à la main qui l'enfreignent sont signalés
 par la validation avant publication (`definitions.rules`).
 
+**Cultures** (ticket 85b7abe2, Gael, 14 décembre 2026 : « prévoir une déclinaison du mot
+dans une autre culture […] dans une culture tu as le mot, la définition et un exemple ») :
+une culture est un code BCP 47 (`en-GB`, `de`, `pt-BR`), comme la culture d'un compte ;
+le mot y est obligatoire, la définition (Markdown) et l'exemple sont facultatifs ; une
+culture ne paraît qu'une fois par définition. Le mot d'une culture ne compte ni dans
+l'unicité ni dans le repérage des termes, qui restent ceux de la langue de la définition :
+il est seulement trouvé par la recherche du glossaire.
+
 Écriture déterministe : même définition, mêmes octets.
 """
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -82,6 +97,44 @@ def fold(text: str) -> str:
     return " ".join(bare.casefold().split())
 
 
+# --- Cultures --------------------------------------------------------------------------------
+
+# Un code de culture BCP 47 : la langue (2 ou 3 lettres), une écriture facultative
+# (4 lettres) et une région facultative (2 lettres ou 3 chiffres). Lu sans tenir compte
+# de la casse, écrit sous sa forme usuelle (`en-GB`, `zh-Hant-TW`).
+_CULTURE = re.compile(r"([a-z]{2,3})(?:-([a-z]{4}))?(?:-([a-z]{2}|[0-9]{3}))?")
+
+
+def culture_code(raw: str) -> str | None:
+    """La forme usuelle d'un code de culture (`EN-gb` → `en-GB`), ou None s'il n'en est
+    pas un."""
+    match = _CULTURE.fullmatch(raw.strip().lower())
+    if match is None:
+        return None
+    language, script, region = match.groups()
+    parts = (language, script and script.title(), region and region.upper())
+    return "-".join(p for p in parts if p)
+
+
+@dataclass(frozen=True)
+class Culture:
+    """La définition dans une autre culture : son code, le mot, sa définition (Markdown)
+    et un exemple d'emploi."""
+
+    culture: str
+    term: str
+    text: str = ""
+    example: str = ""
+
+    def mapping(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"culture": self.culture, "terme": self.term}
+        if self.text:
+            out["definition"] = self.text
+        if self.example:
+            out["exemple"] = self.example
+        return out
+
+
 # --- Modèle ----------------------------------------------------------------------------------
 
 
@@ -104,6 +157,8 @@ class Definition:
     language: str = ""
     # Faux : la case « pas de pluriel » est cochée (terme invariable, sigle).
     plurals: bool = True
+    # Le mot dans d'autres cultures, dans l'ordre où la personne les a ajoutées.
+    cultures: tuple[Culture, ...] = ()
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "terme": self.term, "definition": self.text}
@@ -127,12 +182,15 @@ class Definition:
             out["datasets"] = [d.mapping() for d in self.datasets]
         if self.fields:
             out["champs"] = [f.mapping() for f in self.fields]
+        if self.cultures:
+            out["cultures"] = [c.mapping() for c in self.cultures]
         return out
 
     def matches(self, needle: str) -> bool:
-        """`needle` (déjà passé par `fold`) se trouve dans le terme, un synonyme ou le
-        texte de la définition."""
-        return any(needle in fold(t) for t in (self.term, *self.synonyms, self.text))
+        """`needle` (déjà passé par `fold`) se trouve dans le terme, un synonyme, le
+        texte de la définition, ou le mot, la définition ou l'exemple d'une culture."""
+        cultures = (t for c in self.cultures for t in (c.term, c.text, c.example))
+        return any(needle in fold(t) for t in (self.term, *self.synonyms, self.text, *cultures))
 
 
 @dataclass(frozen=True)
@@ -211,6 +269,10 @@ DATASETS_INVALID = "definition_datasets_invalid"
 FIELDS_INVALID = "definition_fields_invalid"
 LANGUAGE_INVALID = "definition_language_invalid"
 PLURALS_INVALID = "definition_plurals_invalid"
+CULTURES_INVALID = "definition_cultures_invalid"
+CULTURE_INVALID = "definition_culture_invalid"
+CULTURE_TERM_MISSING = "definition_culture_term_missing"
+CULTURE_DUPLICATE = "definition_culture_duplicate"
 # Les langues dont Ossie connaît les pluriels (ticket 071aa423) ; d'autres sont hors ticket.
 LANGUAGES = ("fr", "en")
 
@@ -228,6 +290,36 @@ def _plurals_flag(raw: Any) -> tuple[bool, bool]:
     if raw is None:
         return True, True
     return (raw, True) if isinstance(raw, bool) else (True, False)
+
+
+def _cultures(raw: Any) -> tuple[tuple[Culture, ...], bool]:
+    """Les cultures lues, et faux si la rubrique est mal formée : pas une liste d'objets,
+    un texte qui n'en est pas un, un code de culture invalide, un mot vide, une culture en
+    double. Seules les cultures bien formées sont gardées, la première d'un code en double."""
+    if raw is None:
+        return (), True
+    if not isinstance(raw, list):
+        return (), False
+    out: list[Culture] = []
+    seen: set[str] = set()
+    ok = True
+    for item in raw:
+        values = item if isinstance(item, dict) else {}
+        texts = [values.get(k) for k in ("culture", "terme", "definition", "exemple")]
+        if not isinstance(item, dict) or any(isinstance(v, (dict, list)) for v in texts):
+            ok = False
+            continue
+        code = culture_code(_text(values.get("culture")))
+        term = _text(values.get("terme")).strip()
+        if code is None or not term or code.lower() in seen:
+            ok = False
+            continue
+        seen.add(code.lower())
+        text = _text(values.get("definition"))
+        out.append(
+            Culture(code, term, text if text.strip() else "", _text(values.get("exemple")).strip())
+        )
+    return tuple(out), ok
 
 
 def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
@@ -262,6 +354,9 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
     plurals, plurals_ok = _plurals_flag(data.get("pluriels"))
     if not plurals_ok:
         invalid.append(PLURALS_INVALID)
+    cultures, cultures_ok = _cultures(data.get("cultures"))
+    if not cultures_ok:
+        invalid.append(CULTURES_INVALID)
     definition = Definition(
         key=_text(data.get("cle")),
         term=_text(data.get("terme")).strip(),
@@ -274,6 +369,7 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
         fields=fields,
         language=language,
         plurals=plurals,
+        cultures=cultures,
     )
     return definition, tuple(invalid)
 
@@ -480,6 +576,18 @@ def _cleaned(definition: Definition) -> Definition:
             if f.source.strip() or f.asset.strip() or f.field.strip()
         )
     )
+    # Une culture sans rien de saisi est écartée ; le code prend sa forme usuelle quand
+    # il en est un (un code invalide est gardé tel quel, `save_definition` le refuse).
+    cultures = tuple(
+        Culture(
+            culture_code(c.culture) or c.culture.strip(),
+            c.term.strip(),
+            c.text if c.text.strip() else "",
+            c.example.strip(),
+        )
+        for c in definition.cultures
+        if c.culture.strip() or c.term.strip() or c.text.strip() or c.example.strip()
+    )
     return replace(
         definition,
         key=definition.key.strip(),
@@ -492,7 +600,22 @@ def _cleaned(definition: Definition) -> Definition:
         datasets=datasets,
         fields=fields,
         language=definition.language.strip(),
+        cultures=cultures,
     )
+
+
+def _check_cultures(definition: Definition) -> None:
+    """Chaque culture a un code valide, un mot, et ne paraît qu'une fois."""
+    seen: set[str] = set()
+    for c in definition.cultures:
+        args = {"key": definition.key, "culture": c.culture}
+        if culture_code(c.culture) is None:
+            raise DefinitionError(CULTURE_INVALID, **args)
+        if not c.term:
+            raise DefinitionError(CULTURE_TERM_MISSING, **args)
+        if c.culture.lower() in seen:
+            raise DefinitionError(CULTURE_DUPLICATE, **args)
+        seen.add(c.culture.lower())
 
 
 def _refuse_unseen(reads: bool) -> None:
@@ -551,9 +674,10 @@ def save_definition(
     (DefinitionError, rien d'écrit) une clé invalide, déjà prise à la création ou
     introuvable à la modification, un terme ou un texte vides, un terme ou un synonyme qui
     heurte une autre définition (le refus la nomme), un objet qui n'est pas un `type/CLÉ`,
-    un dataset ou un champ mal désigné, ou un lien qu'on ajoute vers une cible qui n'existe
-    pas. Un lien déjà présent dont la cible a disparu depuis reste (la validation
-    l'avertit) : la définition s'enregistre quand même.
+    un dataset ou un champ mal désigné, un lien qu'on ajoute vers une cible qui n'existe
+    pas, ou une culture au code invalide, sans mot ou en double. Un lien déjà présent
+    dont la cible a disparu depuis reste (la validation l'avertit) : la définition
+    s'enregistre quand même.
 
     `reads_objects` / `reads_data` : la personne lit la cartographie / les données. Sans
     ce droit, ajouter un lien vers ce périmètre est refusé (`forbidden`), que la cible
@@ -582,6 +706,7 @@ def save_definition(
         raise DefinitionError(LANGUAGE_INVALID, key=key, value=definition.language)
     if not isinstance(definition.plurals, bool):
         raise DefinitionError(PLURALS_INVALID, key=key)
+    _check_cultures(definition)
     clash = conflicts(definition, found.definitions)
     if clash:
         raise DefinitionError(clash[0].code, **clash[0].args(key))

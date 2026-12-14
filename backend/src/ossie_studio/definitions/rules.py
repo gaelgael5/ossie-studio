@@ -8,7 +8,9 @@ une autre définition sont des **erreurs** : la publication est refusée. C'est 
 contrainte d'unicité qu'on aurait posée en base, devenue une règle de validation (règle
 « Git source de vérité »). Une `langue` hors de `fr`/`en` ou une case `pluriels` qui n'est
 pas un booléen, écrites à la main, aussi (ticket 071aa423). Les pluriels calculés, eux,
-ne participent pas à l'unicité : ils ne s'écrivent nulle part.
+ne participent pas à l'unicité : ils ne s'écrivent nulle part. Une rubrique `cultures`
+mal formée (code invalide, mot vide, culture en double) est une erreur (ticket 85b7abe2) ;
+le mot d'une culture ne participe pas à l'unicité.
 
 Un lien vers une cible disparue est un **avertissement**, sur le fichier de la
 définition : objet de la cartographie supprimé ou dont la clé a changé (ticket

@@ -7162,6 +7162,10 @@ body.split-dragging {
 }
 /* Renvoi d'une propriété à une définition du glossaire (ticket 0a62d480) : un petit
    lien « ≝ » à côté du nom, le terme en infobulle. */
+/* L'exemple d'une culture d'une définition : ses retours à la ligne gardés (ticket 85b7abe2). */
+.definition-culture-example {
+  white-space: pre-wrap;
+}
 .pg-definition-link {
   flex: 0 0 auto;
   color: var(--muted);

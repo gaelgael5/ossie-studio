@@ -714,6 +714,11 @@ ERROR_CODES: tuple[str, ...] = (
     # Langue (`fr`, `en`) et case des pluriels calculés (ticket 071aa423).
     "definition_language_invalid",
     "definition_plurals_invalid",
+    # Cultures d'une définition (ticket 85b7abe2).
+    "definition_cultures_invalid",
+    "definition_culture_invalid",
+    "definition_culture_term_missing",
+    "definition_culture_duplicate",
     # Liens vers les objets de la cartographie (ticket 8b25f7c6).
     "definition_objects_invalid",
     "definition_object_invalid",
