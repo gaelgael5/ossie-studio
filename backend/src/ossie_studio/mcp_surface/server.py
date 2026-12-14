@@ -54,6 +54,7 @@ from ossie_studio.mcp_surface.catalog import BY_ID, CATALOG, Primitive
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.primitives import IMPLEMENTATIONS
 from ossie_studio.mcp_surface.write_guide import aide_for
+from ossie_studio.sources.pending import db_pending_sources
 
 log = structlog.get_logger(__name__)
 
@@ -250,11 +251,13 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
                 conn=conn, caller=caller, user=await caller_user(conn, caller), state=app.state
             )
             space_id: uuid.UUID | None = None
+            pending: frozenset[str] = frozenset()
             try:
                 # `view` contrôlé ici pour toutes les primitives, y compris celles qui ne
                 # lisent que le brouillon (get_my_draft, préparation) et ne passent pas par
                 # open_branch : une valeur inconnue est refusée partout.
-                check_view(getattr(args, "view", None), write=BY_ID[name].access == "write")
+                write = BY_ID[name].access == "write"
+                draft = check_view(getattr(args, "view", None), write=write) or write
                 if isinstance(args, BranchArgs):
                     # L'espace, puis les droits sur lui, puis sa branche : les branches
                     # d'un espace interdit ne sont jamais citées dans un refus.
@@ -264,12 +267,17 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
                     branch = await find_branch(conn, space, args.branch)
                     args.aimed_at(Target(space.id, branch.id))
                     space_id = space.id
+                    # Le brouillon de la personne lit une source en attente de publication
+                    # comme une source de sa vue, comme l'écran (ticket 15183a72) ; la vue
+                    # publiée n'en a jamais.
+                    if draft and ctx.user is not None:
+                        pending = await db_pending_sources(conn, space.id, branch.id, ctx.user.id)
             except PrimitiveError as exc:
                 return _primitive_refusal(name, exc.code, exc.detail)
             # Le raw de l'espace en base (ticket fe9b62bd) : ce que les types de document
             # de l'espace Contrats et la cartographie (relations Flux → contrats) en lisent.
             scope: AbstractAsyncContextManager[object] = (
-                db_raw_scope(conn, space_id) if space_id is not None else nullcontext()
+                db_raw_scope(conn, space_id, pending) if space_id is not None else nullcontext()
             )
             try:
                 async with scope:

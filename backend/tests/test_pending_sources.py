@@ -11,17 +11,21 @@ supprimé sans publier (source abandonnée), les règles d'avant reprennent.
 
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
 from typing import Any
 
+import asyncpg
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.drafts.workdir import DraftWorkdir
+from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.parsers.conventions import dump_schema
 from tests.conftest import create_plain_user
+from tests.mcp_helpers import call_tool
 from tests.raw_helpers import raw_copies, source_manifest, store_source_raw
 from tests.space_fixture import ApiSpace, make_api_space
 
@@ -214,3 +218,80 @@ async def test_en_attente_seulement_pour_les_autres_sur_la_meme_branche(
             _MANIFEST,
         )
         assert await db_pending_sources(conn, space_id, branch_id, admin) == frozenset()
+
+
+_AGENT = "agent-en-attente"
+
+
+async def _agent_reads(app: FastAPI, space: ApiSpace) -> None:
+    """Un agent qui agit pour l'administrateur et lit les documents de l'espace."""
+    async with app.state.pool.acquire() as conn:
+        profile = await conn.fetchval(
+            "INSERT INTO agent_profiles (name, primitives, all_read) "
+            "VALUES ('attente', $1, true) RETURNING id",
+            ["list_document_types", "list_documents", "read_document"],
+        )
+        admin = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
+    caller = McpCaller(
+        kind="oauth", ref="a", agent_profile_id=profile, user_id=admin, client_id="claude"
+    )
+
+    async def resolver(_conn: asyncpg.Connection, token: str, _res: str) -> McpCaller | None:
+        return caller if token == _AGENT else None
+
+    app.state.mcp_resolvers.append(resolver)
+
+
+async def _read(app: FastAPI, space: ApiSpace, **args: Any) -> tuple[bool, Any]:
+    result = await call_tool(app, _AGENT, "read_document", {"space": space.space_id, **args})
+    if result.is_error:
+        return True, json.loads(result.content[0].text)
+    return False, result.structured_content
+
+
+async def test_l_agent_lit_une_source_en_attente_comme_l_ecran(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Décision de Gael (`de668dcc`, ticket 15183a72) : côté agent, les lectures de
+    contrats tirés du raw et l'état d'origine des copies de Documentation tiennent une
+    source en attente pour présente, comme l'écran ; la source abandonnée, « original
+    disparu » et la version sans contenu reviennent."""
+    bob = await _bob_declares(app, space)
+    await _agent_reads(app, space)
+    body = {"source": "crm", "path": "guides/crm.md", "directory": "", "slug": "crm"}
+    copied = await space.client.post(f"{space.base}/documentation/copies", json=body)
+    assert copied.status_code == 201, copied.text
+    exposed = await space.client.post(
+        f"{space.base}/contrats/exposer",
+        json={
+            "key": "CTR-CLIENTS",
+            "name": "API Clients",
+            "create": True,
+            "domain": "ventes",
+            "version": "v1",
+            "source": "crm",
+            "path": "api/openapi.yaml",
+        },
+    )
+    assert exposed.status_code == 201, exposed.text
+    copy = {"document_type": "documentation", "identity": {"path": "crm"}, "view": "draft"}
+    version = {
+        "document_type": "contrat_version",
+        "identity": {"key": "CTR-CLIENTS", "version": "v1"},
+        "view": "draft",
+    }
+
+    error, read = await _read(app, space, **copy)
+    assert not error, read
+    assert read["content"]["original"] == "current"
+    error, read = await _read(app, space, **version)
+    assert not error and read["content"] == _OPENAPI, read
+
+    # Abandon : le brouillon de Bob est supprimé sans publier.
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("DELETE FROM drafts WHERE user_id = $1", bob)
+    error, read = await _read(app, space, **copy)
+    assert not error, read
+    assert read["content"]["original"] == "missing"
+    error, read = await _read(app, space, **version)
+    assert error or read["content"] != _OPENAPI, read
