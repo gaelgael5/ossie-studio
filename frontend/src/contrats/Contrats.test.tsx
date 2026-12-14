@@ -126,7 +126,7 @@ const RAW_ACME = {
   version: '0.3',
   operations: 4,
   format: 'openapi',
-  in_source: 'orders-21',
+  in_source: 'shop-backend',
 }
 
 function setup(options: { capabilities?: string[]; at?: string; analysis?: Record<string, unknown>; shareable?: boolean } = {}) {
@@ -391,7 +391,7 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
       name: '',
       create: false,
       version: 'v0-3',
-      source: 'orders-21',
+      source: 'shop-backend',
       path: 'docs/specs/openapi_acme_v0.3.yaml',
     })
   })

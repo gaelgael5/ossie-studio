@@ -445,8 +445,8 @@ describe('CurationPage', () => {
       name: 'vente-a-l-article', label: 'Vente à l’article', description: '', consultable: 0, virtual: 3, warnings: [],
       assets: [
         { source: 'api-boutique', path: 'commande.schema.yaml' },
-        { source: 'orders-21', path: 'boxes.schema.yaml' },
-        { source: 'orders-21', path: 'storesite.schema.yaml' },
+        { source: 'shop-backend', path: 'paniers.schema.yaml' },
+        { source: 'shop-backend', path: 'produit.schema.yaml' },
       ],
     }
     const other = { ...shop, name: 'complet', label: 'Complet', assets: [{ source: 'api-boutique', path: 'commande.schema.yaml' }] }
@@ -454,12 +454,12 @@ describe('CurationPage', () => {
     renderPage()
     const banner = await screen.findByText('Vente à l’article : 2 assets référencés absents de la Curation')
     const box = banner.closest('[role="status"]')!
-    expect(box).toHaveTextContent('orders-21 / boxes.schema.yaml')
-    expect(box).toHaveTextContent('orders-21 / storesite.schema.yaml')
+    expect(box).toHaveTextContent('shop-backend / paniers.schema.yaml')
+    expect(box).toHaveTextContent('shop-backend / produit.schema.yaml')
     // Comment résoudre (ticket 7787976d) : retenir à nouveau, ou retirer du domaine.
     expect(box).toHaveTextContent('Pour corriger : retenez à nouveau')
     const retain = within(box as HTMLElement).getAllByRole('link', { name: 'Retenir à nouveau' })
-    expect(retain[0]).toHaveAttribute('href', '/sources?tab=raw&source=orders-21&sel=boxes.schema.yaml')
+    expect(retain[0]).toHaveAttribute('href', '/sources?tab=raw&source=shop-backend&sel=paniers.schema.yaml')
     expect(within(box as HTMLElement).getAllByRole('link', { name: 'Retirer du domaine' })[0]).toHaveAttribute('href', '/domaines/vente-a-l-article')
     // Un domaine complet ne produit aucun bandeau.
     expect(screen.queryByText(/^Complet :/)).not.toBeInTheDocument()

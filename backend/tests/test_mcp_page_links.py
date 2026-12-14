@@ -42,8 +42,8 @@ def test_adresse_et_sens_inverse() -> None:
         "/cartographie/objets/application/APP%20CAISSE%2F1"
     )
     assert document_path("contrat_version", {"key": "CTR-A", "version": "v2"}) == "/contrats/CTR-A"
-    assert document_path("schema_raw", {"source": "orders 21", "name": "x"}) == (
-        "/curation?source=orders+21"
+    assert document_path("schema_raw", {"source": "shop backend", "name": "x"}) == (
+        "/curation?source=shop+backend"
     )
     assert document_path("carto_graphique", {"slug": "x"}) is None
     # La page d'un contrat montre le contrat (pas une de ses versions) ; une liste, rien.
@@ -55,7 +55,7 @@ def test_adresse_et_sens_inverse() -> None:
         "document_type": "carto_objet",
         "identity": {"type": "application", "key": "APP CAISSE/1"},
     }
-    assert page_document("/contrats/domaines/orders-21") is None
+    assert page_document("/contrats/domaines/shop-backend") is None
     assert page_document("/governance/tags") is None
     assert page_document("/sources") is None
 

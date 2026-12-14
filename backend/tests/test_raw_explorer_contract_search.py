@@ -28,10 +28,10 @@ ACME = ExplorerContract(
     version="0.3",
     operations=4,
 )
-TRACKING = ExplorerContract(
-    path=f"tracking/openapi_tracking_v0.39.{FULL}",
-    source="docs/specs/tracking/openapi_tracking_v0.39.yaml",
-    title="Shipment Tracking API — Évènements",
+STATUS = ExplorerContract(
+    path=f"orders/openapi_order_status_v1.4.{FULL}",
+    source="docs/specs/orders/openapi_order_status_v1.4.yaml",
+    title="Order Status API — Évènements",
     version="2.0.0",
     operations=16,
 )
@@ -49,7 +49,7 @@ def _index(tmp_path: Path) -> SourceIndex:
     _write(tmp_path, _git_files())
     index = build_source_index(tmp_path, "app", "origin")
     index.folders["src/Domain"].contracts = [ACME]
-    index.folders["src"].contracts = [TRACKING, SDL]
+    index.folders["src"].contracts = [STATUS, SDL]
     return index
 
 
@@ -66,12 +66,12 @@ def test_un_contrat_se_trouve_par_les_mots_de_son_nom_d_origine(tmp_path: Path) 
 def test_par_son_titre_sans_casse_ni_accents(tmp_path: Path) -> None:
     index = _index(tmp_path)
     assert _found(index, SearchCriteria(text="inbound events")) == [ACME.path]
-    assert _found(index, SearchCriteria(text="evenements tracking")) == [TRACKING.path]
+    assert _found(index, SearchCriteria(text="evenements status")) == [STATUS.path]
 
 
 def test_tous_les_mots_doivent_apparaitre(tmp_path: Path) -> None:
     index = _index(tmp_path)
-    assert _found(index, SearchCriteria(text="acme tracking")) == []
+    assert _found(index, SearchCriteria(text="acme status")) == []
     # « acme » seul : le contrat OpenAPI et le contrat GraphQL.
     assert sorted(_found(index, SearchCriteria(text="acme"))) == sorted([ACME.path, SDL.path])
 
@@ -101,7 +101,7 @@ def test_la_portee_d_un_dossier_compte_ses_sous_dossiers(tmp_path: Path) -> None
     index = _index(tmp_path)
     criteria = SearchCriteria(text="api")
     assert _found(index, criteria, "src/Domain") == [ACME.path]
-    assert sorted(_found(index, criteria, "src")) == sorted([TRACKING.path, ACME.path])
+    assert sorted(_found(index, criteria, "src")) == sorted([STATUS.path, ACME.path])
     assert _found(index, criteria, "sr") == []
 
 

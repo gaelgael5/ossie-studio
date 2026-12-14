@@ -298,20 +298,20 @@ async def test_nom_de_fichier_pris_vide_et_renommage(sp: ApiSpace, app: FastAPI)
 async def test_renommer_un_champ_lie_demande_confirmation(sp: ApiSpace, app: FastAPI) -> None:
     api = f"{sp.base}/domains/expedition/datasets"
     assert (await sp.client.post(api, json=_article())).status_code == 201
-    sac = {
-        "name": "Sac",
-        "source": "logistique.public.sac",
+    panier = {
+        "name": "Panier",
+        "source": "logistique.public.panier",
         "fields": [{"name": "article_id", "expression": "article_id"}],
     }
-    assert (await sp.client.post(api, json=sac)).status_code == 201
+    assert (await sp.client.post(api, json=panier)).status_code == 201
 
-    # Une relation Sac → Article posée dans le domaine (l'écran des relations est
+    # Une relation Panier → Article posée dans le domaine (l'écran des relations est
     # un autre ticket : écrite ici directement dans le brouillon).
     def add_relation(root: Path) -> None:
         domain = read_domain(root, "expedition")
         assert domain is not None
         domain.relationships.append(
-            Relationship("sac_article", "Sac", "Article", ["article_id"], ["id"])
+            Relationship("panier_article", "Panier", "Article", ["article_id"], ["id"])
         )
         write_domain(root, domain)
 
@@ -325,7 +325,7 @@ async def test_renommer_un_champ_lie_demande_confirmation(sp: ApiSpace, app: Fas
     assert asked.status_code == 409, asked.text
     assert asked.json()["error"] == "dataset_change_impacts"
     assert asked.json()["error_args"]["impacts"] == [
-        {"kind": "relationship", "name": "sac_article", "effect": "follows"}
+        {"kind": "relationship", "name": "panier_article", "effect": "follows"}
     ]
     done = await sp.client.put(f"{api}/Article", json={**renamed, "confirm": True})
     assert done.status_code == 200, done.text
@@ -339,7 +339,7 @@ async def test_renommer_un_champ_lie_demande_confirmation(sp: ApiSpace, app: Fas
     )
     assert cross.status_code == 400, cross.text
     assert cross.json()["error"] == "relationship_cross_document"
-    assert cross.json()["error_args"]["detail"] == "sac_article"
+    assert cross.json()["error_args"]["detail"] == "panier_article"
 
 
 async def test_dataset_et_ses_citations_ne_figent_pas_le_serveur(

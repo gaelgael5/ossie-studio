@@ -68,7 +68,7 @@ function setup(
           status = 409
           body = {
             error: 'dataset_change_impacts',
-            error_args: { impacts: options.impacts ?? [{ kind: 'relationship', name: 'sac_tarif', effect: 'follows' }] },
+            error_args: { impacts: options.impacts ?? [{ kind: 'relationship', name: 'panier_tarif', effect: 'follows' }] },
           }
         } else body = { dataset: { ...MANUAL, ...sent }, impacts: [] }
       } else if (path.endsWith('/curation-assets/referentiels')) {
@@ -457,7 +457,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     await user.clear(name)
     await user.type(name, 'ident')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    expect(await screen.findByText('Relation « sac_tarif » : suit le renommage')).toBeInTheDocument()
+    expect(await screen.findByText('Relation « panier_tarif » : suit le renommage')).toBeInTheDocument()
     // Un seul bouton de confirmation : celui de la fenêtre (Gael, 06/12/2026).
     expect(screen.queryByRole('button', { name: 'Enregistrer quand même' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: "Confirmer l'enregistrement" }))

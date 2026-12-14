@@ -35,14 +35,14 @@ describe('SpacePlugins (ticket a30b4bd8)', () => {
     mock({
       sources: 2,
       used: [
-        { id: 'csharp', label: 'C#', version: '2.0', origin: 'native', sources: [{ slug: 'orders-21', label: 'Orders 21' }] },
+        { id: 'csharp', label: 'C#', version: '2.0', origin: 'native', sources: [{ slug: 'shop-backend', label: 'Shop Backend' }] },
       ],
       unused: [{ id: 'python', label: 'Python', version: '1.0', origin: 'native' }],
     })
     renderIt()
     expect(await screen.findByText('C#')).toBeInTheDocument()
     expect(screen.getByText('natif')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Orders 21' })).toHaveAttribute('href', '/sources?tab=raw&source=orders-21')
+    expect(screen.getByRole('link', { name: 'Shop Backend' })).toHaveAttribute('href', '/sources?tab=raw&source=shop-backend')
     expect(screen.getByText(/Installés, non utilisés/).textContent).toContain('Python')
     // La branche du bandeau (b1), pas le repli (b0).
     expect(calls.some((u) => u.includes('/branches/b1/plugins'))).toBe(true)

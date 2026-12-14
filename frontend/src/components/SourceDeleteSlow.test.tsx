@@ -8,7 +8,7 @@ import { SourceDeleteDialog } from './SourceDeleteDialog'
 // Ticket 00e3c301 : la suppression d'une grosse source dépassait le délai du proxy ;
 // l'écran affichait « Une erreur est survenue (unknown) » alors qu'elle aboutissait.
 
-const BASE = '/api/spaces/s1/branches/b1/sources/orders21'
+const BASE = '/api/spaces/s1/branches/b1/sources/shopbackend'
 const IMPACTS = { assets: [], contracts: [], datasets: [] }
 
 type Answer = 'html504' | 'network' | 'notFound'
@@ -29,7 +29,7 @@ function setup(answer: Answer) {
         return Promise.resolve({
           ok: false,
           status: 404,
-          text: () => Promise.resolve(JSON.stringify({ error: 'source_not_found', error_args: { slug: 'orders21' } })),
+          text: () => Promise.resolve(JSON.stringify({ error: 'source_not_found', error_args: { slug: 'shopbackend' } })),
         })
       }
       const body = path === `${BASE}/impacts` ? IMPACTS : {}
@@ -44,8 +44,8 @@ function setup(answer: Answer) {
         <SourceDeleteDialog
           spaceId="s1"
           branchId="b1"
-          slug="orders21"
-          label="Orders21"
+          slug="shopbackend"
+          label="ShopBackend"
           onClose={vi.fn()}
           onDeleted={onDeleted}
           onRefresh={onRefresh}

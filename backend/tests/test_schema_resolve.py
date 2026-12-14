@@ -140,7 +140,7 @@ def _tech(entries: dict[str, str]) -> str:
     )
 
 
-REF = {"w": {"x-unresolved-type": "WeightAndDimension", "x-visibility": "public"}}
+REF = {"w": {"x-unresolved-type": "SizeAndWeight", "x-visibility": "public"}}
 
 
 def _resolved(writes: list[OutputAction], path: str) -> dict:
@@ -150,10 +150,10 @@ def _resolved(writes: list[OutputAction], path: str) -> dict:
 
 def test_homonymes_departages_par_le_namespace_de_l_objet() -> None:
     existing = {
-        "a.schema.yaml": _cs("WeightAndDimension", "Boutique.TTEvent"),
-        "b.schema.yaml": _cs("WeightAndDimension", "Boutique.Shipment"),
-        "c.schema.yaml": _cs("WeightAndDimension", "Boutique.Model"),
-        "p.schema.yaml": _cs("OrderInfos", "Boutique.TTEvent", REF),
+        "a.schema.yaml": _cs("SizeAndWeight", "Boutique.OrderEvent"),
+        "b.schema.yaml": _cs("SizeAndWeight", "Boutique.Shipment"),
+        "c.schema.yaml": _cs("SizeAndWeight", "Boutique.Model"),
+        "p.schema.yaml": _cs("OrderInfos", "Boutique.OrderEvent", REF),
     }
     writes, count = resolve_source_schemas(existing, [], [])
     assert count == 1
@@ -162,9 +162,9 @@ def test_homonymes_departages_par_le_namespace_de_l_objet() -> None:
 
 def test_homonymes_namespace_parent_puis_using() -> None:
     existing = {
-        "a.schema.yaml": _cs("WeightAndDimension", "Boutique.Shipment"),
-        "b.schema.yaml": _cs("WeightAndDimension", "Boutique"),
-        "p.schema.yaml": _cs("OrderInfos", "Boutique.TTEvent.Deep", REF),
+        "a.schema.yaml": _cs("SizeAndWeight", "Boutique.Shipment"),
+        "b.schema.yaml": _cs("SizeAndWeight", "Boutique"),
+        "p.schema.yaml": _cs("OrderInfos", "Boutique.OrderEvent.Deep", REF),
         "q.schema.yaml": _cs("Other", "Ailleurs", REF, usings=["Boutique.Shipment", "System"]),
         "r.schema.yaml": _cs("Third", "Ailleurs", REF),
     }
@@ -178,8 +178,8 @@ def test_homonymes_namespace_parent_puis_using() -> None:
 
 def test_homonymes_projet_non_reference_ecarte() -> None:
     existing = {
-        "a.schema.yaml": _cs("WeightAndDimension", "Boutique.Shipment"),
-        "b.schema.yaml": _cs("WeightAndDimension", "Boutique.Model"),
+        "a.schema.yaml": _cs("SizeAndWeight", "Boutique.Shipment"),
+        "b.schema.yaml": _cs("SizeAndWeight", "Boutique.Model"),
         "p.schema.yaml": _cs(
             "OrderInfos", "Boutique.Api", REF, usings=["Boutique.Shipment", "Boutique.Model"]
         ),
@@ -208,8 +208,8 @@ def test_homonymes_projet_non_reference_ecarte() -> None:
 
 def test_homonymes_toujours_ambigus_restent_non_resolus() -> None:
     existing = {
-        "a.schema.yaml": _cs("WeightAndDimension", "Boutique.A"),
-        "b.schema.yaml": _cs("WeightAndDimension", "Boutique.B"),
+        "a.schema.yaml": _cs("SizeAndWeight", "Boutique.A"),
+        "b.schema.yaml": _cs("SizeAndWeight", "Boutique.B"),
         "p.schema.yaml": _cs("OrderInfos", "Ailleurs", REF, usings=["Boutique.A", "Boutique.B"]),
     }
     _, count = resolve_source_schemas(existing, [], [])

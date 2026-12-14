@@ -96,8 +96,10 @@ async def test_ajouter_un_import_csv(space: ApiSpace) -> None:
 
 async def test_renommer_puis_supprimer(space: ApiSpace) -> None:
     await _csv_import(space)
-    renamed = await space.client.patch(_url(space, "/transporteur"), json={"label": "Colissimo"})
-    assert renamed.json()["label"] == "Colissimo"
+    renamed = await space.client.patch(
+        _url(space, "/transporteur"), json={"label": "Globex Express"}
+    )
+    assert renamed.json()["label"] == "Globex Express"
     assert renamed.json()["slug"] == "transporteur"
     assert (await space.client.delete(_url(space, "/transporteur"))).status_code == 204
     assert (await space.client.get(_url(space))).json()["imports"] == []
@@ -193,7 +195,9 @@ async def test_le_nom_d_origine_du_fichier_d_exemple(app: FastAPI, space: ApiSpa
     # Le fichier reste rangé sous son nom fixe.
     paths = (await space.client.get(_url(space, "/transporteur"))).json()["paths"]
     assert "referentiels/delais/imports/transporteur.exemple.csv" in paths
-    renamed = await space.client.patch(_url(space, "/transporteur"), json={"label": "Colissimo"})
+    renamed = await space.client.patch(
+        _url(space, "/transporteur"), json={"label": "Globex Express"}
+    )
     assert renamed.json()["example_name"] == "autre.csv"
     cleared = await space.client.delete(_url(space, "/transporteur/exemple"))
     assert cleared.status_code == 200, cleared.text

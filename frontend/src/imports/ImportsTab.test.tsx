@@ -392,7 +392,7 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     await user.click(await screen.findByRole('button', { name: 'Renommer' }))
     const input = screen.getByLabelText('Libellé')
     await user.clear(input)
-    await user.type(input, 'Colissimo')
+    await user.type(input, 'Globex Express')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
     await user.click(screen.getByRole('button', { name: 'Supprimer' }))
@@ -778,9 +778,9 @@ describe('Imports — réglages de lecture en attente gardés quand la fiche est
     await user.click(screen.getByRole('button', { name: 'Renommer' }))
     const input = screen.getByLabelText('Libellé')
     await user.clear(input)
-    await user.type(input, 'Colissimo')
+    await user.type(input, 'Globex Express')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    await screen.findByRole('heading', { name: 'Colissimo' })
+    await screen.findByRole('heading', { name: 'Globex Express' })
   }
 
   it('séparateur changé puis renommage : le séparateur reste, « Enregistrer » du haut reste actif', async () => {

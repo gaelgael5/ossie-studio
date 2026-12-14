@@ -401,7 +401,7 @@ info: {title: Get All Orders, version: '1.1.0'}
 paths: {}
 components:
   schemas:
-    ResponseBodyV1:
+    ResponseBody:
       type: object
       properties:
         orders:
@@ -423,18 +423,18 @@ components:
                 properties:
                   name: {type: string}
         tags: {type: array, items: {type: string}}
-        refs: {type: array, items: {$ref: '#/components/schemas/ResponseBodyV1'}}
+        refs: {type: array, items: {$ref: '#/components/schemas/ResponseBody'}}
 """
     )
     schemas = readable_contract(doc, {})["schemas"]
-    props = {p["name"]: p for p in schemas["ResponseBodyV1"]["properties"]}
+    props = {p["name"]: p for p in schemas["ResponseBody"]["properties"]}
     # La liste sans nom devient un nœud liste…
     assert props["orders"]["schema"] == {
         "kind": "ref",
-        "name": "~ResponseBodyV1/orders",
+        "name": "~ResponseBody/orders",
         "file": "",
     }
-    liste = schemas["~ResponseBodyV1/orders"]
+    liste = schemas["~ResponseBody/orders"]
     assert (liste["inline"], liste["title"], liste["description"]) == (
         "list",
         "orders",
@@ -444,21 +444,21 @@ components:
     assert item_prop["name"] == "item"
     assert item_prop["schema"] == {
         "kind": "list",
-        "of": {"kind": "ref", "name": "~ResponseBodyV1/orders/item", "file": ""},
+        "of": {"kind": "ref", "name": "~ResponseBody/orders/item", "file": ""},
     }
     # … qui contient « item », consultable comme un objet.
-    item = schemas["~ResponseBodyV1/orders/item"]
+    item = schemas["~ResponseBody/orders/item"]
     assert (item["inline"], item["title"]) == ("object", "item")
     item_props = {p["name"]: p for p in item["properties"]}
     assert item_props["orderNumber"]["required"] is True
     assert item_props["orderNumber"]["description"] == "Numéro de la commande"
     # Imbriqués, à toute profondeur.
-    assert schemas["~ResponseBodyV1/orders/item/events"]["inline"] == "list"
-    assert schemas["~ResponseBodyV1/orders/item/events/item"]["properties"][0]["name"] == "code"
-    assert schemas["~ResponseBodyV1/orders/item/carrier"]["inline"] == "object"
+    assert schemas["~ResponseBody/orders/item/events"]["inline"] == "list"
+    assert schemas["~ResponseBody/orders/item/events/item"]["properties"][0]["name"] == "code"
+    assert schemas["~ResponseBody/orders/item/carrier"]["inline"] == "object"
     # Inchangés : liste de valeurs simples, liste d'objets nommés.
     assert props["tags"]["schema"]["kind"] == "list"
     assert props["refs"]["schema"] == {
         "kind": "list",
-        "of": {"kind": "ref", "name": "ResponseBodyV1", "file": ""},
+        "of": {"kind": "ref", "name": "ResponseBody", "file": ""},
     }

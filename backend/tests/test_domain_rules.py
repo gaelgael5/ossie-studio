@@ -39,14 +39,16 @@ def _domain(root: Path) -> None:
     write_domain(
         root,
         Domain(
-            name="shop", label="Vente à l'article", datasets=[_dataset("boxes"), _dataset("site")]
+            name="shop",
+            label="Vente à l'article",
+            datasets=[_dataset("paniers"), _dataset("produit")],
         ),
     )
 
 
 def test_assets_absents_un_avertissement_qui_les_nomme(tmp_path: Path) -> None:
     _domain(tmp_path)
-    _present(tmp_path, "site")
+    _present(tmp_path, "produit")
     [finding] = DomainRule().check(tmp_path)
     assert (finding.level, finding.path, finding.message_code) == (
         "warning",
@@ -56,7 +58,7 @@ def test_assets_absents_un_avertissement_qui_les_nomme(tmp_path: Path) -> None:
     assert finding.args == {
         "domain": "Vente à l'article",
         "count": "1",
-        "assets": "articles/boxes.schema.yaml",
+        "assets": "articles/paniers.schema.yaml",
     }
     # Avertissement : informe, ne bloque jamais la publication (ticket d7139b17).
     assert blocking([LoggedFinding(finding)]) == []
@@ -64,9 +66,9 @@ def test_assets_absents_un_avertissement_qui_les_nomme(tmp_path: Path) -> None:
 
 def test_acceptation_retombe_si_un_autre_asset_disparait(tmp_path: Path) -> None:
     _domain(tmp_path)
-    site = _present(tmp_path, "site")
+    produit = _present(tmp_path, "produit")
     [before] = DomainRule().check(tmp_path)
-    site.unlink()
+    produit.unlink()
     [after] = DomainRule().check(tmp_path)
     assert before.key == after.key and before.fingerprint != after.fingerprint
     assert after.args["count"] == "2"
@@ -74,14 +76,14 @@ def test_acceptation_retombe_si_un_autre_asset_disparait(tmp_path: Path) -> None
 
 def test_tous_les_assets_presents_rien(tmp_path: Path) -> None:
     _domain(tmp_path)
-    for name in ("boxes", "site"):
+    for name in ("paniers", "produit"):
         _present(tmp_path, name)
     assert DomainRule().check(tmp_path) == []
 
 
 def test_domaine_illisible_erreur_bloquante(tmp_path: Path) -> None:
     _domain(tmp_path)
-    (tmp_path / "domaines/shop.boxes.extend.yaml").write_text("fields: [pas un objet\n")
+    (tmp_path / "domaines/shop.paniers.extend.yaml").write_text("fields: [pas un objet\n")
     findings = run_rules(tmp_path, [DomainRule()])
     assert [(f.level, f.message_code) for f in findings] == [("error", "domain_unreadable")]
     assert len(blocking([LoggedFinding(f) for f in findings])) == 1
@@ -89,7 +91,7 @@ def test_domaine_illisible_erreur_bloquante(tmp_path: Path) -> None:
 
 def _present_all(root: Path) -> None:
     _domain(root)
-    for name in ("boxes", "site"):
+    for name in ("paniers", "produit"):
         _present(root, name)
 
 
@@ -98,8 +100,8 @@ def test_fichier_de_dataset_refuse_la_regle_et_le_fichier_nommes(tmp_path: Path)
     fichier, et bloque."""
     _present_all(tmp_path)
     base = tmp_path / "domaines"
-    virtual = (base / "shop.site.vdataset.yaml").read_text(encoding="utf-8")
-    (base / "shop.site.dataset.yaml").write_text(virtual, encoding="utf-8")
+    virtual = (base / "shop.produit.vdataset.yaml").read_text(encoding="utf-8")
+    (base / "shop.produit.dataset.yaml").write_text(virtual, encoding="utf-8")
     [finding] = DomainRule().check(tmp_path)
     assert (finding.level, finding.path, finding.message_code) == (
         "error",
@@ -109,17 +111,17 @@ def test_fichier_de_dataset_refuse_la_regle_et_le_fichier_nommes(tmp_path: Path)
     assert finding.args == {
         "domain": "shop",
         "code": "dataset_file_duplicate",
-        "detail": "shop.site.dataset.yaml, shop.site.vdataset.yaml",
+        "detail": "shop.produit.dataset.yaml, shop.produit.vdataset.yaml",
     }
-    (base / "shop.site.dataset.yaml").unlink()
+    (base / "shop.produit.dataset.yaml").unlink()
     # Deux datasets dans un fichier de dataset.
     doc = load_schema(virtual)
     doc["semantic_model"][0]["datasets"].append({"name": "Autre", "source": "raw:articles/autre"})
-    (base / "shop.site.vdataset.yaml").write_text(dump_schema(doc), encoding="utf-8")
+    (base / "shop.produit.vdataset.yaml").write_text(dump_schema(doc), encoding="utf-8")
     [finding] = DomainRule().check(tmp_path)
     assert finding.message_code == "domain_unreadable"
     assert finding.args["code"] == "dataset_document_datasets"
-    assert finding.args["detail"].startswith("shop.site.vdataset.yaml : ")
+    assert finding.args["detail"].startswith("shop.produit.vdataset.yaml : ")
 
 
 def test_extension_sans_dataset_avertit_sans_bloquer(tmp_path: Path) -> None:
@@ -140,17 +142,17 @@ def test_empreinte_suit_tous_les_fichiers_du_domaine_sauf_la_mise_en_page(tmp_pa
     """Une acceptation retombe quand un fichier de dataset change, pas quand une boîte
     de diagramme bouge (`.class.yaml`, ticket 05744921)."""
     _domain(tmp_path)
-    _present(tmp_path, "site")
+    _present(tmp_path, "produit")
     [before] = DomainRule().check(tmp_path)
     base = tmp_path / "domaines"
     (base / "shop.class.yaml").write_text("version: 1\n")
-    (base / "shop.site.class.yaml").write_text("version: 1\n")
+    (base / "shop.produit.class.yaml").write_text("version: 1\n")
     [same] = DomainRule().check(tmp_path)
     assert same.fingerprint == before.fingerprint
-    site = base / "shop.site.vdataset.yaml"
-    doc = load_schema(site.read_text(encoding="utf-8"))
-    doc["semantic_model"][0]["datasets"][0]["description"] = "Un site"
-    site.write_text(dump_schema(doc), encoding="utf-8")
+    produit = base / "shop.produit.vdataset.yaml"
+    doc = load_schema(produit.read_text(encoding="utf-8"))
+    doc["semantic_model"][0]["datasets"][0]["description"] = "Un produit"
+    produit.write_text(dump_schema(doc), encoding="utf-8")
     [after] = DomainRule().check(tmp_path)
     assert after.key == before.key and after.fingerprint != before.fingerprint
 
@@ -187,17 +189,17 @@ def test_asset_hors_du_dossier_des_assets_compte_comme_absent(tmp_path: Path) ->
     # `sources/<source>/assets/` ; un chemin invalide est un asset absent.
     outside = tmp_path / "secret.schema.yaml"
     outside.write_text("title: secret\n")
-    _present(tmp_path, "site")
+    _present(tmp_path, "produit")
     (tmp_path / "sources/articles/assets/sub").mkdir()
-    (tmp_path / "sources/articles/assets/sub/site.schema.yaml").write_text("title: site\n")
+    (tmp_path / "sources/articles/assets/sub/produit.schema.yaml").write_text("title: produit\n")
     (tmp_path / "sources/articles/assets/lien.schema.yaml").symlink_to(outside)
     paths = [
         "../../../secret.schema.yaml",
         str(outside),
-        "sub/site.schema.yaml",
+        "sub/produit.schema.yaml",
         "lien.schema.yaml",
     ]
-    datasets = [_dataset("site")]
+    datasets = [_dataset("produit")]
     for i, path in enumerate(paths):
         ds = _dataset(f"d{i}")
         ds.asset = AssetRef("articles", path)

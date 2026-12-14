@@ -237,20 +237,20 @@ def test_domaine_commente_garde_ses_commentaires(tmp_path: Path) -> None:
 
     from ossie_studio.domains.documents import Dataset, Domain, read_domain, write_domain
 
-    site = Dataset("Site", "shop.site", True, False, description="Un site.")
-    write_domain(tmp_path, Domain(name="shop", label="Shop", datasets=[site]))
+    produit = Dataset("Produit", "shop.produit", True, False, description="Un produit.")
+    write_domain(tmp_path, Domain(name="shop", label="Shop", datasets=[produit]))
     head = tmp_path / "domaines/shop.domain.yaml"
     before = "# domaine relu en comité\n" + head.read_text()
     head.write_text(before)
-    dataset = tmp_path / "domaines/shop.site.dataset.yaml"
+    dataset = tmp_path / "domaines/shop.produit.dataset.yaml"
     dataset_before = "# dataset relu en comité\n" + dataset.read_text()
     dataset.write_text(dataset_before)
-    extend = tmp_path / "domaines/shop.site.extend.yaml"
+    extend = tmp_path / "domaines/shop.produit.extend.yaml"
     extend_before = "# rien à dire\n" + extend.read_text()
     extend.write_text(extend_before)
     domain = read_domain(tmp_path, "shop")
     assert domain is not None
-    domain.datasets[0].description = "Un site de retrait."
+    domain.datasets[0].description = "Un produit en promotion."
     write_domain(tmp_path, replace(domain, label="Vente à l'article"))
     after = head.read_text()
     assert after.startswith("# domaine relu en comité\n")

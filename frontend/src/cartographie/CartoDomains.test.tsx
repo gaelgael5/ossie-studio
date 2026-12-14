@@ -148,11 +148,11 @@ function setup(options: Options = {}) {
     model('avis-client', 'Avis client'),
     model('facturation', 'Facturation'),
   ]
-  const sequences = [sequence('SEQ-DEPOT', 'Dépôt de commande', true), sequence('SEQ-AVIS', 'Avis de passage', false)]
+  const sequences = [sequence('SEQ-DEPOT', 'Dépôt de commande', true), sequence('SEQ-CONFIRMATION', 'Confirmation de commande', false)]
   const processes = [
-    process('PRC-TRI', 'Tri des commandes', ['Centre de tri']),
+    process('PRC-TRI', 'Tri des commandes', ['Entrepôt']),
     process('PRC-RELANCE', 'Relance client', ['Service client']),
-    process('PRC-LIBRE', 'Processus libre', ['Centre de tri']),
+    process('PRC-LIBRE', 'Processus libre', ['Entrepôt']),
   ]
   const decisions = [decision('DMN-TARIF', 'Tarif', true), decision('DMN-REMISE', 'Remise', false)]
   const withDomain = <T,>(type: Kind, id: (x: T) => string) => (x: T) => ({ ...x, domain: members.get(`${type}:${id(x)}`) ?? null })
@@ -444,7 +444,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     expect(within(card('Alertes')).getByText('0 séquence')).toBeInTheDocument()
     expect(within(card('Sans domaine')).getByText('1 séquence')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Non rattachées' }))
-    expect(within(screen.getByRole('region', { name: 'Sans domaine' })).getByRole('link', { name: 'Avis de passage' })).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Sans domaine' })).getByRole('link', { name: 'Confirmation de commande' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Logistique' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Toutes' }))
     await user.click(screen.getByRole('link', { name: 'Logistique' }))
@@ -667,7 +667,7 @@ describe('Ranger un élément dans un domaine (ticket 6de133fd)', () => {
   })
 
   it.each([
-    ['/cartographie/sequences?domaine=-', 'Avis de passage', 'Actions de la séquence', { type: 'sequence', id: 'SEQ-AVIS' }],
+    ['/cartographie/sequences?domaine=-', 'Confirmation de commande', 'Actions de la séquence', { type: 'sequence', id: 'SEQ-CONFIRMATION' }],
     ['/cartographie/processus?domaine=-', 'Processus libre', 'Actions du processus', { type: 'processus', id: 'PRC-LIBRE' }],
     ['/cartographie/decisions?domaine=-', 'Remise', 'Actions de la décision', { type: 'decision', id: 'DMN-REMISE' }],
   ])('même chose depuis %s (critère 5)', async (at, name, menu, member) => {
@@ -722,7 +722,7 @@ describe('La pastille du domaine sur l’écran d’un élément (ticket 6de133f
   })
 
   it.each([
-    [{ type: 'sequence' as Kind, id: 'SEQ-AVIS' }, 'Sans domaine'],
+    [{ type: 'sequence' as Kind, id: 'SEQ-CONFIRMATION' }, 'Sans domaine'],
     [{ type: 'processus' as Kind, id: 'PRC-RELANCE' }, 'Domaine : Alertes'],
     [{ type: 'decision' as Kind, id: 'DMN-TARIF' }, 'Domaine : Logistique'],
   ])('lit le domaine de %o dans la liste de son genre', async (member, text) => {

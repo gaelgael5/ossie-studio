@@ -134,7 +134,7 @@ async def test_critere_2_modifier_dataset_seulement(app: FastAPI, space: ApiSpac
     async with _as(app, "ada@example.org") as ada:
         renamed = await ada.put(
             _domains(space, "/logistique/datasets/Article"),
-            json={"name": "Paquet", "consultable": False, "fields": [{"name": "etape"}]},
+            json={"name": "Produit", "consultable": False, "fields": [{"name": "etape"}]},
         )
         assert renamed.status_code == 200, renamed.text
         created = await ada.post(
@@ -143,7 +143,7 @@ async def test_critere_2_modifier_dataset_seulement(app: FastAPI, space: ApiSpac
         )
         assert (created.status_code, created.json()["error"]) == (403, "kind_forbidden")
         assert created.json()["error_args"] == {"kind": DATASET, "action": CREATE}
-        deleted = await ada.delete(_domains(space, "/logistique/datasets/Paquet"))
+        deleted = await ada.delete(_domains(space, "/logistique/datasets/Produit"))
         assert (deleted.status_code, deleted.json()["error"]) == (403, "kind_forbidden")
         # Domaine : aucun réglage, le repli `curation:write` manque → le refus d'avant.
         domain = await ada.post(_domains(space), json={"name": "ventes"})

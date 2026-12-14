@@ -16,8 +16,8 @@ function obj(name: string, props: [string, string][], extra: Partial<RawContract
 }
 
 const SCHEMAS = {
-  Order: obj('Order', [['orderNumber', 'Numéro de la commande'], ['clientCarrier', '']]),
-  AnomalyEvent: obj('AnomalyEvent', [['uniqueId', 'Identifiant unique de la commande'], ['éventType', 'Type']]),
+  Order: obj('Order', [['orderNumber', 'Numéro de la commande'], ['clientAccount', '']]),
+  IncidentEvent: obj('IncidentEvent', [['uniqueId', 'Identifiant unique de la commande'], ['éventType', 'Type']]),
   body: obj('body', [['orderId', '']], { inline: 'body' }),
 }
 

@@ -127,7 +127,7 @@ def test_domaine_consultable_valide_et_sans_donnee_studio(tmp_path: Path) -> Non
 
 def test_domaine_virtuel_source_raw_et_references(tmp_path: Path) -> None:
     article = dataset_from_asset(
-        ("orders-21", "article.schema.yaml"),
+        ("shop-backend", "article.schema.yaml"),
         {
             "title": "Article",
             "type": "object",
@@ -140,7 +140,7 @@ def test_domaine_virtuel_source_raw_et_references(tmp_path: Path) -> None:
         "Article",
     )
     adresse = dataset_from_asset(
-        ("orders-21", "adresse.schema.yaml"),
+        ("shop-backend", "adresse.schema.yaml"),
         {"title": "Adresse", "type": "object", "properties": {"Ville": {"type": "string"}}},
         "Adresse",
     )
@@ -160,11 +160,11 @@ def test_domaine_virtuel_source_raw_et_references(tmp_path: Path) -> None:
     ]
     virtual = (base / "expedition.article.vdataset.yaml").read_text(encoding="utf-8")
     _valid_ossie(virtual)
-    assert "raw:orders-21/article.schema.yaml" in virtual
+    assert "raw:shop-backend/article.schema.yaml" in virtual
     again = read_domain(tmp_path, "expedition")
     assert again is not None and again.warnings == []
     assert [d.name for d in again.datasets] == ["Article", "Adresse"]
-    assert again.datasets[0].asset == AssetRef("orders-21", "article.schema.yaml")
+    assert again.datasets[0].asset == AssetRef("shop-backend", "article.schema.yaml")
     assert again.references[0].to_dataset == "Adresse"
     # Écriture déterministe.
     before = {p.name: p.read_bytes() for p in base.iterdir()}

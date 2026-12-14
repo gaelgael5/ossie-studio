@@ -77,12 +77,12 @@ describe('erreurs regroupées par cause et par valeur (ticket 6a8b5e78)', () => 
     lines: 807,
     errors: 802,
     error_details: [
-      { where: 'ligne 3', code: 'carto_object_invalid', message: message.replace('…', 'SHOP-MESSENGER'), path: null, expected: null, field: '$.cible', value: 'SHOP-MESSENGER' },
-      { where: 'ligne 3', code: 'carto_object_invalid', message: 'La source E-SHOP…', path: null, expected: null, field: '$.source', value: 'E-SHOP' },
+      { where: 'ligne 3', code: 'carto_object_invalid', message: message.replace('…', 'NOTIF-CLIENT'), path: null, expected: null, field: '$.cible', value: 'NOTIF-CLIENT' },
+      { where: 'ligne 3', code: 'carto_object_invalid', message: 'La source MAGASIN…', path: null, expected: null, field: '$.source', value: 'MAGASIN' },
     ],
     error_groups: [
-      { code: 'carto_object_invalid', field: '$.cible', message, lines: 640, count: 640, distinct: 38, values: [{ value: 'SHOP-MESSENGER', count: 24, where: 'ligne 3' }, { value: 'E-SHOP', count: 19, where: 'ligne 4' }] },
-      { code: 'carto_object_invalid', field: '$.source', message: "La source … n'existe ni dans l'espace", lines: 12, count: 12, distinct: 1, values: [{ value: 'E-SHOP', count: 12, where: 'ligne 3' }] },
+      { code: 'carto_object_invalid', field: '$.cible', message, lines: 640, count: 640, distinct: 38, values: [{ value: 'NOTIF-CLIENT', count: 24, where: 'ligne 3' }, { value: 'MAGASIN', count: 19, where: 'ligne 4' }] },
+      { code: 'carto_object_invalid', field: '$.source', message: "La source … n'existe ni dans l'espace", lines: 12, count: 12, distinct: 1, values: [{ value: 'MAGASIN', count: 12, where: 'ligne 3' }] },
     ],
   }
 
@@ -92,7 +92,7 @@ describe('erreurs regroupées par cause et par valeur (ticket 6a8b5e78)', () => 
     const [first, second] = within(groups).getAllByRole('region')
     expect(first).toHaveTextContent(message)
     expect(first).toHaveTextContent('cible · 640 lignes · 38 valeurs distinctes')
-    expect(first).toHaveTextContent('SHOP-MESSENGER ×24')
+    expect(first).toHaveTextContent('NOTIF-CLIENT ×24')
     expect(first).toHaveTextContent('et 36 autre(s)')
     expect(second).toHaveTextContent('source · 12 lignes · 1 valeur distincte')
     expect(screen.queryByRole('list', { name: 'Erreurs du template' })).not.toBeInTheDocument()
@@ -113,11 +113,11 @@ describe('diagnostic d’ensemble des extrémités introuvables (ticket 94ad0499
           diagnosis: {
             field: 'cible',
             lines: 640,
-            produced: ['SHOP-MESSENGER', 'E-SHOP'],
-            existing: [{ type: 'application', title: 'Application', count: 120, keys: ['APP-E-SHOP', 'APP-SHOP-MESSENGER'] }],
+            produced: ['NOTIF-CLIENT', 'MAGASIN'],
+            existing: [{ type: 'application', title: 'Application', count: 120, keys: ['APP-MAGASIN', 'APP-NOTIF-CLIENT'] }],
             near: [
-              { value: 'SHOP-MESSENGER', match: 'application/APP-SHOP-MESSENGER', how: 'prefix', part: 'APP-' },
-              { value: 'E-SHOP', match: 'application/APP-E-SHOP', how: 'prefix', part: 'APP-' },
+              { value: 'NOTIF-CLIENT', match: 'application/APP-NOTIF-CLIENT', how: 'prefix', part: 'APP-' },
+              { value: 'MAGASIN', match: 'application/APP-MAGASIN', how: 'prefix', part: 'APP-' },
             ],
             common: { how: 'prefix', count: 2, of: 2, part: 'APP-' },
           },
@@ -127,8 +127,8 @@ describe('diagnostic d’ensemble des extrémités introuvables (ticket 94ad0499
     const box = screen.getByRole('region', { name: 'Diagnostic' })
     expect(box).toHaveTextContent('Diagnostic — cible introuvable sur 640 lignes')
     expect(box).toHaveTextContent('Les clés existantes ont le préfixe « APP- » en plus (2 rapprochements sur 2).')
-    expect(box).toHaveTextContent('Application (120) : APP-E-SHOP, APP-SHOP-MESSENGER')
-    expect(within(box).getByRole('list', { name: 'Rapprochements' })).toHaveTextContent('SHOP-MESSENGER → application/APP-SHOP-MESSENGER (préfixe « APP- » en plus)')
+    expect(box).toHaveTextContent('Application (120) : APP-MAGASIN, APP-NOTIF-CLIENT')
+    expect(within(box).getByRole('list', { name: 'Rapprochements' })).toHaveTextContent('NOTIF-CLIENT → application/APP-NOTIF-CLIENT (préfixe « APP- » en plus)')
   })
 })
 

@@ -251,7 +251,7 @@ def test_usings_du_fichier_et_du_namespace() -> None:
 
 
 def test_enum_valeurs_explicites_seuil_type() -> None:
-    # Critère 1 : l'exemple réel d'orders-21 ; `enum` reste la liste des noms.
+    # Critère 1 : un exemple à valeurs explicites ; `enum` reste la liste des noms.
     schemas = _parse(
         "namespace Shop; public enum SeuilTypeEnum"
         " { Unknown = 0, Temp = 1, Backup = 2, Contract = 3 }"

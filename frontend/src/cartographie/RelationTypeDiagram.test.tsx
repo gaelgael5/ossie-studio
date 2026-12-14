@@ -25,7 +25,7 @@ describe('Diagramme d’un type de relation — relations affichées (ticket 7f3
     render(
       <MemoryRouter>
         <RelationTypeDiagram
-          center={{ name: 'Payout', key: 'PAYOUT', ref: 'application/PAYOUT', typeTitle: 'Application', documentation: '' }}
+          center={{ name: 'Caisse', key: 'CAISSE', ref: 'application/CAISSE', typeTitle: 'Application', documentation: '' }}
           typeTitle="Communique"
           incoming={[rel('R1', 'Suivi commande', 'PARTNER'), rel('R2', 'Relance', 'PARTNER'), rel('R3', 'Scan', 'SCANNER')]}
           outgoing={[rel('R4', 'Notification', 'NOTIF')]}
@@ -79,7 +79,7 @@ describe('Diagramme d’un type de relation — relations affichées (ticket 7f3
     expect(box('PARTNER')).toBeNull()
     expect(box('SCANNER')).toBeNull()
     expect(edge('Notification')).not.toBeNull()
-    expect(screen.getByRole('complementary', { name: 'Description de Payout' })).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: 'Description de Caisse' })).toBeInTheDocument()
     await user.click(within(within(filter).getByRole('region', { name: 'Sources' })).getByRole('button', { name: 'Tout cocher' }))
     expect(edge('Scan')).not.toBeNull()
   })

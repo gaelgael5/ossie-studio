@@ -28,13 +28,13 @@ function op(path: string, body: string | null, response: string | null): RawCont
 
 const VIEW: NonNullable<RawContractDetail['readable']> = {
   openapi: '3.0.3', title: 'API', version: '0.1', description: '', servers: [],
-  operations: [op('/anomaly', 'AnomalyEvent', 'ApiResponse'), op('/expedition', 'ExpeditionEvent', null)],
-  objects: [{ name: 'AnomalyEvent', file: '' }, { name: 'Order', file: '' }, { name: 'ApiResponse', file: '' }, { name: 'ExpeditionEvent', file: '' }],
+  operations: [op('/incident', 'IncidentEvent', 'ApiResponse'), op('/shipping', 'ShippingEvent', null)],
+  objects: [{ name: 'IncidentEvent', file: '' }, { name: 'Order', file: '' }, { name: 'ApiResponse', file: '' }, { name: 'ShippingEvent', file: '' }],
   schemas: {
-    AnomalyEvent: obj('AnomalyEvent', [['uniqueId', null], ['order', ref('Order')], ['status', null]]),
-    Order: obj('Order', [['orderNumber', null], ['clientCarrier', null]]),
+    IncidentEvent: obj('IncidentEvent', [['uniqueId', null], ['order', ref('Order')], ['status', null]]),
+    Order: obj('Order', [['orderNumber', null], ['clientAccount', null]]),
     ApiResponse: obj('ApiResponse', []),
-    ExpeditionEvent: obj('ExpeditionEvent', [['collectPoint', null]]),
+    ShippingEvent: obj('ShippingEvent', [['storeLocation', null]]),
   },
 }
 
@@ -59,7 +59,7 @@ describe('Filtre dans la lecture facile', () => {
     const panel = screen.getByRole('complementary', { name: /propriétés/i })
     expect(within(panel).getByRole('heading', { name: 'Order' })).toBeInTheDocument()
     expect(within(panel).getByText('orderNumber')).toBeInTheDocument()
-    expect(within(panel).queryByText('clientCarrier')).not.toBeInTheDocument()
+    expect(within(panel).queryByText('clientAccount')).not.toBeInTheDocument()
     expect(within(panel).getByText('1 autre propriété masquée par le filtre.')).toBeInTheDocument()
     // Le bloc « modèle » de l'objet (la partie du bas) est ouvert.
     expect(screen.getAllByText('Modèle : Order').length).toBeGreaterThan(0)
@@ -67,9 +67,9 @@ describe('Filtre dans la lecture facile', () => {
 
   it('objet d’une autre action : l’action s’ouvre', async () => {
     render(<ContractReadableView view={VIEW} onOpenObject={vi.fn()} />)
-    await userEvent.type(screen.getByLabelText('Filtrer les propriétés'), 'collect')
-    expect(screen.getByRole('button', { name: /\/expedition/, pressed: true })).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Filtrer les propriétés'), 'store')
+    expect(screen.getByRole('button', { name: /\/shipping/, pressed: true })).toBeInTheDocument()
     const panel = screen.getByRole('complementary', { name: /propriétés/i })
-    expect(within(panel).getByRole('heading', { name: 'ExpeditionEvent' })).toBeInTheDocument()
+    expect(within(panel).getByRole('heading', { name: 'ShippingEvent' })).toBeInTheDocument()
   })
 })

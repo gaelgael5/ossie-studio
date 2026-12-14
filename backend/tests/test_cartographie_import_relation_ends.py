@@ -88,7 +88,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
         "cartographie/modeles/paiements.modele.yaml": MODEL,
         "cartographie/modeles/paiements.graphique.yaml": GRAPHIC,
     }
-    for key in ("PAIE", "SAGE", "CRM", "PAYOUT"):
+    for key in ("PAIE", "SAGE", "CRM", "CAISSE"):
         files[f"cartographie/objets/application/{key.lower()}.yaml"] = (
             f"cle: {key}\ntype: application\nnom: {key}\n"
         )
@@ -232,8 +232,8 @@ async def test_source_changee_relation_utilisee(space: ApiSpace) -> None:
     trial = await _trial(
         space,
         _csv(
-            "FLX-3752;Flux FLX-3752;application/PAYOUT;application/SAGE",
-            "FLX-3753;Flux FLX-3753;PAYOUT;SAGE",
+            "FLX-3752;Flux FLX-3752;application/CAISSE;application/SAGE",
+            "FLX-3753;Flux FLX-3753;CAISSE;SAGE",
         ),
     )
     assert (trial["replaced"], trial["errors"]) == (0, 2)
@@ -242,13 +242,13 @@ async def test_source_changee_relation_utilisee(space: ApiSpace) -> None:
         "FLX-3752": (
             "source",
             "FLX-3752 : source actuelle application/PAIE, le fichier donne "
-            "application/PAYOUT ; dessinée dans le modèle Paiements. Relation encore "
+            "application/CAISSE ; dessinée dans le modèle Paiements. Relation encore "
             "utilisée : elle n'est pas remplacée.",
         ),
         "FLX-3753": (
             "source",
             "FLX-3753 : source actuelle application/PAIE, le fichier donne "
-            "application/PAYOUT ; citée par la relation association/ASSO-1. Relation "
+            "application/CAISSE ; citée par la relation association/ASSO-1. Relation "
             "encore utilisée : elle n'est pas remplacée.",
         ),
     }
@@ -257,16 +257,16 @@ async def test_source_changee_relation_utilisee(space: ApiSpace) -> None:
 async def test_source_seule_changee_relation_non_utilisee_remplacee(space: ApiSpace) -> None:
     """Critère 3, relation non utilisée : seule la source change, la relation est
     remplacée (la source suit, la cible reste)."""
-    content = _csv("FLX-3751;Flux FLX-3751;PAYOUT;SAGE")
+    content = _csv("FLX-3751;Flux FLX-3751;CAISSE;SAGE")
     trial = await _trial(space, content)
     assert (trial["replaced"], trial["errors"]) == (1, 0)
     assert trial["differences"][0]["changes"] == [
-        {"property": "source", "before": "application/PAIE", "after": "application/PAYOUT"}
+        {"property": "source", "before": "application/PAIE", "after": "application/CAISSE"}
     ]
     done = await _import(space, content)
     assert done.status_code == 200, done.text
     relation = await _relation(space, "FLX-3751")
-    assert (relation["source"], relation["target"]) == ("application/PAYOUT", "application/SAGE")
+    assert (relation["source"], relation["target"]) == ("application/CAISSE", "application/SAGE")
 
 
 async def test_memes_bouts_mise_a_jour_comme_avant(space: ApiSpace) -> None:
