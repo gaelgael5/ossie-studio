@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DiagramExportDialog } from './DiagramExport'
+import { DiagramExportDialog, NeighbourhoodExportDialog } from './DiagramExport'
 import type { DiagramExportKind } from './DiagramExport'
 import type { ExportCapabilities, ExportFormat, ExportRequest, ExportResult } from './urbanExport'
 
@@ -654,5 +654,70 @@ describe('Fenêtre d’export : rouvrir après un enregistrement (ticket f442277
     await user.selectOptions(screen.getByLabelText('Version'), '11')
     expect(screen.getByText('révision 1 en 11')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Télécharger prc.mmd' })).toBeInTheDocument()
+  })
+})
+
+// Ticket 3109d5f0 : la fenêtre « Relations … de <objet> » s'exporte comme un modèle — même
+// fenêtre, même composant, mêmes formats — sur un modèle passager que le serveur construit à
+// partir des seules relations cochées.
+describe('Export du voisinage d’un objet (ticket 3109d5f0)', () => {
+  const ARCHIMATE_CAPS = {
+    standard: '1',
+    component: { name: 'urban-archimate', version: '0.3.0' },
+    formats: [
+      format('svg', ['view', 'Vue ArchiMate'], ['1.1'], { scope: 'view' }),
+      format('png', ['view', 'Vue ArchiMate'], ['1.2'], { scope: 'view', output: 'binary' }),
+      format('archimate-exchange', ['model', 'Modèle'], ['3.1']),
+      format('mermaid', ['flowchart', 'Organigramme'], ['11', '10'], { scope: 'view' }),
+    ],
+  }
+  const NEIGHBOURHOOD = { objet: 'application/CAISSE', relations: ['flux/R1', 'flux/R4'], nom: 'Relations « Flux » de Caisse' }
+
+  function open() {
+    const posted: { path: string; body: unknown }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        let body: unknown = {}
+        if (path.endsWith('/modeles/export/formats')) body = { formats: OSSIE_FORMATS.modeles }
+        else if (path.endsWith('/voisinage/hydrate')) body = { id: 'MOD-VOISINAGE', vues: [{ id: 'VUE-VOISINAGE' }] }
+        else if (path.endsWith('/voisinage/export')) {
+          const sent = JSON.parse(String(init?.body)) as { format: string; relations: string[] }
+          body = { text: `du serveur : ${sent.format} ${sent.relations.join(',')}`, filename: 'caisse-relations.mmd', nodes: 3, connections: 2, skipped: {} }
+        }
+        if (init?.method === 'POST') posted.push({ path, body: JSON.parse(String(init.body)) })
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <NeighbourhoodExportDialog spaceId="s1" branchId="b1" neighbourhood={NEIGHBOURHOOD} centerKey="CAISSE" onClose={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    return posted
+  }
+
+  it('les formats d’un modèle ; Mermaid par Ossie sur les relations cochées ; le composant reçoit le voisinage', async () => {
+    behaviour['urban-archimate'] = { caps: ARCHIMATE_CAPS }
+    const posted = open()
+    const dialog = await screen.findByRole('dialog', { name: 'Exporter : Relations « Flux » de Caisse' })
+    // Les mêmes choix que l'export d'un modèle ArchiMate (voir le test « modèle » plus haut).
+    await waitFor(() =>
+      expect(optionsOf(within(dialog).getByLabelText('Format'))).toEqual(['Mermaid', 'PlantUML', 'SVG', 'PNG', 'Échange ArchiMate (Open Group)']),
+    )
+    // Mermaid : par le serveur, comme pour un modèle, sur les seules relations cochées.
+    expect(await within(dialog).findByText('du serveur : mermaid flux/R1,flux/R4')).toBeInTheDocument()
+    expect(posted.find((p) => p.path.endsWith('/voisinage/export'))?.body).toEqual({
+      ...NEIGHBOURHOOD,
+      format: 'mermaid',
+      genre: 'flowchart',
+      version: '11',
+    })
+    // Un format du composant : le voisinage hydraté par le serveur, chargé une fois.
+    const user = userEvent.setup()
+    await user.selectOptions(within(dialog).getByLabelText('Format'), 'archimate-exchange')
+    expect(await within(dialog).findByRole('button', { name: /Télécharger caisse-relations\./ })).toBeInTheDocument()
+    expect(traces['urban-archimate'].loaded).toEqual([{ id: 'MOD-VOISINAGE', vues: [{ id: 'VUE-VOISINAGE' }] }])
+    expect(posted.filter((p) => p.path.endsWith('/voisinage/hydrate')).map((p) => p.body)).toEqual([NEIGHBOURHOOD])
   })
 })

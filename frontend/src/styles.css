@@ -4549,11 +4549,26 @@ td.cell-error {
   flex-direction: column;
 }
 .carto-rel-diagram-body {
+  --rel-left: minmax(220px, 18%);
+  --rel-right: minmax(260px, 26%);
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(220px, 18%) minmax(0, 1fr) minmax(260px, 26%);
+  grid-template-columns: var(--rel-left) minmax(0, 1fr) var(--rel-right);
   gap: 12px;
+}
+/* Ticket 3109d5f0 : un panneau replié n'est plus qu'une bande, le dessin prend la place. */
+.carto-rel-diagram-body.left-collapsed {
+  --rel-left: 28px;
+}
+.carto-rel-diagram-body.right-collapsed {
+  --rel-right: 28px;
+}
+.carto-rel-diagram-body > .collapsible-side {
+  display: grid;
+}
+.modal-head .carto-rel-diagram-export {
+  margin-left: auto;
 }
 .carto-rel-diagram-body .raw-graph-canvas {
   min-height: 0;

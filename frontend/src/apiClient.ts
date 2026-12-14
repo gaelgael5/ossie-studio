@@ -4203,6 +4203,14 @@ export interface WelcomeState {
   spaces: { space_id: string; space: string; profile: string }[]
 }
 
+/** Le voisinage exporté : l'objet du centre (`type/CLÉ`), les relations cochées, et le nom
+ * de la vue (titre de la fenêtre). */
+export interface CartoNeighbourhood {
+  objet: string
+  relations: string[]
+  nom: string
+}
+
 export interface DiagramExportFormats {
   formats: Record<string, { genres: string[]; versions: string[] }>
 }
@@ -7416,6 +7424,22 @@ export const api = {
         vue: c.view,
       })}`,
     ),
+  // Le voisinage d'un objet (fenêtre « Relations … de <objet> », ticket 3109d5f0) : un
+  // modèle passager, jamais écrit, hydraté pour le composant ou exporté comme un modèle.
+  hydrateCartoNeighbourhood: (spaceId: string, branchId: string, body: CartoNeighbourhood) =>
+    apiFetch<Record<string, unknown>>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/voisinage/hydrate`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  exportCartoNeighbourhood: (
+    spaceId: string,
+    branchId: string,
+    body: CartoNeighbourhood & { format: string; genre: string; version: string },
+  ) =>
+    apiFetch<DiagramExport>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/voisinage/export`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   // Export d'une séquence ou d'un processus (tickets d4cf683f, 9a7e6794) : même fenêtre
   // et même réponse que pour un modèle ; `kind` = `sequences` ou `processus`.
   cartoDiagramExportFormats: (spaceId: string, branchId: string, kind: 'sequences' | 'processus') =>

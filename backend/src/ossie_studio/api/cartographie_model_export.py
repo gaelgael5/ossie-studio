@@ -15,12 +15,13 @@ from ossie_studio.api.common import CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie import export_theme
 from ossie_studio.cartographie.catalog import catalog
-from ossie_studio.cartographie.diagram import read_diagram
+from ossie_studio.cartographie.diagram import Diagram, read_diagram
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.export_mermaid import (
     GENRE_FLOWCHART,
     MERMAID_VERSIONS,
     ExportError,
+    ExportResult,
     model_to_mermaid,
 )
 from ossie_studio.cartographie.export_plantuml import (
@@ -64,6 +65,50 @@ CLIENT_FORMATS: dict[str, dict[str, Any]] = {
 }
 
 
+def build_export(
+    diagram: Diagram,
+    space: Cartographie,
+    fmt: str,
+    view: str,
+    version: str,
+    theme: dict[str, str] | None = None,
+) -> ExportResult:
+    """Le texte d'une vue d'un modèle déjà lu, enregistré ou passager (le voisinage d'un
+    objet, ticket 3109d5f0) : un seul chemin vers les générateurs."""
+    by_path = {path: obj for path, obj in space.objects.values()}
+    objects = {by_path[d].key: by_path[d] for d in diagram.documents if d in by_path}
+    archimate_of = {s: t.archimate for s, t in space.types.items()}
+    if fmt == FORMAT_MERMAID:
+        # Le type nommé par l'espace et les couleurs réglées (Gael, 08/12/2026).
+        titles = {s: t.title for s, t in space.types.items() if t.title}
+        return model_to_mermaid(
+            diagram,
+            objects,
+            archimate_of,
+            catalog(),
+            view or None,
+            version,
+            titles=titles,
+            theme=theme,
+            labels=space.labels,
+        )
+    build = FORMATS[fmt]["build"]
+    # Les étiquettes des types de relation : la flèche porte ce que montre le dessin ;
+    # le titre des types : le nom d'un élément générique sans nom (ticket 4a43e2d2).
+    titles = {s: t.title for s, t in space.types.items() if t.title}
+    result: ExportResult = build(
+        diagram,
+        objects,
+        archimate_of,
+        catalog(),
+        view or None,
+        version,
+        labels=space.labels,
+        titles=titles,
+    )
+    return result
+
+
 def _export(
     root: Path,
     space: Cartographie,
@@ -78,38 +123,7 @@ def _export(
         # Un modèle illisible n'a rien à exporter : ses problèmes sont ceux de la lecture.
         raise CartographieError("model_invalid", status=409, problems=read.errors, slug=slug)
     diagram = read.diagram
-    by_path = {path: obj for path, obj in space.objects.values()}
-    objects = {by_path[d].key: by_path[d] for d in diagram.documents if d in by_path}
-    archimate_of = {s: t.archimate for s, t in space.types.items()}
-    if fmt == FORMAT_MERMAID:
-        # Le type nommé par l'espace et les couleurs réglées (Gael, 08/12/2026).
-        titles = {s: t.title for s, t in space.types.items() if t.title}
-        result = model_to_mermaid(
-            diagram,
-            objects,
-            archimate_of,
-            catalog(),
-            view or None,
-            version,
-            titles=titles,
-            theme=theme,
-            labels=space.labels,
-        )
-    else:
-        build = FORMATS[fmt]["build"]
-        # Les étiquettes des types de relation : la flèche porte ce que montre le dessin ;
-        # le titre des types : le nom d'un élément générique sans nom (ticket 4a43e2d2).
-        titles = {s: t.title for s, t in space.types.items() if t.title}
-        result = build(
-            diagram,
-            objects,
-            archimate_of,
-            catalog(),
-            view or None,
-            version,
-            labels=space.labels,
-            titles=titles,
-        )
+    result = build_export(diagram, space, fmt, view, version, theme)
     chosen = next(v for v in diagram.views if v.id == result.view)
     suffix = f"-{slugify(chosen.name or chosen.id)}" if len(diagram.views) > 1 else ""
     return {
