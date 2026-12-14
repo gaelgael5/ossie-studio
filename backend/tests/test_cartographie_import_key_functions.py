@@ -22,6 +22,7 @@ from ossie_studio.cartographie import import_target
 from ossie_studio.cartographie.import_target import target_of
 from ossie_studio.cartographie.key_counters import MemoryCounters, counters_scope
 from ossie_studio.cartographie.key_rules import (
+    TakenKeys,
     evaluate_lines,
     find_object,
     run_lines,
@@ -39,6 +40,7 @@ from tests.test_cartographie_key_generation import (
     _counters,
     _create,
     _draft_files,
+    _flux_file,
     _root,
     _space,
 )
@@ -55,6 +57,10 @@ SOURCE_TEMPLATE = (
 )
 # Le template donne la clé et lit le type (critère 4).
 KEYED_TEMPLATE = '{"cle": $.cle, "nom": concat([get(type(), "title"), " ", $.nom])}'
+# La clé vient de la ligne ; `sequence` ne sert qu'à une propriété (décision 2 de de668dcc).
+NUMBERED_TEMPLATE = (
+    '{"cle": $.cle, "nom": $.nom, "proprietes": {"source": padleft(sequence("flx"), 5, "0")}}'
+)
 PLAIN_TEMPLATE = '{"cle": $.cle, "nom": $.nom}'
 
 
@@ -195,6 +201,52 @@ async def test_un_template_sans_ces_fonctions_comme_avant(
     assert await _counters(app, space) == {}
 
 
+async def test_une_cle_tiree_deja_prise_passe_au_numero_libre_suivant(
+    app: FastAPI, client: AsyncClient, tmp_path: Path
+) -> None:
+    """Décision de Gael (`de668dcc` point 2) : `FLX-00003` a été saisi à la main ; à
+    l'import, le compteur saute au numéro libre suivant, comme à la création depuis
+    l'écran. Les numéros restent dans l'ordre des lignes ; l'objet existant n'est pas
+    modifié. L'essai montre les mêmes clés et ne tire rien."""
+    path, text = _flux_file("FLX-00003", "Saisi à la main")
+    space = await _space(client, app, tmp_path, {path: text})
+    await _declare(space, "flux", SEQUENCE_TEMPLATE)
+    await _example(space, _names(4))
+    report = await _trial(space, SEQUENCE_TEMPLATE)
+    assert (report["new"], report["modified"], report["errors"]) == (4, 0, 0)
+    assert _keys(report) == ["FLX-00001", "FLX-00002", "FLX-00004", "FLX-00005"]
+    assert await _counters(app, space) == {}
+    answer = await _import(space, "flux", _names(4))
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert (body["new"], body["modified"], body["errors"]) == (4, 0, 0)
+    files = await _draft_files(app, space)
+    assert sorted(files) == [f"{FLUX_DIR}/flx-0000{i}.yaml" for i in range(1, 6)]
+    assert files[path] == text
+    assert "nom: Flux 3" in files[f"{FLUX_DIR}/flx-00004.yaml"]
+    assert "nom: Flux 4" in files[f"{FLUX_DIR}/flx-00005.yaml"]
+    assert await _counters(app, space) == {"flx": 5}
+
+
+async def test_une_cle_donnee_par_la_ligne_met_l_objet_a_jour(
+    app: FastAPI, client: AsyncClient, tmp_path: Path
+) -> None:
+    """La clé vient de la ligne, `sequence` ne sert qu'à une propriété : la ligne qui donne
+    une clé existante met l'objet à jour, comme avant (le saut ne vaut que pour une clé
+    tirée)."""
+    path, text = _flux_file("FLX-00003", "Saisi à la main")
+    space = await _space(client, app, tmp_path, {path: text})
+    await _declare(space, "flux", NUMBERED_TEMPLATE)
+    answer = await _import(space, "flux", b"cle;nom\nFLX-00003;Renomme\nFLX-NEUF;Neuf\n")
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert (body["new"], body["modified"], body["errors"]) == (1, 1, 0)
+    files = await _draft_files(app, space)
+    assert "nom: Renomme" in files[path]
+    assert "source: '00001'" in files[path] or 'source: "00001"' in files[path]
+    assert f"{FLUX_DIR}/flx-neuf.yaml" in files
+
+
 async def test_le_template_s_enregistre_et_se_verifie(space: ApiSpace) -> None:
     """Le template d'un import de la cartographie admet les trois fonctions à
     l'enregistrement ; une fonction inconnue reste refusée."""
@@ -304,3 +356,46 @@ def test_la_cible_n_evalue_a_sa_facon_que_ces_templates(
     monkeypatch.setattr(import_target, "lines_runner", _in_process)
     [outcome] = lines([{"nom": "x"}])
     assert outcome == ("ok", {"cle": "FLX-00042", "nom": "x"})
+
+
+def _run_taken(counters: MemoryCounters, documents: list[Any], taken: set[str], limit: int) -> Any:
+    return run_lines(
+        SEQUENCE_TEMPLATE,
+        documents,
+        {"trigram": "FLX"},
+        find=lambda key, type_slug: None,
+        counters=counters,
+        budget=BUDGET,
+        runner=_in_process,
+        taken=TakenKeys(
+            key_of=lambda item: item.get("cle") if isinstance(item, dict) else None,
+            is_taken=taken.__contains__,
+            limit=limit,
+        ),
+    )
+
+
+def test_les_cles_prises_sont_sautees_dans_l_ordre_des_lignes() -> None:
+    """Deux clés prises au milieu du lot : chaque ligne qui tombe dessus prend le numéro
+    suivant, les lignes d'après se décalent ; les numéros restent dans l'ordre."""
+    counters = MemoryCounters({"flx": 10})
+    documents = [{"nom": n} for n in "abcd"]
+    outcomes = _run_taken(counters, documents, {"FLX-00012", "FLX-00013"}, limit=5)
+    assert [o[1]["cle"] for o in outcomes] == ["FLX-00011", "FLX-00014", "FLX-00015", "FLX-00016"]
+    assert [o[1]["nom"] for o in outcomes] == list("abcd")
+    assert counters.values == {"flx": 16}
+
+
+def test_au_dela_de_la_limite_la_ligne_est_en_erreur() -> None:
+    """Toutes les clés que la ligne pourrait prendre sont prises : au-delà de `limit` sauts,
+    la ligne est en erreur plutôt que de modifier l'objet existant ; les autres passent."""
+    counters = MemoryCounters()
+    taken = {"FLX-00001", "FLX-00002", "FLX-00003"}
+    first, second = _run_taken(counters, [{"nom": "a"}, {"nom": "b"}], taken, limit=2)
+    assert first[:3] == (
+        "error",
+        "evaluation",
+        "la clé FLX-00003 est déjà prise dans le type, et les numéros suivants aussi : "
+        "l'objet existant n'est pas modifié",
+    )
+    assert second == ("ok", {"cle": "FLX-00004", "nom": "b"})

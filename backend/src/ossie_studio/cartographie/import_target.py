@@ -72,9 +72,10 @@ from ossie_studio.cartographie.constraints import TYPE, Constraint, text_of
 from ossie_studio.cartographie.diagram import models_by_document
 from ossie_studio.cartographie.import_diagnosis import diagnose_endpoints
 from ossie_studio.cartographie.key_counters import current_counters
-from ossie_studio.cartographie.key_generation import visibility_in_scope
+from ossie_studio.cartographie.key_generation import attempts_for, visibility_in_scope
 from ossie_studio.cartographie.key_rules import (
     Outcome,
+    TakenKeys,
     find_object,
     key_registry,
     run_lines,
@@ -230,6 +231,14 @@ class CartoImportTarget:
         visible = visibility_in_scope(self.space)
         counters = current_counters()
         type_info = type_record(ctype)
+        # Une clé tirée déjà prise dans le type passe au numéro libre suivant (décision de
+        # Gael du 11/12/2026, `de668dcc` point 2) : autant de sauts que de clés prises.
+        existing = sum(1 for _ in self.space.objects_of(self.slug))
+        taken = TakenKeys(
+            key_of=self._key_text,
+            is_taken=lambda key: object_ref(self.slug, key) in self.space.objects,
+            limit=attempts_for(existing),
+        )
 
         def lines(documents: list[Any]) -> list[tuple[Any, ...]]:
             return run_lines(
@@ -240,9 +249,16 @@ class CartoImportTarget:
                 counters=counters,
                 budget=BUDGET,
                 runner=lines_runner,
+                taken=taken,
             )
 
         return lines
+
+    @staticmethod
+    def _key_text(item: Any) -> str | None:
+        """La clé d'une ligne produite, telle que l'import l'écrira (`_object`)."""
+        key = item.get("cle") if isinstance(item, dict) else None
+        return key.strip() or None if isinstance(key, str) else None
 
     def normalize(self, item: Any) -> Any:
         """Forme canonique, celle qu'écrirait le fichier : sans documentation ni

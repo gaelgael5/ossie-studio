@@ -114,6 +114,8 @@ EVALUATION = "key_rule_evaluation"
 UNAVAILABLE = "key_rule_unavailable"
 COUNTERS_UNAVAILABLE = "key_rule_counters_unavailable"
 TOO_MANY_CALLS = "key_rule_too_many_calls"
+# Import : les clés tirées pour une ligne sont toutes déjà prises dans le type (`de668dcc`).
+KEYS_TAKEN = "key_rule_keys_taken"
 # Aucune formule (règle active sans formule à l'enregistrement, aperçu sans formule ;
 # ticket 7734ac1c).
 FORMULA_REQUIRED = "key_rule_formula_required"
@@ -145,6 +147,10 @@ MESSAGES = {
         "trop d'objets cherchés ou de numéros tirés par une seule évaluation (au plus {detail})"
     ),
     FORMULA_REQUIRED: "aucune formule : une règle active en demande une",
+    KEYS_TAKEN: (
+        "la clé {detail} est déjà prise dans le type, et les numéros suivants aussi : "
+        "l'objet existant n'est pas modifié"
+    ),
 }
 
 
@@ -646,38 +652,171 @@ def run_lines(
     counters: Counters | None,
     budget: int,
     runner: LinesRunner,
+    taken: TakenKeys | None = None,
 ) -> list[Outcome]:
     """Le template d'un import appliqué à un lot de lignes, par tours : un résultat par
     ligne, de la forme de `jslt_jobs.records`. Chaque appel de `sequence` tire un vrai
     numéro de `counters` (l'essai d'un import passe des compteurs en mémoire, qui ne
     tirent rien en base) ; None : la ligne est en erreur `key_rule_counters_unavailable`.
     Les numéros sont tirés dans l'ordre des lignes. Bloquant : à appeler depuis un fil.
-    `jslt_sandbox.SandboxError` du `runner` remonte (le lot entier est en erreur)."""
-    objects: dict[tuple[str, str | None], Found] = {}
-    draws: list[dict[str, list[int]]] = [{} for _ in documents]
-    out: dict[int, Outcome] = {}
-    pending = list(range(len(documents)))
-    for _round in range(MAX_ROUNDS):
-        if not pending:
-            break
-        sent = [(documents[i], draws[i]) for i in pending]
-        outcomes = runner((source, sent, objects, dict(type_info), budget))
-        waiting: list[int] = []
-        for i, outcome in zip(pending, outcomes, strict=True):
-            if outcome[0] != "need":
-                out[i] = outcome
-            elif outcome[1] == OBJECT:
-                lookup = (outcome[2], outcome[3])
-                if lookup not in objects:
-                    objects[lookup] = find(*lookup)
-                waiting.append(i)
-            elif counters is None:
-                out[i] = _line_error(COUNTERS_UNAVAILABLE)
-            else:
-                name = outcome[2]
-                draws[i].setdefault(name, []).append(counters.draw(name))
-                waiting.append(i)
-        pending = waiting
-    for i in pending:
-        out[i] = _line_error(TOO_MANY_CALLS, str(MAX_ROUNDS))
-    return [out[i] for i in range(len(documents))]
+    `jslt_sandbox.SandboxError` du `runner` remonte (le lot entier est en erreur).
+
+    `taken` : les clés déjà prises dans le type visé ; une clé tirée qui en est une passe
+    au numéro libre suivant (`_Lines.skip_taken`)."""
+    lines = _Lines(source, documents, dict(type_info), find, counters, budget, runner)
+    lines.rounds(list(range(len(documents))))
+    if taken is not None:
+        lines.skip_taken(taken)
+    return [lines.out[i] for i in range(len(documents))]
+
+
+@dataclass(frozen=True)
+class TakenKeys:
+    """Ce que l'import dit des clés de son type : la clé d'une ligne produite, si elle est
+    déjà prise, et combien de clés tirées une ligne peut sauter en tout (`limit`)."""
+
+    key_of: Callable[[Any], str | None]
+    is_taken: Callable[[str], bool]
+    limit: int
+
+
+# Les numéros d'une ligne rejouée pour savoir si sa clé en dépend : assez loin de tout
+# compteur réel pour donner une autre clé quand elle en dépend. Rien n'est tiré.
+_PROBE_OFFSET = 1_000_000_000
+
+
+@dataclass
+class _Lines:
+    """Un lot de lignes en cours d'évaluation : les objets cherchés, les numéros tirés par
+    ligne (rejoués à chaque tour) et les résultats obtenus."""
+
+    source: str
+    documents: list[Any]
+    type_info: dict[str, Any]
+    find: Finder
+    counters: Counters | None
+    budget: int
+    runner: LinesRunner
+    objects: dict[tuple[str, str | None], Found] = field(default_factory=dict)
+    draws: list[dict[str, list[int]]] = field(default_factory=list)
+    out: dict[int, Outcome] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.draws = [{} for _ in self.documents]
+
+    def _run(self, sent: list[Line]) -> list[Outcome]:
+        return self.runner((self.source, sent, self.objects, self.type_info, self.budget))
+
+    def rounds(self, pending: list[int]) -> None:
+        """Évalue ces lignes jusqu'au bout, en tirant les numéros dans leur ordre."""
+        for _round in range(MAX_ROUNDS):
+            if not pending:
+                return
+            outcomes = self._run([(self.documents[i], self.draws[i]) for i in pending])
+            waiting: list[int] = []
+            for i, outcome in zip(pending, outcomes, strict=True):
+                if outcome[0] != "need":
+                    self.out[i] = outcome
+                elif outcome[1] == OBJECT:
+                    lookup = (outcome[2], outcome[3])
+                    if lookup not in self.objects:
+                        self.objects[lookup] = self.find(*lookup)
+                    waiting.append(i)
+                elif self.counters is None:
+                    self.out[i] = _line_error(COUNTERS_UNAVAILABLE)
+                else:
+                    name = outcome[2]
+                    self.draws[i].setdefault(name, []).append(self.counters.draw(name))
+                    waiting.append(i)
+            pending = waiting
+        for i in pending:
+            self.out[i] = _line_error(TOO_MANY_CALLS, str(MAX_ROUNDS))
+
+    def _drew(self, i: int) -> bool:
+        return self.out[i][0] == "ok" and any(self.draws[i].values())
+
+    def skip_taken(self, taken: TakenKeys) -> None:
+        """Décision de Gael (11/12/2026, `de668dcc` point 2) : quand `sequence` tire un
+        numéro dont la clé existe déjà (objet saisi à la main), le compteur saute au numéro
+        libre suivant, comme à la création depuis l'écran (`key_generation`). L'objet
+        existant n'est jamais modifié.
+
+        La première ligne dont la clé tirée est prise abandonne ses numéros (un trou, admis)
+        et prend les suivants ; les lignes d'après se décalent d'autant, et les derniers
+        numéros manquants sont tirés : les numéros restent dans l'ordre des lignes. Une
+        ligne dont la clé ne dépend pas de ses numéros (rejouée avec d'autres, elle donne la
+        même clé) garde sa clé : c'est la ligne qui la donne, et la procédure d'import met
+        l'objet à jour comme avant. Au-delà de `limit` sauts, la ligne est en erreur
+        (`key_rule_keys_taken`) plutôt que de modifier l'objet existant."""
+        given: set[int] = set()  # lignes dont la clé ne dépend pas des numéros
+        clashing = [
+            i for i in range(len(self.documents)) if self._drew(i) and self._clash(i, taken)
+        ]
+        given.update(self._key_given(clashing, taken))
+        start, skips = 0, 0
+        while True:
+            j = next(
+                (
+                    i
+                    for i in range(start, len(self.documents))
+                    if i not in given and self._drew(i) and self._clash(i, taken)
+                ),
+                None,
+            )
+            if j is None:
+                return
+            if j not in clashing:  # devenue prise après un décalage : pas encore rejouée
+                clashing.append(j)
+                if self._key_given([j], taken):
+                    given.add(j)
+                    continue
+            if skips >= taken.limit:
+                self.out[j] = _line_error(KEYS_TAKEN, str(taken.key_of(self.out[j][1])))
+                start = j + 1
+                continue
+            skips += 1
+            self._shift(j)
+            start = j
+
+    def _clash(self, i: int, taken: TakenKeys) -> bool:
+        key = taken.key_of(self.out[i][1])
+        return key is not None and taken.is_taken(key)
+
+    def _key_given(self, lines: list[int], taken: TakenKeys) -> list[int]:
+        """Parmi ces lignes, celles dont la clé reste la même quand on les rejoue avec
+        d'autres numéros (rien n'est tiré) : leur clé vient de la ligne, pas du compteur."""
+        if not lines:
+            return []
+        probes = [
+            (
+                self.documents[i],
+                {n: [v + _PROBE_OFFSET for v in vs] for n, vs in self.draws[i].items()},
+            )
+            for i in lines
+        ]
+        outcomes = self._run(probes)
+        return [
+            i
+            for i, outcome in zip(lines, outcomes, strict=True)
+            if outcome[0] == "ok" and taken.key_of(outcome[1]) == taken.key_of(self.out[i][1])
+        ]
+
+    def _shift(self, j: int) -> None:
+        """La ligne `j` abandonne ses numéros ; elle et les lignes suivantes qui en ont tiré
+        prennent, dans l'ordre, les numéros qui suivent, puis sont rejouées."""
+        tail = [i for i in range(j, len(self.documents)) if self._drew(i)]
+        names = {n for i in tail for n in self.draws[i]}
+        for name in sorted(names):
+            stream = [v for i in tail[1:] for v in self.draws[i].get(name, [])]
+            dropped = len(self.draws[j].get(name, []))
+            if self.counters is not None:
+                stream += [self.counters.draw(name) for _ in range(dropped)]
+            pos = 0
+            for i in tail:
+                count = len(self.draws[i].get(name, []))
+                if count:
+                    self.draws[i][name] = stream[pos : pos + count]
+                    pos += count
+        for i in tail:
+            del self.out[i]
+        self.rounds(tail)

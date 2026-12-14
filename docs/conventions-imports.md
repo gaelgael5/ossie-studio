@@ -551,6 +551,15 @@ fonctions de la règle d'un type (`cartographie/key_rules.py`) ; celui d'un réf
   (`template_evaluation`, avec le message de la règle : « aucun objet de clé … dans la
   cartographie », « propriété absente ou vide : … ») ; les autres lignes suivent la
   procédure d'import (import partiel).
+- **Clé tirée déjà prise** (décision de Gael, ticket de668dcc point 2) : quand le numéro
+  tiré donne une clé qui existe déjà dans le type (objet saisi à la main), le compteur
+  saute au numéro libre suivant, comme à la création depuis l'écran ; l'objet existant
+  n'est jamais modifié. La ligne abandonne son numéro (trou admis) ; elle et les lignes
+  suivantes prennent les numéros d'après, qui restent dans l'ordre des lignes. L'essai
+  montre les mêmes clés, sans rien tirer. Au-delà d'autant de sauts que le type a de
+  clés (+1), la ligne est en erreur (`key_rule_keys_taken`). Une ligne dont la clé ne
+  dépend pas de ses numéros (la clé vient de la ligne, `sequence` sert ailleurs) garde
+  sa clé : l'import met l'objet à jour, comme avant (`key_rules._Lines.skip_taken`).
 - Ni la règle du type, ni le contrôle d'unicité avec nouvel essai ne s'appliquent : la clé
   est celle que rend le template, et la fusion par la clé reste celle de toujours. Un
   template sans aucune de ces fonctions s'évalue exactement comme avant.
