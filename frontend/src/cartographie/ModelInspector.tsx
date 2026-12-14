@@ -34,11 +34,24 @@ export interface ObjectEdit {
   properties: Record<string, unknown>
 }
 
-/** La sélection signalée par le composant (événement `selection`). */
+/** Un objet de la sélection, tel que le composant le signale (`elements`). */
+export interface DiagramSelectionElement {
+  cle?: string
+  /** 'node' | 'connection' | 'note' | 'cadre'. */
+  kind: string
+}
+
+/** La sélection signalée par le composant (événement `selection`). `cle` et `kind` sont
+ * ceux du PREMIER objet sélectionné ; `elements`, tous (urban-archimate 0.12.0, « Tout
+ * sélectionner » du clic droit et Ctrl + A / Cmd + A, ticket 85ad9e27). */
 export interface DiagramSelection {
   cle?: string
   kind?: string | null
+  elements?: DiagramSelectionElement[]
 }
+
+// L'ordre des genres dans le résumé d'une sélection de plusieurs objets.
+const SELECTED_KINDS = ['node', 'connection', 'note', 'cadre'] as const
 
 /** Un refus du serveur à l'enregistrement, pour l'objet `key` (`type/CLÉ`). */
 export interface ObjectRefusal {
@@ -99,6 +112,10 @@ export function ModelInspector({
 }) {
   const { t } = useTranslation()
   const can = useKindRights(spaceId)
+  // Plusieurs objets sélectionnés : leur nombre par genre, jamais la fiche du premier comme
+  // s'il était seul (ticket 85ad9e27). Les modifier d'un coup n'est pas prévu.
+  const elements = selection?.elements ?? []
+  if (elements.length > 1) return <SelectionSummary elements={elements} />
   const object = selection?.cle && (selection.kind === 'node' || selection.kind === 'connection')
   if (!object) return <ModelSummary model={model} />
   if (!objectRef) return <p className="empty-note">{t('pgInspNewRelation', { key: selection.cle })}</p>
@@ -116,6 +133,26 @@ export function ModelInspector({
       onEdit={(edit) => onEdit(objectRef, edit)}
       onInvalid={(invalid) => onInvalid(objectRef, invalid)}
     />
+  )
+}
+
+function SelectionSummary({ elements }: { elements: DiagramSelectionElement[] }) {
+  const { t } = useTranslation()
+  const counts = new Map<string, number>()
+  for (const element of elements) {
+    const kind = (SELECTED_KINDS as readonly string[]).includes(element.kind) ? element.kind : 'other'
+    counts.set(kind, (counts.get(kind) ?? 0) + 1)
+  }
+  const parts = [...SELECTED_KINDS, 'other']
+    .filter((kind) => counts.has(kind))
+    .map((kind) => t(`pgInspSelected_${kind}`, { count: counts.get(kind) }))
+  return (
+    <section className="stack pg-inspector-panel" aria-label={t('pgInspSelection')}>
+      <p role="status">
+        {t('pgInspSelectionCount', { parts: parts.join(', ') })}
+      </p>
+      <p className="pg-head-doc">{t('pgInspSelectionHint')}</p>
+    </section>
   )
 }
 

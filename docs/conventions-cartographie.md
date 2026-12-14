@@ -445,10 +445,18 @@ modifie (nom, documentation, propriétés) restent dans la page et partent avec 
 dans `objets` (`[{ref: "type/CLÉ", name, documentation, properties}]`) : la même
 écriture du brouillon, écrits d'abord avec les contrôles de leur fiche (`save_object`) ;
 un refus nomme l'objet (`model_object_refused`, avec la raison et les problèmes) et
-n'écrit rien. Limites du composant jusqu'à urban-archimate 0.1.3 (la 0.2.0 signale toute la sélection et sait `updateObject`, pas encore exploités par Ossie) : la sélection ne portait que
-le premier élément sélectionné (le nombre d'une sélection multiple n'est pas signalé),
-et le libellé d'un objet renommé dans l'inspecteur ne se met à jour sur le dessin
-qu'après l'enregistrement (rechargement du modèle).
+n'écrit rien. Limites du composant jusqu'à urban-archimate 0.1.3 (la 0.2.0 signale toute la sélection et sait `updateObject`) : la sélection ne portait que
+le premier élément sélectionné, et le libellé d'un objet renommé dans l'inspecteur ne se
+met à jour sur le dessin qu'après l'enregistrement (rechargement du modèle).
+
+**Plusieurs objets sélectionnés** (ticket 85ad9e27) : le clic droit sur le dessin ouvre le
+menu du composant (« Tout sélectionner ») et Ctrl + A (Cmd + A sur Mac) sélectionne toute la
+vue quand le dessin a le focus ; le geste est dans urban-archimate (0.12.0), Ossie ne
+l'écoute pas. L'inspecteur lit tous les objets de l'événement `selection` (`elements`) :
+dès qu'il y en a plusieurs, il montre leur nombre par genre (« Sélectionnés : 3 éléments,
+2 relations, 1 note ») au lieu de la fiche du premier. Les modifier d'un coup n'est pas
+prévu. Pendant un enregistrement, le dessin est `inert` : ni le menu ni le raccourci n'y
+agissent.
 
 **Lecture des modèles par l'agent** (primitives communes, ticket 2113e7bc, qui
 remplacent `list_carto_models` et `get_carto_model` du ticket be89037a) :
