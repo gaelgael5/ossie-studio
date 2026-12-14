@@ -579,15 +579,17 @@ async def test_api_renommer_equipe_manuelle_aux_membres_oidc_change_le_libelle(
     async with app.state.pool.acquire() as conn:
         team = await db_create_team_manual(conn, "grp-mixte")
     user = await _user(app, "mixte@example.org")
-    async with app.state.pool.acquire() as conn:
-        await apply_team_mapping(conn, cid, "g", {"g": ["grp-mixte"]}, user)
+    # Depuis le ticket 81798eaa, le claim ne remplit plus une équipe manuelle : ce
+    # rattachement OIDC est une donnée d'avant la correction, que le renommage respecte.
+    await _seed_membership(app, user, team.id, "oidc")
     renamed = await admin.put(f"/api/teams/{team.id}", json={"name": "Mixte"})
     assert renamed.status_code == 200, renamed.text
     listed = await _listed_team(admin, team.id)
     assert (listed["name"], listed["label"]) == ("grp-mixte", "Mixte")
+    # À la connexion suivante, ce rattachement part : l'équipe reste à remplir à la main.
     async with app.state.pool.acquire() as conn:
         await apply_team_mapping(conn, cid, "g", {"g": ["grp-mixte"]}, user)
-    assert await _memberships(app, user) == [("grp-mixte", "oidc")]
+    assert await _memberships(app, user) == []
 
 
 async def test_libelle_deja_affiche_par_une_autre_equipe_refuse(
@@ -781,3 +783,58 @@ async def test_service_creation_dit_si_la_ligne_est_nouvelle(app: FastAPI) -> No
         same, again = await db_insert_team_manual(conn, "Unique", "autre")
     assert created is True and again is False
     assert same.id == team.id and same.slug == team.slug
+
+
+# --- Ticket 81798eaa : le claim ne réutilise que les équipes de son connecteur -----
+# Décision de Gael (11/12/2026) : une équipe créée à la main, ou venue d'un autre
+# connecteur, ne se remplit pas par le claim d'équipe ; seulement à la main.
+
+
+async def test_claim_ne_rattache_pas_a_une_equipe_manuelle_du_meme_nom(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spy = _LogSpy()
+    monkeypatch.setattr("ossie_studio.teams.service.log", spy)
+    async with app.state.pool.acquire() as conn:
+        admin = await conn.fetchval("SELECT id FROM profiles WHERE is_admin")
+        socle = await db_create_team_manual(conn, "Équipe socle")
+        await db_set_team_profile(conn, socle.id, admin)
+    cid = await _connector(app)
+    user = await _user(app, "idp@example.org")
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, cid, "groups", {"groups": ["Équipe socle", "data"]}, user)
+        origin = await conn.fetchval("SELECT origin FROM teams WHERE id = $1", socle.id)
+    # Ni rattachement, ni droit : l'équipe manuelle reste telle quelle.
+    assert await _memberships(app, user) == [("data", "oidc")]
+    assert origin == "manual"
+    assert not await _caps(app, user) & set(ALL_CAPABILITIES)
+    entry = spy.find("oidc_team_claim_ignored")
+    assert entry["team"] == "Équipe socle" and entry["connector_id"] == str(cid)
+
+
+async def test_claim_ne_rattache_pas_a_l_equipe_d_un_autre_connecteur(app: FastAPI) -> None:
+    first, other = await _connector(app), await _connector(app)
+    a = await _user(app, "a@example.org")
+    b = await _user(app, "b@example.org")
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, first, "g", {"g": ["finance"]}, a)
+        await apply_team_mapping(conn, other, "g", {"g": ["finance"]}, b)
+    assert await _memberships(app, a) == [("finance", "oidc")]
+    assert await _memberships(app, b) == []
+
+
+async def test_claim_meme_connecteur_reutilise_et_ancien_rattachement_retire(app: FastAPI) -> None:
+    # Critère 2 : l'équipe du même connecteur se réutilise ; un rattachement OIDC posé
+    # avant la correction vers une équipe manuelle part à la connexion suivante ; un
+    # rattachement manuel n'est jamais touché.
+    cid = await _connector(app)
+    user = await _user(app, "suite@example.org")
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, cid, "g", {"g": ["data"]}, user)
+        manuelle = await db_create_team_manual(conn, "socle")
+        fixe = await db_create_team_manual(conn, "fixe")
+    await _seed_membership(app, user, manuelle.id, "oidc")
+    await _seed_membership(app, user, fixe.id, "manual")
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, cid, "g", {"g": ["data", "socle", "fixe"]}, user)
+    assert await _memberships(app, user) == [("data", "oidc"), ("fixe", "manual")]

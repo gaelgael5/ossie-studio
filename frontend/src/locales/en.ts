@@ -2343,7 +2343,7 @@ export const en = {
     loginRoutingSaved: 'Saved.',
     teamClaimLabel: 'Team claim path (e.g. department, groups)',
     teamClaimRulesHint:
-      'A person belongs to a single team: if the claim carries several values, the first one wins. An unknown value creates the team (OIDC origin). Missing claim: the current team is kept. A team pinned by hand is not replaced.',
+      'Each claim value puts the person in a team of this connector; an unknown value creates the team (OIDC origin). A value that names a team created by hand, or one from another connector, is ignored: add people to it by hand. Missing claim: current teams are kept. A membership added by hand is never removed.',
     teamsFromConnector: 'Teams from this connector:',
     teamsFromConnectorNone: 'none yet',
 
