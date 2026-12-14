@@ -22,11 +22,11 @@ function obj(type: string, key: string, name: string): CartoTreeTag {
 const rel = (key: string, label = key) => ({ ...obj('supporte', key, key), label })
 
 const MATRIX: CartoMatrixData = {
-  groupes: [obj('etape', 'E2', 'Collecte'), obj('etape', 'E1', 'Conception')],
+  groupes: [obj('etape', 'E2', 'Caisse'), obj('etape', 'E1', 'Catalogue')],
   lignes: [
-    { ...obj('etape', 'S3', 'Tournées'), groupe: 0 },
-    { ...obj('etape', 'S2', 'Analyse'), groupe: 1 },
-    { ...obj('etape', 'S1', 'Mesure'), groupe: 1 },
+    { ...obj('etape', 'S3', 'Tickets'), groupe: 0 },
+    { ...obj('etape', 'S2', 'Assortiment'), groupe: 1 },
+    { ...obj('etape', 'S1', 'Mise en rayon'), groupe: 1 },
   ],
   colonnes: [obj('application', 'CRM', 'CRM'), obj('application', 'PAIE', 'Paie'), obj('application', 'ERP', 'ERP')],
   cases: [
@@ -41,7 +41,7 @@ const MATRIX: CartoMatrixData = {
 const VIEW: CartoView = { format: 'matrice', titre: 'Couverture applicative', mode: 'couverture', matrice: MATRIX }
 
 function show(view: CartoView = VIEW) {
-  const detail = { key: 'OOH', vues: [view] } as unknown as CartoObjectDetail
+  const detail = { key: 'VEL', vues: [view] } as unknown as CartoObjectDetail
   return render(
     <MemoryRouter>
       <ObjectViews detail={detail} />
@@ -57,15 +57,15 @@ describe('Vue « Matrice », mode Couverture (ticket a6024b5f)', () => {
     const zone = screen.getByRole('region', { name: 'Couverture applicative' })
     const table = within(zone).getByRole('table')
     const groups = within(table).getAllByRole('rowheader').filter((th) => th.getAttribute('scope') === 'rowgroup')
-    expect(groups.map((g) => g.textContent)).toEqual(['Collecte', 'Conception'])
+    expect(groups.map((g) => g.textContent)).toEqual(['Caisse', 'Catalogue'])
     const rows = within(table).getAllByRole('rowheader').filter((th) => th.getAttribute('scope') === 'row')
-    expect(rows.map((r) => r.textContent)).toEqual(['Tournées', 'Analyse', 'Mesure'])
+    expect(rows.map((r) => r.textContent)).toEqual(['Tickets', 'Assortiment', 'Mise en rayon'])
     expect(within(table).getAllByRole('columnheader').slice(1).map((c) => c.textContent)).toEqual(['CRM', 'Paie', 'ERP'])
-    const one = screen.getByRole('button', { name: 'Tournées → CRM : 1 relation' })
+    const one = screen.getByRole('button', { name: 'Tickets → CRM : 1 relation' })
     expect(one).toHaveTextContent('1')
     expect(one).toHaveStyle({ background: MATRIX_TIERS[0].background })
-    expect(screen.getByRole('button', { name: 'Mesure → Paie : 2 relations' })).toHaveStyle({ background: MATRIX_TIERS[1].background })
-    expect(screen.getByRole('button', { name: 'Mesure → ERP : 4 relations' })).toHaveStyle({ background: MATRIX_TIERS[2].background })
+    expect(screen.getByRole('button', { name: 'Mise en rayon → Paie : 2 relations' })).toHaveStyle({ background: MATRIX_TIERS[1].background })
+    expect(screen.getByRole('button', { name: 'Mise en rayon → ERP : 4 relations' })).toHaveStyle({ background: MATRIX_TIERS[2].background })
     expect(table.querySelectorAll('td.carto-matrix-empty')).toHaveLength(5)
     expect(screen.getByRole('group', { name: 'Légende' })).toHaveTextContent('3 et +')
   })
@@ -77,11 +77,11 @@ describe('Vue « Matrice », mode Couverture (ticket a6024b5f)', () => {
   it('clic sur une case : les relations comptées ; clic sur l’une : son détail ; recliquer la case referme (critère 3)', async () => {
     show()
     const user = userEvent.setup()
-    const cell = screen.getByRole('button', { name: 'Mesure → Paie : 2 relations' })
+    const cell = screen.getByRole('button', { name: 'Mise en rayon → Paie : 2 relations' })
     await user.click(cell)
     const counted = screen.getByRole('region', { name: 'Relations comptées' })
     const items = within(counted).getAllByRole('button')
-    expect(items.map((b) => b.textContent)).toEqual(['Mesure → Paie · calcul', 'Mesure → Paie · contrôle'])
+    expect(items.map((b) => b.textContent)).toEqual(['Mise en rayon → Paie · calcul', 'Mise en rayon → Paie · contrôle'])
     await user.click(items[1])
     expect(await within(counted).findByTestId('markdown')).toHaveTextContent('Doc **P2**')
     expect(within(counted).getByRole('link', { name: /Ouvrir la fiche/ })).toHaveAttribute('href', '/cartographie/objets/supporte/P2')
@@ -94,15 +94,15 @@ describe('Vue « Matrice », mode Couverture (ticket a6024b5f)', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Paie' }))
     expect(await screen.findByRole('region', { name: /Paie/ })).toHaveTextContent('Doc **Paie**')
-    await user.click(screen.getByRole('button', { name: 'Conception' }))
-    expect(screen.getByRole('region', { name: /Conception/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Catalogue' }))
+    expect(screen.getByRole('region', { name: /Catalogue/ })).toBeInTheDocument()
   })
 
   it('survol d’une case : sa ligne et sa colonne sont mises en évidence', async () => {
     show()
     const user = userEvent.setup()
-    await user.hover(screen.getByRole('button', { name: 'Mesure → Paie : 2 relations' }))
-    expect(screen.getByRole('rowheader', { name: 'Mesure' }).closest('tr')).toHaveClass('carto-matrix-hl')
+    await user.hover(screen.getByRole('button', { name: 'Mise en rayon → Paie : 2 relations' }))
+    expect(screen.getByRole('rowheader', { name: 'Mise en rayon' }).closest('tr')).toHaveClass('carto-matrix-hl')
     expect(screen.getByRole('columnheader', { name: 'Paie' })).toHaveClass('carto-matrix-hl')
     expect(screen.getByRole('columnheader', { name: 'CRM' })).not.toHaveClass('carto-matrix-hl')
   })
@@ -264,9 +264,9 @@ describe('Vue « Matrice », présence seule (ticket eebf3bda)', () => {
   it('les cases 1, 2 et 4 affichent toutes ✓ sur un fond identique ; le nom accessible garde le nombre (critère 1)', () => {
     show({ ...VIEW, presence_seule: true })
     const cells = [
-      screen.getByRole('button', { name: 'Tournées → CRM : 1 relation' }),
-      screen.getByRole('button', { name: 'Mesure → Paie : 2 relations' }),
-      screen.getByRole('button', { name: 'Mesure → ERP : 4 relations' }),
+      screen.getByRole('button', { name: 'Tickets → CRM : 1 relation' }),
+      screen.getByRole('button', { name: 'Mise en rayon → Paie : 2 relations' }),
+      screen.getByRole('button', { name: 'Mise en rayon → ERP : 4 relations' }),
     ]
     for (const cell of cells) {
       expect(cell).toHaveTextContent('✓')
@@ -279,11 +279,11 @@ describe('Vue « Matrice », présence seule (ticket eebf3bda)', () => {
   it('clic sur une case ✓ : la liste des relations (critère 2) ; option absente : les nombres (critère 3)', async () => {
     const { unmount } = show({ ...VIEW, presence_seule: true })
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Mesure → Paie : 2 relations' }))
+    await user.click(screen.getByRole('button', { name: 'Mise en rayon → Paie : 2 relations' }))
     expect(within(screen.getByRole('region', { name: 'Relations comptées' })).getAllByRole('button')).toHaveLength(2)
     unmount()
     show()
-    expect(screen.getByRole('button', { name: 'Mesure → Paie : 2 relations' })).toHaveTextContent('2')
+    expect(screen.getByRole('button', { name: 'Mise en rayon → Paie : 2 relations' })).toHaveTextContent('2')
   })
 
   it('réglage : la case « Présence seule » ajoute la clé, décochée la retire', async () => {

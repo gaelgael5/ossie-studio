@@ -80,7 +80,7 @@ describe('Description d’un contrat', () => {
   })
 
   it('une description s’affiche en Markdown ; « Annuler » n’écrit rien', async () => {
-    const puts = setup('## Pour qui\n\nLa logistique.')
+    const puts = setup('## Pour qui\n\nLe catalogue.')
     const user = userEvent.setup()
     expect(await screen.findByLabelText('lecture Description')).toHaveTextContent('Pour qui')
     await user.click(screen.getByRole('button', { name: 'Modifier la description' }))

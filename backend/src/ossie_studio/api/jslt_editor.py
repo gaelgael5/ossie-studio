@@ -1,5 +1,4 @@
-"""Catalogue des fonctions JSLT, pour l'auto-complétion de l'éditeur de template
-(repris de Miles, `portail/backend/src/miles/transform/api_editor.py`).
+"""Catalogue des fonctions JSLT, pour l'auto-complétion de l'éditeur de template.
 
 Le composant `<jslt-editor>` va chercher ce catalogue à l'URL qu'on lui donne. Il vient
 d'`urban-json` lui-même : les fonctions proposées à la saisie sont celles que la

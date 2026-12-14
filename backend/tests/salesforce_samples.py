@@ -829,12 +829,12 @@ OBJECTS = "force-app/main/default/objects"
 
 # Second dossier de paquets du dépôt d'essai (ticket ebc1ff75) : un objet personnalisé
 # de plus, un champ ajouté à un autre objet standard, un second jeu de valeurs global.
-LOGISTICS = "packages/logistique/main/default"
+PAIEMENTS = "packages/paiements/main/default"
 
 SFDX_REPO: dict[str, bytes] = {
     "sfdx-project.json": (
         b'{"packageDirectories": [{"path": "force-app", "default": true},'
-        b' {"path": "packages/logistique"}], "sourceApiVersion": "68.0"}\n'
+        b' {"path": "packages/paiements"}], "sourceApiVersion": "68.0"}\n'
     ),
     f"{OBJECTS}/Facture__c/Facture__c.object-meta.xml": _xml(
         "CustomObject",
@@ -1134,35 +1134,35 @@ SFDX_REPO: dict[str, bytes] = {
     <sorted>false</sorted>
 """,
     ),
-    f"{LOGISTICS}/objects/Livraison__c/Livraison__c.object-meta.xml": _xml(
+    f"{PAIEMENTS}/objects/Paiement__c/Paiement__c.object-meta.xml": _xml(
         "CustomObject",
         """
     <deploymentStatus>Deployed</deploymentStatus>
-    <description>Livraison d'une facture à son client.</description>
-    <label>Livraison</label>
+    <description>Paiement d'une facture par son client.</description>
+    <label>Paiement</label>
     <nameField>
-        <label>Référence de livraison</label>
+        <label>Référence de paiement</label>
         <type>Text</type>
     </nameField>
-    <pluralLabel>Livraisons</pluralLabel>
+    <pluralLabel>Paiements</pluralLabel>
     <sharingModel>ReadWrite</sharingModel>
 """,
     ),
-    f"{LOGISTICS}/objects/Livraison__c/fields/Facture__c.field-meta.xml": _xml(
+    f"{PAIEMENTS}/objects/Paiement__c/fields/Facture__c.field-meta.xml": _xml(
         "CustomField",
         """
     <fullName>Facture__c</fullName>
     <deleteConstraint>SetNull</deleteConstraint>
-    <description>Facture livrée.</description>
+    <description>Facture réglée par ce paiement.</description>
     <label>Facture</label>
     <referenceTo>Facture__c</referenceTo>
-    <relationshipLabel>Livraisons</relationshipLabel>
-    <relationshipName>Livraisons</relationshipName>
+    <relationshipLabel>Paiements</relationshipLabel>
+    <relationshipName>Paiements</relationshipName>
     <required>false</required>
     <type>Lookup</type>
 """,
     ),
-    f"{LOGISTICS}/objects/Livraison__c/fields/Date_prevue__c.field-meta.xml": _xml(
+    f"{PAIEMENTS}/objects/Paiement__c/fields/Date_prevue__c.field-meta.xml": _xml(
         "CustomField",
         """
     <fullName>Date_prevue__c</fullName>
@@ -1172,7 +1172,7 @@ SFDX_REPO: dict[str, bytes] = {
     <type>Date</type>
 """,
     ),
-    f"{LOGISTICS}/objects/Livraison__c/fields/Zone__c.field-meta.xml": _xml(
+    f"{PAIEMENTS}/objects/Paiement__c/fields/Zone__c.field-meta.xml": _xml(
         "CustomField",
         """
     <fullName>Zone__c</fullName>
@@ -1185,17 +1185,17 @@ SFDX_REPO: dict[str, bytes] = {
     </valueSet>
 """,
     ),
-    f"{LOGISTICS}/objects/Contact/fields/Livreur__c.field-meta.xml": _xml(
+    f"{PAIEMENTS}/objects/Contact/fields/Vendeur__c.field-meta.xml": _xml(
         "CustomField",
         """
-    <fullName>Livreur__c</fullName>
+    <fullName>Vendeur__c</fullName>
     <defaultValue>false</defaultValue>
-    <description>Ce contact reçoit les livraisons.</description>
-    <label>Livreur</label>
+    <description>Ce contact suit les ventes.</description>
+    <label>Vendeur</label>
     <type>Checkbox</type>
 """,
     ),
-    f"{LOGISTICS}/globalValueSets/Zones.globalValueSet-meta.xml": _xml(
+    f"{PAIEMENTS}/globalValueSets/Zones.globalValueSet-meta.xml": _xml(
         "GlobalValueSet",
         """
     <customValue>

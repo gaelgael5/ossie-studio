@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom'
 import type { ImportModelCiting } from '../apiClient'
 
 // Les modèles de la cartographie qui citent un objet que l'import va supprimer
-// (ticket c2639308). Gael (02/12/2026) : un import a supprimé ORD-0001, recréé sous
-// ORD-0001-1, et le modèle « [le modèle concerné] » est resté cassé sans que personne ne soit prévenu.
+// (ticket c2639308). Constat du 02/12/2026 : un import a supprimé VNT-0007, recréé sous
+// VNT-0007-1, et le modèle qui le citait est resté cassé sans que personne ne soit prévenu.
 // C'est un avertissement, affiché avant le bouton d'import : la présence dans un
 // modèle ne retient pas l'objet (décision du ticket 6d36073b), et l'import ne réécrit
 // jamais un modèle. La personne corrige le fichier ou la stratégie, ou répare les

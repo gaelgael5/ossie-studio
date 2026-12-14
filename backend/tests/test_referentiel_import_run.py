@@ -25,38 +25,38 @@ from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_referentiels_read import _key
 
 MODEL: dict[str, Any] = {
-    "title": "Délais",
+    "title": "Dégressifs",
     "type": "object",
-    "x-key": ["pays", "mode"],
-    "required": ["pays", "mode"],
+    "x-key": ["pays", "canal"],
+    "required": ["pays", "canal"],
     "properties": {
         "pays": {"type": "string"},
-        "mode": {"type": "string"},
-        "delai": {"type": "integer"},
+        "canal": {"type": "string"},
+        "reduction": {"type": "integer"},
     },
 }
 COUNTRIES = ["FR", "BE", "DE", "ES", "IT", "NL", "PT"]
-VALUES = [{"pays": p, "mode": "site", "delai": 1} for p in COUNTRIES]
-TEMPLATE = '{"pays": $.Pays, "mode": $.Mode, "delai": $.Delai#integer}\n'
+VALUES = [{"pays": p, "canal": "web", "reduction": 1} for p in COUNTRIES]
+TEMPLATE = '{"pays": $.Pays, "canal": $.Canal, "reduction": $.Reduction#integer}\n'
 
 
 def _csv(rows: list[tuple[str, str, str]]) -> bytes:
-    return ("Pays;Mode;Delai\n" + "".join(f"{p};{m};{d}\n" for p, m, d in rows)).encode()
+    return ("Pays;Canal;Reduction\n" + "".join(f"{p};{m};{d}\n" for p, m, d in rows)).encode()
 
 
 # Dix lignes : cinq inchangées, deux modifiées (FR, BE), trois nouvelles.
 TEN = _csv(
     [
-        ("FR", "site", "2"),
-        ("BE", "site", "4"),
-        ("DE", "site", "1"),
-        ("ES", "site", "1"),
-        ("IT", "site", "1"),
-        ("NL", "site", "1"),
-        ("PT", "site", "1"),
-        ("FR", "domicile", "3"),
-        ("BE", "domicile", "5"),
-        ("LU", "site", "2"),
+        ("FR", "web", "2"),
+        ("BE", "web", "4"),
+        ("DE", "web", "1"),
+        ("ES", "web", "1"),
+        ("IT", "web", "1"),
+        ("NL", "web", "1"),
+        ("PT", "web", "1"),
+        ("FR", "magasin", "3"),
+        ("BE", "magasin", "5"),
+        ("LU", "web", "2"),
     ]
 )
 
@@ -67,20 +67,20 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     forge_edit(
         api_space,
         {
-            model_path("delais"): dump_model(MODEL),
-            values_path("delais"): dump_values(MODEL, VALUES),
+            model_path("degressifs"): dump_model(MODEL),
+            values_path("degressifs"): dump_values(MODEL, VALUES),
         },
     )
     created = await api_space.client.post(
-        _url(api_space), json={"label": "Transporteur", "slug": "transporteur", "format": "csv"}
+        _url(api_space), json={"label": "Fournisseur", "slug": "fournisseur", "format": "csv"}
     )
     assert created.status_code == 201, created.text
     await api_space.client.put(
-        _url(api_space, "/transporteur/lecture"),
+        _url(api_space, "/fournisseur/lecture"),
         json={"separator": ";", "encoding": "utf-8", "header": True},
     )
     await api_space.client.put(
-        _url(api_space, "/transporteur/template"), json={"template": TEMPLATE}
+        _url(api_space, "/fournisseur/template"), json={"template": TEMPLATE}
     )
     return api_space
 
@@ -92,24 +92,24 @@ async def anonymous(app: FastAPI) -> AsyncIterator[AsyncClient]:
 
 
 def _url(space: ApiSpace, rest: str = "") -> str:
-    return f"{space.base}/referentiels/delais/imports{rest}"
+    return f"{space.base}/referentiels/degressifs/imports{rest}"
 
 
 async def _import(space: ApiSpace, content: bytes | None, name: str = "t.csv") -> Any:
     files = {"file": (name, content, "text/csv")} if content is not None else None
-    return await space.client.post(_url(space, "/transporteur/import"), files=files)
+    return await space.client.post(_url(space, "/fournisseur/import"), files=files)
 
 
 async def _strategy(space: ApiSpace, deletion: str) -> None:
     answer = await space.client.put(
-        _url(space, "/transporteur/suppression"), json={"deletion": deletion}
+        _url(space, "/fournisseur/suppression"), json={"deletion": deletion}
     )
     assert answer.status_code == 200, answer.text
     assert answer.json()["deletion"] == deletion
 
 
 async def _values(space: ApiSpace) -> list[dict[str, Any]]:
-    body = (await space.client.get(f"{space.base}/referentiels/delais/valeurs")).json()
+    body = (await space.client.get(f"{space.base}/referentiels/degressifs/valeurs")).json()
     values: list[dict[str, Any]] = body["values"]
     return values
 
@@ -135,16 +135,16 @@ async def test_fusion_ajoute_et_met_a_jour_le_reste_inchange(space: ApiSpace) ->
     assert body["revision"]
     assert body["deletion"] == "keep" and body["kept"] == 0
     assert body["file"] == "t.csv"
-    values = {(v["pays"], v["mode"]): v["delai"] for v in await _values(space)}
+    values = {(v["pays"], v["canal"]): v["reduction"] for v in await _values(space)}
     assert len(values) == 10
-    assert values[("FR", "site")] == 2
-    assert values[("BE", "domicile")] == 5
-    assert values[("DE", "site")] == 1
+    assert values[("FR", "web")] == 2
+    assert values[("BE", "magasin")] == 5
+    assert values[("DE", "web")] == 1
 
 
 async def test_sans_fichier_l_import_porte_sur_le_fichier_d_exemple(space: ApiSpace) -> None:
     await space.client.put(
-        _url(space, "/transporteur/exemple"), files={"file": ("e.csv", TEN, "text/csv")}
+        _url(space, "/fournisseur/exemple"), files={"file": ("e.csv", TEN, "text/csv")}
     )
     body = (await _import(space, None)).json()
     # Le nom d'origine du fichier d'exemple, pas son nom de rangement (bug 41550d7b).
@@ -157,39 +157,39 @@ async def test_sans_fichier_l_import_porte_sur_le_fichier_d_exemple(space: ApiSp
 
 async def test_supprimer_tous_les_absents_donne_exactement_le_fichier(space: ApiSpace) -> None:
     """« On supprime tous les éléments absents » : ce que faisait le remplacement."""
-    two = _csv([("FR", "site", "9"), ("LU", "site", "2")])
+    two = _csv([("FR", "web", "9"), ("LU", "web", "2")])
     await space.client.put(
-        _url(space, "/transporteur/exemple"), files={"file": ("e.csv", two, "text/csv")}
+        _url(space, "/fournisseur/exemple"), files={"file": ("e.csv", two, "text/csv")}
     )
     # « On garde » (par défaut) : l'essai liste les absents gardés, rien n'est supprimé.
     kept = (
-        await space.client.post(_url(space, "/transporteur/essai"), json={"template": TEMPLATE})
+        await space.client.post(_url(space, "/fournisseur/essai"), json={"template": TEMPLATE})
     ).json()
     assert (kept["deleted"], kept["kept"]) == (0, 6)
     # L'essai suit la stratégie demandée, puis celle enregistrée.
     asked = await space.client.post(
-        _url(space, "/transporteur/essai"), json={"template": TEMPLATE, "deletion": "all"}
+        _url(space, "/fournisseur/essai"), json={"template": TEMPLATE, "deletion": "all"}
     )
     assert asked.json()["deleted"] == 6
     await _strategy(space, "all")
-    trial = await space.client.post(_url(space, "/transporteur/essai"), json={"template": TEMPLATE})
+    trial = await space.client.post(_url(space, "/fournisseur/essai"), json={"template": TEMPLATE})
     assert trial.json()["deleted"] == 6
     body = (await _import(space, two)).json()
     assert (body["new"], body["modified"], body["deleted"]) == (1, 1, 6)
     assert {d["kind"] for d in body["differences"]} == {"new", "modified", "deleted"}
     assert await _values(space) == [
-        {"delai": 9, "mode": "site", "pays": "FR"},
-        {"delai": 2, "mode": "site", "pays": "LU"},
+        {"reduction": 9, "canal": "web", "pays": "FR"},
+        {"reduction": 2, "canal": "web", "pays": "LU"},
     ]
 
 
 async def test_supprimer_ce_que_cet_import_a_cree(space: ApiSpace) -> None:
     """« On supprime les éléments absents que cet import a créés » : seul ce qui vient
     de cet import part ; ce qui existait, ou vient d'un autre import, reste."""
-    base = [("FR", "site", "1"), ("BE", "site", "1"), ("DE", "site", "1"), ("ES", "site", "1")]
-    rest = [("IT", "site", "1"), ("NL", "site", "1"), ("PT", "site", "1")]
+    base = [("FR", "web", "1"), ("BE", "web", "1"), ("DE", "web", "1"), ("ES", "web", "1")]
+    rest = [("IT", "web", "1"), ("NL", "web", "1"), ("PT", "web", "1")]
     await _strategy(space, "created")
-    first = (await _import(space, _csv([*base, *rest, ("LU", "site", "2")]))).json()
+    first = (await _import(space, _csv([*base, *rest, ("LU", "web", "2")]))).json()
     assert first["new"] == 1
     # Un autre import (B) crée MC.
     other = _url(space, "/autre")
@@ -201,13 +201,13 @@ async def test_supprimer_ce_que_cet_import_a_cree(space: ApiSpace) -> None:
         f"{other}/lecture", json={"separator": ";", "encoding": "utf-8", "header": True}
     )
     await space.client.put(f"{other}/template", json={"template": TEMPLATE})
-    files = {"file": ("b.csv", _csv([("MC", "site", "3")]), "text/csv")}
+    files = {"file": ("b.csv", _csv([("MC", "web", "3")]), "text/csv")}
     assert (await space.client.post(f"{other}/import", files=files)).status_code == 200
     # Le fichier suivant de A n'a ni LU (créé par A), ni MC (créé par B), ni PT (d'avant).
-    body = (await _import(space, _csv([*base, ("IT", "site", "1"), ("NL", "site", "1")]))).json()
+    body = (await _import(space, _csv([*base, ("IT", "web", "1"), ("NL", "web", "1")]))).json()
     assert body["deleted"] == 1
     reasons = {d["key"]: d.get("reason") for d in body["differences"] if d["kind"] != "new"}
-    assert reasons == {"LU+site": None, "MC+site": "not_created", "PT+site": "not_created"}
+    assert reasons == {"LU+web": None, "MC+web": "not_created", "PT+web": "not_created"}
     pays = {v["pays"] for v in await _values(space)}
     assert "LU" not in pays and {"MC", "PT"} <= pays
     # LU n'existe plus : il sort de la provenance de A (le fichier disparaît).
@@ -221,14 +221,14 @@ async def test_supprimer_ce_que_cet_import_a_cree(space: ApiSpace) -> None:
 async def test_les_lignes_correctes_s_importent_et_les_erreurs_sont_donnees(
     app: FastAPI, space: ApiSpace
 ) -> None:
-    bad = _csv([("LU", "site", "2"), ("FR", "site", "x"), ("LU", "site", "3")])
+    bad = _csv([("LU", "web", "2"), ("FR", "web", "x"), ("LU", "web", "3")])
     answer = await _import(space, bad)
     assert answer.status_code == 200, answer.text
     report = answer.json()
     assert (report["partial"], report["errors"], report["new"]) == (True, 2, 1)
     wheres = {(e["where"], e["code"]) for e in report["error_details"]}
     assert ("ligne 3", "template_conversion") in wheres
-    # La clé LU+site deux fois dans le fichier (même code et message que par MCP).
+    # La clé LU+web deux fois dans le fichier (même code et message que par MCP).
     assert any(
         e["code"] == "values_invalid" and "est déjà présente" in e["message"]
         for e in report["error_details"]
@@ -236,13 +236,13 @@ async def test_les_lignes_correctes_s_importent_et_les_erreurs_sont_donnees(
     # LU (ligne 2) écrit ; FR inchangé (sa ligne est en erreur) ; le doublon écarté.
     values = await _values(space)
     assert len(values) == len(VALUES) + 1
-    assert {v["pays"]: v["delai"] for v in values}["LU"] == 2
+    assert {v["pays"]: v["reduction"] for v in values}["LU"] == 2
     [row] = await _journal(app)
     assert row["detail"]["outcome"] == "imported"
 
 
 async def test_aucune_ligne_valide_refuse(app: FastAPI, space: ApiSpace) -> None:
-    refused = await _import(space, _csv([("FR", "site", "x"), ("BE", "site", "y")]))
+    refused = await _import(space, _csv([("FR", "web", "x"), ("BE", "web", "y")]))
     assert refused.status_code == 422
     assert refused.json()["error"] == "import_refused"
     assert len(await _values(space)) == len(VALUES)
@@ -251,7 +251,7 @@ async def test_aucune_ligne_valide_refuse(app: FastAPI, space: ApiSpace) -> None
 
 
 async def test_fichier_vide_refuse(space: ApiSpace) -> None:
-    empty = await _import(space, b"Pays;Mode;Delai\n")
+    empty = await _import(space, b"Pays;Canal;Reduction\n")
     assert empty.status_code == 400
     assert empty.json()["error"] == "import_file_empty"
 
@@ -277,11 +277,11 @@ async def test_web_api_json_meme_resultat(space: ApiSpace) -> None:
     assert created.status_code == 201
     await space.client.put(
         _url(space, "/api/template"),
-        json={"template": '{"pays": $.code.pays, "mode": $.code.mode, "delai": $.jours}\n'},
+        json={"template": '{"pays": $.code.pays, "canal": $.code.canal, "reduction": $.taux}\n'},
     )
     data = [
-        {"code": {"pays": "FR", "mode": "site"}, "jours": 2},
-        {"code": {"pays": "LU", "mode": "site"}, "jours": 4},
+        {"code": {"pays": "FR", "canal": "web"}, "taux": 2},
+        {"code": {"pays": "LU", "canal": "web"}, "taux": 4},
     ]
     done = await space.client.post(
         _url(space, "/api/import"),
@@ -293,7 +293,7 @@ async def test_web_api_json_meme_resultat(space: ApiSpace) -> None:
 
 async def test_sans_authentification_refus(space: ApiSpace, anonymous: AsyncClient) -> None:
     refused = await anonymous.post(
-        _url(space, "/transporteur/import"), files={"file": ("t.csv", TEN, "text/csv")}
+        _url(space, "/fournisseur/import"), files={"file": ("t.csv", TEN, "text/csv")}
     )
     assert refused.status_code == 401
 
@@ -310,7 +310,7 @@ async def test_une_cle_d_api_ne_peut_pas_importer(
         ["list_documents", "read_document", "read_schema"],
     )
     refused = await anonymous.post(
-        _url(space, "/transporteur/import"),
+        _url(space, "/fournisseur/import"),
         files={"file": ("t.csv", TEN, "text/csv")},
         headers={"Authorization": f"Bearer {key}"},
     )
@@ -325,7 +325,7 @@ async def test_import_ou_referentiel_inconnu_404(space: ApiSpace) -> None:
     assert missing.status_code == 404
     assert missing.json()["error"] == "import_not_found"
     other = await space.client.post(
-        f"{space.base}/referentiels/absent/imports/transporteur/import",
+        f"{space.base}/referentiels/absent/imports/fournisseur/import",
         files={"file": ("t.csv", TEN, "text/csv")},
     )
     assert other.status_code == 404
@@ -341,17 +341,17 @@ async def test_racine_en_lecture_seule(app: FastAPI, space: ApiSpace) -> None:
         )
     url = (
         f"/api/spaces/{space.space_id}/branches/{root.id}"
-        "/referentiels/delais/imports/transporteur/import"
+        "/referentiels/degressifs/imports/fournisseur/import"
     )
     forge_edit(
         space,
         {
-            model_path("delais"): dump_model(MODEL),
-            values_path("delais"): dump_values(MODEL, VALUES),
-            "referentiels/delais/imports/transporteur.yaml": (
-                "label: Transporteur\nformat: csv\nseparator: ';'\n"
+            model_path("degressifs"): dump_model(MODEL),
+            values_path("degressifs"): dump_values(MODEL, VALUES),
+            "referentiels/degressifs/imports/fournisseur.yaml": (
+                "label: Fournisseur\nformat: csv\nseparator: ';'\n"
             ),
-            "referentiels/delais/imports/transporteur.jslt": TEMPLATE,
+            "referentiels/degressifs/imports/fournisseur.jslt": TEMPLATE,
         },
         ref="main",
     )
@@ -366,15 +366,15 @@ async def test_racine_en_lecture_seule(app: FastAPI, space: ApiSpace) -> None:
 async def test_journal_et_date_du_dernier_import(app: FastAPI, space: ApiSpace) -> None:
     before = (await space.client.get(_url(space))).json()["imports"][0]
     assert before["last_import"] is None
-    await _import(space, TEN, name="transporteur-novembre.csv")
-    await _import(space, TEN, name="transporteur-novembre.csv")
+    await _import(space, TEN, name="fournisseur-novembre.csv")
+    await _import(space, TEN, name="fournisseur-novembre.csv")
     first, second = await _journal(app)
     assert first["actor_label"].endswith(">") or "@" in first["actor_label"]
-    assert first["object_label"] == f"delais{SEPARATOR}transporteur"
+    assert first["object_label"] == f"degressifs{SEPARATOR}fournisseur"
     assert first["detail"] == {
         "outcome": "imported",
         "deletion": "keep",
-        "file": "transporteur-novembre.csv",
+        "file": "fournisseur-novembre.csv",
         "lines": 10,
         "new": 3,
         "modified": 2,
@@ -391,7 +391,7 @@ async def test_journal_et_date_du_dernier_import(app: FastAPI, space: ApiSpace) 
     listing = (await space.client.get(_url(space))).json()["imports"][0]
     assert listing["last_import"]
     assert listing["last_import_by"] == first["actor_label"]
-    detail = (await space.client.get(_url(space, "/transporteur"))).json()
+    detail = (await space.client.get(_url(space, "/fournisseur"))).json()
     assert detail["last_import"] == listing["last_import"]
     history = (await space.client.get("/api/audit", params={"type": "referentiel_import"})).json()
     assert len(history["events"]) == 2
@@ -403,10 +403,10 @@ async def test_journal_et_date_du_dernier_import(app: FastAPI, space: ApiSpace) 
 async def test_exemple_en_attente_lu_sans_etre_enregistre(space: ApiSpace) -> None:
     """Un fichier choisi mais pas enregistré : réglages devinés, aperçu, essai (avec
     la stratégie en attente) le lisent ; l'import enregistré n'a pas changé."""
-    pending = b"Pays,Mode,Delai\nLU,site,2\nMC,site,4\n"
-    before = (await space.client.get(_url(space, "/transporteur"))).json()
+    pending = b"Pays,Canal,Reduction\nLU,web,2\nMC,web,4\n"
+    before = (await space.client.get(_url(space, "/fournisseur"))).json()
     detected = await space.client.post(
-        _url(space, "/transporteur/exemple/detection"),
+        _url(space, "/fournisseur/exemple/detection"),
         files={"file": ("n.csv", pending, "text/csv")},
     )
     assert detected.status_code == 200, detected.text
@@ -414,21 +414,21 @@ async def test_exemple_en_attente_lu_sans_etre_enregistre(space: ApiSpace) -> No
     assert (reading["separator"], reading["encoding"]) == (",", "utf-8")
     encoded = base64.b64encode(pending).decode()
     preview = await space.client.post(
-        _url(space, "/transporteur/apercu"), json={**reading, "example": encoded}
+        _url(space, "/fournisseur/apercu"), json={**reading, "example": encoded}
     )
     assert preview.status_code == 200, preview.text
     assert preview.json()["count"] == 2
     trial = await space.client.post(
-        _url(space, "/transporteur/essai"),
+        _url(space, "/fournisseur/essai"),
         json={"template": TEMPLATE, "deletion": "all", "example": encoded, "reading": reading},
     )
     assert trial.status_code == 200, trial.text
     assert (trial.json()["new"], trial.json()["deleted"]) == (2, len(VALUES))
-    after = (await space.client.get(_url(space, "/transporteur"))).json()
+    after = (await space.client.get(_url(space, "/fournisseur"))).json()
     assert (after["example_size"], after["deletion"], after["separator"]) == (
         before["example_size"],
         before["deletion"],
         before["separator"],
     )
-    bad = await space.client.post(_url(space, "/transporteur/apercu"), json={"example": "!!"})
+    bad = await space.client.post(_url(space, "/fournisseur/apercu"), json={"example": "!!"})
     assert (bad.status_code, bad.json()["error"]) == (400, "import_example_invalid")

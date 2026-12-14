@@ -99,7 +99,7 @@ describe('contrôle déduit du schéma', () => {
   })
 
   it('lit les chemins de champ du serveur', () => {
-    expect(sheetPath('paliers[2] › delai_jours')).toBe('paliers.2.delai_jours')
+    expect(sheetPath('paliers[2] › reduction_pct')).toBe('paliers.2.reduction_pct')
     expect(sheetPath('criticite')).toBe('criticite')
   })
 })

@@ -39,7 +39,7 @@ def _object(type_slug: str, key: str, name: str, extra: str = "") -> tuple[str, 
 
 
 def _link(target: str, order: int) -> str:
-    return f"source: chaine/OOH\ncible: etape/{target}\nproprietes:\n  ordre: {order}\n"
+    return f"source: chaine/VEL\ncible: etape/{target}\nproprietes:\n  ordre: {order}\n"
 
 
 # Une chaîne de valeur « se compose de » ses étapes, rangées par `ordre`.
@@ -56,20 +56,20 @@ FILES: dict[str, str] = dict(
             "title: Compose\nx-archimate: Composition\ntype: object\n"
             "properties:\n  ordre:\n    type: integer\n    title: Ordre\n",
         ),
-        _object("chaine", "OOH", "Hors domicile"),
-        _object("etape", "E1", "Conception"),
-        _object("etape", "E2", "Collecte"),
+        _object("chaine", "VEL", "Vente en ligne"),
+        _object("etape", "E1", "Catalogue"),
+        _object("etape", "E2", "Caisse"),
         _object(
             "compose",
             "C2",
-            "Collecte",
-            "source: chaine/OOH\ncible: etape/E2\nproprietes:\n  ordre: 2\n",
+            "Caisse",
+            "source: chaine/VEL\ncible: etape/E2\nproprietes:\n  ordre: 2\n",
         ),
         _object(
             "compose",
             "C1",
-            "Conception",
-            "source: chaine/OOH\ncible: etape/E1\nproprietes:\n  ordre: 1\n",
+            "Catalogue",
+            "source: chaine/VEL\ncible: etape/E1\nproprietes:\n  ordre: 1\n",
         ),
     ]
 )
@@ -249,7 +249,7 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     ]
     assert saved.json()["presentations"] == expected
     assert (await api_space.client.get(f"{base}/types/chaine")).json()["presentations"] == expected
-    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    detail = (await api_space.client.get(f"{base}/objets/chaine/VEL")).json()
     assert detail["presentations"] == [{**expected[0], "relation_title": "Compose"}]
     orders = {s["other"]["key"]: s["properties"]["ordre"] for s in detail["relations"]["outgoing"]}
     assert orders == {"E1": 1, "E2": 2}
@@ -267,7 +267,7 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     )
     assert table.status_code == 200, table.text
     assert table.json()["presentations"][0]["colonnes"] == columns
-    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    detail = (await api_space.client.get(f"{base}/objets/chaine/VEL")).json()
     assert detail["presentations"][0]["column_titles"] == ["Ordre", "sortValue"]
     # Un arbre (ticket 1b8195c5) arrive avec la fiche, construit par le serveur.
     tree = await api_space.client.put(
@@ -275,8 +275,8 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
         json={"presentations": [{"format": "arbre", "relation": "compose", "profondeur": 2}]},
     )
     assert tree.json()["presentations"][0]["profondeur"] == 2
-    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
-    # Sans ordre réglé : par nom (Collecte, Conception).
+    detail = (await api_space.client.get(f"{base}/objets/chaine/VEL")).json()
+    # Sans ordre réglé : par nom (Caisse, Catalogue).
     assert [n["key"] for n in detail["presentations"][0]["arbre"]["noeuds"]] == ["E2", "E1"]
     # Étiquettes (ticket 1fb8fac3) : le titre de leur relation arrive avec la fiche.
     labelled = {
@@ -288,7 +288,7 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
         f"{base}/types/chaine/presentations", json={"presentations": [labelled]}
     )
     assert saved_labels.status_code == 200, saved_labels.text
-    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    detail = (await api_space.client.get(f"{base}/objets/chaine/VEL")).json()
     assert detail["presentations"][0]["tree_label_titles"] == ["Compose"]
     # Le titre du bloc (ticket 99ea4fc6), sans les espaces autour, arrive avec la fiche.
     titled = await api_space.client.put(
@@ -298,7 +298,7 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
         },
     )
     assert titled.json()["presentations"][0]["titre"] == "Étapes"
-    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    detail = (await api_space.client.get(f"{base}/objets/chaine/VEL")).json()
     assert detail["presentations"][0]["titre"] == "Étapes"
     assert detail["presentations"][0]["relation_title"] == "Compose"
     refused = await api_space.client.put(
@@ -321,17 +321,17 @@ def _compose(key: str, source: str, target: str, order: int | None = None) -> tu
     return _object("compose", key, key, extra)
 
 
-# La chaîne OOH se compose de E1 et E2 ; E1 de trois sous-étapes (rangées par `ordre`),
+# La chaîne VEL se compose de E1 et E2 ; E1 de trois sous-étapes (rangées par `ordre`),
 # E2 d'une sous-étape S4, qui compose à son tour E2 (boucle) ; X est une chaîne, pas une
 # étape (filtre `objets`).
 TREE_FILES: dict[str, str] = {
     **FILES,
     **dict(
         [
-            _object("etape", "S1", "Mesure"),
-            _object("etape", "S2", "Analyse"),
-            _object("etape", "S3", "Pilotage"),
-            _object("etape", "S4", "Retour"),
+            _object("etape", "S1", "Mise en rayon"),
+            _object("etape", "S2", "Assortiment"),
+            _object("etape", "S3", "Photos"),
+            _object("etape", "S4", "Remboursement"),
             _object("chaine", "X", "Autre chaîne"),
             _compose("C11", "etape/E1", "etape/S1", 3),
             _compose("C12", "etape/E1", "etape/S2", 1),
@@ -339,7 +339,7 @@ TREE_FILES: dict[str, str] = {
             _compose("C21", "etape/E2", "etape/S4"),
             _compose("C22", "etape/S4", "etape/E2"),
             _compose("C23", "etape/E2", "chaine/X"),
-            # Étiquettes (ticket 1fb8fac3) : des applications supportent l'analyse (S2).
+            # Étiquettes (ticket 1fb8fac3) : des applications supportent l'assortiment (S2).
             _type("application", "title: Application\nx-archimate: ApplicationComponent\n"),
             _type("supporte", "title: Supporte\nx-archimate: Serving\n"),
             *[_object("application", f"A{i}", f"Appli {chr(72 - i)}") for i in range(1, 8)],
@@ -370,11 +370,11 @@ def _names(nodes: list[dict[str, Any]]) -> list[str]:
 def test_arbre_niveaux_ordre_et_boucle(tree_space: Any) -> None:
     """Critères 1, 4 et 5 : la même relation suivie de niveau en niveau, rangée par
     `ordre` à chaque niveau ; un objet déjà présent plus haut est marqué, sans enfants."""
-    tree = build_tree(tree_space, "chaine/OOH", Presentation("arbre", "compose", order="ordre"))
+    tree = build_tree(tree_space, "chaine/VEL", Presentation("arbre", "compose", order="ordre"))
     assert tree["tronque"] is False
     level1 = tree["noeuds"]
-    assert _names(level1) == ["Conception", "Collecte"]
-    assert _names(level1[0]["enfants"]) == ["Analyse", "Pilotage", "Mesure"]
+    assert _names(level1) == ["Catalogue", "Caisse"]
+    assert _names(level1[0]["enfants"]) == ["Assortiment", "Photos", "Mise en rayon"]
     first = level1[0]["enfants"][0]
     assert (first["ref"], first["type_title"], first["deja_present"]) == (
         "etape/S2",
@@ -382,23 +382,23 @@ def test_arbre_niveaux_ordre_et_boucle(tree_space: Any) -> None:
         False,
     )
     # Sans valeur d'ordre : par nom.
-    autre, retour = level1[1]["enfants"]
-    assert (autre["name"], retour["name"]) == ("Autre chaîne", "Retour")
+    autre, remboursement = level1[1]["enfants"]
+    assert (autre["name"], remboursement["name"]) == ("Autre chaîne", "Remboursement")
     # S4 compose E2, déjà présent plus haut : marqué, pas déplié (pas de boucle).
-    [back] = retour["enfants"]
+    [back] = remboursement["enfants"]
     assert (back["ref"], back["deja_present"], back["enfants"]) == ("etape/E2", True, [])
 
 
 def test_arbre_profondeur_filtre_et_troncature(tree_space: Any) -> None:
     """Critères 3 et 5, troncature : profondeur 1, filtre à chaque niveau, 500 au plus."""
-    flat = build_tree(tree_space, "chaine/OOH", Presentation("arbre", "compose", depth=1))
+    flat = build_tree(tree_space, "chaine/VEL", Presentation("arbre", "compose", depth=1))
     assert all(n["enfants"] == [] for n in flat["noeuds"])
     only_steps = build_tree(
-        tree_space, "chaine/OOH", Presentation("arbre", "compose", objects=("etape",))
+        tree_space, "chaine/VEL", Presentation("arbre", "compose", objects=("etape",))
     )
-    # Par nom : Collecte (E2) d'abord ; « Autre chaîne » (une chaîne) est filtrée.
-    assert _names(only_steps["noeuds"][0]["enfants"]) == ["Retour"]
-    cut = build_tree(tree_space, "chaine/OOH", Presentation("arbre", "compose"), max_nodes=3)
+    # Par nom : Caisse (E2) d'abord ; « Autre chaîne » (une chaîne) est filtrée.
+    assert _names(only_steps["noeuds"][0]["enfants"]) == ["Remboursement"]
+    cut = build_tree(tree_space, "chaine/VEL", Presentation("arbre", "compose"), max_nodes=3)
     assert cut["tronque"] is True
     assert len(cut["noeuds"]) + sum(len(n["enfants"]) for n in cut["noeuds"]) == 3
 
@@ -427,16 +427,16 @@ def test_arbre_etiquettes(tree_space: Any) -> None:
     relation d'étiquettes (ici les applications qui le supportent), rangés par nom."""
     supports = TreeLabel("supporte", "entrantes", ("application",))
     tree = build_tree(
-        tree_space, "chaine/OOH", Presentation("arbre", "compose", tree_labels=(supports,))
+        tree_space, "chaine/VEL", Presentation("arbre", "compose", tree_labels=(supports,))
     )
-    conception = tree["noeuds"][1]
-    analyse = next(n for n in conception["enfants"] if n["key"] == "S2")
-    [apps] = analyse["etiquettes"]
+    catalogue = tree["noeuds"][1]
+    assortiment = next(n for n in catalogue["enfants"] if n["key"] == "S2")
+    [apps] = assortiment["etiquettes"]
     assert [a["name"] for a in apps] == [f"Appli {c}" for c in "ABCDEFG"]
     assert (apps[0]["ref"], apps[0]["type_title"]) == ("application/A7", "Application")
-    assert conception["etiquettes"] == [[]]
+    assert catalogue["etiquettes"] == [[]]
     # Sans étiquettes réglées : pas de clé (comportement de 1b8195c5).
-    plain = build_tree(tree_space, "chaine/OOH", Presentation("arbre", "compose"))
+    plain = build_tree(tree_space, "chaine/VEL", Presentation("arbre", "compose"))
     assert "etiquettes" not in plain["noeuds"][0]
 
 
@@ -478,14 +478,14 @@ def test_capacites_deux_niveaux_et_etiquettes(tree_space: Any) -> None:
     supports = TreeLabel("supporte", "entrantes", ("application",))
     item = Presentation("capacites", "compose", order="ordre", tree_labels=(supports,))
     assert item.tree_depth == 2
-    tree = build_tree(tree_space, "chaine/OOH", item)
-    # Rangées par `ordre` : Conception (1), puis Collecte (2).
-    conception = tree["noeuds"][0]
-    assert [c["name"] for c in conception["enfants"]] == ["Analyse", "Pilotage", "Mesure"]
-    assert all(c["enfants"] == [] for c in conception["enfants"])
-    analyse = conception["enfants"][0]
-    assert len(analyse["etiquettes"][0]) == 7
-    assert conception["enfants"][1]["etiquettes"] == [[]]
+    tree = build_tree(tree_space, "chaine/VEL", item)
+    # Rangées par `ordre` : Catalogue (1), puis Caisse (2).
+    catalogue = tree["noeuds"][0]
+    assert [c["name"] for c in catalogue["enfants"]] == ["Assortiment", "Photos", "Mise en rayon"]
+    assert all(c["enfants"] == [] for c in catalogue["enfants"])
+    assortiment = catalogue["enfants"][0]
+    assert len(assortiment["etiquettes"][0]) == 7
+    assert catalogue["enfants"][1]["etiquettes"] == [[]]
 
 
 def test_capacites_reglage(root: Path) -> None:
@@ -512,7 +512,7 @@ def test_capacites_reglage(root: Path) -> None:
 
 # --- Couleur des étiquettes selon une propriété (ticket 91a0bb9c) -----------------------------
 
-# Les applications qui supportent l'analyse (S2) ont une criticité (enum Gold, Silver,
+# Les applications qui supportent l'assortiment (S2) ont une criticité (enum Gold, Silver,
 # Bronze) et un éditeur (sans enum) ; Appli D n'a ni l'une ni l'autre, Appli E a une
 # criticité hors de l'enum.
 _CRITICITY = {"A": "Gold", "B": "Silver", "C": "Bronze", "E": "Platinum"}
@@ -563,9 +563,9 @@ def test_capacites_couleur_par_propriete(color_space: Any) -> None:
     valeur) ; les valeurs dans l'ordre de l'enum, puis celles hors de l'enum."""
     supports = TreeLabel("supporte", "entrantes", ("application",), "criticite")
     item = Presentation("capacites", "compose", order="ordre", tree_labels=(supports,))
-    tree = build_tree(color_space, "chaine/OOH", item)
-    analyse = tree["noeuds"][0]["enfants"][0]
-    values = {t["name"]: t["valeur"] for t in analyse["etiquettes"][0]}
+    tree = build_tree(color_space, "chaine/VEL", item)
+    assortiment = tree["noeuds"][0]["enfants"][0]
+    values = {t["name"]: t["valeur"] for t in assortiment["etiquettes"][0]}
     assert values["Appli A"] == "Gold" and values["Appli B"] == "Silver"
     assert values["Appli D"] is None and values["Appli E"] == "Platinum"
     assert color_scales(color_space, item, tree) == [
@@ -580,7 +580,7 @@ def test_capacites_couleur_par_propriete(color_space: Any) -> None:
     # le nom de la propriété.
     editor = TreeLabel("supporte", "entrantes", ("application",), "editeur")
     by_editor = Presentation("capacites", "compose", tree_labels=(editor,))
-    [scale] = color_scales(color_space, by_editor, build_tree(color_space, "chaine/OOH", by_editor))
+    [scale] = color_scales(color_space, by_editor, build_tree(color_space, "chaine/VEL", by_editor))
     assert scale == {
         "propriete": "editeur",
         "titre": "editeur",
@@ -590,7 +590,7 @@ def test_capacites_couleur_par_propriete(color_space: Any) -> None:
     plain = Presentation(
         "capacites", "compose", order="ordre", tree_labels=(TreeLabel("supporte", "entrantes"),)
     )
-    plain_tree = build_tree(color_space, "chaine/OOH", plain)
+    plain_tree = build_tree(color_space, "chaine/VEL", plain)
     assert "valeur" not in plain_tree["noeuds"][0]["enfants"][0]["etiquettes"][0][0]
     assert color_scales(color_space, plain, plain_tree) == [None]
 
@@ -647,14 +647,14 @@ async def test_capacites_couleur_par_l_api(api_space: ApiSpace) -> None:
     )
     assert saved.status_code == 200, saved.text
     assert saved.json()["presentations"][0]["etiquettes"][0]["couleur_par"] == "sortValue"
-    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    detail = (await api_space.client.get(f"{base}/objets/chaine/VEL")).json()
     [presentation] = detail["presentations"]
     assert presentation["tree_label_colors"] == [
         {"propriete": "sortValue", "titre": "sortValue", "valeurs": []}
     ]
     # Les étapes sont composées par la chaîne, qui n'a pas de `sortValue`.
     [[tag]] = presentation["arbre"]["noeuds"][0]["etiquettes"]
-    assert (tag["ref"], tag["valeur"]) == ("chaine/OOH", None)
+    assert (tag["ref"], tag["valeur"]) == ("chaine/VEL", None)
     colored["etiquettes"][0]["couleur_par"] = "inconnue"
     refused = await api_space.client.put(
         f"{base}/types/chaine/presentations", json={"presentations": [colored]}
@@ -668,14 +668,14 @@ async def test_capacites_couleur_par_l_api(api_space: ApiSpace) -> None:
 # --- Treemap (ticket faf9d73f) ---------------------------------------------------------------
 
 # Mêmes objets que l'arbre ; les sous-étapes portent un `sortValue` (12, « 3.5 », -4) pour
-# la taille selon une propriété ; l'analyse (S2) est supportée par 7 applications.
+# la taille selon une propriété ; l'assortiment (S2) est supportée par 7 applications.
 SIZE_FILES: dict[str, str] = {
     **TREE_FILES,
     **dict(
         [
-            _object("etape", "S1", "Mesure", "proprietes:\n  sortValue: 12\n"),
-            _object("etape", "S2", "Analyse", "proprietes:\n  sortValue: '3.5'\n"),
-            _object("etape", "S3", "Pilotage", "proprietes:\n  sortValue: -4\n"),
+            _object("etape", "S1", "Mise en rayon", "proprietes:\n  sortValue: 12\n"),
+            _object("etape", "S2", "Assortiment", "proprietes:\n  sortValue: '3.5'\n"),
+            _object("etape", "S3", "Photos", "proprietes:\n  sortValue: -4\n"),
         ]
     ),
 }
@@ -700,11 +700,11 @@ def test_treemap_taille_selon_le_nombre_d_objets_relies(size_space: Any) -> None
     size = Size("nombre", "supporte", "entrantes", ("application",))
     item = Presentation("treemap", "compose", order="ordre", size=size)
     assert item.tree_depth == 2
-    tree = build_tree(size_space, "chaine/OOH", item)
-    conception = tree["noeuds"][0]
-    assert "taille" not in conception
-    assert _sizes(conception) == {"S2": 7.0, "S3": 0.0, "S1": 0.0}
-    assert all(c["enfants"] == [] for c in conception["enfants"])
+    tree = build_tree(size_space, "chaine/VEL", item)
+    catalogue = tree["noeuds"][0]
+    assert "taille" not in catalogue
+    assert _sizes(catalogue) == {"S2": 7.0, "S3": 0.0, "S1": 0.0}
+    assert all(c["enfants"] == [] for c in catalogue["enfants"])
 
 
 def test_treemap_taille_selon_une_propriete(size_space: Any) -> None:
@@ -713,11 +713,11 @@ def test_treemap_taille_selon_une_propriete(size_space: Any) -> None:
     item = Presentation(
         "treemap", "compose", order="ordre", size=Size("propriete", property="sortValue")
     )
-    tree = build_tree(size_space, "chaine/OOH", item)
+    tree = build_tree(size_space, "chaine/VEL", item)
     assert _sizes(tree["noeuds"][0]) == {"S2": 3.5, "S3": None, "S1": 12.0}
     assert _sizes(tree["noeuds"][1]) == {"X": None, "S4": None}
     # Critère 3 : sans critère de taille, aucune taille (blocs égaux à l'écran).
-    plain = build_tree(size_space, "chaine/OOH", Presentation("treemap", "compose"))
+    plain = build_tree(size_space, "chaine/VEL", Presentation("treemap", "compose"))
     assert set(_sizes(plain["noeuds"][0]).values()) == {"absente"}
 
 
@@ -793,7 +793,7 @@ async def test_treemap_par_l_api(api_space: ApiSpace) -> None:
     [stored] = saved.json()["presentations"]
     assert stored["taille"] == {"selon": "nombre", "relation": "compose", "sens": "entrantes"}
     assert stored["texte_sans_valeur"] == "À outiller"
-    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    detail = (await api_space.client.get(f"{base}/objets/chaine/VEL")).json()
     [presentation] = detail["presentations"]
     assert presentation["size_title"] == "Compose"
     # Les étapes n'ont pas de sous-étapes ici : pas de deuxième niveau.
@@ -822,18 +822,18 @@ def test_treemap_couleur_des_blocs(size_space: Any, tmp_path: Path) -> None:
         encoding="utf-8",
     )
     for key, name, value in (
-        ("S1", "Mesure", "Bronze"),
-        ("S2", "Analyse", "Gold"),
-        ("S4", "Retour", "Platine"),
+        ("S1", "Mise en rayon", "Bronze"),
+        ("S2", "Assortiment", "Gold"),
+        ("S4", "Remboursement", "Platine"),
     ):
         path, text = _object("etape", key, name, f"proprietes:\n  criticite: {value}\n")
         (tmp_path / path).write_text(text, encoding="utf-8")
     space = read_cartographie(tmp_path)
     item = Presentation("treemap", "compose", order="ordre", color_by="criticite")
-    tree = build_tree(space, "chaine/OOH", item)
-    conception = tree["noeuds"][0]
-    assert "valeur" not in conception
-    assert {c["key"]: c["valeur"] for c in conception["enfants"]} == {
+    tree = build_tree(space, "chaine/VEL", item)
+    catalogue = tree["noeuds"][0]
+    assert "valeur" not in catalogue
+    assert {c["key"]: c["valeur"] for c in catalogue["enfants"]} == {
         "S2": "Gold",
         "S3": None,
         "S1": "Bronze",
@@ -845,7 +845,7 @@ def test_treemap_couleur_des_blocs(size_space: Any, tmp_path: Path) -> None:
         "ordinal": 3,
     }
     # Critère 2 : sans couleur réglée, pas de valeur.
-    plain = build_tree(space, "chaine/OOH", Presentation("treemap", "compose"))
+    plain = build_tree(space, "chaine/VEL", Presentation("treemap", "compose"))
     assert "valeur" not in plain["noeuds"][0]["enfants"][0]
 
 

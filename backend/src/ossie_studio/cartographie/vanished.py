@@ -12,7 +12,7 @@ Désormais :
   pour qu'ils restent visibles à leur place au lieu d'être effacés en silence ;
 - `prune_vanished` les retire, à la demande de la personne seulement (bouton « Retirer
   les éléments disparus »). Jamais de remplacement automatique d'une clé par une autre :
-  rien ne prouve que `ORD-0001-1` est l'ancien `ORD-0001`.
+  rien ne prouve que `VNT-0007-1` est l'ancien `VNT-0007`.
 
 Les contrôles d'enregistrement (`check_diagram`) ne changent pas : un modèle enregistré ne
 cite jamais un document absent."""

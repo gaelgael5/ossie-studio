@@ -25,7 +25,7 @@ def _dataset(name: str, fields: list[str], consultable: bool = True) -> dict[str
     return {
         "name": name,
         "consultable": consultable,
-        "source": f"logistique.public.{name.lower()}" if consultable else "",
+        "source": f"ventes.public.{name.lower()}" if consultable else "",
         "fields": [{"name": f, "expression": f, "datatype": "Integer"} for f in fields],
         "primary_key": fields[:1],
     }
@@ -40,26 +40,26 @@ def _fresh_caches() -> None:
 async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     space = await make_api_space(client, app, tmp_path)
     api = f"{space.base}/domains"
-    assert (await space.client.post(api, json={"name": "expedition"})).status_code == 201
+    assert (await space.client.post(api, json={"name": "catalogue"})).status_code == 201
     for body in (
-        _dataset("Article", ["id", "commande_id", "pays", "mode"]),
+        _dataset("Article", ["id", "commande_id", "pays", "canal"]),
         _dataset("Commande", ["id", "client"]),
-        _dataset("Tarif", ["pays", "mode", "prix"]),
+        _dataset("Prix", ["pays", "canal", "montant"]),
         _dataset("Brouillon", ["id"], consultable=False),
     ):
-        created = await space.client.post(f"{api}/expedition/datasets", json=body)
+        created = await space.client.post(f"{api}/catalogue/datasets", json=body)
         assert created.status_code == 201, created.text
     return space
 
 
 async def _ossie(app: FastAPI, sp: ApiSpace) -> tuple[dict[str, Any], str]:
-    """`expedition.domain.yaml` du brouillon, et le document Ossie complet des datasets
+    """`catalogue.domain.yaml` du brouillon, et le document Ossie complet des datasets
     consultables assemblé à partir de ses fichiers."""
     workdir = await admin_workdir(app, sp)
 
     def read(root: Path) -> tuple[dict[str, Any], str]:
-        head = load_schema((root / "domaines/expedition.domain.yaml").read_text(encoding="utf-8"))
-        domain = read_domain(root, "expedition")
+        head = load_schema((root / "domaines/catalogue.domain.yaml").read_text(encoding="utf-8"))
+        domain = read_domain(root, "catalogue")
         assert domain is not None
         return head, dump_schema(_ossie_document(domain, True))
 
@@ -70,7 +70,7 @@ async def _ossie(app: FastAPI, sp: ApiSpace) -> tuple[dict[str, Any], str]:
 
 
 def _api(sp: ApiSpace, rest: str = "") -> str:
-    return f"{sp.base}/domains/expedition{rest}"
+    return f"{sp.base}/domains/catalogue{rest}"
 
 
 async def test_relation_simple_et_composee(app: FastAPI, sp: ApiSpace) -> None:
@@ -85,16 +85,16 @@ async def test_relation_simple_et_composee(app: FastAPI, sp: ApiSpace) -> None:
     r = await sp.client.post(_api(sp, "/relationships"), json=simple)
     assert r.status_code == 201, r.text
     composite = {
-        "name": "article_tarif",
+        "name": "article_prix",
         "from_dataset": "Article",
-        "to_dataset": "Tarif",
-        "from_columns": ["pays", "mode"],
-        "to_columns": ["pays", "mode"],
+        "to_dataset": "Prix",
+        "from_columns": ["pays", "canal"],
+        "to_columns": ["pays", "canal"],
     }
     r = await sp.client.post(_api(sp, "/relationships"), json=composite)
     assert r.status_code == 201, r.text
     names = [rel["name"] for rel in r.json()["relationships"]]
-    assert names == ["article_commande", "article_tarif"]
+    assert names == ["article_commande", "article_prix"]
     head, text = await _ossie(app, sp)
     assert head["relationships"] == [
         {
@@ -105,25 +105,25 @@ async def test_relation_simple_et_composee(app: FastAPI, sp: ApiSpace) -> None:
             "to_columns": ["id"],
         },
         {
-            "name": "article_tarif",
+            "name": "article_prix",
             "from": "Article",
-            "to": "Tarif",
-            "from_columns": ["pays", "mode"],
-            "to_columns": ["pays", "mode"],
+            "to": "Prix",
+            "from_columns": ["pays", "canal"],
+            "to_columns": ["pays", "canal"],
         },
     ]
     _valid_ossie(text)
-    assert "article_tarif" in text and "commande_id" in text
+    assert "article_prix" in text and "commande_id" in text
     taken = await sp.client.post(_api(sp, "/relationships"), json=simple)
     assert (taken.status_code, taken.json()["error"]) == (409, "relationship_name_taken")
 
 
 async def test_refus_nommes(sp: ApiSpace) -> None:
     """Critères 2 et 3, et champ non déclaré."""
-    base = {"name": "x", "from_dataset": "Article", "to_dataset": "Tarif"}
+    base = {"name": "x", "from_dataset": "Article", "to_dataset": "Prix"}
     mismatch = await sp.client.post(
         _api(sp, "/relationships"),
-        json={**base, "from_columns": ["pays", "mode"], "to_columns": ["pays"]},
+        json={**base, "from_columns": ["pays", "canal"], "to_columns": ["pays"]},
     )
     assert (mismatch.status_code, mismatch.json()["error"]) == (
         400,

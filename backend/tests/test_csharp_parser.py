@@ -240,29 +240,29 @@ def test_record_positionnel_doc_des_parametres() -> None:
 def test_usings_du_fichier_et_du_namespace() -> None:
     schemas = _parse(
         "using System;\nusing static System.Math;\nusing Alias = Shop.Other;\n"
-        "using Shop.Shipment;\n"
+        "using Shop.Lending;\n"
         "namespace Shop.Api {\n  using Shop.Model;\n"
         "  public class C { public int A {get;set;} }\n}\n"
     )
-    assert schemas["shop-api-c"]["x-usings"] == ["System", "Shop.Shipment", "Shop.Model"]
+    assert schemas["shop-api-c"]["x-usings"] == ["System", "Shop.Lending", "Shop.Model"]
 
 
 # --- Membres des enums (ticket a972e813) --------------------------------------
 
 
-def test_enum_valeurs_explicites_seuil_type() -> None:
+def test_enum_valeurs_explicites_statut_de_pret() -> None:
     # Critère 1 : un exemple à valeurs explicites ; `enum` reste la liste des noms.
     schemas = _parse(
-        "namespace Shop; public enum SeuilTypeEnum"
-        " { Unknown = 0, Temp = 1, Backup = 2, Contract = 3 }"
+        "namespace Library; public enum LoanStatusEnum"
+        " { Unknown = 0, Borrowed = 1, Returned = 2, Overdue = 3 }"
     )
-    schema = schemas["shop-seuiltypeenum"]
-    assert schema["enum"] == ["Unknown", "Temp", "Backup", "Contract"]
+    schema = schemas["library-loanstatusenum"]
+    assert schema["enum"] == ["Unknown", "Borrowed", "Returned", "Overdue"]
     assert schema["x-enum-members"] == [
         {"name": "Unknown", "value": 0},
-        {"name": "Temp", "value": 1},
-        {"name": "Backup", "value": 2},
-        {"name": "Contract", "value": 3},
+        {"name": "Borrowed", "value": 1},
+        {"name": "Returned", "value": 2},
+        {"name": "Overdue", "value": 3},
     ]
 
 

@@ -1,6 +1,6 @@
 """Bases PostgreSQL des tests : une base modèle migrée une fois, copiée pour chaque test.
 
-Pourquoi (ticket 1d21cf28, mesures du 06/12/2026 sur test1) : jouer les 81 migrations
+Pourquoi (ticket 1d21cf28, mesures du 06/12/2026 sur la machine de test) : jouer les 81 migrations
 coûtait environ 1,8 s par test, soit l'essentiel de la préparation ; copier une base
 déjà migrée (``CREATE DATABASE … TEMPLATE``) coûte environ 0,2 s, et l'application
 démarre alors en 0,04 s (ses migrations sont déjà jouées). Vider les tables par
@@ -101,7 +101,7 @@ async def drop_database(name: str) -> None:
 class BackgroundDropper:
     """Supprime les bases des tests finis dans un fil à part, pendant que le test suivant tourne.
 
-    Pourquoi : sur test1 chargée, un ``DROP DATABASE`` prend 0,2 à 0,7 s (mesuré le
+    Pourquoi : sur la machine de test chargée, un ``DROP DATABASE`` prend 0,2 à 0,7 s (mesuré le
     06/12/2026), autant que la copie du modèle ; le test suivant n'a pas à l'attendre.
     Au plus `max_pending` suppressions en attente : au-delà, le test attend, pour ne pas
     remplir le disque si PostgreSQL supprime moins vite que les tests ne passent.
@@ -154,8 +154,9 @@ async def drop_leftovers() -> list[str]:
 
     Seules les bases ``otest_<cette machine>_<pid>_…`` dont le processus n'existe plus
     sont supprimées. Les modèles, les bases d'une autre machine et l'ancien nommage
-    (``test_<hasard>``) ne sont jamais touchés ici : docs/tests-serveur.md dit comment
-    les supprimer à la main.
+    (``test_<hasard>``) ne sont jamais touchés ici : le runbook « Tests du serveur : quoi
+    lancer, et quand » (docflow ossie-studio, Documentation) dit comment les supprimer à
+    la main.
     """
     conn = await asyncpg.connect(ADMIN_DSN)
     try:
@@ -292,9 +293,9 @@ class _SchemaChangedError(Exception):
 class WorkingDatabase:
     """La base de travail d'un lancement : copiée une fois du modèle, vidée avant chaque test.
 
-    Pourquoi pas une copie par test : sur test1 chargée, créer puis supprimer une base
-    coûte plus d'une seconde par test (la suppression attend un point de contrôle de tout
-    PostgreSQL), quand vider les tables en coûte quelques dizaines de millisecondes
+    Pourquoi pas une copie par test : sur la machine de test chargée, créer puis supprimer
+    une base coûte plus d'une seconde par test (la suppression attend un point de contrôle
+    de tout PostgreSQL), quand vider les tables en coûte quelques dizaines de millisecondes
     (mesures dans la « Réalisation » du ticket 1d21cf28).
 
     Avant de donner la base à un test, si un test l'a eue avant lui :

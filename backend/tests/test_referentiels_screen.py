@@ -25,22 +25,22 @@ from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space
 PASSWORD = "motdepasse-solide"
 
 MODEL: dict[str, Any] = {
-    "title": "Délais",
+    "title": "Dégressifs",
     "type": "object",
-    "x-key": ["pays", "mode"],
-    "required": ["pays", "mode", "libelle"],
+    "x-key": ["pays", "canal"],
+    "required": ["pays", "canal", "libelle"],
     "properties": {
         "pays": {"type": "string"},
-        "mode": {"type": "string"},
+        "canal": {"type": "string"},
         "libelle": {"type": "string"},
         "paliers": {
             "type": "array",
             "items": {
                 "type": "object",
-                "required": ["poids_max", "delai_jours"],
+                "required": ["montant_min", "reduction_pct"],
                 "properties": {
-                    "poids_max": {"type": "number"},
-                    "delai_jours": {"type": "integer"},
+                    "montant_min": {"type": "number"},
+                    "reduction_pct": {"type": "integer"},
                 },
             },
         },
@@ -49,12 +49,12 @@ MODEL: dict[str, Any] = {
 VALUES: list[dict[str, Any]] = [
     {
         "pays": "FR",
-        "mode": "site",
-        "libelle": "Relais",
-        "paliers": [{"poids_max": 1, "delai_jours": 2}],
+        "canal": "web",
+        "libelle": "Web",
+        "paliers": [{"montant_min": 1, "reduction_pct": 2}],
     },
-    {"pays": "FR", "mode": "domicile", "libelle": "Domicile"},
-    {"pays": "BE", "mode": "site", "libelle": "Relais BE"},
+    {"pays": "FR", "canal": "magasin", "libelle": "Magasin"},
+    {"pays": "BE", "canal": "web", "libelle": "Web BE"},
 ]
 
 
@@ -71,8 +71,8 @@ def _publish(space: ApiSpace) -> None:
     forge_edit(
         space,
         {
-            model_path("delais"): dump_model(MODEL),
-            values_path("delais"): dump_values(MODEL, VALUES),
+            model_path("degressifs"): dump_model(MODEL),
+            values_path("degressifs"): dump_values(MODEL, VALUES),
         },
     )
 
@@ -81,28 +81,30 @@ def _publish(space: ApiSpace) -> None:
 
 
 async def test_creer_puis_modeliser(space: ApiSpace) -> None:
-    created = await space.client.post(_url(space), json={"label": "Délais", "slug": "delais"})
+    created = await space.client.post(
+        _url(space), json={"label": "Dégressifs", "slug": "degressifs"}
+    )
     assert created.status_code == 201, created.text
     body = created.json()
     assert body["model"]["x-key"] == ["code"]
-    assert body["model_path"] == "referentiels/delais/modele.schema.yaml"
+    assert body["model_path"] == "referentiels/degressifs/modele.schema.yaml"
     assert body["unpublished"] is True
 
-    saved = await space.client.put(_url(space, "/delais/modele"), json={"model": MODEL})
+    saved = await space.client.put(_url(space, "/degressifs/modele"), json={"model": MODEL})
     assert saved.status_code == 200, saved.text
     assert saved.json()["revision"].startswith("draft:")
-    detail = (await space.client.get(_url(space, "/delais"))).json()
+    detail = (await space.client.get(_url(space, "/degressifs"))).json()
     assert detail["model"] == MODEL
     assert detail["model_yaml"] == dump_model(MODEL)
     assert detail["readonly"] is False
     listing = (await space.client.get(_url(space))).json()
     assert [(r["name"], r["key"], r["unpublished"]) for r in listing["referentiels"]] == [
-        ("delais", ["pays", "mode"], True)
+        ("degressifs", ["pays", "canal"], True)
     ]
     # Rien n'est publié : le brouillon seul porte le référentiel.
-    assert forge_read(space, model_path("delais")) is None
+    assert forge_read(space, model_path("degressifs")) is None
 
-    taken = await space.client.post(_url(space), json={"label": "Autre", "slug": "delais"})
+    taken = await space.client.post(_url(space), json={"label": "Autre", "slug": "degressifs"})
     assert taken.status_code == 409
     assert taken.json()["error"] == "referentiel_name_taken"
     bad = await space.client.post(_url(space), json={"label": " ", "slug": "Pas Bon"})
@@ -117,14 +119,14 @@ async def test_cle_facultative_ou_non_simple_refusee(space: ApiSpace) -> None:
     _publish(space)
     optional = copy.deepcopy(MODEL)
     optional["required"] = ["pays", "libelle"]
-    refused = await space.client.put(_url(space, "/delais/modele"), json={"model": optional})
+    refused = await space.client.put(_url(space, "/degressifs/modele"), json={"model": optional})
     assert refused.status_code == 400
     assert refused.json()["error"] == "model_invalid"
     codes = {p["code"] for p in refused.json()["error_args"]["problems"]}
     assert codes == {"key_property_optional"}
 
     array_key = {**MODEL, "x-key": ["pays", "paliers"]}
-    refused = await space.client.put(_url(space, "/delais/modele"), json={"model": array_key})
+    refused = await space.client.put(_url(space, "/degressifs/modele"), json={"model": array_key})
     assert {p["code"] for p in refused.json()["error_args"]["problems"]} == {
         "key_property_not_simple"
     }
@@ -137,7 +139,9 @@ async def test_retirer_une_propriete_apercu_puis_enregistrement(space: ApiSpace)
     _publish(space)
     without = copy.deepcopy(MODEL)
     del without["properties"]["paliers"]
-    preview = await space.client.post(_url(space, "/delais/modele/apercu"), json={"model": without})
+    preview = await space.client.post(
+        _url(space, "/degressifs/modele/apercu"), json={"model": without}
+    )
     assert preview.status_code == 200, preview.text
     assert preview.json()["ok"] is True
     assert preview.json()["values"] == 3 and preview.json()["valid"] == 3
@@ -145,17 +149,17 @@ async def test_retirer_une_propriete_apercu_puis_enregistrement(space: ApiSpace)
 
     # Une propriété imbriquée retirée est aussi comptée.
     nested = copy.deepcopy(MODEL)
-    del nested["properties"]["paliers"]["items"]["properties"]["delai_jours"]
-    nested["properties"]["paliers"]["items"]["required"] = ["poids_max"]
+    del nested["properties"]["paliers"]["items"]["properties"]["reduction_pct"]
+    nested["properties"]["paliers"]["items"]["required"] = ["montant_min"]
     deep = (
-        await space.client.post(_url(space, "/delais/modele/apercu"), json={"model": nested})
+        await space.client.post(_url(space, "/degressifs/modele/apercu"), json={"model": nested})
     ).json()
-    assert deep["removed"] == [{"property": f"paliers[]{SEPARATOR}delai_jours", "values": 1}]
+    assert deep["removed"] == [{"property": f"paliers[]{SEPARATOR}reduction_pct", "values": 1}]
 
-    saved = await space.client.put(_url(space, "/delais/modele"), json={"model": without})
+    saved = await space.client.put(_url(space, "/degressifs/modele"), json={"model": without})
     assert saved.status_code == 200, saved.text
     # Les valeurs du brouillon n'ont plus la propriété retirée.
-    detail = (await space.client.get(_url(space, "/delais"))).json()
+    detail = (await space.client.get(_url(space, "/degressifs"))).json()
     assert "paliers" not in detail["model"]["properties"]
 
 
@@ -165,11 +169,11 @@ async def test_apercu_d_une_propriete_requise_ajoutee(space: ApiSpace) -> None:
     stricter["properties"]["zone"] = {"type": "string"}
     stricter["required"] = [*stricter["required"], "zone"]
     preview = (
-        await space.client.post(_url(space, "/delais/modele/apercu"), json={"model": stricter})
+        await space.client.post(_url(space, "/degressifs/modele/apercu"), json={"model": stricter})
     ).json()
     assert preview["ok"] is False and preview["valid"] == 0
     assert preview["problem_count"] == 3
-    refused = await space.client.put(_url(space, "/delais/modele"), json={"model": stricter})
+    refused = await space.client.put(_url(space, "/degressifs/modele"), json={"model": stricter})
     assert refused.status_code == 400
     assert refused.json()["error"] == "values_invalid"
 
@@ -181,10 +185,12 @@ async def test_nouvelle_cle_non_unique_doublons_listes(space: ApiSpace) -> None:
     _publish(space)
     by_country = {**MODEL, "x-key": ["pays"]}
     preview = (
-        await space.client.post(_url(space, "/delais/modele/apercu"), json={"model": by_country})
+        await space.client.post(
+            _url(space, "/degressifs/modele/apercu"), json={"model": by_country}
+        )
     ).json()
     assert preview["duplicates"] == ["FR"]
-    refused = await space.client.put(_url(space, "/delais/modele"), json={"model": by_country})
+    refused = await space.client.put(_url(space, "/degressifs/modele"), json={"model": by_country})
     assert refused.status_code == 400
     problems = refused.json()["error_args"]["problems"]
     assert {
@@ -319,7 +325,7 @@ async def test_racine_en_lecture_seule(app: FastAPI, space: ApiSpace) -> None:
     base = f"/api/spaces/{space.space_id}/branches/{root.id}/referentiels"
     # Bug e7deb2b9 : la racine s'écrit dans le brouillon, la liste n'est pas en lecture seule.
     assert (await space.client.get(base)).json()["readonly"] is False
-    answer = await space.client.put(f"{base}/delais/modele", json={"model": MODEL})
+    answer = await space.client.put(f"{base}/degressifs/modele", json={"model": MODEL})
     assert answer.json().get("error") != "branch_root_readonly", answer.text
 
 
@@ -354,7 +360,7 @@ async def test_droits_consulter_et_modifier(app: FastAPI, space: ApiSpace) -> No
 
 async def test_historique_et_journal_d_audit(space: ApiSpace) -> None:
     _publish(space)
-    history = (await space.client.get(_url(space, "/delais/historique"))).json()["commits"]
+    history = (await space.client.get(_url(space, "/degressifs/historique"))).json()["commits"]
     assert len(history) == 1 and history[0]["author"]
     audit = await space.client.get(
         "/api/audit",
@@ -363,11 +369,11 @@ async def test_historique_et_journal_d_audit(space: ApiSpace) -> None:
     assert audit.status_code == 200, audit.text
     events = audit.json()["events"]
     assert [(e["object_type"], e["object_id"], e["action"]) for e in events] == [
-        ("referentiel", "delais", "created")
+        ("referentiel", "degressifs", "created")
     ]
     assert "referentiel" in audit.json()["types"]
     # Valeurs publiées relues telles quelles.
-    raw = forge_read(space, values_path("delais"))
+    raw = forge_read(space, values_path("degressifs"))
     assert raw is not None and len(json.loads(raw)) == 3
 
 
@@ -396,7 +402,7 @@ async def test_liste_indexee_relue_sans_relire_la_branche(
     first = (await space.client.get(_url(space))).json()["referentiels"]
     second = (await space.client.get(_url(space))).json()["referentiels"]
     assert first == second
-    assert [(r["name"], r["unpublished"]) for r in first] == [("delais", False)]
+    assert [(r["name"], r["unpublished"]) for r in first] == [("degressifs", False)]
     assert reads == 1
 
     # Un référentiel créé dans le brouillon : visible tout de suite, « non publié ».
@@ -404,26 +410,26 @@ async def test_liste_indexee_relue_sans_relire_la_branche(
     assert created.status_code == 201, created.text
     listing = (await space.client.get(_url(space))).json()["referentiels"]
     assert [(r["name"], r["unpublished"]) for r in listing] == [
-        ("delais", False),
+        ("degressifs", False),
         ("pays", True),
     ]
     assert reads == 2
 
     # Un référentiel modifié dans le brouillon : l'index est refait.
     changed = await space.client.put(
-        _url(space, "/delais/modele"), json={"model": {**MODEL, "title": "Délais 2"}}
+        _url(space, "/degressifs/modele"), json={"model": {**MODEL, "title": "Dégressifs 2"}}
     )
     assert changed.status_code == 200, changed.text
     titles = {
         r["name"]: r["title"] for r in (await space.client.get(_url(space))).json()["referentiels"]
     }
-    assert titles["delais"] == "Délais 2"
+    assert titles["degressifs"] == "Dégressifs 2"
     assert reads == 3
 
     # Un commit sur la forge (autre contributeur) : la tête bouge, la liste suit.
     forge_edit(space, {model_path("zones"): dump_model({**MODEL, "title": "Zones"})})
     names = [r["name"] for r in (await space.client.get(_url(space))).json()["referentiels"]]
-    assert names == ["delais", "pays", "zones"]
+    assert names == ["degressifs", "pays", "zones"]
     assert reads == 4
 
 

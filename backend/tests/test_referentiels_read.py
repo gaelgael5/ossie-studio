@@ -30,37 +30,37 @@ from tests.space_fixture import ApiSpace, admin_workdir, forge_edit, make_api_sp
 READS = {"list_documents", "read_document", "read_schema"}
 
 MODEL: dict[str, Any] = {
-    "title": "Délais de livraison",
-    "description": "Délai par pays et mode.",
+    "title": "Remises dégressives",
+    "description": "Remise par pays et canal.",
     "type": "object",
-    "x-key": ["pays", "mode"],
-    "required": ["pays", "mode"],
+    "x-key": ["pays", "canal"],
+    "required": ["pays", "canal"],
     "properties": {
         "pays": {"type": "string"},
-        "mode": {"type": "string", "enum": ["site", "domicile"]},
+        "canal": {"type": "string", "enum": ["web", "magasin"]},
         "actif": {"type": "boolean"},
-        "delai": {"type": "integer"},
+        "reduction": {"type": "integer"},
         "paliers": {
             "type": "array",
-            "items": {"type": "object", "properties": {"poids_max": {"type": "number"}}},
+            "items": {"type": "object", "properties": {"montant_min": {"type": "number"}}},
         },
     },
 }
 VALUES: list[dict[str, Any]] = [
-    {"pays": "FR", "mode": "site", "actif": True, "delai": 2, "paliers": [{"poids_max": 1}]},
-    {"pays": "FR", "mode": "domicile", "actif": True, "delai": 3},
-    {"pays": "BE", "mode": "site", "actif": False, "delai": 4},
-    {"pays": "DE", "mode": "site", "actif": True, "delai": 5},
+    {"pays": "FR", "canal": "web", "actif": True, "reduction": 2, "paliers": [{"montant_min": 1}]},
+    {"pays": "FR", "canal": "magasin", "actif": True, "reduction": 3},
+    {"pays": "BE", "canal": "web", "actif": False, "reduction": 4},
+    {"pays": "DE", "canal": "web", "actif": True, "reduction": 5},
 ]
 
 
 def _publish(space: ApiSpace, values: list[dict[str, Any]]) -> str:
-    """Publie le référentiel « delais » (commit sur la forge) ; rend le commit."""
+    """Publie le référentiel « degressifs » (commit sur la forge) ; rend le commit."""
     forge_edit(
         space,
         {
-            model_path("delais"): dump_model(MODEL),
-            values_path("delais"): dump_values(MODEL, values),
+            model_path("degressifs"): dump_model(MODEL),
+            values_path("degressifs"): dump_values(MODEL, values),
         },
     )
     return subprocess.run(
@@ -117,10 +117,10 @@ async def test_sert_la_version_publiee_jamais_le_brouillon(app: FastAPI, space: 
         "commit": first,
         "referentiels": [
             {
-                "name": "delais",
-                "title": "Délais de livraison",
-                "description": "Délai par pays et mode.",
-                "key": ["pays", "mode"],
+                "name": "degressifs",
+                "title": "Remises dégressives",
+                "description": "Remise par pays et canal.",
+                "key": ["pays", "canal"],
                 "tags": [],
                 "count": 2,
             }
@@ -136,8 +136,8 @@ async def test_sert_la_version_publiee_jamais_le_brouillon(app: FastAPI, space: 
         await admin_workdir(app, space), git_space, "work/principale", username, token, "a@x"
     )
     await target.write(
-        "delais",
-        lambda root: write_referentiel(root, "delais", MODEL, VALUES, create=False),
+        "degressifs",
+        lambda root: write_referentiel(root, "degressifs", MODEL, VALUES, create=False),
     )
     after_draft = (await space.client.get(_base(space))).json()
     assert after_draft["commit"] == first
@@ -148,7 +148,7 @@ async def test_sert_la_version_publiee_jamais_le_brouillon(app: FastAPI, space: 
     assert second != first
     published = (await space.client.get(_base(space))).json()
     assert (published["commit"], published["referentiels"][0]["count"]) == (second, 4)
-    model = (await space.client.get(f"{_base(space)}/delais/modele")).json()
+    model = (await space.client.get(f"{_base(space)}/degressifs/modele")).json()
     assert (model["commit"], model["model"]) == (second, MODEL)
 
 
@@ -157,18 +157,18 @@ async def test_sert_la_version_publiee_jamais_le_brouillon(app: FastAPI, space: 
 
 async def test_lecture_par_cle_composee(space: ApiSpace) -> None:
     commit = _publish(space, VALUES)
-    url = f"{_base(space)}/delais/valeurs/cle"
-    found = await space.client.get(url, params={"key": ["pays:FR", "mode:domicile"]})
+    url = f"{_base(space)}/degressifs/valeurs/cle"
+    found = await space.client.get(url, params={"key": ["pays:FR", "canal:magasin"]})
     assert found.status_code == 200, found.text
-    assert found.json() == {"commit": commit, "name": "delais", "value": VALUES[1]}
+    assert found.json() == {"commit": commit, "name": "degressifs", "value": VALUES[1]}
 
     incomplete = await space.client.get(url, params={"key": ["pays:FR"]})
     assert incomplete.status_code == 400
     assert incomplete.json()["error"] == "referentiel_key_incomplete"
-    assert incomplete.json()["error_args"]["expected"] == ["pays", "mode"]
-    assert incomplete.json()["error_args"]["missing"] == ["mode"]
+    assert incomplete.json()["error_args"]["expected"] == ["pays", "canal"]
+    assert incomplete.json()["error_args"]["missing"] == ["canal"]
 
-    absent = await space.client.get(url, params={"key": ["pays:IT", "mode:site"]})
+    absent = await space.client.get(url, params={"key": ["pays:IT", "canal:web"]})
     assert absent.status_code == 404
     assert absent.json()["error"] == "referentiel_value_not_found"
 
@@ -178,26 +178,26 @@ async def test_lecture_par_cle_composee(space: ApiSpace) -> None:
 
 async def test_filtre_et_pagination_ordre_stable(space: ApiSpace) -> None:
     _publish(space, VALUES)
-    url = f"{_base(space)}/delais/valeurs"
+    url = f"{_base(space)}/degressifs/valeurs"
     all_values = (await space.client.get(url)).json()
-    # Tri par clé (pays, mode).
-    assert [(v["pays"], v["mode"]) for v in all_values["values"]] == [
-        ("BE", "site"),
-        ("DE", "site"),
-        ("FR", "domicile"),
-        ("FR", "site"),
+    # Tri par clé (pays, canal).
+    assert [(v["pays"], v["canal"]) for v in all_values["values"]] == [
+        ("BE", "web"),
+        ("DE", "web"),
+        ("FR", "magasin"),
+        ("FR", "web"),
     ]
-    page = (await space.client.get(url, params={"filter": "mode:site", "limit": 2})).json()
+    page = (await space.client.get(url, params={"filter": "canal:web", "limit": 2})).json()
     assert [(v["pays"], page["total"], page["has_more"]) for v in page["values"]] == [
         ("BE", 3, True),
         ("DE", 3, True),
     ]
     rest = (
-        await space.client.get(url, params={"filter": "mode:site", "limit": 2, "offset": 2})
+        await space.client.get(url, params={"filter": "canal:web", "limit": 2, "offset": 2})
     ).json()
     assert [v["pays"] for v in rest["values"]] == ["FR"] and rest["has_more"] is False
-    typed = (await space.client.get(url, params={"filter": ["actif:true", "delai:3"]})).json()
-    assert [(v["pays"], v["mode"]) for v in typed["values"]] == [("FR", "domicile")]
+    typed = (await space.client.get(url, params={"filter": ["actif:true", "reduction:3"]})).json()
+    assert [(v["pays"], v["canal"]) for v in typed["values"]] == [("FR", "magasin")]
     unknown = await space.client.get(url, params={"filter": "paliers:1"})
     assert unknown.status_code == 400
     assert unknown.json()["error"] == "referentiel_filter_unknown"
@@ -235,8 +235,8 @@ async def test_authentification_et_droit_par_profil(
     # modèle non (read_schema).
     lister = await _key(app, client, ["list_documents"])
     assert (await _get(anonymous, url, key=lister)).status_code == 200
-    assert (await _get(anonymous, f"{url}/delais/valeurs", key=lister)).status_code == 200
-    denied = await _get(anonymous, f"{url}/delais/modele", key=lister)
+    assert (await _get(anonymous, f"{url}/degressifs/valeurs", key=lister)).status_code == 200
+    denied = await _get(anonymous, f"{url}/degressifs/modele", key=lister)
     assert denied.status_code == 403
 
     # Révoquée : refusée.
@@ -280,35 +280,35 @@ async def test_mcp_meme_lecture_que_l_api(
     listing = await mcp("list_documents", document_type="referentiel_modele")
     api_listing = (await space.client.get(_base(space))).json()
     [item] = listing["documents"]
-    assert item["identity"] == {"referentiel": "delais"}
-    assert item["path"] == "referentiels/delais/modele.schema.yaml" and item["version"]
+    assert item["identity"] == {"referentiel": "degressifs"}
+    assert item["path"] == "referentiels/degressifs/modele.schema.yaml" and item["version"]
     fields = ("title", "description", "key", "tags", "count")
-    assert api_listing["referentiels"] == [{"name": "delais", **{f: item[f] for f in fields}}]
+    assert api_listing["referentiels"] == [{"name": "degressifs", **{f: item[f] for f in fields}}]
 
     # Le modèle se lit par read_schema, avec sa clé.
-    model = await mcp("read_schema", document_type="referentiel_valeur", referentiel="delais")
-    api_model = (await space.client.get(f"{_base(space)}/delais/modele")).json()
+    model = await mcp("read_schema", document_type="referentiel_valeur", referentiel="degressifs")
+    api_model = (await space.client.get(f"{_base(space)}/degressifs/modele")).json()
     assert model["kind"] == "referentiel" and model["schema"] == api_model["model"]
-    assert model["schema"]["x-key"] == ["pays", "mode"]
-    assert model["extras"] == {"name": "delais", "key": ["pays", "mode"]}
+    assert model["schema"]["x-key"] == ["pays", "canal"]
+    assert model["extras"] == {"name": "degressifs", "key": ["pays", "canal"]}
 
     # Une valeur par sa clé composée : read_document.
-    key = {"pays": "FR", "mode": "site"}
+    key = {"pays": "FR", "canal": "web"}
     value = await mcp(
         "read_document",
         document_type="referentiel_valeur",
-        identity={"referentiel": "delais", "key": key},
+        identity={"referentiel": "degressifs", "key": key},
     )
     assert value["content"] == VALUES[0]
 
     # Recherche par égalité, bornée, avec indication qu'il en reste : les mêmes
     # valeurs, dans le même ordre, que l'API (et que search_referentiel_values).
-    by_ref = {"referentiel": "delais"}
+    by_ref = {"referentiel": "degressifs"}
     found = await mcp(
         "list_documents",
         document_type="referentiel_valeur",
         identity=by_ref,
-        filters={"equals": {"mode": "site"}},
+        filters={"equals": {"canal": "web"}},
         limit=1,
     )
     assert (len(found["documents"]), found["total"], found["has_more"]) == (1, 3, True)
@@ -316,17 +316,17 @@ async def test_mcp_meme_lecture_que_l_api(
         "list_documents",
         document_type="referentiel_valeur",
         identity=by_ref,
-        filters={"equals": {"mode": "site"}},
+        filters={"equals": {"canal": "web"}},
     )
     api_values = (
-        await space.client.get(f"{_base(space)}/delais/valeurs", params={"filter": "mode:site"})
+        await space.client.get(f"{_base(space)}/degressifs/valeurs", params={"filter": "canal:web"})
     ).json()
     assert [d["value"] for d in every["documents"]] == api_values["values"]
-    assert every["documents"][0]["identity"]["key"] == {"pays": "BE", "mode": "site"}
+    assert every["documents"][0]["identity"]["key"] == {"pays": "BE", "canal": "web"}
 
     # Recherche texte sur les propriétés simples des valeurs.
     text = await mcp(
-        "list_documents", document_type="referentiel_valeur", identity=by_ref, search="domi"
+        "list_documents", document_type="referentiel_valeur", identity=by_ref, search="maga"
     )
     assert [d["value"] for d in text["documents"]] == [VALUES[1]]
     unknown = await call_tool(
@@ -349,7 +349,7 @@ async def test_mcp_meme_lecture_que_l_api(
         {
             **ids,
             "document_type": "referentiel_valeur",
-            "identity": {"referentiel": "delais", "key": {"pays": "FR"}},
+            "identity": {"referentiel": "degressifs", "key": {"pays": "FR"}},
         },
     )
     assert incomplete.is_error

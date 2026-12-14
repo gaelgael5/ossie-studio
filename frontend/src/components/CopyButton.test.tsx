@@ -47,7 +47,7 @@ describe('CopyButton', () => {
     const execCommand = vi.fn(() => true)
     Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true })
     const user = userEvent.setup()
-    render(<CopyButton text="http://100.74.9.236/mcp" />)
+    render(<CopyButton text="http://198.51.100.7/mcp" />)
 
     await user.click(screen.getByRole('button', { name: 'copier' }))
     expect(execCommand).toHaveBeenCalledWith('copy')

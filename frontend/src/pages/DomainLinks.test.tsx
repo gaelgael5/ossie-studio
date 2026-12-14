@@ -5,15 +5,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainDetail } from '../apiClient'
 import { DomainLinks } from './DomainLinks'
 
-const BASE = '/api/spaces/s1/branches/b1/domains/expedition'
+const BASE = '/api/spaces/s1/branches/b1/domains/catalogue'
 
 function field(name: string) {
   return { name, expression: name, datatype: 'Integer', description: '' }
 }
 
 const DOMAIN = {
-  name: 'expedition',
-  label: 'Expédition',
+  name: 'catalogue',
+  label: 'Catalogue',
   description: '',
   consultable: 2,
   virtual: 0,
@@ -21,10 +21,10 @@ const DOMAIN = {
   assets: [],
   datatypes: [],
   datasets: [
-    { name: 'Article', consultable: true, derived: false, fields: [field('id'), field('pays'), field('mode')] },
-    { name: 'Tarif', consultable: true, derived: false, fields: [field('pays'), field('mode'), field('prix')] },
+    { name: 'Article', consultable: true, derived: false, fields: [field('id'), field('pays'), field('canal')] },
+    { name: 'Prix', consultable: true, derived: false, fields: [field('pays'), field('canal'), field('montant')] },
   ],
-  relationships: [{ name: 'ancienne', from_dataset: 'Article', to_dataset: 'Tarif', from_columns: ['pays'], to_columns: ['pays'] }],
+  relationships: [{ name: 'ancienne', from_dataset: 'Article', to_dataset: 'Prix', from_columns: ['pays'], to_columns: ['pays'] }],
   references: [],
 } as unknown as DomainDetail
 
@@ -52,23 +52,23 @@ describe('Domaine — relations à la main (ticket 4e856094)', () => {
     const calls = setup()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: '+ Nouvelle relation' }))
-    await user.type(screen.getByLabelText('Nom de la relation'), 'article_tarif')
-    await user.selectOptions(screen.getByLabelText('Dataset côté un'), 'Tarif')
+    await user.type(screen.getByLabelText('Nom de la relation'), 'article_prix')
+    await user.selectOptions(screen.getByLabelText('Dataset côté un'), 'Prix')
     await user.selectOptions(screen.getByLabelText('Champ 1 côté plusieurs'), 'pays')
     await user.selectOptions(screen.getByLabelText('Champ 1 côté un'), 'pays')
     await user.click(screen.getByRole('button', { name: '+ Ajouter une paire de champs (clé composée)' }))
-    await user.selectOptions(screen.getByLabelText('Champ 2 côté plusieurs'), 'mode')
-    await user.selectOptions(screen.getByLabelText('Champ 2 côté un'), 'mode')
+    await user.selectOptions(screen.getByLabelText('Champ 2 côté plusieurs'), 'canal')
+    await user.selectOptions(screen.getByLabelText('Champ 2 côté un'), 'canal')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     const post = calls.find((c) => c.method === 'POST')!
     expect(post.path).toBe(`${BASE}/relationships`)
     expect(JSON.parse(post.body!)).toEqual({
-      name: 'article_tarif',
+      name: 'article_prix',
       from_dataset: 'Article',
-      to_dataset: 'Tarif',
-      from_columns: ['pays', 'mode'],
-      to_columns: ['pays', 'mode'],
+      to_dataset: 'Prix',
+      from_columns: ['pays', 'canal'],
+      to_columns: ['pays', 'canal'],
     })
   })
 
@@ -93,7 +93,7 @@ describe('Domaine — relations à la main (ticket 4e856094)', () => {
 // Ticket 8c15da0a : le formulaire gardait le contenu de la première ligne ouverte et
 // l'enregistrait sous le nom de la seconde.
 describe('Domaine — passer d’une relation à une autre (ticket 8c15da0a)', () => {
-  const SECOND = { name: 'par_mode', from_dataset: 'Article', to_dataset: 'Tarif', from_columns: ['mode'], to_columns: ['mode'] }
+  const SECOND = { name: 'par_canal', from_dataset: 'Article', to_dataset: 'Prix', from_columns: ['canal'], to_columns: ['canal'] }
   const TWO = { ...DOMAIN, relationships: [...DOMAIN.relationships, SECOND] } as DomainDetail
 
   function setupTwo() {
@@ -119,13 +119,13 @@ describe('Domaine — passer d’une relation à une autre (ticket 8c15da0a)', (
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Modifier la relation ancienne' }))
     expect(screen.getByLabelText('Nom de la relation')).toHaveValue('ancienne')
-    await user.click(screen.getByRole('button', { name: 'Modifier la relation par_mode' }))
-    expect(screen.getByLabelText('Nom de la relation')).toHaveValue('par_mode')
+    await user.click(screen.getByRole('button', { name: 'Modifier la relation par_canal' }))
+    expect(screen.getByLabelText('Nom de la relation')).toHaveValue('par_canal')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     const put = calls.find((c) => c.method === 'PUT')!
-    expect(put.path).toBe(`${BASE}/relationships/par_mode`)
-    expect(JSON.parse(put.body!)).toMatchObject({ name: 'par_mode', from_columns: ['mode'], to_columns: ['mode'] })
+    expect(put.path).toBe(`${BASE}/relationships/par_canal`)
+    expect(JSON.parse(put.body!)).toMatchObject({ name: 'par_canal', from_columns: ['canal'], to_columns: ['canal'] })
     // Ticket aa63e0f2 : enregistrer relit aussi le compteur du brouillon de l'en-tête.
     await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
     invalidated.mockRestore()
@@ -136,8 +136,8 @@ describe('Domaine — passer d’une relation à une autre (ticket 8c15da0a)', (
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: '+ Nouvelle relation' }))
     expect(screen.getByLabelText('Nom de la relation')).toHaveValue('')
-    await user.click(screen.getByRole('button', { name: 'Modifier la relation par_mode' }))
-    expect(screen.getByLabelText('Nom de la relation')).toHaveValue('par_mode')
+    await user.click(screen.getByRole('button', { name: 'Modifier la relation par_canal' }))
+    expect(screen.getByLabelText('Nom de la relation')).toHaveValue('par_canal')
   })
 
   it('« Annuler » puis rouvrir la même ligne : contenu d’origine', async () => {

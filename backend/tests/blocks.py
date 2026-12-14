@@ -185,7 +185,8 @@ BLOCKS: dict[str, tuple[str, ...]] = {
 # Fichiers dont les tests créent leur propre base PostgreSQL sans passer par la
 # fixture `test_database` (la détection par fixture ne les voit donc pas). Ils sont
 # classés avec leur bloc, jamais dans « sans-base ». Un nouveau fichier de ce genre
-# se repère en lançant « sans-base » sans PostgreSQL : il échoue (voir docs/tests-serveur.md).
+# se repère en lançant « sans-base » sans PostgreSQL : il échoue (voir le runbook « Tests
+# du serveur : quoi lancer, et quand », docflow ossie-studio, Documentation).
 DB_WITHOUT_FIXTURE: tuple[str, ...] = ("test_postgres_catalog.py", "test_db_passes.py")
 
 # Dossier ou fichier de code (relatif à la racine du dépôt) -> bloc(s) à lancer quand
@@ -253,8 +254,9 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "roundtrip.py": ("publication-brouillon",),
 }
 
-# Racines sans test du serveur : l'écran et la documentation.
-NO_SERVER_TESTS = ("frontend/", "docs/")
+# Racines sans test du serveur : l'écran. La documentation n'a plus de dossier dans le
+# dépôt (elle vit dans docflow) ; un Markdown isolé est écarté par son suffixe.
+NO_SERVER_TESTS = ("frontend/",)
 
 
 def block_of_test_file(name: str) -> list[str]:

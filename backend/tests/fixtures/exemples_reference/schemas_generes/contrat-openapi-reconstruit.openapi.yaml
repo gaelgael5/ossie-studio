@@ -1,0 +1,126 @@
+components:
+  schemas:
+    Commande:
+      properties:
+        id:
+          format: uuid
+          type: string
+        total:
+          format: double
+          type: number
+      required:
+      - id
+      - total
+      title: Commande
+      type: object
+  securitySchemes:
+    default:
+      description: 'Schéma d''authentification par défaut de l''application : le code n''en nomme aucun, son type est supposé.'
+      scheme: bearer
+      type: http
+      x-ossie-inferred: true
+info:
+  description: 'Contrat reconstruit depuis le code par la collecte : il décrit ce que le code déclare, pas un contrat publié.'
+  title: CommandesController
+  version: 0.0.0
+  x-ossie-class: boutique-api-areas-back-commandescontroller.schema.yaml
+  x-ossie-module: module-src-boutique-api-boutique-api.schema.yaml
+  x-ossie-origin: code
+openapi: 3.1.0
+paths:
+  /back/commandes:
+    get:
+      operationId: Back_Commandes_Chercher
+      parameters:
+      - in: query
+        name: statut
+        schema:
+          type: string
+      - in: query
+        name: page
+        schema:
+          format: int32
+          type: integer
+      - in: header
+        name: X-Trace
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/Commande'
+                type: array
+          description: OK
+      security:
+      - default:
+        - Admin
+      - default:
+        - Manager
+      tags:
+      - Back/Commandes
+      x-ossie-area: Back
+      x-ossie-function: Chercher
+      x-ossie-policies:
+      - Interne
+      x-ossie-source:
+        file: src/Boutique.Api/Areas/Back/CommandesController.cs
+        line: 13
+    post:
+      operationId: Back_Commandes_Creer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              x-unresolved-type: NouvelleCommande
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Commande'
+          description: Created
+        '404':
+          description: Not Found
+      security: []
+      tags:
+      - Back/Commandes
+      x-ossie-area: Back
+      x-ossie-function: Creer
+      x-ossie-source:
+        file: src/Boutique.Api/Areas/Back/CommandesController.cs
+        line: 20
+  /back/commandes/{id}:
+    get:
+      operationId: Back_Commandes_Lire
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          format: uuid
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Commande'
+          description: OK
+      security:
+      - default:
+        - Admin
+      - default:
+        - Manager
+      tags:
+      - Back/Commandes
+      x-ossie-area: Back
+      x-ossie-function: Lire
+      x-ossie-source:
+        file: src/Boutique.Api/Areas/Back/CommandesController.cs
+        line: 9
+tags:
+- name: Back/Commandes

@@ -5,7 +5,7 @@ aux colonnes existantes de la feuille ; à droite de chaque colonne qui ne match
 pas avec une propriété, on propose un bouton ajouter dans le modèle. »
 
 Correspondance par nom normalisé (sans casse ni accents, le reste ramené à `_`) :
-« Délai (jours) » ↔ `delai_jours`. Le même nom normalisé sert de nom à la
+« Réduction (pct) » ↔ `reduction_pct`. Le même nom normalisé sert de nom à la
 propriété ajoutée : il est valide pour les deux cibles (référentiel, type de
 cartographie : minuscules, chiffres, `_`, commence par une lettre).
 

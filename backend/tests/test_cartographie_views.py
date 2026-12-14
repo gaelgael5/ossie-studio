@@ -22,10 +22,10 @@ FILES: dict[str, str] = {
     "cartographie/types/chaine.schema.yaml": "title: Chaîne de valeur\nx-archimate: ValueStream\n",
     "cartographie/types/etape.schema.yaml": "title: Étape\nx-archimate: ValueStream\n",
     "cartographie/types/compose.schema.yaml": "title: Compose\nx-archimate: Composition\n",
-    "cartographie/objets/chaine/ooh.yaml": "cle: OOH\ntype: chaine\nnom: Hors domicile\n",
-    "cartographie/objets/etape/e1.yaml": "cle: E1\ntype: etape\nnom: Conception\n",
+    "cartographie/objets/chaine/vel.yaml": "cle: VEL\ntype: chaine\nnom: Vente en ligne\n",
+    "cartographie/objets/etape/e1.yaml": "cle: E1\ntype: etape\nnom: Catalogue\n",
     "cartographie/objets/compose/c1.yaml": (
-        "cle: C1\ntype: compose\nnom: C1\nsource: chaine/OOH\ncible: etape/E1\n"
+        "cle: C1\ntype: compose\nnom: C1\nsource: chaine/VEL\ncible: etape/E1\n"
     ),
 }
 
@@ -54,7 +54,7 @@ def test_sans_vues_rien_ne_change(root: Path) -> None:
     """Critère 1 : sans section `vues`, aucune vue, ni dans le type ni dans la fiche."""
     space = read_cartographie(root)
     assert space.views == {}
-    assert object_views(space, "chaine/OOH", "chaine") == []
+    assert object_views(space, "chaine/VEL", "chaine") == []
 
 
 def test_format_inconnu_ignore_dans_la_fiche_et_conserve(root: Path) -> None:
@@ -64,7 +64,7 @@ def test_format_inconnu_ignore_dans_la_fiche_et_conserve(root: Path) -> None:
     _write(root, {"cartographie/types/chaine.extend.yaml": yaml.safe_dump({"vues": [UNKNOWN]})})
     space = read_cartographie(root)
     assert space.views["chaine"] == [view_from_entry(UNKNOWN)]
-    assert object_views(space, "chaine/OOH", "chaine") == []
+    assert object_views(space, "chaine/VEL", "chaine") == []
     save_views(root, "chaine", [view_from_entry(UNKNOWN)])
     assert _extend(root)["vues"] == [UNKNOWN]
     with pytest.raises(CartographieError) as exc:
@@ -132,8 +132,8 @@ def test_un_format_livre_controle_et_donnees(root: Path, monkeypatch: pytest.Mon
     save_views(root, "chaine", [good])
     assert _extend(root)["vues"] == [{"format": "essai", "titre": "Essai", "relation": "compose"}]
     space = read_cartographie(root)
-    assert object_views(space, "chaine/OOH", "chaine") == [
-        {"format": "essai", "titre": "Essai", "relation": "compose", "objet": "chaine/OOH"}
+    assert object_views(space, "chaine/VEL", "chaine") == [
+        {"format": "essai", "titre": "Essai", "relation": "compose", "objet": "chaine/VEL"}
     ]
     with pytest.raises(CartographieError) as exc:
         save_views(root, "chaine", [good, view_from_entry({"format": "essai", "relation": "x"})])
@@ -157,7 +157,7 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     base = f"{api_space.base}/cartographie"
     typ = (await api_space.client.get(f"{base}/types/chaine")).json()
     assert typ["vues"] == [UNKNOWN]
-    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    detail = (await api_space.client.get(f"{base}/objets/chaine/VEL")).json()
     assert detail["vues"] == []
     saved = await api_space.client.put(f"{base}/types/chaine/vues", json={"vues": [UNKNOWN]})
     assert saved.status_code == 200, saved.text
@@ -182,8 +182,8 @@ def _rel(type_slug: str, key: str, source: str, target: str, name: str = "") -> 
     return _obj(type_slug, key, name or key, f"source: {source}\ncible: {target}\n")
 
 
-# La chaîne OOH se compose de deux étapes, qui se composent de sous-capacités ; des
-# applications les supportent (Paie deux fois Mesure) ; Archive ne supporte rien.
+# La chaîne VEL se compose de deux étapes, qui se composent de sous-capacités ; des
+# applications les supportent (Paie deux fois Mise en rayon) ; Archive ne supporte rien.
 MATRIX_FILES: dict[str, str] = {
     **FILES,
     **dict(
@@ -193,11 +193,11 @@ MATRIX_FILES: dict[str, str] = {
                 "title: Application\nx-archimate: ApplicationComponent\n",
             ),
             ("cartographie/types/supporte.schema.yaml", "title: Supporte\nx-archimate: Serving\n"),
-            _obj("etape", "E2", "Collecte"),
-            _obj("etape", "S1", "Mesure"),
-            _obj("etape", "S2", "Analyse"),
-            _obj("etape", "S3", "Tournées"),
-            _rel("compose", "C2", "chaine/OOH", "etape/E2"),
+            _obj("etape", "E2", "Caisse"),
+            _obj("etape", "S1", "Mise en rayon"),
+            _obj("etape", "S2", "Assortiment"),
+            _obj("etape", "S3", "Tickets"),
+            _rel("compose", "C2", "chaine/VEL", "etape/E2"),
             _rel("compose", "C11", "etape/E1", "etape/S1"),
             _rel("compose", "C12", "etape/E1", "etape/S2"),
             _rel("compose", "C21", "etape/E2", "etape/S3"),
@@ -228,13 +228,13 @@ def test_matrice_couverture_lignes_groupees_et_cases(tmp_path: Path) -> None:
     _write(tmp_path, MATRIX_FILES)
     save_views(tmp_path, "chaine", [view_from_entry(COVERAGE)])
     space = read_cartographie(tmp_path)
-    [view] = object_views(space, "chaine/OOH", "chaine")
+    [view] = object_views(space, "chaine/VEL", "chaine")
     matrix = view["matrice"]
-    assert [g["name"] for g in matrix["groupes"]] == ["Collecte", "Conception"]
+    assert [g["name"] for g in matrix["groupes"]] == ["Caisse", "Catalogue"]
     assert [(r["name"], r["groupe"]) for r in matrix["lignes"]] == [
-        ("Tournées", 0),
-        ("Analyse", 1),
-        ("Mesure", 1),
+        ("Tickets", 0),
+        ("Assortiment", 1),
+        ("Mise en rayon", 1),
     ]
     # Archive ne supporte aucune sous-capacité : pas de colonne.
     assert [c["name"] for c in matrix["colonnes"]] == ["CRM", "Paie"]
@@ -248,10 +248,10 @@ def test_matrice_couverture_lignes_groupees_et_cases(tmp_path: Path) -> None:
     # Profondeur 1 : les étapes en lignes, aucune application ne les supporte directement.
     flat = {**COVERAGE, "lignes": {**COVERAGE["lignes"], "profondeur": 1}}
     save_views(tmp_path, "chaine", [view_from_entry(flat)])
-    [view] = object_views(read_cartographie(tmp_path), "chaine/OOH", "chaine")
+    [view] = object_views(read_cartographie(tmp_path), "chaine/VEL", "chaine")
     assert [(r["name"], r["groupe"]) for r in view["matrice"]["lignes"]] == [
-        ("Collecte", None),
-        ("Conception", None),
+        ("Caisse", None),
+        ("Catalogue", None),
     ]
     assert view["matrice"]["colonnes"] == [] and view["matrice"]["cases"] == []
 
@@ -260,12 +260,12 @@ def test_matrice_tronquee_a_50(tmp_path: Path) -> None:
     """Critère 4 : 60 lignes → les 50 premières, et la mention."""
     many = dict(
         [_obj("etape", f"X{i:02d}", f"Étape {i:02d}") for i in range(60)]
-        + [_rel("compose", f"CX{i:02d}", "chaine/OOH", f"etape/X{i:02d}") for i in range(60)]
+        + [_rel("compose", f"CX{i:02d}", "chaine/VEL", f"etape/X{i:02d}") for i in range(60)]
     )
     _write(tmp_path, {**MATRIX_FILES, **many})
     flat = {**COVERAGE, "lignes": {"relation": "compose", "sens": "sortantes", "profondeur": 1}}
     save_views(tmp_path, "chaine", [view_from_entry(flat)])
-    [view] = object_views(read_cartographie(tmp_path), "chaine/OOH", "chaine")
+    [view] = object_views(read_cartographie(tmp_path), "chaine/VEL", "chaine")
     assert len(view["matrice"]["lignes"]) == 50 and view["matrice"]["tronque"] is True
 
 
@@ -571,7 +571,7 @@ def test_voisinage_niveaux_et_aretes(tmp_path: Path) -> None:
     [view] = object_views(read_cartographie(tmp_path), "application/PORT", "application")
     assert _levels(view) == {
         "Portail client": 0,
-        "Conception": 1,
+        "Catalogue": 1,
         "CRM": 1,
         "Facturation": 1,
         "Paiement": 1,
@@ -604,7 +604,7 @@ def test_voisinage_filtre_ni_affiche_ni_traverse(tmp_path: Path) -> None:
     )
     [view] = object_views(read_cartographie(tmp_path), "application/PORT", "application")
     levels = _levels(view)
-    assert "Conception" not in levels and "Outil métier" not in levels
+    assert "Catalogue" not in levels and "Outil métier" not in levels
     assert levels["Banque"] == 2
 
 

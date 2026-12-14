@@ -146,7 +146,7 @@ describe('Diagramme d’un modèle avec urban-archimate 0.2.0', () => {
     const diagram = await element()
     await diagram.delegates.toolbox!({
       vueId: 'VUE-1',
-      elements: ['APP-MAGASIN', 'APP-CAISSE', 'APP-TRANSPORTEUR'],
+      elements: ['APP-MAGASIN', 'APP-CAISSE', 'APP-PAIEMENT'],
       elementsVue: ['APP-MAGASIN', 'APP-CAISSE'],
     })
     const url = new URL(calls.filter((c) => c.includes('/outils')).at(-1)!, 'http://x')

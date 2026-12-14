@@ -8,7 +8,7 @@ signalé, « par contre la publication ne passe pas à cause des incohérences �
 référentiel visé par un autre est refusé tant que la contrainte existe.
 
 Jeux d'essai discriminants : la valeur absente n'est pas au premier rang (C01 >
-Contracts[1]), le client qui utilise « Suite » n'est pas celui qui porte l'autre
+Subscriptions[1]), le client qui utilise « Premium » n'est pas celui qui porte l'autre
 contrat, et un référentiel qui se vise lui-même (Équipes > parent) est cohérent."""
 
 from __future__ import annotations
@@ -41,12 +41,12 @@ PRESTATIONS: dict[str, Any] = {
     "properties": {"code": {"type": "string"}, "label": {"type": "string"}},
 }
 PRESTATIONS_VALUES = [
-    {"code": "Daily", "label": "Libre"},
-    {"code": "Dual", "label": "Découverte"},
-    {"code": "Solo", "label": "Standard"},
-    {"code": "Suite", "label": "Suite"},
+    {"code": "Base", "label": "Illimité"},
+    {"code": "Club", "label": "Essai"},
+    {"code": "Mini", "label": "Standard"},
+    {"code": "Premium", "label": "Premium"},
 ]
-WITHOUT_SUITE = [v for v in PRESTATIONS_VALUES if v["code"] != "Suite"]
+WITHOUT_PREMIUM = [v for v in PRESTATIONS_VALUES if v["code"] != "Premium"]
 
 
 def _clients(target: str = "prestations") -> dict[str, Any]:
@@ -57,13 +57,13 @@ def _clients(target: str = "prestations") -> dict[str, Any]:
         "required": ["code"],
         "properties": {
             "code": {"type": "string"},
-            "Contracts": {
+            "Subscriptions": {
                 "type": "array",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "Ref": {"type": "string"},
-                        "Type": {"type": "string", "x-referentiel": target},
+                        "Numero": {"type": "string"},
+                        "Plan": {"type": "string", "x-referentiel": target},
                     },
                 },
             },
@@ -72,17 +72,17 @@ def _clients(target: str = "prestations") -> dict[str, Any]:
 
 
 CLIENTS = _clients()
-# Cohérent : chaque Type est une prestation ; « Suite » n'est utilisé que par C02.
+# Cohérent : chaque Plan est une prestation ; « Premium » n'est utilisé que par C02.
 CLIENTS_VALUES = [
     {
         "code": "C01",
-        "Contracts": [{"Ref": "A", "Type": "Daily"}, {"Ref": "B", "Type": "Dual"}],
+        "Subscriptions": [{"Numero": "A", "Plan": "Base"}, {"Numero": "B", "Plan": "Club"}],
     },
-    {"code": "C02", "Contracts": [{"Ref": "X", "Type": "Suite"}]},
+    {"code": "C02", "Subscriptions": [{"Numero": "X", "Plan": "Premium"}]},
 ]
-# Modifié à la main (critère 1) : « Extra » au rang 1 de C01.
-WITH_EXTRA = copy.deepcopy(CLIENTS_VALUES)
-WITH_EXTRA[0]["Contracts"][1]["Type"] = "Extra"
+# Modifié à la main (critère 1) : « Flex » au rang 1 de C01.
+WITH_FLEX = copy.deepcopy(CLIENTS_VALUES)
+WITH_FLEX[0]["Subscriptions"][1]["Plan"] = "Flex"
 EQUIPES: dict[str, Any] = {
     "title": "Équipes",
     "type": "object",
@@ -94,12 +94,12 @@ EQUIPES: dict[str, Any] = {
     },
 }
 EQUIPES_VALUES = [{"code": "DIR"}, {"code": "DEV", "parent": "DIR"}]
-SITES: dict[str, Any] = {
-    "title": "Sites",
+SUCCURSALES: dict[str, Any] = {
+    "title": "Succursales",
     "type": "object",
-    "x-key": ["pays", "site"],
-    "required": ["pays", "site"],
-    "properties": {"pays": {"type": "string"}, "site": {"type": "string"}},
+    "x-key": ["pays", "succursale"],
+    "required": ["pays", "succursale"],
+    "properties": {"pays": {"type": "string"}, "succursale": {"type": "string"}},
 }
 
 PRESTATIONS_VALUES_PATH = "referentiels/prestations/valeurs.json"
@@ -121,8 +121,10 @@ def _files(
         CLIENTS_VALUES_PATH: json.dumps(clients),
         "referentiels/equipes/modele.schema.yaml": json.dumps(EQUIPES),
         "referentiels/equipes/valeurs.json": json.dumps(EQUIPES_VALUES),
-        "referentiels/sites/modele.schema.yaml": json.dumps(SITES),
-        "referentiels/sites/valeurs.json": json.dumps([{"pays": "FR", "site": "LYON"}]),
+        "referentiels/succursales/modele.schema.yaml": json.dumps(SUCCURSALES),
+        "referentiels/succursales/valeurs.json": json.dumps(
+            [{"pays": "FR", "succursale": "LILLE"}]
+        ),
     }
 
 
@@ -147,15 +149,15 @@ def test_valeurs_coherentes_aucun_probleme(tmp_path: Path) -> None:
 
 
 def test_valeur_absente_bloque_et_nomme_valeur_chemin_referentiel(tmp_path: Path) -> None:
-    """Critère 1 : un fichier de Clients modifié à la main avec un Type `Extra`."""
-    assert _found(_view(tmp_path, _files(clients=WITH_EXTRA))) == [
+    """Critère 1 : un fichier de Clients modifié à la main avec un Plan `Flex`."""
+    assert _found(_view(tmp_path, _files(clients=WITH_FLEX))) == [
         (
             CLIENTS_VALUES_PATH,
             "error",
             "value_referentiel_absent",
             {
-                "where": f"Clients{S}C01{S}Contracts[1]{S}Type",
-                "value": "Extra",
+                "where": f"Clients{S}C01{S}Subscriptions[1]{S}Plan",
+                "value": "Flex",
                 "target": "Prestations",
             },
         )
@@ -163,16 +165,16 @@ def test_valeur_absente_bloque_et_nomme_valeur_chemin_referentiel(tmp_path: Path
 
 
 def test_valeur_supprimee_du_vise_bloque_sur_ce_qui_l_utilise(tmp_path: Path) -> None:
-    """Critère 2 : « Suite » retiré de Prestations ; le problème tombe sur Clients (C02),
+    """Critère 2 : « Premium » retiré de Prestations ; le problème tombe sur Clients (C02),
     pas sur Prestations."""
-    assert _found(_view(tmp_path, _files(prestations=WITHOUT_SUITE))) == [
+    assert _found(_view(tmp_path, _files(prestations=WITHOUT_PREMIUM))) == [
         (
             CLIENTS_VALUES_PATH,
             "error",
             "value_referentiel_absent",
             {
-                "where": f"Clients{S}C02{S}Contracts[0]{S}Type",
-                "value": "Suite",
+                "where": f"Clients{S}C02{S}Subscriptions[0]{S}Plan",
+                "value": "Premium",
                 "target": "Prestations",
             },
         )
@@ -189,20 +191,20 @@ def test_auto_reference_valeur_absente_bloque(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("target", "code"),
-    [("fantome", "constraint_target_unknown"), ("sites", "constraint_target_composite")],
+    [("fantome", "constraint_target_unknown"), ("succursales", "constraint_target_composite")],
 )
 def test_modele_qui_vise_un_absent_ou_un_compose_bloque_sur_le_modele(
     tmp_path: Path, target: str, code: str
 ) -> None:
     """Critère 5 : bloquant sur le modèle ; les valeurs, elles, ne sont pas vérifiées
     contre un référentiel qui ne peut pas être visé (un seul problème)."""
-    files = _files(clients=WITH_EXTRA, clients_model=_clients(target))
+    files = _files(clients=WITH_FLEX, clients_model=_clients(target))
     assert _found(_view(tmp_path, files)) == [
         (
             CLIENTS_MODEL_PATH,
             "error",
             code,
-            {"referentiel": "Clients", "where": f"Contracts[]{S}Type", "target": target},
+            {"referentiel": "Clients", "where": f"Subscriptions[]{S}Plan", "target": target},
         )
     ]
 
@@ -233,7 +235,12 @@ def test_modele_qui_vise_un_autre_type_ou_un_illisible_bloque_sur_le_modele(
     found = [
         (p, lv, c, a) for p, lv, c, a in _found(_view(tmp_path, files)) if p == CLIENTS_MODEL_PATH
     ]
-    expected = {"referentiel": "Clients", "where": f"Contracts[]{S}Type", "target": target, **kind}
+    expected = {
+        "referentiel": "Clients",
+        "where": f"Subscriptions[]{S}Plan",
+        "target": target,
+        **kind,
+    }
     assert found == [(CLIENTS_MODEL_PATH, "error", code, expected)]
 
 
@@ -242,7 +249,7 @@ def test_cle_du_vise_lue_sans_relire_son_fichier(
 ) -> None:
     """Condition d'arrêt du ticket : chaque référentiel est lu une fois par la règle, et
     les contraintes se vérifient contre ces lectures, jamais en relisant le fichier visé."""
-    root = _view(tmp_path, _files(prestations=WITHOUT_SUITE))
+    root = _view(tmp_path, _files(prestations=WITHOUT_PREMIUM))
     reads: list[str] = []
     real = rules_module.read_referentiel
 
@@ -256,7 +263,7 @@ def test_cle_du_vise_lue_sans_relire_son_fichier(
     monkeypatch.setattr(rules_module, "read_referentiel", counted)
     monkeypatch.setattr(constraints_module, "read_referentiel", forbidden)
     assert [code for _p, _l, code, _a in _found(root)] == ["value_referentiel_absent"]
-    assert sorted(reads) == ["clients", "equipes", "prestations", "sites"]
+    assert sorted(reads) == ["clients", "equipes", "prestations", "succursales"]
 
 
 def test_referentiels_qui_visent(tmp_path: Path) -> None:
@@ -266,7 +273,7 @@ def test_referentiels_qui_visent(tmp_path: Path) -> None:
     root = _view(tmp_path, files)
     assert referentiels_targeting(root, "prestations") == ["Clients"]
     assert referentiels_targeting(root, "equipes") == []
-    assert referentiels_targeting(root, "sites") == []
+    assert referentiels_targeting(root, "succursales") == []
 
 
 # --- Sur un espace : journal, publication, suppression ----------------------------------------
@@ -308,10 +315,10 @@ async def _save(space: ApiSpace, name: str, values: list[Any]) -> None:
 
 
 async def test_fichier_modifie_a_la_main_publication_refusee(space: ApiSpace) -> None:
-    """Critère 1, de bout en bout : le fichier de Clients vient de Git avec `Extra` ; la
+    """Critère 1, de bout en bout : le fichier de Clients vient de Git avec `Flex` ; la
     personne modifie autre chose, la publication est refusée."""
-    forge_edit(space, {CLIENTS_VALUES_PATH: json.dumps(WITH_EXTRA)})
-    await _save(space, "prestations", [*PRESTATIONS_VALUES, {"code": "Plus"}])
+    forge_edit(space, {CLIENTS_VALUES_PATH: json.dumps(WITH_FLEX)})
+    await _save(space, "prestations", [*PRESTATIONS_VALUES, {"code": "Gold"}])
     [entry] = await _entries(space)
     assert (entry["path"], entry["level"], entry["blocking"]) == (
         CLIENTS_VALUES_PATH,
@@ -321,8 +328,8 @@ async def test_fichier_modifie_a_la_main_publication_refusee(space: ApiSpace) ->
     assert (entry["message_code"], entry["args"]) == (
         "value_referentiel_absent",
         {
-            "where": f"Clients{S}C01{S}Contracts[1]{S}Type",
-            "value": "Extra",
+            "where": f"Clients{S}C01{S}Subscriptions[1]{S}Plan",
+            "value": "Flex",
             "target": "Prestations",
         },
     )
@@ -335,39 +342,39 @@ async def test_fichier_modifie_a_la_main_publication_refusee(space: ApiSpace) ->
 async def test_supprimer_une_valeur_utilisee_puis_corriger_dans_le_meme_brouillon(
     space: ApiSpace,
 ) -> None:
-    """Critères 2, 3 et 6 : la suppression de « Suite » passe, C02 est signalé à l'écran et
+    """Critères 2, 3 et 6 : la suppression de « Premium » passe, C02 est signalé à l'écran et
     bloque la publication ; corrigé dans le même brouillon, la publication passe."""
     assert await _entries(space) == []  # critère 6 : cohérent au départ
-    await _save(space, "prestations", WITHOUT_SUITE)
+    await _save(space, "prestations", WITHOUT_PREMIUM)
     checked = await space.client.post(
         _url(space, "/clients/valeurs/verification"), json={"values": CLIENTS_VALUES}
     )
     assert checked.json()["warnings"] == [
         {
-            "path": f"C02{S}Contracts[0]{S}Type",
+            "path": f"C02{S}Subscriptions[0]{S}Plan",
             "code": "value_referentiel_absent",
-            "detail": "Prestations : Suite",
+            "detail": "Prestations : Premium",
             "index": 1,
-            "field": f"Contracts[0]{S}Type",
+            "field": f"Subscriptions[0]{S}Plan",
         }
     ]
     [entry] = await _entries(space)
     assert (entry["path"], entry["blocking"], entry["args"]["value"]) == (
         CLIENTS_VALUES_PATH,
         True,
-        "Suite",
+        "Premium",
     )
     refused = await _publish(space)
     assert refused.status_code == 409, refused.text
     fixed = copy.deepcopy(CLIENTS_VALUES)
-    fixed[1]["Contracts"][0]["Type"] = "Solo"
+    fixed[1]["Subscriptions"][0]["Plan"] = "Mini"
     await _save(space, "clients", fixed)
     assert await _entries(space) == []
     assert "validation_errors" not in await _reasons(space)
     published = await _publish(space)
     assert published.status_code == 200, published.text
-    assert "Suite" not in (forge_read(space, PRESTATIONS_VALUES_PATH) or "")
-    assert "Solo" in (forge_read(space, CLIENTS_VALUES_PATH) or "")
+    assert "Premium" not in (forge_read(space, PRESTATIONS_VALUES_PATH) or "")
+    assert "Mini" in (forge_read(space, CLIENTS_VALUES_PATH) or "")
 
 
 async def test_modele_venu_de_git_qui_vise_un_absent_bloque(space: ApiSpace) -> None:
@@ -381,7 +388,7 @@ async def test_modele_venu_de_git_qui_vise_un_absent_bloque(space: ApiSpace) -> 
     )
     assert entry["args"] == {
         "referentiel": "Clients",
-        "where": f"Contracts[]{S}Type",
+        "where": f"Subscriptions[]{S}Plan",
         "target": "fantome",
     }
 

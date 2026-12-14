@@ -3,12 +3,12 @@ f3363062, epic 80ce1589).
 
 Gael (11/12/2026) : « je voudrais que coté referentiel on puisse avoir une contrainte vers
 un autre referentiel. j'enlèverais l'enum et dans la liste de choix j'aurai le label du
-referentiel. » Son cas : Clients > Contracts (liste d'objets) > Type, contraint par
+referentiel. » Le cas d'exemple : Clients > Subscriptions (liste d'objets) > Plan, contraint par
 Prestations (clé `code`, label `label`).
 
-Jeux d'essai discriminants : le label de chaque prestation diffère de sa clé (« Libre »
-pour `Daily`), le champ contraint est dans les éléments d'une liste, et la valeur déjà
-enregistrée absente (`Extra`) n'est pas au même rang que la valeur nouvelle."""
+Jeux d'essai discriminants : le label de chaque prestation diffère de sa clé (« Illimité »
+pour `Base`), le champ contraint est dans les éléments d'une liste, et la valeur déjà
+enregistrée absente (`Flex`) n'est pas au même rang que la valeur nouvelle."""
 
 from __future__ import annotations
 
@@ -46,10 +46,10 @@ PRESTATIONS: dict[str, Any] = {
     "properties": {"code": {"type": "string"}, "label": {"type": "string"}},
 }
 PRESTATIONS_VALUES = [
-    {"code": "Daily", "label": "Libre"},
-    {"code": "Dual", "label": "Découverte"},
-    {"code": "Solo", "label": "Standard"},
-    {"code": "Suite", "label": "Suite"},
+    {"code": "Base", "label": "Illimité"},
+    {"code": "Club", "label": "Essai"},
+    {"code": "Mini", "label": "Standard"},
+    {"code": "Premium", "label": "Premium"},
 ]
 
 
@@ -62,11 +62,11 @@ def _clients(type_schema: dict[str, Any]) -> dict[str, Any]:
         "properties": {
             "code": {"type": "string"},
             "nom": {"type": "string"},
-            "Contracts": {
+            "Subscriptions": {
                 "type": "array",
                 "items": {
                     "type": "object",
-                    "properties": {"Ref": {"type": "string"}, "Type": type_schema},
+                    "properties": {"Numero": {"type": "string"}, "Plan": type_schema},
                 },
             },
         },
@@ -74,24 +74,24 @@ def _clients(type_schema: dict[str, Any]) -> dict[str, Any]:
 
 
 CLIENTS = _clients({"type": "string", "x-referentiel": "prestations"})
-# `Extra` a été enregistré avant que la prestation ne disparaisse (critère 5) ; il est
+# `Flex` a été enregistré avant que la prestation ne disparaisse (critère 5) ; il est
 # au rang 1 de C01, la valeur nouvelle des tests sera au rang 0 d'un autre client.
 CLIENTS_VALUES = [
     {
         "code": "C01",
         "nom": "Alpha",
-        "Contracts": [{"Ref": "A", "Type": "Daily"}, {"Ref": "B", "Type": "Extra"}],
+        "Subscriptions": [{"Numero": "A", "Plan": "Base"}, {"Numero": "B", "Plan": "Flex"}],
     },
-    {"code": "C02", "nom": "Beta", "Contracts": [{"Ref": "X", "Type": "Suite"}]},
+    {"code": "C02", "nom": "Beta", "Subscriptions": [{"Numero": "X", "Plan": "Premium"}]},
 ]
-# L'état de Gael avant le ticket : une enum recopiée à la main.
-ANCIENS = _clients({"type": "string", "enum": ["Daily", "Dual", "Suite"]})
-SITES: dict[str, Any] = {
-    "title": "Sites",
+# L'état d'avant le ticket : une enum recopiée à la main.
+ANCIENS = _clients({"type": "string", "enum": ["Base", "Club", "Premium"]})
+SUCCURSALES: dict[str, Any] = {
+    "title": "Succursales",
     "type": "object",
-    "x-key": ["pays", "site"],
-    "required": ["pays", "site"],
-    "properties": {"pays": {"type": "string"}, "site": {"type": "string"}},
+    "x-key": ["pays", "succursale"],
+    "required": ["pays", "succursale"],
+    "properties": {"pays": {"type": "string"}, "succursale": {"type": "string"}},
 }
 EQUIPES: dict[str, Any] = {
     "title": "Équipes",
@@ -112,7 +112,7 @@ def _write(root: Path, name: str, model: dict[str, Any], values: list[Any]) -> N
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
     _write(tmp_path, "prestations", PRESTATIONS, PRESTATIONS_VALUES)
-    _write(tmp_path, "sites", SITES, [{"pays": "FR", "site": "LYON"}])
+    _write(tmp_path, "succursales", SUCCURSALES, [{"pays": "FR", "succursale": "LILLE"}])
     return tmp_path
 
 
@@ -123,7 +123,7 @@ def test_contrainte_sur_un_champ_des_elements_d_une_liste_acceptee() -> None:
     """Critère 1 : le modèle porte la contrainte, à toute profondeur."""
     assert check_model(CLIENTS) == []
     [(parts, target, _schema)] = constrained_fields(CLIENTS)
-    assert (parts, target) == (("Contracts", "[]", "Type"), "prestations")
+    assert (parts, target) == (("Subscriptions", "[]", "Plan"), "prestations")
 
 
 TO_PRESTATIONS = {"x-referentiel": "prestations"}
@@ -133,7 +133,7 @@ TO_PRESTATIONS = {"x-referentiel": "prestations"}
     ("type_schema", "code"),
     [
         # Critère 6, décision validée par Gael : pas d'enum ET de contrainte.
-        ({"type": "string", "enum": ["Daily"], **TO_PRESTATIONS}, "constraint_with_enum"),
+        ({"type": "string", "enum": ["Base"], **TO_PRESTATIONS}, "constraint_with_enum"),
         ({"type": "object", "properties": {"a": {"type": "string"}}}, "constraint_not_simple"),
         ({"type": "array", "items": {"type": "string"}}, "constraint_not_simple"),
         ({"type": "string", "x-referentiel": "Prestations!"}, "constraint_invalid"),
@@ -143,17 +143,17 @@ TO_PRESTATIONS = {"x-referentiel": "prestations"}
 def test_contrainte_hors_regle_refusee(type_schema: dict[str, Any], code: str) -> None:
     type_schema = {**TO_PRESTATIONS, **type_schema}
     problems = check_model(_clients(type_schema))
-    assert [(p.path, p.code) for p in problems] == [(f"Contracts[]{S}Type", code)]
+    assert [(p.path, p.code) for p in problems] == [(f"Subscriptions[]{S}Plan", code)]
 
 
 def test_referentiel_vise_absent_compose_ou_d_un_autre_type_refuse(root: Path) -> None:
     """Critères 7 et 8 : refusés à l'enregistrement, message localisé sur le champ."""
-    where = f"Contracts[]{S}Type"
+    where = f"Subscriptions[]{S}Plan"
     ghost = _clients({"type": "string", "x-referentiel": "fantome"})
     assert [(p.path, p.code, p.detail) for p in check_targets(root, "clients", ghost)] == [
         (where, "constraint_target_unknown", "fantome")
     ]
-    composite = _clients({"type": "string", "x-referentiel": "sites"})
+    composite = _clients({"type": "string", "x-referentiel": "succursales"})
     assert [p.code for p in check_targets(root, "clients", composite)] == [
         "constraint_target_composite"
     ]
@@ -188,28 +188,28 @@ def _absent(root: Path, values: list[Any], before: list[Any]) -> tuple[list[str]
 
 def test_valeur_absente_nouvelle_ou_deja_la(root: Path) -> None:
     """Critères 3 et 5 : « déjà là » se juge par la clé de la valeur et le chemin du champ
-    sans les rangs ; retirer le premier contrat de C01 ne rend pas `Extra` nouveau."""
+    sans les rangs ; retirer le premier contrat de C01 ne rend pas `Flex` nouveau."""
     before = CLIENTS_VALUES
-    moved = [{**CLIENTS_VALUES[0], "Contracts": [{"Ref": "B", "Type": "Extra"}]}]
+    moved = [{**CLIENTS_VALUES[0], "Subscriptions": [{"Numero": "B", "Plan": "Flex"}]}]
     assert _absent(root, moved + CLIENTS_VALUES[1:], before) == (
         [],
-        [f"C01 Contracts[0]{S}Type Extra"],
+        [f"C01 Subscriptions[0]{S}Plan Flex"],
     )
-    elsewhere = [CLIENTS_VALUES[0], {**CLIENTS_VALUES[1], "Contracts": [{"Type": "Extra"}]}]
+    elsewhere = [CLIENTS_VALUES[0], {**CLIENTS_VALUES[1], "Subscriptions": [{"Plan": "Flex"}]}]
     assert _absent(root, elsewhere, before) == (
-        [f"C02 Contracts[0]{S}Type Extra"],
-        [f"C01 Contracts[1]{S}Type Extra"],
+        [f"C02 Subscriptions[0]{S}Plan Flex"],
+        [f"C01 Subscriptions[1]{S}Plan Flex"],
     )
     # Le label n'est pas une valeur permise (interdit du ticket) ; une valeur vide n'a rien
     # à vérifier.
-    by_label = [{"code": "C03", "Contracts": [{"Type": "Libre"}, {"Type": ""}]}]
-    assert _absent(root, by_label, []) == ([f"C03 Contracts[0]{S}Type Libre"], [])
+    by_label = [{"code": "C03", "Subscriptions": [{"Plan": "Illimité"}, {"Plan": ""}]}]
+    assert _absent(root, by_label, []) == ([f"C03 Subscriptions[0]{S}Plan Illimité"], [])
     with pytest.raises(ReferentielError) as caught:
         refuse_new_absent(root, "clients", CLIENTS, by_label, [])
     [problem] = caught.value.problems
     assert (problem.code, problem.detail, problem.index) == (
         "value_referentiel_unknown",
-        "Prestations : Libre",
+        "Prestations : Illimité",
         0,
     )
 
@@ -225,8 +225,8 @@ def test_auto_reference_le_lot_en_cours_compte(root: Path) -> None:
 def test_referentiel_vise_qui_ne_peut_pas_l_etre_ne_fait_rien_refuser(root: Path) -> None:
     """Un modèle venu de Git qui vise un référentiel absent ou composé est signalé ; la
     saisie des valeurs n'est pas bloquée pour autant (critère 8, « signalé »)."""
-    values = [{"code": "C9", "Contracts": [{"Type": "Z"}]}]
-    for target in ("fantome", "sites"):
+    values = [{"code": "C9", "Subscriptions": [{"Plan": "Z"}]}]
+    for target in ("fantome", "succursales"):
         model = _clients({"type": "string", "x-referentiel": target})
         refuse_new_absent(root, "clients", model, values, [])
 
@@ -242,10 +242,12 @@ def _files() -> dict[str, str | None]:
         "referentiels/clients/valeurs.json": json.dumps(CLIENTS_VALUES),
         "referentiels/anciens/modele.schema.yaml": json.dumps(ANCIENS),
         "referentiels/anciens/valeurs.json": json.dumps(
-            [{"code": "A1", "Contracts": [{"Type": "Dual"}]}]
+            [{"code": "A1", "Subscriptions": [{"Plan": "Club"}]}]
         ),
-        "referentiels/sites/modele.schema.yaml": json.dumps(SITES),
-        "referentiels/sites/valeurs.json": json.dumps([{"pays": "FR", "site": "LYON"}]),
+        "referentiels/succursales/modele.schema.yaml": json.dumps(SUCCURSALES),
+        "referentiels/succursales/valeurs.json": json.dumps(
+            [{"pays": "FR", "succursale": "LILLE"}]
+        ),
         # Venu de Git : vise un référentiel absent (critère 8, « signalé »).
         "referentiels/orphelin/modele.schema.yaml": json.dumps(
             _clients({"type": "string", "x-referentiel": "fantome"})
@@ -266,17 +268,17 @@ def _url(space: ApiSpace, rest: str) -> str:
 
 async def test_poser_la_contrainte_a_la_place_de_l_enum(space: ApiSpace) -> None:
     """Critères 1 et 6 : l'enum retirée, la contrainte posée ; les deux à la fois refusés."""
-    both = _clients({"type": "string", "enum": ["Daily"], "x-referentiel": "prestations"})
+    both = _clients({"type": "string", "enum": ["Base"], "x-referentiel": "prestations"})
     refused = await space.client.put(_url(space, "/anciens/modele"), json={"model": both})
     assert refused.status_code == 400, refused.text
     assert refused.json()["error_args"]["problems"] == [
-        {"path": f"Contracts[]{S}Type", "code": "constraint_with_enum", "detail": "prestations"}
+        {"path": f"Subscriptions[]{S}Plan", "code": "constraint_with_enum", "detail": "prestations"}
     ]
     saved = await space.client.put(_url(space, "/anciens/modele"), json={"model": CLIENTS})
     assert saved.status_code == 200, saved.text
     detail = (await space.client.get(_url(space, "/anciens"))).json()
-    items = detail["model"]["properties"]["Contracts"]["items"]
-    assert items["properties"]["Type"] == {"type": "string", "x-referentiel": "prestations"}
+    items = detail["model"]["properties"]["Subscriptions"]["items"]
+    assert items["properties"]["Plan"] == {"type": "string", "x-referentiel": "prestations"}
     assert detail["constraint_problems"] == []
 
 
@@ -284,7 +286,10 @@ async def test_referentiel_vise_absent_ou_compose_refuse_a_l_enregistrement(
     space: ApiSpace,
 ) -> None:
     """Critères 7 et 8 : refusés, à l'aperçu comme à l'enregistrement."""
-    cases = (("fantome", "constraint_target_unknown"), ("sites", "constraint_target_composite"))
+    cases = (
+        ("fantome", "constraint_target_unknown"),
+        ("succursales", "constraint_target_composite"),
+    )
     for target, code in cases:
         model = _clients({"type": "string", "x-referentiel": target})
         refused = await space.client.put(_url(space, "/anciens/modele"), json={"model": model})
@@ -301,44 +306,48 @@ async def test_modele_venu_de_git_qui_vise_un_absent_est_signale(space: ApiSpace
     answer = await space.client.get(_url(space, "/orphelin"))
     assert answer.status_code == 200, answer.text
     assert answer.json()["constraint_problems"] == [
-        {"path": f"Contracts[]{S}Type", "code": "constraint_target_unknown", "detail": "fantome"}
+        {
+            "path": f"Subscriptions[]{S}Plan",
+            "code": "constraint_target_unknown",
+            "detail": "fantome",
+        }
     ]
 
 
 async def test_liste_de_choix_avec_le_label_la_cle_enregistree(space: ApiSpace) -> None:
-    """Critère 2 : les choix montrent Libre, Découverte, Standard, Suite ; choisir
-    « Libre » enregistre `Daily`."""
+    """Critère 2 : les choix montrent Illimité, Essai, Standard, Premium ; choisir
+    « Illimité » enregistre `Base`."""
     loaded = (await space.client.get(_url(space, "/clients/valeurs"))).json()
     offered = loaded["choices"]["prestations"]
     assert (offered["title"], offered["labelled"], offered["error"]) == ("Prestations", True, None)
     assert [(i["key"], i["label"]) for i in offered["items"]] == [
-        ("Daily", "Libre"),
-        ("Dual", "Découverte"),
-        ("Solo", "Standard"),
-        ("Suite", "Suite"),
+        ("Base", "Illimité"),
+        ("Club", "Essai"),
+        ("Mini", "Standard"),
+        ("Premium", "Premium"),
     ]
-    values = [*CLIENTS_VALUES, {"code": "C03", "Contracts": [{"Ref": "N", "Type": "Daily"}]}]
+    values = [*CLIENTS_VALUES, {"code": "C03", "Subscriptions": [{"Numero": "N", "Plan": "Base"}]}]
     saved = await space.client.put(_url(space, "/clients/valeurs"), json={"values": values})
     assert saved.status_code == 200, saved.text
     [c03] = [v for v in saved.json()["values"] if v["code"] == "C03"]
-    assert c03["Contracts"] == [{"Ref": "N", "Type": "Daily"}]
+    assert c03["Subscriptions"] == [{"Numero": "N", "Plan": "Base"}]
     plain = await space.client.get(_url(space, "/prestations/valeurs"))
     assert "choices" not in plain.json()  # sans champ contraint, rien de plus
 
 
 async def test_valeur_absente_nouvelle_refusee_nomme_prestations(space: ApiSpace) -> None:
     """Critère 3 : refusé, le problème désigne le champ et nomme Prestations."""
-    values = [*CLIENTS_VALUES, {"code": "C03", "Contracts": [{"Ref": "Z", "Type": "Extra"}]}]
+    values = [*CLIENTS_VALUES, {"code": "C03", "Subscriptions": [{"Numero": "Z", "Plan": "Flex"}]}]
     refused = await space.client.put(_url(space, "/clients/valeurs"), json={"values": values})
     assert refused.status_code == 400, refused.text
     assert refused.json()["error"] == "values_invalid"
     assert refused.json()["error_args"]["problems"] == [
         {
-            "path": f"C03{S}Contracts[0]{S}Type",
+            "path": f"C03{S}Subscriptions[0]{S}Plan",
             "code": "value_referentiel_unknown",
-            "detail": "Prestations : Extra",
+            "detail": "Prestations : Flex",
             "index": 2,
-            "field": f"Contracts[0]{S}Type",
+            "field": f"Subscriptions[0]{S}Plan",
         }
     ]
     checked = await space.client.post(
@@ -350,7 +359,7 @@ async def test_valeur_absente_nouvelle_refusee_nomme_prestations(space: ApiSpace
 
 
 async def test_valeur_deja_la_signalee_sans_bloquer(space: ApiSpace) -> None:
-    """Critère 5 : enregistrer une autre modification de C01 passe ; `Extra` est signalé."""
+    """Critère 5 : enregistrer une autre modification de C01 passe ; `Flex` est signalé."""
     renamed = [{**CLIENTS_VALUES[0], "nom": "Alpha bis"}, CLIENTS_VALUES[1]]
     checked = await space.client.post(
         _url(space, "/clients/valeurs/verification"), json={"values": renamed}
@@ -359,11 +368,11 @@ async def test_valeur_deja_la_signalee_sans_bloquer(space: ApiSpace) -> None:
     assert (body["ok"], body["problems"]) == (True, [])
     assert body["warnings"] == [
         {
-            "path": f"C01{S}Contracts[1]{S}Type",
+            "path": f"C01{S}Subscriptions[1]{S}Plan",
             "code": "value_referentiel_absent",
-            "detail": "Prestations : Extra",
+            "detail": "Prestations : Flex",
             "index": 0,
-            "field": f"Contracts[1]{S}Type",
+            "field": f"Subscriptions[1]{S}Plan",
         }
     ]
     saved = await space.client.put(_url(space, "/clients/valeurs"), json={"values": renamed})
@@ -372,8 +381,8 @@ async def test_valeur_deja_la_signalee_sans_bloquer(space: ApiSpace) -> None:
 
 # --- Import ---------------------------------------------------------------------------------
 
-TEMPLATE = '{"code": $.code, "Contracts": [{"Ref": $.ref, "Type": $.type}]}'
-CSV = b"code;ref;type\nC05;R5;Extra\nC06;R6;Suite\n"
+TEMPLATE = '{"code": $.code, "Subscriptions": [{"Numero": $.numero, "Plan": $.plan}]}'
+CSV = b"code;numero;plan\nC05;R5;Flex\nC06;R6;Premium\n"
 
 
 def _imports(space: ApiSpace, rest: str = "") -> str:
@@ -381,7 +390,7 @@ def _imports(space: ApiSpace, rest: str = "") -> str:
 
 
 async def test_import_tague_la_ligne_la_personne_decide(space: ApiSpace) -> None:
-    """Critère 4 : la ligne C05 (`Extra`) est taguée, pas refusée ; gardée, elle est écrite
+    """Critère 4 : la ligne C05 (`Flex`) est taguée, pas refusée ; gardée, elle est écrite
     puis signalée. Même étiquette que la cartographie."""
     created = await space.client.post(
         _imports(space), json={"label": "Fichier", "slug": "fichier", "format": "csv"}
@@ -402,11 +411,11 @@ async def test_import_tague_la_ligne_la_personne_decide(space: ApiSpace) -> None
     assert line["tags"] == [
         {
             "code": "property_referentiel_unknown",
-            "property": f"Contracts[0]{S}Type",
-            "properties": [f"Contracts[0]{S}Type"],
+            "property": f"Subscriptions[0]{S}Plan",
+            "properties": [f"Subscriptions[0]{S}Plan"],
             "referentiel": "prestations",
             "title": "Prestations",
-            "value": "Extra",
+            "value": "Flex",
         }
     ]
     done = await space.client.post(
@@ -419,8 +428,8 @@ async def test_import_tague_la_ligne_la_personne_decide(space: ApiSpace) -> None
         _url(space, "/clients/valeurs/verification"), json={"values": values}
     )
     assert {w["path"] for w in checked.json()["warnings"]} == {
-        f"C01{S}Contracts[1]{S}Type",
-        f"C05{S}Contracts[0]{S}Type",
+        f"C01{S}Subscriptions[1]{S}Plan",
+        f"C05{S}Subscriptions[0]{S}Plan",
     }
 
 
@@ -468,14 +477,14 @@ async def test_agent_valeur_absente_refusee_message_nomme_prestations(
     app: FastAPI, agent: ApiSpace
 ) -> None:
     """Critère 3, côté agent : refus localisé sur le champ, message qui nomme Prestations."""
-    content = {"code": "C07", "Contracts": [{"Ref": "Q", "Type": "Extra"}]}
+    content = {"code": "C07", "Subscriptions": [{"Numero": "Q", "Plan": "Flex"}]}
     error, body = await _agent(app, agent, [_value("C07", content)])
     assert error, body
     [problem] = body["errors"]
-    assert problem["path"] == "$.documents[0].content.Contracts[0].Type"
+    assert problem["path"] == "$.documents[0].content.Subscriptions[0].Plan"
     assert (problem["code"], problem["problem"]) == ("values_invalid", "value_referentiel_unknown")
-    assert "Prestations" in problem["message"] and "Extra" in problem["message"]
-    content["Contracts"][0]["Type"] = "Suite"
+    assert "Prestations" in problem["message"] and "Flex" in problem["message"]
+    content["Subscriptions"][0]["Plan"] = "Premium"
     error, body = await _agent(app, agent, [_value("C07", content)])
     assert not error, body
 
@@ -491,7 +500,7 @@ async def test_agent_modele_qui_vise_un_absent_refuse(app: FastAPI, agent: ApiSp
     assert error, body
     [problem] = body["errors"]
     assert problem["path"] == (
-        "$.documents[0].content.properties.Contracts.items.properties.Type.x-referentiel"
+        "$.documents[0].content.properties.Subscriptions.items.properties.Plan.x-referentiel"
     )
     assert (problem["code"], problem["problem"]) == ("model_invalid", "constraint_target_unknown")
     assert "fantome" in problem["message"]

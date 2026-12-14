@@ -185,8 +185,8 @@ function ConnectorMappings({
 
 // Orientation à la connexion (ticket 145b1414) : les emails de ces domaines sont
 // envoyés vers ce connecteur, et la phrase s'affiche sur l'écran de connexion.
-// Gael : « pour [le client] je mettrais "@[son domaine]" et en phrase je
-// mettrais « Continuez avec [le client] » ».
+// Par exemple, pour l'entreprise Acme : « @acme.example.com » et la phrase
+// « Continuez avec Acme ».
 const showDomains = (domains: string[]) => domains.map((d) => `@${d}`).join(', ')
 
 function ConnectorLoginRouting({

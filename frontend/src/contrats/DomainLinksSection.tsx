@@ -8,7 +8,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 
 // Liens d'un domaine de contrats (Gael, 07/12/2026 : « sur un domaine on doit être capable
-// de référencer des liens URL, ex. pour référencer le portail dev du groupe »). Rangés
+// de référencer des liens URL », par exemple vers un portail développeur). Rangés
 // dans `contrats/<domaine>.yaml` ; le serveur n'accepte que des adresses http(s), un
 // libellé vide prend l'adresse. Toute la liste s'enregistre d'un coup.
 

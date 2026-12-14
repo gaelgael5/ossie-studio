@@ -116,7 +116,7 @@ const SheetContext = createContext<SheetContextValue>({
   conditionErrors: new Map(),
 })
 
-/** Un chemin de champ du serveur (« paliers[2] › delai ») en chemin JSON Forms (« paliers.2.delai »). */
+/** Un chemin de champ du serveur (« paliers[2] › reduction ») en chemin JSON Forms (« paliers.2.reduction »). */
 export function sheetPath(field: string): string {
   return field
     .split(' › ')
@@ -907,7 +907,7 @@ export interface PropertySheetProps {
   saved: Record<string, unknown>
   readOnly: boolean
   /** Problèmes venus d'ailleurs (serveur, règles de l'écran), par chemin de champ du
-   *  serveur (« paliers[2] › delai »), messages déjà rédigés. */
+   *  serveur (« paliers[2] › reduction »), messages déjà rédigés. */
   problems?: Map<string, string[]>
   /** Propriétés en lecture seule (chemins de champ du serveur) : clé d'une valeur, propriété mappée. */
   locked?: string[]

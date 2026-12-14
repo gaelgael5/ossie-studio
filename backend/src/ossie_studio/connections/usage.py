@@ -3,8 +3,8 @@
 
 Une source cite sa connexion par son slug, dans son manifeste, rangé dans le dépôt de
 l'espace. Aucune table ne relie les deux, et il n'en faut pas : Git est la source de
-vérité (`docs/regle-git-source-de-verite.md`), un manifeste peut arriver par un commit
-fait hors de l'application.
+vérité (Règle — le travail vit dans Git, l'application est jetable, docflow ossie-studio,
+Documentation), un manifeste peut arriver par un commit fait hors de l'application.
 
 La réponse se lit dans l'**index des documents**, qui garde déjà, pour la vue publiée
 de chaque branche, le manifeste lu de chaque source (`facts.manifest`,

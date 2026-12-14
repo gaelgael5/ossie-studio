@@ -6,7 +6,7 @@ import type { RefModel } from './modelRules'
 // j'enlèverais l'enum et dans la liste de choix j'aurai le label du referentiel »).
 // Le mot-clé `x-referentiel` vit sur le schéma du champ, à toute profondeur (même format
 // que le serveur, `referentiels/model.py`) ; un chemin de champ est la suite de ses noms,
-// `[]` désignant les éléments d'un tableau (« Contracts », « [] », « Type »).
+// `[]` désignant les éléments d'un tableau (« Subscriptions », « [] », « Plan »).
 
 export const CONSTRAINT = 'x-referentiel'
 export const ITEMS = '[]'
@@ -55,7 +55,7 @@ export function constraintOf(schema: Schema | undefined): string | null {
   return typeof target === 'string' && target ? target : null
 }
 
-/** « Contracts › Type » pour l'écran. */
+/** « Subscriptions › Plan » pour l'écran. */
 export function shownField(parts: string[]): string {
   return parts.filter((p) => p !== ITEMS).join(' › ')
 }
@@ -171,7 +171,7 @@ export function withChoices(
   return next
 }
 
-/** Le référentiel visé par le champ d'un problème (« Contracts[2] › Type ») ; null sinon. */
+/** Le référentiel visé par le champ d'un problème (« Subscriptions[2] › Plan ») ; null sinon. */
 export function constraintAtField(model: RefModel, field: string): string | null {
   const names = field.split(' › ').map((part) => part.replace(/\[\d+\]/g, ''))
   const parts = fieldPath(model, names)

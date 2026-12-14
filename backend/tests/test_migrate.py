@@ -66,7 +66,8 @@ async def test_commentaire_reformule_accepte_seulement_depuis_l_ancienne_emprein
     tmp_path: Path, test_database: str
 ) -> None:
     """Gael, 14/12/2026 (« tout remplacer ») : un commentaire de migration jouée a été
-    reformulé pour retirer le nom du client ; seule l'empreinte antérieure déclarée passe."""
+    reformulé pour retirer un nom qui ne devait pas figurer dans le dépôt ; seule l'empreinte
+    antérieure déclarée passe."""
     mig = tmp_path / "m"
     mig.mkdir()
     before = "-- ancien commentaire\nCREATE TABLE a (id int);"

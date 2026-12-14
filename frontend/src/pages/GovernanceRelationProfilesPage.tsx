@@ -13,7 +13,7 @@ import { useWorkspace } from '../workspace'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Profils de relations virtuelles (ticket b5f333b4) : des conventions de nommage
-// (Data Vault : ACCOUNT_HK → ACCOUNT_HUB.ACCOUNT_HK) qui posent des relations
+// (Data Vault : CUSTOMER_HK → CUSTOMER_HUB.CUSTOMER_HK) qui posent des relations
 // que la base ne déclare pas. Un profil vit dans le Git de l'espace
 // (governance/relation-profiles/) ; chaque source SQL choisit les siens dans sa
 // popup. Les relations se calculent à l'affichage : changer un profil ne

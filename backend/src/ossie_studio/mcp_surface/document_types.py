@@ -1165,8 +1165,8 @@ DOCUMENT_TYPES = (
         validation=(_READABLE,),
         description=(
             "A relation profile: naming conventions that give the virtual relations of SQL "
-            "sources without declared foreign keys (e.g. ACCOUNT_HK points to "
-            "ACCOUNT_HUB.ACCOUNT_HK). The profile provided by Ossie ('Data Vault 2.0') is "
+            "sources without declared foreign keys (e.g. CUSTOMER_HK points to "
+            "CUSTOMER_HUB.CUSTOMER_HK). The profile provided by Ossie ('Data Vault 2.0') is "
             "listed too: writing its id customizes it, deleting the customization restores it."
         ),
         label="profil de relations",

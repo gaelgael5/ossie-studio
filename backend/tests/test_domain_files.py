@@ -236,26 +236,26 @@ def test_critere_2_dataset_tire_d_une_classe_dans_un_vdataset(tmp_path: Path) ->
         },
         "Article",
     )
-    write_domain(tmp_path, Domain(name="expedition", datasets=[article]))
+    write_domain(tmp_path, Domain(name="catalogue", datasets=[article]))
     assert _names(tmp_path) == [
-        "expedition.article.extend.yaml",
-        "expedition.article.vdataset.yaml",
-        "expedition.domain.yaml",
+        "catalogue.article.extend.yaml",
+        "catalogue.article.vdataset.yaml",
+        "catalogue.domain.yaml",
     ]
-    doc = _doc(tmp_path, "expedition.article.vdataset.yaml")
+    doc = _doc(tmp_path, "catalogue.article.vdataset.yaml")
     _valid_ossie(doc)
     assert (
         doc["semantic_model"][0]["datasets"][0]["source"] == "raw:shop-backend/article.schema.yaml"
     )
     # Ce qui sort de la norme est dans l'extension du dataset — sans sa nature, que le
     # suffixe du fichier porte seul.
-    assert _doc(tmp_path, "expedition.article.extend.yaml") == {
+    assert _doc(tmp_path, "catalogue.article.extend.yaml") == {
         "version": 1,
         "derived": True,
         "asset": {"source": "shop-backend", "path": "article.schema.yaml"},
         "fields": {"Numero": {"datatype": "String", "property": "Numero"}},
     }
-    again = read_domain(tmp_path, "expedition")
+    again = read_domain(tmp_path, "catalogue")
     assert again is not None and again.datasets == [article] and not article.consultable
 
 

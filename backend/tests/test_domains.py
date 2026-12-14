@@ -145,23 +145,23 @@ def test_domaine_virtuel_source_raw_et_references(tmp_path: Path) -> None:
         "Adresse",
     )
     domain = Domain(
-        name="expedition",
+        name="catalogue",
         datasets=[article, adresse],
         references=[Reference("Article_Adresse", "Article", "Adresse", "Adresse", "field", "n:1")],
     )
     write_domain(tmp_path, domain)
     base = tmp_path / "domaines"
     assert sorted(p.name for p in base.iterdir()) == [
-        "expedition.adresse.extend.yaml",
-        "expedition.adresse.vdataset.yaml",
-        "expedition.article.extend.yaml",
-        "expedition.article.vdataset.yaml",
-        "expedition.domain.yaml",
+        "catalogue.adresse.extend.yaml",
+        "catalogue.adresse.vdataset.yaml",
+        "catalogue.article.extend.yaml",
+        "catalogue.article.vdataset.yaml",
+        "catalogue.domain.yaml",
     ]
-    virtual = (base / "expedition.article.vdataset.yaml").read_text(encoding="utf-8")
+    virtual = (base / "catalogue.article.vdataset.yaml").read_text(encoding="utf-8")
     _valid_ossie(virtual)
     assert "raw:shop-backend/article.schema.yaml" in virtual
-    again = read_domain(tmp_path, "expedition")
+    again = read_domain(tmp_path, "catalogue")
     assert again is not None and again.warnings == []
     assert [d.name for d in again.datasets] == ["Article", "Adresse"]
     assert again.datasets[0].asset == AssetRef("shop-backend", "article.schema.yaml")
@@ -474,26 +474,26 @@ async def test_creer_regrouper_ouvrir_retirer_supprimer(sp: ApiSpace) -> None:
     assert (await sp.client.get(api)).json() == {"domains": []}
     r = await sp.client.post(
         api,
-        json={"name": "expedition", "label": "Expédition des articles", "description": "Article"},
+        json={"name": "catalogue", "label": "Catalogue des nouveautés", "description": "Article"},
     )
     assert r.status_code == 201, r.text
-    assert r.json()["label"] == "Expédition des articles"
-    assert (await sp.client.post(api, json={"name": "expedition"})).status_code == 409
+    assert r.json()["label"] == "Catalogue des nouveautés"
+    assert (await sp.client.post(api, json={"name": "catalogue"})).status_code == 409
     assert (await sp.client.post(api, json={"name": "Pas Bon"})).status_code == 400
 
     # « Ajouter avec ses références » sur Order : Customer (retenu) vient avec.
     body = {"assets": [{"source": "app", "path": "order.schema.yaml"}], "with_references": True}
-    preview = await sp.client.post(f"{api}/expedition/preview", json=body)
+    preview = await sp.client.post(f"{api}/catalogue/preview", json=body)
     assert preview.status_code == 200, preview.text
     data = preview.json()
     assert sorted(d["name"] for d in data["added"]) == ["Customer", "Order"]
     assert [(lk["kind"], lk["from_dataset"], lk["to_dataset"]) for lk in data["links"]] == [
         ("reference", "Order", "Customer")
     ]
-    added = await sp.client.post(f"{api}/expedition/assets", json=body)
+    added = await sp.client.post(f"{api}/catalogue/assets", json=body)
     assert added.status_code == 200, added.text
 
-    detail = (await sp.client.get(f"{api}/expedition")).json()
+    detail = (await sp.client.get(f"{api}/catalogue")).json()
     assert detail["virtual"] == 2 and detail["consultable"] == 0
     order = next(d for d in detail["datasets"] if d["name"] == "Order")
     assert order["source"] == "raw:app/order.schema.yaml" and order["derived"] is True
@@ -503,23 +503,23 @@ async def test_creer_regrouper_ouvrir_retirer_supprimer(sp: ApiSpace) -> None:
     assert order_ref in listing[0]["assets"]
 
     # Le même ajout ne duplique rien.
-    again = (await sp.client.post(f"{api}/expedition/preview", json=body)).json()
+    again = (await sp.client.post(f"{api}/catalogue/preview", json=body)).json()
     assert again["added"] == [] and sorted(again["already"]) == ["Customer", "Order"]
 
     # Un asset non retenu est refusé.
     r = await sp.client.post(
-        f"{api}/expedition/preview",
+        f"{api}/catalogue/preview",
         json={"assets": [{"source": "app", "path": "status.schema.yaml"}]},
     )
     assert r.status_code == 404
 
-    r = await sp.client.delete(f"{api}/expedition/datasets/Customer")
+    r = await sp.client.delete(f"{api}/catalogue/datasets/Customer")
     assert r.status_code == 204
-    detail = (await sp.client.get(f"{api}/expedition")).json()
+    detail = (await sp.client.get(f"{api}/catalogue")).json()
     assert [d["name"] for d in detail["datasets"]] == ["Order"] and detail["references"] == []
 
-    assert (await sp.client.delete(f"{api}/expedition")).status_code == 204
-    assert (await sp.client.get(f"{api}/expedition")).status_code == 404
+    assert (await sp.client.delete(f"{api}/catalogue")).status_code == 204
+    assert (await sp.client.get(f"{api}/catalogue")).status_code == 404
 
 
 async def test_regrouper_dans_un_domaine_neuf_en_un_commit(sp: ApiSpace) -> None:
@@ -531,26 +531,26 @@ async def test_regrouper_dans_un_domaine_neuf_en_un_commit(sp: ApiSpace) -> None
     body = {
         "assets": [{"source": "app", "path": "order.schema.yaml"}],
         "create": True,
-        "description": "Expédition",
+        "description": "Catalogue",
     }
     # L'aperçu ne crée rien.
-    preview = await sp.client.post(f"{api}/expedition/preview", json=body)
+    preview = await sp.client.post(f"{api}/catalogue/preview", json=body)
     assert preview.status_code == 200, preview.text
     assert (await sp.client.get(api)).json() == {"domains": []}
     # Ticket 8f1b381c : un saut de ligne final (`%0A`) n'est pas un nom de domaine.
     for action in ("preview", "assets"):
-        r = await sp.client.post(f"{api}/expedition%0A/{action}", json=body)
+        r = await sp.client.post(f"{api}/catalogue%0A/{action}", json=body)
         assert (r.status_code, r.json()["error"]) == (400, "domain_name_invalid")
     assert (await sp.client.get(api)).json() == {"domains": []}
     # Sans `create`, un domaine absent est introuvable.
-    r = await sp.client.post(f"{api}/expedition/assets", json={**body, "create": False})
+    r = await sp.client.post(f"{api}/catalogue/assets", json={**body, "create": False})
     assert r.status_code == 404
-    r = await sp.client.post(f"{api}/expedition/assets", json=body)
+    r = await sp.client.post(f"{api}/catalogue/assets", json=body)
     assert r.status_code == 200, r.text
     [domain] = (await sp.client.get(api)).json()["domains"]
     assert (domain["name"], domain["description"], domain["virtual"]) == (
-        "expedition",
-        "Expédition",
+        "catalogue",
+        "Catalogue",
         1,
     )
 

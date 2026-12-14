@@ -42,8 +42,8 @@ beforeAll(() => {
 
 const BASE = '/api/spaces/s1/branches/b1/domains'
 const DETAIL = {
-  name: 'expedition',
-  label: 'Expédition',
+  name: 'catalogue',
+  label: 'Catalogue',
   description: '',
   consultable: 2,
   virtual: 0,
@@ -52,11 +52,11 @@ const DETAIL = {
   datasets: [
     {
       name: 'Article',
-      source: 'logistique.public.article',
+      source: 'ventes.public.article',
       consultable: true,
       derived: false,
       asset: null,
-      description: 'Un article expédié',
+      description: 'Un article du catalogue',
       fields: [
         { name: 'id', expression: 'id', description: '', label: '', datatype: 'Integer', property: '' },
         { name: 'commande_id', expression: 'commande_id', description: '', label: '', datatype: 'Integer', property: '' },
@@ -66,7 +66,7 @@ const DETAIL = {
     },
     {
       name: 'Commande',
-      source: 'logistique.public.commande',
+      source: 'ventes.public.commande',
       consultable: true,
       derived: false,
       asset: null,
@@ -80,15 +80,15 @@ const DETAIL = {
   references: [{ name: 'article_parent', from_dataset: 'Article', field: 'parent', to_dataset: 'Article', kind: 'field', cardinality: '' }],
   datatypes: ['String', 'Integer'],
 }
-const reference = (dataset: string) => ({ contenu: 'reference', reference: { cle: `expedition/${dataset}`, type: 'dataset', nom: dataset } })
+const reference = (dataset: string) => ({ contenu: 'reference', reference: { cle: `catalogue/${dataset}`, type: 'dataset', nom: dataset } })
 const DIAGRAM = {
   mermaid: 'erDiagram\n  Article\n  Commande\n  %% @r-1\n  Article }o--|| Commande : "article_commande"\n',
   extend: { version: 1, items: { Article: reference('Article'), Commande: reference('Commande') } },
   entities: [
-    { id: 'Article', domain: 'expedition', dataset: 'Article', consultable: true, key: 'expedition/Article', found: true, place: 'Article' },
-    { id: 'Commande', domain: 'expedition', dataset: 'Commande', consultable: true, key: 'expedition/Commande', found: true, place: 'Commande' },
+    { id: 'Article', domain: 'catalogue', dataset: 'Article', consultable: true, key: 'catalogue/Article', found: true, place: 'Article' },
+    { id: 'Commande', domain: 'catalogue', dataset: 'Commande', consultable: true, key: 'catalogue/Commande', found: true, place: 'Commande' },
   ],
-  relations: [{ id: 'r-1', kind: 'relationship', name: 'article_commande', domain: 'expedition', from: 'expedition/Article', to: 'expedition/Commande' }],
+  relations: [{ id: 'r-1', kind: 'relationship', name: 'article_commande', domain: 'catalogue', from: 'catalogue/Article', to: 'catalogue/Commande' }],
   skipped: [],
   revision: 'aaaa',
 }
@@ -97,7 +97,7 @@ const DIAGRAM = {
 const DATASET_DIAGRAM = {
   ...DIAGRAM,
   mermaid: `${DIAGRAM.mermaid}  %% @r-2\n  Article }o..|| Article : "article_parent"\n`,
-  relations: [...DIAGRAM.relations, { id: 'r-2', kind: 'reference', name: 'article_parent', domain: 'expedition', from: 'expedition/Article', to: 'expedition/Article' }],
+  relations: [...DIAGRAM.relations, { id: 'r-2', kind: 'reference', name: 'article_parent', domain: 'catalogue', from: 'catalogue/Article', to: 'catalogue/Article' }],
   revision: 'dddd',
 }
 const EMPTY = { mermaid: 'erDiagram\n', extend: { version: 1, items: {} }, entities: [], relations: [], skipped: [], revision: 'vide' }
@@ -140,18 +140,18 @@ function setup(url: string, diagram: unknown = DIAGRAM, capabilities = ['curatio
         status = served.failure.status
         body = served.failure.body
       } else if (path === '/api/session') body = { authenticated: true, capabilities }
-      else if (path === `${BASE}/expedition/diagram`) body = served.diagram
-      else if (path === `${BASE}/expedition/datasets/Article/diagram`) body = served.datasetDiagram
+      else if (path === `${BASE}/catalogue/diagram`) body = served.diagram
+      else if (path === `${BASE}/catalogue/datasets/Article/diagram`) body = served.datasetDiagram
       else if (path === '/api/spaces/s1/kind-rights' && served.kindRights) body = served.kindRights
-      else if (path.startsWith(`${BASE}/expedition/datasets/`) && path.endsWith('/diagram')) {
+      else if (path.startsWith(`${BASE}/catalogue/datasets/`) && path.endsWith('/diagram')) {
         status = 404
         body = { error: 'dataset_not_found', error_args: { detail: 'Fantôme' } }
-      } else if (path === `${BASE}/expedition/class-diagrams`) body = { diagrams: [], datasets: [] }
-      else if (path === `${BASE}/expedition/diagram/schema?cle=expedition%2FArticle`) body = { title: 'Article', type: 'object', properties: { id: { type: 'integer' } } }
-      else if (path.startsWith(`${BASE}/expedition/diagram/schema`)) {
+      } else if (path === `${BASE}/catalogue/class-diagrams`) body = { diagrams: [], datasets: [] }
+      else if (path === `${BASE}/catalogue/diagram/schema?cle=catalogue%2FArticle`) body = { title: 'Article', type: 'object', properties: { id: { type: 'integer' } } }
+      else if (path.startsWith(`${BASE}/catalogue/diagram/schema`)) {
         status = 404
         body = { error: 'domain_dataset_not_found', error_args: {} }
-      } else if (path === `${BASE}/expedition`) body = served.detail
+      } else if (path === `${BASE}/catalogue`) body = served.detail
       else if (path.startsWith('/api/spaces/s1/branches/b1/definitions?')) body = { definitions: [], problems: [], domains: [], total: 0 }
       // Ticket 91a40b5e : les clichés d'un diagramme ; `served.snapshots` absent, la liste
       // ne répond rien d'utile et le bouton n'apparaît pas.
@@ -204,22 +204,22 @@ afterEach(() => {
 
 describe('Diagramme d’un domaine', () => {
   it('la page du domaine a deux onglets ; « Diagramme » se lit dans l’adresse', async () => {
-    setup('/domaines/expedition')
+    setup('/domaines/catalogue')
     const tabs = await screen.findByRole('tablist')
     expect(within(tabs).getByRole('tab', { name: 'Datasets' })).toHaveAttribute('aria-selected', 'true')
     expect(document.querySelector('urban-class')).toBeNull()
     await userEvent.click(within(tabs).getByRole('tab', { name: 'Diagramme' }))
-    expect(screen.getByTestId('address')).toHaveTextContent('/domaines/expedition?vue=diagramme')
+    expect(screen.getByTestId('address')).toHaveTextContent('/domaines/catalogue?vue=diagramme')
     expect(within(tabs).getByRole('tab', { name: 'Diagramme' })).toHaveAttribute('aria-selected', 'true')
     await drawn()
     await userEvent.click(within(tabs).getByRole('tab', { name: 'Datasets' }))
-    expect(screen.getByTestId('address')).toHaveTextContent('/domaines/expedition')
+    expect(screen.getByTestId('address')).toHaveTextContent('/domaines/catalogue')
     expect(screen.getByTestId('address')).not.toHaveTextContent('vue=')
     expect(document.querySelector('urban-class')).toBeNull()
   })
 
   it('le composant reçoit le texte et l’annexe du serveur ; avec le droit, les boîtes se déplacent (2edcc93e)', async () => {
-    setup('/domaines/expedition?vue=diagramme')
+    setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     expect(element.sources).toEqual([{ mermaid: DIAGRAM.mermaid, extend: DIAGRAM.extend }])
     // Le droit de modifier les diagrammes de classes : hors lecture seule, en mode « host »
@@ -232,17 +232,17 @@ describe('Diagramme d’un domaine', () => {
   })
 
   it('le délégué de chargement demande au serveur le schéma du dataset référencé', async () => {
-    const { calls } = setup('/domaines/expedition?vue=diagramme')
+    const { calls } = setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
-    const schema = await element.schemaResolver?.({ cle: 'expedition/Article', type: 'dataset', nom: 'Article' })
+    const schema = await element.schemaResolver?.({ cle: 'catalogue/Article', type: 'dataset', nom: 'Article' })
     expect(schema).toEqual({ title: 'Article', type: 'object', properties: { id: { type: 'integer' } } })
-    expect(calls).toContain(`${BASE}/expedition/diagram/schema?cle=expedition%2FArticle`)
+    expect(calls).toContain(`${BASE}/catalogue/diagram/schema?cle=catalogue%2FArticle`)
     // Un dataset qui n'existe plus : le délégué échoue, le composant le dira.
-    await expect(element.schemaResolver?.({ cle: 'expedition/Tarif', type: 'dataset', nom: 'Tarif' })).rejects.toBeTruthy()
+    await expect(element.schemaResolver?.({ cle: 'catalogue/Prix', type: 'dataset', nom: 'Prix' })).rejects.toBeTruthy()
   })
 
   it('la sélection est interceptée et montre les propriétés du dataset ou de la relationship', async () => {
-    setup('/domaines/expedition?vue=diagramme')
+    setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     const panel = screen.getByRole('complementary', { name: 'Propriétés' })
     expect(within(panel).getByText('Cliquez une entité ou une relation pour voir ses propriétés.')).toBeInTheDocument()
@@ -250,7 +250,7 @@ describe('Diagramme d’un domaine', () => {
     const selected = emit(element, 'urban-class-select', { items: [{ id: 'Article', kind: 'box' }] })
     expect(selected.defaultPrevented).toBe(true)
     expect(within(panel).getByRole('heading', { name: 'Article' })).toBeInTheDocument()
-    expect(within(panel).getByText('Un article expédié')).toBeInTheDocument()
+    expect(within(panel).getByText('Un article du catalogue')).toBeInTheDocument()
     const rows = within(within(panel).getByRole('table')).getAllByRole('row')
     expect(rows.map((row) => row.textContent)).toEqual(['ChampTypeClés', 'idIntegerPK', 'commande_idIntegerFK'])
 
@@ -268,7 +268,7 @@ describe('Diagramme d’un domaine', () => {
   })
 
   it('un lien tracé dans le dessin n’ajoute rien : l’événement est annulé', async () => {
-    setup('/domaines/expedition?vue=diagramme')
+    setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     const traced = emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande' })
     expect(traced.defaultPrevented).toBe(true)
@@ -276,7 +276,7 @@ describe('Diagramme d’un domaine', () => {
   })
 
   it('le modèle change ailleurs : un bandeau le dit, « Recharger » redessine en gardant les places', async () => {
-    const { served, client } = setup('/domaines/expedition?vue=diagramme')
+    const { served, client } = setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     element.places = { Article: { x: 208, y: 106 }, Commande: { x: 16, y: 16 } }
     expect(screen.queryByText('Le modèle a changé depuis l’ouverture du diagramme.')).toBeNull()
@@ -284,9 +284,9 @@ describe('Diagramme d’un domaine', () => {
     // Une colonne ajoutée ailleurs : même texte, autre empreinte ; et un dataset de plus.
     served.diagram = {
       ...DIAGRAM,
-      mermaid: DIAGRAM.mermaid.replace('  Commande\n', '  Commande\n  Tarif\n'),
-      extend: { version: 1, items: { ...DIAGRAM.extend.items, Tarif: reference('Tarif') } },
-      entities: [...DIAGRAM.entities, { id: 'Tarif', domain: 'expedition', dataset: 'Tarif', consultable: true, key: 'expedition/Tarif', found: true }],
+      mermaid: DIAGRAM.mermaid.replace('  Commande\n', '  Commande\n  Prix\n'),
+      extend: { version: 1, items: { ...DIAGRAM.extend.items, Prix: reference('Prix') } },
+      entities: [...DIAGRAM.entities, { id: 'Prix', domain: 'catalogue', dataset: 'Prix', consultable: true, key: 'catalogue/Prix', found: true }],
       revision: 'bbbb',
     }
     await act(() => client.refetchQueries({ queryKey: ['domainDiagram'] }))
@@ -297,18 +297,18 @@ describe('Diagramme d’un domaine', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Recharger' }))
     await waitFor(() => expect(element.sources).toHaveLength(2))
     const reloaded = element.sources[1]
-    expect(reloaded.mermaid).toContain('Tarif')
+    expect(reloaded.mermaid).toContain('Prix')
     expect(reloaded.extend?.items).toEqual({
       Article: { ...reference('Article'), position: { x: 208, y: 106 } },
       Commande: { ...reference('Commande'), position: { x: 16, y: 16 } },
       // Le nouveau dataset n'a pas de place : le composant le range sous les autres.
-      Tarif: reference('Tarif'),
+      Prix: reference('Prix'),
     })
     expect(screen.queryByText('Le modèle a changé depuis l’ouverture du diagramme.')).toBeNull()
   })
 
   it('une référence qui ne se résout pas est dite au-dessus du dessin, par le nom du dataset', async () => {
-    setup('/domaines/expedition?vue=diagramme')
+    setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     expect(screen.queryByRole('alert')).toBeNull()
     emit(element, 'urban-class-error', { code: 'REFERENCE_UNRESOLVED', message: '404', id: 'Commande' })
@@ -319,17 +319,17 @@ describe('Diagramme d’un domaine', () => {
   })
 
   it('un domaine sans dataset : un état vide, pas de composant', async () => {
-    setup('/domaines/expedition?vue=diagramme', EMPTY)
+    setup('/domaines/catalogue?vue=diagramme', EMPTY)
     expect(await screen.findByText(/Ce domaine n’a pas encore de dataset : il n’y a rien à dessiner/)).toBeInTheDocument()
     expect(document.querySelector('urban-class')).toBeNull()
   })
 
   it('ticket 947f7416 : l’action « Diagramme » d’un dataset ouvre le diagramme du dataset et de ses voisins', async () => {
-    const { calls } = setup('/domaines/expedition')
+    const { calls } = setup('/domaines/catalogue')
     await userEvent.click(await screen.findByRole('link', { name: 'Diagramme de Article' }))
-    expect(screen.getByTestId('address')).toHaveTextContent('/domaines/expedition?vue=diagramme&dataset=Article')
+    expect(screen.getByTestId('address')).toHaveTextContent('/domaines/catalogue?vue=diagramme&dataset=Article')
     const element = await drawn()
-    expect(calls).toContain(`${BASE}/expedition/datasets/Article/diagram`)
+    expect(calls).toContain(`${BASE}/catalogue/datasets/Article/diagram`)
     expect(element.sources[0].mermaid).toBe(DATASET_DIAGRAM.mermaid)
     expect(element.readonly).toBe(false)
     expect(screen.getByRole('region', { name: 'Diagramme de Article' })).toContainElement(element)
@@ -344,18 +344,18 @@ describe('Diagramme d’un domaine', () => {
     expect(within(panel).getByRole('heading', { name: 'Commande' })).toBeInTheDocument()
     // Retour au domaine entier par la liste des diagrammes.
     await userEvent.click(screen.getByRole('button', { name: 'Domaine entier' }))
-    expect(screen.getByTestId('address')).toHaveTextContent('/domaines/expedition?vue=diagramme')
+    expect(screen.getByTestId('address')).toHaveTextContent('/domaines/catalogue?vue=diagramme')
     expect(screen.getByTestId('address')).not.toHaveTextContent('dataset=')
   })
 
   it('ticket 947f7416, critère 12 : un dataset introuvable est dit, l’écran n’est pas vide', async () => {
-    setup('/domaines/expedition?vue=diagramme&dataset=Fant%C3%B4me')
+    setup('/domaines/catalogue?vue=diagramme&dataset=Fant%C3%B4me')
     expect(await screen.findByText('Dataset introuvable : Fantôme.')).toBeInTheDocument()
     expect(document.querySelector('urban-class')).toBeNull()
   })
 
   it('une lectrice sans droit d’écriture voit le même diagramme, en lecture seule, sans rien à enregistrer', async () => {
-    const { writes } = setup('/domaines/expedition?vue=diagramme', DIAGRAM, ['curation:read'])
+    const { writes } = setup('/domaines/catalogue?vue=diagramme', DIAGRAM, ['curation:read'])
     const element = await drawn()
     expect(element.readonly).toBe(true)
     expect(element.sources[0].mermaid).toBe(DIAGRAM.mermaid)
@@ -369,7 +369,7 @@ describe('Diagramme d’un domaine', () => {
 
   // Ticket 2edcc93e : déplacer les boîtes et garder leur position.
   it('2edcc93e, critère 1 : déplacer puis « Enregistrer la mise en page » range la place de chaque boîte sous sa clé', async () => {
-    const { writes } = setup('/domaines/expedition?vue=diagramme')
+    const { writes } = setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     const button = screen.getByRole('button', { name: 'Enregistrer la mise en page' })
     expect(button).toBeDisabled()
@@ -381,7 +381,7 @@ describe('Diagramme d’un domaine', () => {
     await waitFor(() =>
       expect(writes).toEqual([
         // Toutes les boîtes, par nom de dataset (la clé `place` du serveur), en entiers.
-        { method: 'PUT', path: `${BASE}/expedition/diagram/layout`, body: { positions: { Article: { x: 208, y: 106 }, Commande: { x: 16, y: 16 } } } },
+        { method: 'PUT', path: `${BASE}/catalogue/diagram/layout`, body: { positions: { Article: { x: 208, y: 106 }, Commande: { x: 16, y: 16 } } } },
       ]),
     )
     await waitFor(() => expect(screen.queryByText('Mise en page modifiée')).toBeNull())
@@ -391,20 +391,20 @@ describe('Diagramme d’un domaine', () => {
   })
 
   it('2edcc93e, critère 2 : le diagramme d’un dataset range sa mise en page à part, aussi par Ctrl+S', async () => {
-    const { writes } = setup('/domaines/expedition?vue=diagramme&dataset=Article')
+    const { writes } = setup('/domaines/catalogue?vue=diagramme&dataset=Article')
     const element = await drawn()
     element.places = { Article: { x: 40, y: 50 }, Commande: { x: 300, y: 50 } }
     emit(element, 'urban-class-change', { mermaid: DATASET_DIAGRAM.mermaid, extend: DATASET_DIAGRAM.extend })
     await userEvent.keyboard('{Control>}s{/Control}')
     await waitFor(() =>
       expect(writes).toEqual([
-        { method: 'PUT', path: `${BASE}/expedition/datasets/Article/diagram/layout`, body: { positions: { Article: { x: 40, y: 50 }, Commande: { x: 300, y: 50 } } } },
+        { method: 'PUT', path: `${BASE}/catalogue/datasets/Article/diagram/layout`, body: { positions: { Article: { x: 40, y: 50 }, Commande: { x: 300, y: 50 } } } },
       ]),
     )
   })
 
   it('2edcc93e, critère 4 : une demande de changer la structure ne change rien et n’écrit rien', async () => {
-    const { writes } = setup('/domaines/expedition?vue=diagramme')
+    const { writes } = setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     const apply = vi.fn()
     expect(emit(element, 'urban-class-request', { action: 'remove', args: { id: 'Article' }, apply }).defaultPrevented).toBe(true)
@@ -417,7 +417,7 @@ describe('Diagramme d’un domaine', () => {
   })
 
   it('2edcc93e : un refus du serveur est dit, la mise en page reste à enregistrer', async () => {
-    const { served, writes } = setup('/domaines/expedition?vue=diagramme')
+    const { served, writes } = setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     served.refuse = true
     element.places = { Article: { x: 1, y: 2 }, Commande: { x: 3, y: 4 } }
@@ -429,7 +429,7 @@ describe('Diagramme d’un domaine', () => {
   })
 
   it('2edcc93e : « Recharger » garde aussi une place déplacée et pas encore enregistrée', async () => {
-    const { served, client } = setup('/domaines/expedition?vue=diagramme')
+    const { served, client } = setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     element.places = { Article: { x: 500, y: 9 }, Commande: { x: 16, y: 16 } }
     emit(element, 'urban-class-change', { mermaid: DIAGRAM.mermaid, extend: DIAGRAM.extend })
@@ -444,8 +444,8 @@ describe('Diagramme d’un domaine', () => {
   // Ticket 91a40b5e : un diagramme de datasets s'expose comme les autres diagrammes, chacun
   // sous sa clé (le domaine entier, un dataset et ses voisins).
   it.each([
-    ['du domaine', '/domaines/expedition?vue=diagramme', 'expedition'],
-    ['d’un dataset et de ses voisins', '/domaines/expedition?vue=diagramme&dataset=Article', 'expedition%2FArticle'],
+    ['du domaine', '/domaines/catalogue?vue=diagramme', 'catalogue'],
+    ['d’un dataset et de ses voisins', '/domaines/catalogue?vue=diagramme&dataset=Article', 'catalogue%2FArticle'],
   ])('91a40b5e : « Exposer sur un site tiers » sur le diagramme %s', async (_label, url, key) => {
     const { served, calls } = setup(url)
     served.snapshots = { items: [], can_expose: true, published: true }
@@ -472,8 +472,8 @@ describe('Diagramme d’un domaine', () => {
     pointed: true,
   }
   it.each([
-    ['du domaine', '/domaines/expedition?vue=diagramme'],
-    ['d’un dataset et de ses voisins', '/domaines/expedition?vue=diagramme&dataset=Article'],
+    ['du domaine', '/domaines/catalogue?vue=diagramme'],
+    ['d’un dataset et de ses voisins', '/domaines/catalogue?vue=diagramme&dataset=Article'],
   ])('d3278ec4 : lectrice des domaines, diagramme %s : liste en lecture, ni Exposer, ni Recadrer, ni Supprimer', async (_label, url) => {
     const { served } = setup(url, DIAGRAM, ['curation:read'])
     served.snapshots = { items: [SNAPSHOT], can_expose: false, published: true, frame: {}, formats: ['png', 'svg'] }
@@ -487,7 +487,7 @@ describe('Diagramme d’un domaine', () => {
   })
 
   it('d3278ec4 : qui peut modifier les domaines expose, recadre et supprime', async () => {
-    const { served } = setup('/domaines/expedition?vue=diagramme')
+    const { served } = setup('/domaines/catalogue?vue=diagramme')
     served.snapshots = { items: [SNAPSHOT], can_expose: true, published: true, frame: {}, formats: ['png', 'svg'] }
     await drawn()
     expect(await screen.findByRole('button', { name: 'Exposer sur un site tiers' })).toBeEnabled()
@@ -498,10 +498,10 @@ describe('Diagramme d’un domaine', () => {
   })
 
   it('91a40b5e : sans le droit d’exposer ni cliché, pas de bouton', async () => {
-    const { served, calls } = setup('/domaines/expedition?vue=diagramme', DIAGRAM, ['curation:read'])
+    const { served, calls } = setup('/domaines/catalogue?vue=diagramme', DIAGRAM, ['curation:read'])
     served.snapshots = { items: [], can_expose: false, published: true }
     await drawn()
-    await waitFor(() => expect(calls).toContain('/api/spaces/s1/branches/b1/cliches?genre=classes&cle=expedition'))
+    await waitFor(() => expect(calls).toContain('/api/spaces/s1/branches/b1/cliches?genre=classes&cle=catalogue'))
     expect(screen.queryByRole('button', { name: 'Exposer sur un site tiers' })).toBeNull()
   })
 })
@@ -513,7 +513,7 @@ const STRUCTURE_ELSEWHERE =
 const WITH_NEW = {
   ...DIAGRAM,
   mermaid: `${DIAGRAM.mermaid}  %% @r-2\n  Article }o--|| Commande : "article_commande_bis"\n`,
-  relations: [...DIAGRAM.relations, { id: 'r-2', kind: 'relationship', name: 'article_commande_bis', domain: 'expedition', from: 'expedition/Article', to: 'expedition/Commande' }],
+  relations: [...DIAGRAM.relations, { id: 'r-2', kind: 'relationship', name: 'article_commande_bis', domain: 'catalogue', from: 'catalogue/Article', to: 'catalogue/Commande' }],
   revision: 'bbbb',
 }
 const WITHOUT = { ...DIAGRAM, mermaid: 'erDiagram\n  Article\n  Commande\n', relations: [], revision: 'cccc' }
@@ -532,7 +532,7 @@ function doubleClick(element: FakeClass, id: string) {
 
 describe('9493835b : relations entre datasets depuis le diagramme du domaine', () => {
   it('critère 1 : tracer de Article vers Commande ouvre le formulaire prérempli ; enregistrer écrit le domaine et redessine en gardant les places', async () => {
-    const { served, writes } = setup('/domaines/expedition?vue=diagramme')
+    const { served, writes } = setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     const traced = emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande', genre: 'er' })
     expect(traced.defaultPrevented).toBe(true)
@@ -550,7 +550,7 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
     expect(writes).toEqual([
       {
         method: 'POST',
-        path: `${BASE}/expedition/relationships`,
+        path: `${BASE}/catalogue/relationships`,
         body: { name: 'article_commande_bis', from_dataset: 'Article', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
       },
     ])
@@ -564,7 +564,7 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
   })
 
   it('critère 2 : annuler le formulaire n’écrit rien et ne dessine rien', async () => {
-    const { writes } = setup('/domaines/expedition?vue=diagramme')
+    const { writes } = setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande', genre: 'er' })
     const form = await screen.findByRole('form', { name: '+ Nouvelle relation' })
@@ -580,7 +580,7 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
     // Critère 4 : un dataset consultable relié à un virtuel, refusé comme par le formulaire.
     ['relationship_cross_document', 'Une relation ne peut pas relier un dataset consultable et un dataset virtuel (1 / 2).'],
   ])('critères 3 et 4 : le refus %s est dit dans le formulaire, rien n’est redessiné', async (code, message) => {
-    const { served } = setup('/domaines/expedition?vue=diagramme')
+    const { served } = setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande', genre: 'er' })
     const form = await screen.findByRole('form', { name: '+ Nouvelle relation' })
@@ -594,7 +594,7 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
   })
 
   it('double-clic sur une relation : le même formulaire, en modification', async () => {
-    const { served, writes } = setup('/domaines/expedition?vue=diagramme')
+    const { served, writes } = setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     doubleClick(element, 'r-1')
     const form = await screen.findByRole('form', { name: 'Modifier la relation article_commande' })
@@ -608,7 +608,7 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
     expect(writes).toEqual([
       {
         method: 'PUT',
-        path: `${BASE}/expedition/relationships/article_commande`,
+        path: `${BASE}/catalogue/relationships/article_commande`,
         body: { name: 'article_de_la_commande', from_dataset: 'Article', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
       },
     ])
@@ -618,7 +618,7 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
   })
 
   it('sélection d’une relation : « Modifier » dans les propriétés ouvre le formulaire', async () => {
-    setup('/domaines/expedition?vue=diagramme')
+    setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     emit(element, 'urban-class-select', { items: [{ id: 'r-1', kind: 'relation' }] })
     const panel = screen.getByRole('complementary', { name: 'Propriétés' })
@@ -627,7 +627,7 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
   })
 
   it('critère 5 : Suppr sur une relation demande confirmation ; annuler ne change rien, confirmer la retire du domaine', async () => {
-    const { served, writes } = setup('/domaines/expedition?vue=diagramme')
+    const { served, writes } = setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     const apply = vi.fn()
     emit(element, 'urban-class-request', { action: 'remove', args: { ids: ['r-1'] }, apply })
@@ -644,7 +644,7 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
     served.diagram = WITHOUT
     await userEvent.click(within(dialog).getByRole('button', { name: 'Retirer la relation' }))
     await waitFor(() => expect(element.sources).toHaveLength(2))
-    expect(writes).toEqual([{ method: 'DELETE', path: `${BASE}/expedition/relationships/article_commande`, body: undefined }])
+    expect(writes).toEqual([{ method: 'DELETE', path: `${BASE}/catalogue/relationships/article_commande`, body: undefined }])
     expect(element.sources[1].mermaid).toBe(WITHOUT.mermaid)
     // Le composant n'a jamais rien fait lui-même.
     expect(apply).not.toHaveBeenCalled()
@@ -653,10 +653,10 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
   it.each([
     ['retirer une boîte', { action: 'remove', args: { ids: ['Article'] } }],
     ['retirer une référence', { action: 'remove', args: { ids: ['r-9'] } }],
-    ['ajouter une entité', { action: 'insertBox', args: { label: 'Tarif' } }],
+    ['ajouter une entité', { action: 'insertBox', args: { label: 'Prix' } }],
     ['modifier un attribut', { action: 'update', args: { id: 'Article#1', patch: { label: 'x' } } }],
   ])('toute autre demande de structure (%s) est refusée et renvoie à la curation', async (_label, request) => {
-    const { writes } = setup('/domaines/expedition?vue=diagramme')
+    const { writes } = setup('/domaines/catalogue?vue=diagramme')
     const element = await drawn()
     const apply = vi.fn()
     emit(element, 'urban-class-request', { ...request, apply })
@@ -671,16 +671,16 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
       ...DIAGRAM,
       entities: [...DIAGRAM.entities, { id: 'Client', domain: 'vente', dataset: 'Client', consultable: true, key: 'vente/Client', found: true, place: 'vente/Client' }],
     }
-    const { writes } = setup('/domaines/expedition?vue=diagramme', other)
+    const { writes } = setup('/domaines/catalogue?vue=diagramme', other)
     const element = await drawn()
     emit(element, 'urban-class-connect', { from: 'Article', to: 'Client', genre: 'er' })
-    expect(await screen.findByText('Une relation relie deux datasets du domaine expedition : « Client » n’en fait pas partie.')).toBeInTheDocument()
+    expect(await screen.findByText('Une relation relie deux datasets du domaine catalogue : « Client » n’en fait pas partie.')).toBeInTheDocument()
     expect(screen.queryByRole('form', { name: /relation/ })).toBeNull()
     expect(writes).toEqual([])
   })
 
   it('critère 6 : sans le droit de modifier les domaines, ni tracé, ni suppression, ni modification', async () => {
-    const { writes } = setup('/domaines/expedition?vue=diagramme', DIAGRAM, ['curation:read'])
+    const { writes } = setup('/domaines/catalogue?vue=diagramme', DIAGRAM, ['curation:read'])
     const element = await drawn()
     expect(element.readonly).toBe(true)
     emit(element, 'urban-class-connect', { from: 'Article', to: 'Commande', genre: 'er' })
@@ -699,27 +699,27 @@ describe('9493835b : relations entre datasets depuis le diagramme du domaine', (
 
 // Ticket 92480ae3 : les mêmes gestes sur le diagramme d'un dataset (Article et ses voisins
 // directs), avec le droit de modifier les domaines.
-const DATASET_URL = '/domaines/expedition?vue=diagramme&dataset=Article'
-const box = (name: string) => ({ id: name, domain: 'expedition', dataset: name, consultable: true, key: `expedition/${name}`, found: true, place: name })
-const LIVRAISON = {
+const DATASET_URL = '/domaines/catalogue?vue=diagramme&dataset=Article'
+const box = (name: string) => ({ id: name, domain: 'catalogue', dataset: name, consultable: true, key: `catalogue/${name}`, found: true, place: name })
+const REMISE = {
   ...DETAIL.datasets[0],
-  name: 'Livraison',
-  source: 'logistique.public.livraison',
+  name: 'Remise',
+  source: 'ventes.public.remise',
   fields: [
     { name: 'id', expression: 'id', description: '', label: '', datatype: 'Integer', property: '' },
     { name: 'article_id', expression: 'article_id', description: '', label: '', datatype: 'Integer', property: '' },
     { name: 'commande_id', expression: 'commande_id', description: '', label: '', datatype: 'Integer', property: '' },
   ],
 }
-const LIVRAISON_ARTICLE = { name: 'livraison_article', from_dataset: 'Livraison', to_dataset: 'Article', from_columns: ['article_id'], to_columns: ['id'] }
-const DETAIL_3 = { ...DETAIL, consultable: 3, datasets: [...DETAIL.datasets, LIVRAISON], relationships: [...DETAIL.relationships, LIVRAISON_ARTICLE] }
-// Article, son voisin Commande (article_commande) et son voisin Livraison (livraison_article, seul
-// lien de Livraison avec Article).
+const REMISE_ARTICLE = { name: 'remise_article', from_dataset: 'Remise', to_dataset: 'Article', from_columns: ['article_id'], to_columns: ['id'] }
+const DETAIL_3 = { ...DETAIL, consultable: 3, datasets: [...DETAIL.datasets, REMISE], relationships: [...DETAIL.relationships, REMISE_ARTICLE] }
+// Article, son voisin Commande (article_commande) et son voisin Remise (remise_article, seul
+// lien de Remise avec Article).
 const NEIGHBOURS = {
-  mermaid: `${DIAGRAM.mermaid}  Livraison\n  %% @r-3\n  Livraison }o--|| Article : "livraison_article"\n`,
-  extend: { version: 1, items: { ...DIAGRAM.extend.items, Livraison: reference('Livraison') } },
-  entities: [box('Article'), box('Commande'), box('Livraison')],
-  relations: [...DIAGRAM.relations, { id: 'r-3', kind: 'relationship', name: 'livraison_article', domain: 'expedition', from: 'expedition/Livraison', to: 'expedition/Article' }],
+  mermaid: `${DIAGRAM.mermaid}  Remise\n  %% @r-3\n  Remise }o--|| Article : "remise_article"\n`,
+  extend: { version: 1, items: { ...DIAGRAM.extend.items, Remise: reference('Remise') } },
+  entities: [box('Article'), box('Commande'), box('Remise')],
+  relations: [...DIAGRAM.relations, { id: 'r-3', kind: 'relationship', name: 'remise_article', domain: 'catalogue', from: 'catalogue/Remise', to: 'catalogue/Article' }],
   skipped: [],
   revision: 'n-1',
 }
@@ -744,13 +744,13 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
     expect(writes).toEqual([
       {
         method: 'POST',
-        path: `${BASE}/expedition/relationships`,
+        path: `${BASE}/catalogue/relationships`,
         body: { name: 'article_commande_bis', from_dataset: 'Article', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
       },
     ])
     // Redessiné depuis le diagramme du dataset, pas celui du domaine entier.
-    expect(calls.filter((c) => c === `${BASE}/expedition/datasets/Article/diagram`).length).toBeGreaterThanOrEqual(2)
-    expect(calls).not.toContain(`${BASE}/expedition/diagram`)
+    expect(calls.filter((c) => c === `${BASE}/catalogue/datasets/Article/diagram`).length).toBeGreaterThanOrEqual(2)
+    expect(calls).not.toContain(`${BASE}/catalogue/diagram`)
     const last = element.sources[1]
     expect(last.mermaid).toBe(WITH_NEW.mermaid)
     expect(last.extend?.items.Article.position).toEqual({ x: 400, y: 40 })
@@ -759,21 +759,21 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
     expect(screen.queryByText(CHANGED_BANNER)).toBeNull()
   })
 
-  it('critère 2 : tracer entre deux voisins (Livraison vers Commande) : même résultat, la relation apparaît', async () => {
+  it('critère 2 : tracer entre deux voisins (Remise vers Commande) : même résultat, la relation apparaît', async () => {
     const { served, writes } = setup(DATASET_URL, DIAGRAM, undefined, { detail: DETAIL_3, datasetDiagram: NEIGHBOURS })
     const element = await drawn()
-    emit(element, 'urban-class-connect', { from: 'Livraison', to: 'Commande', genre: 'er' })
+    emit(element, 'urban-class-connect', { from: 'Remise', to: 'Commande', genre: 'er' })
     const form = await screen.findByRole('form', { name: '+ Nouvelle relation' })
-    expect(within(form).getByLabelText('Dataset côté plusieurs (porte la clé étrangère)')).toHaveValue('Livraison')
+    expect(within(form).getByLabelText('Dataset côté plusieurs (porte la clé étrangère)')).toHaveValue('Remise')
     expect(within(form).getByLabelText('Dataset côté un')).toHaveValue('Commande')
-    await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'livraison_commande')
+    await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'remise_commande')
     await userEvent.selectOptions(within(form).getByLabelText('Champ 1 côté plusieurs'), 'commande_id')
     await userEvent.selectOptions(within(form).getByLabelText('Champ 1 côté un'), 'id')
-    const traced = `${NEIGHBOURS.mermaid}  %% @r-4\n  Livraison }o--|| Commande : "livraison_commande"\n`
+    const traced = `${NEIGHBOURS.mermaid}  %% @r-4\n  Remise }o--|| Commande : "remise_commande"\n`
     served.datasetDiagram = {
       ...NEIGHBOURS,
       mermaid: traced,
-      relations: [...NEIGHBOURS.relations, { id: 'r-4', kind: 'relationship', name: 'livraison_commande', domain: 'expedition', from: 'expedition/Livraison', to: 'expedition/Commande' }],
+      relations: [...NEIGHBOURS.relations, { id: 'r-4', kind: 'relationship', name: 'remise_commande', domain: 'catalogue', from: 'catalogue/Remise', to: 'catalogue/Commande' }],
       revision: 'n-2',
     }
     await userEvent.click(within(form).getByRole('button', { name: 'Enregistrer' }))
@@ -781,8 +781,8 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
     expect(writes).toEqual([
       {
         method: 'POST',
-        path: `${BASE}/expedition/relationships`,
-        body: { name: 'livraison_commande', from_dataset: 'Livraison', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
+        path: `${BASE}/catalogue/relationships`,
+        body: { name: 'remise_commande', from_dataset: 'Remise', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
       },
     ])
     expect(element.sources[1].mermaid).toBe(traced)
@@ -837,7 +837,7 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
     expect(writes).toEqual([
       {
         method: 'PUT',
-        path: `${BASE}/expedition/relationships/article_commande`,
+        path: `${BASE}/catalogue/relationships/article_commande`,
         body: { name: 'article_de_la_commande', from_dataset: 'Article', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
       },
     ])
@@ -851,8 +851,8 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
     // « Retirer » dans les propriétés, puis annuler : rien ne change.
     emit(element, 'urban-class-select', { items: [{ id: 'r-3', kind: 'relation' }] })
     const panel = screen.getByRole('complementary', { name: 'Propriétés' })
-    await userEvent.click(await within(panel).findByRole('button', { name: 'Retirer la relation livraison_article' }))
-    let dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation livraison_article' })
+    await userEvent.click(await within(panel).findByRole('button', { name: 'Retirer la relation remise_article' }))
+    let dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation remise_article' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }))
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(writes).toEqual([])
@@ -860,12 +860,12 @@ describe('92480ae3 : relations entre datasets depuis le diagramme d’un dataset
 
     // Suppr, puis confirmer.
     emit(element, 'urban-class-request', { action: 'remove', args: { ids: ['r-3'] }, apply })
-    dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation livraison_article' })
-    element.places = { Article: { x: 400, y: 40 }, Commande: { x: 10, y: 300 }, Livraison: { x: 700, y: 500 } }
+    dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation remise_article' })
+    element.places = { Article: { x: 400, y: 40 }, Commande: { x: 10, y: 300 }, Remise: { x: 700, y: 500 } }
     served.datasetDiagram = { ...DATASET_DIAGRAM, revision: 'n-3' }
     await userEvent.click(within(dialog).getByRole('button', { name: 'Retirer la relation' }))
     await waitFor(() => expect(element.sources).toHaveLength(2))
-    expect(writes).toEqual([{ method: 'DELETE', path: `${BASE}/expedition/relationships/livraison_article`, body: undefined }])
+    expect(writes).toEqual([{ method: 'DELETE', path: `${BASE}/catalogue/relationships/remise_article`, body: undefined }])
     const last = element.sources[1]
     expect(last.mermaid).toBe(DATASET_DIAGRAM.mermaid)
     expect(Object.keys(last.extend?.items ?? {})).toEqual(['Article', 'Commande'])

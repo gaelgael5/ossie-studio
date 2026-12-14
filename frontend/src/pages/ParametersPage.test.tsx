@@ -25,7 +25,7 @@ const DEFAULT = {
 const PUBLIC_URL = {
   public_url: '',
   public_url_configured: '',
-  public_url_effective: 'http://192.168.10.243:8083',
+  public_url_effective: 'http://192.0.2.20:8083',
   public_url_source: 'relevee',
 }
 const publicUrl: { answer: unknown } = { answer: null }
@@ -166,7 +166,7 @@ describe('ParametersPage — adresse publique (déplacée depuis Inscriptions le
   it('montre l’adresse utilisée, enregistre la saisie sur sa propre route, puis permet d’y revenir', async () => {
     const calls = setup([{ settings: [DEFAULT] }])
     const input = await screen.findByLabelText('Adresse publique de l’application')
-    expect(await screen.findByText(/relevée chez l’administrateur : http:\/\/192.168.10.243:8083/)).toBeInTheDocument()
+    expect(await screen.findByText(/relevée chez l’administrateur : http:\/\/192\.0\.2\.20:8083/)).toBeInTheDocument()
     const save = screen.getByRole('button', { name: 'Enregistrer l’adresse publique' })
     expect(save).toBeDisabled()
     publicUrl.answer = { ...PUBLIC_URL, public_url: 'https://studio.exemple.fr', public_url_effective: 'https://studio.exemple.fr', public_url_source: 'page' }

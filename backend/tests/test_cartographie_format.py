@@ -350,20 +350,28 @@ async def test_ecriture_dans_le_brouillon(
     assert space_read.types["atelier"].archimate == "BusinessInteraction"
 
 
-def test_exemples_des_conventions() -> None:
-    """Les exemples de `docs/conventions-cartographie.md` sont ceux que le code écrit."""
-    import re
+# Exemples de référence : le document « Conventions — cartographie (types, objets,
+# relations, modèles, processus) » (docflow ossie-studio, Documentation,
+# dd6d20a9-35b7-4445-9fb7-1ba231c3392a) les reprend mot pour mot. La documentation vit
+# hors du dépôt : ces fichiers en sont la copie que le code relit et réécrit. Qui change
+# le format change les deux, sinon la doc montre des fichiers que l'outil n'écrit plus.
+EXAMPLES = Path(__file__).resolve().parent / "fixtures" / "exemples_reference" / "cartographie"
 
-    doc = (Path(__file__).resolve().parents[2] / "docs" / "conventions-cartographie.md").read_text()
-    blocks = re.findall(r"```yaml\n(.*?)```", doc, re.DOTALL)
-    objects = [b for b in blocks if b.startswith("cle:")]
-    assert len(objects) == 2
-    for block in objects:
-        assert dump_object(parse_object(block)) == block
-    [ctype_block] = [b for b in blocks if b.startswith("title:")]
+
+@pytest.mark.parametrize(
+    "name", ["objet-prc-prise-commande.yaml", "relation-rel-prise-commande-ecrit-commande.yaml"]
+)
+def test_exemples_des_conventions_objets(name: str) -> None:
+    """Un objet et une relation documentés sont, octet pour octet, ce que le code écrit."""
+    block = (EXAMPLES / name).read_text(encoding="utf-8")
+    assert dump_object(parse_object(block)) == block
+
+
+def test_exemple_des_conventions_type() -> None:
     from ossie_studio.cartographie.model import dump_type, parse_type
 
-    assert dump_type(parse_type("processus-de-vente", ctype_block)) == ctype_block
+    block = (EXAMPLES / "type-processus-de-vente.schema.yaml").read_text(encoding="utf-8")
+    assert dump_type(parse_type("processus-de-vente", block)) == block
 
 
 def test_relation_en_cle_seule_ambigue_signalee_sans_bloquer(root: Path) -> None:
@@ -372,20 +380,20 @@ def test_relation_en_cle_seule_ambigue_signalee_sans_bloquer(root: Path) -> None
     sur la relation, et le reste de l'espace s'écrit toujours."""
     _write(root, "cartographie/objets/processus-de-vente/prc-a.yaml",
            "cle: PRC-A\ntype: processus-de-vente\nnom: A\n")  # fmt: skip
-    _write(root, "cartographie/objets/objet-metier/fch.yaml",
-           "cle: FCH\ntype: objet-metier\nnom: Fiche\n")  # fmt: skip
+    _write(root, "cartographie/objets/objet-metier/liv.yaml",
+           "cle: LIV\ntype: objet-metier\nnom: Livre\n")  # fmt: skip
     _write(root, "cartographie/objets/acces/rel-lit.yaml",
-           "cle: REL-LIT\ntype: acces\nsource: PRC-A\ncible: FCH\nnom: Lit\n")  # fmt: skip
+           "cle: REL-LIT\ntype: acces\nsource: PRC-A\ncible: LIV\nnom: Lit\n")  # fmt: skip
     space = read_cartographie(root)
     assert space.problems == []
-    assert space.users("objet-metier/FCH") == ["acces/REL-LIT"]
-    save_object(root, CartoObject("FCH", "application", "FCH"), create=True)
+    assert space.users("objet-metier/LIV") == ["acces/REL-LIT"]
+    save_object(root, CartoObject("LIV", "application", "LIV"), create=True)
     assert ("cartographie/objets/acces/rel-lit.yaml", "relation_endpoint_ambiguous") in _codes(root)
     save_object(root, CartoObject("APP-B", "application", "B"), create=True)  # rien ne bloque
     # Désignée par `type/CLÉ`, l'extrémité n'est plus ambiguë.
-    relation = CartoObject("REL-LIT", "acces", "Lit", source="PRC-A", target="objet-metier/FCH")
+    relation = CartoObject("REL-LIT", "acces", "Lit", source="PRC-A", target="objet-metier/LIV")
     written = save_object(root, relation, create=False)
-    assert (written.source, written.target) == ("processus-de-vente/PRC-A", "objet-metier/FCH")
+    assert (written.source, written.target) == ("processus-de-vente/PRC-A", "objet-metier/LIV")
     assert not {c for _p, c in _codes(root)} & {"relation_endpoint_ambiguous"}
 
 

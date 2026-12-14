@@ -2,8 +2,8 @@
 au modèle, à toute profondeur, dont la clé (composée ou non) est unique.
 
 Chaque problème est localisé par la clé de la valeur puis le chemin dans
-l'objet, séparés par `model.SEPARATOR` (la clé « FR+site », puis « paliers[2] »,
-puis « delai_jours »). Une valeur sans clé lisible est désignée par son rang
+l'objet, séparés par `model.SEPARATOR` (la clé « FR+web », puis « paliers[2] »,
+puis « reduction_pct »). Une valeur sans clé lisible est désignée par son rang
 (`#3`).
 
 Les objets du modèle sont **fermés** : une propriété non déclarée est refusée
@@ -124,7 +124,7 @@ def key_label(value: Any, key: list[str], index: int) -> str:
 
 def field_path(parts: Iterable[str | int]) -> str:
     """Le chemin d'un champ dans une valeur, séparé par `SEPARATOR` (« paliers[2] » puis
-    « delai_jours »)."""
+    « reduction_pct »)."""
     out = ""
     for part in parts:
         if isinstance(part, int):

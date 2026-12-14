@@ -336,11 +336,11 @@ async def test_domaine_obligatoire_relu_et_change(app: FastAPI, space: ApiSpace)
     )  # fmt: skip
     assert not error, read
     assert read["content"]["domaine"] == "ventes"
-    moved = {**read["content"], "domaine": "Logistique"}
+    moved = {**read["content"], "domaine": "Catalogue"}
     doc = {"document_type": "contrat", "identity": {"key": "CTR-A"}, "content": moved}
     error, body = await _write(app, space, [{**doc, "version": read["version"]}])
     assert not error, body
-    assert (await _draft(app, space, "contrats/logistique.ctr-a.contrat.yaml")) is not None
+    assert (await _draft(app, space, "contrats/catalogue.ctr-a.contrat.yaml")) is not None
     assert (await _draft(app, space, "contrats/ventes.ctr-a.contrat.yaml")) is None
 
 

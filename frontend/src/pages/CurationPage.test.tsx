@@ -145,7 +145,7 @@ let enrichment: unknown = EMPTY_ENRICHMENT
 const STATUT = { ...SUMMARY, path: 'statut.schema.yaml', title: 'Statut', kind: 'enum', property_count: 0 }
 const STATUT_MEMBERS = [
   { name: 'Unknown', value: 0, description: 'Inconnu' },
-  { name: 'Temp', value: 1 },
+  { name: 'Borrowed', value: 1 },
 ]
 
 function mockApi(
@@ -262,7 +262,7 @@ describe('CurationPage', () => {
     renderPage('/curation?source=api-boutique&path=statut.schema.yaml')
     const table = await screen.findByRole('table', { name: 'Valeurs de Statut' })
     const rows = within(table).getAllByRole('row').map((r) => r.textContent)
-    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Temp1—'])
+    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Borrowed1—'])
     expect(screen.queryByText('Aucune propriété retenue.')).not.toBeInTheDocument()
   })
 

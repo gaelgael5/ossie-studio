@@ -384,7 +384,7 @@ def linked_value(
 
 
 def shown(value: tuple[Any, ...]) -> str:
-    """« FR » ; « FR+LYON » pour une clé composée (forme des référentiels)."""
+    """« FR » ; « FR+LILLE » pour une clé composée (forme des référentiels)."""
     return "+".join("" if v is None else str(v) for v in value)
 
 

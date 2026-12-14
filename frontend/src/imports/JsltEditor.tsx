@@ -1,5 +1,4 @@
-// Repris de Miles (`portail/frontend/src/dataModels/JsltEditor.tsx`, commit aa88631) pour
-// l'onglet Imports des référentiels (ticket cda9c43a). Toute correction est à reporter.
+// Éditeur de template de l'onglet Imports des référentiels (ticket cda9c43a).
 import { useEffect, useRef } from "react";
 
 import { opensSource, runsOn } from "./jsltKeys";
@@ -36,7 +35,7 @@ function loadComponent(): Promise<void> {
 
 type EditorElement = HTMLElement & {
   value: string;
-  // Présent à partir d'urban-json-editor 0.2.0, que Miles épingle. La garde reste : le
+  // Présent à partir d'urban-json-editor 0.2.0. La garde reste : le
   // composant est servi par le backend, et une image en retard rendrait la 0.1.1, où
   // l'appel lèverait et emporterait l'éditeur entier plutôt que la seule complétion.
   setPaths?: (paths: unknown[]) => void;

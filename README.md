@@ -14,10 +14,12 @@ Le backlog du projet vit dans docflow, workspace `ossie-studio`.
   runner maison (table de suivi, empreintes). Pas d'ORM.
 - **Frontend** : React + Vite, TypeScript strict, TanStack Query, i18n
   (fr/en), Vitest, sous `frontend/`. Identité visuelle et règles d'écriture
-  d'une page : [docs/identite-visuelle.md](docs/identite-visuelle.md).
+  d'une page : Identité visuelle — « Cartographe » (docflow ossie-studio,
+  Documentation).
 - **Données** : le travail vit dans le Git de l'espace, la base ne garde que
   l'identité, les droits, la configuration et ce qui se recalcule :
-  [docs/regle-git-source-de-verite.md](docs/regle-git-source-de-verite.md).
+  Règle — le travail vit dans Git, l'application est jetable (docflow ossie-studio,
+  Documentation).
 - **Livraison** : `docker compose` (PostgreSQL, backend, frontend) et
   `dev-deploy.sh` idempotent en dev/test ; les images publiées et la stack
   d'installation [deploy/](deploy/README.md) ailleurs.
@@ -72,8 +74,8 @@ la lecture du raw des sources en base est l'étape `raw_db` (une campagne d'avan
 bascule n'en a pas : le raw s'y lisait dans Git) :
 
 ```bash
-python3 scripts/read_timing_report.py --host test1 --since 30m          # tableau
-python3 scripts/read_timing_report.py --host test1 --since 30m --json > avant.json
+python3 scripts/read_timing_report.py --host <alias> --since 30m        # tableau
+python3 scripts/read_timing_report.py --host <alias> --since 30m --json > avant.json
 python3 scripts/read_timing_report.py --file avant.log                  # rejouer un journal
 ```
 

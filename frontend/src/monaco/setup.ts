@@ -17,13 +17,13 @@ import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js'
  * l'éditeur et les colorations YAML, XML et GraphQL sont importés.
  *
  * Travailleurs construits ici, à l'appel : avec les classes `?worker` de Vite, l'ordre
- * d'évaluation des morceaux les laissait indéfinies quand Monaco les demandait (Miles,
- * constaté dans Chromium le 23/10/2026). Le travailleur `yaml` n'est demandé que là où
+ * d'évaluation des morceaux les laissait indéfinies quand Monaco les demandait
+ * (constaté dans Chromium le 23/10/2026). Le travailleur `yaml` n'est demandé que là où
  * monaco-yaml est configuré (onglet Modèle d'un référentiel).
  *
  * Monaco tenu en 0.52.2, exprès : à partir de 0.53, `editor.createWebWorker` attend un
  * `worker` tout fait, alors que monaco-yaml 5.5 lui passe encore `moduleId` et `label`
- * — aucun travailleur YAML (constaté dans Miles).
+ * — aucun travailleur YAML (constaté).
  */
 self.MonacoEnvironment = {
   getWorker(_moduleId: string, label: string) {

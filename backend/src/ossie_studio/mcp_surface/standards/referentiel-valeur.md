@@ -13,20 +13,20 @@ only changes when the value changes.
 
 ```yaml example
 - document_type: referentiel_modele
-  identity: {referentiel: delais}
+  identity: {referentiel: degressifs}
   content:
-    title: Délais de livraison
+    title: Remises dégressives
     type: object
-    x-key: [pays, mode]
-    required: [pays, mode, jours]
+    x-key: [pays, canal]
+    required: [pays, canal, remise]
     properties:
       pays: {type: string}
-      mode: {type: string, enum: [site, domicile]}
-      jours: {type: integer, minimum: 0}
+      canal: {type: string, enum: [web, magasin]}
+      remise: {type: integer, minimum: 0}
 - document_type: referentiel_valeur
-  identity: {referentiel: delais, key: {pays: FR, mode: site}}
-  content: {pays: FR, mode: site, jours: 2}
+  identity: {referentiel: degressifs, key: {pays: FR, canal: web}}
+  content: {pays: FR, canal: web, remise: 2}
 - document_type: referentiel_valeur
-  identity: {referentiel: delais, key: {pays: BE, mode: domicile}}
-  content: {jours: 4}
+  identity: {referentiel: degressifs, key: {pays: BE, canal: magasin}}
+  content: {remise: 4}
 ```

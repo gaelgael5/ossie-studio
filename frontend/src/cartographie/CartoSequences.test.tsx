@@ -84,7 +84,7 @@ const PREVIEW = {
     { from: 'client', to: 'boutique', arrow: 'solid-arrow' },
     { from: 'boutique', to: 'banque', arrow: 'solid-async' },
     { from: 'boutique', to: 'client', arrow: 'dotted-arrow' },
-    { from: 'client', to: 'livreur', arrow: 'solid' },
+    { from: 'client', to: 'conseiller', arrow: 'solid' },
   ],
   more: true,
 }
@@ -238,7 +238,7 @@ describe('Cartographie — écran Séquences', () => {
     expect(thumb.querySelectorAll('.carto-seq-preview-box')).toHaveLength(2)
     expect(thumb.querySelectorAll('.carto-seq-preview-actor')).toHaveLength(1)
     expect(thumb.querySelectorAll('.carto-seq-preview-life')).toHaveLength(3)
-    // Le message vers « livreur », hors de l'aperçu, n'est pas dessiné.
+    // Le message vers « conseiller », hors de l'aperçu, n'est pas dessiné.
     expect(thumb.querySelectorAll('line.carto-seq-preview-message')).toHaveLength(3)
     expect(thumb.querySelectorAll('line.carto-seq-preview-dotted')).toHaveLength(1)
     expect(thumb.querySelectorAll('.carto-seq-preview-head')).toHaveLength(2)

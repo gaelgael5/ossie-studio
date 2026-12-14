@@ -16,30 +16,30 @@ function op(path: string, mark?: RawContractOperation['route_attribute']): RawCo
 
 function view(operations: RawContractOperation[]): NonNullable<RawContractDetail['readable']> {
   return {
-    openapi: '3.1.0', title: 'Orders', version: '0.0.0', description: '', servers: [],
+    openapi: '3.1.0', title: 'Books', version: '0.0.0', description: '', servers: [],
     operations, objects: [], schemas: {},
   }
 }
 
 describe('Pastille de l’attribut de route maison', () => {
   it('nom dans la liste et dans l’action ouverte, description en infobulle', () => {
-    const mark = { name: 'PublishedRoute', description: 'Published to partners.', inferred: false }
-    render(<ContractReadableView view={view([op('/orders/{id}', mark), op('/health')])} onOpenObject={vi.fn()} />)
-    const pills = screen.getAllByText('PublishedRoute')
+    const mark = { name: 'CatalogRoute', description: 'Listed in the public catalog.', inferred: false }
+    render(<ContractReadableView view={view([op('/books/{id}', mark), op('/health')])} onOpenObject={vi.fn()} />)
+    const pills = screen.getAllByText('CatalogRoute')
     // Une dans la liste des actions, une dans l'en-tête de l'action ouverte.
     expect(pills).toHaveLength(2)
-    for (const pill of pills) expect(pill).toHaveAttribute('title', 'Published to partners.')
+    for (const pill of pills) expect(pill).toHaveAttribute('title', 'Listed in the public catalog.')
     const other = screen.getByRole('button', { name: /\/health/ })
-    expect(within(other).queryByText('PublishedRoute')).not.toBeInTheDocument()
+    expect(within(other).queryByText('CatalogRoute')).not.toBeInTheDocument()
   })
 
   it('sans description : l’infobulle le dit ; retenu sur son nom : l’infobulle le dit aussi', () => {
-    const mark = { name: 'VendorRoute', description: '', inferred: true }
-    render(<ContractReadableView view={view([op('/vendor', mark)])} onOpenObject={vi.fn()} />)
-    const [pill] = screen.getAllByText('VendorRoute')
+    const mark = { name: 'ArchiveRoute', description: '', inferred: true }
+    render(<ContractReadableView view={view([op('/archive', mark)])} onOpenObject={vi.fn()} />)
+    const [pill] = screen.getAllByText('ArchiveRoute')
     expect(pill).toHaveAttribute(
       'title',
-      'Adresse placée par l’attribut VendorRoute du code. '
+      'Adresse placée par l’attribut ArchiveRoute du code. '
         + 'Attribut retenu sur son seul nom : sa classe n’est pas dans la source.',
     )
   })

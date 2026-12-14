@@ -15,11 +15,11 @@ TYPES = {
     "flux": ("Flux", "Flow"),
 }
 OBJECTS = {
-    ("application", "APP-NOTIF-CLIENT"): "Notif Client",
+    ("application", "APP-RELANCE-PANIER"): "Relance Panier",
     ("application", "APP-MAGASIN"): "Magasin",
-    ("application", "APP-BILLING"): "Billing notification",
+    ("application", "APP-LOYALTY"): "Loyalty program",
     ("processus", "FACTURATION"): "Facturation",
-    ("processus", "PRC-YVEX"): "Yvex",
+    ("processus", "PRC-INVENTAIRE"): "Inventaire",
 }
 
 
@@ -47,14 +47,14 @@ def _group(field: str, lines: int, *values: str) -> dict[str, Any]:
 def test_prefixe_commun_et_cles_existantes(tmp_path: Path) -> None:
     space = read_cartographie(_root(tmp_path))
     found = diagnose_endpoints(
-        space, [_group("$.cible", 640, "NOTIF-CLIENT", "MAGASIN", "INCONNUE")], 807
+        space, [_group("$.cible", 450, "RELANCE-PANIER", "MAGASIN", "INCONNUE")], 600
     )
     assert found is not None
-    assert found["field"] == "cible" and found["produced"][:2] == ["NOTIF-CLIENT", "MAGASIN"]
+    assert found["field"] == "cible" and found["produced"][:2] == ["RELANCE-PANIER", "MAGASIN"]
     assert found["near"][:2] == [
         {
-            "value": "NOTIF-CLIENT",
-            "match": "application/APP-NOTIF-CLIENT",
+            "value": "RELANCE-PANIER",
+            "match": "application/APP-RELANCE-PANIER",
             "how": "prefix",
             "part": "APP-",
         },
@@ -70,14 +70,14 @@ def test_meme_cle_dans_un_autre_type_casse_et_nom(tmp_path: Path) -> None:
     space = read_cartographie(_root(tmp_path))
     found = diagnose_endpoints(
         space,
-        [_group("$.source", 10, "application/FACTURATION", "prc-yvex", "BILLING-NOTIFICATION")],
+        [_group("$.source", 10, "application/FACTURATION", "prc-inventaire", "LOYALTY-PROGRAM")],
         12,
     )
     assert found is not None
     hows = {n["value"]: (n["how"], n["match"]) for n in found["near"]}
     assert hows["application/FACTURATION"] == ("other_type", "processus/FACTURATION")
-    assert hows["prc-yvex"] == ("case", "processus/PRC-YVEX")
-    assert hows["BILLING-NOTIFICATION"] == ("name", "application/APP-BILLING")
+    assert hows["prc-inventaire"] == ("case", "processus/PRC-INVENTAIRE")
+    assert hows["LOYALTY-PROGRAM"] == ("name", "application/APP-LOYALTY")
     assert found["common"] is None  # trois écarts différents
 
 

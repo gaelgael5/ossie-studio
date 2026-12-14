@@ -54,12 +54,12 @@ describe('contrainte d’un champ (ticket f3363062)', () => {
   it('chemins : la carte d’un tableau mène à ses éléments ; poser et retirer la contrainte', () => {
     const model: RefModel = {
       type: 'object',
-      properties: { Contracts: { type: 'array', items: { type: 'object', properties: { Type: { type: 'string' } } } } },
+      properties: { Subscriptions: { type: 'array', items: { type: 'object', properties: { Plan: { type: 'string' } } } } },
     }
-    expect(fieldPath(model, ['Contracts', 'Type'])).toEqual(['Contracts', '[]', 'Type'])
-    expect(fieldPath(model, ['Contracts', 'Fantome'])).toBeNull()
-    const set = withConstraint(model, ['Contracts', '[]', 'Type'], 'prestations')
-    expect(constraintAtField(set, 'Contracts[3] › Type')).toBe('prestations')
-    expect(constraintAtField(withConstraint(set, ['Contracts', '[]', 'Type'], null), 'Contracts[3] › Type')).toBeNull()
+    expect(fieldPath(model, ['Subscriptions', 'Plan'])).toEqual(['Subscriptions', '[]', 'Plan'])
+    expect(fieldPath(model, ['Subscriptions', 'Fantome'])).toBeNull()
+    const set = withConstraint(model, ['Subscriptions', '[]', 'Plan'], 'prestations')
+    expect(constraintAtField(set, 'Subscriptions[3] › Plan')).toBe('prestations')
+    expect(constraintAtField(withConstraint(set, ['Subscriptions', '[]', 'Plan'], null), 'Subscriptions[3] › Plan')).toBeNull()
   })
 })

@@ -106,7 +106,8 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 # Blocs de tests (tests/blocks.py) : option --bloc ; le plugin doit être importable
-# avant les conftest, d'où pythonpath. Voir docs/tests-serveur.md.
+# avant les conftest, d'où pythonpath. Voir le runbook « Tests du serveur : quoi lancer,
+# et quand » (docflow ossie-studio, Documentation).
 pythonpath = ["."]
 # Deux passes (tests/passes_plugin.py, base modèle copiée puis base neuve pour les
 # tests mis de côté) : ticket 1d21cf28. Passage en parallèle avec -n (pytest-xdist,

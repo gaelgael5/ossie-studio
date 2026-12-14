@@ -18,14 +18,14 @@ afterEach(() => vi.restoreAllMocks())
 describe('Enrichissement — description de la source (bug f578d601)', () => {
   it('montre la valeur lue dans la source, marquée « de la source », sans la recopier dans le champ', async () => {
     vi.spyOn(api, 'getEnrichment').mockResolvedValue({
-      path: 'DIM_ACCOUNT',
-      title: 'DIM_ACCOUNT',
+      path: 'DIM_CUSTOMER',
+      title: 'DIM_CUSTOMER',
       object: scope('', { description: 'Comptes clients (commentaire Snowflake)', type: 'table' }),
       fields: [scope('ID', { type: 'NUMBER' }, 'Rédigée')],
     })
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <EnrichPanel spaceId="s" branchId="b" slug="snow" path="DIM_ACCOUNT" onClose={() => undefined} onSaved={() => undefined} />
+        <EnrichPanel spaceId="s" branchId="b" slug="snow" path="DIM_CUSTOMER" onClose={() => undefined} onSaved={() => undefined} />
       </QueryClientProvider>,
     )
     expect(await screen.findByText(/Description de la source : Comptes clients \(commentaire Snowflake\)/)).toBeInTheDocument()

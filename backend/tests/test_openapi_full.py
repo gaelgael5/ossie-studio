@@ -97,10 +97,10 @@ def test_un_seul_contrat_dans_le_dossier_prend_le_nom_en_dur() -> None:
 
 
 def test_plusieurs_contrats_dans_un_dossier_gardent_le_suffixe() -> None:
-    names = copy_names(["api/events/ORDER.yaml", "api/events/STOCK.yaml", "openapi.json"])
+    names = copy_names(["api/library/BOOKS.yaml", "api/library/AUTHORS.yaml", "openapi.json"])
     assert names == {
-        "api/events/ORDER.yaml": f"api/events/ORDER.{FULL_CONTRACT_NAME}",
-        "api/events/STOCK.yaml": f"api/events/STOCK.{FULL_CONTRACT_NAME}",
+        "api/library/BOOKS.yaml": f"api/library/BOOKS.{FULL_CONTRACT_NAME}",
+        "api/library/AUTHORS.yaml": f"api/library/AUTHORS.{FULL_CONTRACT_NAME}",
         "openapi.json": FULL_CONTRACT_NAME,
     }
 
@@ -160,8 +160,8 @@ async def test_collecte_copie_les_contrats_valides_tels_quels(
     collector, space, tmp_path, _ = setup
     await _base_branch(collector, space)
     files = {
-        "api/events/ORDER.yaml": _CONTRAT_COMMANDES,
-        "api/events/STOCK.json": _CONTRAT_FACTURES,
+        "api/library/BOOKS.yaml": _CONTRAT_COMMANDES,
+        "api/library/AUTHORS.json": _CONTRAT_FACTURES,
         "api/articles/articles.yaml": _CONTRAT_RICHE,
         "api/casse/broken.yaml": _MAL_FORME,
     }
@@ -170,10 +170,10 @@ async def test_collecte_copie_les_contrats_valides_tels_quels(
     raw = _raw(tmp_path, space)
     seul = raw / "contracts" / "api" / "articles" / FULL_CONTRACT_NAME
     assert seul.read_text(encoding="utf-8") == _CONTRAT_RICHE
-    order = raw / "contracts" / "api" / "events" / f"ORDER.{FULL_CONTRACT_NAME}"
-    stock = raw / "contracts" / "api" / "events" / f"STOCK.{FULL_CONTRACT_NAME}"
-    assert order.read_text(encoding="utf-8") == _CONTRAT_COMMANDES
-    assert stock.read_text(encoding="utf-8") == _CONTRAT_FACTURES
+    books = raw / "contracts" / "api" / "library" / f"BOOKS.{FULL_CONTRACT_NAME}"
+    authors = raw / "contracts" / "api" / "library" / f"AUTHORS.{FULL_CONTRACT_NAME}"
+    assert books.read_text(encoding="utf-8") == _CONTRAT_COMMANDES
+    assert authors.read_text(encoding="utf-8") == _CONTRAT_FACTURES
     # Contrat mal formé : aucune copie (son erreur reste signalée par la collecte).
     assert not (raw / "contracts" / "api" / "casse").exists()
     index = parse_contracts_index((raw / CONTRACTS_INDEX).read_text(encoding="utf-8"))
@@ -192,13 +192,13 @@ async def test_collecte_copie_les_contrats_valides_tels_quels(
     counts = subtree_file_counts(tree, FAMILY_OPENAPI)
     assert counts["api/articles"] == len(folder.objects) + 1
 
-    # Le contrat STOCK disparaît : sa copie aussi ; ORDER, désormais seul dans son
+    # Le contrat AUTHORS disparaît : sa copie aussi ; BOOKS, désormais seul dans son
     # dossier, prend le nom en dur (les noms se recalculent à chaque collecte).
-    (work / "api/events/STOCK.json").unlink()
+    (work / "api/library/AUTHORS.json").unlink()
     _push(work)
     await _collect(collector, space, url)
-    assert not stock.exists() and not order.exists()
-    assert (raw / "contracts" / "api" / "events" / FULL_CONTRACT_NAME).read_text(
+    assert not authors.exists() and not books.exists()
+    assert (raw / "contracts" / "api" / "library" / FULL_CONTRACT_NAME).read_text(
         encoding="utf-8"
     ) == _CONTRAT_COMMANDES
 
@@ -335,7 +335,7 @@ components:
 def test_corps_et_reponse_en_ligne_deviennent_des_objets_consultables() -> None:
     doc = yaml.safe_load(
         """openapi: 3.0.3
-info: {title: ORDER, version: '1.2'}
+info: {title: BOOKS, version: '1.2'}
 paths:
   /event:
     post:
@@ -397,31 +397,31 @@ components:
 def test_liste_sans_nom_devient_une_liste_avec_un_item_consultable() -> None:
     doc = yaml.safe_load(
         """openapi: 3.0.3
-info: {title: Get All Orders, version: '1.1.0'}
+info: {title: List Reading Lists, version: '2.3.0'}
 paths: {}
 components:
   schemas:
     ResponseBody:
       type: object
       properties:
-        orders:
+        lists:
           type: array
-          description: Les commandes.
+          description: Les listes de lecture.
           items:
             type: object
-            required: [orderNumber]
+            required: [listNumber]
             properties:
-              orderNumber: {type: string, description: Numéro de la commande}
-              events:
+              listNumber: {type: string, description: Numéro de la liste}
+              books:
                 type: array
                 items:
                   type: object
                   properties:
-                    code: {type: string}
-              carrier:
+                    isbn: {type: string}
+              reader:
                 type: object
                 properties:
-                  name: {type: string}
+                  nickname: {type: string}
         tags: {type: array, items: {type: string}}
         refs: {type: array, items: {$ref: '#/components/schemas/ResponseBody'}}
 """
@@ -429,33 +429,33 @@ components:
     schemas = readable_contract(doc, {})["schemas"]
     props = {p["name"]: p for p in schemas["ResponseBody"]["properties"]}
     # La liste sans nom devient un nœud liste…
-    assert props["orders"]["schema"] == {
+    assert props["lists"]["schema"] == {
         "kind": "ref",
-        "name": "~ResponseBody/orders",
+        "name": "~ResponseBody/lists",
         "file": "",
     }
-    liste = schemas["~ResponseBody/orders"]
+    liste = schemas["~ResponseBody/lists"]
     assert (liste["inline"], liste["title"], liste["description"]) == (
         "list",
-        "orders",
-        "Les commandes.",
+        "lists",
+        "Les listes de lecture.",
     )
     (item_prop,) = liste["properties"]
     assert item_prop["name"] == "item"
     assert item_prop["schema"] == {
         "kind": "list",
-        "of": {"kind": "ref", "name": "~ResponseBody/orders/item", "file": ""},
+        "of": {"kind": "ref", "name": "~ResponseBody/lists/item", "file": ""},
     }
     # … qui contient « item », consultable comme un objet.
-    item = schemas["~ResponseBody/orders/item"]
+    item = schemas["~ResponseBody/lists/item"]
     assert (item["inline"], item["title"]) == ("object", "item")
     item_props = {p["name"]: p for p in item["properties"]}
-    assert item_props["orderNumber"]["required"] is True
-    assert item_props["orderNumber"]["description"] == "Numéro de la commande"
+    assert item_props["listNumber"]["required"] is True
+    assert item_props["listNumber"]["description"] == "Numéro de la liste"
     # Imbriqués, à toute profondeur.
-    assert schemas["~ResponseBody/orders/item/events"]["inline"] == "list"
-    assert schemas["~ResponseBody/orders/item/events/item"]["properties"][0]["name"] == "code"
-    assert schemas["~ResponseBody/orders/item/carrier"]["inline"] == "object"
+    assert schemas["~ResponseBody/lists/item/books"]["inline"] == "list"
+    assert schemas["~ResponseBody/lists/item/books/item"]["properties"][0]["name"] == "isbn"
+    assert schemas["~ResponseBody/lists/item/reader"]["inline"] == "object"
     # Inchangés : liste de valeurs simples, liste d'objets nommés.
     assert props["tags"]["schema"]["kind"] == "list"
     assert props["refs"]["schema"] == {

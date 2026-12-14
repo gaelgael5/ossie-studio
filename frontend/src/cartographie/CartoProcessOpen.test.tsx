@@ -143,7 +143,7 @@ function setup(
         }
       } else if (p.startsWith(`${BASE}/processus/PRC-VENTE/pose/`)) body = DROPS[decodeURIComponent(p.split('/').at(-1)!)]
       else if (p === `${BASE}/processus/PRC-VENTE/rattachables`) {
-        body = { element: 'bpmn:Lane', objets: [{ cle: 'ROL-LIVREUR', nom: 'Livreur', type: 'role' }, { cle: 'ROL-VENDEUR', nom: 'Vendeur', type: 'role' }] }
+        body = { element: 'bpmn:Lane', objets: [{ cle: 'ROL-CONSEILLER', nom: 'Conseiller', type: 'role' }, { cle: 'ROL-VENDEUR', nom: 'Vendeur', type: 'role' }] }
       } else if (p === `${BASE}/objets` && method === 'POST') body = { key: 'REL-CLIENT-PRISE-COMMANDE' }
       else if (p === '/api/spaces/s1/branches/b1/cliches') body = options.snapshots ?? {}
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })

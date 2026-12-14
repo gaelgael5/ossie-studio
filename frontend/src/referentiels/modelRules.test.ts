@@ -20,16 +20,16 @@ import {
 } from './modelRules'
 
 const MODEL: RefModel = {
-  title: 'Délais',
+  title: 'Dégressifs',
   type: 'object',
-  'x-key': ['pays', 'mode'],
-  required: ['pays', 'mode'],
+  'x-key': ['pays', 'canal'],
+  required: ['pays', 'canal'],
   properties: {
     pays: { type: 'string' },
-    mode: { type: 'string', enum: ['site', 'domicile'] },
-    delai: { type: 'integer' },
+    canal: { type: 'string', enum: ['web', 'magasin'] },
+    reduction: { type: 'integer' },
     contact: { type: 'object', properties: { email: { type: 'string' } } },
-    paliers: { type: 'array', items: { type: 'object', properties: { poids: { type: 'number' } } } },
+    paliers: { type: 'array', items: { type: 'object', properties: { montant_min: { type: 'number' } } } },
   },
 }
 
@@ -43,24 +43,24 @@ describe('règles du modèle d’un référentiel (ticket 829a86a7)', () => {
   })
 
   it('seules les propriétés simples peuvent entrer dans la clé', () => {
-    expect(simpleProperties(MODEL)).toEqual(['pays', 'mode', 'delai'])
+    expect(simpleProperties(MODEL)).toEqual(['pays', 'canal', 'reduction'])
   })
 
   it('poser la clé la rend obligatoire, dans l’ordre donné', () => {
-    const next = withKey(MODEL, ['delai', 'pays'])
-    expect(modelKey(next)).toEqual(['delai', 'pays'])
-    expect(next.required).toEqual(['pays', 'mode', 'delai'])
+    const next = withKey(MODEL, ['reduction', 'pays'])
+    expect(modelKey(next)).toEqual(['reduction', 'pays'])
+    expect(next.required).toEqual(['pays', 'canal', 'reduction'])
   })
 
   it('une propriété de la clé ne peut être ni retirée, ni facultative, ni non simple', () => {
     const key = modelKey(MODEL)
     expect(keyViolation(MODEL, key)).toBeNull()
     const removed = { ...MODEL, properties: { ...MODEL.properties } }
-    delete removed.properties!.mode
-    expect(keyViolation(removed, key)).toEqual({ kind: 'removed', property: 'mode' })
+    delete removed.properties!.canal
+    expect(keyViolation(removed, key)).toEqual({ kind: 'removed', property: 'canal' })
     expect(keyViolation({ ...MODEL, required: ['pays'] }, key)).toEqual({
       kind: 'optional',
-      property: 'mode',
+      property: 'canal',
     })
     const asObject = { ...MODEL, properties: { ...MODEL.properties, pays: { type: 'object' } } }
     expect(keyViolation(asObject, key)).toEqual({ kind: 'not_simple', property: 'pays' })
@@ -102,8 +102,8 @@ describe('règles du modèle d’un référentiel (ticket 829a86a7)', () => {
   it('l’éditeur visuel ne perd ni la clé ni le titre', () => {
     const visual = { type: 'object', properties: MODEL.properties, required: MODEL.required }
     const next = fromVisual(MODEL, visual)
-    expect(next['x-key']).toEqual(['pays', 'mode'])
-    expect(next.title).toBe('Délais')
+    expect(next['x-key']).toEqual(['pays', 'canal'])
+    expect(next.title).toBe('Dégressifs')
   })
 })
 
@@ -133,10 +133,10 @@ describe('usage interne', () => {
 })
 
 describe('label du référentiel (`x-label`, ticket 16802124)', () => {
-  const LABELLED: RefModel = withLabel(MODEL, 'delai')
+  const LABELLED: RefModel = withLabel(MODEL, 'reduction')
 
   it('poser puis retirer le label ; « Aucun » le retire du fichier', () => {
-    expect(modelLabel(LABELLED)).toBe('delai')
+    expect(modelLabel(LABELLED)).toBe('reduction')
     expect(modelLabel(MODEL)).toBeNull()
     expect('x-label' in withLabel(LABELLED, null)).toBe(false)
   })
@@ -144,22 +144,22 @@ describe('label du référentiel (`x-label`, ticket 16802124)', () => {
   it('garde : la propriété du label ne se supprime pas et reste simple ; facultative, permis', () => {
     expect(labelViolation(LABELLED)).toBeNull()
     const removed = { ...LABELLED, properties: { ...LABELLED.properties } }
-    delete removed.properties!.delai
-    expect(labelViolation(removed)).toEqual({ kind: 'label_removed', property: 'delai' })
-    const objet = { ...LABELLED, properties: { ...LABELLED.properties, delai: { type: 'object', properties: {} } } }
-    expect(labelViolation(objet)).toEqual({ kind: 'label_not_simple', property: 'delai' })
-    // `delai` n'est pas dans `required` : un label facultatif est permis (label vide → clé).
-    expect(LABELLED.required).not.toContain('delai')
+    delete removed.properties!.reduction
+    expect(labelViolation(removed)).toEqual({ kind: 'label_removed', property: 'reduction' })
+    const objet = { ...LABELLED, properties: { ...LABELLED.properties, reduction: { type: 'object', properties: {} } } }
+    expect(labelViolation(objet)).toEqual({ kind: 'label_not_simple', property: 'reduction' })
+    // `reduction` n'est pas dans `required` : un label facultatif est permis (label vide → clé).
+    expect(LABELLED.required).not.toContain('reduction')
     // La clé passe d'abord.
-    expect(modelViolation({ ...removed, required: ['pays'] }, modelKey(MODEL))).toEqual({ kind: 'optional', property: 'mode' })
-    expect(modelViolation(removed, modelKey(MODEL))).toEqual({ kind: 'label_removed', property: 'delai' })
+    expect(modelViolation({ ...removed, required: ['pays'] }, modelKey(MODEL))).toEqual({ kind: 'optional', property: 'canal' })
+    expect(modelViolation(removed, modelKey(MODEL))).toEqual({ kind: 'label_removed', property: 'reduction' })
   })
 
   it('l’éditeur visuel garde le label et le fait suivre un renommage', () => {
     const visual = { type: 'object', required: MODEL.required, properties: MODEL.properties }
-    expect(modelLabel(fromVisual(LABELLED, visual))).toBe('delai')
-    const { delai, ...others } = MODEL.properties!
-    const renamed = { type: 'object', required: MODEL.required, properties: { ...others, duree: delai } }
+    expect(modelLabel(fromVisual(LABELLED, visual))).toBe('reduction')
+    const { reduction, ...others } = MODEL.properties!
+    const renamed = { type: 'object', required: MODEL.required, properties: { ...others, duree: reduction } }
     expect(modelLabel(fromVisual(LABELLED, renamed))).toBe('duree')
   })
 })

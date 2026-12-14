@@ -111,11 +111,11 @@ describe('Vues dans la fiche d’un objet (ticket 9dcdab3d)', () => {
       Editor: () => null,
       Render: ({ detail, view }) => <p>{`Contenu ${String(view.n)} de ${detail.key}`}</p>,
     }
-    const detail = { key: 'OOH', vues: [{ format: 'essai', titre: 'Premier', n: 1 }, BOUSSOLE, { format: 'essai', n: 2 }] } as unknown as CartoObjectDetail
+    const detail = { key: 'VEL', vues: [{ format: 'essai', titre: 'Premier', n: 1 }, BOUSSOLE, { format: 'essai', n: 2 }] } as unknown as CartoObjectDetail
     render(<ObjectViews detail={detail} />)
     const zones = screen.getAllByRole('region')
     expect(zones.map((z) => z.getAttribute('aria-label'))).toEqual(['Premier', 'Vues des relations'])
-    expect(zones[0]).toHaveTextContent('Contenu 1 de OOH')
-    expect(zones[1]).toHaveTextContent('Contenu 2 de OOH')
+    expect(zones[0]).toHaveTextContent('Contenu 1 de VEL')
+    expect(zones[1]).toHaveTextContent('Contenu 2 de VEL')
   })
 })

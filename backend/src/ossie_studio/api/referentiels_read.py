@@ -85,7 +85,7 @@ def _visible[T](name: str, internal_ok: bool, fn: Callable[[Path], T]) -> Callab
 
 
 def _pairs(raw: list[str], field: str) -> dict[str, str]:
-    """`["pays:FR", "mode:site"]` → `{"pays": "FR", "mode": "site"}`."""
+    """`["pays:FR", "canal:web"]` → `{"pays": "FR", "canal": "web"}`."""
     out: dict[str, str] = {}
     for item in raw:
         name, sep, value = item.partition(":")

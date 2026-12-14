@@ -5,11 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainDetail } from '../apiClient'
 import { DomainMetrics } from './DomainMetrics'
 
-const BASE = '/api/spaces/s1/branches/b1/domains/expedition'
+const BASE = '/api/spaces/s1/branches/b1/domains/catalogue'
 
 const DOMAIN = {
-  name: 'expedition',
-  label: 'Expédition',
+  name: 'catalogue',
+  label: 'Catalogue',
   description: '',
   consultable: 1,
   virtual: 0,
@@ -21,7 +21,7 @@ const DOMAIN = {
   references: [],
   metrics: [
     { name: 'nb_articles', expression: 'COUNT(*)', datasets: ['Article'], datatype: 'Integer', description: '' },
-    { name: 'poids_total', expression: 'SUM(poids)', datasets: ['Article'], datatype: '', description: 'en kg' },
+    { name: 'prix_total', expression: 'SUM(prix)', datasets: ['Article'], datatype: '', description: 'en euros' },
   ],
 } as unknown as DomainDetail
 
@@ -53,14 +53,14 @@ describe('Domaine — passer d’une métrique à une autre (ticket 8c15da0a)', 
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Modifier la métrique nb_articles' }))
     expect(screen.getByLabelText('Expression SQL')).toHaveValue('COUNT(*)')
-    await user.click(screen.getByRole('button', { name: 'Modifier la métrique poids_total' }))
-    expect(screen.getByLabelText('Nom')).toHaveValue('poids_total')
-    expect(screen.getByLabelText('Expression SQL')).toHaveValue('SUM(poids)')
+    await user.click(screen.getByRole('button', { name: 'Modifier la métrique prix_total' }))
+    expect(screen.getByLabelText('Nom')).toHaveValue('prix_total')
+    expect(screen.getByLabelText('Expression SQL')).toHaveValue('SUM(prix)')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     const put = calls.find((c) => c.method === 'PUT')!
-    expect(put.path).toBe(`${BASE}/metrics/poids_total`)
-    expect(JSON.parse(put.body!)).toMatchObject({ name: 'poids_total', expression: 'SUM(poids)', description: 'en kg' })
+    expect(put.path).toBe(`${BASE}/metrics/prix_total`)
+    expect(JSON.parse(put.body!)).toMatchObject({ name: 'prix_total', expression: 'SUM(prix)', description: 'en euros' })
     // Ticket aa63e0f2 : enregistrer relit aussi le compteur du brouillon de l'en-tête.
     await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
     expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })
@@ -81,7 +81,7 @@ describe('Domaine — passer d’une métrique à une autre (ticket 8c15da0a)', 
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: '+ Nouvelle métrique' }))
     expect(screen.getByLabelText('Nom')).toHaveValue('')
-    await user.click(screen.getByRole('button', { name: 'Modifier la métrique poids_total' }))
-    expect(screen.getByLabelText('Nom')).toHaveValue('poids_total')
+    await user.click(screen.getByRole('button', { name: 'Modifier la métrique prix_total' }))
+    expect(screen.getByLabelText('Nom')).toHaveValue('prix_total')
   })
 })

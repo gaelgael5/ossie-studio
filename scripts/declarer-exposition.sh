@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # declarer-exposition.sh — déclare un service local auprès du registre du portail.
 #
-# Copie du script de référence du portail (gaelgael5/devpod-ui, scripts/declarer-exposition.sh,
+# Copie du script de référence du portail (son dépôt, scripts/declarer-exposition.sh,
 # branche dev) — à resynchroniser plutôt qu'à diverger.
 #
 # Le service reçoit le nom `<workspace>-<service>` et devient joignable de
@@ -27,9 +27,9 @@
 #
 # Usage :
 #   PORTAL_TOKEN=... scripts/declarer-exposition.sh \
-#       --portal https://dev.yoops.org --workspace photoreader \
-#       --service sonarqube --target-host 192.168.10.250 --target-port 9000 \
-#       [--host host-105-1] [--scheme http] [--path /vmui/] [--me]
+#       --portal https://portal.example.org --workspace <workspace> \
+#       --service sonarqube --target-host 192.0.2.10 --target-port 9000 \
+#       [--host <hôte>] [--scheme http] [--path /vmui/] [--me]
 #
 #   --path : chemin d'entrée du service quand sa page ne vit pas sur `/`
 #   (ex. /vmui/) — c'est ce que le lien de l'annuaire ouvrira.

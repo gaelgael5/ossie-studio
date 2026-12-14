@@ -2,9 +2,9 @@
 
 Gael, 27/11/2026 (ticket 2d39db17) : « J'ai utilisé le template jslt pour sa
 flexibilité. c'est pas pour retirer des fonctions. […] si le template compile et que
-les valeurs […] existent c'est tout ce qu'on demande. » Le profil d'écriture repris
-de Miles (cadrage 68cae2ff : ni arithmétique, ni logique, ni comparaison, ni `when`,
-ni variable) est donc retiré côté Ossie ; Miles garde le sien. Restent : la
+les valeurs […] existent c'est tout ce qu'on demande. » Le profil d'écriture
+restrictif d'origine (cadrage 68cae2ff : ni arithmétique, ni logique, ni comparaison,
+ni `when`, ni variable) est donc retiré. Restent : la
 compilation (`jslt_engine.parse_ast`) et le catalogue de fonctions, ici. La validité
 du résultat (propriétés du schéma, types, clé) est l'affaire de la cible d'import.
 """

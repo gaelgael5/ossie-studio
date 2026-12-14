@@ -1,0 +1,56 @@
+semantic_model:
+- datasets:
+  - description: Un article du catalogue.
+    fields:
+    - description: Numéro de l'article
+      expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: Numero
+      name: Numero
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: AchatId
+      name: AchatId
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: Prix
+      label: Prix (€)
+      name: Prix
+    name: Article
+    primary_key:
+    - Numero
+    source: raw:depot-essai/article.schema.yaml
+  - fields:
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: Id
+      name: Id
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: Client
+      name: Client
+    name: Achat
+    primary_key:
+    - Id
+    source: raw:depot-essai/achat.schema.yaml
+  metrics:
+  - expression:
+      dialects:
+      - dialect: ANSI_SQL
+        expression: SUM(Article.Prix)
+    name: montant_total
+  name: catalogue
+  relationships:
+  - from: Article
+    from_columns:
+    - AchatId
+    name: article_achat
+    to: Achat
+    to_columns:
+    - Id
+version: 0.1.1

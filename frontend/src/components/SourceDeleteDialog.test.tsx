@@ -120,7 +120,7 @@ describe('Supprimer une source : transformer en datasets manuels (ticket f131a8a
     contracts: [],
     datasets: [
       { domain: 'ventes', label: 'Ventes', dataset: 'Order', asset: 'order.schema.yaml', convertible: true },
-      { domain: 'logistique', label: 'Logistique', dataset: 'Order', asset: 'order.schema.yaml', convertible: true },
+      { domain: 'catalogue', label: 'Catalogue', dataset: 'Order', asset: 'order.schema.yaml', convertible: true },
       { domain: 'ventes', label: 'Ventes', dataset: 'brut', asset: 'client.schema.yaml', convertible: false },
     ],
   }
@@ -131,7 +131,7 @@ describe('Supprimer une source : transformer en datasets manuels (ticket f131a8a
     const box = await screen.findByRole('checkbox', { name: BOX })
     expect(box).toBeChecked()
     expect(screen.getAllByRole('checkbox')).toHaveLength(1)
-    expect(screen.getByRole('link', { name: 'Logistique' })).toHaveAttribute('href', '/domaines/logistique')
+    expect(screen.getByRole('link', { name: 'Catalogue' })).toHaveAttribute('href', '/domaines/catalogue')
     // Le dataset non transformable reste signalé.
     expect(screen.getByText(/les datasets non transformés seront signalés/)).toBeInTheDocument()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Supprimer la source' }))

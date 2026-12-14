@@ -97,7 +97,7 @@ def resolve_source(
                     missed = missed or Unresolved(obj.file, obj.title, field, wanted, reason)
                     continue
                 if target.file == obj.file:
-                    # La colonne cible elle-même (ACCOUNT_HUB.ACCOUNT_HK) n'est
+                    # La colonne cible elle-même (CUSTOMER_HUB.CUSTOMER_HK) n'est
                     # pas une référence vers sa propre table.
                     missed = None
                     break

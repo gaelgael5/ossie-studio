@@ -4,8 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { MONACO_THEME } from '../monaco/setup'
 import { MODEL_URI_SUFFIX } from './monaco'
 
-/** Monaco pour le YAML du modèle, complété et vérifié à la frappe par monaco-yaml
- * (repris de Miles). */
+/** Monaco pour le YAML du modèle, complété et vérifié à la frappe par monaco-yaml. */
 export default function YamlEditor({
   path,
   value,

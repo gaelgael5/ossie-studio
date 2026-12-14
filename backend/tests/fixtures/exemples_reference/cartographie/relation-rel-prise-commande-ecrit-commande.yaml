@@ -1,0 +1,7 @@
+cle: REL-PRISE-COMMANDE-ECRIT-COMMANDE
+type: acces
+source: processus-de-vente/PRC-PRISE-COMMANDE
+cible: objet-metier/OBJ-COMMANDE
+nom: Écrit la commande
+proprietes:
+  acces: Write
