@@ -200,20 +200,20 @@ describe('vue Objets : l’affichage réglé dans les vignettes (ticket dac3b05f
       properties: [
         {
           ...PRESTATION,
-          display: { rendu: 'icone_texte', valeurs: { Daily: { icone: 'camion', couleur: '#2e7d32' } } },
+          display: { rendu: 'icone_texte', valeurs: { Base: { icone: 'panier', couleur: '#2e7d32' } } },
         },
       ],
-      icons: { camion: { label: 'Camion', svg: 'M5 12l5 5 9-10' } },
+      icons: { panier: { label: 'Panier', svg: 'M5 12l5 5 9-10' } },
     })
     const card = (await screen.findByRole('heading', { name: 'APP-01' })).closest('article')!
-    const icon = await within(card).findByRole('img', { name: 'Camion' })
+    const icon = await within(card).findByRole('img', { name: 'Panier' })
     expect(icon).toHaveAttribute('fill', '#2e7d32')
-    expect(within(card).getByText('Libre')).toBeInTheDocument()
-    expect(within(card).queryByText('Daily')).toBeNull()
-    // `pays` sans affichage réglé, Extra sans règle : le texte, comme avant.
+    expect(within(card).getByText('Illimité')).toBeInTheDocument()
+    expect(within(card).queryByText('Base')).toBeNull()
+    // `pays` sans affichage réglé, Flex sans règle : le texte, comme avant.
     expect(within(card).getByText('FR')).toBeInTheDocument()
     const other = screen.getByRole('heading', { name: 'APP-02' }).closest('article')!
-    expect(within(other).getByText('Extra')).toBeInTheDocument()
-    expect(within(other).queryByRole('img', { name: 'Camion' })).toBeNull()
+    expect(within(other).getByText('Flex')).toBeInTheDocument()
+    expect(within(other).queryByRole('img', { name: 'Panier' })).toBeNull()
   })
 })
