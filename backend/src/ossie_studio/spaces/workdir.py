@@ -33,7 +33,7 @@ from ossie_studio.spaces.railmap import (
     VersionAt,
     build_railmap,
 )
-from ossie_studio.tree_guard import crosses_link, remove_tree
+from ossie_studio.tree_guard import crosses_link_to, remove_tree
 
 log = structlog.get_logger(__name__)
 
@@ -207,7 +207,7 @@ def write_objects(
     linked = [
         obj.path
         for obj in objects
-        if crosses_link(root, root / obj.path)
+        if crosses_link_to(root, root / obj.path, itself=obj.content is not None)
         or crosses_link_entry(obj.path, links, itself=obj.content is not None)
     ]
     if linked:

@@ -30,7 +30,7 @@ from ossie_studio.drafts.store import DraftChange, DraftObject
 from ossie_studio.read_timing import DRAFT_LOAD, VIEW_LOCK_WAIT, WORKTREE, locked, step
 from ossie_studio.spaces.gitcli import LINK_MODE, crosses_link_entry, link_entries, run_git
 from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
-from ossie_studio.tree_guard import LinkedPathError, crosses_link, read_plain_bytes
+from ossie_studio.tree_guard import LinkedPathError, crosses_link_to, read_plain_bytes
 
 log = structlog.get_logger(__name__)
 
@@ -224,8 +224,9 @@ def _apply(view: Path, objects: list[DraftObject], links: AbstractSet[str] = fro
         # Depuis `core.symlinks=false` (décision de Gael, ticket 15e80eea), le lien est
         # extrait en fichier texte : seul git le sait encore (`links`), et écrire dans ce
         # fichier changerait la cible du lien. Supprimer le lien lui-même reste permis.
-        if crosses_link(view, target) or crosses_link_entry(
-            obj.path, links, itself=obj.content is not None
+        writing = obj.content is not None
+        if crosses_link_to(view, target, itself=writing) or crosses_link_entry(
+            obj.path, links, itself=writing
         ):
             log.warning("draft_object_skipped_link", path=obj.path)
             continue

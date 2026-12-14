@@ -323,13 +323,17 @@ def test_write_objects_a_travers_un_lien_refuse_sans_rien_ecrire(
 
 
 def test_write_objects_suppression_a_travers_un_lien_refusee(tmp_path: Path) -> None:
+    """Supprimer à travers un dossier lié est refusé ; supprimer le lien lui-même est
+    permis (décision de Gael du 11/12/2026, ticket 15e80eea) : sa cible reste intacte."""
     root, outside = _tree_with_link(tmp_path)
-    for path in ("lie/askpass.sh", "governance/regles.yaml"):
-        with pytest.raises(WorkdirError) as exc:
-            write_objects(root, [PublishObject(path, "0" * 40, None)])
-        assert exc.value.code == "draft_path_invalid"
-    assert (outside / "askpass.sh").read_text() == "intact\n"
+    with pytest.raises(WorkdirError) as exc:
+        write_objects(root, [PublishObject("lie/askpass.sh", "0" * 40, None)])
+    assert exc.value.code == "draft_path_invalid"
     assert (root / "governance" / "regles.yaml").is_symlink()
+    write_objects(root, [PublishObject("governance/regles.yaml", "0" * 40, None)])
+    assert not (root / "governance" / "regles.yaml").is_symlink()
+    assert not (root / "governance" / "regles.yaml").exists()
+    assert (outside / "askpass.sh").read_text() == "intact\n"
 
 
 def test_write_objects_fichiers_ordinaires_ecrits_et_supprimes(tmp_path: Path) -> None:
@@ -387,9 +391,16 @@ async def test_push_objects_sur_un_lien_du_depot_refuse_et_ne_publie_rien(
     assert (_refs(url), _head_of(url, "main")) == before
 
 
-async def test_push_objects_supprime_un_lien_du_depot(tmp_path: Path) -> None:
+@pytest.mark.parametrize("legacy", [True, False], ids=["lien-extrait", "fichier-texte"])
+async def test_push_objects_supprime_un_lien_du_depot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: bool
+) -> None:
     """Option B du ticket 15e80eea : supprimer le lien lui-même ne passe par aucun lien ;
-    la publication le retire de la branche."""
+    la publication le retire de la branche. Aussi depuis un arbre extrait avant
+    `core.symlinks=false` (`lien-extrait`, vrai lien sur le disque : décision de Gael du
+    11/12/2026) ; la cible n'est pas touchée."""
+    if legacy:
+        monkeypatch.setattr("ossie_studio.spaces.gitcli.CHECKOUT_OPTIONS", ())
     victim = tmp_path / "secret.env"
     victim.write_text("intact\n")
     url = _seed_bare_with(

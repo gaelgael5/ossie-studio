@@ -496,9 +496,12 @@ async def test_suppression_du_brouillon_a_travers_un_lien_ne_supprime_rien_dehor
     )
     assert (outside / "a.yaml").read_text() == "à garder\n"
     assert (outside / "seul.yaml").read_text() == "à garder aussi\n"
-    # Le lien lui-même n'est pas retiré non plus : aucun lien n'est touché par le brouillon.
-    assert (view / "governance" / "regles.yaml").is_symlink()
-    assert changed == []
+    # Décision de Gael du 11/12/2026 (ticket 15e80eea) : supprimer le lien lui-même reste
+    # permis, aussi dans une vue extraite avant `core.symlinks=false` (vrai lien) ; sa
+    # cible n'est pas touchée. La suppression à travers le dossier lié reste ignorée.
+    assert not (view / "governance" / "regles.yaml").is_symlink()
+    assert (view / "lie").is_symlink()
+    assert changed == ["governance/regles.yaml"]
 
 
 def test_apply_sur_une_vue_deja_extraite_avec_ses_liens(tmp_path: Path) -> None:
