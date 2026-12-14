@@ -379,6 +379,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("FAKE_SSH_ARGS", str(tmp_path / "ssh.args"))
     monkeypatch.setenv("FAKE_DOCKER_CALLS", str(tmp_path / "docker.calls"))
     monkeypatch.setenv("FAKE_DOCKER_LOG", str(log))
+    monkeypatch.setenv(rtr.HOST_ENV, "banc")
     return tmp_path
 
 
@@ -386,10 +387,10 @@ def test_ssh_lit_le_journal_du_conteneur(machine: Path, capsys: pytest.CaptureFi
     assert rtr.main(["--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["reads"] == 4
-    assert report["source"]["host"] == "test1"
+    assert report["source"]["host"] == "banc"
     assert report["source"]["since"] == "1h"
     ssh_args = (machine / "ssh.args").read_text(encoding="utf-8").splitlines()
-    assert "BatchMode=yes" in ssh_args and "test1" in ssh_args
+    assert "BatchMode=yes" in ssh_args and "banc" in ssh_args
     # Lecture seule : rien d'autre que inspect et logs, sur la dernière heure.
     calls = (machine / "docker.calls").read_text(encoding="utf-8").splitlines()
     assert calls == [
@@ -401,8 +402,9 @@ def test_ssh_lit_le_journal_du_conteneur(machine: Path, capsys: pytest.CaptureFi
 def test_ssh_autre_fenetre_et_autre_conteneur(
     machine: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code = rtr.main(["--host", "test2", "--container", "autre", "--since", "30m", "--until", "10m"])
+    code = rtr.main(["--host", "banc2", "--container", "autre", "--since", "30m", "--until", "10m"])
     assert code == 0
+    assert "banc2" in (machine / "ssh.args").read_text(encoding="utf-8").splitlines()
     assert FICHE in capsys.readouterr().out
     calls = (machine / "docker.calls").read_text(encoding="utf-8").splitlines()
     assert calls[-1] == "logs --since 1800s --until 600s autre"
@@ -414,7 +416,7 @@ def test_machine_injoignable(
     monkeypatch.setenv("FAKE_SSH_UNREACHABLE", "1")
     assert rtr.main([]) == rtr.EXIT_UNREACHABLE != 0
     captured = capsys.readouterr()
-    assert "machine injoignable par SSH : test1" in captured.err
+    assert "machine injoignable par SSH : banc" in captured.err
     assert "Connection refused" in captured.err
     assert captured.out == ""
 
@@ -425,7 +427,7 @@ def test_conteneur_absent(
     monkeypatch.setenv("FAKE_NO_CONTAINER", "1")
     assert rtr.main([]) == rtr.EXIT_NO_CONTAINER != 0
     captured = capsys.readouterr()
-    assert "conteneur absent sur test1 : ossie-studio-backend-1" in captured.err
+    assert "conteneur absent sur banc : ossie-studio-backend-1" in captured.err
     assert captured.out == ""
     # Le journal n'a pas été demandé.
     calls = (machine / "docker.calls").read_text(encoding="utf-8").splitlines()
@@ -444,5 +446,16 @@ def test_ssh_absent_du_poste(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert rtr.main([]) == rtr.EXIT_UNREACHABLE
+    assert rtr.main(["--host", "banc"]) == rtr.EXIT_UNREACHABLE
     assert "ssh introuvable" in capsys.readouterr().err
+
+
+def test_machine_non_precisee(
+    machine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Aucune machine par défaut : sans --host ni variable d'environnement, refus d'usage
+    avant tout appel SSH."""
+    monkeypatch.delenv(rtr.HOST_ENV)
+    assert rtr.main([]) == rtr.EXIT_USAGE
+    assert "machine non précisée" in capsys.readouterr().err
+    assert not (machine / "ssh.args").exists()

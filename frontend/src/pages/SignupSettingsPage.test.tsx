@@ -15,7 +15,7 @@ const SETTINGS = {
   link_minutes: 60,
   public_url: '',
   public_url_configured: '',
-  public_url_effective: 'http://192.168.10.243:8083',
+  public_url_effective: 'http://192.0.2.20:8083',
   public_url_source: 'relevee',
   profiles: [{ id: 'p1', name: 'Lecteur' }],
   offered: { signup: false, reset: false, suspended: null },
@@ -61,7 +61,7 @@ describe('Inscriptions', () => {
     const minutes = screen.getByLabelText('Durée de validité des liens (minutes)')
     await user.clear(minutes)
     await user.type(minutes, '30')
-    expect(screen.getByText(/relevée chez l’administrateur : http:\/\/192.168.10.243:8083/)).toBeInTheDocument()
+    expect(screen.getByText(/relevée chez l’administrateur : http:\/\/192\.0\.2\.20:8083/)).toBeInTheDocument()
     // L'adresse publique se règle sur la page Paramètres : ici, lecture et lien seulement.
     expect(screen.queryByLabelText('Adresse publique de l’application')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'La régler dans Réglages › Paramètres' })).toHaveAttribute('href', '/reglages?section=parametres')

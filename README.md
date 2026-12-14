@@ -72,8 +72,8 @@ la lecture du raw des sources en base est l'étape `raw_db` (une campagne d'avan
 bascule n'en a pas : le raw s'y lisait dans Git) :
 
 ```bash
-python3 scripts/read_timing_report.py --host test1 --since 30m          # tableau
-python3 scripts/read_timing_report.py --host test1 --since 30m --json > avant.json
+python3 scripts/read_timing_report.py --host <alias> --since 30m        # tableau
+python3 scripts/read_timing_report.py --host <alias> --since 30m --json > avant.json
 python3 scripts/read_timing_report.py --file avant.log                  # rejouer un journal
 ```
 

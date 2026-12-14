@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import shlex
 import statistics
@@ -33,7 +34,9 @@ from typing import Any, TypeGuard
 
 FORMAT = "read_timing_report/1"
 EVENT = "read_timing"
-DEFAULT_HOST = "test1"
+# Aucune machine par défaut écrite ici : l'alias SSH dépend du poste de chacun. Il vient
+# de --host, sinon de cette variable d'environnement.
+HOST_ENV = "OSSIE_TIMING_HOST"
 # Projet compose fixé par dev-deploy.sh (COMPOSE_PROJECT_NAME=ossie-studio), service backend.
 DEFAULT_CONTAINER = "ossie-studio-backend-1"
 DEFAULT_SINCE = "1h"
@@ -156,10 +159,11 @@ lancer une campagne de mesure :
   2. Faire les chargements à mesurer : fiches d'objets de cartographie (avec et sans
      brouillon, rechargement immédiat…), appel MCP read_document…
   3. Depuis le poste de développement :
-       python3 scripts/read_timing_report.py --host test1 --since 30m
-       python3 scripts/read_timing_report.py --host test1 --since 30m --json > avant.json
+       python3 scripts/read_timing_report.py --host <alias> --since 30m
+       python3 scripts/read_timing_report.py --host <alias> --since 30m --json > avant.json
+     (ou {HOST_ENV}=<alias> une fois pour toutes, sans --host)
      Garder aussi le journal brut pour rejouer la campagne plus tard :
-       ssh test1 docker logs --since 30m {DEFAULT_CONTAINER} > avant.log 2>&1
+       ssh <alias> docker logs --since 30m {DEFAULT_CONTAINER} > avant.log 2>&1
        python3 scripts/read_timing_report.py --file avant.log
      À faire AVANT le déploiement suivant : dev-deploy.sh recrée le conteneur, et son
      journal part avec lui.
@@ -605,7 +609,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
-        "--host", default=DEFAULT_HOST, help=f"alias SSH de la machine (défaut : {DEFAULT_HOST})"
+        "--host",
+        default=os.environ.get(HOST_ENV) or None,
+        help=f"alias SSH de la machine (défaut : la variable {HOST_ENV})",
     )
     parser.add_argument(
         "--container",
@@ -630,6 +636,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if not args.file and not args.host:
+        print(f"erreur : machine non précisée (--host <alias SSH> ou {HOST_ENV})", file=sys.stderr)
+        return EXIT_USAGE
     since = args.since if args.since or args.file else DEFAULT_SINCE
     now = datetime.now(UTC)
     try:
