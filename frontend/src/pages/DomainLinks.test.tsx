@@ -5,15 +5,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainDetail } from '../apiClient'
 import { DomainLinks } from './DomainLinks'
 
-const BASE = '/api/spaces/s1/branches/b1/domains/expedition'
+const BASE = '/api/spaces/s1/branches/b1/domains/catalogue'
 
 function field(name: string) {
   return { name, expression: name, datatype: 'Integer', description: '' }
 }
 
 const DOMAIN = {
-  name: 'expedition',
-  label: 'Expédition',
+  name: 'catalogue',
+  label: 'Catalogue',
   description: '',
   consultable: 2,
   virtual: 0,

@@ -1,6 +1,6 @@
 semantic_model:
 - datasets:
-  - description: Un article à expédier.
+  - description: Un article du catalogue.
     fields:
     - description: Numéro de l'article
       expression:
@@ -11,14 +11,14 @@ semantic_model:
     - expression:
         dialects:
         - dialect: ANSI_SQL
-          expression: AdresseId
-      name: AdresseId
+          expression: AchatId
+      name: AchatId
     - expression:
         dialects:
         - dialect: ANSI_SQL
-          expression: Poids
-      label: Poids (kg)
-      name: Poids
+          expression: Prix
+      label: Prix (€)
+      name: Prix
     name: Article
     primary_key:
     - Numero
@@ -32,25 +32,25 @@ semantic_model:
     - expression:
         dialects:
         - dialect: ANSI_SQL
-          expression: Ville
-      name: Ville
-    name: Adresse
+          expression: Client
+      name: Client
+    name: Achat
     primary_key:
     - Id
-    source: raw:depot-essai/adresse.schema.yaml
+    source: raw:depot-essai/achat.schema.yaml
   metrics:
   - expression:
       dialects:
       - dialect: ANSI_SQL
-        expression: SUM(Article.Poids)
-    name: poids_total
-  name: expedition
+        expression: SUM(Article.Prix)
+    name: montant_total
+  name: catalogue
   relationships:
   - from: Article
     from_columns:
-    - AdresseId
-    name: article_adresse
-    to: Adresse
+    - AchatId
+    name: article_achat
+    to: Achat
     to_columns:
     - Id
 version: 0.1.1

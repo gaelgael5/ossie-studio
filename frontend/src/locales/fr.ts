@@ -6660,7 +6660,7 @@ export const fr = {
     domainNew: '+ Nouveau domaine',
     domainName: 'Nom',
     domainSlugTaken: 'Un domaine avec ce slug existe déjà.',
-    domainNameHint: 'Minuscules, chiffres et tirets (expedition, ventes-france).',
+    domainNameHint: 'Minuscules, chiffres et tirets (catalogue, ventes-france).',
     domainDescription: 'Description',
     domainCreate: 'Créer',
     domainCreateBusy: 'Création…',

@@ -6648,7 +6648,7 @@ export const en = {
     domainNew: '+ New domain',
     domainName: 'Name',
     domainSlugTaken: 'A domain with this slug already exists.',
-    domainNameHint: 'Lowercase letters, digits and dashes (shipping, sales-france).',
+    domainNameHint: 'Lowercase letters, digits and dashes (catalog, sales-france).',
     domainDescription: 'Description',
     domainCreate: 'Create',
     domainCreateBusy: 'Creating…',

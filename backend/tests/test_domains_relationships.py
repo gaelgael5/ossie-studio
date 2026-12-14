@@ -25,7 +25,7 @@ def _dataset(name: str, fields: list[str], consultable: bool = True) -> dict[str
     return {
         "name": name,
         "consultable": consultable,
-        "source": f"logistique.public.{name.lower()}" if consultable else "",
+        "source": f"ventes.public.{name.lower()}" if consultable else "",
         "fields": [{"name": f, "expression": f, "datatype": "Integer"} for f in fields],
         "primary_key": fields[:1],
     }
@@ -40,26 +40,26 @@ def _fresh_caches() -> None:
 async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     space = await make_api_space(client, app, tmp_path)
     api = f"{space.base}/domains"
-    assert (await space.client.post(api, json={"name": "expedition"})).status_code == 201
+    assert (await space.client.post(api, json={"name": "catalogue"})).status_code == 201
     for body in (
         _dataset("Article", ["id", "commande_id", "pays", "mode"]),
         _dataset("Commande", ["id", "client"]),
         _dataset("Tarif", ["pays", "mode", "prix"]),
         _dataset("Brouillon", ["id"], consultable=False),
     ):
-        created = await space.client.post(f"{api}/expedition/datasets", json=body)
+        created = await space.client.post(f"{api}/catalogue/datasets", json=body)
         assert created.status_code == 201, created.text
     return space
 
 
 async def _ossie(app: FastAPI, sp: ApiSpace) -> tuple[dict[str, Any], str]:
-    """`expedition.domain.yaml` du brouillon, et le document Ossie complet des datasets
+    """`catalogue.domain.yaml` du brouillon, et le document Ossie complet des datasets
     consultables assemblé à partir de ses fichiers."""
     workdir = await admin_workdir(app, sp)
 
     def read(root: Path) -> tuple[dict[str, Any], str]:
-        head = load_schema((root / "domaines/expedition.domain.yaml").read_text(encoding="utf-8"))
-        domain = read_domain(root, "expedition")
+        head = load_schema((root / "domaines/catalogue.domain.yaml").read_text(encoding="utf-8"))
+        domain = read_domain(root, "catalogue")
         assert domain is not None
         return head, dump_schema(_ossie_document(domain, True))
 
@@ -70,7 +70,7 @@ async def _ossie(app: FastAPI, sp: ApiSpace) -> tuple[dict[str, Any], str]:
 
 
 def _api(sp: ApiSpace, rest: str = "") -> str:
-    return f"{sp.base}/domains/expedition{rest}"
+    return f"{sp.base}/domains/catalogue{rest}"
 
 
 async def test_relation_simple_et_composee(app: FastAPI, sp: ApiSpace) -> None:

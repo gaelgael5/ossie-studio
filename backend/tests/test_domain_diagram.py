@@ -61,7 +61,7 @@ def _dataset(
 ) -> Dataset:
     return Dataset(
         name=name,
-        source=f"logistique.public.{name.lower()}" if consultable else f"manuel:essai/{name}",
+        source=f"ventes.public.{name.lower()}" if consultable else f"manuel:essai/{name}",
         consultable=consultable,
         derived=False,
         fields=[DomainField(name=n, expression=n, datatype=t) for n, t in fields],
@@ -69,10 +69,10 @@ def _dataset(
     )
 
 
-def _expedition() -> Domain:
+def _catalogue() -> Domain:
     """Trois datasets, deux relationships (critère 1 de la fiche), dont une clé composée."""
     return Domain(
-        name="expedition",
+        name="catalogue",
         datasets=[
             _dataset(
                 "Article",
@@ -142,8 +142,8 @@ def _classes() -> Domain:
 
 
 CASES: dict[str, Callable[[], Domain]] = {
+    "catalogue": _catalogue,
     "classes": _classes,
-    "expedition": _expedition,
     "noms_libres": _noms_libres,
     "vide": lambda: Domain(name="vide"),
 }
@@ -180,7 +180,7 @@ def test_le_parseur_du_composant_retrouve_entites_et_relations(name: str) -> Non
 
 def test_trois_entites_deux_relations_dans_le_bon_sens() -> None:
     """Critère 1 : `from` (côté plusieurs) `}o--||` `to` (côté un), libellé = le nom."""
-    diagram = domain_diagram(_expedition())
+    diagram = domain_diagram(_catalogue())
     assert [e.id for e in diagram.entities] == ["Article", "Commande", "Tarif"]
     assert [r.name for r in diagram.relations] == ["article_commande", "article_tarif"]
     assert {r.kind for r in diagram.relations} == {"relationship"}
@@ -197,21 +197,21 @@ def test_trois_entites_deux_relations_dans_le_bon_sens() -> None:
 
 def test_annexe_chaque_entite_reference_son_dataset() -> None:
     """Boîtes par référence : `contenu: reference` et la clé du dataset, rien d'autre."""
-    diagram = domain_diagram(_expedition())
+    diagram = domain_diagram(_catalogue())
     assert diagram.extend() == {
         "version": 1,
         "items": {
             name: {
                 "contenu": "reference",
-                "reference": {"cle": f"expedition/{name}", "type": "dataset", "nom": name},
+                "reference": {"cle": f"catalogue/{name}", "type": "dataset", "nom": name},
             }
             for name in ("Article", "Commande", "Tarif")
         },
     }
     assert [e.key for e in diagram.entities] == [
-        "expedition/Article",
-        "expedition/Commande",
-        "expedition/Tarif",
+        "catalogue/Article",
+        "catalogue/Commande",
+        "catalogue/Tarif",
     ]
     # Un nom libre garde sa clé telle quelle : seule la boîte reçoit un nom Mermaid sûr.
     libres = domain_diagram(_noms_libres())
@@ -235,18 +235,18 @@ def test_annexe_chaque_entite_reference_son_dataset() -> None:
 
 
 def test_cle_d_un_dataset() -> None:
-    assert dataset_key("expedition", "Article") == "expedition/Article"
-    assert split_dataset_key("expedition/Article") == ("expedition", "Article")
+    assert dataset_key("catalogue", "Article") == "catalogue/Article"
+    assert split_dataset_key("catalogue/Article") == ("catalogue", "Article")
     # Le nom d'un dataset est libre : seul le premier `/` sépare le domaine.
     assert split_dataset_key("essai/a/b") == ("essai", "a/b")
-    for wrong in ("", "expedition", "/Article", "expedition/"):
+    for wrong in ("", "catalogue", "/Article", "catalogue/"):
         assert split_dataset_key(wrong) is None
 
 
 def test_schema_d_un_dataset_types_et_cles() -> None:
     """Ce que le délégué `schemaResolver` rend : une propriété par champ, dans l'ordre,
     `PK` pour la clé primaire déclarée, `FK` pour les `from_columns`."""
-    domain = _expedition()
+    domain = _catalogue()
     article, commande, tarif = domain.datasets
     assert dataset_schema(domain, article) == {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -360,7 +360,7 @@ def test_domaine_vide() -> None:
 
 
 def test_relationship_sans_dataset_non_dessinee() -> None:
-    domain = _expedition()
+    domain = _catalogue()
     domain.relationships.append(Relationship("perdue", "Article", "Absent", ["id"], ["id"]))
     diagram = domain_diagram(domain)
     assert diagram.skipped == ("perdue",)
@@ -370,12 +370,12 @@ def test_relationship_sans_dataset_non_dessinee() -> None:
 
 
 def test_identifiants_de_relation_stables_et_uniques() -> None:
-    first, second = domain_diagram(_expedition()), domain_diagram(_expedition())
+    first, second = domain_diagram(_catalogue()), domain_diagram(_catalogue())
     assert first.relations == second.relations
     assert len({r.id for r in first.relations}) == 2
     # Retirer une relationship ne change pas l'identifiant de l'autre : la sélection du
     # composant survit au rechargement.
-    domain = _expedition()
+    domain = _catalogue()
     del domain.relationships[0]
     assert domain_diagram(domain).relations == (first.relations[1],)
     taken: set[str] = set()
@@ -386,8 +386,8 @@ def test_identifiants_de_relation_stables_et_uniques() -> None:
 
 def test_un_dataset_ajoute_ne_change_pas_les_identifiants_des_autres() -> None:
     """Critère 3 (côté texte) : ajouter un dataset garde les identifiants des autres."""
-    before = domain_diagram(_expedition())
-    domain = _expedition()
+    before = domain_diagram(_catalogue())
+    domain = _catalogue()
     domain.datasets.append(_dataset("Client", [("id", "Integer")]))
     after = domain_diagram(domain)
     assert after.entities[:3] == before.entities
@@ -395,7 +395,7 @@ def test_un_dataset_ajoute_ne_change_pas_les_identifiants_des_autres() -> None:
 
 
 def _revision_after(change: Callable[[Domain], object]) -> str:
-    domain = _expedition()
+    domain = _catalogue()
     change(domain)
     return domain_diagram(domain).revision
 
@@ -403,8 +403,8 @@ def _revision_after(change: Callable[[Domain], object]) -> str:
 def test_l_empreinte_change_avec_ce_que_le_diagramme_montre() -> None:
     """`revision` : la même pour le même domaine ; autre dès qu'un champ, un type, une clé,
     un dataset ou une relationship change — y compris ce que le texte ne porte pas."""
-    reference = domain_diagram(_expedition())
-    assert reference.revision == domain_diagram(_expedition()).revision
+    reference = domain_diagram(_catalogue())
+    assert reference.revision == domain_diagram(_catalogue()).revision
     assert len(reference.revision) == 16
     changes: dict[str, Callable[[Domain], object]] = {
         "champ ajouté": lambda d: d.datasets[1].fields.append(
@@ -420,11 +420,11 @@ def test_l_empreinte_change_avec_ce_que_le_diagramme_montre() -> None:
     assert reference.revision not in seen.values()
     assert len(set(seen.values())) == len(seen)
     # Un champ ajouté ne change pas le texte : seule l'empreinte le dit.
-    domain = _expedition()
+    domain = _catalogue()
     domain.datasets[1].fields.append(DomainField(name="canal", expression="canal"))
     assert domain_diagram(domain).mermaid == reference.mermaid
     # Ce que le diagramme ne montre pas ne la change pas.
-    domain = _expedition()
+    domain = _catalogue()
     domain.description = "Autre description"
     domain.datasets[0].description = "Autre"
     assert domain_diagram(domain).revision == reference.revision

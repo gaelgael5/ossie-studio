@@ -380,20 +380,20 @@ def test_relation_en_cle_seule_ambigue_signalee_sans_bloquer(root: Path) -> None
     sur la relation, et le reste de l'espace s'écrit toujours."""
     _write(root, "cartographie/objets/processus-de-vente/prc-a.yaml",
            "cle: PRC-A\ntype: processus-de-vente\nnom: A\n")  # fmt: skip
-    _write(root, "cartographie/objets/objet-metier/fch.yaml",
-           "cle: FCH\ntype: objet-metier\nnom: Fiche\n")  # fmt: skip
+    _write(root, "cartographie/objets/objet-metier/liv.yaml",
+           "cle: LIV\ntype: objet-metier\nnom: Livre\n")  # fmt: skip
     _write(root, "cartographie/objets/acces/rel-lit.yaml",
-           "cle: REL-LIT\ntype: acces\nsource: PRC-A\ncible: FCH\nnom: Lit\n")  # fmt: skip
+           "cle: REL-LIT\ntype: acces\nsource: PRC-A\ncible: LIV\nnom: Lit\n")  # fmt: skip
     space = read_cartographie(root)
     assert space.problems == []
-    assert space.users("objet-metier/FCH") == ["acces/REL-LIT"]
-    save_object(root, CartoObject("FCH", "application", "FCH"), create=True)
+    assert space.users("objet-metier/LIV") == ["acces/REL-LIT"]
+    save_object(root, CartoObject("LIV", "application", "LIV"), create=True)
     assert ("cartographie/objets/acces/rel-lit.yaml", "relation_endpoint_ambiguous") in _codes(root)
     save_object(root, CartoObject("APP-B", "application", "B"), create=True)  # rien ne bloque
     # Désignée par `type/CLÉ`, l'extrémité n'est plus ambiguë.
-    relation = CartoObject("REL-LIT", "acces", "Lit", source="PRC-A", target="objet-metier/FCH")
+    relation = CartoObject("REL-LIT", "acces", "Lit", source="PRC-A", target="objet-metier/LIV")
     written = save_object(root, relation, create=False)
-    assert (written.source, written.target) == ("processus-de-vente/PRC-A", "objet-metier/FCH")
+    assert (written.source, written.target) == ("processus-de-vente/PRC-A", "objet-metier/LIV")
     assert not {c for _p, c in _codes(root)} & {"relation_endpoint_ambiguous"}
 
 
