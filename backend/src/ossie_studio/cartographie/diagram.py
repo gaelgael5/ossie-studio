@@ -57,7 +57,7 @@ import urban_archimate
 import yaml
 from jsonschema import Draft202012Validator
 
-from ossie_studio.cartographie.catalog import Catalog, catalog
+from ossie_studio.cartographie.catalog import ArchimateType, Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import (
     CARTO_DIR,
@@ -67,7 +67,7 @@ from ossie_studio.cartographie.model import (
     split_ref,
     type_path,
 )
-from ossie_studio.cartographie.rules import viewpoints
+from ossie_studio.cartographie.rules import Viewpoint, viewpoints
 from ossie_studio.cartographie.space import Cartographie, read_cartographie, save_object
 from ossie_studio.cartographie.space import delete_object as delete_space_object
 from ossie_studio.cartographie.vanished import (
@@ -1236,6 +1236,13 @@ def preview(diagram: Diagram, graphic: Graphic, space: Cartographie) -> dict[str
 RELATIONS_GROUP = "relations"
 
 
+def view_allows(vp: Viewpoint | None, base: ArchimateType | None) -> bool:
+    """Ce qu'une vue admet, pour la boîte à outils comme pour le collage (ticket 5c7290d2) :
+    un type de l'espace dont le type ArchiMate est connu et, si la vue a un point de vue,
+    permis par lui."""
+    return base is not None and (vp is None or vp.allows(base.name))
+
+
 def toolbox(
     space: Cartographie,
     viewpoint: str = "",
@@ -1266,7 +1273,7 @@ def toolbox(
     relations: list[dict[str, Any]] = []
     for ctype in sorted(space.types.values(), key=lambda t: (t.title.casefold(), t.slug)):
         base = cat.get(ctype.archimate)
-        if base is None or (vp is not None and not vp.allows(base.name)):
+        if base is None or not view_allows(vp, base):
             continue
         objects = sorted(
             space.objects_of(ctype.slug), key=lambda po: (po[1].name.casefold(), po[1].key)
@@ -1324,6 +1331,62 @@ def drop(
     if block is not None:
         out["regles"] = block
     return out
+
+
+# Les raisons d'un refus au collage : l'écran les traduit pour la personne.
+PASTE_GONE = "object_not_found"
+PASTE_VIEWPOINT = "viewpoint_forbidden"
+
+
+def paste(
+    read: DiagramRead,
+    space: Cartographie,
+    refs: Iterable[str],
+    viewpoint: str = "",
+    cat: Catalog | None = None,
+) -> dict[str, Any]:
+    """Ce que rend le délégué de collage d'urban-archimate (ticket 5c7290d2) pour les
+    objets copiés (`type/CLÉ`, ou clé seule) et la vue cible : en une fois, les objets
+    acceptés avec les mêmes données que la pose (objet, schéma de son type, bloc de règles
+    propre à son type, sans doublon), et les refusés avec leur raison — objet qui n'existe
+    plus, type que la vue n'admet pas (`view_allows`, la règle de la boîte à outils).
+    Comme la pose, rien n'est écrit : coller pose dans la vue les objets qui existent."""
+    cat = cat or catalog()
+    vp = viewpoints().get(viewpoint) if viewpoint else None
+    rules = with_default(read.rules or Rules(), space, cat)
+    objects: list[dict[str, Any]] = []
+    schemas: dict[str, dict[str, Any]] = {}
+    blocks: dict[str, dict[str, dict[str, Any]]] = {"elements": {}, "relationships": {}}
+    refused: list[dict[str, Any]] = []
+    for ref in dict.fromkeys(refs):
+        found = space.find(ref)
+        if found is None:
+            refused.append({"ref": ref, "code": PASTE_GONE})
+            continue
+        path, obj = found
+        ctype = space.types.get(obj.type)
+        base = cat.get(ctype.archimate) if ctype is not None else None
+        if not view_allows(vp, base):
+            refused.append({"ref": ref, "code": PASTE_VIEWPOINT, "point_de_vue": viewpoint})
+            continue
+        objects.append({"ref": ref, "chemin": path, "data": model_document(space, obj)})
+        if ctype is None or ctype.slug in schemas:
+            continue
+        schemas[ctype.slug] = {
+            "chemin": type_path(ctype.slug),
+            "data": space.component_type(ctype.slug),
+        }
+        is_relation = _is_relation(space, cat, obj)
+        block = _type_block(rules, obj.type, is_relation, space)
+        if block is not None:
+            section = "relationships" if is_relation else "elements"
+            blocks[section][str(block.get("type"))] = block
+    return {
+        "objects": objects,
+        "schemas": list(schemas.values()),
+        "rules": {section: list(by_type.values()) for section, by_type in blocks.items()},
+        "refused": refused,
+    }
 
 
 def _end_info(space: Cartographie, ref: str) -> dict[str, Any]:

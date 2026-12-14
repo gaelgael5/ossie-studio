@@ -43,6 +43,7 @@ from ossie_studio.cartographie.diagram import (
     hydrate,
     list_diagrams,
     list_rules,
+    paste,
     preview,
     read_diagram,
     rules_path,
@@ -95,6 +96,15 @@ class ObjectChangeBody(BaseModel):
     name: str = ""
     documentation: str = ""
     properties: dict[str, Any] = {}
+
+
+class PasteBody(BaseModel):
+    """Le collage d'une sélection copiée dans une vue (ticket 5c7290d2) : le point de vue
+    de la vue cible et les objets copiés (`type/CLÉ`, ou clé seule)."""
+
+    model_config = ConfigDict(extra="forbid")
+    point_de_vue: str = ""
+    objets: list[str] = Field(default_factory=list, max_length=10_000)
 
 
 class DrawingBody(BaseModel):
@@ -528,11 +538,33 @@ async def model_drop(
     return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
 
 
+@router.post("/{slug}/coller")
+async def model_paste(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: PasteBody,
+) -> dict[str, Any]:
+    """Le délégué de collage (ticket 5c7290d2), un seul appel par collage : les objets
+    copiés que la vue cible admet, avec ce que rend la pose, et les refusés avec leur
+    raison. Une lecture, comme la pose : rien n'est écrit. La cartographie vient du cache
+    de la boîte à outils."""
+
+    def read(root: Path, space: Cartographie) -> dict[str, Any]:
+        return paste(read_diagram(root, slug, space), space, body.objets, body.point_de_vue)
+
+    return await _read_with_space(conn, crypto, workdir, space_id, branch_id, user, read)
+
+
 # La cartographie lue, par vue et par empreinte de `cartographie/` (ticket 520e0dd8,
 # Gael : « la fenêtre qui affiche les flux existants est un peu longue à s'afficher »).
 # Relire et valider tous les objets coûte près d'une seconde sur un millier d'objets, et
 # la boîte à outils la relit à chaque objet posé. Seules les lectures du diagramme
-# (`outils`, `relier`) s'en servent, et ne la modifient pas ; les écritures relisent
+# (`outils`, `relier`, `coller`) s'en servent, et ne la modifient pas ; les écritures relisent
 # le dépôt. Peu d'entrées : un espace garde des milliers d'objets en mémoire.
 _SPACES: ListIndex[Cartographie] = ListIndex(max_entries=16)
 

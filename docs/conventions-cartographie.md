@@ -458,6 +458,19 @@ dès qu'il y en a plusieurs, il montre leur nombre par genre (« Sélectionnés 
 prévu. Pendant un enregistrement, le dessin est `inert` : ni le menu ni le raccourci n'y
 agissent.
 
+**Copier-coller entre vues** (ticket 5c7290d2) : le copier et le coller sont dans
+urban-archimate (0.12.0) ; Ossie fournit le délégué `paste`. Les clés collées partent
+en un seul appel, `POST …/modeles/{slug}/coller` (`{point_de_vue, objets: ["type/CLÉ"]}`,
+`diagram.paste`), qui rend la même chose qu'une pose (objet, schéma de chaque type
+une fois, bloc de règles du type) et ce qu'il refuse, avec un code : `object_not_found`
+(l'objet n'existe plus) ou `viewpoint_forbidden` (son type est interdit par le point de
+vue de la vue cible). Le composant affiche lui-même le compte rendu ; l'écran traduit la
+raison. Coller n'écrit rien : seul « Enregistrer » ajoute les objets au modèle, comme
+après une pose. Pour coller dans un autre modèle, la page garde les `type/CLÉ` de la
+dernière copie (événement `copy`) : une clé copiée désigne le même objet, même si le
+modèle cible a un autre objet de même clé. Droit requis : « Cartographie : lire », comme
+la pose.
+
 **Lecture des modèles par l'agent** (primitives communes, ticket 2113e7bc, qui
 remplacent `list_carto_models` et `get_carto_model` du ticket be89037a) :
 `list_documents(kind: carto_modele)` (nom, description, nombre d'objets et de relations
@@ -467,7 +480,7 @@ tel qu'il est écrit : objets et relations retenus, vues, nœuds, connexions). L
 est un document à part (`carto_graphique`), jamais mêlé au modèle.
 
 **Le composant** est servi par l'application sous `/api/archimate`
-(`urban_archimate.mount`, paquet `urban-archimate==0.10.0`) : `urban-archimate.js` et
+(`urban_archimate.mount`, paquet `urban-archimate==0.12.0`) : `urban-archimate.js` et
 le schéma. Comme tous les composants embarqués (`/api/bpmn`, `/api/dmn`, `/api/sequence`,
 `/api/jslt-editor`), il est servi en `Cache-Control: no-cache` (`editor_assets.py`) et
 chargé avec le repère de construction du frontend (`?v=`, `assetBuild.ts`) : une montée

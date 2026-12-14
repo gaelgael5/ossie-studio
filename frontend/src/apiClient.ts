@@ -3226,6 +3226,15 @@ export interface CartoDropResult {
   regles?: Record<string, unknown>
 }
 
+/** Ce que rend le serveur au collage (ticket 5c7290d2) : chaque objet accepté ou refusé
+ * porte l'identifiant demandé (`ref`) ; une raison de refus est un code, traduit par l'écran. */
+export interface CartoPasteAnswer {
+  objects: { ref: CartoRef; chemin: string; data: Record<string, unknown> }[]
+  schemas: { chemin: string; data: Record<string, unknown> }[]
+  rules: { elements: Record<string, unknown>[]; relationships: Record<string, unknown>[] }
+  refused: { ref: CartoRef; code: 'object_not_found' | 'viewpoint_forbidden'; point_de_vue?: string }[]
+}
+
 export interface CartoModelBody {
   label: string
   slug: string
@@ -7506,6 +7515,13 @@ export const api = {
   getCartoModelConnect: (spaceId: string, branchId: string, slug: string, source: CartoRef, target: CartoRef) =>
     apiFetch<CartoConnectChoices>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/relier?source=${encodeURIComponent(source)}&cible=${encodeURIComponent(target)}`,
+    ),
+  /** Le délégué de collage (ticket 5c7290d2) : un seul appel par collage, quel que soit le
+   * nombre d'objets. Une lecture : rien n'est écrit. */
+  pasteCartoModelObjects: (spaceId: string, branchId: string, slug: string, viewpoint: string, refs: CartoRef[]) =>
+    apiFetch<CartoPasteAnswer>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/coller`,
+      { method: 'POST', body: JSON.stringify({ point_de_vue: viewpoint, objets: refs }) },
     ),
   dropCartoModelObject: (spaceId: string, branchId: string, slug: string, key: string) =>
     apiFetch<CartoDropResult>(

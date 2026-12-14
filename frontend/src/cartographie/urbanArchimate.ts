@@ -56,6 +56,18 @@ export interface ArchimateDelegates {
   /** La recherche confiée à l'hôte (0.6.0) : reçoit TOUS les objets posés dans les vues,
    * rend les clés à garder, dans l'ordre. Absent, le composant cherche seul. */
   search?: (texte: string, candidats: ArchimateSearchCandidate[]) => string[] | Promise<string[]>
+  /** Le collage confié à l'hôte (0.12.0, ticket 5c7290d2) : un appel par collage, avec les
+   * clés copiées à poser dans la vue cible ; rend les objets acceptés (données actuelles) et
+   * les refusés avec leur raison. Le composant montre lui-même ce qui n'a pas été posé. */
+  paste?: (keys: string[], context: ToolboxContext) => Promise<ArchimatePasteResult>
+}
+
+/** Ce que rend le délégué `paste` (`PasteResult` du composant). */
+export interface ArchimatePasteResult {
+  objects: { chemin: string; data: Record<string, unknown> }[]
+  schemas?: { chemin: string; data: Record<string, unknown> }[]
+  rules?: { elements?: Record<string, unknown>[]; relationships?: Record<string, unknown>[] }
+  refused?: { key: string; reason: string }[]
 }
 
 /** La vue que rend le délégué `addView` (`NewView` du composant). */

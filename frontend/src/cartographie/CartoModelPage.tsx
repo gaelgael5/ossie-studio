@@ -48,6 +48,12 @@ import { useRelatedNames } from './relatedNames'
 const RELATIONS_GROUP = 'relations'
 const EDITOR_ID = 'carto-model'
 
+// Les objets de la dernière copie, clé → `type/CLÉ` (ticket 5c7290d2). Le composant garde sa
+// copie à l'échelle de la page : elle survit au changement de vue et de modèle. Ossie retient
+// donc, à la copie, le type de chaque clé du modèle copié, pour que le collage dans un autre
+// modèle désigne les mêmes objets (une clé seule peut être portée par plusieurs types).
+const copiedRefs = new Map<string, string>()
+
 export function CartoModelPage() {
   const { t } = useTranslation()
   const ws = useWorkspace()
@@ -215,6 +221,28 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       // Toujours fourni : les délégués sont lus à la création du dessin, avant que les droits
       // soient connus ; en lecture seule, le composant ne l'appelle jamais.
       addView: () => new Promise<ArchimateNewView | null>((resolve) => setAddingView({ resolve })),
+      // Le collage (ticket 5c7290d2) : un seul appel au serveur, quel que soit le nombre
+      // d'objets. Les mêmes objets que la pose, rien n'est créé ; le composant montre ce qui
+      // n'a pas été posé, avec la raison traduite ici.
+      paste: async (keys, { pointDeVue }) => {
+        refreshOnChange.current = true
+        const asked = keys.map((key) => ({ key, ref: copiedRefs.get(key) ?? refs.current.get(key) ?? key }))
+        const keyOf = new Map(asked.map(({ key, ref }) => [ref, key]))
+        const answer = await api.pasteCartoModelObjects(spaceId, branchId, slug, pointDeVue ?? '', asked.map((a) => a.ref))
+        for (const { data } of answer.objects) {
+          const { cle, type } = data as { cle?: string; type?: string }
+          if (cle && type) refs.current.set(cle, `${type}/${cle}`)
+        }
+        return {
+          objects: answer.objects.map(({ chemin, data }) => ({ chemin, data })),
+          schemas: answer.schemas,
+          rules: answer.rules,
+          refused: answer.refused.map(({ ref, code }) => ({
+            key: keyOf.get(ref) ?? ref,
+            reason: t(`cartoPasteRefused_${code}`),
+          })),
+        }
+      },
     }),
     [spaceId, branchId, slug, t, placedIn],
   )
@@ -457,6 +485,10 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 // perdre son éditeur : `currentView`).
                 viewToRestore.current ??= displayedView()
                 element.current = null
+              }}
+              onCopy={() => {
+                copiedRefs.clear()
+                for (const [key, ref] of refs.current) copiedRefs.set(key, ref)
               }}
               onSelection={(next) => {
                 setSelection(next)

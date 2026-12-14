@@ -4120,6 +4120,8 @@ export const en = {
     cartoConnectNewHint: 'The relation is written when the model is saved.',
     cartoConnectCreate: 'Create the relation',
     cartoToolboxRelations: 'Existing relationships',
+    cartoPasteRefused_object_not_found: 'no longer exists in the map',
+    cartoPasteRefused_viewpoint_forbidden: 'type not allowed by the view’s viewpoint',
     // Tools shared by every diagram (DiagramFrame): finding an object and reframing.
     diagramTools: 'Diagram tools',
     diagramSearch: 'Search',

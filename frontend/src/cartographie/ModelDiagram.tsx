@@ -4,7 +4,7 @@ import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
 import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
 import { ARCHIMATE_TAG, archimateLinkedSearch, archimateNavigator, loadUrbanArchimate } from './urbanArchimate'
-import type { ArchimateDelegates, ArchimateElement } from './urbanArchimate'
+import type { ArchimateDelegates, ArchimateElement, ToolboxContext } from './urbanArchimate'
 import type { DiagramSelection } from './ModelInspector'
 
 // Le diagramme d'un modèle (ticket f5421cc7) : l'élément `<urban-archimate>`, qui reçoit
@@ -41,6 +41,8 @@ interface Props {
   onDetached?: () => void
   /** L'élément ou la relation sélectionné (vide : rien de sélectionné). */
   onSelection?: (selection: DiagramSelection) => void
+  /** Une copie gardée pour un collage (Ctrl + C, clic droit), ticket 5c7290d2. */
+  onCopy?: () => void
   /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
    *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
   related?: RelatedNames
@@ -56,6 +58,7 @@ export function ModelDiagram({
   onReady,
   onDetached,
   onSelection,
+  onCopy,
   related,
   frozen = false,
 }: Props) {
@@ -64,8 +67,8 @@ export function ModelDiagram({
   const [error, setError] = useState<string | null>(null)
   const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection, related })
-  latest.current = { delegates, onChanged, onReady, onDetached, onSelection, related }
+  const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection, onCopy, related })
+  latest.current = { delegates, onChanged, onReady, onDetached, onSelection, onCopy, related }
   // Le modèle à montrer, l'élément en place et le modèle qu'il a chargé : un modèle relu se
   // recharge dans cet élément (`sync`), sans le recréer.
   const wanted = useRef(hydrated)
@@ -116,8 +119,13 @@ export function ModelDiagram({
             ? { addView: (context: Parameters<NonNullable<ArchimateDelegates['addView']>>[0]) => latest.current.delegates.addView!(context) }
             : {}),
           search: linked.delegate,
+          // Le collage confié à Ossie (urban-archimate 0.12.0, ticket 5c7290d2).
+          ...(latest.current.delegates.paste
+            ? { paste: (keys: string[], context: ToolboxContext) => latest.current.delegates.paste!(keys, context) }
+            : {}),
         }
         element.addEventListener('changed', () => latest.current.onChanged?.())
+        element.addEventListener('copy', () => latest.current.onCopy?.())
         element.addEventListener('selection', (event) =>
           latest.current.onSelection?.(((event as CustomEvent).detail ?? {}) as DiagramSelection),
         )

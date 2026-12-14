@@ -4129,6 +4129,8 @@ export const fr = {
     cartoConnectNewHint: 'La relation sera écrite à l’enregistrement du modèle.',
     cartoConnectCreate: 'Créer la relation',
     cartoToolboxRelations: 'Relations existantes',
+    cartoPasteRefused_object_not_found: 'n’existe plus dans la cartographie',
+    cartoPasteRefused_viewpoint_forbidden: 'type interdit par le point de vue de la vue',
     // Outils communs à tous les diagrammes (DiagramFrame) : recherche d'un objet et recadrage.
     diagramTools: 'Outils du diagramme',
     diagramSearch: 'Rechercher',
