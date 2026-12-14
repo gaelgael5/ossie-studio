@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
 
 from ossie_studio.db import create_pool
 from ossie_studio.db.migrate import (
+    REWORDED,
     MigrationChangedError,
     db_applied_migrations,
     db_current_version,
@@ -58,6 +60,42 @@ async def test_migration_appliquee_modifiee_refusee(tmp_path: Path, test_databas
             await run_migrations(pool, mig)
     finally:
         await pool.close()
+
+
+async def test_commentaire_reformule_accepte_seulement_depuis_l_ancienne_empreinte(
+    tmp_path: Path, test_database: str
+) -> None:
+    """Gael, 14/12/2026 (« tout remplacer ») : un commentaire de migration jouée a été
+    reformulé pour retirer le nom du client ; seule l'empreinte antérieure déclarée passe."""
+    mig = tmp_path / "m"
+    mig.mkdir()
+    before = "-- ancien commentaire\nCREATE TABLE a (id int);"
+    after = "-- commentaire neutre\nCREATE TABLE a (id int);"
+    _write(mig, "0001_a.sql", before)
+    old = hashlib.sha256(before.encode("utf-8")).hexdigest()
+    pool = await create_pool(test_database.replace("postgresql+asyncpg://", "postgresql://"))
+    try:
+        await run_migrations(pool, mig)
+        _write(mig, "0001_a.sql", after)
+        # Une autre empreinte antérieure que celle de la base : toujours refusé.
+        with pytest.raises(MigrationChangedError):
+            await run_migrations(pool, mig, reworded={"0001_a.sql": frozenset({"0" * 64})})
+        # L'empreinte antérieure déclarée : accepté, et la base prend la nouvelle.
+        assert await run_migrations(pool, mig, reworded={"0001_a.sql": frozenset({old})}) == 1
+        async with pool.acquire() as conn:
+            applied = await db_applied_migrations(conn)
+        assert applied[1] == hashlib.sha256(after.encode("utf-8")).hexdigest()
+        # Ensuite, plus besoin de l'exception : la nouvelle empreinte est la référence.
+        assert await run_migrations(pool, mig, reworded={}) == 1
+    finally:
+        await pool.close()
+
+
+def test_reformulations_declarees_portent_sur_des_migrations_du_projet() -> None:
+    names = {m.name: m.fingerprint for m in file_load_migrations()}
+    for name, previous in REWORDED.items():
+        assert name in names
+        assert names[name] not in previous
 
 
 async def test_applique_sur_base_existante_les_nouvelles_seulement(
