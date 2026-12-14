@@ -343,7 +343,7 @@ methods:
 ### Point d'entrée HTTP : provenance, réponses, autorisation
 
 Écrit par le **parseur** (ticket a3be8bb0, C# d'abord ; Python, ticket 4adb0ec3 ;
-Java écrira les mêmes champs) : de quoi reconstruire un contrat OpenAPI. Aucun champ n'est propre à
+Java et Kotlin, ticket 72995883) : de quoi reconstruire un contrat OpenAPI. Aucun champ n'est propre à
 un langage, sauf `area`, facultatif.
 
 ```yaml
@@ -725,8 +725,55 @@ exécutés) :
 - **points d'entrée** : HTTP dans une classe `@RestController` / `@Controller`
   seulement (un client Feign n'en est pas un) — `@GetMapping`… et
   `@RequestMapping(method = …)`, route = chemin de la classe + chemin de la
-  méthode, `route: null` pour une constante ou `${…}` ; `@Scheduled` → `task` ;
-  `@KafkaListener` / `@RabbitListener` → `message` avec le sujet.
+  méthode, `route: null` pour une constante introuvable ou `${…}` ; `@Scheduled` →
+  `task` ; `@KafkaListener` / `@RabbitListener` → `message` avec le sujet.
+
+**Contrat HTTP des contrôleurs Spring** (ticket 72995883, parseur `kotlin-java` 1.5) :
+les mêmes champs que C# (« Point d'entrée HTTP » plus haut), lus sans compiler ni
+exécuter le code (`parsers/jvm_http.py`) :
+
+- **provenance** : `@PathVariable` → chemin, `@RequestParam` → requête,
+  `@RequestBody` → corps, `@RequestHeader` → en-tête, `@CookieValue` → cookie,
+  `@RequestPart` et `MultipartFile` / `FilePart` → formulaire (chaîne binaire), avec
+  leur `name` / `value` (`httpName`). Sans annotation : type simple ou énumération de la
+  source → requête, facultatif (règle de Spring). `Pageable` → requête : son schéma
+  (objet `page`, `size`, `sort`) se lit, selon OpenAPI (`style: form`, `explode: true`
+  par défaut en requête), comme les trois paramètres `page`, `size`, `sort`.
+  `HttpServletRequest`, `HttpServletResponse`, `Principal`, `Authentication`,
+  `@AuthenticationPrincipal`, `Model`, `BindingResult`… → `in: none`. Un autre objet
+  complexe sans annotation (ou `@ModelAttribute`) reste **sans provenance** (non placé
+  dans le contrat) : Spring le lit champ par champ, ce n'est pas un corps ;
+- **obligatoire** : `@PathVariable` ; `@RequestParam`, `@RequestBody`… par défaut.
+  Facultatif : `required = false`, `defaultValue`, `Optional<T>`, type Kotlin nullable
+  (`String?`), valeur par défaut Kotlin ;
+- **réponses** : `@ResponseStatus` (méthode, sinon classe ; `HttpStatus.CREATED`,
+  `201`, constante), `@ApiResponse` / `@ApiResponses` de springdoc (`responseCode`,
+  `@Schema(implementation = X.class)`, `@ArraySchema`). Rien de déclaré : pas de
+  `responses` (le contrat prend 200 et le type de retour, sans contenu pour `void` /
+  `Unit`). `produces` / `consumes` du mapping, celui de la méthode l'emporte sur celui
+  de la classe ; `MediaType.APPLICATION_JSON_VALUE`… se lisent ;
+- **autorisation** : `@PreAuthorize`, `@Secured`, `@RolesAllowed`, `@PermitAll`,
+  `@DenyAll`, sur la classe et la méthode. Par famille (`@PreAuthorize` ; `@Secured` ;
+  JSR-250 : `@RolesAllowed`, `@PermitAll`, `@DenyAll`), l'annotation de la méthode
+  l'emporte sur celle de la classe ; les familles présentes s'ajoutent (« et »).
+  Expressions `@PreAuthorize` découpées sans exécuter de SpEL : `hasRole`,
+  `hasAnyRole` (ou), `hasAuthority`, `hasAnyAuthority`, `isAuthenticated()` (`{}`),
+  `permitAll()` (anonyme), `denyAll()`, combinées par `and` / `or` / parenthèses. Rôles
+  sans le préfixe `ROLE_` ; une autorité est gardée telle quelle. Toute autre
+  expression (`#id == principal.id`, `@securite.proprietaire(#id)`, `!`…) garde son
+  texte dans `unresolved`, **sans rôle déduit** ; mêlée à un « ou », c'est toute
+  l'expression qui est gardée. `@DenyAll` / `denyAll()` : le format n'a pas de champ
+  « refusé à tous », l'exigence garde le texte `@DenyAll` dans `unresolved`. Aucune
+  annotation : autorisation inconnue. La sécurité centralisée (`SecurityFilterChain`)
+  n'est pas lue ;
+- **tag** : `@Tag(name = …)` de springdoc sur la classe, sinon le nom de la classe ;
+- **constantes** : `static final` (Java, constantes d'interface comprises) et `const
+  val` (Kotlin, objets compagnons compris) de la même source se lisent (index
+  `constants-kotlin-java.yaml`), entiers compris (`@ResponseStatus(code = X)`) ; une
+  constante qui en nomme une autre **du même fichier** (`A + "/v1"`) aussi. Même
+  résolution des noms que Python. Introuvable : `route: null`, texte gardé dans
+  `unresolved` (rôles). Quand une constante ou une énumération change, les fichiers qui
+  la nomment (annotations, paramètres) sont relus.
 
 ### TypeScript : modules npm, méthodes, fonctions, points d'entrée NestJS et Express
 

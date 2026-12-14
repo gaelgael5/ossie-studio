@@ -11,7 +11,7 @@ from ossie_studio.models import GitSpace
 from ossie_studio.parsers.application import module_key
 from ossie_studio.parsers.conventions import load_schema
 from ossie_studio.parsers.openapi import load_document
-from ossie_studio.parsers.py_entrypoints import Constants, Scope, constant, lit
+from ossie_studio.parsers.py_entrypoints import Scope, constant, lit
 from ossie_studio.parsers.py_http import status_of
 from ossie_studio.parsers.python import (
     CONSTANTS_INDEX,
@@ -20,6 +20,7 @@ from ossie_studio.parsers.python import (
     _functions_index,
     file_functions,
 )
+from ossie_studio.parsers.source_constants import Constants
 from ossie_studio.sources.code_contracts import _http_points, build_contract
 from ossie_studio.sources.collect import SourceCollector
 from tests.test_collect_service import _base_branch, _make_bare_with, _push, _raw

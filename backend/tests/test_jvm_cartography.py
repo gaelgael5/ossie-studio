@@ -215,12 +215,18 @@ def _methods(files: dict[str, bytes]) -> dict[str, dict[str, dict[str, Any]]]:
 def test_routes_spring_composees() -> None:
     methods = _methods({"api/src/main/java/CommandesController.java": CONTROLLER})
     ctrl = methods["fr-boutique-api-commandescontroller"]
-    assert ctrl["lire"]["entryPoint"] == {"kind": "http", "verb": "GET", "route": "/commandes/{id}"}
+    assert ctrl["lire"]["entryPoint"] == {
+        "kind": "http",
+        "verb": "GET",
+        "route": "/commandes/{id}",
+        "tags": ["CommandesController"],
+    }
     assert ctrl["creer"]["entryPoint"]["route"] == "/commandes"
     assert ctrl["purger"]["entryPoint"] == {
         "kind": "http",
         "verb": "DELETE",
         "route": "/commandes/purge",
+        "tags": ["CommandesController"],
     }
     assert ctrl["toutes"]["entryPoint"]["route"] is None  # constante : route inconnue
     assert "entryPoint" not in ctrl["sansVerbe"]  # @RequestMapping sans verbe
@@ -252,7 +258,12 @@ def test_tache_et_consommateurs() -> None:
 def test_kotlin() -> None:
     ctrl = _methods({"P.kt": KOTLIN})["fr-boutique-api-panierscontroller"]
     lire = ctrl["lire"]
-    assert lire["entryPoint"] == {"kind": "http", "verb": "GET", "route": "/paniers/{id}"}
+    assert lire["entryPoint"] == {
+        "kind": "http",
+        "verb": "GET",
+        "route": "/paniers/{id}",
+        "tags": ["PaniersController"],
+    }
     assert lire["async"] is True  # suspend
     assert [(p["name"], p["type"], p.get("optional", False)) for p in lire["parameters"]] == [
         ("id", "UUID", False),

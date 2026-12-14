@@ -268,7 +268,7 @@ def test_fichier_invalide_tolere() -> None:
 def test_version_inclut_les_grammaires() -> None:
     version = KotlinJavaParser().version
     # 1.4 : la sortie a changé (ticket dfcc5745), les fichiers collectés sont relus.
-    assert version.startswith("1.4-java") and "-kt" in version
+    assert version.startswith("1.5-java") and "-kt" in version
 
 
 def test_paquet_comme_espace_de_noms() -> None:
@@ -374,7 +374,12 @@ def test_kotlin_controleur_relu_point_d_entree_et_ligne_du_fichier() -> None:
     )
     assert sorted(objects) == ["p-after", "p-before", "p-ctl"]
     (method,) = objects["p-ctl"][1]["methods"]
-    assert method["entryPoint"] == {"kind": "http", "verb": "GET", "route": "/api/x"}
+    assert method["entryPoint"] == {
+        "kind": "http",
+        "verb": "GET",
+        "route": "/api/x",
+        "tags": ["Ctl"],
+    }
     # La relecture ne décale rien : la ligne est celle du fichier entier.
     assert method["source"] == {"file": "a/K.kt", "line": 9}
     assert notes == []

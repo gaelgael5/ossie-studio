@@ -24,9 +24,10 @@ reste non résolu.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
+
+from ossie_studio.parsers.source_constants import NO_CONSTANTS, Constants
 
 HTTP_METHODS = {
     "get": "GET",
@@ -111,41 +112,6 @@ def first_argument(call: Call, keyword: str) -> Expr | None:
 
 
 # --- Constantes de la source --------------------------------------------------------------
-
-
-class Constants:
-    """Les constantes de module et de classe d'une source (`ADMIN = "admin"`,
-    `class Roles: ADMIN = "admin"`), par nom qualifié (`app.roles.ADMIN`,
-    `app.roles.Roles.ADMIN`), et les noms qualifiés des énumérations.
-
-    Un nom écrit `X` dans le module `m` vise `m.X` s'il existe, sinon toute constante
-    dont le nom qualifié finit par `.X` (`Roles.ADMIN` vise `app.roles.Roles.ADMIN`,
-    `roles.ADMIN` vise `app.roles.ADMIN`) : lue si toutes les candidates ont la même
-    valeur, non résolue sinon — on ne devine pas."""
-
-    def __init__(
-        self, values: Mapping[str, str | int] | None = None, enums: Iterable[str] = ()
-    ) -> None:
-        self.values = dict(values or {})
-        self.enums = frozenset(enums)
-
-    @staticmethod
-    def _candidates(names: Iterable[str], text: str, module: str) -> list[str]:
-        local = f"{module}.{text}" if module else text
-        pool = list(names)
-        if local in pool:
-            return [local]
-        return [q for q in pool if q == text or q.endswith("." + text)]
-
-    def value(self, text: str, module: str = "") -> str | int | None:
-        found = {self.values[q] for q in self._candidates(self.values, text, module)}
-        return found.pop() if len(found) == 1 else None
-
-    def is_enum(self, text: str, module: str = "") -> bool:
-        return bool(text) and bool(self._candidates(self.enums, text, module))
-
-
-NO_CONSTANTS = Constants()
 
 
 @dataclass(frozen=True)

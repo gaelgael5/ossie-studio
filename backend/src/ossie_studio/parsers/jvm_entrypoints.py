@@ -16,6 +16,7 @@ e34e5c29) : fonctions pures sur les annotations lues par le parseur `kotlin-java
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,6 +32,8 @@ TASKS = frozenset({"Scheduled"})
 LISTENERS = {"KafkaListener": ("topics", "topicPattern", "value"), "RabbitListener": ("queues",)}
 _LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _VERB = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b")
+# Lecture d'un texte d'annotation par les constantes de la source.
+Resolve = Callable[[str], str | None]
 
 
 @dataclass(frozen=True)
@@ -61,14 +64,20 @@ def literal(raw: str | None) -> str | None:
     return match.group(1) if match else None
 
 
-def _path(annotation: Annotation | None) -> str | None:
-    """Le chemin d'un mapping : "" s'il n'en donne pas, None s'il n'est pas littéral."""
+def _path(annotation: Annotation | None, resolve: Resolve | None = None) -> str | None:
+    """Le chemin d'un mapping : "" s'il n'en donne pas, None s'il ne se lit pas (ni
+    littéral, ni constante de la source lue par `resolve`)."""
     if annotation is None:
         return ""
     raw = annotation.argument("value", "path")
     if raw is None:
         return ""
     value = literal(raw)
+    if value is None and resolve is not None:
+        text = raw.strip()
+        if text[:1] in "{[":
+            text = text[1:-1].split(",", 1)[0] if text[-1:] in "}]" else text[1:]
+        value = resolve(text)
     return None if value is None or "${" in value else value
 
 
@@ -79,9 +88,12 @@ def join_routes(base: str | None, path: str | None) -> str | None:
     return "/" + "/".join(parts)
 
 
-def entry_point(method: list[Annotation], owner: list[Annotation]) -> dict[str, Any] | None:
+def entry_point(
+    method: list[Annotation], owner: list[Annotation], resolve: Resolve | None = None
+) -> dict[str, Any] | None:
     """Le point d'entrée d'une méthode (`method` : ses annotations ; `owner` :
-    celles de sa classe), None si elle n'en est pas un."""
+    celles de sa classe), None si elle n'en est pas un. `resolve` lit un chemin écrit
+    avec des constantes de la source (ticket 72995883)."""
     for annotation in method:
         if annotation.name in TASKS:
             return {"kind": "task"}
@@ -90,7 +102,7 @@ def entry_point(method: list[Annotation], owner: list[Annotation]) -> dict[str, 
             return {"kind": "message", **({"topic": topic} if topic else {})}
     if not {a.name for a in owner} & CONTROLLERS:
         return None
-    base = _path(next((a for a in owner if a.name == "RequestMapping"), None))
+    base = _path(next((a for a in owner if a.name == "RequestMapping"), None), resolve)
     for annotation in method:
         if annotation.name in MAPPINGS:
             verb: str | None = MAPPINGS[annotation.name]
@@ -101,5 +113,6 @@ def entry_point(method: list[Annotation], owner: list[Annotation]) -> dict[str, 
             continue
         if verb is None:
             continue
-        return {"kind": "http", "verb": verb, "route": join_routes(base, _path(annotation))}
+        route = join_routes(base, _path(annotation, resolve))
+        return {"kind": "http", "verb": verb, "route": route}
     return None

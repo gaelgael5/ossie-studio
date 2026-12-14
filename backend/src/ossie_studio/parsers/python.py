@@ -36,18 +36,14 @@ from ossie_studio.parsers.base import (
     matches_globs,
 )
 from ossie_studio.parsers.conventions import (
-    SchemaReadError,
     dump_schema,
-    load_schema,
     schema_file,
 )
 from ossie_studio.parsers.enum_members import ENUM_MEMBERS_KEY, enum_member, literal_value
 from ossie_studio.parsers.py_entrypoints import (
     FASTAPI,
     FLASK,
-    NO_CONSTANTS,
     Call,
-    Constants,
     Expr,
     Router,
     Scope,
@@ -55,6 +51,13 @@ from ossie_studio.parsers.py_entrypoints import (
     router_from_call,
 )
 from ossie_studio.parsers.py_http import Function, Param, http_contract
+from ossie_studio.parsers.source_constants import (
+    NO_CONSTANTS,
+    Constants,
+    ConstantsRun,
+    constants_index,
+    load_index,
+)
 from ossie_studio.parsers.treesitter import grammar_version, node_text
 from ossie_studio.parsers.treesitter import parse as ts_parse
 
@@ -947,67 +950,19 @@ def _file_constants(path: str, src: bytes) -> dict[str, Any]:
     return entry
 
 
-def _load_index(text: str | None, version: int) -> dict[str, Any]:
-    if not text:
-        return {}
-    try:
-        data = load_schema(text)
-    except SchemaReadError:
-        return {}
-    if isinstance(data, dict) and data.get("version") == version:
-        files = data.get("files")
-        return files if isinstance(files, dict) else {}
-    return {}
-
-
-def _table(entries: dict[str, Any]) -> Constants:
-    values: dict[str, str | int] = {}
-    enums: list[str] = []
-    for entry in entries.values():
-        if isinstance(entry, dict):
-            values.update(entry.get("constants") or {})
-            enums += entry.get("enums") or []
-    return Constants(values, enums)
-
-
-@dataclass
-class _ConstantsRun:
-    """L'index des constantes d'un passage : son texte, la table de la source, et les
-    fichiers inchangés à relire parce qu'une constante ou une énumération qu'ils
-    nomment a changé."""
-
-    text: str
-    table: Constants
-    stale: set[str]
-
-
 def _constants_index(
     previous_text: str | None, files: dict[str, bytes], crcs: dict[str, str], force: bool
-) -> _ConstantsRun:
-    """L'index `constants-python.yaml` : par fichier, son empreinte, ses constantes, ses
-    énumérations et les noms qu'il emploie. Un fichier inchangé reprend son entrée sans
-    relecture ; un fichier est à relire s'il emploie le nom final d'une constante dont
-    la valeur change, ou d'une énumération qui apparaît ou disparaît."""
-    previous = _load_index(previous_text, _CONSTANTS_VERSION)
-    entries: dict[str, Any] = {}
-    for path in sorted(files):
-        old = previous.get(path)
-        if not force and isinstance(old, dict) and old.get("checksum") == crcs.get(path):
-            entries[path] = old
-            continue
-        entries[path] = {"checksum": crcs.get(path, ""), **_file_constants(path, files[path])}
-    before, after = _table(previous), _table(entries)
-    changed = {
-        name.rsplit(".", 1)[-1]
-        for name in set(before.values) | set(after.values)
-        if before.values.get(name) != after.values.get(name)
-    }
-    changed |= {name.rsplit(".", 1)[-1] for name in before.enums ^ after.enums}
-    stale = {
-        path for path, entry in entries.items() if changed.intersection(entry.get("uses") or [])
-    }
-    text = dump_schema({"language": "python", "version": _CONSTANTS_VERSION, "files": entries})
-    return _ConstantsRun(text=text, table=after, stale=stale)
+) -> ConstantsRun:
+    """L'index `constants-python.yaml` (voir `source_constants.constants_index`)."""
+    return constants_index(
+        previous_text,
+        files,
+        crcs,
+        force,
+        language="python",
+        version=_CONSTANTS_VERSION,
+        read=_file_constants,
+    )
 
 
 def _functions_index(
@@ -1022,7 +977,7 @@ def _functions_index(
     """L'index `functions-python.yaml` : par fichier, son empreinte et ses
     fonctions. Un fichier inchangé reprend son entrée, sauf s'il emploie une constante
     qui a changé (`stale`)."""
-    previous = _load_index(previous_text, _FUNCTIONS_VERSION)
+    previous = load_index(previous_text, _FUNCTIONS_VERSION)
     entries: dict[str, Any] = {}
     for path in sorted(files):
         old = previous.get(path)
