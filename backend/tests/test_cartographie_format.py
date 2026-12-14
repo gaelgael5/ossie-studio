@@ -350,20 +350,28 @@ async def test_ecriture_dans_le_brouillon(
     assert space_read.types["atelier"].archimate == "BusinessInteraction"
 
 
-def test_exemples_des_conventions() -> None:
-    """Les exemples de `docs/conventions-cartographie.md` sont ceux que le code écrit."""
-    import re
+# Exemples de référence : le document « Conventions — cartographie (types, objets,
+# relations, modèles, processus) » (docflow ossie-studio, Documentation,
+# dd6d20a9-35b7-4445-9fb7-1ba231c3392a) les reprend mot pour mot. La documentation vit
+# hors du dépôt : ces fichiers en sont la copie que le code relit et réécrit. Qui change
+# le format change les deux, sinon la doc montre des fichiers que l'outil n'écrit plus.
+EXAMPLES = Path(__file__).resolve().parent / "fixtures" / "exemples_reference" / "cartographie"
 
-    doc = (Path(__file__).resolve().parents[2] / "docs" / "conventions-cartographie.md").read_text()
-    blocks = re.findall(r"```yaml\n(.*?)```", doc, re.DOTALL)
-    objects = [b for b in blocks if b.startswith("cle:")]
-    assert len(objects) == 2
-    for block in objects:
-        assert dump_object(parse_object(block)) == block
-    [ctype_block] = [b for b in blocks if b.startswith("title:")]
+
+@pytest.mark.parametrize(
+    "name", ["objet-prc-prise-commande.yaml", "relation-rel-prise-commande-ecrit-commande.yaml"]
+)
+def test_exemples_des_conventions_objets(name: str) -> None:
+    """Un objet et une relation documentés sont, octet pour octet, ce que le code écrit."""
+    block = (EXAMPLES / name).read_text(encoding="utf-8")
+    assert dump_object(parse_object(block)) == block
+
+
+def test_exemple_des_conventions_type() -> None:
     from ossie_studio.cartographie.model import dump_type, parse_type
 
-    assert dump_type(parse_type("processus-de-vente", ctype_block)) == ctype_block
+    block = (EXAMPLES / "type-processus-de-vente.schema.yaml").read_text(encoding="utf-8")
+    assert dump_type(parse_type("processus-de-vente", block)) == block
 
 
 def test_relation_en_cle_seule_ambigue_signalee_sans_bloquer(root: Path) -> None:

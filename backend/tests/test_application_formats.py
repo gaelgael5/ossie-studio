@@ -6,7 +6,6 @@ l'Explorateur qui n'en liste que les objets."""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +40,12 @@ from ossie_studio.parsers.conventions import (
 from ossie_studio.sources.explorer import build_source_index
 from tests.test_raw_explorer import _git_files, _write
 
-DOC = Path(__file__).resolve().parents[2] / "docs" / "conventions-schemas-generes.md"
+# Exemples de référence : le document « Conventions des schémas générés » (docflow
+# ossie-studio, Documentation, ddc5104c-8602-41a8-a8bc-d86e053ce33b) les reprend sous
+# « Objet module », « Fonctions » et « Vue d'un module ». La documentation vit hors du
+# dépôt : ces fichiers en sont la copie que le validateur juge. Qui change le format
+# change les deux, sinon la doc montre des exemples que l'outil refuserait.
+EXAMPLES = Path(__file__).resolve().parent / "fixtures" / "exemples_reference" / "schemas_generes"
 
 API = "src/Boutique.Api/Boutique.Api.csproj"
 DOMAIN = "src/Boutique.Domain/Boutique.Domain.csproj"
@@ -65,22 +69,17 @@ def _raw_module(project: str, deps: tuple[str, ...] = ()) -> tuple[str, str]:
     return schema["$id"], dump_schema(schema)
 
 
-def _doc_example(title: str) -> Any:
-    """Le bloc YAML qui suit le titre `### <title>` dans les conventions."""
-    text = DOC.read_text(encoding="utf-8")
-    start = text.index(f"### {title}")
-    block = re.search(r"```yaml\n(.*?)```", text[start:], re.S)
-    assert block is not None
-    return yaml.safe_load(block.group(1))
+def _doc_example(name: str) -> Any:
+    return yaml.safe_load((EXAMPLES / name).read_text(encoding="utf-8"))
 
 
 # --- Critère 1 : trois formes décrites, avec exemple et JSON Schema ---------------------------
 
 
 def test_les_exemples_des_conventions_sont_valides() -> None:
-    validate_schema(_doc_example("Objet module"))
-    validate_functions(_doc_example("Fonctions"))
-    validate_view(_doc_example("Vue d'un module"))
+    validate_schema(_doc_example("objet-module.schema.yaml"))
+    validate_functions(_doc_example("fonctions.yaml"))
+    validate_view(_doc_example("vue-d-un-module.yaml"))
 
 
 def test_objet_module() -> None:

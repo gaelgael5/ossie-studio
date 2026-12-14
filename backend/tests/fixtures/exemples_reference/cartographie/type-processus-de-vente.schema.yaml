@@ -1,0 +1,11 @@
+title: Processus de vente
+x-archimate: BusinessProcess
+type: object
+properties:
+  canal:
+    type: string
+    enum:
+    - site
+    - magasin
+  volume_jour:
+    type: integer

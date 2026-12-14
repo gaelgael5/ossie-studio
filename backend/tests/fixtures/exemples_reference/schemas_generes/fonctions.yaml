@@ -1,0 +1,31 @@
+methods:
+- async: true
+  entryPoint:
+    kind: http
+    route: /api/commandes/{id}
+    verb: GET
+  name: Lire
+  parameters:
+  - name: id
+    schema:
+      format: uuid
+      type: string
+    type: Guid
+  returns:
+    schema:
+      $ref: boutique-api-commande.schema.yaml
+    type: Commande
+  source:
+    file: src/Boutique.Api/Controllers/CommandesController.cs
+    line: 18
+  static: false
+  visibility: public
+- name: Calculer
+  parameters:
+  - name: lignes
+    schema:
+      items:
+        x-unresolved-type: LigneExterne
+      type: array
+    type: List<LigneExterne>
+  visibility: internal
