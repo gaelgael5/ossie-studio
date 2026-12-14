@@ -108,7 +108,7 @@ async def _read(app: FastAPI, space: ApiSpace, profile_id: str) -> dict[str, Any
 
 async def _virtual(space: ApiSpace) -> list[str]:
     """Les références virtuelles d'un satellite, telles que l'Explorateur les montre."""
-    sat = {"file": f"{_slug('BV.SAT_ACCOUNT')}.schema.yaml"}
+    sat = {"file": f"{_slug('VAULT.SAT_CUSTOMER')}.schema.yaml"}
     r = await space.client.get(f"{space.base}/raw-explorer/dwh/object", params=sat)
     assert r.status_code == 200, r.text
     return [x["label"] for x in r.json()["references"] if x.get("virtual")]
@@ -150,7 +150,7 @@ async def test_creer_un_profil_et_refus_au_champ(app: FastAPI, space: ApiSpace) 
 async def test_personnaliser_puis_retablir_le_profil_fourni(app: FastAPI, space: ApiSpace) -> None:
     """Critères 3 et 5 : patch du profil fourni → personnalisé, et les relations de
     l'Explorateur suivent ; supprimer la personnalisation le rétablit."""
-    assert await _virtual(space) == ["BV.ACCOUNT_HUB.ACCOUNT_HK"]
+    assert await _virtual(space) == ["VAULT.CUSTOMER_HUB.CUSTOMER_HK"]
     read = await _read(app, space, DATAVAULT)
     operations = [
         {"op": "set", "path": "$.name", "value": "Data Vault maison"},
@@ -183,7 +183,7 @@ async def test_personnaliser_puis_retablir_le_profil_fourni(app: FastAPI, space:
     profiles = await _profiles(app, space)
     assert profiles[DATAVAULT]["customized"] is False
     assert profiles[DATAVAULT]["name"] == "Data Vault 2.0"
-    assert await _virtual(space) == ["BV.ACCOUNT_HUB.ACCOUNT_HK"]
+    assert await _virtual(space) == ["VAULT.CUSTOMER_HUB.CUSTOMER_HK"]
 
 
 async def test_le_profil_fourni_ne_se_supprime_pas(app: FastAPI, space: ApiSpace) -> None:

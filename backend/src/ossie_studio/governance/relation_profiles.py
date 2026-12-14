@@ -1,9 +1,9 @@
 """Profils de relations virtuelles des sources SQL (ticket b5f333b4).
 
-Les entrepôts Snowflake de Gael (datamart, Data Vault) ne déclarent pas de clés
+Les entrepôts de données (datamart, Data Vault) ne déclarent souvent pas de clés
 étrangères — elles ne sont jamais vérifiées par Snowflake, donc rarement posées —
 mais leurs relations existent, portées par une convention de nommage :
-`ACCOUNT_HK` pointe `ACCOUNT_HUB.ACCOUNT_HK`. Un profil décrit ces conventions ;
+`CUSTOMER_HK` pointe `CUSTOMER_HUB.CUSTOMER_HK`. Un profil décrit ces conventions ;
 une source SQL en choisit zéro, un ou plusieurs (`relation_profiles` de son
 manifeste) et un même profil sert à toutes les sources qui le citent.
 
@@ -198,8 +198,9 @@ def builtin_profiles() -> list[RelationProfile]:
     """Profil fourni par Ossie. Pas d'état « désactivé » à gérer : une source ne
     l'applique que si elle le choisit."""
     rules = (
-        # Gael, 25/11 : « ACCOUNT_HK pointe la table ACCOUNT_HUB sur la clé
-        # ACCOUNT_HK ». L'autre convention courante (HUB_ACCOUNT) en second.
+        # Décision du 25/11 : une colonne X_HK pointe la table X_HUB sur sa clé X_HK
+        # (CUSTOMER_HK → CUSTOMER_HUB.CUSTOMER_HK). L'autre convention courante
+        # (HUB_CUSTOMER) en second.
         RelationRule("(?P<nom>[A-Za-z0-9_]+?)_HK", "{nom}_HUB", "{nom}_HK"),
         RelationRule("(?P<nom>[A-Za-z0-9_]+?)_HK", "HUB_{nom}", "{nom}_HK"),
     )

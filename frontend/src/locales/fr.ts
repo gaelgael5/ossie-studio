@@ -6318,7 +6318,7 @@ export const fr = {
     classDeclareOtherShort: 'Déclarer une autre valeur',
     tabTagRules: 'Règles de tags',
     tabRelationProfiles: 'Profils de relations',
-    relationProfilesSubtitle: 'Conventions de nommage qui relient les tables d’une source SQL quand la base ne déclare pas ses clés étrangères (ex. Data Vault : ACCOUNT_HK → ACCOUNT_HUB.ACCOUNT_HK).',
+    relationProfilesSubtitle: 'Conventions de nommage qui relient les tables d’une source SQL quand la base ne déclare pas ses clés étrangères (ex. Data Vault : CUSTOMER_HK → CUSTOMER_HUB.CUSTOMER_HK).',
     relationProfilesHint: 'Une source SQL choisit ses profils dans sa fenêtre « Modifier ». Les relations se calculent à l’affichage : modifier un profil ne demande pas de recollecter.',
     relationProfileNew: '+ Nouveau profil',
     relationProfileName: 'Nom',

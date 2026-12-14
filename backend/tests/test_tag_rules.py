@@ -721,7 +721,7 @@ async def test_api_regles_fournies_listees_et_desactivables(sp: ApiSpace, app: F
 
 def _sql_file(name: str) -> str:
     # Nom de fichier distinct pour FACT_sales et FACT_SALES (casse).
-    return f"carrier-{name.lower()}{'-min' if name != name.upper() else ''}.schema.yaml"
+    return f"shop-{name.lower()}{'-min' if name != name.upper() else ''}.schema.yaml"
 
 
 def _sql_schema(name: str, kind: str = "table") -> str:
@@ -747,12 +747,12 @@ def _with_snowflake(tmp_path: Path) -> list[SourceEntries]:
         "FACT_sales": "table",
         "XFACT_SALES": "table",
         "FACT_V": "view",
-        "DIM_ACCOUNT": "table",
+        "DIM_CUSTOMER": "table",
     }
     for name, kind in names.items():
         files[f"{raw}/{_sql_file(name)}"] = _sql_schema(name, kind)
     files[f"{raw}/manifest-snowflake.yaml"] = _tech(
-        {f"CARRIER.{n}": ([_sql_file(n)], "snowflake") for n in names}
+        {f"SHOP.{n}": ([_sql_file(n)], "snowflake") for n in names}
     )
     for rel, text in files.items():
         target = tmp_path / rel

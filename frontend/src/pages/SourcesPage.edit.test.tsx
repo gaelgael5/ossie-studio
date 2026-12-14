@@ -15,7 +15,7 @@ vi.mock('../workspace', () => ({
 const SF = {
   slug: 'dv', label: 'Datavault', type: 'snowflake', ok: true,
   connection: { slug: 'sf', label: 'SF', kind: 'db', engine: 'snowflake' },
-  parameters: { database: 'DB_DVT_PRD' }, triage_count: 0, classification: [],
+  parameters: { database: 'DB_SHOP_DEV' }, triage_count: 0, classification: [],
 }
 
 beforeAll(async () => {
@@ -112,7 +112,7 @@ describe('SourcesPage — modifier une source dont la connexion n’est pas visi
     await waitFor(() => expect(save).toBeEnabled())
     await userEvent.click(save)
     await waitFor(() => expect(update).toHaveBeenCalled())
-    expect(update.mock.calls[0][3]).toMatchObject({ connection: 'crm-db', parameters: { database: 'DB_DVT_PRD' } })
+    expect(update.mock.calls[0][3]).toMatchObject({ connection: 'crm-db', parameters: { database: 'DB_SHOP_DEV' } })
     // Ticket aa63e0f2 : le manifeste est écrit dans le brouillon, son compteur est relu.
     await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
     expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })

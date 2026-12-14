@@ -1,7 +1,7 @@
 # Relation profile (profil_relation)
 
 A naming convention that gives the **virtual relations** of SQL sources whose foreign keys are
-not declared (a data warehouse, a Data Vault): `ACCOUNT_HK` points to `ACCOUNT_HUB.ACCOUNT_HK`.
+not declared (a data warehouse, a Data Vault): `CUSTOMER_HK` points to `CUSTOMER_HUB.CUSTOMER_HK`.
 A SQL source applies the profiles it chooses (`relation_profiles` of its manifest, changed by
 `update_source`); the relations are computed when the Explorer index is built, never written
 in raw. Changing a profile needs no new collection: the relations follow at the next read.

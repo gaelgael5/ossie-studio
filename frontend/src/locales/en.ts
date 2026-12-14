@@ -6306,7 +6306,7 @@ export const en = {
     classDeclareOtherShort: 'Declare another value',
     tabTagRules: 'Tag rules',
     tabRelationProfiles: 'Relation profiles',
-    relationProfilesSubtitle: 'Naming conventions that link the tables of a SQL source when the database declares no foreign keys (e.g. Data Vault: ACCOUNT_HK → ACCOUNT_HUB.ACCOUNT_HK).',
+    relationProfilesSubtitle: 'Naming conventions that link the tables of a SQL source when the database declares no foreign keys (e.g. Data Vault: CUSTOMER_HK → CUSTOMER_HUB.CUSTOMER_HK).',
     relationProfilesHint: 'A SQL source picks its profiles in its “Edit” window. Relations are computed on display: changing a profile needs no new collection.',
     relationProfileNew: '+ New profile',
     relationProfileName: 'Name',
