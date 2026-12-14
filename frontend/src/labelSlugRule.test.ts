@@ -2,8 +2,9 @@
 import { describe, expect, it } from 'vitest'
 
 /*
- * Garde-fou de la règle libellé/slug (docs/identite-visuelle.md) : un champ de
- * saisie de slug n'existe QUE dans components/LabelSlugFields.tsx, qui impose
+ * Garde-fou de la règle libellé/slug (Identité visuelle — « Cartographe », docflow
+ * ossie-studio, Documentation) : un champ de saisie de slug n'existe QUE dans
+ * components/LabelSlugFields.tsx, qui impose
  * l'ordre libellé → slug et la déduction du slug. Une page qui poserait son
  * propre <input value={slug}> échappe à la règle : ce test l'empêche.
  */

@@ -20,7 +20,7 @@
  * (nav, onglets), un lettrage en chasse fixe pour les étiquettes et les
  * identifiants, une trame de points sur le fond, des angles vifs et des
  * traits nets plutôt que des ombres. Les règles d'usage sont dans
- * docs/identite-visuelle.md.
+ * Identité visuelle — « Cartographe » (docflow ossie-studio, Documentation).
  *
  * Les couleurs sont des tokens : aucune couleur d'interface ne s'écrit en dur
  * dans une page (styles.test.ts le vérifie pour les tokens référencés).

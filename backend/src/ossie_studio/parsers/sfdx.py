@@ -1,6 +1,6 @@
 """Parseur `sfdx` : les objets Salesforce d'un dépôt Git au **format source SFDX**
 (ticket ebc1ff75), écrits dans `raw/` au format commun des objets Salesforce
-(`docs/conventions-schemas-salesforce.md`).
+(Conventions des schémas Salesforce, docflow ossie-studio, Documentation).
 
 Ce qu'il lit, sous les dossiers de paquets du projet :
 

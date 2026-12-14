@@ -1,4 +1,5 @@
-"""Plugin pytest des deux passes (ticket 1d21cf28) : voir docs/tests-serveur.md.
+"""Plugin pytest des deux passes (ticket 1d21cf28) : voir le runbook « Tests du serveur :
+quoi lancer, et quand » (docflow ossie-studio, Documentation).
 
 Première passe : chaque test reçoit une copie de la base modèle migrée une fois
 (``tests/databases.py``). Un test qui échoue n'est pas compté comme échec : il est
@@ -259,7 +260,7 @@ def _write_result(config: pytest.Config, passes: _Passes) -> None:
     if passes.fresh_everywhere or not (passes.first_passed or passes.first_errors):
         return
     rescued, failed_twice, never_rerun = _lists(passes)
-    lines = ["# Résultat des deux passes (docs/tests-serveur.md)", ""]
+    lines = ["# Résultat des deux passes (Tests du serveur : quoi lancer, et quand)", ""]
     first_passed = _first_passed(passes)
     lines.append(f"## Réussis à la première passe ({len(first_passed)})")
     lines += first_passed

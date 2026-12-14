@@ -154,8 +154,9 @@ async def drop_leftovers() -> list[str]:
 
     Seules les bases ``otest_<cette machine>_<pid>_…`` dont le processus n'existe plus
     sont supprimées. Les modèles, les bases d'une autre machine et l'ancien nommage
-    (``test_<hasard>``) ne sont jamais touchés ici : docs/tests-serveur.md dit comment
-    les supprimer à la main.
+    (``test_<hasard>``) ne sont jamais touchés ici : le runbook « Tests du serveur : quoi
+    lancer, et quand » (docflow ossie-studio, Documentation) dit comment les supprimer à
+    la main.
     """
     conn = await asyncpg.connect(ADMIN_DSN)
     try:
