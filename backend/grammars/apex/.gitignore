@@ -1,0 +1,6 @@
+# Posés par prepare.py et par la construction de la roue (étape « grammaire-apex »).
+/src/
+/VERSION
+/build/
+/dist/
+*.egg-info/

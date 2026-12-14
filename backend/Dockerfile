@@ -1,3 +1,16 @@
+# Grammaire Apex (ticket d1b32028) : compilée seule, dans cette étape, plutôt que
+# d'embarquer les 172 grammaires de `tree-sitter-language-pack` (184 Mo) pour une seule.
+# Sa source est celle du poste de développement : la source publiée de ce paquet, à la
+# version et à l'empreinte de uv.lock (`grammars/apex/README.md`). L'image `python`
+# complète a déjà le compilateur C, qui ne sort pas de cette étape.
+FROM python:3.12 AS grammaire-apex
+COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /usr/local/bin/uv
+WORKDIR /build
+COPY uv.lock ./
+COPY grammars/apex ./apex
+RUN python apex/prepare.py uv.lock apex \
+    && uv build --wheel --out-dir /wheels apex
+
 FROM python:3.12-slim
 
 # git est requis dans l'image du backend : il descend et versionne les sources
@@ -26,6 +39,15 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY src ./src
 RUN uv sync --frozen --no-dev
+# Grammaire Apex de l'étape « grammaire-apex » : hors de uv.lock, elle se pose après le
+# dernier `uv sync`, qui l'enlèverait. Puis on la contrôle : une grammaire absente ou
+# illisible fait échouer la construction, pas la première collecte.
+COPY --from=grammaire-apex /wheels /tmp/grammaires
+RUN uv pip install --python /app/.venv/bin/python --no-deps --no-index /tmp/grammaires/*.whl \
+    && rm -rf /tmp/grammaires \
+    && /app/.venv/bin/python -c "from ossie_studio.parsers.treesitter import grammar_module, parse; \
+assert grammar_module('apex') == 'tree_sitter_apex', grammar_module('apex'); \
+assert not parse('apex', b'public class A { public String b; }').root_node.has_error"
 # Page « Licences » (ticket d66ecb98) : la licence de chaque paquet Python réellement
 # installé, lue dans leurs métadonnées. Générée ici pour qu'une dépendance ajoutée
 # apparaisse sans autre geste ; une licence introuvable est écrite dans le journal du

@@ -1,0 +1,23 @@
+# Grammaire Apex compilée seule pour l'image du serveur (ticket d1b32028) : voir README.md.
+# Construite par l'étape « grammaire-apex » du Dockerfile, après `prepare.py` qui pose la
+# source (`src/`) et la version (`VERSION`). Jamais installée sur un poste de développement.
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ossie-tree-sitter-apex"
+dynamic = ["version"]
+description = "Grammaire tree-sitter d'Apex (tree-sitter-sfapex, d'Anthony Heber), seule, prise dans la source de tree-sitter-language-pack à la même version"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+
+[project.urls]
+Source = "https://github.com/aheber/tree-sitter-sfapex"
+
+[tool.setuptools]
+packages = ["tree_sitter_apex"]
+
+[tool.setuptools.dynamic]
+version = { file = "VERSION" }

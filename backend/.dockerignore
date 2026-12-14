@@ -8,3 +8,10 @@ __pycache__
 tests
 coverage.xml
 .coverage
+# Posés par une construction locale de la grammaire Apex : l'étape « grammaire-apex »
+# les refait depuis uv.lock.
+grammars/apex/src
+grammars/apex/VERSION
+grammars/apex/build
+grammars/apex/dist
+grammars/apex/*.egg-info

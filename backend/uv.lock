@@ -1773,7 +1773,6 @@ dependencies = [
     { name = "tree-sitter-c-sharp" },
     { name = "tree-sitter-java" },
     { name = "tree-sitter-kotlin" },
-    { name = "tree-sitter-language-pack" },
     { name = "tree-sitter-python" },
     { name = "tree-sitter-typescript" },
     { name = "urban-archimate" },
@@ -1800,6 +1799,7 @@ dev = [
     { name = "pytest-xdist" },
     { name = "python-multipart" },
     { name = "ruff" },
+    { name = "tree-sitter-language-pack" },
     { name = "types-jsonschema" },
     { name = "types-pyyaml" },
 ]
@@ -1839,7 +1839,6 @@ requires-dist = [
     { name = "tree-sitter-c-sharp", specifier = "==0.24.0" },
     { name = "tree-sitter-java", specifier = ">=0.23.5" },
     { name = "tree-sitter-kotlin", specifier = ">=1.1.0" },
-    { name = "tree-sitter-language-pack", specifier = "==0.13.0" },
     { name = "tree-sitter-python", specifier = ">=0.25.0" },
     { name = "tree-sitter-typescript", specifier = ">=0.23.2" },
     { name = "urban-archimate", specifier = "==0.12.0" },
@@ -1866,6 +1865,7 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.6" },
     { name = "python-multipart", specifier = ">=0.0.9" },
     { name = "ruff", specifier = ">=0.5" },
+    { name = "tree-sitter-language-pack", specifier = "==0.13.0" },
     { name = "types-jsonschema", specifier = ">=4.26.0.20261006" },
     { name = "types-pyyaml", specifier = ">=6.0" },
 ]

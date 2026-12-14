@@ -13,6 +13,7 @@ version du parseur (changer de grammaire force la retransformation).
 from __future__ import annotations
 
 import importlib
+import importlib.util
 from functools import cache
 from importlib.metadata import version as _pkg_version
 
@@ -26,15 +27,27 @@ GRAMMARS: dict[str, str] = {
     "kotlin": "tree_sitter_kotlin",
     "typescript": "tree_sitter_typescript",
     "tsx": "tree_sitter_typescript",
-    # Apex n'a pas de paquet de grammaire à lui sur PyPI : la grammaire communautaire
-    # (tree-sitter-sfapex, licence MIT) vient du paquet `tree-sitter-language-pack`,
-    # épinglé — dernière version qui embarque les grammaires compilées (ticket a2f5afa8).
+    "apex": "tree_sitter_apex",
+}
+
+# Module pris quand celui de `GRAMMARS` n'est pas installé.
+#
+# Apex n'a pas de paquet de grammaire à lui sur PyPI : la grammaire communautaire
+# (tree-sitter-sfapex, licence MIT) a pour source celle du paquet
+# `tree-sitter-language-pack`, épinglé sur la dernière version qui embarque les
+# grammaires compilées (ticket a2f5afa8). Dans l'image du serveur, elle seule en est
+# compilée, à la construction (`backend/grammars/apex`, ticket d1b32028) ; sur un poste
+# de développement et en intégration continue, elle est prise dans le paquet entier
+# (groupe `dev`). Même source, même version : le parseur lit pareil.
+_FALLBACKS: dict[str, str] = {
     "apex": "tree_sitter_language_pack.bindings.apex",
 }
 
-# Paquet installé qui fournit la grammaire, quand son nom ne se déduit pas du module.
+# Paquet installé qui fournit un module de grammaire, quand son nom ne se déduit pas
+# du module.
 _DISTRIBUTIONS: dict[str, str] = {
-    "apex": "tree-sitter-language-pack",
+    "tree_sitter_apex": "ossie-tree-sitter-apex",
+    "tree_sitter_language_pack.bindings.apex": "tree-sitter-language-pack",
 }
 
 # Nom de la fonction d'entrée de la grammaire, quand ce n'est pas `language`
@@ -53,22 +66,35 @@ class GrammarUnavailable(Exception):
         self.language = language
 
 
+def _installed(module_name: str) -> bool:
+    try:
+        return importlib.util.find_spec(module_name) is not None
+    except ModuleNotFoundError:  # paquet parent absent
+        return False
+
+
+@cache
+def grammar_module(language: str) -> str:
+    """Module Python qui fournit la grammaire : celui de `GRAMMARS`, sinon son repli.
+    Aucun des deux installé : `GrammarUnavailable`."""
+    candidates = [GRAMMARS.get(language), _FALLBACKS.get(language)]
+    for module_name in candidates:
+        if module_name and _installed(module_name):
+            return module_name
+    raise GrammarUnavailable(language)
+
+
 @cache
 def _language(language: str) -> Language:
-    module_name = GRAMMARS.get(language)
-    if module_name is None:
-        raise GrammarUnavailable(language)
-    module = importlib.import_module(module_name)
+    module = importlib.import_module(grammar_module(language))
     func = getattr(module, _LANGUAGE_FUNCS.get(language, "language"))
     return Language(func())
 
 
 def grammar_version(language: str) -> str:
     """Version épinglée de la grammaire (pour la version du parseur)."""
-    module_name = GRAMMARS.get(language)
-    if module_name is None:
-        raise GrammarUnavailable(language)
-    return _pkg_version(_DISTRIBUTIONS.get(language) or module_name.replace("_", "-"))
+    module_name = grammar_module(language)
+    return _pkg_version(_DISTRIBUTIONS.get(module_name) or module_name.replace("_", "-"))
 
 
 def parse(language: str, source: bytes) -> Tree:

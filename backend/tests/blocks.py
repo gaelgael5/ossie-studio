@@ -75,6 +75,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_parsing.py",
         "test_parsing_profiles.py",
         "test_apex_parser.py",
+        "test_apex_grammar_build.py",
         "test_kotlin_java_parser.py",
         "test_python_parser.py",
         "test_sfdx_parser.py",
@@ -214,6 +215,8 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     "backend/tests/fixtures/openapi/": ("contrats",),
     _SRC + "imports/": ("imports",),
     _SRC + "parsers/": ("collecte-parseurs",),
+    # Grammaire Apex compilée seule pour l'image (ticket d1b32028).
+    "backend/grammars/": ("collecte-parseurs",),
     _SRC + "sources/": ("collecte-parseurs",),
     _SRC + "connections/": ("collecte-parseurs",),
     _SRC + "databases/": ("collecte-parseurs",),

@@ -749,8 +749,11 @@ Ticket 3343afe4, sur le même modèle :
 
 Ticket a2f5afa8, sur le modèle C#. Le parseur `apex` lit les fichiers `.cls` ; le
 code n'est ni compilé ni exécuté. Grammaire : tree-sitter-sfapex (communautaire,
-licence MIT), fournie par le paquet `tree-sitter-language-pack`, épinglé — sa
-version entre dans celle du parseur.
+licence MIT), prise dans le paquet `tree-sitter-language-pack`, épinglé — sa
+version entre dans celle du parseur. L'image du serveur n'en compile que la
+grammaire Apex, depuis la source de ce même paquet à la même version (ticket
+d1b32028, `backend/grammars/apex/README.md`) : le parseur lit pareil sur un poste
+et dans l'image.
 
 - **un schéma par type** : classe, interface, énumération, et chaque classe
   **interne**. Clé : le nom en minuscules (`FactureService` → `factureservice`,
