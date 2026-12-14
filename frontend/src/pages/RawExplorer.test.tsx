@@ -1062,17 +1062,17 @@ describe('RawExplorer', () => {
 
   it('enum : la fiche montre nom, valeur et description de chaque membre (ticket a972e813)', async () => {
     DETAIL_OVERRIDE.value = {
-      title: 'SeuilTypeEnum',
+      title: 'LoanStatusEnum',
       kind: 'enum',
       fields: [],
-      enum: ['Unknown', 'Temp'],
-      enum_members: [{ name: 'Unknown', value: 0, description: 'Inconnu' }, { name: 'Temp', value: 1 }],
+      enum: ['Unknown', 'Borrowed'],
+      enum_members: [{ name: 'Unknown', value: 0, description: 'Inconnu' }, { name: 'Borrowed', value: 1 }],
     }
     mockApi()
     renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
-    const table = await screen.findByRole('table', { name: 'Valeurs de SeuilTypeEnum' })
+    const table = await screen.findByRole('table', { name: 'Valeurs de LoanStatusEnum' })
     const rows = within(table).getAllByRole('row').map((r) => r.textContent)
-    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Temp1—'])
+    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Borrowed1—'])
   })
 
   it('enum collectée avant les membres : les noms seuls, comme avant (ticket a972e813)', async () => {

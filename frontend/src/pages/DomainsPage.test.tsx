@@ -312,8 +312,8 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
       name: 'Statut',
       enum_members: [
         { name: 'Unknown', value: 0, description: 'Inconnu' },
-        { name: 'Temp', value: 1 },
-        { name: 'Backup' },
+        { name: 'Borrowed', value: 1 },
+        { name: 'Returned' },
       ],
     }
     setup('/domaines/expedition', [], { detail: { ...DETAIL, datasets: [DETAIL.datasets[0], statut] } })
@@ -323,7 +323,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     await user.click(screen.getByRole('button', { name: 'Champs de Statut' }))
     const table = screen.getByRole('table', { name: 'Valeurs de Statut' })
     const rows = within(table).getAllByRole('row').map((r) => r.textContent)
-    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Temp1—', 'Backup——'])
+    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Borrowed1—', 'Returned——'])
     expect(screen.queryByText('Aucun champ.')).not.toBeInTheDocument()
   })
 
