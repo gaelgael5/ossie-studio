@@ -24,7 +24,7 @@ function side(key: string, name: string, type: string, ordre?: unknown): CartoRe
     type_title: type,
     archimate: 'Composition',
     properties: ordre === undefined ? {} : { ordre },
-    other: { key, ref: `etape/${key}`, name, type_title: 'Étape', exists: true, documentation: key === 'E1' ? '**Concevoir** le réseau' : '' },
+    other: { key, ref: `etape/${key}`, name, type_title: 'Étape', exists: true, documentation: key === 'E1' ? '**Présenter** le réseau' : '' },
   } as CartoRelationSide
 }
 
@@ -39,8 +39,8 @@ describe('Objets reliés en chevrons', () => {
     const detail = detailWith([
       side('E3', 'Opérations', 'compose', 10),
       side('E0', 'Sans ordre', 'compose'),
-      side('E1', 'Conception', 'compose', 2),
-      side('E2', 'Collecte', 'compose', '3'),
+      side('E1', 'Catalogue', 'compose', 2),
+      side('E2', 'Caisse', 'compose', '3'),
       side('X', 'Autre', 'flux', 1),
     ])
     render(
@@ -49,26 +49,26 @@ describe('Objets reliés en chevrons', () => {
       </MemoryRouter>,
     )
     const list = screen.getByRole('list', { name: 'Objets reliés par Compose' })
-    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Conception2', 'Collecte3', 'Opérations10', 'Sans ordre'])
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Catalogue2', 'Caisse3', 'Opérations10', 'Sans ordre'])
     expect(screen.getAllByRole('heading')[0]).toHaveTextContent('Compose · 4')
   })
 
   it('un clic sur un chevron montre la documentation de l’objet en dessous ; recliquer referme (ticket f5b0963c)', async () => {
-    const detail = detailWith([side('E1', 'Conception', 'compose', 1), side('E2', 'Collecte', 'compose', 2)])
+    const detail = detailWith([side('E1', 'Catalogue', 'compose', 1), side('E2', 'Caisse', 'compose', 2)])
     render(
       <MemoryRouter>
         <RelationChevrons detail={detail} presentation={PRESENTATION} />
       </MemoryRouter>,
     )
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Conception' }))
-    expect(screen.getByRole('button', { name: 'Conception' })).toHaveAttribute('aria-pressed', 'true')
-    const doc = screen.getByRole('region', { name: 'Documentation de Conception' })
-    expect(await within(doc).findByTestId('markdown')).toHaveTextContent('**Concevoir** le réseau')
+    await user.click(screen.getByRole('button', { name: 'Catalogue' }))
+    expect(screen.getByRole('button', { name: 'Catalogue' })).toHaveAttribute('aria-pressed', 'true')
+    const doc = screen.getByRole('region', { name: 'Documentation de Catalogue' })
+    expect(await within(doc).findByTestId('markdown')).toHaveTextContent('**Présenter** le réseau')
     expect(within(doc).getByRole('link', { name: 'Ouvrir la fiche ↗' })).toHaveAttribute('href', '/cartographie/objets/etape/E1')
-    await user.click(screen.getByRole('button', { name: 'Collecte' }))
-    expect(screen.getByRole('region', { name: 'Documentation de Collecte' })).toHaveTextContent('Pas encore de documentation.')
-    await user.click(screen.getByRole('button', { name: 'Collecte' }))
+    await user.click(screen.getByRole('button', { name: 'Caisse' }))
+    expect(screen.getByRole('region', { name: 'Documentation de Caisse' })).toHaveTextContent('Pas encore de documentation.')
+    await user.click(screen.getByRole('button', { name: 'Caisse' }))
     expect(screen.queryByRole('region', { name: /^Documentation de/ })).not.toBeInTheDocument()
   })
 
@@ -78,13 +78,13 @@ describe('Objets reliés en chevrons', () => {
       return { ...s, other: { ...s.other, type, properties: sortValue === undefined ? {} : { sortValue } } }
     }
     const p: CartoObjectPresentation = { ...PRESENTATION, ordre: 'sortValue', ordre_sur: 'objet', objets: ['etape'] }
-    const detail = { relations: { outgoing: [withObject('E2', 'Collecte', 'etape', 2), withObject('A', 'Appli', 'app', 1), withObject('E1', 'Conception', 'etape', 1)], incoming: [] }, presentations: [p] } as unknown as CartoObjectDetail
+    const detail = { relations: { outgoing: [withObject('E2', 'Caisse', 'etape', 2), withObject('A', 'Appli', 'app', 1), withObject('E1', 'Catalogue', 'etape', 1)], incoming: [] }, presentations: [p] } as unknown as CartoObjectDetail
     render(
       <MemoryRouter>
         <RelationChevrons detail={detail} presentation={p} />
       </MemoryRouter>,
     )
-    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Conception1', 'Collecte2'])
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Catalogue1', 'Caisse2'])
     // Seules les relations montrées sortent de la liste : celle vers l'application reste.
     expect(withoutPresented(detail).relations.outgoing.map((s) => s.other.key)).toEqual(['A'])
   })
@@ -93,7 +93,7 @@ describe('Objets reliés en chevrons', () => {
     const titled = { ...PRESENTATION, titre: 'Étapes de la chaîne' }
     render(
       <MemoryRouter>
-        <RelationChevrons detail={detailWith([side('E1', 'Conception', 'compose', 1)])} presentation={titled} />
+        <RelationChevrons detail={detailWith([side('E1', 'Catalogue', 'compose', 1)])} presentation={titled} />
       </MemoryRouter>,
     )
     expect(screen.getByRole('region', { name: 'Étapes de la chaîne' })).toBeInTheDocument()
@@ -101,7 +101,7 @@ describe('Objets reliés en chevrons', () => {
   })
 
   it('les relations présentées sortent de la liste des relations', () => {
-    const detail = detailWith([side('E1', 'Conception', 'compose', 1), side('X', 'Autre', 'flux')])
+    const detail = detailWith([side('E1', 'Catalogue', 'compose', 1), side('X', 'Autre', 'flux')])
     expect(withoutPresented(detail).relations.outgoing.map((s) => s.type)).toEqual(['flux'])
     expect(orderedSides([side('B', 'B', 'c', 'b'), side('A', 'A', 'c', 'a')], 'ordre').map((s) => s.other.key)).toEqual(['A', 'B'])
   })
@@ -123,8 +123,8 @@ describe('Objets reliés en tableau (ticket af5d4f3e)', () => {
   it('Nom, puis les colonnes réglées, lignes dans l’ordre réglé ; valeur absente : cellule vide (critères 1 et 6)', () => {
     const detail = detailWith([
       withDescription(side('E3', 'Opérations', 'compose', 3), 'Exploiter'),
-      withDescription(side('E1', 'Conception', 'compose', 1), 'Concevoir'),
-      withDescription(side('E2', 'Collecte', 'compose', 2)),
+      withDescription(side('E1', 'Catalogue', 'compose', 1), 'Présenter'),
+      withDescription(side('E2', 'Caisse', 'compose', 2)),
     ])
     render(
       <MemoryRouter>
@@ -135,18 +135,18 @@ describe('Objets reliés en tableau (ticket af5d4f3e)', () => {
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Nom', 'Ordre', 'Description'])
     const rows = within(table).getAllByRole('row').slice(1)
     expect(rows.map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))).toEqual([
-      ['1', 'Concevoir'],
+      ['1', 'Présenter'],
       ['2', ''],
       ['3', 'Exploiter'],
     ])
-    expect(rows.map((r) => within(r).getByRole('rowheader').textContent)).toEqual(['Conception', 'Collecte', 'Opérations'])
+    expect(rows.map((r) => within(r).getByRole('rowheader').textContent)).toEqual(['Catalogue', 'Caisse', 'Opérations'])
     expect(screen.getAllByRole('heading')[0]).toHaveTextContent('Compose · 3')
   })
 
   it('sans colonne réglée : la seule colonne Nom (critère 3)', () => {
     render(
       <MemoryRouter>
-        <RelationTable detail={detailWith([side('E1', 'Conception', 'compose', 1)])} presentation={{ ...PRESENTATION, format: 'tableau' }} />
+        <RelationTable detail={detailWith([side('E1', 'Catalogue', 'compose', 1)])} presentation={{ ...PRESENTATION, format: 'tableau' }} />
       </MemoryRouter>,
     )
     expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Nom'])
@@ -155,15 +155,15 @@ describe('Objets reliés en tableau (ticket af5d4f3e)', () => {
   it('un clic sur une ligne montre la documentation de l’objet, comme un chevron (critère 7)', async () => {
     render(
       <MemoryRouter>
-        <RelationTable detail={detailWith([side('E1', 'Conception', 'compose', 1), side('E2', 'Collecte', 'compose', 2)])} presentation={TABLE} />
+        <RelationTable detail={detailWith([side('E1', 'Catalogue', 'compose', 1), side('E2', 'Caisse', 'compose', 2)])} presentation={TABLE} />
       </MemoryRouter>,
     )
     const user = userEvent.setup()
     await user.click(screen.getAllByRole('row')[1])
-    const doc = screen.getByRole('region', { name: /Conception/ })
-    expect(within(doc).getByTestId('markdown')).toHaveTextContent('**Concevoir** le réseau')
-    await user.click(screen.getByRole('button', { name: 'Conception' }))
-    expect(screen.queryByRole('region', { name: /Conception/ })).not.toBeInTheDocument()
+    const doc = screen.getByRole('region', { name: /Catalogue/ })
+    expect(within(doc).getByTestId('markdown')).toHaveTextContent('**Présenter** le réseau')
+    await user.click(screen.getByRole('button', { name: 'Catalogue' }))
+    expect(screen.queryByRole('region', { name: /Catalogue/ })).not.toBeInTheDocument()
   })
 })
 
@@ -186,8 +186,8 @@ describe('Tableau : tri par en-tête et filtre texte (ticket d687d59d)', () => {
     )
 
   it('croissant, décroissant, puis ordre réglé ; nombres comme des nombres ; vides en dernier (critères 1 à 3)', async () => {
-    show([side('E1', 'Conception', 'compose', 10), side('E2', 'Collecte', 'compose', 2), side('E3', 'Opérations', 'compose', 1), side('E4', 'Bilan', 'compose')])
-    expect(names()).toEqual(['Bilan', 'Collecte', 'Conception', 'Opérations'])
+    show([side('E1', 'Catalogue', 'compose', 10), side('E2', 'Caisse', 'compose', 2), side('E3', 'Opérations', 'compose', 1), side('E4', 'Avis clients', 'compose')])
+    expect(names()).toEqual(['Avis clients', 'Caisse', 'Catalogue', 'Opérations'])
     const user = userEvent.setup()
     const ordre = screen.getByRole('button', { name: 'Ordre' })
     await user.click(ordre)
@@ -197,15 +197,15 @@ describe('Tableau : tri par en-tête et filtre texte (ticket d687d59d)', () => {
     expect(ordres()).toEqual(['10', '2', '1', ''])
     expect(screen.getByRole('columnheader', { name: 'Ordre' })).toHaveAttribute('aria-sort', 'descending')
     await user.click(ordre)
-    expect(names()).toEqual(['Bilan', 'Collecte', 'Conception', 'Opérations'])
+    expect(names()).toEqual(['Avis clients', 'Caisse', 'Catalogue', 'Opérations'])
     expect(screen.getByRole('columnheader', { name: 'Ordre' })).toHaveAttribute('aria-sort', 'none')
     // Le nom se trie aussi.
     await user.click(screen.getByRole('button', { name: 'Nom' }))
     await user.click(screen.getByRole('button', { name: 'Nom' }))
-    expect(names()).toEqual(['Opérations', 'Conception', 'Collecte', 'Bilan'])
+    expect(names()).toEqual(['Opérations', 'Catalogue', 'Caisse', 'Avis clients'])
   })
 
-  const SIX = ['Création', 'Collecte', 'Conception', 'Opérations', 'Bilan', 'Suivi'].map((n, i) => side(`E${i}`, n, 'compose', i + 1))
+  const SIX = ['Création', 'Caisse', 'Catalogue', 'Opérations', 'Avis clients', 'Service client'].map((n, i) => side(`E${i}`, n, 'compose', i + 1))
 
   it('filtre sans casse ni accents, compteur « 1 sur 6 » ; sans résultat, message et en-tête (critères 4 et 5)', async () => {
     show(SIX)
@@ -235,7 +235,7 @@ describe('Tableau : tri par en-tête et filtre texte (ticket d687d59d)', () => {
     first.unmount()
     show(SIX)
     expect(screen.getByRole('searchbox')).toHaveValue('')
-    expect(names()).toEqual(['Bilan', 'Collecte', 'Conception', 'Création', 'Opérations', 'Suivi'])
+    expect(names()).toEqual(['Avis clients', 'Caisse', 'Catalogue', 'Création', 'Opérations', 'Service client'])
   })
 })
 

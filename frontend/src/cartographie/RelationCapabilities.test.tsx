@@ -28,11 +28,11 @@ function node(key: string, name: string, enfants: CartoTreeNode[] = [], apps?: C
 }
 
 const STEPS = [
-  node('E1', 'Conception', [node('S1', 'Mesure', [], [app('A'), app('B')]), node('S2', 'Analyse', [], [])]),
-  node('E2', 'Collecte', [node('S3', 'Retour', [], [app('C')])]),
+  node('E1', 'Catalogue', [node('S1', 'Mise en rayon', [], [app('A'), app('B')]), node('S2', 'Assortiment', [], [])]),
+  node('E2', 'Caisse', [node('S3', 'Remboursement', [], [app('C')])]),
   node('E3', 'Vente'),
-  node('E4', 'Pose', [node('S4', 'Planning', [], [app('D')])]),
-  node('E5', 'Suivi', [node('S5', 'Bilan', [], [app('E')])]),
+  node('E4', 'Préparation', [node('S4', 'Picking', [], [app('D')])]),
+  node('E5', 'Service client', [node('S5', 'Avis clients', [], [app('E')])]),
 ]
 
 function presentation(noeuds: CartoTreeNode[] = STEPS, extra: Partial<CartoObjectPresentation> = {}): CartoObjectPresentation {
@@ -45,7 +45,7 @@ function presentation(noeuds: CartoTreeNode[] = STEPS, extra: Partial<CartoObjec
 
 // La fiche connaît les relations du premier niveau : la valeur d'ordre de chaque chevron.
 const DETAIL = {
-  key: 'OOH', name: 'Hors domicile', ref: 'chaine/OOH', documentation: '',
+  key: 'VEL', name: 'Vente en ligne', ref: 'chaine/VEL', documentation: '',
   relations: {
     outgoing: STEPS.map((s, i) => ({
       key: `C-${s.key}`, ref: s.relation, name: '', type: 'compose', type_title: 'Compose', archimate: 'Composition',
@@ -72,29 +72,29 @@ describe('Objets reliés en carte de capacités (ticket 92014f4f)', () => {
     show()
     expect(screen.getAllByRole('heading')[0]).toHaveTextContent('Compose · 5')
     const cols = columns()
-    expect(cols.map((c) => c.querySelector('.carto-chevron-link')?.textContent)).toEqual(['Conception', 'Collecte', 'Vente', 'Pose', 'Suivi'])
+    expect(cols.map((c) => c.querySelector('.carto-chevron-link')?.textContent)).toEqual(['Catalogue', 'Caisse', 'Vente', 'Préparation', 'Service client'])
     expect(cols.map((c) => c.querySelector('.carto-chevron-order')?.textContent)).toEqual(['1', '2', '3', '4', '5'])
-    const first = within(cols[0]).getByRole('list', { name: 'Colonne Conception' })
+    const first = within(cols[0]).getByRole('list', { name: 'Colonne Catalogue' })
     const cards = within(first).getAllByRole('listitem')
-    expect(cards.map((c) => c.querySelector('.carto-cap-card-name')?.textContent)).toEqual(['Mesure', 'Analyse'])
+    expect(cards.map((c) => c.querySelector('.carto-cap-card-name')?.textContent)).toEqual(['Mise en rayon', 'Assortiment'])
     expect(within(cards[0]).getByRole('button', { name: 'Supporte : App A' })).toBeInTheDocument()
     expect(within(cards[0]).getByRole('button', { name: 'Supporte : App B' })).toBeInTheDocument()
   })
 
   it('sous-capacité sans application : carte en pointillé, « en amélioration continue » (critère 2)', () => {
     show()
-    const analyse = screen.getByRole('button', { name: 'Analyse' }).closest('li')!
-    expect(analyse).toHaveClass('carto-cap-card-empty')
-    expect(analyse).toHaveTextContent('en amélioration continue')
-    expect(screen.getByRole('button', { name: 'Mesure' }).closest('li')).not.toHaveClass('carto-cap-card-empty')
+    const assortiment = screen.getByRole('button', { name: 'Assortiment' }).closest('li')!
+    expect(assortiment).toHaveClass('carto-cap-card-empty')
+    expect(assortiment).toHaveTextContent('en amélioration continue')
+    expect(screen.getByRole('button', { name: 'Mise en rayon' }).closest('li')).not.toHaveClass('carto-cap-card-empty')
   })
 
   it('le texte réglé remplace le texte par défaut ; vide, le défaut revient (critère 3)', () => {
     const { unmount } = show(presentation(STEPS, { texte_sans_etiquette: 'À couvrir' }))
-    expect(screen.getByRole('button', { name: 'Analyse' }).closest('li')).toHaveTextContent('À couvrir')
+    expect(screen.getByRole('button', { name: 'Assortiment' }).closest('li')).toHaveTextContent('À couvrir')
     unmount()
     show(presentation(STEPS, { texte_sans_etiquette: '  ' }))
-    expect(screen.getByRole('button', { name: 'Analyse' }).closest('li')).toHaveTextContent('en amélioration continue')
+    expect(screen.getByRole('button', { name: 'Assortiment' }).closest('li')).toHaveTextContent('en amélioration continue')
   })
 
   it('une étape sans sous-capacité : colonne avec « Aucun élément »', () => {
@@ -114,17 +114,17 @@ describe('Objets reliés en carte de capacités (ticket 92014f4f)', () => {
   it('un clic sur une carte puis sur une étiquette : la documentation s’affiche sous le bloc (critère 5)', async () => {
     show()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Mesure' }))
-    let doc = screen.getByRole('region', { name: /Mesure/ })
-    expect(await within(doc).findByTestId('markdown')).toHaveTextContent('Doc **Mesure**')
+    await user.click(screen.getByRole('button', { name: 'Mise en rayon' }))
+    let doc = screen.getByRole('region', { name: /Mise en rayon/ })
+    expect(await within(doc).findByTestId('markdown')).toHaveTextContent('Doc **Mise en rayon**')
     expect(within(doc).getByRole('link', { name: /Ouvrir la fiche/ })).toHaveAttribute('href', '/cartographie/objets/capacite/S1')
     await user.click(screen.getByRole('button', { name: 'Supporte : App B' }))
     doc = screen.getByRole('region', { name: /App B/ })
     expect(await within(doc).findByTestId('markdown')).toHaveTextContent('Doc de B')
-    await user.click(screen.getByRole('button', { name: 'Collecte' }))
-    expect(screen.getByRole('region', { name: /Collecte/ })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Collecte' }))
-    expect(screen.queryByRole('region', { name: /Collecte/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Caisse' }))
+    expect(screen.getByRole('region', { name: /Caisse/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Caisse' }))
+    expect(screen.queryByRole('region', { name: /Caisse/ })).not.toBeInTheDocument()
   })
 
   it('réglage : « Carte de capacités », étiquettes et texte d’une carte sans étiquette', async () => {
@@ -173,8 +173,8 @@ function rated(key: string, valeur: string | null): CartoTreeTag {
 }
 
 const RATED = [
-  node('E1', 'Conception', [node('S1', 'Mesure', [], [rated('A', 'Gold'), rated('B', 'Bronze')]), node('S2', 'Analyse', [], [])]),
-  node('E2', 'Collecte', [node('S3', 'Retour', [], [rated('C', 'Silver'), rated('D', null)])]),
+  node('E1', 'Catalogue', [node('S1', 'Mise en rayon', [], [rated('A', 'Gold'), rated('B', 'Bronze')]), node('S2', 'Assortiment', [], [])]),
+  node('E2', 'Caisse', [node('S3', 'Remboursement', [], [rated('C', 'Silver'), rated('D', null)])]),
 ]
 
 const COLORS = [{ propriete: 'criticite', titre: 'Criticité', valeurs: ['Gold', 'Silver', 'Bronze'] }]
@@ -218,7 +218,7 @@ describe('Couleur des étiquettes selon une propriété (ticket 91a0bb9c)', () =
 
   it('plus de valeurs que de couleurs : les suivantes en neutre, et la légende le dit', async () => {
     const values = ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8']
-    const many = [node('E1', 'Conception', [node('S1', 'Mesure', [], values.map((v, i) => rated(`K${i}`, v)))])]
+    const many = [node('E1', 'Catalogue', [node('S1', 'Mise en rayon', [], values.map((v, i) => rated(`K${i}`, v)))])]
     show(presentation(many, { tree_label_colors: [{ propriete: 'p', titre: 'Niveau', valeurs: values }] }))
     await userEvent.setup().click(screen.getByRole('button', { name: 'Montrer les 4 autres « Supporte »' }))
     expect(screen.getByRole('button', { name: /App K5/ })).toHaveStyle({ background: TAG_PALETTE[5].background })

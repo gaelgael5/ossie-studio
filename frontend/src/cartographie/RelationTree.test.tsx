@@ -22,15 +22,15 @@ function node(key: string, name: string, enfants: CartoTreeNode[] = [], deja_pre
 }
 
 const TREE = [
-  node('E1', 'Conception', [node('S1', 'Mesure'), node('S2', 'Analyse'), node('S3', 'Pilotage')]),
-  node('E2', 'Collecte', [node('S4', 'Retour', [node('E2', 'Collecte', [], true)])]),
+  node('E1', 'Catalogue', [node('S1', 'Mise en rayon'), node('S2', 'Assortiment'), node('S3', 'Photos')]),
+  node('E2', 'Caisse', [node('S4', 'Remboursement', [node('E2', 'Caisse', [], true)])]),
 ]
 
 function presentation(noeuds: CartoTreeNode[] = TREE, tronque = false): CartoObjectPresentation {
   return { format: 'arbre', relation: 'compose', sens: 'sortantes', relation_title: 'Compose', titre: 'Décomposition', arbre: { noeuds, tronque } }
 }
 
-const DETAIL = { key: 'OOH', name: 'Hors domicile', ref: 'chaine/OOH', documentation: 'La chaîne', relations: { outgoing: [], incoming: [] } } as unknown as CartoObjectDetail
+const DETAIL = { key: 'VEL', name: 'Vente en ligne', ref: 'chaine/VEL', documentation: 'La chaîne', relations: { outgoing: [], incoming: [] } } as unknown as CartoObjectDetail
 
 function show(p: CartoObjectPresentation = presentation()) {
   return render(
@@ -47,19 +47,19 @@ describe('Objets reliés en arbre (ticket 1b8195c5)', () => {
     show()
     expect(screen.getByRole('tree', { name: 'Arbre des objets reliés par Compose' })).toBeInTheDocument()
     expect(screen.getAllByRole('heading')[0]).toHaveTextContent('Décomposition · 2')
-    expect(labels()).toEqual(['Hors domicile', 'Conception', 'Collecte'])
-    const conception = screen.getAllByRole('treeitem')[1]
-    expect(conception).toHaveAttribute('aria-expanded', 'false')
-    expect(conception).toHaveTextContent('(3)')
+    expect(labels()).toEqual(['Vente en ligne', 'Catalogue', 'Caisse'])
+    const catalogue = screen.getAllByRole('treeitem')[1]
+    expect(catalogue).toHaveAttribute('aria-expanded', 'false')
+    expect(catalogue).toHaveTextContent('(3)')
   })
 
   it('« Tout déplier » montre tous les niveaux, « Tout replier » ne laisse que le premier (critère 2)', async () => {
     show()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Tout déplier' }))
-    expect(labels()).toEqual(['Hors domicile', 'Conception', 'Mesure', 'Analyse', 'Pilotage', 'Collecte', 'Retour', 'Collecte'])
+    expect(labels()).toEqual(['Vente en ligne', 'Catalogue', 'Mise en rayon', 'Assortiment', 'Photos', 'Caisse', 'Remboursement', 'Caisse'])
     await user.click(screen.getByRole('button', { name: 'Tout replier' }))
-    expect(labels()).toEqual(['Hors domicile', 'Conception', 'Collecte'])
+    expect(labels()).toEqual(['Vente en ligne', 'Catalogue', 'Caisse'])
   })
 
   it('un objet déjà présent plus haut : marqué, non dépliable (critère 4)', async () => {
@@ -72,7 +72,7 @@ describe('Objets reliés en arbre (ticket 1b8195c5)', () => {
   })
 
   it('profondeur 1 : aucun nœud dépliable (critère 3)', () => {
-    show(presentation([node('E1', 'Conception'), node('E2', 'Collecte')]))
+    show(presentation([node('E1', 'Catalogue'), node('E2', 'Caisse')]))
     const [, ...level1] = screen.getAllByRole('treeitem')
     expect(level1.every((i) => !i.hasAttribute('aria-expanded'))).toBe(true)
   })
@@ -81,9 +81,9 @@ describe('Objets reliés en arbre (ticket 1b8195c5)', () => {
     show()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Tout déplier' }))
-    await user.click(screen.getByText('Analyse'))
-    const doc = screen.getByRole('region', { name: /Analyse/ })
-    expect(await within(doc).findByTestId('markdown')).toHaveTextContent('Doc **Analyse**')
+    await user.click(screen.getByText('Assortiment'))
+    const doc = screen.getByRole('region', { name: /Assortiment/ })
+    expect(await within(doc).findByTestId('markdown')).toHaveTextContent('Doc **Assortiment**')
     expect(within(doc).getByRole('link', { name: /Ouvrir la fiche/ })).toHaveAttribute('href', '/cartographie/objets/etape/S2')
   })
 
@@ -93,18 +93,18 @@ describe('Objets reliés en arbre (ticket 1b8195c5)', () => {
     const [root] = screen.getAllByRole('treeitem')
     root.focus()
     await user.keyboard('{ArrowDown}')
-    const conception = screen.getAllByRole('treeitem')[1]
-    expect(conception).toHaveFocus()
+    const catalogue = screen.getAllByRole('treeitem')[1]
+    expect(catalogue).toHaveFocus()
     await user.keyboard('{ArrowRight}')
-    expect(conception).toHaveAttribute('aria-expanded', 'true')
+    expect(catalogue).toHaveAttribute('aria-expanded', 'true')
     await user.keyboard('{ArrowRight}')
     expect(screen.getAllByRole('treeitem')[2]).toHaveFocus()
     await user.keyboard('{Enter}')
-    expect(screen.getByRole('region', { name: /Mesure/ })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: /Mise en rayon/ })).toBeInTheDocument()
     await user.keyboard('{ArrowLeft}')
-    expect(conception).toHaveFocus()
+    expect(catalogue).toHaveFocus()
     await user.keyboard('{ArrowLeft}')
-    expect(conception).toHaveAttribute('aria-expanded', 'false')
+    expect(catalogue).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('arbre tronqué : la fiche l’indique', () => {
@@ -119,24 +119,24 @@ describe('Étiquettes d’une deuxième et d’une troisième relation (ticket 1
   const APPS = 'ABCDEFG'.split('').map((c) => app(`A${c}`, `Appli ${c}`))
   const labelled = (): CartoObjectPresentation => {
     const p = presentation([
-      { ...node('E1', 'Conception'), etiquettes: [APPS, [app('X1', 'Équipe X')]] },
-      { ...node('E2', 'Collecte'), etiquettes: [[], []] },
+      { ...node('E1', 'Catalogue'), etiquettes: [APPS, [app('X1', 'Équipe X')]] },
+      { ...node('E2', 'Caisse'), etiquettes: [[], []] },
     ])
     return { ...p, etiquettes: [{ relation: 'supporte', sens: 'entrantes' }, { relation: 'pilote', sens: 'entrantes' }], tree_label_titles: ['Supporte', 'Pilote'] }
   }
 
   it('sur chaque nœud, la deuxième relation puis la troisième, distinguables ; 4 puis « +3 » (critères 1 à 3)', async () => {
     show(labelled())
-    const conception = screen.getAllByRole('treeitem')[1]
-    const tags = within(conception).getAllByRole('button').map((b) => b.getAttribute('aria-label'))
+    const catalogue = screen.getAllByRole('treeitem')[1]
+    const tags = within(catalogue).getAllByRole('button').map((b) => b.getAttribute('aria-label'))
     expect(tags).toEqual([
       'Supporte : Appli A', 'Supporte : Appli B', 'Supporte : Appli C', 'Supporte : Appli D',
       'Montrer les 3 autres « Supporte »', 'Pilote : Équipe X',
     ])
-    expect(within(conception).getByRole('button', { name: 'Pilote : Équipe X' })).toHaveAttribute('title', 'Pilote')
+    expect(within(catalogue).getByRole('button', { name: 'Pilote : Équipe X' })).toHaveAttribute('title', 'Pilote')
     const user = userEvent.setup()
-    await user.click(within(conception).getByRole('button', { name: 'Montrer les 3 autres « Supporte »' }))
-    expect(within(conception).getAllByRole('button', { name: /^Supporte :/ })).toHaveLength(7)
+    await user.click(within(catalogue).getByRole('button', { name: 'Montrer les 3 autres « Supporte »' }))
+    expect(within(catalogue).getAllByRole('button', { name: /^Supporte :/ })).toHaveLength(7)
     // Sans objet relié, rien n'est montré.
     expect(within(screen.getAllByRole('treeitem')[2]).queryAllByRole('button')).toHaveLength(0)
   })
