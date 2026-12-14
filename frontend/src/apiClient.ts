@@ -2436,6 +2436,8 @@ export interface CartoTypeDetail {
   definition?: string
   /** Verrous du type (ticket 77515264). */
   verrous?: CartoTypeLocks
+  /** Sortes de lien permises aux objets du type (ticket 0318d40d) ; aucune par défaut. */
+  liens_permis?: CartoAllowedLinks
   /** Identifiant généré (ticket 7734ac1c) : la règle, active ou non (une règle désactivée garde sa formule). */
   identifiant?: CartoKeyRule
   /** Ce qui ne va pas dans une formule écrite à la main (fichier d'extension). */
@@ -2454,6 +2456,59 @@ export interface CartoKeyPreview {
   key_valid: boolean
   preview_number: string
   error: { code: string; detail: string; message: string } | null
+}
+
+/** Les sortes de lien qu'un objet du type peut porter (ticket 0318d40d) : une case par
+ *  sorte, réglée dans l'onglet « Relations » du type. */
+export interface CartoAllowedLinks {
+  contrat: boolean
+  dataset: boolean
+  documentation: boolean
+}
+
+/** Un lien d'un objet vers un contrat : la forme de l'ancienne propriété `contrats` des flux. */
+export interface CartoContractLink {
+  contrat: string
+  operation?: string
+  schema?: string
+  version?: string
+  fichier?: string
+}
+
+/** Un lien d'un objet vers un dataset d'un domaine de données. */
+export interface CartoDatasetLink {
+  domaine: string
+  dataset: string
+}
+
+/** Un lien d'un objet vers une page de l'espace Documentation (son identité). */
+export interface CartoDocumentLink {
+  document: string
+}
+
+/** Les liens d'un objet, rangés hors de son fichier (ticket 0318d40d). Chaque entrée lue
+ *  porte `broken` : le code du signalement, vide si la cible existe. */
+export interface CartoObjectLinks {
+  allowed: CartoAllowedLinks
+  contrats: (CartoContractLink & { broken: string })[]
+  datasets: (CartoDatasetLink & { broken: string })[]
+  documentation: (CartoDocumentLink & { title: string; broken: string })[]
+}
+
+/** Ce qu'on écrit : chaque liste entière. */
+export interface CartoObjectLinksBody {
+  contrats: CartoContractLink[]
+  datasets: CartoDatasetLink[]
+  documentation: CartoDocumentLink[]
+}
+
+/** Un objet de la cartographie qui cite un dataset ou une page (ticket 0318d40d). */
+export interface CartoCitingObject {
+  ref: CartoRef
+  type: string
+  type_title: string
+  key: string
+  name: string
 }
 
 /** Verrous d'un type de la cartographie (ticket 77515264). */
@@ -7272,6 +7327,11 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/verrous`,
       { method: 'PUT', body: JSON.stringify(locks) },
     ),
+  saveCartoAllowedLinks: (spaceId: string, branchId: string, slug: string, allowed: CartoAllowedLinks) =>
+    apiFetch<{ liens_permis: CartoAllowedLinks; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/liens-permis`,
+      { method: 'PUT', body: JSON.stringify(allowed) },
+    ),
   saveCartoTypeDefinition: (spaceId: string, branchId: string, slug: string, definition: string) =>
     apiFetch<{ definition: string; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/definition`,
@@ -7393,6 +7453,24 @@ export const api = {
     apiFetch<CartoObjectTags & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/tags`,
       { method: 'PUT', body: JSON.stringify({ tags }) },
+    ),
+  // Ticket 0318d40d : liens d'un objet vers un contrat, un dataset ou une page de
+  // documentation, rangés hors de son fichier (permis sur un objet verrouillé).
+  getCartoObjectLinks: (spaceId: string, branchId: string, ref: CartoRef) =>
+    apiFetch<CartoObjectLinks>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/liens`),
+  saveCartoObjectLinks: (spaceId: string, branchId: string, ref: CartoRef, body: CartoObjectLinksBody) =>
+    apiFetch<CartoObjectLinks & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/liens`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  /** Les objets qui citent un dataset du domaine, chacun avec les datasets cités. */
+  getCartoObjectsCitingDomain: (spaceId: string, branchId: string, domain: string) =>
+    apiFetch<{ objects: (CartoCitingObject & { datasets: string[] })[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/liens/citations/domaines/${encodeURIComponent(domain)}`,
+    ),
+  getCartoObjectsCitingDocument: (spaceId: string, branchId: string, id: string) =>
+    apiFetch<{ objects: CartoCitingObject[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/liens/citations/documents/${documentationIdPath(id)}`,
     ),
   /** Suppression en masse (ticket b37d0fbe) : ce qui peut partir part, en un seul
    * enregistrement ; le reste est rendu avec sa raison et ce qui le retient. */

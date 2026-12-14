@@ -571,8 +571,12 @@ async def test_api_citations_d_un_dataset_et_d_une_page(space: ApiSpace) -> None
         json={"datasets": [ORDERS], "documentation": [GUIDE]},
     )
     assert saved.status_code == 200, saved.text
-    by_dataset = await space.client.get(_carto(space, "/liens/citations/datasets/ventes/Order"))
-    assert [o["ref"] for o in by_dataset.json()["objects"]] == ["application/APP-BOUTIQUE"]
+    by_domain = await space.client.get(_carto(space, "/liens/citations/domaines/ventes"))
+    assert [(o["ref"], o["datasets"]) for o in by_domain.json()["objects"]] == [
+        ("application/APP-BOUTIQUE", ["Order"])
+    ]
+    other = await space.client.get(_carto(space, "/liens/citations/domaines/achats"))
+    assert other.json()["objects"] == []
     by_page = await space.client.get(_carto(space, "/liens/citations/documents/architecture/guide"))
     assert [(o["ref"], o["name"]) for o in by_page.json()["objects"]] == [
         ("application/APP-BOUTIQUE", "Boutique")

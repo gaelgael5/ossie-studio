@@ -69,6 +69,7 @@ import { useCompanionSelection } from '../companion/CompanionProvider'
 import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
 import { THEMES_QUERY, THEME_PARAM, themePath } from '../themes/paths'
 import { ImportedLine } from './ImportedBadge'
+import { ObjectLinksSection } from './ObjectLinks'
 import { ObjectTagsSection } from './ObjectTagsSection'
 import { ObjectLockButton, lockHint } from './ObjectLock'
 
@@ -859,6 +860,9 @@ function ObjectEditor({
           <>
           {/* Tags gouvernés (ticket 77a27410) : posés hors du mode édition, comme sur un contrat. */}
           {detail ? <ObjectTagsSection spaceId={spaceId} branchId={branchId} objectRef={detail.ref} readOnly={readOnly} lockedHint={lockedHint} /> : null}
+          {/* Liens vers un contrat, un dataset ou une page (ticket 0318d40d) : rangés hors du
+              fichier de l'objet, donc modifiables même verrouillé (pas de `lockedHint`). */}
+          {detail ? <ObjectLinksSection spaceId={spaceId} branchId={branchId} objectRef={detail.ref} readOnly={readOnly} locked={lockedHint !== null} /> : null}
           {detail && pickedRelation ? (
             (() => {
               const side = [...detail.relations.outgoing, ...detail.relations.incoming].find((r) => r.ref === pickedRelation)

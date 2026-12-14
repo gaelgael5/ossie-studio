@@ -99,8 +99,8 @@ async def save_object_links(
     return {**saved, "revision": revision}
 
 
-@router.get("/liens/citations/datasets/{domaine}/{dataset}")
-async def get_objects_citing_dataset(
+@router.get("/liens/citations/domaines/{domaine}")
+async def get_objects_citing_domain_datasets(
     conn: ConnDep,
     crypto: CryptoDep,
     user: CartographieRead,
@@ -108,11 +108,11 @@ async def get_objects_citing_dataset(
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     domaine: str,
-    dataset: str,
 ) -> dict[str, Any]:
-    """Les objets de la cartographie qui citent ce dataset, pour la page du dataset."""
+    """Les objets de la cartographie qui citent un dataset du domaine, chacun avec les
+    datasets cités (`datasets`) : la page du domaine les range sous chaque dataset."""
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
-    return await _citing(target, lambda root: file_citing_objects(root, dataset=(domaine, dataset)))
+    return await _citing(target, lambda root: file_citing_objects(root, domain=domaine))
 
 
 @router.get("/liens/citations/documents/{doc_id:path}")

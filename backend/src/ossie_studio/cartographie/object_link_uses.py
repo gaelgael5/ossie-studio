@@ -38,14 +38,22 @@ def _cites_document(links: ObjectLinks, doc_id: str) -> bool:
     return any(i.get(DOCUMENT_ID) == doc_id for i in links.documents)
 
 
+def _datasets_of(links: ObjectLinks, domain: str) -> list[str]:
+    names = (i.get(DATASET_NAME) for i in links.datasets if i.get(DATASET_DOMAIN) == domain)
+    return sorted({n for n in names if isinstance(n, str)})
+
+
 def citing_objects(
     space: Cartographie,
     *,
     dataset: tuple[str, str] | None = None,
+    domain: str | None = None,
     document: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Les objets dont un lien cite `dataset` (domaine, dataset) ou `document`, triés par
-    désignation : `{ref, type, type_title, key, name}`."""
+    """Les objets dont un lien cite `dataset` (domaine, dataset), un dataset quelconque de
+    `domain`, ou `document`, triés par désignation : `{ref, type, type_title, key, name}`,
+    et pour `domain` les datasets cités (`datasets`). Par domaine, la page d'un domaine
+    retrouve les objets de tous ses datasets en une seule lecture, comme les définitions."""
     out: list[dict[str, Any]] = []
     for ref, links in sorted(space.object_links.items()):
         found = space.objects.get(ref)
@@ -53,19 +61,23 @@ def citing_objects(
             continue
         if dataset is not None and not _cites_dataset(links, *dataset):
             continue
+        cited = _datasets_of(links, domain) if domain is not None else []
+        if domain is not None and not cited:
+            continue
         if document is not None and not _cites_document(links, document):
             continue
         obj = found[1]
         ctype = space.types.get(obj.type)
-        out.append(
-            {
-                "ref": ref,
-                "type": obj.type,
-                "type_title": ctype.title if ctype is not None else obj.type,
-                "key": obj.key,
-                "name": obj.name,
-            }
-        )
+        row: dict[str, Any] = {
+            "ref": ref,
+            "type": obj.type,
+            "type_title": ctype.title if ctype is not None else obj.type,
+            "key": obj.key,
+            "name": obj.name,
+        }
+        if domain is not None:
+            row["datasets"] = cited
+        out.append(row)
     return out
 
 
@@ -73,11 +85,12 @@ def file_citing_objects(
     root: Path,
     *,
     dataset: tuple[str, str] | None = None,
+    domain: str | None = None,
     document: str | None = None,
     cat: Catalog | None = None,
 ) -> list[dict[str, Any]]:
     space = read_cartographie(root, cat or catalog())
-    return citing_objects(space, dataset=dataset, document=document)
+    return citing_objects(space, dataset=dataset, domain=domain, document=document)
 
 
 @dataclass(frozen=True)

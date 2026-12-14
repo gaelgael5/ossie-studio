@@ -467,7 +467,7 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
 
   it('liste les flux qui citent le contrat ; une référence cassée est signalée (ticket 38b57b11)', async () => {
     setup({ at: '/contrats/CTR-COMMANDES' })
-    const flows = await screen.findByRole('region', { name: 'Flux qui l’utilisent' })
+    const flows = await screen.findByRole('region', { name: 'Objets de la cartographie qui l’utilisent' })
     expect(within(flows).getByRole('link', { name: 'Envoie la commande' })).toHaveAttribute(
       'href',
       '/cartographie/objets/flux/REL-ENVOIE',
@@ -477,7 +477,7 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
 
   it('un contrat de fichiers : chaque flux nomme le fichier cité ; un fichier disparu est signalé (ticket 9d0054a7)', async () => {
     setup({ at: '/contrats/CTR-FICHIERS' })
-    const flows = await screen.findByRole('region', { name: 'Flux qui l’utilisent' })
+    const flows = await screen.findByRole('region', { name: 'Objets de la cartographie qui l’utilisent' })
     const transporte = within(flows).getByRole('link', { name: 'Transporte le fichier' }).closest('li') as HTMLElement
     expect(within(transporte).getByText('FICHIER_B')).toBeInTheDocument()
     expect(within(flows).getByText(/le fichier « fichier-z » n’existe dans aucune version du contrat/)).toBeInTheDocument()

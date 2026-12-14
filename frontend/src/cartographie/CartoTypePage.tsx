@@ -21,6 +21,7 @@ import { UnsavedProvider, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsa
 import { ImportsTab } from '../imports/ImportsTab'
 import { RelationLabels } from './RelationLabels'
 import { TypeDefinition } from './TypeDefinition'
+import { NO_ALLOWED_LINKS, TypeAllowedLinks } from './TypeAllowedLinks'
 import { TypeLocks } from './TypeLocks'
 import { NO_KEY_RULE, TypeKeyRule, sameKeyRule } from './TypeKeyRule'
 import { TypePresentations } from './TypePresentations'
@@ -930,6 +931,16 @@ function TypeEditor({
             name,
             title: typeof (schema as { title?: unknown }).title === 'string' ? (schema as { title: string }).title : name,
           }))}
+          readOnly={readOnly}
+        />
+      ) : null}
+      {tab === 'relations' ? (
+        // Tous les types, d'objet comme de relation (ticket 0318d40d).
+        <TypeAllowedLinks
+          spaceId={spaceId}
+          branchId={branchId}
+          slug={detail.slug}
+          saved={detail.liens_permis ?? NO_ALLOWED_LINKS}
           readOnly={readOnly}
         />
       ) : null}

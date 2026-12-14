@@ -17,6 +17,7 @@ import { useDocumentationRefresh } from './dialogs'
 import { DOCUMENTATION_QUERY, DOC_PARAM } from './paths'
 import { ancestorsOf, directoryTitle } from './tree'
 import { isVirtualId } from './virtual'
+import { CitingDocumentObjects } from '../cartographie/ObjectLinks'
 
 // Le document ouvert, à droite de l'arborescence (ticket ecd59686). Un document local se
 // lit et se rédige avec l'éditeur visuel des descriptions (BlockNote, Mermaid compris) ;
@@ -218,6 +219,8 @@ export function DocumentPane({
           ))}
         </ul>
       ) : null}
+      {/* Les objets de la cartographie liés à ce document (ticket 0318d40d). */}
+      {isVirtualId(document.id) ? null : <CitingDocumentObjects spaceId={spaceId} branchId={branchId} document={document.id} />}
       <ErrorList
         messages={[detail.error, save.error, refreshCopy.error].flatMap((error) => (error ? errorMessages(t, error) : []))}
       />
