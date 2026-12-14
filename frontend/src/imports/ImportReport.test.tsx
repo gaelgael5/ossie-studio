@@ -14,7 +14,7 @@ it('clé invalide et valeur refusée : expliquées, avec la valeur en cause', ()
         lines: 2,
         errors: 2,
         error_details: [
-          { where: 'ligne 3', code: 'object_key_invalid', message: 'smo', path: null, expected: null, field: '' },
+          { where: 'ligne 3', code: 'object_key_invalid', message: 'fch', path: null, expected: null, field: '' },
           {
             where: 'ligne 15',
             code: 'property_invalid',
@@ -28,7 +28,7 @@ it('clé invalide et valeur refusée : expliquées, avec la valeur en cause', ()
     />,
   )
   expect(screen.getByText(/ligne 3/).closest('li')).toHaveTextContent(
-    'ligne 3 — clé invalide : majuscules, chiffres et tirets simples (ex. SMO, APP-01) : smo',
+    'ligne 3 — clé invalide : majuscules, chiffres et tirets simples (ex. FCH, APP-01) : fch',
   )
   expect(screen.getByText(/ligne 15/).closest('li')).toHaveTextContent(
     "ligne 15 — valeur refusée par le type de la propriété (application_phare) : 'true' is not of type 'boolean'",

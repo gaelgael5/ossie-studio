@@ -11,10 +11,10 @@ describe('lignes de problème de la cartographie', () => {
     const line = objectProblemLine(i18n.t, {
       code: 'flow_operation_unknown',
       field: 'contrats',
-      detail: 'CTR-PUSH-MPR · POST /mpr',
+      detail: 'CTR-PUSH-ORD · POST /orders',
     })
     expect(line).toBe(
-      'Propriété « contrats » : l’opération « CTR-PUSH-MPR · POST /mpr » n’existe dans aucune version du contrat : choisissez-en une autre ou retirez la référence',
+      'Propriété « contrats » : l’opération « CTR-PUSH-ORD · POST /orders » n’existe dans aucune version du contrat : choisissez-en une autre ou retirez la référence',
     )
     expect(line).not.toMatch(/flow_operation_unknown|Fichier du type/)
   })

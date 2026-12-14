@@ -91,14 +91,14 @@ describe('Panneau des relations : filtres', () => {
 })
 
 describe('Panneau des relations : regroupement et objets cochés (Gael, 13/12/2026)', () => {
-  // Deux flux vers Anomaly Manager, un vers Data platform : deux lignes.
+  // Deux flux vers Alert Manager, un vers Data hub : deux lignes.
   const many = {
     ...DETAIL,
     relations: {
       outgoing: [
-        { ...side('MPR-1', 'flux', 'Flux', 'Anomaly Manager'), name: 'pousse les anomalies', documentation: 'Envoi **quotidien**' },
-        side('MPR-2', 'flux', 'Flux', 'Anomaly Manager'),
-        side('MPR-3', 'flux', 'Flux', 'Data platform'),
+        { ...side('ORD-1', 'flux', 'Flux', 'Alert Manager'), name: 'pousse les anomalies', documentation: 'Envoi **quotidien**' },
+        side('ORD-2', 'flux', 'Flux', 'Alert Manager'),
+        side('ORD-3', 'flux', 'Flux', 'Data hub'),
       ],
       incoming: [],
     },
@@ -108,24 +108,24 @@ describe('Panneau des relations : regroupement et objets cochés (Gael, 13/12/20
     const picks: string[] = []
     renderPanel(many, (ref) => picks.push(ref))
     const user = userEvent.setup()
-    expect(rows()).toEqual(['Flux Anomaly Manager', 'Flux Data platform'])
-    const group = screen.getByRole('button', { name: 'Flux vers Anomaly Manager : 2 relations' })
+    expect(rows()).toEqual(['Flux Alert Manager', 'Flux Data hub'])
+    const group = screen.getByRole('button', { name: 'Flux vers Alert Manager : 2 relations' })
     expect(group).toHaveAttribute('aria-expanded', 'false')
     await user.click(group)
     expect(group).toHaveAttribute('aria-expanded', 'true')
     const element = screen.getByRole('button', { name: 'Voir la description de la relation vers pousse les anomalies' })
-    expect(screen.getByRole('button', { name: 'Voir la description de la relation vers MPR-2' })).toBeInTheDocument()
-    expect(screen.queryByTestId('carto-rel-doc-flux/MPR-1')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Voir la description de la relation vers ORD-2' })).toBeInTheDocument()
+    expect(screen.queryByTestId('carto-rel-doc-flux/ORD-1')).toBeNull()
     await user.click(element)
     // La description de la relation (et non « Pas de description. ») ; la relation sans
     // description le dit.
-    const doc = screen.getByTestId('carto-rel-doc-flux/MPR-1')
+    const doc = screen.getByTestId('carto-rel-doc-flux/ORD-1')
     expect(within(doc).queryByText('Pas de description.')).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Voir la description de la relation vers MPR-2' }))
-    expect(within(screen.getByTestId('carto-rel-doc-flux/MPR-2')).getByText('Pas de description.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Voir la description de la relation vers ORD-2' }))
+    expect(within(screen.getByTestId('carto-rel-doc-flux/ORD-2')).getByText('Pas de description.')).toBeInTheDocument()
     // Le nom de la relation ouvre la règle ; la flèche › est là pour ouvrir sa fiche.
     await user.click(screen.getByRole('button', { name: 'Règle de la relation vers pousse les anomalies' }))
-    expect(picks).toEqual(['flux/MPR-1'])
+    expect(picks).toEqual(['flux/ORD-1'])
     expect(screen.getByRole('button', { name: 'Ouvrir la relation pousse les anomalies' })).toBeInTheDocument()
     // Les lignes sont dans la zone limitée à huit lignes visibles.
     expect(group.closest('.carto-relation-groups')).not.toBeNull()
@@ -140,10 +140,10 @@ describe('Panneau des relations : regroupement et objets cochés (Gael, 13/12/20
     await user.type(within(menu).getByRole('searchbox', { name: 'Filtrer les objets…' }), 'data')
     expect(within(menu).getAllByRole('checkbox')).toHaveLength(1)
     await user.click(within(menu).getByRole('checkbox'))
-    expect(rows()).toEqual(['Flux Data platform'])
+    expect(rows()).toEqual(['Flux Data hub'])
     expect(screen.getByRole('button', { name: 'Objets liés : 1 coché' })).toBeInTheDocument()
     await user.click(within(menu).getByRole('button', { name: 'Tout décocher (tout afficher)' }))
-    expect(rows()).toEqual(['Flux Anomaly Manager', 'Flux Data platform'])
+    expect(rows()).toEqual(['Flux Alert Manager', 'Flux Data hub'])
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('group', { name: 'Objets liés à afficher' })).toBeNull()
   })
