@@ -182,8 +182,8 @@ describe('Module choisi : lui et ses voisins directs (ticket 4896fcb6)', () => {
   // Ticket 15b74980 : un contrat par contrôleur, listés dans l'aperçu du module.
   it('aperçu : « Contrats reconstruits · n » liste les contrats des contrôleurs, chacun cliquable', async () => {
     const contracts = [
-      { path: 'api-pudocontroller.code.openapi.yaml', title: 'PudoController' },
-      { path: 'api-pudostatuscontroller.code.openapi.yaml', title: 'PudoStatusController' },
+      { path: 'api-orderscontroller.code.openapi.yaml', title: 'OrdersController' },
+      { path: 'api-ordersstatuscontroller.code.openapi.yaml', title: 'OrdersStatusController' },
     ]
     vi.stubGlobal(
       'fetch',
@@ -196,11 +196,11 @@ describe('Module choisi : lui et ses voisins directs (ticket 4896fcb6)', () => {
     )
     const list = await screen.findByRole('region', { name: 'Contrats reconstruits · 2' })
     expect(within(list).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'PudoController',
-      'PudoStatusController',
+      'OrdersController',
+      'OrdersStatusController',
     ])
-    await userEvent.setup().click(within(list).getByRole('button', { name: 'PudoStatusController' }))
-    expect(onOpenContract).toHaveBeenCalledWith('api-pudostatuscontroller.code.openapi.yaml')
+    await userEvent.setup().click(within(list).getByRole('button', { name: 'OrdersStatusController' }))
+    expect(onOpenContract).toHaveBeenCalledWith('api-ordersstatuscontroller.code.openapi.yaml')
   })
 
   it('aperçu d’un module sans contrat reconstruit : pas de liste', async () => {
