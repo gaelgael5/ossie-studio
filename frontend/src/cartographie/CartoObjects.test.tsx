@@ -417,6 +417,16 @@ describe('Cartographie — « Modifier l’objet » et « Modifier le type » (t
     expect(screen.getByRole('button', { name: 'Modifier l’objet' })).toBeInTheDocument()
   })
 
+  it('en lecture, le bloc Identité ne montre ni la clé ni le type ; en modification, les deux reviennent (ticket 4cf88d94)', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE')
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    expect(screen.queryByLabelText(/^Clé/)).toBeNull()
+    expect(screen.queryByLabelText(/^Type d’objet/)).toBeNull()
+    await startEditing()
+    expect(screen.getByLabelText(/^Clé/)).toHaveValue('APP-BOUTIQUE')
+    expect(screen.getByLabelText(/^Type d’objet/)).toHaveValue('Application')
+  })
+
   it('Enregistrer écrit l’objet et repasse en lecture', async () => {
     const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
@@ -715,7 +725,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!).documentation).toBe(markdown)
   })
 
-  it('relations en lecture seule : la ligne déplie, le nom ouvre le panneau de règle, › ouvre la relation (critère 8 ; ticket 12892431 ; Gael 13/12/2026)', async () => {
+  it('relations en lecture seule : le groupe déplie, la baguette ouvre le panneau de règle, la ligne ouvre la relation (critère 8 ; ticket 12892431 ; ticket 4cf88d94)', async () => {
     const calls = setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     const row = await screen.findByRole('button', { name: 'Accès vers Commande : 1 relation' })
     expect(within(row).getByText('écriture')).toBeInTheDocument()
@@ -735,23 +745,26 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const put = JSON.parse(calls.find((c) => c.method === 'PUT' && c.path.endsWith('/calculs'))!.body!)
     expect(put.computed).toEqual([{ property: 'acces', template: '"Read"', mode: 'chaque_enregistrement' }])
     await pickUser.click(within(panel).getByRole('button', { name: 'Fermer' }))
+    // Un clic n'importe où sur la ligne ouvre la relation.
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Ouvrir la relation Écrit la commande' }))
+    await user.click(screen.getByText('Écrit la commande', { selector: '.carto-relation-element-name' }))
     expect(await screen.findByRole('heading', { name: 'Fiche REL-ECRIT-COMMANDE' })).toBeInTheDocument()
   })
 
-  it('un clic sur une relation dépliée montre sa description, sans ouvrir la relation (ticket 710c0d8c ; Gael 13/12/2026)', async () => {
+  it('le survol d’une relation montre sa description, sans ouvrir la relation (ticket 710c0d8c ; ticket 4cf88d94)', async () => {
     setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Accès vers Commande : 1 relation' }))
-    const eye = screen.getByRole('button', { name: 'Voir la description de la relation vers Écrit la commande' })
-    expect(eye).toHaveAttribute('aria-expanded', 'false')
-    await user.click(eye)
+    const line = screen.getByRole('button', { name: 'Ouvrir la relation Écrit la commande' })
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    await user.hover(line)
     // La description de la relation, pas celle de l'objet lié (correction de Gael du 30/11).
-    expect(await screen.findByRole('textbox', { name: 'éditeur Description de Écrit la commande' })).toHaveValue('Flux **d’écriture**')
+    const tip = screen.getByRole('tooltip')
+    expect(line).toHaveAttribute('aria-describedby', tip.id)
+    expect(tip).toHaveTextContent('Écrit la commandeFlux **d’écriture**')
     expect(screen.queryByRole('heading', { name: 'Fiche REL-ECRIT-COMMANDE' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Cacher la description de la relation vers Écrit la commande' }))
-    expect(screen.queryByRole('textbox', { name: 'éditeur Description de Écrit la commande' })).not.toBeInTheDocument()
+    await user.unhover(line)
+    expect(screen.queryByRole('tooltip')).toBeNull()
   })
 
   it('un diagramme par type de relation : clic sur une boîte ou une flèche, double-clic ouvre la fiche (ticket 7f35a574)', async () => {

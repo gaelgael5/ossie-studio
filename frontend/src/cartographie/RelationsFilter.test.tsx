@@ -1,10 +1,10 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import '../i18n'
 import type { CartoCatalog, CartoObjectDetail, CartoRelationSide } from '../apiClient'
-import { RelationsSection } from './CartoObjectPage'
+import { RelationsSection, withoutObjectName } from './CartoObjectPage'
 
 // Ticket 14847b11 : filtre texte et filtre par type dans le panneau des relations.
 
@@ -32,9 +32,14 @@ const DETAIL = {
   },
 } as unknown as CartoObjectDetail
 
+function Location() {
+  return <span data-testid="location">{useLocation().pathname}</span>
+}
+
 function renderPanel(detail: CartoObjectDetail = DETAIL, onPick: (ref: string) => void = () => {}) {
   render(
     <MemoryRouter>
+      <Location />
       <RelationsSection catalog={{ types: [] } as unknown as CartoCatalog} detail={detail} onRelate={null} picked={null} onPick={onPick} />
     </MemoryRouter>,
   )
@@ -104,7 +109,7 @@ describe('Panneau des relations : regroupement et objets cochés (Gael, 13/12/20
     },
   } as unknown as CartoObjectDetail
 
-  it('une ligne par type et objet lié ; un clic la déplie ; un clic sur une relation montre sa description', async () => {
+  it('une ligne par type et objet lié ; un clic la déplie ; ni clé ni description dépliée sous les relations (ticket 4cf88d94)', async () => {
     const picks: string[] = []
     renderPanel(many, (ref) => picks.push(ref))
     const user = userEvent.setup()
@@ -113,22 +118,45 @@ describe('Panneau des relations : regroupement et objets cochés (Gael, 13/12/20
     expect(group).toHaveAttribute('aria-expanded', 'false')
     await user.click(group)
     expect(group).toHaveAttribute('aria-expanded', 'true')
-    const element = screen.getByRole('button', { name: 'Voir la description de la relation vers signale les ruptures' })
-    expect(screen.getByRole('button', { name: 'Voir la description de la relation vers STK-2' })).toBeInTheDocument()
-    expect(screen.queryByTestId('carto-rel-doc-flux/STK-1')).toBeNull()
-    await user.click(element)
-    // La description de la relation (et non « Pas de description. ») ; la relation sans
-    // description le dit.
-    const doc = screen.getByTestId('carto-rel-doc-flux/STK-1')
-    expect(within(doc).queryByText('Pas de description.')).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Voir la description de la relation vers STK-2' }))
-    expect(within(screen.getByTestId('carto-rel-doc-flux/STK-2')).getByText('Pas de description.')).toBeInTheDocument()
-    // Le nom de la relation ouvre la règle ; la flèche › est là pour ouvrir sa fiche.
+    // Aucune clé à l'écran : ni celle de l'objet lié, ni celle d'une relation. Une relation sans
+    // nom prend son type.
+    const panel = document.querySelector('.carto-relation-groups') as HTMLElement
+    expect(panel.textContent).not.toMatch(/STK-|GESTION/)
+    expect(screen.getByRole('button', { name: 'Ouvrir la relation signale les ruptures' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Ouvrir la relation Flux' })).toHaveLength(1)
+    // La baguette ouvre la règle, sans ouvrir la relation.
     await user.click(screen.getByRole('button', { name: 'Règle de la relation vers signale les ruptures' }))
     expect(picks).toEqual(['flux/STK-1'])
-    expect(screen.getByRole('button', { name: 'Ouvrir la relation signale les ruptures' })).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/)
     // Les lignes sont dans la zone limitée à huit lignes visibles.
     expect(group.closest('.carto-relation-groups')).not.toBeNull()
+  })
+
+  it('toute la ligne d’une relation ouvre sa fiche, au clic comme avec Entrée (ticket 4cf88d94)', async () => {
+    renderPanel(many)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Flux vers Gestion des stocks : 2 relations' }))
+    await user.click(screen.getByText('signale les ruptures', { selector: '.carto-relation-element-name' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('/cartographie/objets/flux/STK-1')
+    screen.getByRole('button', { name: 'Ouvrir la relation Flux' }).focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByTestId('location')).toHaveTextContent('/cartographie/objets/flux/STK-2')
+  })
+
+  it('au survol, la description et le nom complet de la relation ; « Pas de description. » sans description (ticket 4cf88d94)', async () => {
+    renderPanel(many)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Flux vers Gestion des stocks : 2 relations' }))
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    const line = screen.getByRole('button', { name: 'Ouvrir la relation signale les ruptures' })
+    await user.hover(line)
+    const tip = screen.getByRole('tooltip')
+    expect(line).toHaveAttribute('aria-describedby', tip.id)
+    expect(tip).toHaveTextContent('signale les rupturesRelevé **horaire**')
+    await user.unhover(line)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    await user.hover(screen.getByRole('button', { name: 'Ouvrir la relation Flux' }))
+    expect(screen.getByRole('tooltip')).toHaveTextContent('FluxPas de description.')
   })
 
   it('les objets liés se cochent dans une liste filtrable ; « Tout décocher » remontre tout', async () => {
@@ -146,5 +174,46 @@ describe('Panneau des relations : regroupement et objets cochés (Gael, 13/12/20
     expect(rows()).toEqual(['Flux Gestion des stocks', 'Flux Portail fournisseurs'])
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('group', { name: 'Objets liés à afficher' })).toBeNull()
+  })
+})
+
+describe('Nom d’une relation sans le nom de l’objet affiché (Gael, 14/12/2026, ticket 4cf88d94)', () => {
+  it('le début qui reprend le nom de l’objet est retiré, casse et espaces en trop ignorés, avec un séparateur', () => {
+    expect(withoutObjectName('Atelier reliure envoie le devis', 'Atelier reliure')).toBe('envoie le devis')
+    expect(withoutObjectName('  ATELIER   Reliure - envoie le devis', 'atelier reliure ')).toBe('envoie le devis')
+    expect(withoutObjectName('Atelier reliure : envoie le devis', 'Atelier reliure')).toBe('envoie le devis')
+  })
+
+  it('le nom complet est gardé : nom identique, aucun séparateur, nom de l’objet ailleurs qu’en tête', () => {
+    expect(withoutObjectName('Atelier reliure', 'Atelier reliure')).toBe('Atelier reliure')
+    expect(withoutObjectName('Atelier reliure - ', 'Atelier reliure')).toBe('Atelier reliure - ')
+    expect(withoutObjectName('Atelier reliures envoie', 'Atelier reliure')).toBe('Atelier reliures envoie')
+    expect(withoutObjectName('Envoie à Atelier reliure', 'Atelier reliure')).toBe('Envoie à Atelier reliure')
+    expect(withoutObjectName('Atelier (reliure) envoie', 'Atelier (reliure)')).toBe('envoie')
+  })
+
+  it('dans le panneau, sortantes comme entrantes : le nom court à l’écran, le nom complet au survol ; le filtre trouve par la clé', async () => {
+    const shop = {
+      ...DETAIL,
+      name: 'Atelier reliure',
+      relations: {
+        outgoing: [{ ...side('LIV-77', 'flux', 'Flux', 'Imprimerie'), name: 'Atelier reliure envoie le devis' }],
+        incoming: [{ ...side('LIV-78', 'flux', 'Flux', 'Papeterie'), name: 'atelier reliure: reçoit le papier' }],
+      },
+    } as unknown as CartoObjectDetail
+    renderPanel(shop)
+    const user = userEvent.setup()
+    await user.type(screen.getByRole('searchbox', { name: 'Filtrer les relations…' }), 'liv-77')
+    expect(rows()).toEqual(['Flux Imprimerie'])
+    await user.click(screen.getByRole('button', { name: 'Flux vers Imprimerie : 1 relation' }))
+    const line = screen.getByRole('button', { name: 'Ouvrir la relation Atelier reliure envoie le devis' })
+    expect(line.querySelector('.carto-relation-element-name')).toHaveTextContent(/^envoie le devis$/)
+    await user.hover(line)
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Atelier reliure envoie le devis')
+    await user.clear(screen.getByRole('searchbox', { name: 'Filtrer les relations…' }))
+    await user.click(screen.getByRole('tab', { name: 'Entrantes · 1' }))
+    await user.click(screen.getByRole('button', { name: 'Flux vers Papeterie : 1 relation' }))
+    const incoming = screen.getByRole('button', { name: 'Ouvrir la relation atelier reliure: reçoit le papier' })
+    expect(incoming.querySelector('.carto-relation-element-name')).toHaveTextContent(/^reçoit le papier$/)
   })
 })

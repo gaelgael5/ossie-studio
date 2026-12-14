@@ -1,5 +1,6 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { objectProblemLine } from './problemLine'
@@ -691,6 +692,11 @@ function ObjectEditor({
               />
               {locked.has('nom') ? <span className="field-hint">{t('cartoComputedHint')}</span> : null}
             </div>
+            {/* En lecture, ni la clé ni le type (Gael, 14/12/2026, ticket 4cf88d94) : le badge
+                sous le titre et le fil d'Ariane les donnent déjà. Une création les garde, il
+                faut les saisir. */}
+            {isNew || !viewOnly ? (
+            <>
             <div className="form-grid">
               <div className="field">
                 <label className="field-label" htmlFor="carto-object-key">
@@ -757,6 +763,8 @@ function ObjectEditor({
                 ) : null}
               </div>
             </div>
+            </>
+            ) : null}
             <div className="field">
               <div className="row carto-doc-head">
                 <span className="field-label">{t('cartoDocumentation')}</span>
@@ -1251,6 +1259,22 @@ function relationLabel(r: CartoRelationSide, info: ArchimateTypeInfo | undefined
   return info?.verbs?.[direction] ?? ''
 }
 
+// Ce qui peut séparer le nom de l'objet de la suite du nom d'une relation.
+const NAME_SEPARATORS = '\\s\\-\u2013\u2014:·/|>,.;'
+
+/** Le nom d'une relation sans le nom de l'objet affiché en tête (Gael, 14/12/2026, ticket
+ *  4cf88d94 : sur sa propre fiche, le répéter n'apprend rien). Casse et espaces en trop
+ *  ignorés ; il faut un séparateur après, sinon un mot plus long serait coupé. Le nom complet
+ *  est gardé quand il ne resterait rien. */
+export function withoutObjectName(name: string, objectName: string): string {
+  const words = objectName.trim().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return name
+  const head = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+')
+  const match = new RegExp(`^\\s*${head}[${NAME_SEPARATORS}]+`, 'iu').exec(name)
+  const rest = match ? name.slice(match[0].length).trim() : ''
+  return rest || name
+}
+
 export function RelationsSection({
   catalog,
   detail,
@@ -1584,9 +1608,10 @@ function RelationGroup({
           <strong>{first.type_title}</strong>
           <div className="muted small">{relationLabel(first, info, direction)}</div>
         </div>
+        {/* Plus de clé sous l'objet lié (Gael, 14/12/2026, ticket 4cf88d94). Un objet lié
+            introuvable n'a pas d'autre nom que sa clé : elle reste alors son nom. */}
         <div>
           <strong className={first.other.exists ? '' : 'muted'}>{first.other.exists ? first.other.name : first.other.key}</strong>
-          <div className="mono muted small">{first.other.key}</div>
         </div>
         <span className="badge badge-muted" aria-hidden="true">
           {relations.length}
@@ -1598,7 +1623,14 @@ function RelationGroup({
       {open ? (
         <div className="stack carto-relation-elements">
           {relations.map((r) => (
-            <RelationElement key={r.ref} relation={r} from={from} picked={picked === r.ref} onPick={() => onPick(r.ref)} />
+            <RelationElement
+              key={r.ref}
+              relation={r}
+              fallback={relationLabel(r, info, direction) || r.type_title}
+              from={from}
+              picked={picked === r.ref}
+              onPick={() => onPick(r.ref)}
+            />
           ))}
         </div>
       ) : null}
@@ -1606,16 +1638,20 @@ function RelationGroup({
   )
 }
 
-/** Une relation d'un groupe déplié : un clic montre sa description (ticket 710c0d8c : celle
- *  de la relation, pas de l'objet lié) ; son nom ouvre à droite la règle de la relation
- *  (ticket 12892431) ; la flèche › ouvre sa fiche (Gael, 13/12/2026). */
+/** Une relation d'un groupe déplié. Toute la ligne ouvre sa fiche, au clic comme avec
+ *  Entrée (Gael, 14/12/2026, ticket 4cf88d94 : « rends toute la ligne sélectionnable ») ; sa
+ *  description et son nom complet passent au survol, la ligne ne se déplie plus. La règle de
+ *  la relation (ticket 12892431) garde un bouton à elle, puisque le nom n'en est plus un. */
 function RelationElement({
   relation,
+  fallback,
   from,
   picked,
   onPick,
 }: {
   relation: CartoRelationSide
+  /** Le libellé d'une relation sans nom : son verbe ou son type, jamais sa clé. */
+  fallback: string
   from: { ref: string; name: string }
   picked: boolean
   onPick: () => void
@@ -1623,68 +1659,95 @@ function RelationElement({
   const navigate = useNavigate()
   const origin = useOrigin()
   const { t } = useTranslation()
-  const [shown, setShown] = useState(false)
-  const label = relation.name && relation.name !== relation.key ? relation.name : relation.key
+  const named = relation.name && relation.name !== relation.key ? relation.name : ''
+  const fullName = named || fallback
+  const label = named ? withoutObjectName(named, from.name) : fallback
   const documentation = relation.documentation?.trim() ?? ''
   // La fiche de la relation garde d'où l'on vient : son retour y ramène.
   const open = () => navigate(withOrigin(cartoObjectPath(relation.ref), origin?.to), { state: { from } })
-  const toggle = () => setShown((v) => !v)
+  const tip = useHoverTip<HTMLDivElement>()
   return (
     <div className="carto-relation-element-item">
       <div
-        className={`carto-relation-element${picked ? ' selected' : ''}${shown ? ' open' : ''}`}
+        ref={tip.anchor}
+        className={`carto-relation-element${picked ? ' selected' : ''}`}
         role="button"
         tabIndex={0}
-        aria-expanded={shown}
-        aria-label={t(shown ? 'cartoRelDocHide' : 'cartoRelDocShow', { name: label })}
-        onClick={toggle}
+        aria-label={t('cartoRelOpen', { name: fullName })}
+        aria-describedby={tip.id}
+        onClick={open}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
+          if (e.key === 'Escape') tip.dismiss()
+          if (e.key === 'Enter') {
             e.preventDefault()
-            toggle()
+            open()
           }
         }}
+        {...tip.handlers}
       >
-        <div>
-          <button
-            type="button"
-            className="link-button link-strong carto-rel-pick"
-            aria-label={t('cartoRelRuleOpen', { name: label })}
-            onClick={(e) => {
-              e.stopPropagation()
-              onPick()
-            }}
-            onKeyDown={(e) => e.stopPropagation()}
-          >
-            {label}
-          </button>
-          <div className="mono muted small">{relation.key}</div>
-        </div>
-        <button
-          type="button"
-          className="btn btn-sm btn-icon"
-          aria-label={t('cartoRelOpen', { name: label })}
-          title={t('cartoRelOpen', { name: label })}
+        <strong className="carto-relation-element-name">{label}</strong>
+        <IconButton
+          icon="wand"
+          className="btn-sm"
+          label={t('cartoRelRuleOpen', { name: fullName })}
           onClick={(e) => {
             e.stopPropagation()
-            open()
+            onPick()
           }}
           onKeyDown={(e) => e.stopPropagation()}
-        >
+        />
+        <span className="carto-relation-caret" aria-hidden="true">
           ›
-        </button>
+        </span>
       </div>
-      {shown ? (
-        <div className="carto-rel-doc" data-testid={`carto-rel-doc-${relation.ref}`}>
-          {documentation ? (
-            <MarkdownView markdown={documentation} label={t('cartoRelDocLabel', { name: label })} />
-          ) : (
-            <p className="muted small">{t('cartoRelDocNone')}</p>
-          )}
-        </div>
-      ) : null}
+      {createPortal(
+        <span id={tip.id} role="tooltip" className="pg-help-tip carto-rel-tip" hidden={!tip.open} style={tip.style}>
+          <strong>{fullName}</strong>
+          <span className={documentation ? 'carto-rel-tip-doc' : 'muted'}>{documentation || t('cartoRelDocNone')}</span>
+        </span>,
+        document.body,
+      )}
     </div>
   )
+}
+
+const TIP_WIDTH = 360
+const TIP_MARGIN = 8
+
+/** Une infobulle posée sous son élément, au-dessus de la page : la liste des relations défile
+ *  et couperait une infobulle placée dedans. Survol ou focus clavier l'ouvrent, Échap la
+ *  referme (comme l'aide d'une propriété, HelpIcon). */
+function useHoverTip<E extends HTMLElement>() {
+  const id = useId()
+  const anchor = useRef<E>(null)
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const [dismissed, setDismissed] = useState(false)
+  const [style, setStyle] = useState<CSSProperties>({})
+  const open = (hovered || focused) && !dismissed
+  useLayoutEffect(() => {
+    if (!open || !anchor.current) return
+    const rect = anchor.current.getBoundingClientRect()
+    const left = Math.max(TIP_MARGIN, Math.min(rect.left, window.innerWidth - TIP_WIDTH - TIP_MARGIN))
+    setStyle({ top: rect.bottom + 4, left, maxWidth: TIP_WIDTH })
+  }, [open])
+  const show = (set: (v: boolean) => void) => () => {
+    setDismissed(false)
+    set(true)
+  }
+  return {
+    id,
+    anchor,
+    open,
+    style,
+    dismiss: () => setDismissed(true),
+    handlers: {
+      onMouseEnter: show(setHovered),
+      onMouseLeave: () => setHovered(false),
+      onFocus: show(setFocused),
+      onBlur: () => setFocused(false),
+    },
+  }
 }
 
 type DetailSectionProps = {
