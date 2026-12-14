@@ -165,8 +165,8 @@ export interface ForceChoice {
  * 976a3dc3, Gael : « quand c'est un import il faut plutôt demander si on veut forcer la
  * modification »). Un bloc à part des autres erreurs, cases visibles sans rien déplier :
  * une case « forcer » par relation et « Tout forcer » ; une relation forcée reste dans la
- * liste, cochée, pour pouvoir la décocher. Sans `force` (compte rendu d'un import fait,
- * page d'une exécution), la liste dit lesquelles ont été forcées.
+ * liste, cochée, pour pouvoir la décocher. Sans `force` (compte rendu d'un import fait ou
+ * refusé), la liste dit lesquelles ont été forcées.
  */
 export function ForceableLines({ lines, force }: { lines: ImportForceableLine[]; force?: ForceChoice }) {
   const { t } = useTranslation()

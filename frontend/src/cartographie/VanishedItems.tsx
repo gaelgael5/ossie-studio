@@ -99,7 +99,9 @@ export function VanishedBanner({
             busyText={t('cartoModelSaveBusy')}
             onClick={onRemove}
           >
-            {t('cartoVanishedRemove')}
+            {/* Une relation aux bouts changés existe toujours : le geste la retire du modèle,
+                pas de la cartographie, et « disparus » serait faux. */}
+            {t(moved.length > 0 ? 'cartoMovedRemove' : 'cartoVanishedRemove')}
           </BusyButton>
         </div>
       ) : null}

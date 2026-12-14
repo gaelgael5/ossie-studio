@@ -1983,7 +1983,16 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             "outcome": run.detail.get("outcome", ""),
             "counts": {
                 k: run.detail.get(k, 0)
-                for k in ("new", "modified", "replaced", "deleted", "kept", "tagged", "refused")
+                for k in (
+                    "new",
+                    "modified",
+                    "replaced",
+                    "deleted",
+                    "kept",
+                    "tagged",
+                    "refused",
+                    "forced",
+                )
             },
             "kept_in_use": run.kept,
         }

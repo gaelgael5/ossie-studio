@@ -368,6 +368,9 @@ async def test_une_case_cochee_sur_deux(app: FastAPI, space: ApiSpace) -> None:
     done = await _import(space, CONFLICTS, force=["FLX-0102"])
     assert done.status_code == 200, done.text
     assert (done.json()["replaced"], done.json()["errors"]) == (1, 1)
+    # Le journal de l'exécution compte la relation forcée.
+    run = await space.client.get(_url(space, f"/fichier/executions/{done.json()['run_id']}"))
+    assert run.json()["counts"]["forced"] == 1
     assert (await _relation(space, "FLX-0102"))["target"] == "application/CRM"
     assert (await _relation(space, "FLX-0103"))["target"] == "application/TRESO"
     assert await _draft_states(app, MODEL_FILES) == []
@@ -436,3 +439,31 @@ async def test_la_fiche_ne_force_rien(space: ApiSpace) -> None:
     )
     assert answer.status_code == 422, answer.text
     assert (await _relation(space, "FLX-0102"))["target"] == "application/TRESO"
+
+
+async def test_enregistrer_le_modele_puis_retirer_le_trait_incoherent(space: ApiSpace) -> None:
+    """Critère 4, la correction à la main : enregistré tel quel, le modèle est refusé et
+    le refus nomme la relation aux bouts changés ; « Retirer les éléments disparus » la
+    retire du modèle (pas de la cartographie), et le modèle s'enregistre."""
+    done = await _import(space, _csv("FLX-0102;Flux FLX-0102;TRESO;PAIE"), force=["FLX-0102"])
+    assert done.status_code == 200, done.text
+    hydrated = await _hydrated(space)
+    hydrated.pop("disparus")
+    modele = {
+        k: v for k, v in hydrated.items() if k not in ("types", "regles", "graphique", "documents")
+    }
+    modele["regles"] = hydrated["regles"]["chemin"]
+    modele["graphique"] = hydrated["graphique"]["chemin"]
+    modele["documents"] = [d["chemin"] for d in hydrated["documents"]]
+    body = {"modele": modele, "graphique": hydrated["graphique"]["data"], "nouvellesRelations": []}
+    url = f"{space.base}/cartographie/modeles/virements"
+    refused = await space.client.put(url, json=body)
+    assert (refused.status_code, refused.json()["error"]) == (400, "carto_model_invalid")
+    gone = refused.json()["error_args"]["disparus"]
+    assert [(d["cle"], d["cause"]) for d in gone] == [("FLX-0102", "bouts")]
+    saved = await space.client.put(url, json={**body, "retirer_disparus": True})
+    assert saved.status_code == 200, saved.text
+    again = await _hydrated(space)
+    assert "disparus" not in again
+    assert "FLX-0102" not in again.get("relationships", [])
+    assert (await _relation(space, "FLX-0102"))["source"] == "application/TRESO"

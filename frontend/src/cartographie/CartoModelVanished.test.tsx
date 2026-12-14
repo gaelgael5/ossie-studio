@@ -167,5 +167,7 @@ describe('Relation aux bouts changés par un import forcé (ticket 976a3dc3)', (
     expect(model).not.toHaveProperty('disparus')
     const names = (model.documents as { data: { cle: string; nom: string } }[]).map((d) => d.data.nom)
     expect(names).toEqual(['Registre des ventes', '⚠ Incohérent : FLX-0101'])
+    // Le geste la retire du modèle, pas de la cartographie : le bouton ne parle pas de disparus.
+    expect(screen.getByRole('button', { name: 'Retirer du modèle les éléments signalés et enregistrer' })).toBeInTheDocument()
   })
 })

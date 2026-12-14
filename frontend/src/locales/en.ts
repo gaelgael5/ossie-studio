@@ -4262,6 +4262,7 @@ export const en = {
       'A forced import changed their source or target; the line keeps the old ends, named “⚠ Inconsistent: …”. Delete it and draw the relation between its current ends, or remove it from the model. The model cannot be saved while it keeps them.',
     cartoMovedReadOnly: 'A forced import changed their source or target; the line keeps the old ends, named “⚠ Inconsistent: …”.',
     cartoMovedName: '⚠ Inconsistent: {{key}}',
+    cartoMovedRemove: 'Remove the flagged elements from the model and save',
     cartoModelSaveBusy: 'Saving…',
     cartoModelFrozen: 'Saving: the diagram is read-only until the saved model has been reloaded.',
     cartoModelChanged: 'modified, not saved',

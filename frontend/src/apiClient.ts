@@ -6168,7 +6168,7 @@ export interface ImportRun {
   deletion: ImportDeletion
   deletion_label: string
   outcome: string
-  counts: { new: number; modified: number; replaced?: number; deleted: number; kept: number; tagged?: number; refused?: number }
+  counts: { new: number; modified: number; replaced?: number; deleted: number; kept: number; tagged?: number; refused?: number; forced?: number }
   kept_in_use: { key: string; ref: string | null; usages: ImportUsage[] }[]
 }
 

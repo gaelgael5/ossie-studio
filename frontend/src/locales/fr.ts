@@ -4271,6 +4271,7 @@ export const fr = {
       'Un import forcé a changé leur source ou leur cible ; le trait garde les anciens bouts, sous le nom « ⚠ Incohérent : … ». Supprimez-le et tracez la relation entre ses bouts actuels, ou retirez-la du modèle. Le modèle ne s’enregistre pas tant qu’il en garde.',
     cartoMovedReadOnly: 'Un import forcé a changé leur source ou leur cible ; le trait garde les anciens bouts, sous le nom « ⚠ Incohérent : … ».',
     cartoMovedName: '⚠ Incohérent : {{key}}',
+    cartoMovedRemove: 'Retirer du modèle les éléments signalés et enregistrer',
     cartoModelSaveBusy: 'Enregistrement…',
     cartoModelFrozen: "Enregistrement en cours : le diagramme est en lecture seule jusqu'à ce que le modèle enregistré soit rechargé.",
     cartoModelChanged: 'modifié, non enregistré',
