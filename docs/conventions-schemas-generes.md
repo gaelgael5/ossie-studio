@@ -463,6 +463,16 @@ methods:
   Introuvable : texte gardé dans `unresolved` (autorisation) ou `route: null` ;
 - **un point d'entrée par verbe** : `[HttpGet][HttpHead]`, `[AcceptVerbs("PUT",
   "PATCH")]` donnent chacun leur méthode (même nom) ;
+- **attribut de route maison** (ticket 59235e4e) : une classe de la source qui dérive
+  de `RouteAttribute`, sur un niveau ou plusieurs, au besoin déclarée dans un autre
+  fichier, donne le gabarit comme `[Route]` (sur l'action comme sur la classe ; le
+  gabarit d'un verbe l'emporte, comme pour `[Route]`). `routeAttribute` dit lequel :
+  `name` (tel qu'écrit, sans `Attribute`), `description` (le `/// <summary>` de sa
+  classe). Classe absente de la source (paquet) : un attribut d'action en `…Route`
+  dont le premier argument est un texte est pris pour un attribut de route, avec
+  `inferred: true`. Les classes d'attribut et les attributs employés vont dans
+  l'index `constants-csharp.yaml` : quand une classe d'attribut change, les fichiers
+  qui l'emploient sont relus ;
 - la **route** garde ses contraintes (`{id:guid}`, `{id?}`) : le rapprochement avec
   les contrats déposés et le contrat reconstruit les retirent.
 
@@ -650,7 +660,12 @@ tags:
 - **origine** : `info.x-ossie-origin: code` ; `info.x-ossie-module` (le module de la
   classe ou du fichier, absent hors module) ; `info.x-ossie-class` (le schéma de la
   classe) ou `info.x-ossie-file` (le fichier des fonctions libres) ; chaque opération
-  porte `x-ossie-source` (fichier, ligne), `x-ossie-function` et `x-ossie-area`.
+  porte `x-ossie-source` (fichier, ligne), `x-ossie-function` et `x-ossie-area` ;
+- **attribut de route maison** (ticket 59235e4e) : `x-ossie-route-attribute` (son nom),
+  `x-ossie-route-attribute-description` (la description de sa classe) et
+  `x-ossie-route-inferred: true` quand seul son nom l'a fait retenir. Ossie ne
+  l'interprète pas : le nom dit, par exemple, qu'une opération est publiée à
+  l'extérieur.
 
 ### Quels modules pour une source
 

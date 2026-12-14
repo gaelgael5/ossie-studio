@@ -83,7 +83,14 @@ _FUNCTIONS_VERSION = "2"
 # a3be8bb0) : une route ou un rôle écrit `Roles.Admin` se lit dans un autre fichier ;
 # quand une constante change, les fichiers qui la nomment sont relus.
 CONSTANTS_INDEX = "constants-csharp.yaml"
-_CONSTANTS_VERSION = "1"
+# 2 : l'index porte aussi les classes d'attribut et les attributs employés (ticket
+# 59235e4e) ; la nouvelle version fait relire tous les fichiers, sans quoi un fichier
+# inchangé garderait une entrée sans ses classes d'attribut.
+_CONSTANTS_VERSION = "2"
+# Le dérivé que le lecteur reconnaît, comme ASP.NET Core : un attribut de route maison
+# en hérite. `Attribute` (System.Attribute) clôt une chaîne qui n'en hérite pas.
+_ROUTE_BASE = "RouteAttribute"
+_ATTRIBUTE_ROOT = "Attribute"
 # Types de retour qui enveloppent le vrai résultat d'une méthode.
 _WRAPPERS = frozenset({"Task", "ValueTask", "ActionResult", "IAsyncEnumerable"})
 _NO_RESULT = frozenset({"void", "Task", "ValueTask", "IActionResult", "IResult", "ActionResult"})
@@ -582,6 +589,50 @@ def _constants(src: bytes, root: Node) -> dict[str, Parts]:
     return out
 
 
+def _attribute_facts(src: bytes, root: Node) -> tuple[dict[str, dict[str, str]], set[str]]:
+    """(classes d'attribut, noms d'attributs employés) d'un fichier, en un seul parcours
+    de l'arbre (ticket 59235e4e).
+
+    Classes : celles qui ont l'air d'attributs, nom en `…Attribute` ou première base en
+    `…Attribute` (un intermédiaire abstrait), avec cette base et la description de leur
+    `/// <summary>`. Toutes les classes de la source alourdiraient l'index pour rien ;
+    seule manque une chaîne dont aucun maillon ne suit la convention de nommage de C#.
+
+    Noms employés, sans `Attribute` : quand la classe de l'un d'eux devient, ou cesse
+    d'être, un attribut de route, ou change de description, le fichier est relu."""
+    classes: dict[str, dict[str, str]] = {}
+    used: set[str] = set()
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        stack.extend(node.named_children)
+        if node.type == "attribute":
+            name = _simple_base(src, node.child_by_field_name("name"))
+            if name:
+                used.add(name.removesuffix(_ATTRIBUTE_ROOT) or name)
+            continue
+        if node.type != "class_declaration":
+            continue
+        name = _text(src, node.child_by_field_name("name"))
+        bases = [
+            c
+            for container in node.named_children
+            if container.type == "base_list"
+            for c in container.named_children
+            if c.type != "comment"
+        ]
+        # En C#, la classe de base vient en premier dans la liste, avant les interfaces.
+        base = _simple_base(src, bases[0]) if bases else ""
+        if not name or not (name.endswith(_ATTRIBUTE_ROOT) or base.endswith(_ATTRIBUTE_ROOT)):
+            continue
+        entry = {"base": base} if base else {}
+        doc = _doc_comment(src, node)
+        if doc:
+            entry["doc"] = doc
+        classes[name] = entry
+    return classes, used
+
+
 _ROUTING_CALLS = frozenset(
     {*MAP_METHODS, "MapGroup", "RequireAuthorization", "WithTags", "Produces"}
 )
@@ -974,6 +1025,95 @@ def _template(attr: _Attr | None, table: ConstantTable, scope: str) -> str | Non
     return UNKNOWN if value is None else value
 
 
+@dataclass(frozen=True)
+class _RouteMark:
+    """L'attribut de route maison qui a placé une action (ticket 59235e4e) : son nom tel
+    qu'écrit, sans `Attribute`, la description de sa classe, et `inferred` quand sa
+    classe n'est pas dans la source et que seul son nom en `…Route` l'a fait retenir."""
+
+    name: str
+    description: str = ""
+    inferred: bool = False
+
+    def entry(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"name": self.name}
+        if self.description:
+            out["description"] = self.description
+        if self.inferred:
+            out["inferred"] = True
+        return out
+
+
+class _RouteAttributes:
+    """Les classes d'attribut de la source (nom de classe → première base et
+    description), de tous les fichiers du passage : la déclaration d'un attribut de
+    route maison est souvent dans un autre fichier, voire un autre projet, que le
+    contrôleur qui l'emploie. Aucun nom d'attribut maison n'est connu d'avance (Gael :
+    d'autres sources auront les leurs) : seule la dérivation de `RouteAttribute`, lue
+    dans le code, compte."""
+
+    def __init__(self, classes: dict[str, dict[str, str]] | None = None) -> None:
+        self._classes = dict(classes or {})
+
+    def _declared(self, usage: str) -> str | None:
+        # Règle de C# : `[X]` désigne la classe `XAttribute`, à défaut `X`.
+        for candidate in (f"{usage}Attribute", usage):
+            if candidate in self._classes:
+                return candidate
+        return None
+
+    def resolve(self, usage: str) -> tuple[bool | None, str]:
+        """(dérive de `RouteAttribute` ?, description de la classe) : True s'il en
+        dérive, sur un niveau ou plusieurs ; False si sa chaîne reste dans la source sans
+        y arriver, ou boucle ; None si sa classe, ou une classe de sa chaîne, n'est pas
+        dans la source (paquet NuGet) : on ne sait pas."""
+        name = self._declared(usage)
+        if name is None:
+            return None, ""
+        description = self._classes[name].get("doc", "")
+        seen = {name}
+        current = name
+        while True:
+            base = self._classes[current].get("base", "")
+            if base == _ROUTE_BASE:
+                return True, description
+            if not base or base == _ATTRIBUTE_ROOT or base in seen:
+                # Sans base ou bouclée (`A : B`, `B : A`, code qui ne compile pas) :
+                # aucune route, et la lecture s'arrête au lieu de tourner en rond.
+                return False, description
+            if base not in self._classes:
+                return None, description
+            seen.add(base)
+            current = base
+
+    def placing(self, attrs: list[_Attr], *, infer: bool) -> list[tuple[_Attr, _RouteMark | None]]:
+        """Les attributs qui donnent un gabarit comme `[Route]`, dans l'ordre écrit :
+        `[Route]` lui-même (sans marque) et les attributs de route maison (avec leur
+        marque). `infer` (actions seulement, ticket 59235e4e) : une classe absente de la
+        source dont le nom finit par `Route` et dont le premier argument est un texte est
+        prise pour un attribut de route, marquée `inferred` ; sans ce repli, ses actions
+        restaient en collision sans explication."""
+        out: list[tuple[_Attr, _RouteMark | None]] = []
+        for attr in attrs:
+            if attr.name == "Route":
+                out.append((attr, None))
+                continue
+            derived, description = self.resolve(attr.name)
+            if derived:
+                out.append((attr, _RouteMark(attr.name, description)))
+            elif derived is None and infer and attr.name.endswith("Route"):
+                positional = attr.positional()
+                if positional and positional[0].parts is not None:
+                    out.append((attr, _RouteMark(attr.name, description, inferred=True)))
+        return out
+
+
+def _route_mark(placing: list[tuple[_Attr, _RouteMark | None]]) -> _RouteMark | None:
+    """La marque d'un ensemble d'attributs de route : celle du dernier attribut maison,
+    le même que `[Route]` retient pour le gabarit quand il y en a plusieurs."""
+    return next((mark for _attr, mark in reversed(placing) if mark is not None), None)
+
+
 def _authorize(attrs: list[_Attr], table: ConstantTable, scope: str) -> list[dict[str, Any]]:
     """Les exigences des `[Authorize]` : politique (argument positionnel ou `Policy`),
     rôles (`Roles`, l'un d'eux suffit), schémas d'authentification."""
@@ -1017,16 +1157,23 @@ class _Controller:
     produces: list[str]
     consumes: list[str]
     deprecated: bool
+    # Attribut de route maison de la classe : marque les actions qui n'en ont pas.
+    mark: _RouteMark | None = None
 
 
-def _controller(info: _Type, table: ConstantTable) -> _Controller | None:
+def _controller(
+    info: _Type, table: ConstantTable, route_attributes: _RouteAttributes | None = None
+) -> _Controller | None:
     """Un contrôleur ASP.NET : classe dérivant de `ControllerBase` / `Controller` ou
     portant `[ApiController]` ; None sinon."""
     names = {a.name for a in info.attrs}
     if "ApiController" not in names and not any(b in CONTROLLER_BASES for b in info.bases):
         return None
     scope = info.qualified
-    routes = _named(info.attrs, "Route")
+    # Pas de repli par le nom sur une classe : le ticket 59235e4e le réserve aux
+    # actions, où un verbe HTTP confirme qu'il s'agit bien d'un point d'entrée.
+    placing = (route_attributes or _RouteAttributes()).placing(info.attrs, infer=False)
+    routes = [attr for attr, _mark in placing]
     areas = [a.positional()[0] for a in _named(info.attrs, AREA) if a.positional()]
     area = table.evaluate(areas[0].parts, scope) if areas else None
     name = info.name.removesuffix("Controller") or info.name
@@ -1043,14 +1190,23 @@ def _controller(info: _Type, table: ConstantTable) -> _Controller | None:
         produces=_strings(_named(info.attrs, "Produces"), table, scope),
         consumes=_strings(_named(info.attrs, "Consumes"), table, scope),
         deprecated="Obsolete" in names,
+        mark=_route_mark(placing),
     )
 
 
-def _routes(method: _Method, table: ConstantTable, scope: str) -> list[tuple[str, str | None]]:
+def _routes(
+    method: _Method,
+    table: ConstantTable,
+    scope: str,
+    placing: list[tuple[_Attr, _RouteMark | None]] | None = None,
+) -> list[tuple[str, str | None]]:
     """(verbe, gabarit) de chaque verbe d'une action : un `[HttpGet]`, `[HttpHead]`…
     chacun, et chaque verbe d'un `[AcceptVerbs]` ; une action sans gabarit propre prend
-    celui de son `[Route]`."""
-    own = _named(method.attrs, "Route")
+    celui de son `[Route]`, ou d'un attribut de route maison (`placing`, ticket
+    59235e4e) : même règle, puisque pour ASP.NET Core c'est un `RouteAttribute`."""
+    own = (
+        [attr for attr, _mark in placing] if placing is not None else _named(method.attrs, "Route")
+    )
     fallback = _template(own[-1], table, scope) if own else None
     out: list[tuple[str, str | None]] = []
     for attr in method.attrs:
@@ -1152,6 +1308,7 @@ def _http_functions(
     base: dict[str, Any],
     known: _Known,
     table: ConstantTable,
+    route_attributes: _RouteAttributes | None = None,
 ) -> list[dict[str, Any]]:
     """Une fonction par verbe d'une action de contrôleur (même nom, point d'entrée et
     provenance des paramètres propres) ; vide si la méthode n'est pas une action."""
@@ -1176,8 +1333,13 @@ def _http_functions(
     produces = _strings(_named(method.attrs, "Produces"), table, scope) or controller.produces
     consumes = _strings(_named(method.attrs, "Consumes"), table, scope) or controller.consumes
     tags = _strings(_named(method.attrs, "Tags"), table, scope) or controller.tags
+    placing = (route_attributes or _RouteAttributes()).placing(method.attrs, infer=True)
+    # Gael : l'attribut maison « sert juste à marquer les méthodes pour dire quelles
+    # sont exposées à l'extérieur » ; la marque reste donc même quand le gabarit du
+    # verbe l'emporte sur le sien.
+    mark = _route_mark(placing) or controller.mark
     functions: list[dict[str, Any]] = []
-    for verb, template in _routes(method, table, scope):
+    for verb, template in _routes(method, table, scope, placing):
         route = controller_route(
             controller.template,
             template,
@@ -1198,6 +1360,8 @@ def _http_functions(
             entry["consumes"] = consumes
         if controller.deprecated or "Obsolete" in names:
             entry["deprecated"] = True
+        if mark is not None:
+            entry["routeAttribute"] = mark.entry()
         function = dict(base)
         if method.params:
             function["parameters"] = _bind(method.params, base["parameters"], route, table, scope)
@@ -1261,7 +1425,10 @@ def _function_entry(method: _Method, info: _Type, known: _Known) -> dict[str, An
 
 
 def _functions_document(
-    info: _Type, known: _Known, table: ConstantTable | None = None
+    info: _Type,
+    known: _Known,
+    table: ConstantTable | None = None,
+    route_attributes: _RouteAttributes | None = None,
 ) -> dict[str, Any] | None:
     """Le `<clé>.extend.yaml` d'un type : ses méthodes (une par verbe pour une action
     de contrôleur) et son point d'entrée ; None s'il n'a ni l'un ni l'autre."""
@@ -1269,12 +1436,14 @@ def _functions_document(
     task = {"kind": "task"} if any(b in TASK_BASES for b in info.bases) else None
     if not info.methods and not task:
         return None
-    controller = _controller(info, table)
+    controller = _controller(info, table, route_attributes)
     methods: list[dict[str, Any]] = []
     for method in info.methods:
         base = _function_entry(method, info, known)
         actions = (
-            _http_functions(info, method, controller, base, known, table) if controller else []
+            _http_functions(info, method, controller, base, known, table, route_attributes)
+            if controller
+            else []
         )
         methods += actions or [base]
     doc: dict[str, Any] = {}
@@ -1624,14 +1793,24 @@ def _all_constants(entries: dict[str, Any]) -> dict[str, Parts]:
     return out
 
 
+def _all_attribute_classes(entries: dict[str, Any]) -> dict[str, dict[str, str]]:
+    out: dict[str, dict[str, str]] = {}
+    for entry in entries.values():
+        if isinstance(entry, dict):
+            out.update(entry.get("attributeClasses") or {})
+    return out
+
+
 @dataclass
 class _ConstantsRun:
-    """L'index des constantes d'un passage : son texte, toutes les constantes, et
-    les fichiers inchangés à relire parce qu'une constante qu'ils nomment a changé."""
+    """L'index des constantes d'un passage : son texte, toutes les constantes, les
+    classes d'attribut de la source, et les fichiers inchangés à relire parce qu'une
+    constante qu'ils nomment, ou la classe d'un attribut qu'ils emploient, a changé."""
 
     text: str
     constants: dict[str, Parts]
     stale: set[str]
+    attribute_classes: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def _constants_index(
@@ -1656,10 +1835,16 @@ def _constants_index(
             continue
         constants = _constants(files[path], root)
         uses = sorted(_uses(files[path], root))
+        attribute_classes, attribute_uses = _attribute_facts(files[path], root)
+        attributes = sorted(attribute_uses)
         if constants:
             entry["constants"] = constants
         if uses:
             entry["uses"] = uses
+        if attribute_classes:
+            entry["attributeClasses"] = attribute_classes
+        if attributes:
+            entry["attributes"] = attributes
         entries[path] = entry
     before = ConstantTable(_all_constants(previous))
     after = ConstantTable(_all_constants(entries))
@@ -1673,8 +1858,22 @@ def _constants_index(
         for path, entry in entries.items()
         if any(use.rsplit(".", 1)[-1] in changed for use in entry.get("uses") or [])
     }
+    # Comme pour les constantes, on compare ce que chaque attribut employé **devient**
+    # (route ou non, description), pas les déclarations : une base changée deux
+    # maillons plus haut (`A : B`, `B : RouteAttribute`) fait relire les fichiers qui
+    # emploient `[A]`.
+    classes = _all_attribute_classes(entries)
+    old_routes = _RouteAttributes(_all_attribute_classes(previous))
+    new_routes = _RouteAttributes(classes)
+    used = {name for entry in entries.values() for name in entry.get("attributes") or []}
+    moved = {name for name in used if old_routes.resolve(name) != new_routes.resolve(name)}
+    stale |= {
+        path for path, entry in entries.items() if moved.intersection(entry.get("attributes") or [])
+    }
     text = dump_schema({"language": "csharp", "version": _CONSTANTS_VERSION, "files": entries})
-    return _ConstantsRun(text=text, constants=_all_constants(entries), stale=stale)
+    return _ConstantsRun(
+        text=text, constants=_all_constants(entries), stale=stale, attribute_classes=classes
+    )
 
 
 def _functions_index(
@@ -1871,12 +2070,20 @@ class CSharpParser:
     # que le socle lit pour départager `Result` et `Result<T>` ; aucune clé ne change.
     # 1.9 : contrat OpenAPI reconstruit (ticket a3be8bb0) — provenance des paramètres,
     # réponses, autorisation, Areas, une fonction par verbe, constantes lues.
-    version = f"1.9-ts{grammar_version('csharp')}"
+    # 1.10 : attribut de route maison dérivé de `RouteAttribute` (ticket 59235e4e) — des
+    # actions changent d'adresse et portent `routeAttribute` ; tout est relu une fois.
+    version = f"1.10-ts{grammar_version('csharp')}"
 
-    def __init__(self, constants: dict[str, Parts] | None = None) -> None:
-        # Les constantes de **tous** les fichiers du passage, lues par `run()` dans
-        # son index ; une instance par passage (celle du registre reste vide).
+    def __init__(
+        self,
+        constants: dict[str, Parts] | None = None,
+        attribute_classes: dict[str, dict[str, str]] | None = None,
+    ) -> None:
+        # Les constantes et les classes d'attribut de **tous** les fichiers du passage,
+        # lues par `run()` dans son index ; une instance par passage (celle du registre
+        # reste vide).
         self._constants: dict[str, Parts] = dict(constants or {})
+        self._attribute_classes: dict[str, dict[str, str]] = dict(attribute_classes or {})
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
@@ -1890,7 +2097,7 @@ class CSharpParser:
         crcs = {row.path: row.crc for row in context.files}
         previous_constants = context.raw.read_index(CONSTANTS_INDEX)
         constants = _constants_index(previous_constants, context.contents, crcs, context.force)
-        parser = CSharpParser(constants.constants)
+        parser = CSharpParser(constants.constants, constants.attribute_classes)
         result = schema_plugin_run(context, parser, stale=lambda _previous: constants.stale)
         if constants.text != previous_constants:
             result.writes.append(OutputAction(path=CONSTANTS_INDEX, content=constants.text))
@@ -1929,12 +2136,14 @@ class CSharpParser:
         merged: dict[tuple[str, int], _Type] = {}
         sources: dict[tuple[str, int], set[str]] = {}
         constants = dict(self._constants)
+        attribute_classes = dict(self._attribute_classes)
         for path, raw in sorted(files.items()):
             try:
                 tree = ts_parse("csharp", raw)
             except Exception as exc:  # pragma: no cover - tree-sitter ne lève pas
                 raise ParserError("syntax") from exc
             constants.update(_constants(raw, tree.root_node))
+            attribute_classes.update(_attribute_facts(raw, tree.root_node)[0])
             for info in _extract_file(raw, tree.root_node):
                 for method in info.methods:
                     method.file = path
@@ -1947,9 +2156,10 @@ class CSharpParser:
         _object_keys(merged)
         known: _Known = {(info.name, arity): info.key for (_q, arity), info in merged.items()}
         table = ConstantTable(constants)
+        route_attributes = _RouteAttributes(attribute_classes)
         objects: list[ParsedObject] = []
         for ident, info in sorted(merged.items()):
-            functions = _functions_document(info, known, table)
+            functions = _functions_document(info, known, table, route_attributes)
             objects.append(
                 ParsedObject(
                     key=info.key,

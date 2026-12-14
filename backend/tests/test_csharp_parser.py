@@ -188,17 +188,18 @@ def test_version_inclut_la_grammaire() -> None:
     # 1.7 : clés des namespaces imbriqués et des génériques homonymes (décision de Gael).
     # 1.8 : arité des références non résolues (`x-type-arity`, ticket 6cca030b).
     # 1.9 : contrat OpenAPI reconstruit (ticket a3be8bb0) — les points d'entrée changent.
-    assert CSharpParser().version.startswith("1.9-ts")
+    # 1.10 : attribut de route maison (ticket 59235e4e) — des actions changent d'adresse.
+    assert CSharpParser().version.startswith("1.10-ts")
 
 
 def test_namespace_d_origine() -> None:
     schemas = _parse(
-        "namespace Colis.Api.Models {\n public class Outer { public class Inner {} } }\n"
-        "namespace Colis.Core;\n"
+        "namespace Shop.Api.Models {\n public class Outer { public class Inner {} } }\n"
+        "namespace Shop.Core;\n"
     )
-    assert schemas["colis-api-models-outer"]["x-namespace"] == "Colis.Api.Models"
+    assert schemas["shop-api-models-outer"]["x-namespace"] == "Shop.Api.Models"
     # Une classe imbriquée garde le namespace, pas la classe englobante.
-    assert schemas["colis-api-models-outer-inner"]["x-namespace"] == "Colis.Api.Models"
+    assert schemas["shop-api-models-outer-inner"]["x-namespace"] == "Shop.Api.Models"
     sans = _parse("public class Libre { public int A { get; set; } }")
     assert "x-namespace" not in sans["libre"]
 
@@ -207,7 +208,7 @@ def test_commentaire_xml_balises_internes_nettoyees() -> None:
     schemas = _parse(
         "namespace App;\n"
         "/// <summary>\n"
-        '/// Voir <see cref="Parcel"/> et <c>Track</c>, <see cref="T:App.Other"/>.\n'
+        '/// Voir <see cref="Order"/> et <c>Track</c>, <see cref="T:App.Other"/>.\n'
         '/// <para>Vaut <see langword="null"/> si &lt;vide&gt;.</para>\n'
         "/// </summary>\n"
         "/// <remarks>Ignoré.</remarks>\n"
@@ -217,7 +218,7 @@ def test_commentaire_xml_balises_internes_nettoyees() -> None:
         "}\n"
     )
     c = schemas["app-c"]
-    assert c["description"] == "Voir Parcel et Track, App.Other. Vaut null si <vide>."
+    assert c["description"] == "Voir Order et Track, App.Other. Vaut null si <vide>."
     assert c["properties"]["Weight"]["description"] == "Poids en grammes (x)."
 
 
@@ -238,24 +239,24 @@ def test_record_positionnel_doc_des_parametres() -> None:
 
 def test_usings_du_fichier_et_du_namespace() -> None:
     schemas = _parse(
-        "using System;\nusing static System.Math;\nusing Alias = Colis.Other;\n"
-        "using Colis.Shipment;\n"
-        "namespace Colis.Api {\n  using Colis.Model;\n"
+        "using System;\nusing static System.Math;\nusing Alias = Shop.Other;\n"
+        "using Shop.Shipment;\n"
+        "namespace Shop.Api {\n  using Shop.Model;\n"
         "  public class C { public int A {get;set;} }\n}\n"
     )
-    assert schemas["colis-api-c"]["x-usings"] == ["System", "Colis.Shipment", "Colis.Model"]
+    assert schemas["shop-api-c"]["x-usings"] == ["System", "Shop.Shipment", "Shop.Model"]
 
 
 # --- Membres des enums (ticket a972e813) --------------------------------------
 
 
 def test_enum_valeurs_explicites_seuil_type() -> None:
-    # Critère 1 : l'exemple réel de colis-21 ; `enum` reste la liste des noms.
+    # Critère 1 : l'exemple réel d'orders-21 ; `enum` reste la liste des noms.
     schemas = _parse(
-        "namespace Colis; public enum SeuilTypeEnum"
+        "namespace Shop; public enum SeuilTypeEnum"
         " { Unknown = 0, Temp = 1, Backup = 2, Contract = 3 }"
     )
-    schema = schemas["colis-seuiltypeenum"]
+    schema = schemas["shop-seuiltypeenum"]
     assert schema["enum"] == ["Unknown", "Temp", "Backup", "Contract"]
     assert schema["x-enum-members"] == [
         {"name": "Unknown", "value": 0},

@@ -280,7 +280,7 @@ export function ContractReadableView({
   const [filter, setFilter] = useState('')
   // Bloc « modèle » (ticket c62f94e9), à la place de la liste des objets : il
   // suit l'élément cliqué dans le graphe de l'action. Gael : un objet porte son
-  // modèle (sur AMS, c'est Transaction) ; un autre clic le met à jour ; un
+  // modèle (sur un contrat réel, c'est Transaction) ; un autre clic le met à jour ; un
   // élément sans modèle (réponse sans objet) efface le bloc.
   const [model, setModel] = useState<ModelRoot | null>(null)
   const op = view.operations[opIndex] as RawContractOperation | undefined
@@ -439,6 +439,7 @@ export function ContractReadableView({
                       <span className="mono oas-path">{o.path}</span>
                       {o.summary ? <span className="oas-summary small">{o.summary}</span> : null}
                       {o.deprecated ? <span className="pill">{t('rawContract.deprecated')}</span> : null}
+                      <RouteAttributePill op={o} />
                       {schemaCount && schemaCount(`${o.method} ${o.path}`) > 0 ? (
                         <span className="pill">{t('contratSchemaCount', { count: schemaCount(`${o.method} ${o.path}`) })}</span>
                       ) : null}
@@ -512,6 +513,26 @@ export function ContractReadableView({
   )
 }
 
+/** L'attribut de route maison qui a placé l'opération (ticket 59235e4e). Gael veut voir
+ * quelles opérations sont exposées à l'extérieur ; l'écran montre le nom tel qu'écrit
+ * dans le code et la description de sa classe en infobulle, sans les interpréter. */
+function RouteAttributePill({ op }: { op: RawContractOperation }) {
+  const { t } = useTranslation()
+  const mark = op.route_attribute
+  if (!mark) return null
+  const hint = [
+    mark.description || t('rawContract.routeAttribute', { name: mark.name }),
+    mark.inferred ? t('rawContract.routeAttributeInferred') : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return (
+    <span className="pill mono" title={hint}>
+      {mark.name}
+    </span>
+  )
+}
+
 function Operation({ op, onPick }: { op: RawContractOperation; onPick: (name: string) => void }) {
   const { t } = useTranslation()
   const verb = verbKey(op.method)
@@ -523,6 +544,7 @@ function Operation({ op, onPick }: { op: RawContractOperation; onPick: (name: st
         </span>
         <span className="mono oas-path">{op.path}</span>
         <span className="oas-summary">{op.summary || op.operation_id}</span>
+        <RouteAttributePill op={op} />
       </div>
       <div className="oas-op-body">
         <p className="oas-sentence">{t(`rawContract.sentence.${verb}`, { path: op.path })}</p>
@@ -1282,7 +1304,7 @@ function ObjectPanel({
   )
 }
 
-/** Un schéma dit en mots : « une liste de Colis », « du texte », « un choix parmi… ». */
+/** Un schéma dit en mots : « une liste de Commande », « du texte », « un choix parmi… ». */
 function SchemaWords({
   schema,
   onPick,
