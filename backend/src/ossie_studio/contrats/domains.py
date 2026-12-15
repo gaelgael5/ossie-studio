@@ -228,6 +228,23 @@ def resolve_create_domain(root: Path, label: str) -> ContractDomain:
     return ContractDomain(slug, label.strip())
 
 
+def delete_empty_domain(root: Path, slug: str) -> None:
+    """Supprime un domaine vide (Gael, 15/12/2026 : « Je veux pouvoir supprimer un
+    domaine vide ») : son fichier `contrats/<domaine>.yaml`, avec son libellé et ses
+    liens. Lève `contract_domain_not_empty` tant qu'un contrat y est rangé (même un
+    contrat illisible : son manifeste compte), `contract_domain_not_found` pour un slug
+    invalide ou un domaine sans fichier ; rien n'est supprimé alors."""
+    # Même règle de nommage que les liens (ticket 799adf87) : un slug avec un point
+    # nommerait le manifeste ou la version d'un contrat, qui serait supprimé.
+    if not is_valid_domain(slug) or len(slug) > SLUG_MAX_LENGTH:
+        raise ContractError("contract_domain_not_found", slug)
+    if slug in contract_domains(root):
+        raise ContractError("contract_domain_not_empty", slug)
+    if not is_plain_file(root, root / domain_file(slug)):
+        raise ContractError("contract_domain_not_found", slug)
+    plain_target(root, domain_file(slug)).unlink()
+
+
 def ensure_domain_file(root: Path, slug: str, label: str) -> None:
     """Un contrat rangé dans un domaine qui n'a pas encore de fichier le crée avec le
     libellé saisi (Gael, 07/12/2026) : sans quoi le libellé tapé serait perdu et le

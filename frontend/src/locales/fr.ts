@@ -1747,6 +1747,9 @@ export const fr = {
     contratsDomainsCount_one: '{{count}} domaine',
     contratsDomainsCount_other: '{{count}} domaines',
     contratsDomainsEmpty: 'Aucun domaine : créez-en un avec « + Nouveau domaine ».',
+    contratsDomainDelete: 'Supprimer le domaine',
+    contratsDomainDeleteConfirm: 'Supprimer ce domaine vide et ses liens ?',
+    contratsDomainDeleting: 'Suppression…',
     contratsCreateInDomain: 'Créé dans le domaine « {{domain}} ».',
     contratDomainMoveHint: 'À l’enregistrement, le contrat passe dans ce domaine : ses fichiers sont renommés.',
     contratDomainChoose: 'Choisir un domaine…',
@@ -8464,6 +8467,7 @@ export const fr = {
     errors: {
       contract_dir_mismatch: 'Le répertoire du contrat ne correspond pas à sa clé « {{detail}} ».',
       contract_domain_not_found: 'Domaine de contrats introuvable : « {{detail}} ».',
+      contract_domain_not_empty: 'Le domaine « {{detail}} » contient encore des contrats : déplacez-les ou supprimez-les d’abord.',
       contract_domain_link_invalid: 'Adresse de lien refusée : « {{detail}} ». Saisissez une adresse web complète (http:// ou https://).',
       contract_domain_taken: 'Le domaine « {{detail}} » existe déjà.',
       contract_domain_invalid: 'Domaine du contrat manquant ou invalide : « {{detail}} ». Saisissez un domaine (lettres, chiffres, tirets).',

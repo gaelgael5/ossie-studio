@@ -590,6 +590,8 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_domain_taken",
     # Liens d'un domaine (Gael, 07/12/2026) : domaine inconnu, adresse non http(s).
     "contract_domain_not_found",
+    # Suppression d'un domaine où un contrat est encore rangé (Gael, 15/12/2026).
+    "contract_domain_not_empty",
     "contract_domain_link_invalid",
     "contract_document_duplicate",
     "contract_version_already_exposed",

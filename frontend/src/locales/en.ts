@@ -1743,6 +1743,9 @@ export const en = {
     contratsDomainsCount_one: '{{count}} domain',
     contratsDomainsCount_other: '{{count}} domains',
     contratsDomainsEmpty: 'No domain yet: create one with “+ New domain”.',
+    contratsDomainDelete: 'Delete the domain',
+    contratsDomainDeleteConfirm: 'Delete this empty domain and its links?',
+    contratsDomainDeleting: 'Deleting…',
     contratsCreateInDomain: 'Created in the “{{domain}}” domain.',
     contratDomainMoveHint: 'On save, the contract moves to this domain: its files are renamed.',
     contratDomainChoose: 'Choose a domain…',
@@ -8449,6 +8452,7 @@ export const en = {
     errors: {
       contract_dir_mismatch: 'The contract folder does not match its key “{{detail}}”.',
       contract_domain_not_found: 'Contract domain not found: “{{detail}}”.',
+      contract_domain_not_empty: 'The domain “{{detail}}” still holds contracts: move or delete them first.',
       contract_domain_link_invalid: 'Link address refused: “{{detail}}”. Enter a full web address (http:// or https://).',
       contract_domain_taken: 'The domain “{{detail}}” already exists.',
       contract_domain_invalid: 'Missing or invalid contract domain: “{{detail}}”. Enter a domain (letters, digits, hyphens).',

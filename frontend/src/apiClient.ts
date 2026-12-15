@@ -8092,6 +8092,11 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/domaines/${encodeURIComponent(slug)}/liens`,
       { method: 'PUT', body: JSON.stringify({ links }) },
     ),
+  /** Supprime un domaine vide (15/12/2026) et ses liens ; refusé tant qu'un contrat y est rangé. */
+  deleteContratDomain: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/domaines/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    }),
   /** Range le contrat dans un autre domaine (07/12/2026) : ses fichiers sont renommés. */
   moveContrat: (spaceId: string, branchId: string, key: string, domain: string) =>
     apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/domaine`, {

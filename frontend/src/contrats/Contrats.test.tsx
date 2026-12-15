@@ -129,16 +129,28 @@ const RAW_ACME = {
   in_source: 'shop-backend',
 }
 
-function setup(options: { capabilities?: string[]; at?: string; analysis?: Record<string, unknown>; shareable?: boolean } = {}) {
+function setup(
+  options: {
+    capabilities?: string[]
+    at?: string
+    analysis?: Record<string, unknown>
+    shareable?: boolean
+    // Domaines sans contrat en plus de Catalogue et Ventes ; `refuseDelete` : le serveur
+    // refuse leur suppression (un contrat y a été rangé entre-temps).
+    emptyDomains?: { slug: string; label: string }[]
+    refuseDelete?: boolean
+  } = {},
+) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['contrats:read', 'contrats:write']
   // État des contrats (domaine compris) : un changement de domaine est relu par la liste.
   const contracts = LIST.map((c) => ({ ...c }))
+  let emptyDomains = options.emptyDomains ?? []
   const domains = () =>
-    [
-      { slug: 'catalogue', label: 'Catalogue' },
-      { slug: 'ventes', label: 'Ventes' },
-    ].map((d) => ({ ...d, contracts: contracts.filter((c) => c.domain === d.slug).length }))
+    [{ slug: 'catalogue', label: 'Catalogue' }, ...emptyDomains, { slug: 'ventes', label: 'Ventes' }].map((d) => ({
+      ...d,
+      contracts: contracts.filter((c) => c.domain === d.slug).length,
+    }))
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -151,6 +163,14 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
       } else if (path === `${BASE}/domaines` && method === 'POST') {
         const req = JSON.parse(String(init?.body)) as { label: string }
         body = { domain: { slug: req.label.toLowerCase().replace(/\s+/g, '-'), label: req.label, contracts: 0 }, revision: 'r' }
+      } else if (path.startsWith(`${BASE}/domaines/`) && method === 'DELETE') {
+        const slug = decodeURIComponent(path.split('/').pop() ?? '')
+        if (options.refuseDelete) {
+          const refused = { error: 'contract_domain_not_empty', error_args: { detail: slug } }
+          return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify(refused)) })
+        }
+        emptyDomains = emptyDomains.filter((d) => d.slug !== slug)
+        return Promise.resolve({ ok: true, status: 204, text: () => Promise.resolve('') })
       } else if (path === `${BASE}/CTR-COMMANDES/domaine` && method === 'PUT') {
         const req = JSON.parse(String(init?.body)) as { domain: string }
         contracts.find((c) => c.key === 'CTR-COMMANDES')!.domain = req.domain
@@ -541,6 +561,46 @@ describe('Espace Contrats — domaines (07/12/2026)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/domaines`)).toBe(true))
     expect(JSON.parse(calls.find((c) => c.path === `${BASE}/domaines`)!.body!)).toEqual({ label: 'Paiement client' })
     expect(await screen.findByRole('heading', { level: 1, name: 'paiement-client' })).toBeInTheDocument()
+  })
+
+  it('un domaine vide se supprime après confirmation, puis retour à la liste des domaines (15/12/2026)', async () => {
+    const calls = setup({ at: '/contrats/domaines/papeterie', emptyDomains: [{ slug: 'papeterie', label: 'Papeterie' }] })
+    await screen.findByRole('heading', { level: 1, name: 'Papeterie' })
+    await userEvent.click(screen.getByRole('button', { name: 'Supprimer le domaine' }))
+    // Rien ne part avant la confirmation.
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+    expect(screen.getByText('Supprimer ce domaine vide et ses liens ?')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Supprimer le domaine' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/domaines/papeterie`)).toBe(true))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Contrats' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Papeterie' })).not.toBeInTheDocument())
+    expect(screen.getByRole('link', { name: 'Ventes' })).toBeInTheDocument()
+  })
+
+  it('confirmation annulable ; refus du serveur affiché, le domaine reste ouvert', async () => {
+    const calls = setup({ at: '/contrats/domaines/papeterie', emptyDomains: [{ slug: 'papeterie', label: 'Papeterie' }], refuseDelete: true })
+    await screen.findByRole('heading', { level: 1, name: 'Papeterie' })
+    await userEvent.click(screen.getByRole('button', { name: 'Supprimer le domaine' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByText('Supprimer ce domaine vide et ses liens ?')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Supprimer le domaine' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Supprimer le domaine' }))
+    expect(await screen.findByText(/Le domaine « papeterie » contient encore des contrats/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Papeterie' })).toBeInTheDocument()
+    expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(1)
+  })
+
+  it('pas de « Supprimer le domaine » pour un domaine qui range des contrats', async () => {
+    setup({ at: '/contrats/domaines/ventes' })
+    await screen.findByRole('link', { name: 'API Commandes' })
+    expect(screen.queryByRole('button', { name: 'Supprimer le domaine' })).not.toBeInTheDocument()
+  })
+
+  it('sans « Contrats : modifier » : un domaine vide ne se supprime pas', async () => {
+    setup({ at: '/contrats/domaines/papeterie', emptyDomains: [{ slug: 'papeterie', label: 'Papeterie' }], capabilities: ['contrats:read'] })
+    await screen.findByRole('heading', { level: 1, name: 'Papeterie' })
+    await screen.findByText('0 contrat')
+    expect(screen.queryByRole('button', { name: 'Supprimer le domaine' })).not.toBeInTheDocument()
   })
 
   it('fiche : le domaine en liste déroulante, changé à l’enregistrement ; l’ancien domaine ne le liste plus', async () => {

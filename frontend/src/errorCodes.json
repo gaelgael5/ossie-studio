@@ -535,6 +535,7 @@
   "contract_domain_invalid",
   "contract_domain_taken",
   "contract_domain_not_found",
+  "contract_domain_not_empty",
   "contract_domain_link_invalid",
   "contract_file_mismatch",
   "contract_document_duplicate",

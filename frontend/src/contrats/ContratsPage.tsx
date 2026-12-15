@@ -63,7 +63,22 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
   })
   const contracts = list.data?.contracts ?? []
   const domains = list.data?.domains ?? []
-  const current = domain ? (domains.find((d) => d.slug === domain) ?? { slug: domain, label: domain, contracts: 0 }) : null
+  const known = domains.find((d) => d.slug === domain)
+  const current = domain ? (known ?? { slug: domain, label: domain, contracts: 0 }) : null
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  // Un domaine vide se supprime (Gael, 15/12/2026) : son fichier, avec ses liens. Le serveur
+  // refuse encore si un contrat y est rangé ; le bouton n'est montré que pour un domaine vide.
+  const removeDomain = useMutation({
+    mutationFn: (slug: string) => api.deleteContratDomain(spaceId, branchId, slug),
+    onSuccess: async () => {
+      setConfirmDelete(false)
+      await Promise.all(['contrats', 'draft', 'draftChanges'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
+      navigate(CONTRATS_PATH)
+    },
+  })
+  const deletable = editable && known !== undefined && known.contracts === 0
   // Le propriétaire de chaque contrat, nommé d'après les objets de la cartographie (ticket 1ec36a9e).
   const owners = useCartoObjectIndex(spaceId, branchId).index
   const needle = asciiLower(search.trim())
@@ -99,10 +114,34 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
             <button type="button" className="btn btn-primary" onClick={() => setCreatingDomain(true)}>
               {t('contratsDomainNewButton')}
             </button>
+          ) : current && deletable ? (
+            confirmDelete ? (
+              <span className="row">
+                <span className="muted small">{t('contratsDomainDeleteConfirm')}</span>
+                <BusyButton
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  busy={removeDomain.isPending}
+                  busyText={t('contratsDomainDeleting')}
+                  onClick={() => removeDomain.mutate(current.slug)}
+                >
+                  {t('contratsDomainDelete')}
+                </BusyButton>
+                <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(false)}>
+                  {t('cancelEdit')}
+                </button>
+              </span>
+            ) : (
+              <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(true)}>
+                {t('contratsDomainDelete')}
+              </button>
+            )
           ) : undefined
         }
       />
-      <ErrorList messages={list.error ? errorMessages(t, list.error) : []} />
+      <ErrorList
+        messages={[...(list.error ? errorMessages(t, list.error) : []), ...(removeDomain.error ? errorMessages(t, removeDomain.error) : [])]}
+      />
       {current && list.isSuccess ? (
         <DomainLinksSection spaceId={spaceId} branchId={branchId} domain={current} editable={editable} />
       ) : null}

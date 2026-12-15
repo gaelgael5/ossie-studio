@@ -32,6 +32,7 @@ from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.contrats.domains import (
+    delete_empty_domain,
     domain_label,
     ensure_domain_file,
     list_domains,
@@ -125,6 +126,7 @@ _STATUS = {
     "contract_document_duplicate": 409,
     "contract_domain_taken": 409,
     "contract_domain_not_found": 404,
+    "contract_domain_not_empty": 409,
     "contract_domain_link_invalid": 422,
     "contract_version_taken": 409,
     "contract_version_already_exposed": 409,
@@ -763,6 +765,30 @@ async def save_domain_links_route(
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     return {"domain": saved.payload(), "revision": revision}
+
+
+@router.delete("/domaines/{slug}", status_code=204)
+async def delete_domain_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+) -> None:
+    """Supprime un domaine vide (Gael, 15/12/2026) : son fichier `contrats/<domaine>.yaml`.
+    Refusé (409) tant qu'un contrat y est rangé."""
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        await target.write(
+            f"supprime le domaine de contrats {slug}",
+            lambda root: delete_empty_domain(root, slug),
+        )
+    except ContractError as exc:
+        raise _error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
 
 
 @router.get("/{key}")
