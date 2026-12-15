@@ -10895,3 +10895,11 @@ a.theme-row-label:hover {
   font-size: 0.9rem;
   line-height: 1;
 }
+
+/* Réglages, section « Cultures » : une case par culture, en colonnes qui suivent la
+   largeur (une seule sur un téléphone). */
+.culture-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 6px 16px;
+}

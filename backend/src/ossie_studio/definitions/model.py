@@ -11,7 +11,9 @@ Décisions de Gael (15/12/2026) :
   jamais en base ;
 - les mêmes garde-fous que les types de la cartographie : un nom de propriété égal à un
   champ fixe est refusé, retirer une propriété renseignée est refusé en nommant les
-  définitions, renommer une propriété fait suivre les valeurs et les réglages.
+  définitions, renommer une propriété fait suivre les valeurs et les réglages ;
+- « Retirer aussi les valeurs », comme sur les types de la cartographie (ticket 193337c5) :
+  confirmé à l'écran, le retrait emporte les valeurs dans la même écriture.
 
 Seul ce que l'enregistrement introduit est refusé : une valeur déjà non conforme, écrite
 à la main, est signalée par la validation avant publication sans bloquer l'enregistrement
@@ -150,7 +152,8 @@ def _usage(glossary: Glossary, names: list[str]) -> dict[str, list[Definition]]:
 def model_detail(root: Path) -> dict[str, Any]:
     """Ce que montre la section « Définitions » des Réglages : le modèle (vide s'il n'y
     en a pas), son YAML, ses réglages, et combien de définitions renseignent chaque
-    propriété (l'écran prévient avant de retirer)."""
+    propriété (l'écran prévient avant de retirer). `usage_terms` : leurs termes, que la
+    confirmation de « Retirer aussi les valeurs » nomme (ticket 193337c5)."""
     model = _read(root)
     document = model if model is not None else EMPTY_MODEL
     names = list(model_properties(document))
@@ -162,6 +165,7 @@ def model_detail(root: Path) -> dict[str, Any]:
         "yaml": dump_model(document),
         "proprietes": read_settings(root),
         "usage": {n: len(found) for n, found in usage.items()},
+        "usage_terms": {n: [d.term for d in found] for n, found in usage.items()},
         "fixed": list(FIXED_FIELDS),
     }
 
@@ -171,10 +175,9 @@ def _terms(definitions: list[Definition]) -> str:
 
 
 def _refuse_removed_in_use(glossary: Glossary, removed: list[str]) -> None:
-    """Critère du ticket : retirer une propriété renseignée dans des définitions est
-    refusé en les nommant ; vider ses valeurs d'abord permet de la retirer. Jamais de
-    perte silencieuse (pas de « Retirer aussi les valeurs » comme pour les types de la
-    cartographie : le ticket ne le demande pas)."""
+    """Critère du ticket 9e8b6b9c : retirer une propriété renseignée dans des définitions
+    est refusé en les nommant, sauf demande explicite (`drop_removed`) : jamais de perte
+    silencieuse."""
     for name, found in _usage(glossary, removed).items():
         if found:
             raise ModelError(
@@ -186,8 +189,10 @@ def _refuse_removed_in_use(glossary: Glossary, removed: list[str]) -> None:
             )
 
 
-def _renamed(definition: Definition, renames: Mapping[str, str]) -> Definition:
-    values = {renames.get(k, k): v for k, v in definition.properties.items()}
+def _renamed(
+    definition: Definition, renames: Mapping[str, str], removed: frozenset[str] = frozenset()
+) -> Definition:
+    values = {renames.get(k, k): v for k, v in definition.properties.items() if k not in removed}
     return replace(definition, properties=values)
 
 
@@ -196,6 +201,7 @@ def _refuse_broken(
     before: Mapping[str, Any],
     after: Mapping[str, Any],
     renames: Mapping[str, str],
+    removed: frozenset[str],
 ) -> None:
     """Refuse un modèle qui rend des définitions non conformes (propriété devenue
     obligatoire, type changé…), en nommant la première ; un problème qui existait déjà
@@ -207,7 +213,7 @@ def _refuse_broken(
         }
         new = [
             p
-            for p in value_problems(after, _renamed(definition, renames).properties)
+            for p in value_problems(after, _renamed(definition, renames, removed).properties)
             if (p.code, p.property) not in old
         ]
         if new:
@@ -235,11 +241,16 @@ def _document(model: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def save_model(
-    root: Path, model: Mapping[str, Any], sent: Mapping[str, Mapping[str, Any]] | None = None
+    root: Path,
+    model: Mapping[str, Any],
+    sent: Mapping[str, Mapping[str, Any]] | None = None,
+    *,
+    drop_removed: bool = False,
 ) -> None:
     """Enregistre le modèle et ses réglages dans le brouillon. `sent` : les réglages par
     propriété envoyés par l'écran ; None garde ceux du fichier (qui suivent renommages
-    et retraits). Les valeurs d'une propriété renommée suivent, dans le même commit."""
+    et retraits). Les valeurs d'une propriété renommée suivent, dans le même commit ;
+    celles d'une propriété retirée partent avec elle si `drop_removed`."""
     problems = shape_problems(model)
     if problems:
         code, args = problems[0]
@@ -250,8 +261,16 @@ def save_model(
     old, new = model_properties(current), model_properties(model)
     renames = property_renames(old, new)
     glossary = read_definitions(root)
-    _refuse_removed_in_use(glossary, [n for n in old if n not in new and n not in renames])
-    _refuse_broken(glossary, current, model, renames)
+    gone = [n for n in old if n not in new and n not in renames]
+    # Ticket 193337c5 (Gael, 15/12/2026 : « oui » au geste « Retirer aussi les valeurs » des
+    # types de la cartographie, bug dbbb3d31) : sur demande, confirmée à l'écran, les valeurs
+    # d'une propriété retirée partent des définitions dans la même écriture que le modèle ;
+    # sans elle, le refus reste (un agent ne perd jamais de valeurs sans l'avoir demandé).
+    # Un renommage n'est jamais un retrait : ses valeurs suivent.
+    removed = frozenset(gone) if drop_removed else frozenset()
+    if not drop_removed:
+        _refuse_removed_in_use(glossary, gone)
+    _refuse_broken(glossary, current, model, renames, removed)
     # Les mêmes règles de réglages que le modèle d'un référentiel (contrôle, unité, aide,
     # condition, affichage par valeur), refusées avant toute écriture.
     settings = settings_after(root, read_settings(root), current, model, sent)
@@ -265,6 +284,7 @@ def save_model(
     if settings != read_settings(root):
         write_property_settings(root, MODEL_PATH, settings)
     for definition in glossary.definitions:
-        if any(k in renames for k in definition.properties):
+        if any(k in renames or k in removed for k in definition.properties):
             path = plain_path(root, root / glossary.paths[definition.key])
-            path.write_text(dump_definition(_renamed(definition, renames)), encoding="utf-8")
+            changed = _renamed(definition, renames, removed)
+            path.write_text(dump_definition(changed), encoding="utf-8")

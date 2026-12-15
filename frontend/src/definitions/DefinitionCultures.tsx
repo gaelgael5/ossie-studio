@@ -5,6 +5,7 @@ import type { DefinitionCulture } from '../apiClient'
 import { MarkdownView } from '../components/MarkdownView'
 import { cultureOf } from '../culture'
 import { lazyChunk } from '../lazyChunk'
+import { useProposedCultures } from './managedCultures'
 
 // Le terme dans d'autres cultures (epic b4ec4298, ticket 85b7abe2). Gael, 14/12/2026 :
 // « prévoir une déclinaison du mot dans une autre culture. Dans la fiche tu ajoutes un
@@ -77,12 +78,14 @@ interface CultureSelectProps {
 }
 
 /** Le choix d'une culture : les cultures proposées par leur nom dans la langue de l'écran,
- *  avec leur code ; une valeur hors de la liste (écrite à la main) reste proposée. */
+ *  avec leur code ; une valeur hors de la liste (écrite à la main, ou une culture qui n'est
+ *  plus gérée) reste proposée. Les cultures gérées (Réglages) remplacent la liste complète. */
 export function CultureSelect({ id, value, onChange, taken, empty, label, autoFocus }: CultureSelectProps) {
   const { i18n } = useTranslation()
   const language = i18n.language
-  const known = LEXICON_CULTURES.some((code) => code.toLowerCase() === value.toLowerCase())
-  const codes = known || !value ? LEXICON_CULTURES : [value, ...LEXICON_CULTURES]
+  const proposed = useProposedCultures(LEXICON_CULTURES)
+  const known = proposed.some((code) => code.toLowerCase() === value.toLowerCase())
+  const codes = known || !value ? proposed : [value, ...proposed]
   const options = codes
     .filter((code) => code === value || !taken?.has(code.toLowerCase()))
     .map((code) => ({ code, name: cultureName(code, language) }))

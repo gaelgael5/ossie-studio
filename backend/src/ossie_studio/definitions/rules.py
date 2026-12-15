@@ -24,6 +24,10 @@ Propriétés ajoutées (ticket 9e8b6b9c) : une valeur écrite à la main hors du
 définitions est une **erreur** sur le fichier de la définition (vue par
 `read_definitions`) ; un modèle mal formé, une **erreur** sur le fichier du modèle.
 
+Cultures gérées (Réglages, section « Cultures ») : un code invalide ou en double, ou une
+liste mal formée, écrits à la main, sont une **erreur** sur leur fichier
+(`definitions/_modele/cultures.yaml`).
+
 Les définitions ne sont pas un type de document du registre (`mcp_surface`) : un constat
 garde le niveau que la règle lui donne (`doc_index.rules.level_for`).
 """
@@ -34,6 +38,7 @@ from pathlib import Path
 
 from ossie_studio.definitions.format import read_definitions
 from ossie_studio.definitions.links import DataReader, missing_objects
+from ossie_studio.definitions.managed_cultures import CULTURES_PATH, read_managed_cultures
 from ossie_studio.definitions.model import UNREADABLE, shape_problems
 from ossie_studio.definitions.properties import definition_exists, extend_file, property_refs
 from ossie_studio.definitions.values import MODEL_PATH, ModelUnreadable, read_model
@@ -98,7 +103,23 @@ class DefinitionRule:
                         _digest(view / extend))
             )  # fmt: skip
         out.extend(self._model(view))
+        out.extend(self._cultures(view))
         return out
+
+    def _cultures(self, view: Path) -> list[Finding]:
+        """La liste des cultures gérées mal formée (écrite à la main) : erreur sur son
+        fichier. Un YAML illisible est déjà signalé par la règle « fichier lisible »."""
+        found = read_managed_cultures(view)
+        if not found.problems:
+            return []
+        file = view / CULTURES_PATH
+        if _PARSEABLE.check_file(CULTURES_PATH, file.read_bytes()) is not None:
+            return []
+        digest = _digest(file)
+        return [
+            Finding("error", CULTURES_PATH, self.name, code, dict(args), digest)
+            for code, args in found.problems
+        ]
 
     def _model(self, view: Path) -> list[Finding]:
         """Le modèle des définitions mal formé (écrit à la main) : erreur sur son fichier."""

@@ -112,6 +112,49 @@ def test_retirer_une_propriete_renseignee_refuse_en_nommant(tmp_path: Path) -> N
     assert list(model_detail(tmp_path)["document"]["properties"]) == ["source_reglementaire"]
 
 
+def test_retirer_aussi_les_valeurs_sur_demande(tmp_path: Path) -> None:
+    """Ticket 193337c5 : confirmé (`drop_removed`), le retrait emporte les valeurs des deux
+    définitions ; les autres valeurs et les définitions qui ne la renseignent pas restent."""
+    save_model(tmp_path, MODEL)
+    save_definition(
+        tmp_path, _with(EBOOK, statut="valide", source_reglementaire="Code du livre"), create=True
+    )
+    save_definition(tmp_path, _with(POCHE, statut="brouillon"), create=True)
+    autre = Definition("liseuse", "Liseuse", "Appareil de lecture.\n")
+    save_definition(tmp_path, autre, create=True)
+    untouched = (tmp_path / "definitions/liseuse.yaml").read_text(encoding="utf-8")
+    without = {"type": "object", "properties": {"source_reglementaire": SOURCE}}
+    save_model(tmp_path, without, drop_removed=True)
+    glossary = read_definitions(tmp_path)
+    assert glossary.get("livre-numerique").properties == {  # type: ignore[union-attr]
+        "source_reglementaire": "Code du livre"
+    }
+    assert glossary.get("livre-de-poche").properties == {}  # type: ignore[union-attr]
+    assert (tmp_path / "definitions/liseuse.yaml").read_text(encoding="utf-8") == untouched
+    assert list(model_detail(tmp_path)["document"]["properties"]) == ["source_reglementaire"]
+
+
+def test_retirer_aussi_les_valeurs_ne_touche_pas_un_renommage(tmp_path: Path) -> None:
+    save_model(tmp_path, MODEL)
+    save_definition(tmp_path, _with(EBOOK, statut="valide"), create=True)
+    renamed = {"type": "object", "properties": {"source_reglementaire": SOURCE, "etat": STATUT}}
+    save_model(tmp_path, renamed, drop_removed=True)
+    assert read_definitions(tmp_path).get("livre-numerique").properties == {  # type: ignore[union-attr]
+        "etat": "valide"
+    }
+
+
+def test_le_detail_nomme_les_definitions_qui_renseignent(tmp_path: Path) -> None:
+    """La confirmation de l'écran nomme les définitions dont les valeurs partiront."""
+    save_model(tmp_path, MODEL)
+    save_definition(tmp_path, _with(EBOOK, statut="valide"), create=True)
+    save_definition(tmp_path, _with(POCHE, statut="brouillon"), create=True)
+    assert model_detail(tmp_path)["usage_terms"] == {
+        "source_reglementaire": [],
+        "statut": ["Livre de poche", "Livre numérique"],
+    }
+
+
 def test_renommer_fait_suivre_valeurs_et_reglages(tmp_path: Path) -> None:
     save_model(tmp_path, MODEL, {"statut": {"note": "réglage gardé"}})
     save_definition(tmp_path, _with(EBOOK, statut="valide"), create=True)
@@ -296,3 +339,16 @@ async def test_refus_du_modele_par_l_api(space: ApiSpace) -> None:
     )
     assert (removed.status_code, removed.json()["error"]) == (409, IN_USE)
     assert removed.json()["error_args"]["definitions"] == "Livre numérique"
+    # Ticket 193337c5 : avec la demande, le modèle et la définition sont écrits ensemble.
+    dropped = await space.client.put(
+        _model_url(space),
+        json={
+            "schema": {"type": "object", "properties": {"source_reglementaire": SOURCE}},
+            "drop_removed": True,
+        },
+    )
+    assert dropped.status_code == 200, dropped.text
+    assert dropped.json()["usage"] == {"source_reglementaire": 0}
+    assert (await space.client.get(_url(space, "/livre-numerique"))).json().get(
+        "added_properties"
+    ) in (None, {})
