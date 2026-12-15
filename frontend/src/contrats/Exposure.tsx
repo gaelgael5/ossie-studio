@@ -19,6 +19,30 @@ import { contratPath } from './paths'
 // Rien n'est copié : l'espace Contrats écrit une version (ou un document) qui pointe
 // vers raw. Badges visibles avec « Contrats : lire », actions avec « Contrats : modifier ».
 
+// Le marqueur de version en fin de radical (`-v1.0`, `-v2`, `_v3.1`, `.v1`) : Gael ne veut
+// pas de version dans le nom du contrat (15/12/2026, ticket 5ae20732), pour que les versions
+// successives d'un même fichier proposent le même nom et se rangent dans le même contrat.
+const VERSION_MARK = /[-_.]v\d+(?:[._-]\d+)*$/i
+const FILE_EXTENSION = /\.(ya?ml|json)$/i
+
+/** Nom et clé proposés pour un nouveau contrat exposé. Gael, 15/12/2026 (ticket 5ae20732,
+ * après essai sur test1) : « le remplissage des champs est inversé. Je ne veux pas de
+ * version dans le nom du contrat. Je ne veux pas non plus de .yaml dans la clé. » Nom :
+ * `CTR-` et le radical du fichier sans suffixe de collecte ni version ; clé : le nom du
+ * fichier sans extension, sans préfixe. Sans radical (copie d'avant nommée du seul suffixe)
+ * ou sans fichier : le titre du contrat collecté, la clé suivant le nom (clé vide ici). */
+export function exposeProposal(
+  file: { name: string; key: string } | undefined,
+  title: string,
+): { name: string; key: string } {
+  if (!file?.key) return { name: title.trim(), key: '' }
+  const stem = file.key.replace(VERSION_MARK, '') || file.key
+  return {
+    name: suggestedContratKey(stem),
+    key: slugify(file.name.replace(FILE_EXTENSION, '')).toUpperCase(),
+  }
+}
+
 /** Valeur de la liste des domaines qui ouvre la saisie d'un nouveau domaine. */
 const NEW_DOMAIN = '__new__'
 
@@ -210,12 +234,10 @@ function ExposeContractDialog({
   // tombe sur un contrat existant ; il faut par défaut tomber sur un nouveau contrat »).
   const [mode, setMode] = useState<'existing' | 'new'>('new')
   const [chosen, setChosen] = useState('')
-  // Nouveau contrat : nommé d'après le fichier collecté (Gael, 15/12/2026, ticket d3b5a4d9 :
-  // « le nom proposé est le nom du fichier »), et la clé d'après la clé de ce fichier, avec
-  // son préfixe `CTR-`. Sans clé de fichier (copie d'avant nommée du seul suffixe), le titre
-  // du contrat collecté, comme avant (Gael, 04/12/2026). Un nom retouché redonne sa clé au
-  // nom ; une clé saisie à la main n'est plus recalculée.
-  const proposedName = file?.key ? file.name : title.trim()
+  // Nouveau contrat : nom et clé proposés depuis le fichier collecté (`exposeProposal`). Une
+  // clé saisie à la main n'est plus recalculée.
+  const proposal = exposeProposal(file, title)
+  const proposedName = proposal.name
   const [name, setName] = useState(proposedName)
   const [key, setKey] = useState('')
   const [keyTouched, setKeyTouched] = useState(false)
@@ -255,13 +277,14 @@ function ExposeContractDialog({
   }
   const effectiveMode = sameFormat.length === 0 ? 'new' : mode
   const chosenInDomain = sameFormat.some((c) => c.key === chosen) ? chosen : ''
-  const keySource = name === proposedName && file?.key ? file.key : name
+  // La clé suit le fichier, plus le nom (ticket 5ae20732) : un nom retouché ne la change pas.
+  // Sans fichier connu, elle suit encore le nom, comme avant.
   const target =
     effectiveMode === 'existing'
       ? chosenInDomain || sameFormat[0]?.key || ''
       : keyTouched
         ? key
-        : suggestedContratKey(keySource)
+        : proposal.key || suggestedContratKey(name)
   const proposed = useQuery({
     queryKey: ['contrat-exposed-name', spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path],
     queryFn: () => api.suggestExposedVersionName(spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path),
