@@ -11,6 +11,17 @@ export function contratPath(key: string): string {
   return `${CONTRATS_PATH}/${encodeURIComponent(key)}`
 }
 
+// Un fichier à plat d'un contrat : `contrats/<domaine>.<clé en minuscules>.<nature>`.
+const FILE = /^contrats\/[a-z0-9]+(?:-[a-z0-9]+)*\.([a-z0-9]+(?:-[a-z0-9]+)*)\.[^/]+$/
+
+/** La fiche du contrat d'après le chemin d'un de ses fichiers (page de publication), ou null.
+ * Une clé de contrat n'a que des majuscules, des chiffres et des tirets : la remettre en
+ * majuscules retrouve la clé exacte que le nom du fichier a mise en minuscules. */
+export function contratFilePage(path: string): string | null {
+  const match = FILE.exec(path)
+  return match ? contratPath(match[1].toUpperCase()) : null
+}
+
 /** Le paramètre d'adresse qui ouvre un document sur la fiche du contrat. */
 export const CONTRAT_DOCUMENT_PARAM = 'document'
 
