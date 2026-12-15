@@ -5503,6 +5503,24 @@ export interface AvroView {
 /** Lecture facile servie par le serveur, selon le format. */
 export type ContratReadableView = GraphqlView | WsdlView | AvroView
 
+/** Un contrat d'une source, pour la page « Exploration des contrats » (ticket 5f34499f). */
+export interface CollectedContract {
+  source: string
+  source_label: string
+  /** Le chemin qui ouvre le contrat dans l'explorateur raw (`open=`). */
+  path: string
+  /** Le chemin montré, et celui sous lequel l'espace Contrats l'expose. */
+  exposure_path: string
+  /** Le fichier d'origine (celui de la classe, pour un contrat reconstruit). */
+  origin_file: string
+  name: string
+  origin: 'found' | 'code'
+  format: ContratFormat
+  module_title: string
+  /** null : sans « Contrats : lire », l'exposition n'est pas montrée. */
+  exposures: ContratExposure[] | null
+}
+
 /** Un contrat ou un document de raw exposé dans un contrat (ticket 072448de). */
 export interface ContratExposure {
   source: string
@@ -7991,6 +8009,11 @@ export const api = {
     apiFetch<CartoSequenceSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`,
       { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  // Toutes les sources en un appel (ticket 5f34499f).
+  listCollectedContracts: (spaceId: string, branchId: string) =>
+    apiFetch<{ contracts: CollectedContract[]; exposures_visible: boolean }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/contracts`,
     ),
   // --- Espace Contrats -------------------------------------------------------
   listContratExposures: (spaceId: string, branchId: string, source: string) =>

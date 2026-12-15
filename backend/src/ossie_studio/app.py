@@ -92,6 +92,7 @@ from ossie_studio.api.companions import router as api_companions_router
 from ossie_studio.api.companions_admin import router as api_companions_admin_router
 from ossie_studio.api.companions_me import router as api_companions_me_router
 from ossie_studio.api.connections import router as api_connections_router
+from ossie_studio.api.contract_explorer import router as api_contract_explorer_router
 from ossie_studio.api.contrats import router as api_contrats_router
 from ossie_studio.api.contrats_files import router as api_contrats_files_router
 from ossie_studio.api.contrats_migrate import router as api_contrats_migrate_router
@@ -569,6 +570,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_curation_router)
     app.include_router(api_curation_assets_router)
     app.include_router(api_curation_links_router)
+    app.include_router(api_contract_explorer_router)
     app.include_router(api_raw_explorer_router)
     app.include_router(api_governance_router)
     app.include_router(api_tag_rules_router)

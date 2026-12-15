@@ -51,6 +51,7 @@ from ossie_studio.parsers.contract_copies import (
 )
 from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.read_timing import raw_db_read
+from ossie_studio.sources.code_contracts import is_code_contract
 from ossie_studio.sources.collect_core import RAW_DIR, checksum
 from ossie_studio.sources.paths import SOURCES_DIR
 from ossie_studio.sources.raw_index import raw_index_path
@@ -63,6 +64,16 @@ from ossie_studio.sources.raw_store import (
 
 # Ce que l'espace Contrats lit de raw : les copies intégrales et les markdown collectés.
 _READ_PREFIXES = (f"{CONTRACTS_DIR}/", f"{DOCS_DIR}/")
+# Un contrat reconstruit depuis le code est toujours un document OpenAPI (ticket a3be8bb0).
+_CODE_FORMAT = "openapi"
+
+
+def _read_by_contrats(path: str) -> bool:
+    """Un fichier raw que l'espace Contrats peut désigner : copie, markdown, ou contrat
+    reconstruit depuis le code (ticket a3007ecb), posé à la racine de raw sans index."""
+    return path.startswith(_READ_PREFIXES) or is_code_contract(path)
+
+
 # Au-delà, les contenus des copies à analyser d'une source se lisent en une requête.
 _FEW = 8
 # Espaces dont le catalogue est gardé (un catalogue : des chemins et des opérations).
@@ -140,9 +151,7 @@ class RawContracts:
         }
         present = {
             slug: {
-                p: checksum(c.encode("utf-8"))
-                for p, c in objects.items()
-                if p.startswith(_READ_PREFIXES)
+                p: checksum(c.encode("utf-8")) for p, c in objects.items() if _read_by_contrats(p)
             }
             for slug, objects in files.items()
         }
@@ -167,9 +176,20 @@ class RawContracts:
         (contrat disparu du dépôt, devenu invalide, exclu, ou d'un autre format)."""
         entry = self._entry(fmt, source, path)
         if entry is None:
-            return None
+            return self._code_contract(fmt, source, path)
         rel = f"{CONTRACTS_DIR}/{entry.path}"
         return rel if self.has(source, rel) else None
+
+    def _code_contract(self, fmt: str, source: str, path: str) -> str | None:
+        """Un contrat reconstruit depuis le code (ticket a3007ecb, Gael 15/12/2026 : « les
+        rendre exposables ») : désigné par son nom de fichier dans raw, que la collecte
+        garde d'une fois à l'autre tant que la classe ou le fichier source existe
+        (`code_contracts.code_contract_file`). La version suit donc chaque collecte qui
+        le réécrit ; disparu, il manque comme une copie disparue. Cherché après l'index
+        des copies : un contrat trouvé garde exactement sa résolution."""
+        if fmt != _CODE_FORMAT or not is_code_contract(path):
+            return None
+        return path if self.has(source, path) else None
 
     def contract_format(self, source: str, path: str) -> str | None:
         """Le format du contrat `path` collecté dans la source (celui de l'index de copies
@@ -212,10 +232,15 @@ class RawContracts:
             (e for e in self._catalog.copies.get(source, ()) if f"{CONTRACTS_DIR}/{e.path}" == rel),
             None,
         )
-        data = self.content(source, rel) if entry is not None else None
-        if entry is None or data is None:
+        fmt = entry.format if entry is not None else _code_format(rel)
+        data = self.content(source, rel) if fmt is not None else None
+        if fmt is None or data is None:
             return None
-        return frozenset(_file_operations(entry.format, rel, data))
+        return frozenset(_file_operations(fmt, rel, data))
+
+
+def _code_format(rel: str) -> str | None:
+    return _CODE_FORMAT if is_code_contract(rel) else None
 
 
 def _file_operations(fmt: str, rel: str, data: bytes) -> set[str]:
@@ -245,9 +270,16 @@ async def _copy_contents(
     conn: asyncpg.Connection, space_id: uuid.UUID, slug: str, rels: list[str]
 ) -> dict[str, str]:
     if len(rels) > _FEW:
-        objects = await db_list_raw_objects(conn, space_id, slug, prefix=f"{CONTRACTS_DIR}/")
-        wanted = set(rels)
-        return {o.path: o.content for o in objects if o.path in wanted}
+        # Une requête par lot : les contrats reconstruits sont à la racine de raw, où un
+        # préfixe chargerait aussi tous les schémas de la source.
+        rows = await conn.fetch(
+            "SELECT path, content FROM raw_objects "
+            "WHERE space_id = $1 AND source_slug = $2 AND path = ANY($3::text[])",
+            space_id,
+            slug,
+            rels,
+        )
+        return {r["path"]: r["content"] for r in rows}
     out: dict[str, str] = {}
     for rel in rels:
         found = await db_get_raw_object(conn, space_id, slug, rel)
@@ -269,7 +301,7 @@ async def _build(
             o.path: o.checksum
             for o in await db_list_raw_objects(conn, space_id, slug, with_content=False)
         }
-        files[slug] = {p: c for p, c in present.items() if p.startswith(_READ_PREFIXES)}
+        files[slug] = {p: c for p, c in present.items() if _read_by_contrats(p)}
         entries: list[ContractEntry] = []
         for kind in COPY_KINDS.values():
             found = (
@@ -281,8 +313,13 @@ async def _build(
                 entries += parse_contracts_index(found.current.content, kind.format).values()
         copies[slug] = tuple(entries)
         misses: dict[str, tuple[str, str]] = {}
-        for entry in entries:
-            rel = f"{CONTRACTS_DIR}/{entry.path}"
+        # Les opérations des contrats reconstruits aussi (ticket a3007ecb) : exposés, la
+        # relation Flux → contrats les lit comme celles d'une copie.
+        targets = [
+            *((f"{CONTRACTS_DIR}/{e.path}", e.format) for e in entries),
+            *((p, _CODE_FORMAT) for p in present if is_code_contract(p)),
+        ]
+        for rel, fmt in targets:
             digest_of = present.get(rel)
             if digest_of is None:
                 continue
@@ -290,7 +327,7 @@ async def _build(
             if known is not None and known[0] == digest_of:
                 operations[(slug, rel)] = known
             else:
-                misses[rel] = (entry.format, digest_of)
+                misses[rel] = (fmt, digest_of)
         if misses:
             contents = await _copy_contents(conn, space_id, slug, sorted(misses))
             todo += [(slug, rel, *misses[rel], text) for rel, text in contents.items()]

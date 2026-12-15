@@ -413,11 +413,7 @@ class IndexedSource:
         def facts(name: str, role: str) -> Any:
             return self._facts(f"{RAW_DIR}/{name}", role)
 
-        schemas = []
-        for name in raw:
-            found = facts(name, "raw_schema")
-            if is_schema_name(name) and found is not None:
-                schemas.append((name, _summary_from_json(found["summary"])))
+        schemas = self._schemas(raw)
         docs = self.raw_docs()
 
         def stem(name: str) -> str:
@@ -444,28 +440,56 @@ class IndexedSource:
                 ExplorerDocument(d[0], d[1], int(d[2]), tuple(d[3]))
                 for d in facts(DOCS_INDEX, "docs") or []
             ],
-            contracts=sorted(
-                [
-                    *(
-                        ExplorerContract(
-                            c[0],
-                            c[1],
-                            c[2],
-                            c[3],
-                            int(c[4]),
-                            str(c[5]) if len(c) > 5 else kind.format,
-                        )
-                        for kind in COPY_KINDS.values()
-                        for c in facts(kind.index, "contracts") or []
-                    ),
-                    # Contrats reconstruits depuis le code (ticket 4896fcb6) : par leur
-                    # nom, sans fait propre (voir `code_contracts`) ; le fichier d'origine
-                    # de la classe (ticket 15b74980) vient du manifeste technique.
-                    *code_contracts(raw, schemas, origins),
-                ],
-                key=lambda c: c.path,
-            ),
+            contracts=self._contracts(raw, schemas, origins),
             diagrams=self.diagrams(),
+        )
+
+    def contracts(self) -> list[ExplorerContract]:
+        """Les contrats trouvés et reconstruits de la source, comme `layer().contracts`,
+        sans calculer le reste de la couche raw (documents, ancres, schémas complets) :
+        la page « Exploration des contrats » les lit pour toutes les sources à la fois
+        (ticket 5f34499f)."""
+        if not self._collected():
+            return []
+        raw = self._top(RAW_DIR)
+        origins = tech_origins(self._tech_manifests())
+        return self._contracts(raw, self._schemas(raw), origins)
+
+    def _schemas(self, raw: list[str]) -> list[tuple[str, SchemaSummary]]:
+        """Les résumés des schémas posés à la racine de `raw/`, dans l'ordre des noms."""
+        schemas = []
+        for name in raw:
+            found = self._facts(f"{RAW_DIR}/{name}", "raw_schema")
+            if is_schema_name(name) and found is not None:
+                schemas.append((name, _summary_from_json(found["summary"])))
+        return schemas
+
+    def _contracts(
+        self,
+        raw: list[str],
+        schemas: list[tuple[str, SchemaSummary]],
+        origins: dict[str, tuple[str, str, str, str]],
+    ) -> list[ExplorerContract]:
+        return sorted(
+            [
+                *(
+                    ExplorerContract(
+                        c[0],
+                        c[1],
+                        c[2],
+                        c[3],
+                        int(c[4]),
+                        str(c[5]) if len(c) > 5 else kind.format,
+                    )
+                    for kind in COPY_KINDS.values()
+                    for c in self._facts(f"{RAW_DIR}/{kind.index}", "contracts") or []
+                ),
+                # Contrats reconstruits depuis le code (ticket 4896fcb6) : par leur
+                # nom, sans fait propre (voir `code_contracts`) ; le fichier d'origine
+                # de la classe (ticket 15b74980) vient du manifeste technique.
+                *code_contracts(raw, schemas, origins),
+            ],
+            key=lambda c: c.path,
         )
 
     def diagrams(self) -> list[DiagramFacts]:

@@ -27,6 +27,7 @@ import { GovernanceClassificationsPage } from './pages/GovernanceClassifications
 import { GovernanceInvalidValuesPage } from './pages/GovernanceInvalidValuesPage'
 import { GovernanceRemount } from './components/GovernanceFrame'
 import { SourcesPage } from './pages/SourcesPage'
+import { ContractExplorerPage } from './pages/ContractExplorerPage'
 import { CurationPage } from './pages/CurationPage'
 import { HistoryPage } from './pages/HistoryPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -183,6 +184,7 @@ function AppRoutes() {
         />
         <Route path="/sources" element={gate('sources:read', <SourcesPage />)} />
         <Route path="/sources/:slug" element={gate('sources:read', <SourceDetailPage />)} />
+        <Route path="/exploration-contrats" element={gate('sources:read', <ContractExplorerPage />)} />
         <Route path="/curation" element={gate('curation:read', <CurationPage />)} />
         <Route path="/historique" element={gate('audit:read', <HistoryPage />)} />
         <Route path="/parametres" element={<Navigate to="/reglages?section=parametres" replace />} />

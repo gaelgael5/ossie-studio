@@ -1810,7 +1810,7 @@ describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (ticke
     expect(oldTile()).not.toBeInTheDocument()
   })
 
-  it('un contrat reconstruit s’ouvre comme un contrat OpenAPI, son contrôleur et son module nommés, sans « Exposer »', async () => {
+  it('un contrat reconstruit s’ouvre comme un contrat OpenAPI, son contrôleur et son module nommés, avec « Exposer… » (ticket a3007ecb)', async () => {
     withCodeContracts()
     SESSION_CAPS.value = ['contrats:read', 'contrats:write']
     const user = userEvent.setup()
@@ -1821,7 +1821,8 @@ describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (ticke
       await screen.findByText(/reconstruit depuis le contrôleur CommandesController du module Boutique\.Api/),
     ).toBeInTheDocument()
     expect(screen.getByText('Cette API sait faire 2 choses.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Exposer/ })).not.toBeInTheDocument()
+    // Gael, 15/12/2026 : « les rendre exposables » (revient sur le ticket 4896fcb6).
+    expect(await screen.findByRole('button', { name: 'Exposer…' })).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Swagger' }))
     expect((await screen.findByLabelText('Vue Swagger')).textContent).toMatch(/x-ossie-origin: code/)
     await user.click(screen.getByRole('tab', { name: 'Texte complet (YAML)' }))

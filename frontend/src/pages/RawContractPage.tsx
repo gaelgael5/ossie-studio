@@ -70,6 +70,19 @@ function codeContractOrigin(
   return c.module ? t('rawContract.fromModule', { module: c.title || c.module }) : t('rawContract.fromNoModule')
 }
 
+/** Le fichier collecté d'un contrat (copie ou contrat reconstruit) et sa « clé de fichier » :
+ * son nom sans le suffixe fixe que la collecte ajoute. Gael, 15/12/2026 (ticket d3b5a4d9) :
+ * « dans la clef du contrat exposé il faudrait que l'on y pose la clef du fichier ». Une
+ * copie nommée seulement du suffixe (collecte d'avant) a une clé vide : la fenêtre
+ * d'exposition revient alors au titre du contrat. */
+export function collectedFile(path: string): { name: string; key: string } {
+  const name = path.split('/').pop() ?? path
+  const suffix = [...FULL_CONTRACT_NAMES.map((n) => n.name), CODE_CONTRACT_SUFFIX.slice(1)].find(
+    (s) => name === s || name.endsWith(`.${s}`),
+  )
+  return { name, key: suffix ? name.slice(0, Math.max(0, name.length - suffix.length - 1)) : name }
+}
+
 /** Un contrat reconstruit depuis le code (ticket 4896fcb6) : un nom de fichier sans dossier. */
 export function isCodeContract(path: string): boolean {
   return path.endsWith(CODE_CONTRACT_SUFFIX) && !path.includes('/')
@@ -149,8 +162,7 @@ export function RawContractPage({
   const data = contract.data
   const format: ContratFormat = data?.format ?? 'openapi'
   // Reconstruit depuis le code (ticket 4896fcb6) : nommé par son contrôleur et son module
-  // (ticket 15b74980) ; ni dépôt d'origine à télécharger sous son nom, ni exposition (ce
-  // n'est pas un contrat publié).
+  // (ticket 15b74980) ; pas de dépôt d'origine à télécharger sous son nom.
   const fromCode = data?.origin === 'code'
   // La vue Swagger s'ouvre même quand la lecture facile n'y arrive pas : Swagger UI dit
   // lui-même ce qui ne va pas dans le fichier.
@@ -187,16 +199,18 @@ export function RawContractPage({
               {t('contratDownload')}
             </button>
           </header>
-          {/* « Exposer… » et badges « Exposé · <clé> » (ticket 072448de). */}
-          {fromCode ? null : (
-            <ExposurePanel
-              spaceId={spaceId}
-              branchId={branchId}
-              source={slug}
-              path={data.source}
-              target={{ kind: 'version', format, title: data.readable?.title || data.title }}
-            />
-          )}
+          {/* « Exposer… » et badges « Exposé · <clé> » (ticket 072448de), contrats
+              reconstruits compris (ticket a3007ecb, Gael 15/12/2026 : « les rendre
+              exposables »). Un contrat reconstruit se désigne par son fichier dans raw,
+              stable d'une collecte à l'autre : son fichier d'origine (`source`) est celui
+              de la classe, que plusieurs contrats pourraient partager. */}
+          <ExposurePanel
+            spaceId={spaceId}
+            branchId={branchId}
+            source={slug}
+            path={fromCode ? path : data.source}
+            target={{ kind: 'version', format, title: data.readable?.title || data.title, file: collectedFile(path) }}
+          />
           {format !== 'openapi' ? (
             // GraphQL, WSDL et Avro : le texte brut (Gael : « ok »).
             <CodeViewer value={data.yaml} label={data.title || path} maxHeight={760} language={codeLanguageOf(path)} />

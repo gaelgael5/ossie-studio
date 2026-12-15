@@ -22,20 +22,28 @@ import { contratPath } from './paths'
 /** Valeur de la liste des domaines qui ouvre la saisie d'un nouveau domaine. */
 const NEW_DOMAIN = '__new__'
 
-const INVALIDATED = ['contrats', 'contrat', 'contrat-exposures', 'draft', 'draftChanges']
+// `raw-contracts-all` : la page « Exploration des contrats » (ticket 5f34499f), dont
+// l'appel unique porte aussi les expositions.
+const INVALIDATED = ['contrats', 'contrat', 'contrat-exposures', 'raw-contracts-all', 'draft', 'draftChanges']
 
-/** Ce que l'espace Contrats expose d'une source, par chemin d'origine. */
-export function useContratExposures(spaceId: string, branchId: string, source: string) {
+/** Ce que l'espace Contrats expose d'une source, par chemin d'origine. `preloaded` : les
+ * expositions déjà lues par l'appelant ; aucune requête n'est alors lancée. */
+export function useContratExposures(
+  spaceId: string,
+  branchId: string,
+  source: string,
+  preloaded?: ContratExposure[],
+) {
   const session = useSession()
   const caps = sessionCapabilities(session.data)
   const query = useQuery({
     queryKey: ['contrat-exposures', spaceId, branchId, source],
     queryFn: () => api.listContratExposures(spaceId, branchId, source),
-    enabled: caps.includes('contrats:read') && !!source,
+    enabled: caps.includes('contrats:read') && !!source && preloaded === undefined,
     retry: false,
   })
   const byPath = new Map<string, ContratExposure[]>()
-  for (const e of query.data?.exposures ?? []) byPath.set(e.path, [...(byPath.get(e.path) ?? []), e])
+  for (const e of preloaded ?? query.data?.exposures ?? []) byPath.set(e.path, [...(byPath.get(e.path) ?? []), e])
   return {
     byPath,
     canRead: caps.includes('contrats:read'),
@@ -73,18 +81,26 @@ export function ExposurePanel({
   source,
   path,
   target,
+  exposures,
 }: {
   spaceId: string
   branchId: string
   source: string
   /** Chemin d'origine du contrat ou du markdown dans le dépôt. */
   path: string
-  /** `title` d'une version : le titre du contrat collecté, nom proposé d'un nouveau contrat. */
-  target: { kind: 'version'; format: ContratFormat; title?: string } | { kind: 'document'; title: string }
+  /** Les expositions de la source déjà lues par l'appelant (page « Exploration des
+   * contrats », ticket 5f34499f : un seul appel pour toute la liste, pas une requête par
+   * ligne). Absentes : le panneau les lit lui-même, comme dans l'explorateur raw. */
+  exposures?: ContratExposure[]
+  /** `title` d'une version : le titre du contrat collecté ; `file` : son fichier collecté
+   * et la clé de ce fichier, qui donnent le nom et la clé proposés (ticket d3b5a4d9). */
+  target:
+    | { kind: 'version'; format: ContratFormat; title?: string; file?: { name: string; key: string } }
+    | { kind: 'document'; title: string }
 }) {
   const { t } = useTranslation()
   const invalidate = useInvalidate()
-  const { byPath, canRead, canWrite } = useContratExposures(spaceId, branchId, source)
+  const { byPath, canRead, canWrite } = useContratExposures(spaceId, branchId, source, exposures)
   const [exposing, setExposing] = useState(false)
   const unexpose = useMutation({
     mutationFn: (e: ContratExposure) =>
@@ -133,6 +149,7 @@ export function ExposurePanel({
           path={path}
           format={target.format}
           title={target.title ?? ''}
+          file={target.file}
           onClose={() => setExposing(false)}
         />
       ) : null}
@@ -157,6 +174,7 @@ function ExposeContractDialog({
   path,
   format,
   title,
+  file,
   onClose,
 }: {
   spaceId: string
@@ -165,6 +183,7 @@ function ExposeContractDialog({
   path: string
   format: ContratFormat
   title: string
+  file?: { name: string; key: string }
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -191,17 +210,58 @@ function ExposeContractDialog({
   // tombe sur un contrat existant ; il faut par défaut tomber sur un nouveau contrat »).
   const [mode, setMode] = useState<'existing' | 'new'>('new')
   const [chosen, setChosen] = useState('')
-  // Nouveau contrat : nommé d'après le titre du contrat collecté (Gael, 04/12/2026 : « quand
-  // je clique sur nouveau contrat je voudrais qu'il y ait le nom du contrat qu'on a dans les
-  // raws ») ; la clé se déduit du nom tant qu'on ne la modifie pas.
-  const [name, setName] = useState(title.trim())
+  // Nouveau contrat : nommé d'après le fichier collecté (Gael, 15/12/2026, ticket d3b5a4d9 :
+  // « le nom proposé est le nom du fichier »), et la clé d'après la clé de ce fichier, avec
+  // son préfixe `CTR-`. Sans clé de fichier (copie d'avant nommée du seul suffixe), le titre
+  // du contrat collecté, comme avant (Gael, 04/12/2026). Un nom retouché redonne sa clé au
+  // nom ; une clé saisie à la main n'est plus recalculée.
+  const proposedName = file?.key ? file.name : title.trim()
+  const [name, setName] = useState(proposedName)
   const [key, setKey] = useState('')
   const [keyTouched, setKeyTouched] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
+  // Gael (ticket d3b5a4d9) : « dans le cas où le système détecte que le nom du contrat existe
+  // déjà, il propose contrat existant et présélectionne le contrat. Il affiche une popup pour
+  // informer de ce choix. » Décidé une fois à l'arrivée de la liste : la personne peut
+  // ensuite repasser en « Un nouveau contrat ».
+  const wanted = proposedName.toLocaleLowerCase()
+  const namesakes = (contracts.data?.contracts ?? []).filter(
+    (c) => c.format === format && wanted !== '' && c.name.toLocaleLowerCase() === wanted,
+  )
+  // Plusieurs contrats de ce nom, dans des domaines différents (Gael, 15/12/2026 :
+  // « présélection par domaine ») : celui du domaine choisi dans la fenêtre, à l'ouverture
+  // comme à chaque changement de domaine ; aucun dans ce domaine, « Un nouveau contrat ».
+  // Un seul contrat de ce nom : présélectionné d'office, son domaine compris.
+  const namesakeIn = (domain: string) =>
+    namesakes.length > 1 ? namesakes.find((c) => c.domain === domain) : undefined
+  const [initialized, setInitialized] = useState(false)
+  // Le message ne s'affiche qu'une fois par ouverture de la fenêtre : répété à chaque
+  // changement de domaine, il interromprait la personne qui compare les domaines.
+  const [noticeSeen, setNoticeSeen] = useState(false)
+  const [notice, setNotice] = useState('')
+  const preselect = (c: { domain: string; key: string; name: string }) => {
+    setPickedDomain(c.domain)
+    setMode('existing')
+    setChosen(c.key)
+    if (!noticeSeen) {
+      setNotice(c.name)
+      setNoticeSeen(true)
+    }
+  }
+  if (!initialized && contracts.isSuccess) {
+    setInitialized(true)
+    const found = namesakes.length === 1 ? namesakes[0] : namesakeIn(domainChoice)
+    if (found) preselect(found)
+  }
   const effectiveMode = sameFormat.length === 0 ? 'new' : mode
   const chosenInDomain = sameFormat.some((c) => c.key === chosen) ? chosen : ''
+  const keySource = name === proposedName && file?.key ? file.key : name
   const target =
-    effectiveMode === 'existing' ? chosenInDomain || sameFormat[0]?.key || '' : keyTouched ? key : suggestedContratKey(name)
+    effectiveMode === 'existing'
+      ? chosenInDomain || sameFormat[0]?.key || ''
+      : keyTouched
+        ? key
+        : suggestedContratKey(keySource)
   const proposed = useQuery({
     queryKey: ['contrat-exposed-name', spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path],
     queryFn: () => api.suggestExposedVersionName(spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path),
@@ -251,8 +311,11 @@ function ExposeContractDialog({
               // Chaque domaine repart sur « Un nouveau contrat » (Gael, 07/12/2026 ; ticket
               // c43ce3e4) : gardé, le mode « existant » visait d'office le premier contrat du
               // nouveau domaine, que la personne n'a pas choisi. Nom et clé saisis restent.
+              // Sauf un homonyme dans ce domaine (présélection par domaine, ci-dessus).
               setMode('new')
               setChosen('')
+              const found = namesakeIn(e.target.value)
+              if (found) preselect(found)
             }}
             autoFocus
           >
@@ -354,6 +417,23 @@ function ExposeContractDialog({
           </>
         ) : null}
         <ErrorList messages={expose.error ? errorMessages(t, expose.error) : []} />
+        {notice ? (
+          <div className="modal-backdrop">
+            <div role="alertdialog" aria-modal="true" aria-label={t('exposeExistingTitle')} className="panel modal-panel stack">
+              <p>{t('exposeExistingNotice', { name: notice })}</p>
+              <div className="row modal-foot">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setNotice('')}
+                  autoFocus
+                >
+                  {t('exposeExistingOk')}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
         <div className="row modal-foot">
           <button type="button" className="btn" onClick={onClose}>
             {t('cancelEdit')}
