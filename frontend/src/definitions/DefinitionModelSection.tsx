@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api, sessionCapabilities } from '../apiClient'
@@ -52,21 +52,23 @@ function ModelScreen({ spaceId, branchId }: { spaceId: string; branchId: string 
   )
 }
 
-/** Ce qui empêche d'enregistrer, vu avant l'envoi (le serveur refuse de même). */
-type Block = { kind: 'reserved'; property: string } | { kind: 'drop'; property: string; count: number }
+/** Le nom égal à un champ fixe, qui empêche d'enregistrer (le serveur refuse de même). */
+function reservedOf(model: RefModel, detail: DefinitionModel): string | null {
+  return Object.keys(model.properties ?? {}).find((n) => detail.fixed.includes(n)) ?? null
+}
 
-function blockOf(model: RefModel, detail: DefinitionModel): Block | null {
-  const names = Object.keys(model.properties ?? {})
-  const reserved = names.find((n) => detail.fixed.includes(n))
-  if (reserved) return { kind: 'reserved', property: reserved }
-  // Retirer une propriété renseignée est refusé (critère du ticket) ; le dire avant
-  // l'envoi. Un renommage garde ses valeurs : son nouveau nom est dans le modèle, mais
-  // pas l'ancien — le serveur, qui reconnaît le renommage, a le dernier mot.
-  const dropped = Object.entries(detail.usage).find(([name, count]) => count > 0 && !names.includes(name))
-  if (dropped && Object.keys(model.properties ?? {}).length !== Object.keys(detail.usage).length) {
-    return { kind: 'drop', property: dropped[0], count: dropped[1] }
-  }
-  return null
+/** Les propriétés retirées que des définitions renseignent (ticket 193337c5) : elles ne
+ *  bloquent plus l'enregistrement, une confirmation nomme les définitions concernées. Un
+ *  renommage n'en est pas un (ses valeurs suivent) : même règle de position que les
+ *  réglages, `followProperties` ; le serveur, qui reconnaît le renommage, a le dernier mot. */
+function removedInUse(model: RefModel, saved: RefModel, detail: DefinitionModel): { property: string; terms: string[] }[] {
+  const before = Object.keys(saved.properties ?? {})
+  const after = Object.keys(model.properties ?? {})
+  const identity = Object.fromEntries(before.map((n) => [n, n]))
+  const kept = new Set(Object.values(followProperties({ categories: [], properties: identity }, before, after).properties))
+  return Object.entries(detail.usage)
+    .filter(([property, count]) => count > 0 && !kept.has(property))
+    .map(([property]) => ({ property, terms: detail.usage_terms?.[property] ?? [] }))
 }
 
 function ModelEditor({
@@ -92,17 +94,39 @@ function ModelEditor({
   const settingsDirty = JSON.stringify(settings) !== JSON.stringify(detail.proprietes)
   const dirty = (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || settingsDirty
   const model = parsed.ok ? parsed.model : saved
-  const block = parsed.ok ? blockOf(parsed.model, detail) : null
+  const reserved = parsed.ok ? reservedOf(parsed.model, detail) : null
+  // Ticket 193337c5 (Gael, 15/12/2026 : « oui » au geste des types de la cartographie, bug
+  // dbbb3d31) : une propriété retirée encore renseignée demande une confirmation sur place ;
+  // confirmée, ses valeurs partent des définitions dans le même enregistrement. Une ref,
+  // lue au moment de l'envoi.
+  const dropping = parsed.ok ? removedInUse(parsed.model, saved, detail) : []
+  const [confirmDrop, setConfirmDrop] = useState(false)
+  const dropConfirmed = useRef(false)
   const save = useMutation({
-    mutationFn: (next: RefModel) => api.saveDefinitionModel(spaceId, branchId, next, settingsDirty ? settings : undefined),
-    // Les fiches et la liste lisent le modèle (propriétés renommées : leurs valeurs suivent).
-    onSuccess: () =>
-      Promise.all(
+    mutationFn: (next: RefModel) =>
+      api.saveDefinitionModel(spaceId, branchId, next, settingsDirty ? settings : undefined, dropConfirmed.current),
+    // Les fiches et la liste lisent le modèle (propriétés renommées ou retirées : leurs valeurs suivent).
+    onSuccess: () => {
+      dropConfirmed.current = false
+      setConfirmDrop(false)
+      return Promise.all(
         [DEFINITION_MODEL_QUERY, 'definition', DEFINITIONS_QUERY, 'draft', 'draftChanges'].map((k) =>
           queryClient.invalidateQueries({ queryKey: [k] }),
         ),
-      ),
+      )
+    },
+    // Un refus n'emporte pas la confirmation : le modèle corrigé ensuite peut retirer
+    // d'autres propriétés, que la personne n'a pas vues.
+    onError: () => {
+      dropConfirmed.current = false
+    },
   })
+  /** « Enregistrer » : d'abord la confirmation si des valeurs vont partir. */
+  const requestSave = () => {
+    if (!parsed.ok) return
+    if (dropping.length > 0 && !dropConfirmed.current) setConfirmDrop(true)
+    else save.mutate(parsed.model)
+  }
   const onVisual = (schema: Record<string, unknown>) => {
     if (!parsed.ok) return
     // Même règle de noms que les types de la cartographie : un nom saisi hors règle prend
@@ -117,6 +141,8 @@ function ModelEditor({
     setText(modelText(next))
   }
   const cancel = () => {
+    dropConfirmed.current = false
+    setConfirmDrop(false)
     setText(detail.yaml)
     setSettings(detail.proprietes as Record<string, PropertySettings>)
     save.reset()
@@ -146,11 +172,9 @@ function ModelEditor({
         {detail.state ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
       </p>
       {detail.state ? <p className="muted small">{t('definitionsModelUnpublished')}</p> : null}
-      {block ? (
+      {reserved ? (
         <p className="empty-note text-danger" role="alert">
-          {block.kind === 'reserved'
-            ? t('definitionsModelReserved', { property: block.property })
-            : t('definitionsModelDropBlocked', { property: block.property, count: block.count })}
+          {t('definitionsModelReserved', { property: reserved })}
         </p>
       ) : null}
       <SchemaEditor
@@ -181,6 +205,31 @@ function ModelEditor({
         }
       />
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
+      {confirmDrop && dropping.length > 0 ? (
+        <div className="carto-drop-confirm" role="group" aria-label={t('cartoDropTitle')}>
+          <ul className="stack">
+            {dropping.map((d) => (
+              <li key={d.property}>{t('definitionsModelDropLine', { property: d.property, count: d.terms.length, terms: d.terms.join(', ') })}</li>
+            ))}
+          </ul>
+          <div className="row">
+            <button type="button" className="btn btn-sm" onClick={() => setConfirmDrop(false)}>
+              {t('refCancel')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              onClick={() => {
+                dropConfirmed.current = true
+                setConfirmDrop(false)
+                requestSave()
+              }}
+            >
+              {t('cartoDropConfirm')}
+            </button>
+          </div>
+        </div>
+      ) : null}
       {!readOnly ? (
         <div className="row">
           <button type="button" className="btn" disabled={!dirty} onClick={cancel}>
@@ -191,8 +240,8 @@ function ModelEditor({
             className="btn btn-primary"
             busy={save.isPending}
             busyText={t('refSaveBusy')}
-            disabled={!dirty || !parsed.ok || block !== null || inspectorInvalid}
-            onClick={() => parsed.ok && save.mutate(parsed.model)}
+            disabled={!dirty || !parsed.ok || reserved !== null || inspectorInvalid}
+            onClick={requestSave}
           >
             {t('refSave')}
           </BusyButton>

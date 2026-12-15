@@ -4540,6 +4540,9 @@ export interface DefinitionModel {
   proprietes: Record<string, Record<string, unknown>>
   /** Par propriété, le nombre de définitions qui la renseignent. */
   usage: Record<string, number>
+  /** Par propriété, les termes de ces définitions, que nomme la confirmation de « Retirer
+   *  aussi les valeurs » (ticket 193337c5). */
+  usage_terms?: Record<string, string[]>
   /** Les champs fixes d'une définition, tels que son fichier les écrit. */
   fixed: string[]
   state: 'created' | 'modified' | null
@@ -8345,16 +8348,18 @@ export const api = {
   /** Le modèle des définitions (ticket 9e8b6b9c), dans la vue de la personne. */
   getDefinitionModel: (spaceId: string, branchId: string) =>
     apiFetch<DefinitionModel>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/-/modele`),
-  /** Enregistre le modèle dans le brouillon ; `proprietes` absents : ceux du fichier suivent. */
+  /** Enregistre le modèle dans le brouillon ; `proprietes` absents : ceux du fichier suivent.
+   *  `dropRemoved` (ticket 193337c5) : vrai, une propriété retirée perd ses valeurs (confirmé à l'écran). */
   saveDefinitionModel: (
     spaceId: string,
     branchId: string,
     schema: Record<string, unknown>,
     proprietes?: Record<string, Record<string, unknown>>,
+    dropRemoved = false,
   ) =>
     apiFetch<DefinitionModel>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/-/modele`, {
       method: 'PUT',
-      body: JSON.stringify({ schema, ...(proprietes ? { proprietes } : {}) }),
+      body: JSON.stringify({ schema, ...(proprietes ? { proprietes } : {}), ...(dropRemoved ? { drop_removed: true } : {}) }),
     }),
   /** Langue détectée et pluriels d'une définition en cours de saisie, calculés par le serveur (tickets 071aa423 et 85b7abe2). */
   previewDefinitionPlurals: (spaceId: string, branchId: string, body: DefinitionPluralsRequest) =>
