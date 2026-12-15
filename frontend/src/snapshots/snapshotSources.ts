@@ -4,7 +4,7 @@ import { CLASS_ERROR_EVENT, CLASS_REFERENCE_UNRESOLVED, CLASS_RESOLVED_EVENT, CL
 import type { ClassErrorDetail, ClassReference, ClassResolvedDetail, ClassSchemaResolver, UrbanClassElement } from '../urbanClass'
 import { ARCHIMATE_TAG, loadUrbanArchimate } from '../cartographie/urbanArchimate'
 import type { ArchimateElement } from '../cartographie/urbanArchimate'
-import { applyRelationStyles, fetchRelationStyles } from '../cartographie/relationStyles'
+import { applyReferenceStyles, applyRelationStyles, fetchRelationStyles } from '../cartographie/relationStyles'
 import { BPMN_TAG, loadUrbanBpmn } from '../cartographie/urbanBpmn'
 import type { BpmnElement } from '../cartographie/urbanBpmn'
 import { DMN_TAG, applyTypePatterns, loadUrbanDmn } from '../cartographie/urbanDmn'
@@ -150,9 +150,15 @@ const SOURCES: Record<SnapshotGenre, GenreSource> = {
     tag: SEQUENCE_TAG,
     define: loadUrbanSequence,
     fill: async (element, at, source) => {
-      const content = await api.cartoSequenceContent(at.spaceId, at.branchId, at.key, source)
+      // Ticket e64d1d6b : les messages liés à une relation prennent le style de son type, lu
+      // dans la même version que la séquence (comme pour un modèle, ticket 1b3f33e3).
+      const [content, styles] = await Promise.all([
+        api.cartoSequenceContent(at.spaceId, at.branchId, at.key, source),
+        fetchRelationStyles(at.spaceId, at.branchId, source),
+      ])
       const sequence = element as SequenceElement
       sequence.readonly = true
+      applyReferenceStyles(sequence, styles)
       sequence.setSource({ mermaid: content.mermaid, extend: content.extend })
     },
   },

@@ -164,11 +164,24 @@ function SequenceReader({ spaceId, branchId, id }: ReaderProps) {
   const related = useRelatedNames(spaceId, branchId)
   // Les noms à jour des objets liés, comme à l'ouverture dans l'écran d'édition.
   const opening = useMemo(() => sequenceOpening(content.data, sequenceServerReferences(content.data)), [content.data])
+  // Le style du trait des messages liés à une relation, par type (ticket e64d1d6b).
+  const types = useQuery({
+    queryKey: ['carto-types', spaceId, branchId],
+    queryFn: () => api.listCartoTypes(spaceId, branchId),
+  })
+  const referenceStyles = useMemo(() => relationStylesOf(types.data?.types), [types.data])
   return (
     <>
       <ReadState loading={content.isLoading} error={content.error} />
       {content.data ? (
-        <SequenceEditor mermaid={content.data.mermaid} extend={opening} view="diagram" readOnly related={related} />
+        <SequenceEditor
+          mermaid={content.data.mermaid}
+          extend={opening}
+          view="diagram"
+          readOnly
+          related={related}
+          referenceStyles={referenceStyles}
+        />
       ) : null}
     </>
   )

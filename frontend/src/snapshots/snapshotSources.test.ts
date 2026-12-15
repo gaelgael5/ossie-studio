@@ -8,7 +8,7 @@ import { classDiagramKey, classDiagramTarget, documentDrawing } from './snapshot
 // brouillon pour recalculer) et rend son SVG par le standard d'export.
 
 const TAG = 'x-sequence-cliche'
-const loaded: { readonly: boolean; source: unknown; requests: unknown[] }[] = []
+const loaded: { readonly: boolean; source: unknown; requests: unknown[]; steps: string[]; styles: unknown[] }[] = []
 
 vi.mock('../cartographie/urbanSequence', () => ({
   SEQUENCE_TAG: 'x-sequence-cliche',
@@ -17,11 +17,17 @@ vi.mock('../cartographie/urbanSequence', () => ({
     customElements.define(
       TAG,
       class extends HTMLElement {
-        state = { readonly: false, source: null as unknown, requests: [] as unknown[] }
+        state = { readonly: false, source: null as unknown, requests: [] as unknown[], steps: [] as string[], styles: [] as unknown[] }
         set readonly(value: boolean) {
           this.state.readonly = value
         }
+        // urban-sequence 2.1.0 (ticket e64d1d6b).
+        setReferenceStyles(styles: unknown) {
+          this.state.steps.push('styles')
+          this.state.styles.push(styles)
+        }
         setSource(source: unknown) {
+          this.state.steps.push('source')
           this.state.source = source
           loaded.push(this.state)
         }
@@ -285,13 +291,21 @@ describe('documentDrawing — séquences', () => {
     const read = vi
       .spyOn(api, 'cartoSequenceContent')
       .mockResolvedValue(CONTENT as unknown as CartoSequenceContent)
+    const types = vi.spyOn(api, 'listCartoTypes').mockResolvedValue({
+      readonly: false,
+      types: [{ slug: 'flux', title: 'Flux', archimate: 'Flow', style: { motif: 'plein', couleur: '#c0392b' }, path: 'f', properties: 0, objects: 1, state: null }],
+    })
     const drawing = await documentDrawing('sequences', { spaceId: 's1', branchId: 'b1', key: 'SEQ-A' }, source)()
     expect(read).toHaveBeenCalledWith('s1', 'b1', 'SEQ-A', source)
+    // Ticket e64d1d6b : le style du trait des messages par type, de la même version, avant la source.
+    expect(types).toHaveBeenCalledWith('s1', 'b1', source)
     expect(drawing.svg).toContain('<svg')
     expect(drawing.views).toEqual([])
     expect(loaded).toHaveLength(1)
     expect(loaded[0].readonly).toBe(true)
     expect(loaded[0].source).toEqual({ mermaid: CONTENT.mermaid, extend: CONTENT.extend })
+    expect(loaded[0].styles).toEqual([{ flux: { motif: 'plein', couleur: '#c0392b' } }])
+    expect(loaded[0].steps).toEqual(['styles', 'source'])
     // Une seule vue : aucune n'est demandée au composant.
     expect(loaded[0].requests).toEqual([{ format: 'svg' }])
   })

@@ -13,6 +13,8 @@ import {
   sequenceNavigator,
 } from './urbanSequence'
 import type { SequenceElement, SequenceSelectDetail } from './urbanSequence'
+import { NO_RELATION_STYLES, applyReferenceStyles } from './relationStyles'
+import type { RelationStyles } from './relationStyles'
 
 // L'éditeur d'une séquence (epic « Cartographie — diagrammes de séquence ») : l'élément
 // `<urban-sequence>`, qui reçoit le Mermaid et l'annexe tels qu'ils sont rangés
@@ -31,6 +33,11 @@ import type { SequenceElement, SequenceSelectDetail } from './urbanSequence'
 // est aussi trouvé par le nom de l'objet lié, un message par celui de sa relation
 // (`sequenceLinkedSearch`), et tous deux par le nom des objets que la cartographie relie à
 // cet objet (`related`).
+// Le style du trait des messages liés à une relation, par type (`setReferenceStyles`, ticket
+// e64d1d6b) : donné avant `setSource`, pour que le premier dessin ait le bon trait, puis
+// redonné quand la table change (liste des types relue). Lier ou délier un message dans le
+// panneau de propriétés passe par le composant, qui redessine son trait aussitôt ; la table
+// n'est jamais enregistrée.
 
 export type SequenceView = 'diagram' | 'source'
 
@@ -50,9 +57,22 @@ interface Props {
   /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
    *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
   related?: RelatedNames
+  /** Le style du trait des messages, par slug du type de leur relation (ticket e64d1d6b) ;
+   *  vide : la flèche Mermaid. */
+  referenceStyles?: RelationStyles
 }
 
-export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChanged, onSelect, onReady, related }: Props) {
+export function SequenceEditor({
+  mermaid,
+  extend,
+  view,
+  readOnly = false,
+  onChanged,
+  onSelect,
+  onReady,
+  related,
+  referenceStyles = NO_RELATION_STYLES,
+}: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const element = useRef<SequenceElement | null>(null)
@@ -62,6 +82,11 @@ export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChan
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
   const latest = useRef({ view, onChanged, onSelect, onReady, related })
   latest.current = { view, onChanged, onSelect, onReady, related }
+  // La table voulue et celle déjà donnée à l'élément en place, comparées par leur contenu : la
+  // liste des types relue rend un nouvel objet à chaque fois.
+  const styles = useRef(referenceStyles)
+  styles.current = referenceStyles
+  const stylesApplied = useRef<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -83,6 +108,8 @@ export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChan
           const detail = (event as CustomEvent<SequenceSelectDetail>).detail
           if (detail) latest.current.onSelect?.(detail)
         })
+        applyReferenceStyles(created, styles.current)
+        stylesApplied.current = JSON.stringify(styles.current)
         container.replaceChildren(created)
         try {
           created.setSource({ mermaid, extend })
@@ -112,6 +139,14 @@ export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChan
     const current = element.current
     if (current && opened > 0 && current.view !== view) current.view = view
   }, [view, opened])
+
+  const stylesKey = JSON.stringify(referenceStyles)
+  useEffect(() => {
+    const current = element.current
+    if (!current || opened === 0 || stylesApplied.current === stylesKey) return
+    applyReferenceStyles(current, styles.current)
+    stylesApplied.current = stylesKey
+  }, [stylesKey, opened])
 
   return (
     <>

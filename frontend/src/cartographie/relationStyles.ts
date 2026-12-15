@@ -43,3 +43,15 @@ interface StyledElement {
 export function applyRelationStyles(element: StyledElement, styles: RelationStyles): void {
   element.setRelationStyles?.(styles)
 }
+
+/** Une séquence (ticket e64d1d6b, Gael 15/12/2026 : « il faut le faire pour les diagrammes de
+ * séquence également ») : un message lié à une relation (`reference`) prend le style du type
+ * de cette relation. urban-sequence (2.1.0) reçoit la même table, par `setReferenceStyles` ;
+ * la méthode est facultative de même. */
+interface ReferenceStyledElement {
+  setReferenceStyles?: (styles: RelationStyles) => void
+}
+
+export function applyReferenceStyles(element: ReferenceStyledElement, styles: RelationStyles): void {
+  element.setReferenceStyles?.(styles)
+}

@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DiagramExportDialog, NeighbourhoodExportDialog } from './DiagramExport'
+import { DiagramExportDialog, NeighbourhoodExportDialog, renderSequenceSvg } from './DiagramExport'
 import type { DiagramExportKind } from './DiagramExport'
 import type { ExportCapabilities, ExportFormat, ExportRequest, ExportResult } from './urbanExport'
 
@@ -93,6 +93,12 @@ function fake(tag: string) {
     }
     setSource(source: unknown) {
       this.trace().loaded.push(source)
+      this.trace().steps.push('load')
+    }
+    // urban-sequence 2.1.0 : le style du trait des messages par type (ticket e64d1d6b).
+    setReferenceStyles(styles: unknown) {
+      this.trace().styles.push(styles)
+      this.trace().steps.push('styles')
     }
     loadXml(xml: string, options: unknown) {
       this.trace().loaded.push({ xml, options })
@@ -310,6 +316,9 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     // Le document enregistré n'est chargé qu'une fois pour toute la fenêtre.
     expect(calls.filter((c) => c.endsWith('/sequences/SEQ-PAIEMENT/contenu'))).toHaveLength(1)
     expect(traces['urban-sequence'].loaded).toEqual([{ mermaid: 'sequenceDiagram\n', extend: { version: 1, items: {} } }])
+    // Ticket e64d1d6b : le trait des messages réglé par type, donné avant la source.
+    expect(traces['urban-sequence'].styles).toEqual([{ flux: { motif: 'plein', couleur: '#1f6feb' } }])
+    expect(traces['urban-sequence'].steps).toEqual(['styles', 'load'])
   })
 
   it('PNG : proposé parce que le composant l’annonce ; téléchargé sous le nom d’Ossie, jamais copié ; densité et fond', async () => {
@@ -679,6 +688,27 @@ describe('Fenêtre d’export : rouvrir après un enregistrement (ticket f442277
 // Ticket 3109d5f0 : la fenêtre « Relations … de <objet> » s'exporte comme un modèle — même
 // fenêtre, même composant, mêmes formats — sur un modèle passager que le serveur construit à
 // partir des seules relations cochées.
+// Ticket e64d1d6b : le SVG d'une séquence par `exportSvg()` (repli, composant d'avant le
+// standard) dessine aussi le trait réglé par type ; la table est donnée avant la source.
+describe('SVG d’une séquence par exportSvg (repli) : style du trait des messages', () => {
+  it('la table des types réglés est donnée au composant avant la source', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) => {
+        let body: unknown = {}
+        if (path === `${BASE}/sequences/SEQ-PAIEMENT/contenu`) body = { key: 'SEQ-PAIEMENT', mermaid: 'sequenceDiagram\n', extend: { version: 1, items: {} } }
+        else if (path === `${BASE}/types`) body = { readonly: false, types: STYLED_TYPES }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    const made = await renderSequenceSvg('s1', 'b1', 'SEQ-PAIEMENT')
+    expect(made.filename).toBe('seq-paiement.svg')
+    expect(traces['urban-sequence'].styles).toEqual([{ flux: { motif: 'plein', couleur: '#1f6feb' } }])
+    expect(traces['urban-sequence'].steps).toEqual(['styles', 'load'])
+    expect(traces['urban-sequence'].legacy).toEqual(['exportSvg'])
+  })
+})
+
 describe('Export du voisinage d’un objet (ticket 3109d5f0)', () => {
   const ARCHIMATE_CAPS = {
     standard: '1',

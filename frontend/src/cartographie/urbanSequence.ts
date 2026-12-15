@@ -7,6 +7,7 @@
 // sert dans le contrat du composant (`/api/sequence/types/contract/types.d.ts`,
 // `types/web-component/UrbanSequenceElement.d.ts`, `types/model/document.d.ts`).
 
+import type { CartoRelationStyle } from '../apiClient'
 import { withBuild } from '../assetBuild'
 import { cartoObject, diagramMatch, linkedSearch } from '../diagramNavigator'
 import type { DiagramNavigator, LinkedSearch, RelatedNames } from '../diagramNavigator'
@@ -218,6 +219,15 @@ export interface SequenceElement extends HTMLElement, StandardExport {
   /** SVG autonome du diagramme (contrat : exportSvg) : thème actif, styles intégrés, sans
    *  sélection ni repères d'édition (export, ticket d4cf683f). */
   exportSvg: () => Promise<string>
+  /** Le style du trait des messages selon le type de leur objet lié (2.1.0, ticket e64d1d6b) :
+   *  remplace la table, `{}` : rien d'imposé. Même forme que le `RelationStyle`
+   *  d'urban-archimate, d'où la même table. Suit l'édition (lier ou délier un message), gardé
+   *  après `setSource`, jamais enregistré ; permis en lecture seule et avant l'ajout au
+   *  document. Facultatif : les doublures des tests ne l'ont pas toutes, et une version plus
+   *  ancienne dessine la flèche Mermaid. */
+  setReferenceStyles?: (styles: Record<string, CartoRelationStyle>) => void
+  /** La table retenue par `setReferenceStyles` (valeurs valides seulement). */
+  getReferenceStyles?: () => Record<string, CartoRelationStyle>
 }
 
 /** La recherche d'une séquence étendue aux objets liés : un participant est aussi trouvé

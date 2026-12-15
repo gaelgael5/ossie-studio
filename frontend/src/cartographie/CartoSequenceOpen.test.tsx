@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CartoSequencePage } from './CartoSequencePage'
+import { DiagramReader } from './DiagramReader'
 import { referenceFrom } from './SequenceInspector'
 import { foundReferences, withCurrentNames, withReference } from './SequenceLinks'
 import { participantAlias } from './urbanSequence'
@@ -70,7 +71,22 @@ class FakeSequence extends HTMLElement {
   }
   /** Les lignes Mermaid des messages tracés au dessin (`drawMessage`). */
   drawn: string[] = []
+  /** Faux : une version du composant sans `setReferenceStyles` (ticket e64d1d6b, critère 5). */
+  static withStyles = true
+  /** Ce qui a été donné, dans l'ordre : `styles` (setReferenceStyles) et `source` (setSource). */
+  steps: string[] = []
+  referenceStyles: Record<string, unknown>[] = []
+  setReferenceStyles?: (styles: Record<string, unknown>) => void
+  constructor() {
+    super()
+    if (FakeSequence.withStyles)
+      this.setReferenceStyles = (styles) => {
+        this.steps.push('styles')
+        this.referenceStyles.push(styles)
+      }
+  }
   setSource(source: { mermaid: string; extend?: unknown }) {
+    this.steps.push('source')
     this.opened = source
     const extend = source.extend as { diagram?: Record<string, unknown>; items?: Record<string, Record<string, unknown>> } | null | undefined
     this.diagram = extend?.diagram ? clone(extend.diagram) : {}
@@ -273,6 +289,8 @@ function setup(
     tools?: typeof TOOLS
     /** La liste des clichés de la séquence (ticket f67dbc4b). */
     snapshots?: Record<string, unknown>
+    /** Le style du type `flux` dans la liste des types (ticket e64d1d6b) ; absent : aucun. */
+    fluxStyle?: Record<string, unknown> | null
   } = {},
 ) {
   const calls: Call[] = []
@@ -306,6 +324,14 @@ function setup(
         body = { key: 'SEQ-COMMANDE', mermaid: MERMAID, extend: EXTEND, references: REFERENCES, item_references: ITEM_REFERENCES, ...options.content }
       else if (path === `${BASE}/sequences/SEQ-COMMANDE/outils`) body = options.tools ?? TOOLS
       else if (path.startsWith('/api/spaces/s1/branches/b1/cliches?')) body = options.snapshots ?? {}
+      else if (path === `${BASE}/types`)
+        body = {
+          readonly: false,
+          types: [
+            { slug: 'acteur', title: 'Acteur', archimate: 'BusinessActor', style: null, path: 'a', properties: 0, objects: 1, state: null },
+            { slug: 'flux', title: 'Flux', archimate: 'Flow', style: options.fluxStyle ?? null, path: 'f', properties: 0, objects: 5, state: null },
+          ],
+        }
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -986,5 +1012,88 @@ describe('Objets liés : fonctions pures', () => {
     const found = foundReferences([])
     expect(withReference([BOUTIQUE], { ...BOUTIQUE, nom: 'Autre nom' }, found)).toBeNull()
     expect(withReference([{ cle: 'X' }], BOUTIQUE, found)).toEqual([{ cle: 'X' }, BOUTIQUE])
+  })
+})
+
+// Ticket e64d1d6b : un message lié à une relation prend le style du type de cette relation.
+// Ossie donne au composant la même table que pour les modèles ArchiMate (`setReferenceStyles`) ;
+// le composant applique le style au message dont la `reference` a ce type, et le redessine
+// quand on lie ou délie. Ici, la doublure garde les tables reçues.
+describe('Séquence : style du trait des messages liés à une relation (ticket e64d1d6b)', () => {
+  const PLEIN_ROUGE = { motif: 'plein', couleur: '#c0392b' }
+
+  afterEach(() => {
+    FakeSequence.withStyles = true
+  })
+
+  it('la table des types réglés est donnée au composant avant la source (critère 1)', async () => {
+    setup({ fluxStyle: PLEIN_ROUGE })
+    const element = await editor()
+    await waitFor(() => expect(element.referenceStyles.at(-1)).toEqual({ flux: PLEIN_ROUGE }))
+    // Le premier dessin : la table (vide tant que la liste des types n'est pas lue) avant la
+    // source ; puis la table lue, sans recharger la source.
+    expect(element.steps[0]).toBe('styles')
+    expect(element.steps.filter((s) => s === 'source')).toHaveLength(1)
+  })
+
+  it('lier puis délier une relation dans le panneau : par le composant, la table reste en place (critère 2)', async () => {
+    setup({ fluxStyle: PLEIN_ROUGE })
+    const element = await readyEditor()
+    await waitFor(() => expect(element.referenceStyles.at(-1)).toEqual({ flux: PLEIN_ROUGE }))
+    const given = element.referenceStyles.length
+    act(() => element.emitSelect(['m-1a2b']))
+    const user = userEvent.setup()
+    const panel = () => within(inspector()).getByRole('region', { name: 'Propriétés de m-1a2b' })
+    await user.click(within(panel()).getByRole('button', { name: 'Modifier Relation Flux' }))
+    await user.selectOptions(within(panel()).getByRole('combobox', { name: 'Relation Flux' }), '')
+    await user.click(within(panel()).getByRole('button', { name: 'Modifier Relation Flux' }))
+    await user.selectOptions(within(panel()).getByRole('combobox', { name: 'Relation Flux' }), 'flux/FLX-PAIEMENT')
+    expect(element.applied).toEqual([
+      ['m-1a2b', { extend: { reference: null } }],
+      ['m-1a2b', { extend: { reference: { cle: 'FLX-PAIEMENT', type: 'flux', nom: 'Paiement' } } }],
+    ])
+    // Ni rechargement ni nouvelle table : le composant redessine le trait lui-même.
+    expect(element.steps.filter((s) => s === 'source')).toHaveLength(1)
+    expect(element.referenceStyles).toHaveLength(given)
+  })
+
+  it('« Enregistrer » n’écrit rien du style : même envoi avec ou sans réglage (critère 4)', async () => {
+    const bodies: unknown[] = []
+    for (const fluxStyle of [PLEIN_ROUGE, null]) {
+      const calls = setup({ fluxStyle })
+      const element = await readyEditor()
+      await waitFor(() => expect(element.referenceStyles.length).toBeGreaterThan(0))
+      act(() => element.changed())
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Enregistrer' }))
+      await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+      bodies.push(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!))
+      cleanup()
+    }
+    expect(bodies[0]).toEqual(bodies[1])
+    expect(JSON.stringify(bodies[0])).not.toMatch(/#c0392b|"motif"/)
+  })
+
+  it('composant sans `setReferenceStyles` : la séquence s’ouvre quand même (critère 5)', async () => {
+    FakeSequence.withStyles = false
+    setup({ fluxStyle: PLEIN_ROUGE })
+    const element = await readyEditor()
+    expect(element.setReferenceStyles).toBeUndefined()
+    expect(element.steps).toEqual(['source'])
+  })
+
+  it('lecteur (documentation, thèmes) : la même table est donnée au composant (critère 3)', async () => {
+    setup({ fluxStyle: PLEIN_ROUGE })
+    cleanup()
+    FakeSequence.last = null
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <DiagramReader type="sequence" spaceId="s1" branchId="b1" id="SEQ-COMMANDE" />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const element = await editor()
+    await waitFor(() => expect(element.referenceStyles.at(-1)).toEqual({ flux: PLEIN_ROUGE }))
+    expect(element.readonly).toBe(true)
   })
 })
