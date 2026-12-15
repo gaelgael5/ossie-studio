@@ -4,6 +4,7 @@ import { CLASS_ERROR_EVENT, CLASS_REFERENCE_UNRESOLVED, CLASS_RESOLVED_EVENT, CL
 import type { ClassErrorDetail, ClassReference, ClassResolvedDetail, ClassSchemaResolver, UrbanClassElement } from '../urbanClass'
 import { ARCHIMATE_TAG, loadUrbanArchimate } from '../cartographie/urbanArchimate'
 import type { ArchimateElement } from '../cartographie/urbanArchimate'
+import { applyRelationStyles, fetchRelationStyles } from '../cartographie/relationStyles'
 import { BPMN_TAG, loadUrbanBpmn } from '../cartographie/urbanBpmn'
 import type { BpmnElement } from '../cartographie/urbanBpmn'
 import { DMN_TAG, applyTypePatterns, loadUrbanDmn } from '../cartographie/urbanDmn'
@@ -130,9 +131,16 @@ const SOURCES: Record<SnapshotGenre, GenreSource> = {
     tag: ARCHIMATE_TAG,
     define: loadUrbanArchimate,
     fill: async (element, at, source) => {
-      const model = await api.getCartoModelHydrated(at.spaceId, at.branchId, at.key, source)
+      // Ticket 1b3f33e3 : un cliché montre le dessin tel que l'espace le règle, style du trait
+      // des relations par type compris, lu dans la même version que le modèle (publiée, ou
+      // celle qui va l'être) : un réglage pas encore publié n'atteint pas un lecteur extérieur.
+      const [model, styles] = await Promise.all([
+        api.getCartoModelHydrated(at.spaceId, at.branchId, at.key, source),
+        fetchRelationStyles(at.spaceId, at.branchId, source),
+      ])
       const archimate = element as ArchimateElement
       archimate.readOnly = true
+      applyRelationStyles(archimate, styles)
       await archimate.loadModel(model)
     },
   },

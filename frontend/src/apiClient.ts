@@ -7403,9 +7403,11 @@ export const api = {
     }),
   getCartoCatalog: (spaceId: string, branchId: string) =>
     apiFetch<CartoCatalog>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/catalogue`),
-  listCartoTypes: (spaceId: string, branchId: string) =>
+  // `view` : la version lue pour un cliché (ticket 1b3f33e3 : les styles des relations de la
+  // version publiée, ou de celle qui va l'être), comme `getCartoModelHydrated`.
+  listCartoTypes: (spaceId: string, branchId: string, view?: SnapshotSource) =>
     apiFetch<{ readonly: boolean; types: CartoTypeSummary[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types${view ? `?view=${view}` : ''}`,
     ),
   // Aperçu des vignettes de types au survol (Gael, 13/12/2026).
   getCartoTypesOverview: (spaceId: string, branchId: string) =>

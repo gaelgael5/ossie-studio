@@ -4,6 +4,8 @@ import type { TFunction } from 'i18next'
 import { ApiRequestError } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import type { ArchimateElement } from './urbanArchimate'
+import { applyRelationStyles } from './relationStyles'
+import type { RelationStyles } from './relationStyles'
 
 // Les éléments d'un modèle disparus de la cartographie (ticket c152f66b). Un import peut
 // supprimer un objet qu'un modèle cite encore : avant, le modèle ne s'ouvrait plus
@@ -83,12 +85,17 @@ export function forEditor(hydrated: Record<string, unknown>, t: TFunction): Reco
 /** Charge un modèle dans le composant d'un export d'image (SVG, PNG), comme l'éditeur le
  * dessine : disparus nommés « ⚠ … » et en rouge. Gael, 15/12/2026 : un disparu doit se voir
  * dans l'export. Les clichés des vues exposées ne passent pas par ici (décision de Gael :
- * pas de marque pour les lecteurs extérieurs). */
+ * pas de marque pour les lecteurs extérieurs).
+ * Le style du trait des relations par type (ticket 1b3f33e3) est donné aussi : un export
+ * d'image montre le trait que l'éditeur dessine. Obligatoire ici, pour qu'aucun export ne
+ * l'oublie ; `{}` : la notation. */
 export async function loadForImageExport(
   element: ArchimateElement,
   hydrated: Record<string, unknown>,
+  styles: RelationStyles,
   t: TFunction = i18next.t.bind(i18next),
 ): Promise<void> {
+  applyRelationStyles(element, styles)
   const keys = vanishedKeys(hydrated)
   // Avant le chargement : le composant l'accepte, et le premier dessin est déjà le bon.
   if (keys.length > 0) element.setObjectsInError?.(keys)

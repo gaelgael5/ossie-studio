@@ -45,6 +45,9 @@ interface Trace {
   /** Appels de l'ancien chemin : `exportSvg()`, ou lecture de l'éditeur interne. */
   legacy: string[]
   everConnected: boolean
+  /** Ce qui a été donné, dans l'ordre : `styles` (setRelationStyles) et `load` (ticket 1b3f33e3). */
+  steps: string[]
+  styles: unknown[]
 }
 const traces: Record<string, Trace> = {}
 
@@ -56,7 +59,7 @@ function fake(tag: string) {
     getExportCapabilities?: () => Promise<unknown>
     exportDiagram?: (request: ExportRequest) => Promise<ExportResult>
     trace(): Trace {
-      traces[tag] ??= { loaded: [], requests: [], inPage: [], legacy: [], everConnected: false }
+      traces[tag] ??= { loaded: [], requests: [], inPage: [], legacy: [], everConnected: false, steps: [], styles: [] }
       return traces[tag]
     }
     constructor() {
@@ -80,7 +83,13 @@ function fake(tag: string) {
     // Les chargements des quatre composants.
     loadModel(model: unknown) {
       this.trace().loaded.push(model)
+      this.trace().steps.push('load')
       return Promise.resolve({ warnings: [] })
+    }
+    // urban-archimate 0.16.0 : le style du trait des relations par type (ticket 1b3f33e3).
+    setRelationStyles(styles: unknown) {
+      this.trace().styles.push(styles)
+      this.trace().steps.push('styles')
     }
     setSource(source: unknown) {
       this.trace().loaded.push(source)
@@ -106,6 +115,12 @@ function fake(tag: string) {
     }
   }
 }
+
+// Les types de l'espace (ticket 1b3f33e3) : seul le flux a un style de trait.
+const STYLED_TYPES = [
+  { slug: 'application', title: 'Application', archimate: 'ApplicationComponent', style: null, path: 'a', properties: 0, objects: 1, state: null },
+  { slug: 'flux', title: 'Flux', archimate: 'Flow', style: { motif: 'plein', couleur: '#1f6feb' }, path: 'f', properties: 0, objects: 1, state: null },
+]
 
 beforeAll(() => {
   for (const tag of ['urban-archimate', 'urban-bpmn', 'urban-dmn', 'urban-sequence']) customElements.define(tag, fake(tag))
@@ -218,6 +233,7 @@ function setup(
       else if (path === `${BASE}/processus/${key}/contenu`) body = { key, content: '<definitions/>', references: [{ cle: 'OBJ-A', nom: 'A', type: 't' }] }
       else if (path === `${BASE}/decisions/${key}/contenu`) body = { key, content: '<definitions id="DMN"/>', references: [{ cle: 'OBJ-B', nom: 'B', type: 't' }] }
       else if (path === `${BASE}/modeles/${key}/hydrate`) body = { id: 'MOD', vues: [{ id: 'V1' }, { id: 'V2' }] }
+      else if (path === `${BASE}/types`) body = { readonly: false, types: STYLED_TYPES }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -492,6 +508,9 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     expect(traces['urban-archimate'].inPage.every((connected) => !connected)).toBe(true)
     expect(traces['urban-archimate'].legacy).toEqual([])
     expect(exports().every((c) => c.includes('format=mermaid'))).toBe(true)
+    // Ticket 1b3f33e3 : le trait des relations réglé par type, donné avant le chargement.
+    expect(traces['urban-archimate'].styles).toEqual([{ flux: { motif: 'plein', couleur: '#1f6feb' } }])
+    expect(traces['urban-archimate'].steps).toEqual(['styles', 'load'])
   })
 
   it('décision : les formats du seul composant (Ossie n’a aucun export à lui)', async () => {
@@ -681,6 +700,7 @@ describe('Export du voisinage d’un objet (ticket 3109d5f0)', () => {
         let body: unknown = {}
         if (path.endsWith('/modeles/export/formats')) body = { formats: OSSIE_FORMATS.modeles }
         else if (path.endsWith('/voisinage/hydrate')) body = { id: 'MOD-VOISINAGE', vues: [{ id: 'VUE-VOISINAGE' }] }
+        else if (path.endsWith('/cartographie/types')) body = { readonly: false, types: STYLED_TYPES }
         else if (path.endsWith('/voisinage/export')) {
           const sent = JSON.parse(String(init?.body)) as { format: string; relations: string[] }
           body = { text: `du serveur : ${sent.format} ${sent.relations.join(',')}`, filename: 'caisse-relations.mmd', nodes: 3, connections: 2, skipped: {} }
@@ -719,5 +739,8 @@ describe('Export du voisinage d’un objet (ticket 3109d5f0)', () => {
     expect(await within(dialog).findByRole('button', { name: /Télécharger caisse-relations\./ })).toBeInTheDocument()
     expect(traces['urban-archimate'].loaded).toEqual([{ id: 'MOD-VOISINAGE', vues: [{ id: 'VUE-VOISINAGE' }] }])
     expect(posted.filter((p) => p.path.endsWith('/voisinage/hydrate')).map((p) => p.body)).toEqual([NEIGHBOURHOOD])
+    // Ticket 1b3f33e3 : le voisinage aussi, avec le trait réglé par type.
+    expect(traces['urban-archimate'].styles).toEqual([{ flux: { motif: 'plein', couleur: '#1f6feb' } }])
+    expect(traces['urban-archimate'].steps).toEqual(['styles', 'load'])
   })
 })

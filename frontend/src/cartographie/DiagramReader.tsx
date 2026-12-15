@@ -8,6 +8,7 @@ import type { DecisionView } from './DecisionEditor'
 import { ModelDiagram } from './ModelDiagram'
 import { ProcessEditor } from './ProcessEditor'
 import { SequenceEditor } from './SequenceEditor'
+import { api } from '../apiClient'
 import { forEditor, vanishedKeys } from './VanishedItems'
 import {
   cartoDecisionContentQuery,
@@ -18,6 +19,7 @@ import {
   sequenceServerReferences,
 } from './diagramQueries'
 import { useRelatedNames } from './relatedNames'
+import { relationStylesOf } from './relationStyles'
 import type { ArchimateDelegates } from './urbanArchimate'
 import type { BpmnDelegates } from './urbanBpmn'
 
@@ -89,6 +91,13 @@ function ModelReader({ spaceId, branchId, id }: ReaderProps) {
   // Leur nom « ⚠ … » en rouge (ticket 838c15e1).
   const model = useMemo(() => (hydrated.data ? forEditor(hydrated.data, t) : undefined), [hydrated.data, t])
   const inError = useMemo(() => vanishedKeys(hydrated.data), [hydrated.data])
+  // Le style du trait des relations par type, comme dans l'éditeur (ticket 1b3f33e3) : même
+  // requête, même cache que la liste des types.
+  const types = useQuery({
+    queryKey: ['carto-types', spaceId, branchId],
+    queryFn: () => api.listCartoTypes(spaceId, branchId),
+  })
+  const relationStyles = useMemo(() => relationStylesOf(types.data?.types), [types.data])
   // Un lecteur : sans la marque « non traduit » (ticket 378c7cfb, décision de Gael du 15/12/2026).
   return (
     <>
@@ -101,6 +110,7 @@ function ModelReader({ spaceId, branchId, id }: ReaderProps) {
           related={related}
           noUntranslatedMark
           objectsInError={inError}
+          relationStyles={relationStyles}
         />
       ) : null}
     </>

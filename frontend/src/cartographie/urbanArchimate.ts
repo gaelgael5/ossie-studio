@@ -4,7 +4,7 @@
 // Les types ci-dessous reprennent ce dont Ossie se sert dans son contrat
 // (`src/contract/types.ts` du dépôt urban-archimate).
 
-import type { CartoDropResult, CartoToolGroup } from '../apiClient'
+import type { CartoDropResult, CartoRelationStyle, CartoToolGroup } from '../apiClient'
 import { withBuild } from '../assetBuild'
 import { cartoObject, diagramMatch, linkedSearch } from '../diagramNavigator'
 import type { DiagramNavigator, LinkedSearch, RelatedNames } from '../diagramNavigator'
@@ -158,6 +158,13 @@ export interface ArchimateElement extends HTMLElement, StandardExport {
   setObjectsInError?: (cles: string[]) => void
   /** La liste posée par `setObjectsInError`. */
   getObjectsInError?: () => string[]
+  /** Le style du trait des relations, par slug de type (0.16.0, ticket 1b3f33e3) : remplace la
+   *  table, `{}` revient à la notation. Jamais enregistré ; gardé d'un chargement à l'autre ;
+   *  permis en lecture seule et avant l'ajout au document. Facultatif : les doublures des
+   *  tests d'écran ne l'ont pas toutes, et une version plus ancienne dessine la notation. */
+  setRelationStyles?: (styles: Record<string, CartoRelationStyle>) => void
+  /** La table posée par `setRelationStyles`. */
+  getRelationStyles?: () => Record<string, CartoRelationStyle>
   /** Redemande la boîte à outils (0.2.0). */
   refreshToolbox?: () => Promise<void>
   /** Ouvre une vue du modèle chargé. */

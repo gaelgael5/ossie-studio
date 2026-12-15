@@ -31,6 +31,7 @@ import type { ModelIdentity } from './ModelPropertiesDialog'
 import { ExposeButton } from '../snapshots/ExposeButton'
 import { cartoModelHydratedQuery } from './diagramQueries'
 import { useRelatedNames } from './relatedNames'
+import { relationStylesOf } from './relationStyles'
 import type { CultureControls } from './ModelCultures'
 import { ManagedCulturesProvider, managedOrNull, useManagedCultures } from '../definitions/managedCultures'
 
@@ -130,6 +131,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     queryKey: ['carto-types', spaceId, branchId],
     queryFn: () => api.listCartoTypes(spaceId, branchId),
   })
+  // Le style du trait des relations par type (ticket 1b3f33e3), tiré de la même liste : un
+  // style changé sur la fiche d'un type l'invalide, le modèle rouvert le prend sans autre geste.
+  const relationStyles = useMemo(() => relationStylesOf(types.data?.types), [types.data])
   // La liste des points de vue : celle de « Nouveau modèle » (même requête, même cache).
   const catalog = useQuery({
     queryKey: ['carto-catalog'],
@@ -544,6 +548,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               // Les disparus du bandeau, en rouge sur le dessin (ticket 838c15e1) ; vide après
               // leur retrait. La marque « non traduit » reste : on traduit ici (ticket 378c7cfb).
               objectsInError={vanishedErrorKeys}
+              relationStyles={relationStyles}
               delegates={delegates}
               readOnly={!canWrite}
               related={related}
