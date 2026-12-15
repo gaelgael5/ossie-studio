@@ -729,6 +729,8 @@ ERROR_CODES: tuple[str, ...] = (
     "definition_objects_invalid",
     "definition_object_invalid",
     "definition_object_unknown",
+    # Domaine d'une définition : un domaine de la cartographie (ticket 16148981).
+    "definition_domain_unknown",
     # Liens vers les datasets de domaine et les champs d'assets (ticket 68678a0d).
     "definition_datasets_invalid",
     "definition_fields_invalid",

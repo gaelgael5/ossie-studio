@@ -79,12 +79,15 @@ sa langue, aucune pour une autre langue, `definitions.plurals`).
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from ossie_studio.cartographie.summary import excerpt
+from ossie_studio.definitions.domain import DOMAIN_UNKNOWN, domain_to_write
+from ossie_studio.definitions.folding import (
+    fold as fold,  # réexporté : `format.fold` reste importable
+)
 from ossie_studio.definitions.links import (
     DataReader,
     DatasetRef,
@@ -113,13 +116,7 @@ SUFFIX = ".yaml"
 # --- Comparaison des termes ------------------------------------------------------------------
 
 
-def fold(text: str) -> str:
-    """La forme de comparaison d'un terme : sans casse ni accents, apostrophes
-    typographiques et espaces unifiés (« Client  ACTIF » = « client actif »)."""
-    decomposed = unicodedata.normalize("NFKD", text)
-    bare = "".join(c for c in decomposed if not unicodedata.combining(c))
-    bare = bare.replace("\u2019", "'").replace("\u2018", "'")
-    return " ".join(bare.casefold().split())
+# `fold` vit dans `folding` (sans dépendance) et reste importable d'ici.
 
 
 # --- Cultures --------------------------------------------------------------------------------
@@ -875,6 +872,13 @@ def save_definition(
     if clash:
         raise DefinitionError(clash[0].code, **clash[0].args(key))
     before = found.get(key)
+    # Ticket 16148981 : le domaine est un domaine de la cartographie, rangé par son slug ;
+    # une valeur inconnue déjà rangée reste, une valeur inconnue nouvelle est refusée.
+    stored = before.domain if before is not None and not create else ""
+    domain = domain_to_write(definition.domain, stored, _carto_domain_labels(root))
+    if domain is None:
+        raise DefinitionError(DOMAIN_UNKNOWN, key=key, domain=definition.domain)
+    definition = replace(definition, domain=domain)
     # Gael, 15/12/2026, critère du ticket 9e8b6b9c : « Écrire une définition sans les
     # propriétés ajoutées ne les efface pas ». Garder plutôt que vider : un écrivain
     # d'avant le modèle (outil, autre écran) ne connaît pas ces propriétés.
@@ -895,6 +899,14 @@ def save_definition(
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(dump_definition(definition), encoding="utf-8")
     return definition
+
+
+def _carto_domain_labels(root: Path) -> dict[str, str]:
+    """Le libellé des domaines de la cartographie, par slug (ticket 16148981)."""
+    # Import tardif : `cartographie.domains` passe par `themes.format`, qui importe ce module.
+    from ossie_studio.cartographie.domains import domain_labels
+
+    return domain_labels(root)
 
 
 def delete_definition(root: Path, key: str) -> None:

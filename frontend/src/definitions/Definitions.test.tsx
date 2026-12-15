@@ -38,7 +38,10 @@ function summary(key: string, term: string, extra: Record<string, unknown> = {})
     key,
     term,
     synonyms: [],
+    // Le domaine : un domaine de la cartographie (ticket 16148981).
     domain: '',
+    domain_slug: null,
+    domain_label: '',
     owner: '',
     excerpt: '',
     path: `definitions/${key}.yaml`,
@@ -58,12 +61,20 @@ function summary(key: string, term: string, extra: Record<string, unknown> = {})
 
 const ACTIF = summary('client-actif', 'Client actif', {
   synonyms: ['client en activité'],
-  domain: 'Ventes',
+  domain: 'ventes',
+  domain_slug: 'ventes',
+  domain_label: 'Ventes',
   owner: 'Direction commerciale',
   excerpt: 'Un client qui a commandé dans les douze derniers mois.',
   plurals: ['Clients actifs', 'clients en activité'],
 })
-const CA = summary('chiffre-affaires', "Chiffre d'affaires", { synonyms: ['CA'], domain: 'Finance', state: 'created' })
+const CA = summary('chiffre-affaires', "Chiffre d'affaires", {
+  synonyms: ['CA'],
+  domain: 'finance',
+  domain_slug: 'finance',
+  domain_label: 'Finance',
+  state: 'created',
+})
 const LIST = [CA, ACTIF]
 
 interface Options {
@@ -74,6 +85,8 @@ interface Options {
   detail?: Record<string, unknown>
   /** « Employé dans » (ticket c56a976a) ; par défaut, rien n'est cherché. */
   usages?: Record<string, unknown>
+  /** Valeurs de domaine absentes de la cartographie (ticket 16148981). */
+  unknownDomains?: string[]
 }
 
 // Objets de la cartographie (ticket 8b25f7c6).
@@ -119,7 +132,16 @@ function setup(options: Options = {}) {
         const found = (list as { term: string; domain: string }[]).filter(
           (d) => (!q || d.term.toLowerCase().includes(q)) && (!domain || d.domain === domain),
         )
-        body = { definitions: found, problems: [], domains: ['Finance', 'Ventes'].filter(() => list.length > 0), total: list.length }
+        body = {
+          definitions: found,
+          problems: [],
+          domains: [
+            { slug: 'finance', label: 'Finance' },
+            { slug: 'ventes', label: 'Ventes' },
+          ].filter(() => list.length > 0),
+          unknown_domains: options.unknownDomains ?? [],
+          total: list.length,
+        }
       } else if (path === BASE && method === 'POST') {
         if (options.refuse) {
           status = options.refuse.status
@@ -213,7 +235,8 @@ describe('Section Définitions — liste (ticket 2b3be079)', () => {
     await userEvent.clear(screen.getByRole('searchbox', { name: /Rechercher un terme/ }))
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Domaine' }), 'Finance')
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Client actif' })).not.toBeInTheDocument())
-    expect(calls.some((c) => c.path === `${BASE}?domain=Finance`)).toBe(true)
+    // Le filtre envoie le slug du domaine choisi par son libellé (ticket 16148981).
+    expect(calls.some((c) => c.path === `${BASE}?domain=finance`)).toBe(true)
     expect(screen.getByRole('link', { name: "Chiffre d'affaires" })).toBeInTheDocument()
   })
 
@@ -247,7 +270,9 @@ describe('Section Définitions — fiche (ticket 2b3be079)', () => {
     await userEvent.type(screen.getByLabelText('Exemple'), 'Un client actif reçoit la lettre.')
     await userEvent.type(screen.getByLabelText('Synonymes et abréviations'), 'client en activité{Enter}')
     expect(screen.getByRole('button', { name: 'Retirer « client en activité »' })).toBeInTheDocument()
-    await userEvent.type(screen.getByLabelText('Domaine'), 'Ventes')
+    // Un domaine de la cartographie, choisi par son libellé (ticket 16148981).
+    await screen.findByRole('option', { name: 'Ventes' })
+    await userEvent.selectOptions(screen.getByLabelText('Domaine'), 'Ventes')
     await userEvent.click(screen.getByRole('button', { name: 'Créer la définition' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
     const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
@@ -257,7 +282,7 @@ describe('Section Définitions — fiche (ticket 2b3be079)', () => {
       term: 'Client actif',
       text: 'Un client qui commande.',
       synonyms: ['client en activité'],
-      domain: 'Ventes',
+      domain: 'ventes',
       owner: '',
       objects: [],
       datasets: [],
@@ -378,6 +403,62 @@ describe('Définitions — objets de la cartographie concernés (ticket 8b25f7c6
   })
 })
 
+describe('Définitions — le domaine est un domaine de la cartographie (ticket 16148981)', () => {
+  // Une valeur écrite avant le ticket, qui ne désigne aucun domaine de la cartographie.
+  const RAYONS = { domain: 'Rayons', domain_slug: null, domain_label: 'Rayons' }
+
+  it('la fiche montre le libellé du domaine, et la mention pour une valeur absente', async () => {
+    setup({ at: '/definitions/client-actif', detail: { ...ACTIF_DETAIL, ...RAYONS } })
+    const details = await screen.findByRole('region', { name: 'Synonymes, domaine et responsable' })
+    expect(within(details).getByText('Rayons')).toBeInTheDocument()
+    expect(within(details).getByText(/absent de la cartographie/)).toBeInTheDocument()
+  })
+
+  it('en édition : la liste des domaines, la valeur absente gardée, puis remplacée par un domaine', async () => {
+    const calls = setup({ at: '/definitions/client-actif', detail: { ...ACTIF_DETAIL, ...RAYONS } })
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    const select = screen.getByLabelText('Domaine')
+    await within(select).findByRole('option', { name: 'Ventes' })
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Aucun',
+      'Finance',
+      'Ventes',
+      'Rayons (absent de la cartographie)',
+    ])
+    expect(select).toHaveValue('Rayons')
+    await userEvent.selectOptions(select, 'Ventes')
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!).domain).toBe('ventes')
+  })
+
+  it('un domaine de la cartographie est choisi par son slug, sans marquer la fiche modifiée', async () => {
+    setup({ at: '/definitions/client-actif' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    const select = screen.getByLabelText('Domaine')
+    expect(select).toHaveValue('ventes')
+    expect(within(select).queryByText(/absent de la cartographie/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+  })
+
+  it('la liste : la mention sur la ligne, les valeurs absentes proposées au filtre', async () => {
+    const calls = setup({ list: [CA, { ...ACTIF, ...RAYONS }], unknownDomains: ['Rayons'] })
+    const table = await screen.findByRole('table', { name: 'Définitions' })
+    const actif = within(table).getAllByRole('row')[2]
+    expect(within(actif).getByText('Rayons')).toBeInTheDocument()
+    expect(within(actif).getByText(/absent de la cartographie/)).toBeInTheDocument()
+    const filter = screen.getByRole('combobox', { name: 'Domaine' })
+    expect(within(filter).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Tous les domaines',
+      'Finance',
+      'Ventes',
+      'Rayons (absent de la cartographie)',
+    ])
+    await userEvent.selectOptions(filter, 'Rayons (absent de la cartographie)')
+    await waitFor(() => expect(calls.some((c) => c.path === `${BASE}?domain=Rayons`)).toBe(true))
+  })
+})
+
 describe('Fiche d’un objet : la rubrique « Définitions » (ticket 8b25f7c6)', () => {
   function renderSection(capabilities: string[], citing: unknown[]) {
     const calls: string[] = []
@@ -467,7 +548,7 @@ describe('Définitions — datasets de domaine et champs d’assets (ticket 6867
     const calls = setup({ at: '/definitions/client-actif', capabilities: ['definitions:read', 'definitions:write', 'curation:read'] })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Modifier' }))
-    await screen.findByRole('option', { name: 'Ventes' })
+    await within(screen.getByLabelText('Domaine de données')).findByRole('option', { name: 'Ventes' })
     await user.selectOptions(screen.getByLabelText('Domaine de données'), 'ventes')
     await screen.findByRole('option', { name: 'clients' })
     await user.selectOptions(screen.getByLabelText('Dataset du domaine'), 'clients')

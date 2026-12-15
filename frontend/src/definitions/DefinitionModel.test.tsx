@@ -43,6 +43,8 @@ const EBOOK = {
   term: 'Livre numérique',
   synonyms: [],
   domain: '',
+  domain_slug: null,
+  domain_label: '',
   owner: '',
   excerpt: '',
   path: 'definitions/livre-numerique.yaml',

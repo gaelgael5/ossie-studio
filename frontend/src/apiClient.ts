@@ -4419,7 +4419,14 @@ export interface DefinitionSummary {
   key: string
   term: string
   synonyms: string[]
+  /** La valeur du fichier : le slug d'un domaine de la cartographie, ou une valeur écrite
+   *  avant le ticket 16148981 (gardée, absente de la cartographie). */
   domain: string
+  /** Le domaine de la cartographie désigné (null : vide ou absent de la cartographie). */
+  domain_slug: string | null
+  /** Ce qui s'affiche : le libellé du domaine (son slug sans `cartographie:read`), sinon
+   *  la valeur du fichier. */
+  domain_label: string
   owner: string
   /** Début du texte de la définition, sans la syntaxe Markdown. */
   excerpt: string
@@ -4629,8 +4636,18 @@ export interface DefinitionList {
   definitions: DefinitionSummary[]
   /** Problèmes des fichiers qui ne se lisent pas comme une définition. */
   problems: DefinitionProblem[]
-  domains: string[]
+  /** Les domaines de la cartographie au choix (ticket 16148981), triés par libellé. */
+  domains: DefinitionDomainOption[]
+  /** Les valeurs de domaine encore portées par des définitions mais absentes de la
+   *  cartographie. */
+  unknown_domains: string[]
   total: number
+}
+
+/** Un domaine de la cartographie proposé pour une définition (ticket 16148981). */
+export interface DefinitionDomainOption {
+  slug: string
+  label: string
 }
 
 // Espace Documentation (epic « Documentation » 7609b4d5, ticket ecd59686) : les documents

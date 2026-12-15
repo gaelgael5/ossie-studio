@@ -12,6 +12,10 @@ ne participent pas à l'unicité : ils ne s'écrivent nulle part. Une rubrique `
 mal formée (code invalide, mot vide, culture en double) est une erreur (ticket 85b7abe2) ;
 le mot d'une culture ne participe pas à l'unicité.
 
+Un domaine qui n'est pas un domaine de la cartographie (valeur écrite avant le ticket
+16148981, ou domaine supprimé depuis) est un **avertissement** sur le fichier de la
+définition.
+
 Un lien vers une cible disparue est un **avertissement**, sur le fichier de la
 définition : objet de la cartographie supprimé ou dont la clé a changé (ticket
 8b25f7c6), dataset de domaine retiré, asset ou champ d'asset supprimé (ticket 68678a0d).
@@ -36,6 +40,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ossie_studio.cartographie.domains import domain_labels
+from ossie_studio.definitions.domain import DOMAIN_UNKNOWN, resolve_domain
 from ossie_studio.definitions.format import read_definitions
 from ossie_studio.definitions.links import DataReader, missing_objects
 from ossie_studio.definitions.managed_cultures import CULTURES_PATH, read_managed_cultures
@@ -72,10 +78,17 @@ class DefinitionRule:
                         _digest(file))
             )  # fmt: skip
         reader = DataReader(view)
+        labels = domain_labels(view)
         for definition in glossary.definitions:
             path = glossary.paths[definition.key]
             digest = _digest(view / path)
             key = definition.key
+            # Ticket 16148981 : un domaine qui n'est pas un domaine de la cartographie.
+            if definition.domain and resolve_domain(definition.domain, labels) is None:
+                out.append(
+                    Finding("warning", path, self.name, DOMAIN_UNKNOWN,
+                            {"key": key, "domain": definition.domain}, digest)
+                )  # fmt: skip
             for ref in missing_objects(view, definition.objects):
                 out.append(
                     Finding("warning", path, self.name, OBJECT_MISSING,

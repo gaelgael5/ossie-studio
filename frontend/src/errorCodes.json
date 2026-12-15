@@ -663,6 +663,7 @@
   "definition_objects_invalid",
   "definition_object_invalid",
   "definition_object_unknown",
+  "definition_domain_unknown",
   "definition_datasets_invalid",
   "definition_fields_invalid",
   "definition_dataset_invalid",

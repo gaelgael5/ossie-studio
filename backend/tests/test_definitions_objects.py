@@ -55,6 +55,7 @@ CARTOGRAPHIE: dict[str, str | None] = {
         "cle: REL-ENVOIE\ntype: flux\nsource: application/APP-ERP\n"
         "cible: application/APP-STOCK\nnom: Envoie les commandes\n"
     ),
+    "cartographie/domaines/ventes.yaml": "libelle: Ventes\n",
 }
 
 CLIENT_ACTIF: dict[str, Any] = {
