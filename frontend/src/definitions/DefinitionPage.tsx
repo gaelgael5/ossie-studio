@@ -400,6 +400,8 @@ function DefinitionSheet({
               labelText={t('definitionTerm')}
               slugText={t('definitionKey')}
               slugLocked={!isNew}
+              // La clé d'une définition existante est déjà sous le titre : pas répétée.
+              slugHidden={!isNew}
             />
             <div className="field">
               <span className="field-label">
@@ -452,6 +454,15 @@ function DefinitionSheet({
               onPluralsEnabled={setPluralsEnabled}
               detected={detected}
             />
+            {/* Les propriétés du modèle, juste avant le domaine (Gael, 15/12/2026). */}
+            <DefinitionAddedProperties
+              spaceId={spaceId}
+              branchId={branchId}
+              values={added}
+              saved={savedAdded}
+              onChange={setAdded}
+              embedded
+            />
             <div className="form-grid">
               <div className="field">
                 <label className="field-label" htmlFor="definition-domain">
@@ -487,7 +498,6 @@ function DefinitionSheet({
             />
           </section>
           <DefinitionCulturesEditor value={cultures} onChange={setCultures} focusId={focusCulture} termCulture={culture} />
-          <DefinitionAddedProperties spaceId={spaceId} branchId={branchId} values={added} saved={savedAdded} onChange={setAdded} />
         </>
       ) : (
         <DefinitionReading spaceId={spaceId} branchId={branchId} detail={detail!} />
@@ -513,6 +523,13 @@ function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; bra
         ) : null}
       </section>
       <DefinitionCulturesReading cultures={detail.cultures ?? []} />
+      {/* Les propriétés du modèle avant les synonymes et le domaine, comme en édition. */}
+      <DefinitionAddedProperties
+        spaceId={spaceId}
+        branchId={branchId}
+        values={detail.added_properties ?? {}}
+        saved={detail.added_properties ?? {}}
+      />
       <section className="panel carto-section" aria-label={t('definitionDetails')}>
         <h2 className="carto-detail-title">{t('definitionDetails')}</h2>
         <dl className="ref-import-run-facts">
@@ -552,12 +569,6 @@ function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; bra
       <DefinitionUsagesSection spaceId={spaceId} branchId={branchId} definitionKey={detail.key} />
       <DefinitionDataReading datasets={detail.datasets} fields={detail.fields} />
       <DefinitionPropertiesReading properties={detail.properties ?? []} />
-      <DefinitionAddedProperties
-        spaceId={spaceId}
-        branchId={branchId}
-        values={detail.added_properties ?? {}}
-        saved={detail.added_properties ?? {}}
-      />
     </>
   )
 }

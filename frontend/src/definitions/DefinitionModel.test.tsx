@@ -156,4 +156,31 @@ describe('Fiche d’une définition : le bloc « Propriétés » (ticket 9e8b6b9
     const put = calls.find((c) => c.method === 'PUT')!
     expect(JSON.parse(String(put.body)).added_properties).toEqual({ statut: 'valide' })
   })
+
+  it('en lecture, le bloc vient avant les synonymes et le domaine', async () => {
+    stub(['definitions:read'], model({ statut: STATUT }), { ...EBOOK, added_properties: { statut: 'valide' } })
+    renderPage()
+    const block = await screen.findByRole('region', { name: 'Propriétés' })
+    const details = screen.getByRole('region', { name: 'Synonymes, domaine et responsable' })
+    expect(block.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('en édition : un champ du formulaire juste avant le domaine, la valeur vide se modifie', async () => {
+    const calls = stub(['definitions:read', 'definitions:write'], model({ statut: STATUT }))
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    const block = await screen.findByRole('region', { name: 'Propriétés' })
+    // Dans le formulaire, avant le menu du domaine (Gael, 15/12/2026).
+    expect(screen.getByRole('region', { name: 'Fiche de la définition' })).toContainElement(block)
+    expect(block.compareDocumentPosition(screen.getByLabelText('Domaine')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Variante « formulaire » : la valeur vide se lit « Non renseigné », dans un cadre cliquable.
+    const value = within(block).getByRole('button', { name: 'Modifier statut' })
+    expect(value).toHaveTextContent('Non renseigné')
+    await userEvent.click(value)
+    await userEvent.click(within(block).getByRole('radio', { name: 'brouillon' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(JSON.parse(String(put.body)).added_properties).toEqual({ statut: 'brouillon' })
+  })
 })

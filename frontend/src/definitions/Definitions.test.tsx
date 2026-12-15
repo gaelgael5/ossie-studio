@@ -327,12 +327,12 @@ describe('Section Définitions — fiche (ticket 2b3be079)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/client-actif`)).toBe(true))
   })
 
-  it('modifier : la clé reste figée', async () => {
+  it('modifier : la clé reste figée, montrée sous le titre et pas répétée dans le formulaire', async () => {
     setup({ at: '/definitions/client-actif' })
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
     expect(screen.getByLabelText('Terme')).toHaveValue('Client actif')
-    expect(screen.getByLabelText('Clé')).toHaveValue('client-actif')
-    expect(screen.getByLabelText('Clé')).toBeDisabled()
+    expect(screen.queryByLabelText('Clé')).not.toBeInTheDocument()
+    expect(screen.getByText('client-actif', { selector: '.carto-key' })).toBeInTheDocument()
   })
 
   it('sans le droit d’écrire : la fiche se lit, sans Modifier ni Supprimer', async () => {
