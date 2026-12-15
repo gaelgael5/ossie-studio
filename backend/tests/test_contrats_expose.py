@@ -150,7 +150,8 @@ async def test_exposer_creer_ne_plus_exposer(space: ApiSpace) -> None:
         _url(space, "/exposer/nom-propose"),
         params={"source": "depot", "path": "api/v2/openapi.yaml"},
     )
-    assert proposed.json() == {"name": "2.4.0", "format": "openapi"}
+    # Les vues du format (ticket 9cfc2116) : aucune déclarée ici.
+    assert proposed.json() == {"name": "2.4.0", "format": "openapi", "views": []}
     exposed = await space.client.post(
         _url(space, "/exposer"),
         json={

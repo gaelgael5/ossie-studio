@@ -202,7 +202,7 @@ async def pdf_load(conn: asyncpg.Connection, space_id: uuid.UUID, found: PdfRead
         else None
     )
     contract = await _dated(conn, space_id, found)
-    version = contract.version(found.version.name) or found.version
+    version = contract.version(found.version.ref) or found.version
     return PdfLoaded(contract, version, tuple(documents), pending, data)
 
 

@@ -698,6 +698,11 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_version_content_unreadable",
     "contract_version_frozen",
     "contract_version_not_depositable",
+    # Vues des contrats (ticket 9cfc2116).
+    "contract_version_view_unknown",
+    "contract_view_label_invalid",
+    "contract_view_duplicate",
+    "contract_view_not_found",
     "contract_schema_content_invalid",
     "contract_schema_not_found",
     "contract_schema_version_not_found",

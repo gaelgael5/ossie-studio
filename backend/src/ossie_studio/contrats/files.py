@@ -123,7 +123,7 @@ def _save_manifest(
 
 
 def _touched(contract: Contract, name: str, **changes: str) -> tuple[ContractVersion, ...]:
-    return tuple(replace(v, **changes) if v.name == name else v for v in contract.versions)
+    return tuple(replace(v, **changes) if v.ref == name else v for v in contract.versions)
 
 
 def create_files_version(root: Path, key: str, name: str, *, now: str) -> Contract:
@@ -136,7 +136,7 @@ def create_files_version(root: Path, key: str, name: str, *, now: str) -> Contra
         raise ContractError("contract_version_name_invalid", name)
     if contract.version(name) is not None:
         raise ContractError("contract_version_taken", name)
-    last = contract.versions[-1].name if contract.versions else None
+    last = contract.versions[-1].ref if contract.versions else None
     spec = read_version_spec(root, contract, last) if last is not None else FilesSpec()
     # Les métadonnées des colonnes suivent la copie (ticket f48544d8) : la nouvelle version
     # a les mêmes colonnes. Un fichier de métadonnées illisible refuse la version plutôt que

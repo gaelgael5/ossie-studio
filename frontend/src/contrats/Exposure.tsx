@@ -242,6 +242,8 @@ function ExposeContractDialog({
   const [key, setKey] = useState('')
   const [keyTouched, setKeyTouched] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
+  // La vue de la version (ticket 9cfc2116) : « Aucune » par défaut.
+  const [view, setView] = useState('')
   // Gael (ticket d3b5a4d9) : « dans le cas où le système détecte que le nom du contrat existe
   // déjà, il propose contrat existant et présélectionne le contrat. Il affiche une popup pour
   // informer de ce choix. » Décidé une fois à l'arrivée de la liste : la personne peut
@@ -285,10 +287,15 @@ function ExposeContractDialog({
       : keyTouched
         ? key
         : proposal.key || suggestedContratKey(name)
+  // Le nom proposé tient compte de la vue (ticket 9cfc2116) : « 1.0 » déjà pris sans vue
+  // reste proposé avec une vue. La réponse précédente reste affichée pendant la relecture.
   const proposed = useQuery({
-    queryKey: ['contrat-exposed-name', spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path],
-    queryFn: () => api.suggestExposedVersionName(spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path),
+    queryKey: ['contrat-exposed-name', spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path, view],
+    queryFn: () =>
+      api.suggestExposedVersionName(spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path, view),
+    placeholderData: (previous) => previous,
   })
+  const views = proposed.data?.views ?? []
   const shownVersion = version ?? proposed.data?.name ?? ''
   const expose = useMutation({
     mutationFn: () =>
@@ -300,6 +307,8 @@ function ExposeContractDialog({
         version: shownVersion.trim(),
         source,
         path,
+        // Sans vue, le corps reste celui d'avant les vues.
+        ...(view ? { view } : {}),
         // Le libellé tel que saisi : le serveur le slugifie et le garde pour un domaine neuf.
         ...(effectiveMode === 'new' ? { domain: creatingDomain ? newDomain.trim() : domainChoice } : {}),
       }),
@@ -437,6 +446,29 @@ function ExposeContractDialog({
                 onChange={(e) => setVersion(e.target.value.toLowerCase())}
               />
             </label>
+            {/* Seulement quand le format a des vues déclarées dans les Réglages : sans elles,
+                il n'y aurait que « Aucune » à choisir. */}
+            {views.length > 0 ? (
+              <label className="field">
+                <span>{t('contratView')}</span>
+                <select
+                  className="input"
+                  aria-label={t('contratView')}
+                  value={view}
+                  onChange={(e) => {
+                    setView(e.target.value)
+                    setVersion(null)
+                  }}
+                >
+                  <option value="">{t('contratViewNone')}</option>
+                  {views.map((v) => (
+                    <option key={v.key} value={v.key}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
           </>
         ) : null}
         <ErrorList messages={expose.error ? errorMessages(t, expose.error) : []} />
