@@ -30,7 +30,8 @@ const FILE_EXTENSION = /\.(ya?ml|json)$/i
  * version dans le nom du contrat. Je ne veux pas non plus de .yaml dans la clé. » Nom :
  * `CTR-` et le radical du fichier sans suffixe de collecte ni version ; clé : le nom du
  * fichier sans extension, sans préfixe. Sans radical (copie d'avant nommée du seul suffixe)
- * ou sans fichier : le titre du contrat collecté, la clé suivant le nom (clé vide ici). */
+ * ou sans fichier : le titre du contrat collecté, la clé suivant le nom (clé vide ici).
+ * Gael, 15/12/2026 : « quand tu mappes le Nom, remplace les - par des espaces ». */
 export function exposeProposal(
   file: { name: string; key: string } | undefined,
   title: string,
@@ -38,9 +39,15 @@ export function exposeProposal(
   if (!file?.key) return { name: title.trim(), key: '' }
   const stem = file.key.replace(VERSION_MARK, '') || file.key
   return {
-    name: suggestedContratKey(stem),
+    name: suggestedContratKey(stem).replace(/-/g, ' '),
     key: slugify(file.name.replace(FILE_EXTENSION, '')).toUpperCase(),
   }
+}
+
+/** Forme de comparaison des noms : casse et tirets ignorés. Un contrat exposé quand le nom
+ * proposé gardait ses tirets (`CTR-STOCKS`) reste reconnu sous le nom à espaces. */
+function sameName(name: string): string {
+  return name.toLocaleLowerCase().replace(/-/g, ' ').trim()
 }
 
 /** Valeur de la liste des domaines qui ouvre la saisie d'un nouveau domaine. */
@@ -248,9 +255,9 @@ function ExposeContractDialog({
   // déjà, il propose contrat existant et présélectionne le contrat. Il affiche une popup pour
   // informer de ce choix. » Décidé une fois à l'arrivée de la liste : la personne peut
   // ensuite repasser en « Un nouveau contrat ».
-  const wanted = proposedName.toLocaleLowerCase()
+  const wanted = sameName(proposedName)
   const namesakes = (contracts.data?.contracts ?? []).filter(
-    (c) => c.format === format && wanted !== '' && c.name.toLocaleLowerCase() === wanted,
+    (c) => c.format === format && wanted !== '' && sameName(c.name) === wanted,
   )
   // Plusieurs contrats de ce nom, dans des domaines différents (Gael, 15/12/2026 :
   // « présélection par domaine ») : celui du domaine choisi dans la fenêtre, à l'ouverture

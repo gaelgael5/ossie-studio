@@ -64,7 +64,8 @@ function Where() {
 function setup({
   caps = ['sources:read', 'contrats:read', 'contrats:write'],
   rows = ROWS(),
-}: { caps?: string[]; rows?: CollectedContract[] } = {}) {
+  entry = '/exploration-contrats',
+}: { caps?: string[]; rows?: CollectedContract[]; entry?: string } = {}) {
   const calls: { method: string; url: string; body?: string }[] = []
   let exposed = false
   const readContracts = caps.includes('contrats:read')
@@ -93,7 +94,7 @@ function setup({
   )
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={['/exploration-contrats']}>
+      <MemoryRouter initialEntries={[entry]}>
         <Routes>
           <Route path="*" element={<><ContractExplorer spaceId="s1" branchId="b1" /><Where /></>} />
         </Routes>
@@ -127,8 +128,28 @@ describe('Exploration des contrats (ticket 5f34499f)', () => {
     setup()
     await userEvent.click(await screen.findByText('Catalogue'))
     expect(screen.getByTestId('where').textContent).toBe(
-      '/sources?tab=raw&source=librairie&open=api%2Fcontrat.full.graphql',
+      '/sources?tab=raw&source=librairie&open=api%2Fcontrat.full.graphql&retour=%2Fexploration-contrats',
     )
+  })
+
+  it('les filtres sont dans l’adresse ; la ligne ouverte garde l’adresse filtrée pour le retour (Gael, 15/12/2026)', async () => {
+    setup()
+    await screen.findByText('Catalogue')
+    await userEvent.click(within(screen.getByRole('group', { name: 'Origine' })).getByRole('button', { name: 'Trouvé' }))
+    await userEvent.type(screen.getByRole('searchbox'), 'cata')
+    const filtered = screen.getByTestId('where').textContent ?? ''
+    expect(filtered.startsWith('/exploration-contrats?')).toBe(true)
+    expect(filtered).toContain('q=cata')
+    await userEvent.click(screen.getByText('Catalogue'))
+    const opened = new URLSearchParams((screen.getByTestId('where').textContent ?? '').split('?')[1])
+    expect(opened.get('retour')).toBe(filtered)
+  })
+
+  it('les filtres de l’adresse sont repris à l’arrivée', async () => {
+    setup({ entry: '/exploration-contrats?q=carts' })
+    await screen.findByText('carts.py')
+    expect(screen.getByRole('searchbox')).toHaveValue('carts')
+    expect(bodyRows().map((r) => cells(r)[1])).toEqual(['carts.py'])
   })
 
   it('« Exposer… » ouvre la fenêtre de l’explorateur ; confirmé, la ligne porte le badge', async () => {

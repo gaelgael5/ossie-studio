@@ -1477,6 +1477,31 @@ describe('RawExplorer', () => {
     expect(screen.queryByRole('button', { name: /^AVRO/ })).not.toBeInTheDocument()
   })
 
+  it('contrat ouvert depuis « Exploration des contrats » : « Retour » y ramène, filtres compris (Gael, 15/12/2026)', async () => {
+    mockApi()
+    const user = userEvent.setup()
+    renderExplorer(
+      '/sources?tab=raw&source=app&open=mixte%2Fcontrat.full.openapi.yaml&retour=%2Fexploration-contrats%3Fq%3Dpets%26origine%3Dfound',
+    )
+    expect(await screen.findByText('Cette API sait faire 2 choses.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '← Retour aux vignettes' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '← Retour à l’exploration des contrats' }))
+    // Le montage de test garde l'explorateur dans la page (pas de routes), qui recompose son
+    // adresse ; dans l'application, la page d'exploration le remplace.
+    expect(screen.getByTestId('loc').textContent?.startsWith('?q=pets&origine=found')).toBe(true)
+  })
+
+  it('un retour qui ne mène pas à l’exploration des contrats est ignoré : retour aux vignettes', async () => {
+    mockApi()
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app&open=mixte%2Fcontrat.full.openapi.yaml&retour=https%3A%2F%2Fexample.com%2F')
+    expect(await screen.findByText('Cette API sait faire 2 choses.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '← Retour aux vignettes' }))
+    const loc = screen.getByTestId('loc').textContent ?? ''
+    expect(loc).toContain('tab=raw')
+    expect(loc).not.toContain('open=')
+  })
+
   it('contrat OpenAPI complet : vignette au nom en dur, vue lisible, objets ouvrables (ticket e79d008f)', async () => {
     mockApi()
     const user = userEvent.setup()

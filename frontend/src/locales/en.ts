@@ -7213,6 +7213,7 @@ export const en = {
     rawFolderEmpty: 'This folder is empty.',
     rawTreeLabel: 'Source tree',
     rawResizeTree: 'Source tree width',
+    rawBackToContractExplorer: '← Back to contract exploration',
     rawBackToTiles: '← Back to tiles',
     rawPrevObject: '‹ Previous object',
     rawNextObject: 'Next object ›',

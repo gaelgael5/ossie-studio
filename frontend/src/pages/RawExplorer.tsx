@@ -10,7 +10,7 @@ import {
 } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
 import type {
   RawBadge,
@@ -40,6 +40,7 @@ import { setReadingMode, useReadingMode } from '../readingMode'
 import { RawClassDiagram } from './RawClassDiagram'
 import { RawGraph } from './RawGraph'
 import { RawDocumentPage, RawExclusive } from './RawExclusive'
+import { RETURN_PARAM, contractExplorerReturn } from './contractExplorerLink'
 import { RawReadOnlyContext } from './rawReadOnly'
 import {
   CONTRACT_GLYPHS,
@@ -203,6 +204,7 @@ export function RawExplorer({
 }) {
   const { t } = useTranslation()
   const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
   // Critères de recherche (ticket docflow be0f301c) : dans l'adresse, pour
   // qu'un lien filtré se partage et que le retour arrière les retrouve.
   const fText = params.get('q') ?? ''
@@ -718,6 +720,9 @@ export function RawExplorer({
   // vignettes » et le bouton retour du navigateur retrouvent tout.
   if (opened && current?.collected) {
     const back = () => go({ open: null, sel: opened })
+    // Ouvert depuis « Exploration des contrats » (Gael, 15/12/2026) : « Retour » y ramène,
+    // filtres compris, au lieu des vignettes de la source.
+    const backToExplorer = contractExplorerReturn(params.get(RETURN_PARAM))
     if (isDiagramSelection(opened)) {
       return (
         <RawReadOnlyContext.Provider value={readOnlyScope}>
@@ -743,8 +748,9 @@ export function RawExplorer({
           path={opened}
           // Pas de sélection au retour : l'aperçu latéral ne montre que les
           // objets et les documents.
-          onBack={() => go({ open: null, sel: null })}
-          onOpenObject={(file) => go({ open: file, sel: file })}
+          onBack={backToExplorer ? () => navigate(backToExplorer) : () => go({ open: null, sel: null })}
+          backLabel={backToExplorer ? t('rawBackToContractExplorer') : undefined}
+          onOpenObject={(file) => go({ open: file, sel: file, [RETURN_PARAM]: null })}
         />
         </RawReadOnlyContext.Provider>
       )

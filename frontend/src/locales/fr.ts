@@ -7225,6 +7225,7 @@ export const fr = {
     rawFolderEmpty: 'Ce dossier est vide.',
     rawTreeLabel: 'Arbre des sources',
     rawResizeTree: 'Largeur de l’arbre des sources',
+    rawBackToContractExplorer: '← Retour à l’exploration des contrats',
     rawBackToTiles: '← Retour aux vignettes',
     rawPrevObject: '‹ Objet précédent',
     rawNextObject: 'Objet suivant ›',

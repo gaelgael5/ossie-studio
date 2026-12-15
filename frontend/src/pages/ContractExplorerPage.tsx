@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { CollectedContract, ContratFormat } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -11,6 +11,7 @@ import { PageHeader, PageMain } from '../components/PageHeader'
 import { ExposurePanel } from '../contrats/Exposure'
 import { asciiLower } from '../slug'
 import { collectedFile } from './RawContractPage'
+import { CONTRACT_EXPLORER_PATH, RETURN_PARAM } from './contractExplorerLink'
 import { useWorkspace } from '../workspace'
 
 // « Exploration des contrats » (menu Collecte, ticket 5f34499f). Gael, 15/12/2026 : « une
@@ -22,11 +23,30 @@ import { useWorkspace } from '../workspace'
 type Origin = 'all' | CollectedContract['origin']
 type Exposed = 'all' | 'yes' | 'no'
 
-/** Le lien vers l'explorateur raw d'une source, sur un contrat ouvert ou non. */
-function explorerHref(source: string, open?: string): string {
+/** Le lien vers l'explorateur raw d'une source, sur un contrat ouvert ou non. Un contrat
+ * ouvert garde l'adresse de cette page, filtres compris, pour y revenir. */
+function explorerHref(source: string, open?: string, back?: string): string {
   const params = new URLSearchParams({ tab: 'raw', source })
   if (open) params.set('open', open)
+  if (open && back) params.set(RETURN_PARAM, back)
   return `/sources?${params.toString()}`
+}
+
+/** Un filtre de la page, gardé dans l'adresse : le retour depuis un contrat le retrouve. */
+function useUrlFilter<T extends string>(key: string, fallback: T): [T, (value: T) => void] {
+  const [params, setParams] = useSearchParams()
+  const value = (params.get(key) as T | null) ?? fallback
+  const set = (next: T) =>
+    setParams(
+      (current) => {
+        const out = new URLSearchParams(current)
+        if (next === fallback) out.delete(key)
+        else out.set(key, next)
+        return out
+      },
+      { replace: true },
+    )
+  return [value, set]
 }
 
 export function ContractExplorerPage() {
@@ -45,10 +65,12 @@ export function ContractExplorerPage() {
 export function ContractExplorer({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const [search, setSearch] = useState('')
-  const [origin, setOrigin] = useState<Origin>('all')
-  const [format, setFormat] = useState<ContratFormat | 'all'>('all')
-  const [exposed, setExposed] = useState<Exposed>('all')
+  const location = useLocation()
+  const [search, setSearch] = useUrlFilter<string>('q', '')
+  const [origin, setOrigin] = useUrlFilter<Origin>('origine', 'all')
+  const [format, setFormat] = useUrlFilter<ContratFormat | 'all'>('format', 'all')
+  const [exposed, setExposed] = useUrlFilter<Exposed>('expose', 'all')
+  const here = `${CONTRACT_EXPLORER_PATH}${location.search}`
   const list = useQuery({
     queryKey: ['raw-contracts-all', spaceId, branchId],
     queryFn: () => api.listCollectedContracts(spaceId, branchId),
@@ -133,7 +155,7 @@ export function ContractExplorer({ spaceId, branchId }: { spaceId: string; branc
                   <tr
                     key={`${c.source}/${c.path}`}
                     className="row-clickable"
-                    onClick={() => navigate(explorerHref(c.source, c.path))}
+                    onClick={() => navigate(explorerHref(c.source, c.path, here))}
                   >
                     <td>
                       <Link to={explorerHref(c.source)} onClick={(e) => e.stopPropagation()}>

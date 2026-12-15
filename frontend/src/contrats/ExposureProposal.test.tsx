@@ -79,21 +79,21 @@ describe('Exposer : nom et clé proposés depuis le fichier (ticket d3b5a4d9)', 
 
   // Ticket 5ae20732 (Gael, 15/12/2026) : champs inversés, pas de version dans le nom, pas de
   // « .yaml » dans la clé.
-  it('nom : CTR- et le radical sans version ; clé : le fichier sans extension', () => {
+  it('nom : CTR et le radical sans version, tirets en espaces ; clé : le fichier sans extension', () => {
     const propose = (path: string) => exposeProposal(collectedFile(path), 'Titre')
     expect(propose(FOUND)).toEqual({
-      name: 'CTR-LIBRAIRIE-COMMANDES',
+      name: 'CTR LIBRAIRIE COMMANDES',
       key: 'LIBRAIRIE-COMMANDES-V1-0-CONTRAT-FULL-OPENAPI',
     })
     expect(propose('CommandesController.code.openapi.yaml')).toEqual({
-      name: 'CTR-COMMANDESCONTROLLER',
+      name: 'CTR COMMANDESCONTROLLER',
       key: 'COMMANDESCONTROLLER-CODE-OPENAPI',
     })
     // Sans marqueur de version, tout le radical reste.
-    expect(propose('api/paniers.contrat.full.openapi.yaml').name).toBe('CTR-PANIERS')
-    expect(propose('api/stocks_v3.1.contrat.full.openapi.yaml').name).toBe('CTR-STOCKS')
-    expect(propose('api/stocks.v1.contrat.full.openapi.yaml').name).toBe('CTR-STOCKS')
-    expect(propose('api/stocks-v2.contrat.full.openapi.yaml').name).toBe('CTR-STOCKS')
+    expect(propose('api/paniers.contrat.full.openapi.yaml').name).toBe('CTR PANIERS')
+    expect(propose('api/stocks_v3.1.contrat.full.openapi.yaml').name).toBe('CTR STOCKS')
+    expect(propose('api/stocks.v1.contrat.full.openapi.yaml').name).toBe('CTR STOCKS')
+    expect(propose('api/stocks-v2.contrat.full.openapi.yaml').name).toBe('CTR STOCKS')
     // Copie d'avant nommée du seul suffixe : le titre, la clé suit le nom.
     expect(propose('api/contrat.full.openapi.yaml')).toEqual({ name: 'Titre', key: '' })
   })
@@ -102,7 +102,7 @@ describe('Exposer : nom et clé proposés depuis le fichier (ticket d3b5a4d9)', 
     setup(FOUND)
     const dialog = await open()
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Domaine' }), 'ventes')
-    expect(within(dialog).getByLabelText('Nom')).toHaveValue('CTR-LIBRAIRIE-COMMANDES')
+    expect(within(dialog).getByLabelText('Nom')).toHaveValue('CTR LIBRAIRIE COMMANDES')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('LIBRAIRIE-COMMANDES-V1-0-CONTRAT-FULL-OPENAPI')
     await userEvent.type(within(dialog).getByLabelText('Nom'), ' bis')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('LIBRAIRIE-COMMANDES-V1-0-CONTRAT-FULL-OPENAPI')
@@ -125,7 +125,7 @@ describe('Exposer : nom et clé proposés depuis le fichier (ticket d3b5a4d9)', 
     await waitFor(() => expect(within(dialog).getByLabelText('Contrat')).toHaveValue('CTR-EXISTANT'))
     // Retour possible à un nouveau contrat ; le message ne revient pas.
     await userEvent.click(within(dialog).getByRole('button', { name: 'Un nouveau contrat' }))
-    expect(within(dialog).getByLabelText('Nom')).toHaveValue('CTR-LIBRAIRIE-COMMANDES')
+    expect(within(dialog).getByLabelText('Nom')).toHaveValue('CTR LIBRAIRIE COMMANDES')
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
@@ -150,7 +150,7 @@ describe('Exposer : nom et clé proposés depuis le fichier (ticket d3b5a4d9)', 
     // Un domaine sans homonyme : un nouveau contrat.
     await userEvent.selectOptions(domain, 'achats')
     expect(within(dialog).queryByLabelText('Contrat')).not.toBeInTheDocument()
-    expect(within(dialog).getByLabelText('Nom')).toHaveValue('CTR-LIBRAIRIE-COMMANDES')
+    expect(within(dialog).getByLabelText('Nom')).toHaveValue('CTR LIBRAIRIE COMMANDES')
     // Un autre domaine qui en a un : même bascule, sans second message.
     await userEvent.selectOptions(domain, 'catalogue')
     expect(within(dialog).getByRole('button', { name: 'Un contrat existant' })).toHaveAttribute('aria-pressed', 'true')
