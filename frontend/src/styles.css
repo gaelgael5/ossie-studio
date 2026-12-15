@@ -4398,6 +4398,11 @@ td.cell-error {
 .carto-object-bar .breadcrumb {
   margin-bottom: 0;
 }
+/* Onglets « Propriétés » et « Références » de la fiche (15/12/2026) : dans la colonne, sans
+   les grandes marges d'onglets de page. */
+.tabs.carto-object-tabs {
+  margin: 4px 0 0;
+}
 .carto-object-layout {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);

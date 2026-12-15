@@ -142,3 +142,54 @@ async def test_sans_lire_la_cartographie_le_proprietaire_ne_se_choisit_pas(
         _url(space, "/proprietaire"), json={"owner": "application/APP-77"}
     )
     assert (unknown.status_code, unknown.json()["error"]) == (422, "contract_owner_unknown")
+
+
+# --- contrats d'un propriétaire : onglet « Références » de la fiche (Gael, 15/12/2026) ------
+
+
+async def test_contrats_d_un_proprietaire_tries_par_nom(space: ApiSpace, app: FastAPI) -> None:
+    """Seuls les contrats dont l'objet est le propriétaire, triés par nom ; un objet sans
+    contrat en rend aucun ; il faut `contrats:read`."""
+    forge_edit(
+        space,
+        {
+            "contrats/ventes.ctr-a.contrat.yaml": _MANIFEST + "proprietaire: application/APP-01\n",
+            "contrats/catalogue.ctr-b.contrat.yaml": (
+                "cle: CTR-B\nnom: Fiches des auteurs\nformat: graphql\n"
+                "proprietaire: application/APP-01\n"
+            ),
+            "contrats/catalogue.ctr-c.contrat.yaml": (
+                "cle: CTR-C\nnom: Autre\nformat: wsdl\nproprietaire: application/APP-02\n"
+            ),
+            "contrats/catalogue.yaml": "libelle: Catalogue des livres\n",
+        },
+    )
+    url = f"{space.base}/contrats/proprietaire"
+    owned = await space.client.get(url, params={"ref": "application/APP-01"})
+    assert owned.status_code == 200, owned.text
+    assert owned.json()["contracts"] == [
+        {
+            "key": "CTR-A",
+            "name": "A",
+            "format": "openapi",
+            "domain": "ventes",
+            "domain_label": "ventes",
+        },
+        {
+            "key": "CTR-B",
+            "name": "Fiches des auteurs",
+            "format": "graphql",
+            "domain": "catalogue",
+            "domain_label": "Catalogue des livres",
+        },
+    ]
+    for ref in ("application/APP-99", "APP-01", ""):
+        none = await space.client.get(url, params={"ref": ref})
+        assert none.json()["contracts"] == [], ref
+    assert (await space.client.get(url)).status_code == 422
+    outsider = await _as(app, "bob@example.org", ["spaces:read", "cartographie:read"])
+    try:
+        refused = await outsider.get(url, params={"ref": "application/APP-01"})
+        assert refused.status_code == 403
+    finally:
+        await outsider.aclose()

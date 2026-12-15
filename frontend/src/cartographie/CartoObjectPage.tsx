@@ -72,6 +72,7 @@ import { THEMES_QUERY, THEME_PARAM, themePath } from '../themes/paths'
 import { ImportedLine } from './ImportedBadge'
 import { ObjectLinksSection } from './ObjectLinks'
 import { ObjectTagsSection } from './ObjectTagsSection'
+import { OwnedContractsSection, useOwnedContracts } from './ObjectContracts'
 import { ObjectLockButton, lockHint } from './ObjectLock'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
@@ -84,6 +85,10 @@ import { ObjectLockButton, lockHint } from './ObjectLock'
 const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 
 const EDITOR_ID = 'carto-object'
+// Onglet de la fiche (Gael, 15/12/2026) : « Propriétés » par défaut ; `?onglet=references`
+// garde « Références » ouvert au retour d'un modèle, d'une séquence ou d'un contrat.
+const TAB_PARAM = 'onglet'
+const REFERENCES_TAB = 'references'
 const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
 // Codes des problèmes du serveur → messages des champs du formulaire (Référentiels).
 const FIELD_CODES: Record<string, string> = {
@@ -290,8 +295,17 @@ function ObjectEditor({
   // Une cible créée à la volée depuis « Nouvelle relation » (Gael, 01/12) : la création
   // ne propose que les types que la source peut relier (`relier`), puis revient à la
   // source, où la fenêtre se rouvre avec l'objet créé pour cible (`relateTo`).
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const relateFrom = isNew ? searchParams.get('relier') : null
+  const referencesOpen = !isNew && searchParams.get(TAB_PARAM) === REFERENCES_TAB
+  const openTab = (references: boolean) => {
+    const next = new URLSearchParams(searchParams)
+    if (references) next.set(TAB_PARAM, REFERENCES_TAB)
+    else next.delete(TAB_PARAM)
+    // L'origine (`from`, état de navigation) reste : « Retour » ramène toujours d'où l'on vient.
+    setSearchParams(next, { replace: true, state: location.state })
+  }
+  const ownedContracts = useOwnedContracts(spaceId, branchId, detail?.ref ?? null)
   // Créé depuis un thème (ticket 628de858) : l'objet est rangé à sa place habituelle, puis
   // ajouté au thème, où l'on revient. Abandonner ne laisse ni objet ni référence.
   const themeSlug = isNew ? searchParams.get(THEME_PARAM) : null
@@ -596,7 +610,11 @@ function ObjectEditor({
                   label={t('cartoEditObject')}
                   disabled={lockedHint !== null}
                   tooltip={lockedHint ?? undefined}
-                  onClick={() => setEditing(true)}
+                  onClick={() => {
+                    // On modifie les propriétés : leur onglet s'ouvre.
+                    setEditing(true)
+                    if (referencesOpen) openTab(false)
+                  }}
                 />
               ) : null}
               {!isNew && !editing && rights.canDelete ? (
@@ -850,6 +868,81 @@ function ObjectEditor({
               settings={detail.proprietes ?? undefined}
             />
           ) : null
+        // Onglet « Références » (Gael, 15/12/2026) : séquences, modèles, processus, décisions
+        // — rangés auparavant dans la colonne de droite — et les contrats dont l'objet est le
+        // propriétaire. Les sections de détail suivent `x-details` du type, une par standard
+        // accepté (tickets 2b16e67b et 2e089666) ; les autres paraissent s'il y a des documents.
+        const referenceSections = detail
+          ? [
+              acceptsDetail(detail, 'sequence') ? (
+                <SequenceDetailSection key="sequence" spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
+              ) : null,
+              (detail.sequences_citing?.length ?? 0) > 0 ? (
+                <SequencesCitingSection key="citing" sequences={detail.sequences_citing ?? []} />
+              ) : null,
+              (detail.models?.length ?? 0) > 0 ? <ModelsSection key="models" models={detail.models} /> : null,
+              acceptsDetail(detail, 'bpmn') ? (
+                <BpmnDetailSection key="bpmn" spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
+              ) : null,
+              acceptsDetail(detail, 'dmn') ? (
+                <DmnDetailSection key="dmn" spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
+              ) : null,
+              ownedContracts.length > 0 ? <OwnedContractsSection key="contracts" contracts={ownedContracts} /> : null,
+            ].filter((section) => section !== null)
+          : []
+        const referenceCount = detail
+          ? (detail.sequences?.length ?? 0) +
+            (detail.sequences_citing?.length ?? 0) +
+            (detail.models?.length ?? 0) +
+            (detail.processes?.length ?? 0) +
+            (detail.decisions?.length ?? 0) +
+            ownedContracts.length
+          : 0
+        // Une création n'a encore aucune référence : les propriétés seules, sans onglets.
+        const sheetBlock = isNew ? (
+          propertiesBlock
+        ) : (
+          <>
+            <div className="tabs carto-object-tabs" role="tablist" aria-label={t('cartoObjectTabs')}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!referencesOpen}
+                className={`tab${!referencesOpen ? ' active' : ''}`}
+                onClick={() => openTab(false)}
+              >
+                {t('cartoObjectTabProperties')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={referencesOpen}
+                className={`tab${referencesOpen ? ' active' : ''}`}
+                onClick={() => openTab(true)}
+              >
+                {t('cartoObjectTabReferences')} · {referenceCount}
+              </button>
+            </div>
+            <div
+              className="stack"
+              role="tabpanel"
+              aria-label={referencesOpen ? t('cartoObjectTabReferences') : t('cartoObjectTabProperties')}
+            >
+              {referencesOpen ? (
+                referenceSections.length > 0 ? (
+                  referenceSections
+                ) : (
+                  <p className="muted">{t('cartoObjectReferencesNone')}</p>
+                )
+              ) : (
+                <>
+                  {propertiesBlock}
+                  {historyBlock}
+                </>
+              )}
+            </div>
+          </>
+        )
         const relationsBlock = (
           <>
           {detail ? (
@@ -887,20 +980,6 @@ function ObjectEditor({
               ) : null
             })()
           ) : null}
-          {/* Les sections de détail suivent `x-details` du type, une par standard accepté (tickets 2b16e67b et 2e089666). */}
-          {detail && acceptsDetail(detail, 'bpmn') ? (
-            <BpmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
-          ) : null}
-          {detail && acceptsDetail(detail, 'dmn') ? (
-            <DmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
-          ) : null}
-          {detail && acceptsDetail(detail, 'sequence') ? (
-            <SequenceDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
-          ) : null}
-          {detail && (detail.sequences_citing?.length ?? 0) > 0 ? (
-            <SequencesCitingSection sequences={detail.sequences_citing ?? []} />
-          ) : null}
-          {detail && (detail.models?.length ?? 0) > 0 ? <ModelsSection models={detail.models} /> : null}
           {/* Les définitions qui citent l'objet (ticket 8b25f7c6) : avec `definitions:read`, s'il y en a. */}
           {detail ? <ObjectDefinitionsSection spaceId={spaceId} branchId={branchId} objectRef={detail.ref} /> : null}
           {isRelation && detail ? <RuleSection catalog={catalog} detail={detail} /> : null}
@@ -944,18 +1023,14 @@ function ObjectEditor({
               )}
               <ObjectViews detail={detail} />
             </div>
-            <div className="stack">
-              {propertiesBlock}
-              {historyBlock}
-            </div>
+            <div className="stack">{sheetBlock}</div>
             <div className="stack">{sideBlocks}</div>
           </div>
         ) : (
           <div className="carto-object-layout">
             <div className="stack">
               {identityBlock}
-              {propertiesBlock}
-              {historyBlock}
+              {sheetBlock}
             </div>
             <div className="stack">
               {relationsBlock}

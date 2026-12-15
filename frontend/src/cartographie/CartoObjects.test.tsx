@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
@@ -239,7 +239,12 @@ function setup(
         }
       else if (path.endsWith('/calculs') && method === 'PUT') body = { ...PRISE, revision: 'draft:3' }
       // Les définitions qui citent APP-BOUTIQUE (ticket 8b25f7c6).
-      else if (path.startsWith('/api/spaces/s1/branches/b1/definitions?')) {
+      // Contrats dont l'objet est le propriétaire (onglet « Références », 15/12/2026).
+      else if (path.startsWith('/api/spaces/s1/branches/b1/contrats/proprietaire?')) {
+        const ref = new URL(path, 'http://t').searchParams.get('ref')
+        const owned = { key: 'CTR-COMMANDES', name: 'API Commandes', format: 'openapi', domain: 'ventes', domain_label: 'Ventes' }
+        body = { contracts: ref === 'processus-de-vente/OBJ-RETENU' ? [owned] : [] }
+      } else if (path.startsWith('/api/spaces/s1/branches/b1/definitions?')) {
         const cited = path.endsWith('object=application%2FAPP-BOUTIQUE')
         const actif = { key: 'client-actif', term: 'Client actif', synonyms: [], domain: '', owner: '', excerpt: 'Un client qui commande.', path: 'definitions/client-actif.yaml', problems: [], state: null }
         body = { definitions: cited ? [actif] : [], problems: [], domains: [], total: 1 }
@@ -286,6 +291,12 @@ afterEach(() => {
 /** Ticket dc564209 (reprise du 30/11) : la fiche d'un objet s'ouvre en lecture ; « Modifier l'objet » la passe en édition. */
 async function startEditing() {
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Modifier l’objet' }))
+}
+
+/** La fiche range séquences, modèles, processus et décisions dans l'onglet « Références »
+ *  (Gael, 15/12/2026) : on l'ouvre avant de les chercher. */
+function openReferences() {
+  fireEvent.click(screen.getByRole('tab', { name: /^Références/ }))
 }
 
 describe('Cartographie — verrous du type (ticket 77515264) et de la fiche (ticket fb3e6ee5)', () => {
@@ -337,6 +348,7 @@ describe('Cartographie — verrous du type (ticket 77515264) et de la fiche (tic
     })
     await screen.findByRole('heading', { name: 'Paiement en ligne' })
     expect(screen.getByRole('button', { name: 'Modifier l’objet' })).toBeDisabled()
+    openReferences()
     const section = screen.getByRole('region', { name: 'Détail BPMN' })
     expect(within(section).getByRole('button', { name: '+ Nouveau' })).toBeEnabled()
     expect(within(section).getByRole('button', { name: /Rattacher/ })).toBeEnabled()
@@ -904,9 +916,56 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     setup('/cartographie/objets/processus-de-vente/OBJ-RETENU')
     await screen.findByRole('heading', { name: 'Objet retenu' })
     expect(screen.getByRole('button', { name: 'Supprimer' })).toBeDisabled()
+    openReferences()
     const section = screen.getByRole('region', { name: 'Modèles' })
     expect(within(section).getByRole('link', { name: 'Boutique — vue applicative' })).toHaveAttribute('href', '/cartographie/modeles/boutique')
     expect(within(section).getByRole('note')).toHaveTextContent('Retenu par le modèle Boutique — vue applicative')
+  })
+
+  it('onglets de la fiche (15/12/2026) : « Propriétés » d’abord, « Références » compte et range modèles et contrats possédés', async () => {
+    const calls = setup('/cartographie/objets/processus-de-vente/OBJ-RETENU', {
+      capabilities: ['cartographie:read', 'cartographie:write', 'contrats:read'],
+    })
+    await screen.findByRole('heading', { name: 'Objet retenu' })
+    expect(screen.getByRole('tab', { name: 'Propriétés' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'Propriétés' })).toBeInTheDocument()
+    // Les modèles ne sont plus dans la colonne de droite : dans l'onglet seulement.
+    expect(screen.queryByRole('region', { name: 'Modèles' })).not.toBeInTheDocument()
+    // Un modèle, un processus BPMN qui le détaille et un contrat possédé : trois références.
+    const references = await screen.findByRole('tab', { name: 'Références · 3' })
+    expect(calls.some((c) => c.path === '/api/spaces/s1/branches/b1/contrats/proprietaire?ref=processus-de-vente%2FOBJ-RETENU')).toBe(true)
+    fireEvent.click(references)
+    expect(references).toHaveAttribute('aria-selected', 'true')
+    const panel = screen.getByRole('tabpanel', { name: 'Références' })
+    expect(within(panel).getByRole('region', { name: 'Modèles' })).toBeInTheDocument()
+    expect(within(panel).getByRole('region', { name: 'Détail BPMN' })).toBeInTheDocument()
+    const contracts = within(panel).getByRole('region', { name: 'Contrats dont il est propriétaire' })
+    expect(within(contracts).getByRole('link', { name: 'API Commandes' })).toHaveAttribute('href', '/contrats/CTR-COMMANDES')
+    expect(contracts).toHaveTextContent('API Commandes · OpenAPI · Ventes')
+    // Les propriétés et l'historique restent dans le premier onglet.
+    expect(screen.queryByRole('tabpanel', { name: 'Propriétés' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: 'Propriétés' }))
+    expect(screen.queryByRole('region', { name: 'Contrats dont il est propriétaire' })).not.toBeInTheDocument()
+  })
+
+  it('« Références » ouvert par l’adresse (retour d’un modèle) ; « Modifier l’objet » revient aux propriétés', async () => {
+    setup('/cartographie/objets/processus-de-vente/OBJ-RETENU?onglet=references')
+    await screen.findByRole('heading', { name: 'Objet retenu' })
+    expect(screen.getByRole('tab', { name: /^Références/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('region', { name: 'Modèles' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Modifier l’objet' }))
+    expect(await screen.findByRole('tab', { name: 'Propriétés' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('region', { name: 'Modèles' })).not.toBeInTheDocument()
+  })
+
+  it('sans « Contrats : lire » : aucun contrat demandé ; sans référence, l’onglet le dit', async () => {
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE')
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Références · 0' }))
+    expect(
+      screen.getByText('Aucune séquence, aucun modèle, processus, décision ni contrat ne référence cet objet.'),
+    ).toBeInTheDocument()
+    expect(calls.some((c) => c.path.includes('/contrats/'))).toBe(false)
   })
 
   it('supprimer un objet non utilisé', async () => {
@@ -960,6 +1019,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('processus métier : ses BPMN listés, avec leur lien (ticket 7e061c3e)', async () => {
     setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     await screen.findByRole('heading', { name: 'Prise de commande' })
+    openReferences()
     const section = screen.getByRole('region', { name: 'Détail BPMN' })
     expect(await within(section).findByRole('link', { name: 'Prise de commande (BPMN)' })).toHaveAttribute(
       'href',
@@ -970,6 +1030,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('plusieurs BPMN : un processus métier qui en a déjà un peut en créer ou en rattacher un autre (Gael, 02/12)', async () => {
     const calls = setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     await screen.findByRole('heading', { name: 'Prise de commande' })
+    openReferences()
     const section = screen.getByRole('region', { name: 'Détail BPMN' })
     await within(section).findByRole('link', { name: 'Prise de commande (BPMN)' })
     expect(within(section).getByRole('button', { name: '+ Nouveau' })).toBeInTheDocument()
@@ -990,6 +1051,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
       extraObjects: [summary('DEC-REMISE', 'processus-de-vente', 'Processus de vente', 'BusinessProcess', 'Remise client', { details: ['dmn'] })],
     })
     await screen.findByRole('heading', { name: 'Remise client' })
+    openReferences()
     const section = screen.getByRole('region', { name: 'Détail DMN' })
     expect(screen.queryByRole('region', { name: 'Détail BPMN' })).not.toBeInTheDocument()
     // Pas encore de décision : « Créer le détail DMN », objet détaillé déjà choisi.
@@ -1005,6 +1067,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
       extraObjects: [summary('INT-COMMANDE', 'processus-de-vente', 'Processus de vente', 'ApplicationInteraction', 'Passage de commande', { details: ['sequence'] })],
     })
     await screen.findByRole('heading', { name: 'Passage de commande' })
+    openReferences()
     const section = screen.getByRole('region', { name: 'Détail séquence' })
     expect(screen.queryByRole('region', { name: 'Détail BPMN' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Détail DMN' })).not.toBeInTheDocument()
@@ -1021,6 +1084,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
       extraObjects: [summary('PRC-DOUBLE', 'processus-de-vente', 'Processus de vente', 'BusinessProcess', 'Vente détaillée', { details: ['bpmn', 'dmn'] })],
     })
     await screen.findByRole('heading', { name: 'Vente détaillée' })
+    openReferences()
     const bpmn = screen.getByRole('region', { name: 'Détail BPMN' })
     expect(await within(bpmn).findByRole('link', { name: 'BPMN-VENTE' })).toHaveAttribute('href', '/cartographie/processus/BPMN-VENTE')
     const dmn = screen.getByRole('region', { name: 'Détail DMN' })
@@ -1031,6 +1095,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('une séquence existe : listée, avec son lien', async () => {
     setup('/cartographie/objets/processus-de-vente/INT-DETAILLEE')
     await screen.findByRole('heading', { name: 'Commande détaillée' })
+    openReferences()
     const section = screen.getByRole('region', { name: 'Détail séquence' })
     expect(await within(section).findByRole('link', { name: 'SEQ-COMMANDE' })).toHaveAttribute(
       'href',
@@ -1041,6 +1106,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('les séquences dont le diagramme cite l’objet : section distincte du détail, avec un lien (ticket d5c307a2, critère 7)', async () => {
     setup('/cartographie/objets/processus-de-vente/INT-DETAILLEE')
     await screen.findByRole('heading', { name: 'Commande détaillée' })
+    openReferences()
     const section = screen.getByRole('region', { name: 'Séquences liées' })
     expect(within(section).getByRole('link', { name: 'Parcours client' })).toHaveAttribute(
       'href',
@@ -1066,12 +1132,14 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('aucune séquence ne cite l’objet : pas de section « Séquences liées »', async () => {
     setup('/cartographie/objets/processus-de-vente/INT-COMMANDE')
     await screen.findByRole('heading', { name: 'Passage de commande' })
+    openReferences()
     expect(screen.queryByRole('region', { name: 'Séquences liées' })).not.toBeInTheDocument()
   })
 
   it('« Détail séquence » en lecture : « Aucun détail séquence. », pas de création', async () => {
     setup('/cartographie/objets/processus-de-vente/INT-COMMANDE', { capabilities: ['cartographie:read'] })
     await screen.findByRole('heading', { name: 'Passage de commande' })
+    openReferences()
     const section = screen.getByRole('region', { name: 'Détail séquence' })
     expect(within(section).getByText('Aucun détail séquence.')).toBeInTheDocument()
     expect(within(section).queryByRole('button')).not.toBeInTheDocument()
@@ -1080,6 +1148,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('une décision existe : listée, avec son lien (ticket c5a78542, critère 3)', async () => {
     setup('/cartographie/objets/processus-de-vente/DEC-DETAILLEE')
     await screen.findByRole('heading', { name: 'Remise détaillée' })
+    openReferences()
     const section = screen.getByRole('region', { name: 'Détail DMN' })
     expect(await within(section).findByRole('link', { name: 'DMN-REMISE' })).toHaveAttribute(
       'href',
@@ -1091,6 +1160,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     setup('/cartographie/objets/processus-de-vente/PRC-PAIEMENT')
     await screen.findByRole('heading', { name: 'Paiement en ligne' })
     const user = userEvent.setup()
+    openReferences()
     await user.click(within(screen.getByRole('region', { name: 'Détail BPMN' })).getByRole('button', { name: '+ Nouveau' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouveau processus' })
     expect(within(dialog).getByLabelText('Détail du processus métier')).toHaveTextContent('(PRC-PAIEMENT)')
@@ -1099,6 +1169,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('en lecture : « Aucun détail BPMN. », pas de création', async () => {
     setup('/cartographie/objets/processus-de-vente/PRC-PAIEMENT', { capabilities: ['cartographie:read'] })
     await screen.findByRole('heading', { name: 'Paiement en ligne' })
+    openReferences()
     const section = screen.getByRole('region', { name: 'Détail BPMN' })
     expect(within(section).getByText('Aucun détail BPMN.')).toBeInTheDocument()
     expect(within(section).queryByRole('button')).not.toBeInTheDocument()
@@ -1107,6 +1178,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('une application n’a pas de section « Détail BPMN »', async () => {
     setup('/cartographie/objets/application/APP-BOUTIQUE')
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    openReferences()
     expect(screen.queryByRole('region', { name: 'Détail BPMN' })).not.toBeInTheDocument()
   })
 

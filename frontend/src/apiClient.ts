@@ -4958,6 +4958,15 @@ export interface ContratSummary {
   owner?: string | null
 }
 
+/** Un contrat dont un objet de la cartographie est le propriétaire (15/12/2026). */
+export interface ContratOwned {
+  key: string
+  name: string
+  format: ContratFormat
+  domain: string
+  domain_label: string
+}
+
 /** Tag gouverné posé sur un contrat ; `known` faux s'il a quitté le vocabulaire. */
 export interface ContratTag {
   tag: string
@@ -8147,6 +8156,11 @@ export const api = {
     apiFetch<{ domain: ContratDomain }>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/domaines/${encodeURIComponent(slug)}/liens`,
       { method: 'PUT', body: JSON.stringify({ links }) },
+    ),
+  /** Les contrats dont l'objet `ref` (« type/CLÉ ») est le propriétaire (15/12/2026). */
+  listContratsOwnedBy: (spaceId: string, branchId: string, ref: string) =>
+    apiFetch<{ contracts: ContratOwned[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/proprietaire?ref=${encodeURIComponent(ref)}`,
     ),
   /** Supprime un domaine vide (15/12/2026) et ses liens ; refusé tant qu'un contrat y est rangé. */
   deleteContratDomain: (spaceId: string, branchId: string, slug: string) =>

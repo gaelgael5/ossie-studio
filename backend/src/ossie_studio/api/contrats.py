@@ -23,7 +23,7 @@ from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.cartographie import cartographie_target
@@ -641,6 +641,36 @@ async def read_exposures(
     return await _read(
         conn, crypto, workdir, space_id, branch_id, user, lambda r, _raw: exposures(r, source)
     )
+
+
+@router.get("/proprietaire")
+async def list_owned_contracts(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    ref: str = Query(max_length=300),
+) -> dict[str, object]:
+    """Les contrats dont l'objet `ref` (« type/CLÉ ») est le propriétaire (ticket 1ec36a9e) :
+    l'onglet « Références » de la fiche de l'objet les liste (Gael, 15/12/2026). Triés par
+    nom ; un contrat illisible n'y paraît pas."""
+
+    def read(root: Path, raw: RawContracts) -> list[dict[str, object]]:
+        owned = [c for c in read_contracts(root, raw).contracts if c.owner and c.owner == ref]
+        return [
+            {
+                "key": c.key,
+                "name": c.name,
+                "format": c.format,
+                "domain": c.domain,
+                "domain_label": domain_label(root, c.domain),
+            }
+            for c in sorted(owned, key=lambda c: (c.name.casefold(), c.key))
+        ]
+
+    return {"contracts": await _read(conn, crypto, workdir, space_id, branch_id, user, read)}
 
 
 @router.get("/exposer/nom-propose")
