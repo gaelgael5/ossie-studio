@@ -1,0 +1,89 @@
+"""Les contrats de toutes les sources d'un espace, pour la page « Exploration des
+contrats » (ticket docflow 5f34499f).
+
+Gael, 15/12/2026 : « une page qui ne fait qu'explorer les contrats : les contrats
+trouvés et les contrats buildés ». Une seule lecture pour toute la page : les
+manifestes des sources dans la vue de la personne (index des documents) et raw en base,
+lus comme l'Explorateur les lit (`IndexedSources`, `with_raw`). L'Explorateur complet
+n'est **pas** recalculé : ni tags, ni classifications, ni relations, ni graphe —
+seulement les contrats (`IndexedSource.contracts`).
+
+Sources lues : celles que la vue déclare, et celles collectées que la vue ne déclare pas
+(ticket 490a4b3c), comme les lectures de l'Explorateur : le droit est `sources:read` sur
+l'espace, vérifié par la route.
+"""
+
+from __future__ import annotations
+
+import posixpath
+from dataclasses import dataclass
+
+import asyncpg
+
+from ossie_studio.doc_index import search
+from ossie_studio.drafts.workdir import DraftWorkdir
+from ossie_studio.models import GitSpace
+from ossie_studio.sources.code_contracts import ORIGIN as CODE_ORIGIN
+from ossie_studio.sources.explorer import ExplorerContract
+from ossie_studio.sources.paths import SOURCES_DIR
+from ossie_studio.sources.raw_facts import IndexedSources
+from ossie_studio.sources.raw_index import db_raw_index, with_raw
+from ossie_studio.sources.raw_store import db_list_raw_collections
+
+
+@dataclass(frozen=True)
+class CatalogContract:
+    """Un contrat d'une source, tel que la page le montre."""
+
+    source: str
+    source_label: str
+    contract: ExplorerContract
+
+    @property
+    def code(self) -> bool:
+        return self.contract.origin == CODE_ORIGIN
+
+    @property
+    def exposure_path(self) -> str:
+        """Le chemin sous lequel l'espace Contrats l'expose : le fichier d'origine d'un
+        contrat trouvé, le fichier raw d'un contrat reconstruit (ticket a3007ecb : son
+        fichier d'origine est celui de sa classe, que d'autres contrats partagent)."""
+        return self.contract.path if self.code else self.contract.source
+
+    @property
+    def name(self) -> str:
+        """Le titre du contrat, à défaut le nom de son fichier (critère du ticket)."""
+        if self.contract.title:
+            return self.contract.title
+        return posixpath.basename(self.exposure_path)
+
+
+async def db_contract_catalog(
+    conn: asyncpg.Connection,
+    workdir: DraftWorkdir,
+    space: GitSpace,
+    branch_ref: str,
+    username: str,
+    token: str | None,
+) -> list[CatalogContract]:
+    """Les contrats de toutes les sources de la vue (et des sources collectées hors de
+    la vue), triés par source puis chemin. Lève WorkdirError (à traduire)."""
+    view = await workdir.indexed_view(space.id, branch_ref, space.repo_url, username, token)
+    snap = await search.snapshot(conn, view, (), facts_prefix=f"{SOURCES_DIR}/")
+    declared = IndexedSources(snap.files).declared()
+    others = {
+        c.source_slug: c
+        for c in await db_list_raw_collections(conn, space.id)
+        if c.source_slug not in declared
+    }
+    raw = await db_raw_index(conn, space.id, sources=[*declared, *others])
+    sources = IndexedSources(with_raw(snap.files, raw))
+    out: list[CatalogContract] = []
+    for slug in sorted([*declared, *others]):
+        found = sources.source(slug)
+        collection = others.get(slug)
+        # Une source hors de la vue n'a pas son manifeste ici (il est dans le brouillon
+        # d'un autre) : son libellé vient de sa collecte, comme dans l'Explorateur.
+        label = (collection.source_label or slug) if collection else found.meta().label
+        out.extend(CatalogContract(slug, label, c) for c in found.contracts())
+    return out

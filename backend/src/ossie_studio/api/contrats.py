@@ -48,6 +48,7 @@ from ossie_studio.contrats.format import (
     Contract,
     ContractDocument,
     ContractError,
+    Exposure,
     add_document,
     check_contract,
     check_deposit,
@@ -596,10 +597,25 @@ async def list_exposures(
 ) -> dict[str, object]:
     """Ce que l'espace Contrats expose de raw (d'une source, ou de toutes) : les badges
     « Exposé · <clé> » de l'explorateur raw (ticket 072448de)."""
-    found = await _read(
+    found = await read_exposures(conn, crypto, workdir, space_id, branch_id, user, source)
+    return {"exposures": [e.payload() for e in found]}
+
+
+async def read_exposures(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    user: User,
+    source: str | None = None,
+) -> list[Exposure]:
+    """Les expositions lues dans la vue de la personne. Partagé avec la page
+    « Exploration des contrats » (ticket 5f34499f), qui les joint à sa liste en un seul
+    appel ; l'appelant vérifie lui-même `contrats:read`."""
+    return await _read(
         conn, crypto, workdir, space_id, branch_id, user, lambda r, _raw: exposures(r, source)
     )
-    return {"exposures": [e.payload() for e in found]}
 
 
 @router.get("/exposer/nom-propose")

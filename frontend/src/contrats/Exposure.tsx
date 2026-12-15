@@ -22,20 +22,28 @@ import { contratPath } from './paths'
 /** Valeur de la liste des domaines qui ouvre la saisie d'un nouveau domaine. */
 const NEW_DOMAIN = '__new__'
 
-const INVALIDATED = ['contrats', 'contrat', 'contrat-exposures', 'draft', 'draftChanges']
+// `raw-contracts-all` : la page « Exploration des contrats » (ticket 5f34499f), dont
+// l'appel unique porte aussi les expositions.
+const INVALIDATED = ['contrats', 'contrat', 'contrat-exposures', 'raw-contracts-all', 'draft', 'draftChanges']
 
-/** Ce que l'espace Contrats expose d'une source, par chemin d'origine. */
-export function useContratExposures(spaceId: string, branchId: string, source: string) {
+/** Ce que l'espace Contrats expose d'une source, par chemin d'origine. `preloaded` : les
+ * expositions déjà lues par l'appelant ; aucune requête n'est alors lancée. */
+export function useContratExposures(
+  spaceId: string,
+  branchId: string,
+  source: string,
+  preloaded?: ContratExposure[],
+) {
   const session = useSession()
   const caps = sessionCapabilities(session.data)
   const query = useQuery({
     queryKey: ['contrat-exposures', spaceId, branchId, source],
     queryFn: () => api.listContratExposures(spaceId, branchId, source),
-    enabled: caps.includes('contrats:read') && !!source,
+    enabled: caps.includes('contrats:read') && !!source && preloaded === undefined,
     retry: false,
   })
   const byPath = new Map<string, ContratExposure[]>()
-  for (const e of query.data?.exposures ?? []) byPath.set(e.path, [...(byPath.get(e.path) ?? []), e])
+  for (const e of preloaded ?? query.data?.exposures ?? []) byPath.set(e.path, [...(byPath.get(e.path) ?? []), e])
   return {
     byPath,
     canRead: caps.includes('contrats:read'),
@@ -73,18 +81,23 @@ export function ExposurePanel({
   source,
   path,
   target,
+  exposures,
 }: {
   spaceId: string
   branchId: string
   source: string
   /** Chemin d'origine du contrat ou du markdown dans le dépôt. */
   path: string
+  /** Les expositions de la source déjà lues par l'appelant (page « Exploration des
+   * contrats », ticket 5f34499f : un seul appel pour toute la liste, pas une requête par
+   * ligne). Absentes : le panneau les lit lui-même, comme dans l'explorateur raw. */
+  exposures?: ContratExposure[]
   /** `title` d'une version : le titre du contrat collecté, nom proposé d'un nouveau contrat. */
   target: { kind: 'version'; format: ContratFormat; title?: string } | { kind: 'document'; title: string }
 }) {
   const { t } = useTranslation()
   const invalidate = useInvalidate()
-  const { byPath, canRead, canWrite } = useContratExposures(spaceId, branchId, source)
+  const { byPath, canRead, canWrite } = useContratExposures(spaceId, branchId, source, exposures)
   const [exposing, setExposing] = useState(false)
   const unexpose = useMutation({
     mutationFn: (e: ContratExposure) =>
