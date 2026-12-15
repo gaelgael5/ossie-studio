@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DefinitionCulture } from '../apiClient'
 import { MarkdownView } from '../components/MarkdownView'
+import { cultureOf } from '../culture'
 import { lazyChunk } from '../lazyChunk'
 
 // Le terme dans d'autres cultures (epic b4ec4298, ticket 85b7abe2). Gael, 14/12/2026 :
@@ -12,6 +13,10 @@ import { lazyChunk } from '../lazyChunk'
 // (`culture.ts`) ; son nom vient du navigateur (`Intl.DisplayNames`), dans la langue de
 // l'écran : aucune liste de noms n'est tenue ici. Le serveur contrôle le code, le terme
 // obligatoire et l'unicité de la culture.
+// 15/12/2026 : « dans la définition ajoute la possibilité de préciser la culture. Dans les
+// synonymes ajoute également la possibilité de préciser la culture. Par défaut la culture
+// c'est celle de l'utilisateur » — le même choix de culture (`CultureSelect`) sert au
+// terme, aux synonymes et aux panneaux de culture.
 
 const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 
@@ -43,6 +48,63 @@ export function cultureName(code: string, language: string): string {
     // Code que le navigateur ne connaît pas : montré tel quel.
   }
   return code
+}
+
+/** La culture de la personne (celle de son compte), proposée par défaut pour le terme
+ *  d'une nouvelle définition et pour un synonyme. */
+export function userCulture(language: string): string {
+  return cultureOf(language) ?? language
+}
+
+/** Vrai : un nom dans la culture `code` est dans la culture du terme — la même culture
+ *  quand elle est choisie ; sinon (définition d'avant) la même langue que la détectée. */
+export function followsTerm(code: string, termCulture: string, detected: string): boolean {
+  if (termCulture) return code.toLowerCase() === termCulture.toLowerCase()
+  return code.split('-')[0].toLowerCase() === detected
+}
+
+interface CultureSelectProps {
+  id: string
+  value: string
+  onChange: (code: string) => void
+  /** Les codes à ne pas proposer (déjà pris), en minuscules ; la valeur reste proposée. */
+  taken?: ReadonlySet<string>
+  /** Le libellé de l'option vide ; absent, pas d'option vide. */
+  empty?: string
+  /** Sans libellé visible (à côté d'une saisie). */
+  label?: string
+  autoFocus?: boolean
+}
+
+/** Le choix d'une culture : les cultures proposées par leur nom dans la langue de l'écran,
+ *  avec leur code ; une valeur hors de la liste (écrite à la main) reste proposée. */
+export function CultureSelect({ id, value, onChange, taken, empty, label, autoFocus }: CultureSelectProps) {
+  const { i18n } = useTranslation()
+  const language = i18n.language
+  const known = LEXICON_CULTURES.some((code) => code.toLowerCase() === value.toLowerCase())
+  const codes = known || !value ? LEXICON_CULTURES : [value, ...LEXICON_CULTURES]
+  const options = codes
+    .filter((code) => code === value || !taken?.has(code.toLowerCase()))
+    .map((code) => ({ code, name: cultureName(code, language) }))
+    .sort((a, b) => a.name.localeCompare(b.name, language) || a.code.localeCompare(b.code))
+  return (
+    <select
+      id={id}
+      className="input"
+      aria-label={label}
+      // Le panneau que le bouton du haut vient d'ouvrir : le focus l'amène à l'écran.
+      autoFocus={autoFocus}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      {empty !== undefined ? <option value="">{empty}</option> : null}
+      {options.map((o) => (
+        <option key={o.code} value={o.code}>
+          {o.name === o.code ? o.code : `${o.name} — ${o.code}`}
+        </option>
+      ))}
+    </select>
+  )
 }
 
 /** Ce qui s'envoie au serveur : sans `id`, terme et exemple sans espaces de bord. */
@@ -96,11 +158,13 @@ interface EditorProps {
   onChange: Dispatch<SetStateAction<CultureDraft[]>>
   /** La culture qui prend le focus : celle que « Ajouter une culture » vient de créer. */
   focusId: number | null
+  /** La culture du terme : le terme y est déjà, elle n'est pas proposée. */
+  termCulture: string
 }
 
 /** En édition : un panneau par culture, avec le choix de la culture, le terme, la
  *  définition (même éditeur que celle de la fiche), l'exemple, et « Retirer la culture ». */
-export function DefinitionCulturesEditor({ value, onChange, focusId }: EditorProps) {
+export function DefinitionCulturesEditor({ value, onChange, focusId, termCulture }: EditorProps) {
   const { t, i18n } = useTranslation()
   const language = i18n.language
   const update = (id: number, patch: Partial<DefinitionCulture>) =>
@@ -109,13 +173,9 @@ export function DefinitionCulturesEditor({ value, onChange, focusId }: EditorPro
     <>
       {value.map((c) => {
         const name = c.culture ? cultureName(c.culture, language) : t('definitionCultureNew')
-        // Une culture déjà prise par un autre panneau n'est plus proposée.
-        const taken = new Set(value.filter((o) => o.id !== c.id).map((o) => o.culture.toLowerCase()))
-        const codes = LEXICON_CULTURES.includes(c.culture) || !c.culture ? LEXICON_CULTURES : [c.culture, ...LEXICON_CULTURES]
-        const options = codes
-          .filter((code) => !taken.has(code.toLowerCase()))
-          .map((code) => ({ code, name: cultureName(code, language) }))
-          .sort((a, b) => a.name.localeCompare(b.name, language) || a.code.localeCompare(b.code))
+        // Une culture déjà prise par un autre panneau, ou celle du terme, n'est plus proposée.
+        const others = value.filter((o) => o.id !== c.id).map((o) => o.culture)
+        const taken = new Set([...others, termCulture].map((code) => code.toLowerCase()))
         const id = `definition-culture-${c.id}`
         return (
           <section key={c.id} className="panel carto-section stack" aria-label={t('definitionCultureSection', { name })}>
@@ -136,21 +196,14 @@ export function DefinitionCulturesEditor({ value, onChange, focusId }: EditorPro
                 <label className="field-label" htmlFor={`${id}-code`}>
                   {t('definitionCulture')} <span className="text-danger">*</span>
                 </label>
-                <select
+                <CultureSelect
                   id={`${id}-code`}
-                  className="input"
-                  // Le panneau que le bouton du haut vient d'ouvrir : le focus l'amène à l'écran.
                   autoFocus={c.id === focusId}
                   value={c.culture}
-                  onChange={(e) => update(c.id, { culture: e.target.value })}
-                >
-                  <option value="">{t('definitionCultureChoose')}</option>
-                  {options.map((o) => (
-                    <option key={o.code} value={o.code}>
-                      {o.name === o.code ? o.code : `${o.name} — ${o.code}`}
-                    </option>
-                  ))}
-                </select>
+                  taken={taken}
+                  empty={t('definitionCultureChoose')}
+                  onChange={(culture) => update(c.id, { culture })}
+                />
               </div>
               <div className="field">
                 <label className="field-label" htmlFor={`${id}-term`}>

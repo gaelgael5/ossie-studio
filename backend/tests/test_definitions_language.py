@@ -35,7 +35,7 @@ def test_detection(names: list[str], language: str) -> None:
 
 def test_langue_enregistree_avant_la_detectee() -> None:
     assert definition_language(Definition("po", "Purchase order", "x")) == "en"
-    assert definition_language(Definition("po", "Purchase order", "x", language="fr")) == "fr"
+    assert definition_language(Definition("po", "Purchase order", "x", culture="fr")) == "fr"
     # Les synonymes comptent aussi.
     kpi = Definition("kpi", "KPI", "x", ("key performance indicator",))
     assert definition_language(kpi) == "en"

@@ -34,7 +34,10 @@ liste nourrit le surlignage de l'écran, qui repère ces pluriels sans les recal
 
 Cultures (ticket 85b7abe2) : la fiche rend le mot, la définition et l'exemple de la
 définition dans d'autres cultures (`cultures`), écrits avec le reste de la définition ; la
-recherche `q` les parcourt aussi.
+recherche `q` les parcourt aussi. La culture du terme (`culture`, à la place de la langue
+`fr`/`en`) et celle des synonymes qui en précisent une (`synonym_cultures`) décident des
+pluriels ; les termes des cultures et leurs pluriels (`culture_names`) sont repérés dans
+les textes comme les autres noms. La définition a aussi son exemple (`example`).
 """
 
 from __future__ import annotations
@@ -53,14 +56,15 @@ from ossie_studio.api.common import DefinitionsRead, DefinitionsWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.definitions.format import (
+    CULTURE_INVALID,
     DEFINITIONS_DIR,
     LANGUAGE_INVALID,
-    LANGUAGES,
     Culture,
     Definition,
     DefinitionError,
     DefinitionProblem,
     Glossary,
+    culture_code,
     definition_path,
     delete_definition,
     fold,
@@ -69,7 +73,7 @@ from ossie_studio.definitions.format import (
     save_definition,
     summary_excerpt,
 )
-from ossie_studio.definitions.language import definition_language, detect_language
+from ossie_studio.definitions.language import definition_culture, detect_language
 from ossie_studio.definitions.links import (
     DataReader,
     DatasetRef,
@@ -81,7 +85,7 @@ from ossie_studio.definitions.links import (
 )
 from ossie_studio.definitions.matching import build_glossary
 from ossie_studio.definitions.mentions import document_usages, object_usages
-from ossie_studio.definitions.plurals import glossary_plurals
+from ossie_studio.definitions.plurals import glossary_culture_names, glossary_plurals
 from ossie_studio.definitions.properties import referring_properties
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
@@ -147,14 +151,20 @@ class DefinitionFields(BaseModel):
     # Datasets de domaine et champs d'assets (ticket 68678a0d).
     datasets: list[DatasetBody] = Field(default_factory=list)
     fields: list[FieldBody] = Field(default_factory=list)
-    # Ticket 071aa423 : la langue choisie (`fr`, `en`) ; absente ou vide, la langue
-    # détectée s'applique et rien ne s'écrit. Comme les autres champs, l'omettre à la
-    # modification retire une langue déjà choisie (le corps remplace la définition).
-    language: str | None = None
+    # Ticket 85b7abe2 : la culture du terme (code BCP 47, à la place de la langue du
+    # ticket 071aa423) ; absente ou vide, la langue détectée s'applique et rien ne s'écrit.
+    # Comme les autres champs, l'omettre à la modification retire une culture déjà
+    # choisie (le corps remplace la définition).
+    culture: str | None = None
+    # La culture des synonymes qui en précisent une, par synonyme ; celle du terme est
+    # ignorée (le synonyme la suit).
+    synonym_cultures: dict[str, str] = Field(default_factory=dict)
     # Strict : « non » ou 0 ne valent pas faux, refusés (422) plutôt que devinés.
     plurals_enabled: StrictBool = True
     # Le mot dans d'autres cultures (ticket 85b7abe2) ; l'omettre retire celles qui existent.
     cultures: list[CultureBody] = Field(default_factory=list)
+    # Un exemple d'emploi du terme (ticket 85b7abe2).
+    example: str = Field(default="", max_length=MAX_TEXT_CHARS)
 
 
 class CreateBody(DefinitionFields):
@@ -170,7 +180,8 @@ class PreviewBody(BaseModel):
     key: str = ""
     term: str = Field(max_length=MAX_TEXT_CHARS)
     synonyms: list[str] = Field(default_factory=list)
-    language: str | None = None
+    culture: str | None = None
+    synonym_cultures: dict[str, str] = Field(default_factory=dict)
     plurals_enabled: StrictBool = True
 
 
@@ -207,11 +218,27 @@ async def _states(conn: ConnDep, workdir: DraftWorkdirDep, branch_id: uuid.UUID)
 # --- Ce que l'écran reçoit -------------------------------------------------------------------
 
 
-def _summary(
-    found: Glossary, definition: Definition, plurals: dict[str, tuple[str, ...]]
-) -> dict[str, Any]:
-    """`plurals` : les pluriels de tout le glossaire (`glossary_plurals`), calculés une fois
-    par lecture — un pluriel ne s'écarte qu'au vu des noms des autres définitions."""
+@dataclass(frozen=True)
+class Computed:
+    """Les noms calculés de tout le glossaire, une fois par lecture — un pluriel ne
+    s'écarte qu'au vu des noms des autres définitions : les pluriels
+    (`glossary_plurals`) et les noms des cultures (`glossary_culture_names`)."""
+
+    plurals: dict[str, tuple[str, ...]]
+    culture_names: dict[str, tuple[str, ...]]
+
+    @classmethod
+    def of(cls, definitions: list[Definition]) -> Computed:
+        return cls(glossary_plurals(definitions), glossary_culture_names(definitions))
+
+
+def _own_names(definition: Definition) -> tuple[str, ...]:
+    """Le terme et les synonymes dans la culture du terme : ce sur quoi la langue se
+    détecte."""
+    return (definition.term, *(s for s in definition.synonyms if not definition.synonym_culture(s)))
+
+
+def _summary(found: Glossary, definition: Definition, computed: Computed) -> dict[str, Any]:
     return {
         "key": definition.key,
         "term": definition.term,
@@ -221,12 +248,16 @@ def _summary(
         "excerpt": summary_excerpt(definition),
         "path": found.paths[definition.key],
         "problems": [p.payload() for p in found.problems_of(definition.key)],
-        # Ticket 071aa423. `language_chosen` : None tant que la personne n'a rien choisi.
-        "language": definition_language(definition),
-        "language_detected": detect_language((definition.term, *definition.synonyms)),
-        "language_chosen": definition.language or None,
+        # Ticket 85b7abe2 : la culture du terme (choisie, sinon la langue détectée), la
+        # choisie (None tant que rien n'est choisi), la langue détectée, et la culture
+        # des synonymes qui en précisent une.
+        "culture": definition_culture(definition),
+        "culture_chosen": definition.culture or None,
+        "culture_detected": detect_language(_own_names(definition)),
+        "synonym_cultures": dict(definition.synonym_cultures),
         "plurals_enabled": definition.plurals,
-        "plurals": list(plurals.get(definition.key, ())),
+        "plurals": list(computed.plurals.get(definition.key, ())),
+        "culture_names": list(computed.culture_names.get(definition.key, ())),
     }
 
 
@@ -268,8 +299,9 @@ def _detail(root: Path, key: str, sight: Sight = Sight()) -> dict[str, Any]:
     # types et propriétés relèvent de la cartographie (`cartographie:read`).
     properties = referring_properties(root, key) if sight.objects else []
     return {
-        **_summary(found, definition, glossary_plurals(found.definitions)),
+        **_summary(found, definition, Computed.of(found.definitions)),
         "text": definition.text,
+        "example": definition.example,
         "objects": objects,
         "datasets": datasets,
         "fields": fields,
@@ -344,9 +376,11 @@ def _definition(key: str, body: DefinitionFields) -> Definition:
         objects=tuple(body.objects),
         datasets=tuple(DatasetRef(d.domain, d.dataset) for d in body.datasets),
         fields=tuple(FieldRef(f.source, f.asset, f.field) for f in body.fields),
-        language=body.language or "",
+        culture=body.culture or "",
         plurals=body.plurals_enabled,
         cultures=tuple(Culture(c.culture, c.term, c.text, c.example) for c in body.cultures),
+        synonym_cultures=tuple(body.synonym_cultures.items()),
+        example=body.example,
     )
 
 
@@ -396,8 +430,8 @@ async def list_definitions(
             and (not by_asset or bool(cited_fields(d)))
         )
 
-    def item(found: Glossary, d: Definition, plurals: dict[str, tuple[str, ...]]) -> dict[str, Any]:
-        out = _summary(found, d, plurals)
+    def item(found: Glossary, d: Definition, computed: Computed) -> dict[str, Any]:
+        out = _summary(found, d, computed)
         if dataset_domain:
             out["cited_datasets"] = cited_datasets(d)
         if by_asset:
@@ -407,8 +441,8 @@ async def list_definitions(
     def read(root: Path) -> dict[str, Any]:
         found = read_definitions(root)
         needle = fold(q)
-        plurals = glossary_plurals(found.definitions)
-        items = [item(found, d, plurals) for d in found.definitions if kept(d, needle)]
+        computed = Computed.of(found.definitions)
+        items = [item(found, d, computed) for d in found.definitions if kept(d, needle)]
         known = set(found.paths.values())
         orphans: list[DefinitionProblem] = [p for p in found.problems if p.path not in known]
         domains = sorted({d.domain for d in found.definitions if d.domain}, key=fold)
@@ -461,16 +495,27 @@ async def preview_definition(
     branch_id: uuid.UUID,
     body: PreviewBody,
 ) -> dict[str, object]:
-    """La langue proposée et les pluriels d'une définition en cours de saisie (ticket
-    071aa423), calculés par le serveur comme à la lecture — l'écran n'a pas de copie des
-    règles — et au vu des autres définitions de la vue. Rien n'est écrit. Une langue hors
-    de `fr`/`en` est refusée comme à l'enregistrement."""
-    language = (body.language or "").strip()
-    if language and language not in LANGUAGES:
-        raise _error(DefinitionError(LANGUAGE_INVALID, key=body.key, value=language))
+    """La culture du terme, la langue détectée et les pluriels d'une définition en cours
+    de saisie (tickets 071aa423 et 85b7abe2), calculés par le serveur comme à la lecture —
+    l'écran n'a pas de copie des règles — et au vu des autres définitions de la vue. Rien
+    n'est écrit. Une culture qui n'en est pas une est refusée comme à l'enregistrement."""
+    culture = (body.culture or "").strip()
+    if culture and culture_code(culture) is None:
+        raise _error(DefinitionError(LANGUAGE_INVALID, key=body.key, value=culture))
+    for own in body.synonym_cultures.values():
+        if culture_code(own) is None:
+            raise _error(DefinitionError(CULTURE_INVALID, key=body.key, culture=own))
     synonyms = tuple(s.strip() for s in body.synonyms if s.strip())
     candidate = Definition(
-        body.key, body.term.strip(), "", synonyms, language=language, plurals=body.plurals_enabled
+        body.key,
+        body.term.strip(),
+        "",
+        synonyms,
+        culture=culture_code(culture) or "",
+        plurals=body.plurals_enabled,
+        synonym_cultures=tuple(
+            (s, code) for s, c in body.synonym_cultures.items() if (code := culture_code(c))
+        ),
     )
 
     def read(root: Path) -> list[str]:
@@ -479,8 +524,8 @@ async def preview_definition(
 
     plurals = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
     return {
-        "language": definition_language(candidate),
-        "language_detected": detect_language((candidate.term, *candidate.synonyms)),
+        "culture": definition_culture(candidate),
+        "culture_detected": detect_language(_own_names(candidate)),
         "plurals": plurals,
     }
 
@@ -537,7 +582,8 @@ async def definition_usages(
         raise _error(DefinitionError("definition_not_found", key=key))
     out: dict[str, object] = {"objects": None, "documents": None}
     # Les pluriels calculés comptent comme des synonymes (ticket 071aa423).
-    glossary = build_glossary(found.definitions, glossary_plurals(found.definitions))
+    computed = Computed.of(found.definitions)
+    glossary = build_glossary(found.definitions, computed.plurals, computed.culture_names)
     see_objects = "cartographie:read" in capabilities
     see_documents = "contrats:read" in capabilities
     if glossary is None or not (see_objects or see_documents):

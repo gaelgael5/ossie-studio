@@ -12,11 +12,17 @@ le pluriel du mot ». Ses réponses :
   repérages — c'est interdit par le ticket ;
 - règles françaises ou anglaises selon la langue de la définition
   (`definitions.language`), coupées par la case `pluriels: false` ;
+- ticket 85b7abe2 : chaque nom suit la langue de sa culture — le terme celle de la
+  définition, un synonyme la sienne s'il en précise une, le terme d'une culture celle de
+  sa culture ; une langue autre que le français et l'anglais n'a pas de pluriel calculé ;
 - un mot tout en majuscules, avec plusieurs majuscules ou avec un chiffre (« CA »,
   « KPI », « B2B ») est un sigle : il n'a pas de pluriel calculé ;
-- un pluriel qui serait le terme ou le synonyme d'une autre définition est ignoré, sans
-  erreur ni refus d'écriture (`glossary_plurals`) : ce n'est pas un nom écrit par
-  quelqu'un, il ne participe pas à l'unicité.
+- un pluriel qui serait un nom écrit d'une autre définition (terme, synonyme, terme d'une
+  culture) est ignoré, sans erreur ni refus d'écriture (`glossary_plurals`) : ce n'est
+  pas un nom écrit par quelqu'un, il ne participe pas à l'unicité.
+
+Les termes des cultures et leurs pluriels (`glossary_culture_names`) sont repérés dans les
+textes après les pluriels (ticket 85b7abe2, Gael : « souligne-le »).
 
 Coût : linéaire dans la taille du glossaire, sans appel réseau ; calculé à chaque
 lecture.
@@ -29,7 +35,13 @@ from collections.abc import Callable, Iterable
 from itertools import pairwise
 
 from ossie_studio.definitions.format import Definition, fold
-from ossie_studio.definitions.language import ENGLISH, definition_language
+from ossie_studio.definitions.language import (
+    ENGLISH,
+    FRENCH,
+    definition_language,
+    language_of,
+    synonym_language,
+)
 from ossie_studio.definitions.plural_rules import english_plural, french_plural
 
 # Ce qui suit l'une de ces prépositions reste tel quel (« bons de commande »,
@@ -129,26 +141,72 @@ def plural_of(text: str, language: str) -> str:
     return "".join(inflected)
 
 
-def definition_plurals(definition: Definition) -> tuple[str, ...]:
-    """Les pluriels du terme et des synonymes, sans ceux qui redisent l'un de ses noms
-    (« prix ») ni les doublons, comparés repliés (`fold`) ; rien si la case les coupe."""
-    if not definition.plurals:
-        return ()
-    language = definition_language(definition)
-    names = (definition.term, *definition.synonyms)
-    seen = {fold(n) for n in names}
+# Les langues dont Ossie connaît les pluriels (ticket 071aa423).
+PLURAL_LANGUAGES = (FRENCH, ENGLISH)
+
+
+def _plurals(names: Iterable[tuple[str, str]], seen: set[str]) -> list[str]:
+    """Les pluriels de ces noms (nom, langue), sans ceux déjà dans `seen` (repliés), qui
+    s'enrichit ; rien pour une langue dont Ossie ne connaît pas les pluriels."""
     out: list[str] = []
-    for name in names:
+    for name, language in names:
+        if language not in PLURAL_LANGUAGES:
+            continue
         plural = plural_of(name, language)
         if fold(plural) not in seen:
             seen.add(fold(plural))
             out.append(plural)
-    return tuple(out)
+    return out
+
+
+def definition_plurals(definition: Definition) -> tuple[str, ...]:
+    """Les pluriels du terme et des synonymes, chacun dans la langue de sa culture, sans
+    ceux qui redisent l'un de ses noms (« prix ») ni les doublons, comparés repliés
+    (`fold`) ; rien si la case les coupe."""
+    if not definition.plurals:
+        return ()
+    names = [(definition.term, definition_language(definition))]
+    names += [(s, synonym_language(definition, s)) for s in definition.synonyms]
+    return tuple(_plurals(names, {fold(n) for n, _ in names}))
+
+
+def culture_names(definition: Definition) -> tuple[str, ...]:
+    """Les termes des cultures (ticket 85b7abe2), puis leurs pluriels dans la langue de
+    chaque culture (sauf si la case les coupe), sans redire un nom de la définition."""
+    own = {fold(n) for n in (definition.term, *definition.synonyms)}
+    own.update(fold(p) for p in definition_plurals(definition))
+    terms: list[str] = []
+    for c in definition.cultures:
+        if fold(c.term) not in own:
+            own.add(fold(c.term))
+            terms.append(c.term)
+    if not definition.plurals:
+        return tuple(terms)
+    names = [(c.term, language_of(c.culture)) for c in definition.cultures]
+    return (*terms, *_plurals(names, own))
+
+
+def _written(items: list[Definition]) -> set[str]:
+    """Les noms écrits du glossaire, repliés : termes, synonymes, termes des cultures."""
+    return {fold(n) for d in items for n in (d.term, *d.synonyms, *(c.term for c in d.cultures))}
 
 
 def glossary_plurals(definitions: Iterable[Definition]) -> dict[str, tuple[str, ...]]:
-    """Les pluriels de chaque définition, par clé, sans ceux qui seraient le terme ou un
-    synonyme d'une définition du glossaire : l'autre garde son repérage (décision 7)."""
+    """Les pluriels de chaque définition, par clé, sans ceux qui seraient un nom écrit
+    d'une définition du glossaire : l'autre garde son repérage (décision 7)."""
     items = list(definitions)
-    taken = {fold(n) for d in items for n in (d.term, *d.synonyms)}
+    taken = _written(items)
     return {d.key: tuple(p for p in definition_plurals(d) if fold(p) not in taken) for d in items}
+
+
+def glossary_culture_names(definitions: Iterable[Definition]) -> dict[str, tuple[str, ...]]:
+    """Les termes des cultures de chaque définition et leurs pluriels, par clé, sans les
+    pluriels qui seraient un nom écrit d'une définition du glossaire."""
+    items = list(definitions)
+    taken = _written(items)
+    out: dict[str, tuple[str, ...]] = {}
+    for d in items:
+        terms = {fold(c.term) for c in d.cultures}
+        names = culture_names(d)
+        out[d.key] = tuple(n for n in names if fold(n) in terms or fold(n) not in taken)
+    return out

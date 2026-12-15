@@ -17,9 +17,13 @@ cle: client-actif
 terme: Client actif
 definition: |
   Client ayant passé une commande dans les 12 derniers mois.
+exemple: Un client actif reçoit la lettre d'information.   ← facultatif (ticket 85b7abe2)
 synonymes:
-- client en activité
-langue: fr                    ← fr ou en, choisie dans la fiche (ticket 071aa423)
+- client en activité          ← dans la culture du terme
+- terme: active client        ← dans une autre culture (ticket 85b7abe2)
+  culture: en-GB
+culture: fr-FR                ← culture du terme (ticket 85b7abe2 ; `langue`, ticket
+                                071aa423, encore lue)
 pluriels: false               ← pluriels calculés coupés (ticket 071aa423)
 domaine: Ventes
 responsable: Direction commerciale
@@ -46,13 +50,22 @@ synonyme d'une autre). Une écriture qui l'enfreindrait est refusée en nommant 
 définition existante ; des fichiers modifiés à la main qui l'enfreignent sont signalés
 par la validation avant publication (`definitions.rules`).
 
-**Cultures** (ticket 85b7abe2, Gael, 14 décembre 2026 : « prévoir une déclinaison du mot
-dans une autre culture […] dans une culture tu as le mot, la définition et un exemple ») :
-une culture est un code BCP 47 (`en-GB`, `de`, `pt-BR`), comme la culture d'un compte ;
-le mot y est obligatoire, la définition (Markdown) et l'exemple sont facultatifs ; une
-culture ne paraît qu'une fois par définition. Le mot d'une culture ne compte ni dans
-l'unicité ni dans le repérage des termes, qui restent ceux de la langue de la définition :
-il est seulement trouvé par la recherche du glossaire.
+**Cultures** (ticket 85b7abe2). Une culture est un code BCP 47 (`fr-FR`, `en-GB`, `de`,
+`pt-BR`), comme la culture d'un compte. Décisions de Gael :
+
+- 14 décembre 2026 : « prévoir une déclinaison du mot dans une autre culture […] dans une
+  culture tu as le mot, la définition et un exemple » (rubrique `cultures`) : le mot y est
+  obligatoire, la définition (Markdown) et l'exemple facultatifs ; une culture ne paraît
+  qu'une fois par définition ; le mot d'une culture est repéré dans les textes, mais ne
+  compte pas dans l'unicité ;
+- 15 décembre 2026 : « dans la définition ajoute la possibilité de préciser la culture.
+  Dans les synonymes ajoute également la possibilité de préciser la culture. Par défaut
+  la culture c'est celle de l'utilisateur » : la culture du terme (`culture`, à la place
+  de la langue `fr`/`en` du ticket 071aa423) et celle d'un synonyme qui n'est pas dans la
+  culture du terme ; la définition a aussi son exemple (`exemple`).
+
+La culture d'un nom décide de ses pluriels calculés (règles françaises ou anglaises selon
+sa langue, aucune pour une autre langue, `definitions.plurals`).
 
 Écriture déterministe : même définition, mêmes octets.
 """
@@ -151,25 +164,38 @@ class Definition:
     # Datasets de domaine et champs d'assets (ticket 68678a0d).
     datasets: tuple[DatasetRef, ...] = ()
     fields: tuple[FieldRef, ...] = ()
-    # Ticket 071aa423 : la langue choisie par la personne (`fr`, `en`), vide tant
-    # qu'elle n'a rien choisi — la langue détectée s'applique alors (`definitions.language`),
-    # et un synonyme ajouté plus tard peut encore la faire changer.
-    language: str = ""
+    # Ticket 85b7abe2 : la culture du terme (code BCP 47), choisie dans la fiche — par
+    # défaut celle de la personne qui crée la définition. Vide tant que rien n'est choisi
+    # (définition d'avant) : la langue détectée s'applique (`definitions.language`), et un
+    # synonyme ajouté plus tard peut encore la faire changer.
+    culture: str = ""
     # Faux : la case « pas de pluriel » est cochée (terme invariable, sigle).
     plurals: bool = True
     # Le mot dans d'autres cultures, dans l'ordre où la personne les a ajoutées.
     cultures: tuple[Culture, ...] = ()
+    # Les synonymes qui ne sont pas dans la culture du terme : (synonyme, culture), dans
+    # l'ordre des synonymes. Un synonyme absent d'ici est dans la culture du terme.
+    synonym_cultures: tuple[tuple[str, str], ...] = ()
+    # Un exemple d'emploi du terme, en texte libre.
+    example: str = ""
+
+    def synonym_culture(self, synonym: str) -> str:
+        """La culture précisée d'un synonyme ; vide : celle du terme."""
+        target = fold(synonym)
+        return next((c for s, c in self.synonym_cultures if fold(s) == target), "")
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "terme": self.term, "definition": self.text}
+        if self.example:
+            out["exemple"] = self.example
         if self.synonyms:
-            out["synonymes"] = list(self.synonyms)
+            out["synonymes"] = [self._synonym_item(s) for s in self.synonyms]
         # Écrites seulement quand elles s'écartent du défaut (ticket 071aa423) : une
         # définition d'avant reste identique octet pour octet. Les pluriels calculés ne
         # s'écrivent jamais — corriger une règle corrige tout le glossaire sans réécrire
         # les fichiers.
-        if self.language:
-            out["langue"] = self.language
+        if self.culture:
+            out["culture"] = self.culture
         if not self.plurals:
             out["pluriels"] = False
         if self.domain:
@@ -186,11 +212,19 @@ class Definition:
             out["cultures"] = [c.mapping() for c in self.cultures]
         return out
 
+    def _synonym_item(self, synonym: str) -> str | dict[str, str]:
+        """Un synonyme dans le fichier : son texte, ou son texte et sa culture quand elle
+        n'est pas celle du terme."""
+        culture = self.synonym_culture(synonym)
+        return {"terme": synonym, "culture": culture} if culture else synonym
+
     def matches(self, needle: str) -> bool:
         """`needle` (déjà passé par `fold`) se trouve dans le terme, un synonyme, le
-        texte de la définition, ou le mot, la définition ou l'exemple d'une culture."""
+        texte ou l'exemple de la définition, ou le mot, la définition ou l'exemple d'une
+        culture."""
         cultures = (t for c in self.cultures for t in (c.term, c.text, c.example))
-        return any(needle in fold(t) for t in (self.term, *self.synonyms, self.text, *cultures))
+        names = (self.term, *self.synonyms, self.text, self.example, *cultures)
+        return any(needle in fold(t) for t in names)
 
 
 @dataclass(frozen=True)
@@ -273,15 +307,51 @@ CULTURES_INVALID = "definition_cultures_invalid"
 CULTURE_INVALID = "definition_culture_invalid"
 CULTURE_TERM_MISSING = "definition_culture_term_missing"
 CULTURE_DUPLICATE = "definition_culture_duplicate"
-# Les langues dont Ossie connaît les pluriels (ticket 071aa423) ; d'autres sont hors ticket.
-LANGUAGES = ("fr", "en")
 
 
-def _language(raw: Any) -> tuple[str, bool]:
-    """La langue enregistrée (vide : non choisie), et faux si la valeur n'en est pas une."""
+def _culture(raw: Any) -> tuple[str, bool]:
+    """La culture enregistrée du terme (vide : non choisie), et faux si la valeur n'en
+    est pas une. Une ancienne `langue` (`fr`, `en`, ticket 071aa423) est une culture."""
     if raw is None:
         return "", True
-    return (raw, True) if raw in LANGUAGES else ("", False)
+    code = culture_code(raw) if isinstance(raw, str) else None
+    return (code, True) if code else ("", False)
+
+
+def _synonyms(raw: Any) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...], bool]:
+    """Les synonymes lus, la culture de ceux qui en précisent une, et faux si la rubrique
+    est mal formée : pas une liste, un élément qui n'est ni un texte ni un terme avec sa
+    culture, une culture invalide (le synonyme est gardé, dans la culture du terme)."""
+    if raw is None:
+        return (), (), True
+    if not isinstance(raw, list):
+        return (), (), False
+    names: list[str] = []
+    cultures: list[tuple[str, str]] = []
+    ok = True
+    for item in raw:
+        if isinstance(item, list):
+            ok = False
+            continue
+        if not isinstance(item, dict):
+            name = _text(item).strip()
+            if name:
+                names.append(name)
+            continue
+        term, culture = item.get("terme"), item.get("culture")
+        name = "" if isinstance(term, (dict, list)) else _text(term).strip()
+        if not name:
+            ok = False
+            continue
+        names.append(name)
+        if culture is None:
+            continue
+        code = culture_code(culture) if isinstance(culture, str) else None
+        if code is None:
+            ok = False
+            continue
+        cultures.append((name, code))
+    return tuple(names), tuple(cultures), ok
 
 
 def _plurals_flag(raw: Any) -> tuple[bool, bool]:
@@ -333,7 +403,7 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
         raise DefinitionError("definition_unreadable", detail=str(exc)) from None
     if not isinstance(data, dict):
         raise DefinitionError("definition_unreadable", detail="objet attendu")
-    synonyms, synonyms_ok = _texts(data.get("synonymes"))
+    synonyms, synonym_cultures, synonyms_ok = _synonyms(data.get("synonymes"))
     objects, objects_ok = _texts(data.get("objets"))
     invalid: list[str] = []
     if not synonyms_ok:
@@ -348,8 +418,9 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
         invalid.append(FIELDS_INVALID)
     # Une valeur invalide écrite à la main est lue comme absente (langue détectée,
     # pluriels calculés) et signalée par la validation avant publication.
-    language, language_ok = _language(data.get("langue"))
-    if not language_ok:
+    # La clé `langue` (ticket 071aa423) est lue quand `culture` est absente.
+    culture, culture_ok = _culture(data["culture"] if "culture" in data else data.get("langue"))
+    if not culture_ok:
         invalid.append(LANGUAGE_INVALID)
     plurals, plurals_ok = _plurals_flag(data.get("pluriels"))
     if not plurals_ok:
@@ -367,9 +438,11 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
         objects=objects,
         datasets=datasets,
         fields=fields,
-        language=language,
+        culture=culture,
         plurals=plurals,
         cultures=cultures,
+        synonym_cultures=synonym_cultures,
+        example=_text(data.get("exemple")).strip(),
     )
     return definition, tuple(invalid)
 
@@ -551,7 +624,10 @@ def summary_excerpt(definition: Definition) -> str:
 def _cleaned(definition: Definition) -> Definition:
     """Les espaces en bord retirés ; les synonymes vides, en double ou égaux au terme
     écartés (comparés sans casse ni accents) ; les objets, datasets et champs vides ou en
-    double écartés."""
+    double écartés. Les codes de culture prennent leur forme usuelle quand ils en sont
+    (un code invalide est gardé tel quel, `save_definition` le refuse) ; la culture d'un
+    synonyme égale à celle du terme n'est pas gardée : il suit celle du terme."""
+    culture = culture_code(definition.culture) or definition.culture.strip()
     term = definition.term.strip()
     seen = {fold(term)}
     synonyms: list[str] = []
@@ -560,6 +636,12 @@ def _cleaned(definition: Definition) -> Definition:
         if text and fold(text) not in seen:
             seen.add(fold(text))
             synonyms.append(text)
+    synonym_cultures: list[tuple[str, str]] = []
+    for synonym in synonyms:
+        own = definition.synonym_culture(synonym).strip()
+        own = culture_code(own) or own
+        if own and own.lower() != culture.lower():
+            synonym_cultures.append((synonym, own))
     text = definition.text if definition.text.strip() else ""
     objects = tuple(dict.fromkeys(o.strip() for o in definition.objects if o.strip()))
     datasets = tuple(
@@ -599,13 +681,21 @@ def _cleaned(definition: Definition) -> Definition:
         objects=objects,
         datasets=datasets,
         fields=fields,
-        language=definition.language.strip(),
+        culture=culture,
         cultures=cultures,
+        synonym_cultures=tuple(synonym_cultures),
+        example=definition.example.strip(),
     )
 
 
 def _check_cultures(definition: Definition) -> None:
-    """Chaque culture a un code valide, un mot, et ne paraît qu'une fois."""
+    """La culture du terme et celles des synonymes sont des codes valides ; chaque culture
+    de la rubrique `cultures` a un code valide, un mot, et ne paraît qu'une fois."""
+    if definition.culture and culture_code(definition.culture) is None:
+        raise DefinitionError(LANGUAGE_INVALID, key=definition.key, value=definition.culture)
+    for _, culture in definition.synonym_cultures:
+        if culture_code(culture) is None:
+            raise DefinitionError(CULTURE_INVALID, key=definition.key, culture=culture)
     seen: set[str] = set()
     for c in definition.cultures:
         args = {"key": definition.key, "culture": c.culture}
@@ -702,8 +792,6 @@ def save_definition(
     if not definition.text:
         raise DefinitionError("definition_text_missing", key=key)
     # Ticket 071aa423 : mêmes refus que la validation avant publication.
-    if definition.language and definition.language not in LANGUAGES:
-        raise DefinitionError(LANGUAGE_INVALID, key=key, value=definition.language)
     if not isinstance(definition.plurals, bool):
         raise DefinitionError(PLURALS_INVALID, key=key)
     _check_cultures(definition)

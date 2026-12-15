@@ -124,7 +124,7 @@ def test_pluriels_du_terme_et_des_synonymes_sans_doublon() -> None:
 def test_langue_choisie_change_le_pluriel() -> None:
     journal = Definition("journal", "journal", "x")
     assert definition_plurals(journal) == ("journaux",)
-    assert definition_plurals(Definition("journal", "journal", "x", language="en")) == ("journals",)
+    assert definition_plurals(Definition("journal", "journal", "x", culture="en")) == ("journals",)
 
 
 def test_langue_detectee_sans_langue_enregistree() -> None:

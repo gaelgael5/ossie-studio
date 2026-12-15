@@ -1,5 +1,5 @@
 {
-  "_about": "Jeu de cas commun du repérage des termes du glossaire (tickets 39a9960d et c56a976a) : lu par frontend/src/definitions/glossaryMatch.test.ts et backend/tests/test_glossary_matching.py. Chaque cas : les clés des définitions du glossaire (dans cet ordre : termes d'abord, puis synonymes), le texte, et les repérages attendus [texte repéré, clé], dans l'ordre du texte. Ticket 071aa423 : une entrée peut porter ses pluriels calculés (`plurals`), tels que le serveur les rend avec la définition ; ils se repèrent comme des synonymes, après eux. Le test du serveur vérifie que `definitions.plurals.glossary_plurals` calcule exactement ces listes pour l'ensemble des entrées qui en portent.",
+  "_about": "Jeu de cas commun du repérage des termes du glossaire (tickets 39a9960d et c56a976a) : lu par frontend/src/definitions/glossaryMatch.test.ts et backend/tests/test_glossary_matching.py. Chaque cas : les clés des définitions du glossaire (dans cet ordre : termes d'abord, puis synonymes), le texte, et les repérages attendus [texte repéré, clé], dans l'ordre du texte. Ticket 071aa423 : une entrée peut porter ses pluriels calculés (`plurals`), tels que le serveur les rend avec la définition ; ils se repèrent comme des synonymes, après eux. Le test du serveur vérifie que `definitions.plurals.glossary_plurals` calcule exactement ces listes pour l'ensemble des entrées qui en portent. Ticket 85b7abe2 : une entrée peut porter sa culture (`culture`), ses cultures (`cultures`, chacune {culture, term}) et les noms qui en viennent (`culture_names` : les termes des cultures puis leurs pluriels, tels que le serveur les rend) ; ils se repèrent après les pluriels. Le test du serveur vérifie aussi que `definitions.plurals.glossary_culture_names` calcule exactement ces listes.",
   "entries": {
     "client-actif": {
       "term": "Client actif",
@@ -113,6 +113,33 @@
       "term": "Commandes",
       "synonyms": [],
       "plurals": []
+    },
+    "actif-cultures": {
+      "term": "Client actif",
+      "synonyms": [],
+      "culture": "fr-FR",
+      "cultures": [
+        {
+          "culture": "en-GB",
+          "term": "Active customer"
+        },
+        {
+          "culture": "de",
+          "term": "Aktiver Kunde"
+        }
+      ],
+      "plurals": [
+        "Clients actifs"
+      ],
+      "culture_names": [
+        "Active customer",
+        "Aktiver Kunde",
+        "Active customers"
+      ]
+    },
+    "active-customer": {
+      "term": "Active customer",
+      "synonyms": []
     }
   },
   "cases": [
@@ -455,6 +482,41 @@
         [
           "commandes",
           "commandes"
+        ]
+      ]
+    },
+    {
+      "title": "termes des cultures et leurs pluriels : repérés pour la définition qui les porte",
+      "glossary": [
+        "actif-cultures"
+      ],
+      "text": "Our active customers, ein aktiver Kunde, un client actif.",
+      "found": [
+        [
+          "active customers",
+          "actif-cultures"
+        ],
+        [
+          "aktiver Kunde",
+          "actif-cultures"
+        ],
+        [
+          "client actif",
+          "actif-cultures"
+        ]
+      ]
+    },
+    {
+      "title": "le terme d'une culture repéré après les noms écrits : la définition qui en fait son terme le garde",
+      "glossary": [
+        "actif-cultures",
+        "active-customer"
+      ],
+      "text": "An active customer.",
+      "found": [
+        [
+          "active customer",
+          "active-customer"
         ]
       ]
     }

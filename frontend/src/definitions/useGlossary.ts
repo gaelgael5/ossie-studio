@@ -42,8 +42,16 @@ export function useGlossaryHighlight(active: boolean): GlossaryHighlight | null 
   return useMemo(() => {
     if (!definitions) return null
     const glossary = buildGlossary(
-      // Les pluriels viennent du serveur (ticket 071aa423) : l'écran ne les calcule pas.
-      definitions.map((d) => ({ key: d.key, term: d.term, synonyms: d.synonyms, plurals: d.plurals, excerpt: d.excerpt })),
+      // Les pluriels et les termes des cultures viennent du serveur (tickets 071aa423 et
+      // 85b7abe2) : l'écran ne les calcule pas.
+      definitions.map((d) => ({
+        key: d.key,
+        term: d.term,
+        synonyms: d.synonyms,
+        plurals: d.plurals,
+        cultureNames: d.culture_names,
+        excerpt: d.excerpt,
+      })),
     )
     if (!glossary) return null
     const tip = (entry: { term: string; excerpt: string }) =>

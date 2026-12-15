@@ -4420,25 +4420,40 @@ export interface DefinitionSummary {
   cited_datasets?: string[]
   /** Filtre `asset_source` + `asset_path` : les champs de cet asset qu'elle cite (ticket 68678a0d). */
   cited_fields?: string[]
-  /** Ticket 071aa423 : la langue appliquée (choisie, sinon détectée), la détectée, et la
-   *  choisie (null tant que la personne n'a rien choisi). */
-  language: DefinitionLanguage
-  language_detected: DefinitionLanguage
-  language_chosen: DefinitionLanguage | null
+  /** Ticket 85b7abe2 : la culture du terme (choisie, sinon la langue détectée), la
+   *  choisie (null tant que rien n'est choisi : définition d'avant), et la langue détectée
+   *  sur le terme et les synonymes de sa culture (ticket 071aa423). */
+  culture: string
+  culture_chosen: string | null
+  culture_detected: DefinitionLanguage
+  /** La culture des synonymes qui ne sont pas dans celle du terme, par synonyme. */
+  synonym_cultures: Record<string, string>
   /** Faux : la case « pas de pluriel » est cochée. */
   plurals_enabled: boolean
   /** Pluriels calculés par le serveur, à repérer comme des synonymes ; jamais écrits. */
   plurals: string[]
+  /** Les termes des cultures et leurs pluriels (ticket 85b7abe2), à repérer après les pluriels. */
+  culture_names: string[]
 }
 
-/** Les langues dont Ossie calcule les pluriels (ticket 071aa423). */
+/** Les langues que le serveur détecte (ticket 071aa423). */
 export type DefinitionLanguage = 'fr' | 'en'
 
-/** Ce que le serveur calcule pendant la saisie d'une définition (ticket 071aa423). */
+/** Ce que le serveur calcule pendant la saisie d'une définition (tickets 071aa423 et 85b7abe2). */
 export interface DefinitionPluralsPreview {
-  language: DefinitionLanguage
-  language_detected: DefinitionLanguage
+  culture: string
+  culture_detected: DefinitionLanguage
   plurals: string[]
+}
+
+/** Une définition en cours de saisie, pour l'aperçu des pluriels. */
+export interface DefinitionPluralsRequest {
+  key: string
+  term: string
+  synonyms: string[]
+  culture: string | null
+  synonym_cultures: Record<string, string>
+  plurals_enabled: boolean
 }
 
 /** Un dataset de domaine cité par une définition (ticket 68678a0d). */
@@ -4490,6 +4505,8 @@ export interface DefinitionCulture {
 export interface DefinitionDetail extends DefinitionSummary {
   /** La définition, en Markdown. */
   text: string
+  /** Un exemple d'emploi du terme (ticket 85b7abe2). */
+  example?: string
   /** Le terme dans d'autres cultures (ticket 85b7abe2), dans l'ordre où elles ont été ajoutées. */
   cultures?: DefinitionCulture[]
   objects: DefinitionObjectLink[]
@@ -4550,8 +4567,13 @@ export interface DefinitionFields {
   /** Datasets de domaine et champs d'assets (ticket 68678a0d). */
   datasets: DefinitionDatasetRef[]
   fields: DefinitionFieldRef[]
-  /** Ticket 071aa423 : null, la langue détectée s'applique et rien ne s'écrit. */
-  language: DefinitionLanguage | null
+  /** Ticket 85b7abe2 : la culture du terme ; null, la langue détectée s'applique et rien
+   *  ne s'écrit (définition d'avant). */
+  culture: string | null
+  /** La culture des synonymes qui ne sont pas dans celle du terme. */
+  synonym_cultures: Record<string, string>
+  /** Un exemple d'emploi du terme. */
+  example: string
   plurals_enabled: boolean
   /** Le terme dans d'autres cultures (ticket 85b7abe2) ; une liste vide les retire toutes. */
   cultures: DefinitionCulture[]
@@ -8288,12 +8310,8 @@ export const api = {
     apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`, {
       method: 'DELETE',
     }),
-  /** Langue proposée et pluriels d'une définition en cours de saisie, calculés par le serveur (ticket 071aa423). */
-  previewDefinitionPlurals: (
-    spaceId: string,
-    branchId: string,
-    body: { key: string; term: string; synonyms: string[]; language: DefinitionLanguage | null; plurals_enabled: boolean },
-  ) =>
+  /** Langue détectée et pluriels d'une définition en cours de saisie, calculés par le serveur (tickets 071aa423 et 85b7abe2). */
+  previewDefinitionPlurals: (spaceId: string, branchId: string, body: DefinitionPluralsRequest) =>
     apiFetch<DefinitionPluralsPreview>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/apercu`, {
       method: 'POST',
       body: JSON.stringify(body),
