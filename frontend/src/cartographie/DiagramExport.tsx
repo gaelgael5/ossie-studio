@@ -9,6 +9,7 @@ import { mergeOffers } from './exportOffers'
 import { modelExportLoader, renderModelSvg } from './svgExport'
 import { ARCHIMATE_TAG, loadUrbanArchimate } from './urbanArchimate'
 import type { ArchimateElement } from './urbanArchimate'
+import { loadForImageExport } from './VanishedItems'
 import { BPMN_TAG, loadUrbanBpmn } from './urbanBpmn'
 import type { BpmnElement } from './urbanBpmn'
 import { DMN_TAG, loadUrbanDmn } from './urbanDmn'
@@ -144,7 +145,7 @@ const KINDS = {
       const model = await api.getCartoModelHydrated(at.spaceId, at.branchId, at.key)
       const archimate = element as ArchimateElement
       archimate.readOnly = true
-      await archimate.loadModel(model)
+      await loadForImageExport(archimate, model)
     },
     formats: (at) => api.cartoModelExportFormats(at.spaceId, at.branchId),
     ossie: (at, choice) => modelExportLoader(at.spaceId, at.branchId, at.key)(choice),
@@ -311,7 +312,7 @@ export function NeighbourhoodExportDialog({
         fill: async (element) => {
           const archimate = element as ArchimateElement
           archimate.readOnly = true
-          await archimate.loadModel(await hydrated())
+          await loadForImageExport(archimate, await hydrated())
         },
       }),
     [model, hydrated],

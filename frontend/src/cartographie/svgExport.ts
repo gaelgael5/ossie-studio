@@ -15,6 +15,7 @@ import type { DiagramExport } from '../apiClient'
 import type { ExportChoice } from './ExportDialog'
 import { slugify } from '../slug'
 import { ARCHIMATE_TAG, loadUrbanArchimate, type ArchimateElement } from './urbanArchimate'
+import { loadForImageExport } from './VanishedItems'
 
 /** Version de la syntaxe annoncée dans la fenêtre (ticket : « version : SVG 1.1 »). */
 export const SVG_VERSION = '1.1'
@@ -111,7 +112,7 @@ export async function renderModelSvg(slug: string, hydrated: Record<string, unkn
   element.noUntranslatedMark = true
   document.body.append(element)
   try {
-    await element.loadModel(hydrated)
+    await loadForImageExport(element, hydrated)
     await element.setCurrentVue(view.id)
     await nextFrames()
     if (!element.editor) throw new Error('urban-archimate : éditeur absent')
