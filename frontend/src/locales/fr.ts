@@ -300,7 +300,7 @@ export const fr = {
     pgInspSelected_other_one: '{{count}} autre objet',
     pgInspSelected_other_other: '{{count}} autres objets',
     pgInspGeneric: 'Élément générique (maquette)',
-    pgInspGenericHint: 'Rattaché à aucun objet de la cartographie. Double-cliquez dessus sur le dessin pour le renommer.',
+    pgInspGenericHint: 'Rattaché à aucun objet de la cartographie. Renommez-le ici ou par un double-clic sur le dessin.',
     pgInspGenericLink: 'Lien dessiné seulement',
     pgInspGenericLinkHint: 'Aucune relation de la cartographie derrière lui : il n’existe que dans la vue.',
     pgInspGenericName: 'Nom',

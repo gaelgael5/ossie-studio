@@ -618,6 +618,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 generic={generic}
                 onAttach={(nodeId) => void element.current?.attachGeneric?.(nodeId)}
                 onAssociate={(connectionId) => void element.current?.associateLink?.(connectionId)}
+                onRenameGeneric={(target, name) => renameGeneric(element.current, target, name)}
                 cultures={cultureControls}
               />
             </aside>
@@ -686,6 +687,31 @@ function withIdentity(modele: Record<string, unknown>, identity: ModelIdentity |
   const rest: Record<string, unknown> = { ...modele, nom: identity.name }
   delete rest.description
   return identity.description ? { ...rest, description: identity.description } : rest
+}
+
+type DiagramShape = {
+  labelTarget?: unknown
+  businessObject?: { hostGeneric?: unknown; hostNodeId?: string; hostConnexionId?: string }
+}
+
+/** Renomme un élément générique ou un lien dessiné (Gael, 15/12/2026 : le renommer dans la
+ *  property grid, pas seulement par double-clic). Le composant (0.15.0) n'a pas de méthode
+ *  publique pour cela : on passe par `modeling.updateLabel` du dessin, la commande même que le
+ *  double-clic exécute. Elle entre donc dans l'historique (annuler), et le composant émet
+ *  `changed`. Un nom vide retire le nom, comme sur le dessin. Faux si l'élément est introuvable. */
+export function renameGeneric(element: ArchimateElement | null, target: GenericSelection, name: string): boolean {
+  const diagram = element?.editor?.getDiagram()
+  if (!diagram) return false
+  const registry = diagram.get('elementRegistry') as { filter: (fn: (shape: DiagramShape) => boolean) => DiagramShape[] }
+  const [shape] = registry.filter((s) => {
+    const b = s.businessObject
+    if (s.labelTarget || !b || b.hostGeneric === undefined) return false
+    return target.kind === 'node' ? b.hostNodeId === target.id : b.hostConnexionId === target.id
+  })
+  if (!shape) return false
+  const modeling = diagram.get('modeling') as { updateLabel: (shape: DiagramShape, text: string | null) => void }
+  modeling.updateLabel(shape, name.trim() || null)
+  return true
 }
 
 /** Les clés des relations nouvelles pas encore enregistrées (le composant les garde). */

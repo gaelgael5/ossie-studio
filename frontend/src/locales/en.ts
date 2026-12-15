@@ -300,7 +300,7 @@ export const en = {
     pgInspSelected_other_one: '{{count}} other object',
     pgInspSelected_other_other: '{{count}} other objects',
     pgInspGeneric: 'Generic element (mock-up)',
-    pgInspGenericHint: 'Attached to no object of the map. Double-click it on the drawing to rename it.',
+    pgInspGenericHint: 'Attached to no object of the map. Rename it here or by double-clicking it on the drawing.',
     pgInspGenericLink: 'Drawn-only link',
     pgInspGenericLinkHint: 'No relationship of the map behind it: it only exists in the view.',
     pgInspGenericName: 'Name',
