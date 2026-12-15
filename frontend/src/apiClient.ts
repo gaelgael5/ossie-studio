@@ -2360,6 +2360,22 @@ export interface CartoDetailDocument {
   detail_of: string
 }
 
+/** Motif du trait d’un type de relation (`x-style`, ticket 19e6b7fe). */
+export type CartoRelationStylePattern = 'plein' | 'tirets' | 'pointilles'
+
+/**
+ * Style du trait des relations d’un type (`x-style`, ticket 19e6b7fe) : la forme exacte du
+ * `RelationStyle` d’urban-archimate, transmise telle quelle aux dessins. Un champ absent
+ * suit la notation.
+ */
+export interface CartoRelationStyle {
+  motif?: CartoRelationStylePattern
+  /** Couleur CSS `#rrggbb`. */
+  couleur?: string
+  /** De 1 à 6 px. */
+  epaisseur?: number
+}
+
 export interface CartoTypeSummary {
   slug: string
   title: string
@@ -2368,6 +2384,8 @@ export interface CartoTypeSummary {
   details?: CartoDetailStandard[]
   /** Trigramme du type (`x-trigram`, ticket 68e9dbd1) ; '' : aucun (type d’avant le ticket). */
   trigram?: string
+  /** Style du trait d’un type de relation (ticket 19e6b7fe), champs valides seulement ; null : la notation. */
+  style?: CartoRelationStyle | null
   path: string
   properties: number
   objects: number
@@ -2399,6 +2417,8 @@ export interface CartoTypeDetail {
   archimate: string
   /** Trigramme du type (`x-trigram`, ticket 68e9dbd1) ; '' : aucun, à saisir dans la fiche. */
   trigram?: string
+  /** Style du trait d’un type de relation (ticket 19e6b7fe), champs valides seulement ; null : la notation. */
+  style?: CartoRelationStyle | null
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   /** Les documents de détail rattachés à ses objets, tous standards (ticket 2e089666). */

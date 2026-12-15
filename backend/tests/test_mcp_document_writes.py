@@ -1034,3 +1034,55 @@ async def test_agent_relit_puis_modifie_un_objet_qui_porte_encore_l_ancien_trigr
         await _draft(app, space, OBJ)
         == b"cle: OBJ-COMMANDE\ntype: document-metier\nnom: Commande\n"
     )
+
+
+async def test_style_d_un_type_de_relation_garde_par_les_agents(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket 19e6b7fe, critère 7 : les outils qui réécrivent un type (`write_documents` à
+    partir du document lu, `patch_document` sur une autre clé) gardent `x-style`. Une clé que
+    le service ne lisait pas se perdait ainsi à la réécriture (même piège que les cultures
+    d'un modèle, ticket cde9907e)."""
+    path = "cartographie/types/acces.schema.yaml"
+    style = {"motif": "tirets", "couleur": "#1f6feb", "epaisseur": 3}
+
+    async def read() -> dict[str, Any]:
+        error, doc = await _call(
+            app,
+            "read_document",
+            space,
+            document_type="carto_type",
+            identity={"slug": "acces"},
+            view="draft",
+        )
+        assert not error, doc
+        return doc
+
+    doc = await read()
+    styled = {
+        "document_type": "carto_type",
+        "identity": {"slug": "acces"},
+        "content": {**doc["content"], "x-style": style},
+        "version": doc["version"],
+    }
+    error, body = await _write(app, space, [styled])
+    assert not error, body
+    doc = await read()
+    assert doc["content"]["x-style"] == style
+    # Réécrit tel que lu, titre changé : le style reste.
+    rewritten = {**styled, "content": {**doc["content"], "title": "Accès aux données"}}
+    error, body = await _write(app, space, [{**rewritten, "version": doc["version"]}])
+    assert not error, body
+    doc = await read()
+    error, patched = await _patch(
+        app,
+        space,
+        "carto_type",
+        {"slug": "acces"},
+        doc["version"],
+        [{"op": "set", "path": "$.title", "value": "Accès"}],
+    )
+    assert not error, patched
+    text = await _draft(app, space, path) or b""
+    assert "title: Accès\n".encode() in text
+    assert b"x-style:\n  motif: tirets\n  couleur: '#1f6feb'\n  epaisseur: 3\n" in text

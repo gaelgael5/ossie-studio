@@ -38,6 +38,8 @@ import { IconButton } from '../components/IconButton'
 import { TypeInspector } from './TypeInspector'
 import type { SaveProblem } from './TypeInspector'
 import { TYPE_TRIGRAM_FIELD as TYPE_TRIGRAM_KEY, TypeTrigramField, typeTrigramBlocks } from './TypeTrigramField'
+import { RelationStyleField, STYLE_KEY, validStyle } from './RelationStyleField'
+import type { CartoRelationStyle } from '../apiClient'
 import { ObjectOriginBack } from './ObjectOriginBack'
 import { ProblemSummary } from './ProblemSummary'
 import { RelationRepair, isRepairable, withoutRepaired } from './RelationRepair'
@@ -61,7 +63,8 @@ const ARCHIMATE = 'x-archimate'
 // enregistrer depuis son écran (bug 62320c92). Il s'édite dans le bloc « Diagrammes
 // associables » du Résumé (ticket 2e089666).
 // `x-trigram` : le trigramme du type (ticket 68e9dbd1), saisi dans le Résumé.
-const TYPE_KEYS = new Set(['$schema', 'title', 'description', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details', TYPE_TRIGRAM_KEY])
+// `x-style` : le style du trait d'un type de relation (ticket 19e6b7fe), réglé dans le Résumé.
+const TYPE_KEYS = new Set(['$schema', 'title', 'description', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details', TYPE_TRIGRAM_KEY, STYLE_KEY])
 type Tab = 'summary' | 'properties' | 'relations' | 'imports' | 'producers'
 
 // La page d'aide du wiki de chaque onglet (ticket ba275df4).
@@ -496,6 +499,18 @@ function TypeEditor({
     setText(modelText(next))
   }
   const saveable = parsed.ok && guard === null && !inspectorInvalid && !trigramRefused
+  // Style du trait d'un type de relation (`x-style`, ticket 19e6b7fe) : lu dans le document en
+  // mémoire, comme le trigramme, et enregistré avec le reste du type. Seuls ses champs valides
+  // sont montrés (une valeur écrite à la main qui ne va pas est signalée par le serveur) ;
+  // revenir à la notation retire la clé, pour que le fichier retrouve ses octets.
+  const relationStyle: CartoRelationStyle = parsed.ok ? validStyle(parsed.model[STYLE_KEY]) : (detail.style ?? {})
+  const setRelationStyle = (style: CartoRelationStyle) => {
+    if (!parsed.ok) return
+    const next: RefModel = { ...parsed.model }
+    if (Object.keys(style).length === 0) delete next[STYLE_KEY]
+    else next[STYLE_KEY] = style
+    setText(modelText(next))
+  }
   /** « Annuler », ou « Recharger » après une écriture faite ailleurs : la version enregistrée. */
   const discard = () => {
     setText(detail.yaml)
@@ -862,6 +877,16 @@ function TypeEditor({
                   : (detail.identifiant_problems ?? [])
             }
           />
+          {info?.kind === 'relation' ? (
+            // Sur la fiche d'un type de relation seulement (critère 3) ; sans le droit
+            // d'écrire les types, la zone se consulte (critère 6).
+            <RelationStyleField
+              id="carto-type-style"
+              value={relationStyle}
+              onChange={setRelationStyle}
+              readOnly={readOnly || !parsed.ok}
+            />
+          ) : null}
           {info?.kind !== 'relation' ? (
             <TypeDetailStandards
               allowed={info?.details ?? []}

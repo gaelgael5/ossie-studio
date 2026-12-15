@@ -37,6 +37,7 @@ from ossie_studio.cartographie.model import (
     CARTO_DIR,
     DETAILS_KEY,
     RELATIONS_KEY,
+    STYLE_KEY,
     TYPE_TRIGRAM_KEY,
     CartoType,
     check_type,
@@ -46,6 +47,7 @@ from ossie_studio.cartographie.model import (
     ordered_details,
     parse_relations,
     properties_schema,
+    relation_style,
     type_path,
 )
 from ossie_studio.cartographie.object_links import allowed_payload
@@ -297,6 +299,9 @@ def _summaries(space: IndexedCartographie) -> list[dict[str, Any]]:
             "details": list(space.details_of(slug)),
             # Trigramme du type (ticket 68e9dbd1) ; "" : aucun.
             "trigram": str(fields.get("trigram") or ""),
+            # Style du trait d'un type de relation (ticket 19e6b7fe), déjà filtré par
+            # l'index : la table des styles des dessins se lit dans cette liste.
+            "style": fields.get("style") or None,
             "path": type_path(slug),
             "properties": int(fields.get("properties") or 0),
             "objects": counts.get(slug, 0),
@@ -409,6 +414,8 @@ async def create_type(
         # Un type créé suit toujours `x-details` (le repère est posé s'il le faut).
         "details": list(effective_details(created.archimate, created.details, migrated=True)),
         "trigram": created.trigram or "",
+        # Un type ajouté n'a pas encore de style : il se règle sur sa fiche.
+        "style": None,
         "path": type_path(created.slug),
         "properties": len(created.properties),
         "objects": 0,
@@ -429,6 +436,8 @@ _TYPE_KEYS = {
     ARCHIMATE_KEY,
     DETAILS_KEY,
     TYPE_TRIGRAM_KEY,
+    # Le style du trait d'un type de relation (ticket 19e6b7fe), réglé sur la fiche.
+    STYLE_KEY,
     "type",
     "properties",
     "required",
@@ -470,6 +479,10 @@ def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
         details=None if declared in (None, "") else ordered_details(declared),
         trigram=None if TYPE_TRIGRAM_KEY not in schema else str(trigram or ""),
         description=str(schema.get("description") or "").strip(),
+        # Comme la description : l'écran envoie tout le document, une clé absente est un
+        # style retiré (retour à la notation, critère 2 du ticket 19e6b7fe). Une valeur
+        # invalide est refusée par `check_type`, sur son champ.
+        style=schema.get(STYLE_KEY),
     )
 
 
@@ -518,6 +531,9 @@ def _detail(
         "archimate": ctype.archimate,
         # Trigramme du type (ticket 68e9dbd1) ; "" : aucun (type d'avant le ticket).
         "trigram": ctype.trigram or "",
+        # Le style du trait (ticket 19e6b7fe) : ses seuls champs valides, sur un type de
+        # relation ; null sinon. Ce que les dessins transmettent au composant.
+        "style": relation_style(ctype, cat.get(ctype.archimate)),
         # Les standards de détail effectifs (tickets 2b16e67b et 2e089666) : `bpmn`, `dmn`,
         # `sequence`, plusieurs ou aucun.
         "details": list(space.details_of(slug)),

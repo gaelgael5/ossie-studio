@@ -64,6 +64,19 @@ DETAILS_KEY = "x-details"
 # A-Z, donné à la création du type, figé une fois enregistré (ticket 590b2342), unique parmi
 # les types de la cartographie (`trigram.py`). Seuls les types en portent un (ticket cbd86bc0).
 TYPE_TRIGRAM_KEY = "x-trigram"
+# Le style du trait des relations d'un type (ticket 19e6b7fe, epic « Style des relations par
+# type », Gael 15/12/2026 : « je voudrais avoir le choix de la mise en forme »). Les clés et
+# les valeurs sont exactement celles du `RelationStyle` d'urban-archimate (et du
+# `MessageStyle` d'urban-sequence) : l'écran transmet le réglage au composant sans le
+# traduire. Il appartient au type (publié avec lui, dans son historique Git), jamais à un
+# fichier de réglages à part. Seuls les types de relation en portent un.
+STYLE_KEY = "x-style"
+STYLE_PATTERN, STYLE_COLOR, STYLE_WIDTH = "motif", "couleur", "epaisseur"
+STYLE_PATTERNS = ("plein", "tirets", "pointilles")
+STYLE_WIDTH_MIN, STYLE_WIDTH_MAX = 1, 6
+# Une couleur CSS `#rrggbb` seulement : la forme que rend un sélecteur de couleur, et la
+# seule qu'on sait montrer et comparer partout (composant, aperçu, exports).
+_STYLE_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 BPMN, DMN, SEQUENCE = "bpmn", "dmn", "sequence"
 DETAIL_STANDARDS = (BPMN, DMN, SEQUENCE)
 BUSINESS_PROCESS = "BusinessProcess"
@@ -229,6 +242,10 @@ class CartoType:
     # les types »), en mot-clé standard de JSON Schema plutôt qu'en extension `x-` : tout
     # lecteur de schéma la comprend. Vide : clé absente, un type existant garde ses octets.
     description: str = ""
+    # `x-style` tel qu'écrit (ticket 19e6b7fe) : None, clé absente ; une valeur mal formée
+    # écrite à la main est gardée telle quelle pour être signalée (`check_type`) ; ce qui
+    # est transmis aux dessins passe par `relation_style`, champ par champ.
+    style: Any = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {"title": self.title}
@@ -241,6 +258,10 @@ class CartoType:
             # Une valeur seule s'écrit comme avant (`x-details: bpmn`) : les types d'un
             # espace existant gardent leurs octets ; plusieurs, en liste.
             doc[DETAILS_KEY] = self.details[0] if len(self.details) == 1 else list(self.details)
+        # Sans réglage, pas de clé (jamais `x-style: {}`) : un type sans style garde ses
+        # octets, et revenir à la notation retire la clé (critère 2 du ticket 19e6b7fe).
+        if not is_empty(self.style):
+            doc[STYLE_KEY] = self.style
         doc["type"] = "object"
         if self.properties:
             doc["properties"] = self.properties
@@ -326,7 +347,57 @@ def parse_type(slug: str, text: str) -> CartoType:
         details=details_value(data.get(DETAILS_KEY)),
         trigram=_parse_trigram(data.get(TYPE_TRIGRAM_KEY)),
         description=_description(data.get("description")),
+        style=data.get(STYLE_KEY),
     )
+
+
+def _style_field_problem(name: str, value: Any) -> bool:
+    """Vrai si ce champ de `x-style` n'a pas une valeur attendue (champ inconnu compris)."""
+    if name == STYLE_PATTERN:
+        return value not in STYLE_PATTERNS
+    if name == STYLE_COLOR:
+        return not isinstance(value, str) or not _STYLE_COLOR.fullmatch(value)
+    if name == STYLE_WIDTH:
+        # Un booléen YAML (`epaisseur: yes`) n'est pas un nombre, même si Python le compte.
+        return (
+            isinstance(value, bool)
+            or not isinstance(value, int | float)
+            or not STYLE_WIDTH_MIN <= value <= STYLE_WIDTH_MAX
+        )
+    return True
+
+
+def style_problems(ctype: CartoType, base: ArchimateType | None) -> list[Problem]:
+    """Les problèmes de `x-style` (ticket 19e6b7fe, critères 3 et 4) : posé sur un type qui
+    n'est pas une relation, forme qui n'est pas un objet, ou champ par champ (motif inconnu,
+    couleur qui n'est pas `#rrggbb`, épaisseur hors de 1 à 6, champ inconnu)."""
+    if is_empty(ctype.style):
+        return []
+    where = type_path(ctype.slug)
+    if base is not None and not base.is_relation:
+        return [Problem(where, "type_style_not_relation", ctype.archimate, field=STYLE_KEY)]
+    if not isinstance(ctype.style, Mapping):
+        return [Problem(where, "type_style_invalid", str(ctype.style), field=STYLE_KEY)]
+    return [
+        Problem(where, "type_style_invalid", str(value), field=f"{STYLE_KEY}/{name}")
+        for name, value in ctype.style.items()
+        if _style_field_problem(str(name), value)
+    ]
+
+
+def relation_style(ctype: CartoType, base: ArchimateType | None) -> dict[str, Any] | None:
+    """Le style que les dessins reçoivent (`setRelationStyles` d'urban-archimate) : les seuls
+    champs valides de `x-style`, sur un type de relation. Une valeur écrite à la main qui ne
+    va pas est ignorée champ par champ (signalée par `style_problems`) : un motif inconnu ne
+    fait pas perdre la couleur. None : rien à transmettre, le trait suit la notation."""
+    if base is None or not base.is_relation or not isinstance(ctype.style, Mapping):
+        return None
+    kept = {
+        name: value
+        for name in (STYLE_PATTERN, STYLE_COLOR, STYLE_WIDTH)
+        if name in ctype.style and not _style_field_problem(name, value := ctype.style[name])
+    }
+    return kept or None
 
 
 def _description(value: Any) -> str:
@@ -377,6 +448,7 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
             problems.append(Problem(where, "type_details_unknown", value, field=DETAILS_KEY))
         elif ctype.archimate not in DETAIL_BASES[value] and not_allowed not in problems:
             problems.append(not_allowed)
+    problems.extend(style_problems(ctype, base))
     return problems
 
 

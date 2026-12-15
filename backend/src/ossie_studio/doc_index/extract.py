@@ -77,9 +77,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.gabarits import fiche_of_path, split_fiche
-from ossie_studio.cartographie.model import parse_object, parse_type
+from ossie_studio.cartographie.model import parse_object, parse_type, relation_style
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
@@ -103,7 +104,9 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # raw, pour la règle de tri « Schéma SQL » (ticket 2d89ce07). 32 : secret cité par la
 # déclaration d'un import par API (`import_secret`), pour nommer les imports qui citent un
 # secret au partage jamais réglé (ticket 666d7d9a, réindexation acceptée par Gael).
-INDEXER_VERSION = 32
+# 33 : style du trait des types de relation (`x-style`), donné par la liste des types pour
+# que les dessins le transmettent au composant (ticket 19e6b7fe).
+INDEXER_VERSION = 33
 
 ANY_TYPE = "*"
 
@@ -207,6 +210,9 @@ def _carto_type(m: re.Match[str], data: bytes) -> IndexedFile:
             details=list(ctype.details) if ctype.details is not None else None,
             # `x-trigram` tel qu'écrit (ticket 68e9dbd1) ; "" : aucun.
             trigram=ctype.trigram or "",
+            # `x-style` tel que les dessins le transmettent (ticket 19e6b7fe) : champs
+            # valides d'un type de relation ; None sinon.
+            style=relation_style(ctype, catalog().get(ctype.archimate)),
         )
     document = IndexedDocument(
         "carto_type", {"slug": slug}, _text(doc.get("title")) or slug, fields

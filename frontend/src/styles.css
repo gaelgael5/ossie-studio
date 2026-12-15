@@ -4342,6 +4342,17 @@ td.cell-error {
   letter-spacing: 0.08em;
   padding: 0.25rem 0;
 }
+/* Style du trait d'un type de relation (ticket 19e6b7fe) : trois réglages côte à côte, qui
+   passent à la ligne sur un écran étroit, et l'aperçu du trait dessous. */
+.carto-relation-style-fields {
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: flex-start;
+}
+.carto-relation-style-preview {
+  max-width: 100%;
+  color: var(--text);
+}
 .carto-excerpt {
   margin: 0;
   color: var(--muted);
