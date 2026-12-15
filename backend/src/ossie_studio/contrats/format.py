@@ -1403,6 +1403,22 @@ def exposures(root: Path, source: str | None = None) -> list[Exposure]:
     return sorted(out, key=lambda e: (e.source, e.path, e.contract_key, e.item))
 
 
+def _drop_version_metadata(root: Path, contract: Contract, name: str) -> None:
+    """Les métadonnées des colonnes d'une version retirée partent avec elle (ticket
+    f48544d8)."""
+    # Import tardif : le module des métadonnées lit celui-ci.
+    from ossie_studio.contrats.column_metadata import file_read_metadata, file_write_metadata
+
+    try:
+        metadata = file_read_metadata(root, contract)
+    except ContractError:
+        # Repli volontaire : un fichier de métadonnées retouché à la main n'empêche pas de
+        # retirer une version ; il reste tel quel, ses colonnes absentes signalées.
+        return
+    if metadata.of_version(name):
+        file_write_metadata(root, contract, metadata.without_version(name))
+
+
 def remove_version(root: Path, key: str, name: str) -> Contract:
     """Retire une version du manifeste ; supprime le fichier d'une version déposée ou le
     contenu écrit d'une version d'un contrat de fichiers, jamais ce qui est dans raw. Les
@@ -1420,6 +1436,7 @@ def remove_version(root: Path, key: str, name: str) -> Contract:
         _unlink_version_file(root, contract, version)
     if version.written and version.content == files_content_file(name):
         (root / contract_path(contract, version.content)).unlink(missing_ok=True)
+        _drop_version_metadata(root, contract, name)
     updated = replace(
         contract,
         versions=tuple(v for v in contract.versions if v.name != name),

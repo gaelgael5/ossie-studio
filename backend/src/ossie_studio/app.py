@@ -176,6 +176,7 @@ from ossie_studio.companions.service import db_purge_companion_tokens, resolve_c
 from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.companions.turns import TurnJobs
 from ossie_studio.config import Settings
+from ossie_studio.contrats import metadata_rules as _contract_metadata_rules  # noqa: F401 — métadonnées des colonnes (ticket f48544d8)
 from ossie_studio.contrats import rules as _contract_rules  # noqa: F401 — règle de publication des contrats
 from ossie_studio.contrats.pdf.cache import PdfCache
 from ossie_studio.crypto import CryptoService

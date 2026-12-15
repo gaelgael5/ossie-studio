@@ -681,6 +681,12 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_files_format_required",
     "contract_files_item_not_found",
     "contract_files_rename_invalid",
+    # Métadonnées des colonnes d'un contrat de fichiers (ticket f48544d8) : fichier dédié
+    # illisible, métadonnée mal formée, cible absente de la vue, colonne absente.
+    "contract_metadata_unreadable",
+    "contract_metadata_invalid",
+    "contract_metadata_target_unknown",
+    "contract_metadata_column_unknown",
     # PDF d'une version (ticket 93a2df79) : un format sans rendu de contenu n'a pas de PDF.
     "contract_pdf_unsupported",
     # Lien public (ticket a5207031) : seul un contrat publié se diffuse, et seulement dans un

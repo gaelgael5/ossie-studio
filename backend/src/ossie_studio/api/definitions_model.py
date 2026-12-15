@@ -44,6 +44,9 @@ class ModelBody(BaseModel):
     # Les réglages par propriété (fichier d'extension) ; absents : ceux du fichier,
     # qui suivent renommages et retraits.
     proprietes: dict[str, dict[str, Any]] | None = None
+    # Ticket 193337c5 : vrai, une propriété retirée perd ses valeurs dans les définitions
+    # (confirmé à l'écran) ; absent, le refus « property_in_use » reste.
+    drop_removed: bool = False
 
 
 async def _state(conn: ConnDep, workdir: DraftWorkdirDep, branch_id: uuid.UUID) -> str | None:
@@ -94,7 +97,7 @@ async def save_definitions_model(
     """Enregistre le modèle dans le brouillon. Refusé : un nom de propriété égal à un
     champ fixe, retirer une propriété renseignée (les définitions sont nommées), une
     modification qui rend une définition non conforme. Une propriété renommée garde ses
-    valeurs et ses réglages."""
+    valeurs et ses réglages ; une propriété retirée perd les siennes avec `drop_removed`."""
     # `cartographie:write` (décision de Gael) ne suffit pas seul : le refus nomme des
     # définitions et la réponse compte leurs valeurs, ce que seul `definitions:read` lit.
     if "definitions:read" not in await load_capabilities(conn, user, space_id):
@@ -103,7 +106,7 @@ async def save_definitions_model(
     scoped = replace(target, scope="definitions")
 
     def write(root: Path) -> dict[str, Any]:
-        save_model(root, body.schema_, body.proprietes)
+        save_model(root, body.schema_, body.proprietes, drop_removed=body.drop_removed)
         return model_detail(root)
 
     try:

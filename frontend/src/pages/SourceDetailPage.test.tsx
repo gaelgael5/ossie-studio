@@ -48,6 +48,15 @@ describe('SourceDetailPage — anciens onglets Curation et Revue', () => {
   })
 })
 
+describe('SourceDetailPage — retour à la liste', () => {
+  it('« Sources » du fil d’Ariane ramène à la liste des sources (Gael, 15/12/2026)', async () => {
+    const body = JSON.stringify({ sources: [{ slug: 'app', label: 'App', type: 'git', ok: true }] })
+    renderAt('/sources/app', body)
+    fireEvent.click(await screen.findByRole('link', { name: 'Sources' }))
+    expect(await screen.findByTestId('where')).toHaveTextContent(/^\/sources$/)
+  })
+})
+
 describe('SourceDetailPage — bouton Collecter', () => {
   it('une source Snowflake se collecte : le bouton est actif (917102e5)', async () => {
     const body = JSON.stringify({

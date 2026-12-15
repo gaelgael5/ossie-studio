@@ -110,7 +110,9 @@ export function SourceDetailPage() {
   return (
     <main>
       <div className="breadcrumb">
-        {ws.spaces.find((s) => s.id === ws.spaceId)?.name} › {t('navSources')} › {slug}
+        {/* Gael, 15/12/2026 : « quand on est dans une source on n'a pas de bouton pour
+            revenir en arrière dans la liste des sources ». */}
+        {ws.spaces.find((s) => s.id === ws.spaceId)?.name} › <Link to="/sources">{t('navSources')}</Link> › {slug}
       </div>
       <div className="page-head">
         <div>
