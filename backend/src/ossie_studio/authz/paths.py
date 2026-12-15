@@ -41,12 +41,20 @@ _BY_DOMAIN: dict[str, str] = {
 _SOURCE_DECLARE = "sources:declare"
 _SOURCE_COLLECT = "sources:collect"
 _CURATION = "curation:write"
+_SETTINGS_WRITE = "settings:write"
 # Contrats d'import : la capacité qui protège les imports, au choix.
 IMPORTS_WRITE: tuple[str, ...] = ("referentiels:write", "cartographie:write")
 
 # Toutes les capacités que `write_capabilities` peut demander.
 WRITE_CAPABILITIES: frozenset[str] = frozenset(
-    {*_BY_DOMAIN.values(), *IMPORTS_WRITE, _SOURCE_DECLARE, _SOURCE_COLLECT, _CURATION}
+    {
+        *_BY_DOMAIN.values(),
+        *IMPORTS_WRITE,
+        _SOURCE_DECLARE,
+        _SOURCE_COLLECT,
+        _CURATION,
+        _SETTINGS_WRITE,
+    }
 )
 
 _EXTEND_SUFFIX = ".extend.yaml"
@@ -56,6 +64,11 @@ _EXTEND_SUFFIX = ".extend.yaml"
 # cartographie. Sans cette règle, une sauvegarde restaurée par qui a `definitions:write`
 # réécrirait le modèle que l'écran lui refuse.
 _DEFINITIONS_MODEL = "definitions/_modele/"
+# Les vues des contrats (ticket 9cfc2116) : la section des Réglages qui les écrit est
+# réservée aux administrateurs. Sans cette règle, une sauvegarde restaurée par qui a
+# `contrats:write` réécrirait le catalogue ; `settings:write` est le droit des réglages
+# que les administrateurs tiennent.
+_CONTRACT_VIEWS = "contrats/_reglages/"
 
 
 def write_capabilities(path: str) -> tuple[str, ...]:
@@ -66,6 +79,8 @@ def write_capabilities(path: str) -> tuple[str, ...]:
         return IMPORTS_WRITE if path != prefix else ()
     if path.startswith(_DEFINITIONS_MODEL):
         return ("cartographie:write",) if path != _DEFINITIONS_MODEL else ()
+    if path.startswith(_CONTRACT_VIEWS):
+        return (_SETTINGS_WRITE,) if path != _CONTRACT_VIEWS else ()
     top, _, rest = path.partition("/")
     if top != "sources":
         capability = _BY_DOMAIN.get(top) if rest else None

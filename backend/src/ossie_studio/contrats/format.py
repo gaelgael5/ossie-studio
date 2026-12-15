@@ -32,7 +32,14 @@ contrats/<domaine>.<clé>.<version>.fichiers.yaml        ← contrat de fichiers
 `<clé>` est en minuscules. Ni un domaine (slug) ni une clé ne contiennent de point :
 `<domaine>.<clé>.` se découpe sans ambiguïté. Un nom de version peut en contenir, d'où
 le suffixe de nature avant l'extension : deux fichiers d'un contrat ne se confondent
-jamais. Le domaine est porté par le nom de fichier seul (comme la nature d'un dataset) ;
+jamais. Une version qui porte une vue (ticket 9cfc2116, `views.py`) est désignée par
+sa **référence** `<version>@<vue>` (`ContractVersion.ref`), dans les noms de fichiers
+comme dans les adresses de l'API : « 1.0 » sans vue et « 1.0 » vue `passerelle`
+coexistent (`…1.0.version.yaml`, `…1.0@passerelle.version.yaml`). `@` n'entre ni dans un
+nom de version ni dans une clé de vue : la référence se découpe sans ambiguïté, et une
+version sans vue garde sa référence, son nom, donc ses fichiers à l'octet près.
+
+Le domaine est porté par le nom de fichier seul (comme la nature d'un dataset) ;
 la clé reste unique parmi tous les contrats, les références par clé restent valables.
 Le manifeste garde des chemins **internes** (`versions/v1.yaml`, `documents/x.md`…),
 traduits en noms à plat par `contract_file` : changer de domaine renomme les fichiers
@@ -123,6 +130,9 @@ _EXTENSIONS: dict[str, dict[str, str]] = {
 }
 # Nom de version : minuscules, chiffres, points et tirets (« v1 », « 2.1.0 »).
 _VERSION_NAME = re.compile(r"^[a-z0-9]+(?:[.-][a-z0-9]+)*$")
+# Clé d'une vue (`views.py`) : un slug.
+_VIEW_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+VIEW_SEPARATOR = "@"
 # Clé d'un document : minuscules, chiffres et tirets simples.
 _DOCUMENT_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 # Domaine d'un contrat : un slug (`slugs.slugify`), jamais de point (il préfixe les noms).
@@ -168,6 +178,9 @@ class ContractVersion:
     content: str = ""
     note: str = ""
     updated_at: str = ""
+    # La vue de la version (ticket 9cfc2116), clé d'une vue du format du contrat
+    # (`views.py`) ; vide : le contrat tel que l'application l'expose elle-même.
+    view: str = ""
 
     @property
     def deposited(self) -> bool:
@@ -177,16 +190,25 @@ class ContractVersion:
     def written(self) -> bool:
         return bool(self.content)
 
+    @property
+    def ref(self) -> str:
+        """Ce qui désigne la version dans son contrat (voir l'en-tête)."""
+        return version_ref(self.name, self.view)
+
+    def _head(self) -> dict[str, Any]:
+        # Sans vue, aucune clé `vue` : le manifeste d'un contrat existant ne change pas.
+        return {"version": self.name, "vue": self.view} if self.view else {"version": self.name}
+
     def mapping(self) -> dict[str, Any]:
         if self.content:
-            written: dict[str, Any] = {"version": self.name, "contenu": self.content}
+            written: dict[str, Any] = {**self._head(), "contenu": self.content}
             if self.note:
                 written["note"] = self.note
             if self.updated_at:
                 written["mis_a_jour_le"] = self.updated_at
             return written
         if self.file:
-            out: dict[str, Any] = {"version": self.name, "fichier": self.file}
+            out: dict[str, Any] = {**self._head(), "fichier": self.file}
             if self.original:
                 out["original"] = self.original
             if self.url:
@@ -198,14 +220,14 @@ class ContractVersion:
             if self.updated_at:
                 out["mis_a_jour_le"] = self.updated_at
             return out
-        return {"version": self.name, "source": self.source, "chemin": self.path}
+        return {**self._head(), "source": self.source, "chemin": self.path}
 
 
 @dataclass(frozen=True)
 class ContractDocument:
     """Un document : rédigé dans le contrat (`documents/<clé>.md`) ou marqué depuis raw
     (`source` et `path` du markdown collecté). `version` désigne, facultativement, une
-    version du contrat."""
+    version du contrat, par sa référence."""
 
     key: str
     subject: str
@@ -271,8 +293,9 @@ class Contract:
     def schema(self, key: str) -> OperationSchema | None:
         return next((s for s in self.schemas if s.key == key), None)
 
-    def version(self, name: str) -> ContractVersion | None:
-        return next((v for v in self.versions if v.name == name), None)
+    def version(self, ref: str) -> ContractVersion | None:
+        """La version de cette référence : son nom seul pour une version sans vue."""
+        return next((v for v in self.versions if v.ref == ref), None)
 
     def document(self, key: str) -> ContractDocument | None:
         return next((d for d in self.documents if d.key == key), None)
@@ -413,18 +436,42 @@ def files_content_file(name: str) -> str:
     return f"{FILES_DIR}/{name}.yaml"
 
 
-def is_frozen(contract: Contract, name: str) -> bool:
+def is_frozen(contract: Contract, ref: str) -> bool:
     """Une version figée : d'un contrat de fichiers, et pas la dernière du manifeste (Gael :
     « on ne fige que les anciennes versions »)."""
     return (
         contract.format == FORMAT_FILES
         and bool(contract.versions)
-        and contract.versions[-1].name != name
+        and contract.versions[-1].ref != ref
     )
 
 
 def is_valid_version_name(name: str) -> bool:
     return bool(_VERSION_NAME.fullmatch(name))
+
+
+def is_valid_view_key(key: str) -> bool:
+    return bool(_VIEW_KEY.fullmatch(key))
+
+
+def version_ref(name: str, view: str = "") -> str:
+    return f"{name}{VIEW_SEPARATOR}{view}" if view else name
+
+
+def version_label(version: ContractVersion) -> str:
+    """La version dans un message : son nom, et sa vue entre parenthèses."""
+    return f"{version.name} ({version.view})" if version.view else version.name
+
+
+def split_version_ref(ref: str) -> tuple[str, str]:
+    """Le nom et la vue d'une référence de version (vue vide : aucune)."""
+    name, _, view = ref.partition(VIEW_SEPARATOR)
+    return name, view
+
+
+def is_valid_version_ref(ref: str) -> bool:
+    name, sep, view = ref.partition(VIEW_SEPARATOR)
+    return is_valid_version_name(name) and (not sep or is_valid_view_key(view))
 
 
 def is_valid_document_key(key: str) -> bool:
@@ -498,6 +545,7 @@ def parse_contract(text: str) -> Contract:
                 content=_text(row.get("contenu")),
                 note=_text(row.get("note")),
                 updated_at=_text(row.get("mis_a_jour_le")),
+                view=_text(row.get("vue")),
             )
             for row in versions
             if isinstance(row, dict)
@@ -772,7 +820,7 @@ def _next_free(contract: Contract) -> str:
 
 
 def suggest_exposed_name(
-    root: Path, raw: RawContracts, contract: Contract, source: str, path: str
+    root: Path, raw: RawContracts, contract: Contract, source: str, path: str, view: str = ""
 ) -> str:
     """Le nom proposé pour exposer un contrat collecté : sa version déclarée (OpenAPI,
     lue dans l'index des copies en base), nettoyée comme au dépôt (`0.1` reste `0.1`) ;
@@ -780,10 +828,13 @@ def suggest_exposed_name(
 
     Gael, 04/12/2026 : « il faut aussi remplir la version automatiquement » — la majeure
     seule (`0.1` → `v0`) proposée jusque-là ne disait pas la version du contrat ; même
-    règle que le dépôt d'un fichier (ticket ac698745)."""
+    règle que le dépôt d'un fichier (ticket ac698745).
+
+    « Prise » s'entend avec la vue choisie (ticket 9cfc2116) : « 1.0 » reste proposé pour
+    la vue `passerelle` quand « 1.0 » existe sans vue."""
     declared = raw_contract_declared_version(root, raw, contract.format, source, path)
     name = clean_version_name(declared) if contract.format == FORMAT_OPENAPI else ""
-    if name and contract.version(name) is None:
+    if name and contract.version(version_ref(name, view)) is None:
         return name
     return next_version_name(contract)
 
@@ -881,12 +932,12 @@ def _version_problems(
     if version.original and not version.deposited:
         return [problem("contract_version_origin_invalid")]
     if version.original and (
-        version.original not in _expected_originals(contract.format, version.name)
+        version.original not in _expected_originals(contract.format, version.ref)
         or not is_plain_file(root, root / contract_path(contract, version.original))
     ):
         return [problem("contract_version_file_invalid", version.original)]
     if version.deposited:
-        if version.file not in _expected_files(contract.format, version.name):
+        if version.file not in _expected_files(contract.format, version.ref):
             return [problem("contract_version_file_invalid", version.file)]
         target = root / contract_path(contract, version.file)
         # Un lien n'est pas le fichier de la version : manquant, et jamais ouvert pour en
@@ -924,7 +975,7 @@ def _written_version_problems(
         or version.original
     ):
         return [problem("contract_version_origin_invalid")]
-    if version.content != files_content_file(version.name):
+    if version.content != files_content_file(version.ref):
         return [problem("contract_version_content_invalid", version.content)]
     target = root / contract_path(contract, version.content)
     if not target.is_file():
@@ -983,14 +1034,25 @@ def check_contract(
     if contract.format not in FORMATS:
         problems.append(Problem(path, "contract_format_unknown", contract.format))
         return problems
+    # Import tardif : le module des vues lit celui-ci.
+    from ossie_studio.contrats.views import find_view, read_views
+
+    views = read_views(root) if any(v.view for v in contract.versions) else ()
+    # Unique par référence (Gael, ticket 9cfc2116) : le couple (nom, vue).
     seen: set[str] = set()
     for rank, version in enumerate(contract.versions):
-        if version.name in seen:
+        if version.ref in seen:
             problems.append(
-                Problem(path, "contract_version_duplicate", version.name, rank, f"versions[{rank}]")
-            )
+                Problem(path, "contract_version_duplicate", version_label(version), rank,
+                        f"versions[{rank}]")
+            )  # fmt: skip
             continue
-        seen.add(version.name)
+        seen.add(version.ref)
+        if version.view and find_view(views, contract.format, version.view) is None:
+            problems.append(
+                Problem(path, "contract_version_view_unknown",
+                        f"{version.name} · {version.view}", rank, f"versions[{rank}]")
+            )  # fmt: skip
         problems.extend(_version_problems(root, raw, contract, path, rank, version))
     keys: set[str] = set()
     for rank, document in enumerate(contract.documents):
@@ -1186,18 +1248,20 @@ def _unlink_version_file(root: Path, contract: Contract, version: ContractVersio
     """Supprime le fichier d'une version déposée — seulement s'il est à l'emplacement
     que son nom désigne (un manifeste modifié à la main ne fait rien supprimer
     ailleurs)."""
-    if version.file in _expected_files(contract.format, version.name):
+    if version.file in _expected_files(contract.format, version.ref):
         unlink_own_file(root, contract_path(contract, version.file))
-    if version.original in _expected_originals(contract.format, version.name):
+    if version.original in _expected_originals(contract.format, version.ref):
         unlink_own_file(root, contract_path(contract, version.original))
 
 
 def _blocking(problems: list[Problem]) -> list[Problem]:
     """Ce qui empêche d'écrire un manifeste : sa forme. Une cible de raw disparue est
     signalée à la lecture, jamais bloquante (la collecte peut la faire revenir) : écrire
-    un manifeste n'a donc pas besoin de raw."""
+    un manifeste n'a donc pas besoin de raw. Une vue retirée des Réglages non plus : la
+    publication la bloque, mais le contrat doit rester modifiable pour la corriger."""
     signaled = {"contract_version_source_missing", "contract_version_raw_missing",
-                "contract_document_raw_missing", *SCHEMA_SIGNALED, *FILES_SIGNALED}  # fmt: skip
+                "contract_document_raw_missing", "contract_version_view_unknown",
+                *SCHEMA_SIGNALED, *FILES_SIGNALED}  # fmt: skip
     return [p for p in problems if p.code not in signaled]
 
 
@@ -1255,11 +1319,17 @@ def deposit_version(
         raise ContractError("contract_not_found", key)
     if contract.format == FORMAT_FILES:
         raise ContractError("contract_version_not_depositable", filename)
-    if not is_valid_version_name(name):
-        raise ContractError("contract_version_name_invalid", name)
-    existing = contract.version(name)
+    # `name` peut être une référence (ticket 9cfc2116) : redéposer une version qui porte
+    # une vue la garde.
+    ref = name
+    if not is_valid_version_ref(ref):
+        raise ContractError("contract_version_name_invalid", ref)
+    name, view = split_version_ref(ref)
+    existing = contract.version(ref)
     if existing is not None and not existing.deposited:
-        raise ContractError("contract_version_not_deposited", name)
+        raise ContractError("contract_version_not_deposited", ref)
+    if existing is None:
+        require_view(root, contract, view)
     received = converted_deposit(contract.format, filename, raw)
     extension = check_deposit(contract.format, received.filename, received.content)
     kept = url if url is not None else (existing.url if existing is not None else "")
@@ -1268,14 +1338,15 @@ def deposit_version(
         raise ContractError("contract_version_url_invalid", masked_url(kept)[:200])
     version = ContractVersion(
         name=name,
-        file=version_file(name, extension),
+        file=version_file(ref, extension),
         url=kept,
         fetched_at=fetched_at if kept else "",
         original=original_file(
-            name, deposit_extension(contract.format, received.received_name) or extension
+            ref, deposit_extension(contract.format, received.received_name) or extension
         )
         if received.original is not None
         else "",
+        view=view,
     )
     unchanged = existing is not None and _same_deposit(root, contract, existing, version, received)
     version = replace(
@@ -1287,7 +1358,7 @@ def deposit_version(
         # extension, ou Swagger 2.0 d'origine d'une version qui arrive cette fois en
         # OpenAPI 3 (il ne doit pas rester un original qui ne correspond plus).
         _unlink_version_file(root, contract, existing)
-    versions = [version if v.name == name else v for v in contract.versions]
+    versions = [version if v.ref == ref else v for v in contract.versions]
     if existing is None:
         versions.append(version)
     updated = replace(contract, versions=tuple(versions))
@@ -1298,20 +1369,40 @@ def deposit_version(
     return updated, existing is not None
 
 
+def require_view(root: Path, contract: Contract, view: str) -> None:
+    """Refuse une vue qui n'est pas déclarée dans les Réglages pour le format du contrat
+    (Gael, ticket 9cfc2116 : « la vue doit être du même format que le contrat »)."""
+    if not view:
+        return
+    from ossie_studio.contrats.views import find_view, read_views
+
+    if not is_valid_view_key(view) or find_view(read_views(root), contract.format, view) is None:
+        raise ContractError("contract_version_view_unknown", view)
+
+
 def expose_version(
-    root: Path, raw: RawContracts, contract: Contract, name: str, source: str, path: str
+    root: Path,
+    raw: RawContracts,
+    contract: Contract,
+    name: str,
+    source: str,
+    path: str,
+    view: str = "",
 ) -> Contract:
     """Ajoute au contrat une version marquée depuis raw : le contrat `path` collecté
     dans la source Git, qui reste dans raw (rien n'est copié). Lève ContractError :
-    nom invalide ou déjà pris, source disparue, contrat absent de raw (en base), ou d'un
-    autre format que celui du contrat. Le manifeste est écrit (le contrat peut être
-    nouveau). Un contrat de fichiers s'écrit dans Ossie : rien ne s'y expose."""
+    nom invalide ou déjà pris avec cette vue, vue inconnue, source disparue, contrat
+    absent de raw (en base), ou d'un autre format que celui du contrat. Le manifeste est
+    écrit (le contrat peut être nouveau). Un contrat de fichiers s'écrit dans Ossie : rien
+    ne s'y expose."""
     if contract.format == FORMAT_FILES:
         raise ContractError("contract_version_not_depositable", path)
     if not is_valid_version_name(name):
         raise ContractError("contract_version_name_invalid", name)
-    if contract.version(name) is not None:
-        raise ContractError("contract_version_taken", name)
+    require_view(root, contract, view)
+    taken = contract.version(version_ref(name, view))
+    if taken is not None:
+        raise ContractError("contract_version_taken", version_label(taken))
     if not source_known(root, raw, source):
         raise ContractError("contract_version_source_missing", source)
     exposed = exposed_version(root, source, path)
@@ -1322,7 +1413,7 @@ def expose_version(
         raise ContractError("contract_version_raw_missing", path)
     if found != contract.format:
         raise ContractError("contract_version_format_mismatch", found)
-    version = ContractVersion(name=name, source=source, path=path)
+    version = ContractVersion(name=name, source=source, path=path, view=view)
     updated = replace(contract, versions=(*contract.versions, version))
     problems = _blocking(check_contract(root, updated, raw=raw))
     if problems:
@@ -1384,7 +1475,7 @@ def exposures(root: Path, source: str | None = None) -> list[Exposure]:
                         contract.key,
                         contract.name,
                         contract.format,
-                        v.name,
+                        version_label(v),
                     )
                 )
         for d in contract.documents:
@@ -1420,10 +1511,11 @@ def _drop_version_metadata(root: Path, contract: Contract, name: str) -> None:
 
 
 def remove_version(root: Path, key: str, name: str) -> Contract:
-    """Retire une version du manifeste ; supprime le fichier d'une version déposée ou le
-    contenu écrit d'une version d'un contrat de fichiers, jamais ce qui est dans raw. Les
-    documents qui la désignaient ne la désignent plus. Une version figée (contrat de
-    fichiers, pas la dernière) ne se retire pas : « contract_version_frozen »."""
+    """Retire une version (`name` : sa référence) du manifeste ; supprime le fichier
+    d'une version déposée ou le contenu écrit d'une version d'un contrat de fichiers,
+    jamais ce qui est dans raw. Les documents qui la désignaient ne la désignent plus.
+    Une version figée (contrat de fichiers, pas la dernière) ne se retire pas :
+    « contract_version_frozen »."""
     contract = read_contract(root, key)
     if contract is None:
         raise ContractError("contract_not_found", key)
@@ -1439,13 +1531,78 @@ def remove_version(root: Path, key: str, name: str) -> Contract:
         _drop_version_metadata(root, contract, name)
     updated = replace(
         contract,
-        versions=tuple(v for v in contract.versions if v.name != name),
+        versions=tuple(v for v in contract.versions if v.ref != name),
         documents=tuple(
             replace(d, version="") if d.version == name else d for d in contract.documents
         ),
     )
     _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
     return updated
+
+
+def _move_own_file(root: Path, contract: Contract, old: str, new: str) -> None:
+    source = root / contract_path(contract, old)
+    if is_plain_file(root, source):
+        plain_target(root, contract_path(contract, new)).write_bytes(source.read_bytes())
+        source.unlink()
+
+
+def set_version_view(root: Path, key: str, ref: str, view: str) -> Contract:
+    """Change la vue d'une version, ou la retire (`view` vide). Gael (ticket 9cfc2116) :
+    « si on se trompe on a le droit de corriger ça dans l'édition du contrat ». Mêmes
+    contrôles qu'à l'exposition : vue déclarée pour le format du contrat, couple (nom,
+    vue) libre. La référence change : les fichiers d'une version déposée ou écrite sont
+    renommés, les documents et les métadonnées des colonnes qui la désignaient suivent.
+    Une version figée se corrige aussi : la vue dit où on la voit, pas ce qu'elle
+    contient."""
+    contract = read_contract(root, key)
+    if contract is None:
+        raise ContractError("contract_not_found", key)
+    version = contract.version(ref)
+    if version is None:
+        raise ContractError("contract_version_not_found", ref)
+    if view == version.view:
+        return contract
+    require_view(root, contract, view)
+    new_ref = version_ref(version.name, view)
+    taken = contract.version(new_ref)
+    if taken is not None:
+        raise ContractError("contract_version_taken", version_label(taken))
+    moved = replace(version, view=view)
+    if version.deposited and version.file in _expected_files(contract.format, ref):
+        extension = version.file.rpartition(".")[2]
+        moved = replace(moved, file=version_file(new_ref, extension))
+        _move_own_file(root, contract, version.file, moved.file)
+    if version.original and version.original in _expected_originals(contract.format, ref):
+        extension = version.original.rpartition(".")[2]
+        moved = replace(moved, original=original_file(new_ref, extension))
+        _move_own_file(root, contract, version.original, moved.original)
+    if version.written and version.content == files_content_file(ref):
+        moved = replace(moved, content=files_content_file(new_ref))
+        _move_own_file(root, contract, version.content, moved.content)
+        _rename_version_metadata(root, contract, ref, new_ref)
+    updated = replace(
+        contract,
+        versions=tuple(moved if v.ref == ref else v for v in contract.versions),
+        documents=tuple(
+            replace(d, version=new_ref) if d.version == ref else d for d in contract.documents
+        ),
+    )
+    _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
+    return updated
+
+
+def _rename_version_metadata(root: Path, contract: Contract, old: str, new: str) -> None:
+    from ossie_studio.contrats.column_metadata import file_read_metadata, file_write_metadata
+
+    try:
+        metadata = file_read_metadata(root, contract)
+    except ContractError:
+        # Même repli que `_drop_version_metadata` : un fichier retouché à la main reste tel
+        # quel, ses colonnes signalées.
+        return
+    if metadata.of_version(old):
+        file_write_metadata(root, contract, metadata.copied(old, new).without_version(old))
 
 
 def add_document(root: Path, raw: RawContracts, key: str, document: ContractDocument) -> Contract:

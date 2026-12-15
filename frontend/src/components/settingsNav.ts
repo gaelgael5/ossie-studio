@@ -73,6 +73,9 @@ export const SETTINGS_NAV: SettingsItem[] = [
   // selectionner les cultures que l'on veut gérer dans l'application ») : les listes de
   // cultures du glossaire ne proposent qu'elles. Mêmes droits que le modèle des définitions.
   { key: 'navManagedCultures', to: '/reglages?section=cultures', capability: 'definitions:read', prefix: '/reglages', group: 'application', section: 'cultures' },
+  // Les vues des contrats (ticket 9cfc2116, Gael, 15/12/2026 : « dans Réglages, la
+  // possibilité d'ajouter une vue ») : administrateurs seulement, comme le serveur.
+  { key: 'navContractViews', to: '/reglages?section=vues-contrats', capability: ADMIN_ONLY, prefix: '/reglages', group: 'application', section: 'vues-contrats' },
   { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users', group: 'access' },
   { key: 'navTeams', to: '/teams', capability: 'users:read', prefix: '/teams', group: 'access' },
   { key: 'navProfiles', to: '/profiles', capability: 'profiles:read', prefix: '/profiles', group: 'access' },

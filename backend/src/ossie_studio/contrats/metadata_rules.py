@@ -54,7 +54,7 @@ def _columns_of(root: Path, contract: Contract) -> dict[str, dict[str, set[str]]
     out: dict[str, dict[str, set[str]] | None] = {}
     for version in contract.versions:
         try:
-            spec = read_version_spec(root, contract, version.name)
+            spec = read_version_spec(root, contract, version.ref)
         except ContractError:
             out[version.name] = None
             continue
