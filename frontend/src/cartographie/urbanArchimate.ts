@@ -148,6 +148,16 @@ export interface ArchimateElement extends HTMLElement, StandardExport {
   getLabels?: (cle: string) => Record<string, string>
   /** Combien de libellés d'une culture `save()` écrirait. */
   countLabels?: (culture: string) => number
+  /** `no-untranslated-mark` (0.15.0, ticket 378c7cfb) : la culture affichée sans la marque
+   *  « non traduit » (ni italique ni cercle), pour un lecteur hors de l'éditeur. Lu avant
+   *  comme après `loadModel`. Facultatif : les doublures des tests d'écran ne l'ont pas toutes. */
+  noUntranslatedMark?: boolean
+  /** Les objets (éléments ou relations, par clé) signalés en erreur par l'hôte, dont le nom
+   *  est dessiné en rouge (0.15.0, ticket 838c15e1) : remplace la liste, `[]` la vide. Jamais
+   *  enregistrée ; permise en lecture seule et avant l'ajout au document. */
+  setObjectsInError?: (cles: string[]) => void
+  /** La liste posée par `setObjectsInError`. */
+  getObjectsInError?: () => string[]
   /** Redemande la boîte à outils (0.2.0). */
   refreshToolbox?: () => Promise<void>
   /** Ouvre une vue du modèle chargé. */

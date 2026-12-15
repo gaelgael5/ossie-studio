@@ -8,7 +8,7 @@ import type { DecisionView } from './DecisionEditor'
 import { ModelDiagram } from './ModelDiagram'
 import { ProcessEditor } from './ProcessEditor'
 import { SequenceEditor } from './SequenceEditor'
-import { forEditor } from './VanishedItems'
+import { forEditor, vanishedKeys } from './VanishedItems'
 import {
   cartoDecisionContentQuery,
   cartoModelHydratedQuery,
@@ -86,11 +86,23 @@ function ModelReader({ spaceId, branchId, id }: ReaderProps) {
   const hydrated = useQuery(cartoModelHydratedQuery(spaceId, branchId, id))
   const related = useRelatedNames(spaceId, branchId)
   // Comme l'écran d'édition : les éléments disparus sont marqués pour le composant.
+  // Leur nom « ⚠ … » en rouge (ticket 838c15e1).
   const model = useMemo(() => (hydrated.data ? forEditor(hydrated.data, t) : undefined), [hydrated.data, t])
+  const inError = useMemo(() => vanishedKeys(hydrated.data), [hydrated.data])
+  // Un lecteur : sans la marque « non traduit » (ticket 378c7cfb, décision de Gael du 15/12/2026).
   return (
     <>
       <ReadState loading={hydrated.isLoading} error={hydrated.error} />
-      {model ? <ModelDiagram hydrated={model} delegates={NO_ARCHIMATE_DELEGATES} readOnly related={related} /> : null}
+      {model ? (
+        <ModelDiagram
+          hydrated={model}
+          delegates={NO_ARCHIMATE_DELEGATES}
+          readOnly
+          related={related}
+          noUntranslatedMark
+          objectsInError={inError}
+        />
+      ) : null}
     </>
   )
 }

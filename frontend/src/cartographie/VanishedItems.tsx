@@ -10,8 +10,9 @@ import { BusyButton } from '../components/BusyButton'
 // d'enregistrement) et transmet au composant un document de remplacement pour chacun ;
 // la page les signale ici et propose de les retirer.
 //
-// Le composant urban-archimate n'a pas de marque propre à un élément (couleur, style) :
-// un disparu se repère sur le dessin à son nom, « ⚠ Disparu : CLÉ ». Le retrait est un
+// Un disparu se repère sur le dessin à son nom, « ⚠ Disparu : CLÉ », dessiné en rouge par la
+// marque « en erreur » du composant (urban-archimate 0.15.0, ticket 838c15e1 : Gael trouvait
+// que l'étiquette se perdait parmi les autres ; le rouge s'ajoute au nom). Le retrait est un
 // geste de la personne (jamais de remplacement automatique par un autre objet : rien ne
 // prouve que VNT-0007-1 est l'ancien VNT-0007).
 //
@@ -48,6 +49,12 @@ const MOVED = 'bouts'
 /** Les disparus d'un modèle hydraté. */
 export function vanishedOf(hydrated: Record<string, unknown> | undefined): VanishedItem[] {
   return asItems(hydrated?.disparus)
+}
+
+/** Les clés des disparus et des relations incohérentes, que le composant dessine en rouge
+ * (`setObjectsInError`, ticket 838c15e1). */
+export function vanishedKeys(hydrated: Record<string, unknown> | undefined): string[] {
+  return vanishedOf(hydrated).map((v) => v.cle)
 }
 
 /** Les disparus nommés par un refus d'enregistrement (objet supprimé modèle ouvert). */
