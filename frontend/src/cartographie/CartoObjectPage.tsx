@@ -880,7 +880,7 @@ function ObjectEditor({
               (detail.sequences_citing?.length ?? 0) > 0 ? (
                 <SequencesCitingSection key="citing" sequences={detail.sequences_citing ?? []} />
               ) : null,
-              (detail.models?.length ?? 0) > 0 ? <ModelsSection key="models" models={detail.models} /> : null,
+              (detail.models?.length ?? 0) > 0 ? <ModelsSection key="models" models={detail.models} objectKey={detail.key} /> : null,
               acceptsDetail(detail, 'bpmn') ? (
                 <BpmnDetailSection key="bpmn" spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
               ) : null,
@@ -1921,12 +1921,12 @@ function CitingSection({
 }
 
 /** Les modèles qui retiennent l'objet : il ne se supprime pas tant qu'ils le retiennent. */
-function ModelsSection({ models }: { models: CartoObjectDetail['models'] }) {
+function ModelsSection({ models, objectKey }: { models: CartoObjectDetail['models']; objectKey: string }) {
   const { t } = useTranslation()
   return (
     <CitingSection
       title={t('cartoObjectModels')}
-      documents={models.map((m) => ({ id: m.slug, name: m.name, to: cartoModelPath(m.slug) }))}
+      documents={models.map((m) => ({ id: m.slug, name: m.name, to: cartoModelPath(m.slug, objectKey) }))}
     >
       <p className="carto-in-use" role="note">
         {t('cartoDeleteRefusedModel', { count: models.length, models: models.map((m) => m.name).join(', ') })}

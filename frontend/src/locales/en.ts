@@ -4323,6 +4323,7 @@ export const en = {
     cartoObjectContracts: 'Contracts it owns',
     cartoObjectModels: 'Models',
     cartoObjectSequencesCiting: 'Linked sequences',
+    cartoModelFocusNotPlaced: '{{key}} is kept by this model, but is not placed in any of its views.',
     cartoDeleteRefusedModel_one: 'Kept by the model {{models}}: it cannot be deleted.',
     cartoDeleteRefusedModel_other: 'Kept by {{count}} models ({{models}}): it cannot be deleted.',
     wikiHelp: 'Help',

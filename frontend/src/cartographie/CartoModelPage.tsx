@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fileProblemLine } from './problemLine'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { BackLink } from '../navigation/origin'
 import { api } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
@@ -19,7 +19,7 @@ import type { DiagramSelection, GenericSelection, ObjectEdit, ObjectRefusal } fr
 import { AttachDialog } from './AttachDialog'
 import type { CartoAttachAdmitted, CartoDropResult } from '../apiClient'
 import { SplitPane } from '../components/SplitPane'
-import { MODELS_TAB_PATH } from './ModelsTab'
+import { MODELS_TAB_PATH, MODEL_FOCUS_PARAM } from './ModelsTab'
 import type { ArchimateDelegates, ArchimateElement, ArchimateGeneric, ArchimateNewView, ConnectResult } from './urbanArchimate'
 import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp } from '../components/WikiHelp'
@@ -145,6 +145,13 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // retenir. La retenir aussi à l'enregistrement renvoyait le dessin sur une vue périmée
   // quand un rechargement venait plus tard.
   const viewToRestore = useRef<string | undefined>(undefined)
+  // L'objet à montrer à l'ouverture (`?objet=CLÉ`, lien « Références » de sa fiche) : montré
+  // au premier chargement seulement, pas à la relecture qui suit « Enregistrer ».
+  const [searchParams] = useSearchParams()
+  const focusOnOpen = useRef<string | null>(searchParams.get(MODEL_FOCUS_PARAM))
+  // Retenu par le modèle sans être placé dans aucune vue : rien à montrer sur le dessin, on
+  // le dit plutôt que d'ouvrir le modèle sans explication.
+  const [notPlaced, setNotPlaced] = useState<string | null>(null)
   const displayedView = () => element.current?.editor?.currentVue?.id ?? currentView.current
   // Une relation posée (outil ou fenêtre « Relier ») ne change pas les éléments du modèle :
   // le composant ne redemande pas la boîte, Ossie le fait à la modification qui suit.
@@ -513,6 +520,11 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
             : []
         }
       />
+      {notPlaced ? (
+        <p className="carto-in-use" role="note">
+          {t('cartoModelFocusNotPlaced', { key: notPlaced })}
+        </p>
+      ) : null}
       <VanishedBanner items={vanished} canWrite={canWrite} busy={save.isPending} onRemove={() => save.mutate(true)} />
       {hydrated.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {hydrated.data && editorModel ? (
@@ -561,6 +573,11 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 setDirty(false)
                 setSelection(null)
                 setCounts(null)
+                const focus = focusOnOpen.current
+                focusOnOpen.current = null
+                // `select` ouvre une vue qui place l'objet si la vue affichée ne le place pas ;
+                // faux si aucune ne le place.
+                if (focus) void ready.select(focus).then((found) => setNotPlaced(found ? null : focus), () => setNotPlaced(focus))
               }}
               // Bug 6b5aa6d4 : un élément retiré (page quittée, passage en lecture seule) n'est
               // plus appelé ; on retombe sur le modèle relu.

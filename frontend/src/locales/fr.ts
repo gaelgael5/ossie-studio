@@ -4332,6 +4332,7 @@ export const fr = {
     cartoObjectContracts: 'Contrats dont il est propriétaire',
     cartoObjectModels: 'Modèles',
     cartoObjectSequencesCiting: 'Séquences liées',
+    cartoModelFocusNotPlaced: '{{key}} est retenu par ce modèle, mais n’est placé dans aucune de ses vues.',
     cartoDeleteRefusedModel_one: 'Retenu par le modèle {{models}} : il ne peut pas être supprimé.',
     cartoDeleteRefusedModel_other: 'Retenu par {{count}} modèles ({{models}}) : il ne peut pas être supprimé.',
     wikiHelp: 'Aide',

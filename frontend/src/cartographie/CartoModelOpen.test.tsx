@@ -28,6 +28,13 @@ class FakeArchimate extends HTMLElement {
   /** Les modèles reçus par `loadModel`, dans l'ordre. */
   loads: Record<string, unknown>[] = []
   saved = SAVED
+  /** Les objets placés dans une vue (`select` les trouve) et les `select` demandés. */
+  static placed = new Set<string>(['APP-BOUTIQUE'])
+  selects: string[] = []
+  async select(key: string) {
+    this.selects.push(key)
+    return FakeArchimate.placed.has(key)
+  }
   /** Les recentrages demandés (`fit`, comme « Recentrer »). */
   fits = 0
   fit() {
@@ -87,7 +94,14 @@ const SUMMARY = {
 }
 
 function setup(
-  options: { capabilities?: string[]; refused?: boolean; saveRefused?: boolean; changesOnSave?: boolean; description?: string } = {},
+  options: {
+    capabilities?: string[]
+    refused?: boolean
+    saveRefused?: boolean
+    changesOnSave?: boolean
+    description?: string
+    entry?: string
+  } = {},
 ) {
   const calls: string[] = []
   const puts: string[] = []
@@ -144,7 +158,7 @@ function setup(
   )
   const { unmount } = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={['/cartographie/modeles/boutique']}>
+      <MemoryRouter initialEntries={[options.entry ?? '/cartographie/modeles/boutique']}>
         <Routes>
           <Route path="/cartographie/modeles/:slug" element={<CartoModelPage />} />
         </Routes>
@@ -160,6 +174,7 @@ afterEach(() => {
   FakeArchimate.created = []
   FakeArchimate.detachedCalls = []
   FakeArchimate.hold = null
+  FakeArchimate.placed = new Set(['APP-BOUTIQUE'])
 })
 
 async function element(): Promise<FakeArchimate> {
@@ -470,5 +485,35 @@ describe('Cartographie — « + » des onglets : la fenêtre « Nouvelle vue » 
     await user.keyboard('{Escape}')
     await expect(answer).resolves.toBeNull()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})
+
+describe('Cartographie — ouvrir un modèle sur un objet (lien « Références » de sa fiche)', () => {
+  it('?objet=CLÉ : l’objet est sélectionné, sur une vue qui le place, au premier chargement seulement', async () => {
+    const calls = setup({ entry: '/cartographie/modeles/boutique?objet=APP-BOUTIQUE', changesOnSave: true })
+    const first = await element()
+    await waitFor(() => expect(first.selects).toEqual(['APP-BOUTIQUE']))
+    expect(screen.queryByText(/n’est placé dans aucune/)).toBeNull()
+    // « Enregistrer » relit le modèle : l'objet n'est pas resélectionné.
+    act(() => {
+      first.dispatchEvent(new CustomEvent('changed', { detail: { scope: 'graphics' } }))
+    })
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.puts).toHaveLength(1))
+    await waitFor(() => expect(FakeArchimate.last?.loads.length ?? 0).toBeGreaterThan(1))
+    expect(FakeArchimate.created.flatMap((e) => e.selects)).toEqual(['APP-BOUTIQUE'])
+  })
+
+  it('retenu sans être placé dans aucune vue : la page le dit', async () => {
+    FakeArchimate.placed = new Set()
+    setup({ entry: '/cartographie/modeles/boutique?objet=APP-ABSENTE' })
+    expect(await screen.findByText(/APP-ABSENTE est retenu par ce modèle, mais n’est placé dans aucune de ses vues/)).toBeInTheDocument()
+  })
+
+  it('sans ?objet : rien n’est sélectionné', async () => {
+    setup()
+    const el = await element()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(el.selects).toEqual([])
   })
 })
