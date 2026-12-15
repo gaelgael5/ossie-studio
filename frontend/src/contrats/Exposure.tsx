@@ -222,22 +222,36 @@ function ExposeContractDialog({
   const [version, setVersion] = useState<string | null>(null)
   // Gael (ticket d3b5a4d9) : « dans le cas où le système détecte que le nom du contrat existe
   // déjà, il propose contrat existant et présélectionne le contrat. Il affiche une popup pour
-  // informer de ce choix. » Décidé une seule fois, à l'arrivée de la liste : la personne
-  // peut ensuite repasser en « Un nouveau contrat ». Un nom porté par plusieurs contrats du
-  // format ne présélectionne rien : la question est ouverte avec Gael.
-  const [preselected, setPreselected] = useState<{ done: boolean; name: string }>({ done: false, name: '' })
-  if (!preselected.done && contracts.isSuccess) {
-    const wanted = proposedName.toLocaleLowerCase()
-    const same = (contracts.data?.contracts ?? []).filter(
-      (c) => c.format === format && wanted !== '' && c.name.toLocaleLowerCase() === wanted,
-    )
-    const only = same.length === 1 ? same[0] : undefined
-    setPreselected({ done: true, name: only?.name ?? '' })
-    if (only) {
-      setPickedDomain(only.domain)
-      setMode('existing')
-      setChosen(only.key)
+  // informer de ce choix. » Décidé une fois à l'arrivée de la liste : la personne peut
+  // ensuite repasser en « Un nouveau contrat ».
+  const wanted = proposedName.toLocaleLowerCase()
+  const namesakes = (contracts.data?.contracts ?? []).filter(
+    (c) => c.format === format && wanted !== '' && c.name.toLocaleLowerCase() === wanted,
+  )
+  // Plusieurs contrats de ce nom, dans des domaines différents (Gael, 15/12/2026 :
+  // « présélection par domaine ») : celui du domaine choisi dans la fenêtre, à l'ouverture
+  // comme à chaque changement de domaine ; aucun dans ce domaine, « Un nouveau contrat ».
+  // Un seul contrat de ce nom : présélectionné d'office, son domaine compris.
+  const namesakeIn = (domain: string) =>
+    namesakes.length > 1 ? namesakes.find((c) => c.domain === domain) : undefined
+  const [initialized, setInitialized] = useState(false)
+  // Le message ne s'affiche qu'une fois par ouverture de la fenêtre : répété à chaque
+  // changement de domaine, il interromprait la personne qui compare les domaines.
+  const [noticeSeen, setNoticeSeen] = useState(false)
+  const [notice, setNotice] = useState('')
+  const preselect = (c: { domain: string; key: string; name: string }) => {
+    setPickedDomain(c.domain)
+    setMode('existing')
+    setChosen(c.key)
+    if (!noticeSeen) {
+      setNotice(c.name)
+      setNoticeSeen(true)
     }
+  }
+  if (!initialized && contracts.isSuccess) {
+    setInitialized(true)
+    const found = namesakes.length === 1 ? namesakes[0] : namesakeIn(domainChoice)
+    if (found) preselect(found)
   }
   const effectiveMode = sameFormat.length === 0 ? 'new' : mode
   const chosenInDomain = sameFormat.some((c) => c.key === chosen) ? chosen : ''
@@ -297,8 +311,11 @@ function ExposeContractDialog({
               // Chaque domaine repart sur « Un nouveau contrat » (Gael, 07/12/2026 ; ticket
               // c43ce3e4) : gardé, le mode « existant » visait d'office le premier contrat du
               // nouveau domaine, que la personne n'a pas choisi. Nom et clé saisis restent.
+              // Sauf un homonyme dans ce domaine (présélection par domaine, ci-dessus).
               setMode('new')
               setChosen('')
+              const found = namesakeIn(e.target.value)
+              if (found) preselect(found)
             }}
             autoFocus
           >
@@ -400,15 +417,15 @@ function ExposeContractDialog({
           </>
         ) : null}
         <ErrorList messages={expose.error ? errorMessages(t, expose.error) : []} />
-        {preselected.name ? (
+        {notice ? (
           <div className="modal-backdrop">
             <div role="alertdialog" aria-modal="true" aria-label={t('exposeExistingTitle')} className="panel modal-panel stack">
-              <p>{t('exposeExistingNotice', { name: preselected.name })}</p>
+              <p>{t('exposeExistingNotice', { name: notice })}</p>
               <div className="row modal-foot">
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={() => setPreselected({ done: true, name: '' })}
+                  onClick={() => setNotice('')}
                   autoFocus
                 >
                   {t('exposeExistingOk')}

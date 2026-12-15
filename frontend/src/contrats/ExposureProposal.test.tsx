@@ -37,6 +37,7 @@ function setup(path: string, contracts: ReturnType<typeof contract>[] = []) {
           domains: [
             { slug: 'catalogue', label: 'Catalogue', contracts: 1 },
             { slug: 'ventes', label: 'Ventes', contracts: 1 },
+            { slug: 'achats', label: 'Achats', contracts: 0 },
           ],
         }
       }
@@ -109,6 +110,35 @@ describe('Exposer : nom et clé proposés depuis le fichier (ticket d3b5a4d9)', 
     // Retour possible à un nouveau contrat ; le message ne revient pas.
     await userEvent.click(within(dialog).getByRole('button', { name: 'Un nouveau contrat' }))
     expect(within(dialog).getByLabelText('Nom')).toHaveValue('librairie-commandes-v1.0.contrat.full.openapi.yaml')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  // Gael, 15/12/2026 : « présélection par domaine » quand le nom est porté dans plusieurs.
+  it('plusieurs contrats de ce nom : celui du domaine choisi, message une seule fois', async () => {
+    const name = 'librairie-commandes-v1.0.contrat.full.openapi.yaml'
+    setup(FOUND, [
+      contract('CTR-CAT', name, 'openapi', 'catalogue'),
+      contract('CTR-VENTES', name.toUpperCase(), 'openapi', 'ventes'),
+    ])
+    const dialog = await open()
+    const domain = within(dialog).getByRole('combobox', { name: 'Domaine' })
+    await waitFor(() => expect(within(domain).getAllByRole('option')).toHaveLength(5))
+    // Aucun domaine choisi : rien n'est présélectionné.
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await userEvent.selectOptions(domain, 'ventes')
+    const notice = await screen.findByRole('alertdialog')
+    expect(notice).toHaveTextContent(`Un contrat nommé « ${name.toUpperCase()} » existe déjà`)
+    await userEvent.click(within(notice).getByRole('button', { name: 'OK' }))
+    expect(within(dialog).getByRole('button', { name: 'Un contrat existant' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(within(dialog).getByLabelText('Contrat')).toHaveValue('CTR-VENTES'))
+    // Un domaine sans homonyme : un nouveau contrat.
+    await userEvent.selectOptions(domain, 'achats')
+    expect(within(dialog).queryByLabelText('Contrat')).not.toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Nom')).toHaveValue(name)
+    // Un autre domaine qui en a un : même bascule, sans second message.
+    await userEvent.selectOptions(domain, 'catalogue')
+    expect(within(dialog).getByRole('button', { name: 'Un contrat existant' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(within(dialog).getByLabelText('Contrat')).toHaveValue('CTR-CAT'))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
