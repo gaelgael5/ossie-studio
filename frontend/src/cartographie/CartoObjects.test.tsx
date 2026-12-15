@@ -758,10 +758,11 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const line = screen.getByRole('button', { name: 'Ouvrir la relation Écrit la commande' })
     expect(screen.queryByRole('tooltip')).toBeNull()
     await user.hover(line)
-    // La description de la relation, pas celle de l'objet lié (correction de Gael du 30/11).
+    // La description de la relation, pas celle de l'objet lié (correction de Gael du 30/11) ;
+    // le nom, déjà lu en entier sur la ligne, n'est pas répété (Gael, 15/12/2026).
     const tip = screen.getByRole('tooltip')
     expect(line).toHaveAttribute('aria-describedby', tip.id)
-    expect(tip).toHaveTextContent('Écrit la commandeFlux **d’écriture**')
+    expect(tip).toHaveTextContent(/^Flux \*\*d’écriture\*\*$/)
     expect(screen.queryByRole('heading', { name: 'Fiche REL-ECRIT-COMMANDE' })).not.toBeInTheDocument()
     await user.unhover(line)
     expect(screen.queryByRole('tooltip')).toBeNull()

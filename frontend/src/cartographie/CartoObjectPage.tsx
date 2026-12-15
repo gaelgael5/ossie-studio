@@ -1640,8 +1640,10 @@ function RelationGroup({
 
 /** Une relation d'un groupe déplié. Toute la ligne ouvre sa fiche, au clic comme avec
  *  Entrée (Gael, 14/12/2026, ticket 4cf88d94 : « rends toute la ligne sélectionnable ») ; sa
- *  description et son nom complet passent au survol, la ligne ne se déplie plus. La règle de
- *  la relation (ticket 12892431) garde un bouton à elle, puisque le nom n'en est plus un. */
+ *  description passe au survol, la ligne ne se déplie plus. Le nom complet n'y est repris que
+ *  si la ligne le raccourcit : sinon l'infobulle répétait le libellé au-dessus de la
+ *  description (Gael, 15/12/2026). La règle de la relation (ticket 12892431) garde un bouton à
+ *  elle, puisque le nom n'en est plus un. */
 function RelationElement({
   relation,
   fallback,
@@ -1702,7 +1704,7 @@ function RelationElement({
       </div>
       {createPortal(
         <span id={tip.id} role="tooltip" className="pg-help-tip carto-rel-tip" hidden={!tip.open} style={tip.style}>
-          <strong>{fullName}</strong>
+          {fullName !== label ? <strong>{fullName}</strong> : null}
           <span className={documentation ? 'carto-rel-tip-doc' : 'muted'}>{documentation || t('cartoRelDocNone')}</span>
         </span>,
         document.body,
