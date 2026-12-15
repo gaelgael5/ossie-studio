@@ -6,8 +6,11 @@ import {
   buildBodyGraph,
   buildModelGraph,
   buildOperationGraph,
+  enumChoices,
   fullContractName,
   isContractSelection,
+  needsModel,
+  operationObjects,
 } from './RawContractPage'
 
 describe('copies intégrales Avro (ticket a4aa2865)', () => {
@@ -182,5 +185,69 @@ describe('liste décrite sur place et son item (ticket 21566af3)', () => {
       ['item', 2, '0 champ(s)', ''],
     ])
     expect(g.edges).toContainEqual({ from: 'obj:~R/orders', to: 'obj:~R/orders/item', label: 'item · n' })
+  })
+})
+
+describe('chemin des informations, énumérations, type simple (ticket 407d6b87)', () => {
+  // Livre (envoyé) cite Auteur et Format ; Format est une énumération ; Auteur cite Pays.
+  const format: RawContractObject = {
+    ...obj('Format', []),
+    shape: { kind: 'type', type: 'string', enum: ['Poche', 'Broche'] },
+  }
+  const schemas: Record<string, RawContractObject> = {
+    Livre: obj('Livre', ['Auteur', 'Format']),
+    Auteur: obj('Auteur', ['Pays']),
+    Pays: { ...obj('Pays', []), properties: [{ name: 'nom', required: false, description: '', schema: { kind: 'type', type: 'string' } }] },
+    Format: format,
+    Recu: obj('Recu', ['Format']),
+  }
+  const send: RawContractOperation = {
+    ...op(false),
+    method: 'POST',
+    body: { required: true, description: '', schema: { kind: 'ref', name: 'Livre', file: '' } },
+    responses: [{ code: '201', description: '', schema: { kind: 'ref', name: 'Recu', file: '' } }],
+  }
+
+  it('le corps n’est pas déplié vers la gauche, quelle que soit la profondeur ; les réponses le sont', () => {
+    const g = buildOperationGraph(send, schemas, 3, labels)
+    const ids = g.nodes.map((n) => n.id)
+    expect(ids).toContain('obj:Livre')
+    expect(ids).not.toContain('obj:Auteur')
+    expect(ids).not.toContain('obj:Pays')
+    expect(g.nodes.filter((n) => n.level < 0).map((n) => n.id)).toEqual(['obj:Livre'])
+    // À droite, Recu cite Format : déplié.
+    expect(g.nodes.find((n) => n.id === 'obj:Format')?.level).toBe(3)
+  })
+
+  it('les objets de l’action comptent ce que cite le corps, de proche en proche', () => {
+    expect([...operationObjects(send, schemas, 0, labels)].sort()).toEqual(['Auteur', 'Format', 'Livre', 'Pays', 'Recu'])
+  })
+
+  it('une énumération : ses choix (du serveur, sinon de la forme) et son dessin', () => {
+    expect(enumChoices(format)).toEqual([{ name: 'Poche' }, { name: 'Broche' }])
+    const all = { ...format, choices: [{ name: 'Poche', value: 1 }, { name: 'Broche' }, { name: 'Relie' }] }
+    expect(enumChoices(all).map((c) => c.name)).toEqual(['Poche', 'Broche', 'Relie'])
+    expect(enumChoices(schemas.Livre)).toEqual([])
+    expect(enumChoices(undefined)).toEqual([])
+    const g = buildModelGraph([{ name: 'Livre', card: '1' }], { ...schemas, Format: all }, new Set(['Livre']), {
+      ...labels,
+      choices: (n: number) => `${n} choix`,
+    })
+    const node = g.nodes.find((n) => n.id === 'obj:Format')
+    expect(node?.tone).toBe('enum')
+    expect(node?.sub).toBe('3 choix')
+    expect(g.nodes.find((n) => n.id === 'obj:Auteur')?.tone).toBe('')
+  })
+
+  it('un modèle n’est utile que s’il montre une structure', () => {
+    // Recu ne cite qu'une énumération : pas de modèle.
+    expect(needsModel([{ name: 'Recu', card: '1' }], schemas)).toBe(false)
+    // Livre cite Auteur, qui a une propriété : modèle.
+    expect(needsModel([{ name: 'Livre', card: '1' }], schemas)).toBe(true)
+    // Pays : propriétés simples seulement.
+    expect(needsModel([{ name: 'Pays', card: '1' }], schemas)).toBe(false)
+    // Plusieurs racines (un choix entre objets) : modèle.
+    expect(needsModel([{ name: 'Pays', card: '1' }, { name: 'Recu', card: '1' }], schemas)).toBe(true)
+    expect(needsModel([], schemas)).toBe(false)
   })
 })

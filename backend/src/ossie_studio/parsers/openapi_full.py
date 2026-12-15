@@ -36,6 +36,7 @@ from ossie_studio.parsers.contract_copies import (
     dump_contracts_index,
     parse_contracts_index,
 )
+from ossie_studio.parsers.enum_members import enum_member, enum_members_of
 
 # Réexportés : la mécanique des copies est commune aux formats (contract_copies).
 __all__ = [
@@ -59,6 +60,9 @@ _HTTP_METHODS = ("get", "post", "put", "patch", "delete", "options", "head", "tr
 _SCHEMA_REF_PREFIX = "#/components/schemas/"
 # Garde contre les `$ref` circulaires des composants (paramètre → paramètre…).
 _MAX_REF_DEPTH = 8
+# Choix d'une énumération montrés dans le panneau des propriétés : tous, sauf une
+# énumération démesurée (un code généré peut en porter des milliers).
+_MAX_CHOICES = 500
 
 
 def _map(value: Any) -> dict[str, Any]:
@@ -336,7 +340,7 @@ def _object_detail(
             return _nest(value, f"{base}/{key}", key, registry, schemas, files, depth)
         return describe_schema(value, files)
 
-    return {
+    detail: dict[str, Any] = {
         "name": name,
         "file": files.get(name, ""),
         "description": str(node.get("description") or ""),
@@ -357,6 +361,26 @@ def _object_detail(
             for key, value in props.items()
         ],
     }
+    # Une énumération (ticket 407d6b87) : ses choix, que l'écran liste et qui la
+    # distinguent d'un objet sans propriété.
+    choices = _choices(node)
+    if choices:
+        detail["choices"] = choices
+    return detail
+
+
+def _choices(node: dict[str, Any]) -> list[dict[str, Any]]:
+    """Les choix d'une énumération, tous (la forme `describe_schema` s'arrête à douze) :
+    les membres collectés dans le code (`x-enum-members` : nom, valeur écrite,
+    description) quand ils couvrent la liste, sinon les valeurs de `enum`. Vide : ce
+    n'est pas une énumération."""
+    values = node.get("enum")
+    if not isinstance(values, list) or not values:
+        return []
+    members = enum_members_of(node)
+    if len(members) == len(values):
+        return members[:_MAX_CHOICES]
+    return [enum_member(str(v)) for v in values[:_MAX_CHOICES]]
 
 
 def _inline_object(doc: dict[str, Any], content: Any) -> tuple[dict[str, Any], str] | None:

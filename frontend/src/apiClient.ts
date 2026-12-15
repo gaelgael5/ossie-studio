@@ -1033,6 +1033,16 @@ export interface RawContractObject {
   code?: string
   /** Nom affiché d'une liste ou d'un objet décrits sur place (propriété, « item »). */
   title?: string
+  /** Énumération : tous ses choix (la forme `shape` s'arrête à douze), avec la valeur
+   * et la description écrites dans le code quand elles existent. */
+  choices?: RawContractChoice[]
+}
+
+/** Un choix d'une énumération. */
+export interface RawContractChoice {
+  name: string
+  value?: string | number
+  description?: string
 }
 
 export interface RawContractDetail extends RawContractItem {

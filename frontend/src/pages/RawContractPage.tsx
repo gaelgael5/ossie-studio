@@ -5,6 +5,7 @@ import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
 import type {
   ContratFormat,
+  RawContractChoice,
   RawContractDetail,
   RawContractItem,
   RawContractObject,
@@ -291,12 +292,8 @@ export function ContractReadableView({
   const labels = useGraphLabels(view.schemas)
   const otherObjects = useMemo(() => {
     if (!op) return view.objects
-    const inGraph = new Set(
-      buildOperationGraph(op, view.schemas, depth, labels)
-        .nodes.filter((n) => n.kind === 'object')
-        .map((n) => n.id.slice(4)),
-    )
-    return view.objects.filter((o) => !inGraph.has(o.name))
+    const ofAction = operationObjects(op, view.schemas, depth, labels)
+    return view.objects.filter((o) => !ofAction.has(o.name))
   }, [op, view.objects, view.schemas, depth, labels])
   // Rangées par premier tag : c'est ainsi que l'auteur du contrat a groupé ses
   // opérations ; sans tag, une seule liste.
@@ -313,8 +310,13 @@ export function ContractReadableView({
     setResponseCode(null)
     setObjectName(view.schemas[name] ? name : null)
   }
-  const modelOf = (title: string, key: string, roots: { name: string; card: string }[], empty = '') =>
-    setModel({ key, title, roots, empty })
+  // Un modèle sans structure à montrer (ticket 407d6b87) n'ouvre pas de bloc : l'objet
+  // seul est montré à droite. Rend vrai quand le bloc s'ouvre.
+  const modelOf = (title: string, key: string, roots: { name: string; card: string }[], empty = '') => {
+    const open = roots.length === 0 || needsModel(roots, view.schemas)
+    setModel(open ? { key, title, roots, empty } : null)
+    return open
+  }
   const graphObject = (name: string) => {
     pick(name)
     modelOf(t('rawContract.modelOf', { name: objectTitle(t, view.schemas[name], name) }), `obj:${name}`, [
@@ -324,12 +326,7 @@ export function ContractReadableView({
   // La saisie du filtre « clique » le premier objet trouvé dans la chaîne : l'action qui
   // le montre, la profondeur qu'il faut, l'élément du graphe et son bloc « modèle ».
   // `only` : un résultat choisi dans la liste.
-  const objectsAt = (index: number, d: number) =>
-    new Set(
-      buildOperationGraph(view.operations[index], view.schemas, d, labels)
-        .nodes.filter((n) => n.kind === 'object')
-        .map((n) => n.id.slice(4)),
-    )
+  const objectsAt = (index: number, d: number) => operationObjects(view.operations[index], view.schemas, d, labels)
   const showMatch = (query: string, only?: string) => {
     const matches = findProperties(view.schemas, query).filter((m) => !only || m.object === only)
     const found = locateMatch(matches, opIndex, view.operations.length, objectsAt)
@@ -343,24 +340,29 @@ export function ContractReadableView({
   }
   const graphOp = () => {
     if (!op) return
-    modelOf(
+    const roots = carried(op.body)
+    const open = modelOf(
       `${t('rawContract.bodyTitle')} ${op.method} ${op.path}`,
       'body',
-      carried(op.body),
+      roots,
       op.body ? t('rawContract.bodyNoObject') : t('rawContract.bodyNone'),
     )
+    if (!open) pick(roots[0].name)
   }
   const graphResponse = (code: string) => {
     setResponseCode(code)
     setObjectName(null)
     const roots = carried(op?.responses.find((r) => r.code === code))
     if (roots.length === 0) setModel(null)
-    else
-      modelOf(
+    else {
+      const open = modelOf(
         t('rawContract.modelOf', { name: `${responseWords(t, code)} (${code})` }),
         `resp:${code}`,
         roots,
       )
+      // Objet simple : ses propriétés suivent la réponse, à droite.
+      if (!open && view.schemas[roots[0].name]) setObjectName(roots[0].name)
+    }
   }
   return (
     <SchemasContext.Provider value={view.schemas}>
@@ -465,20 +467,23 @@ export function ContractReadableView({
                   depth={depth}
                   setDepth={setDepth}
                 />
+                {/* Le modèle juste sous le graphe (ticket 407d6b87, Gael : « juste en
+                    dessous du premier diagramme ») ; le détail en mots suit. */}
+                {model ? (
+                  <ModelGraph
+                    key={`${opIndex}:${model.key}`}
+                    model={model}
+                    schemas={view.schemas}
+                    selected={objectName}
+                    onPick={pick}
+                    onClose={() => setModel(null)}
+                  />
+                ) : null}
                 <Operation op={op} onPick={pick} />
                 {operationExtra ? operationExtra(`${op.method} ${op.path}`) : null}
               </>
             ) : null}
-            {op && model ? (
-              <ModelGraph
-                key={`${opIndex}:${model.key}`}
-                model={model}
-                schemas={view.schemas}
-                selected={objectName}
-                onPick={pick}
-                onClose={() => setModel(null)}
-              />
-            ) : otherObjects.length > 0 ? (
+            {otherObjects.length > 0 ? (
               <section className="oas-group">
                 <h3 className="panel-label">{t('rawContract.objectsTitle')}</h3>
                 <p className="small muted">{t('rawContract.objectsHint')}</p>
@@ -500,7 +505,13 @@ export function ContractReadableView({
 
           <aside className="panel oas-props" aria-label={t('rawContract.propsLabel')}>
             {op && responseCode ? (
-              <ResponsePanel op={op} code={responseCode} onPick={pick} />
+              <>
+                <ResponsePanel op={op} code={responseCode} onPick={pick} />
+                {/* Réponse qui renvoie un objet simple (ticket 407d6b87) : ses propriétés suivent. */}
+                {detail ? (
+                  <ObjectPanel detail={detail} onPick={pick} onOpenObject={onOpenObject} highlight={filter} />
+                ) : null}
+              </>
             ) : detail ? (
               <ObjectPanel detail={detail} onPick={pick} onOpenObject={onOpenObject} highlight={filter} />
             ) : (
@@ -681,6 +692,62 @@ export interface GraphLabels {
   title: (name: string) => string
   /** Sous-titre d'un nœud liste. */
   list?: string
+  /** Sous-titre d'une énumération : « liste de choix · N » (ticket 407d6b87). */
+  choices?: (n: number) => string
+}
+
+/** Les choix d'une énumération (ticket 407d6b87) : tous ceux que donne le serveur,
+ * sinon ceux de sa forme (douze au plus). Vide : ce n'est pas une énumération. */
+export function enumChoices(detail: RawContractObject | undefined): RawContractChoice[] {
+  if (!detail) return []
+  if (detail.choices && detail.choices.length > 0) return detail.choices
+  const shape = detail.shape
+  if (detail.properties.length === 0 && shape.kind === 'type' && shape.enum && shape.enum.length > 0)
+    return shape.enum.map((name) => ({ name }))
+  return []
+}
+
+/** Un bloc « modèle » n'a d'intérêt que s'il montre une structure (ticket 407d6b87,
+ * Gael : « quand le type sélectionné n'a que des propriétés simples … affiche simplement
+ * les propriétés sur la droite ») : plusieurs racines, ou une racine qui cite un objet
+ * ayant lui-même des propriétés. Une énumération citée n'en a pas. */
+export function needsModel(
+  roots: { name: string; card: string }[],
+  schemas: Record<string, RawContractObject>,
+): boolean {
+  if (roots.length !== 1) return roots.length > 1
+  const root = roots[0].name
+  return (schemas[root]?.properties ?? []).some((prop) =>
+    refsOf(prop.schema).some((r) => r.name !== root && (schemas[r.name]?.properties.length ?? 0) > 0),
+  )
+}
+
+/** Objets que cite le corps, de proche en proche. Le graphe de l'action ne les déplie
+ * plus (ticket 407d6b87 : seul l'objet envoyé est à gauche, son modèle s'ouvre au clic),
+ * mais ce sont des objets de l'action : la liste du bas et le filtre en tiennent compte. */
+function bodyObjects(op: RawContractOperation, schemas: Record<string, RawContractObject>): Set<string> {
+  const seen = new Set<string>()
+  const queue = carried(op.body).map((r) => r.name)
+  for (let i = 0; i < queue.length; i += 1) {
+    const name = queue[i]
+    if (seen.has(name)) continue
+    seen.add(name)
+    for (const prop of schemas[name]?.properties ?? []) for (const r of refsOf(prop.schema)) queue.push(r.name)
+  }
+  return seen
+}
+
+/** Les objets d'une action à une profondeur : ceux de son graphe et ceux de son corps. */
+export function operationObjects(
+  op: RawContractOperation,
+  schemas: Record<string, RawContractObject>,
+  depth: number,
+  labels: GraphLabels,
+): Set<string> {
+  const names = bodyObjects(op, schemas)
+  for (const n of buildOperationGraph(op, schemas, depth, labels).nodes)
+    if (n.kind === 'object') names.add(n.id.slice(4))
+  return names
 }
 
 /** Objets que transporte un corps ou une réponse : l'objet en ligne s'il y en a un. */
@@ -730,16 +797,18 @@ function objectAdder(
     const id = `obj:${name}`
     if (nodes.has(id)) return false
     const props = schemas[name]?.properties.length ?? 0
-    nodes.set(id, {
-      id,
-      level,
-      kind: 'object',
-      title: labels.title(name),
-      // Une liste décrite sur place (ticket 21566af3) se signale comme telle :
-      // elle ne porte pas de champs, elle contient « item ».
-      sub: schemas[name]?.inline === 'list' ? (labels.list ?? labels.fields(props)) : labels.fields(props),
-      tone: schemas[name]?.inline === 'list' ? 'list' : '',
-    })
+    const choices = enumChoices(schemas[name]).length
+    // Une liste décrite sur place (ticket 21566af3) se signale comme telle : elle ne
+    // porte pas de champs, elle contient « item ». Une énumération aussi (ticket
+    // 407d6b87) : ce n'est pas un objet, c'est une liste de choix.
+    const tone = schemas[name]?.inline === 'list' ? 'list' : choices > 0 ? 'enum' : ''
+    const sub =
+      tone === 'list' && labels.list
+        ? labels.list
+        : tone === 'enum' && labels.choices
+          ? labels.choices(choices)
+          : labels.fields(props)
+    nodes.set(id, { id, level, kind: 'object', title: labels.title(name), sub, tone })
     return true
   }
 }
@@ -762,10 +831,12 @@ export function buildOperationGraph(
     tone: verbKey(op.method),
   })
   const frontier: { name: string; level: number; dir: number }[] = []
+  // À gauche, le seul objet envoyé (ticket 407d6b87, Gael : « on veut juste afficher
+  // l'objet qui est envoyé dans la méthode ») : ce qu'il cite se voit dans son modèle,
+  // au clic. La profondeur ne déplie plus que les réponses.
   for (const r of carried(op.body)) {
     addObject(r.name, -1)
     edges.push({ from: `obj:${r.name}`, to: 'op', label: `${labels.body} · ${r.card}` })
-    frontier.push({ name: r.name, level: -1, dir: -1 })
   }
   for (const resp of op.responses) {
     const id = `resp:${resp.code}`
@@ -1037,6 +1108,7 @@ function useGraphLabels(schemas: Record<string, RawContractObject>): GraphLabels
       fields: (n: number) => t('rawFields', { count: n }),
       title: (name: string) => objectTitle(t, schemas[name], name),
       list: t('rawContract.listNode'),
+      choices: (n: number) => t('rawContract.enumNode', { count: n }),
     }),
     [t, schemas],
   )
@@ -1251,9 +1323,13 @@ function ObjectPanel({
   const filtered = matching.length > 0
   const shownProps = filtered ? matching : detail.properties
   const hidden = detail.properties.length - shownProps.length
+  const choices = enumChoices(detail)
   return (
     <div className="oas-props-body">
-      <h3>{objectTitle(t, detail, detail.name)}</h3>
+      <h3>
+        {objectTitle(t, detail, detail.name)}
+        {choices.length > 0 ? <span className="pill oas-enum-pill">{t('rawContract.enumKind')}</span> : null}
+      </h3>
       {detail.description ? (
         <OasDescription text={detail.description} label={detail.name} />
       ) : (
@@ -1272,7 +1348,9 @@ function ObjectPanel({
           ))}
         </p>
       ) : null}
-      {detail.properties.length === 0 ? (
+      {choices.length > 0 ? (
+        <EnumChoices detail={detail} choices={choices} />
+      ) : detail.properties.length === 0 ? (
         <p className="small">
           {t('rawContract.noProps')} <SchemaWords schema={detail.shape} onPick={onPick} />
         </p>
@@ -1304,6 +1382,43 @@ function ObjectPanel({
   )
 }
 
+/** Une énumération à droite (ticket 407d6b87, Gael : « quand c'est une enum affiche la
+ * liste des choix ») : le type de ses valeurs quand le contrat le dit, puis tous ses
+ * choix, avec la valeur et la description écrites dans le code. */
+function EnumChoices({ detail, choices }: { detail: RawContractObject; choices: RawContractChoice[] }) {
+  const { t } = useTranslation()
+  const valueType = detail.shape.kind === 'type' ? detail.shape.type : ''
+  return (
+    <>
+      <p className="small">
+        {t('rawContract.enumCount', { count: choices.length })}
+        {valueType
+          ? ` ${t('rawContract.enumValues', {
+              type: t(`rawContract.schema.type.${valueType}`, { defaultValue: valueType }),
+            })}`
+          : ''}
+      </p>
+      <ul className="oas-prop-list oas-choice-list" aria-label={t('rawContract.enumListLabel')}>
+        {choices.map((c, i) => (
+          <li key={`${i}:${c.name}`}>
+            <strong className="mono">{c.name}</strong>
+            {c.value !== undefined ? (
+              <span className="small muted">
+                {' = '}
+                <span className="mono">{String(c.value)}</span>
+              </span>
+            ) : null}
+            {c.description ? <div className="small muted oas-desc">{c.description}</div> : null}
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
+/** Valeurs d'une énumération montrées à côté d'une propriété qui la cite. */
+const ENUM_PREVIEW = 5
+
 /** Un schéma dit en mots : « une liste de Commande », « du texte », « un choix parmi… ». */
 function SchemaWords({
   schema,
@@ -1318,6 +1433,23 @@ function SchemaWords({
   switch (schema.kind) {
     case 'ref': {
       const target = contractSchemas[schema.name]
+      // Une énumération n'est pas un objet (ticket 407d6b87) : la propriété dit son type,
+      // « un choix dans la liste Format », et ses premières valeurs.
+      const choices = enumChoices(target).map((c) => c.name)
+      if (choices.length > 0)
+        return (
+          <>
+            {t('rawContract.schema.enumNamed')}{' '}
+            <button type="button" className="link-button" onClick={() => onPick(schema.name)}>
+              {objectTitle(t, target, schema.name)}
+            </button>
+            {t('rawContract.schema.enumColon')}
+            {choices.slice(0, ENUM_PREVIEW).join(', ')}
+            {choices.length > ENUM_PREVIEW
+              ? ` ${t('rawContract.schema.enumMore', { count: choices.length - ENUM_PREVIEW })}`
+              : ''}
+          </>
+        )
       return (
         <>
           {target?.inline === 'list'

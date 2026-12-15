@@ -6,8 +6,9 @@ import type { RawContractDetail, RawContractObject, RawContractOperation } from 
 import { locateMatch } from './ContractPropertyFilter'
 import { ContractReadableView } from './RawContractPage'
 
-// La saisie du filtre « clique » l'objet trouvé dans la chaîne, ouvre son bloc du bas et
-// ne garde à droite que les propriétés qui répondent (Gael, 04/12/2026).
+// La saisie du filtre « clique » l'objet trouvé dans la chaîne, ouvre son bloc « modèle »
+// quand il a une structure à montrer (ticket 407d6b87) et ne garde à droite que les
+// propriétés qui répondent (Gael, 04/12/2026).
 
 const ref = (name: string) => ({ kind: 'ref', name, file: '' }) as RawContractObject['shape']
 
@@ -53,7 +54,7 @@ describe('locateMatch', () => {
 })
 
 describe('Filtre dans la lecture facile', () => {
-  it('saisie : l’objet est sélectionné, son bloc du bas ouvert, les propriétés filtrées', async () => {
+  it('saisie : l’objet est sélectionné, les propriétés filtrées ; objet simple, pas de modèle', async () => {
     render(<ContractReadableView view={VIEW} onOpenObject={vi.fn()} />)
     await userEvent.type(screen.getByLabelText('Filtrer les propriétés'), 'ordernum')
     const panel = screen.getByRole('complementary', { name: /propriétés/i })
@@ -61,8 +62,19 @@ describe('Filtre dans la lecture facile', () => {
     expect(within(panel).getByText('orderNumber')).toBeInTheDocument()
     expect(within(panel).queryByText('clientAccount')).not.toBeInTheDocument()
     expect(within(panel).getByText('1 autre propriété masquée par le filtre.')).toBeInTheDocument()
-    // Le bloc « modèle » de l'objet (la partie du bas) est ouvert.
-    expect(screen.getAllByText('Modèle : Order').length).toBeGreaterThan(0)
+    // Order n'est cité que par le corps de /review : trouvé sur l'action ouverte, même s'il
+    // n'est plus dessiné dans son graphe (ticket 407d6b87).
+    expect(screen.getByRole('button', { name: /\/review/, pressed: true })).toBeInTheDocument()
+    // Order n'a que des propriétés simples : pas de bloc « modèle » (ticket 407d6b87).
+    expect(screen.queryByText(/^Modèle :/)).not.toBeInTheDocument()
+  })
+
+  it('saisie : un objet qui en cite un autre ouvre son bloc « modèle »', async () => {
+    render(<ContractReadableView view={VIEW} onOpenObject={vi.fn()} />)
+    await userEvent.type(screen.getByLabelText('Filtrer les propriétés'), 'reviewref')
+    const panel = screen.getByRole('complementary', { name: /propriétés/i })
+    expect(within(panel).getByRole('heading', { name: 'ReviewPosted' })).toBeInTheDocument()
+    expect(screen.getAllByText('Modèle : ReviewPosted').length).toBeGreaterThan(0)
   })
 
   it('objet d’une autre action : l’action s’ouvre', async () => {
