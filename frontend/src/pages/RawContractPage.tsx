@@ -141,6 +141,7 @@ export function RawContractPage({
   slug,
   path,
   onBack,
+  backLabel,
   onOpenObject,
 }: {
   spaceId: string
@@ -148,6 +149,8 @@ export function RawContractPage({
   slug: string
   path: string
   onBack: () => void
+  /** Le texte du bouton de retour quand il ne ramène pas aux vignettes. */
+  backLabel?: string
   /** Ouvre un objet découpé (fichier schéma de `raw/`). */
   onOpenObject: (file: string) => void
 }) {
@@ -172,7 +175,7 @@ export function RawContractPage({
     <div className="raw-exclusive">
       <div className="raw-exclusive-nav">
         <button type="button" className="btn btn-sm" onClick={onBack}>
-          {t('rawBackToTiles')}
+          {backLabel ?? t('rawBackToTiles')}
         </button>
       </div>
       {contract.isLoading ? (
