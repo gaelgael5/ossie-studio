@@ -742,6 +742,10 @@ ERROR_CODES: tuple[str, ...] = (
     "definitions_model_property_invalid",
     "definitions_model_property_in_use",
     "definitions_model_breaks_definitions",
+    # Cultures gérées par l'application (Réglages, section « Cultures »).
+    "managed_culture_invalid",
+    "managed_culture_duplicate",
+    "managed_cultures_unreadable",
     # Ticket 0a62d480 : le renvoi d'une propriété d'un type de la cartographie.
     "property_definition_invalid",
     "property_definition_unknown",

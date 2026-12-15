@@ -51,9 +51,10 @@ WRITE_CAPABILITIES: frozenset[str] = frozenset(
 
 _EXTEND_SUFFIX = ".extend.yaml"
 
-# Le modèle des définitions (ticket 9e8b6b9c) : Gael, 15/12/2026, le modifier demande le
-# droit des types de la cartographie. Sans cette règle, une sauvegarde restaurée par qui a
-# `definitions:write` réécrirait le modèle que l'écran lui refuse.
+# Le modèle des définitions (ticket 9e8b6b9c) et la liste des cultures gérées, rangée à
+# côté : Gael, 15/12/2026, modifier le modèle demande le droit des types de la
+# cartographie. Sans cette règle, une sauvegarde restaurée par qui a `definitions:write`
+# réécrirait le modèle que l'écran lui refuse.
 _DEFINITIONS_MODEL = "definitions/_modele/"
 
 

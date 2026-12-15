@@ -4531,6 +4531,17 @@ export interface DefinitionDetail extends DefinitionSummary {
 
 /** Le modèle des définitions (ticket 9e8b6b9c) : les propriétés ajoutées à tout le
  *  glossaire, et leurs réglages (fichier d'extension). */
+/** Les cultures gérées par l'application (Réglages, section « Cultures ») : les listes de
+ *  cultures du glossaire ne proposent qu'elles ; aucune : toutes. */
+export interface ManagedCultures {
+  path: string
+  cultures: string[]
+  /** Les entrées du fichier ignorées à la lecture (écrites à la main). */
+  problems: { code: string; args: Record<string, string> }[]
+  state: 'created' | 'modified' | 'deleted' | null
+  revision?: string | null
+}
+
 export interface DefinitionModel {
   path: string
   extend_path: string
@@ -8345,6 +8356,14 @@ export const api = {
   /** Le modèle des définitions (ticket 9e8b6b9c), dans la vue de la personne. */
   getDefinitionModel: (spaceId: string, branchId: string) =>
     apiFetch<DefinitionModel>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/-/modele`),
+  getManagedCultures: (spaceId: string, branchId: string) =>
+    apiFetch<ManagedCultures>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/-/cultures`),
+  /** Enregistre la liste dans le brouillon ; vide : le réglage est retiré (toutes les cultures). */
+  saveManagedCultures: (spaceId: string, branchId: string, cultures: string[]) =>
+    apiFetch<ManagedCultures>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/-/cultures`, {
+      method: 'PUT',
+      body: JSON.stringify({ cultures }),
+    }),
   /** Enregistre le modèle dans le brouillon ; `proprietes` absents : ceux du fichier suivent. */
   saveDefinitionModel: (
     spaceId: string,

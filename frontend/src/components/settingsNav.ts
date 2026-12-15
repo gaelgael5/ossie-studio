@@ -69,6 +69,10 @@ export const SETTINGS_NAV: SettingsItem[] = [
   // ajouter une section pour configurer les définitions ») : ouvert en place, pour qui lit
   // le glossaire ; le modifier demande `cartographie:write`, vérifié dans la section.
   { key: 'navDefinitionsModel', to: '/reglages?section=definitions', capability: 'definitions:read', prefix: '/reglages', group: 'application', section: 'definitions' },
+  // Les cultures gérées (Gael, 15/12/2026 : « Dans les réglages ajoute une section pour
+  // selectionner les cultures que l'on veut gérer dans l'application ») : les listes de
+  // cultures du glossaire ne proposent qu'elles. Mêmes droits que le modèle des définitions.
+  { key: 'navManagedCultures', to: '/reglages?section=cultures', capability: 'definitions:read', prefix: '/reglages', group: 'application', section: 'cultures' },
   { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users', group: 'access' },
   { key: 'navTeams', to: '/teams', capability: 'users:read', prefix: '/teams', group: 'access' },
   { key: 'navProfiles', to: '/profiles', capability: 'profiles:read', prefix: '/profiles', group: 'access' },

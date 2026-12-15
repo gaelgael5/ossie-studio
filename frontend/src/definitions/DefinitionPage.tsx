@@ -42,6 +42,7 @@ import { DefinitionPropertiesReading } from './PropertyDefinition'
 import { DefinitionAddedProperties, useDefinitionModel } from './DefinitionAddedProperties'
 import { DEFINITIONS_QUERY, definitionProblemText } from './DefinitionsPage'
 import { DEFINITIONS_PATH, definitionPath } from './paths'
+import { ManagedCulturesProvider, managedOrNull, useDefaultCulture, useManagedCultures } from './managedCultures'
 
 // Fiche d'une définition (epic « Définitions d'entreprise » b4ec4298, ticket 2b3be079) :
 // en lecture d'abord, « Modifier » passe en édition, « Supprimer » demande confirmation.
@@ -103,18 +104,25 @@ function DefinitionScreen({
     queryFn: () => api.getDefinition(spaceId, branchId, definitionKey!),
     enabled: definitionKey !== null,
   })
-  if (definitionKey !== null && !detail.data) {
+  // Les cultures gérées (Réglages) : les menus de culture ne proposent qu'elles, et la
+  // culture d'une nouvelle définition en dépend. Illisibles : aucune restriction.
+  const managed = useManagedCultures(spaceId, branchId)
+  if ((definitionKey !== null && !detail.data) || managed.isPending) {
     return (
       <main>
         <div className="breadcrumb">
           <Link to={DEFINITIONS_PATH}>{t('definitionsTitle')}</Link> › {definitionKey}
         </div>
         <ErrorList messages={detail.error ? errorMessages(t, detail.error) : []} />
-        {detail.isPending ? <p className="muted">{t('loading')}</p> : null}
+        {detail.isPending || managed.isPending ? <p className="muted">{t('loading')}</p> : null}
       </main>
     )
   }
-  return <DefinitionSheet spaceId={spaceId} branchId={branchId} detail={detail.data ?? null} />
+  return (
+    <ManagedCulturesProvider value={managedOrNull(managed.data?.cultures)}>
+      <DefinitionSheet spaceId={spaceId} branchId={branchId} detail={detail.data ?? null} />
+    </ManagedCulturesProvider>
+  )
 }
 
 function DefinitionSheet({
@@ -129,7 +137,8 @@ function DefinitionSheet({
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const mine = userCulture(i18n.language)
+  // La culture de la personne, ou une culture gérée si la sienne ne l'est pas.
+  const mine = useDefaultCulture(userCulture(i18n.language))
   const editable = sessionCapabilities(useSession().data).includes('definitions:write')
   const isNew = detail === null
   const [editing, setEditing] = useState(isNew)
