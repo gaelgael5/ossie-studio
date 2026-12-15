@@ -65,6 +65,13 @@ const MAIN_NAV: NavEntry[] = [
     key: 'navCollectGroup',
     items: [
       { key: 'navSources', to: '/sources', capability: 'sources:read', prefix: '/sources' },
+      // Ticket 5f34499f (Gael, 15/12/2026) : après « Sources ».
+      {
+        key: 'navContractExplorer',
+        to: '/exploration-contrats',
+        capability: 'sources:read',
+        prefix: '/exploration-contrats',
+      },
       { key: 'navCuration', to: '/curation', capability: 'curation:read', prefix: '/curation' },
     ],
   },

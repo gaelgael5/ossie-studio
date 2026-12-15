@@ -1120,8 +1120,17 @@ test('menu : « Sources » et « Curation » regroupés dans le bloc « Collecte
   // « Forges » reste l'entrée des Réglages (connexions aux forges).
   await userEvent.setup().click(collecte)
   const menu = within(nav).getAllByRole('menu')[0]
-  expect(within(menu).getAllByRole('menuitem').map((a) => a.textContent)).toEqual(['Sources', 'Curation'])
+  // « Exploration des contrats » après « Sources » (ticket 5f34499f).
+  expect(within(menu).getAllByRole('menuitem').map((a) => a.textContent)).toEqual([
+    'Sources',
+    'Exploration des contrats',
+    'Curation',
+  ])
   expect(within(menu).getByRole('menuitem', { name: 'Sources' })).toHaveAttribute('href', '/sources')
+  expect(within(menu).getByRole('menuitem', { name: 'Exploration des contrats' })).toHaveAttribute(
+    'href',
+    '/exploration-contrats',
+  )
 })
 
 test('langue : dans le menu de l’utilisateur, plus dans le bandeau (ticket bce4852a)', async () => {
