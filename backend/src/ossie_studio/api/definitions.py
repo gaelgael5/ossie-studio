@@ -39,6 +39,10 @@ recherche `q` les parcourt aussi. La culture du terme (`culture`, à la place de
 pluriels ; les termes des cultures et leurs pluriels (`culture_names`) sont repérés dans
 les textes comme les autres noms. La définition a aussi son exemple (`example`).
 
+Domaine (ticket 16148981) : un domaine de la cartographie, rangé par son slug ; son libellé
+n'est montré qu'à qui lit la cartographie, comme le nom des objets. Une valeur inconnue
+(écrite avant ce ticket) est gardée et montrée telle quelle (`definitions.domain`).
+
 Propriétés ajoutées (ticket 9e8b6b9c) : la fiche rend et reçoit les valeurs des propriétés
 du modèle des définitions (`added_properties`, modèle servi par `api.definitions_model`) ;
 une valeur hors du modèle est refusée comme à la validation avant publication.
@@ -58,7 +62,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from ossie_studio.api.cartographie import cartographie_target
 from ossie_studio.api.common import DefinitionsRead, DefinitionsWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
+from ossie_studio.cartographie.domains import domain_labels
 from ossie_studio.cartographie.service import CartographieTarget
+from ossie_studio.definitions.domain import DomainNames, resolve_domain
 from ossie_studio.definitions.format import (
     CULTURE_INVALID,
     DEFINITIONS_DIR,
@@ -249,12 +255,16 @@ def _own_names(definition: Definition) -> tuple[str, ...]:
     return (definition.term, *(s for s in definition.synonyms if not definition.synonym_culture(s)))
 
 
-def _summary(found: Glossary, definition: Definition, computed: Computed) -> dict[str, Any]:
+def _summary(
+    found: Glossary, definition: Definition, computed: Computed, domains: DomainNames
+) -> dict[str, Any]:
     return {
         "key": definition.key,
         "term": definition.term,
         "synonyms": list(definition.synonyms),
-        "domain": definition.domain,
+        # Ticket 16148981 : le domaine est un domaine de la cartographie (`domain_slug`) ;
+        # `domain` garde la valeur du fichier, `domain_label` ce qui s'affiche.
+        **domains.payload(definition.domain),
         "owner": definition.owner,
         "excerpt": summary_excerpt(definition),
         "path": found.paths[definition.key],
@@ -286,6 +296,11 @@ async def _sight(conn: ConnDep, user: User, space_id: uuid.UUID) -> Sight:
     return Sight("cartographie:read" in capabilities, "curation:read" in capabilities)
 
 
+def _domains(root: Path, sight: Sight) -> DomainNames:
+    """Les domaines de la cartographie, libellés montrés à qui lit la cartographie."""
+    return DomainNames(domain_labels(root), sight.objects)
+
+
 def _detail(root: Path, key: str, sight: Sight = Sight()) -> dict[str, Any]:
     found = read_definitions(root)
     definition = found.get(key)
@@ -310,7 +325,7 @@ def _detail(root: Path, key: str, sight: Sight = Sight()) -> dict[str, Any]:
     # types et propriétés relèvent de la cartographie (`cartographie:read`).
     properties = referring_properties(root, key) if sight.objects else []
     return {
-        **_summary(found, definition, Computed.of(found.definitions)),
+        **_summary(found, definition, Computed.of(found.definitions), _domains(root, sight)),
         "text": definition.text,
         "example": definition.example,
         "objects": objects,
@@ -420,7 +435,8 @@ async def list_definitions(
     """Les définitions de l'espace (vue de la personne), triées par terme, avec les
     problèmes vus à la lecture (dont ceux des fichiers illisibles) et les domaines
     utilisés. `q` cherche dans le terme, les synonymes, le texte et les cultures (mot,
-    définition, exemple), sans casse ni accents ; `domain` ne garde que ce domaine ;
+    définition, exemple), sans casse ni accents ; `domain` ne garde que ce domaine de la
+    cartographie (son slug ; une valeur inconnue, par son texte) ;
     `object` (`type/CLÉ`) ne garde que les définitions qui citent cet objet de la
     cartographie (fiche de l'objet).
 
@@ -429,6 +445,7 @@ async def list_definitions(
     `asset_source` et `asset_path` ne gardent que celles qui citent un champ de cet asset,
     et disent lesquels (`cited_fields`)."""
     by_asset = bool(asset_source or asset_path)
+    sight = await _sight(conn, user, space_id)
 
     def cited_datasets(d: Definition) -> list[str]:
         return [r.dataset for r in d.datasets if r.domain == dataset_domain]
@@ -436,17 +453,23 @@ async def list_definitions(
     def cited_fields(d: Definition) -> list[str]:
         return [r.field for r in d.fields if (r.source, r.asset) == (asset_source, asset_path)]
 
-    def kept(d: Definition, needle: str) -> bool:
+    def in_domain(d: Definition, names: DomainNames) -> bool:
+        slug = resolve_domain(d.domain, names.labels)
+        return slug == domain if slug is not None else fold(d.domain) == fold(domain)
+
+    def kept(d: Definition, needle: str, names: DomainNames) -> bool:
         return (
             (not needle or d.matches(needle))
-            and (not domain or fold(d.domain) == fold(domain))
+            and (not domain or in_domain(d, names))
             and (not object_ref or object_ref in d.objects)
             and (not dataset_domain or bool(cited_datasets(d)))
             and (not by_asset or bool(cited_fields(d)))
         )
 
-    def item(found: Glossary, d: Definition, computed: Computed) -> dict[str, Any]:
-        out = _summary(found, d, computed)
+    def item(
+        found: Glossary, d: Definition, computed: Computed, names: DomainNames
+    ) -> dict[str, Any]:
+        out = _summary(found, d, computed, names)
         if dataset_domain:
             out["cited_datasets"] = cited_datasets(d)
         if by_asset:
@@ -457,14 +480,23 @@ async def list_definitions(
         found = read_definitions(root)
         needle = fold(q)
         computed = Computed.of(found.definitions)
-        items = [item(found, d, computed) for d in found.definitions if kept(d, needle)]
+        names = _domains(root, sight)
+        items = [
+            item(found, d, computed, names) for d in found.definitions if kept(d, needle, names)
+        ]
         known = set(found.paths.values())
         orphans: list[DefinitionProblem] = [p for p in found.problems if p.path not in known]
-        domains = sorted({d.domain for d in found.definitions if d.domain}, key=fold)
+        # Les domaines de la cartographie au choix, et les valeurs inconnues encore portées.
+        unknown = {
+            d.domain
+            for d in found.definitions
+            if d.domain and resolve_domain(d.domain, names.labels) is None
+        }
         return {
             "definitions": items,
             "problems": [p.payload() for p in orphans],
-            "domains": domains,
+            "domains": names.options(),
+            "unknown_domains": sorted(unknown, key=fold),
             "total": len(found.definitions),
         }
 

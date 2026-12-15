@@ -66,6 +66,12 @@ CLIENT_ACTIF = {
     "owner": "Direction commerciale",
 }
 
+# Les domaines viennent de la cartographie (ticket 16148981) : l'espace de test en a deux.
+DOMAINES: dict[str, str | None] = {
+    "cartographie/domaines/ventes.yaml": "libelle: Ventes\n",
+    "cartographie/domaines/rh.yaml": "libelle: Ressources humaines\n",
+}
+
 
 # --- Format ----------------------------------------------------------------------------------
 
@@ -90,8 +96,11 @@ def test_ecriture_deterministe_et_relue(tmp_path: Path) -> None:
         "synonymes:\n- client en activité\ndomaine: Ventes\n"
     )
     assert parse_definition(text) == (definition, ())
+    _files(tmp_path, {k: v or "" for k, v in DOMAINES.items()})
     save_definition(tmp_path, definition, create=True)
-    assert (tmp_path / "definitions/client-actif.yaml").read_text(encoding="utf-8") == text
+    # Le domaine est rangé par son slug, même donné par son libellé.
+    written = (tmp_path / "definitions/client-actif.yaml").read_text(encoding="utf-8")
+    assert written == text.replace("domaine: Ventes", "domaine: ventes")
 
 
 def test_conflits_de_termes_et_de_synonymes() -> None:
@@ -193,7 +202,9 @@ def test_capacites_et_droit_d_ecrire_un_chemin() -> None:
 
 @pytest.fixture
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
-    return await make_api_space(client, app, tmp_path)
+    made = await make_api_space(client, app, tmp_path)
+    forge_edit(made, DOMAINES)
+    return made
 
 
 def _url(space: ApiSpace, rest: str = "") -> str:
@@ -218,12 +229,15 @@ async def test_creer_puis_publier(app: FastAPI, space: ApiSpace) -> None:
     assert (body["term"], body["synonyms"], body["domain"], body["state"]) == (
         "Client actif",
         ["client en activité"],
-        "Ventes",
+        "ventes",
         "created",
     )
     listed = (await space.client.get(_url(space))).json()
     assert [d["term"] for d in listed["definitions"]] == ["Client actif"]
-    assert listed["domains"] == ["Ventes"]
+    assert listed["domains"] == [
+        {"slug": "rh", "label": "Ressources humaines"},
+        {"slug": "ventes", "label": "Ventes"},
+    ]
     assert (await _draft(space)) == {"definitions/client-actif.yaml": "created"}
     assert forge_read(space, "definitions/client-actif.yaml") is None
     await set_credential(app, space)
@@ -240,7 +254,7 @@ async def test_recherche_et_filtre(space: ApiSpace) -> None:
     """Critère 2 : « activite » trouve « Client actif » par le synonyme, sans accent."""
     await _create(space, CLIENT_ACTIF)
     await _create(
-        space, {"key": "salarie", "term": "Salarié", "text": "Personne employée.", "domain": "RH"}
+        space, {"key": "salarie", "term": "Salarié", "text": "Personne employée.", "domain": "rh"}
     )
     found = (await space.client.get(_url(space), params={"q": "activite"})).json()
     assert [d["key"] for d in found["definitions"]] == ["client-actif"]
@@ -248,7 +262,7 @@ async def test_recherche_et_filtre(space: ApiSpace) -> None:
     assert [d["key"] for d in by_text["definitions"]] == ["salarie"]
     by_domain = (await space.client.get(_url(space), params={"domain": "rh"})).json()
     assert [d["key"] for d in by_domain["definitions"]] == ["salarie"]
-    assert (by_domain["total"], by_domain["domains"]) == (2, ["RH", "Ventes"])
+    assert (by_domain["total"], [d["slug"] for d in by_domain["domains"]]) == (2, ["rh", "ventes"])
 
 
 async def test_unicite_refus_nomme(space: ApiSpace) -> None:
@@ -377,7 +391,16 @@ async def test_droits(app: FastAPI, space: ApiSpace) -> None:
 
 async def test_liste_vide(space: ApiSpace) -> None:
     listed = (await space.client.get(_url(space))).json()
-    assert listed == {"definitions": [], "problems": [], "domains": [], "total": 0}
+    assert listed == {
+        "definitions": [],
+        "problems": [],
+        "domains": [
+            {"slug": "rh", "label": "Ressources humaines"},
+            {"slug": "ventes", "label": "Ventes"},
+        ],
+        "unknown_domains": [],
+        "total": 0,
+    }
 
 
 # --- Liens symboliques du dépôt (ticket 15e80eea) ---------------------------------------------

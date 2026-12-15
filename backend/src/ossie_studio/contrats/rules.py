@@ -12,7 +12,9 @@ contrat dans la partie contrat ».
 - **source présente mais raw disparu** (`contract_version_raw_missing`) : inchangé,
   simple signalement de l'espace Contrats — une recollecte peut le faire revenir ;
 - **contrat reconstruit depuis le code disparu** (ticket a3007ecb) : **erreur**
-  `contract_version_raw_missing`, qui nomme le contrat, la version et le fichier attendu.
+  `contract_version_raw_missing`, qui nomme le contrat, la version et le fichier attendu ;
+- **vue d'une version absente des Réglages** (ticket 9cfc2116) : **erreur**
+  `contract_version_view_unknown`, qui nomme le contrat, la version et la vue.
 
 Raw vit en base (epic « Raw hors du dépôt de travail », ticket fe9b62bd) : la règle ne
 regarde que les manifestes des sources, dans la vue (travail humain, dans Git) ; elle lit
@@ -37,6 +39,7 @@ from pathlib import Path
 
 from ossie_studio.contrats.format import read_contracts, source_exists
 from ossie_studio.contrats.raw import RawContracts, scoped_raw
+from ossie_studio.contrats.views import find_view, read_views
 from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, Level, _digest
 from ossie_studio.sources.code_contracts import is_code_contract
 from ossie_studio.sources.pending import SOURCE_PENDING
@@ -52,10 +55,21 @@ class ContractSourceRule:
         raw = scoped_raw()
         pending = raw.pending if raw is not None else frozenset()
         read = read_contracts(view, raw=None)  # les sources seules : raw n'importe pas ici
+        views = read_views(view)
         for contract in read.contracts:
             rel = read.paths[contract.key]
             digest = _digest(view / rel)
             for version in contract.versions:
+                # Vue retirée des Réglages, ou d'un autre format (ticket 9cfc2116) : erreur
+                # bloquante, comme les autres références rompues ; le message nomme le
+                # contrat et la version.
+                if version.view and find_view(views, contract.format, version.view) is None:
+                    out.append(
+                        Finding("error", rel, self.name, "contract_version_view_unknown",
+                                {"contract": contract.key, "version": version.name,
+                                 "view": version.view},
+                                _fingerprint(digest, f"w:{version.ref}"))
+                    )  # fmt: skip
                 # Seule une version qui déclare une source peut l'avoir perdue : une
                 # version écrite dans Ossie (contrat de fichiers) n'en a jamais eu, et
                 # Gael (15/12/2026) voyait son contrat construit à la main bloqué par
@@ -69,7 +83,7 @@ class ContractSourceRule:
                             Finding("error", rel, self.name, "contract_version_raw_missing",
                                     {"contract": contract.key, "version": version.name,
                                      "source": version.source, "path": version.path},
-                                    _fingerprint(digest, f"c:{version.name}"))
+                                    _fingerprint(digest, f"c:{version.ref}"))
                         )  # fmt: skip
                     continue
                 level, code = _missing(version.source, pending, "contract_version_source_missing")
@@ -77,7 +91,7 @@ class ContractSourceRule:
                     Finding(level, rel, self.name, code,
                             {"contract": contract.key, "version": version.name,
                              "source": version.source},
-                            _fingerprint(digest, f"v:{version.name}"))
+                            _fingerprint(digest, f"v:{version.ref}"))
                 )  # fmt: skip
             for document in contract.documents:
                 if not document.source or source_exists(view, document.source):

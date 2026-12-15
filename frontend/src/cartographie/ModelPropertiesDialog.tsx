@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconButton } from '../components/IconButton'
+import { ModelCulturesField, removedLabels } from './ModelCultures'
+import { cultureName } from '../definitions/DefinitionCultures'
 
 // Les propriétés modifiables d'un modèle ArchiMate : son nom et sa description. Gael
 // (12/12/2026) : « ajoute un bouton en haut à côté de Aide pour éditer les propriétés que l'on
@@ -15,20 +17,31 @@ export interface ModelIdentity {
   description: string
 }
 
+/** Les cultures du modèle (ticket cde9907e), lues dans le composant qui les porte. */
+export interface ModelCulturesInput {
+  initial: string[]
+  /** Le nombre de libellés d'une culture (`countLabels` du composant). */
+  count: (culture: string) => number
+}
+
 export function ModelPropertiesDialog({
   initial,
   readOnly,
   onApply,
   onClose,
+  cultures,
 }: {
   initial: ModelIdentity
   readOnly: boolean
-  onApply: (identity: ModelIdentity) => void
+  /** `codes` : les cultures choisies, absentes si le composant n'en gère pas. */
+  onApply: (identity: ModelIdentity, codes?: string[]) => void
   onClose: () => void
+  cultures?: ModelCulturesInput
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [name, setName] = useState(initial.name)
   const [description, setDescription] = useState(initial.description)
+  const [codes, setCodes] = useState<string[]>(() => cultures?.initial ?? [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -40,7 +53,18 @@ export function ModelPropertiesDialog({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
   const nameMissing = !name.trim()
-  const unchanged = name.trim() === initial.name && description.trim() === initial.description.trim()
+  const sameCodes = JSON.stringify(codes) === JSON.stringify(cultures?.initial ?? [])
+  const unchanged = name.trim() === initial.name && description.trim() === initial.description.trim() && sameCodes
+  const apply = () => {
+    // Ticket cde9907e : retirer une culture qui porte des libellés les supprime ; on le dit,
+    // avec leur nombre, avant. Le composant les retire dès `setCultures`.
+    const gone = cultures ? removedLabels(cultures.initial, codes, cultures.count) : { cultures: [], count: 0 }
+    if (gone.count > 0) {
+      const names = gone.cultures.map((code) => cultureName(code, i18n.language)).join(', ')
+      if (!window.confirm(t('cartoModelCultureRemoveConfirm', { count: gone.count, cultures: names }))) return
+    }
+    onApply({ name: name.trim(), description: description.trim() }, cultures && !sameCodes ? codes : undefined)
+  }
   return (
     <div className="modal-backdrop">
       <div role="dialog" aria-modal="true" aria-label={t('cartoModelPropertiesTitle')} className="panel modal-panel stack">
@@ -74,6 +98,7 @@ export function ModelPropertiesDialog({
             onChange={(e) => setDescription(e.target.value)}
           />
         </div>
+        {cultures ? <ModelCulturesField value={codes} readOnly={readOnly} onChange={setCodes} /> : null}
         {readOnly ? null : <span className="field-hint">{t('cartoModelPropertiesHint')}</span>}
         <div className="row modal-foot">
           {readOnly ? (
@@ -86,7 +111,7 @@ export function ModelPropertiesDialog({
                 type="button"
                 className="btn btn-primary"
                 disabled={nameMissing || unchanged}
-                onClick={() => onApply({ name: name.trim(), description: description.trim() })}
+                onClick={apply}
               >
                 {t('cartoModelPropertiesApply')}
               </button>

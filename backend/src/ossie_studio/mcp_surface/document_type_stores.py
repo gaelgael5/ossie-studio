@@ -25,6 +25,7 @@ from typing import Any
 import yaml
 
 from ossie_studio.cartographie import diagram as carto_diagram
+from ossie_studio.cartographie import model_cultures
 from ossie_studio.cartographie.decision import delete_decision, save_decision
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.key_generation import active_rule
@@ -461,7 +462,20 @@ class CartoModelStore:
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
         slug = location.identity["slug"]
         path = location.path or ""
-        diagram = carto_diagram.parse_diagram(_dump(_mapping(content, "modèle")), path)
+        data = _mapping(content, "modèle")
+        diagram = carto_diagram.parse_diagram(_dump(data), path)
+        model_file = root / carto_diagram.diagram_path(slug)
+        # Ticket cde9907e : un modèle réécrit sans ses cultures (un agent qui ne les connaît
+        # pas, ou qui ne touche qu'aux vues) les garde ; pour les retirer, il écrit
+        # `cultures: []`. Les perdre en silence effacerait toutes les traductions du modèle.
+        if not create and not model_cultures.carried(data) and model_file.is_file():
+            try:
+                stored = carto_diagram.parse_diagram(model_file.read_text(encoding="utf-8"))
+                diagram = model_cultures.with_cultures_of(diagram, stored)
+            except CartographieError:
+                # Repli volontaire : un fichier illisible n'a pas de culture à garder, et
+                # le réécrire est justement ce que l'agent tente de faire.
+                pass
         graphic_file = root / carto_diagram.graphic_path(slug)
         graphic = (
             carto_diagram.parse_graphic(graphic_file.read_text(encoding="utf-8"))

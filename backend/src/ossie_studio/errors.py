@@ -590,6 +590,8 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_domain_taken",
     # Liens d'un domaine (Gael, 07/12/2026) : domaine inconnu, adresse non http(s).
     "contract_domain_not_found",
+    # Suppression d'un domaine où un contrat est encore rangé (Gael, 15/12/2026).
+    "contract_domain_not_empty",
     "contract_domain_link_invalid",
     "contract_document_duplicate",
     "contract_version_already_exposed",
@@ -698,6 +700,11 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_version_content_unreadable",
     "contract_version_frozen",
     "contract_version_not_depositable",
+    # Vues des contrats (ticket 9cfc2116).
+    "contract_version_view_unknown",
+    "contract_view_label_invalid",
+    "contract_view_duplicate",
+    "contract_view_not_found",
     "contract_schema_content_invalid",
     "contract_schema_not_found",
     "contract_schema_version_not_found",
@@ -729,6 +736,8 @@ ERROR_CODES: tuple[str, ...] = (
     "definition_objects_invalid",
     "definition_object_invalid",
     "definition_object_unknown",
+    # Domaine d'une définition : un domaine de la cartographie (ticket 16148981).
+    "definition_domain_unknown",
     # Liens vers les datasets de domaine et les champs d'assets (ticket 68678a0d).
     "definition_datasets_invalid",
     "definition_fields_invalid",

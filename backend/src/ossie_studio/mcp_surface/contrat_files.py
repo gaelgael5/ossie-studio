@@ -212,7 +212,7 @@ def _signaled(root: Path, key: str, name: str, spec: FilesSpec) -> list[dict[str
     contract = read_contract(root, key)
     if contract is None or contract.version(name) is None:
         return []
-    rank = [v.name for v in contract.versions].index(name)
+    rank = [v.ref for v in contract.versions].index(name)
     path = contract_path(contract, MANIFEST_NAME)
     return [
         {"code": p.code, "detail": p.detail, "message": contract_message(p.code, p.detail)}
@@ -234,7 +234,7 @@ async def create_files_contract_version(
 
     def create(root: Path) -> dict[str, Any]:
         contract = create_files_version(root, key, name, now=_now())
-        return {"contract": key, "version": name, "versions": [v.name for v in contract.versions]}
+        return {"contract": key, "version": name, "versions": [v.ref for v in contract.versions]}
 
     return await _write(ctx, args, f"crée la version {name} du contrat {key}", create)
 

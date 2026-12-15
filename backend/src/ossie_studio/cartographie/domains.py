@@ -263,6 +263,19 @@ def read_domains(root: Path) -> Domains:
     return Domains(tuple(ordered), tuple(problems))
 
 
+def domain_labels(root: Path) -> dict[str, str]:
+    """Le libellé de chaque domaine lisible, par slug, sans vérifier ses membres : ce que
+    lit le glossaire, qui range ses définitions dans ces domaines (ticket 16148981)."""
+    labels: dict[str, str] = {}
+    for file in _files(root):
+        try:
+            domain, _problems = parse_domain(file.stem, file.read_text(encoding="utf-8"))
+        except (DomainError, OSError, UnicodeDecodeError):
+            continue  # illisible : signalé par la validation de la cartographie
+        labels[domain.slug] = domain.label
+    return labels
+
+
 def read_domain(root: Path, slug: str) -> Domain | None:
     return next((d for d in read_domains(root).domains if d.slug == slug), None)
 

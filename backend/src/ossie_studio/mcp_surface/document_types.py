@@ -1408,7 +1408,11 @@ DOCUMENT_TYPES = (
             "list of its documents (key, subject, optional version; written here, or a "
             "collected markdown: 'source' + 'chemin'), and its additional schemas ('schemas': "
             "key, name, operation, format, optional recognition text, versions). A deposited "
-            "version may keep the 'url' it was read from ('recupere_le': date). A file is "
+            "version may keep the 'url' it was read from ('recupere_le': date). A version may "
+            "carry a view ('vue': key of a view declared in the Settings for the contract's "
+            "format, e.g. seen behind an API gateway); 'version' + 'vue' is unique, so '1.0' "
+            "and '1.0' with a view coexist, and the version is then designated '1.0@<vue>'. A "
+            "version rewritten without 'vue' keeps its current one. A file is "
             "deposited with the document type 'contrat_version' or deposit_contract (by URL: "
             "deposit_contract_from_url); a document is written with 'contrat_document'; a "
             "schema version with 'contrat_schema_version'."
@@ -1446,7 +1450,11 @@ DOCUMENT_TYPES = (
         label="version de contrat",
         identity=(
             IdentityField("key", "Key of the contract.", f"{_KEY}, e.g. 'CTR-COMMANDES'"),
-            IdentityField("version", "Version name.", "lowercase, digits, dots, hyphens: 'v1'"),
+            IdentityField(
+                "version",
+                "Version name, followed by '@<view>' for a version that has a view.",
+                "lowercase, digits, dots, hyphens: 'v1', '1.0@gateway'",
+            ),
         ),
         standard="contrat",
         syntax="jsonpath",

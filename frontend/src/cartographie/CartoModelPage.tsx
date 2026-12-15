@@ -31,6 +31,8 @@ import type { ModelIdentity } from './ModelPropertiesDialog'
 import { ExposeButton } from '../snapshots/ExposeButton'
 import { cartoModelHydratedQuery } from './diagramQueries'
 import { useRelatedNames } from './relatedNames'
+import type { CultureControls } from './ModelCultures'
+import { ManagedCulturesProvider, managedOrNull, useManagedCultures } from '../definitions/managedCultures'
 
 // Page d'un modèle de la cartographie (on y arrive par « Ouvrir », ticket 5a05c7bb) :
 // le diagramme occupe la page (ticket f5421cc7). Ossie lit le modèle et le passe
@@ -90,6 +92,13 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // ils partent avec le dessin au prochain « Enregistrer » (null : rien en attente).
   const [identity, setIdentity] = useState<ModelIdentity | null>(null)
   const [editingProperties, setEditingProperties] = useState(false)
+  // Les cultures du modèle et la culture affichée, telles que le composant les annonce
+  // (`culture-change`, ticket cde9907e) : il les porte, l'écran ne fait que les montrer.
+  const [cultureView, setCultureView] = useState<{ codes: string[]; shown: string | null }>({ codes: [], shown: null })
+  // Un libellé posé : la grille relit ceux de l'objet dans le composant.
+  const [, setLabelsRead] = useState(0)
+  // Les cultures que « Propriétés » propose : les cultures gérées (Réglages), sinon toutes.
+  const managedCultures = useManagedCultures(spaceId, branchId)
   const [selection, setSelection] = useState<DiagramSelection | null>(null)
   // Un générique sélectionné se relit dans le dessin à chaque modification (son nom change
   // sur le dessin, ticket 4a43e2d2) : ce compteur fait redessiner sa fiche.
@@ -366,6 +375,17 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     archimate: (name) => catalog.data?.types.find((a) => a.name === name)?.label ?? name,
     objectName: (key) => names.get(key) ?? key,
   })
+  const cultureControls: CultureControls = {
+    codes: cultureView.codes,
+    shown: cultureView.shown,
+    canEdit: canWrite,
+    setShown: (culture) => element.current?.setDisplayedCulture?.(culture),
+    labelsOf: (key) => element.current?.getLabels?.(key) ?? {},
+    setLabel: (culture, key, text) => {
+      element.current?.setLabel?.(culture, key, text)
+      setLabelsRead((n) => n + 1)
+    },
+  }
   const hydratedKeys = hydrated.data as { elements?: unknown[]; relationships?: unknown[] } | undefined
   const summary = {
     name: data?.name ?? slug,
@@ -440,17 +460,27 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         </div>
       </div>
       {editingProperties && data ? (
-        <ModelPropertiesDialog
-          initial={{ name: shownName, description: shownDescription }}
-          readOnly={!canWrite}
-          onApply={(next) => {
-            // Revenu aux valeurs enregistrées : plus rien en attente pour « Enregistrer ».
-            const same = next.name === data.name && next.description === (data.description ?? '').trim()
-            setIdentity(same ? null : next)
-            setEditingProperties(false)
-          }}
-          onClose={() => setEditingProperties(false)}
-        />
+        <ManagedCulturesProvider value={managedOrNull(managedCultures.data?.cultures)}>
+          <ModelPropertiesDialog
+            initial={{ name: shownName, description: shownDescription }}
+            readOnly={!canWrite}
+            cultures={
+              element.current?.countLabels
+                ? { initial: cultureView.codes, count: (culture) => element.current?.countLabels?.(culture) ?? 0 }
+                : undefined
+            }
+            onApply={(next, codes) => {
+              // Revenu aux valeurs enregistrées : plus rien en attente pour « Enregistrer ».
+              const same = next.name === data.name && next.description === (data.description ?? '').trim()
+              setIdentity(same ? null : next)
+              // Les cultures vont au composant, qui les garde dans le modèle et signale la
+              // modification (`changed`) : elles partent avec « Enregistrer ».
+              if (codes) element.current?.setCultures?.(codes)
+              setEditingProperties(false)
+            }}
+            onClose={() => setEditingProperties(false)}
+          />
+        </ManagedCulturesProvider>
       ) : null}
       {exporting ? (
         <DiagramExportDialog
@@ -517,6 +547,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               }}
               onReady={(ready) => {
                 element.current = ready
+                setCultureView({ codes: ready.getCultures?.() ?? [], shown: ready.getDisplayedCulture?.() ?? null })
                 const wanted = viewToRestore.current
                 viewToRestore.current = undefined
                 // Repli volontaire : une vue disparue du modèle relu (supprimée entre-temps)
@@ -539,6 +570,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 copiedRefs.clear()
                 for (const [key, ref] of refs.current) copiedRefs.set(key, ref)
               }}
+              onCultureChange={(change) => setCultureView({ codes: change.cultures, shown: change.culture_affichee })}
               onSelection={(next) => {
                 setSelection(next)
                 // Rien de sélectionné : le modèle, compté tel qu'il est dessiné.
@@ -565,6 +597,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 generic={generic}
                 onAttach={(nodeId) => void element.current?.attachGeneric?.(nodeId)}
                 onAssociate={(connectionId) => void element.current?.associateLink?.(connectionId)}
+                cultures={cultureControls}
               />
             </aside>
           }

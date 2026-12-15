@@ -196,7 +196,7 @@ def version_files(root: Path, contract: Contract, version: ContractVersion) -> d
     if not version.written:
         return {}
     try:
-        spec = read_version_spec(root, contract, version.name)
+        spec = read_version_spec(root, contract, version.ref)
     except ContractError:
         return {}
     return {f.key: f.name for f in spec.files}

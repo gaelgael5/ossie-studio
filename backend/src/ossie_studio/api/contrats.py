@@ -23,7 +23,7 @@ from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.cartographie import cartographie_target
@@ -32,6 +32,7 @@ from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.contrats.domains import (
+    delete_empty_domain,
     domain_label,
     ensure_domain_file,
     list_domains,
@@ -61,7 +62,7 @@ from ossie_studio.contrats.format import (
     exposed_version,
     exposures,
     is_valid_document_key,
-    is_valid_version_name,
+    is_valid_version_ref,
     manifest_path,
     move_contract,
     next_version_name,
@@ -73,11 +74,13 @@ from ossie_studio.contrats.format import (
     received_format,
     remove_document,
     remove_version,
+    require_view,
     save_contract,
     save_document_text,
     suggest_exposed_name,
     utc_now,
     version_content_path,
+    version_label,
 )
 from ossie_studio.contrats.operations import (
     ContractIndex,
@@ -96,6 +99,7 @@ from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
 from ossie_studio.contrats.schemas import flow_payload, schemas_payload
 from ossie_studio.contrats.tags import inherited_tags, resolve_tags, tags_payload, vocabulary
 from ossie_studio.contrats.url_fetch import masked_url
+from ossie_studio.contrats.views import ContractView, find_view, read_views
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
@@ -125,6 +129,7 @@ _STATUS = {
     "contract_document_duplicate": 409,
     "contract_domain_taken": 409,
     "contract_domain_not_found": 404,
+    "contract_domain_not_empty": 409,
     "contract_domain_link_invalid": 422,
     "contract_version_taken": 409,
     "contract_version_already_exposed": 409,
@@ -132,6 +137,9 @@ _STATUS = {
     "forbidden": 403,
     "contract_version_frozen": 409,
     "contract_files_item_not_found": 404,
+    # Vues des contrats (ticket 9cfc2116).
+    "contract_view_not_found": 404,
+    "contract_view_duplicate": 409,
 }
 
 
@@ -210,6 +218,8 @@ class ExposeBody(BaseModel):
     # Domaine du contrat créé du même coup (`create`), obligatoire alors ; ignoré sinon.
     domain: str = ""
     name: str = ""
+    # La vue de la version (ticket 9cfc2116), clé d'une vue du format ; vide : aucune.
+    view: str = ""
 
 
 class DocumentUpdateBody(BaseModel):
@@ -290,12 +300,24 @@ async def _states(conn: ConnDep, workdir: DraftWorkdirDep, branch_id: uuid.UUID)
 
 
 def _version_payload(
-    root: Path, raw: RawContracts, contract: Contract, rank: int, problems: list[Problem]
+    root: Path,
+    raw: RawContracts,
+    contract: Contract,
+    rank: int,
+    problems: list[Problem],
+    views: tuple[ContractView, ...] = (),
 ) -> dict[str, Any]:
     version = contract.versions[rank]
     own = [p.payload() for p in problems if p.field == f"versions[{rank}]"]
+    found = find_view(views, contract.format, version.view) if version.view else None
     return {
-        "name": version.name,
+        # La référence (ticket 9cfc2116) : ce qui désigne la version dans les adresses de
+        # l'API ; le nom seul pour une version sans vue, comme avant.
+        "name": version.ref,
+        "version": version.name,
+        "view": version.view,
+        # Vue retirée des Réglages : sa clé, la version la signale en problème.
+        "view_label": found.label if found is not None else version.view,
         # Contrat de fichiers (ticket dd1813f8) : une version écrite dans Ossie.
         "origin": "written" if version.written else "deposited" if version.deposited else "raw",
         "file": version.file,
@@ -364,7 +386,7 @@ def _summary(
         "versions_signaled": sum(1 for v in versions if v["problems"]),
         # La dernière version, sur la vignette (Gael, 08/12/2026) : la dernière ajoutée au
         # manifeste, dépôt, raw ou URL confondus.
-        "latest_version": contract.versions[-1].name if contract.versions else None,
+        "latest_version": version_label(contract.versions[-1]) if contract.versions else None,
         "documents": len(contract.documents),
         "tags": list(contract.tags),
         # Propriétaire (ticket 1ec36a9e), « type/CLÉ » : l'écran le nomme et signale un
@@ -381,6 +403,7 @@ def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
     operations, unreadable = contract_reading(root, raw, contract)
     problems += _unreadable_problems(contract, problems, unreadable)
     flows = [u for u in _flows(root, raw) if u.contract == contract.key]
+    views = read_views(root)
     return {
         **_summary(root, raw, contract, problems),
         # Relation Flux → contrats (ticket 38b57b11) : les opérations du contrat, toutes
@@ -396,9 +419,11 @@ def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
         "tags": tags_payload(root, contract),
         "tag_vocabulary": vocabulary(root),
         "versions": [
-            _version_payload(root, raw, contract, i, problems)
+            _version_payload(root, raw, contract, i, problems, views)
             for i in range(len(contract.versions))
         ],
+        # Les vues du format du contrat (ticket 9cfc2116), proposées par l'édition.
+        "views": [v.payload() for v in views if v.format == contract.format],
         "document_list": [
             _document_payload(root, raw, contract, i, problems)
             for i in range(len(contract.documents))
@@ -618,6 +643,36 @@ async def read_exposures(
     )
 
 
+@router.get("/proprietaire")
+async def list_owned_contracts(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    ref: str = Query(max_length=300),
+) -> dict[str, object]:
+    """Les contrats dont l'objet `ref` (« type/CLÉ ») est le propriétaire (ticket 1ec36a9e) :
+    l'onglet « Références » de la fiche de l'objet les liste (Gael, 15/12/2026). Triés par
+    nom ; un contrat illisible n'y paraît pas."""
+
+    def read(root: Path, raw: RawContracts) -> list[dict[str, object]]:
+        owned = [c for c in read_contracts(root, raw).contracts if c.owner and c.owner == ref]
+        return [
+            {
+                "key": c.key,
+                "name": c.name,
+                "format": c.format,
+                "domain": c.domain,
+                "domain_label": domain_label(root, c.domain),
+            }
+            for c in sorted(owned, key=lambda c: (c.name.casefold(), c.key))
+        ]
+
+    return {"contracts": await _read(conn, crypto, workdir, space_id, branch_id, user, read)}
+
+
 @router.get("/exposer/nom-propose")
 async def suggest_exposed_version_name(
     conn: ConnDep,
@@ -629,16 +684,22 @@ async def suggest_exposed_version_name(
     source: str,
     path: str,
     key: str = "",
+    view: str = "",
 ) -> dict[str, object]:
     """Le nom de version proposé pour exposer un contrat collecté, dans le contrat
-    `key` (ou un contrat à créer) : la règle du dépôt."""
+    `key` (ou un contrat à créer) avec la vue `view` : la règle du dépôt. Rend aussi les
+    vues du format, que la fenêtre propose."""
 
     def read(root: Path, raw: RawContracts) -> dict[str, object]:
         fmt = raw_contract_format(root, raw, source, path)
         if fmt is None:
             raise _error(ContractError("contract_version_raw_missing", path))
         contract = _require(root, key) if key else Contract(key="", name="", format=fmt)
-        return {"name": suggest_exposed_name(root, raw, contract, source, path), "format": fmt}
+        return {
+            "name": suggest_exposed_name(root, raw, contract, source, path, view),
+            "format": fmt,
+            "views": [v.payload() for v in read_views(root) if v.format == fmt],
+        }
 
     return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
 
@@ -670,12 +731,15 @@ async def expose_contract_version(
             created = Contract(
                 key=key, name=body.name.strip(), format=fmt, domain=_domain(body.domain)
             )
+            require_view(root, created, body.view.strip())
             problems = save_contract(root, created, create=True)
             if problems:
                 raise _problems_error(problems)
             ensure_domain_file(root, created.domain, body.domain)
         contract = _require(root, key)
-        expose_version(root, raw, contract, body.version.strip(), body.source, body.path)
+        expose_version(
+            root, raw, contract, body.version.strip(), body.source, body.path, body.view.strip()
+        )
 
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,
@@ -763,6 +827,30 @@ async def save_domain_links_route(
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     return {"domain": saved.payload(), "revision": revision}
+
+
+@router.delete("/domaines/{slug}", status_code=204)
+async def delete_domain_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+) -> None:
+    """Supprime un domaine vide (Gael, 15/12/2026) : son fichier `contrats/<domaine>.yaml`.
+    Refusé (409) tant qu'un contrat y est rangé."""
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        await target.write(
+            f"supprime le domaine de contrats {slug}",
+            lambda root: delete_empty_domain(root, slug),
+        )
+    except ContractError as exc:
+        raise _error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
 
 
 @router.get("/{key}")
@@ -1101,7 +1189,7 @@ async def _version_content(
 
     def read(root: Path, raw: RawContracts) -> tuple[Contract, RawContracts, str, bytes | None]:
         contract = _require(root, key)
-        version = contract.version(name) if is_valid_version_name(name) else None
+        version = contract.version(name) if is_valid_version_ref(name) else None
         if version is None:
             raise _error(ContractError("contract_version_not_found", name))
         rel = version_content_path(root, raw, contract, version)

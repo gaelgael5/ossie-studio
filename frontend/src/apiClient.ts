@@ -4419,7 +4419,14 @@ export interface DefinitionSummary {
   key: string
   term: string
   synonyms: string[]
+  /** La valeur du fichier : le slug d'un domaine de la cartographie, ou une valeur écrite
+   *  avant le ticket 16148981 (gardée, absente de la cartographie). */
   domain: string
+  /** Le domaine de la cartographie désigné (null : vide ou absent de la cartographie). */
+  domain_slug: string | null
+  /** Ce qui s'affiche : le libellé du domaine (son slug sans `cartographie:read`), sinon
+   *  la valeur du fichier. */
+  domain_label: string
   owner: string
   /** Début du texte de la définition, sans la syntaxe Markdown. */
   excerpt: string
@@ -4629,8 +4636,18 @@ export interface DefinitionList {
   definitions: DefinitionSummary[]
   /** Problèmes des fichiers qui ne se lisent pas comme une définition. */
   problems: DefinitionProblem[]
-  domains: string[]
+  /** Les domaines de la cartographie au choix (ticket 16148981), triés par libellé. */
+  domains: DefinitionDomainOption[]
+  /** Les valeurs de domaine encore portées par des définitions mais absentes de la
+   *  cartographie. */
+  unknown_domains: string[]
   total: number
+}
+
+/** Un domaine de la cartographie proposé pour une définition (ticket 16148981). */
+export interface DefinitionDomainOption {
+  slug: string
+  label: string
 }
 
 // Espace Documentation (epic « Documentation » 7609b4d5, ticket ecd59686) : les documents
@@ -4941,6 +4958,15 @@ export interface ContratSummary {
   owner?: string | null
 }
 
+/** Un contrat dont un objet de la cartographie est le propriétaire (15/12/2026). */
+export interface ContratOwned {
+  key: string
+  name: string
+  format: ContratFormat
+  domain: string
+  domain_label: string
+}
+
 /** Tag gouverné posé sur un contrat ; `known` faux s'il a quitté le vocabulaire. */
 export interface ContratTag {
   tag: string
@@ -4971,7 +4997,14 @@ export interface ContratFlowUse {
 }
 
 export interface ContratVersionItem {
+  /** La référence de la version (ticket 9cfc2116) : son nom, suivi de « @<vue> » quand elle
+   * a une vue. C'est elle qui désigne la version dans les adresses de l'API. */
   name: string
+  /** Le nom de la version seul, et sa vue (clé, libellé ; vides sans vue). Absents d'une
+   * réponse d'avant les vues. */
+  version?: string
+  view?: string
+  view_label?: string
   /** written : version d'un contrat de fichiers, écrite dans Ossie (ticket dd1813f8). */
   origin: 'deposited' | 'raw' | 'written'
   file: string
@@ -5045,7 +5078,21 @@ export interface ContratDocumentItem {
   problems: ContratProblem[]
 }
 
+/** Une vue des contrats (ticket 9cfc2116) : déclarée dans les Réglages pour un format. */
+export interface ContractView {
+  key: string
+  label: string
+  format: ContratFormat
+}
+
+/** Une vue dans la section des Réglages, avec les versions qui la portent. */
+export interface ContractViewEntry extends ContractView {
+  uses: { contract_key: string; contract_name: string; version: string }[]
+}
+
 export interface ContratDetail extends Omit<ContratSummary, 'tags'> {
+  /** Les vues du format du contrat, proposées par l'édition d'une version (ticket 9cfc2116). */
+  views?: ContractView[]
   tags: ContratTag[]
   tag_vocabulary: string[]
   versions: ContratVersionItem[]
@@ -8003,9 +8050,42 @@ export const api = {
     apiFetch<{ exposures: ContratExposure[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/expositions?source=${encodeURIComponent(source)}`,
     ),
-  suggestExposedVersionName: (spaceId: string, branchId: string, key: string, source: string, path: string) =>
-    apiFetch<{ name: string; format: ContratFormat }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer/nom-propose?${new URLSearchParams({ key, source, path })}`,
+  suggestExposedVersionName: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    source: string,
+    path: string,
+    view = '',
+  ) =>
+    apiFetch<{ name: string; format: ContratFormat; views?: ContractView[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer/nom-propose?${new URLSearchParams({ key, source, path, view })}`,
+    ),
+  // Vues des contrats (ticket 9cfc2116) : la section des Réglages, réservée aux administrateurs.
+  listContractViews: (spaceId: string, branchId: string) =>
+    apiFetch<{ views: ContractViewEntry[]; state: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats-vues`,
+    ),
+  createContractView: (spaceId: string, branchId: string, format: ContratFormat, label: string) =>
+    apiFetch<{ views: ContractViewEntry[]; state: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats-vues`,
+      { method: 'POST', body: JSON.stringify({ format, label }) },
+    ),
+  renameContractView: (spaceId: string, branchId: string, format: ContratFormat, key: string, label: string) =>
+    apiFetch<{ views: ContractViewEntry[]; state: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats-vues/${encodeURIComponent(format)}/${encodeURIComponent(key)}`,
+      { method: 'PATCH', body: JSON.stringify({ label }) },
+    ),
+  removeContractView: (spaceId: string, branchId: string, format: ContratFormat, key: string) =>
+    apiFetch<{ views: ContractViewEntry[]; state: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats-vues/${encodeURIComponent(format)}/${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+    ),
+  /** Change la vue d'une version (`name` : sa référence), ou la retire (`view` vide). */
+  setContratVersionView: (spaceId: string, branchId: string, key: string, name: string, view: string) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/vue`,
+      { method: 'PUT', body: JSON.stringify({ view }) },
     ),
   exposeContratVersion: (
     spaceId: string,
@@ -8019,6 +8099,8 @@ export const api = {
       path: string
       /** Domaine du contrat créé du même coup (`create`), obligatoire alors. */
       domain?: string
+      /** La vue de la version (ticket 9cfc2116) ; absente ou vide : aucune. */
+      view?: string
     },
   ) =>
     apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer`, {
@@ -8075,6 +8157,16 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/domaines/${encodeURIComponent(slug)}/liens`,
       { method: 'PUT', body: JSON.stringify({ links }) },
     ),
+  /** Les contrats dont l'objet `ref` (« type/CLÉ ») est le propriétaire (15/12/2026). */
+  listContratsOwnedBy: (spaceId: string, branchId: string, ref: string) =>
+    apiFetch<{ contracts: ContratOwned[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/proprietaire?ref=${encodeURIComponent(ref)}`,
+    ),
+  /** Supprime un domaine vide (15/12/2026) et ses liens ; refusé tant qu'un contrat y est rangé. */
+  deleteContratDomain: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/domaines/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    }),
   /** Range le contrat dans un autre domaine (07/12/2026) : ses fichiers sont renommés. */
   moveContrat: (spaceId: string, branchId: string, key: string, domain: string) =>
     apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/domaine`, {

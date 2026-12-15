@@ -45,7 +45,7 @@ from ossie_studio.contrats.format import (
     domain_slug,
     find_manifest,
     is_valid_document_key,
-    is_valid_version_name,
+    is_valid_version_ref,
     load_contracts,
     manifest_path,
     move_contract,
@@ -57,6 +57,7 @@ from ossie_studio.contrats.format import (
     read_contract,
     remove_document,
     remove_version,
+    require_view,
     save_contract,
     save_document_text,
     source_exists,
@@ -279,6 +280,10 @@ _MESSAGES = {
         "Clé permise absente du catalogue de la colonne (`plusieurs.cles`) : {d}."
     ),
     "contract_files_item_not_found": "Élément introuvable : {d}.",
+    "contract_version_view_unknown": (
+        "Vue inconnue pour ce format : « {d} ». Une vue se déclare dans les Réglages "
+        "(section « Vues des contrats ») ; « vue » porte sa clé."
+    ),
 }
 
 
@@ -305,8 +310,11 @@ def locate_contrat(root: Path | None, identity: Mapping[str, Any]) -> Location:
 def locate_version(root: Path | None, identity: Mapping[str, Any]) -> Location:
     key = _key("contrat_version", identity)
     name = identity.get("version")
-    if not isinstance(name, str) or not is_valid_version_name(name):
-        raise _bad("contrat_version", "version", name, "un nom de version (ex. « v1 »)")
+    if not isinstance(name, str) or not is_valid_version_ref(name):
+        raise _bad(
+            "contrat_version", "version", name,
+            "un nom de version (ex. « v1 »), suivi de « @<vue> » pour une version qui a une vue",
+        )  # fmt: skip
     path = None
     contract = read_contract(root, key) if root is not None else None
     version = contract.version(name) if contract is not None else None
@@ -426,6 +434,9 @@ class ContratStore:
         except ContractError as exc:
             raise _refusal(exc) from None
         contract = self._placed(root, contract, label, create=create)
+        if not create:
+            contract = _kept_views(contract, read_contract(root, contract.key))
+        _check_new_views(root, contract, None if create else read_contract(root, contract.key))
         if contract.key != location.identity["key"]:
             raise DocumentError(
                 "write_identity_mismatch",
@@ -483,6 +494,40 @@ class ContratStore:
             raise _refusal(exc, "key") from None
 
 
+def _kept_views(contract: Contract, before: Contract | None) -> Contract:
+    """Les versions réécrites sans `vue` gardent celle qu'elles avaient (ticket 9cfc2116 :
+    les outils « gardent celle en place quand un appel ne la transmet pas ») : un agent qui
+    relit puis réécrit un manifeste d'avant les vues ne les efface pas. Une version sans vue
+    de ce nom existait déjà, ou plusieurs vues pour ce nom : rien à deviner, l'entrée reste
+    sans vue."""
+    if before is None:
+        return contract
+    given = {v.ref for v in contract.versions}
+    versions = []
+    for version in contract.versions:
+        if not version.view and version.name not in {b.ref for b in before.versions}:
+            same = [b for b in before.versions if b.name == version.name and b.ref not in given]
+            if len(same) == 1:
+                version = replace(version, view=same[0].view)
+                given.add(version.ref)
+        versions.append(version)
+    return replace(contract, versions=tuple(versions))
+
+
+def _check_new_views(root: Path, contract: Contract, before: Contract | None) -> None:
+    """Une vue **posée** par l'appel doit être déclarée pour le format, comme à l'écran ;
+    une vue déjà en place et retirée depuis des Réglages reste seulement signalée (la
+    publication la bloque)."""
+    for rank, version in enumerate(contract.versions):
+        known = before is not None and before.version(version.ref) is not None
+        if not version.view or known:
+            continue
+        try:
+            require_view(root, contract, version.view)
+        except ContractError as exc:
+            raise _refusal(exc, f"$.versions[{rank}].vue") from None
+
+
 def _check_new_schemas(
     root: Path, raw: RawContracts | None, contract: Contract, before: Contract | None
 ) -> None:
@@ -510,7 +555,7 @@ def _check_new_raw_targets(
     if raw is None:
         return
     for rank, version in enumerate(contract.versions):
-        known = before is not None and before.version(version.name) == version
+        known = before is not None and before.version(version.ref) == version
         if version.deposited or known or not (version.source and version.path):
             continue
         found = raw_contract_format(root, raw, version.source, version.path)
@@ -738,7 +783,7 @@ def _contrats(provider: _Contrats, query: ListQuery) -> list[Item]:
         summary = {
             "domaine": contract.domain,
             "format": contract.format,
-            "versions": [v.name for v in contract.versions],
+            "versions": [v.ref for v in contract.versions],
             "documents": [d.key for d in contract.documents],
             "schemas": [s.key for s in contract.schemas],
         }
@@ -779,10 +824,13 @@ def contrat_versions(root: Path, query: ListQuery) -> list[Item]:
                 # identifiant ni jeton (décision de Gael, ticket 3ca21178 : masquée comme
                 # à l'écran ; le manifeste lu par `read_document` reste celui de Git).
                 summary.update(url=masked_url(version.url), recupere_le=version.fetched_at)
+            if version.view:
+                # La vue de la version (ticket 9cfc2116) ; l'identité porte sa référence.
+                summary["vue"] = version.view
             out.append(
                 Item(
-                    {"key": key, "version": version.name},
-                    f"{key} {version.name}",
+                    {"key": key, "version": version.ref},
+                    f"{key} {version.ref}",
                     path,
                     summary,
                     version=_raw_version(path) if path else None,

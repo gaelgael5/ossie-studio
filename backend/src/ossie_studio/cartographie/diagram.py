@@ -61,6 +61,7 @@ import urban_archimate
 import yaml
 from jsonschema import Draft202012Validator
 
+from ossie_studio.cartographie import model_cultures
 from ossie_studio.cartographie.catalog import ArchimateType, Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import (
@@ -405,6 +406,10 @@ class Diagram:
     elements: list[str] = field(default_factory=list)
     relationships: list[str] = field(default_factory=list)
     views: list[View] = field(default_factory=list)
+    # Les cultures du modèle et leurs libellés (ticket cde9907e, `model_cultures`).
+    cultures: list[str] = field(default_factory=list)
+    shown_culture: str = ""
+    culture_labels: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {"id": self.id}
@@ -423,7 +428,7 @@ class Diagram:
                 doc[key] = list(values)
         if self.views:
             doc["vues"] = [view.document() for view in self.views]
-        return doc
+        return doc | model_cultures.document(self)
 
     def generics(self) -> tuple[int, int]:
         """Le nombre d'éléments génériques et de liens dessinés seulement de ses vues
@@ -443,6 +448,7 @@ def parse_diagram(text: str, path: str = "") -> Diagram:
 
 def diagram_from(data: dict[str, Any]) -> Diagram:
     """Le modèle d'un document déjà contrôlé (forme du contrat)."""
+    cultures, shown, labels = model_cultures.parse(data)
     return Diagram(
         id=data["id"],
         rules=data["regles"],
@@ -471,6 +477,9 @@ def diagram_from(data: dict[str, Any]) -> Diagram:
             )
             for v in data.get("vues") or []
         ],
+        cultures=cultures,
+        shown_culture=shown,
+        culture_labels=labels,
     )
 
 
@@ -1087,6 +1096,8 @@ def save_diagram(
     for other in list_diagrams(root):
         if other != slug and _diagram_id(root, other) == diagram.id:
             raise CartographieError("model_id_taken", status=409, id=diagram.id, slug=other)
+    # Ticket cde9907e : aucun libellé orphelin n'est écrit, quel que soit l'appelant.
+    diagram = model_cultures.cleaned(diagram)
     problems = _shape("model", path, diagram.document())
     problems += _shape("graphic", diagram.graphic, graphic.document())
     missing_rules = not (root / diagram.rules).is_file()
@@ -1878,8 +1889,11 @@ def hydrate(read: DiagramRead, space: Cartographie, cat: Catalog | None = None) 
         {"chemin": doc, "data": model_document(space, obj)} for doc, obj in objects
     ] + replacements
     shown = prune_vanished(diagram, [v for v in gone if v.key in undrawn]) if undrawn else diagram
-    stored = shown.document()
-    for key in ("elements", "relationships", "vues"):
+    # Les cultures passent telles quelles : le composant (0.13.0) dessine lui-même la culture
+    # affichée et marque ce qui n'est pas traduit (ticket cde9907e). Écarté : renommer les
+    # objets ici, ce qui ferait prendre une traduction pour le nom d'origine.
+    stored = model_cultures.cleaned(shown).document()
+    for key in ("elements", "relationships", "vues", *model_cultures.KEYS):
         if key in stored:
             out[key] = stored[key]
     if gone:

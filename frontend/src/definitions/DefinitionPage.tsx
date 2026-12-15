@@ -35,6 +35,7 @@ import {
 } from './DefinitionCultures'
 import type { CultureDraft } from './DefinitionCultures'
 import { DefinitionDataEditor, DefinitionDataReading } from './DefinitionData'
+import { DefinitionDomainSelect } from './DefinitionDomainSelect'
 import { DefinitionTermCultureEditor, DefinitionTermCultureReading } from './DefinitionTermCulture'
 import { DefinitionObjectsEditor, DefinitionObjectsReading } from './DefinitionObjects'
 import { DefinitionUsagesSection } from './DefinitionUsages'
@@ -148,7 +149,10 @@ function DefinitionSheet({
   // Remonte l'éditeur (texte initial relu) quand on annule une modification.
   const [editorRound, setEditorRound] = useState(0)
   const [synonyms, setSynonyms] = useState<string[]>(detail?.synonyms ?? [])
-  const [domain, setDomain] = useState(detail?.domain ?? '')
+  // Le domaine est un domaine de la cartographie (ticket 16148981) : son slug, ou la valeur
+  // du fichier quand elle n'en désigne aucun (écrite avant, gardée telle quelle).
+  const savedDomain = detail ? (detail.domain_slug ?? detail.domain) : ''
+  const [domain, setDomain] = useState(savedDomain)
   const [owner, setOwner] = useState(detail?.owner ?? '')
   // Objets de la cartographie concernés (ticket 8b25f7c6).
   const [objects, setObjects] = useState<DefinitionObjectLink[]>(detail?.objects ?? [])
@@ -174,7 +178,7 @@ function DefinitionSheet({
   const modelDocument = useDefinitionModel(spaceId, branchId).data?.document
   const withModel = Object.keys((modelDocument?.properties as Record<string, unknown> | undefined) ?? {}).length > 0
   const [confirmDelete, setConfirmDelete] = useState(false)
-  // Les domaines déjà utilisés, proposés à la saisie.
+  // Les domaines de la cartographie, proposés au choix.
   const list = useQuery({
     queryKey: [DEFINITIONS_QUERY, spaceId, branchId, '', ''],
     queryFn: () => api.listDefinitions(spaceId, branchId),
@@ -228,7 +232,7 @@ function DefinitionSheet({
       example.trim() !== (detail.example ?? '') ||
       synonyms.join('\n') !== detail.synonyms.join('\n') ||
       culturesKey(ownSynonymCultures) !== culturesKey(detail.synonym_cultures ?? {}) ||
-      domain !== detail.domain ||
+      domain !== savedDomain ||
       owner !== detail.owner ||
       refs.join('\n') !== detail.objects.map((o) => o.ref).join('\n') ||
       dataKey(datasets, dataFields) !== dataKey(detail.datasets, detail.fields) ||
@@ -284,7 +288,7 @@ function DefinitionSheet({
     setExample(detail.example ?? '')
     setSynonyms(detail.synonyms)
     setSynonymCultures(detail.synonym_cultures ?? {})
-    setDomain(detail.domain)
+    setDomain(savedDomain)
     setOwner(detail.owner)
     setObjects(detail.objects)
     setDatasets(detail.datasets)
@@ -323,7 +327,7 @@ function DefinitionSheet({
           <h1 className="page-title">{title}</h1>
           <div className="carto-type-head">
             {!isNew ? <span className="pill carto-key">{detail.key}</span> : null}
-            {!isNew && detail.domain ? <span className="carto-layer-chip">{detail.domain}</span> : null}
+            {!isNew && detail.domain ? <span className="carto-layer-chip">{detail.domain_label}</span> : null}
             {detail?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
             {detail?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
           </div>
@@ -396,6 +400,8 @@ function DefinitionSheet({
               labelText={t('definitionTerm')}
               slugText={t('definitionKey')}
               slugLocked={!isNew}
+              // La clé d'une définition existante est déjà sous le titre : pas répétée.
+              slugHidden={!isNew}
             />
             <div className="field">
               <span className="field-label">
@@ -448,23 +454,29 @@ function DefinitionSheet({
               onPluralsEnabled={setPluralsEnabled}
               detected={detected}
             />
+            {/* Les propriétés du modèle, juste avant le domaine (Gael, 15/12/2026). */}
+            <DefinitionAddedProperties
+              spaceId={spaceId}
+              branchId={branchId}
+              values={added}
+              saved={savedAdded}
+              onChange={setAdded}
+              embedded
+            />
             <div className="form-grid">
               <div className="field">
                 <label className="field-label" htmlFor="definition-domain">
                   {t('definitionDomain')}
                 </label>
-                <input
-                  id="definition-domain"
-                  className="input"
-                  list="definition-domains"
+                <DefinitionDomainSelect
                   value={domain}
-                  onChange={(e) => setDomain(e.target.value)}
+                  onChange={setDomain}
+                  options={
+                    list.data?.domains ??
+                    (detail?.domain_slug ? [{ slug: detail.domain_slug, label: detail.domain_label }] : [])
+                  }
+                  unknown={detail && !detail.domain_slug ? detail.domain : ''}
                 />
-                <datalist id="definition-domains">
-                  {(list.data?.domains ?? []).map((d) => (
-                    <option key={d} value={d} />
-                  ))}
-                </datalist>
                 <span className="field-hint">{t('definitionDomainHint')}</span>
               </div>
               <div className="field">
@@ -486,7 +498,6 @@ function DefinitionSheet({
             />
           </section>
           <DefinitionCulturesEditor value={cultures} onChange={setCultures} focusId={focusCulture} termCulture={culture} />
-          <DefinitionAddedProperties spaceId={spaceId} branchId={branchId} values={added} saved={savedAdded} onChange={setAdded} />
         </>
       ) : (
         <DefinitionReading spaceId={spaceId} branchId={branchId} detail={detail!} />
@@ -512,6 +523,13 @@ function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; bra
         ) : null}
       </section>
       <DefinitionCulturesReading cultures={detail.cultures ?? []} />
+      {/* Les propriétés du modèle avant les synonymes et le domaine, comme en édition. */}
+      <DefinitionAddedProperties
+        spaceId={spaceId}
+        branchId={branchId}
+        values={detail.added_properties ?? {}}
+        saved={detail.added_properties ?? {}}
+      />
       <section className="panel carto-section" aria-label={t('definitionDetails')}>
         <h2 className="carto-detail-title">{t('definitionDetails')}</h2>
         <dl className="ref-import-run-facts">
@@ -532,7 +550,16 @@ function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; bra
           </dd>
           <DefinitionTermCultureReading detail={detail} />
           <dt>{t('definitionDomain')}</dt>
-          <dd>{detail.domain || <span className="muted">—</span>}</dd>
+          <dd>
+            {detail.domain ? (
+              <>
+                {detail.domain_label}
+                {!detail.domain_slug ? <span className="muted small"> ({t('definitionDomainAbsent')})</span> : null}
+              </>
+            ) : (
+              <span className="muted">—</span>
+            )}
+          </dd>
           <dt>{t('definitionOwner')}</dt>
           <dd>{detail.owner || <span className="muted">—</span>}</dd>
         </dl>
@@ -542,12 +569,6 @@ function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; bra
       <DefinitionUsagesSection spaceId={spaceId} branchId={branchId} definitionKey={detail.key} />
       <DefinitionDataReading datasets={detail.datasets} fields={detail.fields} />
       <DefinitionPropertiesReading properties={detail.properties ?? []} />
-      <DefinitionAddedProperties
-        spaceId={spaceId}
-        branchId={branchId}
-        values={detail.added_properties ?? {}}
-        saved={detail.added_properties ?? {}}
-      />
     </>
   )
 }

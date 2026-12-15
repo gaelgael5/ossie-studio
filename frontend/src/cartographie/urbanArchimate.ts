@@ -131,6 +131,23 @@ export interface ArchimateElement extends HTMLElement, StandardExport {
   /** `options.vue` : la vue à ouvrir (urban-archimate 0.10.0 ; absente ou inconnue : la première). */
   loadModel: (model: Record<string, unknown>, options?: { vue?: string }) => Promise<{ warnings: unknown[] }>
   save: () => ArchimateSaveResult
+  // Les cultures du modèle (0.13.0, ticket cde9907e) : le composant les garde dans le modèle,
+  // dessine la culture affichée avec sa marque « non traduit » et les exporte sans elle.
+  // Facultatives ici : les doublures des tests d'écran ne les ont pas toutes.
+  /** Les cultures du modèle, dans leur ordre. */
+  getCultures?: () => string[]
+  /** Change les cultures : une culture retirée perd ses libellés (`culture-change`, `changed`). */
+  setCultures?: (cultures: string[]) => void
+  /** La culture affichée ; null : les libellés d'origine. */
+  getDisplayedCulture?: () => string | null
+  /** Permis en lecture seule (`culture-change` seulement) ; en édition, `changed` aussi. */
+  setDisplayedCulture?: (culture: string | null) => void
+  /** Pose (ou retire, avec null ou '') le libellé d'un objet dans une culture. */
+  setLabel?: (culture: string, cle: string, texte: string | null) => void
+  /** Les libellés d'un objet, par culture. */
+  getLabels?: (cle: string) => Record<string, string>
+  /** Combien de libellés d'une culture `save()` écrirait. */
+  countLabels?: (culture: string) => number
   /** Redemande la boîte à outils (0.2.0). */
   refreshToolbox?: () => Promise<void>
   /** Ouvre une vue du modèle chargé. */

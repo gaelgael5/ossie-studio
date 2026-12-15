@@ -21,6 +21,7 @@ import { ExportThemePage } from './ExportThemePage'
 import { SignupSettingsPage } from './SignupSettingsPage'
 import { DefinitionModelSection } from '../definitions/DefinitionModelSection'
 import { DefinitionCulturesSection } from '../definitions/DefinitionCulturesSection'
+import { ContractViewsSection } from '../contrats/ContractViewsSection'
 
 // Page « Réglages » : tous les éléments de paramétrage, rangés par rubrique (Gael,
 // 04/12/2026 : « Enlève le menu Réglages. Le lien est désormais présent dans le menu de
@@ -46,6 +47,7 @@ const SECTIONS: Record<string, () => ReactElement> = {
   'journal-compagnon': () => <CompanionJournalPage />,
   definitions: () => <DefinitionModelSection />,
   cultures: () => <DefinitionCulturesSection />,
+  'vues-contrats': () => <ContractViewsSection />,
 }
 
 export function SettingsPage() {

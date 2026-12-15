@@ -3,7 +3,14 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { ContratDetail, ContratDocumentItem, ContratProblem, ContratVersionAnalysis, ContratVersionItem } from '../apiClient'
+import type {
+  ContractView,
+  ContratDetail,
+  ContratDocumentItem,
+  ContratProblem,
+  ContratVersionAnalysis,
+  ContratVersionItem,
+} from '../apiClient'
 import { errorMessages, translateError } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { CodeViewer, codeLanguageOf } from '../components/CodeViewer'
@@ -371,6 +378,11 @@ function VersionsSection({
                   branchId={branchId}
                   contractKey={contract.key}
                   version={v}
+                  views={contract.views ?? []}
+                  onViewChanged={(name) => {
+                    // La référence change avec la vue : une version ouverte se referme.
+                    if (shown === name) onShow(null)
+                  }}
                   shown={shown === v.name}
                   downloadUrl={api.contratVersionDownloadUrl(spaceId, branchId, contract.key, v.name)}
                   pdfUrl={
@@ -402,6 +414,8 @@ function VersionRow({
   branchId,
   contractKey,
   version,
+  views,
+  onViewChanged,
   shown,
   downloadUrl,
   pdfUrl,
@@ -417,6 +431,9 @@ function VersionRow({
   branchId: string
   contractKey: string
   version: ContratVersionItem
+  /** Les vues du format du contrat (ticket 9cfc2116). */
+  views: ContractView[]
+  onViewChanged: (name: string) => void
   shown: boolean
   downloadUrl: string
   /** Le PDF de la version (null : pas de PDF pour elle). */
@@ -431,9 +448,35 @@ function VersionRow({
 }) {
   const { t } = useTranslation()
   const [confirming, setConfirming] = useState(false)
+  const [choosingView, setChoosingView] = useState(false)
   return (
     <tr {...clickableRow(version.available, shown, onShow)}>
-      <td className="mono">{version.name}</td>
+      <td>
+        <span className="mono">{version.version ?? version.name}</span>
+        {/* Gael (ticket 9cfc2116) : la vue se voit dans la liste des versions ; une version
+            sans vue n'en montre pas. */}
+        {version.view ? (
+          <>
+            {' '}
+            <span className="badge" title={t('contratViewBadgeTitle')}>
+              {version.view_label || version.view}
+            </span>
+          </>
+        ) : null}
+        {choosingView ? (
+          <VersionViewEditor
+            spaceId={spaceId}
+            branchId={branchId}
+            contractKey={contractKey}
+            version={version}
+            views={views}
+            onDone={(changed) => {
+              setChoosingView(false)
+              if (changed) onViewChanged(version.name)
+            }}
+          />
+        ) : null}
+      </td>
       <td>
         {version.url ? (
           <UrlOrigin spaceId={spaceId} branchId={branchId} contractKey={contractKey} version={version} />
@@ -481,6 +524,11 @@ function VersionRow({
           {editable && version.url ? (
             <RefreshUrlVersion spaceId={spaceId} branchId={branchId} contractKey={contractKey} version={version} onDepositFile={onReplace} />
           ) : null}
+          {editable && !choosingView && (views.length > 0 || version.view) ? (
+            <button type="button" className="btn btn-sm" onClick={() => setChoosingView(true)}>
+              {t('contratViewChange')}
+            </button>
+          ) : null}
           {editable && version.origin === 'raw' ? (
             <BusyButton type="button" className="btn btn-sm" busy={migrating} busyText={t('contratMigrating')} onClick={onMigrate}>
               {t('contratMigrate')}
@@ -505,6 +553,70 @@ function VersionRow({
         </span>
       </td>
     </tr>
+  )
+}
+
+/** Corriger la vue d'une version (Gael, ticket 9cfc2116 : « si on se trompe on a le droit
+ * de corriger ça dans l'édition du contrat »). Mêmes contrôles qu'à l'exposition, faits par
+ * le serveur : vue du format, couple (nom, vue) libre. */
+function VersionViewEditor({
+  spaceId,
+  branchId,
+  contractKey,
+  version,
+  views,
+  onDone,
+}: {
+  spaceId: string
+  branchId: string
+  contractKey: string
+  version: ContratVersionItem
+  views: ContractView[]
+  onDone: (changed: boolean) => void
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  const [view, setView] = useState(version.view ?? '')
+  // Une vue retirée des Réglages depuis reste choisie, pour que la personne la voie.
+  const gone = version.view && !views.some((v) => v.key === version.view) ? version.view : ''
+  const save = useMutation({
+    mutationFn: () => api.setContratVersionView(spaceId, branchId, contractKey, version.name, view),
+    onSuccess: async () => {
+      await invalidate()
+      onDone(true)
+    },
+  })
+  return (
+    <div className="stack stack-tight">
+      <label className="field">
+        <span>{t('contratViewField', { name: version.version ?? version.name })}</span>
+        <select className="input" value={view} onChange={(e) => setView(e.target.value)}>
+          <option value="">{t('contratViewNone')}</option>
+          {gone ? <option value={gone}>{t('contratViewGone', { view: gone })}</option> : null}
+          {views.map((v) => (
+            <option key={v.key} value={v.key}>
+              {v.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
+      <span className="row">
+        <BusyButton
+          type="button"
+          className="btn btn-sm btn-primary"
+          busy={save.isPending}
+          busyText={t('refSaveBusy')}
+          disabled={view === (version.view ?? '')}
+          onClick={() => save.mutate()}
+        >
+          {t('refSave')}
+        </BusyButton>
+        <button type="button" className="btn btn-sm" onClick={() => onDone(false)}>
+          {t('cancelEdit')}
+        </button>
+      </span>
+    </div>
   )
 }
 
@@ -1031,7 +1143,7 @@ function AddDocumentDialog({
             <option value="">{t('contratDocumentNoVersion')}</option>
             {contract.versions.map((v) => (
               <option key={v.name} value={v.name}>
-                {v.name}
+                {v.view ? `${v.version ?? v.name} (${v.view_label || v.view})` : v.name}
               </option>
             ))}
           </select>

@@ -30,6 +30,8 @@ const PAPERBACK = {
   term: 'Livre de poche',
   synonyms: [],
   domain: '',
+  domain_slug: null,
+  domain_label: '',
   owner: '',
   excerpt: '',
   path: 'definitions/livre-de-poche.yaml',

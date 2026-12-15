@@ -143,7 +143,7 @@ describe('Panneau des relations : regroupement et objets cochés (Gael, 13/12/20
     expect(screen.getByTestId('location')).toHaveTextContent('/cartographie/objets/flux/STK-2')
   })
 
-  it('au survol, la description et le nom complet de la relation ; « Pas de description. » sans description (ticket 4cf88d94)', async () => {
+  it('au survol, la description de la relation ; « Pas de description. » sans description (ticket 4cf88d94)', async () => {
     renderPanel(many)
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Flux vers Gestion des stocks : 2 relations' }))
@@ -152,11 +152,12 @@ describe('Panneau des relations : regroupement et objets cochés (Gael, 13/12/20
     await user.hover(line)
     const tip = screen.getByRole('tooltip')
     expect(line).toHaveAttribute('aria-describedby', tip.id)
-    expect(tip).toHaveTextContent('signale les rupturesRelevé **horaire**')
+    // Le nom est lu en entier sur la ligne : pas répété (Gael, 15/12/2026).
+    expect(tip).toHaveTextContent(/^Relevé \*\*horaire\*\*$/)
     await user.unhover(line)
     expect(screen.queryByRole('tooltip')).toBeNull()
     await user.hover(screen.getByRole('button', { name: 'Ouvrir la relation Flux' }))
-    expect(screen.getByRole('tooltip')).toHaveTextContent('FluxPas de description.')
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/^Pas de description\.$/)
   })
 
   it('les objets liés se cochent dans une liste filtrable ; « Tout décocher » remontre tout', async () => {
@@ -209,11 +210,35 @@ describe('Nom d’une relation sans le nom de l’objet affiché (Gael, 14/12/20
     const line = screen.getByRole('button', { name: 'Ouvrir la relation Atelier reliure envoie le devis' })
     expect(line.querySelector('.carto-relation-element-name')).toHaveTextContent(/^envoie le devis$/)
     await user.hover(line)
-    expect(screen.getByRole('tooltip')).toHaveTextContent('Atelier reliure envoie le devis')
+    // Le nom raccourci sur la ligne : l'infobulle le donne en entier, puis la description.
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/^Atelier reliure envoie le devisPas de description\.$/)
     await user.clear(screen.getByRole('searchbox', { name: 'Filtrer les relations…' }))
     await user.click(screen.getByRole('tab', { name: 'Entrantes · 1' }))
     await user.click(screen.getByRole('button', { name: 'Flux vers Papeterie : 1 relation' }))
     const incoming = screen.getByRole('button', { name: 'Ouvrir la relation atelier reliure: reçoit le papier' })
     expect(incoming.querySelector('.carto-relation-element-name')).toHaveTextContent(/^reçoit le papier$/)
+  })
+
+  it('un nom lu en entier sur la ligne n’est pas répété au survol : seulement la description (Gael, 15/12/2026)', async () => {
+    const shop = {
+      ...DETAIL,
+      name: 'Atelier reliure',
+      relations: {
+        outgoing: [
+          { ...side('LIV-79', 'flux', 'Flux', 'Imprimerie'), name: 'Avis de livraison', documentation: 'Prévient l’imprimerie du départ.' },
+          { ...side('LIV-80', 'flux', 'Flux', 'Papeterie'), name: 'Relance du stock' },
+        ],
+        incoming: [],
+      },
+    } as unknown as CartoObjectDetail
+    renderPanel(shop)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Flux vers Imprimerie : 1 relation' }))
+    await user.hover(screen.getByRole('button', { name: 'Ouvrir la relation Avis de livraison' }))
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/^Prévient l’imprimerie du départ\.$/)
+    await user.unhover(screen.getByRole('button', { name: 'Ouvrir la relation Avis de livraison' }))
+    await user.click(screen.getByRole('button', { name: 'Flux vers Papeterie : 1 relation' }))
+    await user.hover(screen.getByRole('button', { name: 'Ouvrir la relation Relance du stock' }))
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/^Pas de description\.$/)
   })
 })

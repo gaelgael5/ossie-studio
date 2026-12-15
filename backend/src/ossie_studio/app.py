@@ -101,6 +101,8 @@ from ossie_studio.api.contrats_public import public_router as contrats_public_pa
 from ossie_studio.api.contrats_public import router as api_contrats_public_router
 from ossie_studio.api.contrats_schemas import router as api_contrats_schemas_router
 from ossie_studio.api.contrats_url import router as api_contrats_url_router
+from ossie_studio.api.contrats_views import router as api_contrats_views_router
+from ossie_studio.api.contrats_views import version_router as api_contrats_view_version_router
 from ossie_studio.api.credentials import router as api_credentials_router
 from ossie_studio.api.curation import router as api_curation_router
 from ossie_studio.api.curation_assets import router as api_curation_assets_router
@@ -533,6 +535,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(snapshots_public_router)
     # Version par URL (ticket 88b24cc4).
     app.include_router(api_contrats_url_router)
+    # Vues des contrats (ticket 9cfc2116) : les Réglages, et la vue d'une version.
+    app.include_router(api_contrats_views_router)
+    app.include_router(api_contrats_view_version_router)
     # Schémas complémentaires d'une opération (tickets 937bfcea, 91d29a37).
     app.include_router(api_contrats_schemas_router)
     # Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079).

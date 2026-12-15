@@ -48,6 +48,15 @@ interface Props {
   related?: RelatedNames
   /** Enregistrement en cours ou modèle en relecture : le dessin est inerte et le dit. */
   frozen?: boolean
+  /** Les cultures du modèle ou la culture affichée ont changé, au chargement compris
+   *  (`culture-change`, urban-archimate 0.13.0, ticket cde9907e). */
+  onCultureChange?: (change: ModelCultureChange) => void
+}
+
+/** Le détail de `culture-change`. */
+export interface ModelCultureChange {
+  cultures: string[]
+  culture_affichee: string | null
 }
 
 export function ModelDiagram({
@@ -61,14 +70,15 @@ export function ModelDiagram({
   onCopy,
   related,
   frozen = false,
+  onCultureChange,
 }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection, onCopy, related })
-  latest.current = { delegates, onChanged, onReady, onDetached, onSelection, onCopy, related }
+  const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection, onCopy, related, onCultureChange })
+  latest.current = { delegates, onChanged, onReady, onDetached, onSelection, onCopy, related, onCultureChange }
   // Le modèle à montrer, l'élément en place et le modèle qu'il a chargé : un modèle relu se
   // recharge dans cet élément (`sync`), sans le recréer.
   const wanted = useRef(hydrated)
@@ -140,6 +150,9 @@ export function ModelDiagram({
         }
         element.addEventListener('changed', () => latest.current.onChanged?.())
         element.addEventListener('copy', () => latest.current.onCopy?.())
+        element.addEventListener('culture-change', (event) =>
+          latest.current.onCultureChange?.(((event as CustomEvent).detail ?? { cultures: [], culture_affichee: null }) as ModelCultureChange),
+        )
         element.addEventListener('selection', (event) =>
           latest.current.onSelection?.(((event as CustomEvent).detail ?? {}) as DiagramSelection),
         )

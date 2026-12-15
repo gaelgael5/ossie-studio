@@ -63,13 +63,24 @@ interface Props {
   slugText: string
   /** Slug figé (édition d'un objet existant). */
   slugLocked?: boolean
+  /** Slug figé et déjà montré ailleurs dans la page (sous le titre) : son champ n'est pas
+   *  répété. Implique `slugLocked`. */
+  slugHidden?: boolean
   /** Libellé figé : il vient d'ailleurs et ne se change pas ici (la copie d'un document
    *  garde le titre de son original) ; le slug le suit et reste corrigeable. */
   labelLocked?: boolean
 }
 
 /** Les deux champs, dans l'ordre imposé : libellé, puis slug. */
-export function LabelSlugFields({ idPrefix, state, labelText, slugText, slugLocked = false, labelLocked = false }: Props) {
+export function LabelSlugFields({
+  idPrefix,
+  state,
+  labelText,
+  slugText,
+  slugLocked = false,
+  slugHidden = false,
+  labelLocked = false,
+}: Props) {
   const { t } = useTranslation()
   const labelId = `${idPrefix}-label`
   const slugId = `${idPrefix}-slug`
@@ -87,20 +98,22 @@ export function LabelSlugFields({ idPrefix, state, labelText, slugText, slugLock
           onChange={(e) => state.setLabel(e.target.value)}
         />
       </div>
-      <div className="field">
-        <label className="field-label" htmlFor={slugId}>
-          {slugText}
-        </label>
-        <input
-          id={slugId}
-          className="input mono"
-          value={state.slug}
-          disabled={slugLocked}
-          onChange={(e) => state.setSlug(e.target.value)}
-          onBlur={state.releaseIfEmpty}
-        />
-        {slugLocked ? null : <span className="field-hint">{t('slugDerivedHint')}</span>}
-      </div>
+      {slugHidden ? null : (
+        <div className="field">
+          <label className="field-label" htmlFor={slugId}>
+            {slugText}
+          </label>
+          <input
+            id={slugId}
+            className="input mono"
+            value={state.slug}
+            disabled={slugLocked}
+            onChange={(e) => state.setSlug(e.target.value)}
+            onBlur={state.releaseIfEmpty}
+          />
+          {slugLocked ? null : <span className="field-hint">{t('slugDerivedHint')}</span>}
+        </div>
+      )}
     </>
   )
 }

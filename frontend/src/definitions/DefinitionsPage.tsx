@@ -103,8 +103,14 @@ function DefinitionsScreen({ spaceId, branchId }: { spaceId: string; branchId: s
               >
                 <option value="">{t('definitionsAllDomains')}</option>
                 {data.domains.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
+                  <option key={d.slug} value={d.slug}>
+                    {d.label}
+                  </option>
+                ))}
+                {/* Valeurs écrites avant le ticket 16148981, absentes de la cartographie. */}
+                {(data.unknown_domains ?? []).map((d) => (
+                  <option key={`unknown:${d}`} value={d}>
+                    {t('definitionDomainUnknown', { domain: d })}
                   </option>
                 ))}
               </select>
@@ -165,7 +171,12 @@ function DefinitionRow({ definition, onOpen }: { definition: DefinitionSummary; 
         ) : null}
       </td>
       <td>{definition.synonyms.join(', ')}</td>
-      <td>{definition.domain}</td>
+      <td>
+        {definition.domain_label}
+        {definition.domain && !definition.domain_slug ? (
+          <span className="muted small"> ({t('definitionDomainAbsent')})</span>
+        ) : null}
+      </td>
       <td className="muted small">{definition.excerpt}</td>
       <td>{definition.owner}</td>
     </tr>

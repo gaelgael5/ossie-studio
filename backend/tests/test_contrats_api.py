@@ -361,6 +361,8 @@ async def test_droits(app: FastAPI, space: ApiSpace) -> None:
         deposit = await reader.put(_url(space, "/CTR-A/versions/v1"), json={"content": _OPENAPI})
         assert deposit.status_code == 403
         assert (await reader.delete(_url(space, "/CTR-A"))).status_code == 403
+        # Supprimer un domaine est une écriture (Gael, 15/12/2026).
+        assert (await reader.delete(_url(space, "/domaines/ventes"))).status_code == 403
     finally:
         await reader.aclose()
     outsider = await _as(app, "bob@example.org", ["spaces:read", "cartographie:read"])
@@ -508,6 +510,32 @@ async def test_contrat_range_dans_un_domaine_cree(space: ApiSpace) -> None:
     await _create(space, "CTR-V", "openapi")
     refused = await space.client.post(_url(space, "/domaines"), json={"label": "Ventes"})
     assert (refused.status_code, refused.json()["error"]) == (409, "contract_domain_taken")
+
+
+async def test_supprimer_un_domaine_vide(space: ApiSpace) -> None:
+    """Gael, 15/12/2026 : « Je veux pouvoir supprimer un domaine vide ». Le fichier du
+    domaine disparaît du brouillon ; un domaine qui range un contrat est refusé (409)
+    jusqu'à ce que le contrat soit supprimé ; un domaine inconnu donne 404."""
+    await space.client.post(_url(space, "/domaines"), json={"label": "Paiement client"})
+    deleted = await space.client.delete(_url(space, "/domaines/paiement-client"))
+    assert deleted.status_code == 204, deleted.text
+    assert "contrats/paiement-client.yaml" not in await _draft_paths(space)
+    assert (await space.client.get(_url(space))).json()["domains"] == []
+
+    await _create(space, "CTR-V", "openapi")
+    refused = await space.client.delete(_url(space, "/domaines/ventes"))
+    assert (refused.status_code, refused.json()["error"]) == (409, "contract_domain_not_empty")
+    assert [d["slug"] for d in (await space.client.get(_url(space))).json()["domains"]] == [
+        "ventes"
+    ]
+    assert (await space.client.delete(_url(space, "/CTR-V"))).status_code == 204
+    # Le contrat parti, son domaine reste listé (son fichier) et se supprime.
+    assert [d["contracts"] for d in (await space.client.get(_url(space))).json()["domains"]] == [0]
+    assert (await space.client.delete(_url(space, "/domaines/ventes"))).status_code == 204
+    assert (await space.client.get(_url(space))).json()["domains"] == []
+
+    unknown = await space.client.delete(_url(space, "/domaines/inconnu"))
+    assert (unknown.status_code, unknown.json()["error"]) == (404, "contract_domain_not_found")
 
 
 async def test_version_liee_a_un_fichier_du_serveur_jamais_rendue(

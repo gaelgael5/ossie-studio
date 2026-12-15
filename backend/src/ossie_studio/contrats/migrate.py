@@ -98,9 +98,12 @@ def migrate_version(root: Path, raw: RawContracts, key: str, name: str) -> Contr
         raise ContractError("contract_migrate_content_missing", name)
     filename, data = found
     extension = check_deposit(contract.format, filename, data)
-    deposited = ContractVersion(name=name, file=version_file(name, extension))
+    # `name` est la référence : la version migrée garde sa vue (ticket 9cfc2116).
+    deposited = ContractVersion(
+        name=version.name, file=version_file(name, extension), view=version.view
+    )
     updated = replace(
-        contract, versions=tuple(deposited if v.name == name else v for v in contract.versions)
+        contract, versions=tuple(deposited if v.ref == name else v for v in contract.versions)
     )
     _write(root, contract_path(contract, deposited.file), data)
     _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
