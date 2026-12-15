@@ -2191,6 +2191,9 @@ export const en = {
     exposeContract: 'Expose…',
     exposeDocument: 'Expose next to a contract…',
     exposeContractTitle: 'Expose this contract',
+    exposeExistingTitle: 'Existing contract',
+    exposeExistingNotice: 'A contract named “{{name}}” already exists: the version will be added to it.',
+    exposeExistingOk: 'OK',
     exposeContractIntro:
       '{{path}} ({{format}}) stays in raw: the Contracts space refers to it as a version and follows its changes.',
     exposeTarget: 'Add to',

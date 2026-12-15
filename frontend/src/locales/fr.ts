@@ -2195,6 +2195,9 @@ export const fr = {
     exposeContract: 'Exposer…',
     exposeDocument: 'Exposer à côté d’un contrat…',
     exposeContractTitle: 'Exposer ce contrat',
+    exposeExistingTitle: 'Contrat existant',
+    exposeExistingNotice: 'Un contrat nommé « {{name}} » existe déjà : la version y sera ajoutée.',
+    exposeExistingOk: 'OK',
     exposeContractIntro:
       '{{path}} ({{format}}) reste dans raw : l’espace Contrats le désigne comme une version et suit ses changements.',
     exposeTarget: 'Ajouter à',

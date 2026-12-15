@@ -10,6 +10,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { PageHeader, PageMain } from '../components/PageHeader'
 import { ExposurePanel } from '../contrats/Exposure'
 import { asciiLower } from '../slug'
+import { collectedFile } from './RawContractPage'
 import { useWorkspace } from '../workspace'
 
 // « Exploration des contrats » (menu Collecte, ticket 5f34499f). Gael, 15/12/2026 : « une
@@ -161,7 +162,7 @@ export function ContractExplorer({ spaceId, branchId }: { spaceId: string; branc
                           source={c.source}
                           path={c.exposure_path}
                           exposures={c.exposures ?? []}
-                          target={{ kind: 'version', format: c.format, title: c.name }}
+                          target={{ kind: 'version', format: c.format, title: c.name, file: collectedFile(c.path) }}
                         />
                       </td>
                     ) : null}

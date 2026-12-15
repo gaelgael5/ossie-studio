@@ -92,8 +92,11 @@ export function ExposurePanel({
    * contrats », ticket 5f34499f : un seul appel pour toute la liste, pas une requête par
    * ligne). Absentes : le panneau les lit lui-même, comme dans l'explorateur raw. */
   exposures?: ContratExposure[]
-  /** `title` d'une version : le titre du contrat collecté, nom proposé d'un nouveau contrat. */
-  target: { kind: 'version'; format: ContratFormat; title?: string } | { kind: 'document'; title: string }
+  /** `title` d'une version : le titre du contrat collecté ; `file` : son fichier collecté
+   * et la clé de ce fichier, qui donnent le nom et la clé proposés (ticket d3b5a4d9). */
+  target:
+    | { kind: 'version'; format: ContratFormat; title?: string; file?: { name: string; key: string } }
+    | { kind: 'document'; title: string }
 }) {
   const { t } = useTranslation()
   const invalidate = useInvalidate()
@@ -146,6 +149,7 @@ export function ExposurePanel({
           path={path}
           format={target.format}
           title={target.title ?? ''}
+          file={target.file}
           onClose={() => setExposing(false)}
         />
       ) : null}
@@ -170,6 +174,7 @@ function ExposeContractDialog({
   path,
   format,
   title,
+  file,
   onClose,
 }: {
   spaceId: string
@@ -178,6 +183,7 @@ function ExposeContractDialog({
   path: string
   format: ContratFormat
   title: string
+  file?: { name: string; key: string }
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -204,17 +210,44 @@ function ExposeContractDialog({
   // tombe sur un contrat existant ; il faut par défaut tomber sur un nouveau contrat »).
   const [mode, setMode] = useState<'existing' | 'new'>('new')
   const [chosen, setChosen] = useState('')
-  // Nouveau contrat : nommé d'après le titre du contrat collecté (Gael, 04/12/2026 : « quand
-  // je clique sur nouveau contrat je voudrais qu'il y ait le nom du contrat qu'on a dans les
-  // raws ») ; la clé se déduit du nom tant qu'on ne la modifie pas.
-  const [name, setName] = useState(title.trim())
+  // Nouveau contrat : nommé d'après le fichier collecté (Gael, 15/12/2026, ticket d3b5a4d9 :
+  // « le nom proposé est le nom du fichier »), et la clé d'après la clé de ce fichier, avec
+  // son préfixe `CTR-`. Sans clé de fichier (copie d'avant nommée du seul suffixe), le titre
+  // du contrat collecté, comme avant (Gael, 04/12/2026). Un nom retouché redonne sa clé au
+  // nom ; une clé saisie à la main n'est plus recalculée.
+  const proposedName = file?.key ? file.name : title.trim()
+  const [name, setName] = useState(proposedName)
   const [key, setKey] = useState('')
   const [keyTouched, setKeyTouched] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
+  // Gael (ticket d3b5a4d9) : « dans le cas où le système détecte que le nom du contrat existe
+  // déjà, il propose contrat existant et présélectionne le contrat. Il affiche une popup pour
+  // informer de ce choix. » Décidé une seule fois, à l'arrivée de la liste : la personne
+  // peut ensuite repasser en « Un nouveau contrat ». Un nom porté par plusieurs contrats du
+  // format ne présélectionne rien : la question est ouverte avec Gael.
+  const [preselected, setPreselected] = useState<{ done: boolean; name: string }>({ done: false, name: '' })
+  if (!preselected.done && contracts.isSuccess) {
+    const wanted = proposedName.toLocaleLowerCase()
+    const same = (contracts.data?.contracts ?? []).filter(
+      (c) => c.format === format && wanted !== '' && c.name.toLocaleLowerCase() === wanted,
+    )
+    const only = same.length === 1 ? same[0] : undefined
+    setPreselected({ done: true, name: only?.name ?? '' })
+    if (only) {
+      setPickedDomain(only.domain)
+      setMode('existing')
+      setChosen(only.key)
+    }
+  }
   const effectiveMode = sameFormat.length === 0 ? 'new' : mode
   const chosenInDomain = sameFormat.some((c) => c.key === chosen) ? chosen : ''
+  const keySource = name === proposedName && file?.key ? file.key : name
   const target =
-    effectiveMode === 'existing' ? chosenInDomain || sameFormat[0]?.key || '' : keyTouched ? key : suggestedContratKey(name)
+    effectiveMode === 'existing'
+      ? chosenInDomain || sameFormat[0]?.key || ''
+      : keyTouched
+        ? key
+        : suggestedContratKey(keySource)
   const proposed = useQuery({
     queryKey: ['contrat-exposed-name', spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path],
     queryFn: () => api.suggestExposedVersionName(spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path),
@@ -367,6 +400,23 @@ function ExposeContractDialog({
           </>
         ) : null}
         <ErrorList messages={expose.error ? errorMessages(t, expose.error) : []} />
+        {preselected.name ? (
+          <div className="modal-backdrop">
+            <div role="alertdialog" aria-modal="true" aria-label={t('exposeExistingTitle')} className="panel modal-panel stack">
+              <p>{t('exposeExistingNotice', { name: preselected.name })}</p>
+              <div className="row modal-foot">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setPreselected({ done: true, name: '' })}
+                  autoFocus
+                >
+                  {t('exposeExistingOk')}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
         <div className="row modal-foot">
           <button type="button" className="btn" onClick={onClose}>
             {t('cancelEdit')}
