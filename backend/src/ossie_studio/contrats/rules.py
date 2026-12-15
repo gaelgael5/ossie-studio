@@ -10,7 +10,9 @@ contrat dans la partie contrat ».
   `contrat.yaml` (le journal renvoie vers la page du contrat, où se trouvent « Migrer
   dans l'espace Contrats » et « Retirer la version ») ;
 - **source présente mais raw disparu** (`contract_version_raw_missing`) : inchangé,
-  simple signalement de l'espace Contrats — une recollecte peut le faire revenir.
+  simple signalement de l'espace Contrats — une recollecte peut le faire revenir ;
+- **contrat reconstruit depuis le code disparu** (ticket a3007ecb) : **erreur**
+  `contract_version_raw_missing`, qui nomme le contrat, la version et le fichier attendu.
 
 Raw vit en base (epic « Raw hors du dépôt de travail », ticket fe9b62bd) : la règle ne
 regarde que les manifestes des sources, dans la vue (travail humain, dans Git) ; elle lit
@@ -34,8 +36,9 @@ import hashlib
 from pathlib import Path
 
 from ossie_studio.contrats.format import read_contracts, source_exists
-from ossie_studio.contrats.raw import scoped_raw
+from ossie_studio.contrats.raw import RawContracts, scoped_raw
 from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, Level, _digest
+from ossie_studio.sources.code_contracts import is_code_contract
 from ossie_studio.sources.pending import SOURCE_PENDING
 
 RULE = "contract_sources"
@@ -57,7 +60,17 @@ class ContractSourceRule:
                 # version écrite dans Ossie (contrat de fichiers) n'en a jamais eu, et
                 # Gael (15/12/2026) voyait son contrat construit à la main bloqué par
                 # « la source « » n'existe plus ».
-                if not version.source or source_exists(view, version.source):
+                if not version.source:
+                    continue
+                if source_exists(view, version.source):
+                    gone = _code_contract_gone(raw, contract.format, version.source, version.path)
+                    if gone:
+                        out.append(
+                            Finding("error", rel, self.name, "contract_version_raw_missing",
+                                    {"contract": contract.key, "version": version.name,
+                                     "source": version.source, "path": version.path},
+                                    _fingerprint(digest, f"c:{version.name}"))
+                        )  # fmt: skip
                     continue
                 level, code = _missing(version.source, pending, "contract_version_source_missing")
                 out.append(
@@ -77,6 +90,17 @@ class ContractSourceRule:
                             _fingerprint(digest, f"d:{document.key}"))
                 )  # fmt: skip
         return out
+
+
+def _code_contract_gone(raw: RawContracts | None, fmt: str, source: str, path: str) -> bool:
+    """Une version qui expose un contrat reconstruit depuis le code dont le fichier n'est
+    plus dans raw (sa classe a quitté le code). Gael, 15/12/2026 : « elle suit, et bloque
+    si disparu » — une copie disparue, elle, reste un simple signalement (une recollecte
+    peut la ramener) : ce blocage ne vaut que pour les contrats reconstruits. Raw hors de
+    portée : inconnu, jamais « disparu »."""
+    if raw is None or not is_code_contract(path):
+        return False
+    return raw.copy(fmt, source, path) is None
 
 
 def _missing(source: str, pending: frozenset[str], code: str) -> tuple[Level, str]:

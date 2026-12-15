@@ -861,6 +861,7 @@ export const fr = {
     validation_domain_extend_orphans: 'domaine {{domain}} : fichiers .extend.yaml sans dataset, ou entrées de <domaine>.domain.yaml sans leur objet ({{names}})',
     validation_domain_assets_missing: 'domaine {{domain}} : {{count}} asset(s) référencé(s) absent(s) de la curation ({{assets}}). Pour corriger : retenez-les à nouveau depuis l’explorateur raw, ou retirez leurs datasets du domaine.',
     validation_contract_version_source_missing: 'contrat {{contract}}, version {{version}} : la source « {{source}} » n’existe plus. Ouvrez le contrat pour « Migrer dans l’espace Contrats » ou retirer la version.',
+    validation_contract_version_raw_missing: 'contrat {{contract}}, version {{version}} : le contrat reconstruit depuis le code « {{path}} » a disparu de la source « {{source}} » (classe retirée du code ?). Ouvrez le contrat pour retirer la version, ou recollectez une source qui le reconstruit.',
     // Définitions d'entreprise (ticket 2b3be079).
     navDefinitionsModel: 'Définitions',
     settingsHubDoc_navDefinitionsModel: 'Les propriétés ajoutées à toutes les définitions du glossaire.',

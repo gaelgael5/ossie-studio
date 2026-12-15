@@ -859,6 +859,7 @@ export const en = {
     validation_domain_extend_orphans: 'domain {{domain}}: .extend.yaml files without a dataset, or entries of <domain>.domain.yaml without their object ({{names}})',
     validation_domain_assets_missing: 'domain {{domain}}: {{count}} referenced asset(s) missing from curation ({{assets}}). To fix: retain them again from the raw explorer, or remove their datasets from the domain.',
     validation_contract_version_source_missing: 'contract {{contract}}, version {{version}}: the source “{{source}}” no longer exists. Open the contract to “Migrate into the Contracts space” or remove the version.',
+    validation_contract_version_raw_missing: 'contract {{contract}}, version {{version}}: the contract rebuilt from code “{{path}}” is gone from source “{{source}}” (class removed from the code?). Open the contract to remove the version, or collect again a source that rebuilds it.',
     // Business definitions (ticket 2b3be079).
     navDefinitionsModel: 'Definitions',
     settingsHubDoc_navDefinitionsModel: 'Properties added to every definition of the glossary.',

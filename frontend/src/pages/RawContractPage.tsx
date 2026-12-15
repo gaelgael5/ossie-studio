@@ -149,8 +149,7 @@ export function RawContractPage({
   const data = contract.data
   const format: ContratFormat = data?.format ?? 'openapi'
   // Reconstruit depuis le code (ticket 4896fcb6) : nommé par son contrôleur et son module
-  // (ticket 15b74980) ; ni dépôt d'origine à télécharger sous son nom, ni exposition (ce
-  // n'est pas un contrat publié).
+  // (ticket 15b74980) ; pas de dépôt d'origine à télécharger sous son nom.
   const fromCode = data?.origin === 'code'
   // La vue Swagger s'ouvre même quand la lecture facile n'y arrive pas : Swagger UI dit
   // lui-même ce qui ne va pas dans le fichier.
@@ -187,16 +186,18 @@ export function RawContractPage({
               {t('contratDownload')}
             </button>
           </header>
-          {/* « Exposer… » et badges « Exposé · <clé> » (ticket 072448de). */}
-          {fromCode ? null : (
-            <ExposurePanel
-              spaceId={spaceId}
-              branchId={branchId}
-              source={slug}
-              path={data.source}
-              target={{ kind: 'version', format, title: data.readable?.title || data.title }}
-            />
-          )}
+          {/* « Exposer… » et badges « Exposé · <clé> » (ticket 072448de), contrats
+              reconstruits compris (ticket a3007ecb, Gael 15/12/2026 : « les rendre
+              exposables »). Un contrat reconstruit se désigne par son fichier dans raw,
+              stable d'une collecte à l'autre : son fichier d'origine (`source`) est celui
+              de la classe, que plusieurs contrats pourraient partager. */}
+          <ExposurePanel
+            spaceId={spaceId}
+            branchId={branchId}
+            source={slug}
+            path={fromCode ? path : data.source}
+            target={{ kind: 'version', format, title: data.readable?.title || data.title }}
+          />
           {format !== 'openapi' ? (
             // GraphQL, WSDL et Avro : le texte brut (Gael : « ok »).
             <CodeViewer value={data.yaml} label={data.title || path} maxHeight={760} language={codeLanguageOf(path)} />
