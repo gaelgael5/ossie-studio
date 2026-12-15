@@ -29,6 +29,12 @@ from ossie_studio.api.common import ContratsRead, ContratsWrite
 from ossie_studio.api.contrats import _error, _read, _require, _write, now_utc
 from ossie_studio.api.contrats import router as contrats_router
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
+from ossie_studio.contrats.column_metadata import (
+    ColumnMetadata,
+    Metadata,
+    checked_items,
+    file_read_metadata,
+)
 from ossie_studio.contrats.files import (
     copy_rule,
     create_files_version,
@@ -67,13 +73,16 @@ from ossie_studio.contrats.files_model import (
 )
 from ossie_studio.contrats.format import (
     FORMAT_FILES,
+    Contract,
     ContractError,
     is_frozen,
     manifest_path,
 )
+from ossie_studio.contrats.metadata_targets import reference_choices
 from ossie_studio.contrats.raw import RawContracts
 from ossie_studio.deps import ConnDep
 from ossie_studio.models import User
+from ossie_studio.profiles.service import load_capabilities
 
 router = APIRouter(prefix=contrats_router.prefix)
 
@@ -149,8 +158,18 @@ class ColumnBody(_Body):
     multiple: MultipleBody | None = None
 
 
+class MetadataBody(_Body):
+    type: str = Field(max_length=_TEXT)
+    # Une référence : le genre de la cible et sa désignation (`column_metadata`).
+    target: str = Field(default="", max_length=_TEXT)
+    ref: str = Field(default="", max_length=_TEXT)
+
+
 class PutColumnBody(_Body):
     column: ColumnBody
+    # Les métadonnées de la colonne (ticket f48544d8), toutes, rangées dans leur fichier
+    # dédié ; absentes : celles en place sont gardées (et suivent un renommage).
+    metadata: list[MetadataBody] | None = Field(default=None, max_length=_ITEMS)
     # Le nom actuel de la colonne modifiée (renommage compris) ; vide : une colonne ajoutée.
     previous: str = Field(default="", max_length=_TEXT)
     # Rang d'une colonne ajoutée (0 : en premier) ; absent : à la fin.
@@ -322,6 +341,27 @@ def _value_list(key: str, body: ListBody | NewListBody) -> ValueList:
 # --- Ce que l'écran reçoit --------------------------------------------------------------------
 
 
+def _version_metadata(
+    root: Path, contract: Contract, name: str
+) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
+    """Les métadonnées des colonnes de la version, et le problème qui empêche de les lire.
+    Un fichier retouché à la main et illisible n'empêche pas d'ouvrir le contrat (critère du
+    ticket f48544d8) : la fiche montre le reste, et le dit."""
+    try:
+        metadata = file_read_metadata(root, contract)
+    except ContractError as exc:
+        return [], {"code": exc.code, "detail": exc.detail}
+    entries = [
+        {
+            "file": e.file,
+            "column": e.column,
+            "items": [{"type": m.type, "target": m.target, "ref": m.ref} for m in e.items],
+        }
+        for e in metadata.of_version(name)
+    ]
+    return entries, None
+
+
 def _specification(root: Path, key: str, name: str) -> dict[str, Any]:
     """Le contenu d'une version, ses problèmes (chacun avec l'élément en cause : `where`,
     par exemple « fichiers[1].colonnes[2] ») et ce que l'écran propose dans ses listes."""
@@ -338,6 +378,7 @@ def _specification(root: Path, key: str, name: str) -> dict[str, Any]:
     rank = contract.versions.index(version)
     prefix = f"versions[{rank}]"
     problems = spec_problems(spec, manifest_path(contract.domain, contract.key), rank, name)
+    metadata, metadata_problem = _version_metadata(root, contract, name)
     return {
         "version": name,
         # Seule la dernière version s'écrit (Gael : « on ne fige que les anciennes versions »).
@@ -349,6 +390,8 @@ def _specification(root: Path, key: str, name: str) -> dict[str, Any]:
             {"code": p.code, "detail": p.detail, "where": p.field.removeprefix(prefix).lstrip(".")}
             for p in problems
         ],
+        "metadata": metadata,
+        "metadata_problem": metadata_problem,
         "column_types": list(COLUMN_TYPES),
         "obligations": list(OBLIGATIONS),
         "shapes": list(SHAPES),
@@ -366,13 +409,14 @@ async def _write_spec(
     key: str,
     name: str,
     change: Callable[[FilesSpec], FilesSpec],
+    metadata: Callable[[ColumnMetadata], ColumnMetadata] | None = None,
 ) -> dict[str, object]:
-    """Applique `change` au contenu de la version `name` dans le brouillon ; rend la fiche
-    relue et le contenu écrit."""
+    """Applique `change` au contenu de la version `name` dans le brouillon (et `metadata` aux
+    métadonnées des colonnes) ; rend la fiche relue et le contenu écrit."""
     written: dict[str, Any] = {}
 
     def write(root: Path, _raw: RawContracts) -> None:
-        update_spec(root, key, name, change, now=now_utc())
+        update_spec(root, key, name, change, now=now_utc(), metadata=metadata)
         written.update(_specification(root, key, name))
 
     detail = await _write(conn, crypto, workdir, space_id, branch_id, user, intent, key, write)
@@ -380,6 +424,27 @@ async def _write_spec(
 
 
 # --- Routes -----------------------------------------------------------------------------------
+
+
+@router.get("/-/cibles-de-reference")
+async def get_reference_choices(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """Ce qu'une référence posée sur une colonne peut viser (ticket f48544d8) : les genres de
+    cible, les types de la cartographie (chacun une entrée de la liste des types d'objet) et
+    les cibles, dans la vue de la personne. Règle 7 du ticket : seulement ce qu'elle peut
+    lire, capacité par capacité, lues sur l'espace à chaque appel. Lu avec `contrats:read` :
+    le tableau des colonnes en tire les libellés des cibles pour qui ne fait que lire."""
+    capabilities = await load_capabilities(conn, user, space_id)
+    return await _read(
+        conn, crypto, workdir, space_id, branch_id, user,
+        lambda root, _raw: reference_choices(root, capabilities),
+    )  # fmt: skip
 
 
 @router.get("/{key}/versions/{name}/specification")
@@ -554,15 +619,32 @@ async def put_column_route(
     body: PutColumnBody,
 ) -> dict[str, object]:
     """Ajoute une colonne (à la fin ou au rang `position`), ou modifie la colonne
-    `previous` (renommage compris : la colonne qui commande et les règles suivent)."""
+    `previous` (renommage compris : la colonne qui commande, les règles et les métadonnées
+    suivent). `metadata` : les métadonnées de la colonne, écrites dans la même écriture."""
     column = _column(body.column)
     previous = body.previous.strip()
+    items = (
+        None
+        if body.metadata is None
+        else [Metadata(m.type.strip(), m.target.strip(), m.ref.strip()) for m in body.metadata]
+    )
+
+    def metadata(current: ColumnMetadata) -> ColumnMetadata:
+        moved = current.renamed(name, file_key, previous, column.name) if previous else current
+        if items is None:
+            return moved
+        # Contrôlées dans l'écriture : une métadonnée mal formée y est refusée comme toute
+        # autre (« contract_metadata_invalid », 422), rien n'est écrit.
+        checked = checked_items(items, f"{file_key} · {column.name}")
+        return moved.put(name, file_key, column.name, checked)
+
     return await _write_spec(
         conn, crypto, workdir, space_id, branch_id, user,
         f"colonne {column.name} du fichier {file_key} du contrat {key}", key, name,
         lambda spec: put_column(
             spec, file_key, column, previous=previous, position=body.position
         ),
+        metadata if previous not in ("", column.name) or items is not None else None,
     )  # fmt: skip
 
 

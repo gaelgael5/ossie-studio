@@ -7,6 +7,7 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
+import { ColumnMetadataSection, metadataOf } from './FilesMetadata'
 import { listLosses, obligationLabel, typeLabel, useApplyWrite, type SpecContext } from './filesSpec'
 
 // Fenêtres de saisie d'un contrat de fichiers (ticket c568a195) : un fichier (en-tête et
@@ -264,6 +265,8 @@ export function ColumnDialog({
   const [pair, setPair] = useState(multiple?.pair || '=')
   const [keys, setKeys] = useState<KeyRow[]>((multiple?.keys ?? []).map((k, id) => ({ ...k, id })))
   const [nextId, setNextId] = useState(keys.length)
+  const [initialMetadata] = useState(() => (column ? metadataOf(ctx, file.key, column.name) : []))
+  const [metadata, setMetadata] = useState(initialMetadata)
   const save = useMutation({
     mutationFn: () =>
       api.putContratFilesColumn(ctx.spaceId, ctx.branchId, ctx.contractKey, ctx.version, file.key, {
@@ -287,6 +290,10 @@ export function ColumnDialog({
             : null,
         },
         previous: column?.name ?? '',
+        // Envoyées seulement si elles ont changé (ticket f48544d8) : absentes, le serveur garde
+        // celles en place. Un fichier de métadonnées illisible n'est ainsi pas réécrit quand on
+        // ne modifie que la colonne.
+        metadata: metadata === initialMetadata ? undefined : metadata,
       }),
     onSuccess: async (written) => {
       await apply(written)
@@ -484,6 +491,7 @@ export function ColumnDialog({
           </>
         ) : null}
       </fieldset>
+      <ColumnMetadataSection ctx={ctx} items={metadata} onChange={setMetadata} />
     </Dialog>
   )
 }

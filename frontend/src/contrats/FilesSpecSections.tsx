@@ -1,14 +1,15 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
-import type { ContratDetail, ContratFilesColumn, ContratFilesFile, ContratFilesProblem, ContratFilesShape, ContratFilesValueList } from '../apiClient'
+import type { ContratColumnMetadata, ContratDetail, ContratFilesColumn, ContratFilesFile, ContratFilesProblem, ContratFilesShape, ContratFilesValueList, ContratReferenceChoices } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { ColumnDialog, FileDialog, ListDialog } from './FilesDialogs'
+import { ReferenceLink, metadataOf, useReferenceChoices } from './FilesMetadata'
 import { PasteColumnsDialog } from './FilesPasteDialog'
 import { SchemaColumnsDialog } from './FilesSchemaDialog'
 import { RulesBlock } from './FilesRules'
@@ -430,7 +431,9 @@ function ColumnsTable({ ctx, file, index }: { ctx: SpecContext; file: ContratFil
     .map((column, rank) => ({ column, rank }))
     .filter(({ column }) => !needle || column.name.toLowerCase().includes(needle) || column.description.toLowerCase().includes(needle))
   const busy = move.isPending || drop.isPending
-  const width = ctx.writable ? 10 : 9
+  const width = ctx.writable ? 11 : 10
+  // Les libellés des cibles des références (ticket f48544d8) ; sans eux, la désignation.
+  const choices = useReferenceChoices(ctx.spaceId, ctx.branchId)
   return (
     <div className="stack stack-tight">
       <div className="row">
@@ -461,6 +464,7 @@ function ColumnsTable({ ctx, file, index }: { ctx: SpecContext; file: ContratFil
                 <th>{t('contratFilesColumnList')}</th>
                 <th>{t('contratFilesColumnExample')}</th>
                 <th>{t('contratFilesColumnDescription')}</th>
+                <th>{t('contratFilesMetadata')}</th>
                 {ctx.writable ? <th>{t('contratFilesActions')}</th> : null}
               </tr>
             </thead>
@@ -477,6 +481,9 @@ function ColumnsTable({ ctx, file, index }: { ctx: SpecContext; file: ContratFil
                     last={rank === file.columns.length - 1}
                     width={width}
                     lists={lists}
+                    metadata={
+                      <MetadataCell items={metadataOf(ctx, file.key, column.name)} choices={choices.data} />
+                    }
                     problems={problems}
                     canMove={!needle && !busy}
                     confirming={confirming === column.name}
@@ -514,6 +521,20 @@ function ColumnsTable({ ctx, file, index }: { ctx: SpecContext; file: ContratFil
   )
 }
 
+function MetadataCell({ items, choices }: { items: ContratColumnMetadata[]; choices: ContratReferenceChoices | undefined }) {
+  const { t } = useTranslation()
+  if (items.length === 0) return null
+  return (
+    <ul className="list-plain" aria-label={t('contratFilesMetadata')}>
+      {items.map((item) => (
+        <li key={`${item.type}-${item.target}-${item.ref}`}>
+          <ReferenceLink item={item} choices={choices} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function ColumnRows({
   ctx,
   column,
@@ -521,6 +542,7 @@ function ColumnRows({
   last,
   width,
   lists,
+  metadata,
   problems,
   canMove,
   confirming,
@@ -537,6 +559,7 @@ function ColumnRows({
   last: boolean
   width: number
   lists: Map<string, ContratFilesValueList>
+  metadata: ReactNode
   problems: ContratFilesProblem[]
   canMove: boolean
   confirming: boolean
@@ -572,6 +595,7 @@ function ColumnRows({
         <td className="contrat-files-clip contrat-files-description" title={column.description}>
           {column.description}
         </td>
+        <td>{metadata}</td>
         {ctx.writable ? (
           <td className="contrat-files-actions">
             {confirming ? (

@@ -32,6 +32,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 
+from ossie_studio.contrats.column_metadata import (
+    ColumnMetadata,
+    file_read_metadata,
+    file_write_metadata,
+)
 from ossie_studio.contrats.files_model import (
     SIGNALED,
     Cell,
@@ -133,8 +138,14 @@ def create_files_version(root: Path, key: str, name: str, *, now: str) -> Contra
         raise ContractError("contract_version_taken", name)
     last = contract.versions[-1].name if contract.versions else None
     spec = read_version_spec(root, contract, last) if last is not None else FilesSpec()
+    # Les métadonnées des colonnes suivent la copie (ticket f48544d8) : la nouvelle version
+    # a les mêmes colonnes. Un fichier de métadonnées illisible refuse la version plutôt que
+    # de la créer sans elles en silence.
+    metadata = file_read_metadata(root, contract)
     version = ContractVersion(name=name, content=files_content_file(name), updated_at=now)
     _write(root, contract_path(contract, version.content), dump_files(spec))
+    if last is not None and metadata.of_version(last):
+        file_write_metadata(root, contract, metadata.copied(last, name))
     return _save_manifest(root, contract, (*contract.versions, version))
 
 
@@ -150,20 +161,63 @@ def set_version_note(root: Path, key: str, name: str, note: str, *, now: str) ->
     )
 
 
+def _columns(spec: FilesSpec) -> set[tuple[str, str]]:
+    return {(f.key, c.name) for f in spec.files for c in f.columns}
+
+
+def _next_metadata(
+    root: Path,
+    contract: Contract,
+    name: str,
+    gone: set[tuple[str, str]],
+    metadata: Callable[[ColumnMetadata], ColumnMetadata] | None,
+) -> tuple[ColumnMetadata, ColumnMetadata] | None:
+    """(avant, après) les métadonnées des colonnes d'une écriture ; None : rien à y faire.
+    Une colonne disparue (retirée, fichier retiré) perd ses métadonnées (ticket f48544d8 :
+    « la retirer retire ses références ») ; `metadata` les modifie d'abord (renommage,
+    métadonnées d'une colonne enregistrée)."""
+    if metadata is None and not gone:
+        return None
+    try:
+        before = file_read_metadata(root, contract)
+    except ContractError:
+        if metadata is not None:
+            raise
+        # Repli volontaire : retirer une colonne n'est pas bloqué par un fichier de
+        # métadonnées retouché à la main ; il reste tel quel, et ses colonnes absentes sont
+        # signalées à la publication.
+        return None
+    changed = metadata(before) if metadata is not None else before
+    return before, changed.without_columns(name, gone)
+
+
 def update_spec(
-    root: Path, key: str, name: str, change: Callable[[FilesSpec], FilesSpec], *, now: str
+    root: Path,
+    key: str,
+    name: str,
+    change: Callable[[FilesSpec], FilesSpec],
+    *,
+    now: str,
+    metadata: Callable[[ColumnMetadata], ColumnMetadata] | None = None,
 ) -> tuple[Contract, FilesSpec]:
     """Applique `change` au contenu de la dernière version et l'écrit, avec sa date de mise
     à jour. Lève ContractError : contrat introuvable ou d'un autre format, version inconnue
     ou figée, contenu illisible, élément introuvable (levé par `change`), ou contenu qui
     serait mal formé (le premier problème bloquant ; rien n'est écrit). Un contenu inchangé
     n'est pas réécrit et garde sa date de mise à jour : rejouer une écriture ne change
-    rien, au même octet près (ticket 5a6c232e)."""
+    rien, au même octet près (ticket 5a6c232e). `metadata` : la modification des
+    métadonnées des colonnes écrite avec le contenu (`contract_metadata_unreadable` si leur
+    fichier est illisible) ; celles d'une colonne disparue sont retirées, même sans
+    `metadata` (un fichier illisible est alors laissé tel quel)."""
     contract = _files_contract(root, key)
     version = _writable(contract, name)
     current = read_version_spec(root, contract, name)
     spec = change(current)
-    if spec == current:
+    metadata_change = _next_metadata(
+        root, contract, name, _columns(current) - _columns(spec), metadata
+    )
+    metadata_changed = metadata_change is not None and metadata_change[0] != metadata_change[1]
+    if spec == current and not metadata_changed:
         return contract, spec
     rank = contract.versions.index(version)
     blocking = [
@@ -173,7 +227,10 @@ def update_spec(
     ]
     if blocking:
         raise ContractError(blocking[0].code, blocking[0].detail)
-    _write(root, contract_path(contract, version.content), dump_files(spec))
+    if spec != current:
+        _write(root, contract_path(contract, version.content), dump_files(spec))
+    if metadata_change is not None and metadata_changed:
+        file_write_metadata(root, contract, metadata_change[1])
     return _save_manifest(root, contract, _touched(contract, name, updated_at=now)), spec
 
 

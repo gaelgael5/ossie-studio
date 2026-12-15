@@ -5161,6 +5161,37 @@ export interface ContratFilesProblem {
   where: string
 }
 
+/** Une métadonnée d'une colonne (ticket f48544d8). Pour une référence : le genre de la
+ * cible (`referentiel`, `definition`, `objet`, `dataset`, `modele`) et sa désignation. */
+export interface ContratColumnMetadata {
+  type: string
+  target: string
+  ref: string
+}
+
+/** Les métadonnées d'une colonne de la version, rangées dans leur fichier dédié. */
+export interface ContratColumnMetadataEntry {
+  file: string
+  column: string
+  items: ContratColumnMetadata[]
+}
+
+/** Une cible qu'une référence peut viser ; `type` : le type de la cartographie d'un objet. */
+export interface ContratReferenceChoice {
+  kind: string
+  ref: string
+  label: string
+  key: string
+  type?: string
+}
+
+/** Ce qu'une référence peut viser, limité à ce que la personne peut lire. */
+export interface ContratReferenceChoices {
+  kinds: string[]
+  types: { slug: string; title: string }[]
+  choices: ContratReferenceChoice[]
+}
+
 export interface ContratSpecification {
   version: string
   /** Une ancienne version : figée, elle ne s'écrit plus. */
@@ -5169,6 +5200,10 @@ export interface ContratSpecification {
   updated_at: string
   spec: ContratFilesSpec
   problems: ContratFilesProblem[]
+  /** Les métadonnées des colonnes de la version ; absentes : serveur d'avant. */
+  metadata?: ContratColumnMetadataEntry[]
+  /** Le fichier des métadonnées ne se lit pas (retouché à la main) : le contrat s'ouvre quand même. */
+  metadata_problem?: { code: string; detail: string } | null
   column_types: string[]
   obligations: string[]
   shapes: string[]
@@ -8174,12 +8209,15 @@ export const api = {
     key: string,
     version: string,
     fileKey: string,
-    body: { column: ContratFilesColumn; previous: string; position?: number },
+    body: { column: ContratFilesColumn; previous: string; position?: number; metadata?: ContratColumnMetadata[] },
   ) =>
     apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/colonnes`, {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  /** Ce qu'une référence posée sur une colonne peut viser (ticket f48544d8). */
+  getContratReferenceChoices: (spaceId: string, branchId: string) =>
+    apiFetch<ContratReferenceChoices>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/-/cibles-de-reference`),
   /** Ajoute plusieurs colonnes à la fin du fichier, en une écriture : toutes ou aucune (coller depuis un tableur). */
   addContratFilesColumns: (
     spaceId: string,
