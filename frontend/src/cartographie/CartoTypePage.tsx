@@ -21,6 +21,7 @@ import { UnsavedProvider, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsa
 import { ImportsTab } from '../imports/ImportsTab'
 import { RelationLabels } from './RelationLabels'
 import { TypeDefinition } from './TypeDefinition'
+import { NO_ALLOWED_LINKS, TypeAllowedLinks } from './TypeAllowedLinks'
 import { TypeLocks } from './TypeLocks'
 import { NO_KEY_RULE, TypeKeyRule, sameKeyRule } from './TypeKeyRule'
 import { TypePresentations } from './TypePresentations'
@@ -37,6 +38,7 @@ import { IconButton } from '../components/IconButton'
 import { TypeInspector } from './TypeInspector'
 import type { SaveProblem } from './TypeInspector'
 import { TYPE_TRIGRAM_FIELD as TYPE_TRIGRAM_KEY, TypeTrigramField, typeTrigramBlocks } from './TypeTrigramField'
+import { ObjectOriginBack } from './ObjectOriginBack'
 import { ProblemSummary } from './ProblemSummary'
 import { RelationRepair, isRepairable, withoutRepaired } from './RelationRepair'
 import { DetailDocumentLinks, TypeDetailStandards, declaredDetails, detailsValue, orderedDetails } from './TypeDetailStandards'
@@ -112,9 +114,9 @@ function CartoTypeScreen({ spaceId, branchId, slug }: { spaceId: string; branchI
       <ErrorList messages={errors} />
       {detail.isLoading || catalog.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {detail.error ? (
-        <Link to="/cartographie/types" className="btn btn-sm">
+        <ObjectOriginBack spaceId={spaceId} branchId={branchId} to="/cartographie/types">
           {t('cartoBackToTypes')}
-        </Link>
+        </ObjectOriginBack>
       ) : null}
       {detail.data && catalog.data ? (
         <TypeEditor
@@ -745,9 +747,9 @@ function TypeEditor({
           {detail.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
           {detail.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
         </p>
-        <Link to="/cartographie/types" className="btn btn-sm">
+        <ObjectOriginBack spaceId={spaceId} branchId={branchId} to="/cartographie/types">
           {t('cartoBackToTypes')}
-        </Link>
+        </ObjectOriginBack>
       </div>
       )}
       {changedElsewhere && !readOnly ? (
@@ -929,6 +931,16 @@ function TypeEditor({
             name,
             title: typeof (schema as { title?: unknown }).title === 'string' ? (schema as { title: string }).title : name,
           }))}
+          readOnly={readOnly}
+        />
+      ) : null}
+      {tab === 'relations' ? (
+        // Tous les types, d'objet comme de relation (ticket 0318d40d).
+        <TypeAllowedLinks
+          spaceId={spaceId}
+          branchId={branchId}
+          slug={detail.slug}
+          saved={detail.liens_permis ?? NO_ALLOWED_LINKS}
           readOnly={readOnly}
         />
       ) : null}

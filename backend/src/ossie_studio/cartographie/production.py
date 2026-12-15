@@ -75,9 +75,11 @@ from ossie_studio.cartographie.model import (
     CartoObject,
     CartoType,
     object_location,
+    object_path,
     parse_object,
     parse_type,
 )
+from ossie_studio.cartographie.object_links import links_location, parse_allowed
 from ossie_studio.cartographie.referentiel_links import EXTEND_SUFFIX
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 
@@ -165,10 +167,24 @@ def _type_slug(path: str, suffix: str) -> str | None:
     return name[: -len(suffix)]
 
 
+def _allowed(data: bytes | None) -> frozenset[str]:
+    """Les sortes de lien permises d'une extension de type (ticket 0318d40d) ; illisible :
+    aucune (la lecture de la cartographie le signale)."""
+    if data is None:
+        return frozenset()
+    try:
+        loaded = yaml.safe_load(data.decode("utf-8"))
+        return parse_allowed(loaded) if isinstance(loaded, dict) else frozenset()
+    except (CartographieError, UnicodeDecodeError, yaml.YAMLError):
+        return frozenset()
+
+
 def is_relevant(path: str) -> bool:
-    """Le fichier peut-il changer une fiche ? (objet, type, extension de type, fiche)."""
+    """Le fichier peut-il changer une fiche ? (objet, ses liens, type, extension de type,
+    fiche)."""
     return (
         object_location(path) is not None
+        or links_location(path) is not None
         or _type_slug(path, TYPE_SUFFIX) is not None
         or _type_slug(path, EXTEND_SUFFIX) is not None
         or fiche_of_path(path) is not None
@@ -267,6 +283,15 @@ def _plan(space: Cartographie, changes: list[Change], cat: Catalog) -> _Plan:
                 plan.gone.add((location[0], location[1], None))
                 if before is not None and before.ref not in space.objects:
                     deleted |= {before.ref, before.key}
+        elif (location := links_location(change.path)) is not None:
+            # Les contrats liés d'un objet s'écrivent dans sa fiche et dans celles de ses
+            # voisins (ticket 0318d40d) : comme un changement de l'objet lui-même.
+            found = by_path.get(object_path(*location))
+            if found is not None:
+                plan.objects.add(found.ref)
+                plan.objects |= _around(space, found.ref)
+                if found.is_relation:
+                    plan.objects.update(e for e in space.ends(found) if e is not None)
         elif (slug := _type_slug(change.path, TYPE_SUFFIX)) is not None:
             schemas[slug] = change.before
             if slug in space.types:
@@ -281,6 +306,10 @@ def _plan(space: Cartographie, changes: list[Change], cat: Catalog) -> _Plan:
                     plan.pairs.add((slug, name))
             for name in before_items.keys() - after_items.keys():
                 plan.gone.add((slug, None, name))
+            # Cocher ou décocher « contrat » ajoute ou retire une ligne de l'arbre du type,
+            # et de celui des types qu'il relie : rare, toutes les fiches sont refaites.
+            if _allowed(change.before) != space.allowed_links.get(slug, frozenset()):
+                plan.whole |= set(space.gabarits)
     plan.objects |= _dangling(space, deleted)
     if schemas:
         plan.whole |= _moved_trees(space, schemas, cat)

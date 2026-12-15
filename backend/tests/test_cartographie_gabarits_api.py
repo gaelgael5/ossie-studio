@@ -23,6 +23,8 @@ FILES: dict[str, str | None] = {
         "properties:\n  criticite:\n    type: string\n    title: Criticité\n"
     ),
     "cartographie/types/flux.schema.yaml": "title: Flux\nx-archimate: Flow\n",
+    # « contrat » coché (ticket 0318d40d) : l'arbre du flux garde la ligne des contrats.
+    "cartographie/types/flux.extend.yaml": "liens_permis:\n- contrat\n",
     "cartographie/objets/application/portail.yaml": (
         "cle: PORTAIL\ntype: application\nnom: Portail\n"
     ),
@@ -61,8 +63,8 @@ async def test_ajouter_un_gabarit_le_range_avec_l_arbre_vu(space: ApiSpace) -> N
             "vus": {
                 "proprietes": ["criticite"],
                 "relations": FLUX_CASES,
-                # Ticket 6991e1d8 : les propriétés de la relation de chaque case (un flux a
-                # la propriété de base `contrats`).
+                # Ticket 6991e1d8 : les propriétés de la relation de chaque case (un flux qui
+                # permet les contrats a la ligne `contrats`, ticket 0318d40d).
                 "proprietes_relation": [{**c, "proprietes": ["contrats"]} for c in FLUX_CASES],
             },
         }

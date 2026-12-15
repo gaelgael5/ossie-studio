@@ -33,6 +33,7 @@ from ossie_studio.cartographie.display import (
 )
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.labels import MAX_LABELS, TypeLabel
+from ossie_studio.cartographie.object_links import allowed_payload
 from ossie_studio.cartographie.presentations import (
     MAX_COLUMNS,
     MAX_PRESENTATIONS,
@@ -57,6 +58,7 @@ from ossie_studio.cartographie.space import (
     Cartographie,
     constraint_index,
     read_cartographie,
+    save_allowed_links,
     save_definition,
     save_labels,
     save_links,
@@ -715,6 +717,42 @@ async def save_locks_route(
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     return {"verrous": space.locks.get(slug, TypeLocks()).payload(), "revision": revision}
+
+
+class AllowedLinksBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    contrat: bool = False
+    dataset: bool = False
+    documentation: bool = False
+
+
+@router.put("/types/{slug}/liens-permis")
+async def save_allowed_links_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: AllowedLinksBody,
+) -> dict[str, object]:
+    """Remplace les sortes de lien permises aux objets du type (ticket 0318d40d), dans le
+    brouillon : contrat, dataset, documentation. Aucune n'est cochée par défaut (Gael,
+    14/12/2026 : « c'est le paramétrage qui le donne »)."""
+    kinds = [k for k, on in body.model_dump().items() if on]
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        _none, revision = await target.write(
+            f"liens permis du type {slug}", lambda root: save_allowed_links(root, slug, kinds)
+        )
+        space = await target.cartographie()
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    allowed = space.allowed_links.get(slug, frozenset())
+    return {"liens_permis": allowed_payload(allowed), "revision": revision}
 
 
 class ColumnBody(BaseModel):

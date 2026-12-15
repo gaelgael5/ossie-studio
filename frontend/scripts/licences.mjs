@@ -84,13 +84,32 @@ export function collect(root) {
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version))
 }
 
+/** Les composants distribués hors du lockfile (`scripts/licences-embarquees.json`) :
+ *  Graphviz et Viz.js, compilés dans un fichier de @plantuml/core, et les bibliothèques
+ *  PlantUML copiées dans src/plantuml/stdlib/ (ticket 035c5fe0). Le lockfile ne les voit
+ *  pas : sans cette liste, la page « Licences » les tairait. `textFile` : un fichier du
+ *  dépôt dont le texte accompagne la licence (provenance, empreinte). */
+export function embedded(root) {
+  const path = join(root, 'scripts', 'licences-embarquees.json')
+  if (!existsSync(path)) return []
+  return JSON.parse(readFileSync(path, 'utf8')).map((c) => ({
+    name: c.name,
+    version: c.version ?? '',
+    license: c.license ?? '',
+    url: c.url ?? '',
+    text: (c.textFile ? readFileSync(join(root, c.textFile), 'utf8').trim() : c.text ?? '').slice(0, MAX_TEXT),
+  }))
+}
+
 function main(argv) {
   const target = argv[2]
   if (!target) {
     process.stderr.write('usage : node scripts/licences.mjs <fichier.json>\n')
     return 2
   }
-  const components = collect(process.cwd())
+  const components = [...collect(process.cwd()), ...embedded(process.cwd())].sort(
+    (a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version),
+  )
   for (const c of components) {
     // Journal du build : à vérifier par un humain, sans faire échouer le build.
     if (!c.license) process.stderr.write(`licence à vérifier : ${c.name} ${c.version}\n`)

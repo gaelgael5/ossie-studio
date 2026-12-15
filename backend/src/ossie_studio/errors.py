@@ -596,6 +596,10 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_tag_invalid",
     "carto_object_locked",
     "carto_type_creation_blocked",
+    # Lien d'une sorte que le type de l'objet ne permet pas (ticket 0318d40d).
+    "carto_object_link_not_allowed",
+    # Fichier des liens d'un objet illisible, quand une écriture doit le relire.
+    "carto_object_links_unreadable",
     "export_format_unknown",
     "export_genre_unknown",
     "export_version_unknown",
@@ -710,6 +714,11 @@ ERROR_CODES: tuple[str, ...] = (
     # Langue (`fr`, `en`) et case des pluriels calculés (ticket 071aa423).
     "definition_language_invalid",
     "definition_plurals_invalid",
+    # Cultures d'une définition (ticket 85b7abe2).
+    "definition_cultures_invalid",
+    "definition_culture_invalid",
+    "definition_culture_term_missing",
+    "definition_culture_duplicate",
     # Liens vers les objets de la cartographie (ticket 8b25f7c6).
     "definition_objects_invalid",
     "definition_object_invalid",
@@ -721,6 +730,18 @@ ERROR_CODES: tuple[str, ...] = (
     "definition_dataset_unknown",
     "definition_field_invalid",
     "definition_field_unknown",
+    # Propriétés ajoutées aux définitions par leur modèle (ticket 9e8b6b9c).
+    "definition_properties_invalid",
+    "definition_property_unknown",
+    "definition_property_required",
+    "definition_property_invalid",
+    "definitions_model_unreadable",
+    "definitions_model_invalid",
+    "definitions_model_property_name_invalid",
+    "definitions_model_property_reserved",
+    "definitions_model_property_invalid",
+    "definitions_model_property_in_use",
+    "definitions_model_breaks_definitions",
     # Ticket 0a62d480 : le renvoi d'une propriété d'un type de la cartographie.
     "property_definition_invalid",
     "property_definition_unknown",

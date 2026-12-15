@@ -467,8 +467,15 @@ describe('Cartographie — séquences : les types qui les acceptent (ticket 2e08
     await screen.findByRole('link', { name: 'Passage de commande' })
     const line = await waitFor(() => header())
     expect(line).toHaveTextContent('Se rattache à : Interaction applicative, Interaction métier')
-    expect(within(line).getByRole('link', { name: 'Interaction applicative' })).toHaveAttribute('href', '/cartographie/types/interaction-applicative')
-    expect(within(line).getByRole('link', { name: 'Interaction métier' })).toHaveAttribute('href', '/cartographie/types/interaction-metier')
+    // Avec l'écran d'où l'on part, pour y revenir (bug b2a1ef3b).
+    expect(within(line).getByRole('link', { name: 'Interaction applicative' })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/^\/cartographie\/types\/interaction-applicative\?retour=%2Fcartographie%2Fsequences/),
+    )
+    expect(within(line).getByRole('link', { name: 'Interaction métier' })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/^\/cartographie\/types\/interaction-metier\?retour=/),
+    )
     // Sur chaque vignette aussi, avec l'objet rattaché s'il l'est.
     const commande = card('Passage de commande')
     expect(within(commande).getByText('Se rattache à :').closest('p')).toHaveTextContent('Interaction applicative, Interaction métier')
@@ -558,7 +565,10 @@ describe('Cartographie — page d’une séquence', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Rattacher…' }))
     const dialog = screen.getByRole('dialog', { name: 'Rattacher « Paiement »' })
     expect(await within(dialog).findByText(/Aucun objet à rattacher : créez l’objet de l’interaction dans le type/)).toBeInTheDocument()
-    expect(within(dialog).getByRole('link', { name: 'Interaction applicative' })).toHaveAttribute('href', '/cartographie/types/interaction')
+    expect(within(dialog).getByRole('link', { name: 'Interaction applicative' })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/^\/cartographie\/types\/interaction\?retour=/),
+    )
   })
 
   it('détacher : le rattachement est retiré (detail_of: null)', async () => {

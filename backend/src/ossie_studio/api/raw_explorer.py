@@ -56,6 +56,7 @@ from ossie_studio.governance.tag_rules import parse_rule
 from ossie_studio.parsers.application import key_of
 from ossie_studio.parsers.base import STATUT_ERREUR
 from ossie_studio.parsers.conventions import ConventionError, SchemaReadError, load_schema
+from ossie_studio.parsers.diagrams import FORMAT_PLANTUML
 from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.parsers.openapi import OpenApiError, load_document, schema_files_of
 from ossie_studio.parsers.openapi_full import CONTRACTS_DIR, readable_contract
@@ -73,7 +74,7 @@ from ossie_studio.sources.class_layouts import (
 )
 from ossie_studio.sources.code_contracts import ORIGIN as CODE_ORIGIN
 from ossie_studio.sources.curation import is_schema_file
-from ossie_studio.sources.diagrams import diagram_raw_path, search_diagrams
+from ossie_studio.sources.diagrams import diagram_includes, diagram_raw_path, search_diagrams
 from ossie_studio.sources.draft_changes import asset_names, group_changes
 from ossie_studio.sources.explorer import (
     DEFAULT_MODE,
@@ -1142,8 +1143,10 @@ async def get_explorer_diagram(
     path: str,
 ) -> dict[str, object]:
     """Un diagramme collecté (ticket ee2949c2) : ses faits et son texte intégral (la
-    copie telle quelle). Le rendu se fait dans le navigateur (Mermaid) ; un diagramme
-    PlantUML attend le lecteur interne : aucun serveur de rendu n'est appelé."""
+    copie telle quelle). Le rendu se fait dans le navigateur (Mermaid, moteur PlantUML) :
+    aucun serveur de rendu n'est appelé. Un diagramme PlantUML porte aussi ses fichiers
+    inclus collectés (`includes`, chemin dans la source → texte) et ceux qui manquent
+    (`missing_includes`), que le moteur du navigateur demande (ticket eb301079)."""
     if not is_valid_source_slug(slug):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
     try:
@@ -1158,7 +1161,15 @@ async def get_explorer_diagram(
     text = await raw_text(conn, space_id, slug, rel)
     if text is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
-    return {**_diagram_payload(diagram), "text": text}
+    if diagram.format != FORMAT_PLANTUML:
+        return {**_diagram_payload(diagram), "text": text}
+    included = await diagram_includes(conn, space_id, slug, diagram.origin, text)
+    return {
+        **_diagram_payload(diagram),
+        "text": text,
+        "includes": [{"path": p, "text": t} for p, t in sorted(included.files.items())],
+        "missing_includes": [p for p, _by in included.missing],
+    }
 
 
 @router.get("/{slug}/graph")

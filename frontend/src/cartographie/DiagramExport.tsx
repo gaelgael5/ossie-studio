@@ -1,12 +1,12 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
-import type { DiagramExport, DiagramExportFormats } from '../apiClient'
+import type { CartoNeighbourhood, DiagramExport, DiagramExportFormats } from '../apiClient'
 import { slugify } from '../slug'
 import { ExportDialog } from './ExportDialog'
 import type { ExportChoice } from './ExportDialog'
 import { mergeOffers } from './exportOffers'
-import { modelExportLoader } from './svgExport'
+import { modelExportLoader, renderModelSvg } from './svgExport'
 import { ARCHIMATE_TAG, loadUrbanArchimate } from './urbanArchimate'
 import type { ArchimateElement } from './urbanArchimate'
 import { BPMN_TAG, loadUrbanBpmn } from './urbanBpmn'
@@ -261,6 +261,88 @@ export function DiagramExportDialog({
         })
         // Le fichier porte le nom de l'objet, pas celui que propose le composant.
         return { ...made, filename: hostFilename(source.base(diagramKey, made), made.filename, choice.format) }
+      }}
+      onClose={onClose}
+    />
+  )
+}
+
+/** L'export de la fenêtre « Relations … de <objet> » (ticket 3109d5f0). Gael, 14/12/2026 :
+ * « un bouton exporter, pour avoir la même fonction que sur les DSL (modèle ArchiMate,
+ * séquence…) ». Le voisinage affiché devient un modèle passager côté serveur (jamais écrit) :
+ * la même fenêtre, le même composant `urban-archimate` et les mêmes formats qu'un modèle,
+ * sans second exporteur. Seules les relations cochées sont envoyées. */
+export function NeighbourhoodExportDialog({
+  spaceId,
+  branchId,
+  neighbourhood,
+  centerKey,
+  onClose,
+}: {
+  spaceId: string
+  branchId: string
+  neighbourhood: CartoNeighbourhood
+  /** Clé de l'objet du centre : la base du nom des fichiers. */
+  centerKey: string
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const model = KINDS.modeles
+  // Le modèle hydraté est demandé une fois par fenêtre : le composant et le SVG d'Ossie le
+  // partagent. Un échec se retente à la demande suivante, comme le chargement du composant.
+  const hydrated = useMemo(() => {
+    let loading: Promise<Record<string, unknown>> | null = null
+    return () => {
+      if (loading === null) {
+        const started = api.hydrateCartoNeighbourhood(spaceId, branchId, neighbourhood)
+        loading = started
+        started.catch(() => {
+          if (loading === started) loading = null
+        })
+      }
+      return loading
+    }
+  }, [spaceId, branchId, neighbourhood])
+  const session = useMemo(
+    () =>
+      exportSession({
+        tag: model.tag,
+        define: model.define,
+        fill: async (element) => {
+          const archimate = element as ArchimateElement
+          archimate.readOnly = true
+          await archimate.loadModel(await hydrated())
+        },
+      }),
+    [model, hydrated],
+  )
+  const base = `${slugify(centerKey) || 'objet'}-relations`
+  return (
+    <ExportDialog
+      title={t('exportNeighbourhoodTitle', { name: neighbourhood.nom })}
+      queryKey={['carto-neighbourhood', spaceId, branchId, neighbourhood.objet, neighbourhood.relations.join('|')]}
+      loadFormats={async () => {
+        const [own, announced] = await Promise.all([api.cartoModelExportFormats(spaceId, branchId), session.capabilities()])
+        return mergeOffers(own, announced, undefined, model.keep)
+      }}
+      loadExport={async (choice: ExportChoice) => {
+        if (choice.by === 'component') {
+          const made = await session.produce({
+            format: choice.format,
+            genre: choice.genre,
+            version: choice.version,
+            ...(choice.view ? { view: choice.view } : {}),
+            options: choice.options,
+          })
+          return { ...made, filename: hostFilename(base, made.filename, choice.format) }
+        }
+        if (choice.format === FORMAT_SVG) return renderModelSvg(base, await hydrated(), choice.view)
+        return api.exportCartoNeighbourhood(spaceId, branchId, {
+          ...neighbourhood,
+          format: choice.format,
+          genre: choice.genre,
+          version: choice.version,
+        })
       }}
       onClose={onClose}
     />

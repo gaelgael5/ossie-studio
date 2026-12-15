@@ -44,7 +44,21 @@ const SUMMARY = {
   preview: { boxes: [], links: [] }, dates: null, state: null, problems: [],
 }
 
-function setup(options: { vanished?: boolean; refuseFirstSave?: boolean } = {}) {
+// Ticket 976a3dc3 : relation dont un import forcé a changé la cible ; elle existe toujours.
+const MOVED = [
+  {
+    cle: 'FLX-0101',
+    type: 'flux',
+    relation: true,
+    cause: 'bouts',
+    source: 'application/APP-VENTE',
+    cible: 'application/APP-COMPTA',
+    dessine: true,
+  },
+]
+const MOVED_DOC = { chemin: 'f', data: { cle: 'FLX-0101', type: 'flux', nom: 'FLX-0101', source: 'APP-VENTE', cible: 'APP-CAISSE' } }
+
+function setup(options: { vanished?: boolean; refuseFirstSave?: boolean; moved?: boolean } = {}) {
   const puts: Record<string, unknown>[] = []
   vi.stubGlobal(
     'fetch',
@@ -74,8 +88,10 @@ function setup(options: { vanished?: boolean; refuseFirstSave?: boolean } = {}) 
           graphique: { chemin: 'g', data: {} },
           documents: options.vanished
             ? [...HEALTHY_DOCS, { chemin: 'm', data: { cle: 'VNT-0007', type: 'communique', nom: 'VNT-0007' } }]
-            : HEALTHY_DOCS,
-          ...(options.vanished ? { disparus: GONE } : {}),
+            : options.moved
+              ? [...HEALTHY_DOCS, MOVED_DOC]
+              : HEALTHY_DOCS,
+          ...(options.vanished ? { disparus: GONE } : options.moved ? { disparus: MOVED } : {}),
         }
       }
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
@@ -137,5 +153,21 @@ describe('Éléments disparus de la cartographie (ticket c152f66b)', () => {
     await waitFor(() => expect(puts).toHaveLength(2))
     expect(puts[0]?.retirer_disparus).toBeUndefined()
     expect(puts[1]?.retirer_disparus).toBe(true)
+  })
+})
+
+describe('Relation aux bouts changés par un import forcé (ticket 976a3dc3)', () => {
+  it('le modèle s’ouvre ; le bandeau la nomme avec ses bouts actuels, sans la dire disparue ; le trait est repérable', async () => {
+    setup({ moved: true })
+    const model = await loaded()
+    const banner = await screen.findByRole('alert', { name: 'Relations aux bouts changés' })
+    expect(banner).toHaveTextContent('1 relation de ce modèle ne relie plus les éléments de son trait')
+    expect(banner).toHaveTextContent('flux/FLX-0101 — relie maintenant application/APP-VENTE → application/APP-COMPTA')
+    expect(banner).not.toHaveTextContent('n’existe')
+    expect(model).not.toHaveProperty('disparus')
+    const names = (model.documents as { data: { cle: string; nom: string } }[]).map((d) => d.data.nom)
+    expect(names).toEqual(['Registre des ventes', '⚠ Incohérent : FLX-0101'])
+    // Le geste la retire du modèle, pas de la cartographie : le bouton ne parle pas de disparus.
+    expect(screen.getByRole('button', { name: 'Retirer du modèle les éléments signalés et enregistrer' })).toBeInTheDocument()
   })
 })

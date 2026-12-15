@@ -380,11 +380,12 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
     return problems
 
 
-# Relation Flux → contrats (ticket 38b57b11, epic « Contrats ») : toute relation dont le
-# type repose sur ArchiMate `Flow` reçoit la propriété de base `contrats`, une liste de
+# Relation Flux → contrats (ticket 38b57b11, epic « Contrats ») : une liste de
 # { contrat, operation facultative } — ou { contrat, fichier facultatif } pour un contrat
 # de fichiers (ticket 9d0054a7). Gael : « c'est un array » ; « le contrat + commande
-# optionnelle ».
+# optionnelle ». Depuis le ticket 0318d40d, ce n'est plus une propriété du Flux : c'est la
+# section `contrats` des liens de tout objet (`object_links`), rangés hors de son fichier ;
+# `proprietes.contrats` n'est plus que l'ancienne place, lue jusqu'à la migration.
 FLOW_ARCHIMATE = "Flow"
 FLOW_CONTRACTS = "contrats"
 # Clé d'un schéma complémentaire ou d'un fichier d'un contrat de fichiers (même règle que
@@ -394,8 +395,10 @@ _SCHEMA_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 def flow_contracts_schema() -> dict[str, Any]:
-    """Le schéma de la propriété de base `contrats` d'une relation Flux. `x-flow-contracts`
-    sert à l'écran (choix du contrat, puis de l'opération) ; la validation l'ignore."""
+    """Le schéma d'une liste de contrats liés (ticket 0318d40d : les entrées de la section
+    `contrats` des liens d'un objet, et l'ancienne propriété d'un flux pas encore migré).
+    `x-flow-contracts` servait à l'écran quand c'était une propriété ; la validation
+    l'ignore."""
     return {
         "type": "array",
         "title": "Contrats",
@@ -430,11 +433,10 @@ def flow_contracts_schema() -> dict[str, Any]:
 
 def properties_schema(ctype: CartoType, base: ArchimateType | None) -> dict[str, Any]:
     """Le schéma des `proprietes` d'un objet de ce type : attributs propres au type
-    ArchiMate (et `contrats` pour un Flux), puis propriétés ajoutées ; rien d'autre
-    n'est accepté."""
+    ArchiMate, puis propriétés ajoutées ; rien d'autre n'est accepté. Les contrats d'un
+    flux n'en font plus partie (ticket 0318d40d) : ce sont des liens, rangés hors du
+    fichier de l'objet (`object_links`)."""
     properties: dict[str, Any] = {a.name: a.schema() for a in (base.attributes if base else ())}
-    if base is not None and base.name == FLOW_ARCHIMATE:
-        properties[FLOW_CONTRACTS] = flow_contracts_schema()
     properties.update(ctype.properties)
     schema: dict[str, Any] = {
         "type": "object",

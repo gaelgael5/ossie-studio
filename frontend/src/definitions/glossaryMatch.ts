@@ -24,6 +24,10 @@ export interface GlossaryEntry {
    *  Reçus tout faits : aucune règle de pluriel ici, sinon l'écran et « Employé dans »
    *  (serveur) repéreraient des formes différentes. */
   plurals?: string[]
+  /** Les termes des cultures et leurs pluriels (ticket 85b7abe2), rendus par le serveur,
+   *  repérés après les pluriels : un nom écrit comme terme ou synonyme d'une définition
+   *  garde le repérage devant le terme d'une culture. */
+  cultureNames?: string[]
   /** Le début de la définition, pour l'infobulle. */
   excerpt: string
 }
@@ -144,6 +148,7 @@ export function buildGlossary(entries: GlossaryEntry[]): Glossary | null {
   // Après les synonymes : un nom écrit par quelqu'un garde le repérage devant une forme
   // calculée (même ordre que `build_glossary` côté serveur).
   for (const entry of entries) for (const plural of entry.plurals ?? []) insert(root, plural, entry)
+  for (const entry of entries) for (const name of entry.cultureNames ?? []) insert(root, name, entry)
   return root.children.size > 0 ? { root } : null
 }
 

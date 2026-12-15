@@ -17,9 +17,13 @@ cle: client-actif
 terme: Client actif
 definition: |
   Client ayant passé une commande dans les 12 derniers mois.
+exemple: Un client actif reçoit la lettre d'information.   ← facultatif (ticket 85b7abe2)
 synonymes:
-- client en activité
-langue: fr                    ← fr ou en, choisie dans la fiche (ticket 071aa423)
+- client en activité          ← dans la culture du terme
+- terme: active client        ← dans une autre culture (ticket 85b7abe2)
+  culture: en-GB
+culture: fr-FR                ← culture du terme (ticket 85b7abe2 ; `langue`, ticket
+                                071aa423, encore lue)
 pluriels: false               ← pluriels calculés coupés (ticket 071aa423)
 domaine: Ventes
 responsable: Direction commerciale
@@ -32,7 +36,19 @@ champs:                       ← champs d'assets (ticket 68678a0d)
 - source: crm
   asset: clients.schema.yaml
   champ: statut_client
+cultures:                     ← le mot dans d'autres cultures (ticket 85b7abe2)
+- culture: en-GB
+  terme: Active customer
+  definition: |
+    Customer who placed an order in the last 12 months.
+  exemple: Every active customer receives the newsletter.
+proprietes:                   ← propriétés ajoutées par le modèle (ticket 9e8b6b9c)
+  source_reglementaire: Règlement intérieur, article 4
 ```
+
+**Propriétés ajoutées** (ticket 9e8b6b9c) : les valeurs des propriétés du modèle des
+définitions (`definitions.values`), rangées sous `proprietes`, à part des champs fixes.
+Absentes quand aucune n'est renseignée : une définition sans valeur garde ses octets.
 
 **Unicité**, comparée sans casse ni accents (`fold`) : deux définitions n'ont pas le même
 terme, et un synonyme n'est jamais le terme d'une autre définition (ni un terme le
@@ -40,17 +56,33 @@ synonyme d'une autre). Une écriture qui l'enfreindrait est refusée en nommant 
 définition existante ; des fichiers modifiés à la main qui l'enfreignent sont signalés
 par la validation avant publication (`definitions.rules`).
 
+**Cultures** (ticket 85b7abe2). Une culture est un code BCP 47 (`fr-FR`, `en-GB`, `de`,
+`pt-BR`), comme la culture d'un compte. Décisions de Gael :
+
+- 14 décembre 2026 : « prévoir une déclinaison du mot dans une autre culture […] dans une
+  culture tu as le mot, la définition et un exemple » (rubrique `cultures`) : le mot y est
+  obligatoire, la définition (Markdown) et l'exemple facultatifs ; une culture ne paraît
+  qu'une fois par définition ; le mot d'une culture est repéré dans les textes, mais ne
+  compte pas dans l'unicité ;
+- 15 décembre 2026 : « dans la définition ajoute la possibilité de préciser la culture.
+  Dans les synonymes ajoute également la possibilité de préciser la culture. Par défaut
+  la culture c'est celle de l'utilisateur » : la culture du terme (`culture`, à la place
+  de la langue `fr`/`en` du ticket 071aa423) et celle d'un synonyme qui n'est pas dans la
+  culture du terme ; la définition a aussi son exemple (`exemple`).
+
+La culture d'un nom décide de ses pluriels calculés (règles françaises ou anglaises selon
+sa langue, aucune pour une autre langue, `definitions.plurals`).
+
 Écriture déterministe : même définition, mêmes octets.
 """
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
-
-import yaml
 
 from ossie_studio.cartographie.summary import excerpt
 from ossie_studio.definitions.links import (
@@ -62,6 +94,14 @@ from ossie_studio.definitions.links import (
     parse_datasets,
     parse_fields,
 )
+from ossie_studio.definitions.values import (
+    VALUES_KEY,
+    ModelUnreadable,
+    cleaned_values,
+    read_model,
+    value_problems,
+)
+from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.slugs import is_valid_slug
 from ossie_studio.tree_guard import crosses_link, is_plain_dir, is_plain_file, read_plain_text
@@ -82,6 +122,44 @@ def fold(text: str) -> str:
     return " ".join(bare.casefold().split())
 
 
+# --- Cultures --------------------------------------------------------------------------------
+
+# Un code de culture BCP 47 : la langue (2 ou 3 lettres), une écriture facultative
+# (4 lettres) et une région facultative (2 lettres ou 3 chiffres). Lu sans tenir compte
+# de la casse, écrit sous sa forme usuelle (`en-GB`, `zh-Hant-TW`).
+_CULTURE = re.compile(r"([a-z]{2,3})(?:-([a-z]{4}))?(?:-([a-z]{2}|[0-9]{3}))?")
+
+
+def culture_code(raw: str) -> str | None:
+    """La forme usuelle d'un code de culture (`EN-gb` → `en-GB`), ou None s'il n'en est
+    pas un."""
+    match = _CULTURE.fullmatch(raw.strip().lower())
+    if match is None:
+        return None
+    language, script, region = match.groups()
+    parts = (language, script and script.title(), region and region.upper())
+    return "-".join(p for p in parts if p)
+
+
+@dataclass(frozen=True)
+class Culture:
+    """La définition dans une autre culture : son code, le mot, sa définition (Markdown)
+    et un exemple d'emploi."""
+
+    culture: str
+    term: str
+    text: str = ""
+    example: str = ""
+
+    def mapping(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"culture": self.culture, "terme": self.term}
+        if self.text:
+            out["definition"] = self.text
+        if self.example:
+            out["exemple"] = self.example
+        return out
+
+
 # --- Modèle ----------------------------------------------------------------------------------
 
 
@@ -98,23 +176,41 @@ class Definition:
     # Datasets de domaine et champs d'assets (ticket 68678a0d).
     datasets: tuple[DatasetRef, ...] = ()
     fields: tuple[FieldRef, ...] = ()
-    # Ticket 071aa423 : la langue choisie par la personne (`fr`, `en`), vide tant
-    # qu'elle n'a rien choisi — la langue détectée s'applique alors (`definitions.language`),
-    # et un synonyme ajouté plus tard peut encore la faire changer.
-    language: str = ""
+    # Ticket 85b7abe2 : la culture du terme (code BCP 47), choisie dans la fiche — par
+    # défaut celle de la personne qui crée la définition. Vide tant que rien n'est choisi
+    # (définition d'avant) : la langue détectée s'applique (`definitions.language`), et un
+    # synonyme ajouté plus tard peut encore la faire changer.
+    culture: str = ""
     # Faux : la case « pas de pluriel » est cochée (terme invariable, sigle).
     plurals: bool = True
+    # Le mot dans d'autres cultures, dans l'ordre où la personne les a ajoutées.
+    cultures: tuple[Culture, ...] = ()
+    # Les synonymes qui ne sont pas dans la culture du terme : (synonyme, culture), dans
+    # l'ordre des synonymes. Un synonyme absent d'ici est dans la culture du terme.
+    synonym_cultures: tuple[tuple[str, str], ...] = ()
+    # Un exemple d'emploi du terme, en texte libre.
+    example: str = ""
+    # Les valeurs des propriétés ajoutées par le modèle (ticket 9e8b6b9c). Hors du
+    # hachage : une valeur peut être une liste ou un objet.
+    properties: dict[str, Any] = field(default_factory=dict, hash=False)
+
+    def synonym_culture(self, synonym: str) -> str:
+        """La culture précisée d'un synonyme ; vide : celle du terme."""
+        target = fold(synonym)
+        return next((c for s, c in self.synonym_cultures if fold(s) == target), "")
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "terme": self.term, "definition": self.text}
+        if self.example:
+            out["exemple"] = self.example
         if self.synonyms:
-            out["synonymes"] = list(self.synonyms)
+            out["synonymes"] = [self._synonym_item(s) for s in self.synonyms]
         # Écrites seulement quand elles s'écartent du défaut (ticket 071aa423) : une
         # définition d'avant reste identique octet pour octet. Les pluriels calculés ne
         # s'écrivent jamais — corriger une règle corrige tout le glossaire sans réécrire
         # les fichiers.
-        if self.language:
-            out["langue"] = self.language
+        if self.culture:
+            out["culture"] = self.culture
         if not self.plurals:
             out["pluriels"] = False
         if self.domain:
@@ -127,12 +223,28 @@ class Definition:
             out["datasets"] = [d.mapping() for d in self.datasets]
         if self.fields:
             out["champs"] = [f.mapping() for f in self.fields]
+        if self.cultures:
+            out["cultures"] = [c.mapping() for c in self.cultures]
+        # En dernier, et seulement s'il y en a (ticket 9e8b6b9c) : une définition sans
+        # valeur reste identique octet pour octet à celle d'avant le modèle.
+        values = cleaned_values(self.properties)
+        if values:
+            out[VALUES_KEY] = values
         return out
 
+    def _synonym_item(self, synonym: str) -> str | dict[str, str]:
+        """Un synonyme dans le fichier : son texte, ou son texte et sa culture quand elle
+        n'est pas celle du terme."""
+        culture = self.synonym_culture(synonym)
+        return {"terme": synonym, "culture": culture} if culture else synonym
+
     def matches(self, needle: str) -> bool:
-        """`needle` (déjà passé par `fold`) se trouve dans le terme, un synonyme ou le
-        texte de la définition."""
-        return any(needle in fold(t) for t in (self.term, *self.synonyms, self.text))
+        """`needle` (déjà passé par `fold`) se trouve dans le terme, un synonyme, le
+        texte ou l'exemple de la définition, ou le mot, la définition ou l'exemple d'une
+        culture."""
+        cultures = (t for c in self.cultures for t in (c.term, c.text, c.example))
+        names = (self.term, *self.synonyms, self.text, self.example, *cultures)
+        return any(needle in fold(t) for t in names)
 
 
 @dataclass(frozen=True)
@@ -211,15 +323,56 @@ DATASETS_INVALID = "definition_datasets_invalid"
 FIELDS_INVALID = "definition_fields_invalid"
 LANGUAGE_INVALID = "definition_language_invalid"
 PLURALS_INVALID = "definition_plurals_invalid"
-# Les langues dont Ossie connaît les pluriels (ticket 071aa423) ; d'autres sont hors ticket.
-LANGUAGES = ("fr", "en")
+CULTURES_INVALID = "definition_cultures_invalid"
+CULTURE_INVALID = "definition_culture_invalid"
+CULTURE_TERM_MISSING = "definition_culture_term_missing"
+CULTURE_DUPLICATE = "definition_culture_duplicate"
+PROPERTIES_INVALID = "definition_properties_invalid"
 
 
-def _language(raw: Any) -> tuple[str, bool]:
-    """La langue enregistrée (vide : non choisie), et faux si la valeur n'en est pas une."""
+def _culture(raw: Any) -> tuple[str, bool]:
+    """La culture enregistrée du terme (vide : non choisie), et faux si la valeur n'en
+    est pas une. Une ancienne `langue` (`fr`, `en`, ticket 071aa423) est une culture."""
     if raw is None:
         return "", True
-    return (raw, True) if raw in LANGUAGES else ("", False)
+    code = culture_code(raw) if isinstance(raw, str) else None
+    return (code, True) if code else ("", False)
+
+
+def _synonyms(raw: Any) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...], bool]:
+    """Les synonymes lus, la culture de ceux qui en précisent une, et faux si la rubrique
+    est mal formée : pas une liste, un élément qui n'est ni un texte ni un terme avec sa
+    culture, une culture invalide (le synonyme est gardé, dans la culture du terme)."""
+    if raw is None:
+        return (), (), True
+    if not isinstance(raw, list):
+        return (), (), False
+    names: list[str] = []
+    cultures: list[tuple[str, str]] = []
+    ok = True
+    for item in raw:
+        if isinstance(item, list):
+            ok = False
+            continue
+        if not isinstance(item, dict):
+            name = _text(item).strip()
+            if name:
+                names.append(name)
+            continue
+        term, culture = item.get("terme"), item.get("culture")
+        name = "" if isinstance(term, (dict, list)) else _text(term).strip()
+        if not name:
+            ok = False
+            continue
+        names.append(name)
+        if culture is None:
+            continue
+        code = culture_code(culture) if isinstance(culture, str) else None
+        if code is None:
+            ok = False
+            continue
+        cultures.append((name, code))
+    return tuple(names), tuple(cultures), ok
 
 
 def _plurals_flag(raw: Any) -> tuple[bool, bool]:
@@ -230,18 +383,51 @@ def _plurals_flag(raw: Any) -> tuple[bool, bool]:
     return (raw, True) if isinstance(raw, bool) else (True, False)
 
 
+def _cultures(raw: Any) -> tuple[tuple[Culture, ...], bool]:
+    """Les cultures lues, et faux si la rubrique est mal formée : pas une liste d'objets,
+    un texte qui n'en est pas un, un code de culture invalide, un mot vide, une culture en
+    double. Seules les cultures bien formées sont gardées, la première d'un code en double."""
+    if raw is None:
+        return (), True
+    if not isinstance(raw, list):
+        return (), False
+    out: list[Culture] = []
+    seen: set[str] = set()
+    ok = True
+    for item in raw:
+        values = item if isinstance(item, dict) else {}
+        texts = [values.get(k) for k in ("culture", "terme", "definition", "exemple")]
+        if not isinstance(item, dict) or any(isinstance(v, (dict, list)) for v in texts):
+            ok = False
+            continue
+        code = culture_code(_text(values.get("culture")))
+        term = _text(values.get("terme")).strip()
+        if code is None or not term or code.lower() in seen:
+            ok = False
+            continue
+        seen.add(code.lower())
+        text = _text(values.get("definition"))
+        out.append(
+            Culture(code, term, text if text.strip() else "", _text(values.get("exemple")).strip())
+        )
+    return tuple(out), ok
+
+
 def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
     """La définition d'un fichier, lue sans la contrôler, et les codes des rubriques mal
     formées (synonymes ou objets qui ne sont pas une liste de textes, objet qui n'est pas
     un `type/CLÉ`, dataset ou champ incomplet ou mal désigné). Lève DefinitionError
     « definition_unreadable » pour un YAML illisible ou qui n'est pas un objet."""
+    # Sans conversion implicite des dates (`load_schema`) : une propriété ajoutée
+    # « Date de validation » écrite à la main `2026-12-15` reste un texte, comme le veut
+    # son modèle (`format: date`), au lieu d'un objet date que l'écran ne recevrait pas.
     try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+        data = load_schema(text)
+    except SchemaReadError as exc:
         raise DefinitionError("definition_unreadable", detail=str(exc)) from None
     if not isinstance(data, dict):
         raise DefinitionError("definition_unreadable", detail="objet attendu")
-    synonyms, synonyms_ok = _texts(data.get("synonymes"))
+    synonyms, synonym_cultures, synonyms_ok = _synonyms(data.get("synonymes"))
     objects, objects_ok = _texts(data.get("objets"))
     invalid: list[str] = []
     if not synonyms_ok:
@@ -256,12 +442,20 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
         invalid.append(FIELDS_INVALID)
     # Une valeur invalide écrite à la main est lue comme absente (langue détectée,
     # pluriels calculés) et signalée par la validation avant publication.
-    language, language_ok = _language(data.get("langue"))
-    if not language_ok:
+    # La clé `langue` (ticket 071aa423) est lue quand `culture` est absente.
+    culture, culture_ok = _culture(data["culture"] if "culture" in data else data.get("langue"))
+    if not culture_ok:
         invalid.append(LANGUAGE_INVALID)
     plurals, plurals_ok = _plurals_flag(data.get("pluriels"))
     if not plurals_ok:
         invalid.append(PLURALS_INVALID)
+    cultures, cultures_ok = _cultures(data.get("cultures"))
+    if not cultures_ok:
+        invalid.append(CULTURES_INVALID)
+    # Une rubrique `proprietes` qui n'est pas un objet est lue comme vide et signalée.
+    raw_values = data.get(VALUES_KEY)
+    if raw_values is not None and not isinstance(raw_values, dict):
+        invalid.append(PROPERTIES_INVALID)
     definition = Definition(
         key=_text(data.get("cle")),
         term=_text(data.get("terme")).strip(),
@@ -272,8 +466,12 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
         objects=objects,
         datasets=datasets,
         fields=fields,
-        language=language,
+        culture=culture,
         plurals=plurals,
+        cultures=cultures,
+        synonym_cultures=synonym_cultures,
+        example=_text(data.get("exemple")).strip(),
+        properties=dict(raw_values) if isinstance(raw_values, dict) else {},
     )
     return definition, tuple(invalid)
 
@@ -396,6 +594,7 @@ def read_definitions(root: Path) -> Glossary:
     """Lit les définitions de l'espace et les contrôle ; un fichier illisible est signalé,
     les autres définitions restent lues."""
     out = Glossary()
+    model = _model_for_reading(root)
     for path in definition_files(root):
         try:
             definition, invalid = parse_definition(read_plain_text(root, root / path))
@@ -412,6 +611,14 @@ def read_definitions(root: Path) -> Glossary:
             )
             continue
         out.problems.extend(check_definition(definition, path, invalid))
+        # Ticket 9e8b6b9c : une valeur modifiée à la main hors du modèle est signalée
+        # (erreur de la validation avant publication), la définition reste lue.
+        if model is not None:
+            out.problems.extend(
+                DefinitionProblem(path, p.code, {"key": definition.key, "property": p.property,
+                                                 "detail": p.detail})
+                for p in value_problems(model, definition.properties)
+            )  # fmt: skip
         if definition.key in out.paths:
             out.problems.append(
                 DefinitionProblem(path, "definition_key_duplicate", {"key": definition.key})
@@ -428,6 +635,19 @@ def read_definitions(root: Path) -> Glossary:
             )
     out.definitions.sort(key=sort_key)
     return out
+
+
+def _model_for_reading(root: Path) -> dict[str, Any] | None:
+    """Le modèle contre lequel contrôler les valeurs lues ; None : aucun contrôle. Un
+    modèle illisible ne rend pas le glossaire illisible : la règle de publication le
+    signale (`definitions.rules`), et les valeurs ne sont pas contrôlées contre un
+    modèle qu'on ne connaît pas."""
+    try:
+        model = read_model(root)
+    except ModelUnreadable:
+        return None
+    # Sans modèle, une valeur écrite reste contrôlée : elle n'a aucune propriété où aller.
+    return model if model is not None else {}
 
 
 def read_definition(root: Path, key: str) -> Definition | None:
@@ -455,7 +675,10 @@ def summary_excerpt(definition: Definition) -> str:
 def _cleaned(definition: Definition) -> Definition:
     """Les espaces en bord retirés ; les synonymes vides, en double ou égaux au terme
     écartés (comparés sans casse ni accents) ; les objets, datasets et champs vides ou en
-    double écartés."""
+    double écartés. Les codes de culture prennent leur forme usuelle quand ils en sont
+    (un code invalide est gardé tel quel, `save_definition` le refuse) ; la culture d'un
+    synonyme égale à celle du terme n'est pas gardée : il suit celle du terme."""
+    culture = culture_code(definition.culture) or definition.culture.strip()
     term = definition.term.strip()
     seen = {fold(term)}
     synonyms: list[str] = []
@@ -464,6 +687,12 @@ def _cleaned(definition: Definition) -> Definition:
         if text and fold(text) not in seen:
             seen.add(fold(text))
             synonyms.append(text)
+    synonym_cultures: list[tuple[str, str]] = []
+    for synonym in synonyms:
+        own = definition.synonym_culture(synonym).strip()
+        own = culture_code(own) or own
+        if own and own.lower() != culture.lower():
+            synonym_cultures.append((synonym, own))
     text = definition.text if definition.text.strip() else ""
     objects = tuple(dict.fromkeys(o.strip() for o in definition.objects if o.strip()))
     datasets = tuple(
@@ -480,6 +709,18 @@ def _cleaned(definition: Definition) -> Definition:
             if f.source.strip() or f.asset.strip() or f.field.strip()
         )
     )
+    # Une culture sans rien de saisi est écartée ; le code prend sa forme usuelle quand
+    # il en est un (un code invalide est gardé tel quel, `save_definition` le refuse).
+    cultures = tuple(
+        Culture(
+            culture_code(c.culture) or c.culture.strip(),
+            c.term.strip(),
+            c.text if c.text.strip() else "",
+            c.example.strip(),
+        )
+        for c in definition.cultures
+        if c.culture.strip() or c.term.strip() or c.text.strip() or c.example.strip()
+    )
     return replace(
         definition,
         key=definition.key.strip(),
@@ -491,8 +732,51 @@ def _cleaned(definition: Definition) -> Definition:
         objects=objects,
         datasets=datasets,
         fields=fields,
-        language=definition.language.strip(),
+        culture=culture,
+        cultures=cultures,
+        synonym_cultures=tuple(synonym_cultures),
+        example=definition.example.strip(),
+        properties=cleaned_values(definition.properties),
     )
+
+
+def _check_cultures(definition: Definition) -> None:
+    """La culture du terme et celles des synonymes sont des codes valides ; chaque culture
+    de la rubrique `cultures` a un code valide, un mot, et ne paraît qu'une fois."""
+    if definition.culture and culture_code(definition.culture) is None:
+        raise DefinitionError(LANGUAGE_INVALID, key=definition.key, value=definition.culture)
+    for _, culture in definition.synonym_cultures:
+        if culture_code(culture) is None:
+            raise DefinitionError(CULTURE_INVALID, key=definition.key, culture=culture)
+    seen: set[str] = set()
+    for c in definition.cultures:
+        args = {"key": definition.key, "culture": c.culture}
+        if culture_code(c.culture) is None:
+            raise DefinitionError(CULTURE_INVALID, **args)
+        if not c.term:
+            raise DefinitionError(CULTURE_TERM_MISSING, **args)
+        if c.culture.lower() in seen:
+            raise DefinitionError(CULTURE_DUPLICATE, **args)
+        seen.add(c.culture.lower())
+
+
+def _check_values(root: Path, definition: Definition) -> None:
+    """Les valeurs des propriétés ajoutées suivent le modèle ; la première qui ne le suit
+    pas est refusée, nommée. Un modèle illisible refuse toute valeur (on ne sait pas ce
+    qu'il permet) mais pas une définition sans valeur : le glossaire reste modifiable
+    pendant qu'on répare le modèle."""
+    try:
+        model = read_model(root)
+    except ModelUnreadable as exc:
+        if not definition.properties:
+            return
+        raise DefinitionError("definitions_model_unreadable", detail=exc.detail) from None
+    problems = value_problems(model or {}, definition.properties)
+    if problems:
+        first = problems[0]
+        raise DefinitionError(
+            first.code, key=definition.key, property=first.property, detail=first.detail
+        )
 
 
 def _refuse_unseen(reads: bool) -> None:
@@ -546,18 +830,24 @@ def save_definition(
     # contrôle d'existence. Toute route ou primitive au nom d'une personne passe ses droits.
     reads_objects: bool = True,
     reads_data: bool = True,
+    keep_properties: bool = False,
 ) -> Definition:
     """Écrit le fichier d'une définition et rend la définition écrite. Refuse
     (DefinitionError, rien d'écrit) une clé invalide, déjà prise à la création ou
     introuvable à la modification, un terme ou un texte vides, un terme ou un synonyme qui
     heurte une autre définition (le refus la nomme), un objet qui n'est pas un `type/CLÉ`,
-    un dataset ou un champ mal désigné, ou un lien qu'on ajoute vers une cible qui n'existe
-    pas. Un lien déjà présent dont la cible a disparu depuis reste (la validation
-    l'avertit) : la définition s'enregistre quand même.
+    un dataset ou un champ mal désigné, un lien qu'on ajoute vers une cible qui n'existe
+    pas, ou une culture au code invalide, sans mot ou en double. Un lien déjà présent
+    dont la cible a disparu depuis reste (la validation l'avertit) : la définition
+    s'enregistre quand même.
 
     `reads_objects` / `reads_data` : la personne lit la cartographie / les données. Sans
     ce droit, ajouter un lien vers ce périmètre est refusé (`forbidden`), que la cible
-    existe ou non ; garder ou retirer un lien reste permis."""
+    existe ou non ; garder ou retirer un lien reste permis.
+
+    `keep_properties` (ticket 9e8b6b9c) : l'appelant n'a pas transmis les valeurs des
+    propriétés ajoutées ; celles du fichier sont gardées. Une valeur hors du modèle est
+    refusée (`definition_property_*`), comme à la validation avant publication."""
     definition = _cleaned(definition)
     key = definition.key
     if not is_valid_key(key):
@@ -578,14 +868,19 @@ def save_definition(
     if not definition.text:
         raise DefinitionError("definition_text_missing", key=key)
     # Ticket 071aa423 : mêmes refus que la validation avant publication.
-    if definition.language and definition.language not in LANGUAGES:
-        raise DefinitionError(LANGUAGE_INVALID, key=key, value=definition.language)
     if not isinstance(definition.plurals, bool):
         raise DefinitionError(PLURALS_INVALID, key=key)
+    _check_cultures(definition)
     clash = conflicts(definition, found.definitions)
     if clash:
         raise DefinitionError(clash[0].code, **clash[0].args(key))
     before = found.get(key)
+    # Gael, 15/12/2026, critère du ticket 9e8b6b9c : « Écrire une définition sans les
+    # propriétés ajoutées ne les efface pas ». Garder plutôt que vider : un écrivain
+    # d'avant le modèle (outil, autre écran) ne connaît pas ces propriétés.
+    if keep_properties and before is not None and not create:
+        definition = replace(definition, properties=dict(before.properties))
+    _check_values(root, definition)
     kept = set(before.objects) if before is not None and not create else set()
     for ref in definition.objects:
         if not is_object_ref(ref):

@@ -44,12 +44,14 @@ function summary(key: string, term: string, extra: Record<string, unknown> = {})
     path: `definitions/${key}.yaml`,
     problems: [],
     state: null,
-    // Langue et pluriels calculés (ticket 071aa423).
-    language: 'fr',
-    language_detected: 'fr',
-    language_chosen: null,
+    // Culture du terme et pluriels calculés (tickets 071aa423 et 85b7abe2).
+    culture: 'fr',
+    culture_detected: 'fr',
+    culture_chosen: null,
+    synonym_cultures: {},
     plurals_enabled: true,
     plurals: [],
+    culture_names: [],
     ...extra,
   }
 }
@@ -127,13 +129,13 @@ function setup(options: Options = {}) {
           body = { ...summary(req.key, req.term), text: req.text, objects: [], datasets: [], fields: [], state: 'created' }
         }
       } else if (path === `${BASE}/apercu` && method === 'POST') {
-        // Ce que le serveur calcule pendant la saisie (ticket 071aa423) : l'écran n'a
-        // aucune règle, le faux serveur répond selon la langue et la case.
-        const req = JSON.parse(String(init?.body)) as { term: string; language: string | null; plurals_enabled: boolean }
+        // Ce que le serveur calcule pendant la saisie (tickets 071aa423 et 85b7abe2) : l'écran
+        // n'a aucune règle, le faux serveur répond selon la culture et la case.
+        const req = JSON.parse(String(init?.body)) as { term: string; culture: string | null; plurals_enabled: boolean }
         const detected = /order/i.test(req.term) ? 'en' : 'fr'
-        const language = req.language ?? detected
-        const plural = language === 'en' ? `${req.term}s` : req.term.split(' ').map((w) => `${w}s`).join(' ')
-        body = { language, language_detected: detected, plurals: req.plurals_enabled ? [plural] : [] }
+        const culture = req.culture ?? detected
+        const plural = culture.startsWith('en') ? `${req.term}s` : req.term.split(' ').map((w) => `${w}s`).join(' ')
+        body = { culture, culture_detected: detected, plurals: req.plurals_enabled ? [plural] : [] }
       } else if (path === `${BASE}/client-actif` && method === 'DELETE') {
         status = 204
         body = ''
@@ -242,6 +244,7 @@ describe('Section Définitions — fiche (ticket 2b3be079)', () => {
     await userEvent.type(await screen.findByLabelText('Terme'), 'Client actif')
     expect(screen.getByLabelText('Clé')).toHaveValue('client-actif')
     await userEvent.type(await screen.findByLabelText('éditeur Définition'), 'Un client qui commande.')
+    await userEvent.type(screen.getByLabelText('Exemple'), 'Un client actif reçoit la lettre.')
     await userEvent.type(screen.getByLabelText('Synonymes et abréviations'), 'client en activité{Enter}')
     expect(screen.getByRole('button', { name: 'Retirer « client en activité »' })).toBeInTheDocument()
     await userEvent.type(screen.getByLabelText('Domaine'), 'Ventes')
@@ -259,9 +262,12 @@ describe('Section Définitions — fiche (ticket 2b3be079)', () => {
       objects: [],
       datasets: [],
       fields: [],
-      // Rien de choisi : la langue détectée s'applique et rien ne s'écrit (ticket 071aa423).
-      language: null,
+      // Par défaut, la culture de la personne (ticket 85b7abe2) ; le synonyme la suit.
+      culture: 'fr-FR',
+      synonym_cultures: {},
+      example: 'Un client actif reçoit la lettre.',
       plurals_enabled: true,
+      cultures: [],
     })
   })
 
@@ -510,9 +516,10 @@ describe('Définitions — propriétés des types qui y renvoient (ticket 0a62d4
       },
     })
     const rubric = await screen.findByRole('region', { name: 'Propriétés qui y renvoient' })
+    // Avec la fiche de la définition, pour y revenir (bug b2a1ef3b).
     expect(within(rubric).getByRole('link', { name: 'Application › statut_client' })).toHaveAttribute(
       'href',
-      '/cartographie/types/application',
+      '/cartographie/types/application?retour=%2Fdefinitions%2Fclient-actif',
     )
     expect(within(rubric).getByText('(Statut client)')).toBeInTheDocument()
   })
@@ -524,73 +531,138 @@ describe('Définitions — propriétés des types qui y renvoient (ticket 0a62d4
   })
 })
 
-describe('Définitions — langue et pluriels calculés (ticket 071aa423)', () => {
+describe('Définitions — culture du terme et pluriels calculés (tickets 071aa423 et 85b7abe2)', () => {
   const previews = (calls: { method: string; path: string; body?: string }[]) =>
     calls.filter((c) => c.path === `${BASE}/apercu`).map((c) => JSON.parse(c.body!) as Record<string, unknown>)
+  const put = async (calls: { method: string; body?: string }[]) => {
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    return JSON.parse(calls.find((c) => c.method === 'PUT')!.body!) as Record<string, unknown>
+  }
 
-  it('la fiche montre la langue proposée et les pluriels calculés reçus du serveur', async () => {
+  it('la fiche montre la culture proposée et les pluriels calculés reçus du serveur', async () => {
     setup({ at: '/definitions/client-actif' })
     const details = await screen.findByRole('region', { name: 'Synonymes, domaine et responsable' })
     expect(within(details).getByText('Pluriels calculés')).toBeInTheDocument()
     expect(within(details).getByText('Clients actifs')).toBeInTheDocument()
     expect(within(details).getByText('clients en activité')).toBeInTheDocument()
+    expect(within(details).getByText('Culture du terme')).toBeInTheDocument()
     expect(within(details).getByText('Français')).toBeInTheDocument()
     expect(within(details).getByText(/proposée par Ossie/)).toBeInTheDocument()
   })
 
-  it('pluriels coupés : la fiche le dit ; langue choisie : plus « proposée »', async () => {
+  it('pluriels coupés : la fiche le dit ; culture choisie : son nom et son code, plus « proposée »', async () => {
     setup({
       at: '/definitions/client-actif',
-      detail: { ...ACTIF_DETAIL, plurals: [], plurals_enabled: false, language: 'en', language_chosen: 'en' },
+      detail: { ...ACTIF_DETAIL, plurals: [], plurals_enabled: false, culture: 'en-GB', culture_chosen: 'en-GB' },
     })
     const details = await screen.findByRole('region', { name: 'Synonymes, domaine et responsable' })
     expect(within(details).getByText('coupés')).toBeInTheDocument()
-    expect(within(details).getByText('Anglais')).toBeInTheDocument()
+    expect(within(details).getByText('Anglais (Royaume-Uni)')).toBeInTheDocument()
+    expect(within(details).getByText('en-GB')).toBeInTheDocument()
     expect(within(details).queryByText(/proposée par Ossie/)).not.toBeInTheDocument()
   })
 
-  it('changer la langue : l’aperçu du serveur suit, la langue part à l’enregistrement', async () => {
+  it('changer la culture du terme : l’aperçu du serveur suit, la culture part à l’enregistrement', async () => {
     const calls = setup({ at: '/definitions/client-actif' })
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
-    const languages = screen.getByRole('radiogroup', { name: 'Langue du terme' })
-    expect(within(languages).getByRole('radio', { name: /Français/ })).toBeChecked()
+    // Définition d'avant sans culture : la langue détectée, proposée par Ossie.
+    const culture = screen.getByLabelText('Culture du terme')
+    expect(culture).toHaveValue('')
+    expect(within(culture).getByRole('option', { name: 'Français — proposée par Ossie' })).toBeInTheDocument()
     expect(await screen.findByText('Clients actifs')).toBeInTheDocument()
-    await userEvent.click(within(languages).getByRole('radio', { name: /Anglais/ }))
+    await userEvent.selectOptions(culture, 'en-GB')
     expect(await screen.findByText('Client actifs')).toBeInTheDocument()
     expect(previews(calls).at(-1)).toEqual({
       key: 'client-actif',
       term: 'Client actif',
       synonyms: ['client en activité'],
-      language: 'en',
+      culture: 'en-GB',
+      synonym_cultures: {},
       plurals_enabled: true,
     })
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
-    const put = JSON.parse(calls.find((c) => c.method === 'PUT')!.body!) as Record<string, unknown>
-    expect([put.language, put.plurals_enabled]).toEqual(['en', true])
+    const body = await put(calls)
+    expect([body.culture, body.plurals_enabled]).toEqual(['en-GB', true])
   })
 
-  it('la case « pas de pluriel » : plus aucun pluriel, la case part à l’enregistrement', async () => {
+  it('la case « pas de pluriel » : plus aucun pluriel ; rien de choisi, aucune culture n’est envoyée', async () => {
     const calls = setup({ at: '/definitions/client-actif' })
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
     await userEvent.click(screen.getByRole('checkbox', { name: 'Pas de pluriel (terme invariable, sigle)' }))
     expect(await screen.findByText('coupés')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
-    const put = JSON.parse(calls.find((c) => c.method === 'PUT')!.body!) as Record<string, unknown>
-    expect([put.language, put.plurals_enabled]).toEqual([null, false])
+    const body = await put(calls)
+    expect([body.culture, body.plurals_enabled]).toEqual([null, false])
   })
 
-  it('nouvelle définition : la langue détectée par le serveur est proposée, rien n’est choisi', async () => {
+  it('nouvelle définition : la culture de la personne par défaut ; une langue détectée qui la contredit est signalée', async () => {
     const calls = setup({ at: '/definitions/nouvelle' })
     await userEvent.type(await screen.findByLabelText('Terme'), 'Purchase order')
-    const languages = screen.getByRole('radiogroup', { name: 'Langue du terme' })
-    await waitFor(() => expect(within(languages).getByRole('radio', { name: /Anglais/ })).toBeChecked())
-    expect(within(languages).getByText(/proposée par Ossie/)).toBeInTheDocument()
-    expect(await screen.findByText('Purchase orders')).toBeInTheDocument()
+    const culture = screen.getByLabelText('Culture du terme')
+    expect(culture).toHaveValue('fr-FR')
+    expect(within(culture).queryByRole('option', { name: /proposée par Ossie/ })).not.toBeInTheDocument()
+    expect(await screen.findByText('Le terme semble d’une autre langue : Anglais, d’après Ossie.')).toBeInTheDocument()
     // La frappe posée, une seule demande pour le terme complet (pas une par lettre).
     expect(previews(calls).map((b) => b.term)).toEqual(['Purchase order'])
+    await userEvent.click(screen.getByRole('button', { name: 'Choisir Anglais' }))
+    expect(culture).toHaveValue('en')
+    expect(await screen.findByText('Purchase orders')).toBeInTheDocument()
+    expect(screen.queryByText(/semble d’une autre langue/)).not.toBeInTheDocument()
+  })
+})
+
+describe('Définitions — culture des synonymes et exemple (ticket 85b7abe2)', () => {
+  const put = async (calls: { method: string; body?: string }[]) => {
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    return JSON.parse(calls.find((c) => c.method === 'PUT')!.body!) as Record<string, unknown>
+  }
+
+  it('en lecture : la pastille de culture d’un synonyme et l’exemple sous la définition', async () => {
+    setup({
+      at: '/definitions/client-actif',
+      detail: {
+        ...ACTIF_DETAIL,
+        synonyms: ['client en activité', 'active customer'],
+        synonym_cultures: { 'active customer': 'en-GB' },
+        example: 'Un client actif reçoit\nla lettre.',
+      },
+    })
+    const details = await screen.findByRole('region', { name: 'Synonymes, domaine et responsable' })
+    expect(within(details).getByText('active customer')).toContainElement(within(details).getByTitle('Anglais (Royaume-Uni)'))
+    expect(within(details).getByText('client en activité').querySelector('.pill')).toBeNull()
+    const definition = screen.getByRole('region', { name: 'Définition' })
+    expect(within(definition).getByText(/reçoit/)).toHaveClass('definition-culture-example')
+  })
+
+  it('un synonyme ajouté dans une autre culture : choisie à côté, montrée sur la puce, envoyée ; celle du terme ne s’envoie pas', async () => {
+    const calls = setup({ at: '/definitions/client-actif' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    const choice = screen.getByLabelText('Culture du synonyme')
+    // Par défaut, la culture de la personne.
+    expect(choice).toHaveValue('fr-FR')
+    await userEvent.selectOptions(choice, 'en-GB')
+    await userEvent.type(screen.getByLabelText('Synonymes et abréviations'), 'active customer{Enter}')
+    const chip = screen.getByRole('button', { name: 'Retirer « active customer »' }).closest('.pg-chip')!
+    expect(within(chip as HTMLElement).getByText('en-GB')).toBeInTheDocument()
+    // La culture choisie reste pour le synonyme suivant ; revenue à celle du terme, rien à retenir.
+    expect(choice).toHaveValue('en-GB')
+    await userEvent.selectOptions(choice, 'fr-FR')
+    await userEvent.type(screen.getByLabelText('Synonymes et abréviations'), 'client fidèle{Enter}')
+    await userEvent.type(screen.getByLabelText('Exemple'), 'Un client actif reçoit la lettre.')
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    const body = await put(calls)
+    expect(body.synonyms).toEqual(['client en activité', 'active customer', 'client fidèle'])
+    expect(body.synonym_cultures).toEqual({ 'active customer': 'en-GB' })
+    expect([body.culture, body.example]).toEqual([null, 'Un client actif reçoit la lettre.'])
+  })
+
+  it('la culture du terme ne se propose pas pour un panneau de culture', async () => {
+    setup({ at: '/definitions/nouvelle' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter une culture' }))
+    const choice = within(screen.getByRole('region', { name: 'Culture : Nouvelle culture' })).getByLabelText(/^Culture/)
+    expect(within(choice).queryByRole('option', { name: 'Français (France) — fr-FR' })).not.toBeInTheDocument()
+    expect(within(choice).getByRole('option', { name: 'Français (Canada) — fr-CA' })).toBeInTheDocument()
   })
 })
 
@@ -710,5 +782,76 @@ describe('Fiche d’un objet : le renvoi d’une propriété à une définition 
     expect(await screen.findByTestId('pg-row-statut_client')).toBeInTheDocument()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
     expect(none.some((c) => c.startsWith(BASE))).toBe(false)
+  })
+})
+
+describe('Définitions — le terme dans d’autres cultures (ticket 85b7abe2)', () => {
+  const EN_GB = {
+    culture: 'en-GB',
+    term: 'Active customer',
+    text: 'Customer who ordered this year.',
+    example: 'Every active customer\nreceives the newsletter.',
+  }
+  const DE = { culture: 'de', term: 'Aktiver Kunde', text: '', example: '' }
+
+  it('la fiche en lecture : un panneau par culture, avec le terme, la définition et l’exemple', async () => {
+    setup({ at: '/definitions/client-actif', detail: { ...ACTIF_DETAIL, cultures: [EN_GB, DE] } })
+    const english = await screen.findByRole('region', { name: 'Culture : Anglais (Royaume-Uni)' })
+    expect(within(english).getByRole('heading', { name: /Anglais \(Royaume-Uni\)/ })).toHaveTextContent('en-GB')
+    expect(within(english).getByText('Active customer')).toBeInTheDocument()
+    expect(await within(english).findByLabelText('lecture Définition — Anglais (Royaume-Uni)')).toHaveTextContent('ordered this year')
+    expect(within(english).getByText(/receives the newsletter/)).toHaveClass('definition-culture-example')
+    // Sans définition ni exemple : des tirets.
+    const german = screen.getByRole('region', { name: 'Culture : Allemand' })
+    expect(within(german).getByText('Aktiver Kunde')).toBeInTheDocument()
+    expect(within(german).getAllByText('—')).toHaveLength(2)
+  })
+
+  it('« Ajouter une culture », en haut de la fiche : un panneau vide en édition, qui prend le focus', async () => {
+    const calls = setup({ at: '/definitions/client-actif', detail: { ...ACTIF_DETAIL, cultures: [DE] } })
+    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter une culture' }))
+    const added = screen.getByRole('region', { name: 'Culture : Nouvelle culture' })
+    const choice = within(added).getByLabelText(/^Culture/)
+    expect(choice).toHaveFocus()
+    // Une culture déjà déclinée n'est plus proposée.
+    expect(within(choice).queryByRole('option', { name: 'Allemand — de' })).not.toBeInTheDocument()
+    expect(within(choice).getByRole('option', { name: 'Allemand (Suisse) — de-CH' })).toBeInTheDocument()
+    // La culture et le terme sont obligatoires.
+    const save = screen.getByRole('button', { name: 'Enregistrer' })
+    expect(save).toBeDisabled()
+    await userEvent.selectOptions(choice, 'en-GB')
+    const english = screen.getByRole('region', { name: 'Culture : Anglais (Royaume-Uni)' })
+    expect(save).toBeDisabled()
+    await userEvent.type(within(english).getByLabelText(/^Terme/), ' Active customer ')
+    await userEvent.type(await within(english).findByLabelText('éditeur Définition — Anglais (Royaume-Uni)'), 'Ordered this year.')
+    await userEvent.type(within(english).getByLabelText('Exemple'), 'Every active customer.')
+    expect(save).toBeEnabled()
+    await userEvent.click(save)
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!).cultures).toEqual([
+      DE,
+      { culture: 'en-GB', term: 'Active customer', text: 'Ordered this year.', example: 'Every active customer.' },
+    ])
+  })
+
+  it('en édition : retirer une culture ; annuler rend les cultures enregistrées', async () => {
+    const calls = setup({ at: '/definitions/client-actif', detail: { ...ACTIF_DETAIL, cultures: [EN_GB, DE] } })
+    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter une culture' }))
+    expect(screen.getAllByRole('button', { name: 'Retirer la culture' })).toHaveLength(3)
+    await userEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(await screen.findByRole('region', { name: 'Culture : Allemand' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Culture : Nouvelle culture' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Modifier' }))
+    const german = screen.getByRole('region', { name: 'Culture : Allemand' })
+    await userEvent.click(within(german).getByRole('button', { name: 'Retirer la culture' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!).cultures).toEqual([EN_GB])
+  })
+
+  it('sans le droit d’écrire : les cultures se lisent, sans « Ajouter une culture »', async () => {
+    setup({ at: '/definitions/client-actif', capabilities: ['definitions:read'], detail: { ...ACTIF_DETAIL, cultures: [DE] } })
+    expect(await screen.findByRole('region', { name: 'Culture : Allemand' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ajouter une culture' })).not.toBeInTheDocument()
   })
 })

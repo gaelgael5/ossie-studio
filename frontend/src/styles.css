@@ -3787,6 +3787,27 @@ td.cell-error {
   stroke-dasharray: 5 3;
   fill: var(--surface-muted);
 }
+/* Énumération (ticket 407d6b87) : une liste de choix, pas un objet ; teinte des puces,
+   cadre en tirets serrés. */
+.oas-node.oas-tone-enum rect {
+  fill: var(--chip-bg);
+  stroke: var(--chip-fg);
+  stroke-dasharray: 2 2;
+}
+.oas-enum-pill {
+  margin-left: 8px;
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  border-color: var(--chip-bg);
+  font-size: 0.75rem;
+  vertical-align: middle;
+}
+/* Réponse suivie des propriétés de l'objet simple qu'elle renvoie. */
+.oas-props-body + .oas-props-body {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
 /* Onglet avec des modifications non enregistrées (bug 5a6b0213). */
 .tab-dirty {
   margin-left: 6px;
@@ -4472,7 +4493,7 @@ td.cell-error {
 }
 .carto-relation-element {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 8px;
   align-items: center;
   border: 1px dashed var(--border);
@@ -4481,8 +4502,7 @@ td.cell-error {
   cursor: pointer;
 }
 .carto-relation-element:hover,
-.carto-relation-element:focus-visible,
-.carto-relation-element.open {
+.carto-relation-element:focus-visible {
   border-style: solid;
   border-color: var(--primary);
 }
@@ -4514,21 +4534,15 @@ td.cell-error {
 .carto-relation-row:focus-visible {
   border-color: var(--primary);
 }
-/* Ticket 710c0d8c : la description dépliée colle à sa ligne. */
-.carto-rel-eye {
-  padding: 2px 6px;
-  color: var(--muted, inherit);
+/* Ticket 4cf88d94 : la description d'une relation passe au survol, elle ne se déplie plus
+   sous la ligne. Le texte garde ses retours à la ligne. */
+.carto-rel-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
-.carto-rel-eye.active {
-  color: var(--primary);
-  border-color: var(--primary);
-}
-.carto-rel-doc {
-  border: 1px solid var(--border);
-  border-top: none;
-  border-radius: 0 0 var(--radius) var(--radius);
-  padding: 8px 12px;
-  margin-top: -4px;
+.carto-rel-tip-doc {
+  white-space: pre-wrap;
 }
 /* Ticket 7f35a574 : les boutons des diagrammes par type, et la fenêtre large. */
 .carto-rel-diagrams {
@@ -4554,6 +4568,24 @@ td.cell-error {
   display: grid;
   grid-template-columns: minmax(220px, 18%) minmax(0, 1fr) minmax(260px, 26%);
   gap: 12px;
+}
+/* Ticket 3109d5f0 : un panneau replié n'est plus qu'une bande, le dessin prend la place.
+   Colonnes écrites en clair plutôt qu'en variables locales : la règle des styles veut que
+   toute variable CSS employée soit déclarée dans `:root` (styles.test.ts). */
+.carto-rel-diagram-body.left-collapsed {
+  grid-template-columns: 28px minmax(0, 1fr) minmax(260px, 26%);
+}
+.carto-rel-diagram-body.right-collapsed {
+  grid-template-columns: minmax(220px, 18%) minmax(0, 1fr) 28px;
+}
+.carto-rel-diagram-body.left-collapsed.right-collapsed {
+  grid-template-columns: 28px minmax(0, 1fr) 28px;
+}
+.carto-rel-diagram-body > .collapsible-side {
+  display: grid;
+}
+.modal-head .carto-rel-diagram-export {
+  margin-left: auto;
 }
 .carto-rel-diagram-body .raw-graph-canvas {
   min-height: 0;
@@ -7151,6 +7183,10 @@ body.split-dragging {
 }
 /* Renvoi d'une propriété à une définition du glossaire (ticket 0a62d480) : un petit
    lien « ≝ » à côté du nom, le terme en infobulle. */
+/* L'exemple d'une culture d'une définition : ses retours à la ligne gardés (ticket 85b7abe2). */
+.definition-culture-example {
+  white-space: pre-wrap;
+}
 .pg-definition-link {
   flex: 0 0 auto;
   color: var(--muted);

@@ -1,5 +1,8 @@
 """Langue d'une définition : français ou anglais (ticket docflow 071aa423, epic
-« Définitions d'entreprise » b4ec4298).
+« Définitions d'entreprise » b4ec4298), devenue la culture du terme (ticket 85b7abe2 :
+« par défaut la culture c'est celle de l'utilisateur »). La détection ne sert plus qu'aux
+définitions d'avant, qui n'ont pas de culture écrite, et à proposer une culture à l'écran
+quand le terme semble d'une autre langue que celle choisie.
 
 Gael (10 décembre 2026) : « il faut que le système détecte la langue et propose une coche
 pour identifier la langue sur le terme, que l'utilisateur pourra modifier en cas
@@ -75,6 +78,26 @@ def detect_language(names: Iterable[str]) -> str:
     return ENGLISH if english > french else FRENCH
 
 
+def language_of(culture: str) -> str:
+    """La langue d'une culture : son premier élément, en minuscules (`fr-CA` → `fr`)."""
+    return culture.split("-", 1)[0].lower()
+
+
+def definition_culture(definition: Definition) -> str:
+    """La culture du terme (ticket 85b7abe2) : celle que la personne a choisie, sinon la
+    langue détectée sur le terme et les synonymes de la même culture."""
+    if definition.culture:
+        return definition.culture
+    own = [s for s in definition.synonyms if not definition.synonym_culture(s)]
+    return detect_language((definition.term, *own))
+
+
 def definition_language(definition: Definition) -> str:
-    """La langue de la définition : celle que la personne a choisie, sinon la détectée."""
-    return definition.language or detect_language((definition.term, *definition.synonyms))
+    """La langue du terme : celle de sa culture."""
+    return language_of(definition_culture(definition))
+
+
+def synonym_language(definition: Definition, synonym: str) -> str:
+    """La langue d'un synonyme : celle de sa culture, sinon celle du terme."""
+    own = definition.synonym_culture(synonym)
+    return language_of(own) if own else definition_language(definition)

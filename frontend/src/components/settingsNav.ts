@@ -65,6 +65,10 @@ export const SETTINGS_NAV: SettingsItem[] = [
   { key: 'navSignup', to: '/inscriptions', capability: 'settings:read', prefix: '/inscriptions', group: 'application', section: 'inscriptions' },
   // Couleurs des exports Mermaid (Gael, 08/12/2026) : ouvertes en place, sous leur tuile.
   { key: 'navExportTheme', to: '/reglages?section=couleurs-exports', capability: 'settings:read', prefix: '/reglages', group: 'application', section: 'couleurs-exports' },
+  // Le modèle des définitions (ticket 9e8b6b9c, Gael, 15/12/2026 : « Dans réglage on va
+  // ajouter une section pour configurer les définitions ») : ouvert en place, pour qui lit
+  // le glossaire ; le modifier demande `cartographie:write`, vérifié dans la section.
+  { key: 'navDefinitionsModel', to: '/reglages?section=definitions', capability: 'definitions:read', prefix: '/reglages', group: 'application', section: 'definitions' },
   { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users', group: 'access' },
   { key: 'navTeams', to: '/teams', capability: 'users:read', prefix: '/teams', group: 'access' },
   { key: 'navProfiles', to: '/profiles', capability: 'profiles:read', prefix: '/profiles', group: 'access' },

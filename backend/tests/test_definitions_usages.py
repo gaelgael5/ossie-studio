@@ -217,6 +217,22 @@ async def test_pluriels_calcules_reperes(space: ApiSpace) -> None:
     assert await _found(space.client, space, "client") == ([REGLES], [CRM])
 
 
+async def test_termes_des_cultures_reperes(space: ApiSpace) -> None:
+    """Ticket 85b7abe2 (Gael : « souligne-le ») : le terme d'une culture et son pluriel
+    font apparaître le document dans « Employé dans » ; une définition qui porte ce même
+    nom comme terme le garde pour elle."""
+    cultures = [{"culture": "en-GB", "term": "Active customer"}]
+    await _define(space, CLIENT_ACTIF | {"cultures": cultures})
+    await _contract(space)
+    await _write_document(space, "regles", "Our active customers.")
+    await _describe(space, CRM, "CRM", "An active customer.")
+    assert await _found(space.client, space, "client-actif") == ([REGLES], [CRM])
+    english = {"key": "active-customer", "term": "Active customer", "text": "x"}
+    await _define(space, english | {"plurals_enabled": False})
+    assert await _found(space.client, space, "active-customer") == ([], [CRM])
+    assert await _found(space.client, space, "client-actif") == ([REGLES], [])
+
+
 # --- Mise à jour ------------------------------------------------------------------------------
 
 

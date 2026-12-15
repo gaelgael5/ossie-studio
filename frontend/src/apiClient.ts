@@ -1033,6 +1033,16 @@ export interface RawContractObject {
   code?: string
   /** Nom affiché d'une liste ou d'un objet décrits sur place (propriété, « item »). */
   title?: string
+  /** Énumération : tous ses choix (la forme `shape` s'arrête à douze), avec la valeur
+   * et la description écrites dans le code quand elles existent. */
+  choices?: RawContractChoice[]
+}
+
+/** Un choix d'une énumération. */
+export interface RawContractChoice {
+  name: string
+  value?: string | number
+  description?: string
 }
 
 export interface RawContractDetail extends RawContractItem {
@@ -1089,9 +1099,12 @@ export interface RawDiagramItem {
   error_detail: string
 }
 
-/** Un diagramme et son texte intégral. */
+/** Un diagramme et son texte intégral. Un diagramme PlantUML porte aussi ses fichiers
+ * inclus collectés (chemin dans la source → texte) et ceux qui manquent (ticket eb301079). */
 export interface RawDiagramDetail extends RawDiagramItem {
   text: string
+  includes?: { path: string; text: string }[]
+  missing_includes?: string[]
 }
 
 /** Un diagramme trouvé dans l'index des documents (`/raw-explorer/diagrams`). */
@@ -2436,6 +2449,8 @@ export interface CartoTypeDetail {
   definition?: string
   /** Verrous du type (ticket 77515264). */
   verrous?: CartoTypeLocks
+  /** Sortes de lien permises aux objets du type (ticket 0318d40d) ; aucune par défaut. */
+  liens_permis?: CartoAllowedLinks
   /** Identifiant généré (ticket 7734ac1c) : la règle, active ou non (une règle désactivée garde sa formule). */
   identifiant?: CartoKeyRule
   /** Ce qui ne va pas dans une formule écrite à la main (fichier d'extension). */
@@ -2454,6 +2469,59 @@ export interface CartoKeyPreview {
   key_valid: boolean
   preview_number: string
   error: { code: string; detail: string; message: string } | null
+}
+
+/** Les sortes de lien qu'un objet du type peut porter (ticket 0318d40d) : une case par
+ *  sorte, réglée dans l'onglet « Relations » du type. */
+export interface CartoAllowedLinks {
+  contrat: boolean
+  dataset: boolean
+  documentation: boolean
+}
+
+/** Un lien d'un objet vers un contrat : la forme de l'ancienne propriété `contrats` des flux. */
+export interface CartoContractLink {
+  contrat: string
+  operation?: string
+  schema?: string
+  version?: string
+  fichier?: string
+}
+
+/** Un lien d'un objet vers un dataset d'un domaine de données. */
+export interface CartoDatasetLink {
+  domaine: string
+  dataset: string
+}
+
+/** Un lien d'un objet vers une page de l'espace Documentation (son identité). */
+export interface CartoDocumentLink {
+  document: string
+}
+
+/** Les liens d'un objet, rangés hors de son fichier (ticket 0318d40d). Chaque entrée lue
+ *  porte `broken` : le code du signalement, vide si la cible existe. */
+export interface CartoObjectLinks {
+  allowed: CartoAllowedLinks
+  contrats: (CartoContractLink & { broken: string })[]
+  datasets: (CartoDatasetLink & { broken: string })[]
+  documentation: (CartoDocumentLink & { title: string; broken: string })[]
+}
+
+/** Ce qu'on écrit : chaque liste entière. */
+export interface CartoObjectLinksBody {
+  contrats: CartoContractLink[]
+  datasets: CartoDatasetLink[]
+  documentation: CartoDocumentLink[]
+}
+
+/** Un objet de la cartographie qui cite un dataset ou une page (ticket 0318d40d). */
+export interface CartoCitingObject {
+  ref: CartoRef
+  type: string
+  type_title: string
+  key: string
+  name: string
 }
 
 /** Verrous d'un type de la cartographie (ticket 77515264). */
@@ -4203,6 +4271,14 @@ export interface WelcomeState {
   spaces: { space_id: string; space: string; profile: string }[]
 }
 
+/** Le voisinage exporté : l'objet du centre (`type/CLÉ`), les relations cochées, et le nom
+ * de la vue (titre de la fenêtre). */
+export interface CartoNeighbourhood {
+  objet: string
+  relations: string[]
+  nom: string
+}
+
 export interface DiagramExportFormats {
   formats: Record<string, { genres: string[]; versions: string[] }>
 }
@@ -4354,25 +4430,40 @@ export interface DefinitionSummary {
   cited_datasets?: string[]
   /** Filtre `asset_source` + `asset_path` : les champs de cet asset qu'elle cite (ticket 68678a0d). */
   cited_fields?: string[]
-  /** Ticket 071aa423 : la langue appliquée (choisie, sinon détectée), la détectée, et la
-   *  choisie (null tant que la personne n'a rien choisi). */
-  language: DefinitionLanguage
-  language_detected: DefinitionLanguage
-  language_chosen: DefinitionLanguage | null
+  /** Ticket 85b7abe2 : la culture du terme (choisie, sinon la langue détectée), la
+   *  choisie (null tant que rien n'est choisi : définition d'avant), et la langue détectée
+   *  sur le terme et les synonymes de sa culture (ticket 071aa423). */
+  culture: string
+  culture_chosen: string | null
+  culture_detected: DefinitionLanguage
+  /** La culture des synonymes qui ne sont pas dans celle du terme, par synonyme. */
+  synonym_cultures: Record<string, string>
   /** Faux : la case « pas de pluriel » est cochée. */
   plurals_enabled: boolean
   /** Pluriels calculés par le serveur, à repérer comme des synonymes ; jamais écrits. */
   plurals: string[]
+  /** Les termes des cultures et leurs pluriels (ticket 85b7abe2), à repérer après les pluriels. */
+  culture_names: string[]
 }
 
-/** Les langues dont Ossie calcule les pluriels (ticket 071aa423). */
+/** Les langues que le serveur détecte (ticket 071aa423). */
 export type DefinitionLanguage = 'fr' | 'en'
 
-/** Ce que le serveur calcule pendant la saisie d'une définition (ticket 071aa423). */
+/** Ce que le serveur calcule pendant la saisie d'une définition (tickets 071aa423 et 85b7abe2). */
 export interface DefinitionPluralsPreview {
-  language: DefinitionLanguage
-  language_detected: DefinitionLanguage
+  culture: string
+  culture_detected: DefinitionLanguage
   plurals: string[]
+}
+
+/** Une définition en cours de saisie, pour l'aperçu des pluriels. */
+export interface DefinitionPluralsRequest {
+  key: string
+  term: string
+  synonyms: string[]
+  culture: string | null
+  synonym_cultures: Record<string, string>
+  plurals_enabled: boolean
 }
 
 /** Un dataset de domaine cité par une définition (ticket 68678a0d). */
@@ -4412,15 +4503,47 @@ export interface DefinitionObjectLink {
   found: boolean | null
 }
 
+/** La définition dans une autre culture (ticket 85b7abe2) : le code BCP 47 (`en-GB`), le
+ *  terme, sa définition en Markdown et un exemple ; seuls le code et le terme sont obligatoires. */
+export interface DefinitionCulture {
+  culture: string
+  term: string
+  text: string
+  example: string
+}
+
 export interface DefinitionDetail extends DefinitionSummary {
   /** La définition, en Markdown. */
   text: string
+  /** Un exemple d'emploi du terme (ticket 85b7abe2). */
+  example?: string
+  /** Le terme dans d'autres cultures (ticket 85b7abe2), dans l'ordre où elles ont été ajoutées. */
+  cultures?: DefinitionCulture[]
   objects: DefinitionObjectLink[]
   datasets: DefinitionDatasetLink[]
   fields: DefinitionFieldLink[]
   /** Les propriétés des types de la cartographie qui y renvoient (ticket 0a62d480) ;
    *  vide sans `cartographie:read`. */
   properties: DefinitionPropertyLink[]
+  /** Les valeurs des propriétés ajoutées par le modèle des définitions (ticket 9e8b6b9c). */
+  added_properties?: Record<string, unknown>
+}
+
+/** Le modèle des définitions (ticket 9e8b6b9c) : les propriétés ajoutées à tout le
+ *  glossaire, et leurs réglages (fichier d'extension). */
+export interface DefinitionModel {
+  path: string
+  extend_path: string
+  /** Le JSON Schema du modèle ; sans modèle, un objet sans propriété. */
+  document: Record<string, unknown>
+  yaml: string
+  proprietes: Record<string, Record<string, unknown>>
+  /** Par propriété, le nombre de définitions qui la renseignent. */
+  usage: Record<string, number>
+  /** Les champs fixes d'une définition, tels que son fichier les écrit. */
+  fixed: string[]
+  state: 'created' | 'modified' | null
+  revision?: string | null
 }
 
 /** Une propriété d'un type de la cartographie qui renvoie à une définition (ticket 0a62d480). */
@@ -4473,9 +4596,19 @@ export interface DefinitionFields {
   /** Datasets de domaine et champs d'assets (ticket 68678a0d). */
   datasets: DefinitionDatasetRef[]
   fields: DefinitionFieldRef[]
-  /** Ticket 071aa423 : null, la langue détectée s'applique et rien ne s'écrit. */
-  language: DefinitionLanguage | null
+  /** Ticket 85b7abe2 : la culture du terme ; null, la langue détectée s'applique et rien
+   *  ne s'écrit (définition d'avant). */
+  culture: string | null
+  /** La culture des synonymes qui ne sont pas dans celle du terme. */
+  synonym_cultures: Record<string, string>
+  /** Un exemple d'emploi du terme. */
+  example: string
   plurals_enabled: boolean
+  /** Le terme dans d'autres cultures (ticket 85b7abe2) ; une liste vide les retire toutes. */
+  cultures: DefinitionCulture[]
+  /** Les valeurs des propriétés ajoutées (ticket 9e8b6b9c) ; absentes, le serveur garde
+   *  celles du fichier. */
+  added_properties?: Record<string, unknown>
 }
 
 export interface DefinitionList {
@@ -5960,6 +6093,20 @@ export interface ImportTrial {
   models_citing?: ImportModelCiting[]
   /** Colonnes renommées à la lecture du fichier (ticket a05d54fb). */
   reading_notes?: ImportReadingNote[]
+  /** Cartographie (ticket 976a3dc3) : lignes forcées par la personne, et toutes les lignes
+   * qu'une case « forcer » remplace, forcées ou non. Absents pour un référentiel. */
+  forced?: number
+  forceable_lines?: ImportForceableLine[]
+}
+
+/** Une relation encore utilisée dont le fichier change la source ou la cible (ticket
+ * 976a3dc3) : en erreur, ou déjà forcée (`forced`) et alors remplacée. */
+export interface ImportForceableLine {
+  where: string
+  key: string
+  field: string
+  message: string
+  forced: boolean
 }
 
 /** Un en-tête en double, la colonne lue sous un autre nom (ticket a05d54fb) ;
@@ -6040,6 +6187,8 @@ export interface ImportShown {
   rest?: ImportRest
   /** Les identifiants de dédoublonnage affichés, non enregistrés (ticket 468a71e0). */
   dedup?: ImportDedupIdentifier[]
+  /** Les relations forcées dans le résultat de l'essai (ticket 976a3dc3), par leur clé. */
+  force?: string[]
 }
 
 /** Un identifiant de dédoublonnage d'un import (ticket 468a71e0) : un nom, et les champs
@@ -6089,7 +6238,7 @@ export interface ImportRun {
   deletion: ImportDeletion
   deletion_label: string
   outcome: string
-  counts: { new: number; modified: number; replaced?: number; deleted: number; kept: number; tagged?: number; refused?: number }
+  counts: { new: number; modified: number; replaced?: number; deleted: number; kept: number; tagged?: number; refused?: number; forced?: number }
   kept_in_use: { key: string; ref: string | null; usages: ImportUsage[] }[]
 }
 
@@ -7264,6 +7413,11 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/verrous`,
       { method: 'PUT', body: JSON.stringify(locks) },
     ),
+  saveCartoAllowedLinks: (spaceId: string, branchId: string, slug: string, allowed: CartoAllowedLinks) =>
+    apiFetch<{ liens_permis: CartoAllowedLinks; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/liens-permis`,
+      { method: 'PUT', body: JSON.stringify(allowed) },
+    ),
   saveCartoTypeDefinition: (spaceId: string, branchId: string, slug: string, definition: string) =>
     apiFetch<{ definition: string; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/definition`,
@@ -7386,6 +7540,24 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/tags`,
       { method: 'PUT', body: JSON.stringify({ tags }) },
     ),
+  // Ticket 0318d40d : liens d'un objet vers un contrat, un dataset ou une page de
+  // documentation, rangés hors de son fichier (permis sur un objet verrouillé).
+  getCartoObjectLinks: (spaceId: string, branchId: string, ref: CartoRef) =>
+    apiFetch<CartoObjectLinks>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/liens`),
+  saveCartoObjectLinks: (spaceId: string, branchId: string, ref: CartoRef, body: CartoObjectLinksBody) =>
+    apiFetch<CartoObjectLinks & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/liens`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  /** Les objets qui citent un dataset du domaine, chacun avec les datasets cités. */
+  getCartoObjectsCitingDomain: (spaceId: string, branchId: string, domain: string) =>
+    apiFetch<{ objects: (CartoCitingObject & { datasets: string[] })[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/liens/citations/domaines/${encodeURIComponent(domain)}`,
+    ),
+  getCartoObjectsCitingDocument: (spaceId: string, branchId: string, id: string) =>
+    apiFetch<{ objects: CartoCitingObject[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/liens/citations/documents/${documentationIdPath(id)}`,
+    ),
   /** Suppression en masse (ticket b37d0fbe) : ce qui peut partir part, en un seul
    * enregistrement ; le reste est rendu avec sa raison et ce qui le retient. */
   deleteCartoObjects: (spaceId: string, branchId: string, refs: CartoRef[]) =>
@@ -7416,6 +7588,22 @@ export const api = {
         vue: c.view,
       })}`,
     ),
+  // Le voisinage d'un objet (fenêtre « Relations … de <objet> », ticket 3109d5f0) : un
+  // modèle passager, jamais écrit, hydraté pour le composant ou exporté comme un modèle.
+  hydrateCartoNeighbourhood: (spaceId: string, branchId: string, body: CartoNeighbourhood) =>
+    apiFetch<Record<string, unknown>>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/voisinage/hydrate`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  exportCartoNeighbourhood: (
+    spaceId: string,
+    branchId: string,
+    body: CartoNeighbourhood & { format: string; genre: string; version: string },
+  ) =>
+    apiFetch<DiagramExport>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/voisinage/export`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   // Export d'une séquence ou d'un processus (tickets d4cf683f, 9a7e6794) : même fenêtre
   // et même réponse que pour un modèle ; `kind` = `sequences` ou `processus`.
   cartoDiagramExportFormats: (spaceId: string, branchId: string, kind: 'sequences' | 'processus') =>
@@ -8154,12 +8342,22 @@ export const api = {
     apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`, {
       method: 'DELETE',
     }),
-  /** Langue proposée et pluriels d'une définition en cours de saisie, calculés par le serveur (ticket 071aa423). */
-  previewDefinitionPlurals: (
+  /** Le modèle des définitions (ticket 9e8b6b9c), dans la vue de la personne. */
+  getDefinitionModel: (spaceId: string, branchId: string) =>
+    apiFetch<DefinitionModel>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/-/modele`),
+  /** Enregistre le modèle dans le brouillon ; `proprietes` absents : ceux du fichier suivent. */
+  saveDefinitionModel: (
     spaceId: string,
     branchId: string,
-    body: { key: string; term: string; synonyms: string[]; language: DefinitionLanguage | null; plurals_enabled: boolean },
+    schema: Record<string, unknown>,
+    proprietes?: Record<string, Record<string, unknown>>,
   ) =>
+    apiFetch<DefinitionModel>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/-/modele`, {
+      method: 'PUT',
+      body: JSON.stringify({ schema, ...(proprietes ? { proprietes } : {}) }),
+    }),
+  /** Langue détectée et pluriels d'une définition en cours de saisie, calculés par le serveur (tickets 071aa423 et 85b7abe2). */
+  previewDefinitionPlurals: (spaceId: string, branchId: string, body: DefinitionPluralsRequest) =>
     apiFetch<DefinitionPluralsPreview>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/apercu`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -9285,6 +9483,8 @@ export interface ImportsApi {
     rest?: ImportRest,
     /** Les identifiants de dédoublonnage affichés (ticket 468a71e0) ; absents : les enregistrés. */
     dedup?: ImportDedupIdentifier[],
+    /** Les relations forcées (ticket 976a3dc3), par leur clé ; absentes : aucune. */
+    force?: string[],
   ) => Promise<ImportTrial>
   /** `review` : les lignes taguées ont été vues, celles de `refuse` ne sont pas écrites. */
   /** `shown` : le contenu affiché, non enregistré, à appliquer à cet import seulement
@@ -9297,7 +9497,7 @@ export interface ImportsApi {
    * l'enregistré), le fichier donné (sinon l'exemple). */
   errorsCsv: (
     slug: string,
-    options?: { template?: string; file?: File; rest?: ImportRest; dedup?: ImportDedupIdentifier[] },
+    options?: { template?: string; file?: File; rest?: ImportRest; dedup?: ImportDedupIdentifier[]; force?: string[] },
   ) => Promise<Blob>
   /** « API REST » (ticket cca4fc61) : enregistre contrat, opération, requête et secret. */
   setRest: (slug: string, rest: ImportRest) => Promise<ReferentielImportDetail>
@@ -9355,10 +9555,17 @@ export function importsApi(
       // Une lecture : pas de fusion du brouillon avant écriture (comme le CSV).
       return apiDownload(one(slug, '/exemple/detection'), form).then(async (blob) => JSON.parse(await blob.text()) as ImportReading)
     },
-    trial: (slug, template, deletion, pending, rest, dedup) =>
+    trial: (slug, template, deletion, pending, rest, dedup, force) =>
       apiFetch(one(slug, '/essai'), {
         method: 'POST',
-        body: JSON.stringify({ template, deletion, ...pending, ...(rest ? { rest } : {}), ...(dedup ? { dedup } : {}) }),
+        body: JSON.stringify({
+          template,
+          deletion,
+          ...pending,
+          ...(rest ? { rest } : {}),
+          ...(dedup ? { dedup } : {}),
+          ...(force && force.length > 0 ? { force } : {}),
+        }),
       }),
     /** Importer : le fichier donné, ou sans fichier le fichier d'exemple (ticket a909dc66). */
     errorsCsv: (slug, options = {}) => {
@@ -9367,6 +9574,7 @@ export function importsApi(
       if (options.file) form.append('file', options.file)
       if (options.rest) form.append('rest', JSON.stringify(options.rest))
       if (options.dedup) form.append('dedup', JSON.stringify(options.dedup))
+      for (const key of options.force ?? []) form.append('force', key)
       return apiDownload(one(slug, '/erreurs.csv'), form)
     },
     setRest: (slug, rest) => apiFetch(one(slug, '/rest'), { method: 'PUT', body: JSON.stringify(rest) }),
@@ -9389,6 +9597,7 @@ export function importsApi(
       if (shown?.reading) form.append('reading', JSON.stringify(shown.reading))
       if (shown?.rest) form.append('rest', JSON.stringify(shown.rest))
       if (shown?.dedup) form.append('dedup', JSON.stringify(shown.dedup))
+      for (const key of shown?.force ?? []) form.append('force', key)
       return apiUpload(one(slug, '/import'), form, 'POST')
     },
     setDeletion: (slug, deletion) =>

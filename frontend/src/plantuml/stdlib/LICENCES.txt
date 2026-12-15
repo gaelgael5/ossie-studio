@@ -1,0 +1,30 @@
+Bibliothèques standard PlantUML servies par Ossie (ticket docflow 035c5fe0).
+
+Décision de Gael, 14/12/2026 (étude 9b17aa42) : on embarque seulement les bibliothèques
+dont la licence est libre et compatible avec l'open source. Ce sont les deux ci-dessous.
+Les bibliothèques d'icônes des nuages (AWS, Azure…) ne sont pas embarquées : leurs icônes
+portent les conditions d'usage de leur éditeur, en plus de la licence du code.
+
+Le moteur @plantuml/core ne télécharge rien lui-même : pour un `!include <C4/…>`, il
+demande le paquet à PLANTUML_STDLIB_LOADER, que le lecteur d'Ossie limite à ce dossier
+(src/plantuml/engine.ts). Les fichiers sont chargés à la demande, depuis l'origine
+d'Ossie, jamais depuis l'extérieur.
+
+Provenance
+  Fichiers copiés tels quels du paquet npm @matfsw/docusaurus-plantuml-plugin 1.8.18
+  (licence MIT), qui les génère depuis le dépôt plantuml/plantuml-stdlib
+  (commit bdbb819f). Copie faite le 3 décembre 2026 pour l'étude 9b17aa42, reprise
+  sans modification le 14 décembre 2026.
+
+c4.min.js
+  contenu  : C4-PlantUML 2.13.0 (https://github.com/plantuml-stdlib/C4-PlantUML)
+  auteurs  : Ricardo Niepel, kirchsth et contributeurs
+  licence  : MIT
+  sha256   : 045e5bf1b197b0cd77517970c362dbb1d2819d45e0fff8b2b6cd3c49d024dd58
+
+archimate.min.js
+  contenu  : Archimate-PlantUML 3.2.2 (https://github.com/plantuml-stdlib/Archimate-PlantUML)
+  licence  : MIT
+  sha256   : cdbbc39ab7920a793b873f023cd6cdde30f80ff27c7ceceadef14717c2bd2ab6
+
+Vérifier une empreinte : sha256sum c4.min.js archimate.min.js

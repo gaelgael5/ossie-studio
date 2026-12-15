@@ -10,6 +10,9 @@ epic « Définitions d'entreprise » b4ec4298). La même règle que l'écran
 - les pluriels calculés (ticket 071aa423, `definitions.plurals`) comptent comme des
   synonymes, après eux : ils sont reçus tout faits, jamais recalculés ici, pour que
   l'écran repère exactement les mêmes formes ;
+- les termes des cultures et leurs pluriels (ticket 85b7abe2,
+  `definitions.plurals.glossary_culture_names`) viennent en dernier, reçus tout faits de
+  même ;
 - un terme de plusieurs mots ne se repère que si ses mots ne sont séparés que d'espaces,
   d'apostrophes ou de traits d'union (« chiffre d'affaires », apostrophe typographique
   comprise ; pas « client. Actif ») ;
@@ -150,11 +153,14 @@ def _insert(root: _Node, text: str, key: str) -> None:
 
 
 def build_glossary(
-    entries: Iterable[Named], plurals: Mapping[str, Sequence[str]] | None = None
+    entries: Iterable[Named],
+    plurals: Mapping[str, Sequence[str]] | None = None,
+    culture_names: Mapping[str, Sequence[str]] | None = None,
 ) -> Glossary | None:
     """L'arbre des termes, puis des synonymes, puis des pluriels calculés (par clé de
-    définition, `definitions.plurals.glossary_plurals`), dans l'ordre des définitions ;
-    None : rien à repérer (glossaire vide)."""
+    définition, `definitions.plurals.glossary_plurals`), puis des noms des cultures (par
+    clé, `glossary_culture_names`), dans l'ordre des définitions ; None : rien à repérer
+    (glossaire vide)."""
     items = list(entries)
     root = _Node()
     for entry in items:
@@ -167,6 +173,9 @@ def build_glossary(
     for entry in items:
         for plural in (plurals or {}).get(entry.key, ()):
             _insert(root, plural, entry.key)
+    for entry in items:
+        for name in (culture_names or {}).get(entry.key, ()):
+            _insert(root, name, entry.key)
     return Glossary(root) if root.children else None
 
 

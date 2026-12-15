@@ -15,7 +15,15 @@ Désormais :
   rien ne prouve que `VNT-0007-1` est l'ancien `VNT-0007`.
 
 Les contrôles d'enregistrement (`check_diagram`) ne changent pas : un modèle enregistré ne
-cite jamais un document absent."""
+cite jamais un document absent.
+
+**Relation aux bouts déplacés** (ticket 976a3dc3) : un import forcé remplace la source ou la
+cible d'une relation dessinée sans toucher aux modèles. Gael, 14/12/2026 : « La relation
+change, les modèles gardent l'ancien trait et le signalent comme incohérent à l'ouverture,
+à corriger à la main. » Elle est traitée comme un disparu de cause « bouts » : le modèle
+s'ouvre (avant, `model_relation_end_not_retained` le refusait quand le nouveau bout n'y
+était pas), le trait est transmis entre ses anciens nœuds, et le bandeau le nomme. Le
+fichier du modèle n'est réécrit que par un enregistrement de la personne."""
 
 from __future__ import annotations
 
@@ -33,6 +41,8 @@ if TYPE_CHECKING:
 # extrémités n'existe plus.
 CAUSE_ABSENT = "absent"
 CAUSE_END = "extremite"
+# La relation existe, mais ses bouts ne sont plus ceux du modèle (ticket 976a3dc3).
+CAUSE_ENDS = "bouts"
 # Type transmis au composant quand celui de l'objet disparu n'existe plus dans l'espace :
 # un type ArchiMate, que la notation dessine sans schéma fourni par l'hôte.
 FALLBACK_ELEMENT = "Grouping"
@@ -46,14 +56,20 @@ class Vanished:
     relation: bool
     cause: str
     document: str | None  # le chemin cité par le modèle
+    # Cause « bouts » : la source et la cible actuelles (`type/CLÉ`), que le bandeau oppose
+    # au trait dessiné.
+    ends: tuple[str, str] | None = None
 
     def payload(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "cle": self.key,
             "type": self.type,
             "relation": self.relation,
             "cause": self.cause,
         }
+        if self.ends is not None:
+            out["source"], out["cible"] = self.ends
+        return out
 
 
 def _type_of(key: str, documents: Iterable[str]) -> tuple[str | None, str | None]:
@@ -84,14 +100,60 @@ def vanished(diagram: Diagram, space: Cartographie) -> list[Vanished]:
                 type_slug, cited = _type_of(key, missing_docs)
                 out.append(Vanished(key, type_slug, relation, CAUSE_ABSENT, cited))
                 gone.add(key)
+    moved = _moved_relations(diagram, space, loaded, gone)
+    out.extend(moved)
+    moved_keys = {v.key for v in moved}
     for key in diagram.relationships:
-        if key in gone or key not in loaded:
+        if key in gone or key in moved_keys or key not in loaded:
             continue
         path, obj = loaded[key]
         ends = [space.find(obj.source), space.find(obj.target)]
         if any(end is None or end[1].key in gone for end in ends):
             out.append(Vanished(key, obj.type, True, CAUSE_END, path))
             gone.add(key)
+        elif any(end[1].key in moved_keys for end in ends if end is not None):
+            # Une relation qui cite une relation aux bouts déplacés : une fois celle-ci
+            # écartée, le re-contrôle de l'ouverture refuserait la citante (contrôle 2).
+            # Elle suit, sans être dite « disparue ».
+            out.append(Vanished(key, obj.type, True, CAUSE_ENDS, path))
+    return out
+
+
+def _moved_relations(
+    diagram: Diagram,
+    space: Cartographie,
+    loaded: dict[str, tuple[str, CartoObject]],
+    gone: set[str],
+) -> list[Vanished]:
+    """Les relations retenues dont les bouts actuels ne sont plus ceux du modèle (ticket
+    976a3dc3) : un bout que le modèle ne retient pas (le contrôle 2 de `check_diagram`),
+    ou un trait qui relie d'autres éléments que la source et la cible actuelles, dans
+    l'ordre (`model_connection_relation_ends`). Une relation dont un bout a disparu reste
+    de cause « extrémité »."""
+    retained = set(diagram.elements) | set(diagram.relationships)
+    drawn: dict[str, set[tuple[str, str]]] = {}
+    for view in diagram.views:
+        elements = _node_elements(view)
+        for c in view.connections:
+            if c.relationship is not None and c.source in elements and c.target in elements:
+                pair = (elements[c.source], elements[c.target])
+                drawn.setdefault(c.relationship, set()).add(pair)
+    out: list[Vanished] = []
+    for key in diagram.relationships:
+        if key in gone or key not in loaded:
+            continue
+        path, obj = loaded[key]
+        source, target = space.find(obj.source), space.find(obj.target)
+        if source is None or target is None or {source[1].key, target[1].key} & gone:
+            continue
+        kept = all(
+            end[1].key in retained and end[1].key in loaded and loaded[end[1].key][0] == end[0]
+            for end in (source, target)
+        )
+        actual = (source[1].key, target[1].key)
+        if not kept or any(pair != actual for pair in drawn.get(key, ())):
+            ends = (source[1].ref, target[1].ref)
+            out.append(Vanished(key, obj.type, True, CAUSE_ENDS, path, ends))
     return out
 
 

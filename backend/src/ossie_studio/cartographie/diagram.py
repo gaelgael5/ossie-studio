@@ -816,6 +816,8 @@ def check_diagram(
             loaded[obj.key] = doc
 
     retained = set(diagram.elements) | set(diagram.relationships)
+    # Les bouts actuels de chaque relation retenue (clés), pour les comparer au trait.
+    relation_ends: dict[str, tuple[str, str]] = {}
     for section, keys, relation in (
         ("elements", diagram.elements, False),
         ("relationships", diagram.relationships, True),
@@ -833,13 +835,18 @@ def check_diagram(
                     add("model_element_is_relation", key, where)
             elif relation:  # contrôle 2
                 obj = by_path[loaded[key]]
-                for found in (space.find(obj.source), space.find(obj.target)):
+                source, target = space.find(obj.source), space.find(obj.target)
+                missing = False
+                for found in (source, target):
                     if (
                         found is None
                         or found[1].key not in retained
                         or loaded.get(found[1].key) != found[0]
                     ):
                         add("model_relation_end_not_retained", key, where)
+                        missing = True
+                if not missing and source is not None and target is not None:
+                    relation_ends[key] = (source[1].key, target[1].key)
 
     known_viewpoints = viewpoints()
     view_ids: set[str] = set()
@@ -855,10 +862,13 @@ def check_diagram(
         # génériques), une relation jamais un générique (mêmes règles que le composant).
         generic_nodes: set[str] = set()
         boxes: set[str] = set()  # notes et cadres
+        node_elements: dict[str, str] = {}
         for where, node in view.walk():  # contrôle 3 (nœuds)
             if node.id in node_ids:
                 add("model_node_duplicate", node.id, f"{place}.{where}")
             node_ids.add(node.id)
+            if node.element is not None:
+                node_elements[node.id] = node.element
             if node.element is not None and node.element not in diagram.elements:
                 add("model_node_not_retained", node.id, f"{place}.{where}.element")
             if node.generic is not None:
@@ -879,6 +889,14 @@ def check_diagram(
                 add("model_connection_not_retained", connection.id, f"{where}.relationship")
             elif ends & generic_nodes:
                 add("model_relationship_on_generic", connection.id, f"{where}.relationship")
+            elif _ends_differ(connection, node_elements, relation_ends):
+                # Ticket 976a3dc3 : un import forcé change les bouts d'une relation sans
+                # toucher aux modèles (Gael, 14/12/2026 : « les modèles gardent l'ancien
+                # trait et le signalent comme incohérent […] Les validations à la
+                # publication sont là pour corriger »). Sans ce contrôle, un trait entre
+                # les anciens bouts passait partout : le composant ne compare pas non plus.
+                relationship = connection.relationship or ""
+                add("model_connection_relation_ends", relationship, f"{where}.relationship")
             for end, node_id in (("de", connection.source), ("vers", connection.target)):
                 if node_id not in node_ids:
                     add("model_connection_node_unknown", connection.id, f"{where}.{end}")
@@ -887,6 +905,22 @@ def check_diagram(
         if key not in retained:
             add("model_document_unused", doc, f"documents[{diagram.documents.index(doc)}]")
     return problems
+
+
+def _ends_differ(
+    connection: Connection,
+    node_elements: Mapping[str, str],
+    relation_ends: Mapping[str, tuple[str, str]],
+) -> bool:
+    """Le trait relie-t-il d'autres éléments que les bouts actuels de sa relation, dans
+    l'ordre (une source et une cible échangées sont aussi un autre trait) ? Faux quand
+    on ne peut pas comparer : un bout introuvable ou absent du modèle est déjà signalé
+    (`model_relation_end_not_retained`), un nœud sans élément n'a rien à comparer."""
+    actual = relation_ends.get(connection.relationship or "")
+    drawn = (node_elements.get(connection.source), node_elements.get(connection.target))
+    if actual is None or drawn[0] is None or drawn[1] is None:
+        return False
+    return drawn != actual
 
 
 def check_graphic(graphic: Graphic, path: str, diagram: Diagram) -> list[Problem]:

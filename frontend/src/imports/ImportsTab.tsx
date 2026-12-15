@@ -927,6 +927,15 @@ function ImportView({
   // Le texte essayé est gardé avec le compte rendu : l'extrait d'une ligne fautive
   // doit montrer ce que le moteur a lu, même si l'éditeur a changé depuis.
   const [trialSource, setTrialSource] = useState('')
+  // Les relations forcées (ticket 976a3dc3) : cochées dans le résultat de l'essai, envoyées
+  // à l'essai suivant et à l'import. La référence suit l'état sans attendre le rendu : une
+  // case relance l'essai aussitôt, avec la liste à jour.
+  const [forced, setForcedState] = useState<Set<string>>(() => new Set())
+  const forcedRef = useRef(forced)
+  const setForced = (next: Set<string>) => {
+    forcedRef.current = next
+    setForcedState(next)
+  }
   const run = useMutation({
     // L'essai suit la stratégie de suppression affichée (ticket 6d36073b), et le
     // fichier d'exemple en attente avec ses réglages (ticket c7610715).
@@ -939,12 +948,34 @@ function ImportView({
         pendingFile && effective && !isApi ? { example: pendingFile.base64, reading: effective } : undefined,
         restDirty ? restShown : undefined,
         dedupShown,
+        [...forcedRef.current],
       ),
     onSuccess: (result, source) => {
       setTrial(result)
       setTrialSource(source)
+      // Rien n'est forcé sans geste (Gael, 14/12/2026) : une case cochée pour une relation
+      // que ce résultat ne propose plus (fichier ou template changé) est oubliée, elle ne
+      // partira pas avec un import qui ne l'a pas montrée.
+      const offered = new Set((result.forceable_lines ?? []).map((line) => line.key))
+      const kept = new Set([...forcedRef.current].filter((key) => offered.has(key)))
+      if (kept.size !== forcedRef.current.size) setForced(kept)
     },
   })
+  const retryWith = (next: Set<string>) => {
+    setForced(next)
+    run.mutate(trialSource)
+  }
+  const force = {
+    forced,
+    busy: run.isPending,
+    onToggle: (key: string) => {
+      const next = new Set(forcedRef.current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      retryWith(next)
+    },
+    onAll: (keys: string[]) => retryWith(new Set([...forcedRef.current, ...keys])),
+  }
   // « Tester » (ticket cca4fc61) : l'appel part du serveur ; sa réponse JSON devient le
   // fichier d'exemple en attente (aperçu, « Résoudre »), enregistré avec « Enregistrer ».
   // En échec, l'aperçu garde son contenu.
@@ -1223,6 +1254,8 @@ function ImportView({
                       example: isApi ? undefined : pendingFile?.file,
                       rest: restDirty ? restShown : undefined,
                       dedup: dedupShown,
+                      // Les relations cochées dans le résultat de l'essai (ticket 976a3dc3).
+                      force: forced.size > 0 ? [...forced] : undefined,
                     }
               }
               onDeleteObject={deleteObject}
@@ -1280,6 +1313,7 @@ function ImportView({
                   source={trialSource}
                   itemPath={imports.itemPath}
                   onDeleteObject={deleteObject}
+                  force={readOnly ? undefined : force}
                   // Le CSV refait l'essai avec le template essayé (ticket 941de5c4).
                   download={{
                     fetch: () =>
@@ -1288,6 +1322,7 @@ function ImportView({
                         file: isApi ? undefined : pendingFile?.file,
                         rest: restDirty ? restShown : undefined,
                         dedup: dedupShown,
+                        force: [...forced],
                       }),
                     name: `erreurs-${slug}.csv`,
                   }}

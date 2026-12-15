@@ -138,6 +138,9 @@ log = structlog.get_logger(__name__)
 MAX_EXAMPLE_BYTES = 5 * 1024 * 1024
 MAX_IMPORT_BYTES = 10 * 1024 * 1024
 MAX_TEMPLATE_LENGTH = 256 * 1024
+# Relations forcées au plus par essai (ticket 976a3dc3) : « Tout forcer » les
+# envoie toutes ; la borne garde la requête raisonnable, pas un plafond métier.
+MAX_FORCED = 20_000
 STARTER_TEMPLATE = "{\n}\n"
 
 
@@ -242,6 +245,9 @@ class TrialBody(TemplateBody):
     # absents : ceux enregistrés. L'essai suit ce que la page montre, comme la stratégie
     # de suppression (ticket c8cdafe4).
     dedup: list[DedupIdentifierBody] | None = Field(default=None, max_length=50)
+    # Les clés des relations que la personne force (ticket 976a3dc3) : cochées dans le
+    # résultat de l'essai, elles sont remplacées même encore utilisées.
+    force: list[str] | None = Field(default=None, max_length=MAX_FORCED)
 
 
 class DeletionBody(BaseModel):
@@ -852,12 +858,21 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         target: ImportTarget,
         imp: Import,
         shown: list[DedupIdentifierBody] | None = None,
+        force: list[str] | None = None,
     ) -> ImportTarget:
         """La cible avec les identifiants de dédoublonnage de l'import (ticket 468a71e0) :
         ceux affichés (`shown`, contrôlés comme à l'enregistrement), sinon ceux
         enregistrés. La cible se construit par propriétaire (`adapter.current`), alors
         que les identifiants se règlent par import : on les pose ici, après lecture de
-        l'import. Sans identifiant, la cible est rendue telle quelle."""
+        l'import. Sans identifiant, la cible est rendue telle quelle.
+
+        `force` (ticket 976a3dc3) : les relations que la personne force, posées de même
+        sur une cible qui sait forcer (`with_forced`, la cartographie) ; ignorées
+        ailleurs, rien n'y est jamais refusé pour cette raison."""
+        if force:
+            with_forced = getattr(target, "with_forced", None)
+            if with_forced is not None:
+                target = with_forced(force)
         if adapter.dedup_fields is None:
             return target
         identifiers = (
@@ -1630,7 +1645,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             target, current = adapter.current(root, owner)
             created = read_created(root, folder(owner), slug)
             imp, settings = _api_read(read_one(owner, slug), body.rest)(root)
-            return bound(root, owner, target, imp, body.dedup), current, imp, created, settings
+            configured = bound(root, owner, target, imp, body.dedup, body.force)
+            return configured, current, imp, created, settings
 
         target, current, imp, created, settings = await handle.read(read)
         deletion = body.deletion or imp.declaration.deletion
@@ -1666,6 +1682,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         file: UploadFile | None = None,
         rest: Annotated[str | None, Form()] = None,
         dedup: Annotated[str | None, Form()] = None,
+        force: Annotated[list[str] | None, Form()] = None,
     ) -> Response:
         """Le compte rendu des erreurs en CSV (ticket 941de5c4) : une ligne par
         erreur — numéro de la ligne source, message, puis la ligne source complète.
@@ -1673,7 +1690,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         refusé) ou le fichier d'exemple — pour les formats d'API, la réponse d'un
         nouvel appel (`rest` : la requête et le secret affichés). Toutes les erreurs ;
         rien n'est écrit. `dedup` : les identifiants de dédoublonnage affichés (JSON,
-        ticket 468a71e0)."""
+        ticket 468a71e0). `force` : les relations forcées (ticket 976a3dc3), comme l'essai,
+        sinon le CSV les compterait en erreur."""
         owner = owner_of(request)
         shown_rest = _shown_rest(rest)
         shown_dedup = _shown_dedup(dedup)
@@ -1688,7 +1706,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             target, _current = adapter.current(root, owner)
             api = _api_read(read_one(owner, slug), shown_rest, needed=raw is None)
             imp, settings = api(root)
-            return bound(root, owner, target, imp, shown_dedup), imp, settings
+            return bound(root, owner, target, imp, shown_dedup, force), imp, settings
 
         target, imp, settings = await handle.read(read)
         if raw is None and shown_rest is not None:
@@ -1724,6 +1742,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         reading: Annotated[str | None, Form()] = None,
         rest: Annotated[str | None, Form()] = None,
         dedup: Annotated[str | None, Form()] = None,
+        force: Annotated[list[str] | None, Form()] = None,
     ) -> dict[str, object]:
         """Importer : applique l'import (template enregistré, réglages de lecture,
         stratégie de suppression) à un fichier déposé — ou, sans fichier, au fichier
@@ -1752,6 +1771,10 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
           cet import seulement — l'écran importe ce qu'il montre sans enregistrer ;
           rien de la déclaration n'est écrit. Le journal le signale (`unsaved`). De même
           `dedup` (JSON), les identifiants de dédoublonnage affichés (ticket 468a71e0) ;
+        - **relations forcées** (ticket 976a3dc3) : `force`, les clés des relations
+          encore utilisées que la personne a cochées dans le résultat de l'essai ; elles
+          sont remplacées, les modèles qui les dessinent ne sont pas touchés. Sans
+          `force`, rien n'est forcé ;
         - **« API REST »** (ticket cca4fc61) : sans fichier, le serveur refait l'appel
           décrit (`rest` : la requête et le secret affichés, JSON ; sinon ceux
           enregistrés) et la réponse passe par le template comme un fichier. Appel en
@@ -1786,7 +1809,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             target, current = adapter.current(root, owner)
             api = _api_read(read_one(owner, slug), shown_rest, needed=raw is None)
             imp, settings = api(root)
-            return bound(root, owner, target, imp, shown_dedup), current, imp, settings
+            return bound(root, owner, target, imp, shown_dedup, force), current, imp, settings
 
         target, current, imp, settings = await handle.read(read)
         unsaved = (
@@ -1960,7 +1983,16 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             "outcome": run.detail.get("outcome", ""),
             "counts": {
                 k: run.detail.get(k, 0)
-                for k in ("new", "modified", "replaced", "deleted", "kept", "tagged", "refused")
+                for k in (
+                    "new",
+                    "modified",
+                    "replaced",
+                    "deleted",
+                    "kept",
+                    "tagged",
+                    "refused",
+                    "forced",
+                )
             },
             "kept_in_use": run.kept,
         }

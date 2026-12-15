@@ -9,7 +9,8 @@ module.exports = {
   parser: '@typescript-eslint/parser',
   parserOptions: { ecmaVersion: 'latest', sourceType: 'module' },
   plugins: ['@typescript-eslint', 'react-hooks', 'i18next'],
-  ignorePatterns: ['dist', 'node_modules', '.eslintrc.cjs'],
+  // Les paquets des bibliothèques PlantUML sont copiés tels quels (empreinte vérifiée).
+  ignorePatterns: ['dist', 'node_modules', '.eslintrc.cjs', 'src/plantuml/stdlib/*.min.js'],
   rules: {
     // Contrôle CI : aucune chaîne visible écrite en dur dans un composant.
     // Tout libellé affiché passe par i18n (t()).

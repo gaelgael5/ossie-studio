@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { DefinitionSummary, DomainDataset, DomainDetail, DomainField, DomainSummary } from '../apiClient'
+import type { CartoCitingObject, DefinitionSummary, DomainDataset, DomainDetail, DomainField, DomainSummary } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -23,6 +23,7 @@ import type { LinkableProperty } from '../curation/ReferentielLink'
 import { RawRuleTags } from '../curation/RawRuleTags'
 import { IconButton } from '../components/IconButton'
 import { CitingDefinitions, useDatasetDefinitions } from '../definitions/DefinitionData'
+import { CitingCartoObjects, useDomainCitingObjects } from '../cartographie/ObjectLinks'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Domaines (tickets docflow a7baaaa3 et 36d35a88). Gael, 23/11/2026 : un
@@ -360,6 +361,7 @@ function DatasetRows({
   where,
   links,
   definitionsOf,
+  objectsOf,
 }: {
   datasets: DomainDataset[]
   /** « Modifier » sur Dataset (renommer un dérivé compris, ticket 6aee9bd6). */
@@ -377,6 +379,8 @@ function DatasetRows({
   links: (name: string) => number
   /** Les définitions qui citent un dataset (ticket 68678a0d, avec `definitions:read`). */
   definitionsOf: (name: string) => DefinitionSummary[]
+  /** Les objets de la cartographie liés à un dataset (ticket 0318d40d, avec `cartographie:read`). */
+  objectsOf: (name: string) => CartoCitingObject[]
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState<Set<string>>(new Set())
@@ -458,6 +462,7 @@ function DatasetRows({
               vois pas les descriptions dans l'objet dataset »). */}
           {d.description ? <p className="muted small">{d.description}</p> : null}
           <CitingDefinitions definitions={definitionsOf(d.name)} />
+          <CitingCartoObjects objects={objectsOf(d.name)} />
           <DatasetTags dataset={d} />
           {confirming === d.name ? (
             <div className="banner row" role="alertdialog" aria-label={t('domainRemoveDataset', { name: d.name })}>
@@ -721,6 +726,7 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
   })
   // Les définitions qui citent les datasets du domaine (ticket 68678a0d).
   const definitionsOf = useDatasetDefinitions(spaceId, branchId, name)
+  const objectsOf = useDomainCitingObjects(spaceId, branchId, name)
   const refresh = () =>
     Promise.all(
       ['domain', 'domains', 'draft', 'draftChanges'].map((key) =>
@@ -859,14 +865,14 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
             {consultable.length > 0 ? (
               <section className="panel stack stack-tight">
                 <h3>{t('domainConsultableTitle', { count: consultable.length })}</h3>
-                <DatasetRows datasets={consultable} canWrite={datasetRights.update} canDelete={datasetRights.delete} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
+                <DatasetRows datasets={consultable} canWrite={datasetRights.update} canDelete={datasetRights.delete} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} objectsOf={objectsOf} />
               </section>
             ) : null}
             {virtual.length > 0 ? (
               <section className="panel stack stack-tight">
                 <h3>{t('domainVirtualTitle', { count: virtual.length })}</h3>
                 <p className="muted small">{t('domainVirtualHint')}</p>
-                <DatasetRows datasets={virtual} canWrite={datasetRights.update} canDelete={datasetRights.delete} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
+                <DatasetRows datasets={virtual} canWrite={datasetRights.update} canDelete={datasetRights.delete} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} objectsOf={objectsOf} />
               </section>
             ) : null}
             <DomainLinks spaceId={spaceId} branchId={branchId} domain={domain} canWrite={canWrite} />

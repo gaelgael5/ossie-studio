@@ -65,6 +65,8 @@ FIXTURE: dict[str, str] = {
         "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
     ),
     "cartographie/types/flux.schema.yaml": "title: Flux\nx-archimate: Flow\ntype: object\n",
+    # Les sortes de lien permises au flux (ticket 0318d40d), pour le standard des liens.
+    "cartographie/types/flux.extend.yaml": "liens_permis:\n- contrat\n- documentation\n",
     "cartographie/objets/interaction-applicative/int-commande.yaml": (
         "cle: INT-COMMANDE\ntype: interaction-applicative\nnom: Commande\n"
     ),

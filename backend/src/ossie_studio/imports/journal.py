@@ -44,8 +44,9 @@ _COUNTS = (
     "tagged", "refused",
 )  # fmt: skip
 # Repris seulement quand le compte rendu les donne : les relations remplacées (ticket
-# 91d9830f) n'existent que pour la cartographie ; le journal d'un référentiel ne change pas.
-_OPTIONAL_COUNTS = ("replaced",)
+# 91d9830f) et forcées (ticket 976a3dc3) n'existent que pour la cartographie ; le journal
+# d'un référentiel ne change pas.
+_OPTIONAL_COUNTS = ("replaced", "forced")
 
 
 @dataclass(frozen=True)

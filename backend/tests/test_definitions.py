@@ -20,9 +20,11 @@ from httpx import ASGITransport, AsyncClient
 from ossie_studio.authz.catalog import ALL_CAPABILITIES, SPACE_SCOPED
 from ossie_studio.authz.paths import write_capabilities
 from ossie_studio.definitions.format import (
+    Culture,
     Definition,
     DefinitionError,
     conflicts,
+    culture_code,
     definition_files,
     delete_definition,
     dump_definition,
@@ -31,6 +33,12 @@ from ossie_studio.definitions.format import (
     read_definition,
     read_definitions,
     save_definition,
+)
+from ossie_studio.definitions.plurals import (
+    culture_names,
+    definition_plurals,
+    glossary_culture_names,
+    glossary_plurals,
 )
 from ossie_studio.definitions.rules import DefinitionRule
 from tests.conftest import create_plain_user, login
@@ -421,20 +429,20 @@ def test_dossier_definitions_derriere_un_lien_vide_et_jamais_ecrit(tmp_path: Pat
     assert tree.intact()
 
 
-# --- Langue et pluriels calculés (ticket 071aa423) --------------------------------------------
+# --- Culture du terme et pluriels calculés (tickets 071aa423 et 85b7abe2) ---------------------
 
 
-def test_langue_et_case_ecrites_seulement_hors_du_defaut(tmp_path: Path) -> None:
-    """Une définition d'avant (sans `langue` ni `pluriels`) se relit à l'identique ; la
-    langue choisie et la case coupée s'écrivent, les pluriels calculés jamais."""
+def test_culture_et_case_ecrites_seulement_hors_du_defaut(tmp_path: Path) -> None:
+    """Une définition d'avant (sans `culture` ni `pluriels`) se relit à l'identique ; la
+    culture choisie et la case coupée s'écrivent, les pluriels calculés jamais."""
     old, invalid = parse_definition(ACTIF_FILE)
-    assert (old.language, old.plurals, invalid) == ("", True, ())
+    assert (old.culture, old.plurals, invalid) == ("", True, ())
     assert dump_definition(old) == ACTIF_FILE
-    chosen = Definition("journal", "Journal", "x", ("registre",), language="en", plurals=False)
+    chosen = Definition("journal", "Journal", "x", ("registre",), culture="en-GB", plurals=False)
     text = dump_definition(chosen)
     assert text == (
         "cle: journal\nterme: Journal\ndefinition: x\nsynonymes:\n- registre\n"
-        "langue: en\npluriels: false\n"
+        "culture: en-GB\npluriels: false\n"
     )
     assert parse_definition(text) == (chosen, ())
     save_definition(tmp_path, chosen, create=True)
@@ -443,11 +451,23 @@ def test_langue_et_case_ecrites_seulement_hors_du_defaut(tmp_path: Path) -> None
     assert "journals" not in written.lower() and "journaux" not in written.lower()
 
 
-def test_langue_ou_case_invalides_signalees_et_refusees(tmp_path: Path) -> None:
+def test_ancienne_langue_relue_comme_culture() -> None:
+    """La clé `langue` du ticket 071aa423 est la culture du terme ; réécrite, elle devient
+    `culture`. Toute langue est maintenant acceptée (`de`)."""
+    english, invalid = parse_definition("cle: po\nterme: Order\ndefinition: x\nlangue: en\n")
+    assert (english.culture, invalid) == ("en", ())
+    assert dump_definition(english) == "cle: po\nterme: Order\ndefinition: x\nculture: en\n"
+    german, invalid = parse_definition("cle: de\nterme: Kunde\ndefinition: x\nlangue: DE\n")
+    assert (german.culture, invalid) == ("de", ())
+    both = "cle: a\nterme: A\ndefinition: x\nlangue: fr\nculture: en-US\n"
+    assert parse_definition(both)[0].culture == "en-US"
+
+
+def test_culture_ou_case_invalides_signalees_et_refusees(tmp_path: Path) -> None:
     root = _files(
         tmp_path,
         {
-            "definitions/de.yaml": "cle: de\nterme: Kunde\ndefinition: x\nlangue: de\n",
+            "definitions/de.yaml": "cle: de\nterme: Kunde\ndefinition: x\nculture: allemand\n",
             "definitions/non.yaml": "cle: non\nterme: Non\ndefinition: x\npluriels: 0\n",
         },
     )
@@ -458,17 +478,138 @@ def test_langue_ou_case_invalides_signalees_et_refusees(tmp_path: Path) -> None:
     ]
     # Lues comme absentes : langue détectée, pluriels calculés.
     read = read_definitions(root)
-    assert [(d.key, d.language, d.plurals) for d in read.definitions] == [
+    assert [(d.key, d.culture, d.plurals) for d in read.definitions] == [
         ("de", "", True),
         ("non", "", True),
     ]
     with pytest.raises(DefinitionError) as refused:
-        save_definition(tmp_path, Definition("kunde", "Kunde", "x", language="de"), create=True)
+        save_definition(
+            tmp_path, Definition("kunde", "Kunde", "x", culture="allemand"), create=True
+        )
     assert (refused.value.code, refused.value.args_dict) == (
         "definition_language_invalid",
-        {"key": "kunde", "value": "de"},
+        {"key": "kunde", "value": "allemand"},
     )
     assert not (tmp_path / "definitions/kunde.yaml").exists()
+
+
+BON = Definition(
+    "bon-de-commande",
+    "Bon de commande",
+    "x",
+    ("BC", "purchase order"),
+    culture="fr-FR",
+    synonym_cultures=(("purchase order", "en-GB"),),
+    example="Le bon de commande part chez le fournisseur.",
+)
+BON_FILE = (
+    "cle: bon-de-commande\nterme: Bon de commande\ndefinition: x\n"
+    "exemple: Le bon de commande part chez le fournisseur.\n"
+    "synonymes:\n- BC\n- terme: purchase order\n  culture: en-GB\nculture: fr-FR\n"
+)
+
+
+def test_synonyme_dans_une_autre_culture_et_exemple(tmp_path: Path) -> None:
+    """Un synonyme d'une autre culture s'écrit avec sa culture, les autres restent du
+    texte ; l'exemple suit la définition ; tout se relit à l'identique."""
+    assert dump_definition(BON) == BON_FILE
+    assert parse_definition(BON_FILE) == (BON, ())
+    assert BON.synonym_culture("PURCHASE ORDER") == "en-GB"
+    assert BON.synonym_culture("BC") == ""
+    assert BON.matches(fold("fournisseur"))
+    save_definition(tmp_path, BON, create=True)
+    assert (tmp_path / "definitions/bon-de-commande.yaml").read_text(encoding="utf-8") == BON_FILE
+
+
+def test_cultures_des_synonymes_nettoyees_et_refusees(tmp_path: Path) -> None:
+    """Le code prend sa forme usuelle ; la culture d'un synonyme égale à celle du terme ou
+    d'un synonyme écarté n'est pas gardée ; un code invalide est refusé sans rien écrire."""
+    written = save_definition(
+        tmp_path,
+        Definition(
+            "bon",
+            "Bon",
+            "x",
+            ("bon", "voucher", "coupon"),
+            culture=" fr-fr ",
+            synonym_cultures=(("bon", "en"), ("voucher", "en-gb"), ("coupon", "FR-FR")),
+            example="  ",
+        ),
+        create=True,
+    )
+    assert (written.culture, written.synonyms, written.synonym_cultures, written.example) == (
+        "fr-FR",
+        ("voucher", "coupon"),
+        (("voucher", "en-GB"),),
+        "",
+    )
+    with pytest.raises(DefinitionError) as refused:
+        save_definition(
+            tmp_path,
+            Definition("autre", "Autre", "x", ("other",), synonym_cultures=(("other", "anglais"),)),
+            create=True,
+        )
+    assert (refused.value.code, refused.value.args_dict) == (
+        "definition_culture_invalid",
+        {"key": "autre", "culture": "anglais"},
+    )
+    assert not (tmp_path / "definitions/autre.yaml").exists()
+
+
+def test_synonymes_mal_formes_a_la_main_signales(tmp_path: Path) -> None:
+    """Écrite à la main, une culture de synonyme invalide est signalée ; le synonyme est
+    gardé, dans la culture du terme. Un élément sans terme est écarté."""
+    root = _files(
+        tmp_path,
+        {
+            "definitions/a.yaml": (
+                "cle: a\nterme: A\ndefinition: x\nsynonymes:\n"
+                "- terme: aa\n  culture: anglais\n- culture: en\n- terme: ab\n  culture: en\n"
+            ),
+        },
+    )
+    found = [(f.path, f.message_code) for f in DefinitionRule().check(root)]
+    assert found == [("definitions/a.yaml", "definition_synonyms_invalid")]
+    (read,) = read_definitions(root).definitions
+    assert (read.synonyms, read.synonym_cultures) == (("aa", "ab"), (("ab", "en"),))
+
+
+def test_pluriels_dans_la_culture_de_chaque_nom() -> None:
+    """Le terme suit sa culture, un synonyme la sienne ; une langue dont Ossie ne connaît
+    pas les pluriels n'en a pas ; un sigle non plus."""
+    assert definition_plurals(BON) == ("Bons de commande", "purchase orders")
+    german = Definition("kunde", "Kunde", "x", ("Abnehmer",), culture="de")
+    assert definition_plurals(german) == ()
+    mixed = Definition(
+        "client", "Kunde", "x", ("client",), culture="de", synonym_cultures=(("client", "fr"),)
+    )
+    assert definition_plurals(mixed) == ("clients",)
+
+
+def test_termes_des_cultures_et_leurs_pluriels() -> None:
+    """Les termes des cultures sont repérés comme les autres noms, avec leurs pluriels
+    dans la langue de leur culture, sauf si la case coupe les pluriels."""
+    actif = Definition(
+        "client-actif",
+        "Client actif",
+        "x",
+        cultures=(ACTIF_EN, Culture("de", "Aktiver Kunde"), Culture("fr-CA", "client actif")),
+    )
+    assert culture_names(actif) == ("Active customer", "Aktiver Kunde", "Active customers")
+    off = Definition("client-actif", "Client actif", "x", plurals=False, cultures=actif.cultures)
+    assert culture_names(off) == ("Active customer", "Aktiver Kunde")
+    # Un pluriel égal au nom écrit d'une autre définition est écarté ; un terme gardé.
+    customers = Definition("customers", "Active customers", "x")
+    other = Definition("aktiv", "Aktiver Kunde", "x")
+    assert glossary_culture_names([actif, customers, other]) == {
+        "client-actif": ("Active customer", "Aktiver Kunde"),
+        "customers": (),
+        "aktiv": (),
+    }
+    # Le terme d'une culture n'est pas le pluriel d'une autre définition.
+    order = Definition("order", "Order", "x")
+    commande = Definition("commande", "Commande", "x", cultures=(Culture("en", "Orders"),))
+    assert glossary_plurals([order, commande]) == {"order": (), "commande": ("Commandes",)}
 
 
 async def _workdir_file(app: FastAPI, space: ApiSpace, path: str) -> str | None:
@@ -485,40 +626,43 @@ async def _workdir_file(app: FastAPI, space: ApiSpace, path: str) -> str | None:
     return found
 
 
-async def test_fiche_et_liste_rendent_langue_et_pluriels(app: FastAPI, space: ApiSpace) -> None:
+async def test_fiche_et_liste_rendent_culture_et_pluriels(app: FastAPI, space: ApiSpace) -> None:
     """Critère : « Client actif » (langue détectée : français) montre « clients actifs » ;
     le synonyme « client en activité » donne « clients en activité ». Rien d'écrit."""
     created = await _create(space, CLIENT_ACTIF)
     assert created.status_code == 201, created.text
     expected = {
-        "language": "fr",
-        "language_detected": "fr",
-        "language_chosen": None,
+        "culture": "fr",
+        "culture_detected": "fr",
+        "culture_chosen": None,
+        "synonym_cultures": {},
         "plurals_enabled": True,
         "plurals": ["Clients actifs", "clients en activité"],
+        "culture_names": [],
     }
     body = created.json()
     assert {k: body[k] for k in expected} == expected
+    assert body["example"] == ""
     listed = (await space.client.get(_url(space))).json()["definitions"][0]
     assert {k: listed[k] for k in expected} == expected
     written = await _workdir_file(app, space, ACTIF_PATH)
     assert written is not None
-    assert "langue" not in written and "pluriels" not in written and "Clients" not in written
+    assert "culture" not in written and "pluriels" not in written and "Clients" not in written
 
 
-async def test_changer_la_langue_puis_couper_les_pluriels(app: FastAPI, space: ApiSpace) -> None:
-    """Critères : la langue passe de français à anglais, le pluriel suit et la langue
+async def test_changer_la_culture_puis_couper_les_pluriels(app: FastAPI, space: ApiSpace) -> None:
+    """Critères : la culture passe de français à anglais, le pluriel suit et la culture
     s'écrit ; la case coupée, plus aucun pluriel."""
     journal = {"key": "journal", "term": "Journal", "text": "Registre des écritures."}
     assert (await _create(space, journal)).json()["plurals"] == ["Journaux"]
     fields = {k: v for k, v in journal.items() if k != "key"}
-    english = await space.client.put(_url(space, "/journal"), json=fields | {"language": "en"})
+    english = await space.client.put(_url(space, "/journal"), json=fields | {"culture": "en-gb"})
     assert english.status_code == 200, english.text
-    assert (english.json()["plurals"], english.json()["language_chosen"]) == (["Journals"], "en")
+    assert (english.json()["plurals"], english.json()["culture_chosen"]) == (["Journals"], "en-GB")
     written = await _workdir_file(app, space, "definitions/journal.yaml")
-    assert "langue: en\n" in (written or "")
+    assert "culture: en-GB\n" in (written or "")
     off = await space.client.put(
-        _url(space, "/journal"), json=fields | {"language": "en", "plurals_enabled": False}
+        _url(space, "/journal"), json=fields | {"culture": "en-GB", "plurals_enabled": False}
     )
     assert (off.json()["plurals"], off.json()["plurals_enabled"]) == ([], False)
     written = await _workdir_file(app, space, "definitions/journal.yaml")
@@ -534,7 +678,7 @@ async def test_modifier_sans_les_nouvelles_cles_fichier_identique(
     fichier ne gagne aucune clé quand on l'enregistre sans rien choisir."""
     forge_edit(space, {ACTIF_PATH: ACTIF_FILE})
     shown = (await space.client.get(_url(space, "/client-actif"))).json()
-    assert (shown["language"], shown["language_chosen"], shown["plurals"]) == (
+    assert (shown["culture"], shown["culture_chosen"], shown["plurals"]) == (
         "fr",
         None,
         ["Clients actifs"],
@@ -546,28 +690,83 @@ async def test_modifier_sans_les_nouvelles_cles_fichier_identique(
     assert await _workdir_file(app, space, ACTIF_PATH) == ACTIF_FILE
 
 
-async def test_langue_ou_case_invalides_refusees_a_l_ecriture(space: ApiSpace) -> None:
-    refused = await _create(space, CLIENT_ACTIF | {"language": "de"})
+async def test_culture_ou_case_invalides_refusees_a_l_ecriture(space: ApiSpace) -> None:
+    refused = await _create(space, CLIENT_ACTIF | {"culture": "allemand"})
     assert refused.status_code == 422
     assert refused.json()["error"] == "definition_language_invalid"
+    synonym = await _create(
+        space, CLIENT_ACTIF | {"synonym_cultures": {"client en activité": "x1"}}
+    )
+    assert (synonym.status_code, synonym.json()["error"]) == (422, "definition_culture_invalid")
     not_bool = await _create(space, CLIENT_ACTIF | {"plurals_enabled": "non"})
     assert not_bool.status_code == 422
     assert set(await _draft(space)) == set()
 
 
+async def test_synonymes_cultures_et_exemple_par_l_api(app: FastAPI, space: ApiSpace) -> None:
+    """La culture d'un synonyme et l'exemple s'écrivent et se relisent ; les termes des
+    cultures et leurs pluriels sont rendus pour le repérage ; la recherche trouve
+    l'exemple."""
+    body = {
+        "key": "bon-de-commande",
+        "term": "Bon de commande",
+        "text": "x",
+        "synonyms": ["BC", "purchase order"],
+        "culture": "fr-FR",
+        "synonym_cultures": {"purchase order": "en-gb", "BC": "fr-FR"},
+        "example": "Le bon de commande part chez le fournisseur.",
+        "cultures": [{"culture": "de", "term": "Bestellschein"}],
+    }
+    created = await _create(space, body)
+    assert created.status_code == 201, created.text
+    shown = (await space.client.get(_url(space, "/bon-de-commande"))).json()
+    assert {k: shown[k] for k in ("culture", "culture_chosen", "synonym_cultures")} == {
+        "culture": "fr-FR",
+        "culture_chosen": "fr-FR",
+        "synonym_cultures": {"purchase order": "en-GB"},
+    }
+    assert (shown["example"], shown["plurals"], shown["culture_names"]) == (
+        "Le bon de commande part chez le fournisseur.",
+        ["Bons de commande", "purchase orders"],
+        ["Bestellschein"],
+    )
+    assert await _workdir_file(app, space, "definitions/bon-de-commande.yaml") == BON_FILE + (
+        "cultures:\n- culture: de\n  terme: Bestellschein\n"
+    )
+    found = (await space.client.get(_url(space), params={"q": "fournisseur"})).json()
+    assert [d["key"] for d in found["definitions"]] == ["bon-de-commande"]
+
+
 async def test_apercu_des_pluriels_pendant_la_saisie(space: ApiSpace) -> None:
-    """La fiche en édition montre la langue proposée et les pluriels avant d'enregistrer,
-    calculés par le serveur (aucune copie des règles à l'écran), rien d'écrit."""
+    """La fiche en édition montre la culture, la langue détectée et les pluriels avant
+    d'enregistrer, calculés par le serveur (aucune copie des règles à l'écran), rien
+    d'écrit."""
     preview = _url(space, "/apercu")
     english = await space.client.post(preview, json={"term": "Purchase order"})
     assert english.status_code == 200, english.text
     assert english.json() == {
-        "language": "en",
-        "language_detected": "en",
+        "culture": "en",
+        "culture_detected": "en",
         "plurals": ["Purchase orders"],
     }
-    french = await space.client.post(preview, json={"term": "Purchase order", "language": "fr"})
-    assert french.json()["language"] == "fr"
+    french = await space.client.post(preview, json={"term": "Purchase order", "culture": "fr-fr"})
+    assert french.json()["culture"] == "fr-FR"
+    german = await space.client.post(preview, json={"term": "Kunde", "culture": "de"})
+    assert german.json()["plurals"] == []
+    mixed = await space.client.post(
+        preview,
+        json={
+            "term": "Bon de commande",
+            "synonyms": ["purchase order"],
+            "synonym_cultures": {"purchase order": "en"},
+        },
+    )
+    # Le synonyme d'une autre culture ne compte pas dans la langue détectée du terme.
+    assert mixed.json() == {
+        "culture": "fr",
+        "culture_detected": "fr",
+        "plurals": ["Bons de commande", "purchase orders"],
+    }
     off = await space.client.post(
         preview, json={"term": "Purchase order", "plurals_enabled": False}
     )
@@ -576,6 +775,172 @@ async def test_apercu_des_pluriels_pendant_la_saisie(space: ApiSpace) -> None:
     await _create(space, {"key": "commandes", "term": "Commandes", "text": "x"})
     other = await space.client.post(preview, json={"key": "commande", "term": "Commande"})
     assert other.json()["plurals"] == []
-    invalid = await space.client.post(preview, json={"term": "Kunde", "language": "de"})
+    invalid = await space.client.post(preview, json={"term": "Kunde", "culture": "allemand"})
     assert (invalid.status_code, invalid.json()["error"]) == (422, "definition_language_invalid")
+    bad = await space.client.post(
+        preview, json={"term": "A", "synonyms": ["b"], "synonym_cultures": {"b": "x1"}}
+    )
+    assert (bad.status_code, bad.json()["error"]) == (422, "definition_culture_invalid")
     assert set(await _draft(space)) == {"definitions/commandes.yaml"}
+
+
+# --- Cultures (ticket 85b7abe2) ---------------------------------------------------------------
+
+ACTIF_EN = Culture(
+    "en-GB",
+    "Active customer",
+    "Customer who placed an order in the last **12 months**.\n",
+    "Every active customer receives the newsletter.",
+)
+
+
+@pytest.mark.parametrize(
+    ("raw", "code"),
+    [
+        ("en-GB", "en-GB"),
+        (" EN-gb ", "en-GB"),
+        ("de", "de"),
+        ("pt-br", "pt-BR"),
+        ("zh-hant-tw", "zh-Hant-TW"),
+        ("es-419", "es-419"),
+        ("", None),
+        ("english", None),
+        ("en_GB", None),
+        ("en-GB-x", None),
+    ],
+)
+def test_code_de_culture(raw: str, code: str | None) -> None:
+    assert culture_code(raw) == code
+
+
+def test_cultures_ecrites_a_la_fin_et_relues(tmp_path: Path) -> None:
+    """Une définition sans culture ne change pas d'un octet ; avec, la rubrique `cultures`
+    vient à la fin, définition et exemple seulement s'ils sont saisis."""
+    assert dump_definition(parse_definition(ACTIF_FILE)[0]) == ACTIF_FILE
+    definition = Definition(
+        "client-actif", "Client actif", "x", cultures=(ACTIF_EN, Culture("de", "Aktiver Kunde"))
+    )
+    text = dump_definition(definition)
+    assert text == ACTIF_FILE + (
+        "cultures:\n"
+        "- culture: en-GB\n  terme: Active customer\n"
+        "  definition: |\n    Customer who placed an order in the last **12 months**.\n"
+        "  exemple: Every active customer receives the newsletter.\n"
+        "- culture: de\n  terme: Aktiver Kunde\n"
+    )
+    assert parse_definition(text) == (definition, ())
+    save_definition(tmp_path, definition, create=True)
+    assert (tmp_path / ACTIF_PATH).read_text(encoding="utf-8") == text
+
+
+def test_cultures_nettoyees_et_refusees(tmp_path: Path) -> None:
+    """Le code prend sa forme usuelle, une culture vide est écartée ; un code invalide,
+    un mot vide ou une culture en double sont refusés, sans rien écrire."""
+    written = save_definition(
+        tmp_path,
+        Definition(
+            "client-actif",
+            "Client actif",
+            "x",
+            cultures=(Culture(" EN-gb ", " Active customer ", " \n", "  "), Culture("", "")),
+        ),
+        create=True,
+    )
+    assert written.cultures == (Culture("en-GB", "Active customer"),)
+    cases = [
+        ((Culture("anglais", "Customer"),), "definition_culture_invalid", "anglais"),
+        ((Culture("en", "  ", "x"),), "definition_culture_term_missing", "en"),
+        ((Culture("en-GB", "A"), Culture("en-gb", "B")), "definition_culture_duplicate", "en-GB"),
+    ]
+    for cultures, code, culture in cases:
+        with pytest.raises(DefinitionError) as refused:
+            save_definition(
+                tmp_path, Definition("autre", "Autre", "x", cultures=cultures), create=True
+            )
+        assert (refused.value.code, refused.value.args_dict) == (
+            code,
+            {"key": "autre", "culture": culture},
+        )
+    assert not (tmp_path / "definitions/autre.yaml").exists()
+
+
+def test_cultures_mal_formees_a_la_main_signalees(tmp_path: Path) -> None:
+    """Écrites à la main : seules les cultures bien formées sont lues, la première d'un
+    code en double ; la rubrique est signalée en erreur avant publication."""
+    root = _files(
+        tmp_path,
+        {
+            "definitions/a.yaml": "cle: a\nterme: A\ndefinition: x\ncultures: en\n",
+            "definitions/b.yaml": (
+                "cle: b\nterme: B\ndefinition: x\ncultures:\n"
+                "- culture: en\n  terme: Bee\n"
+                "- culture: EN\n  terme: Other\n"
+                "- culture: anglais\n  terme: Bee\n"
+                "- culture: de\n"
+                "- culture: es\n  terme: [lista]\n"
+                "- texte\n"
+            ),
+            "definitions/c.yaml": (
+                "cle: c\nterme: C\ndefinition: x\ncultures:\n- culture: en\n  terme: Sea\n"
+            ),
+        },
+    )
+    found = sorted((f.path, f.message_code, f.level) for f in DefinitionRule().check(root))
+    assert found == [
+        ("definitions/a.yaml", "definition_cultures_invalid", "error"),
+        ("definitions/b.yaml", "definition_cultures_invalid", "error"),
+    ]
+    read = read_definitions(root)
+    assert [(d.key, d.cultures) for d in read.definitions] == [
+        ("a", ()),
+        ("b", (Culture("en", "Bee"),)),
+        ("c", (Culture("en", "Sea"),)),
+    ]
+
+
+def test_le_mot_d_une_culture_ne_heurte_aucun_terme(tmp_path: Path) -> None:
+    """Le mot d'une culture n'entre pas dans l'unicité : « Commande » traduit en
+    « Order » et une définition anglaise « Order » coexistent."""
+    commande = Definition("commande", "Commande", "x", cultures=(Culture("en", "Order"),))
+    save_definition(tmp_path, commande, create=True)
+    save_definition(tmp_path, Definition("order", "Order", "x"), create=True)
+    assert DefinitionRule().check(tmp_path) == []
+
+
+CULTURES_BODY = [
+    {"culture": "en-GB", "term": "Active customer", "text": "Ordered this year.", "example": ""},
+    {"culture": "de", "term": "Aktiver Kunde", "text": "", "example": "Ein aktiver Kunde."},
+]
+
+
+async def test_cultures_par_l_api(app: FastAPI, space: ApiSpace) -> None:
+    """La fiche rend les cultures enregistrées, la recherche trouve la définition par le
+    mot d'une culture ; enregistrer sans elles les retire ; une culture invalide est
+    refusée sans rien écrire."""
+    created = await _create(space, CLIENT_ACTIF | {"cultures": CULTURES_BODY})
+    assert created.status_code == 201, created.text
+    assert created.json()["cultures"] == CULTURES_BODY
+    shown = (await space.client.get(_url(space, "/client-actif"))).json()
+    assert shown["cultures"] == CULTURES_BODY
+    written = await _workdir_file(app, space, ACTIF_PATH)
+    assert written is not None and "- culture: en-GB\n  terme: Active customer\n" in written
+    for needle in ("ACTIVE CUSTOMER", "kunde"):
+        found = (await space.client.get(_url(space), params={"q": needle})).json()
+        assert [d["key"] for d in found["definitions"]] == ["client-actif"], needle
+    fields = {k: v for k, v in CLIENT_ACTIF.items() if k != "key"}
+    refused = await space.client.put(
+        _url(space, "/client-actif"),
+        json=fields | {"cultures": [*CULTURES_BODY, {"culture": "DE", "term": "Kunde"}]},
+    )
+    assert refused.status_code == 422
+    assert (refused.json()["error"], refused.json()["error_args"]["culture"]) == (
+        "definition_culture_duplicate",
+        "de",
+    )
+    assert (await space.client.get(_url(space, "/client-actif"))).json()[
+        "cultures"
+    ] == CULTURES_BODY
+    removed = await space.client.put(_url(space, "/client-actif"), json=fields)
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["cultures"] == []
+    assert "cultures" not in (await _workdir_file(app, space, ACTIF_PATH) or "")

@@ -48,6 +48,7 @@ from ossie_studio.cartographie.model import (
     properties_schema,
     type_path,
 )
+from ossie_studio.cartographie.object_links import allowed_payload
 from ossie_studio.cartographie.referentiel_links import extend_path
 from ossie_studio.cartographie.renames import follow_type_renames
 from ossie_studio.cartographie.rules import involved_relations
@@ -561,6 +562,8 @@ def _detail(
         "definition": space.definitions.get(slug, ""),
         # Verrous du type (ticket 77515264) : objets importés, création.
         "verrous": space.locks.get(slug, TypeLocks()).payload(),
+        # Sortes de lien permises aux objets du type (ticket 0318d40d), aucune par défaut.
+        "liens_permis": allowed_payload(space.allowed_links.get(slug, ())),
         # Champs calculés (ticket 3846b80d), tels que l'Inspecteur les règle.
         "computed": [c.payload() for c in space.computed.get(slug, [])],
         # Règles par couple de la page Relations (ticket 692dcd89).

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
+import { OriginLink } from '../navigation/origin'
 import { acceptsDetail } from './detailStandards'
 
 // Ce qu'on peut rattacher à une séquence, dit dans la fenêtre « Rattacher » (Gael,
@@ -26,9 +27,10 @@ export function SequenceAttachHelp({ spaceId, branchId, empty }: { spaceId: stri
   const typeLinks = detailing.map((ty, i) => (
     <span key={ty.slug}>
       {i > 0 ? ', ' : ''}
-      <Link to={`${TYPES_PATH}/${encodeURIComponent(ty.slug)}`} className="link-strong">
+      {/* La page du type ramène à la séquence (bug b2a1ef3b). */}
+      <OriginLink to={`${TYPES_PATH}/${encodeURIComponent(ty.slug)}`} className="link-strong">
         {ty.title}
-      </Link>
+      </OriginLink>
     </span>
   ))
   return (

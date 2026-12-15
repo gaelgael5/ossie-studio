@@ -7,6 +7,7 @@ import type {
   ImportDiagnosis,
   ImportErrorGroup,
   ImportErrorObject,
+  ImportForceableLine,
   ImportTag,
   ImportTaggedLine,
   ImportTrial,
@@ -150,6 +151,68 @@ function AddButton({
   )
 }
 
+/** Le choix « forcer » de l'essai (ticket 976a3dc3) : les clés cochées, une case, et
+ * « Tout forcer », qui reçoit toutes les clés forçables du compte rendu. */
+export interface ForceChoice {
+  forced: Set<string>
+  onToggle: (key: string) => void
+  onAll: (keys: string[]) => void
+  busy?: boolean
+}
+
+/**
+ * Les relations encore utilisées dont le fichier change la source ou la cible (ticket
+ * 976a3dc3, Gael : « quand c'est un import il faut plutôt demander si on veut forcer la
+ * modification »). Un bloc à part des autres erreurs, cases visibles sans rien déplier :
+ * une case « forcer » par relation et « Tout forcer » ; une relation forcée reste dans la
+ * liste, cochée, pour pouvoir la décocher. Sans `force` (compte rendu d'un import fait ou
+ * refusé), la liste dit lesquelles ont été forcées.
+ */
+export function ForceableLines({ lines, force }: { lines: ImportForceableLine[]; force?: ForceChoice }) {
+  const { t } = useTranslation()
+  if (lines.length === 0) return null
+  // Toutes les clés, et non celles des 200 premières erreurs : « Tout forcer » les vise toutes.
+  const keys = [...new Set(lines.map((line) => line.key).filter(Boolean))]
+  const all = force ? keys.every((key) => force.forced.has(key)) : true
+  const title = t(force ? 'refImportForceTitle' : 'refImportForceDoneTitle', { count: lines.length })
+  return (
+    <section className="ref-error-group ref-import-forceable" aria-label={title}>
+      <div className="ref-error-group-head">
+        <span className="text-warn">{title}</span>
+        {force ? (
+          <button type="button" className="btn btn-sm" disabled={all || force.busy} onClick={() => force.onAll(keys)}>
+            {t('refImportForceAll')}
+          </button>
+        ) : null}
+      </div>
+      {force ? <p className="muted small">{t('refImportForceHelp')}</p> : null}
+      <ul className="plain-list small">
+        {lines.map((line) => (
+          <li key={`${line.where}-${line.key}`} className="row">
+            {force ? (
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={force.forced.has(line.key)}
+                  disabled={force.busy}
+                  onChange={() => force.onToggle(line.key)}
+                  aria-label={t('refImportForceLine', { key: line.key, where: line.where })}
+                />
+                {t('refImportForce')}
+              </label>
+            ) : line.forced ? (
+              <span className="badge badge-warn">{t('refImportForcedBadge')}</span>
+            ) : null}
+            <span className={line.forced ? '' : 'text-danger'}>
+              <strong>{line.where}</strong> — {line.message}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 export function shownCell(value: unknown): string {
   if (value === undefined || value === null) return ''
   return typeof value === 'object' ? JSON.stringify(value) : String(value)
@@ -167,8 +230,12 @@ export function ImportReport({
   download,
   after = false,
   onDeleteObject,
+  force,
 }: {
   report: ImportTrial
+  /** Les cases « forcer » du résultat de l'essai (ticket 976a3dc3) ; absent, la liste des
+   * relations forçables est en lecture seule. */
+  force?: ForceChoice
   /** Le compte rendu d'un import fait, pas d'un essai (avertissements au passé). */
   after?: boolean
   source?: string
@@ -214,6 +281,13 @@ export function ImportReport({
       </div>
     )
   }
+  // Les relations forçables ont leur bloc (ticket 976a3dc3) : retirées des autres erreurs,
+  // qui les montreraient deux fois. Un compte rendu d'avant ce ticket (journal) n'a pas la
+  // liste : elles restent alors parmi les erreurs.
+  const forceable = report.forceable_lines ?? []
+  const apart = (code: string) => forceable.length > 0 && code === FORCEABLE_CODE
+  const errorGroups = (report.error_groups ?? []).filter((g) => !apart(g.code))
+  const errorDetails = (report.error_details ?? []).filter((e) => !apart(e.code))
   return (
     <div className="stack" role="status">
       <ImportReadingNotes notes={report.reading_notes} />
@@ -241,19 +315,17 @@ export function ImportReport({
         <span className="badge badge-danger">{t('refImportErrors', { count: report.errors ?? 0 })}</span>
         {report.tagged ? <span className="badge badge-warn">{t('refImportTagged', { count: report.tagged })}</span> : null}
         {report.refused ? <span className="badge badge-danger">{t('refImportRefusedCount', { count: report.refused })}</span> : null}
+        {report.forced ? <span className="badge badge-warn">{t('refImportForcedCount', { count: report.forced })}</span> : null}
       </div>
       <ImportModelsCiting models={report.models_citing ?? []} after={after} />
       {csv}
       <TaggedLines lines={report.tagged_lines ?? []} />
+      <ForceableLines lines={forceable} force={force} />
       {report.diagnosis ? <Diagnosis diagnosis={report.diagnosis} /> : null}
-      {(report.error_groups ?? []).length > 0 ? (
-        <ErrorGroups
-          groups={report.error_groups ?? []}
-          details={report.error_details ?? []}
-          objects={{ itemPath, onDelete: onDeleteObject }}
-        />
-      ) : (report.error_details ?? []).length > 0 ? (
-        <ErrorLines errors={report.error_details ?? []} objects={{ itemPath, onDelete: onDeleteObject }} />
+      {errorGroups.length > 0 ? (
+        <ErrorGroups groups={errorGroups} details={errorDetails} objects={{ itemPath, onDelete: onDeleteObject }} />
+      ) : errorDetails.length > 0 ? (
+        <ErrorLines errors={errorDetails} objects={{ itemPath, onDelete: onDeleteObject }} />
       ) : null}
       {(report.differences ?? []).length > 0 ? (
         <ul className="plain-list small" aria-label={t('refImportDifferences')}>
@@ -396,8 +468,11 @@ function ErrorObjects({ items, actions }: { items: ImportErrorObject[]; actions?
  * relation encore utilisée dont un bout change (ticket 91d9830f) : il nomme la relation,
  * le bout, d'où à où, et les modèles ou relations qui l'utilisent. */
 function isPerLineCode(code: string): boolean {
-  return code.startsWith('import_dedup_') || code === 'import_relation_ends_in_use'
+  return code.startsWith('import_dedup_') || code === FORCEABLE_CODE
 }
+
+/** Le code des lignes qu'une case « forcer » remplace (ticket 976a3dc3). */
+const FORCEABLE_CODE = 'import_relation_ends_in_use'
 
 /** Le champ d'un groupe, lisible : « $.cible » → « cible ». */
 function fieldLabel(field: string): string {

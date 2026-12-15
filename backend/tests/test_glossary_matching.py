@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from ossie_studio.definitions.format import Definition
+from ossie_studio.definitions.format import Culture, Definition
 from ossie_studio.definitions.matching import (
     TEXT_FACT,
     build_glossary,
@@ -20,7 +20,7 @@ from ossie_studio.definitions.matching import (
     terms_in,
     text_facts,
 )
-from ossie_studio.definitions.plurals import glossary_plurals
+from ossie_studio.definitions.plurals import glossary_culture_names, glossary_plurals
 
 CASES = json.loads(
     (
@@ -41,9 +41,12 @@ class Entry:
 
 
 def _found(
-    text: str, entries: list[Entry], plurals: dict[str, list[str]] | None = None
+    text: str,
+    entries: list[Entry],
+    plurals: dict[str, list[str]] | None = None,
+    culture_names: dict[str, list[str]] | None = None,
 ) -> list[list[str]]:
-    glossary = build_glossary(entries, plurals)
+    glossary = build_glossary(entries, plurals, culture_names)
     if glossary is None:
         return []
     return [[text[m.start : m.end], m.key] for m in find_terms(text, glossary)]
@@ -57,18 +60,31 @@ def test_jeu_de_cas_commun_avec_l_ecran(case: dict[str, object]) -> None:
     chosen = [Entry(key, entries[key]["term"], entries[key]["synonyms"]) for key in glossary]
     # Les pluriels tels que le serveur les rend avec la définition (ticket 071aa423).
     plurals = {key: entries[key]["plurals"] for key in glossary if "plurals" in entries[key]}
-    assert _found(str(case["text"]), chosen, plurals) == case["found"]
+    # Les termes des cultures et leurs pluriels, de même (ticket 85b7abe2).
+    names = {k: entries[k]["culture_names"] for k in glossary if "culture_names" in entries[k]}
+    assert _found(str(case["text"]), chosen, plurals, names) == case["found"]
 
 
 def test_jeu_de_cas_commun_pluriels_calcules_par_le_serveur() -> None:
-    """Les pluriels écrits dans le jeu commun sont bien ceux que le serveur calcule : sans
-    ce contrôle, le jeu ne prouverait rien sur les règles (ticket 071aa423)."""
+    """Les pluriels et les noms des cultures écrits dans le jeu commun sont bien ceux que
+    le serveur calcule : sans ce contrôle, le jeu ne prouverait rien sur les règles
+    (tickets 071aa423 et 85b7abe2)."""
     entries = {k: e for k, e in CASES["entries"].items() if "plurals" in e}
     definitions = [
-        Definition(key, e["term"], "x", tuple(e["synonyms"]), language=e.get("language", ""))
+        Definition(
+            key,
+            e["term"],
+            "x",
+            tuple(e["synonyms"]),
+            culture=e.get("culture", ""),
+            cultures=tuple(Culture(c["culture"], c["term"]) for c in e.get("cultures", [])),
+        )
         for key, e in entries.items()
     ]
     assert glossary_plurals(definitions) == {k: tuple(e["plurals"]) for k, e in entries.items()}
+    assert glossary_culture_names(definitions) == {
+        k: tuple(e.get("culture_names", [])) for k, e in entries.items()
+    }
 
 
 def test_pluriel_repere_apres_les_synonymes() -> None:

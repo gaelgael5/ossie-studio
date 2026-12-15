@@ -10,12 +10,15 @@ import { CodeViewer } from '../components/CodeViewer'
 import { PlantUmlClassDiagram } from '../components/PlantUmlClassDiagram'
 import { PlantUmlSequenceDiagram } from '../components/PlantUmlSequenceDiagram'
 import { MermaidDiagram } from '../components/MermaidDiagram'
+import { PlantUmlDiagram } from '../components/PlantUmlDiagram'
+import type { PlantUmlInclude } from '../plantuml/types'
 
 // Vue d'un diagramme collecté dans l'explorateur raw (ticket docflow ee2949c2) : le
 // rendu, et le texte source dans un onglet. Mermaid se rend dans le navigateur (la
 // bibliothèque déjà utilisée par l'éditeur Markdown). PlantUML d'un autre genre que les
-// classes : le rendu attend le lecteur interne (étude 9b17aa42, non validée) ; la vue
-// montre le texte source et « rendu à venir ». Aucun appel vers un serveur de rendu, jamais.
+// classes et la séquence : le moteur officiel @plantuml/core, dans le navigateur (ticket
+// docflow 035c5fe0, décision de Gael du 14/12/2026 sur l'étude 9b17aa42), avec les
+// fichiers inclus collectés (ticket eb301079). Aucun appel vers un serveur de rendu, jamais.
 //
 // Un diagramme Mermaid de classes ou entité-relation (genres `class` et `er`, ticket
 // docflow 9cd9eff0) est dessiné par le composant `<urban-class>`, en lecture seule. Un
@@ -29,6 +32,9 @@ import { MermaidDiagram } from '../components/MermaidDiagram'
 // garde aussi le chemin d'avant.
 
 const STALE_MS = 30_000
+// Une seule liste vide : une nouvelle à chaque rendu relancerait le dessin PlantUML.
+const NO_INCLUDES: PlantUmlInclude[] = []
+const NO_PATHS: string[] = []
 
 /** Les genres que dessine `<urban-class>`. */
 const CLASS_KINDS: ReadonlySet<string> = new Set(['class', 'er'])
@@ -221,13 +227,16 @@ export function RawDiagramPage({
           ) : data.kind === 'sequence' && !data.error ? (
             <PlantUmlSequenceDiagram text={data.text} />
           ) : (
-            // PlantUML d'un autre genre : pas de rendu tant que le lecteur interne n'est pas retenu.
-            <>
-              <p className="muted" role="note">
-                {t('rawDiagram.plantumlPending')}
-              </p>
-              <CodeViewer value={data.text} label={data.title || path} maxHeight={760} language="plaintext" />
-            </>
+            // Tout autre genre PlantUML, ou une classe ou une séquence mal formée : le moteur
+            // officiel. Les rendus de séquence et de classes restent ceux d'avant (ticket
+            // 035c5fe0 : ne pas les remplacer).
+            <PlantUmlDiagram
+              text={data.text}
+              origin={data.origin}
+              includes={data.includes ?? NO_INCLUDES}
+              missingIncludes={data.missing_includes ?? NO_PATHS}
+              label={t('rawDiagram.classRender', { name: data.title || diagramName(data) })}
+            />
           )}
         </section>
       ) : (

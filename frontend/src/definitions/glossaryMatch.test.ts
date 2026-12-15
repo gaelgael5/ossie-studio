@@ -75,11 +75,24 @@ describe('Repérer les termes du glossaire (ticket 39a9960d)', () => {
     expect(found('Des alphas.', [alpha])).toEqual([['alphas', 'a']])
   })
 
+  it('termes des cultures reçus du serveur : repérés après les pluriels (ticket 85b7abe2)', () => {
+    const actif: GlossaryEntry = { ...CLIENT_ACTIF, cultureNames: ['Active customer', 'Active customers'] }
+    expect(found('Two active customers.', [actif])).toEqual([['active customers', 'client-actif']])
+    // Le terme d'une culture ne compte pas dans l'unicité : le synonyme d'une autre définition l'emporte.
+    const other: GlossaryEntry = { key: 'o', term: 'Client fidèle', synonyms: ['active customer'], excerpt: '' }
+    expect(found('An active customer.', [actif, other])).toEqual([['active customer', 'o']])
+  })
+
   // Le même jeu de cas que le serveur (backend/tests/test_glossary_matching.py, ticket c56a976a) ;
-  // les pluriels y sont écrits tels que le serveur les rend (ticket 071aa423).
-  const entries: Record<string, { term: string; synonyms: string[]; plurals?: string[] }> = shared.entries
+  // les pluriels et les noms des cultures y sont écrits tels que le serveur les rend
+  // (tickets 071aa423 et 85b7abe2).
+  const entries: Record<string, { term: string; synonyms: string[]; plurals?: string[]; culture_names?: string[] }> =
+    shared.entries
   it.each(shared.cases)('jeu de cas commun : $title', ({ glossary, text, found: expected }) => {
-    const chosen = glossary.map((key) => ({ key, ...entries[key], excerpt: '' }))
+    const chosen = glossary.map((key) => {
+      const { term, synonyms, plurals, culture_names } = entries[key]
+      return { key, term, synonyms, plurals, cultureNames: culture_names, excerpt: '' }
+    })
     expect(found(text, chosen)).toEqual(expected)
   })
 

@@ -1,12 +1,13 @@
 import { Suspense, useState } from 'react'
+import type { Dispatch, SetStateAction } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
 import type {
+  DefinitionCulture,
   DefinitionDatasetLink,
   DefinitionDetail,
-  DefinitionLanguage,
   DefinitionFieldLink,
   DefinitionFields,
   DefinitionObjectLink,
@@ -22,11 +23,23 @@ import { useSession } from '../hooks'
 import { lazyChunk } from '../lazyChunk'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
+import {
+  CultureSelect,
+  DefinitionCulturesEditor,
+  DefinitionCulturesReading,
+  cultureName,
+  culturesComplete,
+  culturesToSave,
+  followsTerm,
+  userCulture,
+} from './DefinitionCultures'
+import type { CultureDraft } from './DefinitionCultures'
 import { DefinitionDataEditor, DefinitionDataReading } from './DefinitionData'
-import { DefinitionLanguageEditor, DefinitionLanguageReading } from './DefinitionLanguage'
+import { DefinitionTermCultureEditor, DefinitionTermCultureReading } from './DefinitionTermCulture'
 import { DefinitionObjectsEditor, DefinitionObjectsReading } from './DefinitionObjects'
 import { DefinitionUsagesSection } from './DefinitionUsages'
 import { DefinitionPropertiesReading } from './PropertyDefinition'
+import { DefinitionAddedProperties, useDefinitionModel } from './DefinitionAddedProperties'
 import { DEFINITIONS_QUERY, definitionProblemText } from './DefinitionsPage'
 import { DEFINITIONS_PATH, definitionPath } from './paths'
 
@@ -35,11 +48,27 @@ import { DEFINITIONS_PATH, definitionPath } from './paths'
 // Le terme d'abord, la clé proposée depuis le terme et figée après la création (règle
 // des écrans : `LabelSlugFields`). La définition se rédige et se lit avec l'éditeur des
 // descriptions (BlockNote). Écritures dans le brouillon de la personne.
+// « Ajouter une culture », en haut de la fiche (ticket 85b7abe2) : passe en édition avec un
+// panneau de culture vide, qui prend le focus ; les cultures s'enregistrent avec le reste.
+// Le terme et chaque synonyme ont leur culture, par défaut celle de la personne ; la
+// définition a son exemple (ticket 85b7abe2, 15/12/2026).
 
 const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 const EDITOR_ID = 'definition'
 // Ce qui se relit après une écriture : la liste, la fiche et le brouillon.
 const INVALIDATED = [DEFINITIONS_QUERY, 'definition', 'draft', 'draftChanges']
+
+// Les panneaux de culture en édition se distinguent par un numéro, pas par leur code
+// (pas encore choisi dans un panneau neuf).
+let cultureIds = 0
+function cultureDrafts(cultures: DefinitionCulture[] = []): CultureDraft[] {
+  return cultures.map((c) => ({ ...c, id: ++cultureIds }))
+}
+
+/** Les cultures des synonymes, dans un ordre stable, pour savoir si elles ont changé. */
+function culturesKey(cultures: Record<string, string>): string {
+  return JSON.stringify(Object.entries(cultures).sort(([a], [b]) => a.localeCompare(b)))
+}
 
 export function DefinitionPage() {
   const { t } = useTranslation()
@@ -97,14 +126,16 @@ function DefinitionSheet({
   branchId: string
   detail: DefinitionDetail | null
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const mine = userCulture(i18n.language)
   const editable = sessionCapabilities(useSession().data).includes('definitions:write')
   const isNew = detail === null
   const [editing, setEditing] = useState(isNew)
   const names = useLabelSlug(detail ? { label: detail.term, slug: detail.key } : undefined)
   const [text, setText] = useState(detail?.text ?? '')
+  const [example, setExample] = useState(detail?.example ?? '')
   // Remonte l'éditeur (texte initial relu) quand on annule une modification.
   const [editorRound, setEditorRound] = useState(0)
   const [synonyms, setSynonyms] = useState<string[]>(detail?.synonyms ?? [])
@@ -115,9 +146,24 @@ function DefinitionSheet({
   // Datasets de domaine et champs d'assets (ticket 68678a0d).
   const [datasets, setDatasets] = useState<DefinitionDatasetLink[]>(detail?.datasets ?? [])
   const [dataFields, setDataFields] = useState<DefinitionFieldLink[]>(detail?.fields ?? [])
-  // Langue choisie (null : la détectée s'applique) et case des pluriels (ticket 071aa423).
-  const [language, setLanguage] = useState<DefinitionLanguage | null>(detail?.language_chosen ?? null)
+  // Culture du terme (ticket 85b7abe2) : celle de la personne pour une nouvelle définition ;
+  // vide pour une définition d'avant sans culture (la langue détectée s'applique). Case des
+  // pluriels (ticket 071aa423).
+  const [culture, setCulture] = useState(detail ? (detail.culture_chosen ?? '') : mine)
+  const detected = detail?.culture_detected ?? 'fr'
+  // La culture des synonymes qui ne suivent pas celle du terme.
+  const [synonymCultures, setSynonymCultures] = useState<Record<string, string>>(detail?.synonym_cultures ?? {})
   const [pluralsEnabled, setPluralsEnabled] = useState(detail?.plurals_enabled ?? true)
+  // Le terme dans d'autres cultures (ticket 85b7abe2) ; `focusCulture` : le panneau ajouté.
+  const [cultures, setCultures] = useState<CultureDraft[]>(() => cultureDrafts(detail?.cultures))
+  const [focusCulture, setFocusCulture] = useState<number | null>(null)
+  // Les valeurs des propriétés ajoutées par le modèle des définitions (ticket 9e8b6b9c).
+  const savedAdded = detail?.added_properties ?? {}
+  const [added, setAdded] = useState<Record<string, unknown>>(savedAdded)
+  // Envoyées seulement quand le modèle a des propriétés : sans elles, la requête reste
+  // celle d'avant le ticket, et le serveur garde ce que le fichier porte déjà.
+  const modelDocument = useDefinitionModel(spaceId, branchId).data?.document
+  const withModel = Object.keys((modelDocument?.properties as Record<string, unknown> | undefined) ?? {}).length > 0
   const [confirmDelete, setConfirmDelete] = useState(false)
   // Les domaines déjà utilisés, proposés à la saisie.
   const list = useQuery({
@@ -131,6 +177,13 @@ function DefinitionSheet({
   const fieldRefs = dataFields.map(({ source, asset, field }) => ({ source, asset, field }))
   const dataKey = (d: DefinitionDatasetLink[], f: DefinitionFieldLink[]) =>
     JSON.stringify([d.map((x) => [x.domain, x.dataset]), f.map((x) => [x.source, x.asset, x.field])])
+  // Seuls les synonymes gardés dont la culture n'est pas (ou plus) celle du terme.
+  const ownSynonymCultures = Object.fromEntries(
+    synonyms.flatMap((s) => {
+      const own = synonymCultures[s]
+      return own && !followsTerm(own, culture, detected) ? [[s, own]] : []
+    }),
+  )
   const fields = (): DefinitionFields => ({
     term: names.label.trim(),
     text,
@@ -140,23 +193,42 @@ function DefinitionSheet({
     objects: refs,
     datasets: datasetRefs,
     fields: fieldRefs,
-    language,
+    culture: culture || null,
+    synonym_cultures: ownSynonymCultures,
+    example: example.trim(),
     plurals_enabled: pluralsEnabled,
+    cultures: culturesToSave(cultures),
+    ...(withModel ? { added_properties: added } : {}),
   })
   const dirty = isNew
     ? Boolean(
-        names.label.trim() || text.trim() || synonyms.length || domain.trim() || owner.trim() || refs.length || datasets.length || dataFields.length,
+        names.label.trim() ||
+          text.trim() ||
+          example.trim() ||
+          synonyms.length ||
+          domain.trim() ||
+          owner.trim() ||
+          refs.length ||
+          datasets.length ||
+          dataFields.length ||
+          cultures.length ||
+          Object.keys(added).length,
       )
     : names.label !== detail.term ||
       text !== detail.text ||
+      example.trim() !== (detail.example ?? '') ||
       synonyms.join('\n') !== detail.synonyms.join('\n') ||
+      culturesKey(ownSynonymCultures) !== culturesKey(detail.synonym_cultures ?? {}) ||
       domain !== detail.domain ||
       owner !== detail.owner ||
       refs.join('\n') !== detail.objects.map((o) => o.ref).join('\n') ||
       dataKey(datasets, dataFields) !== dataKey(detail.datasets, detail.fields) ||
-      language !== (detail.language_chosen ?? null) ||
-      pluralsEnabled !== (detail.plurals_enabled ?? true)
-  const saveable = Boolean(names.label.trim()) && Boolean(text.trim()) && (!isNew || Boolean(names.finalSlug))
+      culture !== (detail.culture_chosen ?? '') ||
+      pluralsEnabled !== (detail.plurals_enabled ?? true) ||
+      JSON.stringify(culturesToSave(cultures)) !== JSON.stringify(detail.cultures ?? []) ||
+      JSON.stringify(added) !== JSON.stringify(savedAdded)
+  const saveable =
+    Boolean(names.label.trim()) && Boolean(text.trim()) && (!isNew || Boolean(names.finalSlug)) && culturesComplete(cultures)
 
   const invalidate = () => Promise.all(INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
   const save = useMutation({
@@ -200,18 +272,36 @@ function DefinitionSheet({
     }
     names.load(detail.term, detail.key)
     setText(detail.text)
+    setExample(detail.example ?? '')
     setSynonyms(detail.synonyms)
+    setSynonymCultures(detail.synonym_cultures ?? {})
     setDomain(detail.domain)
     setOwner(detail.owner)
     setObjects(detail.objects)
     setDatasets(detail.datasets)
     setDataFields(detail.fields)
-    setLanguage(detail.language_chosen ?? null)
+    setCulture(detail.culture_chosen ?? '')
     setPluralsEnabled(detail.plurals_enabled ?? true)
+    setCultures(cultureDrafts(detail.cultures))
+    setAdded(detail.added_properties ?? {})
+    setFocusCulture(null)
     setEditorRound((n) => n + 1)
     save.reset()
     setEditing(false)
   }
+
+  // Bouton du haut : un panneau de culture vide, en édition, qui prend le focus.
+  const addCulture = () => {
+    const [added] = cultureDrafts([{ culture: '', term: '', text: '', example: '' }])
+    setCultures((all) => [...all, added])
+    setFocusCulture(added.id)
+    setEditing(true)
+  }
+  const addCultureButton = (
+    <button type="button" className="btn" onClick={addCulture}>
+      {t('definitionCultureAdd')}
+    </button>
+  )
 
   const title = isNew ? names.label.trim() || t('definitionNewTitle') : editing ? names.label : detail.term
   return (
@@ -236,6 +326,7 @@ function DefinitionSheet({
                 <button type="button" className="btn" onClick={() => setEditing(true)}>
                   {t('definitionEdit')}
                 </button>
+                {addCultureButton}
                 {confirmDelete ? (
                   <>
                     <span className="muted small">{t('definitionDeleteConfirm')}</span>
@@ -260,6 +351,7 @@ function DefinitionSheet({
               </>
             ) : (
               <>
+                {addCultureButton}
                 <button type="button" className="btn" onClick={cancel}>
                   {t('refCancel')}
                 </button>
@@ -287,80 +379,106 @@ function DefinitionSheet({
         </ul>
       ) : null}
       {editing ? (
-        <section className="panel carto-section stack" aria-label={t('definitionIdentity')}>
-          <LabelSlugFields
-            idPrefix="definition"
-            state={names}
-            labelText={t('definitionTerm')}
-            slugText={t('definitionKey')}
-            slugLocked={!isNew}
-          />
-          <div className="field">
-            <span className="field-label">
-              {t('definitionText')} <span className="text-danger">*</span>
-            </span>
-            <div className="carto-doc">
-              <Suspense fallback={<p className="muted">{t('loading')}</p>}>
-                <MarkdownEditor
-                  key={editorRound}
-                  initial={text}
-                  label={t('definitionText')}
-                  onReady={() => undefined}
-                  onChange={setText}
-                />
-              </Suspense>
-            </div>
-          </div>
-          <SynonymsEditor value={synonyms} onChange={setSynonyms} />
-          <DefinitionLanguageEditor
-            spaceId={spaceId}
-            branchId={branchId}
-            definitionKey={detail?.key ?? ''}
-            term={names.label}
-            synonyms={synonyms}
-            language={language}
-            onLanguage={setLanguage}
-            pluralsEnabled={pluralsEnabled}
-            onPluralsEnabled={setPluralsEnabled}
-            detected={detail?.language_detected ?? 'fr'}
-          />
-          <div className="form-grid">
+        <>
+          <section className="panel carto-section stack" aria-label={t('definitionIdentity')}>
+            <LabelSlugFields
+              idPrefix="definition"
+              state={names}
+              labelText={t('definitionTerm')}
+              slugText={t('definitionKey')}
+              slugLocked={!isNew}
+            />
             <div className="field">
-              <label className="field-label" htmlFor="definition-domain">
-                {t('definitionDomain')}
+              <span className="field-label">
+                {t('definitionText')} <span className="text-danger">*</span>
+              </span>
+              <div className="carto-doc">
+                <Suspense fallback={<p className="muted">{t('loading')}</p>}>
+                  <MarkdownEditor
+                    key={editorRound}
+                    initial={text}
+                    label={t('definitionText')}
+                    onReady={() => undefined}
+                    onChange={setText}
+                  />
+                </Suspense>
+              </div>
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor="definition-example">
+                {t('definitionExample')}
               </label>
-              <input
-                id="definition-domain"
-                className="input"
-                list="definition-domains"
-                value={domain}
-                onChange={(e) => setDomain(e.target.value)}
+              <textarea
+                id="definition-example"
+                className="textarea"
+                rows={2}
+                value={example}
+                placeholder={t('definitionExamplePlaceholder')}
+                onChange={(e) => setExample(e.target.value)}
               />
-              <datalist id="definition-domains">
-                {(list.data?.domains ?? []).map((d) => (
-                  <option key={d} value={d} />
-                ))}
-              </datalist>
-              <span className="field-hint">{t('definitionDomainHint')}</span>
             </div>
-            <div className="field">
-              <label className="field-label" htmlFor="definition-owner">
-                {t('definitionOwner')}
-              </label>
-              <input id="definition-owner" className="input" value={owner} onChange={(e) => setOwner(e.target.value)} />
-              <span className="field-hint">{t('definitionOwnerHint')}</span>
+            <SynonymsEditor
+              value={synonyms}
+              onChange={setSynonyms}
+              cultures={ownSynonymCultures}
+              onCultures={setSynonymCultures}
+              follows={(code) => followsTerm(code, culture, detected)}
+              initialCulture={mine}
+            />
+            <DefinitionTermCultureEditor
+              spaceId={spaceId}
+              branchId={branchId}
+              definitionKey={detail?.key ?? ''}
+              term={names.label}
+              synonyms={synonyms}
+              synonymCultures={ownSynonymCultures}
+              culture={culture}
+              onCulture={setCulture}
+              suggestible={!isNew && !detail.culture_chosen}
+              pluralsEnabled={pluralsEnabled}
+              onPluralsEnabled={setPluralsEnabled}
+              detected={detected}
+            />
+            <div className="form-grid">
+              <div className="field">
+                <label className="field-label" htmlFor="definition-domain">
+                  {t('definitionDomain')}
+                </label>
+                <input
+                  id="definition-domain"
+                  className="input"
+                  list="definition-domains"
+                  value={domain}
+                  onChange={(e) => setDomain(e.target.value)}
+                />
+                <datalist id="definition-domains">
+                  {(list.data?.domains ?? []).map((d) => (
+                    <option key={d} value={d} />
+                  ))}
+                </datalist>
+                <span className="field-hint">{t('definitionDomainHint')}</span>
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="definition-owner">
+                  {t('definitionOwner')}
+                </label>
+                <input id="definition-owner" className="input" value={owner} onChange={(e) => setOwner(e.target.value)} />
+                <span className="field-hint">{t('definitionOwnerHint')}</span>
+              </div>
             </div>
-          </div>
-          <DefinitionObjectsEditor spaceId={spaceId} branchId={branchId} value={objects} onChange={setObjects} />
-          <DefinitionDataEditor
-            spaceId={spaceId}
-            branchId={branchId}
-            datasets={datasets}
-            fields={dataFields}
-            onDatasets={setDatasets}
-            onFields={setDataFields}
-          />
-        </section>
+            <DefinitionObjectsEditor spaceId={spaceId} branchId={branchId} value={objects} onChange={setObjects} />
+            <DefinitionDataEditor
+              spaceId={spaceId}
+              branchId={branchId}
+              datasets={datasets}
+              fields={dataFields}
+              onDatasets={setDatasets}
+              onFields={setDataFields}
+            />
+          </section>
+          <DefinitionCulturesEditor value={cultures} onChange={setCultures} focusId={focusCulture} termCulture={culture} />
+          <DefinitionAddedProperties spaceId={spaceId} branchId={branchId} values={added} saved={savedAdded} onChange={setAdded} />
+        </>
       ) : (
         <DefinitionReading spaceId={spaceId} branchId={branchId} detail={detail!} />
       )}
@@ -377,7 +495,14 @@ function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; bra
         <div className="carto-doc">
           <MarkdownView markdown={detail.text} label={t('definitionText')} />
         </div>
+        {detail.example ? (
+          <dl className="ref-import-run-facts">
+            <dt>{t('definitionExample')}</dt>
+            <dd className="definition-culture-example">{detail.example}</dd>
+          </dl>
+        ) : null}
       </section>
+      <DefinitionCulturesReading cultures={detail.cultures ?? []} />
       <section className="panel carto-section" aria-label={t('definitionDetails')}>
         <h2 className="carto-detail-title">{t('definitionDetails')}</h2>
         <dl className="ref-import-run-facts">
@@ -388,6 +513,7 @@ function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; bra
                 {detail.synonyms.map((s) => (
                   <span key={s} className="pg-tag">
                     {s}
+                    <SynonymCulture code={detail.synonym_cultures?.[s]} />
                   </span>
                 ))}
               </span>
@@ -395,7 +521,7 @@ function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; bra
               <span className="muted">—</span>
             )}
           </dd>
-          <DefinitionLanguageReading detail={detail} />
+          <DefinitionTermCultureReading detail={detail} />
           <dt>{t('definitionDomain')}</dt>
           <dd>{detail.domain || <span className="muted">—</span>}</dd>
           <dt>{t('definitionOwner')}</dt>
@@ -407,18 +533,56 @@ function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; bra
       <DefinitionUsagesSection spaceId={spaceId} branchId={branchId} definitionKey={detail.key} />
       <DefinitionDataReading datasets={detail.datasets} fields={detail.fields} />
       <DefinitionPropertiesReading properties={detail.properties ?? []} />
+      <DefinitionAddedProperties
+        spaceId={spaceId}
+        branchId={branchId}
+        values={detail.added_properties ?? {}}
+        saved={detail.added_properties ?? {}}
+      />
     </>
   )
 }
 
-/** Les synonymes et abréviations : une liste de textes, ajoutés un à un. */
-function SynonymsEditor({ value, onChange }: { value: string[]; onChange: (next: string[]) => void }) {
+/** La pastille de la culture d'un synonyme qui n'est pas dans celle du terme. */
+function SynonymCulture({ code }: { code?: string }) {
+  const { i18n } = useTranslation()
+  if (!code) return null
+  return (
+    <span className="pill carto-key" title={cultureName(code, i18n.language)}>
+      {code}
+    </span>
+  )
+}
+
+interface SynonymsProps {
+  value: string[]
+  onChange: (next: string[]) => void
+  /** La culture des synonymes qui ne sont pas dans celle du terme. */
+  cultures: Record<string, string>
+  onCultures: Dispatch<SetStateAction<Record<string, string>>>
+  /** Vrai : un synonyme de cette culture est dans la culture du terme (rien à retenir). */
+  follows: (code: string) => boolean
+  /** La culture proposée pour un nouveau synonyme : celle de la personne. */
+  initialCulture: string
+}
+
+/** Les synonymes et abréviations : une liste de textes, ajoutés un à un, chacun dans la
+ *  culture choisie à côté de la saisie (ticket 85b7abe2). */
+function SynonymsEditor({ value, onChange, cultures, onCultures, follows, initialCulture }: SynonymsProps) {
   const { t } = useTranslation()
   const [draft, setDraft] = useState('')
+  const [draftCulture, setDraftCulture] = useState(initialCulture)
   const add = () => {
     const text = draft.trim()
     if (!text) return
-    if (!value.some((v) => v.toLowerCase() === text.toLowerCase())) onChange([...value, text])
+    if (!value.some((v) => v.toLowerCase() === text.toLowerCase())) {
+      onChange([...value, text])
+      // Dans la culture du terme, le synonyme la suit, même si elle change ensuite.
+      onCultures((all) => {
+        const others = Object.fromEntries(Object.entries(all).filter(([s]) => s !== text))
+        return follows(draftCulture) ? others : { ...others, [text]: draftCulture }
+      })
+    }
     setDraft('')
   }
   return (
@@ -431,6 +595,7 @@ function SynonymsEditor({ value, onChange }: { value: string[]; onChange: (next:
           {value.map((s, i) => (
             <span key={s} className="pg-tag pg-chip">
               {s}
+              <SynonymCulture code={cultures[s]} />
               <IconButton
                 icon="remove"
                 plain
@@ -454,6 +619,12 @@ function SynonymsEditor({ value, onChange }: { value: string[]; onChange: (next:
               add()
             }
           }}
+        />
+        <CultureSelect
+          id="definition-synonym-culture"
+          label={t('definitionSynonymCulture')}
+          value={draftCulture}
+          onChange={setDraftCulture}
         />
         <button type="button" className="btn btn-sm" disabled={!draft.trim()} onClick={add}>
           {t('definitionSynonymAdd')}

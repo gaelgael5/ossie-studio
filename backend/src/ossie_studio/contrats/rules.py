@@ -53,7 +53,11 @@ class ContractSourceRule:
             rel = read.paths[contract.key]
             digest = _digest(view / rel)
             for version in contract.versions:
-                if version.deposited or source_exists(view, version.source):
+                # Seule une version qui déclare une source peut l'avoir perdue : une
+                # version écrite dans Ossie (contrat de fichiers) n'en a jamais eu, et
+                # Gael (15/12/2026) voyait son contrat construit à la main bloqué par
+                # « la source « » n'existe plus ».
+                if not version.source or source_exists(view, version.source):
                     continue
                 level, code = _missing(version.source, pending, "contract_version_source_missing")
                 out.append(
@@ -63,7 +67,7 @@ class ContractSourceRule:
                             _fingerprint(digest, f"v:{version.name}"))
                 )  # fmt: skip
             for document in contract.documents:
-                if document.written or source_exists(view, document.source):
+                if not document.source or source_exists(view, document.source):
                     continue
                 level, code = _missing(document.source, pending, "contract_document_source_missing")
                 out.append(

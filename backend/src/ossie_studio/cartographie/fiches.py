@@ -59,8 +59,9 @@ from ossie_studio.cartographie.gabarits import (
     fiche_path_of,
     producing,
 )
-from ossie_studio.cartographie.model import CartoObject, is_empty, object_ref
+from ossie_studio.cartographie.model import FLOW_CONTRACTS, CartoObject, is_empty, object_ref
 from ossie_studio.cartographie.object_columns import linked_labels
+from ossie_studio.cartographie.object_links import CONTRACT
 from ossie_studio.cartographie.space import Cartographie, save_gabarits
 
 # Le lien vers la page d'un objet dans l'application.
@@ -185,13 +186,28 @@ def type_tree(space: Cartographie, slug: str, cat: Catalog | None = None) -> Typ
     return TypeTree(slug, properties, tuple(cases))
 
 
+# Les contrats liés à un objet (ticket 0318d40d) : ils ont quitté les propriétés du flux
+# pour l'annexe des liens, mais la fiche les écrit toujours, au même rang (avant les
+# propriétés) et sous le même nom, que les gabarits déjà réglés retrouvent.
+_CONTRACTS = "Contrats"
+
+
 def _tree_properties(space: Cartographie, slug: str, cat: Catalog) -> tuple[TreeProperty, ...]:
     """Les propriétés d'un type (attributs ArchiMate puis ajoutées, dans l'ordre du schéma),
-    avec leur libellé."""
-    return tuple(
-        TreeProperty(name, _label(name, schema))
-        for name, schema in space.type_properties(slug, cat).items()
-    )
+    avec leur libellé ; d'abord ses contrats liés, si son type permet d'en lier."""
+    schemas = space.type_properties(slug, cat)
+    found = tuple(TreeProperty(name, _label(name, schema)) for name, schema in schemas.items())
+    if CONTRACT in space.allowed_links.get(slug, ()) and FLOW_CONTRACTS not in schemas:
+        return (TreeProperty(FLOW_CONTRACTS, _CONTRACTS), *found)
+    return found
+
+
+def _value(space: Cartographie, obj: CartoObject, name: str) -> Any:
+    """La valeur d'une propriété de l'arbre : celle de l'objet, ou ses contrats liés."""
+    if name in obj.properties or name != FLOW_CONTRACTS:
+        return obj.properties.get(name)
+    links = space.object_links.get(obj.ref)
+    return [dict(c) for c in links.contracts] if links is not None else None
 
 
 # --- Le corps de la fiche ----------------------------------------------------------------
@@ -285,7 +301,7 @@ def _relation_suffix(
     for prop in item.properties:
         if not gabarit.is_checked_relation_property(item.case, prop.name):
             continue
-        value = relation.properties.get(prop.name)
+        value = _value(space, relation, prop.name)
         if is_empty(value):
             continue
         if labels is None:
@@ -348,7 +364,7 @@ def render_fiche(
         f"- {_one_line(prop.label)} : {text}"
         for prop in tree.properties
         if gabarit.is_checked_property(prop.name)
-        and not is_empty(value := obj.properties.get(prop.name))
+        and not is_empty(value := _value(space, obj, prop.name))
         and (text := format_value(value, schemas.get(prop.name)))
     ]
     if lines:

@@ -1493,7 +1493,7 @@ describe('RawExplorer', () => {
     expect(screen.getAllByText('Ça a marché').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Introuvable').length).toBeGreaterThan(0)
     expect(screen.getByRole('img', { name: 'Graphe de l’action /pets/{id}' })).toBeInTheDocument()
-    // Clic sur le nœud de la méthode : le bloc du corps remplace la liste des objets (ticket c62f94e9).
+    // Clic sur le nœud de la méthode : le bloc du corps (ticket c62f94e9).
     expect(screen.getByText('Les autres objets du contrat')).toBeInTheDocument()
     // Pet est cliquable dans le graphe : il n'est plus listé en bas, Owner si.
     const others = screen.getByText('Les autres objets du contrat').closest('section') as HTMLElement
@@ -1502,19 +1502,22 @@ describe('RawExplorer', () => {
     await user.click(screen.getByRole('button', { name: 'Voir le corps de cette action' }))
     expect(screen.getByText(/^Le corps de la méthode/)).toBeInTheDocument()
     expect(screen.getByText(/n’envoie pas de paquet/)).toBeInTheDocument()
-    expect(screen.queryByText('Les autres objets du contrat')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Revenir à la liste des objets' }))
+    // Le modèle s'ouvre sous le graphe ; la liste du bas reste (ticket 407d6b87).
     expect(screen.getByText('Les autres objets du contrat')).toBeInTheDocument()
-    // Un élément du graphe porte son modèle ; un autre le met à jour ; une
-    // réponse sans objet efface le bloc.
+    await user.click(screen.getByRole('button', { name: 'Fermer ce modèle' }))
+    expect(screen.queryByText(/^Le corps de la méthode/)).not.toBeInTheDocument()
+    // Pet n'a que des propriétés simples (ticket 407d6b87) : ni la réponse qui le
+    // renvoie ni son nœud n'ouvrent de modèle ; ses propriétés sont à droite.
+    const panel = screen.getByRole('complementary', { name: 'Propriétés de l’objet choisi' })
     await user.click(screen.getByRole('button', { name: 'Ça a marché' }))
-    expect(screen.getByText('Modèle : Ça a marché (200)')).toBeInTheDocument()
+    expect(screen.queryByText(/^Modèle :/)).not.toBeInTheDocument()
+    expect(within(panel).getByText('Le petit nom.')).toBeInTheDocument()
     await user.click(screen.getAllByRole('button', { name: 'Pet' })[0])
-    expect(screen.getByText('Modèle : Pet')).toBeInTheDocument()
+    expect(screen.queryByText(/^Modèle :/)).not.toBeInTheDocument()
+    expect(within(panel).getByRole('heading', { name: 'Pet' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Introuvable' }))
     expect(screen.queryByText(/^Modèle :/)).not.toBeInTheDocument()
     // Réponse sans objet (ticket 9690c95c) : le panneau la montre quand même.
-    const panel = screen.getByRole('complementary', { name: 'Propriétés de l’objet choisi' })
     expect(within(panel).getByText('Introuvable')).toBeInTheDocument()
     expect(within(panel).getByText(/Ne renvoie pas d’objet/)).toBeInTheDocument()
     expect(screen.getByText('Les autres objets du contrat')).toBeInTheDocument()

@@ -56,6 +56,7 @@ from ossie_studio.cartographie.diagram import (
 )
 from ossie_studio.cartographie.indexed import IndexedCartographie
 from ossie_studio.cartographie.model import is_valid_key, object_path, object_ref, type_path
+from ossie_studio.cartographie.object_links import links_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
 from ossie_studio.cartographie.rights import is_relation_type
 from ossie_studio.cartographie.sequence import SEQUENCES_DIR, sequence_path
@@ -440,6 +441,23 @@ def _carto_objet(root: Path | None, identity: Mapping[str, Any]) -> Location:
     return Location("carto_objet", _ids(identity, "type", "key"), object_path(type_slug, key))
 
 
+def _carto_liens(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    """Les liens d'un objet (ticket 0318d40d), désignés comme l'objet : son type et sa clé.
+    L'objet doit exister : on ne lie pas un objet absent."""
+    type_slug = _slug("carto_liens", "type", identity)
+    key = _key("carto_liens", "key", identity)
+    if root is not None and object_ref(type_slug, key) not in read_cartographie(root).objects:
+        raise DocumentError(
+            "write_identity_invalid",
+            "key",
+            f"L'objet « {object_ref(type_slug, key)} » n'existe pas dans la cartographie : "
+            "ses liens se posent sur un objet existant (list_documents, type de document "
+            "carto_objet).",
+            received=object_ref(type_slug, key),
+        )
+    return Location("carto_liens", _ids(identity, "type", "key"), links_path(type_slug, key))
+
+
 def _diagram_file(doc_type: str, path_of: Callable[[str], str]) -> Locator:
     def locate(root: Path | None, identity: Mapping[str, Any]) -> Location:
         return Location(
@@ -786,6 +804,31 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         kind_of=_carto_objet_kind,
         view_refusal=_carto_objet_view,
         list_view=_carto_objets_listed,
+    ),
+    DocumentType(
+        name="carto_liens",
+        validation=(_READABLE, _CARTO),
+        description=(
+            "The links of an object of the map to contracts, datasets and pages of the "
+            "Documentation space, stored beside the object (never in its file): allowed "
+            "per type (liens_permis of the type), and allowed on a locked object."
+        ),
+        label="liens d'un objet de cartographie",
+        identity=(
+            IdentityField("type", "Slug of the type of the object.", f"{_SLUG}"),
+            IdentityField("key", "Functional key of the object.", f"{_KEY}, e.g. 'FLX-COMMANDE'"),
+        ),
+        standard="carto-liens",
+        syntax="jsonpath",
+        capability="cartographie:write",
+        read_capability="cartographie:read",
+        locator=_carto_liens,
+        store=stores.CartoLinksStore(),
+        # Lier, c'est modifier ce que montre l'objet : le droit « modifier » sur son type,
+        # quel que soit le geste sur le fichier des liens.
+        kind_of=_carto_objet_kind,
+        kind_actions=_AS_UPDATE,
+        view_refusal=_carto_objet_view,
     ),
     DocumentType(
         name="carto_modele",

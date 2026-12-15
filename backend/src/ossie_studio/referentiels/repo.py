@@ -222,9 +222,21 @@ def model_settings_after(
     change de type perd un contrôle qui ne lui convient plus, une valeur retirée de
     l'énumération perd sa règle d'affichage. Un contrôle ou un affichage mal réglé est
     refusé (tickets 2cdb871a, 1341837e), avant toute écriture."""
+    return settings_after(root, read_model_settings(root, name), before, after, sent)
+
+
+def settings_after(
+    root: Path,
+    stored: Mapping[str, Mapping[str, Any]],
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+    sent: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """`model_settings_after` pour tout schéma dont on a lu les réglages (`stored`) :
+    le modèle des définitions (ticket 9e8b6b9c) suit les mêmes règles que celui d'un
+    référentiel, sans en être un."""
     old, new = _properties(before), _properties(after)
     renames = property_renames(old, new)
-    stored = read_model_settings(root, name)
     # Un gabarit de lien suit le renommage des propriétés qu'il emploie (ticket 04b3b489),
     # une condition d'affichage aussi (décision de Gael, ticket a8162553, comme pour les
     # types de la cartographie) : sinon elle lit une propriété disparue et masque le champ

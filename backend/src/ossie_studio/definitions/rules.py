@@ -8,7 +8,9 @@ une autre définition sont des **erreurs** : la publication est refusée. C'est 
 contrainte d'unicité qu'on aurait posée en base, devenue une règle de validation (règle
 « Git source de vérité »). Une `langue` hors de `fr`/`en` ou une case `pluriels` qui n'est
 pas un booléen, écrites à la main, aussi (ticket 071aa423). Les pluriels calculés, eux,
-ne participent pas à l'unicité : ils ne s'écrivent nulle part.
+ne participent pas à l'unicité : ils ne s'écrivent nulle part. Une rubrique `cultures`
+mal formée (code invalide, mot vide, culture en double) est une erreur (ticket 85b7abe2) ;
+le mot d'une culture ne participe pas à l'unicité.
 
 Un lien vers une cible disparue est un **avertissement**, sur le fichier de la
 définition : objet de la cartographie supprimé ou dont la clé a changé (ticket
@@ -17,6 +19,10 @@ La définition garde la référence ; la publication n'est pas bloquée.
 
 Une propriété d'un type de la cartographie qui renvoie à une définition absente (supprimée,
 ticket 0a62d480) est aussi un **avertissement**, sur le fichier d'extension du type.
+
+Propriétés ajoutées (ticket 9e8b6b9c) : une valeur écrite à la main hors du modèle des
+définitions est une **erreur** sur le fichier de la définition (vue par
+`read_definitions`) ; un modèle mal formé, une **erreur** sur le fichier du modèle.
 
 Les définitions ne sont pas un type de document du registre (`mcp_surface`) : un constat
 garde le niveau que la règle lui donne (`doc_index.rules.level_for`).
@@ -28,7 +34,9 @@ from pathlib import Path
 
 from ossie_studio.definitions.format import read_definitions
 from ossie_studio.definitions.links import DataReader, missing_objects
+from ossie_studio.definitions.model import UNREADABLE, shape_problems
 from ossie_studio.definitions.properties import definition_exists, extend_file, property_refs
+from ossie_studio.definitions.values import MODEL_PATH, ModelUnreadable, read_model
 from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, ParseableRule, _digest
 
 RULE = "definitions"
@@ -89,7 +97,29 @@ class DefinitionRule:
                 Finding("warning", extend, self.name, PROPERTY_DEFINITION_MISSING, args,
                         _digest(view / extend))
             )  # fmt: skip
+        out.extend(self._model(view))
         return out
+
+    def _model(self, view: Path) -> list[Finding]:
+        """Le modèle des définitions mal formé (écrit à la main) : erreur sur son fichier."""
+        file = view / MODEL_PATH
+        try:
+            model = read_model(view)
+        except ModelUnreadable as exc:
+            data = file.read_bytes() if file.is_file() else b""
+            if _PARSEABLE.check_file(MODEL_PATH, data) is not None:
+                return []  # déjà signalé : fichier illisible
+            args = {"detail": exc.detail}
+            return [Finding("error", MODEL_PATH, self.name, UNREADABLE, args, _digest(file))]
+        if model is None:
+            return []
+        return [
+            Finding("error", MODEL_PATH, self.name, code,
+                    {k: ", ".join(map(str, v)) if isinstance(v, list) else str(v)
+                     for k, v in args.items()},
+                    _digest(file))
+            for code, args in shape_problems(model)
+        ]  # fmt: skip
 
 
 def register() -> None:

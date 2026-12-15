@@ -220,6 +220,11 @@ _CARTO_WARNINGS = (
     "flow_schema_version_unknown",
     # Une entrée d'annexe d'une séquence sans item du diagramme : gardée, sans effet.
     "sequence_item_orphan",
+    # Liens d'un objet (ticket 0318d40d) : dataset ou page de documentation introuvable,
+    # annexe de liens sans objet. Signalés comme les contrats cassés.
+    "object_link_dataset_unknown",
+    "object_link_document_unknown",
+    "object_links_orphan",
 )
 _CARTO_WARNING_PREFIXES = ("referentiel_link_",)
 # Déjà une référence cassée (`references`, références sortantes de l'index) : une

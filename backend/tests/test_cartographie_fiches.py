@@ -56,6 +56,8 @@ FILES: dict[str, str] = {
         "    type: string\n"
     ),
     "cartographie/types/flux.schema.yaml": "title: Flux\nx-archimate: Flow\n",
+    # « contrat » coché (ticket 0318d40d) : l'arbre du flux garde la ligne des contrats.
+    "cartographie/types/flux.extend.yaml": "liens_permis:\n- contrat\n",
     "cartographie/types/sert.schema.yaml": "title: Sert\nx-archimate: Serving\n",
     **dict(
         [
@@ -125,8 +127,8 @@ def test_l_arbre_propose_les_proprietes_et_deux_cases_par_relation(root: Path) -
         "sens": "sortantes",
         "titre_relation": "Flux",
         "titre_calcule": "Flux : transmet à",
-        # Ticket 6991e1d8 : les propriétés du type de relation (un flux a la propriété de
-        # base `contrats`, ticket 38b57b11).
+        # Ticket 6991e1d8 : les propriétés du type de relation (un flux qui permet les
+        # contrats a la ligne `contrats`, tickets 38b57b11 et 0318d40d).
         "proprietes": [{"nom": "contrats", "libelle": "Contrats"}],
     }
     contracts = ("contrats",)

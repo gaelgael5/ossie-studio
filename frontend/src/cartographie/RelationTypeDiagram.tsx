@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { CartoRelationSide } from '../apiClient'
+import { CollapsibleSide, useCollapsed } from '../components/CollapsibleSide'
 import { IconButton } from '../components/IconButton'
 import { MarkdownView } from '../components/MarkdownView'
+import { useWorkspace } from '../workspace'
+import { NeighbourhoodExportDialog } from './DiagramExport'
 import { cartoObjectPath } from './ObjectsTab'
 
 // Le diagramme d'un type de relation autour d'un objet (ticket 7f35a574, Gael : « un
@@ -23,18 +26,26 @@ import { cartoObjectPath } from './ObjectsTab'
 // gauche, « Sources » et « Cibles », une case par objet lié (toutes ses relations) qu'on
 // déplie pour cocher relation par relation. Le choix dure le temps de la fenêtre : il
 // allège une lecture, il ne décrit pas l'objet.
+// Quatrième reprise (ticket 3109d5f0, Gael 14/12/2026 : « les flux sont compliqués à lire ») :
+// l'objet du centre est étiré sur toute la hauteur des colonnes, si bien que chaque flèche
+// est un trait droit, à la hauteur de l'objet lié ; les deux panneaux se replient ; « Exporter… »
+// ouvre la fenêtre d'export des modèles sur ce qui est affiché.
 
+// Les mêmes mesures que le modèle exporté (`cartographie/neighbourhood.py`) : l'export
+// ressemble au dessin.
 const NODE_W = 200
 const NODE_H = 46
-const COL_GAP = 150
+// Assez large pour un libellé de flèche abrégé (`LABEL_MAX` caractères de 10 px).
+const COL_GAP = 180
 const ROW_GAP = 22
 const PAD = 24
+const LABEL_MAX = 28
 // Écart vertical entre deux flèches d'un même couple d'objets (deux relations « Communique »
-// vers le même CRM) : chaque relation garde sa flèche, sans doublon de boîte. Assez pour
-// que leurs libellés (10 px) ne se chevauchent pas, resserré quand elles sont nombreuses
-// pour rester dans la hauteur de la boîte.
-const PARALLEL_GAP = 13
-const gapFor = (count: number) => Math.min(PARALLEL_GAP, (NODE_H - 6) / Math.max(1, count - 1))
+// vers le même CRM) : chaque relation garde sa flèche, sans doublon de boîte. Jamais moins
+// que la hauteur d'un libellé (10 px), pour qu'ils ne se chevauchent pas : la boîte grandit
+// plutôt que de les serrer (avant le ticket 3109d5f0, elles se resserraient dès cinq).
+export const PARALLEL_GAP = 16
+const rowHeight = (count: number) => Math.max(NODE_H, count * PARALLEL_GAP + 14)
 
 interface Node {
   id: string
@@ -73,8 +84,14 @@ export function RelationTypeDiagram({
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const ws = useWorkspace()
   // Une boîte (son id) ou une flèche (`rel:` + ref de la relation).
   const [selected, setSelected] = useState('center')
+  const [exporting, setExporting] = useState(false)
+  // Repliés, les panneaux laissent la place au dessin ; retenu par le navigateur (simple
+  // confort, comme les panneaux des éditeurs DSL).
+  const [filterCollapsed, setFilterCollapsed] = useCollapsed('carto-rel-diagram-filter')
+  const [sideCollapsed, setSideCollapsed] = useCollapsed('carto-rel-diagram-side')
   const openSheet = (ref: string | null) => {
     if (!ref) return
     onClose()
@@ -83,12 +100,14 @@ export function RelationTypeDiagram({
   const title = t('cartoRelDiagramTitle', { relation: typeTitle, name: center.name })
 
   useEffect(() => {
+    // La fenêtre d'export ouverte par-dessus se ferme seule : Échap ne ferme qu'elle.
+    if (exporting) return undefined
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, exporting])
 
   // Les relations masquées (ref), toutes affichées à l'ouverture.
   const [hidden, setHidden] = useState<Set<string>>(new Set())
@@ -128,25 +147,36 @@ export function RelationTypeDiagram({
       }
       columns[direction].sort((a, b) => a.title.localeCompare(b.title))
     }
-    const tallest = Math.max(1, columns.in.length, columns.out.length)
-    const height = PAD * 2 + tallest * (NODE_H + ROW_GAP) - ROW_GAP
-    const columnX = { in: PAD, center: PAD + NODE_W + COL_GAP, out: PAD + 2 * (NODE_W + COL_GAP) }
-    const pos = new Map<string, { x: number; y: number }>()
-    for (const direction of ['in', 'out'] as const) {
-      const column = columns[direction]
-      const top = (height - (column.length * (NODE_H + ROW_GAP) - ROW_GAP)) / 2
-      column.forEach((n, i) => pos.set(n.id, { x: columnX[direction], y: top + i * (NODE_H + ROW_GAP) }))
-    }
-    const centerPos = { x: columnX.center, y: (height - NODE_H) / 2 }
-    // Rang de chaque flèche parmi celles du même objet, pour les écarter.
+    // Rang de chaque flèche parmi celles du même objet, pour les écarter ; la boîte de l'objet
+    // grandit avec leur nombre.
     const siblings = new Map<string, number>()
     for (const e of edges) siblings.set(e.node, (siblings.get(e.node) ?? 0) + 1)
+    const columnHeight = (column: Node[]) =>
+      column.length === 0
+        ? 0
+        : column.reduce((sum, n) => sum + rowHeight(siblings.get(n.id) ?? 1), 0) + ROW_GAP * (column.length - 1)
+    const inner = Math.max(NODE_H, columnHeight(columns.in), columnHeight(columns.out))
+    const height = PAD * 2 + inner
+    const columnX = { in: PAD, center: PAD + NODE_W + COL_GAP, out: PAD + 2 * (NODE_W + COL_GAP) }
+    const pos = new Map<string, { x: number; y: number; h: number }>()
+    for (const direction of ['in', 'out'] as const) {
+      const column = columns[direction]
+      // Une colonne plus courte est centrée en hauteur ; ses flèches restent droites, le
+      // centre couvrant toute la hauteur.
+      let y = PAD + (inner - columnHeight(column)) / 2
+      for (const n of column) {
+        const h = rowHeight(siblings.get(n.id) ?? 1)
+        pos.set(n.id, { x: columnX[direction], y, h })
+        y += h + ROW_GAP
+      }
+    }
+    const centerPos = { x: columnX.center, y: PAD, h: inner }
     const seen = new Map<string, number>()
     const placed = edges.map((e) => {
       const rank = seen.get(e.node) ?? 0
       seen.set(e.node, rank + 1)
       const count = siblings.get(e.node) ?? 1
-      const offset = (rank - (count - 1) / 2) * gapFor(count)
+      const offset = (rank - (count - 1) / 2) * PARALLEL_GAP
       return { ...e, offset }
     })
     const width = PAD * 2 + 3 * NODE_W + 2 * COL_GAP
@@ -189,38 +219,52 @@ export function RelationTypeDiagram({
         }
       : null
   const short = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+  // Ce que l'export reçoit : les relations cochées, pas celles masquées par le panneau.
+  const neighbourhood = useMemo(
+    () => ({ objet: center.ref, relations: [...shownIn, ...shownOut].map((r) => String(r.ref)), nom: title }),
+    [center.ref, shownIn, shownOut, title],
+  )
 
   return (
     <div className="modal-backdrop">
       <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel carto-rel-diagram">
         <div className="row modal-head">
           <h2>{title}</h2>
+          {ws.spaceId && ws.branchId ? (
+            <button type="button" className="btn btn-sm carto-rel-diagram-export" onClick={() => setExporting(true)}>
+              {t('exportMenu')}
+            </button>
+          ) : null}
           <IconButton icon="close" label={t('close')} onClick={onClose} />
         </div>
         <p className="muted small">
           {t('cartoRelDiagramHint', { incoming: incoming.length, outgoing: outgoing.length })}
           {hidden.size > 0 ? ` ${t('cartoRelFilterHidden', { count: hidden.size })}` : null}
         </p>
-        <div className="carto-rel-diagram-body">
-          <aside className="carto-rel-diagram-filter stack" aria-label={t('cartoRelFilterTitle')}>
-            <h3 className="carto-detail-title">{t('cartoRelFilterTitle')}</h3>
-            <RelationGroup
-              title={t('cartoRelFilterSources')}
-              direction="in"
-              rows={incoming}
-              hidden={hidden}
-              labelOf={labelOf}
-              onToggle={toggle}
-            />
-            <RelationGroup
-              title={t('cartoRelFilterTargets')}
-              direction="out"
-              rows={outgoing}
-              hidden={hidden}
-              labelOf={labelOf}
-              onToggle={toggle}
-            />
-          </aside>
+        <div
+          className={`carto-rel-diagram-body${filterCollapsed ? ' left-collapsed' : ''}${sideCollapsed ? ' right-collapsed' : ''}`}
+        >
+          <CollapsibleSide side="left" label={t('cartoRelFilterTitle')} collapsed={filterCollapsed} onCollapsed={setFilterCollapsed}>
+            <aside className="carto-rel-diagram-filter stack" aria-label={t('cartoRelFilterTitle')}>
+              <h3 className="carto-detail-title">{t('cartoRelFilterTitle')}</h3>
+              <RelationGroup
+                title={t('cartoRelFilterSources')}
+                direction="in"
+                rows={incoming}
+                hidden={hidden}
+                labelOf={labelOf}
+                onToggle={toggle}
+              />
+              <RelationGroup
+                title={t('cartoRelFilterTargets')}
+                direction="out"
+                rows={outgoing}
+                hidden={hidden}
+                labelOf={labelOf}
+                onToggle={toggle}
+              />
+            </aside>
+          </CollapsibleSide>
           <div className="raw-graph-canvas">
             <svg
               width={layout.width}
@@ -238,16 +282,15 @@ export function RelationTypeDiagram({
                 const other = layout.pos.get(e.node)
                 if (!other) return null
                 const c = layout.centerPos
-                // Entrante : de l'objet de gauche vers le centre ; sortante : du centre vers la droite.
-                const [x1, y1, x2, y2] =
-                  e.direction === 'in'
-                    ? [other.x + NODE_W, other.y + NODE_H / 2 + e.offset, c.x, c.y + NODE_H / 2 + e.offset]
-                    : [c.x + NODE_W, c.y + NODE_H / 2 + e.offset, other.x, other.y + NODE_H / 2 + e.offset]
-                const bend = Math.max(40, (x2 - x1) / 2)
-                const d = `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`
-                // Le libellé se pose près de l'objet lié, là où les flèches sont déjà écartées.
+                // Un trait droit, à la hauteur de la flèche sur l'objet lié : le centre couvre
+                // toute la hauteur. Entrante : de l'objet de gauche vers le centre ; sortante :
+                // du centre vers la droite.
+                const y = other.y + other.h / 2 + e.offset
+                const [x1, x2] = e.direction === 'in' ? [other.x + NODE_W, c.x] : [c.x + NODE_W, other.x]
+                const d = `M${x1},${y} L${x2},${y}`
+                // Le libellé se pose près de l'objet lié, au-dessus de sa flèche.
                 const lx = e.direction === 'in' ? x1 + 8 : x2 - 8
-                const ly = (e.direction === 'in' ? y1 : y2) - 4
+                const ly = y - 4
                 return (
                   <g
                     key={e.relation.ref}
@@ -268,7 +311,7 @@ export function RelationTypeDiagram({
                     {/* Zone de clic plus large que le trait, invisible : une flèche se vise facilement. */}
                     <path d={d} className="carto-rel-hit" />
                     <text x={lx} y={ly} textAnchor={e.direction === 'in' ? 'start' : 'end'}>
-                      {short(labelOf(e.relation, e.direction), 28)}
+                      {short(labelOf(e.relation, e.direction), LABEL_MAX)}
                     </text>
                   </g>
                 )
@@ -292,11 +335,12 @@ export function RelationTypeDiagram({
                     }}
                   >
                     <title>{n.exists ? n.title : t('cartoRelDiagramMissing', { key: n.key ?? '' })}</title>
-                    <rect width={NODE_W} height={NODE_H} rx="4" />
-                    <text x="10" y="19" className="raw-graph-node-title">
+                    <rect width={NODE_W} height={p.h} rx="4" />
+                    {/* Le texte au milieu de la boîte, si haute soit-elle (le centre étiré). */}
+                    <text x="10" y={p.h / 2 - 4} className="raw-graph-node-title">
                       {short(n.title, 25)}
                     </text>
-                    <text x="10" y="36" className="raw-graph-node-sub">
+                    <text x="10" y={p.h / 2 + 13} className="raw-graph-node-sub">
                       {short([n.typeTitle, n.key].filter(Boolean).join(' · '), 30)}
                     </text>
                   </g>
@@ -305,23 +349,25 @@ export function RelationTypeDiagram({
             </svg>
           </div>
           {picked ? (
-            <aside className="carto-rel-diagram-side stack" aria-label={t('cartoRelDocLabel', { name: picked.title })}>
-              <h3 className="carto-detail-title">{picked.title}</h3>
-              <div className="mono muted small">{picked.sub}</div>
-              {picked.ends ? <div className="small">{picked.ends}</div> : null}
-              {picked.ref ? (
-                <Link to={cartoObjectPath(picked.ref)} className="btn btn-sm" onClick={onClose}>
-                  {t('cartoRelDiagramOpenSheet')}
-                </Link>
-              ) : null}
-              <div className="carto-rel-diagram-doc">
-                {picked.documentation.trim() ? (
-                  <MarkdownView markdown={picked.documentation} label={t('cartoRelDocLabel', { name: picked.title })} />
-                ) : (
-                  <p className="muted small">{t('cartoRelDocNone')}</p>
-                )}
-              </div>
-            </aside>
+            <CollapsibleSide side="right" label={t('cartoRelDiagramSide')} collapsed={sideCollapsed} onCollapsed={setSideCollapsed}>
+              <aside className="carto-rel-diagram-side stack" aria-label={t('cartoRelDocLabel', { name: picked.title })}>
+                <h3 className="carto-detail-title">{picked.title}</h3>
+                <div className="mono muted small">{picked.sub}</div>
+                {picked.ends ? <div className="small">{picked.ends}</div> : null}
+                {picked.ref ? (
+                  <Link to={cartoObjectPath(picked.ref)} className="btn btn-sm" onClick={onClose}>
+                    {t('cartoRelDiagramOpenSheet')}
+                  </Link>
+                ) : null}
+                <div className="carto-rel-diagram-doc">
+                  {picked.documentation.trim() ? (
+                    <MarkdownView markdown={picked.documentation} label={t('cartoRelDocLabel', { name: picked.title })} />
+                  ) : (
+                    <p className="muted small">{t('cartoRelDocNone')}</p>
+                  )}
+                </div>
+              </aside>
+            </CollapsibleSide>
           ) : null}
         </div>
         <div className="row modal-foot">
@@ -330,6 +376,15 @@ export function RelationTypeDiagram({
           </button>
         </div>
       </div>
+      {exporting && ws.spaceId && ws.branchId ? (
+        <NeighbourhoodExportDialog
+          spaceId={ws.spaceId}
+          branchId={ws.branchId}
+          neighbourhood={neighbourhood}
+          centerKey={center.key}
+          onClose={() => setExporting(false)}
+        />
+      ) : null}
     </div>
   )
 }

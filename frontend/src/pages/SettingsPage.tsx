@@ -19,6 +19,7 @@ import { ParametersPage } from './ParametersPage'
 import { ParsingProfilesPage } from './ParsingProfilesPage'
 import { ExportThemePage } from './ExportThemePage'
 import { SignupSettingsPage } from './SignupSettingsPage'
+import { DefinitionModelSection } from '../definitions/DefinitionModelSection'
 
 // Page « Réglages » : tous les éléments de paramétrage, rangés par rubrique (Gael,
 // 04/12/2026 : « Enlève le menu Réglages. Le lien est désormais présent dans le menu de
@@ -42,6 +43,7 @@ const SECTIONS: Record<string, () => ReactElement> = {
   'profils-parsing': () => <ParsingProfilesPage />,
   'couleurs-exports': () => <ExportThemePage />,
   'journal-compagnon': () => <CompanionJournalPage />,
+  definitions: () => <DefinitionModelSection />,
 }
 
 export function SettingsPage() {

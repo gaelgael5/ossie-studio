@@ -569,6 +569,9 @@ class Transformed:
     # Notes de la lecture du fichier (colonnes renommées, ticket a05d54fb), reprises
     # par le compte rendu de l'essai et de l'import.
     reading_notes: list[Note] = field(default_factory=list)
+    # Lignes valides parce que la personne les a forcées (ticket 976a3dc3), rang → ce que
+    # la cible en dit (clé, champ, message) ; sans elles, elles seraient en erreur.
+    forced: dict[int, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -724,6 +727,10 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
                 reject(kept[p.index], p)
     tagger = getattr(target, "tags", None)
     found: dict[int, list[dict[str, Any]]] = tagger(produced) if tagger is not None else {}
+    # Pris ici, sur la cible de l'essai ou de l'import : celle que l'écriture relit
+    # (`adapter.current`) n'a pas les relations forcées.
+    forcer = getattr(target, "forced_lines", None)
+    forced: dict[int, dict[str, Any]] = forcer(produced) if forcer is not None else {}
     return Transformed(
         [],
         len(example.records),
@@ -735,6 +742,7 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
         frozenset(error_keys),
         unkeyed,
         list(example.notes),
+        {i: f for i, f in sorted(forced.items()) if i not in invalid},
     )
 
 
@@ -1022,7 +1030,42 @@ def report(
         # Colonnes renommées à la lecture (ticket a05d54fb) : le compte rendu le redit,
         # les erreurs et les différences pouvant citer `date_2`.
         "reading_notes": notes,
+        **_forceable_payload(target, done),
     }
+
+
+def _forceable_payload(target: ImportTarget, done: Transformed) -> dict[str, Any]:
+    """Les lignes qu'une case « forcer » remplace (ticket 976a3dc3), dans l'ordre du
+    fichier : celles en erreur du code que la cible déclare (`forceable`), et celles déjà
+    forcées, qui ne sont plus en erreur mais restent à décocher. Toutes, et non les 200
+    premières erreurs (`error_details`) : « Tout forcer » doit les viser toutes. Absent
+    pour une cible qui ne sait pas forcer (un référentiel) : son compte rendu ne change pas."""
+    code = getattr(target, "forceable", None)
+    if code is None:
+        return {}
+    rank = {where: index for index, where in enumerate(done.origins)}
+    lines = [
+        {
+            "where": e["where"],
+            "key": e.get("key") or "",
+            "field": e.get("field") or "",
+            "message": e["message"],
+            "forced": False,
+        }
+        for e in done.errors
+        if e["code"] == code
+    ] + [
+        {
+            "where": done.origins[index],
+            "key": info["key"],
+            "field": info["field"],
+            "message": info["message"],
+            "forced": True,
+        }
+        for index, info in done.forced.items()
+    ]
+    lines.sort(key=lambda line: rank.get(line["where"], len(rank)))
+    return {"forced": len(done.forced), "forceable_lines": lines}
 
 
 def _models_citing(target: ImportTarget, plan: DeletionPlan) -> list[dict[str, Any]]:

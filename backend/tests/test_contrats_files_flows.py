@@ -21,11 +21,14 @@ from httpx import AsyncClient
 
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import CartoObject
+from ossie_studio.cartographie.object_link_writes import file_save_object_links
+from ossie_studio.cartographie.object_links import CONTRACT
 from ossie_studio.cartographie.space import read_cartographie, save_object, save_objects
 from ossie_studio.contrats.files import create_files_version, drop_file, update_spec
 from ossie_studio.contrats.files_model import Column, DataFile, FilesSpec, Party
 from ossie_studio.contrats.format import FORMAT_FILES, Contract, save_contract
 from ossie_studio.doc_index.rules import CartoRule
+from tests.carto_helpers import link_contracts, object_contracts
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 KEY = "CTR-TEST"
@@ -43,6 +46,8 @@ _CARTO = {
         "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
     ),
     "cartographie/types/flux.schema.yaml": "title: Flux\nx-archimate: Flow\ntype: object\n",
+    # La sorte « contrat » cochée sur le type (ticket 0318d40d : aucune par défaut).
+    "cartographie/types/flux.extend.yaml": "liens_permis:\n- contrat\n",
     "cartographie/objets/application/app-test-a.yaml": (
         "cle: APP-TEST-A\ntype: application\nnom: Application de test A\n"
     ),
@@ -80,15 +85,26 @@ def root(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _flow(refs: list[dict[str, str]], name: str = "Transporte le fichier") -> CartoObject:
+def _flow(name: str = "Transporte le fichier", **extra: Any) -> CartoObject:
     return CartoObject(
         key="REL-TRANSPORTE",
         type="flux",
         name=name,
         source="application/APP-TEST-A",
         target="application/APP-TEST-B",
-        properties={"contrats": refs},
+        **extra,
     )
+
+
+def _link(root: Path, refs: list[dict[str, str]]) -> None:
+    """Les contrats de la relation, par ses liens (ticket 0318d40d) ; créée au besoin."""
+    if "flux/REL-TRANSPORTE" not in read_cartographie(root).objects:
+        save_object(root, _flow(), create=True)
+    file_save_object_links(root, "flux", "REL-TRANSPORTE", {CONTRACT: refs})
+
+
+def _linked(root: Path) -> list[dict[str, Any]]:
+    return list(read_cartographie(root).object_links["flux/REL-TRANSPORTE"].contracts)
 
 
 def _flow_problems(root: Path) -> list[tuple[str, str]]:
@@ -106,9 +122,8 @@ def _refused_codes(exc: pytest.ExceptionInfo[CartographieError]) -> list[tuple[s
 
 def test_le_fichier_s_ecrit_et_se_relit(root: Path) -> None:
     """Critères 1 et 2 : le contrat et son fichier, ou le contrat seul, sans signalement."""
-    save_object(root, _flow([_FILE_B, {"contrat": KEY}]), create=True)
-    obj = read_cartographie(root).objects["flux/REL-TRANSPORTE"][1]
-    assert obj.properties["contrats"] == [_FILE_B, {"contrat": KEY}]
+    _link(root, [_FILE_B, {"contrat": KEY}])
+    assert _linked(root) == [_FILE_B, {"contrat": KEY}]
     assert _flow_problems(root) == []
 
 
@@ -116,11 +131,11 @@ def test_fichier_et_operation_ensemble_refuses(root: Path) -> None:
     """Une entrée cite une opération (contrat d'API) ou un fichier, pas les deux ; une clé de
     fichier mal formée est refusée par le schéma."""
     with pytest.raises(CartographieError) as both:
-        save_object(root, _flow([{**_FILE_B, "operation": "POST /lignes"}]), create=True)
-    assert [p.code for p in both.value.problems] == ["property_invalid"]
+        _link(root, [{**_FILE_B, "operation": "POST /lignes"}])
+    assert [p.code for p in both.value.problems] == ["object_link_invalid"]
     with pytest.raises(CartographieError) as malformed:
-        save_object(root, _flow([{"contrat": KEY, "fichier": "FICHIER_B"}]), create=True)
-    assert [p.code for p in malformed.value.problems] == ["property_invalid"]
+        _link(root, [{"contrat": KEY, "fichier": "FICHIER_B"}])
+    assert [p.code for p in malformed.value.problems] == ["object_link_invalid"]
 
 
 # --- Un fichier qui disparaît du contrat ----------------------------------------------------
@@ -129,11 +144,10 @@ def test_fichier_et_operation_ensemble_refuses(root: Path) -> None:
 def test_fichier_retire_de_toutes_les_versions_signale(root: Path) -> None:
     """Critère 3 : signalé à la lecture et à la publication (avertissement) ; la référence
     reste sur la relation."""
-    save_object(root, _flow([_FILE_B]), create=True)
+    _link(root, [_FILE_B])
     update_spec(root, KEY, "1.0", lambda spec: drop_file(spec, "fichier-b"), now=LATER)
     assert _flow_problems(root) == [("flow_file_unknown", f"{KEY} · fichier-b")]
-    obj = read_cartographie(root).objects["flux/REL-TRANSPORTE"][1]
-    assert obj.properties["contrats"] == [_FILE_B]
+    assert _linked(root) == [_FILE_B]
     findings = [f for f in CartoRule().check(root) if f.message_code.startswith("flow_")]
     assert [(f.level, f.message_code, f.args) for f in findings] == [
         ("warning", "flow_file_unknown", {"detail": f"{KEY} · fichier-b", "field": "contrats"})
@@ -142,21 +156,19 @@ def test_fichier_retire_de_toutes_les_versions_signale(root: Path) -> None:
 
 def test_fichier_present_dans_une_ancienne_version_valide(root: Path) -> None:
     """Critère 4 : présent dans 1.0, retiré de 1.1, la référence tient."""
-    save_object(root, _flow([_FILE_B]), create=True)
+    _link(root, [_FILE_B])
     create_files_version(root, KEY, "1.1", now=LATER)
     update_spec(root, KEY, "1.1", lambda spec: drop_file(spec, "fichier-b"), now=LATER)
     assert _flow_problems(root) == []
 
 
-def test_reference_cassee_conservee_quand_on_modifie_la_relation(root: Path) -> None:
-    """Une référence devenue cassée ne bloque pas la modification d'autre chose sur la
-    relation : seule une clé inconnue nouvelle est refusée."""
-    save_object(root, _flow([_FILE_B]), create=True)
+def test_reference_cassee_conservee_quand_on_modifie_les_liens(root: Path) -> None:
+    """Une référence devenue cassée ne bloque pas une autre modification des liens : seule
+    une clé inconnue nouvelle est refusée."""
+    _link(root, [_FILE_B])
     update_spec(root, KEY, "1.0", lambda spec: drop_file(spec, "fichier-b"), now=LATER)
-    save_object(root, _flow([_FILE_B], name="Transporte le fichier B"), create=False)
-    assert read_cartographie(root).objects["flux/REL-TRANSPORTE"][1].name == (
-        "Transporte le fichier B"
-    )
+    _link(root, [_FILE_B, {"contrat": KEY}])
+    assert _linked(root) == [_FILE_B, {"contrat": KEY}]
 
 
 # --- Clé de fichier inconnue à l'écriture ------------------------------------------------------
@@ -170,28 +182,27 @@ def test_cle_de_fichier_inconnue_refusee_a_l_ecriture(root: Path) -> None:
         ([{"contrat": "CTR-API", "fichier": "fichier-b"}], "CTR-API · fichier-b"),
     ):
         with pytest.raises(CartographieError) as refused:
-            save_object(root, _flow(refs), create=True)
+            _link(root, refs)
         assert _refused_codes(refused) == [("flow_file_unknown", detail)]
-        assert "flux/REL-TRANSPORTE" not in read_cartographie(root).objects
+        assert "flux/REL-TRANSPORTE" not in read_cartographie(root).object_links
 
 
 def test_cle_inconnue_ajoutee_a_une_relation_existante_refusee(root: Path) -> None:
-    save_object(root, _flow([_FILE_B]), create=True)
+    _link(root, [_FILE_B])
     with pytest.raises(CartographieError) as refused:
-        save_object(root, _flow([_FILE_B, {"contrat": KEY, "fichier": "fichier-z"}]), create=False)
+        _link(root, [_FILE_B, {"contrat": KEY, "fichier": "fichier-z"}])
     assert _refused_codes(refused) == [("flow_file_unknown", f"{KEY} · fichier-z")]
 
 
-def test_cle_inconnue_refusee_dans_un_lot(root: Path) -> None:
-    """Un lot (import, MCP) suit la même règle, tout ou rien."""
-    good = _flow([_FILE_B])
-    bad = replace(good, key="REL-AUTRE", properties={"contrats": [{**_FILE_B, "fichier": "x"}]})
+def test_un_contrat_ne_s_ecrit_plus_dans_l_objet(root: Path) -> None:
+    """Ticket 0318d40d : un lot (import, MCP) qui écrit `proprietes.contrats` est refusé,
+    tout ou rien ; un contrat s'ajoute par les liens de l'objet, que le type contrôle."""
+    good = _flow()
+    bad = replace(good, key="REL-AUTRE", properties={"contrats": [_FILE_B]})
     with pytest.raises(CartographieError) as refused:
         save_objects(root, [(good, True), (bad, True)])
-    assert [(p.code, p.index) for p in refused.value.problems] == [("flow_file_unknown", -1)]
+    assert [(p.code, p.field) for p in refused.value.problems] == [("property_unknown", "contrats")]
     assert "flux/REL-TRANSPORTE" not in read_cartographie(root).objects
-    save_objects(root, [(good, True)])
-    assert _flow_problems(root) == []
 
 
 # --- API ---------------------------------------------------------------------------------------
@@ -218,27 +229,27 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     return sp
 
 
+_CREATE = {
+    "key": "REL-TRANSPORTE",
+    "type": "flux",
+    "name": "Transporte le fichier",
+    "source": "application/APP-TEST-A",
+    "target": "application/APP-TEST-B",
+}
+
+
 async def _save_flow(space: ApiSpace, refs: list[dict[str, str]]) -> Any:
-    return await space.client.post(
-        f"{space.base}/cartographie/objets",
-        json={
-            "key": "REL-TRANSPORTE",
-            "type": "flux",
-            "name": "Transporte le fichier",
-            "source": "application/APP-TEST-A",
-            "target": "application/APP-TEST-B",
-            "properties": {"contrats": refs},
-        },
-    )
+    """La relation créée, puis ses contrats posés par ses liens (ticket 0318d40d)."""
+    return await link_contracts(space, refs, key="REL-TRANSPORTE", create=_CREATE)
 
 
 async def test_api_choisir_le_contrat_puis_le_fichier(space: ApiSpace) -> None:
     """Critères 1 et 2 : enregistré, relu ; la fiche du contrat propose ses fichiers (clé et
     nom) et liste le flux avec le fichier cité."""
     saved = await _save_flow(space, [_FILE_B, {"contrat": KEY}])
-    assert saved.status_code == 201, saved.text
+    assert saved.status_code == 200, saved.text
     fiche = await space.client.get(f"{space.base}/cartographie/objets/flux/REL-TRANSPORTE")
-    assert fiche.json()["properties"]["contrats"] == [_FILE_B, {"contrat": KEY}]
+    assert await object_contracts(space, "REL-TRANSPORTE") == [_FILE_B, {"contrat": KEY}]
     assert [p["code"] for p in fiche.json()["problems"]] == []
     detail = (await space.client.get(f"{space.base}/contrats/{KEY}")).json()
     assert detail["files"] == [
@@ -260,14 +271,13 @@ async def test_api_cle_de_fichier_inconnue_refusee(space: ApiSpace) -> None:
     assert [(p["code"], p["detail"]) for p in problems] == [
         ("flow_file_unknown", f"{KEY} · fichier-z")
     ]
-    fiche = await space.client.get(f"{space.base}/cartographie/objets/flux/REL-TRANSPORTE")
-    assert fiche.status_code == 404
+    assert await object_contracts(space, "REL-TRANSPORTE") == []
 
 
 async def test_api_contrat_d_api_inchange(space: ApiSpace) -> None:
     """Critère 6 : un contrat d'API garde ses opérations et n'a pas de fichier."""
     saved = await _save_flow(space, [{"contrat": "CTR-API", "operation": "POST /lignes"}])
-    assert saved.status_code == 201, saved.text
+    assert saved.status_code == 200, saved.text
     detail = (await space.client.get(f"{space.base}/contrats/CTR-API")).json()
     assert detail["operations"] == ["POST /lignes"]
     assert detail["files"] == []

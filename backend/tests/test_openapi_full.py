@@ -462,3 +462,41 @@ components:
         "kind": "list",
         "of": {"kind": "ref", "name": "ResponseBody", "file": ""},
     }
+
+
+def test_vue_lisible_choix_d_une_enumeration() -> None:
+    """Ticket 407d6b87 : une énumération porte tous ses choix (pas seulement les douze de
+    sa forme), avec la valeur et la description collectées dans le code ; un objet n'en
+    porte pas."""
+    doc = {
+        "openapi": "3.0.3",
+        "info": {"title": "Librairie", "version": "1"},
+        "paths": {},
+        "components": {
+            "schemas": {
+                "Format": {
+                    "enum": ["Poche", "Broche", "Relie"],
+                    "x-enum-members": [
+                        {"name": "Poche", "value": 1, "description": "Petit format"},
+                        {"name": "Broche", "value": 2},
+                        {"name": "Relie"},
+                    ],
+                },
+                "Taille": {"type": "integer", "enum": list(range(20))},
+                "Livre": {
+                    "type": "object",
+                    "properties": {"format": {"$ref": "#/components/schemas/Format"}},
+                },
+            }
+        },
+    }
+    schemas = readable_contract(doc, {})["schemas"]
+    assert schemas["Format"]["choices"] == [
+        {"name": "Poche", "value": 1, "description": "Petit format"},
+        {"name": "Broche", "value": 2},
+        {"name": "Relie"},
+    ]
+    assert len(schemas["Taille"]["choices"]) == 20
+    assert schemas["Taille"]["choices"][19] == {"name": "19"}
+    assert len(schemas["Taille"]["shape"]["enum"]) == 12
+    assert "choices" not in schemas["Livre"]

@@ -2,6 +2,7 @@ import { Fragment } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
+import { OriginLink } from '../navigation/origin'
 import { api } from '../apiClient'
 import type { CartoDetailStandard, CartoTypeSummary } from '../apiClient'
 
@@ -89,9 +90,10 @@ export function AttachableTypes({
       {types.map((ty, i) => (
         <Fragment key={ty.slug}>
           {i > 0 ? ', ' : null}
-          <Link to={typePath(ty.slug)} className="carto-over-cover">
+          {/* La page du type ramène à l'écran d'où l'on vient (bug b2a1ef3b). */}
+          <OriginLink to={typePath(ty.slug)} className="carto-over-cover">
             {ty.title}
-          </Link>
+          </OriginLink>
         </Fragment>
       ))}
     </p>

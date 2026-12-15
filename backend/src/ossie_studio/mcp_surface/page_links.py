@@ -60,6 +60,8 @@ ROUTES: tuple[PageRoute, ...] = (
     PageRoute("sequence", "/cartographie/sequences/{key}"),
     # La fiche produite d'un objet (epic bc81f597) mène à la page de son objet.
     PageRoute("carto_fiche", "/cartographie/objets/{type}/{key}"),
+    # Les liens d'un objet (ticket 0318d40d) se montrent sur la fiche de l'objet.
+    PageRoute("carto_liens", "/cartographie/objets/{type}/{key}"),
     PageRoute("referentiel_modele", "/referentiels/{referentiel}"),
     PageRoute("referentiel_valeur", "/referentiels/{referentiel}"),
     PageRoute("tag", "/governance/tags"),
