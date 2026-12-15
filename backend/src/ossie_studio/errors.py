@@ -730,6 +730,18 @@ ERROR_CODES: tuple[str, ...] = (
     "definition_dataset_unknown",
     "definition_field_invalid",
     "definition_field_unknown",
+    # Propriétés ajoutées aux définitions par leur modèle (ticket 9e8b6b9c).
+    "definition_properties_invalid",
+    "definition_property_unknown",
+    "definition_property_required",
+    "definition_property_invalid",
+    "definitions_model_unreadable",
+    "definitions_model_invalid",
+    "definitions_model_property_name_invalid",
+    "definitions_model_property_reserved",
+    "definitions_model_property_invalid",
+    "definitions_model_property_in_use",
+    "definitions_model_breaks_definitions",
     # Ticket 0a62d480 : le renvoi d'une propriété d'un type de la cartographie.
     "property_definition_invalid",
     "property_definition_unknown",

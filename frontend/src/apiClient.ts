@@ -4525,6 +4525,25 @@ export interface DefinitionDetail extends DefinitionSummary {
   /** Les propriétés des types de la cartographie qui y renvoient (ticket 0a62d480) ;
    *  vide sans `cartographie:read`. */
   properties: DefinitionPropertyLink[]
+  /** Les valeurs des propriétés ajoutées par le modèle des définitions (ticket 9e8b6b9c). */
+  added_properties?: Record<string, unknown>
+}
+
+/** Le modèle des définitions (ticket 9e8b6b9c) : les propriétés ajoutées à tout le
+ *  glossaire, et leurs réglages (fichier d'extension). */
+export interface DefinitionModel {
+  path: string
+  extend_path: string
+  /** Le JSON Schema du modèle ; sans modèle, un objet sans propriété. */
+  document: Record<string, unknown>
+  yaml: string
+  proprietes: Record<string, Record<string, unknown>>
+  /** Par propriété, le nombre de définitions qui la renseignent. */
+  usage: Record<string, number>
+  /** Les champs fixes d'une définition, tels que son fichier les écrit. */
+  fixed: string[]
+  state: 'created' | 'modified' | null
+  revision?: string | null
 }
 
 /** Une propriété d'un type de la cartographie qui renvoie à une définition (ticket 0a62d480). */
@@ -4587,6 +4606,9 @@ export interface DefinitionFields {
   plurals_enabled: boolean
   /** Le terme dans d'autres cultures (ticket 85b7abe2) ; une liste vide les retire toutes. */
   cultures: DefinitionCulture[]
+  /** Les valeurs des propriétés ajoutées (ticket 9e8b6b9c) ; absentes, le serveur garde
+   *  celles du fichier. */
+  added_properties?: Record<string, unknown>
 }
 
 export interface DefinitionList {
@@ -8319,6 +8341,20 @@ export const api = {
   deleteDefinition: (spaceId: string, branchId: string, key: string) =>
     apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`, {
       method: 'DELETE',
+    }),
+  /** Le modèle des définitions (ticket 9e8b6b9c), dans la vue de la personne. */
+  getDefinitionModel: (spaceId: string, branchId: string) =>
+    apiFetch<DefinitionModel>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/-/modele`),
+  /** Enregistre le modèle dans le brouillon ; `proprietes` absents : ceux du fichier suivent. */
+  saveDefinitionModel: (
+    spaceId: string,
+    branchId: string,
+    schema: Record<string, unknown>,
+    proprietes?: Record<string, Record<string, unknown>>,
+  ) =>
+    apiFetch<DefinitionModel>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/-/modele`, {
+      method: 'PUT',
+      body: JSON.stringify({ schema, ...(proprietes ? { proprietes } : {}) }),
     }),
   /** Langue détectée et pluriels d'une définition en cours de saisie, calculés par le serveur (tickets 071aa423 et 85b7abe2). */
   previewDefinitionPlurals: (spaceId: string, branchId: string, body: DefinitionPluralsRequest) =>

@@ -51,6 +51,11 @@ WRITE_CAPABILITIES: frozenset[str] = frozenset(
 
 _EXTEND_SUFFIX = ".extend.yaml"
 
+# Le modèle des définitions (ticket 9e8b6b9c) : Gael, 15/12/2026, le modifier demande le
+# droit des types de la cartographie. Sans cette règle, une sauvegarde restaurée par qui a
+# `definitions:write` réécrirait le modèle que l'écran lui refuse.
+_DEFINITIONS_MODEL = "definitions/_modele/"
+
 
 def write_capabilities(path: str) -> tuple[str, ...]:
     """Les capacités dont **une** suffit pour écrire `path` (chemin depuis la racine du
@@ -58,6 +63,8 @@ def write_capabilities(path: str) -> tuple[str, ...]:
     prefix = f"{IMPORT_CONTRACTS_DIR}/"
     if path.startswith(prefix):
         return IMPORTS_WRITE if path != prefix else ()
+    if path.startswith(_DEFINITIONS_MODEL):
+        return ("cartographie:write",) if path != _DEFINITIONS_MODEL else ()
     top, _, rest = path.partition("/")
     if top != "sources":
         capability = _BY_DOMAIN.get(top) if rest else None

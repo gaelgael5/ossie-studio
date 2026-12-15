@@ -42,7 +42,13 @@ cultures:                     ← le mot dans d'autres cultures (ticket 85b7abe2
   definition: |
     Customer who placed an order in the last 12 months.
   exemple: Every active customer receives the newsletter.
+proprietes:                   ← propriétés ajoutées par le modèle (ticket 9e8b6b9c)
+  source_reglementaire: Règlement intérieur, article 4
 ```
+
+**Propriétés ajoutées** (ticket 9e8b6b9c) : les valeurs des propriétés du modèle des
+définitions (`definitions.values`), rangées sous `proprietes`, à part des champs fixes.
+Absentes quand aucune n'est renseignée : une définition sans valeur garde ses octets.
 
 **Unicité**, comparée sans casse ni accents (`fold`) : deux définitions n'ont pas le même
 terme, et un synonyme n'est jamais le terme d'une autre définition (ni un terme le
@@ -78,8 +84,6 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from ossie_studio.cartographie.summary import excerpt
 from ossie_studio.definitions.links import (
     DataReader,
@@ -90,6 +94,14 @@ from ossie_studio.definitions.links import (
     parse_datasets,
     parse_fields,
 )
+from ossie_studio.definitions.values import (
+    VALUES_KEY,
+    ModelUnreadable,
+    cleaned_values,
+    read_model,
+    value_problems,
+)
+from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.slugs import is_valid_slug
 from ossie_studio.tree_guard import crosses_link, is_plain_dir, is_plain_file, read_plain_text
@@ -178,6 +190,9 @@ class Definition:
     synonym_cultures: tuple[tuple[str, str], ...] = ()
     # Un exemple d'emploi du terme, en texte libre.
     example: str = ""
+    # Les valeurs des propriétés ajoutées par le modèle (ticket 9e8b6b9c). Hors du
+    # hachage : une valeur peut être une liste ou un objet.
+    properties: dict[str, Any] = field(default_factory=dict, hash=False)
 
     def synonym_culture(self, synonym: str) -> str:
         """La culture précisée d'un synonyme ; vide : celle du terme."""
@@ -210,6 +225,11 @@ class Definition:
             out["champs"] = [f.mapping() for f in self.fields]
         if self.cultures:
             out["cultures"] = [c.mapping() for c in self.cultures]
+        # En dernier, et seulement s'il y en a (ticket 9e8b6b9c) : une définition sans
+        # valeur reste identique octet pour octet à celle d'avant le modèle.
+        values = cleaned_values(self.properties)
+        if values:
+            out[VALUES_KEY] = values
         return out
 
     def _synonym_item(self, synonym: str) -> str | dict[str, str]:
@@ -307,6 +327,7 @@ CULTURES_INVALID = "definition_cultures_invalid"
 CULTURE_INVALID = "definition_culture_invalid"
 CULTURE_TERM_MISSING = "definition_culture_term_missing"
 CULTURE_DUPLICATE = "definition_culture_duplicate"
+PROPERTIES_INVALID = "definition_properties_invalid"
 
 
 def _culture(raw: Any) -> tuple[str, bool]:
@@ -397,9 +418,12 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
     formées (synonymes ou objets qui ne sont pas une liste de textes, objet qui n'est pas
     un `type/CLÉ`, dataset ou champ incomplet ou mal désigné). Lève DefinitionError
     « definition_unreadable » pour un YAML illisible ou qui n'est pas un objet."""
+    # Sans conversion implicite des dates (`load_schema`) : une propriété ajoutée
+    # « Date de validation » écrite à la main `2026-12-15` reste un texte, comme le veut
+    # son modèle (`format: date`), au lieu d'un objet date que l'écran ne recevrait pas.
     try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+        data = load_schema(text)
+    except SchemaReadError as exc:
         raise DefinitionError("definition_unreadable", detail=str(exc)) from None
     if not isinstance(data, dict):
         raise DefinitionError("definition_unreadable", detail="objet attendu")
@@ -428,6 +452,10 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
     cultures, cultures_ok = _cultures(data.get("cultures"))
     if not cultures_ok:
         invalid.append(CULTURES_INVALID)
+    # Une rubrique `proprietes` qui n'est pas un objet est lue comme vide et signalée.
+    raw_values = data.get(VALUES_KEY)
+    if raw_values is not None and not isinstance(raw_values, dict):
+        invalid.append(PROPERTIES_INVALID)
     definition = Definition(
         key=_text(data.get("cle")),
         term=_text(data.get("terme")).strip(),
@@ -443,6 +471,7 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
         cultures=cultures,
         synonym_cultures=synonym_cultures,
         example=_text(data.get("exemple")).strip(),
+        properties=dict(raw_values) if isinstance(raw_values, dict) else {},
     )
     return definition, tuple(invalid)
 
@@ -565,6 +594,7 @@ def read_definitions(root: Path) -> Glossary:
     """Lit les définitions de l'espace et les contrôle ; un fichier illisible est signalé,
     les autres définitions restent lues."""
     out = Glossary()
+    model = _model_for_reading(root)
     for path in definition_files(root):
         try:
             definition, invalid = parse_definition(read_plain_text(root, root / path))
@@ -581,6 +611,14 @@ def read_definitions(root: Path) -> Glossary:
             )
             continue
         out.problems.extend(check_definition(definition, path, invalid))
+        # Ticket 9e8b6b9c : une valeur modifiée à la main hors du modèle est signalée
+        # (erreur de la validation avant publication), la définition reste lue.
+        if model is not None:
+            out.problems.extend(
+                DefinitionProblem(path, p.code, {"key": definition.key, "property": p.property,
+                                                 "detail": p.detail})
+                for p in value_problems(model, definition.properties)
+            )  # fmt: skip
         if definition.key in out.paths:
             out.problems.append(
                 DefinitionProblem(path, "definition_key_duplicate", {"key": definition.key})
@@ -597,6 +635,19 @@ def read_definitions(root: Path) -> Glossary:
             )
     out.definitions.sort(key=sort_key)
     return out
+
+
+def _model_for_reading(root: Path) -> dict[str, Any] | None:
+    """Le modèle contre lequel contrôler les valeurs lues ; None : aucun contrôle. Un
+    modèle illisible ne rend pas le glossaire illisible : la règle de publication le
+    signale (`definitions.rules`), et les valeurs ne sont pas contrôlées contre un
+    modèle qu'on ne connaît pas."""
+    try:
+        model = read_model(root)
+    except ModelUnreadable:
+        return None
+    # Sans modèle, une valeur écrite reste contrôlée : elle n'a aucune propriété où aller.
+    return model if model is not None else {}
 
 
 def read_definition(root: Path, key: str) -> Definition | None:
@@ -685,6 +736,7 @@ def _cleaned(definition: Definition) -> Definition:
         cultures=cultures,
         synonym_cultures=tuple(synonym_cultures),
         example=definition.example.strip(),
+        properties=cleaned_values(definition.properties),
     )
 
 
@@ -706,6 +758,25 @@ def _check_cultures(definition: Definition) -> None:
         if c.culture.lower() in seen:
             raise DefinitionError(CULTURE_DUPLICATE, **args)
         seen.add(c.culture.lower())
+
+
+def _check_values(root: Path, definition: Definition) -> None:
+    """Les valeurs des propriétés ajoutées suivent le modèle ; la première qui ne le suit
+    pas est refusée, nommée. Un modèle illisible refuse toute valeur (on ne sait pas ce
+    qu'il permet) mais pas une définition sans valeur : le glossaire reste modifiable
+    pendant qu'on répare le modèle."""
+    try:
+        model = read_model(root)
+    except ModelUnreadable as exc:
+        if not definition.properties:
+            return
+        raise DefinitionError("definitions_model_unreadable", detail=exc.detail) from None
+    problems = value_problems(model or {}, definition.properties)
+    if problems:
+        first = problems[0]
+        raise DefinitionError(
+            first.code, key=definition.key, property=first.property, detail=first.detail
+        )
 
 
 def _refuse_unseen(reads: bool) -> None:
@@ -759,6 +830,7 @@ def save_definition(
     # contrôle d'existence. Toute route ou primitive au nom d'une personne passe ses droits.
     reads_objects: bool = True,
     reads_data: bool = True,
+    keep_properties: bool = False,
 ) -> Definition:
     """Écrit le fichier d'une définition et rend la définition écrite. Refuse
     (DefinitionError, rien d'écrit) une clé invalide, déjà prise à la création ou
@@ -771,7 +843,11 @@ def save_definition(
 
     `reads_objects` / `reads_data` : la personne lit la cartographie / les données. Sans
     ce droit, ajouter un lien vers ce périmètre est refusé (`forbidden`), que la cible
-    existe ou non ; garder ou retirer un lien reste permis."""
+    existe ou non ; garder ou retirer un lien reste permis.
+
+    `keep_properties` (ticket 9e8b6b9c) : l'appelant n'a pas transmis les valeurs des
+    propriétés ajoutées ; celles du fichier sont gardées. Une valeur hors du modèle est
+    refusée (`definition_property_*`), comme à la validation avant publication."""
     definition = _cleaned(definition)
     key = definition.key
     if not is_valid_key(key):
@@ -799,6 +875,12 @@ def save_definition(
     if clash:
         raise DefinitionError(clash[0].code, **clash[0].args(key))
     before = found.get(key)
+    # Gael, 15/12/2026, critère du ticket 9e8b6b9c : « Écrire une définition sans les
+    # propriétés ajoutées ne les efface pas ». Garder plutôt que vider : un écrivain
+    # d'avant le modèle (outil, autre écran) ne connaît pas ces propriétés.
+    if keep_properties and before is not None and not create:
+        definition = replace(definition, properties=dict(before.properties))
+    _check_values(root, definition)
     kept = set(before.objects) if before is not None and not create else set()
     for ref in definition.objects:
         if not is_object_ref(ref):

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n'
@@ -41,6 +41,16 @@ describe('Page « Réglages » (04/12/2026)', () => {
     // Une autre page : la tuile porte l'icône qui le dit.
     const users = within(access).getByRole('link', { name: /^Utilisateurs/ })
     expect(within(users).getByRole('img', { name: 'Ouvre une autre page' })).toBeInTheDocument()
+  })
+
+  it('la vignette « Définitions » (ticket 9e8b6b9c) : ouverte en place, pour qui lit le glossaire seulement', async () => {
+    await i18n.changeLanguage('fr')
+    setup(['definitions:read'])
+    const application = screen.getByRole('region', { name: 'Application' })
+    expect(within(application).getByRole('link', { name: /^Définitions/ })).toHaveAttribute('href', '/reglages?section=definitions')
+    cleanup()
+    setup(['cartographie:write'])
+    expect(screen.queryByRole('link', { name: /^Définitions/ })).not.toBeInTheDocument()
   })
 
   it('une rubrique sans aucun élément permis n’apparaît pas ; sans aucun droit, la page le dit', async () => {

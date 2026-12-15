@@ -39,6 +39,7 @@ import { DefinitionTermCultureEditor, DefinitionTermCultureReading } from './Def
 import { DefinitionObjectsEditor, DefinitionObjectsReading } from './DefinitionObjects'
 import { DefinitionUsagesSection } from './DefinitionUsages'
 import { DefinitionPropertiesReading } from './PropertyDefinition'
+import { DefinitionAddedProperties, useDefinitionModel } from './DefinitionAddedProperties'
 import { DEFINITIONS_QUERY, definitionProblemText } from './DefinitionsPage'
 import { DEFINITIONS_PATH, definitionPath } from './paths'
 
@@ -156,6 +157,13 @@ function DefinitionSheet({
   // Le terme dans d'autres cultures (ticket 85b7abe2) ; `focusCulture` : le panneau ajouté.
   const [cultures, setCultures] = useState<CultureDraft[]>(() => cultureDrafts(detail?.cultures))
   const [focusCulture, setFocusCulture] = useState<number | null>(null)
+  // Les valeurs des propriétés ajoutées par le modèle des définitions (ticket 9e8b6b9c).
+  const savedAdded = detail?.added_properties ?? {}
+  const [added, setAdded] = useState<Record<string, unknown>>(savedAdded)
+  // Envoyées seulement quand le modèle a des propriétés : sans elles, la requête reste
+  // celle d'avant le ticket, et le serveur garde ce que le fichier porte déjà.
+  const modelDocument = useDefinitionModel(spaceId, branchId).data?.document
+  const withModel = Object.keys((modelDocument?.properties as Record<string, unknown> | undefined) ?? {}).length > 0
   const [confirmDelete, setConfirmDelete] = useState(false)
   // Les domaines déjà utilisés, proposés à la saisie.
   const list = useQuery({
@@ -190,6 +198,7 @@ function DefinitionSheet({
     example: example.trim(),
     plurals_enabled: pluralsEnabled,
     cultures: culturesToSave(cultures),
+    ...(withModel ? { added_properties: added } : {}),
   })
   const dirty = isNew
     ? Boolean(
@@ -202,7 +211,8 @@ function DefinitionSheet({
           refs.length ||
           datasets.length ||
           dataFields.length ||
-          cultures.length,
+          cultures.length ||
+          Object.keys(added).length,
       )
     : names.label !== detail.term ||
       text !== detail.text ||
@@ -215,7 +225,8 @@ function DefinitionSheet({
       dataKey(datasets, dataFields) !== dataKey(detail.datasets, detail.fields) ||
       culture !== (detail.culture_chosen ?? '') ||
       pluralsEnabled !== (detail.plurals_enabled ?? true) ||
-      JSON.stringify(culturesToSave(cultures)) !== JSON.stringify(detail.cultures ?? [])
+      JSON.stringify(culturesToSave(cultures)) !== JSON.stringify(detail.cultures ?? []) ||
+      JSON.stringify(added) !== JSON.stringify(savedAdded)
   const saveable =
     Boolean(names.label.trim()) && Boolean(text.trim()) && (!isNew || Boolean(names.finalSlug)) && culturesComplete(cultures)
 
@@ -272,6 +283,7 @@ function DefinitionSheet({
     setCulture(detail.culture_chosen ?? '')
     setPluralsEnabled(detail.plurals_enabled ?? true)
     setCultures(cultureDrafts(detail.cultures))
+    setAdded(detail.added_properties ?? {})
     setFocusCulture(null)
     setEditorRound((n) => n + 1)
     save.reset()
@@ -465,6 +477,7 @@ function DefinitionSheet({
             />
           </section>
           <DefinitionCulturesEditor value={cultures} onChange={setCultures} focusId={focusCulture} termCulture={culture} />
+          <DefinitionAddedProperties spaceId={spaceId} branchId={branchId} values={added} saved={savedAdded} onChange={setAdded} />
         </>
       ) : (
         <DefinitionReading spaceId={spaceId} branchId={branchId} detail={detail!} />
@@ -520,6 +533,12 @@ function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; bra
       <DefinitionUsagesSection spaceId={spaceId} branchId={branchId} definitionKey={detail.key} />
       <DefinitionDataReading datasets={detail.datasets} fields={detail.fields} />
       <DefinitionPropertiesReading properties={detail.properties ?? []} />
+      <DefinitionAddedProperties
+        spaceId={spaceId}
+        branchId={branchId}
+        values={detail.added_properties ?? {}}
+        saved={detail.added_properties ?? {}}
+      />
     </>
   )
 }

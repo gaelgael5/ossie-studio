@@ -38,6 +38,10 @@ recherche `q` les parcourt aussi. La culture du terme (`culture`, à la place de
 `fr`/`en`) et celle des synonymes qui en précisent une (`synonym_cultures`) décident des
 pluriels ; les termes des cultures et leurs pluriels (`culture_names`) sont repérés dans
 les textes comme les autres noms. La définition a aussi son exemple (`example`).
+
+Propriétés ajoutées (ticket 9e8b6b9c) : la fiche rend et reçoit les valeurs des propriétés
+du modèle des définitions (`added_properties`, modèle servi par `api.definitions_model`) ;
+une valeur hors du modèle est refusée comme à la validation avant publication.
 """
 
 from __future__ import annotations
@@ -108,6 +112,8 @@ _STATUS = {
     "definition_synonym_is_term": 409,
     # Lien vers un périmètre que la personne ne lit pas (ticket 518727da).
     "forbidden": 403,
+    # Le modèle des définitions ne se lit pas (ticket 9e8b6b9c) : à réparer d'abord.
+    "definitions_model_unreadable": 409,
 }
 
 
@@ -165,6 +171,11 @@ class DefinitionFields(BaseModel):
     cultures: list[CultureBody] = Field(default_factory=list)
     # Un exemple d'emploi du terme (ticket 85b7abe2).
     example: str = Field(default="", max_length=MAX_TEXT_CHARS)
+    # Les valeurs des propriétés ajoutées par le modèle des définitions (ticket 9e8b6b9c).
+    # Divergence volontaire avec les autres champs : absentes (None), celles du fichier
+    # sont gardées au lieu d'être retirées — un écrivain qui ignore le modèle n'efface pas
+    # les valeurs des autres (critère du ticket).
+    added_properties: dict[str, Any] | None = None
 
 
 class CreateBody(DefinitionFields):
@@ -310,6 +321,9 @@ def _detail(root: Path, key: str, sight: Sight = Sight()) -> dict[str, Any]:
             {"culture": c.culture, "term": c.term, "text": c.text, "example": c.example}
             for c in definition.cultures
         ],
+        # Les valeurs des propriétés ajoutées (ticket 9e8b6b9c) ; `properties` désigne
+        # déjà les propriétés des types qui renvoient à la définition (ticket 0a62d480).
+        "added_properties": dict(definition.properties),
     }
 
 
@@ -381,6 +395,7 @@ def _definition(key: str, body: DefinitionFields) -> Definition:
         cultures=tuple(Culture(c.culture, c.term, c.text, c.example) for c in body.cultures),
         synonym_cultures=tuple(body.synonym_cultures.items()),
         example=body.example,
+        properties=dict(body.added_properties or {}),
     )
 
 
@@ -618,7 +633,8 @@ async def update_definition(
         conn, crypto, workdir, space_id, branch_id, user,
         f"modifie la définition {key}", key,
         lambda root, sight: save_definition(
-            root, definition, create=False, reads_objects=sight.objects, reads_data=sight.data
+            root, definition, create=False, reads_objects=sight.objects, reads_data=sight.data,
+            keep_properties=body.added_properties is None,
         ),
     )  # fmt: skip
 

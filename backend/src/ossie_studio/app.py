@@ -106,6 +106,7 @@ from ossie_studio.api.curation_assets import router as api_curation_assets_route
 from ossie_studio.api.curation_links import router as api_curation_links_router
 from ossie_studio.api.db_connections import router as api_db_connections_router
 from ossie_studio.api.definitions import router as api_definitions_router
+from ossie_studio.api.definitions_model import router as api_definitions_model_router
 from ossie_studio.api.documentation import router as api_documentation_router
 from ossie_studio.api.domains import router as api_domains_router
 from ossie_studio.api.draft_revert import router as api_draft_revert_router
@@ -533,6 +534,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_contrats_schemas_router)
     # Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079).
     app.include_router(api_definitions_router)
+    app.include_router(api_definitions_model_router)
     app.include_router(api_documentation_router)
     # Menu « Thèmes » : la liste et l'écran d'un thème (epic « Thèmes », ticket eae7f3df).
     app.include_router(api_themes_router)
