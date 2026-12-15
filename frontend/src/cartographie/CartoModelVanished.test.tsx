@@ -16,6 +16,18 @@ class FakeArchimate extends HTMLElement {
   delegates = {}
   readOnly = false
   loaded: Record<string, unknown> | null = null
+  /** Les listes passées à `setObjectsInError` (urban-archimate 0.15.0), dans l'ordre. */
+  errorCalls: string[][] = []
+  // Comme le composant : la propriété reflète l'attribut `no-untranslated-mark`.
+  get noUntranslatedMark() {
+    return this.hasAttribute('no-untranslated-mark')
+  }
+  set noUntranslatedMark(value: boolean) {
+    this.toggleAttribute('no-untranslated-mark', value)
+  }
+  setObjectsInError(cles: string[]) {
+    this.errorCalls.push([...cles])
+  }
   connectedCallback() {
     FakeArchimate.last = this
   }
@@ -60,6 +72,8 @@ const MOVED_DOC = { chemin: 'f', data: { cle: 'FLX-0101', type: 'flux', nom: 'FL
 
 function setup(options: { vanished?: boolean; refuseFirstSave?: boolean; moved?: boolean } = {}) {
   const puts: Record<string, unknown>[] = []
+  // Après un retrait enregistré, le modèle relu n'a plus de disparus.
+  let removed = false
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -77,11 +91,16 @@ function setup(options: { vanished?: boolean; refuseFirstSave?: boolean; moved?:
               problems: [{ path: 'p', code: 'model_document_missing', detail: 'x.yaml', field: 'documents[2]' }],
             },
           }
-        } else body = { ...SUMMARY, revision: 'draft:2', created_relations: [] }
+        } else {
+          if (sent.retirer_disparus) removed = true
+          body = { ...SUMMARY, revision: 'draft:2', created_relations: [] }
+        }
       } else if (path === '/api/session') {
         body = { authenticated: true, capabilities: ['cartographie:read', 'cartographie:write'] }
       } else if (path === BASE) body = SUMMARY
-      else if (path === `${BASE}/hydrate`) {
+      else if (path === `${BASE}/hydrate` && removed) {
+        body = { id: 'MOD-VENTE', regles: { chemin: 'r', data: {} }, graphique: { chemin: 'g', data: {} }, documents: HEALTHY_DOCS }
+      } else if (path === `${BASE}/hydrate`) {
         body = {
           id: 'MOD-VENTE',
           regles: { chemin: 'r', data: {} },
@@ -169,5 +188,39 @@ describe('Relation aux bouts changés par un import forcé (ticket 976a3dc3)', (
     expect(names).toEqual(['Registre des ventes', '⚠ Incohérent : FLX-0101'])
     // Le geste la retire du modèle, pas de la cartographie : le bouton ne parle pas de disparus.
     expect(screen.getByRole('button', { name: 'Retirer du modèle les éléments signalés et enregistrer' })).toBeInTheDocument()
+  })
+})
+
+describe('Disparus et relations incohérentes en rouge (ticket 838c15e1)', () => {
+  it('leurs clés sont désignées au composant à l’ouverture, puis la liste est vidée après le retrait', async () => {
+    const puts = setup({ vanished: true })
+    await loaded()
+    const element = FakeArchimate.last!
+    expect(element.errorCalls).toEqual([['VNT-0007', 'REL-ORPHELINE']])
+    await userEvent.click(await screen.findByRole('button', { name: 'Retirer les éléments disparus et enregistrer' }))
+    await waitFor(() => expect(puts).toHaveLength(1))
+    await waitFor(() => expect(element.errorCalls.at(-1)).toEqual([]))
+    expect(element.errorCalls).toHaveLength(2)
+  })
+
+  it('une relation aux bouts changés est désignée aussi', async () => {
+    setup({ moved: true })
+    await loaded()
+    expect(FakeArchimate.last!.errorCalls).toEqual([['FLX-0101']])
+  })
+
+  it('sans disparu : aucun appel', async () => {
+    setup()
+    await loaded()
+    await screen.findByRole('button', { name: 'Enregistrer' })
+    expect(FakeArchimate.last!.errorCalls).toEqual([])
+  })
+})
+
+describe('Marque « non traduit » (ticket 378c7cfb)', () => {
+  it('l’éditeur du modèle garde la marque : l’attribut n’est pas posé', async () => {
+    setup()
+    await loaded()
+    expect(FakeArchimate.last).not.toHaveAttribute('no-untranslated-mark')
   })
 })

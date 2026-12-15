@@ -27,6 +27,14 @@ import type { DiagramSelection } from './ModelInspector'
 // aussi trouvé par son nom dans la cartographie (`archimateLinkedSearch`), et par le nom des
 // objets que la cartographie lui relie, même absents du modèle (`related`). Une relation
 // sans nom s'y lit « source → cible ».
+// Hors de l'éditeur d'un modèle, pas de marque « non traduit » (`noUntranslatedMark`, ticket
+// 378c7cfb, urban-archimate 0.15.0) : décision de Gael (15/12/2026), le lecteur voit le nom
+// d'origine d'un objet non traduit, sans italique ni cercle ; l'éditeur la garde, même en
+// lecture seule, parce que c'est là qu'on traduit.
+// Les disparus et les relations incohérentes sont désignés au composant
+// (`setObjectsInError`, ticket 838c15e1) : leur nom « ⚠ … » est dessiné en rouge, sinon il se
+// perd parmi les autres étiquettes. La liste se pose à la création de l'élément, puis à
+// chaque changement seulement (après le retrait des disparus : vide).
 
 interface Props {
   hydrated: Record<string, unknown>
@@ -51,7 +59,14 @@ interface Props {
   /** Les cultures du modèle ou la culture affichée ont changé, au chargement compris
    *  (`culture-change`, urban-archimate 0.13.0, ticket cde9907e). */
   onCultureChange?: (change: ModelCultureChange) => void
+  /** Sans la marque « non traduit » : un lecteur hors de l'éditeur (ticket 378c7cfb). */
+  noUntranslatedMark?: boolean
+  /** Les clés des disparus et des relations incohérentes, dessinés en rouge (ticket
+   *  838c15e1) ; vide : aucun. */
+  objectsInError?: readonly string[]
 }
+
+const NO_KEYS: readonly string[] = []
 
 /** Le détail de `culture-change`. */
 export interface ModelCultureChange {
@@ -71,6 +86,8 @@ export function ModelDiagram({
   related,
   frozen = false,
   onCultureChange,
+  noUntranslatedMark = false,
+  objectsInError = NO_KEYS,
 }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
@@ -86,6 +103,11 @@ export function ModelDiagram({
   const mounted = useRef<ArchimateElement | null>(null)
   const loaded = useRef<Record<string, unknown> | null>(null)
   const loading = useRef(false)
+  // La liste d'erreurs voulue et celle déjà donnée à l'élément en place : un rendu qui ne la
+  // change pas n'appelle pas le composant.
+  const errorKeys = useRef(objectsInError)
+  errorKeys.current = objectsInError
+  const errorsApplied = useRef<string | null>(null)
   // Décision de Gael, ticket 8ec42b4f : dessin inerte pendant l'enregistrement et la relecture
   // (la page dit quand, `frozen`). Un modèle relu qui ne s'ouvre pas montre son erreur au
   // lieu de laisser croire à un enregistrement sans fin.
@@ -113,6 +135,12 @@ export function ModelDiagram({
         // Gael : « dans la boîte à outils les catégories toujours collapsées ; si j'en ouvre
         // une la précédente se collapse » (ticket 8a216933, urban-archimate 0.2.2).
         element.toolboxAccordeon = true
+        element.noUntranslatedMark = noUntranslatedMark
+        // Avant le chargement, permis par le composant : le premier dessin est déjà en rouge.
+        // Aucun appel sans disparu : la liste du composant est vide à sa création.
+        const initialErrors = [...errorKeys.current]
+        if (initialErrors.length > 0) element.setObjectsInError?.(initialErrors)
+        errorsApplied.current = initialErrors.join('\n')
         const linked = archimateLinkedSearch((objects) => latest.current.related?.(objects) ?? Promise.resolve({}))
         element.delegates = {
           toolbox: (context) => latest.current.delegates.toolbox?.(context) ?? Promise.resolve([]),
@@ -164,6 +192,8 @@ export function ModelDiagram({
         if (cancelled) return
         mounted.current = element
         loaded.current = first
+        // Une liste changée pendant ce premier chargement : donnée maintenant.
+        applyErrors()
         // À l'ouverture seulement : le dessin est centré dans sa zone, à une taille lisible
         // (`fit`, comme « Recentrer »). Gael (12/12/2026) : « quand j'ouvre un modèle archimate,
         // le modèle devrait être au milieu de l'écran, encore plus s'il ne dépasse pas ».
@@ -187,8 +217,23 @@ export function ModelDiagram({
       latest.current.onDetached?.()
     }
     // `hydrated` n'en est volontairement pas : un modèle relu passe par `sync`, sans recréer.
+    // `noUntranslatedMark` est fixé par l'écran (lecteur ou éditeur), il ne change pas.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readOnly])
+
+  // La liste d'erreurs changée (disparus retirés, modèle relu) : redonnée à l'élément en place.
+  const applyErrors = (): void => {
+    const element = mounted.current
+    const key = errorKeys.current.join('\n')
+    if (!element || errorsApplied.current === key) return
+    element.setObjectsInError?.([...errorKeys.current])
+    errorsApplied.current = key
+  }
+  const errorsKey = objectsInError.join('\n')
+  useEffect(() => {
+    applyErrors()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [errorsKey])
 
   // Recharge le dernier modèle voulu dans l'élément en place, sur la vue qu'il affiche. Un
   // seul chargement à la fois ; un modèle arrivé entre-temps est chargé à la suite.

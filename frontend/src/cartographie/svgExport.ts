@@ -105,6 +105,10 @@ export async function renderModelSvg(slug: string, hydrated: Record<string, unkn
   // Hors écran mais mis en page : `getBBox` demande un élément rendu (pas `display: none`).
   element.style.cssText = 'position:fixed;left:-20000px;top:0;width:1200px;height:800px;visibility:hidden'
   element.readOnly = true
+  // Un fichier pour des lecteurs : sans la marque « non traduit », comme les exports d'image
+  // du composant lui-même (ticket 378c7cfb). Ce SVG sérialise le canevas affiché, qui la
+  // porterait sinon.
+  element.noUntranslatedMark = true
   document.body.append(element)
   try {
     await element.loadModel(hydrated)

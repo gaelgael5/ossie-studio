@@ -359,6 +359,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // était ouvert), sinon ceux de l'ouverture ; le refus ne montre plus alors ses codes.
   const vanishedOnSave = vanishedOfError(save.error)
   const vanished = vanishedOnSave.length > 0 ? vanishedOnSave : vanishedOf(hydrated.data)
+  const vanishedErrorKeys = vanished.map((v) => v.cle)
   const saveProblems = vanishedOnSave.length > 0 ? [] : problemsOf(save.error)
   // Le problème traduit (comme sur la page d'une décision), avec l'endroit du fichier ;
   // le code brut seulement s'il n'a pas de libellé.
@@ -528,6 +529,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           left={
             <ModelDiagram
               hydrated={editorModel}
+              // Les disparus du bandeau, en rouge sur le dessin (ticket 838c15e1) ; vide après
+              // leur retrait. La marque « non traduit » reste : on traduit ici (ticket 378c7cfb).
+              objectsInError={vanishedErrorKeys}
               delegates={delegates}
               readOnly={!canWrite}
               related={related}

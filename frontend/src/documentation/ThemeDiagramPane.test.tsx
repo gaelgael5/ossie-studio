@@ -44,6 +44,18 @@ class FakeArchimate extends HTMLElement {
   delegates = {}
   noProperties = false
   toolboxAccordeon = false
+  /** Les listes passées à `setObjectsInError` (urban-archimate 0.15.0), dans l'ordre. */
+  errorCalls: string[][] = []
+  // Comme le composant : la propriété reflète l'attribut `no-untranslated-mark`.
+  get noUntranslatedMark() {
+    return this.hasAttribute('no-untranslated-mark')
+  }
+  set noUntranslatedMark(value: boolean) {
+    this.toggleAttribute('no-untranslated-mark', value)
+  }
+  setObjectsInError(cles: string[]) {
+    this.errorCalls.push([...cles])
+  }
   connectedCallback() {
     mounted.push({ tag: 'archimate', element: this, readOnly: this.readOnly, content: null })
   }
@@ -116,6 +128,19 @@ const DISPARU = { type: 'carto_modele', id: 'vue-disparue', title: '', exists: f
 const CACHE = { type: 'processus', id: 'PRC-SECRET', title: '', exists: null }
 
 const HYDRATED = { id: 'vue-client', elements: ['APP-CRM'], relationships: [], documents: [], vues: [] }
+// Ticket 838c15e1 : un modèle lu avec un élément disparu et une relation aux bouts changés.
+const WITH_VANISHED = {
+  ...HYDRATED,
+  documents: [
+    { chemin: 'a', data: { cle: 'APP-CRM', type: 'application', nom: 'CRM' } },
+    { chemin: 'b', data: { cle: 'APP-STOCK', type: 'application', nom: 'APP-STOCK' } },
+    { chemin: 'c', data: { cle: 'FLX-0101', type: 'flux', nom: 'FLX-0101', source: 'APP-CRM', cible: 'APP-STOCK' } },
+  ],
+  disparus: [
+    { cle: 'APP-STOCK', type: 'application', relation: false, cause: 'absent', dessine: true },
+    { cle: 'FLX-0101', type: 'flux', relation: true, cause: 'bouts', source: 'application/APP-CRM', cible: 'application/APP-LIVRE', dessine: true },
+  ],
+}
 const BPMN = { key: 'PRC-FACTURER', content: '<bpmn:definitions id="PRC-FACTURER"/>', references: [{ cle: 'APP-CRM', nom: 'CRM à jour', type: 'application' }] }
 const DMN = { key: 'DEC-REMISE', content: '<definitions id="DEC-REMISE"/>', references: [{ cle: 'APP-CRM', nom: 'CRM à jour', type: 'application' }] }
 const SEQUENCE = {
@@ -140,6 +165,8 @@ interface Options {
   /** Une lecture qui échoue (500), ou qui reste en attente. */
   failing?: string
   pending?: string
+  /** Le modèle hydraté de « Vue client » (par défaut : `HYDRATED`). */
+  hydrated?: unknown
 }
 
 function Where() {
@@ -165,7 +192,8 @@ function setup(options: Options = {}) {
       else if (path === options.failing) {
         status = 500
         body = { error: 'internal_error', detail: 'panne' }
-      } else if (path in CONTENTS) body = CONTENTS[path]
+      } else if (path === `${CARTO}/modeles/vue-client/hydrate` && options.hydrated) body = options.hydrated
+      else if (path in CONTENTS) body = CONTENTS[path]
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -244,6 +272,24 @@ describe('Documentation — un diagramme d’un thème se lit dans le volet (tic
       mermaid: SEQUENCE.mermaid,
       extend: { items: { client: { reference: { nom: 'Client à jour' } } } },
     })
+  })
+
+  it('un modèle se lit sans la marque « non traduit » (ticket 378c7cfb) ; sans disparu, aucune erreur désignée', async () => {
+    setup()
+    await choose('Vue client')
+    await waitFor(() => expect(live()[0]?.content).toEqual(HYDRATED))
+    const element = live()[0]!.element as FakeArchimate
+    expect(element).toHaveAttribute('no-untranslated-mark')
+    expect(element.errorCalls.every((cles) => cles.length === 0)).toBe(true)
+  })
+
+  it('les disparus et les relations incohérentes sont désignés au composant, en rouge (ticket 838c15e1)', async () => {
+    setup({ hydrated: WITH_VANISHED })
+    await choose('Vue client')
+    await waitFor(() => expect(live()[0]?.content).toBeTruthy())
+    const element = live()[0]!.element as FakeArchimate
+    expect(element.errorCalls).toEqual([['APP-STOCK', 'FLX-0101']])
+    expect(element).toHaveAttribute('no-untranslated-mark')
   })
 
   it('rien ne se modifie : ni indicateur « modifié », ni demande de quitter sans enregistrer', async () => {
