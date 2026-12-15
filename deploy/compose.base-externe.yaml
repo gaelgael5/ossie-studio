@@ -1,0 +1,29 @@
+# Base externe : Ossie utilise un serveur PostgreSQL déjà en place (par exemple un service
+# managé du nuage) au lieu du conteneur `db`. Se pose PAR-DESSUS compose.yaml, jamais seul :
+#
+#   COMPOSE_FILE=compose.yaml:compose.base-externe.yaml    (dans le .env ; install.sh l'écrit)
+#   Komodo : File Paths = compose.yaml, compose.base-externe.yaml
+#
+# compose.yaml n'est pas modifié : une stack qui ne pose pas ce fichier garde sa base intégrée.
+# Mode d'emploi : README, « Base externe ».
+#
+# Limite connue : Compose lit les variables de chaque fichier avant de les fusionner, donc
+# POSTGRES_PASSWORD, exigé par le service `db` de compose.yaml, reste obligatoire même ici,
+# où il ne sert à rien. N'importe quelle valeur convient (install.sh en génère une).
+
+services:
+  # Le conteneur de base ne démarre plus : il ne démarre qu'avec le profil `base-integree`,
+  # que personne n'active. Son volume `dbdata`, s'il existe déjà, est gardé tel quel.
+  db:
+    profiles: [base-integree]
+
+  backend:
+    # Le backend n'attend plus le conteneur `db`. Il applique ses migrations à son démarrage
+    # et n'est déclaré sain (/api/health) que si la base externe répond.
+    depends_on: !reset {}
+    environment:
+      # L'adresse complète de la base, mot de passe compris. Un serveur managé exige en
+      # général une connexion chiffrée : ajouter `?sslmode=require`.
+      #   postgresql://<utilisateur>:<mot de passe>@<serveur>:5432/<base>?sslmode=require
+      # Le compte doit pouvoir créer des tables dans la base (migrations).
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL manquant - adresse de la base externe, postgresql://utilisateur:motdepasse@serveur:5432/base?sslmode=require}

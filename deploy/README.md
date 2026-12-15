@@ -12,7 +12,11 @@ quand l'agent Komodo (Periphery) tourne lui-même dans un conteneur.
 | `db` | `postgres:16` | depuis la stack seulement |
 
 Facultatifs : `litellm` et `litellm-db`, la passerelle LiteLLM, qui ne démarrent que si on
-l'active ([Passerelle LiteLLM](#passerelle-litellm-facultative)).
+l'active ([Passerelle LiteLLM](#passerelle-litellm-facultative)). Le service `db` peut
+être remplacé par un serveur PostgreSQL déjà en place ([Base externe](#base-externe-facultative)).
+
+Deux façons d'installer : le [kit d'installation](#kit-dinstallation) sur une machine qui a
+Docker, ou une [stack Komodo](#stack-komodo).
 
 Le frontend sert l'interface et relaie `/api`, `/auth` et `/mcp` au backend : c'est la
 seule porte d'entrée. Il répond en HTTP ; le HTTPS se fait devant lui, par le relais de
@@ -36,6 +40,71 @@ l'application ; nécessaire à la connexion OIDC), `OSSIE_PORT`, `OSSIE_VERSION`
 
 La passerelle LiteLLM a ses propres variables, obligatoires seulement quand on l'active :
 voir [Activer la passerelle](#activer-la-passerelle).
+
+## Kit d'installation
+
+Chaque release publie une archive `ossie-studio-<version>.tar.gz`, avec son empreinte
+`.sha256`. Elle contient ce dossier, prêt à installer, la version des images figée dedans
+(fichier `VERSION`). Un push sur `main` produit la même archive, en artefact du workflow
+« Images Docker » (`ossie-studio-sha-<commit>`).
+
+Ce qu'il faut sur la machine :
+
+- Linux x86_64 : les images ne sont publiées que pour cette architecture ;
+- Docker, avec Compose 2.24 ou plus récent ;
+- 5 Go libres ;
+- l'accès sortant à `ghcr.io` et `pkg-containers.githubusercontent.com` (les images
+  d'Ossie), et à `registry-1.docker.io` pour la base intégrée (image `postgres:16`).
+
+```bash
+sha256sum -c ossie-studio-1.2.3.tar.gz.sha256
+sudo tar -xzf ossie-studio-1.2.3.tar.gz -C /opt
+sudo /opt/ossie-studio/install.sh
+```
+
+Le script travaille dans le dossier du kit et n'écrit nulle part ailleurs. Il :
+
+1. vérifie Docker, Compose, l'architecture et la place libre ;
+2. crée le fichier `.env` (lisible par root seulement) et y tire au hasard les trois
+   secrets ;
+3. demande le port, l'adresse publique, puis la base : intégrée ou externe ;
+4. télécharge les images, démarre, et attend que `/api/health` réponde.
+
+`sudo` n'est pas nécessaire si l'on est membre du groupe `docker`. Le fichier `.env`
+contient `SECRETS_MASTER_KEY` : il se sauvegarde avec les volumes ([Sauvegarder](#sauvegarder)).
+
+**Sans terminal** (cloud-init, automate), les réponses se donnent par l'environnement :
+`PUBLIC_BASE_URL`, `OSSIE_PORT`, `DATABASE_URL`, `OSSIE_VERSION` (détail :
+`./install.sh --help`). Par exemple :
+
+```bash
+sudo env PUBLIC_BASE_URL=https://ossie.example.org /opt/ossie-studio/install.sh
+```
+
+**Relancé**, le script garde `.env` : les secrets ne changent pas, et aucune question déjà
+répondue n'est reposée. C'est aussi la **mise à jour** : décompresser l'archive plus récente
+au même endroit (elle remplace les fichiers du kit, pas `.env`), puis relancer
+`install.sh`. Le backend applique les migrations à son démarrage.
+
+Ensuite, depuis le dossier du kit, `docker compose` s'emploie sans option (`ps`, `logs`,
+`down`) : `.env` lui donne les fichiers et le nom du projet.
+
+**Réglages propres à la machine** (proxy d'entreprise, autorité de certification
+interne…) : les écrire dans un `compose.override.yaml` à côté de `compose.yaml`. Le script
+le prend en compte, et une mise à jour ne le touche pas. Par exemple :
+
+```yaml
+services:
+  backend:
+    environment:
+      HTTPS_PROXY: http://proxy.example.org:3128
+      NO_PROXY: localhost,127.0.0.1,db,backend,frontend,litellm
+```
+
+Toutes les sorties d'Ossie ne suivent pas ce proxy : les appels aux modèles le suivent,
+mais pas les serveurs MCP ajoutés, les contrats lus par adresse, ni les imports d'API, qui
+refusent aussi les adresses privées. Le téléchargement des images, lui, passe par le
+réglage proxy du démon Docker.
 
 ## Stack Komodo
 
@@ -117,13 +186,58 @@ sain (`/api/health`) que si le schéma est à jour et les volumes inscriptibles.
 
 Avec `SECRETS_MASTER_KEY`, sans laquelle la sauvegarde de la base ne suffit pas.
 
+Avec une [base externe](#base-externe-facultative), le volume `dbdata` n'existe pas : la
+sauvegarde de la base relève de son serveur.
+
 ## Sans Komodo
+
+Le plus simple est le [kit d'installation](#kit-dinstallation). À la main, depuis ce
+dossier :
 
 ```bash
 cp stack.env.example .env   # puis renseigner les valeurs
 docker compose up -d
 docker compose ps           # backend « healthy » : l'application répond sur OSSIE_PORT
 ```
+
+## Base externe (facultative)
+
+Par défaut, la base vit dans la stack : service `db`, volume `dbdata`. Elle peut être
+remplacée par un serveur PostgreSQL déjà en place, par exemple un service managé d'un
+fournisseur de cloud. Il faut une base vide et un utilisateur qui peut y créer des
+tables : le backend crée et met à jour son schéma à son démarrage. Aucune extension n'est
+requise ; la base intégrée est en version 16.
+
+L'adresse de la base se donne dans `DATABASE_URL` :
+
+```
+postgresql://utilisateur:motdepasse@serveur:5432/base?sslmode=require
+```
+
+`sslmode=require` impose le chiffrement de la connexion ; un service managé l'exige en
+général. Dans le mot de passe, les caractères `@ : / ? # % '` s'écrivent encodés (`%40`,
+`%3A`, `%2F`, `%3F`, `%23`, `%25`, `%27`).
+
+Le fichier `compose.base-externe.yaml`, ajouté à `compose.yaml`, retire le service `db` et
+donne `DATABASE_URL` au backend. `compose.yaml` ne change pas : les installations
+existantes gardent leur base intégrée.
+
+| Installation | Comment |
+|---|---|
+| Kit | répondre `2` à la question de la base, ou donner `DATABASE_URL` à `install.sh` |
+| Komodo | File Paths : `compose.yaml` puis `compose.base-externe.yaml` ; `DATABASE_URL` dans Environment, en variable secrète |
+| À la main | dans `.env` : `COMPOSE_FILE=compose.yaml:compose.base-externe.yaml` et `DATABASE_URL=…` |
+
+Dans la définition TOML de la stack : `file_paths = ["compose.yaml",
+"compose.base-externe.yaml"]`.
+
+Deux limites :
+
+- `POSTGRES_PASSWORD` reste exigé par `compose.yaml`, même sans base intégrée. N'importe
+  quelle valeur convient ; le kit en tire une.
+- Changer de base ne recopie pas les données. Pour passer de la base intégrée à une base
+  externe : `pg_dump` de l'ancienne, restauration dans la nouvelle, puis changement de
+  mode. Le volume `dbdata` est gardé.
 
 ## Passerelle LiteLLM (facultative)
 

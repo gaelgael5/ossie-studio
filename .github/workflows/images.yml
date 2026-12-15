@@ -8,7 +8,9 @@
 #   `latest`, et sur GHCR en `1.2.3` et `1.2` (GHCR `latest` reste la tête de main) ;
 # - pull request vers main : construites sans être publiées (une image cassée se
 #   voit avant la fusion ; une PR ne publie jamais) ;
-# - lancement manuel possible (onglet Actions) : se comporte comme un push.
+# - lancement manuel possible (onglet Actions) : se comporte comme un push ;
+# - kit d'installation (job `kit`) : joint à chaque release, et gardé comme artefact du
+#   workflow sur main.
 #
 # GHCR : GITHUB_TOKEN du dépôt, rien à créer.
 # Docker Hub : secrets DOCKERHUB_USERNAME et DOCKERHUB_TOKEN (jeton d'accès Docker
@@ -137,6 +139,51 @@ jobs:
           # Cache des couches par image : sans lui, chaque livraison refait npm ci / uv sync.
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+
+  # Kit d'installation (deploy/README.md, « Kit d'installation ») : l'archive qui installe
+  # Ossie sur une machine avec Docker, la version des images figée dedans. Construit une fois
+  # les deux images publiées, pour qu'il ne désigne jamais une image absente. Release : joint
+  # à la release (version 1.2.3). Main : gardé comme artefact du workflow (version
+  # sha-<commit court>, le tag GHCR de ce commit), pour l'essayer avant une release.
+  kit:
+    name: Kit d'installation
+    needs: image
+    if: github.event_name == 'release' || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version des images
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = "release" ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="sha-${GITHUB_SHA::7}"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Construire l'archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/construire-kit.sh "$VERSION" dist
+
+      - name: Joindre à la release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Garder comme artefact
+        if: github.event_name != 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ossie-studio-${{ steps.version.outputs.version }}
+          path: dist/
 
   # Redéploie la stack Komodo une fois les deux images publiées depuis main (voir l'en-tête).
   # `needs: image` attend les deux images : si l'une échoue, rien n'est redéployé.
