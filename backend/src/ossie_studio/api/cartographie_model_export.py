@@ -13,7 +13,7 @@ from fastapi import APIRouter
 from ossie_studio.api.cartographie_models import _read_with_space
 from ossie_studio.api.common import CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
-from ossie_studio.cartographie import export_theme
+from ossie_studio.cartographie import export_theme, model_cultures
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.diagram import Diagram, read_diagram
 from ossie_studio.cartographie.errors import CartographieError
@@ -77,6 +77,8 @@ def build_export(
     objet, ticket 3109d5f0) : un seul chemin vers les générateurs."""
     by_path = {path: obj for path, obj in space.objects.values()}
     objects = {by_path[d].key: by_path[d] for d in diagram.documents if d in by_path}
+    # La culture affichée du modèle (ticket cde9907e) : l'export montre ses libellés.
+    objects = model_cultures.shown_objects(diagram, objects)
     archimate_of = {s: t.archimate for s, t in space.types.items()}
     if fmt == FORMAT_MERMAID:
         # Le type nommé par l'espace et les couleurs réglées (Gael, 08/12/2026).

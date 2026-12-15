@@ -14,6 +14,8 @@ import { lockHint } from './ObjectLock'
 import { cartoObjectPath } from './ObjectsTab'
 import { linkedProperties, useLinkChoices } from './ReferentielFields'
 import { DisplayIcons } from '../propertyGrid/display'
+import { ObjectCultureLabels, ShownCultureSheet } from './ModelCultures'
+import type { CultureControls } from './ModelCultures'
 
 // L'inspecteur du diagramme d'un modèle (epic « Property grid », ticket 5468fbed) : à
 // droite du diagramme, l'objet de cartographie de l'élément ou de la relation
@@ -122,6 +124,7 @@ export function ModelInspector({
   generic,
   onAttach,
   onAssociate,
+  cultures,
 }: {
   spaceId: string
   branchId: string
@@ -141,6 +144,8 @@ export function ModelInspector({
   onAttach?: (nodeId: string) => void
   /** « Associer à une relation » d'un lien dessiné (identifiant de la connexion dans la vue). */
   onAssociate?: (connectionId: string) => void
+  /** Les cultures du modèle (ticket cde9907e) ; absentes : pas de culture à montrer. */
+  cultures?: CultureControls
 }) {
   const { t } = useTranslation()
   const can = useKindRights(spaceId)
@@ -158,22 +163,35 @@ export function ModelInspector({
     )
   }
   const object = selection?.cle && (selection.kind === 'node' || selection.kind === 'connection')
-  if (!object) return <ModelSummary model={model} />
-  if (!objectRef) return <p className="empty-note">{t('pgInspNewRelation', { key: selection.cle })}</p>
+  if (!object) return <ModelSummary model={model} cultures={cultures} />
+  // Les libellés par culture sont ceux du modèle, pas de l'objet : ils suivent le droit de
+  // modifier le modèle, même sur un objet verrouillé ou une relation pas encore écrite.
+  const labels = cultures && selection.cle ? <ObjectCultureLabels key={selection.cle} objectKey={selection.cle} controls={cultures} /> : null
+  if (!objectRef) {
+    return (
+      <>
+        <p className="empty-note">{t('pgInspNewRelation', { key: selection.cle })}</p>
+        {labels}
+      </>
+    )
+  }
   return (
-    <ObjectInspector
-      key={objectRef}
-      spaceId={spaceId}
-      branchId={branchId}
-      objectRef={objectRef}
-      edit={edits.get(objectRef)}
-      // Droit « modifier » sur le type de l'objet ou de la relation (ticket e33f145d) : sans
-      // lui, l'inspecteur reste en lecture (le serveur refuserait l'enregistrement).
-      readOnly={readOnly || !can(cartoKind(objectRef.split('/')[0], selection.kind === 'connection'), UPDATE)}
-      refusal={refusal?.key === objectRef ? refusal : null}
-      onEdit={(edit) => onEdit(objectRef, edit)}
-      onInvalid={(invalid) => onInvalid(objectRef, invalid)}
-    />
+    <>
+      <ObjectInspector
+        key={objectRef}
+        spaceId={spaceId}
+        branchId={branchId}
+        objectRef={objectRef}
+        edit={edits.get(objectRef)}
+        // Droit « modifier » sur le type de l'objet ou de la relation (ticket e33f145d) : sans
+        // lui, l'inspecteur reste en lecture (le serveur refuserait l'enregistrement).
+        readOnly={readOnly || !can(cartoKind(objectRef.split('/')[0], selection.kind === 'connection'), UPDATE)}
+        refusal={refusal?.key === objectRef ? refusal : null}
+        onEdit={(edit) => onEdit(objectRef, edit)}
+        onInvalid={(invalid) => onInvalid(objectRef, invalid)}
+      />
+      {labels}
+    </>
   )
 }
 
@@ -240,7 +258,13 @@ function GenericInspector({ generic, readOnly, onAction }: { generic: GenericSel
   )
 }
 
-function ModelSummary({ model }: { model: { name: string; elements: number; relationships: number } }) {
+function ModelSummary({
+  model,
+  cultures,
+}: {
+  model: { name: string; elements: number; relationships: number }
+  cultures?: CultureControls
+}) {
   const { t } = useTranslation()
   // Le nom en ligne de la grille, pas en titre : le titre de la page le porte déjà.
   const schema: Schema = {
@@ -262,6 +286,7 @@ function ModelSummary({ model }: { model: { name: string; elements: number; rela
         label={t('pgInspModel', { name: model.name })}
         onChange={() => undefined}
       />
+      {cultures ? <ShownCultureSheet controls={cultures} /> : null}
     </section>
   )
 }
