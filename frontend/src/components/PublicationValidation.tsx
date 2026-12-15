@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { PublicationFile, PublicationFilter, PublicationProblem, PublicationState } from '../apiClient'
+import { contratFilePage } from '../contrats/paths'
 import { definitionFilePage } from '../definitions/paths'
 import { documentationDocPath, documentationFilePage } from '../documentation/paths'
 import { themeDocumentPath, themeFilePage, themePath } from '../themes/paths'
@@ -223,11 +224,16 @@ function FileRow({ file }: { file: PublicationFile }) {
   // Une définition n'est pas un type de document du registre : sa fiche se lit dans son chemin.
   // Un fichier de l'espace Documentation que l'index n'a pas encore rattaché à son document aussi ;
   // un fichier qui n'est pas d'un thème, sous `themes/<slug>/`, mène à l'écran de ce thème.
+  // Un fichier de contrat aussi (bug 52d18d33, Gael 15/12/2026 : « ajoute un bouton pour
+  // aller directement dans l'objet contrat ») : c'est sur sa page qu'on migre ou retire
+  // une version, d'où le libellé qui dit le contrat plutôt qu'un document.
+  const contract = contratFilePage(file.path)
   const to =
     documentPath(file.document_type, file.identity) ??
     definitionFilePage(file.path) ??
     documentationFilePage(file.path) ??
-    themeFilePage(file.path)
+    themeFilePage(file.path) ??
+    contract
   const typePage = cartoTypePath(file)
   return (
     <Fragment>
@@ -283,7 +289,7 @@ function FileRow({ file }: { file: PublicationFile }) {
                   {to ? (
                     <>
                       {' · '}
-                      <Link to={to}>{t('pubOpenDocument')}</Link>
+                      <Link to={to}>{t(to === contract ? 'pubOpenContract' : 'pubOpenDocument')}</Link>
                     </>
                   ) : null}
                   {typePage && p.rule === 'carto' ? (

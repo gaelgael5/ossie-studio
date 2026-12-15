@@ -1147,6 +1147,7 @@ export const fr = {
     pubStatus_deleted: 'supprimé',
     pubShowProblems: 'Détail des problèmes de {{path}}',
     pubAlreadyPublished: 'déjà en erreur dans la version publiée',
+    pubOpenContract: 'Ouvrir le contrat',
     pubOpenDocument: 'Ouvrir le document',
     pubOpenType: 'Voir le type et ses relations permises',
     pubSeeDetail: 'voir le détail sur la page de publication',

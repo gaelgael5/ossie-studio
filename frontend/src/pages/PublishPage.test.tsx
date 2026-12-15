@@ -833,6 +833,37 @@ describe('PublishPage', () => {
     await waitFor(() => expect(calls.some((c) => c.path.includes('/validation/state?filter=errors'))).toBe(true))
   })
 
+  it('ligne d’un contrat en erreur : « Ouvrir le contrat » mène à la page du contrat (bug 52d18d33)', async () => {
+    // L'index ne rattache pas le manifeste d'un contrat à un type de document : la page
+    // du contrat se lit dans le chemin, la clé y étant en minuscules.
+    const contract = {
+      path: 'contrats/librairie.ctr-livres.contrat.yaml',
+      document_type: null,
+      identity: null,
+      name: null,
+      draft: 'modified',
+      status: 'error',
+      detected: false,
+      problems: [
+        {
+          level: 'error',
+          rule: 'contract_sources',
+          message_code: 'contract_version_source_missing',
+          args: { contract: 'CTR-LIVRES', version: 'v1', source: 'catalogue' },
+          blocking: true,
+          published: false,
+        },
+      ],
+    }
+    mockApi({ ok: false, reasons: ['validation_errors'], conflicts: [] }, { state: { ...STATE, files: [contract], total: 1 } })
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByRole('link', { name: contract.path })).toHaveAttribute('href', '/contrats/CTR-LIVRES')
+    await user.click(screen.getByRole('button', { name: `Détail des problèmes de ${contract.path}` }))
+    expect(screen.getByRole('link', { name: 'Ouvrir le contrat' })).toHaveAttribute('href', '/contrats/CTR-LIVRES')
+    expect(screen.queryByRole('link', { name: 'Ouvrir le document' })).not.toBeInTheDocument()
+  })
+
   it('raw resté dans le dépôt : l’avis « Retirer sources/*/raw/ du dépôt » (ticket 1e5b3664)', async () => {
     mockApi({ ok: true, reasons: [], conflicts: [] }, { leftover: { files: 3, sources: [{ source: 's', files: 3 }] } })
     renderPage()

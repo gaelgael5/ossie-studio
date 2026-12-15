@@ -72,6 +72,30 @@ def test_source_absente_erreur_par_version_et_document(tmp_path: Path) -> None:
     assert findings[0].args == {"contract": "CTR-A", "version": "v2", "source": "depot"}
 
 
+_WRITTEN = (
+    "domaine: Ventes\ncle: CTR-B\nnom: B\nformat: fichiers\nversions:\n"
+    "- version: v1\n  contenu: fichiers/v1.yaml\n"
+)
+
+
+def test_version_ecrite_sans_source_aucun_constat(tmp_path: Path) -> None:
+    """Bug 52d18d33 : une version écrite dans Ossie n'a pas de source ; elle n'est jamais
+    « une source qui n'existe plus ». La version marquée depuis raw du contrat voisin,
+    dont la source manque, bloque toujours ; en attente de publication, elle avertit."""
+    root = _root(tmp_path)
+    (root / "contrats/ventes.ctr-b.contrat.yaml").write_text(_WRITTEN, encoding="utf-8")
+    assert _codes(root) == []
+    shutil.rmtree(root / "sources/depot")
+    assert [(f.args.get("contract"), f.message_code) for f in ContractSourceRule().check(root)] == [
+        ("CTR-A", "contract_version_source_missing"),
+        ("CTR-A", "contract_document_source_missing"),
+    ]
+    with raw_scope(RawContracts(pending=frozenset({"depot"}))):
+        assert {(f.level, f.message_code) for f in ContractSourceRule().check(root)} == {
+            ("warning", "source_pending_publication")
+        }
+
+
 def test_raw_disparu_source_presente_pas_bloquant(tmp_path: Path) -> None:
     """Objet absent de la base, source présente : la règle ne bloque pas (l'espace
     Contrats le signale seul)."""

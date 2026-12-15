@@ -1145,6 +1145,7 @@ export const en = {
     pubStatus_deleted: 'deleted',
     pubShowProblems: 'Problems of {{path}}',
     pubAlreadyPublished: 'already in error in the published version',
+    pubOpenContract: 'Open the contract',
     pubOpenDocument: 'Open the document',
     pubOpenType: 'See the type and its allowed relations',
     pubSeeDetail: 'see the details on the publication page',
