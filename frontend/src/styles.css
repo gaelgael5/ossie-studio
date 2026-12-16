@@ -773,6 +773,9 @@ input[type='radio'] {
   color: var(--muted);
   border: 1px dashed var(--border-strong);
 }
+/* Texte blanc : un badge a donc toujours un fond, neutre par défaut (celui de `.badge-muted`).
+   Sans lui, un badge sans variante (vue d'une version de contrat, format, clé…) s'affichait
+   en blanc sur blanc. Les variantes et un fond donné par l'écran le remplacent. */
 .badge {
   display: inline-flex;
   align-items: center;
@@ -782,6 +785,7 @@ input[type='radio'] {
   font-size: 0.8rem;
   font-weight: 700;
   color: #fff;
+  background: var(--muted);
 }
 .badge-warn {
   /* Même teinte que le texte d'avertissement : blanc lisible dessus (AA). */
@@ -3607,8 +3611,8 @@ td.cell-error {
   cursor: pointer;
   font: inherit;
 }
-/* Lien complet : `.badge` seul n'a pas de fond, le texte blanc disparaissait sur
-   le fond du bouton (relevé sur l'écran du domaine, ticket 80bb56af). */
+/* Lien complet : marqué de la couleur principale, pas du fond neutre de `.badge`
+   (relevé sur l'écran du domaine, ticket 80bb56af). */
 .badge-ok {
   background: var(--primary);
   color: var(--primary-fg);
