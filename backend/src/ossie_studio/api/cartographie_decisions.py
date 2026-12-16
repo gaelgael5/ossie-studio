@@ -51,7 +51,7 @@ from ossie_studio.cartographie.decision_tools import (
     decision_toolbox,
     dmn_type_styles,
 )
-from ossie_studio.cartographie.domains import with_domains
+from ossie_studio.cartographie.domains import unplace, with_domains
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR, split_ref
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
@@ -569,6 +569,7 @@ async def delete_decision_route(
 
     def remove(root: Path) -> None:
         delete_decision(root, key)
+        unplace(root, DECISION_REF, key)
 
     try:
         _none, revision = await target.write(f"supprime la décision {key}", remove)

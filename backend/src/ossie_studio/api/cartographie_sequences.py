@@ -34,7 +34,7 @@ from ossie_studio.api.list_index import ListIndex
 from ossie_studio.authz.diagram_types import SEQUENCE
 from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, diagram_kind
 from ossie_studio.cartographie.catalog import catalog
-from ossie_studio.cartographie.domains import with_domains
+from ossie_studio.cartographie.domains import unplace, with_domains
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR
 from ossie_studio.cartographie.sequence import (
@@ -645,6 +645,7 @@ async def delete_sequence_route(
 
     def remove(root: Path) -> None:
         delete_sequence(root, key)
+        unplace(root, SEQUENCE_REF, key)
 
     try:
         _none, revision = await target.write(f"supprime la séquence {key}", remove)

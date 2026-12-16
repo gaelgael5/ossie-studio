@@ -76,7 +76,7 @@ export function SequencesTab({
     mutationFn: (key: string) => api.deleteCartoSequence(spaceId, branchId, key),
     onSuccess: async () => {
       await Promise.all(
-        ['carto-sequences', 'carto-object', 'draft', 'draftChanges'].map((k) =>
+        ['carto-sequences', 'carto-domains', 'carto-object', 'draft', 'draftChanges'].map((k) =>
           queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       )
@@ -128,6 +128,7 @@ export function SequencesTab({
         />
       ) : null}
       <DomainGroups
+        memberType="sequence"
         spaceId={spaceId}
         branchId={branchId}
         tabPath={SEQUENCES_TAB_PATH}

@@ -26,7 +26,7 @@ from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
 from ossie_studio.authz.diagram_types import BPMN
 from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, diagram_kind
-from ossie_studio.cartographie.domains import with_domains
+from ossie_studio.cartographie.domains import unplace, with_domains
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR, split_ref
 from ossie_studio.cartographie.process import (
@@ -613,6 +613,7 @@ async def delete_process_route(
 
     def remove(root: Path) -> None:
         delete_process(root, key)
+        unplace(root, PROCESS_REF, key)
 
     try:
         _none, revision = await target.write(f"supprime le processus {key}", remove)

@@ -342,6 +342,34 @@ def delete_domain(root: Path, slug: str) -> None:
     (root / domain_path(slug)).unlink()
 
 
+def _same(member: Reference, reference: Reference) -> bool:
+    """Les deux références désignent le même élément. La casse ne compte pas : la clé d'une
+    séquence, d'un processus ou d'une décision est en majuscules et son fichier en minuscules
+    (`sequence_path`), `reference_exists` les confond donc ; un modèle a un slug déjà en
+    minuscules. Comparer à l'octet laisserait dans le domaine un membre écrit dans l'autre
+    casse."""
+    return member.type == reference.type and member.id.lower() == reference.id.lower()
+
+
+def unplace(root: Path, kind: str, ident: str) -> None:
+    """Retire l'élément de chaque domaine qui le range. Appelé par la suppression de
+    l'élément, dans la même écriture du brouillon (un seul commit) : supprimer un élément ne
+    laisse pas de membre introuvable derrière lui.
+
+    Ne lève jamais pour un fichier de domaine : un fichier illisible (écrit à la main) est
+    laissé tel quel, il est déjà signalé comme problème et ne doit pas empêcher de supprimer
+    l'élément. Seuls les fichiers qui contenaient l'élément sont réécrits."""
+    reference = Reference(kind, ident)
+    for file in _files(root):
+        try:
+            domain = parse_domain(file.stem, file.read_text(encoding="utf-8"))[0]
+        except (DomainError, OSError, UnicodeDecodeError):
+            continue
+        kept = tuple(m for m in domain.members if not _same(m, reference))
+        if len(kept) != len(domain.members):
+            _write(root, replace(domain, members=_ordered(kept)))
+
+
 def place(root: Path, reference: Reference, slug: str | None) -> None:
     """Range l'élément dans le domaine `slug` et le retire de tous les autres, en une seule
     écriture (un seul domaine par élément, décision de Gael du 13/12/2026) ; `None` le sort
@@ -361,11 +389,12 @@ def place(root: Path, reference: Reference, slug: str | None) -> None:
         except (DomainError, OSError, UnicodeDecodeError):
             # Un fichier illisible n'est pas réécrit : on ne réécrit pas ce qu'on n'a pas lu.
             continue
-        if reference in other.members:
+        if any(_same(m, reference) for m in other.members):
             _write(
-                root, replace(other, members=_ordered(m for m in other.members if m != reference))
+                root,
+                replace(other, members=_ordered(m for m in other.members if not _same(m, reference))),
             )
-    if slug is not None and reference not in target.members:
+    if slug is not None and not any(_same(m, reference) for m in target.members):
         _write(root, replace(target, members=_ordered([*target.members, reference])))
 
 

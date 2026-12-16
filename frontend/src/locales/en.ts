@@ -4787,6 +4787,13 @@ export const en = {
     cartoDomainDeleteYes: 'Delete the domain',
     cartoDomainDeleting: 'Deleting…',
     cartoDomainEmpty: 'Nothing from this tab is in this domain.',
+    cartoDomainMemberGone:
+      'The domain “{{domain}}” contains {{kind}} {{id}}, which does not exist in this view: it may have been deleted, or exist only in another branch or draft.',
+    cartoDomainMemberRemove: 'Remove from domain',
+    cartoDomainKind_carto_modele: 'the model',
+    cartoDomainKind_sequence: 'the sequence',
+    cartoDomainKind_processus: 'the process',
+    cartoDomainKind_decision: 'the decision',
     cartoDomainMissing: 'This domain does not exist (any more).',
     cartoDomainCreateIn: 'It will be put in the “{{domain}}” domain.',
     cartoDomainPlaceAfterCreateFailed: '“{{title}}” is created, but could not be put in “{{domain}}”: {{reason}}',

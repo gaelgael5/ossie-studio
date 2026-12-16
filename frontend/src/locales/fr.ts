@@ -4797,6 +4797,13 @@ export const fr = {
     cartoDomainDeleteYes: 'Supprimer le domaine',
     cartoDomainDeleting: 'Suppression…',
     cartoDomainEmpty: 'Rien de cet onglet n’est rangé dans ce domaine.',
+    cartoDomainMemberGone:
+      'Le domaine « {{domain}} » contient {{kind}} {{id}}, qui n’existe pas dans cette vue : elle a pu être supprimée, ou n’exister que dans une autre branche ou un autre brouillon.',
+    cartoDomainMemberRemove: 'Retirer du domaine',
+    cartoDomainKind_carto_modele: 'le modèle',
+    cartoDomainKind_sequence: 'la séquence',
+    cartoDomainKind_processus: 'le processus',
+    cartoDomainKind_decision: 'la décision',
     cartoDomainMissing: 'Ce domaine n’existe pas (ou plus).',
     cartoDomainCreateIn: 'Il sera rangé dans le domaine « {{domain}} ».',
     cartoDomainPlaceAfterCreateFailed: '« {{title}} » est créé, mais n’a pas pu être rangé dans « {{domain}} » : {{reason}}',
