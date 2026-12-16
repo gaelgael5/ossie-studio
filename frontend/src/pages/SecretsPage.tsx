@@ -5,6 +5,7 @@ import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
 import type { SecretRow as SecretData } from '../apiClient'
 import { errorMessages } from '../errors'
+import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
@@ -70,6 +71,9 @@ function SecretRow({
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
+  // « Mes secrets » est ouvert à tous (routes sans capacité) ; l'écran de l'application,
+  // lui, écrit avec `secrets:write`.
+  const canWrite = useGlobalCan()('secrets:write') || scope === 'mine'
   const source = SOURCES[scope]
   const labels = pairLabels(t, secret.category)
   const [label, setLabel] = useState(secret.label)
@@ -114,6 +118,7 @@ function SecretRow({
         <code>{secret.slug}</code>
       </td>
       <td>
+        {canWrite ? (
         <div className="field-inline">
           <input
             className="input"
@@ -130,6 +135,9 @@ function SecretRow({
             {t('renameSecret')}
           </button>
         </div>
+        ) : (
+          secret.label
+        )}
       </td>
       <td>{categoryName}</td>
       {scope === 'admin' ? (
@@ -140,7 +148,7 @@ function SecretRow({
               <input
                 type="checkbox"
                 checked={secret.shared}
-                disabled={share.isPending}
+                disabled={share.isPending || !canWrite}
                 onChange={(e) => share.mutate(e.target.checked)}
               />
               {t('secretSharedWithAll')}
@@ -179,6 +187,8 @@ function SecretRow({
         </>
       ) : null}
       <td>
+        {canWrite ? (
+        <>
         {/* Un champ et ses boutons : alignés sur le champ, comme la colonne du libellé. */}
         <div className="field-inline">
           {pair ? (
@@ -230,6 +240,8 @@ function SecretRow({
             </span>
           </div>
         ) : null}
+        </>
+        ) : null}
       </td>
     </tr>
   )
@@ -249,6 +261,7 @@ function SecretsScreen({ scope }: { scope: Scope }) {
   const { t } = useTranslation()
   const source = SOURCES[scope]
   const mine = scope === 'mine'
+  const canWrite = useGlobalCan()('secrets:write') || mine
   const queryClient = useQueryClient()
   const [messages, setMessages] = useState<string[]>([])
   const [creating, setCreating] = useState(false)
@@ -307,13 +320,15 @@ function SecretsScreen({ scope }: { scope: Scope }) {
         title={t(mine ? 'mySecretsTitle' : 'secretsTitle')}
         subtitle={t(mine ? 'mySecretsIntro' : 'secretsIntro')}
         actions={
-          <CreateButton open={creating} onOpen={openCreate}>
-            {t('newSecretButton')}
-          </CreateButton>
+          canWrite ? (
+            <CreateButton open={creating} onOpen={openCreate}>
+              {t('newSecretButton')}
+            </CreateButton>
+          ) : undefined
         }
       />
       <ErrorList messages={messages} />
-      {creating ? (
+      {creating && canWrite ? (
         <div className="page-section">
           <CreatePanel title={t('addSecret')} onCancel={closeCreate}>
             <form

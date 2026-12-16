@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n'
 import { TeamsPage } from './TeamsPage'
+import { stubSessionFetch } from '../sessionStub'
 
 const ADMIN = { id: 'p-admin', name: 'Administrateur', is_admin: true, capabilities: [], kind_rights: {} }
 
@@ -16,7 +17,7 @@ const TEAMS = {
 }
 
 function mockApi() {
-  vi.stubGlobal(
+  stubSessionFetch(
     'fetch',
     vi.fn((path: string) => {
       const body = path === '/api/teams' ? TEAMS : { profiles: [], catalog: [] }
@@ -41,7 +42,7 @@ describe('TeamsPage', () => {
         { id: 't2', name: 'Équipe à la main', label: 'Équipe à la main', slug: 'manuelle', origin: 'manual', profile_id: null },
       ],
     }
-    vi.stubGlobal(
+    stubSessionFetch(
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         calls.push({ method: init?.method ?? 'GET', path, body: init?.body as string | undefined })
@@ -87,7 +88,7 @@ describe('TeamsPage', () => {
 
   it('profil Administrateur refusé à une équipe d’inscription : le refus du serveur s’affiche (ticket ffdb14e7)', async () => {
     await i18n.changeLanguage('fr')
-    vi.stubGlobal(
+    stubSessionFetch(
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         let reply: { status: number; body: unknown } = { status: 200, body: { profiles: [ADMIN], catalog: [] } }

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { OwnerBadge, ShareButton, canManage } from '../components/ConnectionOwnership'
+import { useGlobalCan } from '../hooks'
 import { api } from '../apiClient'
 import type { DbConnectionItem, DbEngineSpec } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -266,6 +267,9 @@ function DbEnginePopup({
 export function DatabasesSection() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
+  // Écrire une connexion exige `connections:write` (toutes les routes) ET, côté serveur, d'en être
+  // le propriétaire (`can_manage`) : l'écran montre les gestes seulement quand les deux sont vrais.
+  const canWrite = useGlobalCan()('connections:write')
   const [messages, setMessages] = useState<string[]>([])
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuSearch, setMenuSearch] = useState('')
@@ -347,6 +351,7 @@ export function DatabasesSection() {
     <section className="page-section" ref={sectionRef}>
       <div className="section-head">
         <h2 className="section-title">{t('databasesList')}</h2>
+        {canWrite ? (
         <div className="menu-anchor">
           <button
             type="button"
@@ -389,6 +394,7 @@ export function DatabasesSection() {
             </div>
           ) : null}
         </div>
+        ) : null}
       </div>
       <ErrorList messages={messages} />
       {sfConnected ? (
@@ -478,6 +484,7 @@ export function DatabasesSection() {
                   <td>{formatDate(c.last_checked_at)}</td>
                   <td>
                     {canManage(c) ? (
+                    canWrite ? (
                     <div className="actions">
                       <BusyButton
                         type="button"
@@ -548,6 +555,7 @@ export function DatabasesSection() {
                         </button>
                       )}
                     </div>
+                    ) : null
                     ) : (
                       <span className="muted small">{t('connectionNotMine')}</span>
                     )}

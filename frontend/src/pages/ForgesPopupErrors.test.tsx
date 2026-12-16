@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ForgesPage } from './ForgesPage'
+import { stubSessionFetch } from '../sessionStub'
 
 // Ticket 5f349b17 (Gael : « à la clôture il n'efface pas les derniers messages
 // d'erreur ») puis ticket fd8223ac : les erreurs d'une popup s'affichent dans la popup,
@@ -26,7 +27,7 @@ const ENGINE = {
 function setup() {
   let attempts = 0
   let dbAttempts = 0
-  vi.stubGlobal(
+  stubSessionFetch(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api, type AgentProfileItem, type PrimitiveSpec } from '../apiClient'
 import { errorMessages } from '../errors'
+import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
@@ -86,9 +87,11 @@ function ProfileRow({
   onDuplicate,
   onDelete,
   deleting,
+  canWrite,
 }: {
   profile: AgentProfileItem
   open: boolean
+  canWrite: boolean
   onOpen: () => void
   onDuplicate: () => void
   onDelete: () => void
@@ -126,16 +129,18 @@ function ProfileRow({
       </td>
       <td onClick={(e) => e.stopPropagation()}>
         <div className="actions">
-          <button type="button" className="btn btn-sm" onClick={onDuplicate}>
-            {t('agentProfilesDuplicate')}
-          </button>
-          {!profile.is_builtin && !confirming ? (
+          {canWrite ? (
+            <button type="button" className="btn btn-sm" onClick={onDuplicate}>
+              {t('agentProfilesDuplicate')}
+            </button>
+          ) : null}
+          {canWrite && !profile.is_builtin && !confirming ? (
             <button type="button" className="btn btn-sm btn-danger" onClick={() => setConfirming(true)}>
               {t('agentProfilesDelete')}
             </button>
           ) : null}
         </div>
-        {confirming ? (
+        {canWrite && confirming ? (
           <div className="stack stack-tight" role="alert">
             <span>{t('agentProfilesDeleteConfirm', { name: profile.name })}</span>
             <span className="actions">
@@ -166,15 +171,20 @@ function BuiltinPanel({
   profile,
   onClose,
   onDuplicate,
+  canWrite,
 }: {
   profile: AgentProfileItem
   onClose: () => void
   onDuplicate: () => void
+  canWrite: boolean
 }) {
   const { t } = useTranslation()
   return (
-    <CreatePanel title={t('agentProfilesBuiltinTitle', { name: profile.name })} onCancel={onClose}>
-      <p className="info-note">{t('agentProfilesBuiltinReadOnly')}</p>
+    <CreatePanel
+      title={t(profile.is_builtin ? 'agentProfilesBuiltinTitle' : 'agentProfilesViewTitle', { name: profile.name })}
+      onCancel={onClose}
+    >
+      {profile.is_builtin ? <p className="info-note">{t('agentProfilesBuiltinReadOnly')}</p> : null}
       {profile.description ? <p>{profile.description}</p> : null}
       {profile.all_read ? <p className="small muted">{t('agentProfilesAllRead')}</p> : null}
       <span className="field-label">{t('agentProfilesPrimitives')}</span>
@@ -183,11 +193,13 @@ function BuiltinPanel({
           <li key={id}>{t(`mcpPrim.${id}`)}</li>
         ))}
       </ul>
-      <div className="actions">
-        <button type="button" className="btn btn-primary" onClick={onDuplicate}>
-          {t('agentProfilesDuplicate')}
-        </button>
-      </div>
+      {canWrite ? (
+        <div className="actions">
+          <button type="button" className="btn btn-primary" onClick={onDuplicate}>
+            {t('agentProfilesDuplicate')}
+          </button>
+        </div>
+      ) : null}
     </CreatePanel>
   )
 }
@@ -195,6 +207,9 @@ function BuiltinPanel({
 export function AgentProfilesPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  // Créer, modifier, dupliquer, supprimer : `agent_profiles:write`. En lecture seule, une ligne
+  // ouvre la fiche du profil sans formulaire (comme le profil livré).
+  const canWrite = useGlobalCan()('agent_profiles:write')
   const [messages, setMessages] = useState<string[]>([])
   const [creating, setCreating] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -224,7 +239,7 @@ export function AgentProfilesPage() {
   const startEdit = (profile: AgentProfileItem) => {
     setMessages([])
     reset()
-    if (profile.is_builtin) {
+    if (profile.is_builtin || !canWrite) {
       setViewingId(profile.id)
       return
     }
@@ -284,9 +299,11 @@ export function AgentProfilesPage() {
         title={t('agentProfilesTitle')}
         subtitle={t('agentProfilesIntro')}
         actions={
-          <CreateButton open={creating || editingId !== null || viewingId !== null} onOpen={openCreate}>
-            {t('agentProfilesNew')}
-          </CreateButton>
+          canWrite ? (
+            <CreateButton open={creating || editingId !== null || viewingId !== null} onOpen={openCreate}>
+              {t('agentProfilesNew')}
+            </CreateButton>
+          ) : undefined
         }
       />
       <ErrorList messages={messages} />
@@ -294,6 +311,7 @@ export function AgentProfilesPage() {
         <div className="page-section">
           <BuiltinPanel
             profile={viewing}
+            canWrite={canWrite}
             onClose={reset}
             onDuplicate={() => {
               setMessages([])
@@ -302,7 +320,7 @@ export function AgentProfilesPage() {
           />
         </div>
       ) : null}
-      {creating || editingId ? (
+      {canWrite && (creating || editingId) ? (
         <div className="page-section">
           <CreatePanel
             title={editingId ? t('agentProfilesEditTitle') : t('agentProfilesCreateTitle')}
@@ -369,6 +387,7 @@ export function AgentProfilesPage() {
                   <ProfileRow
                     key={profile.id}
                     profile={profile}
+                    canWrite={canWrite}
                     open={profile.id === editingId || profile.id === viewingId}
                     onOpen={() => startEdit(profile)}
                     onDuplicate={() => {

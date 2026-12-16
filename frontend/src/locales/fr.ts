@@ -3878,6 +3878,7 @@ export const fr = {
     agentProfilesAllReadShort: 'toutes les lectures',
     agentProfilesOpenNamed: 'Ouvrir le profil agent {{name}}',
     agentProfilesBuiltinTitle: 'Profil livré « {{name}} »',
+    agentProfilesViewTitle: 'Profil « {{name}} »',
     agentProfilesBuiltinReadOnly:
       'Profil livré : il ne se modifie pas, pour garder sa promesse (toutes les primitives de lecture). Dupliquez-le pour l’adapter.',
     agentProfilesDuplicate: 'Dupliquer',

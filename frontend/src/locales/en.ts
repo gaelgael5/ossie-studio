@@ -3872,6 +3872,7 @@ export const en = {
     agentProfilesAllReadShort: 'all reads',
     agentProfilesOpenNamed: 'Open the agent profile {{name}}',
     agentProfilesBuiltinTitle: 'Built-in profile “{{name}}”',
+    agentProfilesViewTitle: 'Profile “{{name}}”',
     agentProfilesBuiltinReadOnly:
       'Built-in profile: it cannot be edited, so it keeps its promise (all read primitives). Duplicate it to adapt it.',
     agentProfilesDuplicate: 'Duplicate',

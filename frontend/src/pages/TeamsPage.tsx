@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
+import { useGlobalCan } from '../hooks'
 import type { TeamItem } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
@@ -17,6 +18,11 @@ function shownName(team: TeamItem): string {
 export function TeamsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  // Deux droits distincts côté serveur : créer, renommer, supprimer une équipe = `users:write` ;
+  // lui attacher un profil = `profiles:write`.
+  const can = useGlobalCan()
+  const canWriteTeams = can('users:write')
+  const canSetProfile = can('profiles:write')
   const [messages, setMessages] = useState<string[]>([])
   const pair = useLabelSlug()
   const [creating, setCreating] = useState(false)
@@ -80,13 +86,15 @@ export function TeamsPage() {
         title={t('teamsTitle')}
         subtitle={t('teamsIntro')}
         actions={
-          <CreateButton open={creating} onOpen={openCreate}>
-            {t('newTeamButton')}
-          </CreateButton>
+          canWriteTeams ? (
+            <CreateButton open={creating} onOpen={openCreate}>
+              {t('newTeamButton')}
+            </CreateButton>
+          ) : undefined
         }
       />
       <ErrorList messages={messages} />
-      {creating ? (
+      {creating && canWriteTeams ? (
         <div className="page-section">
           <CreatePanel title={t('teamsCreateTitle')} onCancel={closeCreate}>
             <form
@@ -140,6 +148,9 @@ export function TeamsPage() {
                       <div className="mono muted small">{team.slug}</div>
                     </td>
                     <td>
+                      {!canSetProfile ? (
+                        <span>{team.profile_name ?? t('teamsProfileNone')}</span>
+                      ) : (
                       <select
                         className="select"
                         value={team.profile_id ?? ''}
@@ -156,8 +167,10 @@ export function TeamsPage() {
                           </option>
                         ))}
                       </select>
+                      )}
                     </td>
                     <td>
+                      {canWriteTeams ? (
                       <div className="actions">
                         {/* Décision de Gael (ticket 9b3c392d) : « on ne renomme pas un slug
                             juste le label ». Le serveur garde le nom (valeur du claim) d'une
@@ -188,6 +201,7 @@ export function TeamsPage() {
                           {t('teamsDelete')}
                         </button>
                       </div>
+                      ) : null}
                     </td>
                   </tr>
                 ))}

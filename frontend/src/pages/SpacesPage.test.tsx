@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n'
 import { SpacesPage } from './SpacesPage'
+import { stubSessionFetch } from '../sessionStub'
 
 // Ticket 153d3873 : « Éprouver » ne finit jamais en silence, et une épreuve en échec dit
 // quel droit manque, avec les phrases de la création d'un espace.
@@ -19,7 +20,7 @@ type Reply = { status: number; body: string }
 /** `probes` : les réponses successives de `POST /api/spaces/s1/probe`. */
 function setup(probes: Reply[], spaces: object[] = [SPACE]): string[] {
   const calls: string[] = []
-  vi.stubGlobal('fetch', vi.fn((path: string, init?: RequestInit) => {
+  stubSessionFetch('fetch', vi.fn((path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     calls.push(`${method} ${path}`)
     let reply: Reply = { status: 200, body: '{}' }

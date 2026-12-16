@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { OidcConnectorItem, ProfileItem } from '../apiClient'
 import { errorMessages } from '../errors'
+import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
@@ -24,6 +25,9 @@ function ConnectorMappings({
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
+  // Toutes les routes d'écriture des connecteurs exigent `oidc:write` ; en lecture seule les
+  // valeurs restent visibles, sans champ à modifier ni bouton qui écrive.
+  const canWrite = useGlobalCan()('oidc:write')
   const [claim, setClaim] = useState(connector.roles_claim)
   const [roleValue, setRoleValue] = useState('')
   const [profileId, setProfileId] = useState('')
@@ -79,11 +83,14 @@ function ConnectorMappings({
               id={`claim-${connector.id}`}
               className="input"
               value={claim}
+              readOnly={!canWrite}
               onChange={(e) => setClaim(e.target.value)}
             />
-            <button type="submit" className="btn" disabled={saveClaim.isPending}>
-              {t('save')}
-            </button>
+            {canWrite ? (
+              <button type="submit" className="btn" disabled={saveClaim.isPending}>
+                {t('save')}
+              </button>
+            ) : null}
           </div>
         </div>
       </form>
@@ -108,6 +115,7 @@ function ConnectorMappings({
                   </td>
                   <td>{m.profile_name ?? m.profile_id}</td>
                   <td>
+                    {canWrite ? (
                     <div className="actions">
                       <button type="button" className="btn btn-sm" onClick={() => move(index, -1)}>
                         {t('moveUp')}
@@ -125,6 +133,7 @@ function ConnectorMappings({
                         {t('delete')}
                       </button>
                     </div>
+                    ) : null}
                   </td>
                 </tr>
               ))}
@@ -133,6 +142,7 @@ function ConnectorMappings({
         </div>
       ) : null}
 
+      {canWrite ? (
       <form
         className="stack"
         onSubmit={(e) => {
@@ -176,6 +186,7 @@ function ConnectorMappings({
           </button>
         </div>
       </form>
+      ) : null}
 
       <p className="muted">{t('roleMappingOrderHint')}</p>
       <p className="muted">{t('roleMappingPinnedHint', { count: pinnedCount })}</p>
@@ -199,6 +210,9 @@ function ConnectorLoginRouting({
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
+  // Toutes les routes d'écriture des connecteurs exigent `oidc:write` ; en lecture seule les
+  // valeurs restent visibles, sans champ à modifier ni bouton qui écrive.
+  const canWrite = useGlobalCan()('oidc:write')
   const [domains, setDomains] = useState(showDomains(connector.email_domains))
   const [prompt, setPrompt] = useState(connector.login_prompt)
   const [saved, setSaved] = useState(false)
@@ -235,6 +249,7 @@ function ConnectorLoginRouting({
             className="input"
             placeholder="@example.com"
             value={domains}
+            readOnly={!canWrite}
             onChange={(e) => setDomains(e.target.value)}
           />
           <span className="field-hint">{t('emailDomainsHint')}</span>
@@ -249,13 +264,16 @@ function ConnectorLoginRouting({
             placeholder={t('loginWith', { label: connector.label })}
             maxLength={120}
             value={prompt}
+            readOnly={!canWrite}
             onChange={(e) => setPrompt(e.target.value)}
           />
         </div>
         <div className="row">
-          <button type="submit" className="btn" disabled={save.isPending}>
-            {t('save')}
-          </button>
+          {canWrite ? (
+            <button type="submit" className="btn" disabled={save.isPending}>
+              {t('save')}
+            </button>
+          ) : null}
           {saved ? <span className="text-ok small">{t('loginRoutingSaved')}</span> : null}
         </div>
       </form>
@@ -273,6 +291,9 @@ function ConnectorTeam({
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
+  // Toutes les routes d'écriture des connecteurs exigent `oidc:write` ; en lecture seule les
+  // valeurs restent visibles, sans champ à modifier ni bouton qui écrive.
+  const canWrite = useGlobalCan()('oidc:write')
   const [claim, setClaim] = useState(connector.team_claim)
 
   const saveClaim = useMutation({
@@ -306,11 +327,14 @@ function ConnectorTeam({
               id={`team-claim-${connector.id}`}
               className="input"
               value={claim}
+              readOnly={!canWrite}
               onChange={(e) => setClaim(e.target.value)}
             />
-            <button type="submit" className="btn" disabled={saveClaim.isPending}>
-              {t('save')}
-            </button>
+            {canWrite ? (
+              <button type="submit" className="btn" disabled={saveClaim.isPending}>
+                {t('save')}
+              </button>
+            ) : null}
           </div>
         </div>
       </form>
@@ -331,6 +355,9 @@ function ConnectorTeam({
 export function ConnectorsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  // Toutes les routes d'écriture des connecteurs exigent `oidc:write` ; en lecture seule les
+  // valeurs restent visibles, sans champ à modifier ni bouton qui écrive.
+  const canWrite = useGlobalCan()('oidc:write')
   const [messages, setMessages] = useState<string[]>([])
   const [creating, setCreating] = useState(false)
   const openCreate = () => {
@@ -443,13 +470,15 @@ export function ConnectorsPage() {
         title={t('connectorsTitle')}
         subtitle={t('connectorsIntro')}
         actions={
-          <CreateButton open={creating} onOpen={openCreate}>
-            {t('newConnectorButton')}
-          </CreateButton>
+          canWrite ? (
+            <CreateButton open={creating} onOpen={openCreate}>
+              {t('newConnectorButton')}
+            </CreateButton>
+          ) : undefined
         }
       />
       <ErrorList messages={messages} />
-      {creating ? (
+      {creating && canWrite ? (
         <div className="page-section">
           <CreatePanel title={t('addConnector')} onCancel={closeCreate}>
             <form
@@ -620,7 +649,7 @@ export function ConnectorsPage() {
                       <td>{c.accounts}</td>
                       <td>
                         <div className="actions">
-                          {deleting === c.id ? (
+                          {!canWrite ? null : deleting === c.id ? (
                             <div className="stack stack-tight">
                               <span>{t('deleteConnectorReminder', { count: c.accounts })}</span>
                               <label className="check">
