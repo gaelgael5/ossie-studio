@@ -62,7 +62,7 @@ export function isColor(schema: Schema | undefined): boolean {
 
 function isLongText(schema: Schema | undefined): boolean {
   if (LONG_FORMATS.has(String(schema?.format ?? ''))) return true
-  if (schema?.['x-multiline'] === true) return true
+  if (schema?.['x-multiline'] === true || schema?.['x-plain-lines'] === true) return true
   const max = schema?.maxLength
   return typeof max === 'number' && max > LONG_TEXT
 }
