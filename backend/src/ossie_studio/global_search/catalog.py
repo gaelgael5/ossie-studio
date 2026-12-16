@@ -8,7 +8,10 @@ publiée). D'autres contenus s'ajouteront plus tard.
   l'application sont cherchées par l'écran lui-même : elles ne sont pas des documents.
 - **La liste de chaque type est celle de l'index** (`DocumentType.index_lister`, la même
   que `list_documents`) : aucun parcours du dépôt. Un type sans liste tirée de l'index
-  n'est pas cherché ; les définitions, absentes de l'index, ne le sont donc pas encore.
+  n'est pas cherché.
+- **Les définitions** ne sont pas un type du registre (l'agent ne les lit ni ne les écrit
+  par les primitives communes) : la recherche les lit dans l'index par sa propre liste
+  (`DEFINITIONS`, un `IndexOnlyType`), avec leur page.
 - **Gardé en mémoire par vue** : la liste de tous les types se refait quand un fichier de
   la vue change sous les dossiers lus (`search.view_digest`), pas à chaque lettre tapée.
   Les droits ne sont pas dans ce qui est gardé : ils s'appliquent à chaque recherche.
@@ -16,21 +19,116 @@ publiée). D'autres contenus s'ajouteront plus tard.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import Any, Protocol
+from urllib.parse import quote
 
 import asyncpg
 
 from ossie_studio.api.list_index import ListIndex
+from ossie_studio.authz.kind_rights import KindRights
 from ossie_studio.definitions.format import fold
 from ossie_studio.doc_index import search
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.mcp_surface import internal_referentiels as internal
-from ossie_studio.mcp_surface.document_type_base import Item, ListQuery
-from ossie_studio.mcp_surface.document_types import DocumentType, get_document_type
+from ossie_studio.mcp_surface.document_type_base import IndexLister, Item, ListQuery
+from ossie_studio.mcp_surface.document_types import get_document_type
+from ossie_studio.mcp_surface.page_links import document_path
 from ossie_studio.mcp_surface.write_errors import DOMAIN_ERRORS
+
+ListView = Callable[[Snapshot | None, Path | None, list[Item], KindRights], list[Item]]
+
+
+class SearchedType(Protocol):
+    """Ce que la recherche lit d'un type de document : un type du registre
+    (`DocumentType`), ou un type que seul l'index connaît (`IndexOnlyType`)."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def read_capability(self) -> str: ...
+    @property
+    def index_types(self) -> tuple[str, ...]: ...
+    @property
+    def index_facts(self) -> str | tuple[str, ...] | None: ...
+    @property
+    def index_lister(self) -> IndexLister | None: ...
+    @property
+    def list_view(self) -> ListView | None: ...
+
+
+@dataclass(frozen=True)
+class IndexOnlyType:
+    """Un type cherché hors du registre des types de document : sa liste tirée de l'index,
+    la capacité qui le lit, le dossier dont il dépend (`folder`) et sa page (`page`). Sa
+    page n'est pas dans la table des primitives (`page_links`), qui ne nomme que des types
+    du registre : la page regardée n'y désignerait aucun document lisible par l'agent."""
+
+    name: str
+    read_capability: str
+    index_types: tuple[str, ...]
+    index_lister: IndexLister
+    folder: str
+    page: Callable[[Mapping[str, Any]], str | None]
+    index_facts: str | tuple[str, ...] | None = None
+    list_view: ListView | None = None
+
+
+def _texts(value: Any) -> list[str]:
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def definitions_indexed(snap: Snapshot, _query: ListQuery) -> list[Item]:
+    """Les définitions de la vue, par l'index (`doc_index.extract._definition`) : le terme
+    pour nom ; les synonymes et le mot dans chaque culture pour texte cherché."""
+    return [
+        Item(
+            dict(doc.identity),
+            doc.name,
+            doc.path,
+            {"readable": doc.fields.get("readable", True)},
+            " ".join([*_texts(doc.fields.get("synonyms")), *_texts(doc.fields.get("cultures"))]),
+        )
+        for doc in snap.docs
+        if doc.document_type == "definition"
+    ]
+
+
+def _definition_page(identity: Mapping[str, Any]) -> str | None:
+    key = identity.get("key")
+    return f"/definitions/{quote(key, safe='')}" if isinstance(key, str) and key else None
+
+
+DEFINITIONS = IndexOnlyType(
+    name="definition",
+    read_capability="definitions:read",
+    index_types=("definition",),
+    index_lister=definitions_indexed,
+    folder="definitions/",
+    page=_definition_page,
+)
+
+INDEX_ONLY: dict[str, IndexOnlyType] = {DEFINITIONS.name: DEFINITIONS}
+
+
+def searched_type(name: str) -> SearchedType:
+    """Le type cherché de ce nom : hors registre d'abord, sinon celui du registre."""
+    return INDEX_ONLY.get(name) or get_document_type(name)
+
+
+def page_of(document_type: str, identity: Mapping[str, Any]) -> str | None:
+    """La page qui montre le document (sans l'espace : c'est celui regardé) ; None si le
+    type n'a pas de page."""
+    local = INDEX_ONLY.get(document_type)
+    if local is not None:
+        return local.page(identity)
+    try:
+        return document_path(document_type, dict(identity))
+    except KeyError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -63,6 +161,7 @@ SECTIONS: tuple[Section, ...] = (
     ),
     Section("contrats", ("contrat", "contrat_document")),
     Section("referentiels", ("referentiel_modele", "referentiel_valeur")),
+    Section("definitions", (DEFINITIONS.name,)),
     Section("documentation", ("documentation",)),
     Section("collecte", ("source", "domaine", "dataset")),
     Section("gouvernance", ("tag", "classification", "certification")),
@@ -71,9 +170,9 @@ SECTIONS: tuple[Section, ...] = (
 SECTION_KEYS: tuple[str, ...] = tuple(s.key for s in SECTIONS)
 
 
-def section_types() -> list[tuple[str, DocumentType]]:
+def section_types() -> list[tuple[str, SearchedType]]:
     """Chaque type de document cherché, avec sa section, dans l'ordre des sections."""
-    return [(s.key, get_document_type(name)) for s in SECTIONS for name in s.document_types]
+    return [(s.key, searched_type(name)) for s in SECTIONS for name in s.document_types]
 
 
 def read_capabilities() -> tuple[str, ...]:
@@ -87,10 +186,15 @@ def _prefixes(facts: str | tuple[str, ...] | None) -> tuple[str, ...]:
     return (facts,) if isinstance(facts, str) else facts
 
 
-# Les dossiers dont dépend ce qui est gardé : ceux dont les listes lisent les faits, et
-# celui de la cartographie, dont viennent les documents des types et des objets.
+# Les dossiers dont dépend ce qui est gardé : ceux dont les listes lisent les faits, celui
+# de la cartographie, dont viennent les documents des types et des objets, et ceux des
+# types hors registre.
 WATCHED: tuple[str, ...] = tuple(
-    sorted({"cartographie/"} | {p for _, t in section_types() for p in _prefixes(t.index_facts)})
+    sorted(
+        {"cartographie/"}
+        | {p for _, t in section_types() for p in _prefixes(t.index_facts)}
+        | {t.folder for t in INDEX_ONLY.values()}
+    )
 )
 
 
@@ -196,7 +300,7 @@ async def build_catalog(conn: asyncpg.Connection, key: ViewKey) -> Catalog:
     combinaison de types et de dossiers lus, partagé par les types qui la demandent."""
     snaps: dict[tuple[tuple[str, ...], tuple[str, ...]], Snapshot] = {}
 
-    async def snap_for(doc_type: DocumentType) -> Snapshot:
+    async def snap_for(doc_type: SearchedType) -> Snapshot:
         wanted = (tuple(doc_type.index_types), _prefixes(doc_type.index_facts))
         if wanted not in snaps:
             snaps[wanted] = await search.snapshot(

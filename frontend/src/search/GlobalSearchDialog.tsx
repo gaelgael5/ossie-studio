@@ -39,6 +39,7 @@ const SECTION_CAPABILITIES: Record<ServerSection, string[]> = {
   cartographie: ['cartographie:read', 'themes:read'],
   contrats: ['contrats:read'],
   referentiels: ['referentiels:read'],
+  definitions: ['definitions:read'],
   documentation: ['documentation:read'],
   collecte: ['sources:read', 'curation:read'],
   gouvernance: ['governance:read'],
@@ -114,6 +115,7 @@ const KIND_OF: Record<string, Kind> = {
   contrat_document: 'ctr',
   referentiel_modele: 'ref',
   referentiel_valeur: 'ref',
+  definition: 'ref',
   documentation: 'doc',
   source: 'src',
   domaine: 'src',
@@ -665,7 +667,8 @@ function Preview({
     url = r.url
     notes = [
       r.match === 'identity' ? t('gsMatchIdentity') : '',
-      r.match === 'content' ? t('gsMatchContent') : '',
+      // Le contenu cherché d'une définition, ce sont ses autres noms.
+      r.match === 'content' ? t(r.document_type === 'definition' ? 'gsMatchOtherName' : 'gsMatchContent') : '',
       r.viewable === false ? t('gsNotViewable') : '',
     ].filter(Boolean)
   } else if (row.kind === 'page') {

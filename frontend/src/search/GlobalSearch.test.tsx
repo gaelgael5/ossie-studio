@@ -283,4 +283,39 @@ describe('recherche globale : filtres et droits', () => {
     await user.keyboard('{Enter}')
     expect(where()).toBe('/cartographie/objets')
   })
+
+  it('une définition a sa puce et ouvre sa fiche', async () => {
+    const fidele = result({
+      name: 'Client fidèle',
+      section: 'definitions',
+      document_type: 'definition',
+      identity: { key: 'client-fidele' },
+      context: '',
+      path: 'definitions/client-fidele.yaml',
+      url: '/definitions/client-fidele',
+      match: 'content',
+    })
+    const { user } = setup({
+      caps: ['cartographie:read', 'definitions:read'],
+      answer: (p) => ({
+        query: p.get('q') ?? '',
+        total: 1,
+        best: fidele,
+        sections: [
+          { key: 'cartographie', total: 0, results: [] },
+          { key: 'definitions', total: 1, results: [fidele] },
+        ],
+      }),
+    })
+    await openSearch(user)
+    const chips = within(screen.getByRole('group', { name: 'Filtres' }))
+      .getAllByRole('button')
+      .map((b) => b.textContent)
+    expect(chips).toEqual(['Tout', 'Cartographie', 'Définitions', 'Pages'])
+    await user.type(field(), 'habitue')
+    await waitFor(() => expect(screen.getByRole('option', { name: /Client fidèle/ })).toHaveTextContent('Définition'))
+    expect(screen.getByText('Trouvé par un autre de ses noms (synonyme, autre culture).')).toBeInTheDocument()
+    await user.keyboard('{Enter}')
+    expect(where()).toBe('/definitions/client-fidele')
+  })
 })

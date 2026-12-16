@@ -31,14 +31,14 @@ from ossie_studio.global_search.catalog import (
     Catalog,
     Entry,
     catalog_for,
+    page_of,
     read_capabilities,
+    searched_type,
     section_types,
     without_internal,
 )
 from ossie_studio.global_search.ranking import Found, match_kind, ranked
 from ossie_studio.global_search.ranking import Query as SearchQuery
-from ossie_studio.mcp_surface.document_types import get_document_type
-from ossie_studio.mcp_surface.page_links import document_path
 from ossie_studio.models import User
 from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.profiles.service import load_capabilities
@@ -58,14 +58,6 @@ QUERY_MAX = 200
 SECTION_PATTERN = f"^({'|'.join(SECTION_KEYS)})$"
 
 
-def _url(document_type: str, identity: dict[str, Any]) -> str | None:
-    """La page qui montre le document (sans l'espace : c'est celui regardé)."""
-    try:
-        return document_path(document_type, identity)
-    except KeyError:
-        return None
-
-
 def _result(found: Found) -> dict[str, Any]:
     entry = found.entry
     item = entry.item
@@ -76,7 +68,7 @@ def _result(found: Found) -> dict[str, Any]:
         "name": entry.name,
         "context": entry.context,
         "path": item.path,
-        "url": _url(entry.document_type, item.identity),
+        "url": page_of(entry.document_type, item.identity),
         "match": match_kind(found.rank),
     }
     if item.summary.get("viewable") is False:
@@ -94,7 +86,7 @@ async def _entries(
 ) -> list[Entry]:
     """Les documents d'un type que la personne peut trouver (voir le module)."""
     entries = catalog.entries.get(document_type, [])
-    doc_type = get_document_type(document_type)
+    doc_type = searched_type(document_type)
     if doc_type.list_view is not None and entries:
         rights = await load_kind_rights(conn, user, space_id)
         items = doc_type.list_view(catalog.carto, None, catalog.items[document_type], rights)

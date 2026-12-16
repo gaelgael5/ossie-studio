@@ -18,6 +18,7 @@ from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.cartographie.decision import new_decision_xml
 from ossie_studio.cartographie.process import new_process_xml
+from ossie_studio.doc_index.extract import INDEXER_VERSION, index_file
 from ossie_studio.global_search.catalog import forget_catalogs
 from tests.conftest import create_plain_user, login
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
@@ -91,6 +92,18 @@ FILES: dict[str, str | None] = {
     ),
     "referentiels/icones/modele.schema.yaml": _referentiel("Icônes de commande", internal=True),
     "referentiels/icones/valeurs.json": json.dumps([{"code": "star", "nom": "Étoile"}]),
+    # Le glossaire : le texte d'une définition parle de commandes, mais seuls ses noms
+    # (terme, synonymes, mot dans une autre culture) sont cherchés.
+    "definitions/client-fidele.yaml": (
+        "cle: client-fidele\nterme: Client fidèle\n"
+        "definition: Client qui passe au moins une commande par mois.\n"
+        "synonymes:\n- habitué\n- terme: loyal customer\n  culture: en-GB\n"
+        "cultures:\n- culture: de\n  terme: Stammkunde\n"
+    ),
+    "definitions/panier-moyen.yaml": (
+        "cle: panier-moyen\nterme: Panier moyen\ndefinition: Montant moyen d'une commande.\n"
+    ),
+    "definitions/_modele/definition.schema.yaml": "type: object\nproperties: {}\n",
 }
 
 
@@ -141,6 +154,7 @@ async def test_cherche_les_noms_section_par_section(space: ApiSpace) -> None:
         "cartographie",
         "contrats",
         "referentiels",
+        "definitions",
         "documentation",
         "collecte",
         "gouvernance",
@@ -157,6 +171,7 @@ async def test_cherche_les_noms_section_par_section(space: ApiSpace) -> None:
         "cartographie": 4,
         "contrats": 0,
         "referentiels": 1,
+        "definitions": 0,
         "documentation": 1,
         "collecte": 0,
         "gouvernance": 0,
@@ -314,3 +329,84 @@ async def test_objet_ferme_trouve_mais_marque(app: FastAPI, space: ApiSpace) -> 
     assert results["Stock principal"]["viewable"] is False
     assert results["Stock principal"]["context"] == "Serveur"
     assert "viewable" not in results["Lecture du stock"]
+
+
+# --- Les définitions du glossaire -----------------------------------------------------------
+
+
+def test_l_index_retient_les_definitions() -> None:
+    """Une définition est le document `definition` de sa clé (celle du chemin), nommé par
+    son terme, avec ses autres noms ; le modèle des définitions n'en est pas une ; un
+    fichier illisible reste le document de sa clé."""
+    path = "definitions/client-fidele.yaml"
+    found = index_file(path, str(FILES[path]).encode())
+    [doc] = found.documents
+    assert (doc.document_type, doc.identity, doc.name) == (
+        "definition",
+        {"key": "client-fidele"},
+        "Client fidèle",
+    )
+    assert doc.fields == {
+        "readable": True,
+        "synonyms": ["habitué", "loyal customer"],
+        "cultures": ["Stammkunde"],
+    }
+    assert (found.keys, found.refs) == ([f"path:{path}", "definition:client-fidele"], [])
+    model = "definitions/_modele/definition.schema.yaml"
+    assert index_file(model, b"type: object\n").documents == []
+    [broken] = index_file("definitions/casse.yaml", b"- une liste\n").documents
+    assert (broken.identity, broken.name, broken.fields) == (
+        {"key": "casse"},
+        "casse",
+        {"readable": False},
+    )
+    assert INDEXER_VERSION >= 34
+
+
+async def test_trouve_les_definitions_par_leurs_noms(space: ApiSpace) -> None:
+    """Le terme d'abord, puis un synonyme ou le mot dans une autre culture (trouvés comme
+    un contenu) ; le texte de la définition n'est pas cherché. Le lien ouvre sa fiche."""
+    found = await _search(space.client, space, "client fidele")
+    assert found["best"] == {
+        "section": "definitions",
+        "document_type": "definition",
+        "identity": {"key": "client-fidele"},
+        "name": "Client fidèle",
+        "context": "",
+        "path": "definitions/client-fidele.yaml",
+        "url": "/definitions/client-fidele",
+        "match": "name",
+    }
+    for other_name in ("habitue", "loyal customer", "stammkunde"):
+        found = await _search(space.client, space, other_name)
+        assert _names(found, "definitions") == ["Client fidèle"], other_name
+        assert found["best"]["match"] == "content"
+    assert _names(await _search(space.client, space, "panier"), "definitions") == ["Panier moyen"]
+    assert _totals(await _search(space.client, space, "mois"))["definitions"] == 0
+
+
+async def test_les_definitions_suivent_leur_droit_et_la_branche(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Avec le seul droit de lire les définitions, seule leur section est cherchée ; une
+    définition ajoutée sur la branche est trouvée (le dossier est suivi)."""
+    reader = await _as(app, "lea@example.org", ["spaces:read", "definitions:read"])
+    try:
+        found = await _search(reader, space, "panier")
+        assert [s["key"] for s in found["sections"]] == ["definitions"]
+        assert _names(found, "definitions") == ["Panier moyen"]
+        assert (await _search(reader, space, "livraison"))["total"] == 0
+        forge_edit(
+            space,
+            {
+                "definitions/delai-de-livraison.yaml": (
+                    "cle: delai-de-livraison\nterme: Délai de livraison\n"
+                    "definition: Jours entre la commande et la réception.\n"
+                )
+            },
+        )
+        assert _names(await _search(reader, space, "livraison"), "definitions") == [
+            "Délai de livraison"
+        ]
+    finally:
+        await reader.aclose()
