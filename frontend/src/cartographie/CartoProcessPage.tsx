@@ -29,6 +29,7 @@ import { ChangedElsewhereNotice } from './ChangedElsewhereNotice'
 import { useRelatedNames } from './relatedNames'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 import { WikiHelp } from '../components/WikiHelp'
+import { DiagramPropertiesDialog, useDiagramDescription } from './DiagramProperties'
 
 // Page d'un processus BPMN de la cartographie (on y arrive par « Ouvrir », par l'import
 // ou par la fiche d'un processus métier ; ticket 7e061c3e) : l'éditeur urban-bpmn y
@@ -93,12 +94,16 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
   const [continued, setContinued] = useState(false)
   const [attaching, setAttaching] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [editingProperties, setEditingProperties] = useState(false)
   const [relating, setRelating] = useState<Relating | null>(null)
   const [picking, setPicking] = useState<Picking | null>(null)
   const process = useQuery({
     queryKey: ['carto-process', spaceId, branchId, processKey],
     queryFn: () => api.getCartoProcess(spaceId, branchId, processKey),
   })
+  // La `bpmn:documentation` du processus (ticket 000d3a27) : le panneau du composant ne la
+  // montre pas (il montre celle de l'élément sélectionné).
+  const description = useDiagramDescription(process.data?.description)
   // L'éditeur garde le dessin en cours : on ne le recharge pas dans son dos (lecture
   // partagée avec le volet de la Documentation, ticket 47ee3580). Il reçoit
   // `content.opened`, jamais la lecture elle-même : une relecture de l'écran ne le recrée
@@ -167,10 +172,12 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
     onMutate: () => mark(),
     mutationFn: async () => {
       if (!element.current) throw new Error('éditeur absent')
+      const sentDescription = description.pending
       const { xml } = await element.current.save()
-      return api.saveCartoProcess(spaceId, branchId, processKey, xml)
+      await api.saveCartoProcess(spaceId, branchId, processKey, xml, sentDescription)
+      return sentDescription
     },
-    onSuccess: async (_saved, _variables, sentAt) => {
+    onSuccess: async (sentDescription, _variables, sentAt) => {
       settle(sentAt)
       // Le contenu est relu sans recharger l'éditeur, qui garde le dessin enregistré
       // (`content.saved`, ticket 8e1b1bc0) : laissé à sa valeur d'avant, le cache faisait
@@ -182,6 +189,7 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
           queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       ])
+      description.sent(sentDescription)
     },
   })
   const data = process.data
@@ -222,6 +230,11 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
         <div className="page-actions">
           {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <WikiHelp topic="bpmn" />
+          {data ? (
+            <button type="button" className="btn" onClick={() => setEditingProperties(true)}>
+              {t('cartoModelProperties')}
+            </button>
+          ) : null}
           {/* Export (ticket 9a7e6794) : ce qui est enregistré, pas les modifications en cours. */}
           <button type="button" className="btn" title={dirty ? t('exportSavedOnly') : undefined} onClick={() => setExporting(true)}>
             {t('exportMenu')}
@@ -337,6 +350,20 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
             picking.resolve(null)
             setPicking(null)
           }}
+        />
+      ) : null}
+      {editingProperties ? (
+        <DiagramPropertiesDialog
+          title={t('cartoProcessPropertiesTitle')}
+          description={description.value}
+          // Sans éditeur ouvert (processus métier demandé d'abord), rien ne l'enregistrerait.
+          readOnly={!canWrite || asking}
+          onApply={(value) => {
+            description.apply(value)
+            touch()
+            setEditingProperties(false)
+          }}
+          onClose={() => setEditingProperties(false)}
         />
       ) : null}
       {exporting ? (

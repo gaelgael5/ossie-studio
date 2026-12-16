@@ -17,7 +17,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
-from ossie_studio.cartographie.process import new_process_xml, with_detail
+from ossie_studio.cartographie.process import new_process_xml, with_description, with_detail
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.spaces.service import db_get_space
@@ -1132,3 +1132,24 @@ async def test_vu_comme_un_objet_garde_par_les_agents(app: FastAPI, space: ApiSp
     text = await _draft(app, space, path) or b""
     assert "title: Accès\n".encode() in text
     assert b"x-as-object: true\n" in text
+
+
+async def test_bpmn_modifie_par_xpath_garde_la_description(app: FastAPI, space: ApiSpace) -> None:
+    """Ticket 000d3a27, critère 6 : la description d'un processus (`bpmn:documentation`
+    du `bpmn:process`) survit à une modification par XPath, et l'écran la relit."""
+    identity = {"key": "PRC-VENTE-DETAIL"}
+    content = with_description(_process("PRC-VENTE-DETAIL"), "Vente de livres en boutique")
+    error, body = await _write(
+        app, space, [{"document_type": "processus", "identity": identity, "content": content}]
+    )
+    assert not error, body
+    error, patched = await _patch(
+        app, space, "processus", identity, body["documents"][0]["version"],
+        [{"op": "set", "path": "//bpmn:process/@name", "value": "Vente détaillée"}],
+    )  # fmt: skip
+    assert not error, patched
+    path = "cartographie/processus/prc-vente-detail.bpmn"
+    text = (await _draft(app, space, path) or b"").decode()
+    assert "Vente de livres en boutique</bpmn:documentation>" in text
+    screen = await space.client.get(f"{space.base}/cartographie/processus/PRC-VENTE-DETAIL")
+    assert screen.json()["description"] == "Vente de livres en boutique"

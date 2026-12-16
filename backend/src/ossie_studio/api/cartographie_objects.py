@@ -39,7 +39,7 @@ from ossie_studio.cartographie.bulk import LOCKED, BulkResult, delete_where_poss
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.categories import TypeCategories, cleaned
 from ossie_studio.cartographie.computed import BASE_FIELDS, Computed, rule_origins, rules_for
-from ossie_studio.cartographie.decision import decisions_detailing
+from ossie_studio.cartographie.decision import decisions_detailing_described
 from ossie_studio.cartographie.diagram import delete_object, models_retaining_described
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates, file_dates
@@ -71,10 +71,13 @@ from ossie_studio.cartographie.presentations import (
     TREEMAP,
     Presentation,
 )
-from ossie_studio.cartographie.process import processes_detailing
+from ossie_studio.cartographie.process import processes_detailing_described
 from ossie_studio.cartographie.referentiel_links import object_links
 from ossie_studio.cartographie.rights import carto_kinds, refusal, require_carto_action
-from ossie_studio.cartographie.sequence import sequences_citing_described, sequences_detailing
+from ossie_studio.cartographie.sequence import (
+    sequences_citing_described,
+    sequences_detailing_described,
+)
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import (
     Cartographie,
@@ -307,9 +310,9 @@ def _detail(
     dates: dict[str, FileDates],
     states: dict[str, str],
     models: list[tuple[str, str, str]],
-    processes: list[str] | None = None,
-    decisions: list[str] | None = None,
-    sequences: list[str] | None = None,
+    processes: list[tuple[str, str]] | None = None,
+    decisions: list[tuple[str, str]] | None = None,
+    sequences: list[tuple[str, str]] | None = None,
     citing: list[tuple[str, str, str]] | None = None,
 ) -> dict[str, Any]:
     found = space.objects.get(ref)
@@ -354,12 +357,23 @@ def _detail(
             for slug, name, description in models
         ],
         # Les processus BPMN qui le détaillent (epic « Cartographie — processus BPMN »).
-        "processes": processes or [],
+        "processes": [key for key, _description in processes or []],
         # Les décisions DMN qui le détaillent (epic « Cartographie — décisions DMN »).
-        "decisions": decisions or [],
+        "decisions": [key for key, _description in decisions or []],
         # Les diagrammes de séquence qui le détaillent (epic « Cartographie — diagrammes
         # de séquence »).
-        "sequences": sequences or [],
+        "sequences": [key for key, _description in sequences or []],
+        # La description de chacun de ces documents, par clé, quand elle n'est pas vide
+        # (ticket 000d3a27). À côté des listes de clés, qui gardent leur forme : un écran
+        # qui ne lit que la clé ne change pas.
+        "detail_descriptions": {
+            name: {key: text for key, text in found or [] if text}
+            for name, found in (
+                ("processes", processes),
+                ("decisions", decisions),
+                ("sequences", sequences),
+            )
+        },
         # Les diagrammes de séquence qui le citent parmi leurs objets liés
         # (`diagram.references`, ticket d5c307a2) ou par le lien d'un participant ou d'un
         # message (`reference`, ticket 481c0dc1), distincts de ceux qui le détaillent.
@@ -559,9 +573,9 @@ async def get_object(
         if ref in space.objects:
             visibility.require(ref)
         models = await target.read(lambda root: models_retaining_described(root, ref))
-        processes = await target.read(lambda root: processes_detailing(root, ref))
-        decisions = await target.read(lambda root: decisions_detailing(root, ref))
-        sequences = await target.read(lambda root: sequences_detailing(root, ref))
+        processes = await target.read(lambda root: processes_detailing_described(root, ref))
+        decisions = await target.read(lambda root: decisions_detailing_described(root, ref))
+        sequences = await target.read(lambda root: sequences_detailing_described(root, ref))
         citing = await target.read(lambda root: sequences_citing_described(root, ref))
         imported = await target.read(lambda root: imported_by_on_disk(root, type_slug, key))
         lock = await target.read(lambda root: object_lock(root, type_slug, key))

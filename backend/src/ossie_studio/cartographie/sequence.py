@@ -86,6 +86,10 @@ ANNEX_VERSION = 1
 # Les clés de l'annexe propres à Ossie.
 NAME_KEY = "nom"
 DETAIL_KEY = "detaille"
+# La description de la séquence entière (ticket 000d3a27), à côté du nom : une clé de
+# l'hôte que le composant garde sans la lire. Gael, 16/12/2026 : « il faut que chaque
+# diagramme puisse avoir sa description ».
+DESCRIPTION_KEY = "description"
 # L'origine d'une séquence importée depuis raw (ticket 4ddec033) : la source et le chemin
 # de la copie sous `raw/diagrams/`. À titre d'information : rien ne suit le diagramme.
 ORIGIN_KEY = "origine"
@@ -264,11 +268,15 @@ class Sequence:
 
     @property
     def description(self) -> str:
-        """La description de la séquence entière : la clé libre `description` de l'entrée
-        `diagram` de l'annexe (le contrat du composant laisse des clés à l'hôte). Vide si
-        absente : aucune écriture d'Ossie ne la pose pour l'instant."""
+        """La description de la séquence entière : la clé `description` de l'annexe, à
+        côté du nom (ticket 000d3a27). À défaut, la clé libre `description` de l'entrée
+        `diagram`, lue avant ce ticket et que rien n'écrit : acceptée à la lecture, jamais
+        écrite (`with_description` la retire)."""
+        own = _text(self.annex.get(DESCRIPTION_KEY))
+        if own:
+            return own
         diagram = self.annex.get(DIAGRAM_KEY)
-        return _text(diagram.get("description")) if isinstance(diagram, dict) else ""
+        return _text(diagram.get(DESCRIPTION_KEY)) if isinstance(diagram, dict) else ""
 
     @property
     def detail_of(self) -> str | None:
@@ -704,18 +712,26 @@ def sequences_citing(root: Path, ref: str) -> list[tuple[str, str]]:
     return [(key, name) for key, name, _description in sequences_citing_described(root, ref)]
 
 
-def sequences_detailing(root: Path, ref: str) -> list[str]:
-    """Les séquences qui détaillent un objet (`type/CLÉ`)."""
+def sequences_detailing_described(root: Path, ref: str) -> list[tuple[str, str]]:
+    """Les séquences (clé, description) qui détaillent un objet (`type/CLÉ`). La
+    description vient de la lecture qui trouve le rattachement : aucune lecture de plus
+    pour la fiche (ticket 000d3a27)."""
     space = read_cartographie(root)
     wanted = space.resolve(ref) or ref
     out = []
     for key in list_sequences(root):
         try:
-            if parse_sequence(*_read_texts(root, key)).detail_in(space) == wanted:
-                out.append(key)
+            sequence = parse_sequence(*_read_texts(root, key))
+            if sequence.detail_in(space) == wanted:
+                out.append((key, sequence.description))
         except (CartographieError, UnicodeDecodeError):
             continue
     return out
+
+
+def sequences_detailing(root: Path, ref: str) -> list[str]:
+    """Les séquences qui détaillent un objet (`type/CLÉ`)."""
+    return [key for key, _description in sequences_detailing_described(root, ref)]
 
 
 # --- Écriture -----------------------------------------------------------------------------
@@ -750,6 +766,33 @@ def with_detail(annex: dict[str, Any], detail_of: str | None) -> dict[str, Any]:
 def with_name(annex: dict[str, Any], name: str) -> dict[str, Any]:
     """La même annexe, avec le nom donné."""
     return {**annex, NAME_KEY: name}
+
+
+def with_description(annex: dict[str, Any], description: str) -> dict[str, Any]:
+    """La même annexe, avec la description donnée à côté du nom ; vide : la clé est
+    retirée. L'ancienne forme (`diagram.description`) part dans les deux cas : une seule
+    forme écrite, et une description vidée ne revient pas par elle (ticket 000d3a27)."""
+    value = description.strip()
+    out = {k: v for k, v in annex.items() if k != DESCRIPTION_KEY}
+    diagram = out.get(DIAGRAM_KEY)
+    if isinstance(diagram, dict) and DESCRIPTION_KEY in diagram:
+        rest = {k: v for k, v in diagram.items() if k != DESCRIPTION_KEY}
+        if rest:
+            out[DIAGRAM_KEY] = rest
+        else:
+            # Le composant n'écrit pas d'entrée `diagram` vide (« absente tant qu'elle est
+            # vide », contrat d'urban-sequence).
+            del out[DIAGRAM_KEY]
+    if not value:
+        return out
+    if NAME_KEY not in out:
+        return {**out, DESCRIPTION_KEY: value}
+    placed: dict[str, Any] = {}
+    for k, v in out.items():
+        placed[k] = v
+        if k == NAME_KEY:  # lue à côté du nom dans le fichier
+            placed[DESCRIPTION_KEY] = value
+    return placed
 
 
 def save_sequence(

@@ -45,7 +45,7 @@ import { acceptsDetail, detailChoices } from './detailStandards'
 import { NewProcessDialog } from './ProcessDialogs'
 import { NewSequenceDialog } from './SequenceDialogs'
 import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
-import { DetailDocumentsSection } from './DetailDocumentsSection'
+import { DetailDocumentsSection, DocumentDescription } from './DetailDocumentsSection'
 import type { DetailKind } from './DetailDocumentsSection'
 import { cartoProcessPath } from './ProcessesTab'
 import { NEW_COPY_PARAM, NEW_TYPE_PARAM, OBJECTS_PATH, cartoObjectPath, newObjectPath, objectsListPath } from './ObjectsTab'
@@ -1852,7 +1852,15 @@ function SequenceDetailSection({ spaceId, branchId, detail, objects, readOnly }:
       <NewSequenceDialog spaceId={spaceId} branchId={branchId} choices={detailChoices(objects, 'sequence')} taken={taken} initialDetail={detail.ref} onClose={onClose} />
     ),
   }
-  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.sequences ?? []} readOnly={readOnly} />
+  return (
+    <DetailDocumentsSection
+      kind={kind}
+      objectRef={detail.ref}
+      attached={detail.sequences ?? []}
+      descriptions={detail.detail_descriptions?.sequences}
+      readOnly={readOnly}
+    />
+  )
 }
 
 /** « Détail DMN » d'un objet `x-details: dmn` (tickets 2b16e67b et c5a78542). */
@@ -1871,7 +1879,15 @@ function DmnDetailSection({ spaceId, branchId, detail, objects, readOnly }: Deta
       <NewDecisionDialog spaceId={spaceId} branchId={branchId} choices={detailChoices(objects, 'dmn')} taken={taken} initialDetail={detail.ref} onClose={onClose} />
     ),
   }
-  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.decisions ?? []} readOnly={readOnly} />
+  return (
+    <DetailDocumentsSection
+      kind={kind}
+      objectRef={detail.ref}
+      attached={detail.decisions ?? []}
+      descriptions={detail.detail_descriptions?.decisions}
+      readOnly={readOnly}
+    />
+  )
 }
 
 /** « Détail BPMN » d'un processus métier (ticket 7e061c3e) : ses processus BPMN, autant
@@ -1891,7 +1907,15 @@ function BpmnDetailSection({ spaceId, branchId, detail, objects, readOnly }: Det
       <NewProcessDialog spaceId={spaceId} branchId={branchId} choices={detailChoices(objects, 'bpmn')} taken={taken} initialDetail={detail.ref} onClose={onClose} />
     ),
   }
-  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.processes ?? []} readOnly={readOnly} />
+  return (
+    <DetailDocumentsSection
+      kind={kind}
+      objectRef={detail.ref}
+      attached={detail.processes ?? []}
+      descriptions={detail.detail_descriptions?.processes}
+      readOnly={readOnly}
+    />
+  )
 }
 
 /** Les documents qui citent l'objet, chacun avec un lien qui l'ouvre : les modèles qui le
@@ -1912,13 +1936,7 @@ function CitingSection({
         {documents.map((d) => (
           <li key={d.id}>
             <Link to={d.to}>{d.name}</Link>
-            {/* Texte brut, jamais interprété (ticket 10c96fa1) ; coupé sur deux lignes, le texte
-                complet au survol. Rien du tout quand la description est vide. */}
-            {d.description ? (
-              <span className="carto-model-uses-description" title={d.description}>
-                {d.description}
-              </span>
-            ) : null}
+            <DocumentDescription text={d.description} />
           </li>
         ))}
       </ul>

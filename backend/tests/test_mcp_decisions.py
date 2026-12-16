@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 
-from ossie_studio.cartographie.decision import new_decision_xml
+from ossie_studio.cartographie.decision import new_decision_xml, with_description
 from ossie_studio.mcp_surface import write_guide
 from tests.space_fixture import ApiSpace, forge_edit
 from tests.test_mcp_document_writes import _call, _draft, _patch, _write, space  # noqa: F401
@@ -124,3 +124,24 @@ def test_le_standard_dmn_decrit_versions_dessin_et_rattachements() -> None:
     text = write_guide.standards()["dmn"]["markdown"]
     for expected in ("1.2 to 1.6", "dmndi:DMNDI", "x-details: dmn", "inputData", "knowledgeSource"):
         assert expected in text, expected
+
+
+async def test_modifiee_par_xpath_la_decision_garde_sa_description(
+    app: FastAPI, dmn_space: ApiSpace
+) -> None:
+    """Ticket 000d3a27, critère 6 : la description d'une décision (`description` du
+    `definitions`) survit à une modification par XPath, et l'écran la relit."""
+    content = with_description(
+        new_decision_xml("DMN-REMISE", "Remise", "DEC-REMISE", "decision"), "Dix pour cent"
+    )
+    error, body = await _write(app, dmn_space, [_entry("DMN-REMISE", content)])
+    assert not error, body
+    error, patched = await _patch(
+        app, dmn_space, "decision", {"key": "DMN-REMISE"}, body["documents"][0]["version"],
+        [{"op": "set", "path": "//dmn:decision/@name", "value": "Remise accordée"}],
+    )  # fmt: skip
+    assert not error, patched
+    text = (await _draft(app, dmn_space, "cartographie/decisions/dmn-remise.dmn") or b"").decode()
+    assert "Dix pour cent</description>" in text and 'name="Remise accordée"' in text
+    screen = await dmn_space.client.get(f"{dmn_space.base}/cartographie/decisions/DMN-REMISE")
+    assert screen.json()["description"] == "Dix pour cent"
