@@ -22,6 +22,7 @@ import { SignupSettingsPage } from './SignupSettingsPage'
 import { DefinitionModelSection } from '../definitions/DefinitionModelSection'
 import { DefinitionCulturesSection } from '../definitions/DefinitionCulturesSection'
 import { ContractViewsSection } from '../contrats/ContractViewsSection'
+import { BackupSection } from './BackupSection'
 
 // Page « Réglages » : tous les éléments de paramétrage, rangés par rubrique (Gael,
 // 04/12/2026 : « Enlève le menu Réglages. Le lien est désormais présent dans le menu de
@@ -48,6 +49,7 @@ const SECTIONS: Record<string, () => ReactElement> = {
   definitions: () => <DefinitionModelSection />,
   cultures: () => <DefinitionCulturesSection />,
   'vues-contrats': () => <ContractViewsSection />,
+  sauvegarde: () => <BackupSection />,
 }
 
 export function SettingsPage() {

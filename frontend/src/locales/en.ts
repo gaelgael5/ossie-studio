@@ -867,6 +867,21 @@ export const en = {
     navManagedCultures: 'Cultures',
     settingsHubDoc_navManagedCultures: 'The cultures the application manages: only they are offered in the glossary lists.',
     // Contract views (ticket 9cfc2116).
+    navBackup: 'Backup',
+    settingsHubDoc_navBackup: 'Download an archive of the whole instance: database, workspaces and snapshots.',
+    backupTitle: 'Instance backup',
+    backupIntro: 'A zip archive of the instance, to keep on your computer and restore on a new machine.',
+    backupContent:
+      'The archive holds the database (without the indexes and logs, which are rebuilt), the workspaces volume and the exposed snapshots volume, and a manifest that lets you check it is complete.',
+    backupPersonalData:
+      'It holds the addresses, password hashes and encrypted secrets of every account: keep it somewhere safe. Each download is written to the audit log.',
+    backupMasterKey:
+      'To restore on another machine you also need this instance’s master key, SECRETS_MASTER_KEY. It is not in the archive.',
+    backupDownload: 'Download a backup',
+    backupChecking: 'Checking…',
+    backupStarted:
+      'The download has started: your browser is saving the file. Workspaces stay usable; each one is paused while it is copied.',
+    backupRunning: 'A backup is already running: try again once it has finished.',
     navContractViews: 'Contract views',
     settingsHubDoc_navContractViews: 'The views of a contract version, per format (for example the view behind an API gateway). Administrators only.',
     contractViewsIntro: 'A contract version carries at most one view: for example the contract as seen behind an API gateway. The view is chosen when exposing and corrected on the contract page.',
@@ -2672,6 +2687,7 @@ export const en = {
       referentiels_internal_read: 'View internal reference data',
       referentiels_internal_write: 'Change internal reference data',
       contrats_share: 'Share (public link)',
+      backup_admin: 'Download an instance backup',
       diagrammes_expose: 'Expose on a third-party site (public link)',
     },
     capDomain: {
@@ -2681,6 +2697,7 @@ export const en = {
       cartographie: 'Cartography',
       contrats: 'Contracts',
       diagrammes: 'Diagrams',
+      backup: 'Backup',
       definitions: 'Definitions',
       documentation: 'Documentation',
       themes: 'Themes',
@@ -6929,6 +6946,7 @@ export const en = {
       space_team: 'Team attached to a space',
       contract_public_link: 'Contract public link',
       diagram_snapshot: 'Diagram snapshot',
+      backup: 'Instance backup',
     },
     // Domains (tickets a7baaaa3, 36d35a88).
     navDomains: 'Models',
@@ -9234,6 +9252,7 @@ export const en = {
       carto_model_relation_refused: 'The new relationship “{{key}}” is refused: nothing was written.',
       carto_model_object_refused: 'The object “{{key}}” changed in the inspector is refused: nothing was written.',
       worktree_busy: 'Another operation is running on this branch: try again in a moment.',
+      backup_in_progress: 'A backup is already running: try again once it has finished.',
       worktree_quota_open: 'Too many publishing operations at the same time: try again in a moment.',
       worktree_quota_disk: 'The space reserved for publishing operations is full: tell the administrator.',
       worktree_push_refused: 'The forge refuses the push on this branch (protected branch).',

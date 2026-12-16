@@ -869,6 +869,21 @@ export const fr = {
     navManagedCultures: 'Cultures',
     settingsHubDoc_navManagedCultures: 'Les cultures que l’application gère : seules elles sont proposées dans les listes du glossaire.',
     // Vues des contrats (ticket 9cfc2116).
+    navBackup: 'Sauvegarde',
+    settingsHubDoc_navBackup: 'Télécharger une archive de toute l’instance : base, espaces de travail et clichés.',
+    backupTitle: 'Sauvegarde de l’instance',
+    backupIntro: 'Une archive zip de l’instance, à garder sur votre poste pour la restaurer sur une nouvelle machine.',
+    backupContent:
+      'L’archive contient la base (sans les index ni les journaux, qui se reconstruisent), le volume des espaces de travail et celui des clichés exposés, et un manifeste qui permet de vérifier qu’elle est complète.',
+    backupPersonalData:
+      'Elle contient les adresses, les empreintes de mots de passe et les secrets chiffrés de tous les comptes : gardez-la en lieu sûr. Chaque téléchargement est inscrit au journal d’audit.',
+    backupMasterKey:
+      'Pour restaurer sur une autre machine, il faut aussi la clé maîtresse SECRETS_MASTER_KEY de cette instance. Elle n’est pas dans l’archive.',
+    backupDownload: 'Télécharger une sauvegarde',
+    backupChecking: 'Vérification…',
+    backupStarted:
+      'Le téléchargement a commencé : votre navigateur enregistre le fichier. Les espaces de travail restent utilisables, chacun est suspendu le temps de sa copie.',
+    backupRunning: 'Une sauvegarde est déjà en cours : réessayez quand elle sera terminée.',
     navContractViews: 'Vues des contrats',
     settingsHubDoc_navContractViews: 'Les vues d’une version de contrat, par format (par exemple vue derrière une passerelle d’API). Administrateurs seulement.',
     contractViewsIntro: 'Une version de contrat porte au plus une vue : par exemple le contrat tel qu’on le voit derrière une passerelle d’API. La vue se choisit à l’exposition et se corrige sur la fiche du contrat.',
@@ -2676,6 +2691,7 @@ export const fr = {
       referentiels_internal_read: 'Consulter les référentiels internes',
       referentiels_internal_write: 'Modifier les référentiels internes',
       contrats_share: 'Diffuser (lien public)',
+      backup_admin: 'Télécharger une sauvegarde de l’instance',
       diagrammes_expose: 'Exposer sur un site tiers (lien public)',
     },
     capDomain: {
@@ -2685,6 +2701,7 @@ export const fr = {
       cartographie: 'Cartographie',
       contrats: 'Contrats',
       diagrammes: 'Diagrammes',
+      backup: 'Sauvegarde',
       definitions: 'Définitions',
       documentation: 'Documentation',
       themes: 'Thèmes',
@@ -6941,6 +6958,7 @@ export const fr = {
       space_team: 'Équipe rattachée à un espace',
       contract_public_link: 'Lien public de contrat',
       diagram_snapshot: 'Cliché de diagramme',
+      backup: 'Sauvegarde de l’instance',
     },
     // Domaines (tickets a7baaaa3, 36d35a88).
     navDomains: 'Modèles',
@@ -9253,6 +9271,7 @@ export const fr = {
       carto_model_relation_refused: 'La nouvelle relation « {{key}} » est refusée : rien n’a été écrit.',
       carto_model_object_refused: 'L’objet « {{key}} » modifié dans l’inspecteur est refusé : rien n’a été écrit.',
       worktree_busy: 'Une autre opération est en cours sur cette branche : réessayez dans un instant.',
+      backup_in_progress: 'Une sauvegarde est déjà en cours : réessayez quand elle sera terminée.',
       worktree_quota_open: 'Trop d’opérations de publication en cours en même temps : réessayez dans un instant.',
       worktree_quota_disk: 'L’espace réservé aux opérations de publication est plein : prévenez l’administrateur.',
       worktree_push_refused: 'La forge refuse la poussée sur cette branche (branche protégée).',

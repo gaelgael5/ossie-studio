@@ -6600,6 +6600,10 @@ export interface SnapshotSyncList {
   scale: number
 }
 
+/** Téléchargement d'une sauvegarde de l'instance (ticket 4bd30611) : envoyé par un
+ * formulaire POST, pour que le navigateur écrive l'archive sur le disque au fil de l'eau. */
+export const BACKUP_URL = '/api/admin/backup'
+
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
   getAbout: () => apiFetch<AboutInfo>('/api/about'),
@@ -9276,6 +9280,8 @@ export const api = {
   getRailmap: (spaceId: string, limit: number, branchId?: string | null) =>
     apiFetch<RailMapData>(`/api/spaces/${spaceId}/railmap?limit=${limit}${branchParam('&', branchId)}`),
   getMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid'),
+  /** Une sauvegarde de l'instance tourne-t-elle ? (ticket 4bd30611) */
+  backupStatus: () => apiFetch<{ running: boolean }>(`${BACKUP_URL}/status`),
   setMermaidTheme: (colors: Record<string, string>) =>
     apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'PUT', body: JSON.stringify({ colors }) }),
   resetMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'DELETE' }),

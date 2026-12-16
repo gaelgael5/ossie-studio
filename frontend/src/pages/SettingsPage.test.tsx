@@ -53,6 +53,16 @@ describe('Page « Réglages » (04/12/2026)', () => {
     expect(screen.queryByRole('link', { name: /^Définitions/ })).not.toBeInTheDocument()
   })
 
+  it('la vignette « Sauvegarde » (ticket 4bd30611) : pour qui tient backup:admin seulement', async () => {
+    await i18n.changeLanguage('fr')
+    setup(['backup:admin'])
+    const application = screen.getByRole('region', { name: 'Application' })
+    expect(within(application).getByRole('link', { name: /^Sauvegarde/ })).toHaveAttribute('href', '/reglages?section=sauvegarde')
+    cleanup()
+    setup(['settings:read', 'settings:write'])
+    expect(screen.queryByRole('link', { name: /^Sauvegarde/ })).not.toBeInTheDocument()
+  })
+
   it('une rubrique sans aucun élément permis n’apparaît pas ; sans aucun droit, la page le dit', async () => {
     await i18n.changeLanguage('fr')
     setup([])
