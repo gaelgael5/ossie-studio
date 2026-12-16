@@ -37,6 +37,7 @@ from ossie_studio.cartographie.model import (
     CARTO_DIR,
     DETAILS_KEY,
     RELATIONS_KEY,
+    AS_OBJECT_KEY,
     STYLE_KEY,
     TYPE_TRIGRAM_KEY,
     CartoType,
@@ -48,6 +49,7 @@ from ossie_studio.cartographie.model import (
     parse_relations,
     properties_schema,
     relation_style,
+    seen_as_object,
     type_path,
 )
 from ossie_studio.cartographie.object_links import allowed_payload
@@ -302,6 +304,9 @@ def _summaries(space: IndexedCartographie) -> list[dict[str, Any]]:
             # Style du trait d'un type de relation (ticket 19e6b7fe), déjà filtré par
             # l'index : la table des styles des dessins se lit dans cette liste.
             "style": fields.get("style") or None,
+            # Type de relation « vu comme un objet » (ticket 09a64d56) : l'onglet Objets le
+            # lit dans cette liste, sans relire les schémas.
+            "as_object": bool(fields.get("as_object")),
             "path": type_path(slug),
             "properties": int(fields.get("properties") or 0),
             "objects": counts.get(slug, 0),
@@ -416,6 +421,7 @@ async def create_type(
         "trigram": created.trigram or "",
         # Un type ajouté n'a pas encore de style : il se règle sur sa fiche.
         "style": None,
+        "as_object": False,
         "path": type_path(created.slug),
         "properties": len(created.properties),
         "objects": 0,
@@ -438,6 +444,8 @@ _TYPE_KEYS = {
     TYPE_TRIGRAM_KEY,
     # Le style du trait d'un type de relation (ticket 19e6b7fe), réglé sur la fiche.
     STYLE_KEY,
+    # « Vu comme un objet » d'un type de relation (ticket 09a64d56), coché sur la fiche.
+    AS_OBJECT_KEY,
     "type",
     "properties",
     "required",
@@ -483,6 +491,9 @@ def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
         # style retiré (retour à la notation, critère 2 du ticket 19e6b7fe). Une valeur
         # invalide est refusée par `check_type`, sur son champ.
         style=schema.get(STYLE_KEY),
+        # Comme le style : une clé absente est une case décochée ; une valeur qui n'est pas un
+        # booléen est refusée par `check_type`.
+        as_object=schema.get(AS_OBJECT_KEY),
     )
 
 
@@ -534,6 +545,7 @@ def _detail(
         # Le style du trait (ticket 19e6b7fe) : ses seuls champs valides, sur un type de
         # relation ; null sinon. Ce que les dessins transmettent au composant.
         "style": relation_style(ctype, cat.get(ctype.archimate)),
+        "as_object": seen_as_object(ctype, cat.get(ctype.archimate)),
         # Les standards de détail effectifs (tickets 2b16e67b et 2e089666) : `bpmn`, `dmn`,
         # `sequence`, plusieurs ou aucun.
         "details": list(space.details_of(slug)),

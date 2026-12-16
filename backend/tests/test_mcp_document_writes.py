@@ -1086,3 +1086,49 @@ async def test_style_d_un_type_de_relation_garde_par_les_agents(
     text = await _draft(app, space, path) or b""
     assert "title: Accès\n".encode() in text
     assert b"x-style:\n  motif: tirets\n  couleur: '#1f6feb'\n  epaisseur: 3\n" in text
+
+
+async def test_vu_comme_un_objet_garde_par_les_agents(app: FastAPI, space: ApiSpace) -> None:
+    """Ticket 09a64d56, critère 7 : les outils qui réécrivent un type (`write_documents` à
+    partir du document lu, `patch_document` sur une autre clé) gardent `x-as-object`."""
+    path = "cartographie/types/acces.schema.yaml"
+
+    async def read() -> dict[str, Any]:
+        error, doc = await _call(
+            app,
+            "read_document",
+            space,
+            document_type="carto_type",
+            identity={"slug": "acces"},
+            view="draft",
+        )
+        assert not error, doc
+        return doc
+
+    doc = await read()
+    checked = {
+        "document_type": "carto_type",
+        "identity": {"slug": "acces"},
+        "content": {**doc["content"], "x-as-object": True},
+        "version": doc["version"],
+    }
+    error, body = await _write(app, space, [checked])
+    assert not error, body
+    doc = await read()
+    assert doc["content"]["x-as-object"] is True
+    rewritten = {**checked, "content": {**doc["content"], "title": "Accès aux données"}}
+    error, body = await _write(app, space, [{**rewritten, "version": doc["version"]}])
+    assert not error, body
+    doc = await read()
+    error, patched = await _patch(
+        app,
+        space,
+        "carto_type",
+        {"slug": "acces"},
+        doc["version"],
+        [{"op": "set", "path": "$.title", "value": "Accès"}],
+    )
+    assert not error, patched
+    text = await _draft(app, space, path) or b""
+    assert "title: Accès\n".encode() in text
+    assert b"x-as-object: true\n" in text

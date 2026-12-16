@@ -2386,6 +2386,8 @@ export interface CartoTypeSummary {
   trigram?: string
   /** Style du trait d’un type de relation (ticket 19e6b7fe), champs valides seulement ; null : la notation. */
   style?: CartoRelationStyle | null
+  /** Type de relation « vu comme un objet » (`x-as-object`, ticket 09a64d56) : l'onglet Objets le classe avec les éléments. */
+  as_object?: boolean
   path: string
   properties: number
   objects: number
@@ -2419,6 +2421,8 @@ export interface CartoTypeDetail {
   trigram?: string
   /** Style du trait d’un type de relation (ticket 19e6b7fe), champs valides seulement ; null : la notation. */
   style?: CartoRelationStyle | null
+  /** Type de relation « vu comme un objet » (`x-as-object`, ticket 09a64d56). */
+  as_object?: boolean
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   /** Les documents de détail rattachés à ses objets, tous standards (ticket 2e089666). */

@@ -195,13 +195,17 @@ export function ObjectsTab({
   const [shown, setShown] = useState(PAGE)
   const [relating, setRelating] = useState<CartoObjectSummary | null>(null)
   const icons = useMemo(() => new Map(catalog.types.map((ty) => [ty.name, ty.icon])), [catalog])
-  const elements = objects.filter((o) => !o.is_relation)
+  // Ticket 09a64d56 (Gael : « les flux vus comme des objets ») : les objets d'un type de
+  // relation coché « vu comme un objet » se rangent avec les éléments ; ils restent aussi
+  // des relations (« Relations », son compteur), seul le classement de la liste change.
+  const asObject = new Set(types.filter((ty) => ty.as_object).map((ty) => ty.slug))
+  const elements = objects.filter((o) => !o.is_relation || asObject.has(o.type))
   const relations = objects.filter((o) => o.is_relation)
   const counts = new Map<string, number>()
   for (const o of elements) counts.set(o.type, (counts.get(o.type) ?? 0) + 1)
-  // Les pastilles : les types de l'espace qui ne sont pas des relations.
+  // Les pastilles : les types d'élément de l'espace, et les types de relation « vus comme un objet ».
   const relationTypes = new Set(catalog.types.filter((ty) => ty.kind === 'relation').map((ty) => ty.name))
-  const elementTypes = types.filter((ty) => !relationTypes.has(ty.archimate))
+  const elementTypes = types.filter((ty) => !relationTypes.has(ty.archimate) || ty.as_object)
   const needle = asciiLower(search.trim())
   const pool = type === RELATIONS_FILTER ? relations : type ? elements.filter((o) => o.type === type) : elements
   const imported = (o: CartoObjectSummary) => (o.imported_by ?? []).length > 0

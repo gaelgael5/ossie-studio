@@ -77,6 +77,11 @@ STYLE_WIDTH_MIN, STYLE_WIDTH_MAX = 1, 6
 # Une couleur CSS `#rrggbb` seulement : la forme que rend un sélecteur de couleur, et la
 # seule qu'on sait montrer et comparer partout (composant, aperçu, exports).
 _STYLE_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+# Un type de relation « vu comme un objet » (ticket 09a64d56, Gael 16/12/2026 : « dans la fenêtre
+# de recherche je voudrais que les flux soient vus comme des objets »). Booléen du schéma du type,
+# donc publié avec lui et dans son historique Git, jamais gardé dans le navigateur. Seuls les types
+# de relation en portent un ; décoché, la clé est absente (le fichier garde ses octets).
+AS_OBJECT_KEY = "x-as-object"
 BPMN, DMN, SEQUENCE = "bpmn", "dmn", "sequence"
 DETAIL_STANDARDS = (BPMN, DMN, SEQUENCE)
 BUSINESS_PROCESS = "BusinessProcess"
@@ -246,6 +251,9 @@ class CartoType:
     # écrite à la main est gardée telle quelle pour être signalée (`check_type`) ; ce qui
     # est transmis aux dessins passe par `relation_style`, champ par champ.
     style: Any = None
+    # `x-as-object` tel qu'écrit (ticket 09a64d56) : None, clé absente ; une valeur qui n'est
+    # pas un booléen, écrite à la main, est gardée telle quelle pour être signalée.
+    as_object: Any = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {"title": self.title}
@@ -262,6 +270,9 @@ class CartoType:
         # octets, et revenir à la notation retire la clé (critère 2 du ticket 19e6b7fe).
         if not is_empty(self.style):
             doc[STYLE_KEY] = self.style
+        # Décoché = clé absente, jamais `x-as-object: false` (critère 1 du ticket 09a64d56).
+        if self.as_object is not None and self.as_object is not False:
+            doc[AS_OBJECT_KEY] = self.as_object
         doc["type"] = "object"
         if self.properties:
             doc["properties"] = self.properties
@@ -348,6 +359,7 @@ def parse_type(slug: str, text: str) -> CartoType:
         trigram=_parse_trigram(data.get(TYPE_TRIGRAM_KEY)),
         description=_description(data.get("description")),
         style=data.get(STYLE_KEY),
+        as_object=data.get(AS_OBJECT_KEY),
     )
 
 
@@ -400,6 +412,25 @@ def relation_style(ctype: CartoType, base: ArchimateType | None) -> dict[str, An
     return kept or None
 
 
+def as_object_problems(ctype: CartoType, base: ArchimateType | None) -> list[Problem]:
+    """Les problèmes de `x-as-object` (ticket 09a64d56, critère 2) : posé sur un type qui n'est
+    pas une relation, ou avec une valeur qui n'est pas un booléen."""
+    if ctype.as_object is None:
+        return []
+    where = type_path(ctype.slug)
+    if base is not None and not base.is_relation:
+        return [Problem(where, "type_as_object_not_relation", ctype.archimate, field=AS_OBJECT_KEY)]
+    if not isinstance(ctype.as_object, bool):
+        return [Problem(where, "type_as_object_invalid", str(ctype.as_object), field=AS_OBJECT_KEY)]
+    return []
+
+
+def seen_as_object(ctype: CartoType, base: ArchimateType | None) -> bool:
+    """Vrai pour un type de relation coché « vu comme un objet » ; toute autre valeur (type
+    d'élément, valeur qui n'est pas un booléen) est ignorée, et signalée par `as_object_problems`."""
+    return base is not None and base.is_relation and ctype.as_object is True
+
+
 def _description(value: Any) -> str:
     """La description d'un type : un texte, sans espaces au bord ; autre chose (écrit à la
     main) n'en est pas une."""
@@ -449,6 +480,7 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
         elif ctype.archimate not in DETAIL_BASES[value] and not_allowed not in problems:
             problems.append(not_allowed)
     problems.extend(style_problems(ctype, base))
+    problems.extend(as_object_problems(ctype, base))
     return problems
 
 
