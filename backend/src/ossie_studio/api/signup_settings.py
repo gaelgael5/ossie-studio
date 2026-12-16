@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict
 from ossie_studio.api.common import SettingsRead, SettingsWrite
 from ossie_studio.audit.service import UPDATED, audited
 from ossie_studio.deps import ConnDep
+from ossie_studio.authz.catalog import space_write_capabilities
 from ossie_studio.errors import ApiError
 from ossie_studio.signup import public_url
 from ossie_studio.signup import settings as service
@@ -62,7 +63,7 @@ def public_url_state(
 async def _payload(
     conn: Any, found: SignupSettings, public_base_url: str, configured: str = ""
 ) -> dict[str, Any]:
-    profiles = await conn.fetch("SELECT id, name, is_admin FROM profiles ORDER BY lower(name)")
+    profiles = await conn.fetch("SELECT id, name, is_admin, capabilities FROM profiles ORDER BY lower(name)")
     offered = await service.offered(conn, found, public_base_url)
     return {
         "signup_enabled": found.signup_enabled,
@@ -72,7 +73,14 @@ async def _payload(
         **public_url_state(found, public_base_url, configured),
         # Les profils à attribuer : l'administrateur n'en fait pas partie.
         "profiles": [
-            {"id": str(p["id"]), "name": p["name"]} for p in profiles if not p["is_admin"]
+            {
+                "id": str(p["id"]),
+                "name": p["name"],
+                # Pour l'avertissement de l'écran : ce profil vaut sur tous les espaces.
+                "space_writes": space_write_capabilities(p["capabilities"] or []),
+            }
+            for p in profiles
+            if not p["is_admin"]
         ],
         "offered": {
             "signup": offered.signup,

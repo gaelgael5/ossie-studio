@@ -62,6 +62,9 @@ export function SignupSettingsPage() {
     },
   })
   const data = settings.data
+  // Le profil en cours de saisie (pas seulement l'enregistré) : l'avertissement apparaît dès
+  // qu'on le choisit, avant d'enregistrer.
+  const chosenWrites = data?.profiles.find((p) => p.id === form?.profile_id)?.space_writes ?? []
   const dirty = Boolean(form && data && JSON.stringify(form) !== JSON.stringify(formOf(data)))
   return (
     <PageMain>
@@ -108,6 +111,12 @@ export function SignupSettingsPage() {
                   ))}
                 </select>
                 <span className="field-hint">{t('signupProfileHint')}</span>
+                <span className="field-hint">{t('profileGlobalSignup')}</span>
+                {chosenWrites.length > 0 ? (
+                  <p className="carto-model-warn small" role="note">
+                    {t('profileSpaceWritesWarn', { caps: chosenWrites.join(', ') })}
+                  </p>
+                ) : null}
               </div>
             </div>
           </section>

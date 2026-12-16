@@ -184,6 +184,9 @@ export interface ProfileItem {
   slug: string
   description: string
   capabilities: string[]
+  /** Les capacités d'écriture d'espace du profil, calculées par le serveur depuis le
+   * catalogue : de quoi annoncer qu'un profil global écrit dans tous les espaces. */
+  space_writes?: string[]
   /** Droits par genre (ticket e33f145d) : `{clé: [actions]}`, clé `cartographie-objet:application`… */
   kind_rights?: Record<string, string[]>
   is_admin: boolean
@@ -4273,7 +4276,7 @@ export interface SignupSettings {
   public_url_configured: string
   public_url_effective: string
   public_url_source: 'page' | 'config' | 'relevee' | 'none'
-  profiles: { id: string; name: string }[]
+  profiles: { id: string; name: string; space_writes?: string[] }[]
   offered: { signup: boolean; reset: boolean; suspended: 'mail' | 'profile' | 'url' | null }
 }
 
@@ -4315,7 +4318,7 @@ export interface SignupConfig {
 export interface SignupConfigs {
   configs: SignupConfig[]
   teams: { id: string; name: string; label?: string; spaces: TeamSpaceAccess[] }[]
-  profiles: { id: string; name: string }[]
+  profiles: { id: string; name: string; space_writes?: string[] }[]
 }
 
 export interface SignupConfigBody {

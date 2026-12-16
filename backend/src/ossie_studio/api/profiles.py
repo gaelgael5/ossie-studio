@@ -9,7 +9,12 @@ from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.common import ProfilesRead, ProfilesWrite
 from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
-from ossie_studio.authz.catalog import ALL_CAPABILITIES, catalog_payload, is_known_capability
+from ossie_studio.authz.catalog import (
+    ALL_CAPABILITIES,
+    catalog_payload,
+    is_known_capability,
+    space_write_capabilities,
+)
 from ossie_studio.authz.kind_rights import (
     GENRES,
     KindRightsInvalidError,
@@ -124,6 +129,9 @@ def _payload(profile: Profile, user_count: int) -> dict[str, object]:
         "slug": profile.slug,
         "description": profile.description,
         "capabilities": caps,
+        # Ce que le profil écrit dans les espaces, pour annoncer à l'écran qu'un profil
+        # global vaut sur tous (aucune règle de droits n'en dépend).
+        "space_writes": space_write_capabilities(caps),
         # Le profil administrateur permet tout : pas de réglage à montrer.
         "kind_rights": {} if profile.is_admin else profile.kind_rights,
         "is_admin": profile.is_admin,

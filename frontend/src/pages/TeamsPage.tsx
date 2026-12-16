@@ -121,6 +121,11 @@ export function TeamsPage() {
       ) : null}
 
       <div className="page-body stack">
+        {/* Le profil d'une équipe n'est pas borné à un espace : un rattachement « Lecture »
+            à un espace ne retire pas ce profil. Rien ne le disait à l'écran. */}
+        <p className="info-note small" role="note">
+          {t('profileGlobalTeam')}
+        </p>
 
         {teamList.length > 0 ? (
           <div className="panel table-wrap">
@@ -128,7 +133,7 @@ export function TeamsPage() {
               <thead>
                 <tr>
                   <th>{t('teamsColName')}</th>
-                  <th>{t('teamsColProfile')}</th>
+                  <th title={t('profileGlobalColumn')}>{t('teamsColProfile')}</th>
                   <th>{t('teamsColActions')}</th>
                 </tr>
               </thead>

@@ -82,6 +82,10 @@ export function UsersPage() {
   return (
     <main>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('usersTitle')} subtitle={t('usersIntro')} />
+      {/* Le profil personnel vaut dans tous les espaces, en plus des rattachements. */}
+      <p className="info-note small" role="note">
+        {t('profileGlobalUser')}
+      </p>
       <ErrorList messages={messages} />
 
       <div className="page-body stack">
@@ -153,7 +157,7 @@ export function UsersPage() {
                     <th>{t('colName')}</th>
                     <th>{t('colType')}</th>
                     <th>{t('colLastLogin')}</th>
-                    <th>{t('colProfile')}</th>
+                    <th title={t('profileGlobalColumn')}>{t('colProfile')}</th>
                     <th>{t('colTeam')}</th>
                   </tr>
                 </thead>

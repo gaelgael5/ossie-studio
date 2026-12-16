@@ -2564,6 +2564,21 @@ export const en = {
     teamsFromConnectorNone: 'none yet',
 
     usersTitle: 'Users',
+    profileGlobalUser:
+      'The personal profile applies in every space, on top of what each space’s teams give: attaching a “Read” profile to a space removes nothing.',
+    profileGlobalTeam:
+      'A team’s profile applies in every space, not only those the team is attached to.',
+    profileGlobalColumn: 'Applies in every space',
+    profileGlobalSignup:
+      'This profile applies in every space, on top of the person’s team, if any.',
+    profileSpaceWritesWarn:
+      'This profile can write in spaces ({{caps}}): the person will write in every space, even those where an attachment only gives read access.',
+    profileExtendsByKind: 'extends by type: {{types}}',
+    profileExtendsByKindHint:
+      'The per-type rights give a write action that the ticked capabilities do not, on these types.',
+    spaceTeamExtraWrites: 'Also writes, in every space, through the team’s own profile ({{profile}}): {{caps}}',
+    spaceTeamsGlobalNote:
+      'A team’s own profile and each member’s personal profile also apply in this space: the attachment adds to them and removes nothing.',
     usersIntro:
       'The accounts known to the application (those who have signed in). Search by name or email and assign a profile. A change takes effect on the person’s next request.',
     userSearchLabel: 'Search (name or email)',

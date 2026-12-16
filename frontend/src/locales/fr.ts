@@ -2568,6 +2568,21 @@ export const fr = {
     teamsFromConnectorNone: 'aucune pour l’instant',
 
     usersTitle: 'Utilisateurs',
+    profileGlobalUser:
+      'Le profil personnel vaut dans tous les espaces, en plus de ce que donnent les équipes de chaque espace : un rattachement « Lecture » à un espace ne retire rien.',
+    profileGlobalTeam:
+      'Le profil d’une équipe vaut sur tous les espaces, pas seulement sur ceux où elle est rattachée.',
+    profileGlobalColumn: 'Vaut sur tous les espaces',
+    profileGlobalSignup:
+      'Ce profil s’applique sur tous les espaces, en plus de l’équipe éventuelle de la personne.',
+    profileSpaceWritesWarn:
+      'Ce profil écrit dans les espaces ({{caps}}) : la personne y écrira dans tous les espaces, même ceux où un rattachement ne lui donne que la lecture.',
+    profileExtendsByKind: 'étend par type : {{types}}',
+    profileExtendsByKindHint:
+      'Les droits par type donnent une écriture que les capacités cochées ne donnent pas, sur ces types.',
+    spaceTeamExtraWrites: 'Écrit aussi, sur tous les espaces, par le profil de l’équipe ({{profile}}) : {{caps}}',
+    spaceTeamsGlobalNote:
+      'Le profil propre d’une équipe et le profil personnel de chaque membre valent aussi sur cet espace : le rattachement s’y ajoute, il ne retire rien.',
     usersIntro:
       'Les comptes connus de l’application (ceux qui se sont déjà connectés). On cherche par nom ou email et on assigne un profil. Un changement vaut dès la requête suivante de la personne.',
     userSearchLabel: 'Rechercher (nom ou email)',

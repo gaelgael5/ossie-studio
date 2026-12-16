@@ -10,6 +10,7 @@ import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { extendedKinds } from '../profileScope'
 import { ProfileKindRights } from './ProfileKindRights'
 import type { KindRightsValue } from './ProfileKindRights'
 
@@ -34,6 +35,9 @@ export function ProfilesPage() {
   const [kindRights, setKindRights] = useState<KindRightsValue>({})
 
   const profiles = useQuery({ queryKey: ['profiles'], queryFn: api.listProfiles })
+  // Même clé que la grille des droits par type : une seule requête. Les replis par action
+  // viennent du serveur ; sans eux, la marque « étend par type » ne peut pas se calculer.
+  const kinds = useQuery({ queryKey: ['profile-kinds'], queryFn: api.listProfileKinds })
   // Les droits par genre de la personne connectée en dépendent (son équipe peut porter ce profil).
   const invalidate = () =>
     Promise.all([
@@ -219,6 +223,15 @@ export function ProfilesPage() {
                       {profile.capabilities.length === 0
                         ? t('profileNoAccess')
                         : profile.capabilities.length}
+                      {extendedKinds(profile, kinds.data?.genres ?? []).length > 0 ? (
+                        <div>
+                          <span className="pill" title={t('profileExtendsByKindHint')}>
+                            {t('profileExtendsByKind', {
+                              types: extendedKinds(profile, kinds.data?.genres ?? []).join(', '),
+                            })}
+                          </span>
+                        </div>
+                      ) : null}
                     </td>
                     <td>
                       <div className="actions">
