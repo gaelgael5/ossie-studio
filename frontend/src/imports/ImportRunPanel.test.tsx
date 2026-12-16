@@ -159,3 +159,59 @@ describe('Supprimer les éléments créés par cet import (ticket e962319e)', ()
     expect(screen.queryByRole('button', { name: 'Supprimer les éléments créés par cet import' })).not.toBeInTheDocument()
   })
 })
+
+// Ticket 3 bis (epic 55308e93) : l'essai annonce ce que les droits par type refuseraient.
+describe('Importer — droits par type annoncés par l’essai (ticket 3 bis)', () => {
+  const detail = { slug: 'fichier', example_size: 10, example_name: 'exemple.csv', deletion: 'keep', format: 'csv', template: '' } as unknown as ReferentielImportDetail
+  const trialOf = (extra: Partial<ImportTrial>): ImportTrial => ({ ok: true, template_problems: [], new: 12, modified: 3, ...extra })
+
+  function show(trial: ImportTrial | null, run = vi.fn(), typeTitle?: string) {
+    const imports = { base: '/x', invalidates: [], runPath: () => '/run', run } as unknown as ImportsApi
+    return render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ImportRunPanel imports={imports} detail={detail} trial={trial} typeTitle={typeTitle} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+  const doExample = () => screen.getByRole('button', { name: 'Importer le fichier d’exemple (exemple.csv)' })
+
+  it('forbidden_actions create : bandeau avec le nombre, import réel désactivé avec la raison en infobulle', () => {
+    show(trialOf({ forbidden_actions: ['create'] }))
+    expect(screen.getByRole('status', { name: /serait refusé par vos droits/ })).toHaveTextContent(
+      'Vous n’avez pas le droit de créer des objets de ce type : 12 créations seraient refusées.',
+    )
+    expect(doExample()).toBeDisabled()
+    expect(doExample()).toHaveAttribute('title', expect.stringContaining('vos droits sur ce type'))
+    expect(screen.getByRole('button', { name: 'Importer un fichier…' })).toBeDisabled()
+  })
+
+  it('plusieurs actions : une phrase par action, modifier compte aussi les remplacées', () => {
+    show(trialOf({ forbidden_actions: ['update', 'delete'], replaced: 1, deleted: 1 }))
+    const banner = screen.getByRole('status', { name: /serait refusé/ })
+    expect(banner).toHaveTextContent('4 modifications seraient refusées')
+    expect(banner).toHaveTextContent('1 suppression serait refusée')
+  })
+
+  it('liste vide, absente ou pas d’essai : rien ne s’affiche, l’import reste permis', () => {
+    for (const trial of [trialOf({ forbidden_actions: [] }), trialOf({}), null]) {
+      const { unmount } = show(trial)
+      expect(screen.queryByRole('status', { name: /serait refusé/ })).not.toBeInTheDocument()
+      expect(doExample()).toBeEnabled()
+      unmount()
+    }
+  })
+
+  it('un 403 kind_forbidden de l’import réel dit l’action et le titre du type, pas un code', async () => {
+    const run = vi.fn().mockRejectedValueOnce(
+      new ApiRequestError({ error: 'kind_forbidden', error_args: { kind: 'cartographie-objet:livre', action: 'create' } }, 403),
+    )
+    show(null, run, 'Livre')
+    await userEvent.setup().click(doExample())
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Import refusé : votre profil ne permet pas de créer sur le type « Livre ». Rien n’a été écrit.')
+    expect(alert).not.toHaveTextContent('kind_forbidden')
+    expect(alert).not.toHaveTextContent('cartographie-objet')
+  })
+})

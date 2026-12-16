@@ -739,6 +739,7 @@ function ImportView({
   readOnly,
   onDeleted,
   bodyHost = null,
+  typeTitle,
 }: {
   spaceId: string
   branchId: string
@@ -749,6 +750,7 @@ function ImportView({
   onDeleted: () => void
   /** Où poser le contenu du sous-onglet (ticket f40f87f7, voir ImportsTab). */
   bodyHost?: HTMLElement | null
+  typeTitle?: string
 }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
@@ -1259,6 +1261,8 @@ function ImportView({
                     }
               }
               onDeleteObject={deleteObject}
+              trial={trial}
+              typeTitle={typeTitle}
               disabled={callBlocked}
               readOnly={readOnly}
               toolbarHost={toolbarHost}
@@ -1417,12 +1421,15 @@ export function ImportsTab({
   imports,
   readOnly,
   listHost = null,
+  typeTitle,
 }: {
   spaceId: string
   branchId: string
   name: string
   imports: ImportsApi
   readOnly: boolean
+  /** Le titre du type de cartographie importé, pour dire un refus de droit en clair. */
+  typeTitle?: string
   /** Ticket 645e7995 : la liste des imports se pose dans cet élément (colonne de
    * gauche de l'écran des référentiels) ; l'import ouvert prend alors toute la
    * largeur. Absent (type de cartographie) : la liste reste à gauche de l'import. */
@@ -1500,6 +1507,7 @@ export function ImportsTab({
               readOnly={readOnly}
               onDeleted={() => setSelected(null)}
               bodyHost={listHost ? null : bodyHost}
+              typeTitle={typeTitle}
             />
           ) : null}
         </section>

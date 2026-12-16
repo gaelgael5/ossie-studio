@@ -17,7 +17,7 @@ interface Call {
 
 const TOTAL_ZERO = { a_jour: 0, differentes: 0, manquantes: 0, en_trop: 0 }
 
-function serve(answers: { check?: unknown; regenerate?: unknown }, calls: Call[]) {
+function serve(answers: { check?: unknown; regenerate?: unknown; types?: unknown }, calls: Call[]) {
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -26,6 +26,7 @@ function serve(answers: { check?: unknown; regenerate?: unknown }, calls: Call[]
       let answer: unknown = {}
       if (path.includes('/fiches/controle')) answer = answers.check
       else if (path.endsWith('/fiches/regeneration')) answer = answers.regenerate
+      else if (path.endsWith('/cartographie/types')) answer = answers.types
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(answer)) })
     }),
   )
@@ -188,5 +189,32 @@ describe('Contrôle des fiches et « Tout régénérer » (ticket 79eb7c44)', ()
         'La fiche « indexation » de l’objet « Paiement » (application/PAIEMENT) n’a pas pu être calculée : titre introuvable.',
       ),
     ).toBeInTheDocument()
+  })
+
+  it('« Tout régénérer » dit les types ignorés par leur titre, faute du droit de les modifier (ticket 3 bis)', async () => {
+    const calls: Call[] = []
+    serve(
+      {
+        regenerate: { ecrites: [], supprimees: [], types_refuses: ['livre'], revision: null },
+        types: { readonly: false, types: [{ slug: 'livre', title: 'Livre' }, { slug: 'auteur', title: 'Auteur' }] },
+      },
+      calls,
+    )
+    const user = userEvent.setup()
+    renderCheck()
+    await user.click(screen.getByRole('button', { name: 'Tout régénérer' }))
+    const text = await screen.findByText(/Types ignorés faute du droit de les modifier : Livre\./)
+    expect(text).not.toHaveTextContent('livre')
+  })
+
+  it('types_refuses vide ou absent (ancien serveur) : aucun message, aucune lecture des types', async () => {
+    const calls: Call[] = []
+    serve({ regenerate: { ecrites: [], supprimees: [], types_refuses: [], revision: null } }, calls)
+    const user = userEvent.setup()
+    renderCheck()
+    await user.click(screen.getByRole('button', { name: 'Tout régénérer' }))
+    await screen.findByText(/Rien à corriger/)
+    expect(screen.queryByText(/Types ignorés/)).not.toBeInTheDocument()
+    expect(calls.some((c) => c.path.endsWith('/cartographie/types'))).toBe(false)
   })
 })

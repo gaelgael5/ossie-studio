@@ -1026,6 +1026,7 @@ function TypeEditor({
           branchId={branchId}
           name={detail.slug}
           imports={cartoImports(spaceId, branchId, detail.slug)}
+          typeTitle={detail.title}
           readOnly={readOnly}
         />
       ) : null}

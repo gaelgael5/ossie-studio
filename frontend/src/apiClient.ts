@@ -6308,6 +6308,10 @@ export interface ImportTrial {
    * qu'une case « forcer » remplace, forcées ou non. Absents pour un référentiel. */
   forced?: number
   forceable_lines?: ImportForceableLine[]
+  /** Cartographie, essai seulement (ticket 3 bis, epic 55308e93) : les actions (`create`,
+   * `update`, `delete`) que le profil n'a pas sur le type importé et que l'import réel
+   * demanderait. Absent d'un référentiel et d'un ancien serveur. */
+  forbidden_actions?: string[]
 }
 
 /** Une relation encore utilisée dont le fichier change la source ou la cible (ticket
@@ -7657,7 +7661,7 @@ export const api = {
       }`,
     ),
   regenerateCartoFiches: (spaceId: string, branchId: string, typeSlug?: string) =>
-    apiFetch<{ ecrites: string[]; supprimees: string[]; revision: string | null }>(
+    apiFetch<{ ecrites: string[]; supprimees: string[]; revision: string | null; types_refuses?: string[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/fiches/regeneration`,
       { method: 'POST', body: JSON.stringify({ type: typeSlug ?? null }) },
     ),
