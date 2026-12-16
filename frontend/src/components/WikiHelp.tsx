@@ -1,4 +1,6 @@
 import { useTranslation } from 'react-i18next'
+import { Icon } from './IconButton'
+import { withShortcut } from './shortcuts'
 
 // Le bouton « Aide » des éditeurs ArchiMate, BPMN et DMN (ticket 41045248, Gael : « dans
 // les trois DSL, fais un bouton aide qui redirige sur la doc du wiki ») et de l'écran
@@ -47,17 +49,32 @@ export function wikiUrl(topic: WikiTopic, anchor?: string): string {
   return anchor ? `${page}#${encodeURIComponent(anchor)}` : page
 }
 
-export function WikiHelp({ topic, anchor, className = 'btn' }: { topic: WikiTopic; anchor?: string; className?: string }) {
+/** `icon` : le bouton en icône (ticket fe227f74), son nom accessible reste « Aide » ; `shortcut`
+ * s'ajoute à l'infobulle. */
+export function WikiHelp({
+  topic,
+  anchor,
+  className = 'btn',
+  icon = false,
+  shortcut,
+}: {
+  topic: WikiTopic
+  anchor?: string
+  className?: string
+  icon?: boolean
+  shortcut?: string
+}) {
   const { t } = useTranslation()
   return (
     <a
       href={wikiUrl(topic, anchor)}
       target="_blank"
       rel="noopener noreferrer"
-      className={className}
-      title={t(`wikiHelpTitle_${topic}`)}
+      className={icon ? 'btn btn-sm btn-icon' : className}
+      aria-label={icon ? t('wikiHelp') : undefined}
+      title={withShortcut(t(`wikiHelpTitle_${topic}`), shortcut)}
     >
-      {t('wikiHelp')}
+      {icon ? <Icon name="help" /> : t('wikiHelp')}
     </a>
   )
 }

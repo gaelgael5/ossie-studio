@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { DiagramMatch, DiagramNavigator } from '../diagramNavigator'
 import { isMac } from '../imports/jsltKeys'
 import { Icon } from './IconButton'
+import { SHORTCUTS, useShortcutText, useShortcuts, withShortcut } from './shortcuts'
 
 // Le cadre d'un diagramme, commun à tous les langages (modèle ArchiMate, processus BPMN,
 // décision DMN, séquence, classes et entité-relation). Gael : « pour chaque type de DSL, une
@@ -56,6 +57,20 @@ export function DiagramFrame({ className, label, hostRef, navigator, active = tr
   const [query, setQuery] = useState('')
   const usable = navigator !== null && active
   const shortcut = isMac() ? '⌘F' : 'Ctrl+F'
+  const keyText = useShortcutText()
+  const fitShortcut = keyText(SHORTCUTS.fit)
+
+  // « Recentrer » au clavier (ticket fe227f74) : Alt + R, par le même écouteur que les autres
+  // raccourcis Alt de l'écran. Un cadre masqué (onglet caché) ne recadre rien.
+  useShortcuts([
+    {
+      shortcut: SHORTCUTS.fit,
+      enabled: usable,
+      run: () => {
+        if ((frame.current?.getClientRects().length ?? 0) > 0) navigator?.fit()
+      },
+    },
+  ])
 
   // Diagramme fermé, ou dessin masqué : la fenêtre n'a plus rien à chercher.
   useEffect(() => {
@@ -100,7 +115,7 @@ export function DiagramFrame({ className, label, hostRef, navigator, active = tr
         <button
           type="button"
           className="btn btn-sm diagram-frame-tool"
-          title={t('diagramFitTitle')}
+          title={withShortcut(t('diagramFitTitle'), fitShortcut)}
           disabled={!usable}
           onClick={() => navigator?.fit()}
         >

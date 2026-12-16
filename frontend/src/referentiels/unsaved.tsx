@@ -149,8 +149,10 @@ export function useUnsaved(
  * commence par `prefix()` (l'onglet affiché). Toujours intercepté sur l'écran,
  * même sans rien à enregistrer : le navigateur ne propose pas « Enregistrer sous ».
  * Écoute en phase de capture : l'éditeur YAML (Monaco) ne l'avale pas.
+ * `quietWhenDialog` (page d'un modèle, ticket fe227f74, piège 6) : une fenêtre ouverte par-dessus
+ * l'écran a le clavier, Ctrl+S est retenu (pas de « Enregistrer sous ») mais n'enregistre pas.
  */
-export function useSaveShortcut(prefix: () => string) {
+export function useSaveShortcut(prefix: () => string, options?: { quietWhenDialog?: boolean }) {
   const registry = useContext(UnsavedContext)
   const latest = useRef({ registry, prefix })
   latest.current = { registry, prefix }
@@ -160,6 +162,7 @@ export function useSaveShortcut(prefix: () => string) {
       e.preventDefault()
       // Ticket 1d534d68 : la touche tenue répète l'appui ; ce n'est pas un nouvel appui.
       if (e.repeat) return
+      if (options?.quietWhenDialog && document.querySelector('[role="dialog"], dialog[open]')) return
       const { registry: reg, prefix: current } = latest.current
       if (!reg) return
       const wanted = current()
