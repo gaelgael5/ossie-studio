@@ -116,6 +116,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
     ),
     "index-gouvernance": (
         "test_index_search*.py",
+        "test_global_search*.py",
         "test_doc_index.py",
         "test_governance_*.py",
         "test_documentation_*.py",
@@ -229,6 +230,9 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "databases/": ("collecte-parseurs",),
     _SRC + "volumes.py": ("collecte-parseurs",),
     _SRC + "doc_index/": ("index-gouvernance",),
+    # La recherche globale (fenêtre Ctrl+K) lit l'index des documents.
+    _SRC + "global_search/": ("index-gouvernance",),
+    _SRC + "api/global_search.py": ("index-gouvernance",),
     _SRC + "governance/": ("index-gouvernance",),
     _SRC + "documentation/": ("index-gouvernance",),
     _SRC + "themes/": ("index-gouvernance",),

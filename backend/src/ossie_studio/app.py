@@ -117,6 +117,7 @@ from ossie_studio.api.domains import router as api_domains_router
 from ossie_studio.api.draft_revert import router as api_draft_revert_router
 from ossie_studio.api.drafts import router as api_drafts_router
 from ossie_studio.api.export_theme import router as api_export_theme_router
+from ossie_studio.api.global_search import router as api_global_search_router
 from ossie_studio.api.governance import certifications_router as api_certifications_router
 from ossie_studio.api.governance import router as api_governance_router
 from ossie_studio.api.import_api_hosts import router as api_import_api_hosts_router
@@ -600,6 +601,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_documentation_router)
     # Menu « Thèmes » : la liste et l'écran d'un thème (epic « Thèmes », ticket eae7f3df).
     app.include_router(api_themes_router)
+    app.include_router(api_global_search_router)
     app.include_router(api_referentiel_imports_router)
     app.include_router(api_cartographie_imports_router)
     # Contrats d'import, « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).

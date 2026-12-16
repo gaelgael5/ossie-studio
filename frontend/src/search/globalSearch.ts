@@ -1,0 +1,178 @@
+// Recherche globale (maquettes « Recherche globale », décisions de Gael du 16/12/2026) :
+// une fenêtre au milieu de l'écran, ouverte de n'importe quelle page par Ctrl+K (⌘K sur
+// Mac) ou par la loupe du bandeau. Ici, ce qui ne dépend pas de React : le raccourci, la
+// comparaison sans casse ni accents, les pages de l'application et les derniers éléments
+// ouverts.
+
+/** Les sections que le serveur cherche, dans l'ordre des puces. */
+export const SERVER_SECTIONS = [
+  'cartographie',
+  'contrats',
+  'referentiels',
+  'definitions',
+  'documentation',
+  'collecte',
+  'gouvernance',
+] as const
+export type ServerSection = (typeof SERVER_SECTIONS)[number]
+
+/** Les pages de l'application : cherchées par l'écran, ce ne sont pas des documents. */
+export const PAGES = 'pages'
+export const ALL = 'all'
+export type Scope = typeof ALL | ServerSection | typeof PAGES
+
+/** Le libellé d'une section : celui de son menu, pour parler comme le bandeau. */
+export const SECTION_LABEL_KEYS: Record<ServerSection | typeof PAGES, string> = {
+  cartographie: 'navCartographie',
+  contrats: 'navContrats',
+  referentiels: 'navReferentiels',
+  definitions: 'navDefinitions',
+  documentation: 'navDocumentation',
+  collecte: 'navCollectGroup',
+  gouvernance: 'navGovernance',
+  pages: 'gsPages',
+}
+
+export function isServerSection(scope: string): scope is ServerSection {
+  return (SERVER_SECTIONS as readonly string[]).includes(scope)
+}
+
+// --- Le raccourci ------------------------------------------------------------------------
+
+/** Ctrl+K ou ⌘K, sans autre touche de modification. Les deux touches sur toute plateforme :
+ * le navigateur ne doit jamais recevoir le geste (Firefox y met le champ de recherche web).
+ * `code` en plus de `key` : sur un clavier qui ne tape pas un « k » latin, la touche reste
+ * celle de la même place. */
+export function isSearchShortcut(event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>): boolean {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return false
+  return event.key.toLowerCase() === 'k' || event.code === 'KeyK'
+}
+
+/** Le raccourci tel que la loupe l'affiche. */
+export function shortcutLabel(mac: boolean): string {
+  return mac ? '⌘ K' : 'Ctrl K'
+}
+
+/** Le geste « nouvel onglet » tel que le pied de la fenêtre l'affiche. */
+export function newTabLabel(mac: boolean): string {
+  return mac ? '⌘ ↵' : 'Ctrl ↵'
+}
+
+// --- Comparaison --------------------------------------------------------------------------
+
+/** Sans casse ni accents, espaces unifiés : la même forme que le serveur. */
+export function fold(text: string): string {
+  return text
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[‘’]/g, "'")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(' ')
+}
+
+/** La place d'un nom pour une recherche, par les règles du serveur (plus petit : mieux) :
+ * nom exact, nom qui commence par la recherche, mots qui commencent un mot du nom, mots
+ * lus dans le nom ; null s'il manque un mot. */
+export function nameRank(name: string, query: string): number | null {
+  const folded = fold(name)
+  const wanted = fold(query)
+  const words = wanted.split(' ').filter(Boolean)
+  if (words.length === 0 || !words.every((w) => folded.includes(w))) return null
+  if (folded === wanted) return 0
+  if (folded.startsWith(wanted)) return 1
+  const nameWords = folded.split(' ')
+  if (words.every((w) => nameWords.some((n) => n.startsWith(w)))) return 2
+  return 3
+}
+
+/** Les morceaux d'un nom, chacun marqué s'il correspond à un mot cherché (surlignage). */
+export function highlight(name: string, query: string): { text: string; hit: boolean }[] {
+  const words = fold(query).split(' ').filter(Boolean)
+  if (words.length === 0) return [{ text: name, hit: false }]
+  // La forme pliée garde la longueur caractère par caractère (lettres latines) : sinon,
+  // aucun surlignage plutôt qu'un surlignage décalé.
+  const folded = Array.from(name, (c) => {
+    const f = fold(c)
+    return f.length === 1 ? f : c.toLowerCase()
+  }).join('')
+  if (folded.length !== name.length) return [{ text: name, hit: false }]
+  const marks = new Array<boolean>(name.length).fill(false)
+  for (const word of words) {
+    let at = folded.indexOf(word)
+    while (at !== -1) {
+      for (let i = at; i < at + word.length; i += 1) marks[i] = true
+      at = folded.indexOf(word, at + word.length)
+    }
+  }
+  const parts: { text: string; hit: boolean }[] = []
+  for (let i = 0; i < name.length; i += 1) {
+    const last = parts[parts.length - 1]
+    if (last && last.hit === marks[i]) last.text += name[i]
+    else parts.push({ text: name[i], hit: marks[i] })
+  }
+  return parts
+}
+
+// --- Les pages de l'application ----------------------------------------------------------
+
+export interface PageEntry {
+  key: string
+  name: string
+  /** Le menu qui la contient (« Cartographie », « Réglages »…), vide au premier niveau. */
+  trail: string
+  url: string
+}
+
+/** Les pages dont le nom (ou le menu) contient chaque mot cherché, les mieux placées d'abord. */
+export function matchPages(pages: PageEntry[], query: string): PageEntry[] {
+  const ranked: { page: PageEntry; rank: number }[] = []
+  for (const page of pages) {
+    const byName = nameRank(page.name, query)
+    const rank = byName ?? (nameRank(`${page.trail} ${page.name}`, query) === null ? null : 4)
+    if (rank !== null) ranked.push({ page, rank })
+  }
+  return ranked
+    .sort((a, b) => a.rank - b.rank || a.page.name.length - b.page.name.length || a.page.name.localeCompare(b.page.name))
+    .map((r) => r.page)
+}
+
+// --- Les derniers éléments ouverts --------------------------------------------------------
+
+export interface RecentItem {
+  kind: 'document' | 'page'
+  name: string
+  url: string
+  documentType?: string
+  context?: string
+}
+
+const RECENT_MAX = 6
+
+function recentKey(spaceId: string | null): string {
+  return `ossie.search.recent.${spaceId ?? '-'}`
+}
+
+/** Les derniers éléments ouverts par la recherche dans cet espace, le plus récent d'abord.
+ * Une commodité de ce navigateur : rien si le stockage est refusé. */
+export function readRecents(spaceId: string | null): RecentItem[] {
+  try {
+    const raw = window.localStorage.getItem(recentKey(spaceId))
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed)
+      ? parsed.filter((r): r is RecentItem => typeof r?.name === 'string' && typeof r?.url === 'string').slice(0, RECENT_MAX)
+      : []
+  } catch {
+    return []
+  }
+}
+
+export function rememberRecent(spaceId: string | null, item: RecentItem): void {
+  try {
+    const kept = readRecents(spaceId).filter((r) => r.url !== item.url)
+    window.localStorage.setItem(recentKey(spaceId), JSON.stringify([item, ...kept].slice(0, RECENT_MAX)))
+  } catch {
+    // Stockage refusé (navigation privée) : la recherche marche sans récents.
+  }
+}

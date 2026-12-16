@@ -61,6 +61,12 @@ portent ici (`<type>:<identité>`). Un document local (`themes/<slug>/<document>
 le document `theme_document` du thème et de son slug. Pour la liste, l'index garde ce
 qu'elle lit de chaque fichier (`themes/indexed.py`).
 
+**Définitions** (recherche globale, décisions de Gael du 16/12/2026) : une définition du
+glossaire (`definitions/<clé>.yaml`) est le document `definition` de sa clé, qu'elle porte ;
+son nom est son terme, ses champs gardent ses autres noms (synonymes, mot dans chaque
+culture). Ce n'est pas un type de document du registre : la recherche globale la lit dans
+l'index sans passer par les primitives communes.
+
 **Cartographie** (ticket 06171fd3, la recherche passe par l'index) : un type et un objet
 sont aussi lus par le service de la cartographie (`parse_type`, `parse_object`), aux
 mêmes chemins que `read_cartographie` ; leurs champs gardent ce qu'il en lit
@@ -108,7 +114,9 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # que les dessins le transmettent au composant (ticket 19e6b7fe). 34 : type de relation « vu
 # comme un objet » (`x-as-object`), donné par la liste des types à l'onglet Objets (ticket
 # 09a64d56).
-INDEXER_VERSION = 34
+# 35 : définitions du glossaire (`definition`), cherchées par la recherche globale
+# (réindexation acceptée par Gael, 16/12/2026).
+INDEXER_VERSION = 35
 
 ANY_TYPE = "*"
 
@@ -494,6 +502,35 @@ def _theme(m: re.Match[str], data: bytes) -> IndexedFile:
     return IndexedFile([document], [doc_key("theme_document", slug, name)], [])
 
 
+def _definition(m: re.Match[str], data: bytes) -> IndexedFile:
+    """Une définition du glossaire (`definitions/<clé>.yaml`) : le document `definition`
+    de sa clé, celle du chemin (l'écran l'ouvre par elle), qu'il porte. Son nom est le
+    terme ; ses champs gardent les autres noms sous lesquels on la cherche : ses synonymes
+    et son mot dans chaque culture. Un fichier illisible reste le document de sa clé, nommé
+    par elle (la règle des définitions le signale).
+
+    Elle ne cite rien : ses liens vers la cartographie et les données sont contrôlés par la
+    règle des définitions (`definitions.rules`), pas par celle des références de l'index.
+    Le modèle et les cultures gérées (`definitions/_modele/`) ne sont pas reconnus : leur
+    chemin n'est pas celui d'une clé."""
+    from ossie_studio.definitions.format import DefinitionError, parse_definition
+
+    key = m["key"]
+    keys = [doc_key("definition", key)]
+    try:
+        definition, _invalid = parse_definition(data.decode("utf-8"))
+    except (DefinitionError, UnicodeDecodeError):
+        unreadable = IndexedDocument("definition", {"key": key}, key, {"readable": False})
+        return IndexedFile([unreadable], keys, [])
+    fields: dict[str, Any] = {
+        "readable": True,
+        "synonyms": list(definition.synonyms),
+        "cultures": [c.term for c in definition.cultures if c.term],
+    }
+    document = IndexedDocument("definition", {"key": key}, definition.term or key, fields)
+    return IndexedFile([document], keys, [])
+
+
 def _referentiel_modele(m: re.Match[str], data: bytes) -> IndexedFile:
     name = m["name"]
     doc = _mapping(_yaml(data))
@@ -663,6 +700,7 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
         re.compile(r"^cartographie/sequences/(?P<stem>[a-z0-9-]+)\.extend\.yaml$"),
         _sequence_annex,
     ),
+    (re.compile(rf"^definitions/(?P<key>{_SLUG})\.yaml$"), _definition),
     (
         re.compile(rf"^referentiels/(?P<name>{_SLUG})/modele\.schema\.yaml$"),
         _referentiel_modele,

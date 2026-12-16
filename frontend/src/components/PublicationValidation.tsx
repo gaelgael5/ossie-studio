@@ -70,6 +70,9 @@ export function documentPath(documentType: string | null, identity: Record<strin
     // thème, ouvert sur le document.
     case 'theme':
       return typeof id.slug === 'string' && id.slug ? themePath(id.slug) : null
+    // Une définition du glossaire (indexée pour la recherche globale, 16/12/2026) : sa fiche.
+    case 'definition':
+      return text('key') ? `/definitions/${text('key')}` : null
     case 'theme_document':
       return typeof id.theme === 'string' && id.theme && typeof id.document === 'string' && id.document
         ? themeDocumentPath(id.theme, id.document)

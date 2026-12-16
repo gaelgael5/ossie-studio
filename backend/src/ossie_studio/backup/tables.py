@@ -19,8 +19,8 @@ import asyncpg
 # - `raw_collections`, `raw_objects` : la version de la collecte d'avant (onglet
 #   « Changements ») et le journal des collectes ne se recréent pas, et les contrats
 #   reconstruits se bloqueraient tant que chaque source ne serait pas recollectée
-#   (piège 1). `source_collections` et `raw_explorer_index`, nommées par le ticket,
-#   n'existent plus (migrations 0029 et 0059).
+#   (piège 1). `source_collections` et l'ancienne table d'index de l'Explorateur raw,
+#   nommées par le ticket, n'existent plus (migrations 0029 et 0059).
 # - `scan_files` : l'état de la dernière collecte (fichiers lus, statuts, messages
 #   d'erreur) que l'Explorateur et la fiche de la source affichent. Comme le raw qu'elle
 #   décrit, seule une nouvelle collecte la referait ; au doute, gardée.

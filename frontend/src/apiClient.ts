@@ -4916,6 +4916,36 @@ export interface ThemeCandidates {
   groups: ThemeCandidateGroup[]
 }
 
+/** Un document trouvé par la recherche globale (fenêtre Ctrl+K) : son type, son
+ * identité, son nom, ce qui le contient (`context` : le type d'un objet, le référentiel
+ * d'une valeur…), la page qui le montre (`url`, sans l'espace : celui qui est regardé) et
+ * ce qui a correspondu. `viewable: false` : trouvé, mais sa fiche est refusée. */
+export interface GlobalSearchResult {
+  section: string
+  document_type: string
+  identity: Record<string, unknown>
+  name: string
+  context: string
+  path: string
+  url: string | null
+  match: 'name' | 'identity' | 'content'
+  viewable?: boolean
+}
+
+export interface GlobalSearchSection {
+  key: string
+  total: number
+  results: GlobalSearchResult[]
+}
+
+/** Les sections que la personne peut lire, dans l'ordre des puces, et le meilleur résultat. */
+export interface GlobalSearchResponse {
+  query: string
+  total: number
+  best: GlobalSearchResult | null
+  sections: GlobalSearchSection[]
+}
+
 /** Un thème dans la fenêtre « Ajouter dans un thème » d'un élément (ticket c3b4d25d). */
 export interface ThemeMembership {
   slug: string
@@ -8729,6 +8759,14 @@ export const api = {
     apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}`, {
       method: 'DELETE',
     }),
+  /** La recherche globale (fenêtre Ctrl+K) dans la vue de la branche : `section` limite
+   *  les résultats à une section (les autres gardent leur total), `limit` par section. */
+  globalSearch: (spaceId: string, branchId: string, query: string, options: { section?: string; limit?: number } = {}) => {
+    const params = new URLSearchParams({ q: query })
+    if (options.section) params.set('section', options.section)
+    if (options.limit) params.set('limit', String(options.limit))
+    return apiFetch<GlobalSearchResponse>(`/api/spaces/${spaceId}/branches/${branchId}/recherche?${params.toString()}`)
+  },
   /** La recherche de la fenêtre « Ajouter », tous types confondus (`types` : n'en chercher que certains). */
   searchThemeCandidates: (spaceId: string, branchId: string, slug: string, query: string, types: string[] = []) => {
     const params = new URLSearchParams()
