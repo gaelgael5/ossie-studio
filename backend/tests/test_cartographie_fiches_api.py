@@ -59,7 +59,12 @@ async def test_espace_a_jour_apres_publication(app: FastAPI, sp: ApiSpace) -> No
         ("application", "indexation")
     ]
     regenerated = await _regenerate(sp)
-    assert regenerated.json() == {"ecrites": [], "supprimees": [], "revision": None}
+    assert regenerated.json() == {
+        "ecrites": [],
+        "supprimees": [],
+        "types_refuses": [],
+        "revision": None,
+    }
     assert await _draft_paths(app) == []
 
 
@@ -92,7 +97,7 @@ async def test_ecarts_comptes_puis_corriges_dans_le_brouillon(app: FastAPI, sp: 
     assert (await _check(sp))["total"]["differentes"] == 1
     assert forge_read(sp, fiche("paiement")) == "---\nretouchée à la main\n"
     again = await _regenerate(sp)
-    assert again.json() == {"ecrites": [], "supprimees": [], "revision": None}
+    assert again.json() == {"ecrites": [], "supprimees": [], "types_refuses": [], "revision": None}
     # Publiée, la correction rétablit la fiche de la base.
     published = await _publish(sp, "Fiches régénérées")
     assert published.status_code == 200, published.text

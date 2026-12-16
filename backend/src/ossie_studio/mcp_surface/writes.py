@@ -17,6 +17,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ossie_studio.authz.kind_rights import ASSET, CREATE, UPDATE
 from ossie_studio.mcp_surface import reads
 from ossie_studio.mcp_surface.branch import (
     BranchArgs,
@@ -26,11 +27,14 @@ from ossie_studio.mcp_surface.branch import (
     source_dir,
 )
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError, agent_name
+from ossie_studio.profiles.kind_guard import kind_refusal
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.sources import curation_actions
 from ossie_studio.sources.curation import (
     AssetNotRetainedError,
     AssetOriginMissingError,
     ReviewDecisions,
+    is_retained,
     is_schema_file,
 )
 from ossie_studio.sources.curation_actions import (
@@ -203,11 +207,38 @@ async def retain_asset(ctx: PrimitiveContext, args: RetainArgs) -> dict[str, Any
     _check_path(args.path)
     bv, user = await open_for_write(ctx, args)
     await _source_ready(ctx, bv, args.source)
+    await _require_retain_action(ctx, bv, user, args)
     target = write_target(ctx, bv, user.email)
     result = await _write(
         lambda: curation_actions.retain(target, args.source, args.path, args.fields)
     )
     return {**written_payload(result), "asset": await _asset_after(ctx, args)}
+
+
+async def _require_retain_action(
+    ctx: PrimitiveContext, bv: BranchView, user: Any, args: RetainArgs
+) -> None:
+    """La règle de la route de l'écran (`api/curation.py`, ticket 7c2b2a5e) : retenir un
+    objet pas encore retenu crée l'asset (« créer »), retenir un asset déjà retenu le
+    modifie (« modifier »). Le catalogue n'a ouvert la primitive que sur l'une des deux ;
+    l'action exacte se décide ici, sur la vue brouillon où l'écriture aura lieu, avant
+    d'écrire."""
+    retained = await bv.read(lambda root: is_retained(root, args.source, args.path))
+    action = UPDATE if retained else CREATE
+    rights = await load_kind_rights(ctx.conn, user, bv.space.id)
+    if not rights.allows(ASSET, action):
+        # Même code que l'écran (`kind_forbidden` quand un profil règle les assets, sinon
+        # `forbidden`), avec le genre et l'action pour que l'agent sache quoi demander.
+        refused = kind_refusal(rights, ASSET, action)
+        raise PrimitiveError(
+            refused.code,
+            kind=ASSET,
+            action=action,
+            message=(
+                f"Le profil de la personne ne permet pas l'action « {action} » sur « {ASSET} » "
+                "(asset déjà retenu : « update », sinon « create »), à l'écran non plus."
+            ),
+        )
 
 
 async def remove_asset(ctx: PrimitiveContext, args: ObjectWriteArgs) -> dict[str, Any]:

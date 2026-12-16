@@ -49,6 +49,11 @@ class Primitive:
     # `capability` — sans réglage par genre, rien ne change ; avec, la primitive suit le
     # même droit que la route de l'écran équivalent.
     kind: tuple[str, str] | None = None
+    # D'autres actions du même genre qui ouvrent aussi la primitive (ticket 7c2b2a5e) :
+    # retenir un asset le crée s'il n'est pas retenu, le modifie sinon. La route de l'écran
+    # entre avec « créer » ou « modifier » puis exige l'action exacte une fois l'état lu ;
+    # la primitive fait de même (`writes.retain_asset`).
+    kind_also: tuple[str, ...] = ()
 
 
 # L'ordre fixe l'affichage. Une primitive ajoutée ici n'est donnée à aucun
@@ -382,6 +387,7 @@ CATALOG: tuple[Primitive, ...] = (
         person_only=True,
         idempotent=True,
         kind=(ASSET, CREATE),
+        kind_also=(UPDATE,),
     ),
     Primitive(
         id="remove_asset",

@@ -45,6 +45,7 @@ from ossie_studio.api.cartographie import api_error, cartographie_target
 from ossie_studio.api.common import CurrentUser, SpacesRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
+from ossie_studio.authz.kind_rights import UPDATE, KindRights, diagram_kind
 from ossie_studio.cartographie.diagram import parse_diagram
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.service import CartographieTarget
@@ -52,6 +53,8 @@ from ossie_studio.deps import ConnDep
 from ossie_studio.domains.documents import DomainError
 from ossie_studio.errors import ERROR_CODES, ApiError
 from ossie_studio.models import User
+from ossie_studio.profiles.kind_guard import kind_refusal
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.snapshots.frame import IMAGE_SCALE, Frame, FrameError, settings_payload
 from ossie_studio.snapshots.genres import FINGERPRINT_VERSION, Genre, fingerprint, genre_of
@@ -121,15 +124,34 @@ async def _capabilities(conn: ConnDep, user: User, space_id: uuid.UUID, genre: G
     return held
 
 
-def _may_expose(kind: Genre, held: set[str]) -> bool:
-    """Prendre, recadrer ou supprimer un cliché : le droit d'exposer, et celui d'écrire le
-    fichier de son pointeur quand le genre en demande un (ticket d3278ec4)."""
-    return EXPOSE in held and (kind.write_capability is None or kind.write_capability in held)
+def _diagram_allows(kind: Genre, rights: KindRights) -> bool:
+    """Le droit par genre « modifier » sur le type du diagramme (ticket 7c2b2a5e) : le
+    pointeur écrit dans le brouillon modifie le diagramme. Sans réglage par type, le repli
+    du genre est la capacité `write_capability` déjà exigée : rien ne change."""
+    return kind.diagram_type is None or rights.allows(diagram_kind(kind.diagram_type), UPDATE)
 
 
-def _require_expose(kind: Genre, held: set[str]) -> None:
-    if not _may_expose(kind, held):
-        raise ApiError("forbidden", status_code=403)
+def _may_expose(kind: Genre, held: set[str], rights: KindRights) -> bool:
+    """Prendre, recadrer ou supprimer un cliché : le droit d'exposer, celui d'écrire le
+    fichier de son pointeur quand le genre en demande un (ticket d3278ec4), et le droit
+    par genre de modifier le diagramme (ticket 7c2b2a5e). Le même calcul rend `can_expose`
+    à l'écran : il ne propose jamais un geste que le serveur refuserait. Les capacités
+    restent exigées en plus du droit par genre (pas à la place) : un réglage par type
+    qui donnerait « modifier » ne dispense ni d'« exposer » ni de l'écriture du fichier."""
+    return (
+        EXPOSE in held
+        and (kind.write_capability is None or kind.write_capability in held)
+        and _diagram_allows(kind, rights)
+    )
+
+
+def _require_expose(kind: Genre, held: set[str], rights: KindRights) -> None:
+    if _may_expose(kind, held, rights):
+        return
+    if EXPOSE in held and kind.diagram_type is not None and not _diagram_allows(kind, rights):
+        # Refus nommé (`kind_forbidden`) quand c'est le réglage du type qui manque.
+        raise kind_refusal(rights, diagram_kind(kind.diagram_type), UPDATE)
+    raise ApiError("forbidden", status_code=403)
 
 
 async def _read(target: CartographieTarget, fn: Callable[[Path], Any], *, published: bool) -> Any:
@@ -259,7 +281,7 @@ async def list_snapshots(
         "published": published is not None,
         "fingerprint": published,
         "draft_changed": draft != published,
-        "can_expose": _may_expose(kind, held),
+        "can_expose": _may_expose(kind, held, await load_kind_rights(conn, user, space_id)),
         "frame": settings_payload(),
         "formats": list(FORMATS),
         "items": items,
@@ -321,7 +343,7 @@ async def create_snapshot(
     de la personne. Rend le cliché et l'adresse de son lien."""
     kind, key = _genre(genre, key)
     held = await _capabilities(conn, user, space_id, kind)
-    _require_expose(kind, held)
+    _require_expose(kind, held, await load_kind_rights(conn, user, space_id))
     if fmt not in FORMATS:
         raise ApiError(
             "invalid_request", status_code=422, problems=[{"field": "format", "type": "enum"}]
@@ -456,7 +478,7 @@ async def reframe_snapshot(
     recalculée pour une publication en cours (ticket 417b9411) l'a été avec l'ancien cadre :
     elle est retirée, et la publication redemande le recalcul avec le nouveau."""
     snapshot, kind, held = await _snapshot_of(request, conn, user, space_id, branch_id, snapshot_id)
-    _require_expose(kind, held)
+    _require_expose(kind, held, await load_kind_rights(conn, user, space_id))
     shown = _view(kind, view)
     frame = _frame(frame_raw)
     data = await _image(image, snapshot.format, frame)
@@ -523,7 +545,7 @@ async def delete_snapshot(
     else:
         kind, doc_key = _genre(genre, key)
     held = await _capabilities(conn, user, space_id, kind)
-    _require_expose(kind, held)
+    _require_expose(kind, held, await load_kind_rights(conn, user, space_id))
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     if snapshot is not None and kind.relocate is not None:
         found_snapshot = snapshot

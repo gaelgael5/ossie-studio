@@ -58,14 +58,17 @@ async def allowed_primitives(conn: asyncpg.Connection, caller: McpCaller) -> set
         # la primitive est proposée si un contexte de la personne la permet ; l'appel
         # sur un espace précis est revérifié par `authorize`.
         contexts = await kind_rights_anywhere(conn, user)
-        allowed |= {p for p in kinded if any(r.allows(*_kind(p)) for r in contexts)}
+        allowed |= {p for p in kinded if any(kind_allows(r, p) for r in contexts)}
     return allowed
 
 
-def _kind(primitive_id: str) -> tuple[str, str]:
-    kind = BY_ID[primitive_id].kind
-    assert kind is not None
-    return kind
+def kind_allows(rights: KindRights, primitive_id: str) -> bool:
+    """Le droit par genre qui ouvre la primitive : son action, ou l'une de ses actions
+    sœurs (`kind_also`) ; l'action exacte est alors revérifiée par la primitive."""
+    primitive = BY_ID[primitive_id]
+    assert primitive.kind is not None
+    genre, action = primitive.kind
+    return any(rights.allows(genre, a) for a in (action, *primitive.kind_also))
 
 
 async def kind_rights_anywhere(conn: asyncpg.Connection, user: User) -> list[KindRights]:
@@ -104,5 +107,5 @@ async def authorize(
     if primitive.kind is not None:
         # Même décision que la route de l'écran équivalent (`require_kind`) : le repli du
         # genre est `capability`, un profil sans réglage décide donc comme avant.
-        return (await load_kind_rights(conn, user, space_id)).allows(*primitive.kind)
+        return kind_allows(await load_kind_rights(conn, user, space_id), primitive_id)
     return capability in await load_capabilities(conn, user, space_id)

@@ -5,13 +5,16 @@ gabarits) ou depuis la fiche de l'espace (portée : tout).
 Le contrôle lit la branche publiée, sans le brouillon, et n'écrit rien : il se lance avec le
 droit de lire la cartographie. « Tout régénérer » écrit dans le brouillon de la personne,
 par l'écrivain du brouillon, avec le droit de modifier la cartographie (le même que pour
-enregistrer les gabarits) ; rien n'est publié à sa place. Le calcul et la comparaison sont
+enregistrer les gabarits) et, par type, le droit « modifier » des objets dont les fiches sont
+réécrites (ticket 7c2b2a5e) ; rien n'est publié à sa place. Le calcul et la comparaison sont
 ceux de `cartographie.fiche_check`, jamais refaits ici.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query
@@ -21,13 +24,23 @@ from ossie_studio.api.cartographie import api_error, cartographie_target
 from ossie_studio.api.cartographie_gabarits import object_linker
 from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
+from ossie_studio.authz.kind_rights import CARTO_OBJECT, CARTO_RELATION, UPDATE, KindRights
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.fiche_check import FicheCheck, check_fiches, regenerate
+from ossie_studio.cartographie.fiche_check import (
+    FicheCheck,
+    Regeneration,
+    check_fiches,
+    present_fiches,
+    regenerate,
+)
+from ossie_studio.cartographie.gabarits import fiche_of_path
 from ossie_studio.cartographie.production import FicheFailed
+from ossie_studio.cartographie.rights import kinds_of, require_carto_action
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.spaces.workdir import WorkdirError
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie/fiches")
@@ -105,12 +118,34 @@ async def regenerate_route(
     publiée sont corrigées dans le brouillon. Rend ce qui a été écrit et supprimé, et la
     révision du brouillon (None : rien n'a changé)."""
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    rights = await load_kind_rights(conn, user, space_id)
+    if body.type is not None:
+        # Un seul type demandé (son onglet) : refus net, avant tout calcul, comme la fiche
+        # d'un objet du type (ticket 7c2b2a5e).
+        await require_carto_action(target, rights, body.type, UPDATE)
     types = None if body.type is None else {body.type}
+    # Sans réglage par type sur la cartographie, rien n'est filtré : le geste coûte et
+    # fait ce qu'il faisait avant (la clé non nommée suit `cartographie:write`).
+    filtered = body.type is None and (
+        rights.restricts(CARTO_OBJECT) or rights.restricts(CARTO_RELATION)
+    )
+    refused: list[str] = []
+
+    def write(root: Path) -> Regeneration:
+        if not filtered:
+            return regenerate(root, checked.expected, types)
+        allowed, skipped = _allowed_types(root, checked.expected, rights)
+        refused.extend(skipped)
+        expected = {
+            path: content for path, content in checked.expected.items() if _type_of(path) in allowed
+        }
+        return regenerate(root, expected, allowed)
+
     try:
         checked = await _checked(target, body.type)
         done, revision = await target.write(
             f"fiches des producteurs de contenu régénérées ({body.type or 'tous les types'})",
-            lambda root: regenerate(root, checked.expected, types),
+            write,
             offload=True,
         )
     except FicheFailed as exc:
@@ -119,4 +154,43 @@ async def regenerate_route(
         raise api_error(exc) from None
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
-    return {"ecrites": done.written, "supprimees": done.removed, "revision": revision}
+    # Les types dont des fiches auraient changé mais que le profil ne permet pas de
+    # modifier : laissés tels quels et signalés plutôt que de refuser tout l'espace.
+    return {
+        "ecrites": done.written,
+        "supprimees": done.removed,
+        "types_refuses": refused,
+        "revision": revision,
+    }
+
+
+def _type_of(path: str) -> str:
+    return (fiche_of_path(path) or ("", "", ""))[0]
+
+
+def _allowed_types(
+    root: Path, expected: Mapping[str, bytes], rights: KindRights
+) -> tuple[set[str], list[str]]:
+    """« Tout régénérer » sur l'espace, quand un profil règle des types (ticket 7c2b2a5e) :
+    les types dont la personne peut modifier les objets (droit « modifier » par type, la
+    clé objet ou relation selon le type), et ceux qu'elle ne peut pas modifier et dont des
+    fiches seraient réécrites ou retirées.
+
+    Décision : un type refusé est **ignoré et signalé**, pas toute la demande refusée. Le
+    geste vaut pour tout l'espace et se lance depuis sa fiche : une personne qui ne règle
+    qu'une partie des types doit pouvoir remettre à jour ce qui est à elle, comme la
+    suppression en masse garde les objets qu'elle ne peut pas supprimer au lieu de refuser
+    le lot. Le type demandé seul, lui, est refusé net (`require_carto_action`).
+
+    Lu dans le brouillon : une fiche en trop dont le type a disparu se décide par la clé
+    objet de ce type (qui suit la capacité quand le profil ne la nomme pas)."""
+    present = present_fiches(root)
+    touched = {
+        _type_of(path)
+        for path in expected.keys() | present.keys()
+        if present.get(path) != expected.get(path)
+    }
+    every = {_type_of(path) for path in expected.keys() | present.keys()}
+    kinds = kinds_of(root, every)
+    allowed = {slug for slug in every if rights.allows(kinds[slug], UPDATE)}
+    return allowed, sorted(touched - allowed)
