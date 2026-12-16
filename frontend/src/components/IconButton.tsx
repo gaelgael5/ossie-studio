@@ -33,6 +33,7 @@ export type IconName =
   | 'snapshots'
   | 'help'
   | 'keyboard'
+  | 'legend'
 
 const PATHS: Record<IconName, ReactNode> = {
   // Agrandir à toute la surface (zoom d'un bloc du treemap, ticket c35f924c) : quatre coins.
@@ -97,6 +98,16 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <rect x="2.5" y="5" width="14" height="9" rx="1.5" />
       <path d="M5 8h.1M7.5 8h.1M10 8h.1M12.5 8h.1M5.5 11h8" />
+    </>
+  ),
+  // « Légende » du cadre d'un modèle (ticket 87a8eec1) : trois pastilles et leurs libellés,
+  // le cartouche lui-même en miniature.
+  legend: (
+    <>
+      <circle cx="5" cy="5" r="1.5" />
+      <circle cx="5" cy="9.5" r="1.5" />
+      <circle cx="5" cy="14" r="1.5" />
+      <path d="M8.5 5h7M8.5 9.5h7M8.5 14h7" />
     </>
   ),
   edit: (

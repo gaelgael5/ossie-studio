@@ -19,7 +19,14 @@ import { AttachDialog } from './AttachDialog'
 import type { CartoAttachAdmitted, CartoDropResult } from '../apiClient'
 import { SplitPane } from '../components/SplitPane'
 import { MODELS_TAB_PATH, MODEL_FOCUS_PARAM } from './ModelsTab'
-import type { ArchimateDelegates, ArchimateElement, ArchimateGeneric, ArchimateNewView, ConnectResult } from './urbanArchimate'
+import type {
+  ArchimateDelegates,
+  ArchimateElement,
+  ArchimateGeneric,
+  ArchimateLegendItem,
+  ArchimateNewView,
+  ConnectResult,
+} from './urbanArchimate'
 import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp, wikiUrl } from '../components/WikiHelp'
 import { Icon, IconButton } from '../components/IconButton'
@@ -36,6 +43,7 @@ import { cartoModelHydratedQuery } from './diagramQueries'
 import { useRelatedNames } from './relatedNames'
 import { relationStylesOf } from './relationStyles'
 import type { CultureControls } from './ModelCultures'
+import type { LegendControls } from './ModelLegend'
 import { ManagedCulturesProvider, managedOrNull, useManagedCultures } from '../definitions/managedCultures'
 
 // Page d'un modèle de la cartographie (on y arrive par « Ouvrir », ticket 5a05c7bb) :
@@ -108,6 +116,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   const [cultureView, setCultureView] = useState<{ codes: string[]; shown: string | null }>({ codes: [], shown: null })
   // Un libellé posé : la grille relit ceux de l'objet dans le composant.
   const [, setLabelsRead] = useState(0)
+  // La légende du modèle et le cartouche de la vue affichée, tels que le composant les annonce
+  // (`legend-change`, ticket 87a8eec1) : il les porte, l'écran ne fait que les montrer.
+  const [legendView, setLegendView] = useState<{ items: ArchimateLegendItem[]; shown: boolean }>({ items: [], shown: false })
   // Les cultures que « Propriétés » propose : les cultures gérées (Réglages), sinon toutes.
   const managedCultures = useManagedCultures(spaceId, branchId)
   const [selection, setSelection] = useState<DiagramSelection | null>(null)
@@ -406,7 +417,18 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // sans le droit n'a pas de liaison ; un bouton grisé garde la sienne, qui ne fait rien
   // (piège 7). « Enregistrer » (Ctrl/⌘ + S) et « Rechercher » (Ctrl/⌘ + F) ont les leurs ailleurs.
   const backTo = origin?.to ?? MODELS_TAB_PATH
+  // « Légende » (ticket 87a8eec1) : montre ou cache le cartouche de la vue affichée. Permis en
+  // lecture seule, où le composant ne fait qu'afficher (rien d'enregistré). L'état est relu
+  // dans le composant au moment du geste, pas dans l'écran, qui peut avoir un temps de retard.
+  // Sans item, rien à montrer : le composant ne dessine pas de cartouche vide.
+  const legendUsable = legendView.items.length > 0
+  const toggleLegend = () => {
+    const drawing = element.current
+    if (!drawing?.setLegendShown) return
+    drawing.setLegendShown(!(drawing.isLegendShown?.() ?? legendView.shown))
+  }
   useShortcuts([
+    { shortcut: SHORTCUTS.legend, enabled: legendUsable, run: toggleLegend },
     { shortcut: SHORTCUTS.properties, enabled: Boolean(model.data), run: () => setEditingProperties(true) },
     { shortcut: SHORTCUTS.export, run: () => setExporting(true) },
     { shortcut: SHORTCUTS.expose, run: () => exposeControls.current?.expose() },
@@ -421,6 +443,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     { name: t('cartoModelSave'), keys: modText('S') },
     { name: t('diagramSearch'), keys: modText('F') },
     { name: t('diagramFit'), keys: keyText(SHORTCUTS.fit) },
+    { name: t('cartoLegendToggle'), keys: keyText(SHORTCUTS.legend) },
     { name: t('cartoModelProperties'), keys: keyText(SHORTCUTS.properties) },
     { name: t('exportMenu'), keys: keyText(SHORTCUTS.export) },
     { name: t('snapshotExpose'), keys: keyText(SHORTCUTS.expose) },
@@ -466,6 +489,29 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       setLabelsRead((n) => n + 1)
     },
   }
+  // Les marques de l'objet sélectionné, posées et relues dans le composant (ticket 87a8eec1).
+  const legendControls: LegendControls = {
+    items: legendView.items,
+    canEdit: canWrite,
+    marksOf: (target) => element.current?.getElementLegend?.(target) ?? [],
+    setMarks: (target, ids) => element.current?.setElementLegend?.(target, ids),
+  }
+  const legendTitle = legendUsable
+    ? withShortcut(legendView.shown ? t('cartoLegendHide') : t('cartoLegendShow'), keyText(SHORTCUTS.legend))
+    : t('cartoLegendEmpty')
+  const legendTool = (
+    <button
+      type="button"
+      className="btn btn-sm diagram-frame-tool"
+      title={legendTitle}
+      aria-pressed={legendView.shown}
+      disabled={!legendUsable}
+      onClick={toggleLegend}
+    >
+      <Icon name="legend" />
+      {t('cartoLegendToggle')}
+    </button>
+  )
   const hydratedKeys = hydrated.data as { elements?: unknown[]; relationships?: unknown[] } | undefined
   const summary = {
     name: data?.name ?? slug,
@@ -577,7 +623,16 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 ? { initial: cultureView.codes, count: (culture) => element.current?.countLabels?.(culture) ?? 0 }
                 : undefined
             }
-            onApply={(next, codes) => {
+            legend={
+              element.current?.setLegend
+                ? { initial: legendView.items, count: (id) => element.current?.countLegendMarks?.(id) ?? 0 }
+                : undefined
+            }
+            onApply={(next, codes, items) => {
+              // La légende d'abord : un refus du composant (item invalide) lève ici et laisse la
+              // fenêtre ouverte, sans avoir rien appliqué d'autre. Le composant la garde dans le
+              // modèle et signale la modification (`changed`) : elle part avec « Enregistrer ».
+              if (items) element.current?.setLegend?.(items)
               // Revenu aux valeurs enregistrées : plus rien en attente pour « Enregistrer ».
               const same = next.name === data.name && next.description === (data.description ?? '').trim()
               setIdentity(same ? null : next)
@@ -645,6 +700,8 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               // leur retrait. La marque « non traduit » reste : on traduit ici (ticket 378c7cfb).
               objectsInError={vanishedErrorKeys}
               relationStyles={relationStyles}
+              tools={legendTool}
+              onLegendChange={(change) => setLegendView({ items: change.items, shown: change.affichee })}
               delegates={delegates}
               readOnly={!canWrite}
               related={related}
@@ -665,6 +722,8 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               onReady={(ready) => {
                 element.current = ready
                 setCultureView({ codes: ready.getCultures?.() ?? [], shown: ready.getDisplayedCulture?.() ?? null })
+                // Relue après chaque chargement, « Enregistrer » compris (piège 4) : rien de périmé.
+                setLegendView({ items: ready.getLegend?.() ?? [], shown: ready.isLegendShown?.() ?? false })
                 const wanted = viewToRestore.current
                 viewToRestore.current = undefined
                 setAwaitingReload(false)
@@ -738,6 +797,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 onAssociate={(connectionId) => void element.current?.associateLink?.(connectionId)}
                 onRenameGeneric={(target, name) => renameGeneric(element.current, target, name)}
                 cultures={cultureControls}
+                legend={legendControls}
               />
             </aside>
           }

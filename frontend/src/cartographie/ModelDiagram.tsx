@@ -1,10 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
 import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
 import { ARCHIMATE_TAG, archimateLinkedSearch, archimateNavigator, loadUrbanArchimate } from './urbanArchimate'
-import type { ArchimateDelegates, ArchimateElement, ArchimateGeneric, ArchimateLinkEnd, ToolboxContext } from './urbanArchimate'
+import type {
+  ArchimateDelegates,
+  ArchimateElement,
+  ArchimateGeneric,
+  ArchimateLegendChange,
+  ArchimateLinkEnd,
+  ToolboxContext,
+} from './urbanArchimate'
 import type { DiagramSelection } from './ModelInspector'
 import { NO_RELATION_STYLES, applyRelationStyles } from './relationStyles'
 import type { RelationStyles } from './relationStyles'
@@ -41,6 +49,9 @@ import { nextFrames } from './svgExport'
 // Le style du trait des relations par type (`setRelationStyles`, ticket 1b3f33e3) suit la même
 // règle : donné avant le premier chargement, redonné quand la table change (liste des types
 // relue). Le composant le garde d'un chargement à l'autre et ne l'enregistre jamais.
+// La légende du modèle (ticket 87a8eec1, urban-archimate 0.17.0) remonte par `legend-change`
+// (au chargement, au changement de vue, à chaque item, marquage ou cartouche, annulation
+// comprise) : la page en tire le bouton « Légende », qu'elle pose dans la barre du cadre (`tools`).
 
 interface Props {
   hydrated: Record<string, unknown>
@@ -75,6 +86,11 @@ interface Props {
   objectsInError?: readonly string[]
   /** Le style du trait des relations, par slug de type (ticket 1b3f33e3) ; vide : la notation. */
   relationStyles?: RelationStyles
+  /** La légende ou le cartouche de la vue affichée ont changé, au chargement compris
+   *  (`legend-change`, urban-archimate 0.17.0, ticket 87a8eec1). */
+  onLegendChange?: (change: ArchimateLegendChange) => void
+  /** Les outils propres à l'écran, dans la barre du cadre (le bouton « Légende »). */
+  tools?: ReactNode
 }
 
 const NO_KEYS: readonly string[] = []
@@ -100,14 +116,16 @@ export function ModelDiagram({
   noUntranslatedMark = false,
   objectsInError = NO_KEYS,
   relationStyles = NO_RELATION_STYLES,
+  onLegendChange,
+  tools,
 }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection, onCopy, related, onCultureChange })
-  latest.current = { delegates, onChanged, onReady, onDetached, onSelection, onCopy, related, onCultureChange }
+  const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection, onCopy, related, onCultureChange, onLegendChange })
+  latest.current = { delegates, onChanged, onReady, onDetached, onSelection, onCopy, related, onCultureChange, onLegendChange }
   // Le modèle à montrer, l'élément en place et le modèle qu'il a chargé : un modèle relu se
   // recharge dans cet élément (`sync`), sans le recréer.
   const wanted = useRef(hydrated)
@@ -211,6 +229,9 @@ export function ModelDiagram({
         )
         element.addEventListener('selection', (event) =>
           latest.current.onSelection?.(((event as CustomEvent).detail ?? {}) as DiagramSelection),
+        )
+        element.addEventListener('legend-change', (event) =>
+          latest.current.onLegendChange?.(((event as CustomEvent).detail ?? { items: [], affichee: false }) as ArchimateLegendChange),
         )
         container.replaceChildren(element)
         const first = wanted.current
@@ -345,7 +366,7 @@ export function ModelDiagram({
           {t('cartoModelFrozen')}
         </p>
       ) : null}
-      <DiagramFrame className="carto-model-canvas" label={t('cartoDiagram')} hostRef={host} navigator={navigator} />
+      <DiagramFrame className="carto-model-canvas" label={t('cartoDiagram')} hostRef={host} navigator={navigator} tools={tools} />
     </>
   )
 }

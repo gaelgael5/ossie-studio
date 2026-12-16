@@ -110,6 +110,37 @@ export interface ArchimateSearchCandidate {
   objet: { cle: string; type: string; nom?: string; source?: string; cible?: string }
 }
 
+/** Une teinte de la palette des notes (`NoteColor` du composant, 0.17.0). */
+export interface ArchimateNoteColor {
+  /** L'id enregistré dans le graphique : 'yellow', 'blue'… */
+  id: string
+  libelle: { fr: string; en: string }
+  /** La teinte dessinée, '#rrggbb'. */
+  couleur: string
+}
+
+/** Un item de la légende d'un modèle (`LegendItem` du composant, 0.17.0). Le libellé n'est
+ * pas traduit : c'est celui que la personne a saisi. */
+export interface ArchimateLegendItem {
+  /** Stable, choisi par l'hôte : un item renommé garde ses marquages. */
+  id: string
+  libelle: string
+  /** '#rrggbb' seulement. */
+  couleur: string
+}
+
+/** Un élément que la légende marque (`LegendTarget`) : sa clé, ou un élément générique de la
+ * vue affichée par l'id de son nœud. */
+export type ArchimateLegendTarget = string | { viewElementId: string }
+
+/** Le détail de `legend-change` (`LegendChangeEvent`) : au chargement, au changement de vue,
+ * et à chaque changement des items, d'un marquage ou du cartouche (annulation comprise). */
+export interface ArchimateLegendChange {
+  items: ArchimateLegendItem[]
+  /** La vue affichée montre le cartouche. */
+  affichee: boolean
+}
+
 /** Ce que rend l'enregistrement : ce que l'hôte écrit (ticket c3dd045c). */
 export interface ArchimateSaveResult {
   modele: Record<string, unknown>
@@ -165,6 +196,36 @@ export interface ArchimateElement extends HTMLElement, StandardExport {
   setRelationStyles?: (styles: Record<string, CartoRelationStyle>) => void
   /** La table posée par `setRelationStyles`. */
   getRelationStyles?: () => Record<string, CartoRelationStyle>
+  // La couleur de fond des notes (0.17.0, ticket b7963f48) : une palette fixe que le composant
+  // donne ; Ossie ne la recopie jamais (une teinte ajoutée au composant apparaît seule). Le
+  // graphique garde l'id de la teinte, une valeur inconnue y reste telle quelle.
+  // Facultatives : les doublures des tests d'écran ne les ont pas toutes.
+  /** La palette, dans son ordre. */
+  getNoteColors?: () => ArchimateNoteColor[]
+  /** La couleur d'une note de la vue affichée (`viewElementId`) : un id, tel qu'écrit même
+   *  inconnu de la palette, ou null pour le fond par défaut. */
+  getNoteColor?: (viewElementId: string) => string | null
+  /** Pose (ou retire, avec null) la couleur d'une note : une étape d'annulation, `changed`.
+   *  Refusée en lecture seule (`NoteColorError`). */
+  setNoteColor?: (viewElementId: string, couleur: string | null) => void
+  // La légende du modèle (0.17.0, ticket 87a8eec1) : items, marquages et cartouche vivent dans
+  // le composant, qui les dessine et les rend à `save()` ; Ossie ne fait que la saisie.
+  /** Les items, dans leur ordre ([] sans modèle ni légende). */
+  getLegend?: () => ArchimateLegendItem[]
+  /** Remplace les items : un item retiré emporte ses marquages (`legend-change`, `changed`).
+   *  Refusée en lecture seule et pour un item invalide (`LegendError`). */
+  setLegend?: (items: ArchimateLegendItem[]) => void
+  /** Le nombre d'éléments que le retrait de cet item démarquerait. */
+  countLegendMarks?: (id: string) => number
+  /** Les items qui marquent un élément, dans l'ordre de la légende. */
+  getElementLegend?: (target: ArchimateLegendTarget) => string[]
+  /** Marque un élément (`[]` le démarque) : `legend-change`, `changed`. Refusée en lecture seule. */
+  setElementLegend?: (target: ArchimateLegendTarget, ids: string[]) => void
+  /** La vue affichée montre-t-elle le cartouche ? */
+  isLegendShown?: () => boolean
+  /** Montre ou cache le cartouche de la vue affichée. Permise en lecture seule, où elle ne fait
+   *  qu'afficher (rien d'enregistré, pas de `changed`, seulement `legend-change`). */
+  setLegendShown?: (shown: boolean) => void
   /** Redemande la boîte à outils (0.2.0). */
   refreshToolbox?: () => Promise<void>
   /** Ouvre une vue du modèle chargé. */

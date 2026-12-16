@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react'
+import type { ReactNode, KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DiagramMatch, DiagramNavigator } from '../diagramNavigator'
 import { isMac } from '../imports/jsltKeys'
@@ -25,7 +25,9 @@ import { SHORTCUTS, useShortcutText, useShortcuts, withShortcut } from './shortc
 //   trouvé par le nom de l'objet de la cartographie auquel il est lié (« lié à … »), ou d'un
 //   objet que la cartographie lui relie par une relation (« relié à … ») : la ligne le dit.
 // - « Recentrer » centre le dessin dans sa zone, à une taille lisible.
-// Tout passe par `DiagramNavigator` : le cadre ne connaît aucun composant.
+// Tout passe par `DiagramNavigator` : le cadre ne connaît aucun composant. Un écran peut
+// ajouter ses propres outils à la suite (`tools`, « Légende » d'un modèle, ticket 87a8eec1) :
+// ils sont à lui, raccourci compris.
 
 interface Props {
   /** Classe de la zone : celle qui lui donne sa taille et son cadre. */
@@ -39,12 +41,14 @@ interface Props {
   /** Faux quand le dessin n'est pas ce qui est affiché (table d'une décision, texte Mermaid
    *  d'une séquence) : outils inactifs, raccourci laissé au navigateur. */
   active?: boolean
+  /** Les outils propres à l'écran, après « Recentrer ». */
+  tools?: ReactNode
 }
 
 /** Au-delà, la liste demande de préciser : on ne parcourt pas 300 lignes au clavier. */
 const SHOWN = 50
 
-export function DiagramFrame({ className, label, hostRef, navigator, active = true }: Props) {
+export function DiagramFrame({ className, label, hostRef, navigator, active = true, tools }: Props) {
   const { t } = useTranslation()
   const frame = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -122,6 +126,7 @@ export function DiagramFrame({ className, label, hostRef, navigator, active = tr
           <Icon name="center" />
           {t('diagramFit')}
         </button>
+        {tools}
       </div>
       <div ref={hostRef} className="diagram-frame-host" />
       {open && navigator ? (

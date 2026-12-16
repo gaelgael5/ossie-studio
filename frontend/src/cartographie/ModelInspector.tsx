@@ -16,6 +16,8 @@ import { linkedProperties, useLinkChoices } from './ReferentielFields'
 import { DisplayIcons } from '../propertyGrid/display'
 import { ObjectCultureLabels, ShownCultureSheet } from './ModelCultures'
 import type { CultureControls } from './ModelCultures'
+import { ElementLegendMarks } from './ModelLegend'
+import type { LegendControls } from './ModelLegend'
 
 // L'inspecteur du diagramme d'un modèle (epic « Property grid », ticket 5468fbed) : à
 // droite du diagramme, l'objet de cartographie de l'élément ou de la relation
@@ -126,6 +128,7 @@ export function ModelInspector({
   onAssociate,
   onRenameGeneric,
   cultures,
+  legend,
 }: {
   spaceId: string
   branchId: string
@@ -149,6 +152,8 @@ export function ModelInspector({
   onRenameGeneric?: (generic: GenericSelection, name: string) => void
   /** Les cultures du modèle (ticket cde9907e) ; absentes : pas de culture à montrer. */
   cultures?: CultureControls
+  /** La légende du modèle (ticket 87a8eec1) ; absente : pas de case à montrer. */
+  legend?: LegendControls
 }) {
   const { t } = useTranslation()
   const can = useKindRights(spaceId)
@@ -158,12 +163,19 @@ export function ModelInspector({
   if (elements.length > 1) return <SelectionSummary elements={elements} />
   if (generic) {
     return (
-      <GenericInspector
-        generic={generic}
-        readOnly={readOnly}
-        onAction={() => (generic.kind === 'node' ? onAttach?.(generic.id) : onAssociate?.(generic.id))}
-        onRename={onRenameGeneric ? (name) => onRenameGeneric(generic, name) : undefined}
-      />
+      <>
+        <GenericInspector
+          generic={generic}
+          readOnly={readOnly}
+          onAction={() => (generic.kind === 'node' ? onAttach?.(generic.id) : onAssociate?.(generic.id))}
+          onRename={onRenameGeneric ? (name) => onRenameGeneric(generic, name) : undefined}
+        />
+        {/* Un élément générique n'a pas de clé : le composant le désigne par son nœud dans la
+            vue affichée. Un lien dessiné n'est pas marqué (une relation non plus). */}
+        {legend && generic.kind === 'node' ? (
+          <ElementLegendMarks key={generic.id} target={{ viewElementId: generic.id }} controls={legend} />
+        ) : null}
+      </>
     )
   }
   const object = selection?.cle && (selection.kind === 'node' || selection.kind === 'connection')
@@ -171,10 +183,17 @@ export function ModelInspector({
   // Les libellés par culture sont ceux du modèle, pas de l'objet : ils suivent le droit de
   // modifier le modèle, même sur un objet verrouillé ou une relation pas encore écrite.
   const labels = cultures && selection.cle ? <ObjectCultureLabels key={selection.cle} objectKey={selection.cle} controls={cultures} /> : null
+  // Les marques de légende aussi (ticket 87a8eec1) : propres au modèle, elles suivent le droit
+  // de le modifier, pas celui de l'objet. Un élément seulement : les relations ne se marquent pas.
+  const marks =
+    legend && selection.cle && selection.kind === 'node' ? (
+      <ElementLegendMarks key={`legend:${selection.cle}`} target={selection.cle} controls={legend} />
+    ) : null
   if (!objectRef) {
     return (
       <>
         <p className="empty-note">{t('pgInspNewRelation', { key: selection.cle })}</p>
+        {marks}
         {labels}
       </>
     )
@@ -194,6 +213,7 @@ export function ModelInspector({
         onEdit={(edit) => onEdit(objectRef, edit)}
         onInvalid={(invalid) => onInvalid(objectRef, invalid)}
       />
+      {marks}
       {labels}
     </>
   )

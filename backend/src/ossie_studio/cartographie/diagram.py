@@ -61,7 +61,7 @@ import urban_archimate
 import yaml
 from jsonschema import Draft202012Validator
 
-from ossie_studio.cartographie import model_cultures
+from ossie_studio.cartographie import model_cultures, model_legend
 from ossie_studio.cartographie.catalog import ArchimateType, Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import (
@@ -106,7 +106,9 @@ WARNINGS = frozenset({"graphic_entry_unknown"})
 CLEANED_ON_OPEN = frozenset({"model_document_unused"})
 
 # Ordre d'écriture des clés (celui du contrat).
-_NODE_GEOMETRY = ("x", "y", "relatif", "dx", "dy", "l", "h")
+# `couleur` : le fond d'une note, un id de la palette du composant (urban-archimate 0.17.0,
+# ticket b7963f48) ; écrit tel quel, même inconnu de la palette (règle du composant).
+_NODE_GEOMETRY = ("x", "y", "relatif", "dx", "dy", "l", "h", "couleur")
 _SIZES = frozenset({"l", "h"})
 # `place_source` / `place_cible` (urban-archimate 0.10.0) : la place d'un bout de flèche
 # déplacé le long du côté d'un bloc, de 0 à 1 ; sans elles, le bout revenait vers le centre
@@ -288,18 +290,28 @@ class Generic:
     type: str
     archimate: str
     name: str | None = None  # nom
+    # Les items de la légende qui le marquent (urban-archimate 0.17.0, ticket 87a8eec1) : un
+    # générique n'a pas de clé, ses marques sont sur lui (`model_legend`).
+    legend: tuple[str, ...] = ()  # legende
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {"type": self.type, "archimate": self.archimate}
         if self.name is not None:
             doc["nom"] = self.name
+        if self.legend:
+            doc["legende"] = list(self.legend)
         return doc
 
     @staticmethod
     def parse(data: Any) -> Generic | None:
         if not isinstance(data, dict):
             return None
-        return Generic(type=data["type"], archimate=data["archimate"], name=data.get("nom"))
+        return Generic(
+            type=data["type"],
+            archimate=data["archimate"],
+            name=data.get("nom"),
+            legend=tuple(data.get("legende") or ()),
+        )
 
 
 @dataclass
@@ -410,6 +422,8 @@ class Diagram:
     cultures: list[str] = field(default_factory=list)
     shown_culture: str = ""
     culture_labels: dict[str, dict[str, str]] = field(default_factory=dict)
+    # La légende du modèle, telle qu'écrite (ticket 87a8eec1, `model_legend`) ; None : aucune.
+    legend: dict[str, Any] | None = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {"id": self.id}
@@ -428,7 +442,8 @@ class Diagram:
                 doc[key] = list(values)
         if self.views:
             doc["vues"] = [view.document() for view in self.views]
-        return doc | model_cultures.document(self)
+        # La légende après les cultures : l'ordre d'écriture du composant.
+        return doc | model_cultures.document(self) | model_legend.document(self)
 
     def generics(self) -> tuple[int, int]:
         """Le nombre d'éléments génériques et de liens dessinés seulement de ses vues
@@ -480,6 +495,7 @@ def diagram_from(data: dict[str, Any]) -> Diagram:
         cultures=cultures,
         shown_culture=shown,
         culture_labels=labels,
+        legend=model_legend.parse(data),
     )
 
 
@@ -494,6 +510,9 @@ def dump_diagram(diagram: Diagram) -> str:
 class ViewGraphic:
     nodes: dict[str, dict[str, Any]] = field(default_factory=dict)
     connections: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # La place du cartouche « Légende » de la vue (urban-archimate 0.17.0, ticket 87a8eec1) ;
+    # None : la vue ne le montre pas. Sans elle, un cartouche montré disparaissait à la relecture.
+    legend: dict[str, Any] | None = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {}
@@ -504,6 +523,8 @@ class ViewGraphic:
             }
         if self.connections:
             doc["connexions"] = {k: _connection(geo) for k, geo in self.connections.items()}
+        if self.legend is not None:
+            doc["legende"] = _Flow({k: _number(self.legend[k]) for k in ("x", "y")})
         return doc
 
 
@@ -553,6 +574,7 @@ class Graphic:
                     for c in view.connections
                     if c.id in current.connections
                 },
+                legend=current.legend,
             )
         return out
 
@@ -590,6 +612,7 @@ def graphic_from(data: dict[str, Any]) -> Graphic:
             view_id: ViewGraphic(
                 nodes=dict(view.get("noeuds") or {}),
                 connections=dict(view.get("connexions") or {}),
+                legend=dict(view["legende"]) if isinstance(view.get("legende"), dict) else None,
             )
             for view_id, view in (data.get("vues") or {}).items()
         }
@@ -913,6 +936,7 @@ def check_diagram(
     for key, doc in loaded.items():  # contrôle 4
         if key not in retained:
             add("model_document_unused", doc, f"documents[{diagram.documents.index(doc)}]")
+    problems += model_legend.problems(diagram, path)  # contrôle 7 (ticket 87a8eec1)
     return problems
 
 
@@ -1096,8 +1120,9 @@ def save_diagram(
     for other in list_diagrams(root):
         if other != slug and _diagram_id(root, other) == diagram.id:
             raise CartographieError("model_id_taken", status=409, id=diagram.id, slug=other)
-    # Ticket cde9907e : aucun libellé orphelin n'est écrit, quel que soit l'appelant.
-    diagram = model_cultures.cleaned(diagram)
+    # Ticket cde9907e : aucun libellé orphelin n'est écrit, quel que soit l'appelant ; ni,
+    # ticket 87a8eec1, aucun marquage de légende orphelin.
+    diagram = model_legend.cleaned(model_cultures.cleaned(diagram))
     problems = _shape("model", path, diagram.document())
     problems += _shape("graphic", diagram.graphic, graphic.document())
     missing_rules = not (root / diagram.rules).is_file()
@@ -1901,8 +1926,9 @@ def hydrate(read: DiagramRead, space: Cartographie, cat: Catalog | None = None) 
     # Les cultures passent telles quelles : le composant (0.13.0) dessine lui-même la culture
     # affichée et marque ce qui n'est pas traduit (ticket cde9907e). Écarté : renommer les
     # objets ici, ce qui ferait prendre une traduction pour le nom d'origine.
-    stored = model_cultures.cleaned(shown).document()
-    for key in ("elements", "relationships", "vues", *model_cultures.KEYS):
+    # La légende aussi (ticket 87a8eec1) : le composant dessine pastilles et cartouche.
+    stored = model_legend.cleaned(model_cultures.cleaned(shown)).document()
+    for key in ("elements", "relationships", "vues", *model_cultures.KEYS, model_legend.KEY):
         if key in stored:
             out[key] = stored[key]
     if gone:

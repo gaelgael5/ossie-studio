@@ -25,7 +25,7 @@ from typing import Any
 import yaml
 
 from ossie_studio.cartographie import diagram as carto_diagram
-from ossie_studio.cartographie import model_cultures
+from ossie_studio.cartographie import model_cultures, model_legend
 from ossie_studio.cartographie.decision import delete_decision, save_decision
 from ossie_studio.cartographie.domains import unplace
 from ossie_studio.cartographie.errors import CartographieError
@@ -470,10 +470,19 @@ class CartoModelStore:
         # Ticket cde9907e : un modèle réécrit sans ses cultures (un agent qui ne les connaît
         # pas, ou qui ne touche qu'aux vues) les garde ; pour les retirer, il écrit
         # `cultures: []`. Les perdre en silence effacerait toutes les traductions du modèle.
-        if not create and not model_cultures.carried(data) and model_file.is_file():
+        # La légende suit la même règle (ticket 87a8eec1) : un agent qui réécrit le modèle sans
+        # `legende` ne retire pas les items saisis à l'écran ; pour les retirer, il écrit
+        # `legende: {items: []}`. Les marques des éléments génériques sont dans les vues
+        # qu'il réécrit : elles suivent ses vues.
+        keep_cultures = not model_cultures.carried(data)
+        keep_legend = not model_legend.carried(data)
+        if not create and (keep_cultures or keep_legend) and model_file.is_file():
             try:
                 stored = carto_diagram.parse_diagram(model_file.read_text(encoding="utf-8"))
-                diagram = model_cultures.with_cultures_of(diagram, stored)
+                if keep_cultures:
+                    diagram = model_cultures.with_cultures_of(diagram, stored)
+                if keep_legend:
+                    diagram = model_legend.with_legend_of(diagram, stored)
             except CartographieError:
                 # Repli volontaire : un fichier illisible n'a pas de culture à garder, et
                 # le réécrire est justement ce que l'agent tente de faire.

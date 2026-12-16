@@ -11353,3 +11353,41 @@ html.work-stretched body {
   text-align: right;
   white-space: nowrap;
 }
+
+/* Légende d'un modèle (ticket 87a8eec1) : les items dans « Propriétés », les cases de
+   l'inspecteur. La pastille reprend le liseré des pastilles du composant : une couleur claire
+   reste visible sur le fond. */
+.carto-legend-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.carto-legend-row {
+  align-items: flex-start;
+  gap: 6px;
+}
+.carto-legend-label {
+  flex: 1;
+  gap: 2px;
+}
+.carto-legend-dot {
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+}
+.carto-legend-mark {
+  gap: 8px;
+  font-size: 13px;
+}
+/* Le bouton « Légende » du cadre, cartouche montré : enfoncé, comme une bascule. */
+.diagram-frame-tool[aria-pressed='true'] {
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  border-color: var(--border-strong);
+}

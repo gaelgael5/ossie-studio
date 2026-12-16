@@ -386,6 +386,7 @@ describe('page d’un modèle : liste des raccourcis et retour (critère 3)', ()
         'EnregistrerCtrl+S',
         'RechercherCtrl+F',
         'RecentrerAlt+R',
+        'LégendeAlt+G',
         'PropriétésAlt+P',
         'Exporter…Alt+X',
         'Plein écran de travailAlt+↵',
