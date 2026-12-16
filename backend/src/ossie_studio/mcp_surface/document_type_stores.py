@@ -27,6 +27,7 @@ import yaml
 from ossie_studio.cartographie import diagram as carto_diagram
 from ossie_studio.cartographie import model_cultures
 from ossie_studio.cartographie.decision import delete_decision, save_decision
+from ossie_studio.cartographie.domains import unplace
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.key_generation import active_rule
 from ossie_studio.cartographie.key_rule_setting import (
@@ -98,6 +99,7 @@ from ossie_studio.sources.curation import read_tri_rules_raw, set_tri_rules_fn
 from ossie_studio.sources.curation_actions import clean_tri_rules
 from ossie_studio.sources.paths import source_rel_dir
 from ossie_studio.sources.tri import validate_tri_rules
+from ossie_studio.themes.format import CARTO_MODEL, DECISION, PROCESS, SEQUENCE
 
 # Champs d'un objet de cartographie (format du fichier), dans l'ordre d'écriture.
 OBJECT_FIELDS = ("cle", "type", "source", "cible", "nom", "documentation", "proprietes")
@@ -487,6 +489,7 @@ class CartoModelStore:
 
     def delete(self, root: Path, location: Location) -> None:
         carto_diagram.delete_diagram(root, location.identity["slug"])
+        unplace(root, CARTO_MODEL, location.identity["slug"])
 
 
 class CartoGraphicStore:
@@ -554,6 +557,7 @@ class ProcessStore:
 
     def delete(self, root: Path, location: Location) -> None:
         delete_process(root, location.identity["key"])
+        unplace(root, PROCESS, location.identity["key"])
 
 
 class DecisionStore:
@@ -577,6 +581,7 @@ class DecisionStore:
 
     def delete(self, root: Path, location: Location) -> None:
         delete_decision(root, location.identity["key"])
+        unplace(root, DECISION, location.identity["key"])
 
 
 def sequence_content(mermaid: bytes, annex: bytes) -> tuple[dict[str, Any], str]:
@@ -650,6 +655,7 @@ class SequenceStore:
 
     def delete(self, root: Path, location: Location) -> None:
         delete_sequence(root, location.identity["key"])
+        unplace(root, SEQUENCE, location.identity["key"])
 
 
 def _soft_warnings(root: Path, process: Process, attached: list[Any]) -> list[str]:

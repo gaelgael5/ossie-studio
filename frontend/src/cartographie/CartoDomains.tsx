@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoDomain, CartoDomainMemberType } from '../apiClient'
+import type { CartoDomain, CartoDomainMemberType, ThemeProblem } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
@@ -102,6 +102,8 @@ export function CreatedInDomainNote({ domain }: { domain: DomainTarget | null | 
 interface DomainGroupsProps<T> {
   spaceId: string
   branchId: string
+  /** La sorte de l'onglet : seuls les problèmes de domaine de cette sorte s'y affichent. */
+  memberType: CartoDomainMemberType
   /** L'adresse de l'onglet (racine des domaines) et son nom, pour le fil d'Ariane. */
   tabPath: string
   tabLabel: string
@@ -142,7 +144,7 @@ interface DomainGroupsProps<T> {
  * (critère 5 : personne n'est obligé de ranger).
  */
 export function DomainGroups<T>(props: DomainGroupsProps<T>) {
-  const { spaceId, branchId, tabPath, items, keyOf, domainOf, needle, matchText, othersFiltering, matchOthers, compare } = props
+  const { spaceId, branchId, memberType, tabPath, items, keyOf, domainOf, needle, matchText, othersFiltering, matchOthers, compare } = props
   const { renderCard, addCard, canPlace, canManage, countText, noneText, emptyText, gridClassName, filters } = props
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -271,14 +273,22 @@ export function DomainGroups<T>(props: DomainGroupsProps<T>) {
     )
   }
 
-  const problems = list.data?.problems ?? []
+  // Chaque onglet ne montre que les problèmes de sa sorte : un membre « séquence » introuvable
+  // n'a rien à faire sous Modèles. Les problèmes sans sorte (fichier illisible…) restent partout.
+  const problems = (list.data?.problems ?? []).filter((p) => problemKind(p) === null || problemKind(p) === memberType)
   const unplaced = items.filter((item) => placed(item) === null)
   const problemList =
     problems.length > 0 ? (
       <ul className="carto-model-warn">
         {problems.map((p) => (
           <li key={`${p.path}-${p.code}-${JSON.stringify(p.args)}`}>
-            <span className="mono">{p.path}</span> — {translateError(t, { error: p.code, error_args: p.args })}
+            {p.code === 'carto_domain_member_missing' ? (
+              <MissingMember spaceId={spaceId} branchId={branchId} problem={p} domains={domains} canRemove={canPlace} />
+            ) : (
+              <>
+                <span className="mono">{p.path}</span> — {translateError(t, { error: p.code, error_args: p.args })}
+              </>
+            )}
           </li>
         ))}
       </ul>
@@ -337,6 +347,62 @@ export function DomainGroups<T>(props: DomainGroupsProps<T>) {
         {newDomainCard}
       </div>
       {dialogs}
+    </>
+  )
+}
+
+/** La sorte d'élément qu'un problème de domaine concerne, ou null s'il n'en concerne aucune. */
+function problemKind(problem: ThemeProblem): CartoDomainMemberType | null {
+  const type = problem.args.type
+  return MEMBER_KINDS.find((kind) => kind === type) ?? null
+}
+
+const MEMBER_KINDS: CartoDomainMemberType[] = ['carto_modele', 'sequence', 'processus', 'decision']
+
+/**
+ * Un membre qu'un domaine cite et que la vue affichée ne trouve pas. Le message nomme le
+ * domaine par son libellé et ne conclut pas à une suppression : l'élément peut exister dans
+ * une autre branche ou dans un brouillon. Rien n'est retiré à la lecture ; le bouton est le
+ * seul chemin, et il passe par la route de rattachement (domaine nul).
+ */
+function MissingMember({
+  spaceId,
+  branchId,
+  problem,
+  domains,
+  canRemove,
+}: {
+  spaceId: string
+  branchId: string
+  problem: ThemeProblem
+  domains: CartoDomain[]
+  canRemove: boolean
+}) {
+  const { t } = useTranslation()
+  const refresh = useDomainsRefresh()
+  const kind = problemKind(problem)
+  const slug = String(problem.args.slug ?? '')
+  const id = String(problem.args.id ?? '')
+  const remove = useMutation({
+    mutationFn: () => api.placeInCartoDomain(spaceId, branchId, kind as CartoDomainMemberType, id, null),
+    onSuccess: refresh,
+  })
+  return (
+    <>
+      {t('cartoDomainMemberGone', {
+        domain: domains.find((d) => d.slug === slug)?.label ?? slug,
+        kind: kind ? t(`cartoDomainKind_${kind}`) : String(problem.args.type ?? ''),
+        id,
+      })}
+      {canRemove && kind ? (
+        <>
+          {' '}
+          <button type="button" className="btn btn-sm" disabled={remove.isPending} onClick={() => remove.mutate()}>
+            {t('cartoDomainMemberRemove')}
+          </button>
+        </>
+      ) : null}
+      {remove.error ? <ErrorList messages={errorMessages(t, remove.error)} /> : null}
     </>
   )
 }

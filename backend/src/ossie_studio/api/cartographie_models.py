@@ -53,7 +53,7 @@ from ossie_studio.cartographie.diagram import (
     save_drawing,
     toolbox,
 )
-from ossie_studio.cartographie.domains import with_domains
+from ossie_studio.cartographie.domains import unplace, with_domains
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates
 from ossie_studio.cartographie.model import CARTO_DIR, CartoObject
@@ -430,10 +430,13 @@ async def delete_model(
     fichier de règles."""
     await require_kind(conn, user, space_id, diagram_kind(ARCHIMATE), DELETE)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    def remove(root: Path) -> None:
+        # Même écriture : le domaine ne garde pas un modèle supprimé.
+        delete_diagram(root, slug)
+        unplace(root, CARTO_MODEL, slug)
+
     try:
-        _none, revision = await target.write(
-            f"supprime le modèle {slug}", lambda root: delete_diagram(root, slug)
-        )
+        _none, revision = await target.write(f"supprime le modèle {slug}", remove)
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:

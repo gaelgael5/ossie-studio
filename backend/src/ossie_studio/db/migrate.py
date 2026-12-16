@@ -74,6 +74,26 @@ async def _db_ensure_tracking_table(conn: asyncpg.Connection) -> None:
     )
 
 
+async def db_ensure_tracking_table(conn: asyncpg.Connection) -> None:
+    """La table des migrations jouées, créée si besoin (restauration d'une sauvegarde,
+    epic 83f763af : la structure est rejouée par les migrations de l'instance)."""
+    await _db_ensure_tracking_table(conn)
+
+
+async def db_apply_migration(conn: asyncpg.Connection, migration: Migration) -> None:
+    """Joue une migration et l'inscrit, dans la transaction de l'appelant. Seul chemin
+    d'écriture d'une migration : le démarrage et la restauration d'une sauvegarde (qui
+    rejoue toutes les migrations dans UNE transaction, pour rester atomique) passent
+    par lui."""
+    await conn.execute(migration.sql)
+    await conn.execute(
+        "INSERT INTO schema_migrations (version, name, fingerprint) VALUES ($1, $2, $3)",
+        migration.version,
+        migration.name,
+        migration.fingerprint,
+    )
+
+
 async def db_applied_migrations(conn: asyncpg.Connection) -> dict[int, str]:
     rows = await conn.fetch("SELECT version, fingerprint FROM schema_migrations")
     return {row["version"]: row["fingerprint"] for row in rows}
@@ -116,13 +136,7 @@ async def run_migrations(
                 raise MigrationChangedError(msg)
             continue
         async with pool.acquire() as conn, conn.transaction():
-            await conn.execute(migration.sql)
-            await conn.execute(
-                "INSERT INTO schema_migrations (version, name, fingerprint) VALUES ($1, $2, $3)",
-                migration.version,
-                migration.name,
-                migration.fingerprint,
-            )
+            await db_apply_migration(conn, migration)
         log.info("migration_applied", version=migration.version, name=migration.name)
 
     return migrations[-1].version if migrations else 0

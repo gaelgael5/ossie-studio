@@ -77,7 +77,7 @@ export function ModelsTab({
     mutationFn: (slug: string) => api.deleteCartoModel(spaceId, branchId, slug),
     onSuccess: async () => {
       await Promise.all(
-        ['carto-models', 'carto-object', 'draft', 'draftChanges'].map((k) =>
+        ['carto-models', 'carto-domains', 'carto-object', 'draft', 'draftChanges'].map((k) =>
           queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       )
@@ -143,6 +143,7 @@ export function ModelsTab({
         />
       ) : null}
       <DomainGroups
+        memberType="carto_modele"
         spaceId={spaceId}
         branchId={branchId}
         tabPath={MODELS_TAB_PATH}

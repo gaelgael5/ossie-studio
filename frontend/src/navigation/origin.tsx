@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { IconLink } from '../components/IconButton'
 
 // Retour à l'endroit d'origine (ticket 0a5b6031, epic « Documentation »). Gael : « Il faut
 // que l'expérience utilisateur (la flèche de retour en haut à gauche) nous ramène au bon
@@ -102,9 +103,31 @@ export function OriginBack() {
  * Le bouton de retour d'un écran qui en a déjà un (« ← Modèles ») : ouvert d'ailleurs, il
  * ramène à l'origine ; ouvert depuis son menu, il reste ce qu'il était (`to`, `children`).
  */
-export function BackLink({ to, className = 'btn', children }: { to: string; className?: string; children: ReactNode }) {
+export function BackLink({
+  to,
+  className = 'btn',
+  children,
+  icon,
+  shortcut,
+}: {
+  to: string
+  className?: string
+  children: ReactNode
+  /** Le retour en icône (ticket fe227f74) : le nom accessible reste le texte du lien, `shortcut`
+   * s'ajoute à l'infobulle. */
+  icon?: { label: string }
+  shortcut?: string
+}) {
   const { t } = useTranslation()
   const origin = useOrigin()
+  const target = origin?.to ?? to
+  const name = origin ? t('originBackTo', { label: origin.label }) : (icon?.label ?? '')
+  const tip = origin ? t('originBackTitle', { label: origin.label }) : icon?.label
+  if (icon) {
+    return (
+      <IconLink to={target} icon="left" label={name} tooltip={shortcut ? `${tip} (${shortcut})` : tip} />
+    )
+  }
   if (!origin) {
     return (
       <Link to={to} className={className}>

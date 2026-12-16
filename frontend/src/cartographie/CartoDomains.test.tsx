@@ -116,6 +116,8 @@ interface Options {
   noDomain?: boolean
   /** Le rangement est refusé (403). */
   refusePlace?: boolean
+  /** Des membres que « Ventes » cite et que la vue ne trouve pas : `genre:identifiant`. */
+  gone?: string[]
 }
 
 /** Le faux serveur : « Ventes » (2 modèles, 1 séquence, 1 processus, 1 décision), « Alertes »
@@ -142,6 +144,7 @@ function setup(options: Options = {}) {
           ['decision:DMN-TARIF', 'ventes'],
         ],
   )
+  const gone = [...(options.gone ?? [])]
   const models = [
     model('ecosysteme-boutique', 'Écosystème boutique'),
     model('historique-commandes', 'Historique des commandes'),
@@ -164,7 +167,10 @@ function setup(options: Options = {}) {
         for (const [k, slug] of members) if (slug === d.slug) counts[k.split(':')[0] as Kind] += 1
         return { ...d, path: `cartographie/domaines/${d.slug}.yaml`, counts }
       }),
-    problems: [],
+    problems: gone.map((k) => {
+      const [type, id] = k.split(':')
+      return { path: 'cartographie/domaines/ventes.yaml', code: 'carto_domain_member_missing', args: { slug: 'ventes', type, id } }
+    }),
   })
   const json = (status: number, body: unknown) =>
     Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(body === undefined ? '' : JSON.stringify(body)) })
@@ -194,6 +200,7 @@ function setup(options: Options = {}) {
         const k = `${req.type}:${req.id}`
         if (req.domain) members.set(k, req.domain)
         else members.delete(k)
+        if (!req.domain && gone.includes(k)) gone.splice(gone.indexOf(k), 1)
         return json(200, { ...domainList(), revision: 'draft:2' })
       }
       if (path.startsWith(`${BASE}/domaines/`) && method === 'PUT') {
@@ -603,6 +610,46 @@ async function openPlace(user: ReturnType<typeof userEvent.setup>, name: string,
   await user.click(within(card(name)).getByRole('menuitem', { name: 'Ranger dans un domaine…' }))
   return screen.getByRole('dialog', { name: `Ranger « ${name} » dans un domaine` })
 }
+
+describe('Membres introuvables d’un domaine (bug a6cbd7bb)', () => {
+  const gone = ['carto_modele:ancien-modele', 'sequence:SEQ-ANCIENNE']
+
+  it('chaque onglet ne montre que les problèmes de sa sorte (piège 1)', async () => {
+    start({ at: '/cartographie/sequences', gone })
+    await screen.findByRole('link', { name: 'Ventes' })
+    expect(screen.getByText(/la séquence SEQ-ANCIENNE/)).toBeInTheDocument()
+    expect(screen.queryByText(/ancien-modele/)).not.toBeInTheDocument()
+    cleanup()
+    vi.unstubAllGlobals()
+    start({ at: '/cartographie/modeles', gone })
+    await screen.findByRole('link', { name: 'Ventes' })
+    expect(screen.getByText(/le modèle ancien-modele/)).toBeInTheDocument()
+    expect(screen.queryByText(/SEQ-ANCIENNE/)).not.toBeInTheDocument()
+    cleanup()
+    vi.unstubAllGlobals()
+    start({ at: '/cartographie/processus', gone })
+    await screen.findByRole('link', { name: 'Ventes' })
+    expect(screen.queryByText(/n’existe pas dans cette vue/)).not.toBeInTheDocument()
+  })
+
+  it('le message nomme le domaine par son libellé et ne conclut pas à une suppression ; « Retirer du domaine » le retire', async () => {
+    const calls = start({ at: '/cartographie/sequences', gone })
+    const user = userEvent.setup()
+    const message = await screen.findByText(/SEQ-ANCIENNE/)
+    expect(message.textContent).toContain('Le domaine « Ventes » contient la séquence SEQ-ANCIENNE')
+    expect(message.textContent).toContain('autre branche')
+    expect(message.textContent).not.toContain('cartographie/domaines/')
+    await user.click(within(message.closest('li') as HTMLElement).getByRole('button', { name: 'Retirer du domaine' }))
+    await waitFor(() => expect(placements(calls)).toEqual([{ type: 'sequence', id: 'SEQ-ANCIENNE', domain: null }]))
+    await waitFor(() => expect(screen.queryByText(/SEQ-ANCIENNE/)).not.toBeInTheDocument())
+  })
+
+  it('sans le droit de ranger : le message, sans bouton', async () => {
+    start({ at: '/cartographie/sequences', gone, capabilities: ['cartographie:read'] })
+    await screen.findByText(/SEQ-ANCIENNE/)
+    expect(screen.queryByRole('button', { name: 'Retirer du domaine' })).not.toBeInTheDocument()
+  })
+})
 
 describe('Ranger un élément dans un domaine (ticket 6de133fd)', () => {
   it('carte « Facturation » → « Ranger dans un domaine… » → « Ventes » : la carte passe dans « Ventes » (critère 1)', async () => {

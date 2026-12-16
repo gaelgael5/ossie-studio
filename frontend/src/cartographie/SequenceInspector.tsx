@@ -12,6 +12,7 @@ import { cartoObjectPath } from './ObjectsTab'
 import { SequenceDescriptionEditor } from './SequenceDescription'
 import { asReference, targetOf } from './SequenceLinks'
 import type { FoundReferences } from './SequenceLinks'
+import { brToLines, linesToBr, sameLines, sameText } from './sequenceText'
 import { SEQUENCE_ARROWS, SEQUENCE_BLOCKS } from './urbanSequence'
 import type { SequenceItem, SequenceObjectReference, SequenceParticipant, SequencePatch } from './urbanSequence'
 
@@ -31,6 +32,13 @@ import type { SequenceItem, SequenceObjectReference, SequenceParticipant, Sequen
 // `apply(id, { extend: { reference } })`, et le marqueur du composant suit sans recharger.
 
 type Values = Record<string, unknown>
+
+/** Un texte sur plusieurs lignes saisi tel quel (pas en Markdown) : Entrée va à la ligne,
+ *  la saisie se valide en quittant le champ ou par Ctrl/⌘+Entrée. Mermaid accepte `<br/>`
+ *  dans le libellé d'un participant ou d'un message et dans le texte d'une note (le
+ *  composant les découpe en lignes au dessin) ; pas dans le libellé d'une branche de bloc,
+ *  qui reste une ligne. */
+const MULTILINE: Schema = { type: 'string', 'x-plain-lines': true }
 
 /** La valeur de la grille pour une `reference` sans clé ou sans type (écrite à la main) :
  *  montrée pour être remplacée ou retirée. */
@@ -92,21 +100,29 @@ export function linkValue(item: SequenceItem, found: FoundReferences): string | 
 
 /** Ce que montre la grille d'un élément, à plat (une ligne par champ). Les champs `objet` et
  *  `flux` montrent le lien (`reference`) d'un participant et d'un message. */
-function valuesOf(item: SequenceItem, found: FoundReferences): Values {
+function valuesOf(item: SequenceItem, found: FoundReferences, drafts: Values = {}): Values {
+  // Un texte multiligne se montre en lignes (`<br/>` du Mermaid → saut de ligne). La saisie
+  // en cours (`drafts`) reste affichée tant qu'elle ne diffère du texte du composant que par
+  // la rognure : sinon une espace tapée en fin de ligne s'effacerait à la frappe (bug 8a86d291).
+  const lines = (name: string, raw: string): string | undefined => {
+    const draft = drafts[name]
+    const shown = typeof draft === 'string' && sameLines(draft, raw) ? draft : brToLines(raw)
+    return shown || undefined
+  }
   switch (item.kind) {
     case 'participant':
-      return { id: item.id, label: item.label || undefined, type: item.type, objet: linkValue(item, found) }
+      return { id: item.id, label: lines('label', item.label), type: item.type, objet: linkValue(item, found) }
     case 'message':
       return {
         id: item.id,
         from: item.from,
         to: item.to,
-        label: item.label || undefined,
+        label: lines('label', item.label),
         arrow: item.arrow,
         flux: linkValue(item, found),
       }
     case 'note':
-      return { id: item.id, position: item.position, participants: item.participants.join(', '), text: item.text || undefined }
+      return { id: item.id, position: item.position, participants: item.participants.join(', '), text: lines('text', item.text) }
     case 'block':
       return {
         id: item.id,
@@ -132,7 +148,11 @@ export function patchOf(
   }
   const patch: SequencePatch = {}
   const extend: Record<string, unknown> = {}
-  if (changed('label')) patch.label = text('label')
+  // Libellé et texte de note : comparés après normalisation des deux côtés (`<br>` et
+  // `<br/>` sont le même texte), écrits avec `<br/>` et sans saut de ligne réel. Un texte
+  // inchangé n'est donc jamais réécrit.
+  const changedText = (name: string) => !sameText(String(before[name] ?? ''), String(after[name] ?? ''))
+  if (changedText('label')) patch.label = linesToBr(text('label'))
   if (item.kind === 'participant') {
     if (changed('type') && after.type) patch.type = String(after.type)
     if (changed('objet')) extend.reference = link('objet')
@@ -142,7 +162,7 @@ export function patchOf(
     if (changed('arrow') && after.arrow) patch.arrow = after.arrow as SequencePatch['arrow']
     if (changed('flux')) extend.reference = link('flux')
   } else if (item.kind === 'note') {
-    if (changed('text')) patch.text = text('text')
+    if (changedText('text')) patch.text = linesToBr(text('text'))
     if (changed('position') && after.position) patch.position = after.position as SequencePatch['position']
   } else {
     if (changed('blockType') && after.blockType) patch.type = String(after.blockType)
@@ -237,7 +257,10 @@ function ItemInspector({
     out.set(INCOMPLETE_REFERENCE, t('cartoSeqIncompleteRef'))
     return out
   }, [references, found, tools, t])
-  const values = valuesOf(item, found)
+  // La saisie en cours des champs multilignes (voir `valuesOf`) ; l'inspecteur est recréé à
+  // chaque élément sélectionné (`key`), la saisie ne passe donc pas d'un élément à l'autre.
+  const [drafts, setDrafts] = useState<Values>({})
+  const values = valuesOf(item, found, drafts)
   const participantChoice = enumOf(
     participants.map((p) => p.id),
     (id) => participants.find((p) => p.id === id)?.label || id,
@@ -245,7 +268,7 @@ function ItemInspector({
   const properties: Record<string, Schema> = { id: { type: 'string' } }
   let required: string[] = []
   if (item.kind === 'participant') {
-    properties.label = { type: 'string' }
+    properties.label = MULTILINE
     properties.type = enumOf(['participant', 'actor'], (v) => t(`cartoSeqParticipantType_${v}`))
     properties.objet = refChoice(
       t,
@@ -258,7 +281,7 @@ function ItemInspector({
   } else if (item.kind === 'message') {
     properties.from = participantChoice
     properties.to = participantChoice
-    properties.label = { type: 'string' }
+    properties.label = MULTILINE
     properties.arrow = enumOf(SEQUENCE_ARROWS, (v) => t(`cartoSeqArrow_${v.replace(/-/g, '_')}`))
     // Ticket 6604f68c : le lien d'un participant est dans `extend.reference` (ticket
     // 481c0dc1) ; l'ancienne clé `objet` n'arrive plus à l'éditeur (convertie à l'ouverture)
@@ -281,7 +304,7 @@ function ItemInspector({
   } else if (item.kind === 'note') {
     properties.position = enumOf(['left', 'right', 'over'], (v) => t(`cartoSeqPosition_${v}`))
     properties.participants = { type: 'string' }
-    properties.text = { type: 'string' }
+    properties.text = MULTILINE
     required = ['position']
   } else {
     properties.blockType = enumOf(SEQUENCE_BLOCKS, (v) => t(`cartoSeqBlock_${v}`))
@@ -299,6 +322,7 @@ function ItemInspector({
   const uischema = sheetUiSchema([{ label: t(`cartoSeqKind_${item.kind}`), names: fields }], label)
   const onChange = useCallback(
     (next: Values) => {
+      setDrafts({ label: next.label, text: next.text })
       const patch = patchOf(item, valuesOf(item, found), next, (ref) => referenceFrom(ref, tools, found))
       if (patch) onApply(item.id, patch)
     },
@@ -310,13 +334,14 @@ function ItemInspector({
   }
   const objet = item.kind === 'participant' ? linked(values.objet) : undefined
   const flux = item.kind === 'message' ? linked(values.flux) : undefined
+  // Le titre montre les lignes, pas les balises (`pre-line` les rend).
   const title = titleOf(t, item)
   const description = descriptionOf(item)
   const canBranch = item.kind === 'block' && ['alt', 'par', 'critical'].includes(item.type)
   return (
     <section className="stack pg-inspector-panel" aria-label={t('cartoSeqProps', { id: item.id })}>
       <div className="pg-head">
-        <h3 className="pg-head-title">
+        <h3 className="pg-head-title" style={{ whiteSpace: 'pre-line' }}>
           {title}
           <span className="pg-head-key">{item.id}</span>
         </h3>
@@ -396,11 +421,11 @@ function ItemInspector({
 function titleOf(t: TFunction, item: SequenceItem): string {
   switch (item.kind) {
     case 'participant':
-      return item.label || item.id
+      return brToLines(item.label) || item.id
     case 'message':
-      return item.label || t('cartoSeqKind_message')
+      return brToLines(item.label) || t('cartoSeqKind_message')
     case 'note':
-      return item.text || t('cartoSeqKind_note')
+      return brToLines(item.text) || t('cartoSeqKind_note')
     case 'block':
       return item.branches[0]?.label ? `${t(`cartoSeqBlock_${item.type}`)} · ${item.branches[0].label}` : t(`cartoSeqBlock_${item.type}`)
   }

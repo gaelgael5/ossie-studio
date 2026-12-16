@@ -1,12 +1,11 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fileProblemLine } from './problemLine'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { BackLink } from '../navigation/origin'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { BackLink, useOrigin } from '../navigation/origin'
 import { api } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
-import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { DIAGRAM_ARCHIMATE, UPDATE, diagramKind, useKindRights } from '../kindRights'
@@ -22,7 +21,11 @@ import { SplitPane } from '../components/SplitPane'
 import { MODELS_TAB_PATH, MODEL_FOCUS_PARAM } from './ModelsTab'
 import type { ArchimateDelegates, ArchimateElement, ArchimateGeneric, ArchimateNewView, ConnectResult } from './urbanArchimate'
 import { ConnectDialog } from './ConnectDialog'
-import { WikiHelp } from '../components/WikiHelp'
+import { WikiHelp, wikiUrl } from '../components/WikiHelp'
+import { Icon, IconButton } from '../components/IconButton'
+import { ShortcutsDialog } from '../components/ShortcutsDialog'
+import { SHORTCUTS, modText, useEscape, useShortcutText, useShortcuts, withShortcut } from '../components/shortcuts'
+import type { ExposeControls } from '../snapshots/ExposeButton'
 import { VanishedBanner, forEditor, isMoved, vanishedOf, vanishedOfError } from './VanishedItems'
 import { DiagramExportDialog } from './DiagramExport'
 import { ModelPropertiesDialog } from './ModelPropertiesDialog'
@@ -93,6 +96,13 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // ils partent avec le dessin au prochain « Enregistrer » (null : rien en attente).
   const [identity, setIdentity] = useState<ModelIdentity | null>(null)
   const [editingProperties, setEditingProperties] = useState(false)
+  // Plein écran de travail (ticket fe227f74) : le dessin prend toute la fenêtre. Propre à la
+  // visite de la page : rien n'est retenu d'une visite à l'autre.
+  const [stretched, setStretched] = useState(false)
+  const [showKeys, setShowKeys] = useState(false)
+  const exposeControls = useRef<ExposeControls | null>(null)
+  const navigate = useNavigate()
+  const origin = useOrigin()
   // Les cultures du modèle et la culture affichée, telles que le composant les annonce
   // (`culture-change`, ticket cde9907e) : il les porte, l'écran ne fait que les montrer.
   const [cultureView, setCultureView] = useState<{ codes: string[]; shown: string | null }>({ codes: [], shown: null })
@@ -360,8 +370,66 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   useUnsaved(EDITOR_ID, { label: model.data?.name ?? slug, dirty: canWrite && changed, saveable }, () =>
     save.mutateAsync(false),
   )
-  useSaveShortcut(() => EDITOR_ID)
+  // Piège 6 du ticket fe227f74 : une fenêtre ouverte a le clavier, Ctrl+S n'enregistre pas.
+  useSaveShortcut(() => EDITOR_ID, { quietWhenDialog: true })
   const data = model.data
+
+  // Plein écran de travail. Mise en page CSS (élément fixé sur toute la fenêtre) plutôt que l'API
+  // Fullscreen du navigateur, ticket fe227f74 piège 9 : l'API cache tout ce qui n'est pas rendu
+  // dans l'élément (infobulles, fenêtres « Propriétés », « Exporter »…), sort sur Échap sans que
+  // la page ait la main, et exige un geste de la personne (un raccourci clavier n'en est pas
+  // toujours un). Le défilement de la page derrière est bloqué (piège 11) ; le dessin se
+  // recalcule à l'entrée et à la sortie (piège 10) : diagram-js ne voit pas seul que son
+  // conteneur change de taille. Deux passages, le second quand la mise en page a fini de bouger.
+  useEffect(() => {
+    document.documentElement.classList.toggle('work-stretched', stretched)
+    const resize = () => {
+      try {
+        const canvas = element.current?.editor?.getDiagram().get('canvas') as { resized?: () => void } | undefined
+        canvas?.resized?.()
+      } catch {
+        // Dessin pas encore monté ou déjà retiré : rien à recalculer.
+      }
+    }
+    const first = requestAnimationFrame(resize)
+    const second = window.setTimeout(resize, 150)
+    return () => {
+      cancelAnimationFrame(first)
+      window.clearTimeout(second)
+    }
+  }, [stretched])
+  // La page quittée dans ce mode : le défilement de la page suivante est rendu.
+  useEffect(() => () => document.documentElement.classList.remove('work-stretched'), [])
+  useEscape(stretched, () => setStretched(false))
+
+  // Un raccourci par bouton (piège 5 : un seul écouteur, retiré au démontage). Un bouton absent
+  // sans le droit n'a pas de liaison ; un bouton grisé garde la sienne, qui ne fait rien
+  // (piège 7). « Enregistrer » (Ctrl/⌘ + S) et « Rechercher » (Ctrl/⌘ + F) ont les leurs ailleurs.
+  const backTo = origin?.to ?? MODELS_TAB_PATH
+  useShortcuts([
+    { shortcut: SHORTCUTS.properties, enabled: Boolean(model.data), run: () => setEditingProperties(true) },
+    { shortcut: SHORTCUTS.export, run: () => setExporting(true) },
+    { shortcut: SHORTCUTS.expose, run: () => exposeControls.current?.expose() },
+    { shortcut: SHORTCUTS.snapshots, run: () => exposeControls.current?.openList() },
+    { shortcut: SHORTCUTS.help, run: () => window.open(wikiUrl('archimate'), '_blank', 'noopener,noreferrer') },
+    { shortcut: SHORTCUTS.keys, run: () => setShowKeys(true) },
+    { shortcut: SHORTCUTS.stretch, run: () => setStretched((on) => !on) },
+    { shortcut: SHORTCUTS.back, run: () => navigate(backTo) },
+  ])
+  const keyText = useShortcutText()
+  const shortcutRows = [
+    { name: t('cartoModelSave'), keys: modText('S') },
+    { name: t('diagramSearch'), keys: modText('F') },
+    { name: t('diagramFit'), keys: keyText(SHORTCUTS.fit) },
+    { name: t('cartoModelProperties'), keys: keyText(SHORTCUTS.properties) },
+    { name: t('exportMenu'), keys: keyText(SHORTCUTS.export) },
+    { name: t('snapshotExpose'), keys: keyText(SHORTCUTS.expose) },
+    { name: t('snapshotListName'), keys: keyText(SHORTCUTS.snapshots) },
+    { name: t('wikiHelp'), keys: keyText(SHORTCUTS.help) },
+    { name: t('cartoModelStretch'), keys: keyText(SHORTCUTS.stretch) },
+    { name: t('cartoBackToModels'), keys: keyText(SHORTCUTS.back) },
+    { name: t('shortcutsTitle'), keys: keyText(SHORTCUTS.keys) },
+  ]
   const shownName = identity?.name ?? data?.name ?? slug
   const shownDescription = identity?.description ?? data?.description ?? ''
   // Un modèle incohérent ne s'ouvre pas : ses problèmes sont nommés.
@@ -405,7 +473,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     relationships: counts?.relationships ?? hydratedKeys?.relationships?.length ?? 0,
   }
   return (
-    <main className="carto-model-page">
+    <main className={stretched ? 'carto-model-page carto-model-page-stretched' : 'carto-model-page'}>
       <div className="breadcrumb">
         {t('cartoTitle')} › <Link to={MODELS_TAB_PATH}>{t('cartoTabModels')}</Link> › {data?.name ?? slug}
       </div>
@@ -429,23 +497,26 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
             <DomainChip spaceId={spaceId} branchId={branchId} member={{ type: 'carto_modele', id: slug }} title={shownName} canPlace={canPlace} />
           </div>
         </div>
-        <div className="page-actions">
+        {/* Les boutons en icônes (Gael, 16/12/2026) : le nom accessible reste celui des boutons
+            texte, l'infobulle y ajoute le raccourci. */}
+        <div className="page-actions" role="toolbar" aria-label={t('cartoModelActions')}>
           {changed ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
-          <WikiHelp topic="archimate" />
+          <WikiHelp topic="archimate" icon shortcut={keyText(SHORTCUTS.help)} />
           {data ? (
-            <button type="button" className="btn" onClick={() => setEditingProperties(true)}>
-              {t('cartoModelProperties')}
-            </button>
+            <IconButton
+              icon="properties"
+              label={t('cartoModelProperties')}
+              tooltip={withShortcut(t('cartoModelProperties'), keyText(SHORTCUTS.properties))}
+              onClick={() => setEditingProperties(true)}
+            />
           ) : null}
           {/* Export (ticket db06b8e6) : ce qui est enregistré, pas les modifications en cours. */}
-          <button
-            type="button"
-            className="btn"
-            title={changed ? t('exportSavedOnly') : undefined}
+          <IconButton
+            icon="export"
+            label={t('exportMenu')}
+            tooltip={withShortcut(changed ? `${t('exportMenu')} — ${t('exportSavedOnly')}` : t('exportMenu'), keyText(SHORTCUTS.export))}
             onClick={() => setExporting(true)}
-          >
-            {t('exportMenu')}
-          </button>
+          />
           {/* Exposer sur un site tiers (ticket 713ea657) : un cliché de la version publiée. */}
           <ExposeButton
             spaceId={spaceId}
@@ -454,23 +525,48 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
             docKey={slug}
             name={data?.name ?? slug}
             currentView={displayedView}
+            icons
+            controls={exposeControls}
+            exposeShortcut={keyText(SHORTCUTS.expose)}
+            listShortcut={keyText(SHORTCUTS.snapshots)}
+          />
+          <IconButton
+            icon="keyboard"
+            label={t('shortcutsTitle')}
+            tooltip={withShortcut(t('shortcutsTitle'), keyText(SHORTCUTS.keys))}
+            onClick={() => setShowKeys(true)}
+          />
+          <IconButton
+            icon={stretched ? 'collapse' : 'expand'}
+            label={stretched ? t('cartoModelStretchOff') : t('cartoModelStretch')}
+            tooltip={withShortcut(stretched ? t('cartoModelStretchOff') : t('cartoModelStretch'), keyText(SHORTCUTS.stretch))}
+            aria-pressed={stretched}
+            onClick={() => setStretched((on) => !on)}
           />
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
-          <BackLink to={MODELS_TAB_PATH}>{t('cartoBackToModels')}</BackLink>
+          <BackLink to={MODELS_TAB_PATH} icon={{ label: t('cartoBackToModels') }} shortcut={keyText(SHORTCUTS.back)}>
+            {t('cartoBackToModels')}
+          </BackLink>
           {canWrite ? (
-            <BusyButton
+            <button
               type="button"
-              className="btn btn-primary"
-              busy={save.isPending}
-              busyText={t('cartoModelSaveBusy')}
-              disabled={!changed || !saveable}
+              className="btn btn-primary btn-sm btn-icon"
+              aria-label={t('cartoModelSave')}
+              title={withShortcut(t('cartoModelSave'), modText('S'))}
+              aria-busy={save.isPending}
+              disabled={!changed || !saveable || save.isPending}
               onClick={() => save.mutate(false)}
             >
-              {t('cartoModelSave')}
-            </BusyButton>
+              {save.isPending ? (
+                <span className="spinner spinner-sm" role="status" aria-label={t('cartoModelSaveBusy')} />
+              ) : (
+                <Icon name="save" />
+              )}
+            </button>
           ) : null}
         </div>
       </div>
+      {showKeys ? <ShortcutsDialog rows={shortcutRows} onClose={() => setShowKeys(false)} /> : null}
       {editingProperties && data ? (
         <ManagedCulturesProvider value={managedOrNull(managedCultures.data?.cultures)}>
           <ModelPropertiesDialog

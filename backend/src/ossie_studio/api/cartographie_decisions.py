@@ -42,6 +42,7 @@ from ossie_studio.cartographie.decision import (
     resolve_reference,
     save_decision,
     with_decision_name,
+    with_description,
     with_detail,
 )
 from ossie_studio.cartographie.decision_tools import (
@@ -50,7 +51,7 @@ from ossie_studio.cartographie.decision_tools import (
     decision_toolbox,
     dmn_type_styles,
 )
-from ossie_studio.cartographie.domains import with_domains
+from ossie_studio.cartographie.domains import unplace, with_domains
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR, split_ref
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
@@ -94,6 +95,9 @@ class AttachBody(BaseModel):
 class SaveBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = ""  # le XML DMN rendu par le composant
+    # La description saisie sur la page (ticket 000d3a27) ; absente : le XML rendu par
+    # le composant fait foi (il garde l'élément standard qui la porte).
+    description: str | None = None
 
 
 def _end(space: Cartographie, reference: Reference | None) -> dict[str, Any] | None:
@@ -369,6 +373,8 @@ async def get_decision(
         found = read_decision(root, key, space)
         return {
             **_summary(found, space),
+            # Ce que montre le champ « Description » de la page (ticket 000d3a27).
+            "description": found.decision.description if found.decision else "",
             "problems": [problem_payload(p) for p in found.problems],
             "content": (root / decision_path(key)).read_text(encoding="utf-8", errors="replace"),
         }
@@ -507,6 +513,8 @@ async def save_decision_route(
 
     def write(root: Path) -> None:
         content = _checked(body.content)
+        if body.description is not None:
+            content = with_description(content, body.description)
         save_decision(root, key, content, create=False)
 
     return await _write(
@@ -561,6 +569,7 @@ async def delete_decision_route(
 
     def remove(root: Path) -> None:
         delete_decision(root, key)
+        unplace(root, DECISION_REF, key)
 
     try:
         _none, revision = await target.write(f"supprime la décision {key}", remove)

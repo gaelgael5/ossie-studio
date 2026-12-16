@@ -625,12 +625,18 @@ function SheetControl(props: ControlProps) {
     } else if (e.key === 'Enter' && control !== 'textarea' && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault()
       close()
+    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && control === 'textarea') {
+      // Zone de lignes : Entrée va à la ligne, Ctrl/⌘+Entrée valide la saisie.
+      e.preventDefault()
+      close()
     }
   }
   const onBlur = (e: FocusEvent<HTMLDivElement>) => {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) close()
   }
-  if (control === 'textarea') {
+  // `x-plain-lines` : lignes de texte brut saisies sur place (pas la fenêtre Markdown, dont
+  // l'éditeur réécrirait le texte : échappements, paragraphes).
+  if (control === 'textarea' && (schema as Schema)['x-plain-lines'] !== true) {
     const text = isEmpty(data) ? '' : String(data)
     return (
       <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hint} help={helpOf(schema as Schema)}>

@@ -50,6 +50,7 @@ from ossie_studio.cartographie.xml_text import (
     URBAN_NS,
     escape_attr,
     reference_xml,
+    with_first_text_child,
     with_id,
     with_name,
     with_reference,
@@ -146,6 +147,9 @@ class Process:
     id: str  # id du bpmn:definitions
     name: str
     references: list[Reference] = field(default_factory=list)
+    # La `bpmn:documentation` du premier `bpmn:process` (ticket 000d3a27) : la forme du
+    # standard, lue et écrite aussi par les autres outils BPMN.
+    description: str = ""
     participants: int = 0
     lanes: int = 0
     elements: int = 0
@@ -201,6 +205,16 @@ def _reference_of(element: Element) -> tuple[str, str] | None:
     return None
 
 
+def _documentation(root: Element) -> str:
+    """Le texte de la première `documentation` du premier `process` (vide sans elle) :
+    l'élément que `with_detail` rattache, celui qui porte la description du fichier."""
+    first = next((c for c in root if _local(c.tag) == (BPMN_NS, "process")), None)
+    if first is None:
+        return ""
+    doc = next((c for c in first if _local(c.tag) == (BPMN_NS, "documentation")), None)
+    return "".join(doc.itertext()).strip() if doc is not None else ""
+
+
 def _number(value: str | None) -> float:
     try:
         number = float(value) if value is not None else 0.0
@@ -250,6 +264,7 @@ def parse_process(text: str) -> Process:
             kind = ATTACHABLE.get(local, "other")
             process.references.append(Reference(element_id, kind, name, found[0], found[1]))
     process.name = first_process_name or collaboration_name
+    process.description = _documentation(root)
     for diagram_element in root.iter():
         ns, local = _local(diagram_element.tag)
         if ns != BPMNDI_NS or local not in ("BPMNShape", "BPMNEdge"):
@@ -393,19 +408,27 @@ def referenced_objects(process: Process, space: Cartographie) -> list[dict[str, 
     return [entry for key, entry in out.items() if key not in ambiguous]
 
 
-def processes_detailing(root: Path, ref: str) -> list[str]:
-    """Les processus BPMN qui détaillent un processus métier (`type/CLÉ`)."""
+def processes_detailing_described(root: Path, ref: str) -> list[tuple[str, str]]:
+    """Les processus BPMN (clé, description) qui détaillent un processus métier
+    (`type/CLÉ`). La description vient de la lecture qui trouve le rattachement : aucune
+    lecture de plus pour la fiche (ticket 000d3a27)."""
     space = read_cartographie(root)
     wanted = space.resolve(ref) or ref
     out = []
     for process_key in list_processes(root):
         try:
             text = (root / process_path(process_key)).read_text(encoding="utf-8")
-            if parse_process(text).detail_in(space) == wanted:
-                out.append(process_key)
+            process = parse_process(text)
+            if process.detail_in(space) == wanted:
+                out.append((process_key, process.description))
         except (CartographieError, UnicodeDecodeError):
             continue
     return out
+
+
+def processes_detailing(root: Path, ref: str) -> list[str]:
+    """Les processus BPMN qui détaillent un processus métier (`type/CLÉ`)."""
+    return [key for key, _description in processes_detailing_described(root, ref)]
 
 
 # --- Écriture -----------------------------------------------------------------------------
@@ -420,6 +443,16 @@ def with_definitions_id(text: str, key: str) -> str:
 def with_process_name(text: str, name: str) -> str:
     """Le même texte, le nom du premier `bpmn:process` remplacé (ajouté s'il manque)."""
     return with_name(text, "process", name, "process_not_bpmn")
+
+
+def with_description(text: str, description: str) -> str:
+    """Le même texte, la description du processus (`bpmn:documentation` du premier
+    `bpmn:process`) portée à `description` ; vide : retirée. Un texte qui la porte déjà
+    revient tel quel (ticket 000d3a27 : le fichier ne change pas pour rien)."""
+    value = description.strip()
+    if parse_process(text).description == value:
+        return text
+    return with_first_text_child(text, "process", "documentation", value, "process_not_bpmn")
 
 
 def with_detail(text: str, key: str | None, type_slug: str = "") -> str:

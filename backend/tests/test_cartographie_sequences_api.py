@@ -458,9 +458,17 @@ async def test_objets_lies_au_diagramme(space: ApiSpace) -> None:
     )
     card = (await space.client.get(_object_url(space, "interaction/INT-COMMANDE"))).json()
     assert card["sequences"] == ["SEQ-C", "SEQ-D"]
-    assert card["sequences_citing"] == [{"key": "SEQ-C", "name": "C"}]
+    assert card["sequences_citing"] == [{"key": "SEQ-C", "name": "C", "description": ""}]
     crm = (await space.client.get(_object_url(space, "application/APP-CRM"))).json()
-    assert crm["sequences_citing"] == [{"key": "SEQ-C", "name": "C"}]
+    assert crm["sequences_citing"] == [{"key": "SEQ-C", "name": "C", "description": ""}]
+    # Ticket 10c96fa1 : la description du diagramme entier accompagne le nom dans la fiche.
+    described = {**linked, "diagram": {**linked["diagram"], "description": "Le parcours."}}
+    saved = await space.client.put(
+        _url(space, "/SEQ-C"), json={"mermaid": MERMAID, "extend": described}
+    )
+    assert saved.status_code == 200, saved.text
+    crm = (await space.client.get(_object_url(space, "application/APP-CRM"))).json()
+    assert crm["sequences_citing"] == [{"key": "SEQ-C", "name": "C", "description": "Le parcours."}]
     erp = (await space.client.get(_object_url(space, "application/APP-ERP"))).json()
     assert erp["sequences_citing"] == []
 
@@ -583,7 +591,7 @@ async def test_liens_des_items_par_la_reference(space: ApiSpace) -> None:
         {**FLOW, "item": "m-7f3a", "ref": "flux/FLX-COMMANDE"},
     ]
     card = (await space.client.get(_object_url(space, "flux/FLX-COMMANDE"))).json()
-    assert card["sequences_citing"] == [{"key": "SEQ-C", "name": "C"}]
+    assert card["sequences_citing"] == [{"key": "SEQ-C", "name": "C", "description": ""}]
 
     # Critère 7 : un message lié à un objet qui n'est pas une relation Flux.
     wrong = {"version": 1, "items": {"m-7f3a": {"reference": BOUTIQUE}}}

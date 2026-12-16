@@ -72,7 +72,7 @@ export function DecisionsTab({
     mutationFn: (key: string) => api.deleteCartoDecision(spaceId, branchId, key),
     onSuccess: async () => {
       await Promise.all(
-        ['carto-decisions', 'carto-object', 'draft', 'draftChanges'].map((k) =>
+        ['carto-decisions', 'carto-domains', 'carto-object', 'draft', 'draftChanges'].map((k) =>
           queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       )
@@ -124,6 +124,7 @@ export function DecisionsTab({
         />
       ) : null}
       <DomainGroups
+        memberType="decision"
         spaceId={spaceId}
         branchId={branchId}
         tabPath={DECISIONS_TAB_PATH}

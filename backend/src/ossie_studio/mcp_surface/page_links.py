@@ -79,9 +79,11 @@ ROUTES: tuple[PageRoute, ...] = (
     PageRoute("metrique_dataset", "/domaines/{domain}"),
     PageRoute("contrat", "/contrats/{key}"),
     PageRoute("contrat_version", "/contrats/{key}"),
-    PageRoute("contrat_document", "/contrats/{key}"),
+    # Un document de contrat s'ouvre sur la fiche du contrat, ce document affiché.
+    PageRoute("contrat_document", "/contrats/{key}?document={document}"),
     PageRoute("contrat_schema_version", "/contrats/{key}"),
-    PageRoute("documentation", "/documentation"),
+    # Le document ouvert dans l'espace Documentation (`documentationDocPath` de l'écran).
+    PageRoute("documentation", "/documentation?doc={path}"),
     PageRoute("theme", "/themes/{slug}"),
     PageRoute("theme_document", "/themes/{theme}"),
     PageRoute("schema_raw", "/curation?source={source}"),

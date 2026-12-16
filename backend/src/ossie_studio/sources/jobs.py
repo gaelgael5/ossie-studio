@@ -81,6 +81,16 @@ class CollectJobs:
         job.task.cancel()
         return job
 
+    async def cancel_all(self) -> None:
+        """Arrête toutes les collectes et attend leur fin : l'arrêt de l'application avant
+        une restauration (ticket 2f779193, piège 6) ne laisse rien écrire dans la base ni
+        dans les volumes qu'elle remplace."""
+        tasks = [j.task for j in self._jobs.values() if j.task is not None and not j.task.done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=30)
+
     def start(
         self, key: JobKey, run: Callable[[CollectProgress], Awaitable[dict[str, object]]]
     ) -> CollectJob:

@@ -2386,6 +2386,8 @@ export interface CartoTypeSummary {
   trigram?: string
   /** Style du trait d’un type de relation (ticket 19e6b7fe), champs valides seulement ; null : la notation. */
   style?: CartoRelationStyle | null
+  /** Type de relation « vu comme un objet » (`x-as-object`, ticket 09a64d56) : l'onglet Objets le classe avec les éléments. */
+  as_object?: boolean
   path: string
   properties: number
   objects: number
@@ -2419,6 +2421,8 @@ export interface CartoTypeDetail {
   trigram?: string
   /** Style du trait d’un type de relation (ticket 19e6b7fe), champs valides seulement ; null : la notation. */
   style?: CartoRelationStyle | null
+  /** Type de relation « vu comme un objet » (`x-as-object`, ticket 09a64d56). */
+  as_object?: boolean
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   /** Les documents de détail rattachés à ses objets, tous standards (ticket 2e089666). */
@@ -2896,16 +2900,20 @@ export interface CartoObjectDetail {
   state: 'created' | 'modified' | null
   problems: { path: string; code: string; detail: string; field: string }[]
   /** Les modèles qui le retiennent (epic « Cartographie — modèles et vues »). */
-  models: { slug: string; name: string }[]
+  /** `description` : vide si le modèle n'en a pas (ticket 10c96fa1). */
+  models: { slug: string; name: string; description?: string }[]
   /** Les processus BPMN qui le détaillent (epic « Cartographie — processus BPMN »). */
   processes?: string[]
   /** Les décisions DMN qui détaillent l'objet (ticket c5a78542). */
   decisions?: string[]
   /** Les diagrammes de séquence qui détaillent l'objet (epic « Cartographie — diagrammes de séquence »). */
   sequences?: string[]
+  /** La description de chaque document de `processes`, `decisions` et `sequences`, par clé,
+   *  quand elle n'est pas vide (ticket 000d3a27). */
+  detail_descriptions?: { processes: Record<string, string>; decisions: Record<string, string>; sequences: Record<string, string> }
   /** Les diagrammes de séquence qui citent l'objet parmi leurs objets liés
    *  (`diagram.references`, ticket d5c307a2), distincts de ceux qui le détaillent. */
-  sequences_citing?: { key: string; name: string }[]
+  sequences_citing?: { key: string; name: string; description?: string }[]
   /** Ses valeurs dans les référentiels liés à son type (ticket 43478978). */
   referentiel_links?: CartoObjectReferentielLink[]
   /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */
@@ -4908,6 +4916,36 @@ export interface ThemeCandidates {
   groups: ThemeCandidateGroup[]
 }
 
+/** Un document trouvé par la recherche globale (fenêtre Ctrl+K) : son type, son
+ * identité, son nom, ce qui le contient (`context` : le type d'un objet, le référentiel
+ * d'une valeur…), la page qui le montre (`url`, sans l'espace : celui qui est regardé) et
+ * ce qui a correspondu. `viewable: false` : trouvé, mais sa fiche est refusée. */
+export interface GlobalSearchResult {
+  section: string
+  document_type: string
+  identity: Record<string, unknown>
+  name: string
+  context: string
+  path: string
+  url: string | null
+  match: 'name' | 'identity' | 'content'
+  viewable?: boolean
+}
+
+export interface GlobalSearchSection {
+  key: string
+  total: number
+  results: GlobalSearchResult[]
+}
+
+/** Les sections que la personne peut lire, dans l'ordre des puces, et le meilleur résultat. */
+export interface GlobalSearchResponse {
+  query: string
+  total: number
+  best: GlobalSearchResult | null
+  sections: GlobalSearchSection[]
+}
+
 /** Un thème dans la fenêtre « Ajouter dans un thème » d'un élément (ticket c3b4d25d). */
 export interface ThemeMembership {
   slug: string
@@ -5737,6 +5775,8 @@ export interface CartoSequenceDetail extends CartoSequenceSummary {
   problems: CartoProblem[]
   content: string
   annex: string | null
+  /** La description de la séquence (clé `description` de l'annexe, ticket 000d3a27) ; vide : aucune. */
+  description: string
 }
 
 /** Les vérifications d'un fichier Mermaid avant import (rien n'est écrit). */
@@ -6588,6 +6628,62 @@ export interface SnapshotSyncList {
   items: SnapshotSyncItem[]
   stale: number
   scale: number
+}
+
+/** Téléchargement d'une sauvegarde de l'instance (ticket 4bd30611) : envoyé par un
+ * formulaire POST, pour que le navigateur écrive l'archive sur le disque au fil de l'eau. */
+export const BACKUP_URL = '/api/admin/backup'
+
+/** Restauration d'une sauvegarde (ticket 2f779193). */
+export const RESTORE_URL = '/api/admin/restore'
+
+export type RestoreState = 'none' | 'inspecting' | 'ready' | 'refused' | 'running' | 'done' | 'failed'
+
+export interface RestoreSummary {
+  created_at: string
+  ossie_version: string
+  schema_version: number
+  instance_schema_version: number
+  users: number
+  spaces: number
+  archive_bytes: number
+  your_account_present: boolean
+  your_account_admin: boolean
+  public_url: string
+}
+
+export interface RestoreReview {
+  public_url: string
+  oidc_connectors: { label: string; issuer: string }[]
+  sources_cleared: boolean
+}
+
+export interface RestoreStatus {
+  id?: string
+  state: RestoreState
+  step?: string
+  done?: number
+  total?: number
+  summary?: RestoreSummary
+  error?: { code: string; args?: Record<string, unknown> }
+  /** Après un échec : l'instance a-t-elle déjà basculé sur l'archive ? */
+  changed?: boolean
+  health_ok?: boolean
+  recovered?: boolean
+  review?: RestoreReview
+}
+
+/** L'archive part telle quelle, corps brut et non multipart : le serveur l'écrit sur le
+ * disque au fil de l'eau, sans la décoder (une archive de plusieurs Go). */
+async function restoreUpload(file: File): Promise<{ id: string }> {
+  const response = await send(`${RESTORE_URL}/upload`, {
+    method: 'POST',
+    body: file,
+    headers: { 'Content-Type': 'application/zip' },
+  })
+  const body = await readJson(response)
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(body, response.status), response.status)
+  return body as { id: string }
 }
 
 export const api = {
@@ -7904,7 +8000,7 @@ export const api = {
   listCartoProcesses: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; processes: CartoProcessSummary[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus`),
   getCartoProcess: (spaceId: string, branchId: string, key: string) =>
-    apiFetch<CartoProcessSummary & { problems: CartoProblem[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}`),
+    apiFetch<CartoProcessSummary & { problems: CartoProblem[]; description: string }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}`),
   /** Le fichier BPMN tel quel et les objets référencés (noms à jour), pour le composant.
    * `view` impose la vue lue pour un cliché (ticket 59ac0d8d), comme pour un modèle. */
   getCartoProcessContent: (spaceId: string, branchId: string, key: string, view?: SnapshotSource) =>
@@ -7936,7 +8032,7 @@ export const api = {
     apiFetch<{ decisions: CartoDecisionSummary[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions`),
   /** Une décision : sa vignette, ses problèmes et le fichier tel qu'il est rangé. */
   getCartoDecision: (spaceId: string, branchId: string, key: string) =>
-    apiFetch<CartoDecisionSummary & { problems: CartoProblem[]; content: string }>(
+    apiFetch<CartoDecisionSummary & { problems: CartoProblem[]; content: string; description: string }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
     ),
   createCartoDecision: (spaceId: string, branchId: string, body: CartoDecisionBody) =>
@@ -7982,10 +8078,11 @@ export const api = {
     apiFetch<{ element: string; objets: CartoDmnTool[] } & CartoAttachAdmitted>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/rattachables?element=${encodeURIComponent(element)}`,
     ),
-  saveCartoDecision: (spaceId: string, branchId: string, key: string, content: string) =>
+  /** `description` (ticket 000d3a27) : absente, le XML rendu par le composant fait foi ; vide, elle est retirée. */
+  saveCartoDecision: (spaceId: string, branchId: string, key: string, content: string, description?: string) =>
     apiFetch<CartoDecisionSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
-      { method: 'PUT', body: JSON.stringify({ content }) },
+      { method: 'PUT', body: JSON.stringify({ content, description }) },
     ),
   // --- Domaines de la cartographie (enabler c3d55735) ---
   listCartoDomains: (spaceId: string, branchId: string) =>
@@ -8056,8 +8153,14 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/outils`,
     ),
   /** Enregistre ce que rend l'éditeur (`getSource()` du composant) : le Mermaid et l'annexe.
-   *  Le nom et le rattachement absents de l'annexe envoyée sont repris de l'annexe actuelle. */
-  saveCartoSequence: (spaceId: string, branchId: string, key: string, body: { mermaid: string; extend: Record<string, unknown> | null }) =>
+   *  Le nom, la description et le rattachement absents de l'annexe envoyée sont repris de
+   *  l'annexe actuelle ; `description` donnée la remplace (vide : retirée, ticket 000d3a27). */
+  saveCartoSequence: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    body: { mermaid: string; extend: Record<string, unknown> | null; description?: string },
+  ) =>
     apiFetch<CartoSequenceSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`,
       { method: 'PUT', body: JSON.stringify(body) },
@@ -8656,6 +8759,14 @@ export const api = {
     apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}`, {
       method: 'DELETE',
     }),
+  /** La recherche globale (fenêtre Ctrl+K) dans la vue de la branche : `section` limite
+   *  les résultats à une section (les autres gardent leur total), `limit` par section. */
+  globalSearch: (spaceId: string, branchId: string, query: string, options: { section?: string; limit?: number } = {}) => {
+    const params = new URLSearchParams({ q: query })
+    if (options.section) params.set('section', options.section)
+    if (options.limit) params.set('limit', String(options.limit))
+    return apiFetch<GlobalSearchResponse>(`/api/spaces/${spaceId}/branches/${branchId}/recherche?${params.toString()}`)
+  },
   /** La recherche de la fenêtre « Ajouter », tous types confondus (`types` : n'en chercher que certains). */
   searchThemeCandidates: (spaceId: string, branchId: string, slug: string, query: string, types: string[] = []) => {
     const params = new URLSearchParams()
@@ -8772,10 +8883,11 @@ export const api = {
     apiFetch<{ element: string; objets: CartoBpmnObject[] } & CartoAttachAdmitted>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/rattachables?element=${encodeURIComponent(element)}`,
     ),
-  saveCartoProcess: (spaceId: string, branchId: string, key: string, content: string) =>
+  /** `description` (ticket 000d3a27) : absente, le XML rendu par le composant fait foi ; vide, elle est retirée. */
+  saveCartoProcess: (spaceId: string, branchId: string, key: string, content: string, description?: string) =>
     apiFetch<CartoProcessSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}`, {
       method: 'PUT',
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, description }),
     }),
   createCartoType: (
     spaceId: string,
@@ -9258,6 +9370,18 @@ export const api = {
   getRailmap: (spaceId: string, limit: number, branchId?: string | null) =>
     apiFetch<RailMapData>(`/api/spaces/${spaceId}/railmap?limit=${limit}${branchParam('&', branchId)}`),
   getMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid'),
+  /** Une sauvegarde de l'instance tourne-t-elle ? (ticket 4bd30611) */
+  backupStatus: () => apiFetch<{ running: boolean }>(`${BACKUP_URL}/status`),
+  restoreUpload,
+  /** Avec le jeton, l'état se lit sans session : la restauration les révoque toutes. */
+  restoreStatus: (token?: string) =>
+    apiFetch<RestoreStatus>(`${RESTORE_URL}/status`, token ? { headers: { 'X-Restore-Token': token } } : undefined),
+  restoreStart: (token: string, confirmation: string) =>
+    apiFetch<RestoreStatus>(`${RESTORE_URL}/start`, {
+      method: 'POST',
+      body: JSON.stringify({ token, confirmation }),
+    }),
+  restoreDiscard: () => apiFetch<void>(RESTORE_URL, { method: 'DELETE' }),
   setMermaidTheme: (colors: Record<string, string>) =>
     apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'PUT', body: JSON.stringify({ colors }) }),
   resetMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'DELETE' }),

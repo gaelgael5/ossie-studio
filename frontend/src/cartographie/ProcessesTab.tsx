@@ -73,7 +73,7 @@ export function ProcessesTab({
     mutationFn: (key: string) => api.deleteCartoProcess(spaceId, branchId, key),
     onSuccess: async () => {
       await Promise.all(
-        ['carto-processes', 'carto-object', 'draft', 'draftChanges'].map((k) =>
+        ['carto-processes', 'carto-domains', 'carto-object', 'draft', 'draftChanges'].map((k) =>
           queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       )
@@ -137,6 +137,7 @@ export function ProcessesTab({
         />
       ) : null}
       <DomainGroups
+        memberType="processus"
         spaceId={spaceId}
         branchId={branchId}
         tabPath={PROCESSES_TAB_PATH}

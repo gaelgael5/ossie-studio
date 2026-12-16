@@ -116,6 +116,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
     ),
     "index-gouvernance": (
         "test_index_search*.py",
+        "test_global_search*.py",
         "test_doc_index.py",
         "test_governance_*.py",
         "test_documentation_*.py",
@@ -179,6 +180,10 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_db_like.py",
         "test_tree_guard.py",
         "test_logsink.py",
+        # Sauvegarde de l'instance (ticket 4bd30611).
+        "test_backup*.py",
+        # Restauration d'une sauvegarde (ticket 2f779193).
+        "test_restore.py",
     ),
 }
 
@@ -225,6 +230,9 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "databases/": ("collecte-parseurs",),
     _SRC + "volumes.py": ("collecte-parseurs",),
     _SRC + "doc_index/": ("index-gouvernance",),
+    # La recherche globale (fenêtre Ctrl+K) lit l'index des documents.
+    _SRC + "global_search/": ("index-gouvernance",),
+    _SRC + "api/global_search.py": ("index-gouvernance",),
     _SRC + "governance/": ("index-gouvernance",),
     _SRC + "documentation/": ("index-gouvernance",),
     _SRC + "themes/": ("index-gouvernance",),
@@ -252,6 +260,10 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "forges/": ("publication-brouillon",),
     _SRC + "branch_watch/": ("publication-brouillon",),
     _SRC + "roundtrip.py": ("publication-brouillon",),
+    _SRC + "backup/": ("socle",),
+    _SRC + "api/backup.py": ("socle",),
+    _SRC + "api/restore.py": ("socle",),
+    _SRC + "caches.py": ("socle",),
 }
 
 # Racines sans test du serveur : l'écran. La documentation n'a plus de dossier dans le

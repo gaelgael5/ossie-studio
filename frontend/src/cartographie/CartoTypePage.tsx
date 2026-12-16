@@ -39,6 +39,7 @@ import { TypeInspector } from './TypeInspector'
 import type { SaveProblem } from './TypeInspector'
 import { TYPE_TRIGRAM_FIELD as TYPE_TRIGRAM_KEY, TypeTrigramField, typeTrigramBlocks } from './TypeTrigramField'
 import { RelationStyleField, STYLE_KEY, validStyle } from './RelationStyleField'
+import { RelationAsObjectField, AS_OBJECT_KEY } from './RelationAsObjectField'
 import type { CartoRelationStyle } from '../apiClient'
 import { ObjectOriginBack } from './ObjectOriginBack'
 import { ProblemSummary } from './ProblemSummary'
@@ -63,8 +64,9 @@ const ARCHIMATE = 'x-archimate'
 // enregistrer depuis son écran (bug 62320c92). Il s'édite dans le bloc « Diagrammes
 // associables » du Résumé (ticket 2e089666).
 // `x-trigram` : le trigramme du type (ticket 68e9dbd1), saisi dans le Résumé.
+// `x-as-object` : « vu comme un objet » d'un type de relation (ticket 09a64d56), coché dans le Résumé.
 // `x-style` : le style du trait d'un type de relation (ticket 19e6b7fe), réglé dans le Résumé.
-const TYPE_KEYS = new Set(['$schema', 'title', 'description', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details', TYPE_TRIGRAM_KEY, STYLE_KEY])
+const TYPE_KEYS = new Set(['$schema', 'title', 'description', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details', TYPE_TRIGRAM_KEY, STYLE_KEY, AS_OBJECT_KEY])
 type Tab = 'summary' | 'properties' | 'relations' | 'imports' | 'producers'
 
 // La page d'aide du wiki de chaque onglet (ticket ba275df4).
@@ -511,6 +513,16 @@ function TypeEditor({
     else next[STYLE_KEY] = style
     setText(modelText(next))
   }
+  // « Vu comme un objet » (`x-as-object`, ticket 09a64d56) : lu dans le document en mémoire et
+  // enregistré avec le type ; décoché, la clé est retirée pour que le fichier garde ses octets.
+  const asObject = parsed.ok ? parsed.model[AS_OBJECT_KEY] === true : (detail.as_object ?? false)
+  const setAsObject = (checked: boolean) => {
+    if (!parsed.ok) return
+    const next: RefModel = { ...parsed.model }
+    if (checked) next[AS_OBJECT_KEY] = true
+    else delete next[AS_OBJECT_KEY]
+    setText(modelText(next))
+  }
   /** « Annuler », ou « Recharger » après une écriture faite ailleurs : la version enregistrée. */
   const discard = () => {
     setText(detail.yaml)
@@ -884,6 +896,14 @@ function TypeEditor({
               id="carto-type-style"
               value={relationStyle}
               onChange={setRelationStyle}
+              readOnly={readOnly || !parsed.ok}
+            />
+          ) : null}
+          {info?.kind === 'relation' ? (
+            <RelationAsObjectField
+              id="carto-type-as-object"
+              checked={asObject}
+              onChange={setAsObject}
               readOnly={readOnly || !parsed.ok}
             />
           ) : null}

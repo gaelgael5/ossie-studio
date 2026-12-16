@@ -26,7 +26,7 @@ from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
 from ossie_studio.authz.diagram_types import BPMN
 from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, diagram_kind
-from ossie_studio.cartographie.domains import with_domains
+from ossie_studio.cartographie.domains import unplace, with_domains
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR, split_ref
 from ossie_studio.cartographie.process import (
@@ -45,6 +45,7 @@ from ossie_studio.cartographie.process import (
     referenced_objects,
     resolve_reference,
     save_process,
+    with_description,
     with_detail,
     with_process_name,
 )
@@ -95,6 +96,9 @@ class AttachBody(BaseModel):
 class SaveBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = ""  # le XML BPMN rendu par le composant
+    # La description saisie sur la page (ticket 000d3a27) ; absente : le XML rendu par
+    # le composant fait foi (il garde l'élément standard qui la porte).
+    description: str | None = None
 
 
 def _end(space: Cartographie, reference: Reference | None) -> dict[str, Any] | None:
@@ -383,7 +387,12 @@ async def get_process(
     def read(root: Path) -> dict[str, Any]:
         space = read_cartographie(root)
         found = read_process(root, key, space)
-        return {**_summary(found, space), "problems": [problem_payload(p) for p in found.problems]}
+        return {
+            **_summary(found, space),
+            # Ce que montre le champ « Description » de la page (ticket 000d3a27).
+            "description": found.process.description if found.process else "",
+            "problems": [problem_payload(p) for p in found.problems],
+        }
 
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
@@ -549,6 +558,8 @@ async def save_process_route(
 
     def write(root: Path) -> None:
         content = _checked(body.content)
+        if body.description is not None:
+            content = with_description(content, body.description)
         save_process(root, key, content, create=False)
 
     return await _write(
@@ -602,6 +613,7 @@ async def delete_process_route(
 
     def remove(root: Path) -> None:
         delete_process(root, key)
+        unplace(root, PROCESS_REF, key)
 
     try:
         _none, revision = await target.write(f"supprime le processus {key}", remove)

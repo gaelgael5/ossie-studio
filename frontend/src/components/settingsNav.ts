@@ -76,6 +76,8 @@ export const SETTINGS_NAV: SettingsItem[] = [
   // Les vues des contrats (ticket 9cfc2116, Gael, 15/12/2026 : « dans Réglages, la
   // possibilité d'ajouter une vue ») : administrateurs seulement, comme le serveur.
   { key: 'navContractViews', to: '/reglages?section=vues-contrats', capability: ADMIN_ONLY, prefix: '/reglages', group: 'application', section: 'vues-contrats' },
+  // Sauvegarde de l'instance (ticket 4bd30611) : ouverte en place, pour qui tient la capacité.
+  { key: 'navBackup', to: '/reglages?section=sauvegarde', capability: 'backup:admin', prefix: '/reglages', group: 'application', section: 'sauvegarde' },
   { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users', group: 'access' },
   { key: 'navTeams', to: '/teams', capability: 'users:read', prefix: '/teams', group: 'access' },
   { key: 'navProfiles', to: '/profiles', capability: 'profiles:read', prefix: '/profiles', group: 'access' },

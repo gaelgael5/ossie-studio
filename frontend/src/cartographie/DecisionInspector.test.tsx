@@ -142,6 +142,31 @@ describe('Grille de propriétés d’une décision (ticket dd4e4967)', () => {
     expect(within(panel).getByRole('button', { name: 'Modifier Espace de noms' })).toHaveTextContent('https://exemple.org/remise')
   })
 
+  it('sans sélection : la description du modèle (`description` du `definitions`, ticket 000d3a27) se lit et s’écrit', async () => {
+    const fake = new FakeModel()
+    fake.model = { ...fake.model, description: 'Écrite par un autre outil' }
+    const page = setup(fake)
+    const panel = () => screen.getByRole('region', { name: 'Propriétés du modèle' })
+    expect(within(panel()).getByRole('button', { name: 'Modifier Description' })).toHaveTextContent('Écrite par un autre outil')
+    const user = userEvent.setup()
+    await user.click(within(panel()).getByRole('button', { name: 'Modifier Description' }))
+    const box = within(panel()).getByRole('textbox', { name: 'Description' })
+    await user.tripleClick(box)
+    await user.keyboard('Remise des lecteurs fidèles{Enter}')
+    await waitFor(() => expect(fake.writes).toEqual([['model', { description: 'Remise des lecteurs fidèles' }]]))
+    page.changed()
+    expect(within(panel()).getByRole('button', { name: 'Modifier Description' })).toHaveTextContent('Remise des lecteurs fidèles')
+  })
+
+  it('sans sélection, lecture seule : la description du modèle sans édition (ticket 000d3a27)', () => {
+    const fake = new FakeModel()
+    fake.model = { ...fake.model, description: 'Remise des lecteurs fidèles' }
+    setup(fake, [], true)
+    const panel = screen.getByRole('region', { name: 'Propriétés du modèle' })
+    expect(within(panel).getByText('Remise des lecteurs fidèles')).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: /^Modifier / })).not.toBeInTheDocument()
+  })
+
   it('une décision : ses champs dans l’ordre ; changer le nom écrit au composant (critère 2)', async () => {
     const fake = new FakeModel()
     const page = setup(fake, [selected('Decision_1', 'decision', 'Tarif')])
