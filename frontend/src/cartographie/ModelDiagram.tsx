@@ -6,6 +6,8 @@ import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
 import { ARCHIMATE_TAG, archimateLinkedSearch, archimateNavigator, loadUrbanArchimate } from './urbanArchimate'
 import type { ArchimateDelegates, ArchimateElement, ArchimateGeneric, ArchimateLinkEnd, ToolboxContext } from './urbanArchimate'
 import type { DiagramSelection } from './ModelInspector'
+import { NO_RELATION_STYLES, applyRelationStyles } from './relationStyles'
+import type { RelationStyles } from './relationStyles'
 
 // Le diagramme d'un modèle (ticket f5421cc7) : l'élément `<urban-archimate>`, qui reçoit
 // le modèle hydraté par Ossie et ses délégués (boîte à outils, pose, relations
@@ -35,6 +37,9 @@ import type { DiagramSelection } from './ModelInspector'
 // (`setObjectsInError`, ticket 838c15e1) : leur nom « ⚠ … » est dessiné en rouge, sinon il se
 // perd parmi les autres étiquettes. La liste se pose à la création de l'élément, puis à
 // chaque changement seulement (après le retrait des disparus : vide).
+// Le style du trait des relations par type (`setRelationStyles`, ticket 1b3f33e3) suit la même
+// règle : donné avant le premier chargement, redonné quand la table change (liste des types
+// relue). Le composant le garde d'un chargement à l'autre et ne l'enregistre jamais.
 
 interface Props {
   hydrated: Record<string, unknown>
@@ -64,6 +69,8 @@ interface Props {
   /** Les clés des disparus et des relations incohérentes, dessinés en rouge (ticket
    *  838c15e1) ; vide : aucun. */
   objectsInError?: readonly string[]
+  /** Le style du trait des relations, par slug de type (ticket 1b3f33e3) ; vide : la notation. */
+  relationStyles?: RelationStyles
 }
 
 const NO_KEYS: readonly string[] = []
@@ -88,6 +95,7 @@ export function ModelDiagram({
   onCultureChange,
   noUntranslatedMark = false,
   objectsInError = NO_KEYS,
+  relationStyles = NO_RELATION_STYLES,
 }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
@@ -108,6 +116,11 @@ export function ModelDiagram({
   const errorKeys = useRef(objectsInError)
   errorKeys.current = objectsInError
   const errorsApplied = useRef<string | null>(null)
+  // Même chose pour la table des styles : comparée par son contenu, la liste des types relue
+  // rend un nouvel objet à chaque fois.
+  const styles = useRef(relationStyles)
+  styles.current = relationStyles
+  const stylesApplied = useRef<string | null>(null)
   // Décision de Gael, ticket 8ec42b4f : dessin inerte pendant l'enregistrement et la relecture
   // (la page dit quand, `frozen`). Un modèle relu qui ne s'ouvre pas montre son erreur au
   // lieu de laisser croire à un enregistrement sans fin.
@@ -141,6 +154,9 @@ export function ModelDiagram({
         const initialErrors = [...errorKeys.current]
         if (initialErrors.length > 0) element.setObjectsInError?.(initialErrors)
         errorsApplied.current = initialErrors.join('\n')
+        // Les styles aussi, avant le chargement : le premier dessin a déjà le bon trait.
+        applyRelationStyles(element, styles.current)
+        stylesApplied.current = JSON.stringify(styles.current)
         const linked = archimateLinkedSearch((objects) => latest.current.related?.(objects) ?? Promise.resolve({}))
         element.delegates = {
           toolbox: (context) => latest.current.delegates.toolbox?.(context) ?? Promise.resolve([]),
@@ -194,6 +210,7 @@ export function ModelDiagram({
         loaded.current = first
         // Une liste changée pendant ce premier chargement : donnée maintenant.
         applyErrors()
+        applyStyles()
         // À l'ouverture seulement : le dessin est centré dans sa zone, à une taille lisible
         // (`fit`, comme « Recentrer »). Gael (12/12/2026) : « quand j'ouvre un modèle archimate,
         // le modèle devrait être au milieu de l'écran, encore plus s'il ne dépasse pas ».
@@ -229,6 +246,18 @@ export function ModelDiagram({
     element.setObjectsInError?.([...errorKeys.current])
     errorsApplied.current = key
   }
+  const applyStyles = (): void => {
+    const element = mounted.current
+    const key = JSON.stringify(styles.current)
+    if (!element || stylesApplied.current === key) return
+    applyRelationStyles(element, styles.current)
+    stylesApplied.current = key
+  }
+  const stylesKey = JSON.stringify(relationStyles)
+  useEffect(() => {
+    applyStyles()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stylesKey])
   const errorsKey = objectsInError.join('\n')
   useEffect(() => {
     applyErrors()

@@ -8,7 +8,7 @@ import { classDiagramKey, classDiagramTarget, documentDrawing } from './snapshot
 // brouillon pour recalculer) et rend son SVG par le standard d'export.
 
 const TAG = 'x-sequence-cliche'
-const loaded: { readonly: boolean; source: unknown; requests: unknown[] }[] = []
+const loaded: { readonly: boolean; source: unknown; requests: unknown[]; steps: string[]; styles: unknown[] }[] = []
 
 vi.mock('../cartographie/urbanSequence', () => ({
   SEQUENCE_TAG: 'x-sequence-cliche',
@@ -17,11 +17,17 @@ vi.mock('../cartographie/urbanSequence', () => ({
     customElements.define(
       TAG,
       class extends HTMLElement {
-        state = { readonly: false, source: null as unknown, requests: [] as unknown[] }
+        state = { readonly: false, source: null as unknown, requests: [] as unknown[], steps: [] as string[], styles: [] as unknown[] }
         set readonly(value: boolean) {
           this.state.readonly = value
         }
+        // urban-sequence 2.1.0 (ticket e64d1d6b).
+        setReferenceStyles(styles: unknown) {
+          this.state.steps.push('styles')
+          this.state.styles.push(styles)
+        }
         setSource(source: unknown) {
+          this.state.steps.push('source')
           this.state.source = source
           loaded.push(this.state)
         }
@@ -204,8 +210,47 @@ vi.mock('../urbanClass', async (importOriginal) => ({
   },
 }))
 
+// Ticket 1b3f33e3 : un modèle ArchiMate exposé, dessiné avec le style du trait par type.
+const ARCHIMATE = 'x-archimate-cliche'
+const archimateLoaded: { readOnly: boolean; steps: string[]; styles: unknown[]; model: unknown; requests: unknown[] }[] = []
+
+vi.mock('../cartographie/urbanArchimate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../cartographie/urbanArchimate')>()),
+  ARCHIMATE_TAG: 'x-archimate-cliche',
+  loadUrbanArchimate: async () => {
+    if (customElements.get(ARCHIMATE)) return
+    customElements.define(
+      ARCHIMATE,
+      class extends HTMLElement {
+        state = { readOnly: false, steps: [] as string[], styles: [] as unknown[], model: null as unknown, requests: [] as unknown[] }
+        set readOnly(value: boolean) {
+          this.state.readOnly = value
+        }
+        setRelationStyles(styles: unknown) {
+          this.state.steps.push('styles')
+          this.state.styles.push(styles)
+        }
+        async loadModel(model: unknown) {
+          this.state.steps.push('load')
+          this.state.model = model
+          archimateLoaded.push(this.state)
+          return { warnings: [] }
+        }
+        async getExportCapabilities() {
+          return { standard: '1', formats: [] }
+        }
+        async exportDiagram(request: unknown) {
+          this.state.requests.push(request)
+          return { content: '<svg xmlns="http://www.w3.org/2000/svg"/>', mediaType: 'image/svg+xml', filename: 'x.svg' }
+        }
+      },
+    )
+  },
+}))
+
 afterEach(() => {
   vi.restoreAllMocks()
+  archimateLoaded.length = 0
   classLoaded.length = 0
   loaded.length = 0
   bpmnLoaded.length = 0
@@ -217,18 +262,50 @@ afterEach(() => {
 
 const CONTENT = { key: 'SEQ-A', mermaid: 'sequenceDiagram\n  A->>B: m\n', extend: { version: 1, items: {} } }
 
+describe('documentDrawing — modèles ArchiMate (ticket 1b3f33e3)', () => {
+  it.each(['published', 'merged'] as const)(
+    'lit le modèle et les styles des types dans la vue %s, et donne la table avant le chargement',
+    async (source) => {
+      const model = { id: 'MOD-LIB', vues: [{ id: 'V1' }] }
+      const hydrate = vi.spyOn(api, 'getCartoModelHydrated').mockResolvedValue(model)
+      const types = vi.spyOn(api, 'listCartoTypes').mockResolvedValue({
+        readonly: false,
+        types: [
+          { slug: 'application', title: 'Application', archimate: 'ApplicationComponent', style: null, path: 'a', properties: 0, objects: 1, state: null },
+          { slug: 'flux', title: 'Flux', archimate: 'Flow', style: { motif: 'plein' }, path: 'f', properties: 0, objects: 1, state: null },
+        ],
+      })
+      const drawing = await documentDrawing('modeles', { spaceId: 's1', branchId: 'b1', key: 'librairie' }, source)()
+      expect(hydrate).toHaveBeenCalledWith('s1', 'b1', 'librairie', source)
+      // Les styles de la même version que le modèle : un réglage pas publié n'atteint pas le cliché.
+      expect(types).toHaveBeenCalledWith('s1', 'b1', source)
+      expect(drawing.svg).toContain('<svg')
+      expect(archimateLoaded).toHaveLength(1)
+      expect(archimateLoaded[0]).toMatchObject({ readOnly: true, model, styles: [{ flux: { motif: 'plein' } }], steps: ['styles', 'load'] })
+    },
+  )
+})
+
 describe('documentDrawing — séquences', () => {
   it.each(['published', 'merged'] as const)('lit la vue %s et charge le composant en lecture seule', async (source) => {
     const read = vi
       .spyOn(api, 'cartoSequenceContent')
       .mockResolvedValue(CONTENT as unknown as CartoSequenceContent)
+    const types = vi.spyOn(api, 'listCartoTypes').mockResolvedValue({
+      readonly: false,
+      types: [{ slug: 'flux', title: 'Flux', archimate: 'Flow', style: { motif: 'plein', couleur: '#c0392b' }, path: 'f', properties: 0, objects: 1, state: null }],
+    })
     const drawing = await documentDrawing('sequences', { spaceId: 's1', branchId: 'b1', key: 'SEQ-A' }, source)()
     expect(read).toHaveBeenCalledWith('s1', 'b1', 'SEQ-A', source)
+    // Ticket e64d1d6b : le style du trait des messages par type, de la même version, avant la source.
+    expect(types).toHaveBeenCalledWith('s1', 'b1', source)
     expect(drawing.svg).toContain('<svg')
     expect(drawing.views).toEqual([])
     expect(loaded).toHaveLength(1)
     expect(loaded[0].readonly).toBe(true)
     expect(loaded[0].source).toEqual({ mermaid: CONTENT.mermaid, extend: CONTENT.extend })
+    expect(loaded[0].styles).toEqual([{ flux: { motif: 'plein', couleur: '#c0392b' } }])
+    expect(loaded[0].steps).toEqual(['styles', 'source'])
     // Une seule vue : aucune n'est demandée au composant.
     expect(loaded[0].requests).toEqual([{ format: 'svg' }])
   })

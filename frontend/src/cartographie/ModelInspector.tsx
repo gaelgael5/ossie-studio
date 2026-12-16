@@ -124,6 +124,7 @@ export function ModelInspector({
   generic,
   onAttach,
   onAssociate,
+  onRenameGeneric,
   cultures,
 }: {
   spaceId: string
@@ -144,6 +145,8 @@ export function ModelInspector({
   onAttach?: (nodeId: string) => void
   /** « Associer à une relation » d'un lien dessiné (identifiant de la connexion dans la vue). */
   onAssociate?: (connectionId: string) => void
+  /** Renomme l'élément générique ou le lien dessiné sélectionné (texte vide : sans nom). */
+  onRenameGeneric?: (generic: GenericSelection, name: string) => void
   /** Les cultures du modèle (ticket cde9907e) ; absentes : pas de culture à montrer. */
   cultures?: CultureControls
 }) {
@@ -159,6 +162,7 @@ export function ModelInspector({
         generic={generic}
         readOnly={readOnly}
         onAction={() => (generic.kind === 'node' ? onAttach?.(generic.id) : onAssociate?.(generic.id))}
+        onRename={onRenameGeneric ? (name) => onRenameGeneric(generic, name) : undefined}
       />
     )
   }
@@ -217,8 +221,19 @@ function SelectionSummary({ elements }: { elements: DiagramSelectionElement[] })
 
 /** Un élément générique ou un lien dessiné seulement (maquette, ticket 4a43e2d2) : ce qu'il
  * est, son type, son nom, et son action. Il n'a pas d'objet dans la cartographie, donc pas de
- * fiche ; son nom se change sur le dessin (double-clic), comme celui d'une note. */
-function GenericInspector({ generic, readOnly, onAction }: { generic: GenericSelection; readOnly: boolean; onAction: () => void }) {
+ * fiche. Son nom se change sur le dessin (double-clic) ou ici (Gael, 15/12/2026 : « on ne
+ * peut pas la renommer dans la propertygrid »). */
+function GenericInspector({
+  generic,
+  readOnly,
+  onAction,
+  onRename,
+}: {
+  generic: GenericSelection
+  readOnly: boolean
+  onAction: () => void
+  onRename?: (name: string) => void
+}) {
   const { t } = useTranslation()
   const link = generic.kind === 'connection'
   const title = link ? t('pgInspGenericLink') : t('pgInspGeneric')
@@ -232,7 +247,14 @@ function GenericInspector({ generic, readOnly, onAction }: { generic: GenericSel
       </div>
       <dl className="carto-file-list">
         <dt>{t('pgInspGenericName')}</dt>
-        <dd>{generic.nom || <span className="muted">{t('pgInspGenericUnnamed')}</span>}</dd>
+        <dd>
+          {readOnly || !onRename ? (
+            generic.nom || <span className="muted">{t('pgInspGenericUnnamed')}</span>
+          ) : (
+            // Remonté quand le nom change ailleurs (double-clic sur le dessin) : il repart du nom.
+            <GenericNameInput key={`${generic.id}:${generic.nom ?? ''}`} name={generic.nom ?? ''} onRename={onRename} />
+          )}
+        </dd>
         <dt>{t('pgInspGenericType')}</dt>
         <dd>{generic.typeTitle}</dd>
         <dt>{t('pgInspGenericArchimate')}</dt>
@@ -255,6 +277,31 @@ function GenericInspector({ generic, readOnly, onAction }: { generic: GenericSel
       )}
       {blocked && !readOnly ? <p className="muted small">{blocked}</p> : null}
     </section>
+  )
+}
+
+/** Le nom d'un générique, appliqué en quittant le champ ou par Entrée ; Échap rend le nom. */
+function GenericNameInput({ name, onRename }: { name: string; onRename: (name: string) => void }) {
+  const { t } = useTranslation()
+  const [text, setText] = useState(name)
+  const commit = () => {
+    if (text.trim() !== name) onRename(text.trim())
+  }
+  return (
+    <input
+      className="input"
+      aria-label={t('pgInspGenericName')}
+      placeholder={t('pgInspGenericUnnamed')}
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          commit()
+        } else if (e.key === 'Escape') setText(name)
+      }}
+    />
   )
 }
 

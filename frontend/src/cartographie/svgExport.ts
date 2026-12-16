@@ -16,6 +16,8 @@ import type { ExportChoice } from './ExportDialog'
 import { slugify } from '../slug'
 import { ARCHIMATE_TAG, loadUrbanArchimate, type ArchimateElement } from './urbanArchimate'
 import { loadForImageExport } from './VanishedItems'
+import { fetchRelationStyles } from './relationStyles'
+import type { RelationStyles } from './relationStyles'
 
 /** Version de la syntaxe annoncée dans la fenêtre (ticket : « version : SVG 1.1 »). */
 export const SVG_VERSION = '1.1'
@@ -96,8 +98,14 @@ function nextFrames(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
 }
 
-/** Le SVG d'une vue d'un modèle, rendu par le composant hors écran. */
-export async function renderModelSvg(slug: string, hydrated: Record<string, unknown>, viewId: string): Promise<DiagramExport> {
+/** Le SVG d'une vue d'un modèle, rendu par le composant hors écran, avec le style du trait
+ * des relations par type (ticket 1b3f33e3). */
+export async function renderModelSvg(
+  slug: string,
+  hydrated: Record<string, unknown>,
+  viewId: string,
+  styles: RelationStyles,
+): Promise<DiagramExport> {
   const views = (hydrated.vues ?? []) as HydratedView[]
   const view = views.find((v) => v.id === viewId) ?? views[0]
   if (!view) return { text: '', filename: `${slug}.svg`, views: [], nodes: 0, connections: 0, skipped: {} }
@@ -112,7 +120,7 @@ export async function renderModelSvg(slug: string, hydrated: Record<string, unkn
   element.noUntranslatedMark = true
   document.body.append(element)
   try {
-    await loadForImageExport(element, hydrated)
+    await loadForImageExport(element, hydrated, styles)
     await element.setCurrentVue(view.id)
     await nextFrames()
     if (!element.editor) throw new Error('urban-archimate : éditeur absent')
@@ -141,6 +149,8 @@ export const FORMAT_SVG = 'svg'
 export function modelExportLoader(spaceId: string, branchId: string, slug: string) {
   return (choice: ExportChoice): Promise<DiagramExport> =>
     choice.format === FORMAT_SVG
-      ? api.getCartoModelHydrated(spaceId, branchId, slug).then((hydrated) => renderModelSvg(slug, hydrated, choice.view))
+      ? Promise.all([api.getCartoModelHydrated(spaceId, branchId, slug), fetchRelationStyles(spaceId, branchId)]).then(
+          ([hydrated, styles]) => renderModelSvg(slug, hydrated, choice.view, styles),
+        )
       : api.exportCartoModel(spaceId, branchId, slug, choice)
 }

@@ -918,7 +918,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(screen.getByRole('button', { name: 'Supprimer' })).toBeDisabled()
     openReferences()
     const section = screen.getByRole('region', { name: 'Modèles' })
-    expect(within(section).getByRole('link', { name: 'Boutique — vue applicative' })).toHaveAttribute('href', '/cartographie/modeles/boutique')
+    expect(within(section).getByRole('link', { name: 'Boutique — vue applicative' })).toHaveAttribute('href', '/cartographie/modeles/boutique?objet=OBJ-RETENU')
     expect(within(section).getByRole('note')).toHaveTextContent('Retenu par le modèle Boutique — vue applicative')
   })
 

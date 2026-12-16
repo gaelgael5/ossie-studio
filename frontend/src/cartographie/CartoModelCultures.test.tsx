@@ -58,7 +58,8 @@ class FakeDiagram extends HTMLElement {
   }
   setLabel(culture: string, cle: string, texte: string | null) {
     this.calls.push(['setLabel', culture, cle, texte])
-    this.labels[culture] = { ...this.labels[culture], [cle]: texte ?? '' }
+    // Comme le composant : le libellé est rogné.
+    this.labels[culture] = { ...this.labels[culture], [cle]: texte?.trim() ?? '' }
     if (!this.readOnly) this.dispatchEvent(new CustomEvent('changed', { detail: { scope: 'model' } }))
   }
   getLabels(cle: string) {
@@ -207,5 +208,20 @@ describe('Cultures d’un modèle ArchiMate (ticket cde9907e)', () => {
     await user.type(within(region).getByRole('textbox'), 'Buchladen{Enter}')
     await waitFor(() => expect(d.calls.at(-1)).toEqual(['setLabel', 'de', 'APP-LIBRAIRIE', 'Buchladen']))
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled()
+  })
+
+  it('un espace se tape dans un libellé (Gael, 15/12/2026) : la saisie le garde, le composant reçoit le texte rogné', async () => {
+    setup()
+    const d = await diagram()
+    act(() => d.select({ cle: 'APP-LIBRAIRIE', kind: 'node', viewElementId: 'N1' }))
+    const region = await within(inspector()).findByRole('region', { name: 'Libellés par culture' })
+    const user = userEvent.setup()
+    await user.click(within(region).getByRole('button', { name: /Modifier Allemand/ }))
+    const box = within(region).getByRole('textbox')
+    await user.type(box, 'Buch ')
+    expect(box).toHaveValue('Buch ')
+    await user.type(box, 'laden {Enter}')
+    await waitFor(() => expect(d.calls.at(-1)).toEqual(['setLabel', 'de', 'APP-LIBRAIRIE', 'Buch laden']))
+    expect(d.getLabels('APP-LIBRAIRIE').de).toBe('Buch laden')
   })
 })

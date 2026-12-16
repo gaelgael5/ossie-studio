@@ -41,6 +41,37 @@ class FakeArchimate extends HTMLElement {
   loaded: Record<string, unknown> | null = null
   attachGeneric = vi.fn(() => Promise.resolve(true))
   associateLink = vi.fn(() => Promise.resolve())
+  /** Le dessin de cet élément : un renommage le modifie. */
+  drawn = structuredClone(DRAWN)
+  /** Les `modeling.updateLabel` reçus : identifiant dans la vue, texte. */
+  renamed: [string, string | null][] = []
+  /** Le visualiseur diagram-js, réduit à ce que le renommage emploie : le registre (une forme
+   *  par nœud ou connexion, plus l'étiquette d'une connexion, qui ne doit pas être prise) et
+   *  `modeling.updateLabel`, qui renomme et émet `changed` comme le composant. */
+  editor = {
+    getDiagram: () => ({
+      get: (service: string) => {
+        const view = this.drawn.vues[0]
+        type Shape = { labelTarget?: unknown; businessObject: Record<string, unknown> }
+        const shapes: Shape[] = [
+          ...view.noeuds.map((n) => ({ businessObject: { hostNodeId: n.id, ...(n.generique ? { hostGeneric: n.generique } : {}) } })),
+          ...view.connexions.map((c) => ({ businessObject: { hostConnexionId: c.id, hostGeneric: c.generique } })),
+          { labelTarget: {}, businessObject: { hostConnexionId: 'L1', hostGeneric: {} } },
+        ]
+        if (service === 'elementRegistry') return { filter: (fn: (s: Shape) => boolean) => shapes.filter(fn) }
+        return {
+          updateLabel: (shape: Shape, text: string | null) => {
+            const id = String(shape.businessObject.hostNodeId ?? shape.businessObject.hostConnexionId)
+            this.renamed.push([id, text])
+            const drawn = [...view.noeuds, ...view.connexions].find((d) => d.id === id) as { generique: { nom?: string } }
+            if (text) drawn.generique.nom = text
+            else delete drawn.generique.nom
+            this.dispatchEvent(new CustomEvent('changed', { detail: { scope: 'graphics' } }))
+          },
+        }
+      },
+    }),
+  }
   connectedCallback() {
     FakeArchimate.last = this
   }
@@ -49,7 +80,7 @@ class FakeArchimate extends HTMLElement {
     return Promise.resolve({ warnings: [] })
   }
   save() {
-    return { modele: DRAWN, graphique: {}, nouvellesRelations: [] }
+    return { modele: this.drawn, graphique: {}, nouvellesRelations: [] }
   }
 }
 
@@ -189,7 +220,7 @@ describe('Modèle ArchiMate — éléments génériques (ticket 4a43e2d2)', () =
     const diagram = await element()
     select(diagram, { kind: 'node', viewElementId: 'G1', generique: true })
     const panel = await screen.findByRole('region', { name: 'Élément générique (maquette)' })
-    expect(within(panel).getByText('Futur CRM')).toBeTruthy()
+    expect(within(panel).getByRole('textbox', { name: 'Nom' })).toHaveValue('Futur CRM')
     await waitFor(() => expect(within(panel).getByText('Application')).toBeTruthy())
     fireEvent.click(within(panel).getByRole('button', { name: 'Rattacher à un objet…' }))
     expect(diagram.attachGeneric).toHaveBeenCalledWith('G1')
@@ -217,5 +248,38 @@ describe('Modèle ArchiMate — éléments génériques (ticket 4a43e2d2)', () =
     const diagram = await element()
     select(diagram, { kind: 'node', viewElementId: 'N2', cle: 'APP-A' })
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Élément générique (maquette)' })).toBeNull())
+  })
+
+  it('renommer un générique dans la property grid (Gael, 15/12/2026) : Entrée applique, le dessin et la fiche suivent', async () => {
+    setup()
+    const diagram = await element()
+    select(diagram, { kind: 'node', viewElementId: 'G1', generique: true })
+    const panel = await screen.findByRole('region', { name: 'Élément générique (maquette)' })
+    const name = within(panel).getByRole('textbox', { name: 'Nom' })
+    fireEvent.change(name, { target: { value: '  Futur ERP  ' } })
+    // Rien n'est appliqué pendant la saisie.
+    expect(diagram.renamed).toEqual([])
+    fireEvent.keyDown(name, { key: 'Enter' })
+    expect(diagram.renamed).toEqual([['G1', 'Futur ERP']])
+    await waitFor(() => expect(within(panel).getByRole('textbox', { name: 'Nom' })).toHaveValue('Futur ERP'))
+    // Le modèle est modifié : « Enregistrer » est proposé.
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).not.toBeDisabled()
+  })
+
+  it('renommer un lien dessiné : la connexion est renommée, pas son étiquette ; vide retire le nom ; Échap annule', async () => {
+    setup()
+    const diagram = await element()
+    select(diagram, { kind: 'connection', viewElementId: 'L1', generique: true })
+    const panel = await screen.findByRole('region', { name: 'Lien dessiné seulement' })
+    const name = within(panel).getByRole('textbox', { name: 'Nom' })
+    expect(name).toHaveValue('alimente')
+    fireEvent.change(name, { target: { value: 'autre' } })
+    fireEvent.keyDown(name, { key: 'Escape' })
+    expect(name).toHaveValue('alimente')
+    fireEvent.blur(name)
+    expect(diagram.renamed).toEqual([])
+    fireEvent.change(name, { target: { value: '   ' } })
+    fireEvent.blur(name)
+    expect(diagram.renamed).toEqual([['L1', null]])
   })
 })

@@ -10,6 +10,8 @@ import { modelExportLoader, renderModelSvg } from './svgExport'
 import { ARCHIMATE_TAG, loadUrbanArchimate } from './urbanArchimate'
 import type { ArchimateElement } from './urbanArchimate'
 import { loadForImageExport } from './VanishedItems'
+import { applyReferenceStyles, fetchRelationStyles } from './relationStyles'
+import type { RelationStyles } from './relationStyles'
 import { BPMN_TAG, loadUrbanBpmn } from './urbanBpmn'
 import type { BpmnElement } from './urbanBpmn'
 import { DMN_TAG, loadUrbanDmn } from './urbanDmn'
@@ -45,10 +47,16 @@ export async function offscreen<E extends HTMLElement, T>(tag: string, render: (
 /** Le SVG d'une séquence, par `exportSvg()` du composant (thème d'Ossie, styles intégrés).
  * Repli : n'est appelé que si le composant n'annonce pas `svg` (standard d'export). */
 export async function renderSequenceSvg(spaceId: string, branchId: string, key: string): Promise<DiagramExport> {
-  const content = await api.cartoSequenceContent(spaceId, branchId, key)
+  // Le style du trait des messages liés à une relation, par type (ticket e64d1d6b) :
+  // `exportSvg` le dessine.
+  const [content, styles] = await Promise.all([
+    api.cartoSequenceContent(spaceId, branchId, key),
+    fetchRelationStyles(spaceId, branchId),
+  ])
   await loadUrbanSequence()
   return offscreen<SequenceElement, DiagramExport>(SEQUENCE_TAG, async (element) => {
     element.readonly = true
+    applyReferenceStyles(element, styles)
     element.setSource({ mermaid: content.mermaid, extend: content.extend })
     const text = await element.exportSvg()
     const model = element.getModel()
@@ -142,10 +150,14 @@ const KINDS = {
     tag: ARCHIMATE_TAG,
     define: loadUrbanArchimate,
     fill: async (element, at) => {
-      const model = await api.getCartoModelHydrated(at.spaceId, at.branchId, at.key)
+      // Le style du trait des relations par type (ticket 1b3f33e3), comme dans l'éditeur.
+      const [model, styles] = await Promise.all([
+        api.getCartoModelHydrated(at.spaceId, at.branchId, at.key),
+        fetchRelationStyles(at.spaceId, at.branchId),
+      ])
       const archimate = element as ArchimateElement
       archimate.readOnly = true
-      await loadForImageExport(archimate, model)
+      await loadForImageExport(archimate, model, styles)
     },
     formats: (at) => api.cartoModelExportFormats(at.spaceId, at.branchId),
     ossie: (at, choice) => modelExportLoader(at.spaceId, at.branchId, at.key)(choice),
@@ -161,9 +173,15 @@ const KINDS = {
     tag: SEQUENCE_TAG,
     define: loadUrbanSequence,
     fill: async (element, at) => {
-      const content = await api.cartoSequenceContent(at.spaceId, at.branchId, at.key)
+      // Le style du trait des messages par type (ticket e64d1d6b), comme dans l'éditeur ;
+      // `exportDiagram` le dessine.
+      const [content, styles] = await Promise.all([
+        api.cartoSequenceContent(at.spaceId, at.branchId, at.key),
+        fetchRelationStyles(at.spaceId, at.branchId),
+      ])
       const sequence = element as SequenceElement
       sequence.readonly = true
+      applyReferenceStyles(sequence, styles)
       sequence.setSource({ mermaid: content.mermaid, extend: content.extend })
     },
     formats: (at) => api.cartoDiagramExportFormats(at.spaceId, at.branchId, 'sequences'),
@@ -304,6 +322,21 @@ export function NeighbourhoodExportDialog({
       return loading
     }
   }, [spaceId, branchId, neighbourhood])
+  // Le style du trait des relations par type (ticket 1b3f33e3) : une fois par fenêtre aussi,
+  // partagé par le composant et le SVG d'Ossie.
+  const styles = useMemo(() => {
+    let loading: Promise<RelationStyles> | null = null
+    return () => {
+      if (loading === null) {
+        const started = fetchRelationStyles(spaceId, branchId)
+        loading = started
+        started.catch(() => {
+          if (loading === started) loading = null
+        })
+      }
+      return loading
+    }
+  }, [spaceId, branchId])
   const session = useMemo(
     () =>
       exportSession({
@@ -312,10 +345,11 @@ export function NeighbourhoodExportDialog({
         fill: async (element) => {
           const archimate = element as ArchimateElement
           archimate.readOnly = true
-          await loadForImageExport(archimate, await hydrated())
+          const [content, table] = await Promise.all([hydrated(), styles()])
+          await loadForImageExport(archimate, content, table)
         },
       }),
-    [model, hydrated],
+    [model, hydrated, styles],
   )
   const base = `${slugify(centerKey) || 'objet'}-relations`
   return (
@@ -337,7 +371,10 @@ export function NeighbourhoodExportDialog({
           })
           return { ...made, filename: hostFilename(base, made.filename, choice.format) }
         }
-        if (choice.format === FORMAT_SVG) return renderModelSvg(base, await hydrated(), choice.view)
+        if (choice.format === FORMAT_SVG) {
+          const [content, table] = await Promise.all([hydrated(), styles()])
+          return renderModelSvg(base, content, choice.view, table)
+        }
         return api.exportCartoNeighbourhood(spaceId, branchId, {
           ...neighbourhood,
           format: choice.format,

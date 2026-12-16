@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DiagramExportDialog, NeighbourhoodExportDialog } from './DiagramExport'
+import { DiagramExportDialog, NeighbourhoodExportDialog, renderSequenceSvg } from './DiagramExport'
 import type { DiagramExportKind } from './DiagramExport'
 import type { ExportCapabilities, ExportFormat, ExportRequest, ExportResult } from './urbanExport'
 
@@ -45,6 +45,9 @@ interface Trace {
   /** Appels de l'ancien chemin : `exportSvg()`, ou lecture de l'éditeur interne. */
   legacy: string[]
   everConnected: boolean
+  /** Ce qui a été donné, dans l'ordre : `styles` (setRelationStyles) et `load` (ticket 1b3f33e3). */
+  steps: string[]
+  styles: unknown[]
 }
 const traces: Record<string, Trace> = {}
 
@@ -56,7 +59,7 @@ function fake(tag: string) {
     getExportCapabilities?: () => Promise<unknown>
     exportDiagram?: (request: ExportRequest) => Promise<ExportResult>
     trace(): Trace {
-      traces[tag] ??= { loaded: [], requests: [], inPage: [], legacy: [], everConnected: false }
+      traces[tag] ??= { loaded: [], requests: [], inPage: [], legacy: [], everConnected: false, steps: [], styles: [] }
       return traces[tag]
     }
     constructor() {
@@ -80,10 +83,22 @@ function fake(tag: string) {
     // Les chargements des quatre composants.
     loadModel(model: unknown) {
       this.trace().loaded.push(model)
+      this.trace().steps.push('load')
       return Promise.resolve({ warnings: [] })
+    }
+    // urban-archimate 0.16.0 : le style du trait des relations par type (ticket 1b3f33e3).
+    setRelationStyles(styles: unknown) {
+      this.trace().styles.push(styles)
+      this.trace().steps.push('styles')
     }
     setSource(source: unknown) {
       this.trace().loaded.push(source)
+      this.trace().steps.push('load')
+    }
+    // urban-sequence 2.1.0 : le style du trait des messages par type (ticket e64d1d6b).
+    setReferenceStyles(styles: unknown) {
+      this.trace().styles.push(styles)
+      this.trace().steps.push('styles')
     }
     loadXml(xml: string, options: unknown) {
       this.trace().loaded.push({ xml, options })
@@ -106,6 +121,12 @@ function fake(tag: string) {
     }
   }
 }
+
+// Les types de l'espace (ticket 1b3f33e3) : seul le flux a un style de trait.
+const STYLED_TYPES = [
+  { slug: 'application', title: 'Application', archimate: 'ApplicationComponent', style: null, path: 'a', properties: 0, objects: 1, state: null },
+  { slug: 'flux', title: 'Flux', archimate: 'Flow', style: { motif: 'plein', couleur: '#1f6feb' }, path: 'f', properties: 0, objects: 1, state: null },
+]
 
 beforeAll(() => {
   for (const tag of ['urban-archimate', 'urban-bpmn', 'urban-dmn', 'urban-sequence']) customElements.define(tag, fake(tag))
@@ -218,6 +239,7 @@ function setup(
       else if (path === `${BASE}/processus/${key}/contenu`) body = { key, content: '<definitions/>', references: [{ cle: 'OBJ-A', nom: 'A', type: 't' }] }
       else if (path === `${BASE}/decisions/${key}/contenu`) body = { key, content: '<definitions id="DMN"/>', references: [{ cle: 'OBJ-B', nom: 'B', type: 't' }] }
       else if (path === `${BASE}/modeles/${key}/hydrate`) body = { id: 'MOD', vues: [{ id: 'V1' }, { id: 'V2' }] }
+      else if (path === `${BASE}/types`) body = { readonly: false, types: STYLED_TYPES }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -294,6 +316,9 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     // Le document enregistré n'est chargé qu'une fois pour toute la fenêtre.
     expect(calls.filter((c) => c.endsWith('/sequences/SEQ-PAIEMENT/contenu'))).toHaveLength(1)
     expect(traces['urban-sequence'].loaded).toEqual([{ mermaid: 'sequenceDiagram\n', extend: { version: 1, items: {} } }])
+    // Ticket e64d1d6b : le trait des messages réglé par type, donné avant la source.
+    expect(traces['urban-sequence'].styles).toEqual([{ flux: { motif: 'plein', couleur: '#1f6feb' } }])
+    expect(traces['urban-sequence'].steps).toEqual(['styles', 'load'])
   })
 
   it('PNG : proposé parce que le composant l’annonce ; téléchargé sous le nom d’Ossie, jamais copié ; densité et fond', async () => {
@@ -492,6 +517,9 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     expect(traces['urban-archimate'].inPage.every((connected) => !connected)).toBe(true)
     expect(traces['urban-archimate'].legacy).toEqual([])
     expect(exports().every((c) => c.includes('format=mermaid'))).toBe(true)
+    // Ticket 1b3f33e3 : le trait des relations réglé par type, donné avant le chargement.
+    expect(traces['urban-archimate'].styles).toEqual([{ flux: { motif: 'plein', couleur: '#1f6feb' } }])
+    expect(traces['urban-archimate'].steps).toEqual(['styles', 'load'])
   })
 
   it('décision : les formats du seul composant (Ossie n’a aucun export à lui)', async () => {
@@ -660,6 +688,27 @@ describe('Fenêtre d’export : rouvrir après un enregistrement (ticket f442277
 // Ticket 3109d5f0 : la fenêtre « Relations … de <objet> » s'exporte comme un modèle — même
 // fenêtre, même composant, mêmes formats — sur un modèle passager que le serveur construit à
 // partir des seules relations cochées.
+// Ticket e64d1d6b : le SVG d'une séquence par `exportSvg()` (repli, composant d'avant le
+// standard) dessine aussi le trait réglé par type ; la table est donnée avant la source.
+describe('SVG d’une séquence par exportSvg (repli) : style du trait des messages', () => {
+  it('la table des types réglés est donnée au composant avant la source', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) => {
+        let body: unknown = {}
+        if (path === `${BASE}/sequences/SEQ-PAIEMENT/contenu`) body = { key: 'SEQ-PAIEMENT', mermaid: 'sequenceDiagram\n', extend: { version: 1, items: {} } }
+        else if (path === `${BASE}/types`) body = { readonly: false, types: STYLED_TYPES }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    const made = await renderSequenceSvg('s1', 'b1', 'SEQ-PAIEMENT')
+    expect(made.filename).toBe('seq-paiement.svg')
+    expect(traces['urban-sequence'].styles).toEqual([{ flux: { motif: 'plein', couleur: '#1f6feb' } }])
+    expect(traces['urban-sequence'].steps).toEqual(['styles', 'load'])
+    expect(traces['urban-sequence'].legacy).toEqual(['exportSvg'])
+  })
+})
+
 describe('Export du voisinage d’un objet (ticket 3109d5f0)', () => {
   const ARCHIMATE_CAPS = {
     standard: '1',
@@ -681,6 +730,7 @@ describe('Export du voisinage d’un objet (ticket 3109d5f0)', () => {
         let body: unknown = {}
         if (path.endsWith('/modeles/export/formats')) body = { formats: OSSIE_FORMATS.modeles }
         else if (path.endsWith('/voisinage/hydrate')) body = { id: 'MOD-VOISINAGE', vues: [{ id: 'VUE-VOISINAGE' }] }
+        else if (path.endsWith('/cartographie/types')) body = { readonly: false, types: STYLED_TYPES }
         else if (path.endsWith('/voisinage/export')) {
           const sent = JSON.parse(String(init?.body)) as { format: string; relations: string[] }
           body = { text: `du serveur : ${sent.format} ${sent.relations.join(',')}`, filename: 'caisse-relations.mmd', nodes: 3, connections: 2, skipped: {} }
@@ -719,5 +769,8 @@ describe('Export du voisinage d’un objet (ticket 3109d5f0)', () => {
     expect(await within(dialog).findByRole('button', { name: /Télécharger caisse-relations\./ })).toBeInTheDocument()
     expect(traces['urban-archimate'].loaded).toEqual([{ id: 'MOD-VOISINAGE', vues: [{ id: 'VUE-VOISINAGE' }] }])
     expect(posted.filter((p) => p.path.endsWith('/voisinage/hydrate')).map((p) => p.body)).toEqual([NEIGHBOURHOOD])
+    // Ticket 1b3f33e3 : le voisinage aussi, avec le trait réglé par type.
+    expect(traces['urban-archimate'].styles).toEqual([{ flux: { motif: 'plein', couleur: '#1f6feb' } }])
+    expect(traces['urban-archimate'].steps).toEqual(['styles', 'load'])
   })
 })

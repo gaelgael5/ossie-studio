@@ -40,6 +40,7 @@ import { cartoSequenceContentQuery, sequenceOpening, sequenceServerReferences } 
 import { useEditorContent, useEditorDirty } from './editorContent'
 import { ChangedElsewhereNotice } from './ChangedElsewhereNotice'
 import { useRelatedNames } from './relatedNames'
+import { relationStylesOf } from './relationStyles'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
 import { participantAlias, sequenceErrorOf } from './urbanSequence'
 import type {
@@ -110,6 +111,14 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   const { t } = useTranslation()
   // La recherche du diagramme trouve aussi un objet par le nom d'un objet relié.
   const related = useRelatedNames(spaceId, branchId)
+  // Le style du trait des messages liés à une relation, par type (ticket e64d1d6b) : la même
+  // table que pour les modèles ArchiMate, tirée de la liste des types (même requête, même
+  // cache ; la fiche d'un type l'invalide à l'enregistrement).
+  const types = useQuery({
+    queryKey: ['carto-types', spaceId, branchId],
+    queryFn: () => api.listCartoTypes(spaceId, branchId),
+  })
+  const referenceStyles = useMemo(() => relationStylesOf(types.data?.types), [types.data])
   const session = useSession()
   // « Modifier » sur Diagramme de séquence (ticket 6aee9bd6) ; sans réglage,
   // `cartographie:write`.
@@ -492,6 +501,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                         view={view}
                         readOnly={!editing}
                         related={related}
+                        referenceStyles={referenceStyles}
                         onChanged={() => {
                           if (editing) touch()
                           refresh()

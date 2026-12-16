@@ -129,8 +129,13 @@ export function ShownCultureSheet({ controls }: { controls: CultureControls }) {
 /** Les libellés d'un élément ou d'une relation, une ligne par culture du modèle. */
 export function ObjectCultureLabels({ objectKey, controls }: { objectKey: string; controls: CultureControls }) {
   const { t, i18n } = useTranslation()
-  if (controls.codes.length === 0) return null
   const current = controls.labelsOf(objectKey)
+  // La saisie reste ici : le composant rogne le libellé (`setLabel`), et le relire à chaque
+  // frappe effaçait aussitôt l'espace tapé en fin de texte (Gael, 15/12/2026 : « impossible
+  // de saisir un espace »). L'écran est remonté pour chaque objet (`key`), la saisie repart
+  // alors des libellés du composant.
+  const [typed, setTyped] = useState<Record<string, string>>(current)
+  if (controls.codes.length === 0) return null
   const schema: Schema = {
     type: 'object',
     properties: Object.fromEntries(controls.codes.map((code) => [code, { type: 'string' }])),
@@ -139,17 +144,21 @@ export function ObjectCultureLabels({ objectKey, controls }: { objectKey: string
     <PropertySheet
       schema={schema}
       uischema={sheetUiSchema([{ label: t('cartoCultureLabels'), names: controls.codes }], (code) => cultureName(code, i18n.language))}
-      data={current}
+      data={typed}
       saved={current}
       readOnly={!controls.canEdit}
       variant="inspector"
       foldable
       label={t('cartoCultureLabelsOf', { name: objectKey })}
       onChange={(next) => {
-        // Seules les cultures dont le texte change : chaque `setLabel` est une modification
-        // du modèle pour le composant.
+        const texts = Object.fromEntries(
+          controls.codes.map((code) => [code, typeof next[code] === 'string' ? (next[code] as string) : '']),
+        )
+        setTyped(texts)
+        // Seules les cultures dont le texte rogné change : chaque `setLabel` est une
+        // modification du modèle pour le composant.
         for (const code of controls.codes) {
-          const text = typeof next[code] === 'string' ? (next[code] as string) : ''
+          const text = texts[code].trim()
           if (text !== (current[code] ?? '')) controls.setLabel(code, objectKey, text || null)
         }
       }}

@@ -1746,6 +1746,81 @@ describe('Cartographie — trigramme du type dans le Résumé (ticket 68e9dbd1)'
   })
 })
 
+// Ticket 19e6b7fe : le style du trait d'un type de relation, `x-style` de son schéma, réglé
+// dans le Résumé et enregistré avec le reste du type.
+describe('Style du trait d’un type de relation (ticket 19e6b7fe)', () => {
+  function relationOf(style?: unknown) {
+    const base = detailOf()
+    const document: Record<string, unknown> = { title: 'Flux', 'x-archimate': 'Flow', 'x-trigram': 'FLX', type: 'object' }
+    if (style !== undefined) document['x-style'] = style
+    return { ...base, title: 'Flux', archimate: 'Flow', trigram: 'FLX', document, yaml: stringify(document) }
+  }
+  const zone = async () => screen.findByRole('region', { name: 'Style du trait' })
+
+  it('choisir « Plein », une couleur et 2 px puis enregistrer : le schéma envoyé porte x-style', async () => {
+    const calls = setup({ detail: relationOf() })
+    const user = userEvent.setup()
+    const area = await zone()
+    expect(within(area).getByLabelText('Motif')).toHaveValue('')
+    expect(within(area).getByText('Couleur de la notation')).toBeInTheDocument()
+    await user.selectOptions(within(area).getByLabelText('Motif'), 'plein')
+    await user.click(within(area).getByRole('checkbox'))
+    fireEvent.input(within(area).getByLabelText('Couleur choisie', { selector: 'input[type="color"]' }), { target: { value: '#1f6feb' } })
+    await user.selectOptions(within(area).getByLabelText('Épaisseur'), '2')
+    const line = within(area).getByTestId('carto-relation-style-line')
+    expect(line).toHaveAttribute('stroke', '#1f6feb')
+    expect(line).toHaveAttribute('stroke-width', '2')
+    expect(line).not.toHaveAttribute('stroke-dasharray')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)).toEqual({ ...relationOf().document, 'x-style': { motif: 'plein', couleur: '#1f6feb', epaisseur: 2 } })
+  })
+
+  it('relit le réglage à l’ouverture ; revenir à la notation retire la clé', async () => {
+    const calls = setup({ detail: relationOf({ motif: 'tirets', couleur: '#c0392b', epaisseur: 3 }) })
+    const user = userEvent.setup()
+    const area = await zone()
+    expect(within(area).getByLabelText('Motif')).toHaveValue('tirets')
+    expect(within(area).getByLabelText('Couleur choisie', { selector: 'input[type="color"]' })).toHaveValue('#c0392b')
+    expect(within(area).getByLabelText('Épaisseur')).toHaveValue('3')
+    expect(within(area).getByTestId('carto-relation-style-line')).toHaveAttribute('stroke-dasharray', '8 5')
+    await user.selectOptions(within(area).getByLabelText('Motif'), '')
+    await user.click(within(area).getByRole('checkbox'))
+    await user.selectOptions(within(area).getByLabelText('Épaisseur'), '')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)).toEqual(relationOf().document)
+    expect(lastPut(calls)).not.toHaveProperty('x-style')
+  })
+
+  it('valeur écrite à la main invalide : seuls les champs valides sont montrés, et le problème est signalé', async () => {
+    const detail = {
+      ...relationOf({ motif: 'vague', epaisseur: 4 }),
+      problems: [{ path: 'cartographie/types/processus-de-vente.schema.yaml', code: 'type_style_invalid', detail: 'vague', field: 'x-style/motif' }],
+    }
+    setup({ detail })
+    const area = await zone()
+    expect(within(area).getByLabelText('Motif')).toHaveValue('')
+    expect(within(area).getByLabelText('Épaisseur')).toHaveValue('4')
+    expect(screen.getByText(/style du trait invalide \(vague\).*x-style\/motif/)).toBeInTheDocument()
+  })
+
+  it('type d’élément : pas de zone « Style du trait »', async () => {
+    setup()
+    expect(await screen.findByRole('region', { name: 'Description' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Style du trait' })).not.toBeInTheDocument()
+  })
+
+  it('lecture seule (sans droit d’écriture) : la zone se montre sans pouvoir être modifiée', async () => {
+    setup({ detail: relationOf({ motif: 'pointilles' }), capabilities: ['cartographie:read'] })
+    const area = await zone()
+    expect(within(area).getByLabelText('Motif')).toHaveValue('pointilles')
+    expect(within(area).getByLabelText('Motif')).toBeDisabled()
+    expect(within(area).getByRole('checkbox')).toBeDisabled()
+    expect(within(area).getByLabelText('Épaisseur')).toBeDisabled()
+  })
+})
+
 // Ticket 042e28a1 : le compagnon (ou un autre onglet) écrit sur le type pendant qu'il est
 // modifié ; l'écran relit le type. La relecture remplaçait les modifications en silence.
 describe('écriture faite ailleurs pendant une modification (ticket 042e28a1)', () => {

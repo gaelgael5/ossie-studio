@@ -23,8 +23,14 @@ import type { DomainMember } from './PlaceInDomain'
 
 export const MODELS_TAB_PATH = '/cartographie/modeles'
 
-export function cartoModelPath(slug: string): string {
-  return `${MODELS_TAB_PATH}/${encodeURIComponent(slug)}`
+/** Paramètre de l'adresse d'un modèle : l'objet (par sa clé) à montrer à l'ouverture. Le
+ * modèle s'ouvre sur une vue qui le place, objet sélectionné (bug : depuis la fiche d'un
+ * objet, « Références » ouvrait le modèle sans montrer où était l'objet). */
+export const MODEL_FOCUS_PARAM = 'objet'
+
+export function cartoModelPath(slug: string, focus?: string): string {
+  const path = `${MODELS_TAB_PATH}/${encodeURIComponent(slug)}`
+  return focus ? `${path}?${MODEL_FOCUS_PARAM}=${encodeURIComponent(focus)}` : path
 }
 
 type Sort = 'updated' | 'name' | 'name_desc'

@@ -1,5 +1,42 @@
-import { describe, expect, it } from 'vitest'
-import { standaloneSvg } from './svgExport'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { modelExportLoader, standaloneSvg } from './svgExport'
+
+// Le composant hors écran du SVG d'Ossie (repli quand le composant n'annonce pas `svg`) : une
+// doublure qui garde ce qu'elle reçoit (ticket 1b3f33e3 : le style du trait par type).
+const archimate = { steps: [] as string[], styles: [] as unknown[] }
+vi.mock('./urbanArchimate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./urbanArchimate')>()),
+  ARCHIMATE_TAG: 'x-archimate-svg',
+  loadUrbanArchimate: async () => {
+    if (customElements.get('x-archimate-svg')) return
+    customElements.define(
+      'x-archimate-svg',
+      class extends HTMLElement {
+        readOnly = false
+        noUntranslatedMark = false
+        setRelationStyles(styles: unknown) {
+          archimate.steps.push('styles')
+          archimate.styles.push(styles)
+        }
+        loadModel() {
+          archimate.steps.push('load')
+          return Promise.resolve({ warnings: [] })
+        }
+        setCurrentVue() {
+          return Promise.resolve()
+        }
+        get editor() {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+          const layer = document.createElementNS('http://www.w3.org/2000/svg', 'g') as SVGGElement
+          svg.append(layer)
+          document.body.append(svg)
+          Object.assign(layer, { getBBox: () => ({ x: 0, y: 0, width: 100, height: 40 }) })
+          return { getDiagram: () => ({ get: () => ({ getActiveLayer: () => layer }) }) }
+        }
+      },
+    )
+  },
+}))
 
 // Ticket aa46a2bf : le SVG du dessin d'une vue, fichier autonome lisible hors d'Ossie.
 
@@ -39,5 +76,46 @@ describe('standaloneSvg', () => {
     expect(parsed.querySelector('marker')?.getAttribute('id')).toBe('opened-end-_4f626e-abc')
     expect(text).toContain('#opened-end-_4f626e-abc')
     expect(text).not.toContain(MARKER)
+  })
+})
+
+// Ticket 1b3f33e3 : le SVG d'Ossie d'une vue (repli du standard d'export) dessine les relations
+// avec le style de leur type, donné au composant avant le chargement.
+describe('SVG d’un modèle par Ossie : style du trait des relations par type', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    archimate.steps.length = 0
+    archimate.styles.length = 0
+  })
+
+  it('lit la table dans la liste des types et la donne avant le chargement', async () => {
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => setTimeout(() => run(0), 0))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) => {
+        let body: unknown = {}
+        if (path.endsWith('/modeles/librairie/hydrate')) body = { id: 'MOD-LIB', vues: [{ id: 'V1', nom: 'Ventes' }] }
+        else if (path.endsWith('/cartographie/types'))
+          body = {
+            readonly: false,
+            types: [
+              { slug: 'application', title: 'Application', archimate: 'ApplicationComponent', style: null },
+              { slug: 'flux', title: 'Flux', archimate: 'Flow', style: { motif: 'plein', epaisseur: 3 } },
+            ],
+          }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    const made = await modelExportLoader('s1', 'b1', 'librairie')({
+      format: 'svg',
+      genre: 'view',
+      version: '1.1',
+      view: 'V1',
+      by: 'ossie',
+      options: {},
+    })
+    expect(made.filename).toBe('librairie.svg')
+    expect(archimate.styles).toEqual([{ flux: { motif: 'plein', epaisseur: 3 } }])
+    expect(archimate.steps).toEqual(['styles', 'load'])
   })
 })

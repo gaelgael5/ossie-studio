@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fileProblemLine } from './problemLine'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { BackLink } from '../navigation/origin'
 import { api } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
@@ -19,7 +19,7 @@ import type { DiagramSelection, GenericSelection, ObjectEdit, ObjectRefusal } fr
 import { AttachDialog } from './AttachDialog'
 import type { CartoAttachAdmitted, CartoDropResult } from '../apiClient'
 import { SplitPane } from '../components/SplitPane'
-import { MODELS_TAB_PATH } from './ModelsTab'
+import { MODELS_TAB_PATH, MODEL_FOCUS_PARAM } from './ModelsTab'
 import type { ArchimateDelegates, ArchimateElement, ArchimateGeneric, ArchimateNewView, ConnectResult } from './urbanArchimate'
 import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp } from '../components/WikiHelp'
@@ -31,6 +31,7 @@ import type { ModelIdentity } from './ModelPropertiesDialog'
 import { ExposeButton } from '../snapshots/ExposeButton'
 import { cartoModelHydratedQuery } from './diagramQueries'
 import { useRelatedNames } from './relatedNames'
+import { relationStylesOf } from './relationStyles'
 import type { CultureControls } from './ModelCultures'
 import { ManagedCulturesProvider, managedOrNull, useManagedCultures } from '../definitions/managedCultures'
 
@@ -130,6 +131,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     queryKey: ['carto-types', spaceId, branchId],
     queryFn: () => api.listCartoTypes(spaceId, branchId),
   })
+  // Le style du trait des relations par type (ticket 1b3f33e3), tiré de la même liste : un
+  // style changé sur la fiche d'un type l'invalide, le modèle rouvert le prend sans autre geste.
+  const relationStyles = useMemo(() => relationStylesOf(types.data?.types), [types.data])
   // La liste des points de vue : celle de « Nouveau modèle » (même requête, même cache).
   const catalog = useQuery({
     queryKey: ['carto-catalog'],
@@ -145,6 +149,13 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // retenir. La retenir aussi à l'enregistrement renvoyait le dessin sur une vue périmée
   // quand un rechargement venait plus tard.
   const viewToRestore = useRef<string | undefined>(undefined)
+  // L'objet à montrer à l'ouverture (`?objet=CLÉ`, lien « Références » de sa fiche) : montré
+  // au premier chargement seulement, pas à la relecture qui suit « Enregistrer ».
+  const [searchParams] = useSearchParams()
+  const focusOnOpen = useRef<string | null>(searchParams.get(MODEL_FOCUS_PARAM))
+  // Retenu par le modèle sans être placé dans aucune vue : rien à montrer sur le dessin, on
+  // le dit plutôt que d'ouvrir le modèle sans explication.
+  const [notPlaced, setNotPlaced] = useState<string | null>(null)
   const displayedView = () => element.current?.editor?.currentVue?.id ?? currentView.current
   // Une relation posée (outil ou fenêtre « Relier ») ne change pas les éléments du modèle :
   // le composant ne redemande pas la boîte, Ossie le fait à la modification qui suit.
@@ -513,6 +524,11 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
             : []
         }
       />
+      {notPlaced ? (
+        <p className="carto-in-use" role="note">
+          {t('cartoModelFocusNotPlaced', { key: notPlaced })}
+        </p>
+      ) : null}
       <VanishedBanner items={vanished} canWrite={canWrite} busy={save.isPending} onRemove={() => save.mutate(true)} />
       {hydrated.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {hydrated.data && editorModel ? (
@@ -532,6 +548,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               // Les disparus du bandeau, en rouge sur le dessin (ticket 838c15e1) ; vide après
               // leur retrait. La marque « non traduit » reste : on traduit ici (ticket 378c7cfb).
               objectsInError={vanishedErrorKeys}
+              relationStyles={relationStyles}
               delegates={delegates}
               readOnly={!canWrite}
               related={related}
@@ -561,6 +578,11 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 setDirty(false)
                 setSelection(null)
                 setCounts(null)
+                const focus = focusOnOpen.current
+                focusOnOpen.current = null
+                // `select` ouvre une vue qui place l'objet si la vue affichée ne le place pas ;
+                // faux si aucune ne le place.
+                if (focus) void ready.select(focus).then((found) => setNotPlaced(found ? null : focus), () => setNotPlaced(focus))
               }}
               // Bug 6b5aa6d4 : un élément retiré (page quittée, passage en lecture seule) n'est
               // plus appelé ; on retombe sur le modèle relu.
@@ -601,6 +623,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 generic={generic}
                 onAttach={(nodeId) => void element.current?.attachGeneric?.(nodeId)}
                 onAssociate={(connectionId) => void element.current?.associateLink?.(connectionId)}
+                onRenameGeneric={(target, name) => renameGeneric(element.current, target, name)}
                 cultures={cultureControls}
               />
             </aside>
@@ -669,6 +692,31 @@ function withIdentity(modele: Record<string, unknown>, identity: ModelIdentity |
   const rest: Record<string, unknown> = { ...modele, nom: identity.name }
   delete rest.description
   return identity.description ? { ...rest, description: identity.description } : rest
+}
+
+type DiagramShape = {
+  labelTarget?: unknown
+  businessObject?: { hostGeneric?: unknown; hostNodeId?: string; hostConnexionId?: string }
+}
+
+/** Renomme un élément générique ou un lien dessiné (Gael, 15/12/2026 : le renommer dans la
+ *  property grid, pas seulement par double-clic). Le composant (0.15.0) n'a pas de méthode
+ *  publique pour cela : on passe par `modeling.updateLabel` du dessin, la commande même que le
+ *  double-clic exécute. Elle entre donc dans l'historique (annuler), et le composant émet
+ *  `changed`. Un nom vide retire le nom, comme sur le dessin. Faux si l'élément est introuvable. */
+export function renameGeneric(element: ArchimateElement | null, target: GenericSelection, name: string): boolean {
+  const diagram = element?.editor?.getDiagram()
+  if (!diagram) return false
+  const registry = diagram.get('elementRegistry') as { filter: (fn: (shape: DiagramShape) => boolean) => DiagramShape[] }
+  const [shape] = registry.filter((s) => {
+    const b = s.businessObject
+    if (s.labelTarget || !b || b.hostGeneric === undefined) return false
+    return target.kind === 'node' ? b.hostNodeId === target.id : b.hostConnexionId === target.id
+  })
+  if (!shape) return false
+  const modeling = diagram.get('modeling') as { updateLabel: (shape: DiagramShape, text: string | null) => void }
+  modeling.updateLabel(shape, name.trim() || null)
+  return true
 }
 
 /** Les clés des relations nouvelles pas encore enregistrées (le composant les garde). */
