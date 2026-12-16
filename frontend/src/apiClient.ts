@@ -6604,6 +6604,58 @@ export interface SnapshotSyncList {
  * formulaire POST, pour que le navigateur écrive l'archive sur le disque au fil de l'eau. */
 export const BACKUP_URL = '/api/admin/backup'
 
+/** Restauration d'une sauvegarde (ticket 2f779193). */
+export const RESTORE_URL = '/api/admin/restore'
+
+export type RestoreState = 'none' | 'inspecting' | 'ready' | 'refused' | 'running' | 'done' | 'failed'
+
+export interface RestoreSummary {
+  created_at: string
+  ossie_version: string
+  schema_version: number
+  instance_schema_version: number
+  users: number
+  spaces: number
+  archive_bytes: number
+  your_account_present: boolean
+  your_account_admin: boolean
+  public_url: string
+}
+
+export interface RestoreReview {
+  public_url: string
+  oidc_connectors: { label: string; issuer: string }[]
+  sources_cleared: boolean
+}
+
+export interface RestoreStatus {
+  id?: string
+  state: RestoreState
+  step?: string
+  done?: number
+  total?: number
+  summary?: RestoreSummary
+  error?: { code: string; args?: Record<string, unknown> }
+  /** Après un échec : l'instance a-t-elle déjà basculé sur l'archive ? */
+  changed?: boolean
+  health_ok?: boolean
+  recovered?: boolean
+  review?: RestoreReview
+}
+
+/** L'archive part telle quelle, corps brut et non multipart : le serveur l'écrit sur le
+ * disque au fil de l'eau, sans la décoder (une archive de plusieurs Go). */
+async function restoreUpload(file: File): Promise<{ id: string }> {
+  const response = await send(`${RESTORE_URL}/upload`, {
+    method: 'POST',
+    body: file,
+    headers: { 'Content-Type': 'application/zip' },
+  })
+  const body = await readJson(response)
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(body, response.status), response.status)
+  return body as { id: string }
+}
+
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
   getAbout: () => apiFetch<AboutInfo>('/api/about'),
@@ -9282,6 +9334,16 @@ export const api = {
   getMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid'),
   /** Une sauvegarde de l'instance tourne-t-elle ? (ticket 4bd30611) */
   backupStatus: () => apiFetch<{ running: boolean }>(`${BACKUP_URL}/status`),
+  restoreUpload,
+  /** Avec le jeton, l'état se lit sans session : la restauration les révoque toutes. */
+  restoreStatus: (token?: string) =>
+    apiFetch<RestoreStatus>(`${RESTORE_URL}/status`, token ? { headers: { 'X-Restore-Token': token } } : undefined),
+  restoreStart: (token: string, confirmation: string) =>
+    apiFetch<RestoreStatus>(`${RESTORE_URL}/start`, {
+      method: 'POST',
+      body: JSON.stringify({ token, confirmation }),
+    }),
+  restoreDiscard: () => apiFetch<void>(RESTORE_URL, { method: 'DELETE' }),
   setMermaidTheme: (colors: Record<string, string>) =>
     apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'PUT', body: JSON.stringify({ colors }) }),
   resetMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'DELETE' }),

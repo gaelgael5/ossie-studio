@@ -5,6 +5,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { errorMessages } from '../errors'
+import { RestoreSection } from './RestoreSection'
 
 // « Sauvegarde » des Réglages (epic 83f763af, ticket 4bd30611). Gael, 16/12/2026 : « un
 // backup qui dans un premier temps va se lancer à la main et downloader en zip sur le poste
@@ -68,6 +69,7 @@ export function BackupSection() {
             </BusyButton>
           </div>
         </section>
+        <RestoreSection />
       </div>
     </PageMain>
   )

@@ -189,6 +189,43 @@ Avec `SECRETS_MASTER_KEY`, sans laquelle la sauvegarde de la base ne suffit pas.
 Avec une [base externe](#base-externe-facultative), le volume `dbdata` n'existe pas : la
 sauvegarde de la base relève de son serveur.
 
+### Depuis l'écran
+
+**Réglages › Sauvegarde** (capacité « Sauvegarder et restaurer l'instance ») télécharge une
+archive zip : la base, les volumes `work` et `snapshots`. Ni `sources` (il se re-descend),
+ni `worktrees`, ni `SECRETS_MASTER_KEY` : la clé se garde à part.
+
+### Passer sur une nouvelle machine
+
+1. Installer Ossie sur la nouvelle machine ([kit d'installation](#kit-dinstallation)) avec
+   **la même `SECRETS_MASTER_KEY`** que l'ancienne : la reporter dans `.env` avant le
+   premier démarrage. Une archive faite avec une autre clé est refusée (ses secrets ne se
+   déchiffreraient pas).
+2. Ouvrir l'instance, créer le compte administrateur demandé à la première ouverture.
+3. **Réglages › Sauvegarde › Restaurer une sauvegarde** : envoyer l'archive. Elle est
+   contrôlée d'abord (clé maîtresse, intégrité, version) ; l'écran montre ce qu'elle
+   contient. Rien ne change avant d'avoir tapé `RESTAURER`.
+4. La restauration remplace toute l'instance et ferme toutes les sessions. L'instance ne
+   répond à personne pendant ce temps, puis repart d'elle-même : pas de redémarrage du
+   conteneur à faire. Se reconnecter avec un compte de l'ancienne instance.
+5. Revoir ce que l'écran signale :
+   - **l'adresse publique** (Réglages › Inscription), restaurée telle qu'elle était : la
+     corriger si la machine a une autre adresse (`PUBLIC_BASE_URL` aussi) ;
+   - **les connexions d'entreprise (OIDC)** : déclarer chez le fournisseur l'adresse de
+     retour de la nouvelle machine ;
+   - **les sources** : relancer leurs collectes, leur code n'est pas dans l'archive.
+
+L'archive d'une version plus ancienne d'Ossie est acceptée : la base est mise à jour après
+la restauration. Celle d'une version plus récente est refusée : mettre d'abord l'instance
+à jour.
+
+Place sur le disque : le volume `work` doit pouvoir tenir l'archive envoyée et son contenu
+décompressé, en plus de son contenu actuel (l'écran le vérifie). Avec une base externe, la
+place de la base n'est pas vérifiée.
+
+Si l'instance s'arrête au milieu d'une restauration, son prochain démarrage la termine
+(la base avait déjà été remplacée) ou l'oublie (rien n'avait changé).
+
 ## Sans Komodo
 
 Le plus simple est le [kit d'installation](#kit-dinstallation). À la main, depuis ce

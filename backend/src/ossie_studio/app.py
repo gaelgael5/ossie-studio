@@ -139,6 +139,7 @@ from ossie_studio.api.referentiel_imports import router as api_referentiel_impor
 from ossie_studio.api.referentiels import router as api_referentiels_router
 from ossie_studio.api.referentiels_read import router as api_referentiels_read_router
 from ossie_studio.api.relation_profiles import router as api_relation_profiles_router
+from ossie_studio.api.restore import router as api_restore_router
 from ossie_studio.api.reviews import router as api_reviews_router
 from ossie_studio.api.salesforce_connections import router as api_salesforce_connections_router
 from ossie_studio.api.secrets import my_router as api_my_secrets_router
@@ -164,8 +165,11 @@ from ossie_studio.api.themes import router as api_themes_router
 from ossie_studio.api.users import router as api_users_router
 from ossie_studio.api.welcome import router as api_welcome_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
+from ossie_studio.backup.restore_job import RestoreGuard, RestoreState, Runtime, purge_stale
+from ossie_studio.backup.restore_job import recover as recover_restore
 from ossie_studio.branch_watch.scheduler import BranchWatcher
 from ossie_studio.branch_watch.service import KnownCommits
+from ossie_studio.caches import clear_process_caches
 from ossie_studio.cartographie import (  # noqa: F401 — migration au brouillon
     contract_links_migration as _carto_contract_links,
 )
@@ -290,6 +294,12 @@ async def _purge_once(app: FastAPI) -> None:
             log.info("companion_tokens_purged", count=purged)
     except Exception:
         log.warning("companion_purge_failed", exc_info=True)
+    # Archive de restauration envoyée puis laissée sans suite (ticket 2f779193, piège 21).
+    try:
+        if purge_stale(app.state.restore):
+            log.info("restore_upload_purged")
+    except Exception:
+        log.warning("restore_upload_purge_failed", exc_info=True)
 
 
 async def _purge_forever(app: FastAPI) -> None:
@@ -298,124 +308,12 @@ async def _purge_forever(app: FastAPI) -> None:
         await _purge_once(app)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    settings = settings if settings is not None else Settings()  # type: ignore[call-arg]
-    setup_logging()
-
-    @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        pool = await create_pool(settings.asyncpg_dsn())
-        app.state.pool = pool
-        # Le collecteur tient le raw des sources en base (ticket 8f46251b).
-        app.state.source_collector = SourceCollector(
-            app.state.source_downloader,
-            pool,
-            catalog_timeout=settings.collect_catalog_timeout_seconds,
-        )
-        # Serveur d'autorisation de la surface MCP (a besoin du pool).
-        app.state.oauth_endpoints = OAuthEndpoints(pool, app.state.crypto)
-        await run_migrations(pool)
-        # Adresse publique réglée sur la page Inscriptions (ticket 8d42cd94) : prioritaire
-        # sur PUBLIC_BASE_URL.
-        async with pool.acquire() as conn:
-            await public_url.load(app, conn)
-            # Index unique des adresses à la casse près (ticket 75931cee) : la migration
-            # 0094 s'abstient devant des comptes en double ; le démarrage les nomme dans
-            # le journal et crée l'index dès qu'ils sont résolus.
-            await db_ensure_email_unique_index(conn)
-            # Équipes d'inscription déjà administratrices (ticket ffdb14e7) : la route
-            # refuse désormais ce cas ; ceux qui précèdent la règle sont signalés ici.
-            await db_report_admin_signup_teams(conn)
-            # Secrets d'import au partage jamais réglé (décision de Gael, ticket 1491e6ba) :
-            # la tolérance est retirée, les imports qui les citent sont refusés aux autres
-            # personnes tant que l'administrateur n'a pas réglé leur partage.
-            await db_report_unsettled_secrets(conn, tuple(SECRET_AUTH))
-        # Espaces de travail temporaires (enabler 7111d6f7) : verrou PostgreSQL par branche
-        # de base ; ce qu'un arrêt brutal a laissé est supprimé au démarrage.
-        app.state.worktrees = TempWorkspaces(
-            app.state.workdir_manager,
-            settings.worktrees_volume_path or settings.work_volume_path / ".worktrees",
-            pg_base_lock(pool),
-            max_open=settings.worktrees_max_open,
-            max_bytes=settings.worktrees_max_bytes,
-        )
-        app.state.worktrees.clean()
-        purge = asyncio.create_task(_purge_forever(app))
-        # File de validation (enabler 6b171b74) : une passe à la fois, en fond.
-        app.state.validation = Validation(
-            pool, app.state.crypto, app.state.workdir_manager, app.state.draft_views, settings
-        )
-        worker = (
-            asyncio.create_task(app.state.validation.forever())
-            if settings.validation_worker
-            else None
-        )
-        # Sessions de compagnon (epic « Compagnons ») : une par personne, fermées à l'arrêt.
-        # Tours du compagnon détachés de la connexion (08/12/2026).
-        app.state.companion_turn_jobs = TurnJobs()
-        # La fabrique HTTP (renouvellement du jeton GitHub, ticket b0c3d25b) est relue à
-        # chaque appel, comme pour la surveillance des branches.
-        app.state.companion_sessions = CompanionSessions(
-            pool,
-            app.state.crypto,
-            app.state.companion_runtimes,
-            lambda: app.state.http_client_factory(),
-        )
-        # Surveillance des branches distantes (ticket ccb505f1) : une passe par minute ;
-        # le rythme de chaque flux vit en base. La fabrique HTTP est relue à chaque passe.
-        app.state.branch_watcher = BranchWatcher(
-            pool, app.state.crypto, lambda: app.state.http_client_factory(), app.state.branch_known
-        )
-        watcher = (
-            asyncio.create_task(app.state.branch_watcher.forever())
-            if settings.branch_watch_worker
-            else None
-        )
-        # Copie des journaux en base, si l'administrateur l'a activée (08/12/2026).
-        sink = (
-            asyncio.create_task(logsink.forever(pool, settings))
-            if settings.logsink_worker
-            else None
-        )
-        async with app.state.mcp_session_manager.run():
-            yield
-        if sink is not None:
-            sink.cancel()
-        await app.state.companion_turn_jobs.close_all()
-        await app.state.companion_sessions.close_all()
-        # Dernières fins de tours gardées au journal (ticket bcdd77c6), avant de fermer.
-        try:
-            async with pool.acquire() as conn:
-                await companion_journal.catch_up(conn, app.state)
-        except Exception:
-            log.warning("companion_journal_catch_up_failed", exc_info=True)
-        purge.cancel()
-        if worker is not None:
-            worker.cancel()
-        if watcher is not None:
-            watcher.cancel()
-        await pool.close()
-
-    app = FastAPI(title="Ossie Studio", lifespan=lifespan)
-    # L'API renvoie des codes d'erreur traduits par l'interface, jamais un
-    # message rédigé côté backend.
-    app.add_exception_handler(ApiError, api_error_handler)
-    # Pool de connexions épuisé (ticket 924b77ee) : toute route, où que la prise échoue
-    # (dépendance, corps de la route, seconde connexion), répond 503 `database_busy`.
-    app.add_exception_handler(PoolBusyError, pool_busy_handler)
-    # Refus de forme de FastAPI (corps, adresse, paramètres) au même format (ticket
-    # c8d91e9d). `/mcp` et les points d'entrée OAuth sont aiguillés avant (garde MCP) et
-    # gardent les formats de leurs protocoles.
-    app.add_exception_handler(RequestValidationError, request_validation_handler)
-    # Refus du service des sources, commun à l'écran et à l'agent (ticket 1920df67).
-    app.add_exception_handler(SourceError, source_error_handler)
-    app.state.settings = settings
+def _init_services(app: FastAPI) -> None:
+    """Les services tenus en mémoire, avec leurs caches. Recréés après la restauration
+    d'une sauvegarde (ticket 2f779193, piège 11) : ce qu'ils ont gardé de l'ancienne
+    instance ne vaut plus."""
+    settings: Settings = app.state.settings
     app.state.bootstrap_done = False
-    app.state.crypto = CryptoService(settings.master_key_bytes())
-    # Fabrique de client HTTP sortant (découverte OIDC, JWKS, échange de jeton).
-    # Injectable : les tests la remplacent par un client branché sur un faux IdP.
-    app.state.http_client_factory = _default_http_client_factory
-    app.state.git_probe = prove_five_rights
     app.state.workdir_manager = WorkdirManager(
         settings.work_volume_path, read_follows_forge=settings.git_read_follows_forge
     )
@@ -436,6 +334,160 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.publish_progress = PublishProgress()
     # Commit que connaît Ossie-studio pour un flux surveillé (ticket ccb505f1).
     app.state.branch_known = KnownCommits(app.state.workdir_manager, app.state.source_downloader)
+
+
+async def _start_runtime(app: FastAPI, *, fresh: bool) -> None:
+    """Le démarrage : pool, reprise d'une restauration interrompue, migrations, réglages
+    chargés en mémoire, tâches de fond. `fresh` : après une restauration, les services en
+    mémoire sont recréés d'abord, et les caches de module vidés."""
+    settings: Settings = app.state.settings
+    if fresh:
+        _init_services(app)
+        clear_process_caches()
+    pool = await create_pool(settings.asyncpg_dsn())
+    app.state.pool = pool
+    # Restauration interrompue par un arrêt brutal (ticket 2f779193, piège 9) : menée au
+    # bout ou abandonnée AVANT tout le reste ; un échec arrête le démarrage.
+    await recover_restore(settings, pool, app.state.restore)
+    # Le collecteur tient le raw des sources en base (ticket 8f46251b).
+    app.state.source_collector = SourceCollector(
+        app.state.source_downloader,
+        pool,
+        catalog_timeout=settings.collect_catalog_timeout_seconds,
+    )
+    # Serveur d'autorisation de la surface MCP (a besoin du pool).
+    app.state.oauth_endpoints = OAuthEndpoints(pool, app.state.crypto)
+    await run_migrations(pool)
+    # Adresse publique réglée sur la page Inscriptions (ticket 8d42cd94) : prioritaire
+    # sur PUBLIC_BASE_URL.
+    async with pool.acquire() as conn:
+        await public_url.load(app, conn)
+        # Index unique des adresses à la casse près (ticket 75931cee) : la migration
+        # 0094 s'abstient devant des comptes en double ; le démarrage les nomme dans
+        # le journal et crée l'index dès qu'ils sont résolus.
+        await db_ensure_email_unique_index(conn)
+        # Équipes d'inscription déjà administratrices (ticket ffdb14e7) : la route
+        # refuse désormais ce cas ; ceux qui précèdent la règle sont signalés ici.
+        await db_report_admin_signup_teams(conn)
+        # Secrets d'import au partage jamais réglé (décision de Gael, ticket 1491e6ba) :
+        # la tolérance est retirée, les imports qui les citent sont refusés aux autres
+        # personnes tant que l'administrateur n'a pas réglé leur partage.
+        await db_report_unsettled_secrets(conn, tuple(SECRET_AUTH))
+    # Espaces de travail temporaires (enabler 7111d6f7) : verrou PostgreSQL par branche
+    # de base ; ce qu'un arrêt brutal a laissé est supprimé au démarrage.
+    app.state.worktrees = TempWorkspaces(
+        app.state.workdir_manager,
+        settings.worktrees_volume_path or settings.work_volume_path / ".worktrees",
+        pg_base_lock(pool),
+        max_open=settings.worktrees_max_open,
+        max_bytes=settings.worktrees_max_bytes,
+    )
+    app.state.worktrees.clean()
+    purge = asyncio.create_task(_purge_forever(app))
+    # File de validation (enabler 6b171b74) : une passe à la fois, en fond.
+    app.state.validation = Validation(
+        pool, app.state.crypto, app.state.workdir_manager, app.state.draft_views, settings
+    )
+    worker = (
+        asyncio.create_task(app.state.validation.forever()) if settings.validation_worker else None
+    )
+    # Sessions de compagnon (epic « Compagnons ») : une par personne, fermées à l'arrêt.
+    # Tours du compagnon détachés de la connexion (08/12/2026).
+    app.state.companion_turn_jobs = TurnJobs()
+    # La fabrique HTTP (renouvellement du jeton GitHub, ticket b0c3d25b) est relue à
+    # chaque appel, comme pour la surveillance des branches.
+    app.state.companion_sessions = CompanionSessions(
+        pool,
+        app.state.crypto,
+        app.state.companion_runtimes,
+        lambda: app.state.http_client_factory(),
+    )
+    # Surveillance des branches distantes (ticket ccb505f1) : une passe par minute ;
+    # le rythme de chaque flux vit en base. La fabrique HTTP est relue à chaque passe.
+    app.state.branch_watcher = BranchWatcher(
+        pool, app.state.crypto, lambda: app.state.http_client_factory(), app.state.branch_known
+    )
+    watcher = (
+        asyncio.create_task(app.state.branch_watcher.forever())
+        if settings.branch_watch_worker
+        else None
+    )
+    # Copie des journaux en base, si l'administrateur l'a activée (08/12/2026).
+    sink = asyncio.create_task(logsink.forever(pool, settings)) if settings.logsink_worker else None
+    app.state.runtime_tasks = [t for t in (sink, purge, worker, watcher) if t is not None]
+
+
+async def _stop_runtime(app: FastAPI, *, pool_seconds: float | None = None) -> None:
+    """L'arrêt : tâches de fond arrêtées (et attendues : une passe annulée rend sa
+    connexion), sessions des compagnons fermées, pool fermé. `pool_seconds` : au-delà, les
+    connexions encore prises sont coupées (restauration : une requête en flux ne doit pas
+    la bloquer)."""
+    tasks: list[asyncio.Task[None]] = app.state.runtime_tasks
+    if tasks:
+        tasks[0].cancel()  # la copie des journaux d'abord, comme avant
+    await app.state.companion_turn_jobs.close_all()
+    await app.state.companion_sessions.close_all()
+    pool = app.state.pool
+    # Dernières fins de tours gardées au journal (ticket bcdd77c6), avant de fermer.
+    try:
+        async with pool.acquire() as conn:
+            await companion_journal.catch_up(conn, app.state)
+    except Exception:
+        log.warning("companion_journal_catch_up_failed", exc_info=True)
+    for task in tasks:
+        task.cancel()
+    await app.state.collect_jobs.cancel_all()
+    if tasks:
+        await asyncio.wait(tasks, timeout=10)
+    app.state.runtime_tasks = []
+    if pool_seconds is None:
+        await pool.close()
+        return
+    try:
+        await asyncio.wait_for(pool.close(), pool_seconds)
+    except TimeoutError:
+        log.warning("pool_close_timeout", seconds=pool_seconds)
+        pool.terminate()
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings if settings is not None else Settings()  # type: ignore[call-arg]
+    setup_logging()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        await _start_runtime(app, fresh=False)
+        async with app.state.mcp_session_manager.run():
+            yield
+        await _stop_runtime(app)
+
+    app = FastAPI(title="Ossie Studio", lifespan=lifespan)
+    # L'API renvoie des codes d'erreur traduits par l'interface, jamais un
+    # message rédigé côté backend.
+    app.add_exception_handler(ApiError, api_error_handler)
+    # Pool de connexions épuisé (ticket 924b77ee) : toute route, où que la prise échoue
+    # (dépendance, corps de la route, seconde connexion), répond 503 `database_busy`.
+    app.add_exception_handler(PoolBusyError, pool_busy_handler)
+    # Refus de forme de FastAPI (corps, adresse, paramètres) au même format (ticket
+    # c8d91e9d). `/mcp` et les points d'entrée OAuth sont aiguillés avant (garde MCP) et
+    # gardent les formats de leurs protocoles.
+    app.add_exception_handler(RequestValidationError, request_validation_handler)
+    # Refus du service des sources, commun à l'écran et à l'agent (ticket 1920df67).
+    app.add_exception_handler(SourceError, source_error_handler)
+    app.state.settings = settings
+    app.state.crypto = CryptoService(settings.master_key_bytes())
+    # Fabrique de client HTTP sortant (découverte OIDC, JWKS, échange de jeton).
+    # Injectable : les tests la remplacent par un client branché sur un faux IdP.
+    app.state.http_client_factory = _default_http_client_factory
+    app.state.git_probe = prove_five_rights
+    _init_services(app)
+    # Restauration d'une sauvegarde (ticket 2f779193) : son état, son garde, et l'arrêt et
+    # la relance de ce que le démarrage lance.
+    app.state.restore = RestoreState(settings)
+    app.state.runtime = Runtime(
+        stop=lambda: _stop_runtime(app, pool_seconds=30.0),
+        start=lambda fresh: _start_runtime(app, fresh=fresh),
+    )
     # Surface MCP : un résolveur par sorte de jeton (clés d'API, puis OAuth) ;
     # un jeton qu'aucun ne reconnaît est refusé (fermé par défaut).
     mcp_resolvers: list[CallerResolver] = [
@@ -589,6 +641,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_audit_router)
     # Sauvegarde de l'instance, page des Réglages (ticket 4bd30611).
     app.include_router(api_backup_router)
+    app.include_router(api_restore_router)
     app.include_router(api_settings_router)
     app.include_router(api_export_theme_router)
     app.include_router(api_domains_router)
@@ -648,4 +701,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(NonFiniteJsonGuard)
     # Étiquette des mesures de lecture (ticket b1063fe5) : gabarit de la route HTTP.
     app.add_middleware(ReadTimingLabelMiddleware)
+    # Restauration d'une sauvegarde (ticket 2f779193) : le plus à l'extérieur, pour que
+    # rien n'entre pendant qu'elle remplace la base et les volumes, ni la surface MCP ni
+    # les pages publiques.
+    app.add_middleware(RestoreGuard, state=app.state.restore)
     return app

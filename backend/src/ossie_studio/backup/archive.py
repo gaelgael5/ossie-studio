@@ -82,6 +82,11 @@ MANIFEST = "manifeste.json"
 # Valeur fixe, propre à cet usage.
 BACKUP_LOCK_KEY = 0x0551E_BAC_0001
 
+# Dossier d'une restauration, à la racine de chaque volume restauré (ticket 2f779193) :
+# l'archive envoyée, l'extraction à échanger et le fichier témoin. Jamais sauvegardé, jamais
+# remplacé par une restauration.
+RESTORE_DIRNAME = ".restauration"
+
 # Empreinte de la clé maîtresse (piège 9) : un HMAC de cette valeur fixe avec la clé.
 # Jamais la clé, un morceau ou un hachage direct de la clé : le ticket 2 compare deux
 # empreintes sans rien apprendre de la clé.
@@ -527,16 +532,22 @@ class Backup:
         # Ce qui vit sous `work` sans en faire partie : les clichés (leur propre partie),
         # les espaces temporaires et le code des sources (hors archive, décision de
         # l'epic : volumes `work` et `snapshots` seulement).
+        # Le dossier d'une restauration (ticket 2f779193) non plus : envoi, extraction en
+        # cours, fichier témoin.
         nested = frozenset(
             p.resolve()
-            for p in (snapshots, worktrees, settings.sources_volume_path)
+            for p in (snapshots, worktrees, settings.sources_volume_path, work / RESTORE_DIRNAME)
             if p.resolve() != work.resolve()
         )
         return [
             await self._write_volume(archive, "work", work, nested, worktrees),
             # `tmp/` des clichés : des écritures en cours, jamais servies.
             await self._write_volume(
-                archive, "snapshots", snapshots, frozenset({(snapshots / "tmp").resolve()}), None
+                archive,
+                "snapshots",
+                snapshots,
+                frozenset({(snapshots / "tmp").resolve(), (snapshots / RESTORE_DIRNAME).resolve()}),
+                None,
             ),
         ]
 
