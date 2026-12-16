@@ -33,12 +33,18 @@ class FakeArchimate extends HTMLElement {
   selects: string[] = []
   async select(key: string) {
     this.selects.push(key)
-    return FakeArchimate.placed.has(key)
+    const found = FakeArchimate.placed.has(key)
+    this.settledSelects += 1
+    return found
   }
   /** Les recentrages demandés (`fit`, comme « Recentrer »). */
   fits = 0
+  /** Combien de `select` étaient réglés quand le recentrage a eu lieu. */
+  selectsAtFit: number[] = []
+  settledSelects = 0
   fit() {
     this.fits += 1
+    this.selectsAtFit.push(this.settledSelects)
     return 1
   }
   connectedCallback() {
@@ -508,6 +514,22 @@ describe('Cartographie — ouvrir un modèle sur un objet (lien « Références 
     FakeArchimate.placed = new Set()
     setup({ entry: '/cartographie/modeles/boutique?objet=APP-ABSENTE' })
     expect(await screen.findByText(/APP-ABSENTE est retenu par ce modèle, mais n’est placé dans aucune de ses vues/)).toBeInTheDocument()
+  })
+
+  it('objet demandé et placé : `select` est appelé, `fit` ne l’est pas (bug b9d9e405)', async () => {
+    setup({ entry: '/cartographie/modeles/boutique?objet=APP-BOUTIQUE' })
+    const el = await element()
+    await waitFor(() => expect(el.selects).toEqual(['APP-BOUTIQUE']))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(el.fits).toBe(0)
+  })
+
+  it('objet demandé mais placé nulle part : rien à garder à l’écran, le dessin est centré après `select`', async () => {
+    FakeArchimate.placed = new Set()
+    setup({ entry: '/cartographie/modeles/boutique?objet=APP-ABSENTE' })
+    const el = await element()
+    await waitFor(() => expect(el.fits).toBe(1))
+    expect(el.selectsAtFit).toEqual([1])
   })
 
   it('sans ?objet : rien n’est sélectionné', async () => {

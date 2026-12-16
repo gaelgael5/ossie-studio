@@ -94,7 +94,7 @@ function countElements(nodes: HydratedView['noeuds']): number {
 
 /** Attend que le canevas ait dessiné la vue (une image, puis une autre : diagram-js
  * dessine dans le cadre qui suit le changement de racine). */
-function nextFrames(): Promise<void> {
+export function nextFrames(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
 }
 

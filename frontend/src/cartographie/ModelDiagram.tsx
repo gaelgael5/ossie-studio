@@ -8,6 +8,7 @@ import type { ArchimateDelegates, ArchimateElement, ArchimateGeneric, ArchimateL
 import type { DiagramSelection } from './ModelInspector'
 import { NO_RELATION_STYLES, applyRelationStyles } from './relationStyles'
 import type { RelationStyles } from './relationStyles'
+import { nextFrames } from './svgExport'
 
 // Le diagramme d'un modèle (ticket f5421cc7) : l'élément `<urban-archimate>`, qui reçoit
 // le modèle hydraté par Ossie et ses délégués (boîte à outils, pose, relations
@@ -47,8 +48,11 @@ interface Props {
   readOnly: boolean
   /** À chaque modification du dessin (indicateur « modifié »). */
   onChanged?: () => void
-  /** Une fois le modèle chargé : l'élément, pour l'enregistrement (ticket c3dd045c). */
-  onReady?: (element: ArchimateElement) => void
+  /** Une fois le modèle chargé : l'élément, pour l'enregistrement (ticket c3dd045c). Au premier
+   *  chargement d'un élément, la page peut rendre une promesse (ouverture d'une vue, objet
+   *  demandé montré) : le dessin est centré une fois elle réglée, sauf si elle rend `false`
+   *  (un objet demandé est à l'écran, le recentrer l'en ferait sortir). */
+  onReady?: (element: ArchimateElement) => void | boolean | Promise<void | boolean>
   /** L'élément retiré du document (modèle rechargé, page quittée) : ne plus l'appeler.
    *  Le suivant arrive par `onReady`, une fois son modèle chargé (bug 6b5aa6d4). */
   onDetached?: () => void
@@ -136,6 +140,14 @@ export function ModelDiagram({
 
   useEffect(() => {
     let cancelled = false
+    // Les vues déjà cadrées (ou montrées sur un objet) de cet élément : le composant ne cadre
+    // pas une vue qu'on ouvre, on le fait à sa première visite seulement, pour ne pas faire
+    // perdre à la personne le zoom qu'elle a laissé sur une vue qu'elle retrouve.
+    const fitted = new Set<string>()
+    // Compte les sélections reçues : une vue ouverte par `select` (recherche, objet demandé)
+    // émet la sienne juste après `vue-changed`, et l'objet cherché doit rester à l'écran. Le
+    // composant ne dit pas d'où vient un changement de vue.
+    let selections = 0
     const container = host.current
     setError(null)
     loadUrbanArchimate()
@@ -211,13 +223,42 @@ export function ModelDiagram({
         // Une liste changée pendant ce premier chargement : donnée maintenant.
         applyErrors()
         applyStyles()
-        // À l'ouverture seulement : le dessin est centré dans sa zone, à une taille lisible
-        // (`fit`, comme « Recentrer »). Gael (12/12/2026) : « quand j'ouvre un modèle archimate,
-        // le modèle devrait être au milieu de l'écran, encore plus s'il ne dépasse pas ».
-        // Jamais au rechargement d'un modèle relu (`sync`) : là, rien ne doit bouger.
-        element.fit?.()
+        // Le centrage ne se fait qu'à l'arrivée (élément créé), jamais au rechargement d'un modèle
+        // relu (`sync`) : là, la personne garde son zoom et sa position (Gael, 12/12/2026 :
+        // « quand j'ouvre un modèle archimate, le modèle devrait être au milieu de l'écran »).
+        // `fit` ne cadre que ce qui est dessiné : on attend donc que la page ait ouvert la vue
+        // voulue et montré l'objet demandé, puis le dessin (deux images, comme `svgExport`).
+        // Un cadre masqué n'est pas un cas à boucler : le composant garde la demande et la
+        // joue quand l'élément prend une taille (`_pendingFit`, 0.16.0).
+        element.addEventListener('selection', () => {
+          selections += 1
+        })
+        element.addEventListener('vue-changed', (event) => {
+          const id = (event as CustomEvent<{ vueId?: string }>).detail?.vueId
+          if (!id || fitted.has(id)) return
+          fitted.add(id)
+          // Une vue ouverte par `select` est déjà cadrée sur l'objet cherché, et la vue
+          // d'ouverture l'est par le centrage d'arrivée plus bas.
+          if (arriving) return
+          const before = selections
+          void nextFrames().then(() => {
+            if (mounted.current === element && selections === before) element.fit?.()
+          })
+        })
         setNavigator(archimateNavigator(element, linked))
-        latest.current.onReady?.(element)
+        let arriving = true
+        let settled: void | boolean = undefined
+        try {
+          settled = await latest.current.onReady?.(element)
+        } catch {
+          // La page n'a pas pu ouvrir la vue ou l'objet voulu : le dessin est centré quand même.
+        }
+        if (cancelled) return
+        await nextFrames()
+        if (!cancelled && settled !== false) element.fit?.()
+        const shown = element.editor?.currentVue?.id
+        if (shown) fitted.add(shown)
+        arriving = false
         // Un modèle relu pendant ce premier chargement : rechargé tout de suite.
         await sync()
       })

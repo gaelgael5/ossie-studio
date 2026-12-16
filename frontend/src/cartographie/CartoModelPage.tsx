@@ -667,18 +667,35 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 setCultureView({ codes: ready.getCultures?.() ?? [], shown: ready.getDisplayedCulture?.() ?? null })
                 const wanted = viewToRestore.current
                 viewToRestore.current = undefined
-                // Repli volontaire : une vue disparue du modèle relu (supprimée entre-temps)
-                // ne s'ouvre pas, le dessin reste sur la première vue.
-                if (wanted && ready.editor?.currentVue?.id !== wanted) void ready.setCurrentVue?.(wanted).catch(() => undefined)
                 setAwaitingReload(false)
                 setDirty(false)
                 setSelection(null)
                 setCounts(null)
                 const focus = focusOnOpen.current
                 focusOnOpen.current = null
-                // `select` ouvre une vue qui place l'objet si la vue affichée ne le place pas ;
-                // faux si aucune ne le place.
-                if (focus) void ready.select(focus).then((found) => setNotPlaced(found ? null : focus), () => setNotPlaced(focus))
+                // La suite est rendue au diagramme, qui centre le dessin une fois la vue ouverte
+                // (ticket b9d9e405). À l'arrivée seulement : après « Enregistrer », le modèle relu
+                // passe ici aussi mais le diagramme ne lit pas ce retour (rien ne bouge).
+                // Repli volontaire : une vue disparue du modèle relu (supprimée entre-temps)
+                // ne s'ouvre pas, le dessin reste sur la première vue.
+                const opening =
+                  wanted && ready.editor?.currentVue?.id !== wanted
+                    ? ready.setCurrentVue?.(wanted).catch(() => undefined)
+                    : undefined
+                return Promise.resolve(opening).then(async () => {
+                  if (!focus) return true
+                  // `select` ouvre une vue qui place l'objet si la vue affichée ne le place pas ;
+                  // faux si aucune ne le place. Un objet demandé à l'écran prime : pas de
+                  // recentrage après lui, il en sortirait.
+                  try {
+                    const found = await ready.select(focus)
+                    setNotPlaced(found ? null : focus)
+                    return !found
+                  } catch {
+                    setNotPlaced(focus)
+                    return true
+                  }
+                })
               }}
               // Bug 6b5aa6d4 : un élément retiré (page quittée, passage en lecture seule) n'est
               // plus appelé ; on retombe sur le modèle relu.
