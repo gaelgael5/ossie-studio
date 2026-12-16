@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
-import { companionMcpApi, sessionCapabilities } from '../apiClient'
+import { companionMcpApi } from '../apiClient'
+import { globalCapabilities } from '../spaceCapabilities'
 import type {
   CompanionMcpAccessMode,
   CompanionMcpAdmin,
@@ -40,7 +41,7 @@ type Mode = { kind: 'add' } | { kind: 'open' | 'refuse' | 'remove'; id: string }
 export function CompanionMcpServers() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const readOnly = !sessionCapabilities(useSession().data).includes('companions:write')
+  const readOnly = !globalCapabilities(useSession().data).includes('companions:write')
   const admin = useQuery({ queryKey: QUERY_KEY, queryFn: companionMcpApi.admin })
   // Retour de « Se connecter » lancé depuis une fiche : la fiche se rouvre.
   const [params] = useSearchParams()

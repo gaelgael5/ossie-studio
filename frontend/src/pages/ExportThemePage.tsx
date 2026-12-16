@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
+import { globalCapabilities } from '../spaceCapabilities'
 import type { ExportTheme } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -29,7 +30,7 @@ const LAYERS = [
 export function ExportThemePage() {
   const { t } = useTranslation()
   const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('settings:write')
+  const canWrite = globalCapabilities(session.data).includes('settings:write')
   const queryClient = useQueryClient()
   const theme = useQuery({ queryKey: ['export-theme', 'mermaid'], queryFn: api.getMermaidTheme })
   const [colors, setColors] = useState<Record<string, string>>({})

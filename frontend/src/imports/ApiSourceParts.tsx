@@ -2,7 +2,8 @@ import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
+import { globalCapabilities } from '../spaceCapabilities'
 import type { ImportRestTest, ReferentielImportDetail } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -152,7 +153,7 @@ export function ApiSecretPanel({
   const session = useSession()
   // Qui administre les secrets crée, comme avant, un secret sans propriétaire ; les autres
   // créent un secret à eux (« Mes secrets »).
-  const admin = sessionCapabilities(session.data).includes('secrets:write')
+  const admin = globalCapabilities(session.data).includes('secrets:write')
   const pair = useLabelSlug()
   const [kind, setKind] = useState('api_token')
   const [username, setUsername] = useState('')

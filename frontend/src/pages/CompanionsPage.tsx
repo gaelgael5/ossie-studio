@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
+import { globalCapabilities } from '../spaceCapabilities'
 import type { CompanionAdmin, CompanionBounds, CompanionsAdmin } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -77,7 +78,7 @@ export function CompanionsPage() {
 function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin: CompanionsAdmin }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const capabilities = sessionCapabilities(useSession().data)
+  const capabilities = globalCapabilities(useSession().data)
   const readOnly = !capabilities.includes('companions:write')
   const [form, setForm] = useState<Form>(formOf(companion))
   const [shown, setShown] = useState(companion)
@@ -306,7 +307,7 @@ function OAuthAppFields({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const canCreateSecret = sessionCapabilities(useSession().data).includes('secrets:write')
+  const canCreateSecret = globalCapabilities(useSession().data).includes('secrets:write')
   const [showNewSecret, setShowNewSecret] = useState(false)
   const ns = useLabelSlug()
   const [nsValue, setNsValue] = useState('')

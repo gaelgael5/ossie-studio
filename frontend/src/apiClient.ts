@@ -165,7 +165,11 @@ export interface SessionState {
 export const ADMIN_ONLY = '@admin'
 
 /** Capacités qui ouvrent un écran : globales + gagnées sur au moins un espace.
- * Le serveur reste juge espace par espace ; l'écran ne fait que montrer. */
+ * Le serveur reste juge espace par espace ; l'écran ne fait que montrer.
+ *
+ * Réservée au menu, au routage (`gate()` d'App.tsx) et au hub des réglages : ouvrir une page
+ * avant de choisir son espace. Ce qu'un écran d'un espace lit ou écrit passe par
+ * `useSpaceCapabilities` ; une capacité globale par `globalCapabilities`. */
 export function sessionCapabilities(session: SessionState | undefined): string[] {
   return [
     ...(session?.capabilities ?? []),

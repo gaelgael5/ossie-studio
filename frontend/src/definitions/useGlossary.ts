@@ -2,16 +2,18 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
-import { useSession } from '../hooks'
+import { api } from '../apiClient'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 import { useWorkspace } from '../workspace'
 import type { GlossaryHighlight } from './glossaryHighlight'
 import { buildGlossary } from './glossaryMatch'
 import { DEFINITIONS_QUERY, definitionPath } from './paths'
 
-/** La personne lit-elle les définitions (`definitions:read`) ? */
-export function useCanReadDefinitions(): boolean {
-  return sessionCapabilities(useSession().data).includes('definitions:read')
+/** La personne lit-elle les définitions (`definitions:read`) DANS cet espace ? Faux tant que
+ *  ses droits dans l'espace ne sont pas lus : le glossaire n'est alors pas demandé, au lieu
+ *  de finir sur un 403 quand la lecture n'est gagnée que dans un autre espace. */
+export function useCanReadDefinitions(spaceId: string | null): boolean {
+  return useSpaceCapabilities(spaceId).can('definitions:read')
 }
 
 /** Tout le glossaire de la branche : une seule lecture, partagée par les fiches, les
@@ -31,7 +33,7 @@ export function useGlossaryHighlight(active: boolean): GlossaryHighlight | null 
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { spaceId, branchId } = useWorkspace()
-  const allowed = useCanReadDefinitions()
+  const allowed = useCanReadDefinitions(spaceId)
   const list = useGlossaryList(spaceId, branchId, active && allowed)
   const definitions = active && allowed ? list.data?.definitions : undefined
   // La navigation la plus récente, sans recalculer les repérages à chaque page.

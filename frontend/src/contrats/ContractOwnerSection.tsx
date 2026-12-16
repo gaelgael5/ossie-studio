@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { CartoObjectSummary, ContratDetail } from '../apiClient'
 import { errorMessages } from '../errors'
-import { useSession } from '../hooks'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 import { ErrorList } from '../components/ErrorList'
 import { GroupedPicker } from '../propertyGrid/GroupedPicker'
 import type { Schema } from '../propertyGrid/controls'
@@ -16,11 +16,10 @@ import { ObjectCard } from '../cartographie/ObjectsTab'
 // viennent de la liste des objets de la cartographie (même cache que l'onglet Objets) : un
 // objet disparu depuis est signalé « introuvable », jamais retiré du contrat.
 
-/** Les objets de la cartographie par `type/CLÉ` ; vide sans le droit de la lire (le
+/** Les objets de la cartographie par `type/CLÉ` ; vide sans le droit de la lire dans cet espace (le
  * propriétaire s'affiche alors par sa seule référence). */
 export function useCartoObjectIndex(spaceId: string, branchId: string) {
-  const session = useSession()
-  const readable = sessionCapabilities(session.data).includes('cartographie:read')
+  const readable = useSpaceCapabilities(spaceId).can('cartographie:read')
   const objects = useQuery({
     queryKey: ['carto-objects', spaceId, branchId],
     queryFn: () => api.listCartoObjects(spaceId, branchId),

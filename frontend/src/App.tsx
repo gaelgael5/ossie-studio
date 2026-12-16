@@ -123,6 +123,8 @@ function AppRoutes() {
   }
 
   const { bootstrap_required, authenticated, user } = session.data
+  // Usage exprès de l'union : le routage ouvre une page, où l'on peut ensuite changer d'espace ;
+  // chaque écran d'un espace relit ses droits par `useSpaceCapabilities`.
   const caps = sessionCapabilities(session.data)
   // Un utilisateur authentifié mais sans la capacité est renvoyé à l'accueil ;
   // la vraie protection est côté serveur (403). Le routage ne fait que masquer.

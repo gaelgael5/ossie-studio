@@ -41,7 +41,7 @@ export function withDefinition(entry: PropertySettings | undefined, key: string)
 export function PropertyDefinitionLink({ definitionKey }: { definitionKey: string }) {
   const { t } = useTranslation()
   const { spaceId, branchId } = useWorkspace()
-  const allowed = useCanReadDefinitions()
+  const allowed = useCanReadDefinitions(spaceId)
   const glossary = useGlossaryList(spaceId, branchId, allowed && definitionKey !== '')
   if (!allowed) return null
   const definition = glossary.data?.definitions.find((d) => d.key === definitionKey)
@@ -77,7 +77,7 @@ export function DefinitionSetting({
   const { t } = useTranslation()
   const id = useId()
   const { spaceId, branchId } = useWorkspace()
-  const allowed = useCanReadDefinitions()
+  const allowed = useCanReadDefinitions(spaceId)
   const glossary = useGlossaryList(spaceId, branchId, allowed)
   const list = glossary.data?.definitions ?? []
   const current = list.find((d) => d.key === value)

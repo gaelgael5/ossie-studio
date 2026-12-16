@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
+import { globalCapabilities } from '../spaceCapabilities'
 import type { CompanionRole, CompanionRolesAdmin } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -25,7 +26,7 @@ const QUERY_KEY = ['companion-roles']
 export function CompanionRoles() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const readOnly = !sessionCapabilities(useSession().data).includes('companions:write')
+  const readOnly = !globalCapabilities(useSession().data).includes('companions:write')
   const catalog = useQuery({ queryKey: QUERY_KEY, queryFn: api.getCompanionRoles })
   const [creating, setCreating] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)

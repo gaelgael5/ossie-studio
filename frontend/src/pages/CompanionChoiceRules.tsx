@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
+import { globalCapabilities } from '../spaceCapabilities'
 import type { CompanionChoiceRule, CompanionChoiceRuleInput, CompanionChoiceRulesAdmin } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -39,7 +40,7 @@ function ruleSummary(t: TFunction, rule: CompanionChoiceRule): string {
 export function CompanionChoiceRules() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const readOnly = !sessionCapabilities(useSession().data).includes('companions:write')
+  const readOnly = !globalCapabilities(useSession().data).includes('companions:write')
   const data = useQuery({ queryKey: QUERY_KEY, queryFn: api.getCompanionChoiceRules })
   const [editing, setEditing] = useState<CompanionChoiceRule | 'new' | null>(null)
   const [deleting, setDeleting] = useState<CompanionChoiceRule | null>(null)
