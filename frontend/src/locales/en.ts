@@ -2681,6 +2681,7 @@ export const en = {
     kindRightsInherited: 'Follows the profile capabilities: check “Set” to choose.',
     kindRightsOrphans: 'Settings whose type no longer exists in any published space: they are ignored.',
     kindRightsOrphanRemove: 'Remove',
+    spaceNoWriteRight: 'Your rights do not allow changes to this screen in this space.',
     kindGestureNoRight: 'Your profile does not allow creating this type.',
     cartoFicheForbidden: 'You do not have the rights',
     kindGenre: {

@@ -5,10 +5,20 @@ import { RouterProvider, createBrowserRouter } from 'react-router-dom'
 import './i18n'
 import './styles.css'
 import { App } from './App'
+import { onRightsChanged } from './apiClient'
 import { onAutoMerged } from './draftView'
 import { onPreloadError } from './preloadReload'
+import { SPACE_ME_KEY } from './spaceCapabilities'
 
 const queryClient = new QueryClient()
+// Profils, équipes, comptes ou droits d'un espace modifiés (ticket 86c29891) : les boutons
+// d'écriture des écrans d'un espace suivent `/me` et `/kind-rights`, relus ici ; la session
+// aussi, dont le menu tire ses entrées. Le changement d'espace, lui, change la clé de lecture.
+onRightsChanged(() => {
+  void queryClient.invalidateQueries({ queryKey: [SPACE_ME_KEY] })
+  void queryClient.invalidateQueries({ queryKey: ['kind-rights'] })
+  void queryClient.invalidateQueries({ queryKey: ['session'] })
+})
 window.addEventListener('vite:preloadError', (event) => onPreloadError(event))
 // Première modification en vue « Publiée » ou « Brouillon » : la vue repasse en
 // « Fusionnée » (bug a512d8c3) ; les écrans se relisent dans cette vue, comme

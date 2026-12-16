@@ -3,7 +3,7 @@ import type { Dispatch, SetStateAction } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type {
   DefinitionCulture,
   DefinitionDatasetLink,
@@ -19,7 +19,6 @@ import { IconButton } from '../components/IconButton'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { MarkdownView } from '../components/MarkdownView'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
 import { lazyChunk } from '../lazyChunk'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
@@ -44,6 +43,7 @@ import { DefinitionAddedProperties, useDefinitionModel } from './DefinitionAdded
 import { DEFINITIONS_QUERY, definitionProblemText } from './DefinitionsPage'
 import { DEFINITIONS_PATH, definitionPath } from './paths'
 import { ManagedCulturesProvider, managedOrNull, useDefaultCulture, useManagedCultures } from './managedCultures'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Fiche d'une définition (epic « Définitions d'entreprise » b4ec4298, ticket 2b3be079) :
 // en lecture d'abord, « Modifier » passe en édition, « Supprimer » demande confirmation.
@@ -140,7 +140,7 @@ function DefinitionSheet({
   const queryClient = useQueryClient()
   // La culture de la personne, ou une culture gérée si la sienne ne l'est pas.
   const mine = useDefaultCulture(userCulture(i18n.language))
-  const editable = sessionCapabilities(useSession().data).includes('definitions:write')
+  const editable = useSpaceCapabilities(spaceId).can('definitions:write')
   const isNew = detail === null
   const [editing, setEditing] = useState(isNew)
   const names = useLabelSlug(detail ? { label: detail.term, slug: detail.key } : undefined)

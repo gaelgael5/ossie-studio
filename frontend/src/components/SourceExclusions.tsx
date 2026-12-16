@@ -6,6 +6,7 @@ import type { SourceItem } from '../apiClient'
 import { errorMessages } from '../errors'
 import { DEFAULT_EXCLUSIONS, exclusionsOf, withoutExclusion } from '../sourceExclusions'
 import { ErrorList } from './ErrorList'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Liste des exclusions d'une source Git (ticket docflow 64e7b42f). Gael,
 // 23/11/2026 : « on garde dans la configuration que l'on a exclu les répertoires,
@@ -39,6 +40,9 @@ export function SourceExclusions({
   const [messages, setMessages] = useState<string[]>([])
   const [reincluded, setReincluded] = useState<string | null>(null)
   const exclusions = exclusionsOf(source.parameters)
+  // Réinclure réécrit la source (`sources:declare`) ; recollecter, `sources:collect`. Droits
+  // lus dans CET espace (ticket 86c29891).
+  const space = useSpaceCapabilities(spaceId)
   const save = useMutation({
     mutationFn: (entry: string) => {
       const next = withoutExclusion(exclusions, entry)
@@ -69,6 +73,7 @@ export function SourceExclusions({
           {exclusions.map((entry) => (
             <li key={entry} className="row">
               <code>{entry}</code>
+              {space.can('sources:declare') ? (
               <button
                 type="button"
                 className="btn btn-sm"
@@ -77,6 +82,7 @@ export function SourceExclusions({
               >
                 {t('exclusionsRemove')}
               </button>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -92,9 +98,11 @@ export function SourceExclusions({
       {reincluded ? (
         <div className="banner row" role="status">
           <span>{t('exclusionsReincluded', { entry: reincluded })}</span>
-          <button type="button" className="btn btn-sm btn-primary" onClick={onRecollect}>
-            {t('exclusionsRecollect')}
-          </button>
+          {space.can('sources:collect') ? (
+            <button type="button" className="btn btn-sm btn-primary" onClick={onRecollect}>
+              {t('exclusionsRecollect')}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </section>

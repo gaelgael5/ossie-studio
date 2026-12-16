@@ -8,6 +8,7 @@ import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { GovernanceFrame } from '../components/GovernanceFrame'
 import { refreshAfterDraftWrite } from '../draftRefresh'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 function linksToText(links: Record<string, string>): string {
   return Object.entries(links)
@@ -95,6 +96,9 @@ export function GovernanceTagsPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [mode, setMode] = useState<Mode>({ kind: 'view' })
   const [showImport, setShowImport] = useState(false)
+  // Écrire la gouvernance demande `governance:write` dans CET espace (ticket 86c29891) :
+  // importer, créer, adopter, modifier, supprimer. L'export reste une lecture.
+  const canWrite = useSpaceCapabilities().can('governance:write')
   const [id, setId] = useState('')
   const [owner, setOwner] = useState('')
   const [description, setDescription] = useState('')
@@ -216,15 +220,19 @@ export function GovernanceTagsPage() {
 
   const actions = (
     <>
-      <button type="button" className="btn" onClick={() => setShowImport((v) => !v)}>
-        {t('importYaml')}
-      </button>
+      {canWrite ? (
+        <button type="button" className="btn" onClick={() => setShowImport((v) => !v)}>
+          {t('importYaml')}
+        </button>
+      ) : null}
       <button type="button" className="btn" onClick={onExport}>
         {t('exportYaml')}
       </button>
-      <button type="button" className="btn btn-primary" onClick={startCreate}>
-        {t('newTag')}
-      </button>
+      {canWrite ? (
+        <button type="button" className="btn btn-primary" onClick={startCreate}>
+          {t('newTag')}
+        </button>
+      ) : null}
     </>
   )
 
@@ -233,7 +241,7 @@ export function GovernanceTagsPage() {
       <ErrorList messages={messages} />
       {notice ? <p role="status">{notice}</p> : null}
 
-      {showImport ? (
+      {canWrite && showImport ? (
         <div className="panel" style={{ marginBottom: 20 }}>
           <p className="panel-label">{t('importTags')}</p>
           <form
@@ -358,24 +366,26 @@ export function GovernanceTagsPage() {
                       <span className="muted">{t('tagOwnerDisplay', { owner: selected.owner })}</span>
                     ) : null}
                   </div>
-                  <div className="row">
-                    <button type="button" className="btn btn-sm" onClick={() => startEdit(selected)}>
-                      {t('editTag')}
-                    </button>
-                    {/* Un tag pas encore enregistré n'a pas de fichier à supprimer :
-                        il disparaît quand plus aucune règle active ne le pose. */}
-                    {selected.stored !== false ? (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger"
-                        onClick={() => {
-                          if (window.confirm(t('deleteTagConfirm'))) remove.mutate(selected.id)
-                        }}
-                      >
-                        {t('delete')}
+                  {canWrite ? (
+                    <div className="row">
+                      <button type="button" className="btn btn-sm" onClick={() => startEdit(selected)}>
+                        {t('editTag')}
                       </button>
-                    ) : null}
-                  </div>
+                      {/* Un tag pas encore enregistré n'a pas de fichier à supprimer :
+                          il disparaît quand plus aucune règle active ne le pose. */}
+                      {selected.stored !== false ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          onClick={() => {
+                            if (window.confirm(t('deleteTagConfirm'))) remove.mutate(selected.id)
+                          }}
+                        >
+                          {t('delete')}
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
                 {selected.rules && selected.rules.length > 0 ? (
                   <p className="small muted">
@@ -424,7 +434,11 @@ export function GovernanceTagsPage() {
 
               <TagUsages assets={usedBy(selected.id)} tagId={selected.id} />
 
-              <UnmanagedTags rows={unmanaged} pending={adopt.isPending} onAdopt={(tagId) => adopt.mutate(tagId)} />
+              <UnmanagedTags
+                rows={unmanaged}
+                pending={adopt.isPending}
+                onAdopt={canWrite ? (tagId) => adopt.mutate(tagId) : null}
+              />
             </>
           ) : (
             <div className="empty-note">{t('selectTagHint')}</div>
@@ -484,7 +498,8 @@ function UnmanagedTags({
 }: {
   rows: { id: string; assets: number }[]
   pending: boolean
-  onAdopt: (tagId: string) => void
+  /** null : pas le droit d'écrire, la colonne « Adopter » n'a pas de bouton. */
+  onAdopt: ((tagId: string) => void) | null
 }) {
   const { t } = useTranslation()
   return (
@@ -507,9 +522,11 @@ function UnmanagedTags({
                 <td className="mono">{row.id}</td>
                 <td>{row.assets}</td>
                 <td>
-                  <button type="button" className="btn btn-sm" disabled={pending} onClick={() => onAdopt(row.id)}>
-                    {t('unmanagedAdopt')}
-                  </button>
+                  {onAdopt ? (
+                    <button type="button" className="btn btn-sm" disabled={pending} onClick={() => onAdopt(row.id)}>
+                      {t('unmanagedAdopt')}
+                    </button>
+                  ) : null}
                 </td>
               </tr>
             ))}

@@ -2,14 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { api, referentielImports, sessionCapabilities } from '../apiClient'
+import { api, referentielImports } from '../apiClient'
 import type { ReferentielDetail, ReferentielModelPreview, ReferentielProblem } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { asciiLower } from '../slug'
 import { UnsavedProvider, useDirty, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
@@ -41,6 +40,7 @@ import {
 } from '../referentiels/modelRules'
 import { IconButton, IconLink } from '../components/IconButton'
 import { WikiHelp } from '../components/WikiHelp'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Référentiels (epic dc0bba30, ticket 829a86a7). Gael : « La partie modélisation
 // doit pouvoir gérer un objet JSON avec plusieurs propriétés » ; l'éditeur du modèle
@@ -86,10 +86,11 @@ function ReferentielsScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   const [filter, setFilter] = useState('')
   // Filtre par tag (ticket 43478978) : « entreprise », « contrainte »…
   const [tag, setTag] = useState('')
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('referentiels:write')
+  // Les capacités de CET espace, pas l'union de tous (ticket 86c29891).
+  const space = useSpaceCapabilities(spaceId)
+  const canWrite = space.can('referentiels:write')
   // Un référentiel interne ne se modifie qu'avec ce droit en plus (ticket 46a4c5cb).
-  const canInternal = sessionCapabilities(session.data).includes('referentiels:internal_write')
+  const canInternal = space.can('referentiels:internal_write')
   const [creating, setCreating] = useState(false)
   // Emplacement de la liste des imports, sous la liste des référentiels (ticket 645e7995).
   const [importsHost, setImportsHost] = useState<HTMLDivElement | null>(null)

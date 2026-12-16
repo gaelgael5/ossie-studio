@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { BackLink } from '../navigation/origin'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { CartoProblem, CartoSequenceDetail, CartoSequenceObjectTool, CartoSequenceOrigin } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -53,6 +53,7 @@ import type {
   SequenceObjectReference,
   SequencePatch,
 } from './urbanSequence'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Page d'un diagramme de séquence (on y arrive par « Ouvrir », par la création, par
 // l'import ou par « Ouvrir le détail séquence » de la fiche d'un objet ; epic
@@ -128,7 +129,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   // Ranger dans un domaine (ticket 6de133fd) : en plus, `cartographie:write`, comme au serveur.
   const canPlace = useCanPlace(spaceId, DIAGRAM_SEQUENCE)
   const rightsReady = useKindRightsReady(spaceId)
-  const canReadRaw = sessionCapabilities(session.data).includes('sources:read')
+  const canReadRaw = useSpaceCapabilities(spaceId).can('sources:read')
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const element = useRef<SequenceElement | null>(null)

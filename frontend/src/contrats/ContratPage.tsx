@@ -2,7 +2,7 @@ import { Suspense, useEffect, useRef, useState, type KeyboardEvent, type MouseEv
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type {
   ContractView,
   ContratDetail,
@@ -17,7 +17,6 @@ import { CodeViewer, codeLanguageOf } from '../components/CodeViewer'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
 import { OriginBack, useOrigin } from '../navigation/origin'
 import { ContractReadableView } from '../pages/RawContractPage'
 import { GraphqlReadableView } from './GraphqlReadableView'
@@ -40,6 +39,7 @@ import { UrlVersionDialog } from './UrlVersionDialog'
 import { RefreshUrlVersion, UrlOrigin } from './UrlVersionParts'
 import { SchemasSection, scrollToSchemas } from './SchemasSection'
 import { FilesSpecSections } from './FilesSpecSections'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Fiche d'un contrat (ticket 872a2cd7) : ses versions (déposées, ou marquées depuis raw
 // avec leur source et leur chemin), « Déposer une version » sur le modèle de l'onglet
@@ -69,8 +69,7 @@ function problemText(t: ReturnType<typeof useTranslation>['t'], p: ContratProble
 
 function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; branchId: string; contratKey: string }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const editable = sessionCapabilities(session.data).includes('contrats:write')
+  const editable = useSpaceCapabilities(spaceId).can('contrats:write')
   const navigate = useNavigate()
   const invalidate = useInvalidate()
   // Ouvert depuis un autre écran (Documentation, thème) : on y revient (ticket 0a5b6031).

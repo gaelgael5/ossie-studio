@@ -3,13 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fileProblemLine } from './problemLine'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, cartoImports, sessionCapabilities } from '../apiClient'
+import { api, cartoImports } from '../apiClient'
 import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoComputed, CartoConstraint, CartoDetailDocument, CartoRelationComputed, CartoTypeDetail } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import SchemaEditor from '../referentiels/SchemaEditor'
 import { technicalNames } from './propertySettings'
@@ -47,6 +46,7 @@ import { RelationRepair, isRepairable, withoutRepaired } from './RelationRepair'
 import { DetailDocumentLinks, TypeDetailStandards, declaredDetails, detailsValue, orderedDetails } from './TypeDetailStandards'
 import { WikiHelp } from '../components/WikiHelp'
 import type { WikiTopic } from '../components/WikiHelp'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Fenêtre d'édition d'un type de cartographie (ticket 5c39d4df), sur le modèle de
 // l'onglet Modèle des Référentiels : propriétés de base ArchiMate en lecture
@@ -99,8 +99,9 @@ export function CartoTypePage() {
 
 function CartoTypeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: string; slug: string }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  // Les capacités de CET espace (ticket 86c29891).
+  const space = useSpaceCapabilities(spaceId)
+  const canWrite = space.can('cartographie:write')
   const catalog = useQuery({
     queryKey: ['carto-catalog'],
     queryFn: () => api.getCartoCatalog(spaceId, branchId),
@@ -123,7 +124,9 @@ function CartoTypeScreen({ spaceId, branchId, slug }: { spaceId: string; branchI
           {t('cartoBackToTypes')}
         </ObjectOriginBack>
       ) : null}
-      {detail.data && catalog.data ? (
+      {/* Monté une fois les droits de l'espace lus (ticket 86c29891) : un éditeur de texte
+          ouvert en écriture puis repassé en lecture seule perdrait la saisie en cours. */}
+      {detail.data && catalog.data && !space.pending ? (
         <TypeEditor
           key={detail.data.slug}
           spaceId={spaceId}
@@ -239,7 +242,7 @@ function TypeEditor({
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   // Créer un référentiel depuis l'exhaustivité d'une propriété (ticket f16cdab5).
-  const canWriteReferentiels = sessionCapabilities(useSession().data).includes('referentiels:write')
+  const canWriteReferentiels = useSpaceCapabilities(spaceId).can('referentiels:write')
   const info = catalog.types.find((ty) => ty.name === detail.archimate)
   const layer = catalog.layers.find((l) => l.key === info?.layer)?.label ?? (info?.kind === 'relation' ? t('cartoLayerRelations') : '')
   const [text, setText] = useState(detail.yaml)

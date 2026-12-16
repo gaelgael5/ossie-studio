@@ -2,17 +2,17 @@ import { type ReactNode, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { CartoDomainMemberType } from '../apiClient'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { useLabelSlug } from '../components/LabelSlugFields'
 import { DialogFoot, DialogForm } from '../documentation/dialogs'
 import { errorMessages } from '../errors'
-import { useSession } from '../hooks'
 import { UPDATE, diagramKind, useKindRights } from '../kindRights'
 import { asciiLower } from '../slug'
 import { NewDomainFields, useCartoDomains, useDomainsRefresh } from './CartoDomains'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Ranger un modèle, une séquence, un processus BPMN ou une décision DMN dans un domaine
 // (ticket 6de133fd, epic f2143af8). Gael, 13/12/2026 : un seul domaine par élément, choisi
@@ -215,7 +215,7 @@ export function usePlaceInDomain(spaceId: string, branchId: string): PlaceInDoma
  * suffit pas à ranger.
  */
 export function useCanPlace(spaceId: string, diagram: string): boolean {
-  const capable = sessionCapabilities(useSession().data).includes('cartographie:write')
+  const capable = useSpaceCapabilities(spaceId).can('cartographie:write')
   const can = useKindRights(spaceId)
   return capable && can(diagramKind(diagram), UPDATE)
 }

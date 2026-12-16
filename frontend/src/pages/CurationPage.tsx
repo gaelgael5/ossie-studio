@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type {
   ClassificationRemoval,
   AssetGovernance,
@@ -24,7 +24,6 @@ import { ErrorList } from '../components/ErrorList'
 import { OrphanAssetsNotice } from '../components/OrphanAssetsNotice'
 import { NoBranchNote } from '../components/NoBranchNote'
 import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
-import { useSession } from '../hooks'
 import { ASSET, CREATE, DATASET, UPDATE, useKindRights } from '../kindRights'
 import { useWorkspace } from '../workspace'
 import { LinkReferentielDialog, ReferentielLinkCell, useLinkTargets } from '../curation/ReferentielLink'
@@ -34,6 +33,7 @@ import { CitingDefinitions, useFieldDefinitions } from '../definitions/Definitio
 import { IconButton } from '../components/IconButton'
 import { lazyChunk } from '../lazyChunk'
 import { refreshAfterDraftWrite } from '../draftRefresh'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Page « Curation » (ticket docflow aeb2e429) : les assets RETENUS de toutes les
 // sources, pour les consulter et rédiger leurs descriptions. Rien à voir avec
@@ -848,8 +848,7 @@ function GovernanceTab({
   explorerHref: string
 }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canCertify = sessionCapabilities(session.data).includes('governance:certify')
+  const canCertify = useSpaceCapabilities(spaceId).can('governance:certify')
   const view = useQuery({
     queryKey: ['enrichment', spaceId, branchId, summary.source, summary.path],
     queryFn: () => api.getEnrichment(spaceId, branchId, summary.source, summary.path),

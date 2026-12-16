@@ -17,6 +17,7 @@ import { SourceContractsSearch } from '../components/SourceContractsSearch'
 import { SourceDiagramsSearch } from '../components/SourceDiagramsSearch'
 import { WatchBadge, WatchPanel } from '../components/BranchWatch'
 import { SOURCE_TYPES } from '../sourceTypes'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 
 const LINKABLE_TABS: string[] = ['overview', 'collectes', 'scan', 'manifeste']
@@ -89,6 +90,11 @@ export function SourceDetailPage() {
 
   // Collecte en tâche de fond : suivie par le serveur, elle survit à un rechargement.
   const collect = useSourceCollect(ws.spaceId, ws.branchId, slug)
+  // Droits dans CET espace (ticket 86c29891), ceux des routes appelées : collecter et
+  // arrêter, `sources:collect` ; modifier la source, `sources:declare`.
+  const space = useSpaceCapabilities(ws.spaceId)
+  const canCollect = space.can('sources:collect')
+  const canDeclare = space.can('sources:declare')
   const report = collect.report
 
   const legacyTab = searchParams.get('tab')
@@ -122,13 +128,20 @@ export function SourceDetailPage() {
           {source?.ok ? <p className="page-sub mono">{sourceMeta(source, t)}</p> : null}
         </div>
         <div className="page-actions">
-          <label className="row" style={{ gap: 6 }}>
-            <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
-            {t('forceFullCollect')}
-          </label>
-          <Link to="/sources" className="btn">
-            {t('editSource')}
-          </Link>
+          {/* La case règle la collecte qui suit : elle va avec « Collecter » (route
+              `collect`, `sources:collect`). */}
+          {canCollect ? (
+            <label className="row" style={{ gap: 6 }}>
+              <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
+              {t('forceFullCollect')}
+            </label>
+          ) : null}
+          {canDeclare ? (
+            <Link to="/sources" className="btn">
+              {t('editSource')}
+            </Link>
+          ) : null}
+          {canCollect ? (
           <BusyButton
             type="button"
             className="btn btn-primary"
@@ -148,9 +161,10 @@ export function SourceDetailPage() {
           >
             {t('collect')}
           </BusyButton>
+          ) : null}
           {/* Décision de Gael (ticket 3abe7ca7) : une collecte figée (forge muette) ne bloque
               plus la source ; même droit que « Collecter ». Rien n'est inscrit. */}
-          {collect.running ? (
+          {canCollect && collect.running ? (
             <BusyButton
               type="button"
               className="btn"

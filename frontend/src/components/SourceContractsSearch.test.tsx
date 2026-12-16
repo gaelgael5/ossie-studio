@@ -67,13 +67,19 @@ const FOUND = {
   ],
 }
 
-function setup(src: SourceItem, payload: unknown = FOUND) {
+// La recherche demande `sources:collect` dans l'espace regardé (ticket 86c29891) : la session
+// et `/api/spaces/s1/me` répondent à part, hors des appels relevés.
+function setup(src: SourceItem, payload: unknown = FOUND, spaceCaps: string[] = ['sources:collect']) {
   const calls: { method: string; url: string }[] = []
+  const answer = (body: unknown) =>
+    Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
+      if (url === '/api/session') return answer({ authenticated: true, capabilities: [], space_capabilities: ['sources:collect'] })
+      if (url === '/api/spaces/s1/me') return answer({ capabilities: spaceCaps })
       calls.push({ method: init?.method ?? 'GET', url })
-      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(payload)) })
+      return answer(payload)
     }),
   )
   render(
@@ -91,7 +97,7 @@ describe('SourceContractsSearch', () => {
     const calls = setup(source(['csharp', 'openapi', 'graphql', 'wsdl']))
     expect(calls).toHaveLength(0)
     expect(screen.queryByText(/n’est choisi sur cette source/)).not.toBeInTheDocument()
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Rechercher les contrats' }))
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Rechercher les contrats' }))
     expect(await screen.findByText('services/commandes/openapi.yaml')).toBeInTheDocument()
     expect(calls[0]).toEqual({ method: 'POST', url: '/api/spaces/s1/branches/b1/sources/shop-backend/openapi-search' })
     expect(screen.getByText('API Commandes')).toBeInTheDocument()
@@ -107,14 +113,14 @@ describe('SourceContractsSearch', () => {
 
   it('signale un contrat dont le parseur n’est pas choisi', async () => {
     setup(source(['openapi']))
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Rechercher les contrats' }))
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Rechercher les contrats' }))
     const row = (await screen.findByText('api/schema.graphql')).closest('tr') as HTMLElement
     expect(row).toHaveTextContent('non collecté')
   })
 
   it('dit quand aucun contrat n’est trouvé', async () => {
     setup(source(), { contracts: [] })
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Rechercher les contrats' }))
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Rechercher les contrats' }))
     expect(await screen.findByText('Aucun contrat trouvé dans le dépôt.')).toBeInTheDocument()
   })
 
@@ -132,7 +138,7 @@ describe('SourceContractsSearch', () => {
       contracts: [avro('protocole/commandes.avpr', 'Commandes'), avro('schemas/commande.avsc', 'com.acme.Commande')],
     })
     expect(screen.queryByText(/n’est choisi sur cette source/)).not.toBeInTheDocument()
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Rechercher les contrats' }))
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Rechercher les contrats' }))
     const row = (await screen.findByText('protocole/commandes.avpr')).closest('tr') as HTMLElement
     expect(row).toHaveTextContent('Avro')
     expect(row).toHaveTextContent('Commandes')
@@ -155,5 +161,12 @@ describe('contractParserChosen', () => {
     expect(anyContractParserChosen(source(['csharp']))).toBe(false)
     expect(contractParserChosen(source(['avro']), 'avro')).toBe(true)
     expect(anyContractParserChosen(source(['avro']))).toBe(true)
+  })
+
+  it('sans `sources:collect` dans cet espace, pas de bouton de recherche (ticket 86c29891)', async () => {
+    // La session l'accorde sur un autre espace (union) : cela ne suffit pas ici.
+    setup(source(['openapi']), FOUND, ['sources:read'])
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(screen.queryByRole('button', { name: 'Rechercher les contrats' })).not.toBeInTheDocument()
   })
 })

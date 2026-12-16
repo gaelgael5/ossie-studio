@@ -2,14 +2,14 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { SourceImpacts } from '../apiClient'
 import { DATASET, UPDATE, useKindRights } from '../kindRights'
-import { useSession } from '../hooks'
 import { ApiRequestError, errorMessages, isLostResponse } from '../errors'
 import { BusyButton } from './BusyButton'
 import { ErrorList } from './ErrorList'
 import { IconButton } from './IconButton'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Supprimer une source : la fenêtre dit d'abord ce qui en dépend (ticket 298a55a5,
 // Gael : « à la suppression d'une source il faut faire le tour de l'application pour
@@ -48,8 +48,7 @@ export function SourceDeleteDialog({
   onRefresh?: () => void | Promise<void>
 }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canMigrate = sessionCapabilities(session.data).includes('contrats:write')
+  const canMigrate = useSpaceCapabilities(spaceId).can('contrats:write')
   const [migrateFirst, setMigrateFirst] = useState(true)
   const canConvert = useKindRights(spaceId)(DATASET, UPDATE)
   // Les assets décochés : tout est coché d'avance (choix de Gael, 10/12/2026).

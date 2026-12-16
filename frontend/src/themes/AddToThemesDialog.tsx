@@ -2,17 +2,17 @@ import { type ReactNode, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { ThemeMembership, ThemeReference } from '../apiClient'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { DialogFoot, DialogForm } from '../documentation/dialogs'
 import { errorMessages } from '../errors'
-import { useSession } from '../hooks'
 import { asciiLower } from '../slug'
 import { DescriptionField, useThemesRefresh } from './dialogs'
 import { THEMES_QUERY } from './paths'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // « Ajouter dans un thème » depuis un élément (ticket c3b4d25d). Gael : « Sur les documents
 // qui sont dans les espaces, sur le bouton … avoir un nouveau menu "Ajouter dans un thème".
@@ -238,8 +238,8 @@ export function AddToThemesDialog({
 }
 
 /** Le droit de ranger un élément dans un thème : sans lui, l'entrée n'est pas montrée. */
-export function useCanEditThemes(): boolean {
-  return sessionCapabilities(useSession().data).includes('themes:write')
+export function useCanEditThemes(spaceId?: string): boolean {
+  return useSpaceCapabilities(spaceId).can('themes:write')
 }
 
 export interface AddToThemes {
@@ -256,7 +256,7 @@ export interface AddToThemes {
  * document) : une barre d'actions ou le pied d'une vignette ne la contraignent pas.
  */
 export function useAddToThemes(spaceId: string, branchId: string): AddToThemes {
-  const allowed = useCanEditThemes()
+  const allowed = useCanEditThemes(spaceId)
   const [target, setTarget] = useState<{ reference: ThemeReference; title: string } | null>(null)
   return {
     open: allowed ? (reference, title) => setTarget({ reference: { type: reference.type, id: reference.id }, title }) : null,

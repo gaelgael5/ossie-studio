@@ -2685,6 +2685,7 @@ export const fr = {
     kindRightsInherited: 'Suit les capacités du profil : cochez « Réglé » pour choisir.',
     kindRightsOrphans: "Réglages dont le type n'existe plus dans aucun espace publié : ils sont ignorés.",
     kindRightsOrphanRemove: 'Retirer',
+    spaceNoWriteRight: "Vos droits ne permettent pas de modifier cet écran dans cet espace.",
     kindGestureNoRight: "Votre profil ne permet pas de créer ce type.",
     cartoFicheForbidden: "Vous n'avez pas les droits",
     kindGenre: {

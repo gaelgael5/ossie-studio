@@ -14,11 +14,16 @@ const SOURCE = {
   parameters: { repository: 'o/shopbackend', branch: 'main', parsers: ['csharp'], exclusions: ['tests', 'tools'] },
 } as unknown as SourceItem
 
-function setup(onRecollect = vi.fn()) {
+// Réinclure demande `sources:declare`, recollecter `sources:collect`, dans l'espace regardé
+// (`/api/spaces/s1/me`, ticket 86c29891).
+function setup(onRecollect = vi.fn(), spaceCaps: string[] = ['sources:declare', 'sources:collect']) {
   const calls: { method: string; url: string; body?: string }[] = []
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
+      if (url === '/api/spaces/s1/me') {
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ capabilities: spaceCaps })) })
+      }
       calls.push({ method: init?.method ?? 'GET', url, body: init?.body as string | undefined })
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('{}') })
     }),
@@ -42,7 +47,7 @@ describe('SourceExclusions', () => {
     expect(screen.getByText('tools')).toBeInTheDocument()
     // Défauts affichés, sans bouton pour les retirer.
     expect(screen.getByText('node_modules')).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: 'Retirer l’exclusion' })).toHaveLength(2)
+    expect(await screen.findAllByRole('button', { name: 'Retirer l’exclusion' })).toHaveLength(2)
     await user.click(screen.getAllByRole('button', { name: 'Retirer l’exclusion' })[0])
     expect(
       await screen.findByText('Exclusion de « tests » retirée : ses objets reviendront à la prochaine collecte.'),
@@ -52,5 +57,12 @@ describe('SourceExclusions', () => {
     expect(JSON.parse(put.body!).parameters.exclusions).toEqual(['tools'])
     await user.click(screen.getByRole('button', { name: 'Relancer la collecte' }))
     expect(onRecollect).toHaveBeenCalled()
+  })
+
+  it('sans `sources:declare` dans cet espace : les exclusions se lisent, sans « Retirer » (ticket 86c29891)', async () => {
+    setup(vi.fn(), ['sources:read', 'sources:collect'])
+    expect(screen.getByText('tests')).toBeInTheDocument()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(screen.queryByRole('button', { name: 'Retirer l’exclusion' })).not.toBeInTheDocument()
   })
 })

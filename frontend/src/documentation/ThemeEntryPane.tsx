@@ -1,20 +1,20 @@
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { DocumentationDirectory, DocumentationDocument, ThemeElement, ThemeLocalDocument } from '../apiClient'
 import { DiagramReader, isDiagramType } from '../cartographie/DiagramReader'
 import { ErrorList } from '../components/ErrorList'
 import { IconLink } from '../components/IconButton'
 import { MarkdownView } from '../components/MarkdownView'
 import { errorMessages } from '../errors'
-import { useSession } from '../hooks'
 import { OriginLink, useHere, withOrigin } from '../navigation/origin'
 import { shapeOf } from '../themes/ElementIcon'
 import { THEMES_QUERY, themeDocumentPath, themeElementPath, themePath } from '../themes/paths'
 import { DirectoryTrail } from './DocumentPane'
 import { DocumentStateBadges } from './DocumentationTree'
 import { EntryIcon, entryKind } from './EntryIcon'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Une ligne d'un répertoire thématique, à droite de l'arborescence (ticket 5c0bd047).
 // Gael : « Voir aussi les objets de carto, modèles… : oui, mais attention il faut que
@@ -99,7 +99,7 @@ function ElementPane({
   const { t } = useTranslation()
   const here = useHere()
   // Le même droit que les écrans d'édition des diagrammes (Carto*Page).
-  const canWrite = sessionCapabilities(useSession().data).includes('cartographie:write')
+  const canWrite = useSpaceCapabilities(spaceId).can('cartographie:write')
   const found = element.exists === true
   // L'écran propre de l'élément : seulement s'il existe et se lit.
   const screen = found ? themeElementPath(element) : null

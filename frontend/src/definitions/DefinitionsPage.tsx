@@ -2,14 +2,14 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { DefinitionProblem, DefinitionSummary } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { DEFINITIONS_QUERY, NEW_DEFINITION_PATH, definitionPath } from './paths'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Section « Définitions » (epic « Définitions d'entreprise » b4ec4298, ticket 2b3be079).
 // Gael : « ajouter une section pour gérer les définitions d'entreprise ». Le glossaire
@@ -41,7 +41,7 @@ export function definitionProblemText(t: ReturnType<typeof useTranslation>['t'],
 function DefinitionsScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const editable = sessionCapabilities(useSession().data).includes('definitions:write')
+  const editable = useSpaceCapabilities(spaceId).can('definitions:write')
   const [search, setSearch] = useState('')
   const [domain, setDomain] = useState('')
   const q = search.trim()

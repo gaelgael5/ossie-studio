@@ -6,6 +6,7 @@ import type { FoundContract, SourceItem } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from './BusyButton'
 import { ErrorList } from './ErrorList'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // « Rechercher les contrats » d'une source Git (ticket docflow 56be38c6). Gael,
 // 18/11/2026 : « dans la partie raw parsing de répertoire git il faut la
@@ -81,6 +82,9 @@ export function SourceContractsSearch({
 }) {
   const { t } = useTranslation()
   const [messages, setMessages] = useState<string[]>([])
+  // La recherche passe par la route `…-search` d'une source, sous `sources:collect`, lu
+  // dans CET espace (ticket 86c29891).
+  const canSearch = useSpaceCapabilities(spaceId).can('sources:collect')
   const search = useMutation({
     mutationFn: () => api.searchSourceContracts(spaceId, branchId, source.slug),
     onMutate: () => setMessages([]),
@@ -93,6 +97,7 @@ export function SourceContractsSearch({
       <p className="muted small">{t('contractsSearchIntro')}</p>
       {!anyContractParserChosen(source) ? <p className="muted small">{t('contractsSearchNotChosen')}</p> : null}
       <ErrorList messages={messages} />
+      {canSearch ? (
       <div>
         <BusyButton
           type="button"
@@ -104,6 +109,7 @@ export function SourceContractsSearch({
           {t('contractsSearchRun')}
         </BusyButton>
       </div>
+      ) : null}
       {contracts && contracts.length === 0 ? (
         <p className="muted">{t('contractsSearchNone')}</p>
       ) : null}

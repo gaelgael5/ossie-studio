@@ -29,6 +29,14 @@ vi.mock('../components/MarkdownEditor', async () => {
   }
 })
 
+// Ticket 86c29891 : l'union des capacités gagnées sur les espaces (`space_capabilities`) et
+// celles de l'espace regardé (`/api/spaces/s1/me`). `caps` null : la réponse par défaut.
+const SPACE = { union: [] as string[], caps: null as string[] | null }
+afterEach(() => {
+  SPACE.union = []
+  SPACE.caps = null
+})
+
 const BASE = '/api/spaces/s1/branches/b1/contrats'
 
 function summary(key: string, name: string, format: string, extra: Record<string, unknown> = {}) {
@@ -157,7 +165,8 @@ function setup(
       const method = init?.method ?? 'GET'
       calls.push({ method, path, body: init?.body as string | undefined })
       let body: unknown = {}
-      if (path === '/api/session') body = { authenticated: true, capabilities }
+      if (path === '/api/session') body = { authenticated: true, capabilities, space_capabilities: SPACE.union }
+      else if (path === '/api/spaces/s1/me' && SPACE.caps) body = { capabilities: SPACE.caps }
       else if (path === BASE && method === 'GET') {
         body = { contracts, problems: [], formats: ['openapi', 'graphql', 'wsdl'], domains: domains() }
       } else if (path === `${BASE}/domaines` && method === 'POST') {
@@ -319,6 +328,27 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
     const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
     expect(JSON.parse(post.body!)).toMatchObject({ name: 'Contrat de test', format: 'fichiers', domain: 'ventes' })
+  })
+
+  describe('droits de l’espace courant (ticket 86c29891)', () => {
+    const READ = ['contrats:read']
+    const UNION = ['contrats:read', 'contrats:write']
+
+    it('écrire ailleurs ne donne pas « + Nouveau contrat » ici', async () => {
+      // Contributrice sur un autre espace (union de la session), lectrice sur celui-ci.
+      SPACE.union = UNION
+      SPACE.caps = READ
+      setup({ capabilities: ['contrats:read'], at: '/contrats/domaines/ventes' })
+      await screen.findByRole('link', { name: 'API Commandes' })
+      expect(screen.queryByRole('button', { name: '+ Nouveau contrat' })).not.toBeInTheDocument()
+    })
+
+    it('écrire ici donne « + Nouveau contrat »', async () => {
+      SPACE.union = UNION
+      SPACE.caps = UNION
+      setup({ capabilities: ['contrats:read'], at: '/contrats/domaines/ventes' })
+      expect(await screen.findByRole('button', { name: '+ Nouveau contrat' })).toBeInTheDocument()
+    })
   })
 
   it('sans « Contrats : modifier », pas de création', async () => {

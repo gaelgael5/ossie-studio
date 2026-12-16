@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n'
 import { api, setCurrentWorkspace } from '../apiClient'
 import { GovernanceRelationProfilesPage } from './GovernanceRelationProfilesPage'
@@ -20,6 +20,10 @@ const DV = {
 
 beforeAll(async () => {
   await i18n.changeLanguage('fr')
+})
+// Écrire demande `governance:write` dans l'espace regardé (ticket 86c29891).
+beforeEach(() => {
+  vi.spyOn(api, 'mySpaceCapabilities').mockResolvedValue({ capabilities: ['governance:read', 'governance:write'] })
 })
 afterEach(() => {
   vi.restoreAllMocks()

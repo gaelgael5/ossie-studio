@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { ClassificationRemoval, FieldClassification } from '../apiClient'
 import { errorMessages } from '../errors'
-import { useSession } from '../hooks'
 import { ClassBadges } from './ClassBadges'
 import { ErrorList } from './ErrorList'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Classification posée sur un champ raw par une règle (ticket cfc33d51) : le
 // badge du niveau, en pointillés (non déclarée), et la règle au survol. Sans
@@ -42,10 +42,9 @@ function useRefresh() {
 }
 
 export function useCanRemoveClasses(): boolean {
-  const session = useSession()
   // Permis aussi sur une source déclarée dans le brouillon d'un autre (décision de Gael,
   // ticket 15183a72) : le retrait s'écrit dans la gouvernance du brouillon de la personne.
-  return sessionCapabilities(session.data).includes('governance:write')
+  return useSpaceCapabilities().can('governance:write')
 }
 
 export function FieldRuleClasses({

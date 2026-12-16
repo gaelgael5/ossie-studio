@@ -15,13 +15,19 @@ const ROWS = [
 ]
 let answer: Record<string, unknown>
 const puts: unknown[] = []
+// L'écran exige `cartographie:write` dans l'espace regardé (ticket 86c29891).
+let spaceCaps: string[] = []
 
 beforeEach(() => {
   puts.length = 0
+  spaceCaps = ['cartographie:read', 'cartographie:write']
   answer = { path: 'cartographie/personnalisation/dmn.yaml', reglages: { admis: {}, styles: {} }, types: ROWS, absents: [], problems: [] }
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
+      const json = (body: unknown) => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      if (url === '/api/session') return json({ authenticated: true, capabilities: [], space_capabilities: ['cartographie:write'] })
+      if (url === '/api/spaces/s1/me') return json({ capabilities: spaceCaps })
       if (url === URL && init?.method === 'PUT') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         puts.push(body)
@@ -47,6 +53,16 @@ function setup() {
 const admitted = () => screen.getByRole('region', { name: 'Objets admis par élément DMN' })
 
 describe('Personnalisation des diagrammes DMN (ticket 78636c31)', () => {
+  it('sans `cartographie:write` dans cet espace : un message, ni lecture ni « Enregistrer » (ticket 86c29891)', async () => {
+    // L'union de la session ouvre la page (menu), pas l'écriture dans cet espace.
+    spaceCaps = ['cartographie:read']
+    setup()
+    expect(await screen.findByText('Vos droits ne permettent pas de modifier cet écran dans cet espace.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
+    const calls = (fetch as unknown as { mock: { calls: [string][] } }).mock.calls.map(([url]) => url)
+    expect(calls).not.toContain(URL)
+  })
+
   it('sans réglage : chaque élément admet tous les objets ; « Enregistrer » inactif (critère 1)', async () => {
     setup()
     await screen.findByRole('heading', { name: 'Personnalisation des diagrammes DMN' })

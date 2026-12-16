@@ -2,15 +2,15 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { ContratExposure, ContratFormat } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { useSession } from '../hooks'
 import { slugify } from '../slug'
 import { suggestedContratKey } from './ContratsPage'
 import { contratPath } from './paths'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // « Exposer » depuis l'explorateur raw (ticket 072448de). Gael : « Les contrats trouvés
 // par la collecte (Git) restent dans raw, où on les voit comme aujourd'hui. Ce qui
@@ -65,8 +65,7 @@ export function useContratExposures(
   source: string,
   preloaded?: ContratExposure[],
 ) {
-  const session = useSession()
-  const caps = sessionCapabilities(session.data)
+  const caps = useSpaceCapabilities(spaceId).caps
   const query = useQuery({
     queryKey: ['contrat-exposures', spaceId, branchId, source],
     queryFn: () => api.listContratExposures(spaceId, branchId, source),

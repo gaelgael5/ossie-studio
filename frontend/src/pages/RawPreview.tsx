@@ -3,8 +3,7 @@ import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { api, sessionCapabilities } from '../apiClient'
-import { useSession } from '../hooks'
+import { api } from '../apiClient'
 import { ChangesTab, useObjectChanges } from './RawChanges'
 import {
   AssetButton,
@@ -30,6 +29,7 @@ import { CodeViewer } from '../components/CodeViewer'
 import { CopyButton } from '../components/CopyButton'
 import { FieldRuleClasses, RemovedFieldClasses } from '../components/FieldRuleClasses'
 import { refreshAfterDraftWrite } from '../draftRefresh'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Panneau d'aperçu de l'explorateur raw : l'essentiel de l'élément sélectionné
 // sans quitter le dossier. Lecture seule ; les raccourcis renvoient vers la
@@ -418,10 +418,9 @@ export function TagsSection({
   onOpen: (t: RawTarget) => void
 }) {
   const { t } = useTranslation()
-  const session = useSession()
   // Retirer un tag est permis aussi sur une source déclarée dans le brouillon d'un autre
   // (décision de Gael, ticket 15183a72) : le retrait s'écrit dans le brouillon de la personne.
-  const canWrite = sessionCapabilities(session.data).includes('governance:write')
+  const canWrite = useSpaceCapabilities().can('governance:write')
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState<string | null>(null)
   const [messages, setMessages] = useState<string[]>([])

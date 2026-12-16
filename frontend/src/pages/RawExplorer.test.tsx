@@ -420,6 +420,8 @@ const CONTRACT = {
 }
 
 const SESSION_CAPS = { value: [] as string[] }
+// Les droits de la personne dans l'espace regardé (`/api/spaces/{id}/me`, ticket 86c29891).
+const SPACE_CAPS = { value: [] as string[] }
 const DESCENDANTS = { value: [] as { slug: string; file: string; title: string; retained: boolean }[] }
 const STATUS_EXCLUDED = { value: false }
 const STATUS_NEW = { value: false }
@@ -459,6 +461,7 @@ function mockApi(sources = SOURCES, declared: unknown = DECLARED) {
       let body: unknown = {}
       if (init?.method === 'PUT') body = { slug: 'app', ok: true }
       else if (u.pathname === '/api/session') body = { authenticated: true, capabilities: SESSION_CAPS.value }
+      else if (/^\/api\/spaces\/[^/]+\/me$/.test(u.pathname)) body = { capabilities: SPACE_CAPS.value }
       else if (u.pathname.includes('/governance/tag-removals')) body = { ok: true }
       else if (u.pathname.endsWith('/curation/enrichment'))
         body = {
@@ -517,6 +520,7 @@ function renderExplorer(entry = '/sources?tab=raw') {
 beforeEach(() => {
   localStorage.clear()
   SESSION_CAPS.value = []
+  SPACE_CAPS.value = []
   DESCENDANTS.value = []
   STATUS_EXCLUDED.value = false
   STATUS_NEW.value = false
@@ -873,6 +877,7 @@ describe('RawExplorer', () => {
   })
 
   it('exclure le dossier courant : confirmation puis écriture du manifeste', async () => {
+    SPACE_CAPS.value = ['sources:declare']
     const calls = mockApi()
     const user = userEvent.setup()
     renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain')
@@ -893,7 +898,17 @@ describe('RawExplorer', () => {
     })
   })
 
+  it('sans `sources:declare` dans l’espace, pas de barre « Exclure » (ticket 86c29891)', async () => {
+    // L'union de la session (autre espace) ne suffit pas.
+    SPACE_CAPS.value = ['sources:read']
+    mockApi()
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain')
+    await screen.findByText('Order')
+    expect(screen.queryByRole('button', { name: 'Exclure ce répertoire de la source' })).not.toBeInTheDocument()
+  })
+
   it('un dossier déjà exclu est signalé, avec « Réinclure »', async () => {
+    SPACE_CAPS.value = ['sources:declare']
     mockApi(SOURCES, {
       sources: [{ ...DECLARED.sources[0], parameters: { ...DECLARED.sources[0].parameters, exclusions: ['src'] } }],
     })

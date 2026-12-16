@@ -88,6 +88,10 @@ const PARCOURS = theme('parcours-client', 'Parcours client', {
 
 interface Options {
   capabilities?: string[]
+  /** Ticket 86c29891 : l'union des capacités gagnées sur les espaces (`space_capabilities`)… */
+  union?: string[]
+  /** … et celles de l'espace regardé (`/api/spaces/s1/me`) ; `'attente'` : jamais de réponse. */
+  spaceCaps?: string[] | 'attente'
   at?: string
   themes?: Theme[]
   problems?: unknown[]
@@ -123,8 +127,11 @@ function setup(options: Options = {}) {
         body = { error: options.refuse!.error, error_args: options.refuse!.error_args, detail: options.refuse!.error }
       }
       const [route, search = ''] = path.split('?')
-      if (path === '/api/session') body = { authenticated: true, capabilities }
-      else if (route === BASE && method === 'GET') {
+      if (path === '/api/session') body = { authenticated: true, capabilities, space_capabilities: options.union ?? [] }
+      else if (path === '/api/spaces/s1/me') {
+        if (options.spaceCaps === 'attente') return new Promise(() => undefined)
+        body = { capabilities: options.spaceCaps ?? [] }
+      } else if (route === BASE && method === 'GET') {
         body = {
           themes: themes.map((found) => ({
             slug: found.slug,
@@ -640,6 +647,24 @@ describe('Menu Thèmes — les droits (ticket eae7f3df)', () => {
 
   it('sans le droit d’écrire, la liste et un thème vide ne proposent rien à créer', async () => {
     setup({ capabilities: ['themes:read'], themes: [] })
+    expect(await screen.findByText('Cet espace n’a pas encore de thème.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Nouveau thème' })).not.toBeInTheDocument()
+  })
+
+  it('écrire dans un autre espace ne donne pas « Nouveau thème » dans celui-ci (ticket 86c29891)', async () => {
+    // Contributrice sur un autre espace (union), lectrice sur celui-ci.
+    setup({ capabilities: [], union: ['themes:read', 'themes:write'], spaceCaps: ['themes:read'], themes: [] })
+    expect(await screen.findByText('Cet espace n’a pas encore de thème.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Nouveau thème' })).not.toBeInTheDocument()
+  })
+
+  it('le droit d’écrire tenu dans CET espace donne « Nouveau thème » (ticket 86c29891)', async () => {
+    setup({ capabilities: [], union: ['themes:read', 'themes:write'], spaceCaps: ['themes:read', 'themes:write'], themes: [] })
+    expect(await screen.findByRole('button', { name: 'Nouveau thème' })).toBeInTheDocument()
+  })
+
+  it('tant que les droits de l’espace ne sont pas lus, aucun bouton d’écriture (ticket 86c29891)', async () => {
+    setup({ capabilities: ['themes:read', 'themes:write'], spaceCaps: 'attente', themes: [] })
     expect(await screen.findByText('Cet espace n’a pas encore de thème.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Nouveau thème' })).not.toBeInTheDocument()
   })

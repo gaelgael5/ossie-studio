@@ -1,16 +1,16 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { RelationPreview, RelationProfileFile, RelationProfileInput, RelationRuleInput } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { GovernanceFrame } from '../components/GovernanceFrame'
 import { BusyButton } from '../components/BusyButton'
-import { useSession } from '../hooks'
 import { slugify } from '../slug'
 import { useWorkspace } from '../workspace'
 import { refreshAfterDraftWrite } from '../draftRefresh'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Profils de relations virtuelles (ticket b5f333b4) : des conventions de nommage
 // (Data Vault : CUSTOMER_HK → CUSTOMER_HUB.CUSTOMER_HK) qui posent des relations
@@ -51,8 +51,7 @@ function toInput(form: FormState): RelationProfileInput {
 export function GovernanceRelationProfilesPage() {
   const { t } = useTranslation()
   const ws = useWorkspace()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('governance:write')
+  const canWrite = useSpaceCapabilities(ws.spaceId).can('governance:write')
   const queryClient = useQueryClient()
   const [messages, setMessages] = useState<string[]>([])
   const [notice, setNotice] = useState('')

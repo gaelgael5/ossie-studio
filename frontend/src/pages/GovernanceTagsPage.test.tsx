@@ -21,7 +21,9 @@ function setup() {
       else if (path === `${BASE}/usages`) {
         body = { usages: { 'gouvernance/pii': [{ source: 'app', path: 'order.schema.yaml', title: 'Order', tags: ['gouvernance/pii', 'finance'] }] } }
       } else if (path === BASE && method === 'POST') body = { ...TAG, id: 'finance', assets: 0 }
-      else if (path === '/api/session') body = { authenticated: true, capabilities: ['governance:read', 'governance:write'] }
+      else if (path === '/api/session')
+        body = { authenticated: true, capabilities: SPACE.session, space_capabilities: SPACE.union }
+      else if (path === '/api/spaces/s1/me' && SPACE.caps) body = { capabilities: SPACE.caps }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -34,6 +36,19 @@ function setup() {
   )
   return calls
 }
+
+// Ticket 86c29891 : capacités globales de la session, union des espaces, et celles de
+// l'espace regardé (`/api/spaces/s1/me`, réponse par défaut quand `caps` est null).
+const SPACE = {
+  session: ['governance:read', 'governance:write'],
+  union: [] as string[],
+  caps: null as string[] | null,
+}
+afterEach(() => {
+  SPACE.session = ['governance:read', 'governance:write']
+  SPACE.union = []
+  SPACE.caps = null
+})
 
 beforeEach(() => setCurrentWorkspace('s1', 'b1'))
 afterEach(() => vi.unstubAllGlobals())
@@ -82,6 +97,8 @@ describe('GovernanceTagsPage : modifier un tag garde ce qui n’a pas été touc
         if (path === BASE && method === 'GET') body = { tags: [TYPED], unmanaged: [] }
         else if (path === `${BASE}/usages`) body = { usages: {} }
         else if (method === 'PUT') body = TYPED
+        // Modifier un tag demande `governance:write` dans l'espace regardé (ticket 86c29891).
+        else if (path === '/api/spaces/s1/me') body = { capabilities: ['governance:read', 'governance:write'] }
         return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
       }),
     )
@@ -126,5 +143,26 @@ describe('GovernanceTagsPage : modifier un tag garde ce qui n’a pas été touc
     })
     // `code` retapé à l'identique garde son texte ; les autres lignes ont disparu.
     expect(sent.properties).toEqual({ code: '0042', limite: 7, strict: true })
+  })
+})
+
+describe('GovernanceTagsPage : droits de l’espace courant (ticket 86c29891)', () => {
+  it('écrire la gouvernance ailleurs ne donne ni « Nouveau tag » ni « Importer » ici', async () => {
+    SPACE.session = []
+    SPACE.union = ['governance:read', 'governance:write']
+    SPACE.caps = ['governance:read']
+    setup()
+    expect(await screen.findByRole('button', { name: /pii/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '+ Nouveau tag' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Importer YAML' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Créer le tag géré' })).not.toBeInTheDocument()
+  })
+
+  it('écrire la gouvernance ici donne « Nouveau tag »', async () => {
+    SPACE.session = []
+    SPACE.union = ['governance:read', 'governance:write']
+    SPACE.caps = ['governance:read', 'governance:write']
+    setup()
+    expect(await screen.findByRole('button', { name: '+ Nouveau tag' })).toBeInTheDocument()
   })
 })

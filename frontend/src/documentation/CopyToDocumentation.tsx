@@ -2,17 +2,17 @@ import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { DocumentationDocumentDetail } from '../apiClient'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { errorMessages } from '../errors'
-import { useSession } from '../hooks'
 import { slugify } from '../slug'
 import { NatureIcon } from './NatureIcon'
 import { DialogFoot, DialogForm, DirectorySelect, useDocumentationRefresh } from './dialogs'
 import { DOCUMENTATION_QUERY, documentationDocPath } from './paths'
 import { directoryChoices } from './tree'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // « Copier dans la documentation » (ticket b390e4c0), sur un document de l'Explorateur
 // raw. Gael : la copie se crée par une action manuelle, avec le choix du répertoire de
@@ -44,7 +44,7 @@ export function CopyToDocumentation({
   title: string
 }) {
   const { t } = useTranslation()
-  const allowed = sessionCapabilities(useSession().data).includes('documentation:write')
+  const allowed = useSpaceCapabilities(spaceId).can('documentation:write')
   const [open, setOpen] = useState(false)
   const [copies, setCopies] = useState<DocumentationDocumentDetail[]>([])
   if (!allowed) return null

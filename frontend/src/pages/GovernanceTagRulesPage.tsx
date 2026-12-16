@@ -2,16 +2,16 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, sessionCapabilities, TAG_RULE_CONDITIONS } from '../apiClient'
+import { api, TAG_RULE_CONDITIONS } from '../apiClient'
 import type { TagRuleCondition, TagRuleFile, TagRuleHits, TagRuleInput } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { GovernanceFrame } from '../components/GovernanceFrame'
-import { useSession } from '../hooks'
 import { slugify } from '../slug'
 import { useWorkspace } from '../workspace'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 import { SOURCE_TYPES } from '../sourceTypes'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Règles de tags (epic « Tags de gouvernance posés par règles ») : une règle
 // pose des tags gouvernés sur les objets raw d'après leur classe de base, leurs
@@ -138,8 +138,7 @@ function explorerHref(e: TagRuleHits['examples'][number]): string {
 export function GovernanceTagRulesPage() {
   const { t } = useTranslation()
   const ws = useWorkspace()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('governance:write')
+  const canWrite = useSpaceCapabilities(ws.spaceId).can('governance:write')
   const queryClient = useQueryClient()
   const [messages, setMessages] = useState<string[]>([])
   const [notice, setNotice] = useState('')

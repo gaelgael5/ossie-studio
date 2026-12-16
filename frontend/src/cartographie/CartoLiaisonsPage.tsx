@@ -2,12 +2,11 @@ import { Fragment, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { ArchimateTypeInfo, CartoCatalog, CartoLiaisonRelation, CartoLiaisons, CartoObjectSummary } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { asciiLower } from '../slug'
 import { ArchimateIcon } from './ArchimateIcon'
@@ -15,6 +14,7 @@ import { MATRIX_TIERS, MatrixGrid, tierOf } from './MatrixView'
 import type { MatrixCell, MatrixHead } from './MatrixView'
 import { NEW_OBJECT_PATH, cartoObjectPath } from './ObjectsTab'
 import { RelateDialog } from './RelateDialog'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Page « Liaisons » de la cartographie (ticket 12fd37ad, Gael : « une page dans la carto
 // pour identifier rapidement comment les objets se relient, basé sur les standards
@@ -84,8 +84,7 @@ function relationFilter(data: CartoLiaisons, value: string) {
 
 function LiaisonsScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  const canWrite = useSpaceCapabilities(spaceId).can('cartographie:write')
   const [params, setParams] = useSearchParams()
   const tab: Tab = params.get('onglet') === 'reliees' ? 'reliees' : 'permises'
   const catalog = useQuery({

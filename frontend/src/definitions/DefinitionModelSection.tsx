@@ -1,13 +1,12 @@
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { DefinitionModel } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import SchemaEditor from '../referentiels/SchemaEditor'
 import { ModelInspector } from '../referentiels/ModelInspector'
@@ -18,6 +17,7 @@ import { followProperties } from '../cartographie/PropertyCategories'
 import type { PropertySettings } from '../propertyGrid/valueKinds'
 import { DEFINITIONS_QUERY } from './paths'
 import { DEFINITION_MODEL_QUERY, useDefinitionModel } from './DefinitionAddedProperties'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Section « Définitions » de la page Réglages (ticket 9e8b6b9c, Gael, 15/12/2026 : « On
 // veut le même système d'ajout de propriété que l'on a déjà dans Référentiels et dans les
@@ -38,7 +38,7 @@ export function DefinitionModelSection() {
 
 function ModelScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
-  const canWrite = sessionCapabilities(useSession().data).includes('cartographie:write')
+  const canWrite = useSpaceCapabilities(spaceId).can('cartographie:write')
   const detail = useDefinitionModel(spaceId, branchId)
   return (
     <div className="stack">

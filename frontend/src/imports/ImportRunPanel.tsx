@@ -11,8 +11,7 @@ import { IconButton } from '../components/IconButton'
 import { ErrorList } from '../components/ErrorList'
 import { ImportReport, TaggedLines } from './ImportReport'
 import { keyOf, refusalOf, replayTrial, useAddToReferentiel, useTagReferentiels } from './AddToReferentiel'
-import { sessionCapabilities } from '../apiClient'
-import { useSession } from '../hooks'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // « Importer » (ticket a909dc66), dans le sous-onglet Template JSLT : écrire les
 // valeurs du fichier (l'exemple ou un autre) dans les modifications de la personne.
@@ -83,8 +82,7 @@ export function ImportRunPanel({
   // L'espace et la branche de la cible, lus dans l'adresse de ses imports (le panneau sert
   // aux référentiels comme à la cartographie, hors du fournisseur d'espace dans les tests).
   const [, spaceId, branchId] = /^\/api\/spaces\/([^/]+)\/branches\/([^/]+)\//.exec(imports.base) ?? []
-  const session = useSession()
-  const canAdd = sessionCapabilities(session.data).includes('referentiels:write') && !readOnly
+  const canAdd = useSpaceCapabilities(spaceId ?? null).can('referentiels:write') && !readOnly
   const [cleared, setCleared] = useState(false)
   const referentiels = useTagReferentiels(spaceId ?? '', branchId ?? '', review?.tagged_lines ?? [], canAdd && !!spaceId && !!branchId)
   const addValue = useAddToReferentiel(spaceId ?? '', branchId ?? '', (referentiel, value) => {

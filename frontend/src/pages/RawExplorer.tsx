@@ -60,6 +60,7 @@ import {
 } from '../sourceExclusions'
 import { IconButton } from '../components/IconButton'
 import { sourceParsers } from '../components/SourceContractsSearch'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Explorateur raw : parcourir la couche raw d'un espace comme un explorateur de
 // fichiers, en lecture seule. L'état de navigation (source, mode, dossier, objet
@@ -406,6 +407,9 @@ export function RawExplorer({
   const declaredSource = declared.data?.sources?.find((s) => s.slug === sourceSlug)
   const exclusions = exclusionsOf(declaredSource?.parameters)
   const exclusionsApply = current?.type === 'git' && mode === 'origin' && !!declaredSource?.ok
+  // « Exclure / Réinclure ce dossier » réécrit la source : `sources:declare`, lu dans CET
+  // espace (ticket 86c29891). Sans lui, les marques « exclu » restent, pas la barre.
+  const canExclude = useSpaceCapabilities(spaceId).can('sources:declare')
   const excludedBy = (folderPath: string): string | null =>
     exclusionsApply && folderPath ? excludingEntry(folderPath, exclusions) : null
 
@@ -1163,7 +1167,7 @@ export function RawExplorer({
                   {t(current.pending ? 'rawPending' : 'rawUndeclared', { who: current.collected_by || '?' })}
                 </p>
               ) : null}
-              {exclusionsApply && path && declaredSource ? (
+              {exclusionsApply && canExclude && path && declaredSource ? (
                 <ExclusionBar
                   key={`${sourceSlug}/${path}`}
                   spaceId={spaceId}

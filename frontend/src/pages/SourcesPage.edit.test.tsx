@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n'
 import { api } from '../apiClient'
 import { ApiRequestError } from '../errors'
@@ -22,6 +22,14 @@ beforeAll(async () => {
   await i18n.changeLanguage('fr')
 })
 afterEach(() => vi.restoreAllMocks())
+// Déclarer, modifier, collecter et régler le tri : droits de l'espace regardé (ticket 86c29891).
+beforeEach(() => {
+  vi.spyOn(api, 'session').mockResolvedValue({ bootstrap_required: false, authenticated: true, user: null, capabilities: [] })
+  vi.spyOn(api, 'mySpaceCapabilities').mockResolvedValue({
+    capabilities: ['sources:read', 'sources:declare', 'sources:collect', 'curation:rules'],
+  })
+  vi.spyOn(api, 'getKindRights').mockResolvedValue({ defaults: { asset: ['create', 'update', 'delete', 'review', 'rules'] }, kinds: {} })
+})
 
 describe('SourcesPage — modifier une source base (0d85e746)', () => {
   it('« Enregistrer et collecter » enregistre, collecte et ouvre la source', async () => {
@@ -276,5 +284,63 @@ describe('SourcesPage — org Salesforce d’une source Git (590c6db9)', () => {
     await waitFor(() => expect(save).toBeEnabled())
     await userEvent.click(save)
     expect(await within(dialog).findByText(/« org-old » : aucune source de ce slug/)).toBeInTheDocument()
+  })
+})
+
+describe('SourcesPage — droits de l’espace courant (ticket 86c29891)', () => {
+  function renderList() {
+    vi.spyOn(api, 'listSources').mockResolvedValue({ sources: [SF] } as never)
+    vi.spyOn(api, 'listSchemes').mockResolvedValue({ schemes: [] } as never)
+    vi.spyOn(api, 'listDbConnections').mockResolvedValue({
+      connections: [{ id: 'c1', slug: 'sf', label: 'SF', engine: 'snowflake' }],
+    } as never)
+    vi.spyOn(api, 'listDbSchemas').mockResolvedValue({ schemas: [] })
+    vi.spyOn(api, 'getCurationRules').mockResolvedValue({ rules: [] } as never)
+    vi.spyOn(api, 'listRelationProfiles').mockResolvedValue({ profiles: [] })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/sources']}>
+          <Routes>
+            <Route path="/sources" element={<SourcesPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('lecteur de l’espace (contributeur ailleurs) : ni Déclarer, ni Collecter, ni Modifier, ni Supprimer', async () => {
+    vi.spyOn(api, 'session').mockResolvedValue({
+      bootstrap_required: false,
+      authenticated: true,
+      user: null,
+      capabilities: [],
+      space_capabilities: ['sources:declare', 'sources:collect'],
+    })
+    vi.spyOn(api, 'mySpaceCapabilities').mockResolvedValue({ capabilities: ['sources:read'] })
+    renderList()
+    await screen.findByText('Datavault')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(screen.queryByRole('button', { name: /Déclarer une source/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Collecter' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Modifier' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Supprimer' })).not.toBeInTheDocument()
+  })
+
+  it('déclarer sans le droit `rules` des assets : la fenêtre de modification n’a pas l’éditeur des règles de tri', async () => {
+    vi.spyOn(api, 'mySpaceCapabilities').mockResolvedValue({ capabilities: ['sources:read', 'sources:declare'] })
+    vi.spyOn(api, 'getKindRights').mockResolvedValue({ defaults: { asset: [] }, kinds: {} })
+    renderList()
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('Libellé')).toBeInTheDocument()
+    expect(within(dialog).queryByText('Règles de tri')).not.toBeInTheDocument()
+  })
+
+  it('avec le droit `rules` des assets, l’éditeur des règles de tri est là', async () => {
+    renderList()
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('Règles de tri')).toBeInTheDocument()
   })
 })

@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import { errorMessages } from '../errors'
-import { useSession } from '../hooks'
 import { BusyButton } from './BusyButton'
 import { ErrorList } from './ErrorList'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Assets restés sous une source qui n'existe plus (ticket 014d0d80) : avant le ticket
 // 74367161, supprimer une source gardait ses assets, et rien ne permettait de les
@@ -17,8 +17,7 @@ import { ErrorList } from './ErrorList'
 export function OrphanAssetsNotice({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('sources:declare')
+  const canWrite = useSpaceCapabilities(spaceId).can('sources:declare')
   const orphans = useQuery({
     queryKey: ['orphan-assets', spaceId, branchId],
     queryFn: () => api.listOrphanAssets(spaceId, branchId),
