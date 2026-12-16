@@ -11391,3 +11391,29 @@ html.work-stretched body {
   color: var(--chip-fg);
   border-color: var(--border-strong);
 }
+
+/* Couleur de fond d'une note (ticket b7963f48) : une pastille par teinte de la palette du
+   composant, « Par défaut » barrée en diagonale. Le liseré garde visibles les teintes claires. */
+.carto-note-swatches {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.carto-note-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.carto-note-swatch-default {
+  background: linear-gradient(135deg, var(--panel) 45%, var(--border-strong) 45%, var(--border-strong) 55%, var(--panel) 55%);
+}
+.carto-note-swatch[aria-checked='true'] {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.carto-note-current {
+  gap: 6px;
+  font-size: 13px;
+}

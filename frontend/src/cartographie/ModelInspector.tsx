@@ -18,6 +18,8 @@ import { ObjectCultureLabels, ShownCultureSheet } from './ModelCultures'
 import type { CultureControls } from './ModelCultures'
 import { ElementLegendMarks } from './ModelLegend'
 import type { LegendControls } from './ModelLegend'
+import { NoteColorInspector } from './NoteColor'
+import type { NoteColorControls } from './NoteColor'
 
 // L'inspecteur du diagramme d'un modèle (epic « Property grid », ticket 5468fbed) : à
 // droite du diagramme, l'objet de cartographie de l'élément ou de la relation
@@ -47,6 +49,8 @@ export interface DiagramSelectionElement {
   viewElementId?: string
   /** Un élément générique ou un lien dessiné seulement (maquette, ticket 4a43e2d2) : sans clé. */
   generique?: boolean
+  /** La couleur de fond d'une note (urban-archimate 0.17.0) : un id, null pour le fond par défaut. */
+  couleur?: string | null
 }
 
 /** La sélection signalée par le composant (événement `selection`). `cle` et `kind` sont
@@ -57,6 +61,8 @@ export interface DiagramSelection {
   kind?: string | null
   viewElementId?: string
   generique?: boolean
+  /** La couleur de fond du premier objet, une note (ticket b7963f48). */
+  couleur?: string | null
   elements?: DiagramSelectionElement[]
 }
 
@@ -129,6 +135,7 @@ export function ModelInspector({
   onRenameGeneric,
   cultures,
   legend,
+  noteColors,
 }: {
   spaceId: string
   branchId: string
@@ -154,6 +161,8 @@ export function ModelInspector({
   cultures?: CultureControls
   /** La légende du modèle (ticket 87a8eec1) ; absente : pas de case à montrer. */
   legend?: LegendControls
+  /** La couleur de fond des notes (ticket b7963f48) ; absente : pas de ligne à montrer. */
+  noteColors?: NoteColorControls
 }) {
   const { t } = useTranslation()
   const can = useKindRights(spaceId)
@@ -177,6 +186,10 @@ export function ModelInspector({
         ) : null}
       </>
     )
+  }
+  // Une note seule : sa couleur de fond, dans la palette du composant (ticket b7963f48).
+  if (selection?.kind === 'note' && selection.viewElementId && noteColors && noteColors.palette.length > 0) {
+    return <NoteColorInspector key={selection.viewElementId} noteId={selection.viewElementId} controls={noteColors} />
   }
   const object = selection?.cle && (selection.kind === 'node' || selection.kind === 'connection')
   if (!object) return <ModelSummary model={model} cultures={cultures} />

@@ -44,6 +44,7 @@ import { useRelatedNames } from './relatedNames'
 import { relationStylesOf } from './relationStyles'
 import type { CultureControls } from './ModelCultures'
 import type { LegendControls } from './ModelLegend'
+import type { NoteColorControls } from './NoteColor'
 import { ManagedCulturesProvider, managedOrNull, useManagedCultures } from '../definitions/managedCultures'
 
 // Page d'un modèle de la cartographie (on y arrive par « Ouvrir », ticket 5a05c7bb) :
@@ -496,6 +497,14 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     marksOf: (target) => element.current?.getElementLegend?.(target) ?? [],
     setMarks: (target, ids) => element.current?.setElementLegend?.(target, ids),
   }
+  // La couleur de fond de la note sélectionnée (ticket b7963f48) : la palette du composant,
+  // jamais recopiée ; la couleur relue dans le composant (un clic droit la change aussi).
+  const noteColorControls: NoteColorControls = {
+    palette: element.current?.getNoteColors?.() ?? [],
+    canEdit: canWrite,
+    colorOf: (noteId) => element.current?.getNoteColor?.(noteId) ?? null,
+    setColor: (noteId, color) => element.current?.setNoteColor?.(noteId, color),
+  }
   const legendTitle = legendUsable
     ? withShortcut(legendView.shown ? t('cartoLegendHide') : t('cartoLegendShow'), keyText(SHORTCUTS.legend))
     : t('cartoLegendEmpty')
@@ -711,7 +720,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               frozen={save.isPending || awaitingReload}
               onChanged={() => {
                 setDirty(true)
-                if (selection?.generique) setDrawn((n) => n + 1)
+                // Un générique se relit dans le dessin ; une note aussi, dont la couleur change par
+                // le clic droit du composant ou une annulation (ticket b7963f48).
+                if (selection?.generique || selection?.kind === 'note') setDrawn((n) => n + 1)
                 if (refreshOnChange.current) {
                   refreshOnChange.current = false
                   // Le composant signale la modification avant d'avoir rangé la connexion
@@ -798,6 +809,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 onRenameGeneric={(target, name) => renameGeneric(element.current, target, name)}
                 cultures={cultureControls}
                 legend={legendControls}
+                noteColors={noteColorControls}
               />
             </aside>
           }
