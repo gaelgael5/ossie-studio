@@ -230,6 +230,8 @@ function setup(
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT` && method === 'DELETE') body = { deleted: 'PRC-PAIEMENT' }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT`) body = { ...PRISE, key: 'PRC-PAIEMENT', ref: 'processus-de-vente/PRC-PAIEMENT', name: 'Paiement en ligne', relations: { outgoing: [], incoming: [] }, processes: [], locked: options.locked ?? false, lock: options.lock }
       else if (path === `${BASE}/objets/processus-de-vente/OBJ-RETENU`) body = { ...PRISE, key: 'OBJ-RETENU', ref: 'processus-de-vente/OBJ-RETENU', name: 'Objet retenu', relations: { outgoing: [], incoming: [] }, models: [{ slug: 'boutique', name: 'Boutique — vue applicative' }] }
+      // Ticket 10c96fa1 : deux modèles et deux séquences, avec et sans description.
+      else if (path === `${BASE}/objets/processus-de-vente/OBJ-DECRIT`) body = { ...PRISE, key: 'OBJ-DECRIT', ref: 'processus-de-vente/OBJ-DECRIT', name: 'Objet décrit', relations: { outgoing: [], incoming: [] }, models: [{ slug: 'boutique', name: 'Boutique — vue applicative', description: 'Ce que la boutique expose.' }, { slug: 'caisse', name: 'Caisse', description: '' }], sequences_citing: [{ key: 'SEQ-ACHAT', name: 'Achat', description: 'Le parcours d’achat <b>complet</b>.' }, { key: 'SEQ-RETOUR', name: 'Retour', description: '' }] }
       else if (path.endsWith('/calculs') && method === 'GET')
         // Ticket 12892431 : la règle d'une relation précise et ce qui s'applique déjà.
         body = {
@@ -946,6 +948,25 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(screen.queryByRole('tabpanel', { name: 'Propriétés' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('tab', { name: 'Propriétés' }))
     expect(screen.queryByRole('region', { name: 'Contrats dont il est propriétaire' })).not.toBeInTheDocument()
+  })
+
+  it('les modèles et les séquences montrent leur description à côté du nom, sans texte de remplacement (ticket 10c96fa1)', async () => {
+    setup('/cartographie/objets/processus-de-vente/OBJ-DECRIT?onglet=references')
+    await screen.findByRole('heading', { name: 'Objet décrit' })
+    const models = screen.getByRole('region', { name: 'Modèles' })
+    const [withDescription, without] = within(models).getAllByRole('listitem')
+    expect(withDescription).toHaveTextContent('Boutique — vue applicative')
+    expect(withDescription).toHaveTextContent('Ce que la boutique expose.')
+    expect(within(withDescription).getByText('Ce que la boutique expose.')).toHaveAttribute('title', 'Ce que la boutique expose.')
+    expect(without.textContent).toBe('Caisse')
+    // Le message de refus de suppression reste fait des noms seuls.
+    expect(models).toHaveTextContent('Boutique — vue applicative, Caisse')
+    const sequences = screen.getByRole('region', { name: 'Séquences liées' })
+    const [first, second] = within(sequences).getAllByRole('listitem')
+    // Texte brut : aucun HTML interprété.
+    expect(within(first).getByText('Le parcours d’achat <b>complet</b>.')).toBeInTheDocument()
+    expect(first.querySelector('b')).toBeNull()
+    expect(second.textContent).toBe('Retour')
   })
 
   it('« Références » ouvert par l’adresse (retour d’un modèle) ; « Modifier l’objet » revient aux propriétés', async () => {

@@ -1195,12 +1195,14 @@ def rule_slugs(files: RepoFiles) -> list[str]:
     return _slugs(files, RULES_DIR, RULES_SUFFIX)
 
 
-def models_retaining(root: Path, ref: str) -> list[tuple[str, str]]:
-    """Les modèles (slug, nom) qui retiennent un objet ou une relation (`type/CLÉ`) :
-    son document est chargé et sa clé retenue."""
+def models_retaining_described(root: Path, ref: str) -> list[tuple[str, str, str]]:
+    """Les modèles (slug, nom, description) qui retiennent un objet ou une relation
+    (`type/CLÉ`) : son document est chargé et sa clé retenue. La description est vide si le
+    modèle n'en a pas ; un modèle illisible est ignoré (sa description ne fait jamais
+    échouer la fiche d'un objet)."""
     type_slug, key = split_ref(ref)
     document = object_path(type_slug or "", key)
-    out: list[tuple[str, str]] = []
+    out: list[tuple[str, str, str]] = []
     for slug in list_diagrams(root):
         try:
             diagram = parse_diagram((root / diagram_path(slug)).read_text(encoding="utf-8"))
@@ -1208,8 +1210,15 @@ def models_retaining(root: Path, ref: str) -> list[tuple[str, str]]:
             continue
         retained = key in diagram.elements or key in diagram.relationships
         if retained and document in diagram.documents:
-            out.append((slug, diagram.name or diagram.id))
+            out.append((slug, diagram.name or diagram.id, diagram.description or ""))
     return out
+
+
+def models_retaining(root: Path, ref: str) -> list[tuple[str, str]]:
+    """Les modèles (slug, nom) qui retiennent un objet ou une relation (`type/CLÉ`). Forme
+    à deux éléments gardée pour la suppression d'un objet et les outils MCP ; la fiche d'un
+    objet lit `models_retaining_described`."""
+    return [(slug, name) for slug, name, _description in models_retaining_described(root, ref)]
 
 
 def models_by_document(root: Path) -> dict[str, list[tuple[str, str]]]:

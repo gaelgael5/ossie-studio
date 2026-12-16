@@ -19,6 +19,7 @@ from ossie_studio.cartographie.diagram import (
     diagram_path,
     hydrate,
     models_retaining,
+    models_retaining_described,
     read_diagram,
     save_drawing,
 )
@@ -248,3 +249,16 @@ def test_document_non_retenu_disparu_et_autre_probleme_refuse(root: Path) -> Non
     with pytest.raises(CartographieError) as refused:
         hydrate(read_diagram(root, SLUG), read_cartographie(root))
     assert {p.code for p in refused.value.problems} == {"model_key_repeated"}
+
+
+def test_fiche_d_un_objet_modele_avec_et_sans_description(root: Path) -> None:
+    """Ticket 10c96fa1 : la fiche lit la description du modèle (vide si absente) ; la forme
+    à deux éléments de `models_retaining` (suppression, outils MCP) ne change pas."""
+    described = models_retaining_described(root, "application/APP-BOUTIQUE")
+    assert [(slug, d) for slug, _name, d in described] == [
+        (SLUG, "Ce que la boutique expose et ce qu'elle manipule.")
+    ]
+    _rewrite(root, "description: Ce que la boutique expose et ce qu'elle manipule.\n", "")
+    [(_slug, name, description)] = models_retaining_described(root, "application/APP-BOUTIQUE")
+    assert description == ""
+    assert models_retaining(root, "application/APP-BOUTIQUE") == [(SLUG, name)]

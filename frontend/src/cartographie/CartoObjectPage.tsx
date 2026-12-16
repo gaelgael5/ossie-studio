@@ -1902,7 +1902,7 @@ function CitingSection({
   children,
 }: {
   title: string
-  documents: { id: string; name: string; to: string }[]
+  documents: { id: string; name: string; to: string; description?: string }[]
   children?: ReactNode
 }) {
   return (
@@ -1912,6 +1912,13 @@ function CitingSection({
         {documents.map((d) => (
           <li key={d.id}>
             <Link to={d.to}>{d.name}</Link>
+            {/* Texte brut, jamais interprété (ticket 10c96fa1) ; coupé sur deux lignes, le texte
+                complet au survol. Rien du tout quand la description est vide. */}
+            {d.description ? (
+              <span className="carto-model-uses-description" title={d.description}>
+                {d.description}
+              </span>
+            ) : null}
           </li>
         ))}
       </ul>
@@ -1926,7 +1933,7 @@ function ModelsSection({ models, objectKey }: { models: CartoObjectDetail['model
   return (
     <CitingSection
       title={t('cartoObjectModels')}
-      documents={models.map((m) => ({ id: m.slug, name: m.name, to: cartoModelPath(m.slug, objectKey) }))}
+      documents={models.map((m) => ({ id: m.slug, name: m.name, to: cartoModelPath(m.slug, objectKey), description: m.description }))}
     >
       <p className="carto-in-use" role="note">
         {t('cartoDeleteRefusedModel', { count: models.length, models: models.map((m) => m.name).join(', ') })}
@@ -1943,7 +1950,7 @@ function SequencesCitingSection({ sequences }: { sequences: NonNullable<CartoObj
   return (
     <CitingSection
       title={t('cartoObjectSequencesCiting')}
-      documents={sequences.map((s) => ({ id: s.key, name: s.name, to: cartoSequencePath(s.key) }))}
+      documents={sequences.map((s) => ({ id: s.key, name: s.name, to: cartoSequencePath(s.key), description: s.description }))}
     />
   )
 }

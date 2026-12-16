@@ -263,6 +263,14 @@ class Sequence:
         return _text(self.annex.get(NAME_KEY))
 
     @property
+    def description(self) -> str:
+        """La description de la séquence entière : la clé libre `description` de l'entrée
+        `diagram` de l'annexe (le contrat du composant laisse des clés à l'hôte). Vide si
+        absente : aucune écriture d'Ossie ne la pose pour l'instant."""
+        diagram = self.annex.get(DIAGRAM_KEY)
+        return _text(diagram.get("description")) if isinstance(diagram, dict) else ""
+
+    @property
     def detail_of(self) -> str | None:
         """L'objet détaillé, tel qu'écrit dans l'annexe (None : non rattachée)."""
         return _text(self.annex.get(DETAIL_KEY)) or None
@@ -672,10 +680,11 @@ def cites(sequence: Sequence, space: Cartographie, wanted: str) -> bool:
     )
 
 
-def sequences_citing(root: Path, ref: str) -> list[tuple[str, str]]:
-    """Les séquences (clé, nom) qui citent un objet (`type/CLÉ`) : parmi les objets liés
-    au diagramme (`diagram.references`) ou par le lien (`reference`, ou l'ancienne clé)
-    d'un participant ou d'un message ; distinctes de celles qui le détaillent."""
+def sequences_citing_described(root: Path, ref: str) -> list[tuple[str, str, str]]:
+    """Les séquences (clé, nom, description) qui citent un objet (`type/CLÉ`) : parmi les
+    objets liés au diagramme (`diagram.references`) ou par le lien (`reference`, ou
+    l'ancienne clé) d'un participant ou d'un message ; distinctes de celles qui le
+    détaillent. Une séquence illisible est ignorée."""
     space = read_cartographie(root)
     wanted = space.resolve(ref) or ref
     out = []
@@ -685,8 +694,14 @@ def sequences_citing(root: Path, ref: str) -> list[tuple[str, str]]:
         except (CartographieError, UnicodeDecodeError):
             continue
         if cites(sequence, space, wanted):
-            out.append((key, sequence.name or key))
+            out.append((key, sequence.name or key, sequence.description))
     return out
+
+
+def sequences_citing(root: Path, ref: str) -> list[tuple[str, str]]:
+    """Les séquences (clé, nom) qui citent un objet ; la fiche d'un objet lit
+    `sequences_citing_described`."""
+    return [(key, name) for key, name, _description in sequences_citing_described(root, ref)]
 
 
 def sequences_detailing(root: Path, ref: str) -> list[str]:

@@ -2900,7 +2900,8 @@ export interface CartoObjectDetail {
   state: 'created' | 'modified' | null
   problems: { path: string; code: string; detail: string; field: string }[]
   /** Les modèles qui le retiennent (epic « Cartographie — modèles et vues »). */
-  models: { slug: string; name: string }[]
+  /** `description` : vide si le modèle n'en a pas (ticket 10c96fa1). */
+  models: { slug: string; name: string; description?: string }[]
   /** Les processus BPMN qui le détaillent (epic « Cartographie — processus BPMN »). */
   processes?: string[]
   /** Les décisions DMN qui détaillent l'objet (ticket c5a78542). */
@@ -2909,7 +2910,7 @@ export interface CartoObjectDetail {
   sequences?: string[]
   /** Les diagrammes de séquence qui citent l'objet parmi leurs objets liés
    *  (`diagram.references`, ticket d5c307a2), distincts de ceux qui le détaillent. */
-  sequences_citing?: { key: string; name: string }[]
+  sequences_citing?: { key: string; name: string; description?: string }[]
   /** Ses valeurs dans les référentiels liés à son type (ticket 43478978). */
   referentiel_links?: CartoObjectReferentielLink[]
   /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */

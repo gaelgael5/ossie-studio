@@ -40,7 +40,7 @@ from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.categories import TypeCategories, cleaned
 from ossie_studio.cartographie.computed import BASE_FIELDS, Computed, rule_origins, rules_for
 from ossie_studio.cartographie.decision import decisions_detailing
-from ossie_studio.cartographie.diagram import delete_object, models_retaining
+from ossie_studio.cartographie.diagram import delete_object, models_retaining_described
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates, file_dates
 from ossie_studio.cartographie.import_target import IMPORTS_DIR
@@ -74,7 +74,7 @@ from ossie_studio.cartographie.presentations import (
 from ossie_studio.cartographie.process import processes_detailing
 from ossie_studio.cartographie.referentiel_links import object_links
 from ossie_studio.cartographie.rights import carto_kinds, refusal, require_carto_action
-from ossie_studio.cartographie.sequence import sequences_citing, sequences_detailing
+from ossie_studio.cartographie.sequence import sequences_citing_described, sequences_detailing
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import (
     Cartographie,
@@ -306,11 +306,11 @@ def _detail(
     ref: str,
     dates: dict[str, FileDates],
     states: dict[str, str],
-    models: list[tuple[str, str]],
+    models: list[tuple[str, str, str]],
     processes: list[str] | None = None,
     decisions: list[str] | None = None,
     sequences: list[str] | None = None,
-    citing: list[tuple[str, str]] | None = None,
+    citing: list[tuple[str, str, str]] | None = None,
 ) -> dict[str, Any]:
     found = space.objects.get(ref)
     if found is None:
@@ -349,7 +349,10 @@ def _detail(
         "state": state if state in ("created", "modified") else None,
         "problems": [problem_payload(p) for p in space.problems if p.path == path],
         # Les modèles qui le retiennent (epic « Cartographie — modèles et vues »).
-        "models": [{"slug": slug, "name": name} for slug, name in models],
+        "models": [
+            {"slug": slug, "name": name, "description": description}
+            for slug, name, description in models
+        ],
         # Les processus BPMN qui le détaillent (epic « Cartographie — processus BPMN »).
         "processes": processes or [],
         # Les décisions DMN qui le détaillent (epic « Cartographie — décisions DMN »).
@@ -360,7 +363,10 @@ def _detail(
         # Les diagrammes de séquence qui le citent parmi leurs objets liés
         # (`diagram.references`, ticket d5c307a2) ou par le lien d'un participant ou d'un
         # message (`reference`, ticket 481c0dc1), distincts de ceux qui le détaillent.
-        "sequences_citing": [{"key": key, "name": name} for key, name in citing or []],
+        "sequences_citing": [
+            {"key": key, "name": name, "description": description}
+            for key, name, description in citing or []
+        ],
         # Ses valeurs dans les référentiels liés à son type (ticket 43478978).
         "referentiel_links": object_links(
             obj, path, space.links.get(obj.type, []), space.referentiels, space.problems
@@ -552,11 +558,11 @@ async def get_object(
         # inconnu garde son 404, rendu plus bas).
         if ref in space.objects:
             visibility.require(ref)
-        models = await target.read(lambda root: models_retaining(root, ref))
+        models = await target.read(lambda root: models_retaining_described(root, ref))
         processes = await target.read(lambda root: processes_detailing(root, ref))
         decisions = await target.read(lambda root: decisions_detailing(root, ref))
         sequences = await target.read(lambda root: sequences_detailing(root, ref))
-        citing = await target.read(lambda root: sequences_citing(root, ref))
+        citing = await target.read(lambda root: sequences_citing_described(root, ref))
         imported = await target.read(lambda root: imported_by_on_disk(root, type_slug, key))
         lock = await target.read(lambda root: object_lock(root, type_slug, key))
         found = space.objects.get(ref)
@@ -618,7 +624,7 @@ async def _write_and_read(
         # est celle de l'objet écrit, pas forcément celle de la clé envoyée.
         ref = result.ref
         space = await target.cartographie()
-        models = await target.read(lambda root: models_retaining(root, ref))
+        models = await target.read(lambda root: models_retaining_described(root, ref))
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:

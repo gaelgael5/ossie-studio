@@ -4947,6 +4947,14 @@ button.contract-owner-card {
   margin: 0;
   padding-left: 18px;
 }
+.carto-model-uses-description {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.9em;
+}
 
 /* Page d'un modèle (ticket f5421cc7) : le diagramme occupe la page. Ticket 98d1dddd
    (Gael : « sur la gauche, bas et droite tu laisses juste 10 pixels de marge ») : la page
