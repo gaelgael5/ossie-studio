@@ -17,7 +17,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
-from ossie_studio.cartographie.process import new_process_xml, with_detail
+from ossie_studio.cartographie.process import new_process_xml, with_description, with_detail
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.spaces.service import db_get_space
@@ -1086,3 +1086,70 @@ async def test_style_d_un_type_de_relation_garde_par_les_agents(
     text = await _draft(app, space, path) or b""
     assert "title: Accès\n".encode() in text
     assert b"x-style:\n  motif: tirets\n  couleur: '#1f6feb'\n  epaisseur: 3\n" in text
+
+
+async def test_vu_comme_un_objet_garde_par_les_agents(app: FastAPI, space: ApiSpace) -> None:
+    """Ticket 09a64d56, critère 7 : les outils qui réécrivent un type (`write_documents` à
+    partir du document lu, `patch_document` sur une autre clé) gardent `x-as-object`."""
+    path = "cartographie/types/acces.schema.yaml"
+
+    async def read() -> dict[str, Any]:
+        error, doc = await _call(
+            app,
+            "read_document",
+            space,
+            document_type="carto_type",
+            identity={"slug": "acces"},
+            view="draft",
+        )
+        assert not error, doc
+        return doc
+
+    doc = await read()
+    checked = {
+        "document_type": "carto_type",
+        "identity": {"slug": "acces"},
+        "content": {**doc["content"], "x-as-object": True},
+        "version": doc["version"],
+    }
+    error, body = await _write(app, space, [checked])
+    assert not error, body
+    doc = await read()
+    assert doc["content"]["x-as-object"] is True
+    rewritten = {**checked, "content": {**doc["content"], "title": "Accès aux données"}}
+    error, body = await _write(app, space, [{**rewritten, "version": doc["version"]}])
+    assert not error, body
+    doc = await read()
+    error, patched = await _patch(
+        app,
+        space,
+        "carto_type",
+        {"slug": "acces"},
+        doc["version"],
+        [{"op": "set", "path": "$.title", "value": "Accès"}],
+    )
+    assert not error, patched
+    text = await _draft(app, space, path) or b""
+    assert "title: Accès\n".encode() in text
+    assert b"x-as-object: true\n" in text
+
+
+async def test_bpmn_modifie_par_xpath_garde_la_description(app: FastAPI, space: ApiSpace) -> None:
+    """Ticket 000d3a27, critère 6 : la description d'un processus (`bpmn:documentation`
+    du `bpmn:process`) survit à une modification par XPath, et l'écran la relit."""
+    identity = {"key": "PRC-VENTE-DETAIL"}
+    content = with_description(_process("PRC-VENTE-DETAIL"), "Vente de livres en boutique")
+    error, body = await _write(
+        app, space, [{"document_type": "processus", "identity": identity, "content": content}]
+    )
+    assert not error, body
+    error, patched = await _patch(
+        app, space, "processus", identity, body["documents"][0]["version"],
+        [{"op": "set", "path": "//bpmn:process/@name", "value": "Vente détaillée"}],
+    )  # fmt: skip
+    assert not error, patched
+    path = "cartographie/processus/prc-vente-detail.bpmn"
+    text = (await _draft(app, space, path) or b"").decode()
+    assert "Vente de livres en boutique</bpmn:documentation>" in text
+    screen = await space.client.get(f"{space.base}/cartographie/processus/PRC-VENTE-DETAIL")
+    assert screen.json()["description"] == "Vente de livres en boutique"

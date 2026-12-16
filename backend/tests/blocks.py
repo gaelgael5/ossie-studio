@@ -180,6 +180,8 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_db_like.py",
         "test_tree_guard.py",
         "test_logsink.py",
+        # Sauvegarde de l'instance (ticket 4bd30611).
+        "test_backup*.py",
     ),
 }
 
@@ -256,6 +258,8 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "forges/": ("publication-brouillon",),
     _SRC + "branch_watch/": ("publication-brouillon",),
     _SRC + "roundtrip.py": ("publication-brouillon",),
+    _SRC + "backup/": ("socle",),
+    _SRC + "api/backup.py": ("socle",),
 }
 
 # Racines sans test du serveur : l'écran. La documentation n'a plus de dossier dans le

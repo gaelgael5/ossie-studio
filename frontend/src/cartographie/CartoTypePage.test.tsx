@@ -1821,6 +1821,63 @@ describe('Style du trait d’un type de relation (ticket 19e6b7fe)', () => {
   })
 })
 
+// Ticket 09a64d56 : « Voir comme un objet dans les recherches », `x-as-object` du schéma d'un
+// type de relation, coché dans le Résumé et enregistré avec le reste du type.
+describe('Type de relation vu comme un objet (ticket 09a64d56)', () => {
+  function relationOf(asObject?: boolean) {
+    const base = detailOf()
+    const document: Record<string, unknown> = { title: 'Flux', 'x-archimate': 'Flow', 'x-trigram': 'FLX', type: 'object' }
+    if (asObject !== undefined) document['x-as-object'] = asObject
+    return { ...base, title: 'Flux', archimate: 'Flow', trigram: 'FLX', as_object: asObject === true, document, yaml: stringify(document) }
+  }
+  const box = async () => screen.findByRole('checkbox', { name: 'Voir comme un objet dans les recherches' })
+
+  it('cocher puis enregistrer écrit la clé ; décocher puis enregistrer la retire', async () => {
+    const calls = setup({ detail: relationOf() })
+    const user = userEvent.setup()
+    const checkbox = await box()
+    expect(checkbox).not.toBeChecked()
+    await user.click(checkbox)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)).toEqual({ ...relationOf().document, 'x-as-object': true })
+  })
+
+  it('relit la case cochée à l’ouverture ; décocher retire la clé du schéma envoyé', async () => {
+    const calls = setup({ detail: relationOf(true) })
+    const user = userEvent.setup()
+    const checkbox = await box()
+    expect(checkbox).toBeChecked()
+    await user.click(checkbox)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)).toEqual(relationOf().document)
+    expect(lastPut(calls)).not.toHaveProperty('x-as-object')
+  })
+
+  it('type d’élément : pas de case', async () => {
+    setup()
+    expect(await screen.findByRole('region', { name: 'Description' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Voir comme un objet dans les recherches' })).not.toBeInTheDocument()
+  })
+
+  it('lecture seule (sans droit d’écriture) : la case se montre sans pouvoir être modifiée', async () => {
+    setup({ detail: relationOf(true), capabilities: ['cartographie:read'] })
+    const checkbox = await box()
+    expect(checkbox).toBeChecked()
+    expect(checkbox).toBeDisabled()
+  })
+
+  it('valeur non booléenne écrite à la main : le problème du type est signalé', async () => {
+    const detail = {
+      ...relationOf(),
+      problems: [{ path: 'cartographie/types/processus-de-vente.schema.yaml', code: 'type_as_object_invalid', detail: 'oui', field: 'x-as-object' }],
+    }
+    setup({ detail })
+    expect(await screen.findByText(/vu comme un objet \(x-as-object\) : un booléen est attendu, reçu oui/)).toBeInTheDocument()
+  })
+})
+
 // Ticket 042e28a1 : le compagnon (ou un autre onglet) écrit sur le type pendant qu'il est
 // modifié ; l'écran relit le type. La relecture remplaçait les modifications en silence.
 describe('écriture faite ailleurs pendant une modification (ticket 042e28a1)', () => {

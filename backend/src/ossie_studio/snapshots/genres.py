@@ -112,6 +112,7 @@ from ossie_studio.cartographie.process import (
 )
 from ossie_studio.cartographie.sequence import (
     ANNEX_SUFFIX,
+    DESCRIPTION_KEY,
     DETAIL_KEY,
     NAME_KEY,
     ORIGIN_KEY,
@@ -551,8 +552,8 @@ GENRES: dict[str, Genre] = {
             write_capability=CARTOGRAPHIE_WRITE,
         ),
         # Ticket f67dbc4b : le Mermaid et son annexe ; les pointeurs vont dans l'annexe. Le
-        # nom, le rattachement et l'origine sont des clés d'Ossie que le composant ne
-        # dessine pas : les changer ne demande pas de recalcul.
+        # nom, la description (ticket 000d3a27), le rattachement et l'origine sont des clés
+        # d'Ossie que le composant ne dessine pas : les changer ne demande pas de recalcul.
         Genre(
             SEQUENCES,
             "cartographie:read",
@@ -561,7 +562,7 @@ GENRES: dict[str, Genre] = {
             _upper_key,
             _key_in(SEQUENCES_DIR, (SEQUENCE_SUFFIX, ANNEX_SUFFIX), is_valid_key, str.upper),
             canonical=str.upper,
-            undrawn=frozenset({POINTERS_KEY, NAME_KEY, DETAIL_KEY, ORIGIN_KEY}),
+            undrawn=frozenset({POINTERS_KEY, NAME_KEY, DESCRIPTION_KEY, DETAIL_KEY, ORIGIN_KEY}),
             write_capability=CARTOGRAPHIE_WRITE,
         ),
         # Ticket 59ac0d8d : le fichier BPMN seul ; ses pointeurs à côté.

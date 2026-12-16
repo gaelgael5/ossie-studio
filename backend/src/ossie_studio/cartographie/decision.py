@@ -57,6 +57,7 @@ from ossie_studio.cartographie.xml_text import (
     URBAN_NS,
     escape_attr,
     reference_xml,
+    with_first_text_child,
     with_id,
     with_name,
     with_reference,
@@ -199,6 +200,10 @@ class Decision:
     shapes: list[Shape] = field(default_factory=list)
     edges: list[Edge] = field(default_factory=list)
     input_ids: list[str] = field(default_factory=list)
+    # La `description` du `dmn:definitions` (ticket 000d3a27) : la forme du standard,
+    # lue et écrite aussi par les autres outils DMN (urban-dmn la montre dans les
+    # propriétés du modèle).
+    description: str = ""
 
     @property
     def has_diagram(self) -> bool:
@@ -259,6 +264,9 @@ def parse_decision(text: str) -> Decision:
         version=DMN_NAMESPACES[model_ns],
         counts={name: 0 for name in _COUNTED.values()},
     )
+    described = next((c for c in root if _local(c.tag) == (model_ns, "description")), None)
+    if described is not None:
+        decision.description = "".join(described.itertext()).strip()
     names: dict[str, tuple[str, str]] = {}  # id -> (nature, nom)
     for element in root.iter():
         ns, name = _local(element.tag)
@@ -438,19 +446,27 @@ def referenced_objects(decision: Decision, space: Cartographie) -> list[dict[str
     return [entry for key, entry in out.items() if key not in ambiguous]
 
 
-def decisions_detailing(root: Path, ref: str) -> list[str]:
-    """Les décisions DMN qui détaillent un objet (`type/CLÉ`)."""
+def decisions_detailing_described(root: Path, ref: str) -> list[tuple[str, str]]:
+    """Les décisions DMN (clé, description) qui détaillent un objet (`type/CLÉ`). La
+    description vient de la lecture qui trouve le rattachement : aucune lecture de plus
+    pour la fiche (ticket 000d3a27)."""
     space = read_cartographie(root)
     wanted = space.resolve(ref) or ref
     out = []
     for decision_key in list_decisions(root):
         try:
             text = (root / decision_path(decision_key)).read_text(encoding="utf-8")
-            if parse_decision(text).detail_in(space) == wanted:
-                out.append(decision_key)
+            decision = parse_decision(text)
+            if decision.detail_in(space) == wanted:
+                out.append((decision_key, decision.description))
         except (CartographieError, UnicodeDecodeError):
             continue
     return out
+
+
+def decisions_detailing(root: Path, ref: str) -> list[str]:
+    """Les décisions DMN qui détaillent un objet (`type/CLÉ`)."""
+    return [key for key, _description in decisions_detailing_described(root, ref)]
 
 
 # --- Écriture -----------------------------------------------------------------------------
@@ -460,6 +476,16 @@ def with_definitions_id(text: str, key: str) -> str:
     """Le même texte, l'`id` du `dmn:definitions` remplacé par la clé (ajouté s'il
     manque). Rien d'autre ne change."""
     return with_id(text, "definitions", key, "decision_not_dmn")
+
+
+def with_description(text: str, description: str) -> str:
+    """Le même texte, la description de la décision (`description` du `dmn:definitions`)
+    portée à `description` ; vide : retirée. Un texte qui la porte déjà revient tel quel
+    (ticket 000d3a27 : le fichier ne change pas pour rien)."""
+    value = description.strip()
+    if parse_decision(text).description == value:
+        return text
+    return with_first_text_child(text, "definitions", "description", value, "decision_not_dmn")
 
 
 def with_detail(text: str, key: str | None, type_slug: str = "") -> str:

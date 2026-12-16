@@ -2386,6 +2386,8 @@ export interface CartoTypeSummary {
   trigram?: string
   /** Style du trait d’un type de relation (ticket 19e6b7fe), champs valides seulement ; null : la notation. */
   style?: CartoRelationStyle | null
+  /** Type de relation « vu comme un objet » (`x-as-object`, ticket 09a64d56) : l'onglet Objets le classe avec les éléments. */
+  as_object?: boolean
   path: string
   properties: number
   objects: number
@@ -2419,6 +2421,8 @@ export interface CartoTypeDetail {
   trigram?: string
   /** Style du trait d’un type de relation (ticket 19e6b7fe), champs valides seulement ; null : la notation. */
   style?: CartoRelationStyle | null
+  /** Type de relation « vu comme un objet » (`x-as-object`, ticket 09a64d56). */
+  as_object?: boolean
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   /** Les documents de détail rattachés à ses objets, tous standards (ticket 2e089666). */
@@ -2896,16 +2900,20 @@ export interface CartoObjectDetail {
   state: 'created' | 'modified' | null
   problems: { path: string; code: string; detail: string; field: string }[]
   /** Les modèles qui le retiennent (epic « Cartographie — modèles et vues »). */
-  models: { slug: string; name: string }[]
+  /** `description` : vide si le modèle n'en a pas (ticket 10c96fa1). */
+  models: { slug: string; name: string; description?: string }[]
   /** Les processus BPMN qui le détaillent (epic « Cartographie — processus BPMN »). */
   processes?: string[]
   /** Les décisions DMN qui détaillent l'objet (ticket c5a78542). */
   decisions?: string[]
   /** Les diagrammes de séquence qui détaillent l'objet (epic « Cartographie — diagrammes de séquence »). */
   sequences?: string[]
+  /** La description de chaque document de `processes`, `decisions` et `sequences`, par clé,
+   *  quand elle n'est pas vide (ticket 000d3a27). */
+  detail_descriptions?: { processes: Record<string, string>; decisions: Record<string, string>; sequences: Record<string, string> }
   /** Les diagrammes de séquence qui citent l'objet parmi leurs objets liés
    *  (`diagram.references`, ticket d5c307a2), distincts de ceux qui le détaillent. */
-  sequences_citing?: { key: string; name: string }[]
+  sequences_citing?: { key: string; name: string; description?: string }[]
   /** Ses valeurs dans les référentiels liés à son type (ticket 43478978). */
   referentiel_links?: CartoObjectReferentielLink[]
   /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */
@@ -5767,6 +5775,8 @@ export interface CartoSequenceDetail extends CartoSequenceSummary {
   problems: CartoProblem[]
   content: string
   annex: string | null
+  /** La description de la séquence (clé `description` de l'annexe, ticket 000d3a27) ; vide : aucune. */
+  description: string
 }
 
 /** Les vérifications d'un fichier Mermaid avant import (rien n'est écrit). */
@@ -6619,6 +6629,10 @@ export interface SnapshotSyncList {
   stale: number
   scale: number
 }
+
+/** Téléchargement d'une sauvegarde de l'instance (ticket 4bd30611) : envoyé par un
+ * formulaire POST, pour que le navigateur écrive l'archive sur le disque au fil de l'eau. */
+export const BACKUP_URL = '/api/admin/backup'
 
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
@@ -7934,7 +7948,7 @@ export const api = {
   listCartoProcesses: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; processes: CartoProcessSummary[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus`),
   getCartoProcess: (spaceId: string, branchId: string, key: string) =>
-    apiFetch<CartoProcessSummary & { problems: CartoProblem[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}`),
+    apiFetch<CartoProcessSummary & { problems: CartoProblem[]; description: string }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}`),
   /** Le fichier BPMN tel quel et les objets référencés (noms à jour), pour le composant.
    * `view` impose la vue lue pour un cliché (ticket 59ac0d8d), comme pour un modèle. */
   getCartoProcessContent: (spaceId: string, branchId: string, key: string, view?: SnapshotSource) =>
@@ -7966,7 +7980,7 @@ export const api = {
     apiFetch<{ decisions: CartoDecisionSummary[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions`),
   /** Une décision : sa vignette, ses problèmes et le fichier tel qu'il est rangé. */
   getCartoDecision: (spaceId: string, branchId: string, key: string) =>
-    apiFetch<CartoDecisionSummary & { problems: CartoProblem[]; content: string }>(
+    apiFetch<CartoDecisionSummary & { problems: CartoProblem[]; content: string; description: string }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
     ),
   createCartoDecision: (spaceId: string, branchId: string, body: CartoDecisionBody) =>
@@ -8012,10 +8026,11 @@ export const api = {
     apiFetch<{ element: string; objets: CartoDmnTool[] } & CartoAttachAdmitted>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/rattachables?element=${encodeURIComponent(element)}`,
     ),
-  saveCartoDecision: (spaceId: string, branchId: string, key: string, content: string) =>
+  /** `description` (ticket 000d3a27) : absente, le XML rendu par le composant fait foi ; vide, elle est retirée. */
+  saveCartoDecision: (spaceId: string, branchId: string, key: string, content: string, description?: string) =>
     apiFetch<CartoDecisionSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
-      { method: 'PUT', body: JSON.stringify({ content }) },
+      { method: 'PUT', body: JSON.stringify({ content, description }) },
     ),
   // --- Domaines de la cartographie (enabler c3d55735) ---
   listCartoDomains: (spaceId: string, branchId: string) =>
@@ -8086,8 +8101,14 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/outils`,
     ),
   /** Enregistre ce que rend l'éditeur (`getSource()` du composant) : le Mermaid et l'annexe.
-   *  Le nom et le rattachement absents de l'annexe envoyée sont repris de l'annexe actuelle. */
-  saveCartoSequence: (spaceId: string, branchId: string, key: string, body: { mermaid: string; extend: Record<string, unknown> | null }) =>
+   *  Le nom, la description et le rattachement absents de l'annexe envoyée sont repris de
+   *  l'annexe actuelle ; `description` donnée la remplace (vide : retirée, ticket 000d3a27). */
+  saveCartoSequence: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    body: { mermaid: string; extend: Record<string, unknown> | null; description?: string },
+  ) =>
     apiFetch<CartoSequenceSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`,
       { method: 'PUT', body: JSON.stringify(body) },
@@ -8810,10 +8831,11 @@ export const api = {
     apiFetch<{ element: string; objets: CartoBpmnObject[] } & CartoAttachAdmitted>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/rattachables?element=${encodeURIComponent(element)}`,
     ),
-  saveCartoProcess: (spaceId: string, branchId: string, key: string, content: string) =>
+  /** `description` (ticket 000d3a27) : absente, le XML rendu par le composant fait foi ; vide, elle est retirée. */
+  saveCartoProcess: (spaceId: string, branchId: string, key: string, content: string, description?: string) =>
     apiFetch<CartoProcessSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}`, {
       method: 'PUT',
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, description }),
     }),
   createCartoType: (
     spaceId: string,
@@ -9296,6 +9318,8 @@ export const api = {
   getRailmap: (spaceId: string, limit: number, branchId?: string | null) =>
     apiFetch<RailMapData>(`/api/spaces/${spaceId}/railmap?limit=${limit}${branchParam('&', branchId)}`),
   getMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid'),
+  /** Une sauvegarde de l'instance tourne-t-elle ? (ticket 4bd30611) */
+  backupStatus: () => apiFetch<{ running: boolean }>(`${BACKUP_URL}/status`),
   setMermaidTheme: (colors: Record<string, string>) =>
     apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'PUT', body: JSON.stringify({ colors }) }),
   resetMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'DELETE' }),

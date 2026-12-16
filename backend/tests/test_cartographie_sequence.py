@@ -29,6 +29,7 @@ from ossie_studio.cartographie.sequence import (
     sequence_path,
     sequence_summary,
     sequences_citing,
+    sequences_citing_described,
     sequences_detailing,
     with_detail,
     with_name,
@@ -563,6 +564,25 @@ def test_la_fiche_d_un_objet_connait_les_sequences_qui_le_citent(root: Path) -> 
         "SEQ-DETAIL",
     ]
     assert sequences_citing(root, "application/APP-BOUTIQUE") == []
+
+
+def test_sequences_citant_avec_description(root: Path) -> None:
+    """Ticket 10c96fa1 : la description de la séquence entière (`diagram.description`)
+    accompagne le nom ; vide si absente, et une annexe illisible ne fait rien échouer."""
+    _put(
+        root,
+        "SEQ-A",
+        CONTRACT,
+        "diagram:\n  description: Le parcours d'achat.\n  references:\n"
+        "    - {cle: APP-ERP, type: application}\n",
+    )
+    _put(root, "SEQ-B", CONTRACT, "diagram:\n  references:\n    - {cle: APP-ERP, type: application}\n")
+    _put(root, "SEQ-C", CONTRACT, "diagram: [\n")
+    assert sequences_citing_described(root, "application/APP-ERP") == [
+        ("SEQ-A", "SEQ-A", "Le parcours d'achat."),
+        ("SEQ-B", "SEQ-B", ""),
+    ]
+    assert sequences_citing(root, "application/APP-ERP") == [("SEQ-A", "SEQ-A"), ("SEQ-B", "SEQ-B")]
 
 
 # --- Lien d'un participant ou d'un message : `reference` (ticket 481c0dc1) ---------------

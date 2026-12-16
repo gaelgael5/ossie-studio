@@ -230,6 +230,23 @@ function setup(
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT` && method === 'DELETE') body = { deleted: 'PRC-PAIEMENT' }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT`) body = { ...PRISE, key: 'PRC-PAIEMENT', ref: 'processus-de-vente/PRC-PAIEMENT', name: 'Paiement en ligne', relations: { outgoing: [], incoming: [] }, processes: [], locked: options.locked ?? false, lock: options.lock }
       else if (path === `${BASE}/objets/processus-de-vente/OBJ-RETENU`) body = { ...PRISE, key: 'OBJ-RETENU', ref: 'processus-de-vente/OBJ-RETENU', name: 'Objet retenu', relations: { outgoing: [], incoming: [] }, models: [{ slug: 'boutique', name: 'Boutique — vue applicative' }] }
+      // Ticket 10c96fa1 : deux modèles et deux séquences, avec et sans description.
+      else if (path === `${BASE}/objets/processus-de-vente/OBJ-DECRIT`) body = { ...PRISE, key: 'OBJ-DECRIT', ref: 'processus-de-vente/OBJ-DECRIT', name: 'Objet décrit', relations: { outgoing: [], incoming: [] }, models: [{ slug: 'boutique', name: 'Boutique — vue applicative', description: 'Ce que la boutique expose.' }, { slug: 'caisse', name: 'Caisse', description: '' }], sequences_citing: [{ key: 'SEQ-ACHAT', name: 'Achat', description: 'Le parcours d’achat <b>complet</b>.' }, { key: 'SEQ-RETOUR', name: 'Retour', description: '' }] }
+      // Ticket 000d3a27 : une séquence, un processus et une décision qui le détaillent, avec et
+      // sans description (la description vient à côté des listes de clés).
+      else if (path === `${BASE}/objets/processus-de-vente/OBJ-DETAILS`)
+        body = {
+          ...PRISE, key: 'OBJ-DETAILS', ref: 'processus-de-vente/OBJ-DETAILS', name: 'Objet détaillé', details: ['sequence', 'bpmn', 'dmn'],
+          relations: { outgoing: [], incoming: [] },
+          sequences: ['SEQ-DECRITE', 'SEQ-NUE'], processes: ['PRC-PRISE-COMMANDE-DETAIL', 'PRC-RETOUR'], decisions: ['DMN-DECRITE', 'DMN-NUE'],
+          detail_descriptions: {
+            sequences: { 'SEQ-DECRITE': 'Le passage en caisse <i>complet</i>.' },
+            processes: { 'PRC-PRISE-COMMANDE-DETAIL': 'La commande au comptoir.' },
+            decisions: { 'DMN-DECRITE': 'Dix pour cent aux lecteurs fidèles.' },
+          },
+        }
+      else if (path === `${BASE}/sequences`) body = { sequences: [{ key: 'SEQ-DECRITE', name: 'Passage en caisse', detail_of: null }, { key: 'SEQ-NUE', name: 'Retour', detail_of: null }] }
+      else if (path === `${BASE}/decisions`) body = { decisions: [{ key: 'DMN-DECRITE', name: 'Remise fidélité', detail_of: null }, { key: 'DMN-NUE', name: 'Frais de port', detail_of: null }] }
       else if (path.endsWith('/calculs') && method === 'GET')
         // Ticket 12892431 : la règle d'une relation précise et ce qui s'applique déjà.
         body = {
@@ -574,7 +591,7 @@ describe('Cartographie — onglet Objets (ticket 6f71bcba)', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Regrouper' }), 'none')
     expect(screen.getAllByRole('table')).toHaveLength(1)
     // Les choix sont gardés par le navigateur.
-    expect(JSON.parse(window.localStorage.getItem('ossie.carto.objects.view')!)).toEqual({ display: 'list', grouping: 'none', sort: 'name_desc', columns: [], filters: [] })
+    expect(JSON.parse(window.localStorage.getItem('ossie.carto.objects.view')!)).toEqual({ display: 'list', grouping: 'none', sort: 'name_desc', columns: [], columnsByType: {}, filters: [] })
     window.localStorage.clear()
   })
 })
@@ -946,6 +963,46 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(screen.queryByRole('tabpanel', { name: 'Propriétés' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('tab', { name: 'Propriétés' }))
     expect(screen.queryByRole('region', { name: 'Contrats dont il est propriétaire' })).not.toBeInTheDocument()
+  })
+
+  it('les modèles et les séquences montrent leur description à côté du nom, sans texte de remplacement (ticket 10c96fa1)', async () => {
+    setup('/cartographie/objets/processus-de-vente/OBJ-DECRIT?onglet=references')
+    await screen.findByRole('heading', { name: 'Objet décrit' })
+    const models = screen.getByRole('region', { name: 'Modèles' })
+    const [withDescription, without] = within(models).getAllByRole('listitem')
+    expect(withDescription).toHaveTextContent('Boutique — vue applicative')
+    expect(withDescription).toHaveTextContent('Ce que la boutique expose.')
+    expect(within(withDescription).getByText('Ce que la boutique expose.')).toHaveAttribute('title', 'Ce que la boutique expose.')
+    expect(without.textContent).toBe('Caisse')
+    // Le message de refus de suppression reste fait des noms seuls.
+    expect(models).toHaveTextContent('Boutique — vue applicative, Caisse')
+    const sequences = screen.getByRole('region', { name: 'Séquences liées' })
+    const [first, second] = within(sequences).getAllByRole('listitem')
+    // Texte brut : aucun HTML interprété.
+    expect(within(first).getByText('Le parcours d’achat <b>complet</b>.')).toBeInTheDocument()
+    expect(first.querySelector('b')).toBeNull()
+    expect(second.textContent).toBe('Retour')
+  })
+
+  it('séquences, processus et décisions qui le détaillent : la description à côté du nom, rien sans elle (ticket 000d3a27)', async () => {
+    setup('/cartographie/objets/processus-de-vente/OBJ-DETAILS?onglet=references')
+    await screen.findByRole('heading', { name: 'Objet détaillé' })
+    const rows = async (section: string, described: string) => {
+      const region = screen.getByRole('region', { name: section })
+      await within(region).findByRole('link', { name: described })
+      return within(region).getAllByRole('listitem')
+    }
+    const [sequence, bareSequence] = await rows('Détail séquence', 'Passage en caisse')
+    // Texte brut, coupé sur deux lignes, le texte complet au survol.
+    expect(within(sequence).getByText('Le passage en caisse <i>complet</i>.')).toHaveAttribute('title', 'Le passage en caisse <i>complet</i>.')
+    expect(sequence.querySelector('i')).toBeNull()
+    expect(bareSequence.textContent).toBe('Retour SEQ-NUE')
+    const [process, bareProcess] = await rows('Détail BPMN', 'Prise de commande (BPMN)')
+    expect(process).toHaveTextContent('La commande au comptoir.')
+    expect(bareProcess.textContent).toBe('Retour article PRC-RETOUR')
+    const [decision, bareDecision] = await rows('Détail DMN', 'Remise fidélité')
+    expect(decision).toHaveTextContent('Dix pour cent aux lecteurs fidèles.')
+    expect(bareDecision.textContent).toBe('Frais de port DMN-NUE')
   })
 
   it('« Références » ouvert par l’adresse (retour d’un modèle) ; « Modifier l’objet » revient aux propriétés', async () => {

@@ -20,6 +20,17 @@ import { ErrorList } from '../components/ErrorList'
 // « Rattacher un existant… ». Rattacher un document qui en détaille déjà un autre le
 // déplace (un document ne détaille qu'un objet) : la liste le signale avant.
 
+/** La description d'un document à côté de son nom, dans les listes de l'onglet « Références ».
+ *  Texte brut, jamais interprété (ticket 10c96fa1) ; coupé sur deux lignes, le texte complet
+ *  au survol. Rien du tout quand elle est vide. */
+export function DocumentDescription({ text }: { text?: string }) {
+  return text ? (
+    <span className="carto-model-uses-description" title={text}>
+      {text}
+    </span>
+  ) : null
+}
+
 export interface DetailDocument {
   key: string
   name: string
@@ -47,12 +58,15 @@ export function DetailDocumentsSection({
   kind,
   objectRef,
   attached,
+  descriptions,
   readOnly,
 }: {
   kind: DetailKind
   objectRef: string
   /** Les clés des documents qui détaillent l'objet (fiche de l'objet). */
   attached: string[]
+  /** Leur description par clé, quand elle n'est pas vide (ticket 000d3a27). */
+  descriptions?: Record<string, string>
   readOnly: boolean
 }) {
   const { t } = useTranslation()
@@ -93,6 +107,7 @@ export function DetailDocumentsSection({
                 {nameOf(key)}
               </Link>{' '}
               <span className="mono muted small">{key}</span>
+              <DocumentDescription text={descriptions?.[key]} />
             </li>
           ))}
         </ul>

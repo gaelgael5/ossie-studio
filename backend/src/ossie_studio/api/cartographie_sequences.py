@@ -38,6 +38,7 @@ from ossie_studio.cartographie.domains import with_domains
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR
 from ossie_studio.cartographie.sequence import (
+    DESCRIPTION_KEY,
     DETAIL_KEY,
     FLOW,
     NAME_KEY,
@@ -58,6 +59,7 @@ from ossie_studio.cartographie.sequence import (
     save_sequence,
     sequence_of,
     sequence_path,
+    with_description,
     with_detail,
     with_references,
 )
@@ -117,6 +119,9 @@ class SaveBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mermaid: str = ""
     extend: dict[str, Any] | None = None
+    # La description saisie sur la page (ticket 000d3a27) ; absente : celle du fichier
+    # reste, comme le nom.
+    description: str | None = None
 
 
 def _end(space: Cartographie, designation: str | None) -> dict[str, Any] | None:
@@ -423,6 +428,8 @@ async def get_sequence(
         found = read_sequence(root, key, space)
         return {
             **_summary(found, space),
+            # Ce que montre le champ « Description » de la page (ticket 000d3a27).
+            "description": found.sequence.description if found.sequence else "",
             "problems": [problem_payload(p) for p in found.problems],
             "content": (root / sequence_path(key)).read_text(encoding="utf-8", errors="replace"),
             "annex": _annex_text(root, key),
@@ -564,7 +571,8 @@ async def save_sequence_route(
     """Enregistre ce que rend l'éditeur : le Mermaid tel quel et l'annexe, après le
     contrôle de toute séquence ; refusé sinon, rien n'est écrit. Le nom, le rattachement et
     l'origine (import depuis raw) absents de l'annexe rendue sont repris de l'annexe
-    actuelle. Les objets liés au diagramme (`diagram.references`) partent avec l'annexe :
+    actuelle, la description aussi, sauf si le corps en porte une (vide : retirée ;
+    ticket 000d3a27). Les objets liés au diagramme (`diagram.references`) partent avec l'annexe :
     écrits tels quels, retirés quand le composant n'a plus d'entrée `diagram` ; un objet
     lié introuvable n'empêche pas l'écriture (ticket d5c307a2). Les liens des items
     (`reference`) aussi ; une ancienne clé `objet` ou `flux` est convertie, et un lien
@@ -575,9 +583,13 @@ async def save_sequence_route(
         extend = body.extend
         if extend is not None:
             current = read_annex(root, key) if (root / sequence_path(key)).is_file() else {}
-            for kept in (NAME_KEY, DETAIL_KEY, ORIGIN_KEY):
+            for kept in (NAME_KEY, DESCRIPTION_KEY, DETAIL_KEY, ORIGIN_KEY):
                 if kept not in extend and kept in current:
                     extend = {**extend, kept: current[kept]}
+        if body.description is not None:
+            extend = with_description(
+                extend if extend is not None else read_annex(root, key), body.description
+            )
         save_sequence(root, key, _checked(body.mermaid), extend, create=False)
 
     return await _write(

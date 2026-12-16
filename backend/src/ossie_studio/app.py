@@ -25,6 +25,7 @@ from ossie_studio.api.api_keys import router as api_api_keys_router
 from ossie_studio.api.app_settings import router as api_settings_router
 from ossie_studio.api.app_title import router as api_app_title_router
 from ossie_studio.api.audit import router as api_audit_router
+from ossie_studio.api.backup import router as api_backup_router
 from ossie_studio.api.branch_watch import router as api_branch_watch_router
 from ossie_studio.api.branches import router as api_branches_router
 from ossie_studio.api.cartographie import (
@@ -588,6 +589,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_certifications_router)
     app.include_router(api_classifications_router)
     app.include_router(api_audit_router)
+    # Sauvegarde de l'instance, page des Réglages (ticket 4bd30611).
+    app.include_router(api_backup_router)
     app.include_router(api_settings_router)
     app.include_router(api_export_theme_router)
     app.include_router(api_domains_router)

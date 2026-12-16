@@ -255,7 +255,11 @@ async def test_objet_retenu_par_un_modele(space: ApiSpace) -> None:
     objects = f"{space.base}/cartographie/objets"
     detail = (await space.client.get(f"{objects}/document-metier/OBJ-COMMANDE")).json()
     assert detail["models"] == [
-        {"slug": "boutique-applicatif", "name": "Boutique — vue applicative"}
+        {
+            "slug": "boutique-applicatif",
+            "name": "Boutique — vue applicative",
+            "description": "Ce que la boutique expose et ce qu'elle manipule.",
+        }
     ]
     facture = (await space.client.get(f"{objects}/document-metier/OBJ-FACTURE")).json()
     assert facture["models"] == []
@@ -736,3 +740,13 @@ async def test_diagramme_qui_ecrit_un_objet_ne_fige_pas_le_serveur(
     )
     assert answer.status_code == 200, answer.text
     assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant l'enregistrement"
+
+
+async def test_fiche_d_un_objet_rend_la_description_du_modele(space: ApiSpace) -> None:
+    """Ticket 10c96fa1 : chaque modèle de la fiche porte `description` (chaîne vide si le
+    modèle n'en a pas)."""
+    url = f"{space.base}/cartographie/objets/application/APP-BOUTIQUE"
+    card = (await space.client.get(url)).json()
+    [model] = card["models"]
+    assert model["slug"] == "boutique-applicatif"
+    assert model["description"] == "Ce que la boutique expose et ce qu'elle manipule."

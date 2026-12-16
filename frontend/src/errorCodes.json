@@ -373,6 +373,7 @@
   "carto_model_relation_refused",
   "carto_model_object_refused",
   "worktree_busy",
+  "backup_in_progress",
   "worktree_quota_open",
   "worktree_quota_disk",
   "worktree_push_refused",

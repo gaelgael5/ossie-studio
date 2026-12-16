@@ -47,23 +47,37 @@ type Display = 'cards' | 'list'
 type Grouping = 'none' | 'type'
 const VIEW_KEY = 'ossie.carto.objects.view'
 // Colonnes ajoutées et filtres avancés (ticket 7cbf87be) : gardés avec les autres choix.
+// Ticket be0a1e4b (Gael, 16/12/2026 : « les personnalisations […] persistées pour chaque type
+// d'objet ») : `columns` reste la liste de « Tous » (la valeur qu'écrivaient les versions
+// d'avant : personne ne perd ses colonnes), `columnsByType` porte celle de chaque pastille,
+// par slug de type ou `@relations`.
 interface View {
   display: Display
   grouping: Grouping
   sort: Sort
   columns: string[]
+  columnsByType: Record<string, string[]>
   filters: Condition[]
 }
 
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((c): c is string => typeof c === 'string') : []
+
+function asColumnsByType(value: unknown): Record<string, string[]> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, strings(v)]))
+}
+
 function readView(): View {
-  const fallback: View = { display: 'cards', grouping: 'none', sort: 'name', columns: [], filters: [] }
+  const fallback: View = { display: 'cards', grouping: 'none', sort: 'name', columns: [], columnsByType: {}, filters: [] }
   try {
     const raw = JSON.parse(window.localStorage.getItem(VIEW_KEY) ?? '{}') as Record<string, unknown>
     return {
       display: raw.display === 'list' ? 'list' : 'cards',
       grouping: raw.grouping === 'type' ? 'type' : 'none',
       sort: raw.sort === 'name_desc' || raw.sort === 'updated' ? raw.sort : 'name',
-      columns: Array.isArray(raw.columns) ? raw.columns.filter((c): c is string => typeof c === 'string') : [],
+      columns: strings(raw.columns),
+      columnsByType: asColumnsByType(raw.columnsByType),
       filters: Array.isArray(raw.filters) ? raw.filters.map(asCondition).filter((c): c is Condition => c !== null) : [],
     }
   } catch {
@@ -150,23 +164,42 @@ export function ObjectsTab({
   const [display, setDisplayState] = useState<Display>(initial.display)
   const [grouping, setGroupingState] = useState<Grouping>(initial.grouping)
   const [savedColumns, setColumnsState] = useState<string[]>(initial.columns)
+  const [savedByType, setByTypeState] = useState<Record<string, string[]>>(initial.columnsByType)
   const [savedFilters, setFiltersState] = useState<Condition[]>(initial.filters)
   const remember = (next: Partial<View>) =>
-    writeView({ display, grouping, sort, columns: savedColumns, filters: savedFilters, ...next })
+    writeView({ display, grouping, sort, columns: savedColumns, columnsByType: savedByType, filters: savedFilters, ...next })
+  // Chaque case cochée ou décochée est gardée tout de suite, pour la sélection en cours
+  // (« Tous », un type ou « Relations »).
   const setColumns = (next: string[]) => {
-    setColumnsState(next)
-    remember({ columns: next })
+    if (type === '') {
+      setColumnsState(next)
+      remember({ columns: next })
+    } else {
+      const byType = { ...savedByType, [type]: next }
+      setByTypeState(byType)
+      remember({ columnsByType: byType })
+    }
   }
   const setFilters = (next: Condition[]) => {
     setFiltersState(next)
     remember({ filters: next })
     setShown(PAGE)
   }
+  const relationTypes = useMemo(() => new Set(catalog.types.filter((ty) => ty.kind === 'relation').map((ty) => ty.name)), [catalog])
+  const relationSlugs = new Set(types.filter((ty) => relationTypes.has(ty.archimate)).map((ty) => ty.slug))
   const extra = useObjectColumns(spaceId, branchId, true)
   const known = useMemo(() => new Set((extra.data?.properties ?? []).map((p) => p.name)), [extra.data])
   // Une propriété retirée d'un type fait tomber sa colonne et son filtre, sans erreur ;
   // tant que les propriétés ne sont pas lues, les filtres attendent (rien n'est retiré).
-  const columns = extra.data ? prune(savedColumns, known) : []
+  // Ticket be0a1e4b : le menu et les colonnes se limitent aux propriétés que porte la
+  // sélection (un type, les types de relation pour « Relations », toutes pour « Tous »).
+  const offered = (extra.data?.properties ?? []).filter((p) => {
+    if (type === '') return true
+    if (type === RELATIONS_FILTER) return p.types.some((slug) => relationSlugs.has(slug))
+    return p.types.includes(type)
+  })
+  const offeredNames = new Set(offered.map((p) => p.name))
+  const columns = extra.data ? prune(type === '' ? savedColumns : (savedByType[type] ?? []), offeredNames) : []
   const filters = extra.data ? prune(savedFilters, known) : []
   const values = extra.data?.values ?? {}
   // Ticket 16802124 : le label des valeurs liées à un référentiel qui a un `x-label`,
@@ -195,13 +228,16 @@ export function ObjectsTab({
   const [shown, setShown] = useState(PAGE)
   const [relating, setRelating] = useState<CartoObjectSummary | null>(null)
   const icons = useMemo(() => new Map(catalog.types.map((ty) => [ty.name, ty.icon])), [catalog])
-  const elements = objects.filter((o) => !o.is_relation)
+  // Ticket 09a64d56 (Gael : « les flux vus comme des objets ») : les objets d'un type de
+  // relation coché « vu comme un objet » se rangent avec les éléments ; ils restent aussi
+  // des relations (« Relations », son compteur), seul le classement de la liste change.
+  const asObject = new Set(types.filter((ty) => ty.as_object).map((ty) => ty.slug))
+  const elements = objects.filter((o) => !o.is_relation || asObject.has(o.type))
   const relations = objects.filter((o) => o.is_relation)
   const counts = new Map<string, number>()
   for (const o of elements) counts.set(o.type, (counts.get(o.type) ?? 0) + 1)
-  // Les pastilles : les types de l'espace qui ne sont pas des relations.
-  const relationTypes = new Set(catalog.types.filter((ty) => ty.kind === 'relation').map((ty) => ty.name))
-  const elementTypes = types.filter((ty) => !relationTypes.has(ty.archimate))
+  // Les pastilles : les types d'élément de l'espace, et les types de relation « vus comme un objet ».
+  const elementTypes = types.filter((ty) => !relationTypes.has(ty.archimate) || ty.as_object)
   const needle = asciiLower(search.trim())
   const pool = type === RELATIONS_FILTER ? relations : type ? elements.filter((o) => o.type === type) : elements
   const imported = (o: CartoObjectSummary) => (o.imported_by ?? []).length > 0
@@ -340,7 +376,7 @@ export function ObjectsTab({
           <FilterEditor all={allChoices} objects={pool} values={values} onAdd={(c) => setFilters([...filters, c])} />
           {display === 'list' ? (
             <ColumnsMenu
-              properties={extra.data?.properties}
+              properties={extra.data ? offered : undefined}
               columns={columns}
               typeTitles={new Map(types.map((ty) => [ty.slug, ty.title]))}
               onChange={setColumns}

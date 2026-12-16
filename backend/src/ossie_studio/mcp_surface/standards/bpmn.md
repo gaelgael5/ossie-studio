@@ -19,6 +19,9 @@ Content — the BPMN 2.0 XML, **as text**:
   object, application). Every referenced key must exist in the map.
 - Elements attached to objects the business process does not relate to (not assigned, not
   accessed, not serving) only produce **warnings**: the process is written.
+- **Description** of the process: the standard `bpmn:documentation`, first child of the first
+  `bpmn:process` (plain text, shown on the process screen and on the card of the object it
+  details). Keep it when rewriting the file; leave it out only to remove it.
 - Modify a process with `patch_document` and XPath (`describe_standard xpath`).
 
 ```yaml example

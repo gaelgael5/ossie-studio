@@ -4947,6 +4947,14 @@ button.contract-owner-card {
   margin: 0;
   padding-left: 18px;
 }
+.carto-model-uses-description {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.9em;
+}
 
 /* Page d'un modèle (ticket f5421cc7) : le diagramme occupe la page. Ticket 98d1dddd
    (Gael : « sur la gauche, bas et droite tu laisses juste 10 pixels de marge ») : la page
@@ -11277,4 +11285,67 @@ a.theme-row-label:hover {
   .gs-input {
     font-size: 18px;
   }
+}
+
+/* ---------- Page d'un modèle : boutons en icônes et plein écran de travail (ticket fe227f74) ---------- */
+/* Le « Enregistrer » garde sa couleur d'action principale ; grisé, il se voit grisé. */
+.page-actions .btn-primary.btn-icon:disabled {
+  opacity: 0.55;
+}
+/* La pastille du nombre de clichés, posée sur l'icône. */
+.btn-icon-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.btn-icon-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: var(--primary-fg);
+  font-size: 0.7rem;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+/* Le focus clavier reste visible sur une icône seule (accessibilité, piège 12). */
+.page-actions .btn-icon:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+/* Plein écran de travail : la page est fixée sur toute la fenêtre, au-dessus de l'en-tête de
+   l'application et sous les fenêtres d'Ossie (`.modal-backdrop`), rendues dans cet élément : elles
+   restent visibles. Fil d'Ariane, titre et pastilles sont masqués ; les icônes, les onglets des
+   vues et les outils du dessin restent. */
+.carto-model-page-stretched {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  box-sizing: border-box;
+  padding: 6px 10px 10px;
+  background: var(--bg);
+}
+.carto-model-page-stretched > .breadcrumb,
+.carto-model-page-stretched .carto-model-head {
+  display: none;
+}
+.carto-model-page-stretched .page-head {
+  justify-content: flex-end;
+  margin-bottom: 6px;
+}
+/* La page derrière ne défile pas : la molette sur le dessin agit sur le dessin. */
+html.work-stretched,
+html.work-stretched body {
+  overflow: hidden;
+}
+.shortcuts-panel {
+  width: min(480px, 100%);
+}
+.shortcuts-table td:last-child {
+  text-align: right;
+  white-space: nowrap;
 }

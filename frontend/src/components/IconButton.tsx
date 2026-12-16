@@ -25,6 +25,14 @@ export type IconName =
   | 'expand'
   | 'search'
   | 'center'
+  | 'collapse'
+  | 'save'
+  | 'properties'
+  | 'export'
+  | 'share'
+  | 'snapshots'
+  | 'help'
+  | 'keyboard'
 
 const PATHS: Record<IconName, ReactNode> = {
   // Agrandir à toute la surface (zoom d'un bloc du treemap, ticket c35f924c) : quatre coins.
@@ -41,6 +49,54 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M3.5 7.5v-4h4M15.5 7.5v-4h-4M3.5 11.5v4h4M15.5 11.5v4h-4" />
       <circle cx="9.5" cy="9.5" r="1.4" />
+    </>
+  ),
+  // En-tête de la page d'un modèle (ticket fe227f74) : plein écran de travail (les coins
+  // rentrent), enregistrer (une disquette), propriétés (deux curseurs), exporter (une flèche
+  // qui sort du plateau), exposer (une flèche qui sort d'un cadre), clichés (deux cadres
+  // superposés), aide, raccourcis (un clavier).
+  collapse: <path d="M7.5 3.5v4h-4M11.5 3.5v4h4M7.5 15.5v-4h-4M11.5 15.5v-4h4" />,
+  save: (
+    <>
+      <path d="M3.5 3.5h9.5l2.5 2.5v9.5h-12z" />
+      <path d="M6 3.5v4h6v-4M6 15.5v-5h7v5" />
+    </>
+  ),
+  properties: (
+    <>
+      <path d="M3.5 6h12M3.5 13h12" />
+      <circle cx="7" cy="6" r="1.8" />
+      <circle cx="12" cy="13" r="1.8" />
+    </>
+  ),
+  export: (
+    <>
+      <path d="M9.5 11.5V3M6 6.5l3.5-3.5L13 6.5" />
+      <path d="M3.5 11.5v4h12v-4" />
+    </>
+  ),
+  share: (
+    <>
+      <path d="M8 4H3.5v11.5H15V11" />
+      <path d="M10 3.5h5.5V9M15.5 3.5L8.5 10.5" />
+    </>
+  ),
+  snapshots: (
+    <>
+      <rect x="6" y="3.5" width="9.5" height="9.5" rx="1" />
+      <path d="M3.5 6.5v9h9" />
+    </>
+  ),
+  help: (
+    <>
+      <circle cx="9.5" cy="9.5" r="6.5" />
+      <path d="M7.5 7.5a2 2 0 1 1 3 1.7c-.7.4-1 .8-1 1.6M9.5 13v.2" />
+    </>
+  ),
+  keyboard: (
+    <>
+      <rect x="2.5" y="5" width="14" height="9" rx="1.5" />
+      <path d="M5 8h.1M7.5 8h.1M10 8h.1M12.5 8h.1M5.5 11h8" />
     </>
   ),
   edit: (
@@ -150,9 +206,9 @@ export function IconButton({
 }
 
 /** Même bouton, pour une navigation (le crayon qui ouvre une fiche). */
-export function IconLink({ icon, label, plain, className, to }: Props & { to: string }) {
+export function IconLink({ icon, label, plain, className, to, tooltip }: Props & { to: string; tooltip?: string }) {
   return (
-    <Link to={to} className={classes(icon, plain, className)} aria-label={label} title={label}>
+    <Link to={to} className={classes(icon, plain, className)} aria-label={label} title={tooltip ?? label}>
       <Icon name={icon} />
     </Link>
   )

@@ -35,6 +35,7 @@ import {
 import { SequenceToolbox } from './SequenceToolbox'
 import { SequenceAutonumber } from './SequenceAutonumber'
 import { DiagramExportDialog } from './DiagramExport'
+import { DiagramPropertiesDialog, useDiagramDescription } from './DiagramProperties'
 import { ExposeButton } from '../snapshots/ExposeButton'
 import { cartoSequenceContentQuery, sequenceOpening, sequenceServerReferences } from './diagramQueries'
 import { useEditorContent, useEditorDirty } from './editorContent'
@@ -80,7 +81,8 @@ const EDITOR_ID = 'carto-sequence'
 // `origine` : le diagramme de raw d'une séquence importée depuis raw (ticket 4ddec033).
 // `diagram` (les objets liés, ticket d5c307a2) n'en est pas : il part avec l'annexe.
 // `cliches` : les pointeurs des clichés exposés (ticket f67dbc4b), écrits par les clichés seuls.
-const SERVER_KEYS = ['nom', 'detaille', 'origine', 'cliches']
+// `description` (ticket 000d3a27) : envoyée à part, seulement quand elle a été changée ici.
+const SERVER_KEYS = ['nom', 'description', 'detaille', 'origine', 'cliches']
 
 /** La vue d'un diagramme collecté dans l'explorateur raw (page Sources, onglet raw). */
 function rawDiagramHref(origin: CartoSequenceOrigin): string {
@@ -134,6 +136,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   const applyRef = useRef<((id: string, patch: SequencePatch) => void) | null>(null)
   const [attaching, setAttaching] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [editingProperties, setEditingProperties] = useState(false)
   const { dirty, touch, mark, settle, reset } = useEditorDirty()
   const [view, setView] = useState<SequenceView>('diagram')
   const [selection, setSelection] = useState<SequenceItem[]>([])
@@ -148,6 +151,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   })
   const data = sequence.data
   const detail = data?.detail_of ?? null
+  const description = useDiagramDescription(data?.description)
   // L'éditeur s'ouvre pour tous ; il ne modifie que pour qui a le droit d'écrire. Le droit
   // n'est connu qu'avec la session et les droits par genre : sans les attendre, l'éditeur
   // serait monté en lecture seule, puis recréé.
@@ -193,14 +197,16 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     // Avant de lire le diagramme : ce qui est modifié ensuite n'est pas dans l'envoi, et
     // l'écran reste « modifié » au retour (ticket 8ec42b4f).
     onMutate: () => mark(),
-    mutationFn: () => {
+    mutationFn: async () => {
       if (!element.current) throw new Error('éditeur absent')
       const source = element.current.getSource()
       const extend: Record<string, unknown> = { ...source.extend }
       for (const kept of SERVER_KEYS) delete extend[kept]
-      return api.saveCartoSequence(spaceId, branchId, sequenceKey, { mermaid: source.mermaid, extend })
+      const sentDescription = description.pending
+      await api.saveCartoSequence(spaceId, branchId, sequenceKey, { mermaid: source.mermaid, extend, description: sentDescription })
+      return sentDescription
     },
-    onSuccess: async (_saved, _variables, sentAt) => {
+    onSuccess: async (sentDescription, _variables, sentAt) => {
       settle(sentAt)
       // Le contenu est relu sans recharger l'éditeur, qui garde le modèle enregistré
       // (`content.saved`, ticket 8e1b1bc0) : laissé à sa valeur d'avant, le cache faisait
@@ -212,9 +218,10 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
           queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       ])
+      description.sent(sentDescription)
     },
   })
-  const name = data?.name ?? sequenceKey
+  const name =data?.name ?? sequenceKey
   const release = useUnsaved(EDITOR_ID, { label: name, dirty: editing && dirty, saveable: true }, () => save.mutateAsync())
   useSaveShortcut(() => EDITOR_ID)
   const remove = useMutation({
@@ -395,6 +402,11 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
         <div className="page-actions">
           {editing && dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <WikiHelp topic="cartoSequences" />
+          {data ? (
+            <button type="button" className="btn" onClick={() => setEditingProperties(true)}>
+              {t('cartoModelProperties')}
+            </button>
+          ) : null}
           {/* Export (ticket d4cf683f) : ce qui est enregistré, pas les modifications en cours. */}
           {data ? (
             <button
@@ -603,6 +615,19 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
           sequence={data}
           choices={choices}
           onClose={() => setAttaching(false)}
+        />
+      ) : null}
+      {editingProperties ? (
+        <DiagramPropertiesDialog
+          title={t('cartoSequencePropertiesTitle')}
+          description={description.value}
+          readOnly={!editing}
+          onApply={(value) => {
+            description.apply(value)
+            touch()
+            setEditingProperties(false)
+          }}
+          onClose={() => setEditingProperties(false)}
         />
       ) : null}
       {exporting ? (

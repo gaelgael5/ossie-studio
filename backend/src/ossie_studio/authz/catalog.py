@@ -99,6 +99,10 @@ CATALOG: tuple[Domain, ...] = (
     # ticket b4ebfb45) : ouvrir un agent IA sur l'application est une décision
     # d'administration, distincte des autres paramètres.
     Domain("companions", ("companions:read", "companions:write")),
+    # Sauvegarde de l'instance (epic 83f763af, ticket 4bd30611) : l'archive contient tous
+    # les comptes et les secrets chiffrés. Aucun profil ne la reçoit d'office, sauf
+    # l'administrateur, qui tient toutes les capacités.
+    Domain("backup", ("backup:admin",)),
 )
 
 ALL_CAPABILITIES: frozenset[str] = frozenset(

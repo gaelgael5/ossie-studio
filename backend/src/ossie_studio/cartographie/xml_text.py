@@ -192,3 +192,61 @@ def with_reference(
         return text
     body = f"<{prefix}extensionElements>{reference}</{prefix}extensionElements>"
     return text[:after] + body + text[after:]
+
+
+def escape_text(value: str) -> str:
+    """Un texte d'élément XML."""
+    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _first_child(text: str, position: int, child: str) -> tuple[int, int] | None:
+    """Le premier enfant direct `child` (début, fin) de l'élément ouvert juste avant
+    `position`, s'il vient avant tout autre enfant (commentaires et blancs sautés)."""
+    blanked = _COMMENT.sub(lambda m: " " * len(m.group(0)), text[position:])
+    offset = len(blanked) - len(blanked.lstrip())
+    found = re.match(
+        rf"<(?:(?P<prefix>[A-Za-z_][\w.-]*):)?{re.escape(child)}(?=[\s/>])", blanked[offset:]
+    )
+    if found is None:
+        return None
+    start = position + offset
+    tag_end = _TAG_END.match(text, start)
+    if tag_end is None:
+        return None
+    if text[tag_end.end() - 2] == "/":  # enfant vide, écrit en une balise
+        return start, tag_end.end()
+    prefix = f"{found.group('prefix')}:" if found.group("prefix") else ""
+    close = re.compile(rf"</{re.escape(prefix + child)}\s*>").search(text, tag_end.end())
+    return (start, close.end()) if close else None
+
+
+def with_first_text_child(text: str, element: str, child: str, value: str, missing: str) -> str:
+    """Le même texte, le premier enfant `child` du premier `element` porté à `value` :
+    remplacé, ajouté en tête de l'élément, ou retiré si `value` est vide. En tête, parce
+    que `documentation` (BPMN) et `description` (DMN) précèdent tout autre enfant dans
+    leur schéma. L'enfant ajouté reprend le blanc qui suit la balise ouvrante et le
+    retrait l'emporte avec lui : ajouter puis retirer rend le fichier à l'octet près."""
+    tag = start_tag(text, element)
+    if tag is None:
+        raise CartographieError(missing)
+    prefix = f"{tag.group('prefix')}:" if tag.group("prefix") else ""
+    opening = tag.group(0)
+    body = f"<{prefix}{child}>{escape_text(value)}</{prefix}{child}>" if value else ""
+    if opening.endswith("/>"):  # élément vide, écrit en une balise
+        if not value:
+            return text
+        closed = opening[:-2].rstrip() + ">" + body + f"</{prefix}{element}>"
+        return text[: tag.start()] + closed + text[tag.end() :]
+    found = _first_child(text, tag.end(), child)
+    if found is not None:
+        start, end = found
+        if value:
+            return text[:start] + body + text[end:]
+        before = text[tag.end() : start]
+        blank = len(before) - len(before.rstrip())
+        return text[: start - blank] + text[end:]
+    if not value:
+        return text
+    after = text[tag.end() :]
+    indent = after[: len(after) - len(after.lstrip())]
+    return text[: tag.end()] + indent + body + text[tag.end() :]

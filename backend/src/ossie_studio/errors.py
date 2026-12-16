@@ -478,6 +478,8 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_model_relation_refused",
     "carto_model_object_refused",
     "worktree_busy",
+    # Une sauvegarde de l'instance tourne déjà (ticket 4bd30611).
+    "backup_in_progress",
     "worktree_quota_open",
     "worktree_quota_disk",
     "worktree_push_refused",

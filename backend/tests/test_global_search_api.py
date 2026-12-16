@@ -360,7 +360,7 @@ def test_l_index_retient_les_definitions() -> None:
         "casse",
         {"readable": False},
     )
-    assert INDEXER_VERSION >= 34
+    assert INDEXER_VERSION >= 35
 
 
 async def test_trouve_les_definitions_par_leurs_noms(space: ApiSpace) -> None:

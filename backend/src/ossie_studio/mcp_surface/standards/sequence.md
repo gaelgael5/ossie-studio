@@ -20,6 +20,9 @@ Content — an object with two fields:
 - `extend`: the **annex** (or `null` to keep the current one): what Mermaid cannot carry.
   - `version: 1`;
   - `nom`: the name of the diagram;
+  - `description`: the description of the whole diagram, plain text (shown on the sequence
+    screen and on the card of the objects it details or cites); keep it when rewriting the
+    annex, leave it out only to remove it;
   - `detaille`: the **detailed object**, `<type>/<KEY>`, whose type declares
     `x-details: sequence` (or `sequence` in its list; an Interaction: `BusinessInteraction` or
     `ApplicationInteraction`); optional, a diagram may stay unattached;

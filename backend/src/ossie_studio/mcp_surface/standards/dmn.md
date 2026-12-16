@@ -27,6 +27,9 @@ Content — the DMN XML, **as text**:
     representation is a `knowledgeSource`, any other object an `inputData`.
   Decision services and text annotations stay inside the file: no attachment. Every referenced
   key must exist in the map.
+- **Description** of the decision: the standard `description`, first child of `definitions`
+  (plain text, shown on the decision screen and on the card of the object it details). Keep it
+  when rewriting the file; leave it out only to remove it.
 - Refusals name the element in cause: `decision_not_dmn`, `decision_unreadable`,
   `decision_no_diagram`, `decision_reference_unknown`, `decision_detail_not_dmn`,
   `decision_input_data_not_allowed`, `decision_knowledge_source_not_allowed`,

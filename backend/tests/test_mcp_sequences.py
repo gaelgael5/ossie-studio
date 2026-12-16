@@ -309,3 +309,24 @@ async def test_une_reference_cassee_signalee_une_fois_avant_publication(
         f"{seq_space.base}/draft/validation/state", params={"filter": "all", "q": "cassée"}
     )
     assert [f["path"] for f in searched.json()["files"]] == [annex]
+
+
+async def test_modifiee_par_jsonpath_la_sequence_garde_sa_description(
+    app: FastAPI, seq_space: ApiSpace
+) -> None:
+    """Ticket 000d3a27, critère 6 : la description d'une séquence (clé `description` de
+    l'annexe, à côté du nom) survit à une modification de l'annexe, et l'écran la relit."""
+    extend = {**EXTEND, "description": "Commande passée en ligne"}
+    error, body = await _write(
+        app, seq_space, [_entry("SEQ-COMMANDE", {"mermaid": MERMAID, "extend": extend})]
+    )
+    assert not error, body
+    error, patched = await _patch(
+        app, seq_space, "sequence", {"key": "SEQ-COMMANDE"}, body["documents"][0]["version"],
+        [{"op": "add", "path": "$.extend.items['m-7f3a']", "value": {"reference": FLOW}}],
+    )  # fmt: skip
+    assert not error, patched
+    annex = await _draft(app, seq_space, "cartographie/sequences/seq-commande.extend.yaml")
+    assert annex is not None and b"description: Commande pass" in annex
+    screen = await seq_space.client.get(f"{seq_space.base}/cartographie/sequences/SEQ-COMMANDE")
+    assert screen.json()["description"] == "Commande passée en ligne"

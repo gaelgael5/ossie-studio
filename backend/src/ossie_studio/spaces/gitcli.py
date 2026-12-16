@@ -8,6 +8,8 @@ import signal
 from collections.abc import Set as AbstractSet
 from pathlib import Path
 
+from ossie_studio.backup.gate import git_gate
+
 # Le jeton n'est remis à git que par l'environnement de son propre processus
 # (credential helper), jamais dans l'URL, un argument ou un fichier.
 ASKPASS = (
@@ -63,6 +65,16 @@ async def run_git(
     Paramètre plutôt que délai par défaut (ticket 3abe7ca7) : les copies de travail des
     espaces partagent cette fonction et gardent leur comportement ; seuls les appels qui
     dépendent d'une forge tierce (descente des sources) bornent leur durée."""
+    # Sauvegarde de l'instance (ticket 4bd30611, pièges 5 et 6) : pendant la copie des
+    # volumes, une commande sous un dossier sauvegardé attend ici, et la copie attend la
+    # fin de celles qui tournent (`backup/gate.py`).
+    async with git_gate().command(cwd):
+        return await _run_git(args, cwd, env, time_limit)
+
+
+async def _run_git(
+    args: list[str], cwd: Path, env: dict[str, str], time_limit: float | None
+) -> tuple[int, str, str]:
     proc = await asyncio.create_subprocess_exec(
         "git",
         # Protocole v0 : la négociation v2 échoue sur le transport local ; v0
