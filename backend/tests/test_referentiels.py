@@ -20,7 +20,13 @@ from ossie_studio.drafts.validation import run_rules
 from ossie_studio.imports.declaration import ImportDeclaration
 from ossie_studio.referentiels.errors import Problem, ReferentielError
 from ossie_studio.referentiels.indexed import file_facts as referentiel_file_facts
-from ossie_studio.referentiels.model import SEPARATOR, check_model, dump_model, load_model
+from ossie_studio.referentiels.model import (
+    SEPARATOR,
+    check_model,
+    check_model_to_write,
+    dump_model,
+    load_model,
+)
 from ossie_studio.referentiels.repo import (
     MODEL_FILE,
     delete_referentiel,
@@ -238,9 +244,7 @@ def test_types_et_structure_du_modele() -> None:
 
 def test_reference_vers_une_definition_dit_quoi() -> None:
     """Ticket c7407566 : une liste d'éléments `$ref` (écrite par l'éditeur visuel) a son
-    propre code, avec la référence en détail, pour que le message dise quoi corriger.
-    Les définitions elles-mêmes (`$defs`) sont hors de la liste blanche de la racine
-    (faille H5) : signalées à part."""
+    propre code, avec la référence en détail, pour que le message dise quoi corriger."""
     model = copy.deepcopy(MODEL)
     model["$defs"] = {"Contrat": {"type": "object", "properties": {"n": {"type": "string"}}}}
     model["properties"]["contrats"] = {"type": "array", "items": {"$ref": "#/$defs/Contrat"}}
@@ -248,8 +252,10 @@ def test_reference_vers_une_definition_dit_quoi() -> None:
     assert check_model(model) == [
         Problem("contrats[]", "property_ref_unsupported", "#/$defs/Contrat"),
         Problem("vide", "property_type_unsupported", ""),
-        Problem("", "property_keyword_unsupported", "$defs"),
     ]
+    # Les définitions elles-mêmes (`$defs`) sont hors de la liste blanche de la racine
+    # (faille H5) : refusées à l'enregistrement du modèle, à part.
+    assert check_model_to_write(model)[2:] == [Problem("", "property_keyword_unsupported", "$defs")]
 
 
 # --- Critère 5 : mêmes octets ---------------------------------------------------------------------

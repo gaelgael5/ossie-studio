@@ -24,6 +24,7 @@ from ossie_studio.api.referentiels import (
 from ossie_studio.imports.target import ImportTarget
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.import_target import JOURNAL_TYPE, ReferentielImportTarget
+from ossie_studio.referentiels.model import model_keyword_problems
 from ossie_studio.referentiels.repo import (
     imports_dir,
     read_referentiel,
@@ -75,6 +76,11 @@ def _add_property(root: Path, name: str, prop: str, kind: str) -> None:
         raise ReferentielError("model_property_exists", 409, property=prop)
     props[prop] = {"type": kind}
     model["properties"] = props
+    # Le modèle est réécrit : ses mots-clés se contrôlent comme à son enregistrement (faille
+    # H5), sa forme dans `write_referentiel`.
+    problems = model_keyword_problems(model)
+    if problems:
+        raise ReferentielError("model_invalid", problems=problems)
     write_referentiel(root, name, model, ref.values, create=False)
 
 

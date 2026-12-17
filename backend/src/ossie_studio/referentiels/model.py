@@ -7,11 +7,18 @@ Types de propriété acceptés, à toute profondeur : chaîne (éventuellement
 ferait si l'objet avait un tableau d'objets ? ».
 
 **Mots-clés admis** (faille H5) : ceux de la liste blanche de chaque type
-(`schema_guard.PROPERTY_KEYWORDS` : annotations, `enum`, `format`, longueurs, `pattern`
-qu'évalue RE2, bornes, `items`, `properties`, `required`, `additionalProperties` booléen)
-et les extensions `x-…` ; le reste est refusé. Un `$ref` l'est toujours : ni l'écran ni le
-serveur ne gèrent les références, et une référence vers une adresse ou un fichier ferait
-sortir le serveur.
+(`schema_guard.PROPERTY_KEYWORDS` : annotations, `const`, `enum`, `format`, longueurs,
+`pattern` qu'évalue RE2, bornes, `items`, `properties`, `required`, `additionalProperties`
+booléen) et les extensions `x-…`, chacun avec une valeur que suit le méta-schéma 2020-12 ;
+le reste est refusé. Un `$ref` l'est toujours : ni l'écran ni le serveur ne gèrent les
+références, et une référence vers une adresse ou un fichier ferait sortir le serveur.
+
+Deux sortes de problèmes, donc : ceux de **forme** (`check_model`), sans lesquels le
+modèle ne se lit pas (type, clé, label…), qui bloquent toute écriture du référentiel et sa
+publication ; ceux des **mots-clés** (`model_keyword_problems`), sans effet à la validation
+(`schema_guard` les écarte), qui ne bloquent que l'écriture du modèle lui-même
+(`check_model_to_write`) : un modèle enregistré avant la règle laisse écrire ses valeurs,
+et la publication les signale sans bloquer.
 
 La clé (`x-key`) est une liste ordonnée d'une ou plusieurs propriétés de premier
 niveau (clé composée possible), **simples** et **obligatoires**.
@@ -52,9 +59,11 @@ import yaml
 from ossie_studio.parsers.conventions import SchemaReadError, check_json_types, load_schema
 from ossie_studio.referentiels.errors import Problem, ReferentielError
 from ossie_studio.schema_guard import (
+    ITEMS,
     MODEL_KEYWORDS,
     PROPERTY_KEYWORDS,
     compiled_pattern,
+    invalid_keywords,
     is_local_ref,
     keywords_of,
     unsupported_keywords,
@@ -64,8 +73,8 @@ from ossie_studio.slugs import is_valid_slug
 KEY_KEYWORD = "x-key"
 LABEL_KEYWORD = "x-label"
 CONSTRAINT_KEYWORD = "x-referentiel"
-# Segment du chemin d'un champ qui désigne les éléments d'un tableau (« Subscriptions[] »).
-ITEMS = "[]"
+# `ITEMS` (de `schema_guard`) : le segment du chemin d'un champ qui désigne les éléments
+# d'un tableau (« Subscriptions[] »).
 TAGS_KEYWORD = "x-tags"
 INTERNAL_KEYWORD = "x-interne"
 MAX_TAG_LENGTH = 40
@@ -113,14 +122,15 @@ def _check_property(schema: Any, path: str) -> list[Problem]:
             # prise en charge des références reste à décider.
             return [_ref_problem(schema["$ref"], path)]
         return [Problem(path, "property_type_unsupported", "" if kind is None else str(kind))]
-    return _check_kind(schema, kind, path) + _keyword_problems(schema, path)
+    return _check_kind(schema, kind, path)
 
 
 def _check_kind(schema: dict[str, Any], kind: str, path: str) -> list[Problem]:
     if kind == "string":
         problems: list[Problem] = []
         fmt = schema.get("format")
-        if fmt is not None and fmt not in STRING_FORMATS:
+        # Un format qui n'est pas un texte (`format: [date]`) est refusé, sans erreur 500.
+        if fmt is not None and (not isinstance(fmt, str) or fmt not in STRING_FORMATS):
             problems.append(Problem(path, "property_format_unsupported", str(fmt)))
         if "enum" in schema:
             enum = schema["enum"]
@@ -166,10 +176,52 @@ def _keyword_problems(
     return problems
 
 
+def _whitelist_problems(
+    schema: Any, path: str, allowed: frozenset[str] | None = None
+) -> list[Problem]:
+    """`_keyword_problems` à toute profondeur, le schéma avant ses propriétés. Un schéma
+    sans type pris en charge est laissé à `check_property`, qui le refuse."""
+    if not isinstance(schema, dict):
+        return []
+    kind = schema.get("type")
+    if allowed is None and (not isinstance(kind, str) or kind not in PROPERTY_KEYWORDS):
+        return []
+    problems = _keyword_problems(schema, path, allowed)
+    if kind == "object" and isinstance(schema.get("properties"), dict):
+        for name, sub in schema["properties"].items():
+            problems.extend(_whitelist_problems(sub, _join(path, str(name))))
+    elif kind == "array" and isinstance(schema.get("items"), dict):
+        problems.extend(_whitelist_problems(schema["items"], f"{path}{ITEMS}"))
+    return problems
+
+
+def _meta_problems(schema: Any, path: str) -> list[Problem]:
+    """Les mots-clés admis dont la valeur ne suit pas le méta-schéma 2020-12
+    (`minimum: "5"`, `multipleOf: 0`…), nommés à leur place."""
+    problems = []
+    for field, keyword in invalid_keywords(schema):
+        where = path
+        for part in field:
+            where = where + ITEMS if part == ITEMS else _join(where, part)
+        problems.append(Problem(where, "property_keyword_invalid", keyword))
+    return problems
+
+
 def check_property(schema: Any, path: str) -> list[Problem]:
-    """Les problèmes d'une propriété (types, formats et mots-clés acceptés par un modèle de
+    """Les problèmes de forme d'une propriété (types et formats acceptés par un modèle de
     référentiel) ; sert aussi aux types de la cartographie et au modèle des définitions."""
     return _check_property(schema, path)
+
+
+def property_keyword_problems(schema: Any, path: str) -> list[Problem]:
+    """Les problèmes des mots-clés d'une propriété, à toute profondeur (faille H5) : hors
+    de la liste blanche, `$ref`, motif hors RE2, valeur hors du méta-schéma. Sans effet à la
+    validation, ils ne bloquent que l'écriture du modèle. La valeur des mots-clés ne se juge
+    que sur une propriété bien formée : sinon, le problème de forme le dit déjà."""
+    problems = _whitelist_problems(schema, path)
+    if not _check_property(schema, path):
+        problems.extend(_meta_problems(schema, path))
+    return problems
 
 
 def _check_object(schema: dict[str, Any], path: str) -> list[Problem]:
@@ -202,12 +254,11 @@ def _check_tags(tags: Any) -> list[Problem]:
 
 
 def check_model(model: Any) -> list[Problem]:
-    """Les problèmes du modèle (liste vide : modèle valide)."""
+    """Les problèmes de forme du modèle (liste vide : modèle lisible, ses valeurs peuvent
+    s'écrire). L'écriture du modèle lui-même passe par `check_model_to_write`."""
     if not isinstance(model, dict) or model.get("type") != "object":
         return [Problem("", "model_not_object")]
     problems = _check_object(model, "")
-    # La racine est elle-même un schéma, appliqué à chaque valeur (faille H5).
-    problems.extend(_keyword_problems(model, "", MODEL_KEYWORDS))
     problems.extend(_check_constraints(model))
     raw_properties = model.get("properties")
     properties: dict[str, Any] = raw_properties if isinstance(raw_properties, dict) else {}
@@ -236,6 +287,24 @@ def check_model(model: Any) -> list[Problem]:
         elif name not in required:
             problems.append(Problem(where, "key_property_optional"))
     return problems
+
+
+def model_keyword_problems(model: Any) -> list[Problem]:
+    """Les problèmes des mots-clés du modèle (faille H5), la racine comprise : elle est
+    elle-même un schéma, appliqué à chaque valeur. Signalés sans bloquer par la publication,
+    ils ne refusent que l'écriture du modèle."""
+    if not isinstance(model, dict) or model.get("type") != "object":
+        return []
+    problems = _whitelist_problems(model, "", MODEL_KEYWORDS)
+    if not _check_object(model, ""):
+        problems.extend(_meta_problems(model, ""))
+    return problems
+
+
+def check_model_to_write(model: Any) -> list[Problem]:
+    """Les problèmes d'un modèle qu'on enregistre (aperçu et enregistrement du modèle) :
+    sa forme, puis ses mots-clés."""
+    return check_model(model) + model_keyword_problems(model)
 
 
 def _check_label(model: dict[str, Any], properties: dict[str, Any]) -> list[Problem]:
@@ -319,7 +388,9 @@ def _check_constraints(model: dict[str, Any]) -> list[Problem]:
 
 
 def validate_model(model: Any) -> dict[str, Any]:
-    """Le modèle s'il est valide ; sinon ReferentielError « model_invalid »."""
+    """Le modèle s'il est bien formé ; sinon ReferentielError « model_invalid ». Sert à
+    chaque écriture du référentiel, valeurs seules comprises : ses mots-clés, eux, se
+    contrôlent avant l'écriture du modèle (`constraints.validate_model_targets`)."""
     problems = check_model(model)
     if problems:
         raise ReferentielError("model_invalid", problems=problems)

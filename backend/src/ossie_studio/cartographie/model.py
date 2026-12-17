@@ -41,7 +41,7 @@ from typing import Any
 from ossie_studio.cartographie.catalog import ArchimateType, Catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
-from ossie_studio.referentiels.model import check_property, dump_model
+from ossie_studio.referentiels.model import check_property, dump_model, property_keyword_problems
 from ossie_studio.schema_extend import property_renames as schema_property_renames
 from ossie_studio.schema_guard import guarded_validator
 from ossie_studio.slugs import is_valid_slug
@@ -523,6 +523,19 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
     problems.extend(as_object_problems(ctype, base))
     problems.extend(source_owner_problems(ctype))
     return problems
+
+
+def type_keyword_problems(ctype: CartoType) -> list[Problem]:
+    """Les problèmes des mots-clés des propriétés ajoutées (faille H5 : hors liste blanche,
+    `$ref`, motif hors RE2, valeur hors du méta-schéma). Sans effet à la validation des
+    objets, ils ne refusent que l'écriture du type ; la publication les signale sans
+    bloquer. `check_type` n'en dit rien : la lecture de l'espace ne s'en soucie pas."""
+    where = type_path(ctype.slug)
+    return [
+        Problem(where, p.code, p.detail, field=p.path)
+        for name, schema in ctype.properties.items()
+        for p in property_keyword_problems(schema, str(name))
+    ]
 
 
 # Relation Flux → contrats (ticket 38b57b11, epic « Contrats ») : une liste de

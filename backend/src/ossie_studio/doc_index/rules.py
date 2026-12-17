@@ -43,6 +43,7 @@ from ossie_studio.cartographie.decision import list_decisions, read_decision
 from ossie_studio.cartographie.diagram import CLEANED_ON_OPEN, list_diagrams, read_diagram
 from ossie_studio.cartographie.diagram import WARNINGS as DIAGRAM_WARNINGS
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.model import type_keyword_problems
 from ossie_studio.cartographie.process import list_processes, read_process
 from ossie_studio.cartographie.sequence import list_sequences, read_sequence
 from ossie_studio.cartographie.space import read_cartographie
@@ -64,7 +65,7 @@ from ossie_studio.referentiels.constraint_publication import (
 )
 from ossie_studio.referentiels.constraints import TargetIndex
 from ossie_studio.referentiels.errors import ReferentielError
-from ossie_studio.referentiels.model import check_model
+from ossie_studio.referentiels.model import check_model, model_keyword_problems
 from ossie_studio.referentiels.repo import (
     Referentiel,
     list_referentiels,
@@ -259,7 +260,10 @@ class CartoRule:
 
     def check(self, view: Path) -> list[Finding]:
         space = read_cartographie(view)
-        problems = list(space.problems)
+        # Faille H5 : les mots-clés refusés depuis, sans effet à la validation des objets,
+        # ne refusent que la réécriture du type ; signalés ici sans bloquer.
+        keywords = {p for ctype in space.types.values() for p in type_keyword_problems(ctype)}
+        problems = list(space.problems) + sorted(keywords)
         for slug in list_diagrams(view):
             try:
                 problems += read_diagram(view, slug, space=space).problems
@@ -288,7 +292,11 @@ class CartoRule:
             if p.code in _CARTO_SKIPPED or (p.path, p.code, p.detail, p.field) in seen:
                 continue
             seen.add((p.path, p.code, p.detail, p.field))
-            warning = p.code in _ALL_CARTO_WARNINGS or p.code.startswith(_CARTO_WARNING_PREFIXES)
+            warning = (
+                p.code in _ALL_CARTO_WARNINGS
+                or p.code.startswith(_CARTO_WARNING_PREFIXES)
+                or p in keywords
+            )
             args = {k: v for k, v in (("detail", p.detail), ("field", p.field)) if v}
             out.append(
                 Finding(WARNING if warning else ERROR, p.path, self.name, p.code, args,
@@ -340,6 +348,13 @@ class ReferentielRule:
                                _digest(view / model_rel)))  # fmt: skip
         if model_problems:
             return out
+        # Faille H5 : un mot-clé refusé depuis (hors liste, `$ref`, motif hors RE2, valeur
+        # hors du méta-schéma) est sans effet à la validation, et le modèle se lit ; seule
+        # sa réécriture le refuse. Signalé ici sans bloquer la publication du brouillon.
+        for p in model_keyword_problems(ref.model):
+            out.append(Finding(WARNING, model_rel, self.name, p.code,
+                               {"where": p.path, "detail": p.detail},
+                               _digest(view / model_rel)))  # fmt: skip
         # Critère 5 du ticket 6ee89aff : un modèle venu de Git qui vise un référentiel
         # absent ou à clé composée, signalé à l'écran (ticket f3363062), bloque ici.
         for code, args in model_publication_problems(ref.name, ref.model, index):

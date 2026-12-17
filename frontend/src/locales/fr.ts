@@ -5932,8 +5932,9 @@ export const fr = {
     cartoProblem_model_unreadable: 'modèle illisible',
     cartoProblem_property_ref_unsupported: 'référence vers une définition ({{detail}}) non prise en charge : décrire l’objet directement',
     cartoProblem_property_ref_external: 'référence externe ({{detail}}) refusée : un type ne va jamais chercher un schéma ailleurs ; décrire la propriété directement',
-    cartoProblem_property_keyword_unsupported: 'mot-clé « {{detail}} » non pris en charge : seuls les réglages de l’éditeur et les extensions x-… sont admis',
+    cartoProblem_property_keyword_unsupported: 'mot-clé « {{detail}} » non pris en charge : seuls les réglages de l’éditeur, les annotations (examples, $comment, deprecated, readOnly, writeOnly), une valeur fixe (const) et les extensions x-… sont admis',
     cartoProblem_property_pattern_invalid: 'motif « {{detail}} » refusé : le moteur RE2 ne sait pas l’évaluer (référence arrière, lookahead, lookbehind)',
+    cartoProblem_property_keyword_invalid: 'valeur du mot-clé « {{detail}} » mal formée : elle ne suit pas JSON Schema 2020-12 (par exemple une borne écrite en texte, ou un multiple de zéro)',
     cartoProblem_model_invalid: 'modèle non conforme à son format ({{detail}})',
     cartoProblem_rules_unreadable: 'fichier de règles illisible',
     cartoProblem_rules_invalid: 'fichier de règles non conforme à son format ({{detail}})',
@@ -6103,10 +6104,12 @@ export const fr = {
     refModelProblem_property_type_missing: 'aucun type : choisissez texte, entier, nombre, booléen, objet ou liste',
     refModelProblem_property_ref_unsupported: 'les références ({{detail}}) et les définitions ne sont pas prises en charge dans un référentiel : décrivez l’objet directement à cet endroit (type Objet, avec ses champs)',
     // Faille H5 : une référence vers une adresse ou un fichier, un mot-clé hors de la liste
-    // blanche, un motif que RE2 n’évalue pas en temps linéaire.
+    // blanche, un motif que RE2 n’évalue pas en temps linéaire, la valeur mal formée d’un
+    // mot-clé admis.
     refModelProblem_property_ref_external: 'référence externe ({{detail}}) refusée : un modèle ne va jamais chercher un schéma à une adresse ou dans un fichier ; décrivez le champ directement à cet endroit',
-    refModelProblem_property_keyword_unsupported: 'mot-clé « {{detail}} » non pris en charge : seuls les réglages de l’éditeur (titre, description, valeur par défaut, valeurs permises, format, longueurs, motif, bornes, éléments d’une liste, champs d’un objet) et les extensions x-… sont admis',
+    refModelProblem_property_keyword_unsupported: 'mot-clé « {{detail}} » non pris en charge : seuls les réglages de l’éditeur (titre, description, valeur par défaut, valeurs permises, format, longueurs, motif, bornes, éléments d’une liste, champs d’un objet), les annotations (examples, $comment, deprecated, readOnly, writeOnly), une valeur fixe (const) et les extensions x-… sont admis',
     refModelProblem_property_pattern_invalid: 'motif « {{detail}} » refusé : ce doit être un texte que le moteur RE2 sait évaluer (ni référence arrière, ni lookahead, ni lookbehind)',
+    refModelProblem_property_keyword_invalid: 'valeur du mot-clé « {{detail}} » mal formée : elle ne suit pas JSON Schema 2020-12 (par exemple une borne écrite en texte, ou un multiple de zéro)',
     refModelProblem_required_invalid: 'liste des champs obligatoires mal écrite',
     refModelProblem_required_unknown: 'déclaré obligatoire mais absent des propriétés',
     refModelProblem_tags_invalid: 'tags invalides : chacun non vide, sans espace autour, 40 caractères au plus',
