@@ -24,10 +24,12 @@ from ossie_studio.contrats.format import (
     expose_version,
     exposures,
     read_contract,
+    remove_version,
     save_contract,
     suggest_exposed_name,
 )
 from ossie_studio.contrats.raw import RawContracts
+from ossie_studio.contrats.views import add_view
 from tests.raw_helpers import raw_copies, source_manifest, store_source_raw
 from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space
 from tests.test_contracts_graphql_wsdl import _WSDL11
@@ -74,6 +76,19 @@ def test_exposer_une_version_rien_n_est_copie(tmp_path: Path) -> None:
         "CTR-COMMANDES",
         "v2",
     )
+
+
+def test_une_version_exposee_avec_une_vue_se_designe_par_sa_reference(tmp_path: Path) -> None:
+    """Bug du 17/12/2026 : « Ne plus exposer » renvoie l'élément de l'exposition au retrait
+    de la version ; le libellé « v1 (interne) » n'y était pas trouvé."""
+    root, raw = _root(tmp_path)
+    add_view(root, "openapi", "Interne")
+    contract = Contract("CTR-COMMANDES", "API Commandes", "openapi", domain="ventes")
+    assert save_contract(root, contract, create=True) == []
+    expose_version(root, raw, contract, "v1", "depot", "api/v2/openapi.yaml", "interne")
+    [found] = exposures(root, "depot")
+    assert found.item == "v1@interne"
+    assert remove_version(root, "CTR-COMMANDES", found.item).versions == ()
 
 
 def test_version_proposee_deja_prise_la_suivante(tmp_path: Path) -> None:

@@ -139,59 +139,64 @@ export function ContractExplorer({ spaceId, branchId }: { spaceId: string; branc
           {shown.length === 0 ? (
             <p className="empty-note">{t('contractExplorerNoMatch')}</p>
           ) : (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>{t('contractExplorerColSource')}</th>
-                  <th>{t('contractExplorerColName')}</th>
-                  <th>{t('contractExplorerColPath')}</th>
-                  <th>{t('contractExplorerOrigin')}</th>
-                  <th>{t('contratFormat')}</th>
-                  {showExposure ? <th>{t('contractExplorerExposed')}</th> : null}
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((c) => (
-                  <tr
-                    key={`${c.source}/${c.path}`}
-                    className="row-clickable"
-                    onClick={() => navigate(explorerHref(c.source, c.path, here))}
-                  >
-                    <td>
-                      <Link to={explorerHref(c.source)} onClick={(e) => e.stopPropagation()}>
-                        {c.source_label}
-                      </Link>
-                    </td>
-                    <td>{c.name}</td>
-                    <td>
-                      <span className="mono small">{c.exposure_path}</span>
-                      {c.origin === 'code' && c.origin_file ? (
-                        <div className="muted small mono">{c.origin_file}</div>
-                      ) : null}
-                    </td>
-                    <td>{t(`contractExplorerOrigin_${c.origin}`)}</td>
-                    <td>{t(`contratFormatLabel.${c.format}`)}</td>
-                    {showExposure ? (
-                      // Les clics du panneau (badge, actions, fenêtre d'exposition rendue
-                      // dans la cellule) n'ouvrent pas la ligne.
-                      <td onClick={(e) => e.stopPropagation()}>
-                        {(c.exposures ?? []).length === 0 ? (
-                          <span className="muted small">{t('contractExplorerExposed_no')}</span>
-                        ) : null}
-                        <ExposurePanel
-                          spaceId={spaceId}
-                          branchId={branchId}
-                          source={c.source}
-                          path={c.exposure_path}
-                          exposures={c.exposures ?? []}
-                          target={{ kind: 'version', format: c.format, title: c.name, file: collectedFile(c.path) }}
-                        />
-                      </td>
-                    ) : null}
+            // Un chemin de contrat est un seul mot très long : sans césure, il élargit le tableau
+            // au-delà de l'écran et toute la page défile de côté (Gael, 17/12/2026, sur un portable).
+            // Les chemins se coupent n'importe où ; ce qui reste trop large défile dans le cadre.
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>{t('contractExplorerColSource')}</th>
+                    <th>{t('contractExplorerColName')}</th>
+                    <th>{t('contractExplorerColPath')}</th>
+                    <th>{t('contractExplorerOrigin')}</th>
+                    <th>{t('contratFormat')}</th>
+                    {showExposure ? <th>{t('contractExplorerExposed')}</th> : null}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {shown.map((c) => (
+                    <tr
+                      key={`${c.source}/${c.path}`}
+                      className="row-clickable"
+                      onClick={() => navigate(explorerHref(c.source, c.path, here))}
+                    >
+                      <td>
+                        <Link to={explorerHref(c.source)} onClick={(e) => e.stopPropagation()}>
+                          {c.source_label}
+                        </Link>
+                      </td>
+                      <td>{c.name}</td>
+                      <td className="contract-explorer-path">
+                        <span className="mono small">{c.exposure_path}</span>
+                        {c.origin === 'code' && c.origin_file ? (
+                          <div className="muted small mono">{c.origin_file}</div>
+                        ) : null}
+                      </td>
+                      <td>{t(`contractExplorerOrigin_${c.origin}`)}</td>
+                      <td>{t(`contratFormatLabel.${c.format}`)}</td>
+                      {showExposure ? (
+                        // Les clics du panneau (badge, actions, fenêtre d'exposition rendue
+                        // dans la cellule) n'ouvrent pas la ligne.
+                        <td onClick={(e) => e.stopPropagation()}>
+                          {(c.exposures ?? []).length === 0 ? (
+                            <span className="muted small">{t('contractExplorerExposed_no')}</span>
+                          ) : null}
+                          <ExposurePanel
+                            spaceId={spaceId}
+                            branchId={branchId}
+                            source={c.source}
+                            path={c.exposure_path}
+                            exposures={c.exposures ?? []}
+                            target={{ kind: 'version', format: c.format, title: c.name, file: collectedFile(c.path) }}
+                          />
+                        </td>
+                      ) : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </>
       ) : null}

@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import { collectedFile } from '../pages/RawContractPage'
-import { ExposurePanel, exposeProposal } from './Exposure'
+import { ExposurePanel, exposeProposal, fileKey } from './Exposure'
 
 // Ticket d3b5a4d9 (Gael, 15/12/2026) : nom et clé proposés depuis le fichier collecté ; un
 // contrat du même format qui porte déjà ce nom est présélectionné, avec un message.
@@ -96,6 +96,23 @@ describe('Exposer : nom et clé proposés depuis le fichier (ticket d3b5a4d9)', 
     expect(propose('api/stocks-v2.contrat.full.openapi.yaml').name).toBe('CTR STOCKS')
     // Copie d'avant nommée du seul suffixe : le titre, la clé suit le nom.
     expect(propose('api/contrat.full.openapi.yaml')).toEqual({ name: 'Titre', key: '' })
+  })
+
+  // Gael, 17/12/2026 : des fichiers au long début commun proposaient tous la même clé, coupée
+  // à 64 caractères.
+  it('clé d’un nom de fichier trop long : son début et une empreinte, distincte et stable', () => {
+    const start = 'boutique-web-areas-catalogue-controllers-'
+    const first = fileKey(`${start}livresrecommandesapicontroller.code.openapi`)
+    const second = fileKey(`${start}livresrecommandesconfigurationapicontroller.code.openapi`)
+    expect(first).not.toBe(second)
+    expect(first).toBe(fileKey(`${start}livresrecommandesapicontroller.code.openapi`))
+    for (const key of [first, second]) {
+      expect(key.length).toBeLessThanOrEqual(64)
+      expect(key).toMatch(/^BOUTIQUE-WEB-AREAS-CATALOGUE-CONTROLLERS-[A-Z0-9-]+$/)
+      expect(key).not.toMatch(/--|-$/)
+    }
+    // Un nom court ne change pas.
+    expect(fileKey('CommandesController.code.openapi')).toBe('COMMANDESCONTROLLER-CODE-OPENAPI')
   })
 
   it('la fenêtre propose ce nom et cette clé ; la clé ne suit plus le nom', async () => {
