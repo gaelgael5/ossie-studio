@@ -235,6 +235,7 @@ function setup(
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  window.sessionStorage.clear()
 })
 
 function card(name: string): HTMLElement {
@@ -266,6 +267,20 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat (nom, clé, propriétaire)' }), 'commandes')
     expect(screen.getByRole('link', { name: 'API Commandes' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Service SOAP' })).not.toBeInTheDocument()
+  })
+
+  it('le filtre revient après la fiche, par le fil d’Ariane (17/12/2026)', async () => {
+    setup({ at: '/contrats/domaines/ventes' })
+    await screen.findByRole('link', { name: 'API Commandes' })
+    const box = () => screen.getByRole('searchbox', { name: 'Rechercher un contrat (nom, clé, propriétaire)' })
+    await userEvent.type(box(), 'soap')
+    await userEvent.click(screen.getByRole('button', { name: 'WSDL' }))
+    await userEvent.click(screen.getByRole('link', { name: 'Service SOAP' }))
+    await userEvent.click(await screen.findByRole('link', { name: 'ventes' }))
+    await screen.findByRole('link', { name: 'Service SOAP' })
+    expect(box()).toHaveValue('soap')
+    expect(screen.getByRole('button', { name: 'WSDL' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('link', { name: 'API Commandes' })).not.toBeInTheDocument()
   })
 
   it('recherche par propriétaire (17/12/2026)', async () => {
