@@ -1814,7 +1814,7 @@ export const en = {
     contratsTitle: 'Contracts',
     contratsIntro:
       'APIs and their versions: a file deposited here, or a contract found by the collection and exposed from the raw explorer. A deposited file produces nothing in raw.',
-    contratsSearch: 'Search for a contract',
+    contratsSearch: 'Search for a contract (name, key, owner)',
     contratsAllFormats: 'All',
     contratsCount_one: '{{count}} contract',
     contratsCount_other: '{{count}} contracts',

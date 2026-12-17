@@ -59,7 +59,7 @@ function summary(key: string, name: string, format: string, extra: Record<string
 const LIST = [
   summary('CTR-COMMANDES', 'API Commandes', 'openapi', { versions_raw: 1, versions_signaled: 1, documents: 3, latest_version: 'v2', latest_version_ref: 'v2' }),
   summary('CTR-ARTICLES', 'Articles', 'graphql', { domain: 'catalogue', path: 'contrats/catalogue.ctr-articles.contrat.yaml' }),
-  summary('CTR-SOAP', 'Service SOAP', 'wsdl'),
+  summary('CTR-SOAP', 'Service SOAP', 'wsdl', { owner: 'application/LIBRAIRIE' }),
 ]
 
 // Un contrat de fichiers cité par des flux (ticket 9d0054a7) : le flux nomme le fichier.
@@ -263,9 +263,17 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     expect(screen.queryByRole('link', { name: 'API Commandes' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Tous' }))
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }), 'commandes')
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat (nom, clé, propriétaire)' }), 'commandes')
     expect(screen.getByRole('link', { name: 'API Commandes' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Service SOAP' })).not.toBeInTheDocument()
+  })
+
+  it('recherche par propriétaire (17/12/2026)', async () => {
+    setup({ at: '/contrats/domaines/ventes' })
+    await screen.findByRole('link', { name: 'API Commandes' })
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat (nom, clé, propriétaire)' }), 'librairie')
+    expect(screen.getByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'API Commandes' })).not.toBeInTheDocument()
   })
 
   it('racine filtrée : arborescence des domaines et des contrats qui correspondent', async () => {
@@ -275,19 +283,19 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     expect(screen.queryByRole('link', { name: 'API Commandes' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Articles' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Tous' }))
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }), 'soap')
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat (nom, clé, propriétaire)' }), 'soap')
     expect(screen.getByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Articles' })).not.toBeInTheDocument()
     // Le domaine en en-tête, ses contrats correspondants dessous ; l'autre domaine disparaît.
     expect(within(screen.getByRole('region', { name: 'Ventes' })).getByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Catalogue' })).not.toBeInTheDocument()
     // Le libellé d'un domaine correspond : le domaine et ses contrats.
-    await userEvent.clear(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }))
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }), 'catal')
+    await userEvent.clear(screen.getByRole('searchbox', { name: 'Rechercher un contrat (nom, clé, propriétaire)' }))
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat (nom, clé, propriétaire)' }), 'catal')
     expect(within(screen.getByRole('region', { name: 'Catalogue' })).getByRole('link', { name: 'Articles' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Ventes' })).not.toBeInTheDocument()
     // Recherche vidée : retour aux vignettes de domaines.
-    await userEvent.clear(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }))
+    await userEvent.clear(screen.getByRole('searchbox', { name: 'Rechercher un contrat (nom, clé, propriétaire)' }))
     expect(screen.getByRole('link', { name: 'Ventes' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Articles' })).not.toBeInTheDocument()
   })

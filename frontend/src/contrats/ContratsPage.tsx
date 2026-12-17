@@ -82,8 +82,12 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
   // Le propriétaire de chaque contrat, nommé d'après les objets de la cartographie (ticket 1ec36a9e).
   const owners = useCartoObjectIndex(spaceId, branchId).index
   const needle = asciiLower(search.trim())
+  // Le propriétaire compte aussi (Gael, 17/12/2026 : « rechercher par owner ») : sa référence
+  // `type/CLÉ` et son libellé tel que la carte l'affiche (type — nom).
+  const ownerText = (c: ContratSummary) => (c.owner ? `${c.owner} ${ownerLabel(c.owner, owners.get(c.owner))}` : '')
   const matches = (c: ContratSummary) =>
-    (!needle || asciiLower(`${c.name} ${c.key}`).includes(needle)) && (format === 'all' || c.format === format)
+    (!needle || asciiLower(`${c.name} ${c.key} ${ownerText(c)}`).includes(needle)) &&
+    (format === 'all' || c.format === format)
   const filtering = needle !== '' || format !== 'all'
   const inDomain = current ? contracts.filter((c) => c.domain === current.slug && matches(c)).sort(byName) : []
   // Arborescence (racine filtrée) : un domaine paraît s'il a des contrats qui correspondent,

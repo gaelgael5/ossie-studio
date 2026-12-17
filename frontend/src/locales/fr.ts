@@ -1818,7 +1818,7 @@ export const fr = {
     contratsTitle: 'Contrats',
     contratsIntro:
       'Les API et leurs versions : un fichier déposé ici, ou un contrat trouvé par la collecte et exposé depuis l’explorateur raw. Un fichier déposé ne produit rien dans raw.',
-    contratsSearch: 'Rechercher un contrat',
+    contratsSearch: 'Rechercher un contrat (nom, clé, propriétaire)',
     contratsAllFormats: 'Tous',
     contratsCount_one: '{{count}} contrat',
     contratsCount_other: '{{count}} contrats',
