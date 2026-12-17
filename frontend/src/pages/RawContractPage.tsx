@@ -109,6 +109,7 @@ export const CONTRACT_GLYPHS: Record<ContratFormat, string> = {
   wsdl: 'WSDL',
   avro: 'AVRO',
   fichiers: 'FIC',
+  messages: 'MOM',
 }
 
 // Gael : « un affichage que même un enfant comprendrait ». Chaque méthode HTTP

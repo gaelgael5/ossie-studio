@@ -5077,7 +5077,7 @@ export interface ThemeMemberships {
 
 // Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses
 // versions, déposées ou marquées depuis raw, et ses documents.
-export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro' | 'fichiers'
+export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro' | 'fichiers' | 'messages'
 
 export interface ContratProblem {
   path: string
@@ -5130,6 +5130,8 @@ export interface ContratSummary {
   description?: string
   /** Propriétaire (ticket 1ec36a9e) : `type/CLÉ` d'un objet de la cartographie ; null : aucun. */
   owner?: string | null
+  /** Contrat de messages (ticket 49e90b62) : la technologie de sa dernière version ; null sinon. */
+  technology?: ContratMessagesTechnology | null
 }
 
 /** Un contrat dont un objet de la cartographie est le propriétaire (15/12/2026). */
@@ -5439,6 +5441,88 @@ export interface ContratSpecification {
   column_types: string[]
   obligations: string[]
   shapes: string[]
+}
+
+// --- Contrat de messages (MOM, ticket 49e90b62) : le YAML d'une version, clés comprises ---
+
+export type ContratMessagesTechnology = 'kafka' | 'rabbitmq' | 'mqtt' | 'other'
+
+export interface ContratMessagesHeader {
+  name: string
+  description?: string
+  required: boolean
+}
+
+/** Les champs d'enveloppe : seuls ceux de la technologie sont écrits. */
+export interface ContratMessagesEnvelope {
+  topic?: string
+  key?: string
+  exchange?: string
+  exchange_type?: string
+  routing_key?: string
+  queue?: string
+  qos?: number
+  retain?: boolean
+  headers?: ContratMessagesHeader[]
+}
+
+export interface ContratMessagesPayload {
+  format: string
+  /** Le texte du schéma, tel que saisi (YAML ou JSON) ; absent : pas encore de schéma. */
+  schema?: string
+  /** Le schéma lu, pour la lecture facile (rendu par le serveur) ; null s'il ne se lit pas. */
+  document?: unknown
+}
+
+export interface ContratMessagesMessage {
+  name: string
+  description?: string
+  payload: ContratMessagesPayload
+}
+
+export interface ContratMessagesChannel {
+  name: string
+  description?: string
+  envelope: ContratMessagesEnvelope
+  messages: ContratMessagesMessage[]
+}
+
+export interface ContratMessagesSpec {
+  technology: string
+  channels: ContratMessagesChannel[]
+}
+
+export interface ContratMessagesContent {
+  version: string
+  /** Une ancienne version : figée, elle ne s'écrit plus. */
+  frozen: boolean
+  note: string
+  updated_at: string
+  spec: ContratMessagesSpec
+  problems: ContratFilesProblem[]
+  technologies: ContratMessagesTechnology[]
+  /** Les champs d'enveloppe de chaque technologie. */
+  envelope_fields: Record<string, string[]>
+  exchange_types: string[]
+  qos_levels: number[]
+  payload_formats: string[]
+}
+
+/** Ce que rend une écriture d'un contrat de messages : la fiche relue et le contenu écrit. */
+export interface ContratMessagesWrite extends ContratDetail {
+  messages: ContratMessagesContent
+}
+
+export interface ContratMessagesChannelBody {
+  name: string
+  description: string
+  envelope: ContratMessagesEnvelope
+}
+
+export interface ContratMessagesMessageBody {
+  name: string
+  description: string
+  payload: { format: string; schema: string }
 }
 
 /** Ce que rend une écriture : la fiche relue et le contenu écrit. */
@@ -6663,6 +6747,11 @@ const branchParam = (sep: '?' | '&', branchId?: string | null) =>
 /** Le chemin d'un contrat dans l'API de l'espace Contrats. */
 function contratPath(spaceId: string, branchId: string, key: string): string {
   return `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`
+}
+
+/** Le chemin du contenu d'une version d'un contrat de messages (ticket 49e90b62). */
+function messagesPath(spaceId: string, branchId: string, key: string, version: string): string {
+  return `${contratPath(spaceId, branchId, key)}/messages/versions/${encodeURIComponent(version)}`
 }
 
 /** Le chemin du contenu d'une version d'un contrat de fichiers. */
@@ -8735,6 +8824,52 @@ export const api = {
     }),
   dropContratFilesList: (spaceId: string, branchId: string, key: string, version: string, listKey: string) =>
     apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/listes/${encodeURIComponent(listKey)}`, {
+      method: 'DELETE',
+    }),
+  // Contrat de messages (MOM, ticket 49e90b62).
+  getContratMessages: (spaceId: string, branchId: string, key: string, version: string) =>
+    apiFetch<ContratMessagesContent>(messagesPath(spaceId, branchId, key, version)),
+  /** Nouvelle version : copie de la dernière ; la première part vide, avec sa technologie. */
+  createContratMessagesVersion: (spaceId: string, branchId: string, key: string, name: string, technology = '') =>
+    apiFetch<ContratMessagesWrite>(`${contratPath(spaceId, branchId, key)}/messages/versions`, {
+      method: 'POST',
+      body: JSON.stringify({ name, technology }),
+    }),
+  setContratMessagesVersionNote: (spaceId: string, branchId: string, key: string, version: string, note: string) =>
+    apiFetch<ContratMessagesWrite>(`${messagesPath(spaceId, branchId, key, version)}/note`, {
+      method: 'PUT',
+      body: JSON.stringify({ note }),
+    }),
+  setContratMessagesTechnology: (spaceId: string, branchId: string, key: string, version: string, technology: string) =>
+    apiFetch<ContratMessagesWrite>(`${messagesPath(spaceId, branchId, key, version)}/technologie`, {
+      method: 'PUT',
+      body: JSON.stringify({ technology }),
+    }),
+  /** Ajoute un canal (`previous` vide) ou modifie le canal `previous` ; ses messages sont gardés. */
+  putContratMessagesChannel: (spaceId: string, branchId: string, key: string, version: string, channel: ContratMessagesChannelBody, previous = '') =>
+    apiFetch<ContratMessagesWrite>(`${messagesPath(spaceId, branchId, key, version)}/canaux`, {
+      method: 'PUT',
+      body: JSON.stringify({ channel, previous }),
+    }),
+  deleteContratMessagesChannel: (spaceId: string, branchId: string, key: string, version: string, channel: string) =>
+    apiFetch<ContratMessagesWrite>(`${messagesPath(spaceId, branchId, key, version)}/canaux?${new URLSearchParams({ channel })}`, {
+      method: 'DELETE',
+    }),
+  putContratMessagesMessage: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    version: string,
+    channel: string,
+    message: ContratMessagesMessageBody,
+    previous = '',
+  ) =>
+    apiFetch<ContratMessagesWrite>(`${messagesPath(spaceId, branchId, key, version)}/canaux/messages`, {
+      method: 'PUT',
+      body: JSON.stringify({ channel, message, previous }),
+    }),
+  deleteContratMessagesMessage: (spaceId: string, branchId: string, key: string, version: string, channel: string, message: string) =>
+    apiFetch<ContratMessagesWrite>(`${messagesPath(spaceId, branchId, key, version)}/canaux/messages?${new URLSearchParams({ channel, message })}`, {
       method: 'DELETE',
     }),
   removeContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>

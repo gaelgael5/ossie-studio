@@ -39,6 +39,7 @@ import { UrlVersionDialog } from './UrlVersionDialog'
 import { RefreshUrlVersion, UrlOrigin } from './UrlVersionParts'
 import { SchemasSection, scrollToSchemas } from './SchemasSection'
 import { FilesSpecSections } from './FilesSpecSections'
+import { MessagesSpecSections } from './MessagesContract'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Fiche d'un contrat (ticket 872a2cd7) : ses versions (déposées, ou marquées depuis raw
@@ -200,6 +201,10 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
             // Contrat de fichiers (ticket c568a195) : le corps décrit des fichiers, écrits
             // dans Ossie ; ni dépôt, ni version marquée depuis raw, ni schéma d'opération.
             <FilesSpecSections spaceId={spaceId} branchId={branchId} contract={data} editable={editable} initialVersion={openedVersion} />
+          ) : data.format === 'messages' ? (
+            // Contrat de messages (ticket 49e90b62) : écrit dans Ossie comme un contrat de
+            // fichiers ; le corps décrit la technologie, les canaux et leurs messages.
+            <MessagesSpecSections spaceId={spaceId} branchId={branchId} contract={data} editable={editable} initialVersion={openedVersion} />
           ) : (
             <>
               <VersionsSection

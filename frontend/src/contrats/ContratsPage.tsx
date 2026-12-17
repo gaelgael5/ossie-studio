@@ -25,7 +25,7 @@ import { useSpaceCapabilities } from '../spaceCapabilities'
 // versions signalées. Filtres : recherche, format. Rangés par domaine (Gael, 07/12/2026 :
 // domaines propres aux contrats, obligatoires) ; « + Nouveau contrat » dans un domaine.
 
-export const CONTRAT_FORMATS: ContratFormat[] = ['openapi', 'graphql', 'wsdl', 'avro', 'fichiers']
+export const CONTRAT_FORMATS: ContratFormat[] = ['openapi', 'graphql', 'wsdl', 'avro', 'fichiers', 'messages']
 
 export function ContratsPage() {
   const { t } = useTranslation()
@@ -406,6 +406,12 @@ function ContratCard({
       <Link to={contratPath(contract.key)} className="carto-card-cover" aria-label={contract.name} />
       <div className="contrats-card-head">
         <span className="badge">{t(`contratFormatLabel.${contract.format}`)}</span>
+        {/* Contrat de messages (ticket 49e90b62) : la technologie choisie, d'un coup d'œil. */}
+        {contract.technology ? (
+          <span className="badge contrats-card-technology" title={t('contratMessagesTechnology')}>
+            {t(`contratMessagesTechnologyLabel.${contract.technology}`)}
+          </span>
+        ) : null}
         {contract.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
         {contract.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
         {/* La dernière version, d'un coup d'œil (Gael, 08/12/2026). */}

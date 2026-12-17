@@ -84,6 +84,7 @@ from ossie_studio.contrats.format import (
     version_content_path,
     version_label,
 )
+from ossie_studio.contrats.messages import latest_technology
 from ossie_studio.contrats.operations import (
     ContractIndex,
     FlowUse,
@@ -419,6 +420,9 @@ def _summary(
         # la vignette ouvre la fiche sur elle (`?version=`, Gael, 17/12/2026).
         "latest_version_ref": contract.versions[-1].ref if contract.versions else None,
         "documents": len(contract.documents),
+        # Contrat de messages (ticket 49e90b62) : la technologie de la dernière version,
+        # visible sur la vignette ; None pour les autres formats.
+        "technology": latest_technology(root, contract),
         "tags": list(contract.tags),
         # Propriétaire (ticket 1ec36a9e), « type/CLÉ » : l'écran le nomme et signale un
         # objet disparu d'après la liste des objets de la cartographie.

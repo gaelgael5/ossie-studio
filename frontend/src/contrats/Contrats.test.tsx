@@ -147,12 +147,14 @@ function setup(
     // refuse leur suppression (un contrat y a été rangé entre-temps).
     emptyDomains?: { slug: string; label: string }[]
     refuseDelete?: boolean
+    // Des contrats en plus de la liste de départ (contrat de messages, ticket 49e90b62).
+    extra?: ReturnType<typeof summary>[]
   } = {},
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['contrats:read', 'contrats:write']
   // État des contrats (domaine compris) : un changement de domaine est relu par la liste.
-  const contracts = LIST.map((c) => ({ ...c }))
+  const contracts = [...LIST, ...(options.extra ?? [])].map((c) => ({ ...c }))
   let emptyDomains = options.emptyDomains ?? []
   const domains = () =>
     [{ slug: 'catalogue', label: 'Catalogue' }, ...emptyDomains, { slug: 'ventes', label: 'Ventes' }].map((d) => ({
@@ -363,6 +365,30 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
     const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
     expect(JSON.parse(post.body!)).toMatchObject({ name: 'Évènements commandes', format: 'avro', domain: 'evenements' })
+  })
+
+  it('filtre « Messages (MOM) » et technologie sur la vignette (ticket 49e90b62)', async () => {
+    const mom = summary('CTR-BOUTIQUE', 'Boutique en ligne', 'messages', { versions_deposited: 0, versions_written: 1, technology: 'kafka' })
+    setup({ at: '/contrats/domaines/ventes', extra: [mom] })
+    await screen.findByRole('link', { name: 'Boutique en ligne' })
+    expect(within(card('Boutique en ligne')).getByText('Messages (MOM)')).toBeInTheDocument()
+    expect(within(card('Boutique en ligne')).getByText('Kafka')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Messages (MOM)' }))
+    expect(screen.getByRole('link', { name: 'Boutique en ligne' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'API Commandes' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Service SOAP' })).not.toBeInTheDocument()
+  })
+
+  it('créer un contrat au format Messages (MOM) (ticket 49e90b62)', async () => {
+    const calls = setup({ at: '/contrats/domaines/ventes' })
+    await userEvent.click((await screen.findAllByRole('button', { name: '+ Nouveau contrat' }))[0])
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau contrat' })
+    await userEvent.type(within(dialog).getByLabelText('Nom'), 'Boutique en ligne')
+    await userEvent.selectOptions(within(dialog).getByLabelText('Format'), 'Messages (MOM)')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le contrat' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
+    expect(JSON.parse(post.body!)).toMatchObject({ name: 'Boutique en ligne', format: 'messages', domain: 'ventes' })
   })
 
   it('créer un contrat au format Fichiers (ticket c568a195)', async () => {

@@ -2,8 +2,9 @@
 
 A contract is **an API and its versions**, in one format: `openapi` (OpenAPI 3.x), `graphql`
 (SDL, or a JSON introspection result), `wsdl` (WSDL 1.1) or `avro` (an `.avsc` schema or an
-`.avpr` protocol, JSON; the IDL `.avdl` is not read) — or **a files contract** (`fichiers`),
-written in Ossie (see « Files contracts » below). It lives in the Contracts space and is
+`.avpr` protocol, JSON; the IDL `.avdl` is not read) — or **a files contract** (`fichiers`)
+or **a messages contract** (`messages`), written in Ossie (see « Files contracts » and
+« Messages contracts » below). It lives in the Contracts space and is
 filed in a **domain** (required): its files are named flat under `contrats/`, prefixed with
 the domain and the key in lowercase (`contrats/<domain>.<key>.contrat.yaml`,
 `<domain>.<key>.<version>.version.<ext>`, `<domain>.<key>.<document>.document.md`…);
@@ -32,7 +33,7 @@ cle: CTR-COMMANDES
 nom: API Commandes
 description: |                  # optional, Markdown: what the API is for, who uses it
   Les commandes passées en ligne, pour la logistique et la facturation.
-format: openapi                 # openapi | graphql | wsdl | avro | fichiers, frozen
+format: openapi                 # openapi | graphql | wsdl | avro | fichiers | messages, frozen
 versions:
   - version: v1
     fichier: versions/v1.yaml   # deposited (written by contrat_version / deposit_contract)
@@ -254,6 +255,59 @@ fichiers:
 - Replacing a value list removes, from the rules, the values it no longer has.
 - Point Flows of the map to the contract and one of its files (`fichier`, see `carto-objet`),
   never to values of a column.
+
+## Messages contracts (format `messages`)
+
+A **messages contract** describes the messages exchanged through a message broker (MOM): the
+**technology** (`kafka`, `rabbitmq`, `mqtt` or `other`), several **channels**, each with an
+**envelope** specific to the technology and one or more **messages** whose payload obeys a
+**JSON Schema**. Like a files contract it is **written in Ossie**: nothing is deposited
+(`contract_messages_not_depositable`), and only the **latest** version is written; the older
+ones are frozen (`contract_version_frozen`).
+
+1. Create the contract with `write_documents` (document type `contrat`, `format: messages`, no
+   `versions`).
+2. `create_messages_contract_version` (e.g. `v1`, with `technology` for the first one): a next
+   version is a full copy of the latest one, which becomes frozen.
+3. `write_messages_contract`: add or replace **whole channels** (by `name`), and optionally
+   change the `technology` or set the version `note`. What is not given is kept. Remove channels
+   with `remove_messages_contract_channels`.
+
+Read a version with `read_document` (document type `contrat_version`), in the same shape. Same
+checks and refusal codes as the screen (`contract_messages_…`); the first blocking problem
+refuses the whole call and nothing is written. Only reported, never blocking: a version without
+channel, a channel without message, a message without schema, a Kafka or MQTT channel without
+topic, an envelope field of another technology (written by hand).
+
+The content of a version (an invented example):
+
+```yaml
+technology: kafka                 # kafka | rabbitmq | mqtt | other
+channels:
+  - name: commandes-passees       # unique in the version
+    description: Les commandes validées par la boutique.
+    envelope:                     # only the fields of the technology are kept
+      topic: boutique.commandes   # kafka, mqtt (wildcards + and # allowed in mqtt)
+      key: Numéro de la commande  # kafka: what the message key holds
+      headers:                    # kafka, rabbitmq, other
+        - name: correlation-id
+          description: Identifiant de suivi
+          required: true
+    messages:
+      - name: CommandePassee      # unique in the channel
+        description: Une commande vient d'être payée.
+        payload:
+          format: json-schema     # the only payload format today
+          schema: |               # the schema text, YAML or JSON, kept as given
+            {"type": "object", "properties": {"numero": {"type": "string"}}}
+```
+
+- RabbitMQ envelope: `exchange`, `exchange_type` (`direct`, `topic`, `fanout`, `headers`),
+  `routing_key`, `queue`, `headers`. MQTT: `topic` (`+` takes a whole level, `#` alone on the
+  last level), `qos` (0, 1, 2), `retain`. Other: `headers` only.
+- A schema that does not read (invalid YAML or JSON: `contract_messages_schema_unreadable`) or
+  that is not an object (`contract_messages_schema_not_object`) is refused, with the reason.
+- Changing the technology removes, from every channel, the envelope fields that no longer apply.
 
 ## Searching
 
