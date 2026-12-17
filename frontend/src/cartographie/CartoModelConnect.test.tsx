@@ -101,6 +101,7 @@ function setup(locked: string[] = [], kindRights: unknown = {}) {
       else if (p === `${BASE}/modeles/flux/hydrate`) body = HYDRATED
       else if (p === `${BASE}/modeles/flux/outils`) body = { groupes: [] }
       else if (p === `${BASE}/modeles/flux/relier`) body = { ...CONNECT, verrouillees: locked }
+      else if (p === `${BASE}/modeles/flux/liens-dessines`) body = { types: [{ type: 'flux', archimate: 'Flow', libelle: 'Flux' }] }
       else if (p === `${BASE}/catalogue`) {
         body = { archimate: '3.2', layers: [], base: [], types: [{ name: 'Flow', kind: 'relation', label: 'Flux', layer: '', icon: '', attributes: [], verbs: { out: 'transmet à', in: 'reçoit de' } }] }
       }
@@ -236,6 +237,56 @@ describe('Diagramme d’un modèle avec urban-archimate 0.2.0', () => {
     await waitFor(() => expect(radio).toBeDisabled())
     expect(radio.closest('label')).toHaveAttribute('title', 'Votre profil ne permet pas de créer ce type.')
     expect(within(dialog).getByRole('button', { name: 'Créer la relation' })).toBeDisabled()
+    // Ni droit sur la cartographie ni sur le modèle (aucun droit `diagramme`) : la maquette
+    // est grisée elle aussi, avec sa raison (ba4d7bd9).
+    const mockup = within(dialog).getByRole('radio', { name: /Maquette/ })
+    expect(mockup).toBeDisabled()
+    expect(mockup.closest('label')).toHaveAttribute('title', 'Votre profil ne permet pas de modifier ce modèle.')
+  })
+
+  it('relier en maquette : un lien dessiné seulement, rendu dans `generique`, rien pour la cartographie (ba4d7bd9)', async () => {
+    const calls = setup()
+    const diagram = await element()
+    const { answer } = await connect(diagram)
+    const dialog = screen.getByRole('dialog', { name: 'Relier' })
+    const user = userEvent.setup()
+    // Les deux droits : la cartographie est proposée d'abord, la maquette reste à un clic.
+    const carto = await within(dialog).findByRole('radio', { name: /Relation de la cartographie/ })
+    await waitFor(() => expect(carto).toBeChecked())
+    await user.click(within(dialog).getByRole('radio', { name: /Maquette/ }))
+    expect(within(dialog).queryByRole('button', { name: 'Créer la relation' })).not.toBeInTheDocument()
+    // Un seul type de lien permis : coché d'office.
+    expect(await within(dialog).findByRole('radio', { name: /Flux/ })).toBeChecked()
+    expect(within(dialog).getByText(/Le lien n’existe que dans ce modèle/)).toBeInTheDocument()
+    // Les types viennent de la règle entre les TYPES des deux bouts, comme pour un générique.
+    const url = new URL(calls.find((c) => c.includes('/liens-dessines'))!, 'http://x')
+    expect([url.searchParams.get('source'), url.searchParams.get('cible')]).toEqual(['application', 'application'])
+    await user.type(within(dialog).getByLabelText('Libellé'), 'Envoie le panier')
+    await user.click(within(dialog).getByRole('button', { name: 'Tracer le lien' }))
+    expect(await answer).toEqual({ generique: { type: 'flux', archimate: 'Flow', nom: 'Envoie le panier' } })
+    expect(screen.queryByRole('dialog', { name: 'Relier' })).not.toBeInTheDocument()
+  })
+
+  it('relier sans droit de créer une relation mais avec le droit d’écrire le modèle : cartographie grisée, maquette présélectionnée (ba4d7bd9)', async () => {
+    setup([], {
+      defaults: { 'cartographie-objet': ['view', 'create', 'update', 'delete'], 'cartographie-relation': [], diagramme: ['create', 'update', 'delete'] },
+      kinds: {},
+    })
+    const diagram = await element()
+    const { answer } = await connect(diagram)
+    const dialog = screen.getByRole('dialog', { name: 'Relier' })
+    const mockup = await within(dialog).findByRole('radio', { name: /Maquette/ })
+    await waitFor(() => expect(mockup).toBeChecked())
+    const carto = within(dialog).getByRole('radio', { name: /Relation de la cartographie/ })
+    expect(carto).toBeDisabled()
+    expect(carto.closest('label')).toHaveAttribute('title', 'Votre profil ne permet de créer aucune relation dans la cartographie.')
+    // La partie gauche ne change pas : afficher une relation existante reste possible.
+    expect(within(dialog).getByRole('checkbox', { name: /Renvoie les statuts/ })).toBeEnabled()
+    // Le libellé est facultatif.
+    const user = userEvent.setup()
+    await within(dialog).findByRole('radio', { name: /Flux/ })
+    await user.click(within(dialog).getByRole('button', { name: 'Tracer le lien' }))
+    expect(await answer).toEqual({ generique: { type: 'flux', archimate: 'Flow' } })
   })
 
   it('relier puis annuler : rien n’est posé (b7e31e48)', async () => {

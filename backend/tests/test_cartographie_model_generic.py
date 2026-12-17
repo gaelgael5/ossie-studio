@@ -401,6 +401,27 @@ async def test_critere_6_exports_marques(space: ApiSpace) -> None:
     assert plantuml["generics"] == 2
 
 
+async def test_lien_maquette_entre_deux_objets_de_la_fenetre_relier(space: ApiSpace) -> None:
+    """Ticket ba4d7bd9 : « Maquette » de la fenêtre « Relier » trace un lien dessiné entre
+    deux OBJETS (aucun générique au bout). Même format que les liens de 4a43e2d2 : rien
+    n'est créé dans la cartographie, le modèle reste sain, les exports le marquent."""
+    hydrated = await _get(space, "/boutique/hydrate")
+    modele = _model_of(hydrated)
+    lien = {"type": "acces", "archimate": "Access", "nom": "consulte"}
+    connexion = {"id": "L9", "generique": lien, "de": "N1", "vers": "N2"}
+    modele["vues"][0]["connexions"].append(connexion)
+    answer = await _save(space, "boutique", modele, hydrated["graphique"]["data"])
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["created_relations"] == []
+    assert not any(p.startswith("cartographie/objets/") for p in await _draft_paths(space))
+    assert (await _get(space, "/boutique"))["errors"] == 0
+    mermaid = await _get(space, "/boutique/export", format="mermaid")
+    assert (mermaid["connections"], mermaid["generics"]) == (2, 1)
+    assert '|"consulte<br/>«maquette»"|' in mermaid["text"]
+    plantuml = await _get(space, "/boutique/export", format="plantuml")
+    assert 'Rel_Access(n_N1, n_N2, "consulte\\n«maquette»")' in plantuml["text"]
+
+
 @pytest.fixture
 async def agent(app: FastAPI, space: ApiSpace) -> ApiSpace:
     await create_plain_user(app, "lecteur@example.org", "mot-de-passe-solide")

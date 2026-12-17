@@ -36,9 +36,12 @@ export interface ArchimateDocument {
   data: Record<string, unknown>
 }
 
-/** Ce que rend l'hôte quand le geste « relier » lui est confié (délégué `connect`). */
+/** Ce que rend l'hôte quand le geste « relier » lui est confié (délégué `connect`) : des
+ * relations de la cartographie, OU un lien dessiné seulement (`generique`, urban-archimate
+ * 0.18.0, ticket ba4d7bd9), rangé dans la vue et jamais dans `nouvellesRelations`. */
 export interface ConnectResult {
-  relations: ArchimateDocument[]
+  relations?: ArchimateDocument[]
+  generique?: ArchimateGeneric
   schemasType?: { chemin: string; data: Record<string, unknown> }[]
   regles?: Record<string, unknown>[]
 }
