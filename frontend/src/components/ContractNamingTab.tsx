@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
@@ -80,8 +81,15 @@ function ruleOf({ template, words, keyTemplate }: RuleText): ContractNaming {
   }
 }
 
+/** Vrai dès qu'un des trois champs est rempli : des mots seuls (ou un gabarit de clé seul)
+ *  font une règle, appliquée à la proposition actuelle (ticket d24ccd99). Même lecture que
+ *  `rule_from_mapping` côté serveur. */
+function hasRule(rule: ContractNaming): boolean {
+  return Boolean(rule.template || rule.remove_words?.length || rule.key_template)
+}
+
 function presetInput(label: string, fields: RuleText): NamingPresetInput {
-  const { template, remove_words = [], key_template } = ruleOf(fields)
+  const { template = '', remove_words = [], key_template } = ruleOf(fields)
   return { label: label.trim(), template, remove_words, ...(key_template ? { key_template } : {}) }
 }
 
@@ -96,7 +104,11 @@ export function namingOf(draft: NamingDraft): ContractNamingSection {
 /** La section telle que le manifeste la montrera ; null : la section est omise. */
 export function namingInManifest(draft: NamingDraft): ContractNamingSection | null {
   const section = namingOf(draft)
-  return 'preset' in section || section.template ? section : null
+  if ('preset' in section) return section
+  if (!hasRule(section)) return null
+  // Gabarit du nom vide : absent du manifeste, comme le serveur l'écrit.
+  const { template, ...rest } = section
+  return template ? section : rest
 }
 
 function useDebounced<T>(value: T, delay: number): T {
@@ -186,9 +198,14 @@ export function ContractNamingTab({
   label,
   draft,
   onChange,
+  previewSlot = null,
 }: {
   spaceId: string
   branchId: string
+  /** Où poser l'aperçu : la fenêtre de la source le met sous ses deux colonnes, sur toute
+   *  sa largeur (Gael, 17/12/2026 : les lignes doivent aller jusqu'au bout à droite) ;
+   *  absent, l'aperçu reste à la suite des réglages. */
+  previewSlot?: HTMLElement | null
   /** Le slug de la source ; vide pendant une déclaration pas encore nommée. */
   slug: string
   /** Le libellé en cours de saisie, pour `{source}`. */
@@ -279,6 +296,60 @@ export function ContractNamingTab({
   const usedBy = current?.used_by ?? []
   const mutationError = createPreset.error ?? savePreset.error ?? deletePreset.error
 
+  const previewField = (
+      <div className="field">
+        <span className="field-label">{t('namingPreview')}</span>
+        {preview.isError ? <ErrorList messages={errorMessages(t, preview.error)} /> : null}
+        {slug === '' ? (
+          <span className="muted">{t('namingPreviewNoSlug')}</span>
+        ) : preview.isPending ? (
+          <span className="muted">{t('namingPreviewLoading')}</span>
+        ) : rows.length === 0 && !preview.isError ? (
+          <span className="muted">{t('namingPreviewEmpty')}</span>
+        ) : rows.length > 0 ? (
+          <>
+            {duplicates > 0 ? (
+              <div className="info-note" role="status">
+                {t('namingDuplicates', { count: duplicates })}
+              </div>
+            ) : null}
+            <div style={{ maxHeight: 320, overflow: 'auto' }}>
+              <table className="table" aria-label={t('namingPreview')}>
+                <thead>
+                  <tr>
+                    <th>{t('namingColFile')}</th>
+                    <th>{t('namingColName')}</th>
+                    <th>{t('namingColKey')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.path}>
+                      <td className="mono small" style={{ overflowWrap: 'anywhere' }}>
+                        {r.exposure_path}
+                      </td>
+                      <td>
+                        {r.name}
+                        {r.by_rule ? null : (
+                          <span className="badge badge-muted" title={t('namingFallbackHint')}>
+                            {t('namingFallback')}
+                          </span>
+                        )}
+                      </td>
+                      <td className="mono small">
+                        {r.key}
+                        {r.duplicate ? <span className="badge badge-warn">{t('namingDuplicate')}</span> : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : null}
+      </div>
+  )
+
   return (
     <div className="stack">
       {/* Ticket 1ffc4aab : les noms des contrats sont du travail humain, une règle changée ne
@@ -345,7 +416,7 @@ export function ContractNamingTab({
             </div>
           ) : (
             <div className="row">
-              <button type="button" className="btn" disabled={!draft.template.trim()} onClick={() => open('create')}>
+              <button type="button" className="btn" disabled={!hasRule(ruleOf(draft))} onClick={() => open('create')}>
                 {t('namingSaveAsPreset')}
               </button>
             </div>
@@ -393,7 +464,7 @@ export function ContractNamingTab({
                 className="btn btn-primary"
                 busy={savePreset.isPending}
                 busyText={t('namingPresetSaving')}
-                disabled={!edited.template.trim()}
+                disabled={!hasRule(ruleOf(edited))}
                 onClick={() => savePreset.mutate()}
               >
                 {t('namingPresetSave')}
@@ -459,57 +530,7 @@ export function ContractNamingTab({
         )
       ) : null}
 
-      <div className="field">
-        <span className="field-label">{t('namingPreview')}</span>
-        {preview.isError ? <ErrorList messages={errorMessages(t, preview.error)} /> : null}
-        {slug === '' ? (
-          <span className="muted">{t('namingPreviewNoSlug')}</span>
-        ) : preview.isPending ? (
-          <span className="muted">{t('namingPreviewLoading')}</span>
-        ) : rows.length === 0 && !preview.isError ? (
-          <span className="muted">{t('namingPreviewEmpty')}</span>
-        ) : rows.length > 0 ? (
-          <>
-            {duplicates > 0 ? (
-              <div className="info-note" role="status">
-                {t('namingDuplicates', { count: duplicates })}
-              </div>
-            ) : null}
-            <div style={{ maxHeight: 320, overflow: 'auto' }}>
-              <table className="table" aria-label={t('namingPreview')}>
-                <thead>
-                  <tr>
-                    <th>{t('namingColFile')}</th>
-                    <th>{t('namingColName')}</th>
-                    <th>{t('namingColKey')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((r) => (
-                    <tr key={r.path}>
-                      <td className="mono small" style={{ overflowWrap: 'anywhere' }}>
-                        {r.exposure_path}
-                      </td>
-                      <td>
-                        {r.name}
-                        {r.by_rule ? null : (
-                          <span className="badge badge-muted" title={t('namingFallbackHint')}>
-                            {t('namingFallback')}
-                          </span>
-                        )}
-                      </td>
-                      <td className="mono small">
-                        {r.key}
-                        {r.duplicate ? <span className="badge badge-warn">{t('namingDuplicate')}</span> : null}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        ) : null}
-      </div>
+      {previewSlot ? createPortal(previewField, previewSlot) : previewField}
     </div>
   )
 }

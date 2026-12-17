@@ -699,7 +699,8 @@ export interface SourceItem {
 
 /** Règle de nommage des contrats d'une source : gabarit à variables et mots retirés. */
 export interface ContractNaming {
-  template: string
+  /** Absent ou vide (ticket d24ccd99) : la proposition actuelle, sans les mots à retirer. */
+  template?: string
   remove_words?: string[]
   /** Gabarit de la clé (ticket 9b83d39f) ; absent : la clé est tirée du nom. */
   key_template?: string
@@ -7402,6 +7403,12 @@ export const api = {
   getRawObject: (spaceId: string, branchId: string, slug: string, mode: RawExplorerMode, file: string) =>
     apiFetch<RawObjectDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/object?mode=${mode}&file=${encodeURIComponent(file)}`,
+    ),
+  // « Copier le schéma » (ticket ef6b04ca) : le schéma rendu autonome, les schémas raw
+  // qu'il référence recopiés sous `$defs` ; demandé au clic seulement.
+  getRawObjectStandalone: (spaceId: string, branchId: string, slug: string, file: string) =>
+    apiFetch<{ file: string; text: string }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/object/standalone?file=${encodeURIComponent(file)}`,
     ),
   getRawObjectChanges: (spaceId: string, branchId: string, slug: string, file: string) =>
     apiFetch<RawObjectChanges>(

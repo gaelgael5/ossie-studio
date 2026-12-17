@@ -132,7 +132,7 @@ def test_liste_des_contrats_exposes_depuis_la_source(tmp_path: Path) -> None:
 
 def test_ecriture_contrat_par_contrat(tmp_path: Path) -> None:
     root = _root(tmp_path)
-    resolve = owner_resolver(root, Y, reads_cartographie=True)
+    resolve = owner_resolver(root, "boutique", Y, reads_cartographie=True)
     results = apply_source_owner(root, "boutique", ["PANIERS", "COMMANDES", "LIVRES"], resolve)
     assert results == [
         {"key": "PANIERS", "owner": Y, "updated": True},
@@ -145,7 +145,7 @@ def test_ecriture_contrat_par_contrat(tmp_path: Path) -> None:
 
 def test_proprietaire_refuse_rapporte_pour_chaque_contrat(tmp_path: Path) -> None:
     root = _root(tmp_path)
-    resolve = owner_resolver(root, "donnee/LIV-01", reads_cartographie=True)
+    resolve = owner_resolver(root, "boutique", "donnee/LIV-01", reads_cartographie=True)
     results = apply_source_owner(root, "boutique", ["PANIERS", "COMMANDES"], resolve)
     assert [r["error"] for r in results] == ["contract_owner_type_not_allowed"] * 2
     assert _owners(root)["PANIERS"] == X
@@ -153,14 +153,32 @@ def test_proprietaire_refuse_rapporte_pour_chaque_contrat(tmp_path: Path) -> Non
 
 def test_regle_sans_lire_la_cartographie_seulement_retirer(tmp_path: Path) -> None:
     root = _root(tmp_path)
-    chosen = owner_resolver(root, Y, reads_cartographie=False)
+    chosen = owner_resolver(root, "boutique", Y, reads_cartographie=False)
     results = apply_source_owner(root, "boutique", ["PANIERS"], chosen)
     assert results == [{"key": "PANIERS", "error": "forbidden", "detail": ""}]
-    removed = owner_resolver(root, "", reads_cartographie=False)
+    removed = owner_resolver(root, "boutique", "", reads_cartographie=False)
     assert apply_source_owner(root, "boutique", ["PANIERS"], removed) == [
         {"key": "PANIERS", "owner": None, "updated": True}
     ]
     assert _owners(root)["PANIERS"] == ""
+
+
+def test_sans_lire_la_cartographie_le_proprietaire_de_la_source_est_accepte(
+    tmp_path: Path,
+) -> None:
+    """Gael, 17/12/2026 : comme l'exposition, le propriétaire actuel de la source (X, posé
+    par quelqu'un d'autre) est accepté sans lecture de la cartographie ; un autre non."""
+    root = _root(tmp_path)
+    of_source = owner_resolver(root, "boutique", X, reads_cartographie=False)
+    assert apply_source_owner(root, "boutique", ["AVIS", "COMMANDES"], of_source) == [
+        {"key": "AVIS", "owner": X, "updated": True},
+        {"key": "COMMANDES", "owner": X, "updated": True},
+    ]
+    other = owner_resolver(root, "boutique", Z, reads_cartographie=False)
+    assert apply_source_owner(root, "boutique", ["COMMANDES"], other) == [
+        {"key": "COMMANDES", "error": "forbidden", "detail": ""}
+    ]
+    assert _owners(root)["COMMANDES"] == X
 
 
 # --- Écran ---------------------------------------------------------------------------------------

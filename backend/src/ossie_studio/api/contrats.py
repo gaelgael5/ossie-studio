@@ -748,8 +748,9 @@ async def save_source_contracts_owner(
     target = await _target(conn, crypto, workdir, space_id, branch_id, user)
 
     def write(root: Path) -> list[dict[str, object]]:
-        resolve = owner_resolver(root, body.owner, reads_cartographie=reads_cartographie)
-        return apply_source_owner(root, body.source.strip(), body.keys, resolve)
+        source = body.source.strip()
+        resolve = owner_resolver(root, source, body.owner, reads_cartographie=reads_cartographie)
+        return apply_source_owner(root, source, body.keys, resolve)
 
     try:
         results, revision = await target.write(

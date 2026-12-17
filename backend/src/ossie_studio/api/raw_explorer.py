@@ -118,6 +118,7 @@ from ossie_studio.sources.module_views import module_view_path, store_module_lin
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.raw_store import db_get_raw_collection, db_get_raw_object
 from ossie_studio.sources.scan_service import ScanFile, db_list_scan_files
+from ossie_studio.sources.schema_bundle import standalone_schema
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -1055,6 +1056,46 @@ async def get_explorer_object_changes(
         "collected_at": collection.collected_at.isoformat(),
         "changes": collection_changes(versions.previous, versions.current.content),
     }
+
+
+@router.get("/{slug}/object/standalone")
+async def get_explorer_object_standalone(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: SourcesRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    file: str,
+) -> dict[str, str]:
+    """« Copier le schéma » (ticket ef6b04ca) : le schéma de l'objet rendu autonome,
+    les schémas raw qu'il référence recopiés sous `$defs` (`schema_bundle.py`).
+    Route à part, appelée au clic : la fermeture transitive peut lire beaucoup de
+    schémas, l'ouverture de chaque fiche n'en paie pas le prix. Même droit que le
+    détail."""
+    if not is_valid_source_slug(slug) or not is_schema_file(file):
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = explorer.source(slug)
+    if entries is None or not any(o.file == file for o in entries.objects):
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
+    text = await raw_text(conn, space_id, slug, file)
+    if text is None:
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
+    # Mêmes règles de résolution que les liens de la fiche (source de l'objet d'abord,
+    # `x-ref-source` suivi dans la source nommée seulement) ; le mode ne change que les
+    # dossiers, sans effet ici : celui par défaut réutilise le graphe en cache.
+    space = reference_graph(explorer, DEFAULT_MODE).space
+
+    def locate(ref: str, source: str, named: str) -> tuple[str, str] | None:
+        target = space.by_ref(ref, source, named)
+        return (target.slug, target.file) if target is not None else None
+
+    async def load(source: str, names: list[str]) -> dict[str, str]:
+        return await raw_texts(conn, space_id, source, names)
+
+    return {"file": file, "text": await standalone_schema(text, slug, file, locate, load)}
 
 
 @router.get("/{slug}/document")

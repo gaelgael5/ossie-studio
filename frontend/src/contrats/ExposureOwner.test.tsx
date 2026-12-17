@@ -134,6 +134,32 @@ describe('Exposer : propriétaire repris de la source (ticket 83d5fc46)', () => 
     expect(posted[0]).not.toHaveProperty('owner')
   })
 
+  it('contrats existants : filtre par mots et par propriétaire (17/12/2026)', async () => {
+    setup('', [
+      contract('PANIERS', 'Paniers', 'application/APP-01'),
+      contract('AVIS', 'Avis des lecteurs', 'application/APP-02'),
+      contract('STOCKS', 'Stocks'),
+    ])
+    const dialog = await open()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Un contrat existant' }))
+    const names = () => within(within(dialog).getByLabelText('Contrat')).getAllByRole('option').map((o) => o.textContent)
+    expect(names()).toHaveLength(3)
+    const owner = within(dialog).getByLabelText('Filtrer par propriétaire')
+    await waitFor(() => expect(within(owner).getByRole('option', { name: 'Application — Caisse' })).toBeInTheDocument())
+    await userEvent.selectOptions(owner, 'application/APP-02')
+    expect(names()).toEqual(['Avis des lecteurs (AVIS)'])
+    await userEvent.selectOptions(owner, '-')
+    expect(names()).toEqual(['Stocks (STOCKS)'])
+    await userEvent.selectOptions(owner, '*')
+    const search = within(dialog).getByLabelText('Rechercher un contrat (nom, clé, propriétaire)')
+    await userEvent.type(search, 'boutique | stocks')
+    expect(names()).toEqual(['Paniers (PANIERS)', 'Stocks (STOCKS)'])
+    await userEvent.clear(search)
+    await userEvent.type(search, 'introuvable')
+    expect(within(dialog).getByText('Aucun contrat ne correspond au filtre.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Exposer' })).toBeDisabled()
+  })
+
   it('source sans propriétaire : rien de prérempli', async () => {
     setup('')
     const dialog = await open()

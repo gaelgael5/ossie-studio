@@ -3,6 +3,7 @@
 // Mac) ou par la loupe du bandeau. Ici, ce qui ne dépend pas de React : le raccourci, la
 // comparaison sans casse ni accents, les pages de l'application et les derniers éléments
 // ouverts.
+import { fold, matchesBooleanQuery, parseBooleanQuery, positiveWords } from './booleanQuery'
 
 /** Les sections que le serveur cherche, dans l'ordre des puces. */
 export const SERVER_SECTIONS = [
@@ -60,36 +61,36 @@ export function newTabLabel(mac: boolean): string {
 
 // --- Comparaison --------------------------------------------------------------------------
 
-/** Sans casse ni accents, espaces unifiés : la même forme que le serveur. */
-export function fold(text: string): string {
-  return text
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .replace(/[‘’]/g, "'")
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .join(' ')
-}
+// `fold` vit dans le module des opérateurs, qui en a besoin sans dépendre de la fenêtre.
+export { fold }
 
 /** La place d'un nom pour une recherche, par les règles du serveur (plus petit : mieux) :
  * nom exact, nom qui commence par la recherche, mots qui commencent un mot du nom, mots
- * lus dans le nom ; null s'il manque un mot. */
+ * lus dans le nom ; null si le nom ne correspond pas. Avec des opérateurs (« a | b »,
+ * « !c »), la correspondance suit l'expression et la place se calcule sur les mots
+ * cherchés présents dans le nom (ticket 8e48b01c) ; sans opérateur, rien ne change. */
 export function nameRank(name: string, query: string): number | null {
+  const parsed = parseBooleanQuery(query)
+  const words = positiveWords(parsed)
+  // Rien à trouver (vide, ou « !a » seul) : un nom ne « correspond » pas à une absence.
+  if (!parsed || words.length === 0 || !matchesBooleanQuery(parsed, [name])) return null
   const folded = fold(name)
-  const wanted = fold(query)
-  const words = wanted.split(' ').filter(Boolean)
-  if (words.length === 0 || !words.every((w) => folded.includes(w))) return null
+  // Avec « | », seule une partie des mots est dans le nom : c'est elle qui le place.
+  const present = words.filter((w) => folded.includes(w))
+  // Trouvé seulement par une négation (« !a | b » sur un nom sans a ni b) : dernière place.
+  if (present.length === 0) return 3
+  const wanted = present.join(' ')
   if (folded === wanted) return 0
   if (folded.startsWith(wanted)) return 1
   const nameWords = folded.split(' ')
-  if (words.every((w) => nameWords.some((n) => n.startsWith(w)))) return 2
+  if (present.every((w) => nameWords.some((n) => n.startsWith(w)))) return 2
   return 3
 }
 
 /** Les morceaux d'un nom, chacun marqué s'il correspond à un mot cherché (surlignage). */
 export function highlight(name: string, query: string): { text: string; hit: boolean }[] {
-  const words = fold(query).split(' ').filter(Boolean)
+  // Les mots niés ne se surlignent pas : le nom ne les contient justement pas.
+  const words = positiveWords(parseBooleanQuery(query))
   if (words.length === 0) return [{ text: name, hit: false }]
   // La forme pliée garde la longueur caractère par caractère (lettres latines) : sinon,
   // aucun surlignage plutôt qu'un surlignage décalé.
@@ -127,8 +128,12 @@ export interface PageEntry {
 
 /** Les pages dont le nom (ou le menu) contient chaque mot cherché, les mieux placées d'abord. */
 export function matchPages(pages: PageEntry[], query: string): PageEntry[] {
+  const parsed = parseBooleanQuery(query)
   const ranked: { page: PageEntry; rank: number }[] = []
   for (const page of pages) {
+    // Le menu compte dans la correspondance : « !réglages » écarte aussi les pages du menu
+    // Réglages, même si leur nom ne le dit pas.
+    if (!parsed || !matchesBooleanQuery(parsed, [page.trail, page.name])) continue
     const byName = nameRank(page.name, query)
     const rank = byName ?? (nameRank(`${page.trail} ${page.name}`, query) === null ? null : 4)
     if (rank !== null) ranked.push({ page, rank })

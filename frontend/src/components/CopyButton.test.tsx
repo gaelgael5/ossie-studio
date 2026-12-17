@@ -63,4 +63,27 @@ describe('CopyButton', () => {
     await user.click(screen.getByRole('button', { name: 'copier' }))
     expect(screen.getByRole('button', { name: /copie impossible/ })).toHaveClass('is-failed')
   })
+
+  // Ticket ef6b04ca : le texte cherché au clic (schéma autonome calculé à la demande).
+  it('texte cherché au clic : copié une fois reçu ; échec de la recherche : le dit', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    vi.stubGlobal('isSecureContext', true)
+    const load = vi.fn(() => Promise.resolve('title: Livre\n'))
+    const { unmount } = render(<CopyButton text={load} button label="Copier le schéma" />)
+    expect(load).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Copier le schéma' }))
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(writeText).toHaveBeenCalledWith('title: Livre\n')
+    expect(await screen.findByRole('button', { name: '✓ copié' })).toBeInTheDocument()
+    unmount()
+
+    writeText.mockClear()
+    render(<CopyButton text={() => Promise.reject(new Error('réseau'))} button label="Copier le schéma" />)
+    await user.click(screen.getByRole('button', { name: 'Copier le schéma' }))
+    expect(writeText).not.toHaveBeenCalled()
+    expect(await screen.findByRole('button', { name: /copie impossible/ })).toHaveClass('is-failed')
+  })
 })

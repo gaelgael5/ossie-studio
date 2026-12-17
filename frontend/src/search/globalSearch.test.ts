@@ -68,6 +68,16 @@ describe('comparaison des noms', () => {
     ])
     expect(highlight('Commande', '')).toEqual([{ text: 'Commande', hit: false }])
   })
+
+  it('avec opérateurs : la place sur les mots cherchés, sans surligner les mots niés (ticket 8e48b01c)', () => {
+    expect(nameRank('Avis des lecteurs', 'commandes | avis')).toBe(1)
+    expect(nameRank('Avis des lecteurs', 'avis & !lecteurs')).toBeNull()
+    expect(nameRank('Avis des lecteurs', '!commandes')).toBeNull()
+    expect(highlight('Avis des lecteurs', 'avis & !lect')).toEqual([
+      { text: 'Avis', hit: true },
+      { text: ' des lecteurs', hit: false },
+    ])
+  })
 })
 
 describe('pages de l’application', () => {
@@ -81,6 +91,10 @@ describe('pages de l’application', () => {
     expect(matchPages(pages, 'obj').map((p) => p.key)).toEqual(['a'])
     expect(matchPages(pages, 'cartographie').map((p) => p.key)).toEqual(['a', 'b'])
     expect(matchPages(pages, 'carto mod').map((p) => p.key)).toEqual(['b'])
+    expect(matchPages(pages, 'objets | contrats').map((p) => p.key)).toEqual(['a', 'c'])
+    // Le menu compte aussi pour la négation : « Objets » est dans Cartographie.
+    expect(matchPages(pages, 'objets | contrats & !carto').map((p) => p.key)).toEqual(['a', 'c'])
+    expect(matchPages(pages, '(objets | contrats) & !carto').map((p) => p.key)).toEqual(['c'])
   })
 })
 

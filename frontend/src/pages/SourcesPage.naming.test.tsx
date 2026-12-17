@@ -133,6 +133,8 @@ describe('SourcesPage — onglet « Nommage des contrats » (02db8d37)', () => {
     const table = await within(dialog).findByRole('table', { name: 'Aperçu sur les contrats collectés' })
     expect(within(table).getAllByText('en double')).toHaveLength(2)
     expect(within(table).getByText('proposition actuelle')).toBeInTheDocument()
+    // Gael, 17/12/2026 : l'aperçu est sous les deux colonnes, sur toute la largeur de la fenêtre.
+    expect(table.closest('.master-detail')).toBeNull()
     expect(within(dialog).getByRole('status')).toHaveTextContent('1 clé est donnée à plusieurs fichiers')
     // Le manifeste affiché montre la règle.
     expect(within(dialog).getByText(/contract_naming:/)).toHaveTextContent('template: BOUTIQUE {titre}')
@@ -143,18 +145,59 @@ describe('SourcesPage — onglet « Nommage des contrats » (02db8d37)', () => {
     })
   })
 
-  it('règle en place relue ; gabarit vidé : la règle est retirée', async () => {
+  it('règle en place relue ; gabarit vidé : les mots restent une règle, tout vidé : retirée', async () => {
     const update = setup({ ...GIT, contract_naming: { template: '{titre}', remove_words: ['Web'] } })
     vi.spyOn(api, 'previewContractNaming').mockResolvedValue({ contracts: [], duplicates: 0 })
     const dialog = await openNaming()
     expect(within(dialog).getByLabelText('Règle de nommage')).toHaveValue('own')
     const template = within(dialog).getByLabelText('Gabarit du nom')
     expect(template).toHaveValue('{titre}')
-    expect(within(dialog).getByLabelText('Mots à retirer')).toHaveValue('Web')
+    const words = within(dialog).getByLabelText('Mots à retirer')
+    expect(words).toHaveValue('Web')
     expect(await within(dialog).findByText('Aucun contrat collecté pour cette source.')).toBeInTheDocument()
+    // Ticket d24ccd99 : des mots seuls font une règle, sans gabarit dans le manifeste.
     await userEvent.clear(template)
+    const manifest = within(dialog).getByText(/contract_naming:/)
+    expect(manifest).toHaveTextContent('remove_words')
+    expect(manifest).not.toHaveTextContent('template')
+    expect(within(dialog).getByRole('button', { name: 'Enregistrer comme préréglage' })).toBeEnabled()
+    await userEvent.clear(words)
     expect(within(dialog).queryByText(/contract_naming:/)).not.toBeInTheDocument()
-    expect(await saveSource(dialog, update)).toEqual({ template: '', remove_words: ['Web'] })
+    expect(within(dialog).getByRole('button', { name: 'Enregistrer comme préréglage' })).toBeDisabled()
+    expect(await saveSource(dialog, update)).toEqual({ template: '' })
+  })
+
+  it('mots seuls : aperçu demandé, préréglage créé sans gabarit du nom', async () => {
+    const update = setup({ ...GIT, contract_naming: { remove_words: ['Controller', 'Web'] } })
+    const preview = vi.spyOn(api, 'previewContractNaming').mockResolvedValue(PREVIEW)
+    const created: NamingPreset = { ...CONTROLEURS, template: '', remove_words: ['Controller', 'Web'], used_by: [] }
+    const save = vi.spyOn(api, 'saveNamingPreset').mockImplementation(async () => {
+      presets = () => [created]
+      return created
+    })
+    const dialog = await openNaming()
+    expect(within(dialog).getByLabelText('Règle de nommage')).toHaveValue('own')
+    expect(within(dialog).getByLabelText('Gabarit du nom')).toHaveValue('')
+    await waitFor(() =>
+      expect(preview).toHaveBeenLastCalledWith('s1', 'b1', 'boutique', {
+        label: 'Boutique',
+        contract_naming: { template: '', remove_words: ['Controller', 'Web'] },
+      }),
+    )
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer comme préréglage' }))
+    await userEvent.type(within(dialog).getByLabelText('Nom du préréglage'), 'Contrôleurs')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le préréglage' }))
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        's1',
+        'b1',
+        'controleurs',
+        { label: 'Contrôleurs', template: '', remove_words: ['Controller', 'Web'] },
+        true,
+      ),
+    )
+    await waitFor(() => expect(within(dialog).getByLabelText('Règle de nommage')).toHaveValue('preset:controleurs'))
+    expect(await saveSource(dialog, update)).toEqual({ preset: 'controleurs' })
   })
 
   it('variable inconnue : le refus du serveur se lit dans l’onglet', async () => {
@@ -272,6 +315,32 @@ describe('SourcesPage — préréglages de nommage (369cfbd2)', () => {
     )
     expect(within(dialog).getByText(/contract_naming:/)).toHaveTextContent('preset: controleurs')
     expect(await saveSource(dialog, update)).toEqual({ preset: 'controleurs' })
+  })
+
+  it('modifier le préréglage : enregistrable avec seulement des mots, pas sans aucun champ', async () => {
+    presets = () => [CONTROLEURS]
+    setup({ ...GIT, contract_naming: { preset: 'controleurs' } })
+    vi.spyOn(api, 'previewContractNaming').mockResolvedValue(PREVIEW)
+    const save = vi.spyOn(api, 'saveNamingPreset').mockResolvedValue(CONTROLEURS)
+    const dialog = await openNaming()
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Modifier le préréglage' }))
+    const saveButton = within(dialog).getByRole('button', { name: 'Enregistrer le préréglage' })
+    await userEvent.clear(within(dialog).getByLabelText('Gabarit du nom'))
+    expect(saveButton).toBeEnabled()
+    const words = within(dialog).getByLabelText('Mots à retirer')
+    await userEvent.clear(words)
+    expect(saveButton).toBeDisabled()
+    await userEvent.type(words, 'Controller')
+    await userEvent.click(saveButton)
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        's1',
+        'b1',
+        'controleurs',
+        { label: 'Contrôleurs', template: '', remove_words: ['Controller'] },
+        false,
+      ),
+    )
   })
 
   it('modifier le préréglage annonce les sources, prévisualise et écrit le préréglage', async () => {

@@ -296,7 +296,11 @@ function ObjectPreview({ spaceId, branchId, slug, mode, selected, onOpen }: Prev
         </div>
       </header>
 
-      <Shortcuts detail={d} onDiff={() => setTab('changes')} />
+      <Shortcuts
+        detail={d}
+        onDiff={() => setTab('changes')}
+        standalone={async () => (await api.getRawObjectStandalone(spaceId, branchId, slug, d.file)).text}
+      />
 
       <div className="tabs raw-preview-tabs" role="tablist">
         {TABS.map((id) => (
@@ -351,12 +355,22 @@ function ObjectPreview({ spaceId, branchId, slug, mode, selected, onOpen }: Prev
   )
 }
 
-function Shortcuts({ detail, onDiff }: { detail: RawObjectDetail; onDiff: () => void }) {
+/** `standalone` : le schéma autonome, demandé au clic sur « Copier le schéma » (ticket
+ * ef6b04ca). */
+function Shortcuts({
+  detail,
+  onDiff,
+  standalone,
+}: {
+  detail: RawObjectDetail
+  onDiff: () => void
+  standalone: () => Promise<string>
+}) {
   const { t } = useTranslation()
   return (
     <div className="raw-shortcuts">
       <AssetButton />
-      <CopyButton text={detail.json} button label={t('rawCopySchema')} />
+      <CopyButton text={standalone} button label={t('rawCopySchema')} />
       {detail.forge_url ? (
         <a href={detail.forge_url} className="btn btn-sm" target="_blank" rel="noreferrer">
           {t('rawOpenInForge')}

@@ -472,6 +472,7 @@ export function GlobalSearchDialog({
             aria-activedescendant={current ? `${listId}-${current.id}` : undefined}
             aria-label={t('gsTitle')}
             placeholder={t('gsPlaceholder')}
+            title={t('searchSyntaxHint')}
             value={query}
             spellCheck={false}
             autoComplete="off"
@@ -508,6 +509,9 @@ export function GlobalSearchDialog({
             {!ready ? <p className="gs-note">{t('gsNoSpace')}</p> : null}
             {delayed && searched.isError ? <p className="gs-note gs-error">{t('gsFailed')}</p> : null}
             {!delayed && groups.length === 0 ? <p className="gs-note">{t('gsEmptyHint')}</p> : null}
+            {/* La syntaxe des opérateurs, montrée tant que rien n'est tapé : ensuite la place
+                va aux résultats, et l'info-bulle du champ la garde. */}
+            {!delayed ? <p className="gs-note">{t('searchSyntaxHint')}</p> : null}
             {delayed && rows.length === 0 && (!ready || !searched.isFetching) && !searched.isError ? (
               <p className="gs-note">{t('gsNothing', { query: delayed })}</p>
             ) : null}

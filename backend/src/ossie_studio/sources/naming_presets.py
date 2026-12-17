@@ -33,7 +33,12 @@ import yaml
 
 from ossie_studio.repo_files import DiskFiles, Files, IndexTexts, RepoFiles, text_facts
 from ossie_studio.roundtrip import write_yaml
-from ossie_studio.sources.contract_naming import NamingRule, preset_of, validate_naming
+from ossie_studio.sources.contract_naming import (
+    NamingRule,
+    preset_of,
+    rule_from_mapping,
+    validate_naming,
+)
 from ossie_studio.sources.paths import SOURCES_DIR, is_valid_source_slug
 from ossie_studio.tree_guard import plain_path
 
@@ -79,9 +84,10 @@ def preset_slug_of(path: str) -> str | None:
 
 
 def parse_preset(slug: str, data: Any) -> tuple[NamingPreset | None, list[str]]:
-    """Le préréglage d'un document YAML lu, ou les champs fautifs. Le gabarit est
-    obligatoire : un préréglage sans gabarit ne nommerait rien (même règle qu'une source,
-    où un gabarit vide veut dire « pas de règle »)."""
+    """Le préréglage d'un document YAML lu, ou les champs fautifs. Un des trois champs
+    (gabarit du nom, gabarit de clé, mots à retirer) est obligatoire : sans aucun, le
+    préréglage ne nommerait rien (même règle qu'une source, où les trois vides veulent dire
+    « pas de règle ») ; des mots seuls suffisent (ticket d24ccd99)."""
     if not isinstance(data, dict):
         return None, ["contract_naming_preset_invalid"]
     errors = [f"unknown_key:{k}" for k in sorted(set(data) - _KEYS, key=str)]
@@ -90,14 +96,13 @@ def parse_preset(slug: str, data: Any) -> tuple[NamingPreset | None, list[str]]:
         errors.append("contract_naming_preset_label_invalid")
     rule_part = {k: data[k] for k in ("template", "remove_words", "key_template") if k in data}
     errors += validate_naming(rule_part)
-    template = str(data.get("template") or "").strip()
-    if not template and "contract_naming_invalid" not in errors:
-        errors.append("contract_naming_template_missing")
     if errors:
         return None, errors
-    words = tuple(w.strip() for w in data.get("remove_words") or [] if w.strip())
-    key_template = str(data.get("key_template") or "").strip()
-    rule = NamingRule(template, words, key_template)
+    # Même lecture qu'une règle propre : les deux ne peuvent pas diverger sur ce qui fait
+    # une règle.
+    rule = rule_from_mapping(rule_part)
+    if rule is None:
+        return None, ["contract_naming_rule_empty"]
     return NamingPreset(slug, str(label).strip() or slug, rule), []
 
 

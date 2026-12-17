@@ -906,7 +906,9 @@ input[type='radio'] {
  * largeur minimale de la colonne, ce que `break-word` ne fait pas dans un tableau). */
 .contract-explorer-path {
   overflow-wrap: anywhere;
-  min-width: 12rem;
+  /* Plus large sur un grand écran (Gael, 17/12/2026 : exploiter la largeur de la page),
+     sans repasser au-dessus de 12rem sur un petit écran, où le tableau décalait la page. */
+  min-width: clamp(12rem, 32vw, 36rem);
 }
 /*
  * Champ posé dans une cellule : une largeur minimale, pour que le tableau
@@ -1543,8 +1545,14 @@ input[type='radio'] {
 .raw-shortcuts {
   display: flex;
   flex-wrap: wrap;
+  /* Boutons de même hauteur (Gael, 17/12/2026) : un libellé ne passe plus sur deux lignes
+     (« Ouvrir dans la forge ») et n'étire plus ses voisins ; la rangée passe à la ligne. */
+  align-items: center;
   gap: 6px;
   margin: 12px 0;
+}
+.raw-shortcuts .btn {
+  white-space: nowrap;
 }
 .raw-preview-tabs {
   flex-wrap: wrap;

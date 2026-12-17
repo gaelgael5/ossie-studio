@@ -449,6 +449,9 @@ const UNCHANGED = {
 }
 const COLLECT = { value: UNCHANGED }
 
+// Le schéma autonome que rend la route de « Copier le schéma » (ticket ef6b04ca).
+const STANDALONE_TEXT = 'title: Order\n$defs:\n  Customer:\n    title: Customer\n'
+
 function mockApi(sources = SOURCES, declared: unknown = DECLARED) {
   const calls: string[] = []
   const bodies: { url: string; method: string; body?: string }[] = []
@@ -490,6 +493,8 @@ function mockApi(sources = SOURCES, declared: unknown = DECLARED) {
       else if (u.pathname.endsWith('/document/content'))
         body = { path: 'docs/guide.md', title: 'Guide', markdown: '# Guide\n\n<!-- note interne -->\n\n## Commandes\n\nUne Order se crée.' }
       else if (u.pathname.endsWith('/object/changes')) body = COLLECT.value
+      else if (u.pathname.endsWith('/object/standalone'))
+        body = { file: u.searchParams.get('file'), text: STANDALONE_TEXT }
       else if (u.pathname.endsWith('/object')) body = { ...DETAIL, ...DETAIL_OVERRIDE.value }
       else if (u.pathname.endsWith('/document'))
         body = { path: 'docs/guide.md', title: 'Guide', sections: 2, mentions: ['Order'], objects: [] }
@@ -759,22 +764,28 @@ describe('RawExplorer', () => {
     expect(screen.getByRole('tab', { name: /^Changements/ })).toHaveAttribute('aria-selected', 'true')
   })
 
-  // Copier le schéma pour en faire un contrat plutôt qu'un asset (Gael, 14/12/2026) : le
-  // texte du `.schema.yaml`, tel que l'onglet YAML le montre, même sans droit d'écriture.
+  // Copier le schéma pour en faire un contrat plutôt qu'un asset (Gael, 14/12/2026), même
+  // sans droit d'écriture. Ticket ef6b04ca : le schéma rendu autonome (références raw
+  // recopiées sous `$defs`), demandé au clic seulement, pas à l'ouverture de la fiche.
   it.each([
     ['aperçu latéral', '/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml'],
     ['fiche pleine page', '/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml&open=order.schema.yaml'],
-  ])('« Copier le schéma » (%s) : le texte du schéma part dans le presse-papiers', async (_where, entry) => {
+  ])('« Copier le schéma » (%s) : le schéma autonome, demandé au clic, part dans le presse-papiers', async (_where, entry) => {
     // Après `userEvent.setup()`, qui pose son propre presse-papiers.
     const user = userEvent.setup()
     const writeText = vi.fn(() => Promise.resolve())
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     vi.stubGlobal('isSecureContext', true)
-    mockApi()
+    const calls = mockApi()
     renderExplorer(entry)
     const [copy] = await screen.findAllByRole('button', { name: 'Copier le schéma' })
+    const standalone = () => calls.filter((c) => c.includes('/object/standalone'))
+    expect(standalone()).toEqual([])
     await user.click(copy)
-    expect(writeText).toHaveBeenCalledWith('{"title": "Order"}')
+    expect(writeText).toHaveBeenCalledWith(STANDALONE_TEXT)
+    expect(standalone()).toEqual([
+      expect.stringContaining('/raw-explorer/app/object/standalone?file=order.schema.yaml'),
+    ])
     expect(await screen.findByText('✓ copié')).toBeInTheDocument()
   })
 

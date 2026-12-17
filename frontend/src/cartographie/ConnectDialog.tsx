@@ -11,8 +11,8 @@ import { asciiLower } from '../slug'
 import { FoldedProperties, missingRequired } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
 import { keyFromName } from './RelateDialog'
-import type { ConnectResult } from './urbanArchimate'
-import { CREATE, cartoKind, gestureState, useKindRights } from '../kindRights'
+import type { AllowedRelationType, ConnectResult } from './urbanArchimate'
+import { CREATE, cartoKind, gestureState, useKindRights, useKindRightsReady } from '../kindRights'
 
 // La fenêtre « Relier » du diagramme d'un modèle (ticket b7e31e48, Gael : « avant de partir
 // sur la création je voudrais qu'il propose de créer ou de reprendre une relation
@@ -23,6 +23,10 @@ import { CREATE, cartoKind, gestureState, useKindRights } from '../kindRights'
 //   afficher ; celles déjà posées dans la vue sont cochées et grisées ;
 // - une nouvelle relation : type permis, clé proposée, nom, propriétés. Rien n'est écrit
 //   ici : le composant la range dans `nouvellesRelations`, écrites à l'enregistrement.
+// « Nouvelle relation » offre aussi une « Maquette » (ticket ba4d7bd9, Gael 17/12/2026) : un
+// lien dessiné seulement, interne au diagramme, rendu au composant dans `generique`. Ses
+// droits sont ceux du modèle, pas ceux de la cartographie : sans droit de créer une relation
+// dans la cartographie, la maquette reste possible à qui peut écrire le modèle.
 
 const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
 
@@ -37,7 +41,16 @@ interface DialogProps {
   placed: ReadonlySet<string>
   /** Les clés des relations nouvelles pas encore enregistrées (une clé ne se reprend pas). */
   pending: ReadonlySet<string>
+  /** Le droit d'écrire le modèle (le `canWrite` de la page) : seul requis par la maquette. */
+  canWriteModel: boolean
   onResolve: (result: ConnectResult | null) => void
+}
+
+type NewKind = 'carto' | 'maquette'
+
+/** Le type d'un objet à partir de sa référence `type/CLÉ`. */
+function typeOfRef(ref: CartoRef): string {
+  return ref.split('/', 1)[0]
 }
 
 function capitalize(text: string): string {
@@ -55,7 +68,17 @@ function typesFor(choices: CartoConnectChoices, slugs: string[], fallback?: Cart
   return { schemasType, regles }
 }
 
-export function ConnectDialog({ spaceId, branchId, slug, source, target, placed, pending, onResolve }: DialogProps) {
+export function ConnectDialog({
+  spaceId,
+  branchId,
+  slug,
+  source,
+  target,
+  placed,
+  pending,
+  canWriteModel,
+  onResolve,
+}: DialogProps) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
   const [checked, setChecked] = useState<Set<string>>(() => new Set())
@@ -66,6 +89,9 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
   const [nameTouched, setNameTouched] = useState(false)
   const [properties, setProperties] = useState<Props>({})
   const [opened, setOpened] = useState<string[]>([])
+  const [kind, setKind] = useState<NewKind | null>(null)
+  const [mockChoice, setMockChoice] = useState<AllowedRelationType | null>(null)
+  const [mockName, setMockName] = useState('')
   const choicesQuery = useQuery({
     queryKey: ['carto-model-connect', spaceId, branchId, slug, source, target],
     queryFn: () => api.getCartoModelConnect(spaceId, branchId, slug, source, target),
@@ -79,6 +105,7 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
   // Droit « créer » sur chaque type de relation (ticket e33f145d) : un type interdit reste
   // affiché, grisé avec la raison au survol (Gael, 06/12/2026 : griser, pas masquer).
   const can = useKindRights(spaceId)
+  const rightsReady = useKindRightsReady(spaceId)
   const gesture = (ty: CartoRelationTypeChoice) => gestureState(t, { allowed: can(cartoKind(ty.slug, true), CREATE) })
   // Un seul type de relation permis : coché d'office (Gael, 01/12), une fois — s'il peut
   // être créé.
@@ -87,6 +114,28 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
     setDefaulted(true)
     setChoice(choices.permises.types[0])
   }
+  // La partie « Relation de la cartographie » n'a de sens que si un type au moins peut être
+  // créé ; sinon elle est grisée et la maquette est proposée d'office (ticket ba4d7bd9).
+  const cartoTypes = choices?.permises.types ?? []
+  const cartoGesture = gestureState(t, { allowed: cartoTypes.some((ty) => !gesture(ty).disabled) })
+  const cartoReason = !cartoGesture.disabled ? null : cartoTypes.length === 0 ? t('cartoRelateNone') : t('cartoConnectNoCartoRight')
+  const mockGesture = gestureState(t, { allowed: canWriteModel })
+  const mockReason = mockGesture.disabled ? t('cartoConnectNoModelRight') : null
+  // Le choix par défaut attend les droits : décidé pendant leur lecture, il tomberait
+  // toujours sur la maquette (rien n'est permis tant que `/kind-rights` n'a pas répondu).
+  const defaultKind: NewKind | null =
+    !choices || !rightsReady ? null : cartoGesture.disabled && !mockGesture.disabled ? 'maquette' : 'carto'
+  const newKind = kind ?? defaultKind
+  // Les types d'un lien dessiné : la même source que le délégué `allowedGenericRelations`
+  // (la règle effective entre les types des deux bouts), lue seulement si la maquette est choisie.
+  const mockQuery = useQuery({
+    queryKey: ['carto-model-generic-links', spaceId, branchId, slug, typeOfRef(source), typeOfRef(target)],
+    queryFn: () => api.listCartoModelGenericLinks(spaceId, branchId, slug, typeOfRef(source), typeOfRef(target)),
+    enabled: newKind === 'maquette',
+  })
+  const mockTypes: AllowedRelationType[] = mockQuery.data?.types ?? []
+  // Un seul type permis : coché d'office, comme pour la cartographie.
+  const shownMock = mockChoice ?? (mockTypes.length === 1 ? mockTypes[0] : null)
   const byName = useMemo(() => new Map((catalog.data?.types ?? []).map((ty) => [ty.name, ty])), [catalog.data])
   const taken = useMemo(() => {
     const keys = new Set(pending)
@@ -147,6 +196,11 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
     }
     if (Object.keys(properties).length > 0) data.proprietes = properties
     onResolve({ relations: [{ data }], ...typesFor(choices, [choice.slug], choice) })
+  }
+  const draw = () => {
+    if (!shownMock || mockGesture.disabled) return
+    const nom = mockName.trim()
+    onResolve({ generique: { type: shownMock.type, archimate: shownMock.archimate, ...(nom ? { nom } : {}) } })
   }
   const toggle = (cle: string) =>
     setChecked((current) => {
@@ -214,89 +268,178 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
             </section>
             <section className="stack" aria-label={t('cartoConnectNew')}>
               <h3 className="carto-detail-title">{t('cartoConnectNew')}</h3>
-              {/* Les types permis viennent avec la réponse de `relier` (ticket 520e0dd8) :
-                  un seul appel, une seule lecture de la cartographie côté serveur. */}
-              {choices && choices.permises.types.length === 0 ? <p className="empty-note">{t('cartoRelateNone')}</p> : null}
-              <div className="stack" role="radiogroup" aria-label={t('cartoRelateStepType')}>
-                {(choices?.permises.types ?? []).map((ty) => {
-                  const state = gesture(ty)
-                  return (
-                  <label
-                    key={ty.slug}
-                    className={`carto-choice${choice?.slug === ty.slug ? ' active' : ''}${state.disabled ? ' disabled' : ''}`}
-                    title={state.reason ?? undefined}
-                  >
+              <div className="stack" role="radiogroup" aria-label={t('cartoConnectNewKind')}>
+                <label
+                  className={`carto-choice${newKind === 'carto' ? ' active' : ''}${cartoGesture.disabled ? ' disabled' : ''}`}
+                  title={cartoReason ?? undefined}
+                >
+                  <input
+                    type="radio"
+                    name="carto-connect-kind"
+                    checked={newKind === 'carto'}
+                    disabled={cartoGesture.disabled}
+                    onChange={() => setKind('carto')}
+                  />
+                  <span>
+                    <strong>{t('cartoConnectKindCarto')}</strong>
+                    <span className="muted small carto-choice-def">{cartoReason ?? t('cartoConnectKindCartoDef')}</span>
+                  </span>
+                </label>
+                <label
+                  className={`carto-choice${newKind === 'maquette' ? ' active' : ''}${mockGesture.disabled ? ' disabled' : ''}`}
+                  title={mockReason ?? undefined}
+                >
+                  <input
+                    type="radio"
+                    name="carto-connect-kind"
+                    checked={newKind === 'maquette'}
+                    disabled={mockGesture.disabled}
+                    onChange={() => setKind('maquette')}
+                  />
+                  <span>
+                    <strong>{t('cartoConnectKindMockup')}</strong>
+                    <span className="muted small carto-choice-def">{mockReason ?? t('cartoConnectKindMockupDef')}</span>
+                  </span>
+                </label>
+              </div>
+              {newKind === 'maquette' ? (
+                <>
+                  <ErrorList messages={mockQuery.error ? errorMessages(t, mockQuery.error) : []} />
+                  {mockQuery.isLoading ? <p className="muted">{t('loading')}</p> : null}
+                  {mockQuery.isSuccess && mockTypes.length === 0 ? (
+                    <p className="empty-note">{t('cartoConnectMockupNone')}</p>
+                  ) : null}
+                  <div className="stack" role="radiogroup" aria-label={t('cartoConnectMockupTypes')}>
+                    {mockTypes.map((ty) => (
+                      <label
+                        key={`${ty.type}/${ty.archimate}`}
+                        className={`carto-choice${shownMock === ty ? ' active' : ''}`}
+                      >
+                        <input
+                          type="radio"
+                          name="carto-connect-mockup-type"
+                          checked={shownMock === ty}
+                          onChange={() => setMockChoice(ty)}
+                        />
+                        <span>
+                          <strong>{ty.libelle || ty.type}</strong>
+                          <span className="muted small carto-choice-def">{byName.get(ty.archimate)?.definition}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="carto-connect-mockup-name">
+                      {t('cartoConnectMockupLabel')}
+                    </label>
                     <input
-                      type="radio"
-                      name="carto-connect-type"
-                      checked={choice?.slug === ty.slug}
-                      disabled={state.disabled}
-                      onChange={() => {
-                        setChoice(ty)
-                        setProperties({})
-                        setOpened([])
+                      id="carto-connect-mockup-name"
+                      className="input"
+                      value={mockName}
+                      onChange={(e) => setMockName(e.target.value)}
+                    />
+                  </div>
+                  <p className="info-note small">{t('cartoConnectMockupHint')}</p>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!shownMock || mockGesture.disabled}
+                      title={mockReason ?? undefined}
+                      onClick={draw}
+                    >
+                      {t('cartoConnectDraw')}
+                    </button>
+                  </div>
+                </>
+              ) : null}
+              {newKind === 'carto' ? (
+                <>
+                  {/* Les types permis viennent avec la réponse de `relier` (ticket 520e0dd8) :
+                      un seul appel, une seule lecture de la cartographie côté serveur. */}
+                  {choices && choices.permises.types.length === 0 ? <p className="empty-note">{t('cartoRelateNone')}</p> : null}
+                  <div className="stack" role="radiogroup" aria-label={t('cartoRelateStepType')}>
+                    {(choices?.permises.types ?? []).map((ty) => {
+                      const state = gesture(ty)
+                      return (
+                      <label
+                        key={ty.slug}
+                        className={`carto-choice${choice?.slug === ty.slug ? ' active' : ''}${state.disabled ? ' disabled' : ''}`}
+                        title={state.reason ?? undefined}
+                      >
+                        <input
+                          type="radio"
+                          name="carto-connect-type"
+                          checked={choice?.slug === ty.slug}
+                          disabled={state.disabled}
+                          onChange={() => {
+                            setChoice(ty)
+                            setProperties({})
+                            setOpened([])
+                          }}
+                        />
+                        <span>
+                          <strong>{ty.title}</strong>
+                          <span className="muted small carto-choice-def">{ty.definition || byName.get(ty.archimate)?.definition}</span>
+                        </span>
+                      </label>
+                      )
+                    })}
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="carto-connect-name">
+                      {t('cartoName')} <span className="text-danger">*</span>
+                    </label>
+                    <input
+                      id="carto-connect-name"
+                      className="input"
+                      value={shownName}
+                      onChange={(e) => {
+                        setName(e.target.value)
+                        setNameTouched(true)
                       }}
                     />
-                    <span>
-                      <strong>{ty.title}</strong>
-                      <span className="muted small carto-choice-def">{ty.definition || byName.get(ty.archimate)?.definition}</span>
-                    </span>
-                  </label>
-                  )
-                })}
-              </div>
-              <div className="field">
-                <label className="field-label" htmlFor="carto-connect-name">
-                  {t('cartoName')} <span className="text-danger">*</span>
-                </label>
-                <input
-                  id="carto-connect-name"
-                  className="input"
-                  value={shownName}
-                  onChange={(e) => {
-                    setName(e.target.value)
-                    setNameTouched(true)
-                  }}
-                />
-              </div>
-              <div className="field">
-                <label className="field-label" htmlFor="carto-connect-key">
-                  {t('cartoKey')} <span className="text-danger">*</span>
-                </label>
-                <input
-                  id="carto-connect-key"
-                  className="input mono"
-                  value={shownKey}
-                  onChange={(e) => {
-                    setKey(e.target.value.toUpperCase())
-                    setKeyTouched(true)
-                  }}
-                />
-                {keyError ? <span className="field-error">{keyError}</span> : null}
-              </div>
-              {schema ? (
-                <FoldedProperties
-                  schema={schema}
-                  values={properties}
-                  opened={opened}
-                  readOnly={false}
-                  problems={problems}
-                  onChange={setProperties}
-                  onOpen={(p) => setOpened((list) => [...list, p])}
-                />
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="carto-connect-key">
+                      {t('cartoKey')} <span className="text-danger">*</span>
+                    </label>
+                    <input
+                      id="carto-connect-key"
+                      className="input mono"
+                      value={shownKey}
+                      onChange={(e) => {
+                        setKey(e.target.value.toUpperCase())
+                        setKeyTouched(true)
+                      }}
+                    />
+                    {keyError ? <span className="field-error">{keyError}</span> : null}
+                  </div>
+                  {schema ? (
+                    <FoldedProperties
+                      schema={schema}
+                      values={properties}
+                      opened={opened}
+                      readOnly={false}
+                      problems={problems}
+                      onChange={setProperties}
+                      onOpen={(p) => setOpened((list) => [...list, p])}
+                    />
+                  ) : null}
+                  <p className="info-note small">{t('cartoConnectNewHint')}</p>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!ready || createGesture.disabled}
+                      title={createGesture.reason ?? undefined}
+                      onClick={create}
+                    >
+                      {t('cartoConnectCreate')}
+                    </button>
+                  </div>
+                </>
               ) : null}
-              <p className="info-note small">{t('cartoConnectNewHint')}</p>
-              <div className="row">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={!ready || createGesture.disabled}
-                  title={createGesture.reason ?? undefined}
-                  onClick={create}
-                >
-                  {t('cartoConnectCreate')}
-                </button>
-              </div>
             </section>
           </div>
         ) : null}

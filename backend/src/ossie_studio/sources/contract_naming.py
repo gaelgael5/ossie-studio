@@ -84,7 +84,9 @@ class NamingRule:
     key_template: str = ""
 
     def to_mapping(self) -> dict[str, Any]:
-        mapping: dict[str, Any] = {"template": self.template}
+        # Gabarit du nom vide (ticket d24ccd99) : absent du manifeste plutôt qu'écrit vide,
+        # la règle se lit alors à ses mots ou à son gabarit de clé.
+        mapping: dict[str, Any] = {"template": self.template} if self.template else {}
         if self.remove_words:
             mapping["remove_words"] = list(self.remove_words)
         if self.key_template:  # absente quand vide : les manifestes d'avant ne changent pas
@@ -167,16 +169,17 @@ def validate_naming(value: Any) -> list[str]:
 
 
 def rule_from_mapping(value: Any) -> NamingRule | None:
-    """La règle d'une section déjà validée. Gabarit vide : pas de règle (critère du
-    ticket), même si des mots sont donnés — ils ne retireraient rien d'un nom absent."""
+    """La règle d'une section déjà validée : il y en a une dès qu'un des trois champs est
+    rempli (Gael, 17/12/2026, ticket d24ccd99 : « enregistrer une proposition avec juste
+    des mots interdits »). Les trois vides : pas de règle (critère du ticket 02db8d37)."""
     if not isinstance(value, dict) or PRESET_KEY in value:
         return None
     template = str(value.get("template") or "").strip()
-    if not template:
-        return None
-    words = (str(w).strip() for w in value.get("remove_words") or [])
+    words = tuple(w for w in (str(w).strip() for w in value.get("remove_words") or []) if w)
     key_template = str(value.get("key_template") or "").strip()
-    return NamingRule(template, tuple(w for w in words if w), key_template)
+    if not (template or words or key_template):
+        return None
+    return NamingRule(template, words, key_template)
 
 
 def preset_of(value: Any) -> str | None:
@@ -190,7 +193,7 @@ def preset_of(value: Any) -> str | None:
 
 def normalized_naming(value: Any) -> dict[str, Any] | None:
     """La section telle que le manifeste la garde : la référence seule, ou la règle
-    propre ; None sans règle (un gabarit vide n'en est pas une)."""
+    propre ; None sans règle (les trois champs vides)."""
     preset = preset_of(value)
     if preset is not None:
         return {PRESET_KEY: preset}
@@ -333,7 +336,11 @@ def _rendered(template: str, removed: tuple[str, ...], item: NamingInput) -> str
 
 
 def computed_name(rule: NamingRule, item: NamingInput) -> str:
-    """Le nom que donne la règle, en majuscules comme les noms proposés jusque-là."""
+    """Le nom que donne la règle, en majuscules comme les noms proposés jusque-là. Gabarit
+    du nom vide : la proposition d'avant la règle, sans les mots à retirer (ticket
+    d24ccd99)."""
+    if not rule.template:
+        return _proposal_without(item, rule.remove_words)
     return _rendered(rule.template, rule.remove_words, item)
 
 
@@ -393,6 +400,20 @@ def current_proposal(item: NamingInput) -> Proposal:
     name = _ctr_key(_VERSION_MARK.sub("", stem) or stem).replace("-", " ")
     key = contract_key(_FILE_EXTENSION.sub("", name_of_file)) or _ctr_key(name)
     return Proposal(name, key, by_rule=False)
+
+
+def _proposal_without(item: NamingInput, removed: tuple[str, ...]) -> str:
+    """Le nom de `current_proposal`, mots retirés, en majuscules. Les mots sont retirés du
+    texte d'où la proposition est tirée, avant son passage en slug : le slug efface les
+    bosses du CamelCase (`LivresWebController` → `livreswebcontroller`), après lui `Web`
+    ne serait plus un mot. Le préfixe `CTR` est ajouté ensuite, comme le texte fixe d'un
+    gabarit : il n'est pas de ceux qu'on retire. Vide si rien ne reste (`propose` revient
+    alors à la proposition d'avant)."""
+    stem = collected_stem(item.collected_path)
+    if not stem:
+        return " ".join(_without(split_words(item.title.strip()), removed)).upper()
+    words = _without(split_words(_VERSION_MARK.sub("", stem) or stem), removed)
+    return _ctr_key(" ".join(words)).replace("-", " ")
 
 
 def propose(rule: NamingRule | None, item: NamingInput) -> Proposal:

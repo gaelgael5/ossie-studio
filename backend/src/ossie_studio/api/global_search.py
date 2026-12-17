@@ -110,7 +110,9 @@ async def global_search(
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
 ) -> dict[str, Any]:
     """Les documents de la vue de la personne dont le nom (ou l'identité, ou ce que leur
-    liste rend cherchable) contient chaque mot de `q`, sans casse ni accents.
+    liste rend cherchable) contient chaque mot de `q`, sans casse ni accents ; `q` peut
+    combiner ses termes par « & », « | », « ! », parenthèses et guillemets
+    (`global_search/boolean_query.py`).
 
     `sections` : chaque section que la personne peut lire, dans l'ordre des puces, avec
     son `total` et ses `limit` premiers résultats ; avec `section`, seule celle-ci a des

@@ -78,11 +78,46 @@ def test_variable_inconnue_ou_mal_ecrite_refusee() -> None:
     assert template_problem("X {titre} {fichier} {dossier:12} {source}") is None
 
 
-def test_gabarit_vide_pas_de_regle() -> None:
-    assert rule_from_mapping({"template": "  ", "remove_words": ["Controller"]}) is None
+def test_trois_champs_vides_pas_de_regle() -> None:
+    assert rule_from_mapping({"template": "  ", "remove_words": [" ", ""]}) is None
+    assert rule_from_mapping({"template": "", "key_template": ""}) is None
     assert rule_from_mapping({"template": "{titre}", "remove_words": [" Web ", ""]}) == (
         NamingRule("{titre}", ("Web",))
     )
+
+
+def test_gabarit_vide_avec_des_mots_est_une_regle() -> None:
+    # Ticket d24ccd99 : des mots seuls, ou un gabarit de clé seul, font une règle.
+    assert rule_from_mapping({"template": "  ", "remove_words": ["Controller"]}) == (
+        NamingRule("", ("Controller",))
+    )
+    assert rule_from_mapping({"remove_words": ["Web"]}) == NamingRule("", ("Web",))
+    assert rule_from_mapping({"key_template": "{titre}"}) == NamingRule("", (), "{titre}")
+
+
+def test_mots_seuls_retirent_de_la_proposition_d_avant() -> None:
+    # Critère du ticket d24ccd99 : contrat reconstruit `LivresWebController`.
+    item = _item(title="LivresWebController", collected="LivresWebController.code.openapi.yaml")
+    assert current_proposal(item).name == "CTR LIVRESWEBCONTROLLER"
+    got = propose(NamingRule("", ("Controller", "Web")), item)
+    assert got == Proposal("CTR LIVRES", "CTR-LIVRES", by_rule=True)
+
+
+def test_mots_seuls_sur_un_contrat_sans_radical_partent_du_titre() -> None:
+    item = _item(title="API Avis Web", collected="contracts/avis/contrat.full.openapi.yaml")
+    got = propose(NamingRule("", ("web",)), item)
+    assert got == Proposal("API AVIS", "API-AVIS", by_rule=True)
+
+
+def test_mots_seuls_qui_ne_laissent_rien_repli_sur_la_proposition_d_avant() -> None:
+    bare = _item(title="Controller", collected="contracts/a/contrat.full.openapi.yaml")
+    assert propose(NamingRule("", ("Controller",)), bare) == current_proposal(bare)
+
+
+def test_gabarit_de_cle_seul_garde_le_nom_d_avant() -> None:
+    item = _item(collected="contracts/api/commandes-v2.contrat.full.openapi.yaml")
+    got = propose(NamingRule("", (), "BOUTIQUE {fichier}"), item)
+    assert got == Proposal("CTR COMMANDES", "BOUTIQUE-COMMANDES", by_rule=True)
 
 
 def test_deux_classes_meme_cle() -> None:
@@ -222,6 +257,15 @@ def test_manifeste_sans_regle_inchange() -> None:
     assert "contract_naming" not in dump_manifest(manifest)
     blank = parse_manifest(_MANIFEST + "contract_naming: {template: ''}\n")
     assert blank.contract_naming is None
+    assert "contract_naming" not in dump_manifest(blank)
+
+
+def test_manifeste_garde_des_mots_seuls_sans_gabarit() -> None:
+    # Ticket d24ccd99 : gabarit vide accepté quand les mots sont donnés, et omis à l'écriture.
+    text = _MANIFEST + "contract_naming: {template: '', remove_words: [Controller]}\n"
+    manifest = parse_manifest(text)
+    assert manifest.contract_naming == {"remove_words": ["Controller"]}
+    assert parse_manifest(dump_manifest(manifest)) == manifest
 
 
 def test_manifeste_refuse_une_regle_invalide() -> None:

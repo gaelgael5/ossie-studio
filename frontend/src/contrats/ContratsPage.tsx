@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { CartoObjectSummary, ContratDomain, ContratFormat, ContratSummary } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
@@ -15,6 +15,7 @@ import { CONTRATS_PATH, contratDomainPath, contratPath, contratVersionPath } fro
 import { useInvalidateContrats } from './ContratDocumentView'
 import { ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
 import { DomainLinksSection } from './DomainLinksSection'
+import { matchesBooleanQuery, parseBooleanQuery } from '../search/booleanQuery'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Espace Contrats (epic « Contrats — espace Contrats et formats GraphQL / WSDL », ticket
@@ -41,6 +42,62 @@ export function ContratsPage() {
   return <ContratsScreen key={domain} spaceId={ws.spaceId} branchId={ws.branchId} domain={domain} />
 }
 
+// Gael, 17/12/2026 : « quand on va dans la fiche et que l'on revient, on perd le filtre ».
+// Le filtre est gardé dans l'adresse (`?q=`, `?format=`, comme l'exploration des contrats) :
+// le retour du navigateur le retrouve. Il est aussi retenu pour la session de l'onglet, par
+// espace : le fil d'Ariane de la fiche (lien sans paramètres) le retrouve aussi.
+const FILTER_STORE = 'ossie.contrats.filter.'
+
+function readStoredFilter(spaceId: string): string {
+  try {
+    return window.sessionStorage.getItem(FILTER_STORE + spaceId) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function storeFilter(spaceId: string, query: string) {
+  try {
+    if (query) window.sessionStorage.setItem(FILTER_STORE + spaceId, query)
+    else window.sessionStorage.removeItem(FILTER_STORE + spaceId)
+  } catch {
+    // Stockage refusé (navigation privée) : le filtre reste dans l'adresse seulement.
+  }
+}
+
+function useContratsFilter(
+  spaceId: string,
+): [string, (value: string) => void, ContratFormat | 'all', (value: ContratFormat | 'all') => void] {
+  const [params, setParams] = useSearchParams()
+  const search = params.get('q') ?? ''
+  const format = (params.get('format') as ContratFormat | null) ?? 'all'
+  // Arrivée sans filtre dans l'adresse (fil d'Ariane, menu) : celui retenu revient.
+  useEffect(() => {
+    if (params.has('q') || params.has('format')) return
+    const stored = readStoredFilter(spaceId)
+    if (stored) setParams(new URLSearchParams(stored), { replace: true })
+    // Une seule fois à l'arrivée : ensuite l'adresse fait foi.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const update = (key: string, value: string, fallback: string) =>
+    setParams(
+      (current) => {
+        const out = new URLSearchParams(current)
+        if (value === fallback) out.delete(key)
+        else out.set(key, value)
+        const kept = new URLSearchParams()
+        for (const k of ['q', 'format']) {
+          const v = out.get(k)
+          if (v) kept.set(k, v)
+        }
+        storeFilter(spaceId, kept.toString())
+        return out
+      },
+      { replace: true },
+    )
+  return [search, (v) => update('q', v, ''), format, (v) => update('format', v, 'all')]
+}
+
 const byName = (a: ContratSummary, b: ContratSummary) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key)
 
@@ -53,8 +110,7 @@ const byName = (a: ContratSummary, b: ContratSummary) =>
 function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branchId: string; domain: string }) {
   const { t } = useTranslation()
   const editable = useSpaceCapabilities(spaceId).can('contrats:write')
-  const [search, setSearch] = useState('')
-  const [format, setFormat] = useState<ContratFormat | 'all'>('all')
+  const [search, setSearch, format, setFormat] = useContratsFilter(spaceId)
   const [creating, setCreating] = useState(false)
   const [creatingDomain, setCreatingDomain] = useState(false)
   const list = useQuery({
@@ -82,15 +138,21 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
   // Le propriétaire de chaque contrat, nommé d'après les objets de la cartographie (ticket 1ec36a9e).
   const owners = useCartoObjectIndex(spaceId, branchId).index
   const needle = asciiLower(search.trim())
+  // Opérateurs et / ou / non, comme l'exploration des contrats (ticket 8e48b01c).
+  const expression = parseBooleanQuery(search)
+  // Le propriétaire compte aussi (Gael, 17/12/2026 : « rechercher par owner ») : sa référence
+  // `type/CLÉ` et son libellé tel que la carte l'affiche (type — nom).
+  const ownerText = (c: ContratSummary) => (c.owner ? `${c.owner} ${ownerLabel(c.owner, owners.get(c.owner))}` : '')
   const matches = (c: ContratSummary) =>
-    (!needle || asciiLower(`${c.name} ${c.key}`).includes(needle)) && (format === 'all' || c.format === format)
+    (!expression || matchesBooleanQuery(expression, [c.name, c.key, ownerText(c)])) &&
+    (format === 'all' || c.format === format)
   const filtering = needle !== '' || format !== 'all'
   const inDomain = current ? contracts.filter((c) => c.domain === current.slug && matches(c)).sort(byName) : []
   // Arborescence (racine filtrée) : un domaine paraît s'il a des contrats qui correspondent,
   // ou si son libellé correspond (tous ses contrats du format choisi, alors).
   const tree = domains
     .map((d) => {
-      const labelHit = needle !== '' && asciiLower(d.label).includes(needle)
+      const labelHit = expression !== null && matchesBooleanQuery(expression, [d.label])
       const items = contracts
         .filter((c) => c.domain === d.slug && (labelHit ? format === 'all' || c.format === format : matches(c)))
         .sort(byName)
@@ -160,6 +222,7 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
             type="search"
             className="input carto-object-search"
             aria-label={t('contratsSearch')}
+            title={t('searchSyntaxHint')}
             placeholder={t('contratsSearch')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}

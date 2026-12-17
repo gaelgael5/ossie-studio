@@ -859,13 +859,14 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           target={connecting.target}
           placed={new Set(placedIn(currentView.current))}
           pending={new Set(pendingKeys(element.current))}
+          canWriteModel={canWrite}
           onResolve={(result) => {
             // Les relations reprises sont désormais connues du modèle : leur type aussi.
             for (const r of result?.relations ?? []) {
               const data = r.data as { cle?: string; type?: string }
               if (r.chemin && data.cle && data.type) refs.current.set(data.cle, `${data.type}/${data.cle}`)
             }
-            if (result?.relations.length) refreshOnChange.current = true
+            if (result?.relations?.length) refreshOnChange.current = true
             connecting.resolve(result)
             setConnecting(null)
           }}
