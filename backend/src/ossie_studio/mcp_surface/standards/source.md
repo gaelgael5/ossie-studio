@@ -28,7 +28,10 @@ Content — the manifest as stored:
   `template` (fixed text and variables `{titre}`, `{fichier}`, `{dossier:n}` counted from the
   end of the origin path with `dossier:1` the folder holding the file, `{source}`) and
   `remove_words` (whole words removed from the variables, case ignored; `ApiController`
-  removes the words `Api Controller`). Set through `declare_source` / `update_source`;
+  removes the words `Api Controller`). Set through `declare_source` / `update_source`.
+  `expose_contract` without key nor name takes the name and key of the rule, and exposes into
+  the existing contract of the same format carrying that key. Changing the rule renames no
+  existing contract: only the next exposures change;
 - `triage` (optional): the sorting rules (document type `regles_tri`).
 
 A manifest that Ossie cannot read is still listed, with `ok: false` and the reason in `error`

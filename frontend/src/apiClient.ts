@@ -5680,6 +5680,14 @@ export interface CollectedContract {
 }
 
 /** Un contrat ou un document de raw exposé dans un contrat (ticket 072448de). */
+/** Proposition de la règle de nommage pour exposer un contrat collecté (ticket 1ffc4aab). */
+export interface ExposureNaming {
+  name: string
+  key: string
+  by_rule: boolean
+  existing: { key: string; name: string; domain: string } | null
+}
+
 export interface ContratExposure {
   source: string
   path: string
@@ -8270,6 +8278,12 @@ export const api = {
   ) =>
     apiFetch<{ name: string; format: ContratFormat; views?: ContractView[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer/nom-propose?${new URLSearchParams({ key, source, path, view })}`,
+    ),
+  // Nom et clé de la règle de nommage de la source, et le contrat du même format qui porte
+  // cette clé (ticket 1ffc4aab). `by_rule` faux : pas de règle, la fenêtre garde sa proposition.
+  proposeExposureNaming: (spaceId: string, branchId: string, source: string, path: string) =>
+    apiFetch<ExposureNaming>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer/proposition?${new URLSearchParams({ source, path })}`,
     ),
   // Vues des contrats (ticket 9cfc2116) : la section des Réglages, réservée aux administrateurs.
   listContractViews: (spaceId: string, branchId: string) =>

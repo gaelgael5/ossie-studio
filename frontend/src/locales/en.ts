@@ -6583,6 +6583,7 @@ export const en = {
       collect_source: 'Start collecting a source',
       deposit_contract: 'Deposit a version in a contract',
       deposit_contract_from_url: 'Add a contract version by URL (direct read, no authentication)',
+      expose_contract: "Expose a collected contract (name and key from the source's rule)",
       remove_contract: 'Remove a version from a contract',
       create_files_contract_version: 'Create a version of a files contract',
       write_files_contract: 'Write parties, lists and files of a files contract',
@@ -8359,6 +8360,8 @@ export const en = {
     // "Contract naming" tab of the source window (ticket 02db8d37).
     sourceTabSettings: 'Source',
     sourceTabNaming: 'Contract naming',
+    namingNoRename:
+      'Changing the rule renames no existing contract: it applies to the next exposures, which propose its name and key and recognise the contract that already carries that key.',
     namingTemplate: 'Name template',
     namingTemplatePlaceholder: 'SHOP {titre}',
     namingTemplateHint:

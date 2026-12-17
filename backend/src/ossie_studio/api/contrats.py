@@ -26,6 +26,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from ossie_studio.api.branches import space_credentials
 from ossie_studio.api.cartographie import cartographie_target
 from ossie_studio.api.common import ContratsRead, ContratsWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
@@ -39,6 +40,7 @@ from ossie_studio.contrats.domains import (
     resolve_create_domain,
     save_domain_links,
 )
+from ossie_studio.contrats.exposure_naming import db_exposure_naming, recognized_by_key
 from ossie_studio.contrats.format import (
     CONTRATS_DIR,
     FORMAT_AVRO,
@@ -110,6 +112,7 @@ from ossie_studio.parsers.openapi_full import readable_contract
 from ossie_studio.problems import Problem
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.explorer_service import ensure_index
+from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/contrats")
@@ -702,6 +705,53 @@ async def suggest_exposed_version_name(
         }
 
     return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+
+
+@router.get("/exposer/proposition")
+async def propose_exposure_naming(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    source: str = Query(max_length=200),
+    path: str = Query(max_length=2000),
+) -> dict[str, object]:
+    """Nom et clé proposés par la règle de nommage de la source pour exposer ce contrat
+    collecté, et le contrat existant du même format qui porte cette clé (ticket
+    1ffc4aab). `by_rule` faux : la source n'a pas de règle ; la fenêtre garde alors sa
+    proposition et sa reconnaissance par le nom. Lue une fois à l'ouverture de la
+    fenêtre, à part de `nom-propose` qui se relit à chaque changement de contrat ou de
+    vue : le catalogue de la source y serait relu à chaque fois."""
+    branch = await db_get_branch(conn, branch_id)
+    if branch is None or branch.space_id != space_id:
+        raise ApiError("branch_not_found", status_code=404)
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    try:
+        naming = await db_exposure_naming(
+            conn, workdir, space, branch.git_ref, username, token, source, path
+        )
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    if naming is None:
+        # Hors du catalogue de la vue (source hors de la vue, contrat disparu) : pas de
+        # règle à appliquer, la fenêtre garde sa proposition.
+        return {"name": "", "key": "", "by_rule": False, "existing": None}
+    proposal = naming.proposal
+
+    def existing(root: Path, _raw: RawContracts) -> dict[str, str] | None:
+        found = recognized_by_key(root, naming.format, proposal)
+        if found is None:
+            return None
+        return {"key": found.key, "name": found.name, "domain": found.domain}
+
+    return {
+        "name": proposal.name,
+        "key": proposal.key,
+        "by_rule": proposal.by_rule,
+        "existing": await _read(conn, crypto, workdir, space_id, branch_id, user, existing),
+    }
 
 
 @router.post("/exposer", status_code=201)

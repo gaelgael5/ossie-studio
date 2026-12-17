@@ -91,6 +91,8 @@ describe('SourcesPage — onglet « Nommage des contrats » (02db8d37)', () => {
     const update = setup(GIT)
     const preview = vi.spyOn(api, 'previewContractNaming').mockResolvedValue(PREVIEW)
     const dialog = await openNaming()
+    // Ticket 1ffc4aab : une règle changée ne renomme aucun contrat, l'onglet le dit.
+    expect(within(dialog).getByText(/ne renomme aucun contrat existant/)).toBeInTheDocument()
     await userEvent.type(within(dialog).getByLabelText('Gabarit du nom'), 'BOUTIQUE {{titre}')
     await userEvent.type(within(dialog).getByLabelText('Mots à retirer'), 'ApiController, Controller')
     await waitFor(() =>

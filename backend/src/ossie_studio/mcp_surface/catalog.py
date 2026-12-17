@@ -545,6 +545,24 @@ CATALOG: tuple[Primitive, ...] = (
         ),
         person_only=True,
     ),
+    # Exposer un contrat collecté (ticket 1ffc4aab) : nom et clé de la règle de nommage de
+    # la source, contrat existant reconnu par la clé calculée, comme la fenêtre de l'écran.
+    Primitive(
+        id="expose_contract",
+        domain="contrats",
+        access="write",
+        capability="contrats:write",
+        description=(
+            "Expose a contract collected by a Git source as a version of a contract of the "
+            "Contracts space (nothing is copied: the version points to raw), like 'Expose this "
+            "contract' on the screen. Without key and name, those of the source's contract "
+            "naming rule: an existing contract of the same format carrying the computed key "
+            "receives the version, otherwise a contract is created in 'domain'. Without a "
+            "rule, the screen's former proposal. A file already exposed elsewhere is refused "
+            "(contract_version_already_exposed). Written to the user's draft."
+        ),
+        person_only=True,
+    ),
     Primitive(
         id="remove_contract",
         domain="contrats",

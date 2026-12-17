@@ -20,11 +20,14 @@ import posixpath
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ossie_studio.parsers.contract_copies import COPY_KINDS
 from ossie_studio.slugs import SLUG_MAX_LENGTH, slug_letters, slugify
 from ossie_studio.sources.code_contracts import CODE_CONTRACT_SUFFIX
+
+if TYPE_CHECKING:  # le manifeste importe ce module : pas d'import à l'exécution
+    from ossie_studio.sources.manifest import SourceManifest
 
 # Variables du gabarit, en français comme l'écran qui les montre (ticket 02db8d37).
 VAR_TITLE = "titre"
@@ -147,6 +150,17 @@ def rule_from_mapping(value: Any) -> NamingRule | None:
         return None
     words = (str(w).strip() for w in value.get("remove_words") or [])
     return NamingRule(template, tuple(w for w in words if w))
+
+
+def effective_rule(manifest: SourceManifest | None) -> NamingRule | None:
+    """La règle qui nomme les contrats d'une source, là où on l'applique (exposition à
+    l'écran et par le MCP, ticket 1ffc4aab). Aujourd'hui la section `contract_naming` du
+    manifeste ; une source pourra désigner un préréglage (ticket 369cfbd2) : seul ce point
+    d'entrée suivra, les appelants n'ont pas à savoir d'où vient la règle. None : source
+    sans manifeste lisible (hors de la vue) ou sans règle."""
+    if manifest is None:
+        return None
+    return rule_from_mapping(manifest.contract_naming)
 
 
 # --- Le calcul ---------------------------------------------------------------------------

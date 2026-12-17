@@ -24,7 +24,7 @@ from ossie_studio.doc_index import search
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
 from ossie_studio.sources.code_contracts import ORIGIN as CODE_ORIGIN
-from ossie_studio.sources.contract_naming import NamingInput
+from ossie_studio.sources.contract_naming import NamingInput, NamingRule, effective_rule
 from ossie_studio.sources.explorer import ExplorerContract
 from ossie_studio.sources.paths import SOURCES_DIR
 from ossie_studio.sources.raw_facts import IndexedSources
@@ -39,6 +39,9 @@ class CatalogContract:
     source: str
     source_label: str
     contract: ExplorerContract
+    # La règle de nommage de la source (ticket 1ffc4aab) ; None : pas de règle, ou source
+    # hors de la vue (son manifeste n'est pas lu ici).
+    naming_rule: NamingRule | None = None
 
     @property
     def code(self) -> bool:
@@ -103,5 +106,6 @@ async def db_contract_catalog(
         # Une source hors de la vue n'a pas son manifeste ici (il est dans le brouillon
         # d'un autre) : son libellé vient de sa collecte, comme dans l'Explorateur.
         label = (collection.source_label or slug) if collection else found.meta().label
-        out.extend(CatalogContract(slug, label, c) for c in found.contracts())
+        rule = None if collection else effective_rule(found.manifest())
+        out.extend(CatalogContract(slug, label, c, rule) for c in found.contracts())
     return out

@@ -75,6 +75,9 @@ export function ContractNamingTab({
 
   return (
     <div className="stack">
+      {/* Ticket 1ffc4aab : les noms des contrats sont du travail humain, une règle changée ne
+          les réécrit pas ; seule l'exposition suivante (proposition et reconnaissance) suit. */}
+      <p className="muted small">{t('namingNoRename')}</p>
       <div className="field">
         <label className="field-label" htmlFor="n-template">
           {t('namingTemplate')}

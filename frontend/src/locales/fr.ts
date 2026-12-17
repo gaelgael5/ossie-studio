@@ -6595,6 +6595,7 @@ export const fr = {
       collect_source: 'Lancer la collecte d’une source',
       deposit_contract: 'Déposer une version dans un contrat',
       deposit_contract_from_url: 'Ajouter une version d’un contrat par URL (lecture directe, sans authentification)',
+      expose_contract: 'Exposer un contrat collecté (nom et clé de la règle de la source)',
       remove_contract: 'Retirer une version d’un contrat',
       create_files_contract_version: 'Créer une version d’un contrat de fichiers',
       write_files_contract: 'Écrire des parties, des listes et des fichiers d’un contrat de fichiers',
@@ -8373,6 +8374,8 @@ export const fr = {
     // Onglet « Nommage des contrats » de la fenêtre d'une source (ticket 02db8d37).
     sourceTabSettings: 'Source',
     sourceTabNaming: 'Nommage des contrats',
+    namingNoRename:
+      'Changer la règle ne renomme aucun contrat existant : elle sert aux expositions suivantes, qui proposent son nom et sa clé et reconnaissent le contrat qui porte déjà cette clé.',
     namingTemplate: 'Gabarit du nom',
     namingTemplatePlaceholder: 'BOUTIQUE {titre}',
     namingTemplateHint:

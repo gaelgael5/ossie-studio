@@ -19,15 +19,32 @@ from typing import Any
 
 from pydantic import Field
 
+from ossie_studio.contrats.domains import ensure_domain_file
+from ossie_studio.contrats.exposure_naming import (
+    ExposureNaming,
+    db_exposure_naming,
+    recognized_by_key,
+    same_name,
+)
 from ossie_studio.contrats.format import (
+    Contract,
     ContractError,
     contract_path,
     default_filename,
     deposit_version,
+    domain_slug,
+    expose_version,
+    exposed_version,
+    raw_contract_format,
     read_contract,
+    read_contracts,
     received_format,
     remove_version,
+    require_view,
+    save_contract,
+    suggest_exposed_name,
 )
+from ossie_studio.contrats.raw import RawContracts, scoped_raw
 from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
 from ossie_studio.contrats.schemas import deposit_schema_version
 from ossie_studio.contrats.url_contract import UrlChoice, is_html, read_contract_url
@@ -78,9 +95,14 @@ def _refusal(exc: ContractError) -> PrimitiveError:
 
 
 async def _write(
-    ctx: PrimitiveContext, args: ContractVersionArgs, intent: str, fn: Any
+    ctx: PrimitiveContext,
+    args: BranchArgs,
+    intent: str,
+    fn: Any,
+    opened: tuple[Any, Any] | None = None,
 ) -> dict[str, Any]:
-    bv, user = await open_for_write(ctx, args)
+    """`opened` : la branche déjà ouverte par l'appelant (qui a lu avant d'écrire)."""
+    bv, user = opened or await open_for_write(ctx, args)
     before = await _snapshot(ctx, user, bv)
     results: list[Any] = []
     try:
@@ -218,3 +240,140 @@ async def deposit_contract_from_url(
     what = f"du schéma {schema} " if schema else ""
     intent = f"ajoute la version {name} {what}du contrat {key} par URL"
     return await _write(ctx, args, intent, deposit)
+
+
+# --- Exposer un contrat collecté (ticket 1ffc4aab) -----------------------------------------
+
+
+class ExposeContractArgs(BranchArgs):
+    source: str = Field(description="Slug of the Git source that collected the contract.")
+    path: str = Field(
+        description=(
+            "Path under which the contract is exposed, as the raw explorer and the contract "
+            "exploration give it (exposure_path): the origin file of a found contract, the raw "
+            "file of a contract rebuilt from code."
+        )
+    )
+    contrat: str = Field(
+        default="",
+        description=(
+            "Key of the contract to expose into (created if absent). Empty: the key computed by "
+            "the source's naming rule; an existing contract of the same format with that key "
+            "receives the version."
+        ),
+    )
+    name: str = Field(
+        default="",
+        description="Name of a contract to create. Empty: the name given by the naming rule.",
+    )
+    domain: str = Field(
+        default="",
+        description=(
+            "Domain (label or slug) of a contract to create; required then. Ignored when the "
+            "contract exists: it stays in its domain."
+        ),
+    )
+    version: str = Field(
+        default="", description="Version name. Empty: the name the screen proposes."
+    )
+    view: str = Field(default="", description="View of the version (Settings); empty: none.")
+
+
+def _recognized(root: Path, naming: ExposureNaming) -> tuple[Contract | None, str]:
+    """Le contrat existant que désigne la proposition, et comment il a été reconnu : par
+    la clé calculée avec une règle ; sans règle, par le nom comme l'écran (`sameName`),
+    seulement s'il n'y en a qu'un — l'écran choisit alors par domaine, ce que l'agent
+    n'a pas : il crée plutôt que de deviner."""
+    found = recognized_by_key(root, naming.format, naming.proposal)
+    if found is not None:
+        return found, "key"
+    wanted = same_name(naming.proposal.name)
+    if naming.proposal.by_rule or not wanted:
+        return None, ""
+    namesakes = [
+        c
+        for c in read_contracts(root).contracts
+        if c.format == naming.format and same_name(c.name) == wanted
+    ]
+    return (namesakes[0], "name") if len(namesakes) == 1 else (None, "")
+
+
+def _create_for_exposure(
+    root: Path, raw: RawContracts, key: str, name: str, args: ExposeContractArgs
+) -> Contract:
+    """Crée le contrat qui recevra la version, comme la route `exposer` de l'écran :
+    refusé avant d'écrire si le fichier est déjà exposé, sinon un contrat vide resterait."""
+    source, path, view = args.source.strip(), args.path.strip(), args.view.strip()
+    exposed = exposed_version(root, source, path)
+    if exposed is not None:
+        raise ContractError("contract_version_already_exposed", exposed.contract_key)
+    fmt = raw_contract_format(root, raw, source, path)
+    if fmt is None:
+        raise ContractError("contract_version_raw_missing", path)
+    domain = domain_slug(args.domain)
+    if not domain:
+        raise ContractError("contract_domain_invalid", args.domain)
+    created = Contract(key=key, name=name, format=fmt, domain=domain)
+    require_view(root, created, view)
+    problems = save_contract(root, created, create=True)
+    if problems:
+        raise ContractError(problems[0].code, problems[0].detail)
+    ensure_domain_file(root, domain, args.domain)
+    return created
+
+
+async def expose_contract(ctx: PrimitiveContext, args: ExposeContractArgs) -> dict[str, Any]:
+    """Expose un contrat collecté comme version d'un contrat de l'espace Contrats, comme
+    « Exposer ce contrat » à l'écran. Sans clé ni nom, ceux de la règle de nommage de la
+    source et la même reconnaissance du contrat existant (ticket 1ffc4aab)."""
+    source, path, view = args.source.strip(), args.path.strip(), args.view.strip()
+    key, name = args.contrat.strip(), args.name.strip()
+    opened = await open_for_write(ctx, args)
+    bv = opened[0]
+    naming: ExposureNaming | None = None
+    if not key or not name:
+        try:
+            naming = await db_exposure_naming(
+                ctx.conn, bv.workdir, bv.space, bv.branch.git_ref, bv.username, bv.token,
+                source, path,
+            )  # fmt: skip
+        except WorkdirError as exc:
+            raise PrimitiveError(exc.code) from None
+        if naming is None:
+            raise _refusal(ContractError("contract_version_raw_missing", path))
+
+    def expose(root: Path) -> dict[str, Any]:
+        raw = scoped_raw() or RawContracts()
+        recognized_by = ""
+        if key:
+            target = read_contract(root, key)
+        else:
+            assert naming is not None  # calculée sans clé fournie
+            target, recognized_by = _recognized(root, naming)
+        created = target is None
+        if target is None:
+            proposal = naming.proposal if naming is not None else None
+            target = _create_for_exposure(
+                root, raw, key or (proposal.key if proposal else ""),
+                name or (proposal.name if proposal else ""), args,
+            )  # fmt: skip
+        version = args.version.strip() or suggest_exposed_name(
+            root, raw, target, source, path, view
+        )
+        expose_version(root, raw, target, version, source, path, view)
+        return {
+            "contract": {
+                "key": target.key,
+                "name": target.name,
+                "domain": target.domain,
+                "created": created,
+                # « key » : reconnu par la clé de la règle ; « name » : par le nom (sans
+                # règle) ; vide : clé fournie, ou contrat créé.
+                "recognized_by": recognized_by,
+                "by_rule": bool(naming and naming.proposal.by_rule),
+                "version": version,
+                "view": view,
+            }
+        }
+
+    return await _write(ctx, args, f"expose {path} ({source})", expose, opened=opened)
