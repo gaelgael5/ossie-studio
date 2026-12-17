@@ -1878,6 +1878,66 @@ describe('Type de relation vu comme un objet (ticket 09a64d56)', () => {
   })
 })
 
+// Ticket de0043eb : « Associable aux sources », `x-source-owner` du schéma d'un composant ou
+// service applicatif, coché dans le Résumé et enregistré avec le reste du type.
+describe('Type associable aux sources (ticket de0043eb)', () => {
+  function componentOf(sourceOwner?: boolean) {
+    const base = detailOf()
+    const document: Record<string, unknown> = { title: 'Application', 'x-archimate': 'ApplicationComponent', 'x-trigram': 'APP', type: 'object' }
+    if (sourceOwner !== undefined) document['x-source-owner'] = sourceOwner
+    return {
+      ...base,
+      title: 'Application',
+      archimate: 'ApplicationComponent',
+      trigram: 'APP',
+      source_owner: sourceOwner === true,
+      source_owner_allowed: true,
+      document,
+      yaml: stringify(document),
+    }
+  }
+  const box = async () => screen.findByRole('checkbox', { name: 'Associable aux sources' })
+
+  it('cocher écrit la clé ; décocher la retire', async () => {
+    const calls = setup({ detail: componentOf() })
+    const user = userEvent.setup()
+    const checkbox = await box()
+    expect(checkbox).not.toBeChecked()
+    await user.click(checkbox)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)).toEqual({ ...componentOf().document, 'x-source-owner': true })
+  })
+
+  it('relit la case cochée ; décocher retire la clé du schéma envoyé', async () => {
+    const calls = setup({ detail: componentOf(true) })
+    const user = userEvent.setup()
+    const checkbox = await box()
+    expect(checkbox).toBeChecked()
+    await user.click(checkbox)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)).not.toHaveProperty('x-source-owner')
+  })
+
+  it('autre élément ArchiMate : pas de case, la clé posée à la main est signalée', async () => {
+    const detail = {
+      ...detailOf(),
+      problems: [{ path: 'cartographie/types/processus-de-vente.schema.yaml', code: 'type_source_owner_not_allowed', detail: 'BusinessProcess', field: 'x-source-owner' }],
+    }
+    setup({ detail })
+    expect(await screen.findByText(/associable aux sources \(x-source-owner\) sur un type qui n’est ni un composant ni un service applicatif \(BusinessProcess\)/)).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Associable aux sources' })).not.toBeInTheDocument()
+  })
+
+  it('sans le droit de modifier les types : la case se montre sans pouvoir être modifiée', async () => {
+    setup({ detail: componentOf(true), capabilities: ['cartographie:read'] })
+    const checkbox = await box()
+    expect(checkbox).toBeChecked()
+    expect(checkbox).toBeDisabled()
+  })
+})
+
 // Ticket 042e28a1 : le compagnon (ou un autre onglet) écrit sur le type pendant qu'il est
 // modifié ; l'écran relit le type. La relecture remplaçait les modifications en silence.
 describe('écriture faite ailleurs pendant une modification (ticket 042e28a1)', () => {

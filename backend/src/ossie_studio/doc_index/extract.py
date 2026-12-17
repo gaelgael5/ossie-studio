@@ -86,7 +86,13 @@ from typing import Any
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.gabarits import fiche_of_path, split_fiche
-from ossie_studio.cartographie.model import parse_object, parse_type, relation_style, seen_as_object
+from ossie_studio.cartographie.model import (
+    is_source_owner,
+    parse_object,
+    parse_type,
+    relation_style,
+    seen_as_object,
+)
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
@@ -116,7 +122,9 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # 09a64d56).
 # 35 : définitions du glossaire (`definition`), cherchées par la recherche globale
 # (réindexation acceptée par Gael, 16/12/2026).
-INDEXER_VERSION = 35
+# 36 : type « associable aux sources » (`x-source-owner`), donné par la liste des types au
+# choix du propriétaire d'un contrat (ticket de0043eb).
+INDEXER_VERSION = 36
 
 ANY_TYPE = "*"
 
@@ -224,6 +232,7 @@ def _carto_type(m: re.Match[str], data: bytes) -> IndexedFile:
             # valides d'un type de relation ; None sinon.
             style=relation_style(ctype, catalog().get(ctype.archimate)),
             as_object=seen_as_object(ctype, catalog().get(ctype.archimate)),
+            source_owner=is_source_owner(ctype),
         )
     document = IndexedDocument(
         "carto_type", {"slug": slug}, _text(doc.get("title")) or slug, fields

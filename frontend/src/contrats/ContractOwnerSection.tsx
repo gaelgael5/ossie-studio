@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { CartoObjectSummary, ContratDetail } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -15,6 +16,11 @@ import { ObjectCard } from '../cartographie/ObjectsTab'
 // objet, de tout type, facultatif ; rangé « type/CLÉ » dans contrat.yaml. Le nom et le type
 // viennent de la liste des objets de la cartographie (même cache que l'onglet Objets) : un
 // objet disparu depuis est signalé « introuvable », jamais retiré du contrat.
+//
+// Ticket de0043eb (epic 672f74a7) : plus « de tout type ». Gael, 17/12/2026 : « il faut aussi
+// que le owner du contrat soit cohérent avec ce paramétrage » — le choix ne propose que les
+// objets des types cochés « Associable aux sources » (`x-source-owner`), et un propriétaire déjà
+// en place d'un autre type est signalé, jamais retiré (le serveur ne le revérifie pas non plus).
 
 /** Les objets de la cartographie par `type/CLÉ` ; vide sans le droit de la lire dans cet espace (le
  * propriétaire s'affiche alors par sa seule référence). */
@@ -29,15 +35,33 @@ export function useCartoObjectIndex(spaceId: string, branchId: string) {
   return { index, list: objects.data?.objects ?? [], loaded: objects.isSuccess }
 }
 
+/** Les types « associables aux sources » (ticket de0043eb), lus dans la liste des types (même
+ * cache que la cartographie) ; `loaded` faux tant qu'elle n'est pas lue, ou sans le droit de la
+ * lire : rien n'est alors signalé ni filtré à tort. */
+export function useSourceOwnerTypes(spaceId: string, branchId: string) {
+  const readable = useSpaceCapabilities(spaceId).can('cartographie:read')
+  const types = useQuery({
+    queryKey: ['carto-types', spaceId, branchId],
+    queryFn: () => api.listCartoTypes(spaceId, branchId),
+    enabled: readable,
+  })
+  const allowed = useMemo(
+    () => new Set((types.data?.types ?? []).filter((ty) => ty.source_owner).map((ty) => ty.slug)),
+    [types.data],
+  )
+  return { allowed, loaded: types.isSuccess }
+}
+
 /** « Application — Portail client », ou la référence tant que l'objet n'est pas connu. */
 export function ownerLabel(ref: string, found: CartoObjectSummary | undefined): string {
   return found ? `${found.type_title} — ${found.name}` : ref
 }
 
-/** Le sélecteur groupé par type (celui de la grille de propriétés) : les objets, hors
- * relations, libellés « CLÉ — nom », rangés sous le titre de leur type. */
-export function ownerSchema(objects: CartoObjectSummary[]): Schema {
-  const elements = objects.filter((o) => !o.is_relation)
+/** Le sélecteur groupé par type (celui de la grille de propriétés) : les objets des types
+ * associables aux sources (`allowed`), hors relations, libellés « CLÉ — nom », rangés sous le
+ * titre de leur type. */
+export function ownerSchema(objects: CartoObjectSummary[], allowed: ReadonlySet<string>): Schema {
+  const elements = objects.filter((o) => !o.is_relation && allowed.has(o.type))
   return {
     type: 'string',
     enum: elements.map((o) => o.ref),
@@ -61,6 +85,10 @@ export function ContractOwnerSection({
   const queryClient = useQueryClient()
   const [picking, setPicking] = useState(false)
   const { index, list, loaded } = useCartoObjectIndex(spaceId, branchId)
+  const sourceOwners = useSourceOwnerTypes(spaceId, branchId)
+  const canEditTypes = useSpaceCapabilities(spaceId).can('cartographie:write')
+  // Aucun type associable : on le dit (critère 4) au lieu d'ouvrir une liste vide muette.
+  const noType = sourceOwners.loaded && sourceOwners.allowed.size === 0
   const owner = contract.owner ?? null
   const found = owner ? index.get(owner) : undefined
   // L'icône ArchiMate du type vient du catalogue (même cache que la cartographie) ; sans
@@ -85,7 +113,13 @@ export function ContractOwnerSection({
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
       {/* Sans propriétaire : une carte en pointillés à cliquer, comme les « + Nouveau » des
           vignettes ; en lecture seule, le texte seul. */}
-      {owner === null && editable ? (
+      {editable && noType && (owner === null || picking) ? (
+        <p className="muted" role="status">
+          {t('contratOwnerNoType')}{' '}
+          {canEditTypes ? <Link to="/cartographie/types">{t('contratOwnerNoTypeLink')}</Link> : null}
+        </p>
+      ) : null}
+      {owner === null && editable && !noType ? (
         <button
           type="button"
           className="carto-card carto-card-add contract-owner-card"
@@ -102,6 +136,12 @@ export function ContractOwnerSection({
         <div className="contract-owner-card">
           <ObjectCard object={found} icon={icon} onRelate={null} />
         </div>
+      ) : null}
+      {/* Type décoché depuis, ou propriétaire écrit avant la règle : signalé, gardé tel quel. */}
+      {owner !== null && found && sourceOwners.loaded && !sourceOwners.allowed.has(found.type) ? (
+        <p className="carto-model-warn" role="status">
+          {t('contratOwnerNotAllowed', { type: found.type_title || found.type })}
+        </p>
       ) : null}
       {/* Objet supprimé ou renommé depuis : signalé, la référence gardée telle quelle. */}
       {owner !== null && !found && loaded ? (
@@ -120,9 +160,9 @@ export function ContractOwnerSection({
           </button>
         </div>
       ) : null}
-      {editable && picking ? (
+      {editable && picking && !noType ? (
         <GroupedPicker
-          schema={ownerSchema(list)}
+          schema={ownerSchema(list, sourceOwners.allowed)}
           value={owner ?? undefined}
           label={t('contratOwner')}
           required

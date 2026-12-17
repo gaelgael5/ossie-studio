@@ -2425,6 +2425,8 @@ export interface CartoTypeSummary {
   style?: CartoRelationStyle | null
   /** Type de relation « vu comme un objet » (`x-as-object`, ticket 09a64d56) : l'onglet Objets le classe avec les éléments. */
   as_object?: boolean
+  /** Type « associable aux sources » (`x-source-owner`, ticket de0043eb) : ses objets peuvent être propriétaires d'un contrat. */
+  source_owner?: boolean
   path: string
   properties: number
   objects: number
@@ -2460,6 +2462,10 @@ export interface CartoTypeDetail {
   style?: CartoRelationStyle | null
   /** Type de relation « vu comme un objet » (`x-as-object`, ticket 09a64d56). */
   as_object?: boolean
+  /** « Associable aux sources » effectif (`x-source-owner`, ticket de0043eb). */
+  source_owner?: boolean
+  /** La case « Associable aux sources » se propose sur ce type : composant ou service applicatif seulement. */
+  source_owner_allowed?: boolean
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   /** Les documents de détail rattachés à ses objets, tous standards (ticket 2e089666). */

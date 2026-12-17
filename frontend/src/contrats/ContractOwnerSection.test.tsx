@@ -8,6 +8,7 @@ import type { ContratDetail } from '../apiClient'
 import { ContractOwnerSection } from './ContractOwnerSection'
 
 // Ticket 1ec36a9e (epic 7eb448d6) : propriétaire d'un contrat = un objet de la cartographie.
+// Ticket de0043eb (epic 672f74a7) : seulement d'un type « associable aux sources ».
 
 const BASE = '/api/spaces/s1/branches/b1'
 
@@ -38,7 +39,17 @@ const OBJECTS = [
   object('REL-01', 'flux', 'Flux', 'Une relation', true),
 ]
 
-function setup(owner: string | null, capabilities = ['contrats:write', 'cartographie:read'], editable = true) {
+const TYPES = [
+  { slug: 'application', title: 'Application', archimate: 'ApplicationComponent', source_owner: true },
+  { slug: 'processus', title: 'Processus', archimate: 'BusinessProcess', source_owner: false },
+]
+
+function setup(
+  owner: string | null,
+  capabilities = ['contrats:write', 'cartographie:read'],
+  editable = true,
+  types: { slug: string; source_owner: boolean }[] = TYPES,
+) {
   const puts: unknown[] = []
   vi.stubGlobal(
     'fetch',
@@ -46,6 +57,7 @@ function setup(owner: string | null, capabilities = ['contrats:write', 'cartogra
       let body: unknown = {}
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/cartographie/objets`) body = { readonly: false, objects: OBJECTS }
+      else if (path === `${BASE}/cartographie/types`) body = { readonly: false, types }
       else if (path === `${BASE}/cartographie/catalogue`)
         body = { types: [{ name: 'ApplicationComponent', label: 'Composant applicatif', icon: '<svg data-testid="icone-app"></svg>' }], relations: [] }
       else if (path === `${BASE}/contrats/CTR-A/proprietaire` && init?.method === 'PUT') {
@@ -79,6 +91,8 @@ describe('Propriétaire d’un contrat', () => {
     await user.click(screen.getByRole('button', { name: '+ Choisir un propriétaire' }))
     await user.click(await screen.findByRole('button', { name: /Application/ }))
     expect(screen.queryByRole('button', { name: /Flux/ })).toBeNull()
+    // Processus n'est pas associable aux sources : ses objets ne sont pas proposés.
+    expect(screen.queryByRole('button', { name: /Processus/ })).toBeNull()
     await user.click(screen.getByRole('option', { name: 'APP-01 — Portail client' }))
     await waitFor(() => expect(puts).toEqual([{ owner: 'application/APP-01' }]))
   })
@@ -109,6 +123,28 @@ describe('Propriétaire d’un contrat', () => {
   it('objet disparu de la cartographie : signalé, la référence citée', async () => {
     setup('application/APP-99')
     expect(await screen.findByText(/Propriétaire introuvable \(application\/APP-99\)/)).toBeInTheDocument()
+  })
+
+  it('propriétaire d’un type qui n’est plus associable : signalé, gardé', async () => {
+    const puts = setup('processus/PRC-01')
+    expect(
+      await screen.findByText('Le type de ce propriétaire (Processus) n’est plus associable aux sources : il est gardé, mais ne pourrait plus être choisi.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Vente' })).toBeInTheDocument()
+    expect(puts).toEqual([])
+  })
+
+  it('aucun type associable : la section le dit et renvoie aux types', async () => {
+    setup(null, ['contrats:write', 'cartographie:read', 'cartographie:write'], true, [{ slug: 'processus', source_owner: false }])
+    expect(await screen.findByText(/Aucun type de la cartographie n’est associable aux sources/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Associable aux sources/ })).toHaveAttribute('href', '/cartographie/types')
+    expect(screen.queryByRole('button', { name: /Choisir un propriétaire/ })).toBeNull()
+  })
+
+  it('aucun type associable, sans le droit de modifier les types : le message sans lien', async () => {
+    setup(null, ['contrats:write', 'cartographie:read'], true, [])
+    expect(await screen.findByText(/Aucun type de la cartographie n’est associable aux sources/)).toBeInTheDocument()
+    expect(screen.queryByRole('link')).toBeNull()
   })
 
   it('sans le droit de lire la cartographie : la référence seule, sans signalement', async () => {

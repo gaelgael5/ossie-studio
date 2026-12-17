@@ -82,6 +82,13 @@ _STYLE_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 # donc publié avec lui et dans son historique Git, jamais gardé dans le navigateur. Seuls les types
 # de relation en portent un ; décoché, la clé est absente (le fichier garde ses octets).
 AS_OBJECT_KEY = "x-as-object"
+# Un type « associable aux sources » (ticket de0043eb, epic 672f74a7) : ses objets peuvent être
+# le propriétaire d'un contrat, et demain celui d'une source. Gael, 17/12/2026 : « c est dans la
+# fiche du type que l'on coche que ce type peut être dans la liste des types associables aux
+# sources. par contre c est forcement un objet de la catégorie composant ou service
+# applicatif ». Booléen du schéma du type, comme `x-as-object` : décoché, la clé est absente.
+SOURCE_OWNER_KEY = "x-source-owner"
+SOURCE_OWNER_BASES = ("ApplicationComponent", "ApplicationService")
 BPMN, DMN, SEQUENCE = "bpmn", "dmn", "sequence"
 DETAIL_STANDARDS = (BPMN, DMN, SEQUENCE)
 BUSINESS_PROCESS = "BusinessProcess"
@@ -254,6 +261,8 @@ class CartoType:
     # `x-as-object` tel qu'écrit (ticket 09a64d56) : None, clé absente ; une valeur qui n'est
     # pas un booléen, écrite à la main, est gardée telle quelle pour être signalée.
     as_object: Any = None
+    # `x-source-owner` tel qu'écrit (ticket de0043eb), même règle que `as_object`.
+    source_owner: Any = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {"title": self.title}
@@ -273,6 +282,8 @@ class CartoType:
         # Décoché = clé absente, jamais `x-as-object: false` (critère 1 du ticket 09a64d56).
         if self.as_object is not None and self.as_object is not False:
             doc[AS_OBJECT_KEY] = self.as_object
+        if self.source_owner is not None and self.source_owner is not False:
+            doc[SOURCE_OWNER_KEY] = self.source_owner
         doc["type"] = "object"
         if self.properties:
             doc["properties"] = self.properties
@@ -360,6 +371,7 @@ def parse_type(slug: str, text: str) -> CartoType:
         description=_description(data.get("description")),
         style=data.get(STYLE_KEY),
         as_object=data.get(AS_OBJECT_KEY),
+        source_owner=data.get(SOURCE_OWNER_KEY),
     )
 
 
@@ -431,6 +443,35 @@ def seen_as_object(ctype: CartoType, base: ArchimateType | None) -> bool:
     return base is not None and base.is_relation and ctype.as_object is True
 
 
+def source_owner_problems(ctype: CartoType) -> list[Problem]:
+    """Les problèmes de `x-source-owner` (ticket de0043eb, critère 2) : posé sur un type qui
+    n'est ni un composant ni un service applicatif, ou avec une valeur qui n'est pas un
+    booléen. Signalés, jamais effacés : le fichier garde ce que la personne a écrit."""
+    if ctype.source_owner is None:
+        return []
+    where = type_path(ctype.slug)
+    if ctype.archimate not in SOURCE_OWNER_BASES:
+        return [
+            Problem(where, "type_source_owner_not_allowed", ctype.archimate, field=SOURCE_OWNER_KEY)
+        ]
+    if not isinstance(ctype.source_owner, bool):
+        return [
+            Problem(
+                where, "type_source_owner_invalid", str(ctype.source_owner), field=SOURCE_OWNER_KEY
+            )
+        ]
+    return []
+
+
+def is_source_owner(ctype: CartoType | None) -> bool:
+    """Vrai pour un type coché « associable aux sources » dont l'élément ArchiMate le permet ;
+    toute autre valeur est ignorée (le type n'est pas associable), et signalée par
+    `source_owner_problems`."""
+    return (
+        ctype is not None and ctype.archimate in SOURCE_OWNER_BASES and ctype.source_owner is True
+    )
+
+
 def _description(value: Any) -> str:
     """La description d'un type : un texte, sans espaces au bord ; autre chose (écrit à la
     main) n'en est pas une."""
@@ -481,6 +522,7 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
             problems.append(not_allowed)
     problems.extend(style_problems(ctype, base))
     problems.extend(as_object_problems(ctype, base))
+    problems.extend(source_owner_problems(ctype))
     return problems
 
 

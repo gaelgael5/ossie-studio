@@ -33,17 +33,20 @@ from ossie_studio.cartographie.indexed import load as indexed_load
 from ossie_studio.cartographie.key_rule_setting import KeyRule
 from ossie_studio.cartographie.model import (
     ARCHIMATE_KEY,
+    AS_OBJECT_KEY,
     BASE_PROPERTIES,
     CARTO_DIR,
     DETAILS_KEY,
     RELATIONS_KEY,
-    AS_OBJECT_KEY,
+    SOURCE_OWNER_BASES,
+    SOURCE_OWNER_KEY,
     STYLE_KEY,
     TYPE_TRIGRAM_KEY,
     CartoType,
     check_type,
     details_allowed,
     dump_type,
+    is_source_owner,
     normalized_trigram,
     ordered_details,
     parse_relations,
@@ -307,6 +310,9 @@ def _summaries(space: IndexedCartographie) -> list[dict[str, Any]]:
             # Type de relation « vu comme un objet » (ticket 09a64d56) : l'onglet Objets le
             # lit dans cette liste, sans relire les schémas.
             "as_object": bool(fields.get("as_object")),
+            # Type « associable aux sources » (ticket de0043eb) : le choix du propriétaire
+            # d'un contrat ne propose que ses objets.
+            "source_owner": bool(fields.get("source_owner")),
             "path": type_path(slug),
             "properties": int(fields.get("properties") or 0),
             "objects": counts.get(slug, 0),
@@ -422,6 +428,7 @@ async def create_type(
         # Un type ajouté n'a pas encore de style : il se règle sur sa fiche.
         "style": None,
         "as_object": False,
+        "source_owner": False,
         "path": type_path(created.slug),
         "properties": len(created.properties),
         "objects": 0,
@@ -446,6 +453,8 @@ _TYPE_KEYS = {
     STYLE_KEY,
     # « Vu comme un objet » d'un type de relation (ticket 09a64d56), coché sur la fiche.
     AS_OBJECT_KEY,
+    # « Associable aux sources » d'un composant ou service applicatif (ticket de0043eb).
+    SOURCE_OWNER_KEY,
     "type",
     "properties",
     "required",
@@ -494,6 +503,7 @@ def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
         # Comme le style : une clé absente est une case décochée ; une valeur qui n'est pas un
         # booléen est refusée par `check_type`.
         as_object=schema.get(AS_OBJECT_KEY),
+        source_owner=schema.get(SOURCE_OWNER_KEY),
     )
 
 
@@ -546,6 +556,10 @@ def _detail(
         # relation ; null sinon. Ce que les dessins transmettent au composant.
         "style": relation_style(ctype, cat.get(ctype.archimate)),
         "as_object": seen_as_object(ctype, cat.get(ctype.archimate)),
+        # « Associable aux sources » (ticket de0043eb) : la valeur effective, et si la case se
+        # propose sur ce type (composant ou service applicatif seulement, Gael 17/12/2026).
+        "source_owner": is_source_owner(ctype),
+        "source_owner_allowed": ctype.archimate in SOURCE_OWNER_BASES,
         # Les standards de détail effectifs (tickets 2b16e67b et 2e089666) : `bpmn`, `dmn`,
         # `sequence`, plusieurs ou aucun.
         "details": list(space.details_of(slug)),

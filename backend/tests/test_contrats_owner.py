@@ -19,6 +19,9 @@ from tests.test_definitions import _as
 
 _MANIFEST = "cle: CTR-A\nnom: A\nformat: openapi\n"
 _APP = "cartographie/objets/application/app-01.yaml"
+# Depuis le ticket de0043eb, seul un objet d'un type « associable aux sources » est propriétaire.
+_APP_TYPE = "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
+_SOURCE_OWNER = "x-source-owner: true\n"
 
 
 @pytest.fixture
@@ -28,10 +31,13 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
         built,
         {
             "contrats/ventes.ctr-a.contrat.yaml": _MANIFEST,
-            "cartographie/types/application.schema.yaml": (
-                "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
-            ),
+            "cartographie/types/application.schema.yaml": _APP_TYPE + _SOURCE_OWNER,
             _APP: "cle: APP-01\ntype: application\nnom: Portail client\n",
+            # Un objet d'un type non associable : refusé comme propriétaire.
+            "cartographie/types/donnee.schema.yaml": (
+                "title: Donnée\nx-archimate: DataObject\ntype: object\n"
+            ),
+            "cartographie/objets/donnee/liv-01.yaml": "cle: LIV-01\ntype: donnee\nnom: Livre\n",
         },
     )
     return built
@@ -60,6 +66,7 @@ async def test_choisir_puis_retirer_le_proprietaire(space: ApiSpace) -> None:
     ("owner", "code"),
     [
         ("application/APP-99", "contract_owner_unknown"),
+        ("donnee/LIV-01", "contract_owner_type_not_allowed"),
         ("APP-01", "contract_owner_invalid"),
         ("application/app-01", "contract_owner_invalid"),
         ("../x/APP-01", "contract_owner_invalid"),
@@ -90,6 +97,22 @@ def test_format_aller_retour_et_contrat_sans_proprietaire() -> None:
         dump_contract(Contract("CTR-A", "A", "openapi", domain="ventes"))
     )
     assert parse_contract(_MANIFEST + "proprietaire: [1]\n").owner == ""
+
+
+async def test_proprietaire_d_un_type_decoche_garde_et_non_rechoisi(space: ApiSpace) -> None:
+    """Ticket de0043eb, critère 3 : un propriétaire posé quand son type était associable reste
+    dans `contrat.yaml` une fois la case décochée (la page le signale) ; le choisir de nouveau
+    est refusé, comme un type qui ne l'a jamais été."""
+    saved = await space.client.put(
+        _url(space, "/proprietaire"), json={"owner": "application/APP-01"}
+    )
+    assert saved.status_code == 200, saved.text
+    forge_edit(space, {"cartographie/types/application.schema.yaml": _APP_TYPE})
+    assert (await space.client.get(_url(space))).json()["owner"] == "application/APP-01"
+    again = await space.client.put(
+        _url(space, "/proprietaire"), json={"owner": "application/APP-01"}
+    )
+    assert (again.status_code, again.json()["error"]) == (422, "contract_owner_type_not_allowed")
 
 
 def test_resolve_owner_vide_retire() -> None:
