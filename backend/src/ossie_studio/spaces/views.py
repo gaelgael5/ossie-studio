@@ -30,7 +30,12 @@ from ossie_studio.drafts.store import DraftChange, DraftObject
 from ossie_studio.read_timing import DRAFT_LOAD, VIEW_LOCK_WAIT, WORKTREE, locked, step
 from ossie_studio.spaces.gitcli import LINK_MODE, crosses_link_entry, link_entries, run_git
 from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
-from ossie_studio.tree_guard import LinkedPathError, crosses_link_to, read_plain_bytes
+from ossie_studio.tree_guard import (
+    LinkedPathError,
+    crosses_link_to,
+    names_git_dir,
+    read_plain_bytes,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -157,7 +162,10 @@ class DraftViewManager:
         code, _, _ = await run_git(["checkout", "-q", "--detach", "-f", head], view, env)
         if code != 0:
             raise WorkdirError("git_failed")
-        await run_git(["clean", "-q", "-fdx"], view, env)
+        # `-ff` : un seul `-f` laisse en place un dépôt imbriqué (un dossier `.git` sous la
+        # racine), qu'une vue écrite avant la règle de la faille C1 peut garder, et que le
+        # `git add -A` suivant examinerait.
+        await run_git(["clean", "-q", "-ffdx"], view, env)
 
     def lock_for(self, space_id: uuid.UUID, slug: str, user_id: uuid.UUID) -> asyncio.Lock:
         """Verrou de la vue d'un utilisateur : toute modification de son brouillon
@@ -224,6 +232,12 @@ def _apply(view: Path, objects: list[DraftObject], links: AbstractSet[str] = fro
         # Depuis `core.symlinks=false` (décision de Gael, ticket 15e80eea), le lien est
         # extrait en fichier texte : seul git le sait encore (`links`), et écrire dans ce
         # fichier changerait la cible du lien. Supprimer le lien lui-même reste permis.
+        # Faille C1 du 17/12/2026 : un objet sous un dossier `.git` poserait un dépôt
+        # imbriqué, dont git exécute la configuration. Ignoré pour la même raison qu'un
+        # lien (brouillon enregistré avant la règle de `validate_draft_path`).
+        if names_git_dir(obj.path):
+            log.warning("draft_object_skipped_git_dir", path=obj.path)
+            continue
         writing = obj.content is not None
         if crosses_link_to(view, target, itself=writing) or crosses_link_entry(
             obj.path, links, itself=writing
