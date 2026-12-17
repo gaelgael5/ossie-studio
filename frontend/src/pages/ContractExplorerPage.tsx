@@ -9,7 +9,7 @@ import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { PageHeader, PageMain } from '../components/PageHeader'
 import { ExposurePanel } from '../contrats/Exposure'
-import { asciiLower } from '../slug'
+import { matchesBooleanQuery, parseBooleanQuery } from '../search/booleanQuery'
 import { collectedFile } from './RawContractPage'
 import { CONTRACT_EXPLORER_PATH, RETURN_PARAM } from './contractExplorerLink'
 import { useWorkspace } from '../workspace'
@@ -79,14 +79,18 @@ export function ContractExplorer({ spaceId, branchId }: { spaceId: string; branc
   const contracts = useMemo(() => list.data?.contracts ?? [], [list.data])
   const formats = useMemo(() => [...new Set(contracts.map((c) => c.format))].sort(), [contracts])
   const showExposure = list.data?.exposures_visible ?? false
-  const needle = asciiLower(search.trim())
+  // Opérateurs « & », « | », « ! » (ticket 8e48b01c) : la même lecture que la recherche
+  // globale. Sans opérateur, chaque mot doit être présent, dans n'importe quel champ et
+  // n'importe quel ordre : plus large que l'ancienne saisie lue d'un seul tenant, comme
+  // le ticket l'accepte ; les guillemets redonnent la phrase exacte.
+  const wanted = useMemo(() => parseBooleanQuery(search), [search])
   const shown = contracts.filter(
     (c) =>
       (origin === 'all' || c.origin === origin) &&
       (format === 'all' || c.format === format) &&
       (exposed === 'all' || (exposed === 'yes') === (c.exposures ?? []).length > 0) &&
-      (!needle ||
-        [c.source, c.source_label, c.exposure_path, c.origin_file, c.name].some((v) => asciiLower(v).includes(needle))),
+      (!wanted ||
+        matchesBooleanQuery(wanted, [c.source, c.source_label, c.exposure_path, c.origin_file, c.name])),
   )
   return (
     <PageMain>
@@ -107,6 +111,7 @@ export function ContractExplorer({ spaceId, branchId }: { spaceId: string; branc
                 className="input carto-object-search"
                 aria-label={t('contractExplorerSearch')}
                 placeholder={t('contractExplorerSearch')}
+                title={t('searchSyntaxHint')}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />

@@ -187,6 +187,33 @@ describe('Exploration des contrats (ticket 5f34499f)', () => {
     expect(screen.getByText('Aucun contrat ne correspond aux filtres.')).toBeInTheDocument()
   })
 
+  it('la recherche lit « & », « | », « ! » et les guillemets sur tous les champs (ticket 8e48b01c)', async () => {
+    setup({ rows: ROWS() })
+    await screen.findByText('Catalogue')
+    const box = screen.getByRole('searchbox')
+    const names = () => bodyRows().map((r) => cells(r)[1])
+    await userEvent.type(box, 'boutique & !carts')
+    expect(names()).toEqual(['orders.py'])
+    await userEvent.clear(box)
+    await userEvent.type(box, 'carts | graphql')
+    expect(names()).toEqual(['carts.py', 'Catalogue'])
+    await userEvent.clear(box)
+    await userEvent.type(box, '(orders | catalog) & !librairie')
+    expect(names()).toEqual(['orders.py'])
+    // Sans opérateur : chaque mot, dans n'importe quel champ et n'importe quel ordre.
+    await userEvent.clear(box)
+    await userEvent.type(box, 'carts boutique')
+    expect(names()).toEqual(['carts.py'])
+    await userEvent.clear(box)
+    await userEvent.type(box, '"shop/orders"')
+    expect(names()).toEqual(['orders.py'])
+    // Saisie en cours, mal formée : aucune erreur, l'opérateur en trop est ignoré.
+    await userEvent.clear(box)
+    await userEvent.type(box, 'catalog & (')
+    expect(names()).toEqual(['Catalogue'])
+    expect(box).toHaveAttribute('title', expect.stringContaining('a & b'))
+  })
+
   it('sans « Contrats : lire », ni badge ni action ; sans « Contrats : modifier », pas d’action', async () => {
     setup({ caps: ['sources:read'], rows: ROWS([EXPOSED]) })
     await screen.findByText('Catalogue')

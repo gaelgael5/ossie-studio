@@ -214,6 +214,30 @@ async def test_sans_casse_ni_accents_et_tous_les_mots(space: ApiSpace) -> None:
     assert (await _search(space.client, space, "commande inconnue"))["total"] == 0
 
 
+async def test_operateurs_et_ou_non(space: ApiSpace) -> None:
+    """« & », « | », « ! », guillemets (ticket 8e48b01c) ; une saisie mal formée se lit
+    sans erreur ; sans mot à trouver (« !commande » seul), aucun résultat."""
+
+    async def names(q: str) -> list[str]:
+        return _names(await _search(space.client, space, q, section="cartographie"), "cartographie")
+
+    assert await names("commande & !client") == [
+        "Commande",
+        "Vue des commandes",
+        "Prise de commande en ligne",
+    ]
+    assert await names("caisse | remise") == ["Caisse", "Remise client"]
+    assert await names('"commande client"') == ["Commande client"]
+    assert await names("(caisse | stock) & !secours & !copie") == [
+        "Caisse",
+        "Stock principal",
+        "Lecture du stock",
+    ]
+    assert await names("commande & (") == await names("commande")
+    assert (await _search(space.client, space, "!commande"))["total"] == 0
+    assert (await _search(space.client, space, "& | ( )"))["total"] == 0
+
+
 async def test_trouve_aussi_par_l_identite(space: ApiSpace) -> None:
     """Une clé trouve son document, marqué trouvé par son identité ; le nom passe avant."""
     found = await _search(space.client, space, "app-caisse")

@@ -58,3 +58,29 @@ def test_l_identite_cherchee_est_celle_du_document() -> None:
     assert own_identity(composite) == "FR/2026"
     assert score(_entry("FR", value), Query.of("pays")) is None
     assert entry_of("referentiels", "referentiel_valeur", Item({}, "", "x")).name == ""
+
+
+def test_operateurs_la_place_sur_les_mots_cherches() -> None:
+    """Avec des opérateurs (ticket 8e48b01c), le document satisfait toute l'expression,
+    négations comprises et sur tous ses champs ; sa place se calcule sur les mots cherchés
+    que le nom contient."""
+    avis = _entry("Avis des lecteurs", text="librairie en ligne")
+    assert score(avis, Query.of("commandes | avis")) == 1
+    assert score(avis, Query.of("avis & !librairie")) is None
+    assert score(avis, Query.of("avis & !commandes")) == 1
+    assert score(avis, Query.of("lecteurs & librairie")) == 5
+    assert score(avis, Query.of('"avis des"')) == 1
+    assert score(avis, Query.of('"des avis"')) is None
+    # Une phrase ne se lit pas à cheval sur le nom et le texte.
+    assert score(avis, Query.of('"lecteurs librairie"')) is None
+    assert score(_entry("Panier", {"key": "AVIS-PANIER"}), Query.of("avis | stock")) == 4
+
+
+def test_operateurs_saisie_mal_formee_ou_sans_mot_a_trouver() -> None:
+    entry = _entry("Avis des lecteurs")
+    for q in ("avis &", "| avis", "(avis", "avis)", '"avis', "!!avis", "avis & !"):
+        assert score(entry, Query.of(q)) == 1, q
+    for q in ("!avis", "!", "& |", "()", '""'):
+        assert Query.of(q).empty, q
+    # Sans opérateur, la lecture d'avant : chaque mot, dans n'importe quel ordre.
+    assert Query.of("Avis  LECTEURS").words == ("avis", "lecteurs")

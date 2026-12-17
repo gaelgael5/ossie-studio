@@ -3017,6 +3017,8 @@ export const fr = {
     contractExplorerLoading: 'Lecture des contrats des sources…',
     contractExplorerEmpty: 'Aucun contrat trouvé ni reconstruit depuis le code dans les sources de cet espace.',
     contractExplorerNoMatch: 'Aucun contrat ne correspond aux filtres.',
+    // Opérateurs de recherche (ticket 8e48b01c), partagés par l'exploration des contrats et la recherche globale.
+    searchSyntaxHint: 'Opérateurs : a & b (et), a | b (ou), !a (sans), ( ) pour grouper, "…" pour une phrase exacte.',
     contractExplorerSearch: 'Chercher une source, un chemin, un nom…',
     contractExplorerCount_one: '{{count}} contrat',
     contractExplorerCount_other: '{{count}} contrats',

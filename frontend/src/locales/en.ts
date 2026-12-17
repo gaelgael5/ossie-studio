@@ -3011,6 +3011,8 @@ export const en = {
     contractExplorerLoading: 'Reading the sources’ contracts…',
     contractExplorerEmpty: 'No contract found or rebuilt from code in the sources of this space.',
     contractExplorerNoMatch: 'No contract matches the filters.',
+    // Search operators (ticket 8e48b01c), shared by the contract explorer and the global search.
+    searchSyntaxHint: 'Operators: a & b (and), a | b (or), !a (without), ( ) to group, "…" for an exact phrase.',
     contractExplorerSearch: 'Search a source, a path, a name…',
     contractExplorerCount_one: '{{count}} contract',
     contractExplorerCount_other: '{{count}} contracts',
