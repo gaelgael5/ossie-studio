@@ -81,8 +81,15 @@ function ruleOf({ template, words, keyTemplate }: RuleText): ContractNaming {
   }
 }
 
+/** Vrai dès qu'un des trois champs est rempli : des mots seuls (ou un gabarit de clé seul)
+ *  font une règle, appliquée à la proposition actuelle (ticket d24ccd99). Même lecture que
+ *  `rule_from_mapping` côté serveur. */
+function hasRule(rule: ContractNaming): boolean {
+  return Boolean(rule.template || rule.remove_words?.length || rule.key_template)
+}
+
 function presetInput(label: string, fields: RuleText): NamingPresetInput {
-  const { template, remove_words = [], key_template } = ruleOf(fields)
+  const { template = '', remove_words = [], key_template } = ruleOf(fields)
   return { label: label.trim(), template, remove_words, ...(key_template ? { key_template } : {}) }
 }
 
@@ -97,7 +104,11 @@ export function namingOf(draft: NamingDraft): ContractNamingSection {
 /** La section telle que le manifeste la montrera ; null : la section est omise. */
 export function namingInManifest(draft: NamingDraft): ContractNamingSection | null {
   const section = namingOf(draft)
-  return 'preset' in section || section.template ? section : null
+  if ('preset' in section) return section
+  if (!hasRule(section)) return null
+  // Gabarit du nom vide : absent du manifeste, comme le serveur l'écrit.
+  const { template, ...rest } = section
+  return template ? section : rest
 }
 
 function useDebounced<T>(value: T, delay: number): T {
@@ -405,7 +416,7 @@ export function ContractNamingTab({
             </div>
           ) : (
             <div className="row">
-              <button type="button" className="btn" disabled={!draft.template.trim()} onClick={() => open('create')}>
+              <button type="button" className="btn" disabled={!hasRule(ruleOf(draft))} onClick={() => open('create')}>
                 {t('namingSaveAsPreset')}
               </button>
             </div>
@@ -453,7 +464,7 @@ export function ContractNamingTab({
                 className="btn btn-primary"
                 busy={savePreset.isPending}
                 busyText={t('namingPresetSaving')}
-                disabled={!edited.template.trim()}
+                disabled={!hasRule(ruleOf(edited))}
                 onClick={() => savePreset.mutate()}
               >
                 {t('namingPresetSave')}

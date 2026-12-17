@@ -8387,7 +8387,7 @@ export const en = {
     namingTemplate: 'Name template',
     namingTemplatePlaceholder: 'SHOP {titre}',
     namingTemplateHint:
-      'Fixed text and variables: {titre} (contract title, class name for a contract rebuilt from code), {fichier} (collected file name), {dossier:n} (n-th folder from the end of the origin path; {dossier:1} is the folder holding the file), {source} (source label). Empty: no rule, the proposed names stay as they are today.',
+      'Fixed text and variables: {titre} (contract title, class name for a contract rebuilt from code), {fichier} (collected file name), {dossier:n} (n-th folder from the end of the origin path; {dossier:1} is the folder holding the file), {source} (source label). Empty: the current proposal, without the words to remove (with no field filled, no rule).',
     namingKeyTemplate: 'Key template (optional)',
     namingKeyTemplatePlaceholder: '{dossier:2}-{titre}',
     namingKeyTemplateFromName: 'Empty: the key is taken from the name',
@@ -8396,7 +8396,7 @@ export const en = {
     namingWords: 'Words to remove',
     namingWordsPlaceholder: 'ApiController, Controller, Web',
     namingWordsHint:
-      'Comma separated. Whole words, case ignored, removed from the variables (not from the fixed text); a compound word such as ApiController removes the words “Api Controller”.',
+      'Comma separated. Whole words, case ignored, removed from the variables (not from the fixed text), or from the current proposal when the name template is empty; a compound word such as ApiController removes the words “Api Controller”.',
     namingPreview: 'Preview on the collected contracts',
     namingPreviewNoSlug: 'Give the source a slug to see the preview.',
     namingPreviewLoading: 'Computing the preview…',
@@ -9338,7 +9338,7 @@ export const en = {
       contract_naming_template_invalid:
         'Naming template: “{{variable}}” is not a known variable ({titre}, {fichier}, {dossier:n}, {source}).',
       contract_naming_preset_invalid:
-        'Invalid naming preset: a slug, a template (required, known variables) and words to remove.',
+        'Invalid naming preset: a slug, and at least a template (known variables) or a word to remove.',
       contract_naming_preset_unknown: 'The naming preset “{{preset}}” does not exist in the space.',
       contract_naming_preset_taken: 'A naming preset already has the slug “{{preset}}”.',
       contract_naming_preset_not_found: 'The naming preset “{{preset}}” no longer exists.',

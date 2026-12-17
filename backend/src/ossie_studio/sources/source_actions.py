@@ -373,7 +373,10 @@ def preset_payload(file: PresetFile, used_by: list[str]) -> dict[str, object]:
         "slug": file.slug,
         "path": file.path,
         "label": preset.label if preset else file.slug,
-        **(preset.rule.to_mapping() if preset else {"template": ""}),
+        # `template` toujours rendu, vide compris : un préréglage à mots seuls (ticket
+        # d24ccd99) n'en a pas dans son fichier, l'écran lit le champ sans le deviner.
+        "template": "",
+        **(preset.rule.to_mapping() if preset else {}),
         "errors": list(file.errors),
         # Les sources qui le référencent : « Modifier le préréglage » les annonce avant
         # d'écrire, la suppression est refusée tant qu'il y en a.

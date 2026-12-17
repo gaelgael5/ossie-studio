@@ -111,7 +111,12 @@ def test_parse_prereglage() -> None:
         None,
         ["contract_naming_template_invalid"],
     )
-    assert parse_preset("x", {"template": ""}) == (None, ["contract_naming_template_missing"])
+    assert parse_preset("x", {"template": ""}) == (None, ["contract_naming_rule_empty"])
+    # Des mots seuls font un préréglage (ticket d24ccd99), sans gabarit dans le fichier.
+    words_only = parse_preset("mots", {"label": "Mots", "remove_words": ["Controller"]})[0]
+    assert words_only is not None
+    assert words_only.rule == NamingRule("", ("Controller",))
+    assert preset_document(words_only) == {"label": "Mots", "remove_words": ["Controller"]}
     assert parse_preset("x", {"template": "{inconnu}", "autre": 1}) == (
         None,
         ["unknown_key:autre", "contract_naming_template_invalid"],

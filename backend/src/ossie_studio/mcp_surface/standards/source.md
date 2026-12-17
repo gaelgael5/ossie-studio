@@ -30,7 +30,10 @@ Content — the manifest as stored:
   `remove_words` (whole words removed from the variables, case ignored; `ApiController`
   removes the words `Api Controller`), and optionally `key_template` (same variables and same
   words removed; it gives the contract key, slug in capitals cut at 64 characters with a
-  fingerprint; absent or empty, the key is taken from the name). Or, alone, `preset: <slug>`: the source uses a naming
+  fingerprint; absent or empty, the key is taken from the name). Each field is optional: the
+  rule exists as soon as one of the three is filled. Without `template` (absent or empty), the
+  name is the proposal made without a rule, with `remove_words` dropped from it (words only, or
+  a key template only, is a valid rule); all three empty means no rule. Or, alone, `preset: <slug>`: the source uses a naming
   preset of the space (`list_contract_naming_presets`; file `sources/<slug>.naming.yaml`),
   and follows its changes. Set through `declare_source` / `update_source`.
   `expose_contract` without key nor name takes the name and key of the rule, and exposes into

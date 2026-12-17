@@ -699,7 +699,8 @@ export interface SourceItem {
 
 /** Règle de nommage des contrats d'une source : gabarit à variables et mots retirés. */
 export interface ContractNaming {
-  template: string
+  /** Absent ou vide (ticket d24ccd99) : la proposition actuelle, sans les mots à retirer. */
+  template?: string
   remove_words?: string[]
   /** Gabarit de la clé (ticket 9b83d39f) ; absent : la clé est tirée du nom. */
   key_template?: string

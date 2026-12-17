@@ -235,6 +235,24 @@ async def test_prereglage_avec_gabarit_de_cle(space: ApiSpace) -> None:
     assert refused.json()["error_args"] == {"variable": "{inconnu}"}
 
 
+async def test_prereglage_avec_seulement_des_mots(space: ApiSpace) -> None:
+    """Ticket d24ccd99 : un préréglage sans gabarit du nom s'enregistre et s'applique aux
+    sources qui le référencent (la proposition d'avant, sans ses mots)."""
+    url = _presets_url(space, "sans-bruit")
+    words_only = {"label": "Sans bruit", "remove_words": ["src", "py"]}
+    created = await space.client.put(url, params={"create": "true"}, json=words_only)
+    assert created.status_code == 200, created.text
+    assert created.json()["template"] == ""
+    assert created.json()["remove_words"] == ["src", "py"]
+    assert (await _set_naming(space, "boutique", {"preset": "sans-bruit"})).status_code == 200
+    body = await _preview(space, "boutique", {"preset": "sans-bruit"})
+    assert [(r["name"], r["key"], r["by_rule"]) for r in body["contracts"]] == [
+        ("CTR FILE SHOP CARTS", "CTR-FILE-SHOP-CARTS", True),
+        ("CTR FILE SHOP ORDERS", "CTR-FILE-SHOP-ORDERS", True),
+    ]
+    assert await _used_by(space) == {"sans-bruit": ["boutique"]}
+
+
 async def test_prereglage_invalide(space: ApiSpace) -> None:
     unknown = await space.client.put(
         _presets_url(space, "x"), params={"create": "true"}, json={"template": "{inconnu}"}
@@ -247,7 +265,7 @@ async def test_prereglage_invalide(space: ApiSpace) -> None:
     assert empty.status_code == 400
     assert empty.json() == {
         "error": "contract_naming_preset_invalid",
-        "error_args": {"fields": ["contract_naming_template_missing"]},
+        "error_args": {"fields": ["contract_naming_rule_empty"]},
     }
     bad_slug = await space.client.put(
         _presets_url(space, "Pas_Un_Slug"), params={"create": "true"}, json=_PRESET

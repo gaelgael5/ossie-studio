@@ -65,7 +65,9 @@ _NAMING_HELP = (
     "{fichier} (collected file name), {dossier:n} (n-th folder from the end of the origin "
     "path, 1 = the folder holding the file), {source} (source label); remove_words are whole "
     "words dropped from the variables, case ignored; key_template (optional, same variables "
-    "and removed words) gives the contract key, otherwise taken from the name. Or "
+    "and removed words) gives the contract key, otherwise taken from the name. Each field is "
+    "optional, one is enough: without template, the name is the proposal made without a "
+    "rule, remove_words dropped from it (e.g. {remove_words: [Controller]} alone). Or "
     "{preset: <slug>} alone: use a naming preset of the space (list_contract_naming_presets), "
     "which then names the contracts of every source that uses it."
 )
@@ -97,7 +99,8 @@ class UpdateSourceArgs(SourceWriteArgs):
     parameters: dict[str, Any] = Field(default_factory=dict)
     contract_naming: dict[str, Any] | None = Field(
         default=None,
-        description=f"{_NAMING_HELP} Omitted: the rule is kept; an empty template removes it.",
+        description=f"{_NAMING_HELP} Omitted: the rule is kept; all fields empty (e.g. "
+        "{template: ''}) removes it.",
     )
     owner: str | None = Field(
         default=None, description=f"{_OWNER_HELP} Omitted: kept; empty: removed."

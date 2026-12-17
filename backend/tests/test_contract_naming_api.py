@@ -92,6 +92,25 @@ async def test_apercu_sans_regle_proposition_d_avant(space: ApiSpace) -> None:
     assert (row["name"], row["key"]) == ("catalog.yaml", "CTR-CATALOG-YAML")
 
 
+async def test_apercu_mots_seuls_retires_de_la_proposition_d_avant(space: ApiSpace) -> None:
+    # Ticket d24ccd99 : gabarit du nom vide, mots donnés ; la clé est tirée de ce nom.
+    rule = {"template": "", "remove_words": ["src", "py"]}
+    body = (await _preview(space, "boutique", rule)).json()
+    assert [(r["name"], r["key"], r["by_rule"]) for r in body["contracts"]] == [
+        ("CTR FILE SHOP CARTS", "CTR-FILE-SHOP-CARTS", True),
+        ("CTR FILE SHOP ORDERS", "CTR-FILE-SHOP-ORDERS", True),
+    ]
+
+
+async def test_regle_de_mots_seuls_enregistree(space: ApiSpace) -> None:
+    declared = await space.client.post(
+        f"{space.base}/sources",
+        json={**GIT_SOURCE, "contract_naming": {"template": "", "remove_words": ["Controller"]}},
+    )
+    assert declared.status_code == 201, declared.text
+    assert declared.json()["contract_naming"] == {"remove_words": ["Controller"]}
+
+
 async def test_apercu_refuse_une_variable_inconnue(space: ApiSpace) -> None:
     response = await _preview(space, "boutique", {"template": "X {inconnu}"})
     assert response.status_code == 400
