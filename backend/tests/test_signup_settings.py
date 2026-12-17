@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.signup import public_url
 from ossie_studio.signup.settings import normalized_domains
 from tests.conftest import bootstrap_admin, create_plain_user, db_fetchval, login
 from tests.fake_listmonk import URL, FakeListmonk, configure
@@ -84,10 +85,10 @@ async def test_reglage_complet_puis_serveur_coupe_puis_profil_supprime(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
     await configure(admin_client, FakeListmonk(), app)
+    await admin_client.put("/api/public-url", json={"public_url": "https://studio.exemple.fr"})
     profile = await _profile(app)
     saved = await admin_client.put(
         "/api/signup/settings",
-        headers={"Origin": "https://studio.exemple.fr"},
         json={
             "signup_enabled": True,
             "profile_id": profile,
@@ -140,15 +141,17 @@ async def test_sans_droit_de_modifier(client: AsyncClient, app: FastAPI) -> None
     await create_plain_user(app, "lecteur@ossie.test", "motdepasse-solide-1")
     await login(client, "lecteur@ossie.test", "motdepasse-solide-1")
     assert (await client.put("/api/signup/settings", json={})).status_code == 403
-    # L'adresse publique, réglée sur la page Paramètres (03/12/2026), suit le même droit.
+    # L'adresse publique, réglée sur la page Paramètres (03/12/2026), est réservée à
+    # l'administrateur (`test_signup_links.py`).
     assert (await client.put("/api/public-url", json={"public_url": ""})).status_code == 403
 
 
-async def test_sans_adresse_de_l_application_rien_n_est_propose_puis_la_page_la_releve(
+async def test_sans_adresse_publique_rien_n_est_propose_puis_la_configuration_la_donne(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    """Liens des mails : sans `public_base_url` ni adresse relevée chez l'administrateur,
-    ils seraient incomplets ; rien n'est proposé. Ouvrir la page la relève (Referer)."""
+    """Liens des mails : sans adresse publique (page Paramètres ou PUBLIC_BASE_URL), ils
+    n'auraient pas d'adresse sûre ; rien n'est proposé. Ouvrir la page ne relève plus
+    l'adresse dans le `Referer` : un en-tête de requête ne la donne jamais."""
     await configure(admin_client, FakeListmonk(), app)
     profile = await _profile(app)
     body = {"signup_enabled": True, "profile_id": profile, "reset_enabled": True}
@@ -158,9 +161,15 @@ async def test_sans_adresse_de_l_application_rien_n_est_propose_puis_la_page_la_
     page = await admin_client.get(
         "/api/signup/settings", headers={"Referer": "https://studio.exemple.fr/inscriptions"}
     )
+    assert page.json()["offered"]["suspended"] == "url"
+    assert page.json()["public_url_source"] == "none"
+    # PUBLIC_BASE_URL, posée au démarrage comme le fait `signup.public_url.load`.
+    setattr(app.state, public_url.ENV_KEY, "https://studio.exemple.fr")
+    public_url.apply(app, "")
+    page = await admin_client.get("/api/signup/settings")
     assert page.json()["offered"] == {"signup": True, "reset": True, "suspended": None}
-    stored = await db_fetchval(app, "SELECT app_url FROM signup_settings")
-    assert stored == "https://studio.exemple.fr"
+    assert page.json()["public_url_source"] == "config"
+    assert page.json()["public_url_effective"] == "https://studio.exemple.fr"
 
 
 # --- Le « Profil attribué » ne dépasse pas les droits de qui le fixe -------------------------

@@ -4351,18 +4351,19 @@ export interface SignupSettings {
   public_url: string
   public_url_configured: string
   public_url_effective: string
-  public_url_source: 'page' | 'config' | 'relevee' | 'none'
+  public_url_source: 'page' | 'config' | 'none'
   profiles: { id: string; name: string; space_writes?: string[] }[]
   offered: { signup: boolean; reset: boolean; suspended: 'mail' | 'profile' | 'url' | null }
 }
 
 /** L'adresse publique de l'application (page Paramètres) : celle réglée, celle de la
- * configuration (PUBLIC_BASE_URL), celle qui sert aux liens et d'où elle vient. */
+ * configuration (PUBLIC_BASE_URL), celle qui sert aux liens et d'où elle vient. Jamais
+ * relevée dans un en-tête de requête : sans les deux premières, aucune (`none`). */
 export interface PublicUrlState {
   public_url: string
   public_url_configured: string
   public_url_effective: string
-  public_url_source: 'page' | 'config' | 'relevee' | 'none'
+  public_url_source: 'page' | 'config' | 'none'
 }
 
 export interface SignupSettingsBody {

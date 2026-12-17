@@ -35,7 +35,9 @@ obligatoires, la stack refuse de démarrer sans elles :
 | `SESSION_COOKIE_SECURE` | `true` si l'application est ouverte en HTTPS, `false` en HTTP simple |
 
 Facultatives : `PUBLIC_BASE_URL` (l'adresse à laquelle les personnes ouvrent
-l'application ; nécessaire à la connexion OIDC), `OSSIE_PORT`, `OSSIE_VERSION`
+l'application ; nécessaire à la connexion OIDC et aux liens des mails d'inscription et de
+mot de passe oublié, sauf si un administrateur la règle dans Réglages › Paramètres),
+`OSSIE_PORT`, `OSSIE_VERSION`
 (`latest` par défaut ; `sha-<commit>` ou `1.2.3` pour figer une version).
 
 La passerelle LiteLLM a ses propres variables, obligatoires seulement quand on l'active :

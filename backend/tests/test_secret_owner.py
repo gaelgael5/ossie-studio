@@ -666,41 +666,28 @@ async def test_connecteur_oidc_le_secret_doit_pouvoir_etre_choisi(
 async def test_serveur_de_mail_le_secret_doit_pouvoir_etre_choisi(
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
+    """Les secrets Listmonk proposés suivent le droit de les choisir (ticket 8b109524) ;
+    enregistrer et tester le serveur sont réservés à l'administrateur (les mails et leurs
+    jetons partent par lui, `test_signup_links.py`) : même un secret partagé ne laisse pas
+    un compte de réglages y toucher, et aucun appel ne part."""
     fake = FakeListmonk()
-    fake.wire(app)
+    hosts = _recording_listmonk(app, fake)
     api_user, token = LISTMONK_TOKEN.split(":", 1)
     await _admin_secret(admin, "listmonk", "listmonk", token, username=api_user)
     ana = await join("ana@example.org", ["settings:read", "settings:write"])
     form = {"url": LISTMONK_URL, "secret_slug": "listmonk"}
 
-    # Réservé à l'administrateur : ni proposé, ni enregistré, ni envoyé à l'adresse saisie.
     assert (await ana.get("/api/mail/server")).json()["secrets"] == []
-    refused = await ana.put("/api/mail/server", json=form)
-    assert refused.json()["error_args"]["fields"] == ["mail_secret_invalid"]
-    fake.down = True  # si l'appel partait, la réponse serait « injoignable »
-    for slug in ("listmonk", "inconnu"):
-        tested = await ana.post("/api/mail/server/test", json={**form, "secret_slug": slug})
-        assert (tested.status_code, tested.json()["error"]) == (400, "mail_secret_invalid")
-    fake.down = False
-    assert await db_fetchval(app, "SELECT count(*) FROM mail_server") == 0
-
     await _share(admin, "listmonk")
     assert (await ana.get("/api/mail/server")).json()["secrets"] == [
         {"slug": "listmonk", "label": "Secret listmonk"}
     ]
-    assert (await ana.post("/api/mail/server/test", json=form)).json() == {"ok": True}
-    saved = await ana.put("/api/mail/server", json=form)
-    assert saved.status_code == 200, saved.text
-
-    # Partage retiré : le réglage en place reste montré (par son slug) et accepté tel quel.
-    await _share(admin, "listmonk", False)
-    shown = (await ana.get("/api/mail/server")).json()
-    assert (shown["secret_slug"], shown["secrets"]) == (
-        "listmonk",
-        [{"slug": "listmonk", "label": "listmonk"}],
-    )
-    assert (await ana.put("/api/mail/server", json=form)).status_code == 200
-    assert (await ana.post("/api/mail/server/test", json=form)).json() == {"ok": True}
+    for slug in ("listmonk", "inconnu"):
+        body = {**form, "secret_slug": slug}
+        assert (await ana.put("/api/mail/server", json=body)).status_code == 403
+        assert (await ana.post("/api/mail/server/test", json=body)).status_code == 403
+    assert hosts == []
+    assert await db_fetchval(app, "SELECT count(*) FROM mail_server") == 0
 
 
 def _recording_listmonk(app: FastAPI, fake: FakeListmonk) -> list[str]:
@@ -719,8 +706,9 @@ def _recording_listmonk(app: FastAPI, fake: FakeListmonk) -> list[str]:
 async def test_serveur_de_mail_secret_en_place_vers_autre_adresse_refuse_sans_appel(
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
-    """Ticket 381fa462 : choisir l'adresse où part un secret, c'est le choisir. Le secret
-    en place n'est accepté, sans droit de le choisir, que vers l'adresse enregistrée."""
+    """Ticket 381fa462 : choisir l'adresse où part un secret, c'est le choisir. Seul
+    l'administrateur enregistre et teste le serveur : un compte de réglages ne change pas
+    l'adresse, et aucun appel ne part ; l'administrateur la change librement."""
     fake = FakeListmonk()
     hosts = _recording_listmonk(app, fake)
     api_user, token = LISTMONK_TOKEN.split(":", 1)
@@ -731,25 +719,14 @@ async def test_serveur_de_mail_secret_en_place_vers_autre_adresse_refuse_sans_ap
     elsewhere = {**form, "url": "https://autre.example"}
 
     hosts.clear()
-    tested = await ana.post("/api/mail/server/test", json=elsewhere)
-    assert (tested.status_code, tested.json()["error"]) == (400, "mail_secret_invalid")
+    for body in (elsewhere, form):
+        assert (await ana.post("/api/mail/server/test", json=body)).status_code == 403
+        assert (await ana.put("/api/mail/server", json=body)).status_code == 403
     assert hosts == []
-    saved = await ana.put("/api/mail/server", json=elsewhere)
-    assert saved.json()["error_args"]["fields"] == ["mail_secret_invalid"]
     assert await db_fetchval(app, "SELECT url FROM mail_server") == LISTMONK_URL
 
-    # Même adresse, à la barre finale près : la tolérance du ticket 8b109524 demeure.
-    same = {**form, "url": f"{LISTMONK_URL}/"}
-    assert (await ana.post("/api/mail/server/test", json=same)).json() == {"ok": True}
-    assert (await ana.put("/api/mail/server", json=same)).status_code == 200
-
-    # L'administrateur des secrets, lui, change l'adresse librement.
-    hosts.clear()
     assert (await admin.post("/api/mail/server/test", json=elsewhere)).json() == {"ok": True}
     assert hosts == ["autre.example"]
-    # Partagé, le secret peut être choisi : Ana aussi change l'adresse.
-    await _share(admin, "listmonk")
-    assert (await ana.post("/api/mail/server/test", json=elsewhere)).json() == {"ok": True}
 
 
 def _recording_github(app: FastAPI) -> list[str]:

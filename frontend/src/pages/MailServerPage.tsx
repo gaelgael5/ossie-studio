@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api } from '../apiClient'
+import { ADMIN_ONLY, api } from '../apiClient'
 import { globalCapabilities } from '../spaceCapabilities'
 import type { MailServer } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -17,7 +17,9 @@ import { MailTemplates } from './MailTemplates'
 // pour paramétrer un serveur de mail de type listmonk »). Ossie envoie ses mails
 // (inscription, mot de passe oublié) par Listmonk. L'identifiant d'API se CHOISIT parmi
 // les secrets Listmonk, jamais tapé ici ; on éprouve le réglage saisi avant de
-// l'enregistrer. Lecture : settings:read ; le reste : settings:write. Le bouton « + » à
+// l'enregistrer. Lecture : settings:read. Enregistrer et tester le serveur : administrateur
+// seulement (les mails de réinitialisation, avec leur jeton, partent par lui) ; synchroniser
+// les modèles et envoyer un mail de test : settings:write. Le bouton « + » à
 // droite du secret le crée sur place et le choisit, comme sur l'écran des forges (Gael :
 // « tu n'as pas repris la stratégie de gestion des secrets des autres écrans »). Les
 // modèles de messages se consultent sur place, en lecture seule (voir `MailTemplates`).
@@ -107,6 +109,9 @@ export function MailServerPage() {
   const synced = data?.templates.synced.length ?? 0
   const expected = data?.templates.expected ?? 0
   const readOnly = !canWrite
+  // La connexion (adresse, identifiant, expéditeur ; tester, enregistrer) : le serveur la
+  // refuse à qui n'est pas administrateur.
+  const serverReadOnly = !capabilities.includes(ADMIN_ONLY)
   return (
     <PageMain>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('mailTitle')} subtitle={t('mailIntro')} />
@@ -116,11 +121,16 @@ export function MailServerPage() {
         <div className="page-body stack">
           <section className="panel stack" aria-label={t('mailConnection')}>
             <h2 className="carto-detail-title">{t('mailConnection')}</h2>
+            {serverReadOnly ? (
+              <p className="muted small" role="note">
+                {t('mailServerAdminOnly')}
+              </p>
+            ) : null}
             <label className="row mail-enabled">
               <input
                 type="checkbox"
                 checked={form.enabled}
-                disabled={readOnly}
+                disabled={serverReadOnly}
                 onChange={(e) => update({ enabled: e.target.checked })}
               />
               {t('mailEnabled')}
@@ -136,7 +146,7 @@ export function MailServerPage() {
                   className="input"
                   placeholder="https://listmonk.exemple.fr"
                   value={form.url}
-                  disabled={readOnly}
+                  disabled={serverReadOnly}
                   onChange={(e) => update({ url: e.target.value })}
                 />
               </div>
@@ -149,7 +159,7 @@ export function MailServerPage() {
                     id="mail-secret"
                     className="select"
                     value={form.secret_slug ?? ''}
-                    disabled={readOnly}
+                    disabled={serverReadOnly}
                     onChange={(e) => update({ secret_slug: e.target.value })}
                   >
                     <option value="">{t('mailSecretNone')}</option>
@@ -159,7 +169,7 @@ export function MailServerPage() {
                       </option>
                     ))}
                   </select>
-                  {!readOnly && canCreateSecret ? (
+                  {!serverReadOnly && canCreateSecret ? (
                     <button
                       type="button"
                       className="btn"
@@ -185,7 +195,7 @@ export function MailServerPage() {
                   className="input"
                   placeholder="no-reply@exemple.fr"
                   value={form.from_email}
-                  disabled={readOnly}
+                  disabled={serverReadOnly}
                   onChange={(e) => update({ from_email: e.target.value })}
                 />
               </div>
@@ -198,7 +208,7 @@ export function MailServerPage() {
                   className="input"
                   placeholder="Ossie Studio"
                   value={form.from_name}
-                  disabled={readOnly}
+                  disabled={serverReadOnly}
                   onChange={(e) => update({ from_name: e.target.value })}
                 />
               </div>
@@ -237,7 +247,7 @@ export function MailServerPage() {
                 </div>
               </fieldset>
             ) : null}
-            {!readOnly ? (
+            {!serverReadOnly ? (
               <div className="row">
                 <BusyButton
                   type="button"

@@ -70,15 +70,13 @@ def _language(value: str) -> str:
     return value if value in mail.LANGUAGES else mail.FALLBACK_LANGUAGE
 
 
-async def link_base(conn: asyncpg.Connection, public_base_url: str) -> str:
-    """L'adresse de l'application dans les liens : `public_base_url` si configurée,
-    sinon celle de l'administrateur qui a enregistré le réglage. Jamais l'en-tête d'une
-    requête anonyme (un attaquant pourrait détourner le lien vers son site)."""
-    base = (public_base_url or "").strip().rstrip("/")
-    if base:
-        return base
-    stored = await conn.fetchval("SELECT app_url FROM signup_settings WHERE id = 1")
-    return str(stored or "").rstrip("/")
+def link_base(public_base_url: str) -> str:
+    """L'adresse de l'application dans les liens : l'adresse publique seule (page
+    Paramètres, réglée par un administrateur, sinon PUBLIC_BASE_URL). Jamais un en-tête de
+    requête, même celui d'un compte connecté : qui choisit l'adresse reçoit les jetons des
+    liens. Sans elle, l'inscription et le mot de passe oublié ne sont pas proposés
+    (`signup_settings.offered`) : on n'arrive pas ici."""
+    return (public_base_url or "").strip().rstrip("/")
 
 
 async def _throttled(conn: asyncpg.Connection, kind: str, email: str, ip: str) -> bool:
@@ -197,7 +195,7 @@ async def request_signup(
     lang = _language(language)
     # Calculé dans tous les cas : la durée ne dit pas si l'adresse a un compte.
     password_hash = await asyncio.to_thread(hash_password, password)
-    base = await link_base(conn, ctx.public_base_url)
+    base = link_base(ctx.public_base_url)
     existing = await _existing(conn, email)
     try:
         if existing is not None:
@@ -317,7 +315,7 @@ async def request_reset(ctx: Context, email: str) -> uuid.UUID | None:
     if existing is None:
         await asyncio.to_thread(waste_time_like_a_verification)
         return None
-    base = await link_base(conn, ctx.public_base_url)
+    base = link_base(ctx.public_base_url)
     lang = _language(existing["language"] or "")
     try:
         if existing["password_hash"] is None:
