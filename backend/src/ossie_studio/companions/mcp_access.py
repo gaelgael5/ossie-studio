@@ -40,6 +40,7 @@ from ossie_studio.companions.mcp_client import ToolListing, list_tools
 from ossie_studio.crypto import CryptoService, DecryptionFailedError, SecretValue
 from ossie_studio.models import Secret
 from ossie_studio.secretstore.access import SecretActor, db_usable_secret
+from ossie_studio.secretstore.targets import allows, http_target
 
 log = structlog.get_logger(__name__)
 
@@ -163,6 +164,17 @@ async def resolve_access(
     if secret is None or secret.category not in ACCESS_CATEGORIES:
         # Inconnu, d'un autre, partage retiré, ou d'une catégorie qui ne part pas vers
         # un MCP : la même réponse, qui ne dit rien du secret.
+        return Access(MISSING)
+    if not allows(secret, http_target(server.url)):
+        # Un jeton partagé ne part que vers ses cibles (faille H4) : l'admin a pu en
+        # retirer ce serveur depuis le choix. Sans appel réseau, l'accès se dit absent ;
+        # le refus nommé est dans le journal, et un nouveau choix le dira à la personne.
+        log.warning(
+            "companion_mcp_secret_target_refused",
+            server_id=str(server.id),
+            secret=secret.slug,
+            target=http_target(server.url),
+        )
         return Access(MISSING)
     try:
         token = crypto.decrypt(secret.value_encrypted)

@@ -725,6 +725,9 @@ async def _shared_secret(admin: AsyncClient, slug: str, category: str, value: st
     assert created.status_code == 201, created.text
     shared = await admin.put(f"/api/secrets/{slug}/shared", json={"shared": True})
     assert shared.status_code == 200, shared.text
+    # Faille H4 : partagé, il ne part que vers ses cibles, ici le MCP du catalogue.
+    targets = {"targets": ["https://mcp.test"]}
+    assert (await admin.put(f"/api/secrets/{slug}/targets", json=targets)).status_code == 200
 
 
 async def test_un_secret_partage_par_l_administrateur_sert_d_acces(

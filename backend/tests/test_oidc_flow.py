@@ -276,7 +276,7 @@ async def test_secret_client_introuvable_au_retour_ramene_a_la_connexion(
     client, idp, connector_id = flow
     callback_url = await _callback_url(client, idp, connector_id)
 
-    async def vanished(_conn: object, _crypto: object, slug: str) -> object:
+    async def vanished(_conn: object, _crypto: object, slug: str, **_: object) -> object:
         raise SecretNotFoundError(slug)
 
     monkeypatch.setattr(login_routes, "resolve_secret_value", vanished)

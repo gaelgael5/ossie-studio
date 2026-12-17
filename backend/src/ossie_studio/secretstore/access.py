@@ -28,6 +28,12 @@ Deux familles d'usages :
 
 Un secret que l'appelant ne peut pas choisir répond partout comme un slug inconnu : son
 existence n'est pas révélée.
+
+Choisir un secret ne suffit pas à l'envoyer n'importe où (faille H4, migration 0140) : un
+secret partagé ne part que vers ses cibles autorisées, au choix comme à chaque envoi
+(`secretstore/targets.py`). Les fonctions de choix prennent donc la cible de l'usage ;
+le refus est nommé (`secret_target_not_allowed`), le secret étant déjà connu de qui peut
+le choisir.
 """
 
 from __future__ import annotations
@@ -45,8 +51,9 @@ from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.secretstore.service import (
     SecretNotFoundError,
     db_get_secret,
-    decrypt_secret,
+    decrypt_secret_to,
 )
+from ossie_studio.secretstore.targets import require_target
 from ossie_studio.secretstore.usages import db_delete_secret_if_unused
 
 log = structlog.get_logger(__name__)
@@ -119,18 +126,25 @@ async def db_list_selectable_secrets(
 
 
 async def db_application_secret(
-    conn: asyncpg.Connection, user: User, slug: str, *, saved: str | None = None
+    conn: asyncpg.Connection,
+    user: User,
+    slug: str,
+    *,
+    saved: str | None = None,
+    target: str | None,
 ) -> Secret | None:
     """Le secret qu'un objet de l'application peut enregistrer : un secret sans
     propriétaire que `user` peut choisir. `saved` : le slug déjà enregistré sur l'objet ;
     inchangé, il n'est pas choisi de nouveau et reste accepté. None sinon, comme pour un
-    slug inconnu."""
+    slug inconnu. `target` : où l'objet enverra le secret ; un secret partagé hors de ses
+    cibles est refusé (`SecretTargetRefusedError`), même déjà enregistré."""
     secret = await db_get_secret(conn, slug)
     if secret is None or secret.owner_id is not None:
         return None
-    if slug == saved:
-        return secret
-    return secret if can_select(secret, await secret_actor(conn, user), personal=False) else None
+    if slug != saved and not can_select(secret, await secret_actor(conn, user), personal=False):
+        return None
+    require_target(secret, target)
+    return secret
 
 
 async def db_application_choices(
@@ -185,15 +199,21 @@ async def db_report_unsettled_secrets(
 
 
 async def resolve_secret_value_for(
-    conn: asyncpg.Connection, crypto: CryptoService, slug: str, actor: SecretActor
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    slug: str,
+    actor: SecretActor,
+    *,
+    target: str | None,
 ) -> SecretValue:
-    """La valeur d'un secret pour un usage fait au nom de `actor`, sous le type opaque.
-    Secret inconnu, secret d'un autre, partage retiré : `SecretNotFoundError`, la même
-    erreur explicite dans les trois cas (jamais une valeur vide)."""
+    """La valeur d'un secret pour un usage fait au nom de `actor`, sous le type opaque,
+    à envoyer vers `target`. Secret inconnu, secret d'un autre, partage retiré :
+    `SecretNotFoundError`, la même erreur explicite dans les trois cas (jamais une valeur
+    vide) ; secret partagé hors de ses cibles : `SecretTargetRefusedError`."""
     secret = await db_usable_secret(conn, actor, slug)
     if secret is None:
         raise SecretNotFoundError(slug)
-    return decrypt_secret(crypto, secret)
+    return decrypt_secret_to(crypto, secret, target)
 
 
 def can_remove_with_object(secret: Secret, actor: SecretActor) -> bool:

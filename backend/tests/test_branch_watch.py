@@ -846,6 +846,12 @@ async def test_supprimer_la_source_retire_son_flux(env: Env) -> None:
 # --- Propriétaire et partage du jeton de flux (ticket docflow 8b109524) ----------------------
 
 
+async def _feed_targets(env: Env, *forges: str) -> None:
+    """Faille H4 : le jeton de flux partagé ne part que vers les forges posées pour cibles."""
+    posed = await env.client.put("/api/secrets/glfeed/targets", json={"targets": list(forges)})
+    assert posed.status_code == 200, posed.text
+
+
 async def test_jeton_de_flux_choisi_parmi_ceux_que_la_personne_peut_choisir(env: Env) -> None:
     """Le flux est un objet de l'application : il ne prend qu'un secret sans propriétaire
     que la personne peut choisir (partagé, ou n'importe lequel pour l'administrateur des
@@ -874,6 +880,7 @@ async def test_jeton_de_flux_choisi_parmi_ceux_que_la_personne_peut_choisir(env:
 
         shared = await env.client.put("/api/secrets/glfeed/shared", json={"shared": True})
         assert shared.status_code == 200, shared.text
+        await _feed_targets(env, FORGE_URLS["gitlab"])
         assert (await ana.get(url)).json()["feed_secrets"] == [
             {"slug": "glfeed", "label": "glfeed"}
         ]
@@ -891,7 +898,58 @@ async def test_jeton_de_flux_choisi_parmi_ceux_que_la_personne_peut_choisir(env:
         assert FEED_TOKEN not in refused.text + saved.text + kept.text + checked.text
 
 
+async def test_jeton_de_flux_partage_ne_part_que_vers_ses_cibles(env: Env) -> None:
+    """Faille H4 : le jeton de flux partagé ne part que vers les forges que l'administrateur
+    lui a posées pour cibles. Sans cible, Ana ne peut pas le régler sur sa source (refus
+    nommé) ; avec la forge de la source pour cible, le flux la lit ; la cible retirée
+    ensuite, la vérification échoue avec sa cause et le jeton ne part plus."""
+    await declare_source(env, "gitlab", "g/app", "app", published=True)
+    await create_plain_user(env.app, "ana@example.org", "motdepasse-solide")
+    async with env.app.state.pool.acquire() as conn:
+        profile = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ('Déclarante', $1) RETURNING id",
+            ["spaces:read", "sources:read", "sources:declare"],
+        )
+        await conn.execute(
+            "UPDATE users SET profile_id = $1 WHERE email = 'ana@example.org'", profile
+        )
+    url = f"{env.sources}/app/watch"
+    settings = {"enabled": True, "interval_minutes": 60, "feed_secret_slug": "glfeed"}
+    shared = await env.client.put("/api/secrets/glfeed/shared", json={"shared": True})
+    assert shared.status_code == 200, shared.text
+    async with AsyncClient(transport=ASGITransport(app=env.app), base_url="http://test") as ana:
+        await login(ana, "ana@example.org", "motdepasse-solide")
+        refused = await ana.put(url, json=settings)
+        assert (refused.status_code, refused.json()) == (
+            409,
+            {
+                "error": "secret_target_not_allowed",
+                "error_args": {"secret": "glfeed", "target": FORGE_URLS["gitlab"]},
+            },
+        )
+
+        targets = {"targets": [FORGE_URLS["gitlab"]]}
+        posed = await env.client.put("/api/secrets/glfeed/targets", json=targets)
+        assert posed.status_code == 200, posed.text
+        saved = await ana.put(url, json=settings)
+        assert saved.status_code == 200, saved.text
+        checked = await ana.post(f"{url}/check")
+        assert (checked.status_code, checked.json()["status"]) == (200, "ok")
+
+        cleared = await env.client.put("/api/secrets/glfeed/targets", json={"targets": []})
+        assert cleared.status_code == 200, cleared.text
+        calls = len(env.forges.calls)
+        checked = await ana.post(f"{url}/check")
+        assert (checked.json()["status"], checked.json()["error_code"]) == (
+            "error",
+            "watch_secret_target_not_allowed",
+        )
+        assert len(env.forges.calls) == calls
+        assert FEED_TOKEN not in refused.text + saved.text + checked.text
+
+
 # --- Le jeton de flux suit l'adresse où il a été enregistré (ticket docflow ef4ca39b) -------
+
 
 OTHER_GITLAB = "https://gitlab.autre.example"
 ANA_CONNECTIONS = (("gl-ana-autre", OTHER_GITLAB), ("gl-ana-meme", "https://gitlab.example/"))
@@ -939,6 +997,7 @@ async def _feed_watch_left_by_admin(
     async with AsyncClient(transport=ASGITransport(app=env.app), base_url="http://test") as ana:
         await login(ana, "ana@example.org", "motdepasse-solide")
         await env.client.put("/api/secrets/glfeed/shared", json={"shared": True})
+        await _feed_targets(env, FORGE_URLS["gitlab"])
         url = f"{env.sources}/app/watch"
         saved = await ana.put(
             url, json={"enabled": True, "interval_minutes": 60, "feed_secret_slug": "glfeed"}
@@ -986,9 +1045,13 @@ async def test_jeton_de_flux_en_place_vers_une_autre_adresse_refuse_au_reenregis
         assert (checked.status_code, checked.json()["status"]) == (200, "ok")
         assert sent == [("gitlab.example", FEED_TOKEN)]
 
-        # Partagé, le jeton peut être choisi : Ana le dirige vers son autre hôte.
+        # Partagé, le jeton peut être choisi, mais ne part que vers ses cibles (faille H4) :
+        # Ana le dirige vers son autre hôte une fois que l'administrateur l'y a ajouté.
         await env.client.put("/api/secrets/glfeed/shared", json={"shared": True})
         await _move_source(ana, env, "gl-ana-autre")
+        refused = await ana.put(url, json=settings)
+        assert (refused.status_code, refused.json()["error"]) == (409, "secret_target_not_allowed")
+        await _feed_targets(env, FORGE_URLS["gitlab"], OTHER_GITLAB)
         assert (await ana.put(url, json=settings)).status_code == 200
 
 

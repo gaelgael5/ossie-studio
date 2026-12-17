@@ -21,7 +21,12 @@ from ossie_studio.connections import ownership
 from ossie_studio.connections.usage import DATABASES, db_citing_counts, refuse_if_cited
 from ossie_studio.crypto import CryptoService
 from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError, DbIdentity, DbTable
-from ossie_studio.databases.registry import get_engine, is_known_engine, list_engine_specs
+from ossie_studio.databases.registry import (
+    get_engine,
+    is_known_engine,
+    list_engine_specs,
+    secret_target,
+)
 from ossie_studio.databases.salesforce import ENGINE as SALESFORCE
 from ossie_studio.databases.salesforce_service import (
     db_delete_token_secret,
@@ -212,11 +217,17 @@ async def create_db_connection(
         params = {key: value for key, value in params.items() if key in _SALESFORCE_PARAMS}
     # Un secret de la catégorie du moteur, que l'appelant a le droit de choisir (ticket
     # 8b109524) : sinon, comme un slug inconnu. La connexion étant à la personne
-    # (08/12/2026), son propre secret est accepté.
-    secret = await ownership.db_connection_secret(conn, user, body.secret_slug.strip())
+    # (08/12/2026), son propre secret est accepté. Un secret partagé ne part que vers ses
+    # cibles (faille H4) : l'hôte et le port que visent ces paramètres.
+    destination = secret_target(body.engine, params)
+    secret = await ownership.db_connection_secret(
+        conn, user, body.secret_slug.strip(), target=destination
+    )
     if secret is None or secret.category != spec.secret_category:
         raise ApiError("db_connection_secret_invalid", status_code=400)
-    secret_value = (await resolve_secret_value(conn, crypto, secret.slug)).reveal()
+    secret_value = (
+        await resolve_secret_value(conn, crypto, secret.slug, target=destination)
+    ).reveal()
 
     # Vérification AVANT enregistrement, avec un délai maximal.
     try:
@@ -265,7 +276,13 @@ async def _verify_saved(conn: ConnDep, crypto: CryptoService, c: DbConnection) -
         found = await verify_connection(conn, crypto, c)
         await db_record_identity(conn, c, found)
         return found.as_db_identity()
-    secret_value = (await resolve_secret_value(conn, crypto, c.secret_slug)).reveal()
+    # Les paramètres enregistrés peuvent avoir changé depuis le choix du secret : la
+    # cible est relue à chaque envoi (faille H4).
+    secret_value = (
+        await resolve_secret_value(
+            conn, crypto, c.secret_slug, target=secret_target(c.engine, c.params)
+        )
+    ).reveal()
     return await get_engine(c.engine).verify(_str_params(c.params), secret_value)
 
 
@@ -276,10 +293,14 @@ async def _saved_structure(
     Salesforce, les « schémas » sont les familles d'objets."""
     if c.engine == SALESFORCE:
         return await list_connection_objects(conn, crypto, c)
-    secret_value = (await resolve_secret_value(conn, crypto, c.secret_slug)).reveal()
     params = _str_params(c.params)
     if database:
         params["database"] = database
+    secret_value = (
+        await resolve_secret_value(
+            conn, crypto, c.secret_slug, target=secret_target(c.engine, params)
+        )
+    ).reveal()
     return await get_engine(c.engine).list_structure(params, secret_value)
 
 

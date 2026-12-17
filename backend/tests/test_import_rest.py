@@ -50,6 +50,7 @@ from ossie_studio.imports.rest_request import RestRequestError, document_of, par
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.repo import model_path, values_path
 from ossie_studio.referentiels.values import dump_values
+from ossie_studio.secretstore.usage_targets import db_settle_secret_targets
 from tests.conftest import create_plain_user, login
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space, run_passes
 
@@ -832,6 +833,110 @@ async def _share(space: ApiSpace, slug: str, shared: bool) -> None:
     assert changed.status_code == 200, changed.text
 
 
+async def _targets(space: ApiSpace, slug: str, *origins: str) -> None:
+    """Faille H4 : l'administrateur lie le secret partagé aux adresses où il peut partir."""
+    changed = await space.client.put(
+        f"/api/secrets/{slug}/targets", json={"targets": list(origins)}
+    )
+    assert changed.status_code == 200, changed.text
+
+
+def _target_refused(secret: str, target: str) -> dict[str, Any]:
+    args = {"secret": secret, "target": target}
+    return {"error": "secret_target_not_allowed", "error_args": args}
+
+
+async def test_secret_partage_ne_part_que_vers_ses_cibles(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
+) -> None:
+    """Faille H4 : le jeton partagé d'un import ne part que vers les cibles que
+    l'administrateur lui a posées. Ana, qui ne l'administre pas, essaie l'import vers une
+    autre origine (`localhost` au lieu de `127.0.0.1` : le même faux service, qui noterait
+    le jeton) : refusé et nommé, rien ne part ; ni l'essai, ni l'enregistrement de cette
+    adresse dans la déclaration. Vers la cible permise, l'import tourne. Un client OAuth2
+    partagé est refusé si le point d'accès du jeton n'est pas une de ses cibles."""
+    await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
+    await _publish(app, space)
+    await _share(space, "jeton-pays", True)
+    ana = await person("ana@example.org")
+    other = elsewhere(fake_api)
+    shown = {"request": {"url": f"{other}/pays"}, "secret": "jeton-pays"}
+    calls = len(fake_api.received)
+    tried = await ana.post(_ref(space, "/api/rest/tester"), json=shown)
+    assert (tried.status_code, tried.json()) == (409, _target_refused("jeton-pays", other))
+    assert len(fake_api.received) == calls
+
+    # Aucune cible encore : même l'adresse de la déclaration est refusée.
+    refused = await ana.post(_ref(space, "/api/rest/tester"))
+    assert (refused.status_code, refused.json()) == (
+        409,
+        _target_refused("jeton-pays", fake_api.url),
+    )
+    await _targets(space, "jeton-pays", fake_api.url)
+    tested = await ana.post(_ref(space, "/api/rest/tester"))
+    assert tested.status_code == 200, tested.text
+    done = await ana.post(_ref(space, "/api/import"))
+    assert (done.status_code, done.json()["new"]) == (200, 2)
+    calls = len(fake_api.received)
+    for answer in (
+        await ana.post(_ref(space, "/api/rest/tester"), json=shown),
+        await space.client.post(_ref(space, "/api/rest/tester"), json=shown),
+    ):
+        assert (answer.status_code, answer.json()) == (409, _target_refused("jeton-pays", other))
+    detail = (await ana.get(_ref(space, "/api"))).json()
+    moved = await ana.put(
+        _ref(space, "/api/rest"),
+        json={
+            "contract": detail["contract"],
+            "operation": detail["operation"],
+            "request": {**detail["request"], "url": f"{other}/pays"},
+            "secret": "jeton-pays",
+        },
+    )
+    assert (moved.status_code, moved.json()) == (409, _target_refused("jeton-pays", other))
+    assert len(fake_api.received) == calls
+
+    # Client OAuth2 partagé : son secret part au point d'accès du jeton, puis le jeton
+    # obtenu vers l'API ; les deux doivent être des cibles.
+    created = await space.client.post(
+        "/api/secrets",
+        json={"slug": "client-pays", "label": "Client", "category": "api_oauth2_client"}
+        | {"username": "client-id", "value": "client-secret"},
+    )
+    assert created.status_code == 201, created.text
+    await _share(space, "client-pays", True)
+    await _targets(space, "client-pays", fake_api.url)
+    oauth = {
+        "request": {"url": f"{fake_api.url}/pays"},
+        "secret": "client-pays",
+        "auth": {"token_url": f"{other}/jeton"},
+    }
+    answer = await ana.post(_ref(space, "/api/rest/tester"), json=oauth)
+    assert (answer.status_code, answer.json()) == (409, _target_refused("client-pays", other))
+    assert len(fake_api.received) == calls
+
+
+async def test_reprise_un_secret_partage_garde_l_origine_des_imports_publies(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
+) -> None:
+    """Faille H4, reprise au démarrage : un secret partagé d'avant la correction, cité par
+    un import publié, reçoit pour cible l'origine de l'API de la déclaration (relue dans la
+    copie de la branche publiée). L'import continue de tourner pour Ana."""
+    await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
+    await _publish(app, space)
+    async with app.state.pool.acquire() as conn:
+        view = ViewKey(uuid.UUID(space.space_id), uuid.UUID(space.branch_id), None)
+        await request_pass(conn, view, PUBLISH)
+    await run_passes(app)
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE secrets SET shared = true, allowed_targets = NULL")
+        settled = await db_settle_secret_targets(conn, app.state.workdir_manager.root)
+    assert settled["jeton-pays"] == [fake_api.url]
+    ana = await person("ana@example.org")
+    done = await ana.post(_ref(space, "/api/import"))
+    assert (done.status_code, done.json()["new"]) == (200, 2)
+
+
 async def test_partage_retire_l_import_le_signale_et_ne_part_plus(
     app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
 ) -> None:
@@ -850,6 +955,7 @@ async def test_partage_retire_l_import_le_signale_et_ne_part_plus(
     assert len(fake_api.received) == calls
 
     await _share(space, "jeton-pays", True)
+    await _targets(space, "jeton-pays", fake_api.url)
     assert (await ana.get(_ref(space, "/api"))).json()["secret_missing"] is False
     choices = (await ana.get("/api/me/secrets/choices")).json()["secrets"]
     assert [(c["slug"], c["mine"], c["shared"]) for c in choices] == [("jeton-pays", False, True)]
@@ -983,8 +1089,9 @@ async def test_secret_au_partage_non_regle_l_import_refuse_en_le_nommant(
     assert (tried.status_code, tried.json()) == (409, _missing("jeton-autre"))
     assert len(fake_api.received) == calls
 
-    # Le partage réglé : l'import tourne pour Ana.
+    # Le partage réglé, et sa cible posée (faille H4) : l'import tourne pour Ana.
     await _share(space, "jeton-pays", True)
+    await _targets(space, "jeton-pays", fake_api.url)
     assert (await ana.get(_ref(space, "/api"))).json()["secret_unshared"] is False
     done = await ana.post(_ref(space, "/api/import"))
     assert (done.status_code, done.json()["new"]) == (200, 2)
@@ -1162,7 +1269,8 @@ async def test_secret_en_place_qui_peut_le_choisir_change_l_adresse(
     app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
 ) -> None:
     """Critère 5 : l'administratrice des secrets, et toute personne une fois le secret
-    partagé, envoient le secret à l'adresse de leur choix."""
+    partagé, envoient le secret à l'adresse de leur choix — parmi les cibles que
+    l'administratrice a posées sur le secret partagé (faille H4)."""
     ana = await legacy_secret_import(app, space, fake_api, person)
     moved = {"secret": "jeton-pays", "request": {"url": f"{elsewhere(fake_api)}/pays"}}
     by_admin = await space.client.post(_ref(space, "/api/rest/tester"), json=moved)
@@ -1170,6 +1278,7 @@ async def test_secret_en_place_qui_peut_le_choisir_change_l_adresse(
     sent = {k.lower(): v for k, v in fake_api.received[-1]["headers"].items()}
     assert sent["host"].startswith("localhost")
     await _share(space, "jeton-pays", True)
+    await _targets(space, "jeton-pays", elsewhere(fake_api))
     calls = len(fake_api.received)
     by_ana = await ana.post(_ref(space, "/api/rest/tester"), json=moved)
     assert by_ana.status_code == 200, by_ana.text
@@ -1190,6 +1299,7 @@ async def _shared_import(
     lecture seule."""
     await _declare(space, _ref(space), api, "/pays", PAYS_TEMPLATE)
     await _share(space, "jeton-pays", True)
+    await _targets(space, "jeton-pays", api.url)
     await _publish(app, space)
     ana = await person("ana@example.org")
     async with app.state.pool.acquire() as conn:
@@ -1266,6 +1376,7 @@ async def test_droit_d_ecriture_teste_un_appel_modifie(
     """Avec le droit d'écriture, l'appel modifié part (le secret partagé se choisit)."""
     await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
     await _share(space, "jeton-pays", True)
+    await _targets(space, "jeton-pays", fake_api.url)
     await _publish(app, space)
     ana = await person("ana@example.org")
     shown = {"secret": "jeton-pays", "request": {"url": f"{fake_api.url}/pays?essai=1"}}

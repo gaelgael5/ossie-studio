@@ -54,6 +54,7 @@ from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.errors import ApiError
 from ossie_studio.secretstore.service import resolve_secret_value
+from ossie_studio.secretstore.targets import http_target
 
 log = structlog.get_logger(__name__)
 
@@ -288,7 +289,11 @@ async def probe_models(
     if fields:
         raise ApiError("invalid_request", status_code=400, fields=fields)
     if saved is not None and saved.secret_slug is not None:
-        key = (await resolve_secret_value(conn, crypto, saved.secret_slug)).reveal()
+        key = (
+            await resolve_secret_value(
+                conn, crypto, saved.secret_slug, target=http_target(base_url)
+            )
+        ).reveal()
     try:
         models = await list_models(http, protocol, base_url, key or None)
     except ModelsProbeError as exc:

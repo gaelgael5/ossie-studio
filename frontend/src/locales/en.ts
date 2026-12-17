@@ -1372,6 +1372,8 @@ export const en = {
       watch_connection_missing: 'forge connection not found',
       watch_target_missing: 'repository or branch not set',
       watch_secret_missing: 'secret not found or unreadable',
+      watch_secret_target_not_allowed:
+        'shared secret not allowed to this forge: the secrets administrator must add it to its targets',
       watch_check_failed: 'unexpected response from the forge',
       unknown: 'unknown cause ({{code}})',
     },

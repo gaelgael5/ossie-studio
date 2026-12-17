@@ -37,6 +37,7 @@ from ossie_studio.secretstore.service import (
     db_update_secret_label,
     resolve_secret_value,
 )
+from ossie_studio.secretstore.targets import SecretTargetRefusedError, http_target
 
 log = structlog.get_logger(__name__)
 
@@ -525,7 +526,16 @@ async def resolve_connection_key(
         return ConnectionKey(personal, personal=True)
     if connection.secret_slug is None:
         return None
-    return ConnectionKey(await resolve_secret_value(conn, crypto, connection.secret_slug))
+    try:
+        common = await resolve_secret_value(
+            conn, crypto, connection.secret_slug, target=http_target(connection.base_url)
+        )
+    except SecretTargetRefusedError as exc:
+        # La clé commune n'est pas partagée ; si l'admin l'a partagée, elle ne part que
+        # vers ses cibles (faille H4) : hors cible, la connexion n'a pas de clé.
+        log.warning("companion_connection_key_target_refused", secret=exc.slug, target=exc.target)
+        return None
+    return ConnectionKey(common)
 
 
 async def resolve_usable_connections(

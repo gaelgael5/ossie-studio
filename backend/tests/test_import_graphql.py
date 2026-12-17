@@ -792,6 +792,10 @@ async def test_lecture_seule_teste_la_requete_graphql_enregistree_renvoyee_telle
     await _declare(space, _ref(space), graphql_api, "/graphql", "pays", PAYS_TEMPLATE)
     changed = await space.client.put("/api/secrets/jeton-pays/shared", json={"shared": True})
     assert changed.status_code == 200, changed.text
+    # Faille H4 : partagé, il ne part que vers ses cibles, ici l'API de l'import.
+    targets = {"targets": [graphql_api.url]}
+    posed = await space.client.put("/api/secrets/jeton-pays/targets", json=targets)
+    assert posed.status_code == 200, posed.text
     await _publish(app, space)
     ana = await person("ana@example.org")
     async with app.state.pool.acquire() as conn:

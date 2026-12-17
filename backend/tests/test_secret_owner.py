@@ -52,6 +52,12 @@ from tests.test_db_connections import PG_PARAMS, PG_PASSWORD
 PASSWORD = "motdepasse-solide"
 VALEUR = "jeton-personnel-tres-secret-4242"
 VALEUR_ADMIN = "jeton-de-l-administrateur-7777"
+# Faille H4 : un secret partagé ne part que vers ses cibles. Ces tests éprouvent qui peut
+# choisir un secret ; `_share` lui pose pour cibles les destinations de leurs usages (où il
+# part est éprouvé dans `test_secret_targets.py`).
+API = "https://api.example.com"
+SHARED_TARGETS = ["https://github.com", f"{PG_PARAMS['host']}:{PG_PARAMS['port']}", API]
+SHARED_TARGETS += ["http://idp.test", LISTMONK_URL]
 MIGRATION = (
     Path(__file__).parents[1] / "src/ossie_studio/db/migrations/0075_secret_owner_shared.sql"
 ).read_text()
@@ -120,6 +126,9 @@ async def _share(admin: AsyncClient, slug: str, shared: bool = True) -> None:
     changed = await admin.put(f"/api/secrets/{slug}/shared", json={"shared": shared})
     assert changed.status_code == 200, changed.text
     assert changed.json()["shared"] is shared
+    if shared:
+        posed = await admin.put(f"/api/secrets/{slug}/targets", json={"targets": SHARED_TARGETS})
+        assert posed.status_code == 200, posed.text
 
 
 async def _legacy(app: FastAPI, slug: str) -> None:
@@ -210,7 +219,9 @@ async def test_secret_existant_visible_et_utilisable_par_l_administrateur_seulem
     )
     assert connection.status_code == 201, connection.text
     async with app.state.pool.acquire() as conn:
-        value = await resolve_secret_value(conn, app.state.crypto, "ancien")
+        value = await resolve_secret_value(
+            conn, app.state.crypto, "ancien", target="https://github.com"
+        )
     assert value.reveal() == GOOD_TOKEN
 
     # Une autre personne : ni la liste de l'administrateur, ni la sienne, ni le choix.
@@ -471,7 +482,7 @@ async def test_resolution_au_nom_d_une_personne(
     async def value(email: str, slug: str) -> str:
         async with app.state.pool.acquire() as conn:
             actor = await secret_actor(conn, await _user(app, email))
-            return (await resolve_secret_value_for(conn, crypto, slug, actor)).reveal()
+            return (await resolve_secret_value_for(conn, crypto, slug, actor, target=API)).reveal()
 
     async def refused(email: str, slug: str) -> bool:
         with pytest.raises(SecretNotFoundError):
@@ -524,6 +535,8 @@ async def test_audit_des_secrets_d_une_personne_et_du_partage(
         ("ana@example.org", "deleted", "jeton-ana", {"personal": True}),
         (admin_email, "created", "commun", {"category": "api_token"}),
         (admin_email, "updated", "commun", {"change": "shared"}),
+        # Faille H4 : les cibles posées par `_share`, auditées elles aussi.
+        (admin_email, "updated", "commun", {"change": "targets", "targets": SHARED_TARGETS}),
         (admin_email, "updated", "commun", {"change": "unshared"}),
     ]
     assert [r["object_label"] for r in rows][-2:] == ["Secret commun", "Secret commun"]
@@ -725,6 +738,16 @@ async def test_serveur_de_mail_secret_en_place_vers_autre_adresse_refuse_sans_ap
 
     assert (await admin.post("/api/mail/server/test", json=elsewhere)).json() == {"ok": True}
     assert hosts == ["autre.example"]
+    # Partagé, le secret ne part que vers ses cibles, pour l'administrateur aussi (faille
+    # H4) : une autre adresse est refusée sans appel, jusqu'à ce qu'il l'y ajoute.
+    await _share(admin, "listmonk")
+    hosts.clear()
+    refused = (await admin.post("/api/mail/server/test", json=elsewhere)).json()
+    assert refused["error"] == "secret_target_not_allowed"
+    assert hosts == []
+    targets = {"targets": [*SHARED_TARGETS, "https://autre.example"]}
+    assert (await admin.put("/api/secrets/listmonk/targets", json=targets)).status_code == 200
+    assert (await admin.post("/api/mail/server/test", json=elsewhere)).json() == {"ok": True}
 
 
 def _recording_github(app: FastAPI) -> list[str]:
@@ -830,7 +853,7 @@ async def test_supprimer_une_personne_supprime_ses_secrets(
     async with app.state.pool.acquire() as conn:
         actor = await secret_actor(conn, await _user(app, "bob@example.org"))
         with pytest.raises(SecretNotFoundError):
-            await resolve_secret_value_for(conn, app.state.crypto, "cle-ana", actor)
+            await resolve_secret_value_for(conn, app.state.crypto, "cle-ana", actor, target=API)
 
 
 async def test_supprimer_la_personne_qui_a_cree_un_secret_partage_le_garde(

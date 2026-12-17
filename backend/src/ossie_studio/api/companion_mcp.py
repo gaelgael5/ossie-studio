@@ -126,6 +126,7 @@ from ossie_studio.secretstore.service import (
     db_get_owned_secret,
     db_replace_secret_value,
 )
+from ossie_studio.secretstore.targets import http_target, require_target
 
 log = structlog.get_logger(__name__)
 
@@ -520,9 +521,14 @@ async def update_server(
             # Un secret d'application sans identifiant d'application ne veut rien dire.
             raise ApiError("companion_mcp_oauth_client_invalid", status_code=400, max=CLIENT_ID_MAX)
         # Un secret de l'administrateur, de la catégorie des applications OAuth : jamais
-        # le secret d'une personne, jamais un autre genre de secret.
+        # le secret d'une personne, jamais un autre genre de secret. Partagé, il ne part
+        # que vers ses cibles (faille H4) : ce serveur doit en être une.
         secret = await db_application_secret(
-            conn, user, secret_slug, saved=before.oauth_secret_slug
+            conn,
+            user,
+            secret_slug,
+            saved=before.oauth_secret_slug,
+            target=http_target(before.url),
         )
         if secret is None or secret.category != CLIENT_SECRET_CATEGORY:
             raise ApiError("companion_mcp_secret_unavailable", status_code=400)
@@ -801,6 +807,9 @@ async def choose_access(
         # connexion OAuth ne vaut que pour le MCP où elle a été obtenue) : la même
         # réponse.
         raise ApiError("companion_mcp_secret_unavailable", status_code=400)
+    # Un jeton partagé ne part que vers ses cibles (faille H4) : refus nommé, avant de
+    # brancher quoi que ce soit.
+    require_target(secret, http_target(activation.server.url))
     if not await db_set_access(conn, user.id, server_id, secret.slug):
         raise _not_found()
     await _drop_connection(conn, user, activation.secret_slug)

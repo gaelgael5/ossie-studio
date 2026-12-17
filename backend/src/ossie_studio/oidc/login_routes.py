@@ -30,6 +30,7 @@ from ossie_studio.oidc.redirect import public_callback_url, safe_next
 from ossie_studio.oidc.roles import roles_from_claims
 from ossie_studio.oidc.service import db_get_connector, resolve_federated_login
 from ossie_studio.secretstore.service import SecretNotFoundError, resolve_secret_value
+from ossie_studio.secretstore.targets import SecretTargetRefusedError, http_target
 from ossie_studio.teams.service import apply_team_mapping
 
 log = structlog.get_logger(__name__)
@@ -118,8 +119,20 @@ async def oidc_callback(
     # l'ecran Secrets est prise en compte sans recreer le connecteur.
     try:
         client_secret = (
-            await resolve_secret_value(conn, crypto, connector.client_secret_slug)
+            await resolve_secret_value(
+                conn, crypto, connector.client_secret_slug, target=http_target(connector.issuer)
+            )
         ).reveal()
+    except SecretTargetRefusedError as exc:
+        # Partagé, il ne part que vers ses cibles (faille H4). La personne qui se connecte
+        # n'a pas à connaître le secret ni sa cible : le refus nommé est dans le journal.
+        log.warning(
+            "oidc_client_secret_target_refused",
+            connector_id=str(connector.id),
+            secret=exc.slug,
+            target=exc.target,
+        )
+        return _login_redirect("oidc_client_secret_unreadable")
     except (DecryptionFailedError, SecretNotFoundError):
         # Ticket 35e6323c : clé de chiffrement changée, secret illisible. Retour à l'écran
         # de connexion (le `state` est déjà retiré de la session : pas de rejeu), plutôt

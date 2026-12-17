@@ -1374,6 +1374,8 @@ export const fr = {
       watch_connection_missing: 'connexion de forge introuvable',
       watch_target_missing: 'dépôt ou branche non renseigné',
       watch_secret_missing: 'secret introuvable ou illisible',
+      watch_secret_target_not_allowed:
+        'secret partagé non autorisé vers cette forge : l’administrateur des secrets doit l’ajouter à ses cibles',
       watch_check_failed: 'réponse inattendue de la forge',
       unknown: 'cause inconnue ({{code}})',
     },

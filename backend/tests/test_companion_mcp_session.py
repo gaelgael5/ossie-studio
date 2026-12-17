@@ -442,6 +442,8 @@ async def test_la_session_demarre_toujours_et_la_page_signale_l_erreur(
         )
         assert created.status_code == 201, created.text
         await admin.put("/api/secrets/commun/shared", json={"shared": True})
+        # Faille H4 : partagé, il ne part que vers ses cibles, ici le MCP du catalogue.
+        await admin.put("/api/secrets/commun/targets", json={"targets": ["https://mcp.test"]})
         await ana.put(f"{MINE}/servers/{sid}/activation", json={"enabled": True})
         if trouble == "share_withdrawn":
             chosen = await ana.put(f"{MINE}/servers/{sid}/access", json={"secret_slug": "commun"})

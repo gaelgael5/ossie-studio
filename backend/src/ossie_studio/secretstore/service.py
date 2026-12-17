@@ -19,6 +19,7 @@ import structlog
 
 from ossie_studio.crypto import CryptoService, DecryptionFailedError, SecretValue
 from ossie_studio.models import Secret
+from ossie_studio.secretstore.targets import require_target
 
 log = structlog.get_logger(__name__)
 
@@ -170,9 +171,9 @@ async def db_delete_secret(
 
 
 async def resolve_secret_value(
-    conn: asyncpg.Connection, crypto: CryptoService, slug: str
+    conn: asyncpg.Connection, crypto: CryptoService, slug: str, *, target: str | None
 ) -> SecretValue:
-    """Rend la valeur d'un secret, sous le type opaque, pour usage serveur.
+    """Rend la valeur d'un secret, sous le type opaque, pour l'envoyer vers `target`.
 
     Slug inconnu → erreur explicite, jamais une valeur vide. Le déchiffrement
     qui échoue est journalisé sans la moindre donnée chiffrée ni claire.
@@ -181,11 +182,15 @@ async def resolve_secret_value(
     (connexions, connecteurs OIDC, serveur de mail…), qui servent tout le monde et
     tournent sans personne au nom de qui agir. Un usage fait au nom d'une personne
     passe par `access.resolve_secret_value_for` (ticket 8b109524).
+
+    `target` : où part la valeur (`secretstore/targets.py`), exigé de chaque appelant ;
+    un secret partagé hors de ses cibles est refusé (`SecretTargetRefusedError`) avant
+    d'être déchiffré, même si l'objet a été réglé quand la cible était permise.
     """
     secret = await db_get_secret(conn, slug)
     if secret is None:
         raise SecretNotFoundError(slug)
-    return decrypt_secret(crypto, secret)
+    return decrypt_secret_to(crypto, secret, target)
 
 
 def decrypt_secret(crypto: CryptoService, secret: Secret) -> SecretValue:
@@ -195,3 +200,10 @@ def decrypt_secret(crypto: CryptoService, secret: Secret) -> SecretValue:
     except DecryptionFailedError:
         log.warning("secret_decrypt_failed", slug=secret.slug)
         raise
+
+
+def decrypt_secret_to(crypto: CryptoService, secret: Secret, target: str | None) -> SecretValue:
+    """La valeur d'un secret déjà lu, pour l'envoyer vers `target` : un secret partagé
+    hors de ses cibles est refusé avant tout déchiffrement (`targets.require_target`)."""
+    require_target(secret, target)
+    return decrypt_secret(crypto, secret)

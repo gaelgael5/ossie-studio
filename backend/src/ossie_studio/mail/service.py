@@ -36,6 +36,7 @@ from ossie_studio.crypto import CryptoService
 from ossie_studio.models import Secret, User
 from ossie_studio.secretstore.access import db_application_secret
 from ossie_studio.secretstore.service import SecretNotFoundError, resolve_secret_value
+from ossie_studio.secretstore.targets import SecretTargetRefusedError, http_target
 
 log = structlog.get_logger(__name__)
 
@@ -109,7 +110,8 @@ async def db_listmonk_secret(
     # il partirait vers un serveur saisi par l'appelant.
     same_url = normalized_url(url) == normalized_url(current.url)
     saved = current.secret_slug if same_url else None
-    secret = await db_application_secret(conn, user, slug, saved=saved)
+    # Partagé, il ne part que vers ses cibles (faille H4) : refus nommé sinon.
+    secret = await db_application_secret(conn, user, slug, saved=saved, target=http_target(url))
     return secret if secret is not None and secret.category == LISTMONK_CATEGORY else None
 
 
@@ -233,7 +235,16 @@ async def _credentials(conn: asyncpg.Connection, crypto: CryptoService, server: 
     if not server.secret_slug:
         raise MailError("secret_required")
     try:
-        return (await resolve_secret_value(conn, crypto, server.secret_slug)).reveal()
+        return (
+            await resolve_secret_value(
+                conn, crypto, server.secret_slug, target=http_target(server.url)
+            )
+        ).reveal()
+    except SecretTargetRefusedError as exc:
+        # Partagé, il ne part que vers ses cibles (faille H4). L'envoi peut venir d'une
+        # inscription anonyme : le refus nommé (secret, cible) reste dans le journal.
+        log.warning("mail_secret_target_refused", secret=exc.slug, target=exc.target)
+        raise MailError("secret_invalid") from None
     except SecretNotFoundError:
         raise MailError("secret_invalid") from None
 

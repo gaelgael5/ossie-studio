@@ -40,6 +40,7 @@ from ossie_studio.models import Connection, User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.secretstore.access import db_application_choices, db_application_secret
 from ossie_studio.secretstore.service import SecretNotFoundError, resolve_secret_value
+from ossie_studio.secretstore.targets import SecretTargetRefusedError, http_target
 from ossie_studio.sources.download import SourceDownloader, SourceDownloadError
 from ossie_studio.spaces.branch_service import db_get_base
 from ossie_studio.spaces.gitcli import git_env, run_git
@@ -50,6 +51,9 @@ log = structlog.get_logger(__name__)
 
 # Borne haute d'un intervalle : une semaine (au-delà, la surveillance n'a plus de sens).
 MAX_INTERVAL_MINUTES = 7 * 24 * 60
+# Cause d'échec d'un flux dont le secret partagé n'a pas la forge pour cible (faille H4) :
+# la fiche le dit, l'administrateur des secrets ajoute la cible.
+TARGET_REFUSED = "watch_secret_target_not_allowed"
 
 HttpFactory = Callable[[], httpx.AsyncClient]
 
@@ -239,13 +243,23 @@ async def check_watches(
         for key, members in groups.items():
             target = targets[key]
             try:
-                token = (await resolve_secret_value(conn, crypto, target.secret_slug)).reveal()
+                # Un secret partagé ne part que vers ses cibles (faille H4) : la forge de la
+                # connexion, relue à chaque vérification.
+                token = (
+                    await resolve_secret_value(
+                        conn, crypto, target.secret_slug, target=http_target(target.url)
+                    )
+                ).reveal()
                 head = await get_strategy(target.forge).branch_head(
                     client, target.url, token, target.repository, target.branch
                 )
             except ForgeError as exc:
                 for watch, commit in members:
                     await _fail(conn, watch, commit, exc.code, now, target.forge)
+                continue
+            except SecretTargetRefusedError:
+                for watch, commit in members:
+                    await _fail(conn, watch, commit, TARGET_REFUSED, now, target.forge)
                 continue
             except (SecretNotFoundError, DecryptionFailedError):
                 for watch, commit in members:
@@ -321,11 +335,13 @@ async def validate_settings(
     feed_secret_slug: str | None,
     saved_feed_secret_slug: str | None,
     forge: str | None,
+    url: str | None,
 ) -> str | None:
     """Valide le réglage d'un flux AVANT d'écrire ; rend le jeton de flux à garder (None
     pour une forge qui lit avec la connexion). Le jeton déjà enregistré reste accepté ;
     un autre doit pouvoir être choisi par `user` (ticket 8b109524), sinon il est refusé
-    comme un slug inconnu."""
+    comme un slug inconnu. `url` : l'adresse de la forge où le jeton partira ; partagé, il
+    ne part que vers ses cibles (faille H4), refus nommé sinon."""
     if interval_minutes < MIN_INTERVAL_MINUTES:
         raise ApiError("watch_interval_too_short", status_code=400, minimum=MIN_INTERVAL_MINUTES)
     if interval_minutes > MAX_INTERVAL_MINUTES:
@@ -342,7 +358,9 @@ async def validate_settings(
                 "invalid_request", status_code=400, fields=["watch_feed_secret_required"]
             )
         return None
-    secret = await db_application_secret(conn, user, slug, saved=saved_feed_secret_slug)
+    secret = await db_application_secret(
+        conn, user, slug, saved=saved_feed_secret_slug, target=http_target(url)
+    )
     if secret is None or secret.category != category:
         raise ApiError("invalid_request", status_code=400, fields=["watch_feed_secret_invalid"])
     return slug

@@ -108,6 +108,7 @@ from ossie_studio.secretstore.service import (
     db_get_secret,
     db_replace_secret_value,
 )
+from ossie_studio.secretstore.targets import allows, http_target
 
 log = structlog.get_logger(__name__)
 
@@ -490,6 +491,16 @@ async def resolve_client(
                 or stored.owner_id is not None
                 or stored.category != CLIENT_SECRET_CATEGORY
             ):
+                raise OAuthError(CLIENT_REQUIRED)
+            if not allows(stored, http_target(server.url)):
+                # Partagé, il ne part que vers ses cibles (faille H4) : l'admin a pu en
+                # retirer ce serveur depuis son réglage, qui le lui avait dit.
+                log.warning(
+                    "companion_mcp_client_secret_target_refused",
+                    server_id=str(server.id),
+                    secret=stored.slug,
+                    target=http_target(server.url),
+                )
                 raise OAuthError(CLIENT_REQUIRED)
             try:
                 secret = crypto.decrypt(stored.value_encrypted)

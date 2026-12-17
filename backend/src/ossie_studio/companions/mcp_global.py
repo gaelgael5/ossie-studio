@@ -60,6 +60,7 @@ from ossie_studio.secretstore.service import (
     db_get_owned_secret,
     db_replace_secret_value,
 )
+from ossie_studio.secretstore.targets import allows, http_target
 
 log = structlog.get_logger(__name__)
 
@@ -88,6 +89,16 @@ async def resolve_global_access(
     # autre genre, même forcé en base, ne part pas comme accès global.
     secret = await db_get_owned_secret(conn, server.global_secret_slug, None)
     if secret is None or secret.category not in GLOBAL_CATEGORIES:
+        return Access(MISSING)
+    if not allows(secret, http_target(server.url)):
+        # Créé pour ce seul MCP, il n'est pas partagé ; si l'admin l'a partagé, il ne part
+        # que vers ses cibles, comme tout secret partagé (faille H4).
+        log.warning(
+            "companion_mcp_global_secret_target_refused",
+            server=server.session_name,
+            secret=secret.slug,
+            target=http_target(server.url),
+        )
         return Access(MISSING)
     try:
         value = crypto.decrypt(secret.value_encrypted)

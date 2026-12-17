@@ -117,6 +117,7 @@ from ossie_studio.imports.rest import (
     SECRET_AUTH,
     RestError,
     auth_for,
+    secret_targets,
     shown_target,
 )
 from ossie_studio.imports.rest_request import (
@@ -133,6 +134,7 @@ from ossie_studio.secretstore.access import (
     secret_actor,
 )
 from ossie_studio.secretstore.service import db_get_secret
+from ossie_studio.secretstore.targets import require_targets
 
 log = structlog.get_logger(__name__)
 
@@ -714,6 +716,9 @@ async def _rest_fetch(
         found = await db_usable_secret(conn, await secret_actor(conn, user), settings.secret)
         if found is None:
             raise await _secret_refusal(conn, user, settings)
+        # Un secret partagé ne part que vers ses cibles (faille H4) : l'origine de l'API
+        # (et du point d'accès du jeton d'un client OAuth2), refus nommé avant de le lire.
+        require_targets(found, secret_targets(found.category, settings.request.url, settings.auth))
         try:
             auth = auth_for(found.category, crypto.decrypt(found.value_encrypted), settings.auth)
         except RestError as exc:
@@ -1458,13 +1463,19 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         pour un secret gardé dont la destination change (ticket 1491e6ba)."""
         owner = owner_of(request)
         secret = body.secret.strip()
-        selectable = not secret or (
-            await db_usable_secret(conn, await secret_actor(conn, user), secret) is not None
+        chosen = (
+            await db_usable_secret(conn, await secret_actor(conn, user), secret) if secret else None
         )
+        selectable = not secret or chosen is not None
         called = _api_request(fmt, body.request) if body.request is not None else None
         shown = _api_document(called) if called is not None else None
         pagination = pagination_document(_api_pagination(fmt, body.pagination))
         auth_settings = _api_auth(body.auth)
+        if chosen is not None and called is not None:
+            # Un secret partagé ne part que vers ses cibles (faille H4) : l'enregistrer
+            # vers une autre destination est refusé tout de suite, avec le même refus
+            # nommé qu'à l'appel.
+            require_targets(chosen, secret_targets(chosen.category, called.url, auth_settings))
         auth = auth_document(auth_settings)
         contract = body.contract.strip()
         expected, wrong = _CONTRACT_FORMAT[fmt]
@@ -1586,7 +1597,16 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         """« Tester » (ticket cca4fc61) : voir `test_call`. Statut hors 2xx, réponse non
         JSON, délai dépassé, hôte injoignable : refus nommé (statut ou cause)."""
         return await test_call(
-            REST, request, conn, crypto, user, workdir, space_id, branch_id, slug, body,
+            REST,
+            request,
+            conn,
+            crypto,
+            user,
+            workdir,
+            space_id,
+            branch_id,
+            slug,
+            body,
             write_check,
         )
 
@@ -1629,7 +1649,16 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         Réponse avec `errors` (même avec un `data` partiel) : 502 `import_graphql_errors`
         qui les liste, rien n'est importé."""
         return await test_call(
-            GRAPHQL, request, conn, crypto, user, workdir, space_id, branch_id, slug, body,
+            GRAPHQL,
+            request,
+            conn,
+            crypto,
+            user,
+            workdir,
+            space_id,
+            branch_id,
+            slug,
+            body,
             write_check,
         )
 

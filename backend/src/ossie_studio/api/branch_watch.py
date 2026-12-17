@@ -191,6 +191,7 @@ async def save_source_watch(
         feed_secret_slug=body.feed_secret_slug,
         saved_feed_secret_slug=_saved_feed_secret(current, target_url),
         forge=forge,
+        url=target_url,
     )
     watch = await db_save_settings(
         conn,
@@ -307,6 +308,7 @@ async def save_space_watch(
         # de connexion) depuis le réglage ; même règle que pour une source.
         saved_feed_secret_slug=_saved_feed_secret(current, connection.url),
         forge=forge,
+        url=connection.url,
     )
     watch = await db_save_settings(
         conn,
