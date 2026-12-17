@@ -685,14 +685,44 @@ export interface SourceItem {
   /** Source Git : les parseurs en vigueur, profil de parsing résolu ; null : tous
    * (manifeste sans liste) ; vide : profil supprimé. */
   parsers?: string[] | null
-  /** Règle de nommage des contrats exposés (ticket 02db8d37) ; null : pas de règle. */
-  contract_naming?: ContractNaming | null
+  /** Règle de nommage des contrats exposés (ticket 02db8d37), ou référence d'un préréglage
+   * (ticket 369cfbd2) ; null : pas de règle. */
+  contract_naming?: ContractNamingSection | null
+  /** La source référence un préréglage qui n'existe plus : proposition actuelle. */
+  naming_preset_missing?: boolean
 }
 
 /** Règle de nommage des contrats d'une source : gabarit à variables et mots retirés. */
 export interface ContractNaming {
   template: string
   remove_words?: string[]
+}
+
+/** Référence d'un préréglage de nommage, exclusive d'une règle propre (ticket 369cfbd2). */
+export interface ContractNamingPresetRef {
+  preset: string
+}
+
+/** La section `contract_naming` d'un manifeste : règle propre ou préréglage. */
+export type ContractNamingSection = ContractNaming | ContractNamingPresetRef
+
+/** Un préréglage de nommage de l'espace (`sources/<slug>.naming.yaml`). */
+export interface NamingPreset {
+  slug: string
+  path: string
+  label: string
+  template: string
+  remove_words?: string[]
+  /** Motifs d'un fichier illisible (le préréglage ne nomme alors rien). */
+  errors: string[]
+  /** Les sources qui le référencent. */
+  used_by: string[]
+}
+
+export interface NamingPresetInput {
+  label: string
+  template: string
+  remove_words: string[]
 }
 
 /** Aperçu de la règle sur les contrats déjà collectés de la source. */
@@ -710,6 +740,8 @@ export interface ContractNamingPreview {
     duplicate: boolean
   }[]
   duplicates: number
+  /** Le préréglage demandé n'existe pas (ou plus) : l'aperçu est la proposition actuelle. */
+  preset_missing?: boolean
 }
 
 /** Un profil de parsing : des parseurs de code regroupés sous un nom (Gael, 08/12/2026). */
@@ -779,7 +811,7 @@ export interface SourceInput {
   connection: string
   parameters: Record<string, unknown>
   /** Absente à la modification : la règle en place est gardée ; gabarit vide : retirée. */
-  contract_naming?: ContractNaming
+  contract_naming?: ContractNamingSection
 }
 
 export interface CollectJobStatus {
@@ -7220,12 +7252,25 @@ export const api = {
     spaceId: string,
     branchId: string,
     slug: string,
-    body: { label: string; contract_naming: ContractNaming },
+    body: { label: string; contract_naming: ContractNamingSection },
   ) =>
     apiFetch<ContractNamingPreview>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/contract-naming/preview`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
+  // Préréglages de nommage des contrats de l'espace (ticket 369cfbd2).
+  listNamingPresets: (spaceId: string, branchId: string) =>
+    apiFetch<{ presets: NamingPreset[] }>(`/api/spaces/${spaceId}/branches/${branchId}/contract-naming-presets`),
+  /** `create` : un slug déjà pris est refusé (409) ; sinon le préréglage doit exister (404). */
+  saveNamingPreset: (spaceId: string, branchId: string, slug: string, body: NamingPresetInput, create: boolean) =>
+    apiFetch<NamingPreset>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contract-naming-presets/${encodeURIComponent(slug)}${create ? '?create=true' : ''}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  deleteNamingPreset: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/contract-naming-presets/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    }),
   // Ce qui dépend d'une source, avant de la supprimer (ticket 298a55a5).
   sourceImpacts: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<SourceImpacts>(`/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/impacts`),

@@ -11,7 +11,9 @@ from ossie_studio.domains.documents import read_domain, write_domain
 from ossie_studio.domains.manual import detach_dataset
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
+from ossie_studio.repo_files import DiskFiles
 from ossie_studio.roundtrip import write_document
+from ossie_studio.sources.contract_naming import preset_of
 from ossie_studio.sources.exclusion_prune import db_prune_excluded_raw
 from ossie_studio.sources.manifest import (
     GIT_TYPE,
@@ -21,6 +23,7 @@ from ossie_studio.sources.manifest import (
     dump_manifest,
     parse_manifest,
 )
+from ossie_studio.sources.naming_presets import presets_from
 from ossie_studio.sources.org_links import declared_org
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
@@ -126,6 +129,24 @@ def check_declared_org(workdir: Path, manifest: SourceManifest) -> None:
         raise SourceError("invalid_request", 400, fields=["salesforce_org_not_salesforce"], org=org)
 
 
+def check_naming_preset(workdir: Path, manifest: SourceManifest) -> None:
+    """Le préréglage de nommage que référence le manifeste (ticket 369cfbd2) doit exister
+    dans la vue et être lisible : sinon refus qui le nomme. Lu dans la même écriture que
+    le manifeste, sous le verrou de la vue. Une référence déjà écrite est gardée même si
+    son préréglage a disparu (fichier supprimé à la main) : modifier le libellé de la
+    source ne doit pas exiger de réparer d'abord son nommage — l'écran signale l'absence."""
+    preset = preset_of(manifest.contract_naming)
+    if preset is None or preset in presets_from(DiskFiles(workdir)):
+        return
+    current = safe_source_path(workdir, manifest.slug) / MANIFEST_FILENAME
+    try:
+        before = parse_manifest(current.read_text(encoding="utf-8")) if current.is_file() else None
+    except (ManifestError, OSError, UnicodeDecodeError):
+        before = None
+    if before is None or preset_of(before.contract_naming) != preset:
+        raise SourceError("contract_naming_preset_unknown", 400, preset=preset)
+
+
 def _write_manifest_fn(manifest: SourceManifest, *, must_be_new: bool) -> Callable[[Path], None]:
     def write(workdir: Path) -> None:
         check_declared_org(workdir, manifest)
@@ -136,6 +157,7 @@ def _write_manifest_fn(manifest: SourceManifest, *, must_be_new: bool) -> Callab
             raise SourceExistsError(manifest.slug)
         if not must_be_new and not (target / MANIFEST_FILENAME).is_file():
             raise SourceNotFoundError(manifest.slug)
+        check_naming_preset(workdir, manifest)
         target.mkdir(parents=True, exist_ok=True)
         # Aller-retour (14bb8eb8) : un manifeste modifié garde commentaires et forme.
         write_document(

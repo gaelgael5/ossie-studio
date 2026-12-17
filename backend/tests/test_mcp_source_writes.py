@@ -187,6 +187,43 @@ async def test_regle_de_nommage_des_contrats_par_l_agent(app: FastAPI, space: Ap
     assert "{titre" in json.dumps(refused)
 
 
+async def test_prereglage_de_nommage_par_l_agent(app: FastAPI, space: ApiSpace) -> None:
+    """Ticket 369cfbd2 : « MCP : lecture des préréglages, et choix d'un préréglage par
+    l'outil d'écriture d'une source »."""
+    created = await space.client.put(
+        f"{space.base}/contract-naming-presets/controleurs",
+        params={"create": "true"},
+        json={"label": "Contrôleurs", "template": "{titre}", "remove_words": ["Controller"]},
+    )
+    assert created.status_code == 200, created.text
+    unknown = await _refusal(
+        app,
+        AGENT,
+        "declare_source",
+        _branch(space, **GIT_SOURCE, contract_naming={"preset": "inconnu"}),
+    )
+    assert unknown["error"] == "contract_naming_preset_unknown"
+    declared = await _ok(
+        app,
+        AGENT,
+        "declare_source",
+        _branch(space, **GIT_SOURCE, contract_naming={"preset": "controleurs"}),
+    )
+    assert declared["source"]["contract_naming"] == {"preset": "controleurs"}
+    listed = await _ok(app, AGENT, "list_contract_naming_presets", _branch(space, view="draft"))
+    assert listed["presets"] == [
+        {
+            "slug": "controleurs",
+            "path": "sources/controleurs.naming.yaml",
+            "label": "Contrôleurs",
+            "template": "{titre}",
+            "remove_words": ["Controller"],
+            "errors": [],
+            "used_by": ["api"],
+        }
+    ]
+
+
 async def _source_traces(app: FastAPI, space: ApiSpace) -> tuple[int, int]:
     """Index de collecte et surveillance de la source `api` : (lignes, flux)."""
     async with app.state.pool.acquire() as conn:

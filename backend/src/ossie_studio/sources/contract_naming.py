@@ -8,8 +8,13 @@ retrouvait plus le contrat existant à l'exposition suivante.
 La règle (facultative) vit dans le manifeste de la source (`contract_naming`) : un gabarit
 à variables et des mots à retirer. Le calcul est **une seule fonction serveur**
 (`propose`), pour que l'aperçu de l'onglet, l'exposition (ticket 1ffc4aab) et le MCP
-donnent le même nom et la même clé ; la règle d'une source pourra venir d'un préréglage
-(ticket 369cfbd2) sans changer ce calcul.
+donnent le même nom et la même clé.
+
+La section peut aussi **référencer un préréglage** de l'espace (`{preset: <slug>}`,
+ticket 369cfbd2) au lieu de porter sa règle : décision de Gael, modifier le préréglage
+change le nommage de toutes les sources qui l'utilisent. `effective_rule` résout cette
+référence ; c'est elle que l'aperçu et l'exposition appellent, jamais `rule_from_mapping`
+seule (qui ne voit que la règle propre).
 
 Module pur (ni base ni fichiers) : testable sans banc.
 """
@@ -19,12 +24,14 @@ from __future__ import annotations
 import posixpath
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ossie_studio.parsers.contract_copies import COPY_KINDS
 from ossie_studio.slugs import SLUG_MAX_LENGTH, slug_letters, slugify
 from ossie_studio.sources.code_contracts import CODE_CONTRACT_SUFFIX
+from ossie_studio.sources.paths import is_valid_source_slug
 
 if TYPE_CHECKING:  # le manifeste importe ce module : pas d'import à l'exécution
     from ossie_studio.sources.manifest import SourceManifest
@@ -36,6 +43,9 @@ VAR_SOURCE = "source"
 VAR_FOLDER = "dossier"
 _FOLDER = re.compile(r"dossier:([1-9][0-9]{0,2})")
 _RULE_KEYS = {"template", "remove_words"}
+# La référence d'un préréglage (ticket 369cfbd2), exclusive d'une règle propre : une
+# section qui porterait les deux laisserait deviner laquelle compte.
+PRESET_KEY = "preset"
 
 # Suffixes fixes que la collecte ajoute au nom d'un contrat (copie intégrale par format,
 # contrat reconstruit depuis le code) : les mêmes que `collectedFile` de
@@ -128,7 +138,15 @@ def validate_naming(value: Any) -> list[str]:
         return []
     if not isinstance(value, dict):
         return ["contract_naming_invalid"]
-    errors = [f"unknown_key:contract_naming.{k}" for k in sorted(set(value) - _RULE_KEYS, key=str)]
+    known = _RULE_KEYS | {PRESET_KEY}
+    errors = [f"unknown_key:contract_naming.{k}" for k in sorted(set(value) - known, key=str)]
+    if PRESET_KEY in value:
+        preset = value[PRESET_KEY]
+        if not isinstance(preset, str) or not is_valid_source_slug(preset):
+            errors.append("contract_naming_preset_invalid")
+        if set(value) & _RULE_KEYS:
+            errors.append("contract_naming_preset_exclusive")
+        return errors
     template = value.get("template", "")
     words = value.get("remove_words", [])
     if not isinstance(template, str):
@@ -143,7 +161,7 @@ def validate_naming(value: Any) -> list[str]:
 def rule_from_mapping(value: Any) -> NamingRule | None:
     """La règle d'une section déjà validée. Gabarit vide : pas de règle (critère du
     ticket), même si des mots sont donnés — ils ne retireraient rien d'un nom absent."""
-    if not isinstance(value, dict):
+    if not isinstance(value, dict) or PRESET_KEY in value:
         return None
     template = str(value.get("template") or "").strip()
     if not template:
@@ -152,15 +170,55 @@ def rule_from_mapping(value: Any) -> NamingRule | None:
     return NamingRule(template, tuple(w for w in words if w))
 
 
-def effective_rule(manifest: SourceManifest | None) -> NamingRule | None:
+def preset_of(value: Any) -> str | None:
+    """Le slug du préréglage que référence une section `contract_naming`, ou None (règle
+    propre ou pas de règle)."""
+    if not isinstance(value, dict):
+        return None
+    preset = value.get(PRESET_KEY)
+    return preset if isinstance(preset, str) and preset else None
+
+
+def normalized_naming(value: Any) -> dict[str, Any] | None:
+    """La section telle que le manifeste la garde : la référence seule, ou la règle
+    propre ; None sans règle (un gabarit vide n'en est pas une)."""
+    preset = preset_of(value)
+    if preset is not None:
+        return {PRESET_KEY: preset}
+    rule = rule_from_mapping(value)
+    return rule.to_mapping() if rule is not None else None
+
+
+def section_rule(value: Any, presets: Mapping[str, NamingRule] | None = None) -> NamingRule | None:
+    """La règle que donne une section `contract_naming` : sa règle propre, ou celle du
+    préréglage qu'elle référence, lue dans `presets` (slug → règle : les préréglages
+    lisibles de l'espace, `naming_presets.presets_from`). Préréglage absent (fichier
+    supprimé à la main) : None, l'exposition revient à la proposition actuelle (ticket
+    369cfbd2) ; `preset_missing` le signale à l'écran. Sert l'aperçu, qui calcule sur la
+    section en cours de saisie ; tout le reste passe par `effective_rule`."""
+    preset = preset_of(value)
+    if preset is None:
+        return rule_from_mapping(value)
+    return (presets or {}).get(preset)
+
+
+def effective_rule(
+    manifest: SourceManifest | None, presets: Mapping[str, NamingRule] | None = None
+) -> NamingRule | None:
     """La règle qui nomme les contrats d'une source, là où on l'applique (exposition à
-    l'écran et par le MCP, ticket 1ffc4aab). Aujourd'hui la section `contract_naming` du
-    manifeste ; une source pourra désigner un préréglage (ticket 369cfbd2) : seul ce point
-    d'entrée suivra, les appelants n'ont pas à savoir d'où vient la règle. None : source
-    sans manifeste lisible (hors de la vue) ou sans règle."""
+    l'écran et par le MCP, ticket 1ffc4aab) : la section `contract_naming` du manifeste,
+    préréglage résolu par `presets` (ticket 369cfbd2) ; les appelants n'ont pas à savoir
+    d'où vient la règle. None : source sans manifeste lisible (hors de la vue), sans
+    règle, ou dont le préréglage manque (ou que `presets` n'est pas donné)."""
     if manifest is None:
         return None
-    return rule_from_mapping(manifest.contract_naming)
+    return section_rule(manifest.contract_naming, presets)
+
+
+def preset_missing(value: Any, presets: Mapping[str, NamingRule] | None = None) -> bool:
+    """Vrai si la section référence un préréglage qui n'est pas (ou plus) dans l'espace."""
+    preset = preset_of(value)
+    return preset is not None and preset not in (presets or {})
 
 
 # --- Le calcul ---------------------------------------------------------------------------

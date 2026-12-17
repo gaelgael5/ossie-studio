@@ -17,7 +17,7 @@ import { RawExplorer } from './RawExplorer'
 import { exclusionsOf, parseExclusionInput } from '../sourceExclusions'
 import { SchemaPicker } from '../components/SchemaPicker'
 import { TriRulesEditor, useTriRules } from '../components/TriRulesEditor'
-import { ContractNamingTab, namingDraftOf, namingOf } from '../components/ContractNamingTab'
+import { ContractNamingTab, namingDraftOf, namingInManifest, namingOf } from '../components/ContractNamingTab'
 import { ClassBadges } from '../components/ClassBadges'
 import { useReadingMode } from '../readingMode'
 import { IconButton } from '../components/IconButton'
@@ -36,7 +36,9 @@ function asList(value: unknown): string[] {
 function whatIsRead(source: SourceItem, t: (k: string, o?: Record<string, unknown>) => string): string {
   const read = whatIsReadBase(source, t)
   const rules = source.triage_count ?? 0
-  return rules > 0 ? `${read} · ${t('triageCountShort', { count: rules })}` : read
+  const withRules = rules > 0 ? `${read} · ${t('triageCountShort', { count: rules })}` : read
+  // Préréglage de nommage supprimé à la main : signalé sur la source (ticket 369cfbd2).
+  return source.naming_preset_missing ? `${withRules} · ${t('namingPresetMissingShort')}` : withRules
 }
 
 function whatIsReadBase(source: SourceItem, t: (k: string) => string): string {
@@ -544,6 +546,8 @@ function GitSourceModal({
   const [tab, setTab] = useState<'source' | 'naming'>('source')
   const [naming, setNaming] = useState(() => namingDraftOf(source?.contract_naming))
   const namingRule = namingOf(naming)
+  // Omise du manifeste sans règle ni préréglage (critère du ticket 02db8d37).
+  const namingShown = namingInManifest(naming)
   const tri = useTriRules(spaceId, branchId, source?.slug)
   // Écriture en deux temps (ticket 86c29891) : la source (`sources:declare`), puis ses règles
   // de tri (droit `rules` des assets). Sans ce second droit, l'éditeur des règles n'est pas
@@ -622,7 +626,7 @@ function GitSourceModal({
     type: 'git',
     connection: connSlug,
     parameters,
-    ...(namingRule.template ? { contract_naming: namingRule } : {}),
+    ...(namingShown ? { contract_naming: namingShown } : {}),
   }
 
   const collectAfter = useRef(false)
@@ -634,7 +638,7 @@ function GitSourceModal({
         type: 'git',
         connection: connSlug,
         parameters,
-        ...(namingRule.template ? { contract_naming: namingRule } : {}),
+        ...(namingShown ? { contract_naming: namingShown } : {}),
       }
       return editMode
         ? api

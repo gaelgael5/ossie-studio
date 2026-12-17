@@ -5,12 +5,12 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n'
 import { api } from '../apiClient'
-import type { ContractNamingPreview } from '../apiClient'
+import type { ContractNamingPreview, NamingPreset } from '../apiClient'
 import { ApiRequestError } from '../errors'
 import { SourcesPage } from './SourcesPage'
 
-// Onglet « Nommage des contrats » de la fenêtre d'une source Git (ticket 02db8d37).
-// Exemples inventés : une boutique en ligne.
+// Onglet « Nommage des contrats » de la fenêtre d'une source Git (ticket 02db8d37) et ses
+// préréglages (ticket 369cfbd2). Exemples inventés : une boutique en ligne, une librairie.
 
 vi.mock('../workspace', () => ({
   useWorkspace: () => ({ spaceId: 's1', branchId: 'b1', spaces: [{ id: 's1', name: 'TEST' }], branches: [{ id: 'b1', name: 'main' }] }),
@@ -32,11 +32,25 @@ const PREVIEW: ContractNamingPreview = {
   duplicates: 1,
 }
 
+const CONTROLEURS: NamingPreset = {
+  slug: 'controleurs',
+  path: 'sources/controleurs.naming.yaml',
+  label: 'Contrôleurs',
+  template: '{titre}',
+  remove_words: ['ApiController', 'Controller'],
+  errors: [],
+  used_by: ['boutique', 'librairie'],
+}
+
+// Les préréglages que la liste de l'espace rend (un test peut la changer).
+let presets: () => NamingPreset[] = () => []
+
 beforeAll(async () => {
   await i18n.changeLanguage('fr')
 })
 afterEach(() => vi.restoreAllMocks())
 beforeEach(() => {
+  presets = () => []
   vi.spyOn(api, 'session').mockResolvedValue({ bootstrap_required: false, authenticated: true, user: null, capabilities: [] })
   vi.spyOn(api, 'mySpaceCapabilities').mockResolvedValue({
     capabilities: ['sources:read', 'sources:declare', 'sources:collect', 'curation:rules'],
@@ -55,6 +69,7 @@ function setup(source: unknown) {
   } as never)
   vi.spyOn(api, 'listConnectionRepositories').mockResolvedValue({ repositories: [] } as never)
   vi.spyOn(api, 'listConnectionBranches').mockResolvedValue({ branches: ['main'], default: 'main' } as never)
+  vi.spyOn(api, 'listNamingPresets').mockImplementation(async () => ({ presets: presets() }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
@@ -76,6 +91,16 @@ async function openNaming() {
   return dialog
 }
 
+async function choose(dialog: HTMLElement, option: string) {
+  await userEvent.selectOptions(within(dialog).getByLabelText('Règle de nommage'), option)
+}
+
+async function saveSource(dialog: HTMLElement, update: ReturnType<typeof setup>) {
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+  await waitFor(() => expect(update).toHaveBeenCalled())
+  return update.mock.calls[0][3].contract_naming
+}
+
 describe('SourcesPage — onglet « Nommage des contrats » (02db8d37)', () => {
   it('les champs de la source restent dans le premier onglet', async () => {
     setup(GIT)
@@ -93,6 +118,10 @@ describe('SourcesPage — onglet « Nommage des contrats » (02db8d37)', () => {
     const dialog = await openNaming()
     // Ticket 1ffc4aab : une règle changée ne renomme aucun contrat, l'onglet le dit.
     expect(within(dialog).getByText(/ne renomme aucun contrat existant/)).toBeInTheDocument()
+    // Sans règle : « Aucune » ; les champs n'apparaissent qu'avec une règle propre.
+    expect(within(dialog).getByLabelText('Règle de nommage')).toHaveValue('none')
+    expect(within(dialog).queryByLabelText('Gabarit du nom')).not.toBeInTheDocument()
+    await choose(dialog, 'Règle propre à cette source')
     await userEvent.type(within(dialog).getByLabelText('Gabarit du nom'), 'BOUTIQUE {{titre}')
     await userEvent.type(within(dialog).getByLabelText('Mots à retirer'), 'ApiController, Controller')
     await waitFor(() =>
@@ -108,9 +137,7 @@ describe('SourcesPage — onglet « Nommage des contrats » (02db8d37)', () => {
     // Le manifeste affiché montre la règle.
     expect(within(dialog).getByText(/contract_naming:/)).toHaveTextContent('template: BOUTIQUE {titre}')
 
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(update).toHaveBeenCalled())
-    expect(update.mock.calls[0][3].contract_naming).toEqual({
+    expect(await saveSource(dialog, update)).toEqual({
       template: 'BOUTIQUE {titre}',
       remove_words: ['ApiController', 'Controller'],
     })
@@ -120,15 +147,14 @@ describe('SourcesPage — onglet « Nommage des contrats » (02db8d37)', () => {
     const update = setup({ ...GIT, contract_naming: { template: '{titre}', remove_words: ['Web'] } })
     vi.spyOn(api, 'previewContractNaming').mockResolvedValue({ contracts: [], duplicates: 0 })
     const dialog = await openNaming()
+    expect(within(dialog).getByLabelText('Règle de nommage')).toHaveValue('own')
     const template = within(dialog).getByLabelText('Gabarit du nom')
     expect(template).toHaveValue('{titre}')
     expect(within(dialog).getByLabelText('Mots à retirer')).toHaveValue('Web')
     expect(await within(dialog).findByText('Aucun contrat collecté pour cette source.')).toBeInTheDocument()
     await userEvent.clear(template)
     expect(within(dialog).queryByText(/contract_naming:/)).not.toBeInTheDocument()
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(update).toHaveBeenCalled())
-    expect(update.mock.calls[0][3].contract_naming).toEqual({ template: '', remove_words: ['Web'] })
+    expect(await saveSource(dialog, update)).toEqual({ template: '', remove_words: ['Web'] })
   })
 
   it('variable inconnue : le refus du serveur se lit dans l’onglet', async () => {
@@ -137,7 +163,140 @@ describe('SourcesPage — onglet « Nommage des contrats » (02db8d37)', () => {
       new ApiRequestError({ error: 'contract_naming_template_invalid', error_args: { variable: '{inconnu}' } }, 400),
     )
     const dialog = await openNaming()
+    await choose(dialog, 'Règle propre à cette source')
     await userEvent.type(within(dialog).getByLabelText('Gabarit du nom'), '{{inconnu}')
     expect(await within(dialog).findByText(/« \{inconnu\} » n’est pas une variable connue/)).toBeInTheDocument()
+  })
+})
+
+describe('SourcesPage — préréglages de nommage (369cfbd2)', () => {
+  it('préréglage référencé : champs en lecture, sources annoncées, aperçu et référence enregistrée', async () => {
+    presets = () => [CONTROLEURS]
+    const update = setup({ ...GIT, contract_naming: { preset: 'controleurs' } })
+    const preview = vi.spyOn(api, 'previewContractNaming').mockResolvedValue(PREVIEW)
+    const dialog = await openNaming()
+    await waitFor(() => expect(within(dialog).getByLabelText('Règle de nommage')).toHaveValue('preset:controleurs'))
+    expect(within(dialog).getByLabelText('Gabarit du nom')).toHaveAttribute('readonly')
+    expect(within(dialog).getByLabelText('Mots à retirer')).toHaveValue('ApiController, Controller')
+    expect(within(dialog).getByText('Utilisé par 2 sources : boutique, librairie.')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(preview).toHaveBeenLastCalledWith('s1', 'b1', 'boutique', {
+        label: 'Boutique',
+        contract_naming: { preset: 'controleurs' },
+      }),
+    )
+    expect(within(dialog).getByText(/contract_naming:/)).toHaveTextContent('preset: controleurs')
+    expect(await saveSource(dialog, update)).toEqual({ preset: 'controleurs' })
+  })
+
+  it('modifier le préréglage annonce les sources, prévisualise et écrit le préréglage', async () => {
+    presets = () => [CONTROLEURS]
+    setup({ ...GIT, contract_naming: { preset: 'controleurs' } })
+    const preview = vi.spyOn(api, 'previewContractNaming').mockResolvedValue(PREVIEW)
+    const save = vi.spyOn(api, 'saveNamingPreset').mockResolvedValue(CONTROLEURS)
+    const dialog = await openNaming()
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Modifier le préréglage' }))
+    expect(within(dialog).getByText(/utilisé par 2 sources \(boutique, librairie\)/)).toBeInTheDocument()
+    const words = within(dialog).getByLabelText('Mots à retirer')
+    await userEvent.type(words, ', V2')
+    // L'aperçu montre les valeurs en cours de saisie avant d'écrire pour toutes les sources.
+    await waitFor(() =>
+      expect(preview).toHaveBeenLastCalledWith('s1', 'b1', 'boutique', {
+        label: 'Boutique',
+        contract_naming: { template: '{titre}', remove_words: ['ApiController', 'Controller', 'V2'] },
+      }),
+    )
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer le préréglage' }))
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        's1',
+        'b1',
+        'controleurs',
+        { label: 'Contrôleurs', template: '{titre}', remove_words: ['ApiController', 'Controller', 'V2'] },
+        false,
+      ),
+    )
+  })
+
+  it('détacher recopie les valeurs en règle propre', async () => {
+    presets = () => [CONTROLEURS]
+    const update = setup({ ...GIT, contract_naming: { preset: 'controleurs' } })
+    vi.spyOn(api, 'previewContractNaming').mockResolvedValue(PREVIEW)
+    const dialog = await openNaming()
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Détacher' }))
+    expect(within(dialog).getByLabelText('Règle de nommage')).toHaveValue('own')
+    expect(within(dialog).getByLabelText('Gabarit du nom')).not.toHaveAttribute('readonly')
+    expect(await saveSource(dialog, update)).toEqual({
+      template: '{titre}',
+      remove_words: ['ApiController', 'Controller'],
+    })
+  })
+
+  it('enregistrer comme préréglage : le préréglage est créé et la source passe à lui', async () => {
+    const update = setup({ ...GIT, contract_naming: { template: '{titre}', remove_words: ['Controller'] } })
+    vi.spyOn(api, 'previewContractNaming').mockResolvedValue(PREVIEW)
+    const created: NamingPreset = { ...CONTROLEURS, remove_words: ['Controller'], used_by: [] }
+    const save = vi.spyOn(api, 'saveNamingPreset').mockImplementation(async () => {
+      presets = () => [created]
+      return created
+    })
+    const dialog = await openNaming()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer comme préréglage' }))
+    await userEvent.type(within(dialog).getByLabelText('Nom du préréglage'), 'Contrôleurs')
+    expect(within(dialog).getByLabelText('Slug du préréglage')).toHaveValue('controleurs')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le préréglage' }))
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        's1',
+        'b1',
+        'controleurs',
+        { label: 'Contrôleurs', template: '{titre}', remove_words: ['Controller'] },
+        true,
+      ),
+    )
+    await waitFor(() => expect(within(dialog).getByLabelText('Règle de nommage')).toHaveValue('preset:controleurs'))
+    expect(await saveSource(dialog, update)).toEqual({ preset: 'controleurs' })
+  })
+
+  it('supprimer un préréglage utilisé : le refus liste les sources', async () => {
+    presets = () => [CONTROLEURS]
+    setup({ ...GIT, contract_naming: { preset: 'controleurs' } })
+    vi.spyOn(api, 'previewContractNaming').mockResolvedValue(PREVIEW)
+    const remove = vi.spyOn(api, 'deleteNamingPreset').mockRejectedValue(
+      new ApiRequestError(
+        {
+          error: 'contract_naming_preset_in_use',
+          error_args: { preset: 'controleurs', sources: 'boutique, librairie', count: 2 },
+        },
+        409,
+      ),
+    )
+    const dialog = await openNaming()
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Supprimer le préréglage' }))
+    // Confirmation avant de supprimer.
+    expect(remove).not.toHaveBeenCalled()
+    expect(within(dialog).getByText(/Supprimer le préréglage « Contrôleurs » \?/)).toBeInTheDocument()
+    const confirm = within(dialog).getAllByRole('button', { name: 'Supprimer le préréglage' })
+    await userEvent.click(confirm[0])
+    expect(await within(dialog).findByText(/utilisé par 2 source\(s\) : boutique, librairie/)).toBeInTheDocument()
+    expect(remove).toHaveBeenCalledWith('s1', 'b1', 'controleurs')
+  })
+
+  it('préréglage absent : signalé dans la liste et dans l’onglet', async () => {
+    setup({ ...GIT, contract_naming: { preset: 'disparu' }, naming_preset_missing: true })
+    vi.spyOn(api, 'previewContractNaming').mockResolvedValue({ contracts: [], duplicates: 0, preset_missing: true })
+    expect(await screen.findByText(/préréglage de nommage absent/)).toBeInTheDocument()
+    const dialog = await openNaming()
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Le préréglage « disparu » n’existe plus')
+    expect(within(dialog).getByLabelText('Règle de nommage')).toHaveValue('preset:disparu')
+  })
+
+  it('« Aucune » retire la règle', async () => {
+    const update = setup({ ...GIT, contract_naming: { template: '{titre}' } })
+    vi.spyOn(api, 'previewContractNaming').mockResolvedValue(PREVIEW)
+    const dialog = await openNaming()
+    await choose(dialog, 'Aucune')
+    expect(within(dialog).queryByLabelText('Gabarit du nom')).not.toBeInTheDocument()
+    expect(await saveSource(dialog, update)).toEqual({ template: '' })
   })
 })

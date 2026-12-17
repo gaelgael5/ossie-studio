@@ -104,7 +104,7 @@ async def test_apercu_refuse_une_variable_inconnue(space: ApiSpace) -> None:
 async def test_apercu_source_pas_encore_collectee(space: ApiSpace) -> None:
     for slug in ("neuve", "Slug Invalide"):
         body = (await _preview(space, slug, {"template": "{titre}"})).json()
-        assert body == {"contracts": [], "duplicates": 0}
+        assert body == {"contracts": [], "duplicates": 0, "preset_missing": False}
 
 
 async def test_regle_declaree_gardee_puis_retiree(space: ApiSpace) -> None:

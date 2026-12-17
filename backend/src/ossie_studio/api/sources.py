@@ -36,11 +36,17 @@ from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.parsers.profiles import db_list_profiles, effective_parsers
 from ossie_studio.profiles.kind_guard import require_kind
+from ossie_studio.repo_files import DiskFiles
 from ossie_studio.sources import source_actions as actions
 from ossie_studio.sources.collect import CollectionError, SourceCollector
 from ossie_studio.sources.connection_use import check_connection_use
 from ossie_studio.sources.contract_catalog import db_contract_catalog
-from ossie_studio.sources.contract_naming import duplicate_keys, propose, rule_from_mapping
+from ossie_studio.sources.contract_naming import (
+    duplicate_keys,
+    preset_missing,
+    propose,
+    section_rule,
+)
 from ossie_studio.sources.curation_assets import source_classifications
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.explorer import DEFAULT_MODE
@@ -49,6 +55,7 @@ from ossie_studio.sources.jobs import DONE, FAILED, RUNNING, CollectJobs
 from ossie_studio.sources.manifest import (
     GIT_TYPE,
 )
+from ossie_studio.sources.naming_presets import presets_from
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.pending import db_pending_sources
 from ossie_studio.sources.scan_service import (
@@ -142,9 +149,16 @@ async def list_branch_sources(
     slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
-        # La même lecture que le type de document « source » de l'agent (29e685a2).
-        entries = await workdir.read_branch(
-            space.id, slug, space.repo_url, username, token, actions.read_entries
+        # La même lecture que le type de document « source » de l'agent (29e685a2), et
+        # les préréglages de nommage pour signaler une source dont le préréglage manque
+        # (ticket 369cfbd2), dans la même lecture de la vue.
+        entries, presets = await workdir.read_branch(
+            space.id,
+            slug,
+            space.repo_url,
+            username,
+            token,
+            lambda root: (actions.read_entries(root), presets_from(DiskFiles(root))),
         )
         # Niveau de classification de chaque source, dérivé de ses assets
         # (ticket 5e8680d7, critère 9), valeurs posées par règle comprises
@@ -185,6 +199,8 @@ async def list_branch_sources(
                 ),
                 "classification": levels.get(entry.slug, []),
                 "watch": badge_payload(watches.get(entry.slug)),
+                "naming_preset_missing": entry.manifest is not None
+                and preset_missing(entry.manifest.contract_naming, presets),
             }
         )
     return {"sources": sources}
@@ -344,20 +360,33 @@ async def preview_contract_naming(
     """Aperçu de l'onglet « Nommage des contrats » (ticket 02db8d37) : nom et clé que la
     règle en cours de saisie donne aux contrats déjà collectés de la source, et les clés
     en double. Rien n'est écrit : lecture, au droit de lire les sources. Le calcul est
-    celui de l'exposition (`contract_naming.propose`)."""
+    celui de l'exposition (`contract_naming.propose`).
+
+    La section peut référencer un préréglage (`{preset: <slug>}`, ticket 369cfbd2) :
+    l'aperçu montre alors ce qu'il donne pour cette source (`section_rule`, comme
+    l'exposition) ; un préréglage absent est signalé (`preset_missing`) et l'aperçu est
+    celui de la proposition actuelle."""
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     actions.check_contract_naming(body.contract_naming)
-    rule = rule_from_mapping(body.contract_naming)
     if not is_valid_source_slug(slug):
         # Déclaration en cours, slug pas encore valable : rien de collecté sous ce nom.
-        return {"contracts": [], "duplicates": 0}
+        return {"contracts": [], "duplicates": 0, "preset_missing": False}
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
+        presets = await workdir.read_branch(
+            space.id,
+            branch_slug,
+            space.repo_url,
+            username,
+            token,
+            lambda root: presets_from(DiskFiles(root)),
+        )
         found = await db_contract_catalog(
             conn, workdir, space, branch_slug, username, token, only=slug
         )
     except WorkdirError as exc:
         raise _workdir_http_error(exc) from None
+    rule = section_rule(body.contract_naming, presets)
     label = body.label.strip() or None
     proposals = [propose(rule, item.naming_input(label)) for item in found]
     twice = duplicate_keys(proposals)
@@ -376,6 +405,7 @@ async def preview_contract_naming(
             for item, proposal in zip(found, proposals, strict=True)
         ],
         "duplicates": len(twice),
+        "preset_missing": preset_missing(body.contract_naming, presets),
     }
 
 

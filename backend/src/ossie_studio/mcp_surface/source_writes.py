@@ -22,6 +22,7 @@ from ossie_studio.mcp_surface.branch import (
     BranchArgs,
     BranchView,
     branch_of,
+    open_branch,
     source_dir,
 )
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
@@ -56,7 +57,9 @@ _NAMING_HELP = (
     "fixed text and variables {titre} (contract title or class name), {fichier} (collected "
     "file name), {dossier:n} (n-th folder from the end of the origin path, 1 = the folder "
     "holding the file), {source} (source label); remove_words are whole words dropped from "
-    "the variables, case ignored."
+    "the variables, case ignored. Or {preset: <slug>} alone: use a naming preset of the "
+    "space (list_contract_naming_presets), which then names the contracts of every source "
+    "that uses it."
 )
 
 
@@ -291,3 +294,13 @@ async def get_collect_status(ctx: PrimitiveContext, args: SourceWriteArgs) -> di
     space, branch, _username, _token = await branch_of(ctx, args.space_id, args.branch_id)
     job = _jobs(ctx).get(actions.job_key(space.id, branch.id, ctx.user, args.source))
     return _job_payload(job.payload() if job is not None else {"state": "idle"}, args.source)
+
+
+# --- Préréglages de nommage des contrats (ticket 369cfbd2) ------------------------------------
+
+
+async def list_contract_naming_presets(ctx: PrimitiveContext, args: BranchArgs) -> dict[str, Any]:
+    """Les préréglages de l'espace, lus comme l'écran les lit (même fonction) : l'agent
+    en désigne un à l'écriture d'une source (`contract_naming: {preset: <slug>}`)."""
+    bv = await open_branch(ctx, args)
+    return {"view": bv.view, "presets": await bv.read(actions.naming_presets_listing)}

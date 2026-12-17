@@ -61,6 +61,7 @@ from ossie_studio.sources.explorer import (
     tech_origins,
 )
 from ossie_studio.sources.manifest import ManifestError, SourceManifest, parse_manifest
+from ossie_studio.sources.naming_presets import file_facts as preset_facts
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
     MANIFEST_FILENAME,
@@ -258,6 +259,10 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
     autres fichiers. Plusieurs rôles possibles pour un même fichier (un schéma nommé
     `manifest-….schema.yaml` est aussi lu comme manifeste technique)."""
     parts = path.split("/")
+    if len(parts) == 2:
+        # Un préréglage de nommage des contrats, `sources/<slug>.naming.yaml` (ticket
+        # 369cfbd2) : seul fichier de la racine de `sources/` que l'index garde.
+        return preset_facts(path, data)
     if len(parts) < 3 or parts[0] != SOURCES_DIR:
         return None
     rel = "/".join(parts[2:])

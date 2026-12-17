@@ -81,6 +81,7 @@ from ossie_studio.sources.manifest import (
     SourceManifest,
     manifest_from_mapping,
 )
+from ossie_studio.sources.naming_presets import PresetFile, preset_users, read_preset_files
 from ossie_studio.sources.org_links import db_relink_space
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, is_valid_source_slug
 from ossie_studio.sources.progress import CollectProgress
@@ -340,9 +341,39 @@ def entry_payload(entry: SourceEntry, connection: dict[str, object] | None) -> d
         # Nombre de règles de tri : la liste des sources les montre, comme les
         # répertoires exclus (elles se règlent dans la configuration de la source).
         "triage_count": len(manifest.triage),
-        # Règle de nommage des contrats (ticket 02db8d37) ; None : pas de règle.
+        # Règle de nommage des contrats (ticket 02db8d37), ou référence d'un préréglage
+        # `{preset: <slug>}` (ticket 369cfbd2) ; None : pas de règle.
         "contract_naming": manifest.contract_naming,
     }
+
+
+# --- Préréglages de nommage des contrats (ticket 369cfbd2), communs à l'écran et à l'agent
+
+
+def naming_by_source(root: Path) -> list[tuple[str, dict[str, Any] | None]]:
+    """(slug, section `contract_naming`) de chaque source lisible de la vue."""
+    return [(e.slug, e.manifest.contract_naming) for e in read_sources_tree(root) if e.manifest]
+
+
+def preset_payload(file: PresetFile, used_by: list[str]) -> dict[str, object]:
+    preset = file.preset
+    return {
+        "slug": file.slug,
+        "path": file.path,
+        "label": preset.label if preset else file.slug,
+        **(preset.rule.to_mapping() if preset else {"template": ""}),
+        "errors": list(file.errors),
+        # Les sources qui le référencent : « Modifier le préréglage » les annonce avant
+        # d'écrire, la suppression est refusée tant qu'il y en a.
+        "used_by": used_by,
+    }
+
+
+def naming_presets_listing(root: Path) -> list[dict[str, object]]:
+    """Les préréglages de la vue, triés par slug, avec les sources qui les référencent.
+    Un fichier illisible est listé avec ses motifs (`errors`), jamais tu."""
+    naming = naming_by_source(root)
+    return [preset_payload(f, preset_users(naming, f.slug)) for f in read_preset_files(root)]
 
 
 async def existing_manifest(

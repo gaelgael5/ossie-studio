@@ -94,6 +94,9 @@ IMPLEMENTATIONS: Mapping[str, Implementation] = {
     "delete_source": Implementation(writes.SourceWriteArgs, source_writes.delete_source_primitive),
     "collect_source": Implementation(source_writes.CollectSourceArgs, source_writes.collect_source),
     "get_collect_status": Implementation(writes.SourceWriteArgs, source_writes.get_collect_status),
+    "list_contract_naming_presets": Implementation(
+        BranchArgs, source_writes.list_contract_naming_presets
+    ),
     "deposit_contract": Implementation(
         contrat_writes.DepositContractArgs, contrat_writes.deposit_contract
     ),

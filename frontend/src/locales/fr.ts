@@ -2873,6 +2873,8 @@ export const fr = {
       contract_naming_invalid: 'Règle de nommage des contrats invalide.',
       contract_naming_template_invalid: 'Gabarit de nommage des contrats : variable inconnue ou mal écrite.',
       contract_naming_words_invalid: 'Les mots à retirer doivent être une liste de textes.',
+      contract_naming_preset_invalid: 'Préréglage de nommage : slug invalide.',
+      contract_naming_preset_exclusive: 'Nommage des contrats : un préréglage ou une règle propre, pas les deux.',
       parsers_required: 'Choisissez au moins un parseur.',
       salesforce_org_unknown: 'Org Salesforce « {{org}} » : aucune source de ce slug sur la branche.',
       salesforce_org_not_salesforce: 'Org Salesforce « {{org}} » : cette source n’est pas une org Salesforce.',
@@ -6591,6 +6593,7 @@ export const fr = {
       get_collect_status: 'Suivre une collecte',
       declare_source: 'Déclarer une source',
       update_source: 'Modifier une source',
+      list_contract_naming_presets: 'Lire les préréglages de nommage des contrats',
       delete_source: 'Supprimer une source',
       collect_source: 'Lancer la collecte d’une source',
       deposit_contract: 'Déposer une version dans un contrat',
@@ -8398,6 +8401,38 @@ export const fr = {
       '{{count}} clé est donnée à plusieurs fichiers : ces fichiers tomberaient dans le même contrat.',
     namingDuplicates_other:
       '{{count}} clés sont données à plusieurs fichiers : ces fichiers tomberaient dans le même contrat.',
+    // Préréglages de nommage des contrats (ticket 369cfbd2).
+    namingMode: 'Règle de nommage',
+    namingModeNone: 'Aucune',
+    namingModeNoneHint: 'Les noms proposés à l’exposition restent ceux d’aujourd’hui.',
+    namingModeOwn: 'Règle propre à cette source',
+    namingModePreset: 'Préréglage : {{label}}',
+    namingModePresetMissing: 'Préréglage absent : {{slug}}',
+    namingSaveAsPreset: 'Enregistrer comme préréglage',
+    namingPresetCreateHint:
+      'Le préréglage reprend le gabarit et les mots à retirer ci-dessus ; la source passe à ce préréglage.',
+    namingPresetLabel: 'Nom du préréglage',
+    namingPresetSlug: 'Slug du préréglage',
+    namingPresetCreate: 'Créer le préréglage',
+    namingPresetSaving: 'Enregistrement…',
+    namingPresetDeleting: 'Suppression…',
+    namingPresetEdit: 'Modifier le préréglage',
+    namingPresetSave: 'Enregistrer le préréglage',
+    namingPresetDetach: 'Détacher',
+    namingPresetDelete: 'Supprimer le préréglage',
+    namingPresetDeleteConfirm:
+      'Supprimer le préréglage « {{label}} » ? Il est refusé tant qu’une source l’utilise (enregistrée avec lui).',
+    namingPresetUsedBy_one: 'Utilisé par {{count}} source : {{sources}}.',
+    namingPresetUsedBy_other: 'Utilisé par {{count}} sources : {{sources}}.',
+    namingPresetUnused: 'Aucune source enregistrée ne l’utilise encore.',
+    namingPresetEditWarning_one:
+      'Ce préréglage est utilisé par {{count}} source ({{sources}}) : le modifier change aussi son nommage.',
+    namingPresetEditWarning_other:
+      'Ce préréglage est utilisé par {{count}} sources ({{sources}}) : le modifier change le nommage de toutes.',
+    namingPresetEditUnused: 'Aucune source enregistrée n’utilise encore ce préréglage.',
+    namingPresetMissing:
+      'Le préréglage « {{slug}} » n’existe plus dans l’espace : les contrats reçoivent la proposition actuelle. Choisissez une autre règle.',
+    namingPresetMissingShort: 'préréglage de nommage absent',
     declare: 'Déclarer',
     chooseConnection: 'Choisir une connexion…',
     keptConnectionOther: '{{label}} — connexion d’une autre personne, non partagée',
@@ -9276,6 +9311,13 @@ export const fr = {
       parseur_unknown: 'Parseur inconnu : {{id}}.',
       contract_naming_template_invalid:
         'Gabarit de nommage : « {{variable}} » n’est pas une variable connue ({titre}, {fichier}, {dossier:n}, {source}).',
+      contract_naming_preset_invalid:
+        'Préréglage de nommage invalide : un slug, un gabarit (obligatoire, variables connues) et des mots à retirer.',
+      contract_naming_preset_unknown: 'Le préréglage de nommage « {{preset}} » n’existe pas dans l’espace.',
+      contract_naming_preset_taken: 'Un préréglage de nommage porte déjà le slug « {{preset}} ».',
+      contract_naming_preset_not_found: 'Le préréglage de nommage « {{preset}} » n’existe plus.',
+      contract_naming_preset_in_use:
+        'Le préréglage « {{preset}} » est utilisé par {{count}} source(s) : {{sources}}. Détachez-les d’abord (onglet « Nommage des contrats » de chaque source).',
       parseur_conflict: 'Deux parseurs se disputent le motif « {{pattern}} ».',
       parsing_profile_not_found: "Le profil de parsing « {{slug}} » n'existe plus.",
       parsing_profile_exists: 'Un profil de parsing porte déjà le slug « {{slug}} ».',

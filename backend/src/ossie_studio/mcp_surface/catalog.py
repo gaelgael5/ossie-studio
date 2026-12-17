@@ -485,6 +485,20 @@ CATALOG: tuple[Primitive, ...] = (
         person_only=True,
         idempotent=True,
     ),
+    # Ticket 369cfbd2 : « MCP : lecture des préréglages, et choix d'un préréglage par
+    # l'outil d'écriture d'une source » (le choix passe par declare_source / update_source).
+    Primitive(
+        id="list_contract_naming_presets",
+        domain="sources",
+        access="read",
+        capability="sources:read",
+        description=(
+            "Contract naming presets of the space: slug, label, template, remove_words, and "
+            "the sources that use each one (used_by). A source uses a preset with "
+            "contract_naming: {preset: <slug>} in declare_source or update_source; changing "
+            "a preset renames the contracts of every source that uses it."
+        ),
+    ),
     Primitive(
         id="delete_source",
         domain="sources",

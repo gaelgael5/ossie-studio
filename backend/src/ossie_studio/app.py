@@ -94,6 +94,7 @@ from ossie_studio.api.companions_admin import router as api_companions_admin_rou
 from ossie_studio.api.companions_me import router as api_companions_me_router
 from ossie_studio.api.connections import router as api_connections_router
 from ossie_studio.api.contract_explorer import router as api_contract_explorer_router
+from ossie_studio.api.contract_naming_presets import router as api_contract_naming_presets_router
 from ossie_studio.api.contrats import router as api_contrats_router
 from ossie_studio.api.contrats_files import router as api_contrats_files_router
 from ossie_studio.api.contrats_migrate import router as api_contrats_migrate_router
@@ -622,6 +623,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Et celui des diagrammes de classes et entité-relation (urban-class, epic dfd37035).
     urban_class.mount(app, CLASS_EDITOR_PATH)
     app.include_router(api_sources_router)
+    app.include_router(api_contract_naming_presets_router)
     app.include_router(api_branch_watch_router)
     app.include_router(api_space_plugins_router)
     app.include_router(api_companion_journal_router)

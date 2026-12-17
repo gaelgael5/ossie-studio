@@ -200,6 +200,12 @@ ERROR_CODES: tuple[str, ...] = (
     "parseur_conflict",
     # Gabarit de nommage des contrats : variable inconnue ou mal écrite (ticket 02db8d37).
     "contract_naming_template_invalid",
+    # Préréglages de nommage des contrats (ticket 369cfbd2).
+    "contract_naming_preset_invalid",
+    "contract_naming_preset_unknown",
+    "contract_naming_preset_taken",
+    "contract_naming_preset_not_found",
+    "contract_naming_preset_in_use",
     "parsing_profile_not_found",
     "parsing_profile_exists",
     "asset_origin_missing",

@@ -5,7 +5,7 @@ from typing import Any
 
 import yaml
 
-from ossie_studio.sources.contract_naming import rule_from_mapping, validate_naming
+from ossie_studio.sources.contract_naming import normalized_naming, validate_naming
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.tri import validate_tri_rules
 
@@ -92,8 +92,10 @@ class SourceManifest:
     parameters: dict[str, Any]
     # Règles de tri (écarter le bruit) ; section dédiée versionnée avec la source.
     triage: list[dict[str, Any]] = field(default_factory=list)
-    # Règle de nommage des contrats (`contract_naming.NamingRule.to_mapping`) ; None : pas
-    # de règle, l'exposition propose ce qu'elle proposait avant (ticket 02db8d37).
+    # Règle de nommage des contrats (`contract_naming.NamingRule.to_mapping`), ou la
+    # référence d'un préréglage `{preset: <slug>}` (ticket 369cfbd2) ; None : pas de
+    # règle, l'exposition propose ce qu'elle proposait avant (ticket 02db8d37). La règle
+    # appliquée se lit par `contract_naming.effective_rule`.
     contract_naming: dict[str, Any] | None = None
 
     def to_mapping(self) -> dict[str, Any]:
@@ -245,14 +247,8 @@ def manifest_from_mapping(data: dict[str, Any]) -> SourceManifest:
         connection=str(data.get("connection") or ""),
         parameters=dict(data["parameters"]),
         triage=list(data.get("triage") or []),
-        contract_naming=_naming_mapping(data.get("contract_naming")),
+        contract_naming=normalized_naming(data.get("contract_naming")),
     )
-
-
-def _naming_mapping(value: Any) -> dict[str, Any] | None:
-    """La section `contract_naming` normalisée ; un gabarit vide n'est pas une règle."""
-    rule = rule_from_mapping(value)
-    return rule.to_mapping() if rule is not None else None
 
 
 def parse_manifest(text: str) -> SourceManifest:
