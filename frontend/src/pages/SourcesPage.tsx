@@ -18,6 +18,7 @@ import { exclusionsOf, parseExclusionInput } from '../sourceExclusions'
 import { SchemaPicker } from '../components/SchemaPicker'
 import { TriRulesEditor, useTriRules } from '../components/TriRulesEditor'
 import { ContractNamingTab, namingDraftOf, namingInManifest, namingOf } from '../components/ContractNamingTab'
+import { OwnerField } from '../contrats/ContractOwnerSection'
 import { ClassBadges } from '../components/ClassBadges'
 import { useReadingMode } from '../readingMode'
 import { IconButton } from '../components/IconButton'
@@ -38,7 +39,9 @@ function whatIsRead(source: SourceItem, t: (k: string, o?: Record<string, unknow
   const rules = source.triage_count ?? 0
   const withRules = rules > 0 ? `${read} · ${t('triageCountShort', { count: rules })}` : read
   // Préréglage de nommage supprimé à la main : signalé sur la source (ticket 369cfbd2).
-  return source.naming_preset_missing ? `${withRules} · ${t('namingPresetMissingShort')}` : withRules
+  const withNaming = source.naming_preset_missing ? `${withRules} · ${t('namingPresetMissingShort')}` : withRules
+  // Propriétaire disparu ou d'un type décoché depuis : signalé, jamais retiré (ticket 83d5fc46).
+  return source.owner_problem ? `${withNaming} · ${t(`sourceOwnerProblemShort_${source.owner_problem}`)}` : withNaming
 }
 
 function whatIsReadBase(source: SourceItem, t: (k: string) => string): string {
@@ -548,6 +551,8 @@ function GitSourceModal({
   const namingRule = namingOf(naming)
   // Omise du manifeste sans règle ni préréglage (critère du ticket 02db8d37).
   const namingShown = namingInManifest(naming)
+  // Propriétaire de la source (ticket 83d5fc46) : « type/CLÉ », vide sans propriétaire.
+  const [owner, setOwner] = useState(source?.owner ?? '')
   const tri = useTriRules(spaceId, branchId, source?.slug)
   // Écriture en deux temps (ticket 86c29891) : la source (`sources:declare`), puis ses règles
   // de tri (droit `rules` des assets). Sans ce second droit, l'éditeur des règles n'est pas
@@ -627,6 +632,8 @@ function GitSourceModal({
     connection: connSlug,
     parameters,
     ...(namingShown ? { contract_naming: namingShown } : {}),
+    // Omise sans propriétaire, comme le manifeste écrit (critère 1 du ticket 83d5fc46).
+    ...(owner ? { owner } : {}),
   }
 
   const collectAfter = useRef(false)
@@ -639,6 +646,7 @@ function GitSourceModal({
         connection: connSlug,
         parameters,
         ...(namingShown ? { contract_naming: namingShown } : {}),
+        ...(owner ? { owner } : {}),
       }
       return editMode
         ? api
@@ -648,6 +656,8 @@ function GitSourceModal({
               parameters,
               // Toujours envoyée : un gabarit vidé retire la règle.
               contract_naming: namingRule,
+              // Toujours envoyé aussi : vide, il retire le propriétaire.
+              owner,
             })
             .then(async (saved) => {
               await tri.persist()
@@ -839,6 +849,17 @@ function GitSourceModal({
             />
             <span className="field-hint">{t('excludedDirsHint')}</span>
           </div>
+          {/* Onglet « Source » plutôt que « Nommage des contrats » : le propriétaire est un
+              réglage de la source (rangé dans son manifeste), même s'il sert aux contrats.
+              Avant les règles de tri, qui s'allongent. */}
+          <OwnerField
+            spaceId={spaceId}
+            branchId={branchId}
+            value={owner}
+            onChange={setOwner}
+            label={t('contratOwner')}
+            hint={t('sourceOwnerHint')}
+          />
           {editMode && canRules ? <TriRulesEditor state={tri} /> : null}
           {orgs.length > 0 || salesforceOrg ? (
             <div className="field">

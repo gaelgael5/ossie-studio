@@ -690,6 +690,11 @@ export interface SourceItem {
   contract_naming?: ContractNamingSection | null
   /** La source référence un préréglage qui n'existe plus : proposition actuelle. */
   naming_preset_missing?: boolean
+  /** Propriétaire de la source (ticket 83d5fc46) : `type/CLÉ` d'un objet de la cartographie ; null : aucun. */
+  owner?: string | null
+  /** Le propriétaire en place a disparu (`unknown`) ou n'est plus d'un type associable
+   * (`type_not_allowed`) : signalé, jamais retiré. Absent sans lecture de la cartographie. */
+  owner_problem?: 'unknown' | 'type_not_allowed' | null
 }
 
 /** Règle de nommage des contrats d'une source : gabarit à variables et mots retirés. */
@@ -812,6 +817,8 @@ export interface SourceInput {
   parameters: Record<string, unknown>
   /** Absente à la modification : la règle en place est gardée ; gabarit vide : retirée. */
   contract_naming?: ContractNamingSection
+  /** Propriétaire (`type/CLÉ`) ; absent à la modification : gardé ; vide : retiré. */
+  owner?: string
 }
 
 export interface CollectJobStatus {
@@ -5718,6 +5725,9 @@ export interface ExposureNaming {
   key: string
   by_rule: boolean
   existing: { key: string; name: string; domain: string } | null
+  /** Propriétaire de la source s'il désigne encore un objet associable (ticket 83d5fc46) ;
+   * vide sinon. Prérempli pour un nouveau contrat, posé sur un contrat existant sans propriétaire. */
+  source_owner?: string
 }
 
 export interface ContratExposure {
@@ -8370,6 +8380,8 @@ export const api = {
       domain?: string
       /** La vue de la version (ticket 9cfc2116) ; absente ou vide : aucune. */
       view?: string
+      /** Propriétaire du contrat créé (`create`) ; absent : celui de la source ; vide : aucun. */
+      owner?: string
     },
   ) =>
     apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer`, {

@@ -13,6 +13,7 @@ destructif, confirmé par le client), puis la redépose.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -54,6 +55,8 @@ from ossie_studio.mcp_surface.contrat_documents import contract_message
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.source_writes import _changed, _snapshot
 from ossie_studio.mcp_surface.writes import open_for_write
+from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.sources.source_owner import owner_for_existing_contract, owner_for_new_contract
 from ossie_studio.spaces.workdir import WorkdirError
 
 # Même borne que la version d'un contrat déposée à l'écran (`api/contrats.py`).
@@ -277,6 +280,16 @@ class ExposeContractArgs(BranchArgs):
         default="", description="Version name. Empty: the name the screen proposes."
     )
     view: str = Field(default="", description="View of the version (Settings); empty: none.")
+    # Ticket 83d5fc46 : même règle de préremplissage que la fenêtre « Exposer ce contrat ».
+    owner: str | None = Field(
+        default=None,
+        description=(
+            "Owner of a contract to create ('type/KEY' of a cartography object of a type "
+            "checked 'source owner'). Omitted: the owner of the source (update_source), if "
+            "it still designates such an object; empty: none. Ignored when the contract "
+            "exists: it takes the source's owner only if it has none, never replacing one."
+        ),
+    )
 
 
 def _recognized(root: Path, naming: ExposureNaming) -> tuple[Contract | None, str]:
@@ -299,7 +312,7 @@ def _recognized(root: Path, naming: ExposureNaming) -> tuple[Contract | None, st
 
 
 def _create_for_exposure(
-    root: Path, raw: RawContracts, key: str, name: str, args: ExposeContractArgs
+    root: Path, raw: RawContracts, key: str, name: str, args: ExposeContractArgs, owner: str
 ) -> Contract:
     """Crée le contrat qui recevra la version, comme la route `exposer` de l'écran :
     refusé avant d'écrire si le fichier est déjà exposé, sinon un contrat vide resterait."""
@@ -313,7 +326,7 @@ def _create_for_exposure(
     domain = domain_slug(args.domain)
     if not domain:
         raise ContractError("contract_domain_invalid", args.domain)
-    created = Contract(key=key, name=name, format=fmt, domain=domain)
+    created = Contract(key=key, name=name, format=fmt, domain=domain, owner=owner)
     require_view(root, created, view)
     problems = save_contract(root, created, create=True)
     if problems:
@@ -330,6 +343,9 @@ async def expose_contract(ctx: PrimitiveContext, args: ExposeContractArgs) -> di
     key, name = args.contrat.strip(), args.name.strip()
     opened = await open_for_write(ctx, args)
     bv = opened[0]
+    reads_cartographie = "cartographie:read" in await load_capabilities(
+        ctx.conn, opened[1], bv.space.id
+    )
     naming: ExposureNaming | None = None
     if not key or not name:
         try:
@@ -351,16 +367,28 @@ async def expose_contract(ctx: PrimitiveContext, args: ExposeContractArgs) -> di
             assert naming is not None  # calculée sans clé fournie
             target, recognized_by = _recognized(root, naming)
         created = target is None
+        inherited = ""
         if target is None:
             proposal = naming.proposal if naming is not None else None
+            owner = owner_for_new_contract(
+                root, source, args.owner, reads_cartographie=reads_cartographie
+            )
             target = _create_for_exposure(
                 root, raw, key or (proposal.key if proposal else ""),
-                name or (proposal.name if proposal else ""), args,
+                name or (proposal.name if proposal else ""), args, owner,
             )  # fmt: skip
+        else:
+            inherited = owner_for_existing_contract(root, source, target.owner)
         version = args.version.strip() or suggest_exposed_name(
             root, raw, target, source, path, view
         )
-        expose_version(root, raw, target, version, source, path, view)
+        updated = expose_version(root, raw, target, version, source, path, view)
+        if inherited:
+            # Contrat existant sans propriétaire : celui de la source, comme à l'écran.
+            updated = replace(updated, owner=inherited)
+            problems = save_contract(root, updated, create=False)
+            if problems:
+                raise ContractError(problems[0].code, problems[0].detail)
         return {
             "contract": {
                 "key": target.key,
@@ -373,6 +401,10 @@ async def expose_contract(ctx: PrimitiveContext, args: ExposeContractArgs) -> di
                 "by_rule": bool(naming and naming.proposal.by_rule),
                 "version": version,
                 "view": view,
+                # Le propriétaire du contrat après l'exposition ; `owner_from_source` : celui
+                # de la source vient d'être posé sur un contrat existant qui n'en avait pas.
+                "owner": updated.owner or None,
+                "owner_from_source": bool(inherited),
             }
         }
 

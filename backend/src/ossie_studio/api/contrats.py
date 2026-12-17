@@ -112,6 +112,11 @@ from ossie_studio.parsers.openapi_full import readable_contract
 from ossie_studio.problems import Problem
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.explorer_service import ensure_index
+from ossie_studio.sources.source_owner import (
+    owner_for_existing_contract,
+    owner_for_new_contract,
+    valid_source_owner,
+)
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -223,6 +228,10 @@ class ExposeBody(BaseModel):
     name: str = ""
     # La vue de la version (ticket 9cfc2116), clé d'une vue du format ; vide : aucune.
     view: str = ""
+    # Propriétaire du contrat créé (`create`, ticket 83d5fc46) : celui de la source prérempli
+    # par la fenêtre, modifiable ou vidé ; absent, celui de la source. Ignoré vers un contrat
+    # existant, qui prend celui de la source seulement s'il n'en a pas.
+    owner: str | None = None
 
 
 class DocumentUpdateBody(BaseModel):
@@ -734,23 +743,32 @@ async def propose_exposure_naming(
         )
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
+
+    def read(root: Path, _raw: RawContracts) -> tuple[dict[str, str] | None, str]:
+        # Le propriétaire de la source (ticket 83d5fc46), seulement s'il désigne encore un
+        # objet associable : la fenêtre le préremplit (nouveau contrat) ou l'annonce
+        # (contrat existant sans propriétaire). Lu dans la même lecture de la vue.
+        owner = valid_source_owner(root, source)
+        found = recognized_by_key(root, naming.format, naming.proposal) if naming else None
+        if found is None:
+            return None, owner
+        return {"key": found.key, "name": found.name, "domain": found.domain}, owner
+
+    existing, source_owner = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
     if naming is None:
         # Hors du catalogue de la vue (source hors de la vue, contrat disparu) : pas de
         # règle à appliquer, la fenêtre garde sa proposition.
-        return {"name": "", "key": "", "by_rule": False, "existing": None}
+        return {
+            "name": "", "key": "", "by_rule": False, "existing": None,
+            "source_owner": source_owner,
+        }  # fmt: skip
     proposal = naming.proposal
-
-    def existing(root: Path, _raw: RawContracts) -> dict[str, str] | None:
-        found = recognized_by_key(root, naming.format, proposal)
-        if found is None:
-            return None
-        return {"key": found.key, "name": found.name, "domain": found.domain}
-
     return {
         "name": proposal.name,
         "key": proposal.key,
         "by_rule": proposal.by_rule,
-        "existing": await _read(conn, crypto, workdir, space_id, branch_id, user, existing),
+        "existing": existing,
+        "source_owner": source_owner,
     }
 
 
@@ -766,8 +784,11 @@ async def expose_contract_version(
 ) -> dict[str, object]:
     """Expose un contrat collecté (source Git, chemin) comme version d'un contrat :
     une entrée `source` + `chemin` dans le manifeste, rien n'est copié. Un contrat d'un
-    autre format est refusé."""
+    autre format est refusé. Le propriétaire de la source est reporté sur le contrat
+    (ticket 83d5fc46) : choisi dans la fenêtre pour un contrat créé, posé sur un contrat
+    existant qui n'en a pas."""
     key = body.key.strip()
+    reads_cartographie = "cartographie:read" in await load_capabilities(conn, user, space_id)
 
     def write(root: Path, raw: RawContracts) -> None:
         if body.create:
@@ -778,8 +799,15 @@ async def expose_contract_version(
             fmt = raw_contract_format(root, raw, body.source, body.path)
             if fmt is None:
                 raise ContractError("contract_version_raw_missing", body.path)
+            owner = owner_for_new_contract(
+                root, body.source, body.owner, reads_cartographie=reads_cartographie
+            )
             created = Contract(
-                key=key, name=body.name.strip(), format=fmt, domain=_domain(body.domain)
+                key=key,
+                name=body.name.strip(),
+                format=fmt,
+                domain=_domain(body.domain),
+                owner=owner,
             )
             require_view(root, created, body.view.strip())
             problems = save_contract(root, created, create=True)
@@ -787,9 +815,20 @@ async def expose_contract_version(
                 raise _problems_error(problems)
             ensure_domain_file(root, created.domain, body.domain)
         contract = _require(root, key)
-        expose_version(
+        updated = expose_version(
             root, raw, contract, body.version.strip(), body.source, body.path, body.view.strip()
         )
+        # Un contrat créé à l'instant a déjà le propriétaire de la fenêtre, vidé compris : la
+        # source ne le remplit pas derrière la personne.
+        inherited = (
+            "" if body.create else owner_for_existing_contract(root, body.source, updated.owner)
+        )
+        if inherited:
+            # Le propriétaire de la source n'est pas un choix de la personne : posé même sans
+            # lecture de la cartographie (critère 4), et jamais à la place d'un autre.
+            problems = save_contract(root, replace(updated, owner=inherited), create=False)
+            if problems:
+                raise _problems_error(problems)
 
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,

@@ -11,6 +11,7 @@ import { SLUG_MAX_LENGTH, slugify, slugLetters } from '../slug'
 import { suggestedContratKey } from './ContratsPage'
 import { contratPath } from './paths'
 import { useSpaceCapabilities } from '../spaceCapabilities'
+import { OwnerField, ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
 
 // « Exposer » depuis l'explorateur raw (ticket 072448de). Gael : « Les contrats trouvés
 // par la collecte (Git) restent dans raw, où on les voit comme aujourd'hui. Ce qui
@@ -349,6 +350,18 @@ function ExposeContractDialog({
   })
   const views = proposed.data?.views ?? []
   const shownVersion = version ?? proposed.data?.name ?? ''
+  // Propriétaire (ticket 83d5fc46). Gael, 17/12/2026 : « a l'exposition je serais capable de
+  // remplir le owner automatiquement ». Celui de la source, s'il désigne encore un objet
+  // associable (le serveur l'a vérifié), préremplit un nouveau contrat ; la personne peut le
+  // changer ou le vider. `null` : pas retouché, il suit la proposition arrivée après l'ouverture.
+  const sourceOwner = naming.data?.source_owner ?? ''
+  const [ownerChoice, setOwnerChoice] = useState<string | null>(null)
+  const owner = ownerChoice ?? sourceOwner
+  const { index: cartoIndex } = useCartoObjectIndex(spaceId, branchId)
+  // Vers un contrat existant, le serveur pose celui de la source seulement si le contrat n'en a
+  // pas, jamais à la place d'un autre : la fenêtre l'annonce avant « Exposer ».
+  const targetContract = effectiveMode === 'existing' ? sameFormat.find((c) => c.key === target) : undefined
+  const ownerSet = targetContract && !targetContract.owner && sourceOwner ? sourceOwner : ''
   const expose = useMutation({
     mutationFn: () =>
       api.exposeContratVersion(spaceId, branchId, {
@@ -363,6 +376,9 @@ function ExposeContractDialog({
         ...(view ? { view } : {}),
         // Le libellé tel que saisi : le serveur le slugifie et le garde pour un domaine neuf.
         ...(effectiveMode === 'new' ? { domain: creatingDomain ? newDomain.trim() : domainChoice } : {}),
+        // Proposition illisible et champ pas retouché : rien d'envoyé, le serveur prend alors
+        // lui-même celui de la source plutôt qu'un « aucun » que la personne n'a pas choisi.
+        ...(effectiveMode === 'new' && (naming.isSuccess || ownerChoice !== null) ? { owner } : {}),
       }),
     onSuccess: async () => {
       await invalidate()
@@ -487,8 +503,21 @@ function ExposeContractDialog({
                     }}
                   />
                 </label>
+                <OwnerField
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  value={owner}
+                  onChange={setOwnerChoice}
+                  label={t('contratOwner')}
+                  hint={sourceOwner ? t('exposeOwnerHint') : undefined}
+                />
               </>
             )}
+            {ownerSet ? (
+              <p className="muted small" role="status">
+                {t('exposeOwnerSet', { owner: ownerLabel(ownerSet, cartoIndex.get(ownerSet)) })}
+              </p>
+            ) : null}
             <label className="field">
               <span>{t('contratVersionName')}</span>
               <input

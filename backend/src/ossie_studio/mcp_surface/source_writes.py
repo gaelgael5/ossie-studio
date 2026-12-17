@@ -28,6 +28,7 @@ from ossie_studio.mcp_surface.branch import (
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.writes import SourceWriteArgs, open_for_write
 from ossie_studio.models import User
+from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources import source_actions as actions
 from ossie_studio.sources.jobs import FAILED, CollectJobs
 from ossie_studio.sources.paths import is_valid_source_slug
@@ -62,6 +63,13 @@ _NAMING_HELP = (
     "that uses it."
 )
 
+# Ticket 83d5fc46 : « l'outil qui écrit une source accepte le propriétaire ».
+_OWNER_HELP = (
+    "Optional owner of the source: 'type/KEY' of a cartography object of a type checked "
+    "'source owner' (x-source-owner). Exposing a contract of the source (expose_contract) "
+    "gives it this owner. Choosing one requires reading the cartography."
+)
+
 
 class DeclareSourceArgs(BranchArgs):
     slug: str = Field(description="Slug of the new source (lowercase, digits, single hyphens).")
@@ -73,6 +81,7 @@ class DeclareSourceArgs(BranchArgs):
         description="Type-specific parameters, as in the manifest (document type 'source').",
     )
     contract_naming: dict[str, Any] | None = Field(default=None, description=_NAMING_HELP)
+    owner: str = Field(default="", description=_OWNER_HELP)
 
 
 class UpdateSourceArgs(SourceWriteArgs):
@@ -82,6 +91,9 @@ class UpdateSourceArgs(SourceWriteArgs):
     contract_naming: dict[str, Any] | None = Field(
         default=None,
         description=f"{_NAMING_HELP} Omitted: the rule is kept; an empty template removes it.",
+    )
+    owner: str | None = Field(
+        default=None, description=f"{_OWNER_HELP} Omitted: kept; empty: removed."
     )
 
 
@@ -104,6 +116,12 @@ async def _snapshot(ctx: PrimitiveContext, user: User, bv: BranchView) -> dict[s
     if draft is None or draft.space_id != bv.space.id:
         return {}
     return {o.path: o.content for o in await db_list_objects(ctx.conn, draft.id)}
+
+
+async def _reads_cartographie(ctx: PrimitiveContext, user: User, bv: BranchView) -> bool:
+    """La personne lit la cartographie de l'espace : sinon, comme à l'écran, le propriétaire
+    d'une source ou d'un contrat exposé ne peut être que gardé ou retiré (ticket 83d5fc46)."""
+    return "cartographie:read" in await load_capabilities(ctx.conn, user, bv.space.id)
 
 
 def _changed(before: dict[str, object], after: dict[str, object]) -> list[str]:
@@ -131,6 +149,7 @@ async def declare_source_primitive(
             connection=args.connection,
             parameters=args.parameters,
             contract_naming=args.contract_naming,
+            owner=args.owner,
             user=user,
         )
         # La règle de l'écran (décision de Gael, ticket e59f8a26) : une source déjà
@@ -153,6 +172,7 @@ async def declare_source_primitive(
             user.email,
             user.email,
             manifest,
+            reads_cartographie=await _reads_cartographie(ctx, user, bv),
         )
     except (ApiError, SourceError) as exc:
         raise _refusal(exc) from None
@@ -188,6 +208,7 @@ async def update_source_primitive(ctx: PrimitiveContext, args: UpdateSourceArgs)
             contract_naming=(
                 existing.contract_naming if args.contract_naming is None else args.contract_naming
             ),
+            owner=existing.owner if args.owner is None else args.owner,
             user=user,
             existing=existing,
         )
@@ -200,6 +221,7 @@ async def update_source_primitive(ctx: PrimitiveContext, args: UpdateSourceArgs)
             user.email,
             user.email,
             manifest,
+            reads_cartographie=await _reads_cartographie(ctx, user, bv),
         )
     except (ApiError, SourceError) as exc:
         raise _refusal(exc) from None

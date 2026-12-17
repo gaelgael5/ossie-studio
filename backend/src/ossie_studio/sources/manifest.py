@@ -58,6 +58,7 @@ _TOP_KEYS = {
     "connection",
     "parameters",
     "contract_naming",
+    "owner",
     "triage",
 }
 
@@ -97,6 +98,12 @@ class SourceManifest:
     # règle, l'exposition propose ce qu'elle proposait avant (ticket 02db8d37). La règle
     # appliquée se lit par `contract_naming.effective_rule`.
     contract_naming: dict[str, Any] | None = None
+    # Propriétaire de la source (ticket 83d5fc46, epic 672f74a7) : un objet de la
+    # cartographie désigné « type/CLÉ », comme `proprietaire` d'un `contrat.yaml` ; vide :
+    # aucun. Hors de `parameters` comme `contract_naming` : il ne change rien à la collecte.
+    # Contrôlé à l'écriture (`sources/source_owner.py`) ; un objet disparu ou devenu non
+    # associable ensuite est signalé par la liste des sources, jamais effacé d'ici.
+    owner: str = ""
 
     def to_mapping(self) -> dict[str, Any]:
         mapping: dict[str, Any] = {
@@ -109,6 +116,8 @@ class SourceManifest:
         }
         if self.contract_naming:  # omise sans règle, comme `triage`
             mapping["contract_naming"] = self.contract_naming
+        if self.owner:  # omise sans propriétaire : un manifeste sans lui reste inchangé
+            mapping["owner"] = self.owner
         if self.triage:  # omise quand vide : un manifeste sans règle reste inchangé
             mapping["triage"] = self.triage
         return mapping
@@ -159,6 +168,11 @@ def _validate(data: dict[str, Any]) -> list[str]:
         errors += _validate_salesforce_params(params)
 
     errors += validate_naming(data.get("contract_naming"))
+    # La forme « type/CLÉ », l'existence et le type de l'objet se contrôlent à l'écriture,
+    # avec la cartographie de la vue (`source_owner.check_source_owner`) : le manifeste
+    # seul ne les connaît pas, et un objet disparu ne doit pas rendre la source illisible.
+    if "owner" in data and not isinstance(data["owner"], str):
+        errors.append("owner_invalid")
     errors += validate_tri_rules(data.get("triage"))
     return errors
 
@@ -248,6 +262,7 @@ def manifest_from_mapping(data: dict[str, Any]) -> SourceManifest:
         parameters=dict(data["parameters"]),
         triage=list(data.get("triage") or []),
         contract_naming=normalized_naming(data.get("contract_naming")),
+        owner=str(data.get("owner") or "").strip(),
     )
 
 

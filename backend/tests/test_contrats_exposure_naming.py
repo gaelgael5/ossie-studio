@@ -107,6 +107,7 @@ async def test_ecran_nom_et_cle_de_la_regle_puis_contrat_reconnu_par_la_cle(
         "key": "PANIERS",
         "by_rule": True,
         "existing": None,
+        "source_owner": "",
     }
     # Le contrat est créé sous la clé de la règle, avec un nom retouché à la main.
     created = await space.client.post(
@@ -130,7 +131,7 @@ async def test_ecran_source_sans_regle(space: ApiSpace) -> None:
     assert (body["by_rule"], body["existing"]) == (False, None)
     # Contrat absent du catalogue : rien à proposer, la fenêtre garde sa proposition.
     assert await _proposal(space, "boutique", "api/absent.yaml") == {
-        "name": "", "key": "", "by_rule": False, "existing": None,
+        "name": "", "key": "", "by_rule": False, "existing": None, "source_owner": "",
     }  # fmt: skip
 
 
@@ -142,6 +143,7 @@ async def test_mcp_expose_sans_nom_ni_cle_puis_reconnait_par_la_cle(
     assert first["contract"] == {
         "key": "PANIERS", "name": "PANIERS", "domain": "ventes", "created": True,
         "recognized_by": "", "by_rule": True, "version": "1.0.0", "view": "",
+        "owner": None, "owner_from_source": False,
     }  # fmt: skip
     # Le second fichier tombe dans le même contrat ; sa version déclarée est prise, la
     # suivante est proposée.

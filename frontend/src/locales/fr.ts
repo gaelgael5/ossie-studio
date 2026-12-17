@@ -2879,6 +2879,7 @@ export const fr = {
       salesforce_org_unknown: 'Org Salesforce « {{org}} » : aucune source de ce slug sur la branche.',
       salesforce_org_not_salesforce: 'Org Salesforce « {{org}} » : cette source n’est pas une org Salesforce.',
       salesforce_org_invalid: 'Org Salesforce : le slug d’une source est attendu.',
+      owner_invalid: 'Propriétaire de la source : la référence « type/CLÉ » d’un objet de la cartographie est attendue.',
       value_int: 'La valeur doit être un entier.',
       database_required: 'La base est obligatoire.',
       schemas_invalid: 'Les schémas doivent être une liste de chaînes.',
@@ -8435,6 +8436,14 @@ export const fr = {
     namingPresetMissing:
       'Le préréglage « {{slug}} » n’existe plus dans l’espace : les contrats reçoivent la proposition actuelle. Choisissez une autre règle.',
     namingPresetMissingShort: 'préréglage de nommage absent',
+    sourceOwnerProblemShort_unknown: 'propriétaire introuvable',
+    sourceOwnerProblemShort_type_not_allowed: 'propriétaire d’un type non associable',
+    sourceOwnerHint:
+      'Facultatif. Exposer un contrat de cette source le propose comme propriétaire du contrat (un nouveau contrat, ou un contrat existant qui n’en a pas).',
+    ownerFieldNone: 'Aucun propriétaire',
+    ownerFieldChoose: 'Choisir un propriétaire',
+    exposeOwnerHint: 'Prérempli avec le propriétaire de la source : modifiable, ou à retirer.',
+    exposeOwnerSet: 'Propriétaire posé : {{owner}} (celui de la source, le contrat n’en a pas).',
     declare: 'Déclarer',
     chooseConnection: 'Choisir une connexion…',
     keptConnectionOther: '{{label}} — connexion d’une autre personne, non partagée',

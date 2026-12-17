@@ -70,6 +70,97 @@ export function ownerSchema(objects: CartoObjectSummary[], allowed: ReadonlySet<
   }
 }
 
+/**
+ * Le propriétaire comme champ d'un formulaire (ticket 83d5fc46) : la fenêtre d'une source et
+ * « Exposer ce contrat » le règlent avant d'enregistrer, là où la fiche d'un contrat l'écrit
+ * aussitôt (`ContractOwnerSection`). Même liste (types associables aux sources, hors relations),
+ * mêmes signalements. Sans lecture de la cartographie, rien d'autre ne se choisit : on garde
+ * ou on retire la valeur en place, comme le serveur (`resolve_owner_unread`).
+ */
+export function OwnerField({
+  spaceId,
+  branchId,
+  value,
+  onChange,
+  label,
+  hint,
+}: {
+  spaceId: string
+  branchId: string
+  /** `type/CLÉ`, ou vide : aucun propriétaire. */
+  value: string
+  onChange: (next: string) => void
+  label: string
+  hint?: string
+}) {
+  const { t } = useTranslation()
+  const [picking, setPicking] = useState(false)
+  const readable = useSpaceCapabilities(spaceId).can('cartographie:read')
+  const { index, list, loaded } = useCartoObjectIndex(spaceId, branchId)
+  const sourceOwners = useSourceOwnerTypes(spaceId, branchId)
+  const noType = sourceOwners.loaded && sourceOwners.allowed.size === 0
+  const found = value ? index.get(value) : undefined
+  const canPick = readable && !noType
+  return (
+    <div className="field" role="group" aria-label={label}>
+      <span className="field-label">{label}</span>
+      {value ? (
+        <span className={found ? undefined : 'mono'}>{ownerLabel(value, found)}</span>
+      ) : (
+        <span className="muted">{t('ownerFieldNone')}</span>
+      )}
+      {value && found && sourceOwners.loaded && !sourceOwners.allowed.has(found.type) ? (
+        <span className="carto-model-warn" role="status">
+          {t('contratOwnerNotAllowed', { type: found.type_title || found.type })}
+        </span>
+      ) : null}
+      {value && !found && loaded ? (
+        <span className="carto-model-warn" role="status">
+          {t('contratOwnerMissing', { ref: value })}
+        </span>
+      ) : null}
+      {readable && noType ? <span className="field-hint">{t('contratOwnerNoType')}</span> : null}
+      <div className="row">
+        {canPick ? (
+          <button type="button" className="btn btn-sm" onClick={() => setPicking((v) => !v)}>
+            {value ? t('contratOwnerChange') : t('ownerFieldChoose')}
+          </button>
+        ) : null}
+        {value ? (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              setPicking(false)
+              onChange('')
+            }}
+          >
+            {t('contratOwnerRemove')}
+          </button>
+        ) : null}
+      </div>
+      {canPick && picking ? (
+        // Entrée dans le filtre ne doit pas envoyer le formulaire qui contient le champ.
+        <div onKeyDown={(e) => (e.key === 'Enter' ? e.preventDefault() : undefined)}>
+          <GroupedPicker
+            schema={ownerSchema(list, sourceOwners.allowed)}
+            value={value || undefined}
+            label={label}
+            required
+            unset=""
+            onChoose={(next) => {
+              if (typeof next !== 'string') return
+              setPicking(false)
+              onChange(next)
+            }}
+          />
+        </div>
+      ) : null}
+      {hint ? <span className="field-hint">{hint}</span> : null}
+    </div>
+  )
+}
+
 export function ContractOwnerSection({
   spaceId,
   branchId,

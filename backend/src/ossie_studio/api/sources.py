@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import Annotated, Any
 
 import httpx
@@ -16,6 +17,7 @@ from ossie_studio.api.domains import domain_api_error
 from ossie_studio.authz.kind_rights import DATASET, UPDATE
 from ossie_studio.branch_watch.service import badge_payload
 from ossie_studio.branch_watch.store import KIND_SOURCE, db_list_watches
+from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.connections.service import (
     db_get_connection_by_slug,
     resolve_connection_token,
@@ -36,12 +38,14 @@ from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.parsers.profiles import db_list_profiles, effective_parsers
 from ossie_studio.profiles.kind_guard import require_kind
+from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.repo_files import DiskFiles
 from ossie_studio.sources import source_actions as actions
 from ossie_studio.sources.collect import CollectionError, SourceCollector
 from ossie_studio.sources.connection_use import check_connection_use
 from ossie_studio.sources.contract_catalog import db_contract_catalog
 from ossie_studio.sources.contract_naming import (
+    NamingRule,
     duplicate_keys,
     preset_missing,
     propose,
@@ -75,6 +79,7 @@ from ossie_studio.sources.service import (
 )
 from ossie_studio.sources.source_error import SourceError
 from ossie_studio.sources.source_impacts import source_impacts
+from ossie_studio.sources.source_owner import owner_problem
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -107,6 +112,8 @@ class SourceBody(BaseModel):
     parameters: dict[str, Any] = {}
     # Règle de nommage des contrats (ticket 02db8d37) : `template`, `remove_words`.
     contract_naming: dict[str, Any] | None = None
+    # Propriétaire (ticket 83d5fc46) : « type/CLÉ » d'un objet de la cartographie ; vide : aucun.
+    owner: str = ""
 
 
 class SourceUpdateBody(BaseModel):
@@ -117,6 +124,8 @@ class SourceUpdateBody(BaseModel):
     # Absente : la règle en place est gardée (un appel qui ne la connaît pas ne l'efface
     # pas) ; un gabarit vide la retire.
     contract_naming: dict[str, Any] | None = None
+    # Même règle pour le propriétaire (ticket 83d5fc46) : absent, gardé ; vide, retiré.
+    owner: str | None = None
 
 
 class NamingPreviewBody(BaseModel):
@@ -137,28 +146,47 @@ async def _branch_slug(conn: ConnDep, space_id: uuid.UUID, branch_id: uuid.UUID)
     return branch.git_ref
 
 
+def _read_listing(
+    root: Path, reads_cartographie: bool
+) -> tuple[list[SourceEntry], dict[str, NamingRule], dict[str, str | None]]:
+    """Les sources de la vue, les préréglages de nommage, et ce qui ne va plus avec le
+    propriétaire de chaque source (ticket 83d5fc46). La cartographie n'est lue que si une
+    source a un propriétaire."""
+    entries = actions.read_entries(root)
+    owned = [e for e in entries if e.manifest is not None and e.manifest.owner]
+    problems: dict[str, str | None] = {}
+    if reads_cartographie and owned:
+        space = read_cartographie(root)
+        problems = {e.slug: owner_problem(space, e.manifest.owner) for e in owned if e.manifest}
+    # Sans le droit, rien n'est signalé : l'écran montre la seule référence.
+    return entries, presets_from(DiskFiles(root)), problems
+
+
 @router.get("")
 async def list_branch_sources(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: SourcesRead,
+    user: SourcesRead,
     workdir: WorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
 ) -> dict[str, object]:
     slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
+    # Le propriétaire signalé (ticket 83d5fc46) dirait quels objets n'existent plus : seulement
+    # pour qui lit la cartographie, comme le choix du propriétaire.
+    reads_cartographie = "cartographie:read" in await load_capabilities(conn, user, space_id)
     try:
         # La même lecture que le type de document « source » de l'agent (29e685a2), et
         # les préréglages de nommage pour signaler une source dont le préréglage manque
         # (ticket 369cfbd2), dans la même lecture de la vue.
-        entries, presets = await workdir.read_branch(
+        entries, presets, owner_problems = await workdir.read_branch(
             space.id,
             slug,
             space.repo_url,
             username,
             token,
-            lambda root: (actions.read_entries(root), presets_from(DiskFiles(root))),
+            lambda root: _read_listing(root, reads_cartographie),
         )
         # Niveau de classification de chaque source, dérivé de ses assets
         # (ticket 5e8680d7, critère 9), valeurs posées par règle comprises
@@ -201,6 +229,8 @@ async def list_branch_sources(
                 "watch": badge_payload(watches.get(entry.slug)),
                 "naming_preset_missing": entry.manifest is not None
                 and preset_missing(entry.manifest.contract_naming, presets),
+                # `unknown` ou `type_not_allowed` : le propriétaire en place est signalé.
+                "owner_problem": owner_problems.get(entry.slug),
             }
         )
     return {"sources": sources}
@@ -284,8 +314,10 @@ async def declare_branch_source(
         connection=body.connection,
         parameters=body.parameters,
         contract_naming=body.contract_naming,
+        owner=body.owner,
         user=user,
     )
+    reads_cartographie = "cartographie:read" in await load_capabilities(conn, user, space_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
         # Même nom, autres réglages qu'une source déjà collectée dans l'espace : refusé,
@@ -294,8 +326,9 @@ async def declare_branch_source(
             conn, workdir, space, slug, username, token, manifest
         )
         await declare_source(
-            workdir, space, slug, username, token, user.email, user.email, manifest
-        )
+            workdir, space, slug, username, token, user.email, user.email, manifest,
+            reads_cartographie=reads_cartographie,
+        )  # fmt: skip
     except SourceExistsError:
         raise ApiError("source_slug_taken", status_code=409, slug=manifest.slug) from None
     except WorkdirError as exc:
@@ -331,14 +364,17 @@ async def update_branch_source(
         contract_naming=(
             existing.contract_naming if body.contract_naming is None else body.contract_naming
         ),
+        owner=existing.owner if body.owner is None else body.owner,
         user=user,
         existing=existing,
     )
+    reads_cartographie = "cartographie:read" in await load_capabilities(conn, user, space_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
         await update_source(
-            workdir, space, branch_slug, username, token, user.email, user.email, manifest
-        )
+            workdir, space, branch_slug, username, token, user.email, user.email, manifest,
+            reads_cartographie=reads_cartographie,
+        )  # fmt: skip
     except SourceNotFoundError:
         raise ApiError("source_not_found", status_code=404, slug=slug) from None
     except WorkdirError as exc:

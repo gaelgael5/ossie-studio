@@ -147,6 +147,7 @@ async def build_manifest(
     parameters: dict[str, Any],
     triage: list[dict[str, Any]] | None = None,
     contract_naming: dict[str, Any] | None = None,
+    owner: str = "",
 ) -> tuple[SourceManifest, dict[str, object] | None]:
     if not is_valid_source_slug(slug):
         raise SourceError("invalid_request", 400, fields=["slug_invalid"])
@@ -163,6 +164,7 @@ async def build_manifest(
                 "parameters": parameters,
                 "triage": triage or [],
                 **({"contract_naming": contract_naming} if contract_naming is not None else {}),
+                **({"owner": owner} if owner else {}),
             }
         )
     except ManifestError as exc:
@@ -234,6 +236,7 @@ async def prepare_manifest(
     parameters: dict[str, Any],
     triage: list[dict[str, Any]] | None = None,
     contract_naming: dict[str, Any] | None = None,
+    owner: str = "",
     user: User | None = None,
     existing: SourceManifest | None = None,
 ) -> tuple[SourceManifest, dict[str, object] | None]:
@@ -259,9 +262,12 @@ async def prepare_manifest(
             # changer le dépôt ou la base ferait lire au jeton d'un autre une cible que
             # son propriétaire n'a pas choisie.
             locked_target = source_target(kept)
+    # Le propriétaire (ticket 83d5fc46) n'est contrôlé qu'à l'écriture, avec la
+    # cartographie de la vue (`source_owner.check_source_owner`).
     manifest, connection_info = await build_manifest(
-        conn, slug, label, source_type, connection, parameters, triage, contract_naming
-    )
+        conn, slug, label, source_type, connection, parameters, triage, contract_naming,
+        owner.strip(),
+    )  # fmt: skip
     # Avant la sonde de branche ci-dessous, qui interroge la forge avec ce jeton : un
     # refus placé après elle laisserait sonder les dépôts et les branches qu'il voit.
     if locked_target is not None and source_target(manifest) != locked_target:
@@ -344,6 +350,9 @@ def entry_payload(entry: SourceEntry, connection: dict[str, object] | None) -> d
         # Règle de nommage des contrats (ticket 02db8d37), ou référence d'un préréglage
         # `{preset: <slug>}` (ticket 369cfbd2) ; None : pas de règle.
         "contract_naming": manifest.contract_naming,
+        # Propriétaire (ticket 83d5fc46) : « type/CLÉ » d'un objet de la cartographie ; None :
+        # aucun. Ce qui ne va plus avec lui est ajouté par la liste (`owner_problem`).
+        "owner": manifest.owner or None,
     }
 
 

@@ -479,8 +479,9 @@ CATALOG: tuple[Primitive, ...] = (
         capability="sources:declare",
         description=(
             "Change the label, connection or parameters of a source (its triage rules are "
-            "kept), or its contract naming rule (contract_naming; omitted: kept). Written to "
-            "the user's draft."
+            "kept), its contract naming rule (contract_naming; omitted: kept) or its owner "
+            "(owner: 'type/KEY' of a cartography object of a type checked 'source owner'; "
+            "omitted: kept; empty: removed). Written to the user's draft."
         ),
         person_only=True,
         idempotent=True,
@@ -572,8 +573,10 @@ CATALOG: tuple[Primitive, ...] = (
             "contract' on the screen. Without key and name, those of the source's contract "
             "naming rule: an existing contract of the same format carrying the computed key "
             "receives the version, otherwise a contract is created in 'domain'. Without a "
-            "rule, the screen's former proposal. A file already exposed elsewhere is refused "
-            "(contract_version_already_exposed). Written to the user's draft."
+            "rule, the screen's former proposal. A created contract takes the source's owner "
+            "unless 'owner' is given (empty: none); an existing contract without owner takes "
+            "the source's, one with an owner keeps it. A file already exposed elsewhere is "
+            "refused (contract_version_already_exposed). Written to the user's draft."
         ),
         person_only=True,
     ),
