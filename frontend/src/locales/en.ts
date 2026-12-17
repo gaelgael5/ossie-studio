@@ -1860,6 +1860,10 @@ export const en = {
     contratDelete: 'Delete the contract',
     contratDeleteConfirm: 'Delete the contract and its deposited files? Nothing is removed from raw.',
     contratDeleting: 'Deleting…',
+    // “…” menu of a contract card (Gael, 17/12/2026).
+    contratCardMenu: 'Actions on “{{name}}”',
+    contratShowLatestVersion: 'Show the latest version',
+    contratDeleteNamed: 'Delete “{{name}}” and its deposited files? Nothing is removed from raw.',
     contratSaving: 'Saving…',
     contratVersions: 'Versions',
     contratVersion: 'Version',

@@ -57,7 +57,7 @@ function summary(key: string, name: string, format: string, extra: Record<string
 }
 
 const LIST = [
-  summary('CTR-COMMANDES', 'API Commandes', 'openapi', { versions_raw: 1, versions_signaled: 1, documents: 3, latest_version: 'v2' }),
+  summary('CTR-COMMANDES', 'API Commandes', 'openapi', { versions_raw: 1, versions_signaled: 1, documents: 3, latest_version: 'v2', latest_version_ref: 'v2' }),
   summary('CTR-ARTICLES', 'Articles', 'graphql', { domain: 'catalogue', path: 'contrats/catalogue.ctr-articles.contrat.yaml' }),
   summary('CTR-SOAP', 'Service SOAP', 'wsdl'),
 ]
@@ -194,6 +194,15 @@ function setup(
       } else if (path.startsWith(`${BASE}/exposer/nom-propose`)) body = { name: 'v0-3', format: 'openapi' }
       else if (path === `${BASE}/exposer` && method === 'POST') body = DETAIL
       else if (path === `${BASE}/CTR-COMMANDES/versions/analyser`) body = options.analysis ?? ANALYSIS_OK
+      else if (path === `${BASE}/CTR-COMMANDES/versions/v2` && method === 'GET') {
+        body = { name: 'v2', format: 'openapi', file: 'f', text: 'openapi: 3.1.0\n', readable: null }
+      }
+      // Supprimer un contrat (menu « … » d'une vignette, 17/12/2026) : la liste ne l'a plus.
+      else if (/^\/api\/spaces\/s1\/branches\/b1\/contrats\/CTR-[A-Z]+$/.test(path) && method === 'DELETE') {
+        const key = path.split('/').pop()
+        contracts.splice(contracts.findIndex((c) => c.key === key), 1)
+        return Promise.resolve({ ok: true, status: 204, text: () => Promise.resolve('') })
+      }
       else if (path === `${BASE}/CTR-COMMANDES/versions/v1` && method === 'GET') {
         body = { name: 'v1', format: 'openapi', file: 'f', text: 'openapi: 3.1.0\n', readable: null }
       } else if (path === `${BASE}/CTR-COMMANDES/documents/readme`) {
@@ -355,6 +364,56 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     setup({ capabilities: ['contrats:read'], at: '/contrats/domaines/ventes' })
     await screen.findByRole('link', { name: 'API Commandes' })
     expect(screen.queryByRole('button', { name: '+ Nouveau contrat' })).not.toBeInTheDocument()
+  })
+
+  it('menu « … » : afficher la dernière version ouvre la fiche sur elle (17/12/2026)', async () => {
+    const calls = setup({ at: '/contrats/domaines/ventes' })
+    await screen.findByRole('link', { name: 'API Commandes' })
+    await userEvent.click(within(card('API Commandes')).getByRole('button', { name: 'Actions sur «\u00a0API Commandes\u00a0»' }))
+    const menu = screen.getByRole('menu', { name: 'Actions sur «\u00a0API Commandes\u00a0»' })
+    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Afficher la dernière version',
+      'Supprimer le contrat',
+    ])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Afficher la dernière version' }))
+    expect(await screen.findByRole('region', { name: 'Version v2' })).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'GET' && c.path === `${BASE}/CTR-COMMANDES/versions/v2`)).toBe(true)
+  })
+
+  it('menu « … » : Échap ou un clic ailleurs le referment', async () => {
+    setup({ at: '/contrats/domaines/ventes' })
+    await screen.findByRole('link', { name: 'API Commandes' })
+    const button = within(card('API Commandes')).getByRole('button', { name: 'Actions sur «\u00a0API Commandes\u00a0»' })
+    await userEvent.click(button)
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    await userEvent.click(button)
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('menu « … » : supprimer après confirmation ; la vignette disparaît', async () => {
+    const calls = setup({ at: '/contrats/domaines/ventes' })
+    await screen.findByRole('link', { name: 'API Commandes' })
+    await userEvent.click(within(card('API Commandes')).getByRole('button', { name: 'Actions sur «\u00a0API Commandes\u00a0»' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Supprimer le contrat' }))
+    const confirm = screen.getByRole('group', { name: 'Actions sur «\u00a0API Commandes\u00a0»' })
+    expect(within(confirm).getByText(/Supprimer « API Commandes » et ses fichiers déposés/)).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Supprimer le contrat' }))
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'API Commandes' })).not.toBeInTheDocument())
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([`${BASE}/CTR-COMMANDES`])
+    // Les autres contrats du domaine restent.
+    expect(screen.getByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
+  })
+
+  it('menu « … » sans « Contrats : modifier » : pas de suppression ; pas de menu sans version', async () => {
+    setup({ capabilities: ['contrats:read'], at: '/contrats/domaines/ventes' })
+    await screen.findByRole('link', { name: 'API Commandes' })
+    await userEvent.click(within(card('API Commandes')).getByRole('button', { name: 'Actions sur «\u00a0API Commandes\u00a0»' }))
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Afficher la dernière version'])
+    expect(within(card('Service SOAP')).queryByRole('button', { name: /Actions sur/ })).not.toBeInTheDocument()
   })
 
   it('clé proposée', () => {

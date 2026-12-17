@@ -10215,11 +10215,50 @@ a.theme-row-label:hover {
 
 /* La dernière version sur la vignette d'un contrat (08/12/2026), poussée à droite. */
 .contrats-card-version {
+  /* En bloc, pas en `inline-flex` (celui de `.badge`) : sinon le texte n'est pas coupé par
+     des points de suspension et une version longue (« v1 (vue) ») sortait de la vignette. */
+  display: inline-block;
   margin-left: auto;
   max-width: 50%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Menu « … » d'une vignette de contrat (17/12/2026) : au-dessus du lien de couverture,
+   le menu s'ouvre sous le bouton, aligné à droite. */
+.contrats-card-actions {
+  position: relative;
+  z-index: 2;
+  margin-left: auto;
+}
+/* Ouvert : au-dessus des vignettes suivantes, que le menu peut recouvrir. */
+.contrats-card-actions.open {
+  z-index: 4;
+}
+.contrats-card-version + .contrats-card-actions {
+  margin-left: 0;
+}
+.contrats-card-menu-button {
+  padding: 0 8px;
+  line-height: 1.4;
+}
+.contrats-card-menu {
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 4px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: max-content;
+  /* Pas plus large que la plus étroite des vignettes (220 px) : il ne déborde pas à gauche. */
+  max-width: 200px;
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
 }
 
 /* Diagramme des versions (« chemin de fer », 08/12/2026) : les voies dessinées à gauche,

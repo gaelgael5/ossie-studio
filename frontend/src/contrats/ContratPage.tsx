@@ -25,7 +25,7 @@ import { WsdlReadableView } from './WsdlReadableView'
 import { lazyChunk } from '../lazyChunk'
 import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
-import { CONTRAT_DOCUMENT_PARAM, CONTRATS_PATH, contratDomainPath } from './paths'
+import { CONTRAT_DOCUMENT_PARAM, CONTRAT_VERSION_PARAM, CONTRATS_PATH, contratDomainPath } from './paths'
 import { PickRawContractDialog } from './PickRawContractDialog'
 import { ContractPaste } from './ContractPaste'
 import { ContractDropZone, type PickedFile } from './ContractDropZone'
@@ -74,9 +74,12 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
   const invalidate = useInvalidate()
   // Ouvert depuis un autre écran (Documentation, thème) : on y revient (ticket 0a5b6031).
   const origin = useOrigin()
-  const [shownVersion, setShownVersion] = useState<string | null>(null)
   // `?document=<clé>` ouvre ce document (« Employé dans » d'une définition, ticket c56a976a).
   const [searchParams] = useSearchParams()
+  // `?version=<référence>` ouvre cette version (« Afficher la dernière version » du menu
+  // d'une vignette, Gael, 17/12/2026) et l'amène à l'écran.
+  const openedVersion = searchParams.get(CONTRAT_VERSION_PARAM)
+  const [shownVersion, setShownVersion] = useState<string | null>(openedVersion)
   const [shownDocument, setShownDocument] = useState<string | null>(searchParams.get(CONTRAT_DOCUMENT_PARAM))
   // `url` : fichier récupéré après « Ouvrir » sur un contrat protégé (ticket 88b24cc4).
   const [depositing, setDepositing] = useState<{ name: string | null; file?: PickedFile; url?: string } | null>(null)
@@ -196,7 +199,7 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
           {data.format === 'fichiers' ? (
             // Contrat de fichiers (ticket c568a195) : le corps décrit des fichiers, écrits
             // dans Ossie ; ni dépôt, ni version marquée depuis raw, ni schéma d'opération.
-            <FilesSpecSections spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
+            <FilesSpecSections spaceId={spaceId} branchId={branchId} contract={data} editable={editable} initialVersion={openedVersion} />
           ) : (
             <>
               <VersionsSection
@@ -212,7 +215,13 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
                 onAddUrl={() => setAddingUrl(true)}
               />
               {shownVersion ? (
-                <VersionView spaceId={spaceId} branchId={branchId} contract={data} name={shownVersion} />
+                <VersionView
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  contract={data}
+                  name={shownVersion}
+                  reveal={shownVersion === openedVersion}
+                />
               ) : null}
               <SchemasSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
             </>
@@ -648,14 +657,23 @@ function VersionView({
   branchId,
   contract,
   name,
+  reveal = false,
 }: {
   spaceId: string
   branchId: string
   contract: ContratDetail
   name: string
+  /** Ouverte par l'adresse (`?version=`) : amenée à l'écran à son arrivée. */
+  reveal?: boolean
 }) {
   const { t } = useTranslation()
   const contractKey = contract.key
+  const box = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (reveal) box.current?.scrollIntoView?.({ block: 'start' })
+    // À l'arrivée seulement : changer de version ensuite ne fait pas défiler la page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   // Une opération qui a des schémas complémentaires l'indique, avec un lien (ticket 91d29a37).
   const schemaCount = (operation: string) => (contract.schemas ?? []).filter((s) => s.operation === operation).length
   const [tab, setTab] = useState<'readable' | 'swagger' | 'text'>('readable')
@@ -682,7 +700,7 @@ function VersionView({
       </button>
     ) : null
   return (
-    <section className="panel oas" aria-label={t('contratVersionView', { name })}>
+    <section ref={box} className="panel oas" aria-label={t('contratVersionView', { name })}>
       <div className="row">
         <p className="panel-label">{t('contratVersionView', { name })}</p>
         {data ? (
