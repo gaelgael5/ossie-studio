@@ -169,6 +169,91 @@ describe('SourcesPage — onglet « Nommage des contrats » (02db8d37)', () => {
   })
 })
 
+describe('SourcesPage — gabarit de clé (9b83d39f)', () => {
+  it('gabarit de clé facultatif : envoyé à l’aperçu, la colonne clé suit, enregistré', async () => {
+    const update = setup({ ...GIT, contract_naming: { template: '{source} {dossier:2} {titre}' } })
+    const preview = vi.spyOn(api, 'previewContractNaming').mockResolvedValue({
+      contracts: [
+        {
+          path: 'r.code.openapi.yaml',
+          exposure_path: 'src/Boutique.Web/Areas/Livres/Controllers/RecommandesApiController.cs',
+          title: 'RecommandesApiController',
+          origin: 'code',
+          name: 'BOUTIQUE LIVRES RECOMMANDES',
+          key: 'LIVRES-RECOMMANDES',
+          by_rule: true,
+          duplicate: false,
+        },
+      ],
+      duplicates: 0,
+    })
+    const dialog = await openNaming()
+    const key = within(dialog).getByLabelText('Gabarit de la clé (facultatif)')
+    // Vide : la clé est tirée du nom, rien n'est envoyé pour elle.
+    expect(key).toHaveValue('')
+    await waitFor(() =>
+      expect(preview).toHaveBeenLastCalledWith('s1', 'b1', 'boutique', {
+        label: 'Boutique',
+        contract_naming: { template: '{source} {dossier:2} {titre}' },
+      }),
+    )
+    await userEvent.type(key, '{{dossier:2}-{{titre}')
+    await waitFor(() =>
+      expect(preview).toHaveBeenLastCalledWith('s1', 'b1', 'boutique', {
+        label: 'Boutique',
+        contract_naming: { template: '{source} {dossier:2} {titre}', key_template: '{dossier:2}-{titre}' },
+      }),
+    )
+    const table = await within(dialog).findByRole('table', { name: 'Aperçu sur les contrats collectés' })
+    expect(within(table).getByText('BOUTIQUE LIVRES RECOMMANDES')).toBeInTheDocument()
+    expect(within(table).getByText('LIVRES-RECOMMANDES')).toBeInTheDocument()
+    expect(within(dialog).getByText(/contract_naming:/)).toHaveTextContent('key_template: {dossier:2}-{titre}')
+    expect(await saveSource(dialog, update)).toEqual({
+      template: '{source} {dossier:2} {titre}',
+      key_template: '{dossier:2}-{titre}',
+    })
+  })
+
+  it('préréglage avec gabarit de clé : montré en lecture, modifié, recopié au détachement', async () => {
+    const keyed: NamingPreset = { ...CONTROLEURS, key_template: '{dossier:2}-{titre}' }
+    presets = () => [keyed]
+    const update = setup({ ...GIT, contract_naming: { preset: 'controleurs' } })
+    vi.spyOn(api, 'previewContractNaming').mockResolvedValue(PREVIEW)
+    const save = vi.spyOn(api, 'saveNamingPreset').mockResolvedValue(keyed)
+    const dialog = await openNaming()
+    const key = await within(dialog).findByLabelText('Gabarit de la clé (facultatif)')
+    await waitFor(() => expect(key).toHaveValue('{dossier:2}-{titre}'))
+    expect(key).toHaveAttribute('readonly')
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Modifier le préréglage' }))
+    const edited = within(dialog).getByLabelText('Gabarit de la clé (facultatif)')
+    await userEvent.clear(edited)
+    await userEvent.type(edited, '{{titre}')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer le préréglage' }))
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        's1',
+        'b1',
+        'controleurs',
+        {
+          label: 'Contrôleurs',
+          template: '{titre}',
+          remove_words: ['ApiController', 'Controller'],
+          key_template: '{titre}',
+        },
+        false,
+      ),
+    )
+
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Détacher' }))
+    expect(await saveSource(dialog, update)).toEqual({
+      template: '{titre}',
+      remove_words: ['ApiController', 'Controller'],
+      key_template: '{dossier:2}-{titre}',
+    })
+  })
+})
+
 describe('SourcesPage — préréglages de nommage (369cfbd2)', () => {
   it('préréglage référencé : champs en lecture, sources annoncées, aperçu et référence enregistrée', async () => {
     presets = () => [CONTROLEURS]

@@ -175,11 +175,14 @@ async def build_manifest(
 def check_contract_naming(value: dict[str, Any] | None) -> None:
     """Refuse un gabarit de nommage dont une variable est inconnue ou mal écrite, en la
     nommant (ticket 02db8d37 : « refusée à l'enregistrement, message lisible »). La
-    validation du manifeste refuse aussi, mais sans dire quel morceau est en cause."""
-    template = value.get("template") if isinstance(value, dict) else None
-    problem = template_problem(template) if isinstance(template, str) else None
-    if problem is not None:
-        raise SourceError("contract_naming_template_invalid", 400, variable=problem)
+    validation du manifeste refuse aussi, mais sans dire quel morceau est en cause. Le
+    gabarit de clé (ticket 9b83d39f) est vérifié de même, sous le même motif : la personne
+    voit le morceau fautif, qui suffit à retrouver le champ."""
+    for field in ("template", "key_template"):
+        template = value.get(field) if isinstance(value, dict) else None
+        problem = template_problem(template) if isinstance(template, str) else None
+        if problem is not None:
+            raise SourceError("contract_naming_template_invalid", 400, variable=problem)
 
 
 async def check_git_parsers(conn: asyncpg.Connection, manifest: SourceManifest) -> None:

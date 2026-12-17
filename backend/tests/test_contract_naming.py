@@ -235,3 +235,54 @@ def test_manifeste_refuse_une_regle_invalide() -> None:
         "contract_naming_words_invalid"
     ]
     assert validate_naming("x") == ["contract_naming_invalid"]
+
+
+# --- Gabarit de clé (ticket 9b83d39f) ----------------------------------------------------
+
+_ORIGIN = "src/Boutique.Web/Areas/Livres/Controllers/RecommandesApiController.cs"
+
+
+def _keyed(key_template: str) -> Proposal:
+    rule = NamingRule("{source} {dossier:2} {titre}", ("ApiController", "Controller"), key_template)
+    return propose(rule, _item(title="RecommandesApiController", origin=_ORIGIN, label="Boutique"))
+
+
+def test_gabarit_de_cle_donne_la_cle_sans_toucher_au_nom() -> None:
+    got = _keyed("{dossier:2}-{titre}")
+    assert got == Proposal("BOUTIQUE LIVRES RECOMMANDES", "LIVRES-RECOMMANDES", by_rule=True)
+
+
+def test_gabarit_de_cle_vide_cle_tiree_du_nom() -> None:
+    assert _keyed("").key == "BOUTIQUE-LIVRES-RECOMMANDES"
+
+
+def test_gabarit_de_cle_qui_ne_laisse_rien_cle_tiree_du_nom() -> None:
+    # `{dossier:9}` est hors limites : le gabarit de clé ne donne rien.
+    rule = NamingRule("{titre}", ("Controller",), "{dossier:9}")
+    assert propose(rule, _item(title="AvisController")).key == "AVIS"
+
+
+def test_gabarit_de_cle_trop_long_coupe_avec_empreinte() -> None:
+    long = "Recommandes" * 8
+    got = propose(NamingRule("{titre}", (), "{titre} A"), _item(title=long))
+    other = propose(NamingRule("{titre}", (), "{titre} B"), _item(title=long))
+    assert len(got.key) == 64
+    assert got.key != other.key
+
+
+def test_gabarit_de_cle_inconnu_refuse() -> None:
+    assert validate_naming({"template": "{titre}", "key_template": "{inconnu}"}) == [
+        "contract_naming_template_invalid"
+    ]
+    assert validate_naming({"template": "{titre}", "key_template": 3}) == [
+        "contract_naming_invalid"
+    ]
+
+
+def test_manifeste_garde_le_gabarit_de_cle_seulement_rempli() -> None:
+    text = _MANIFEST + "contract_naming: {template: '{titre}', key_template: ' {fichier} '}\n"
+    manifest = parse_manifest(text)
+    assert manifest.contract_naming == {"template": "{titre}", "key_template": "{fichier}"}
+    assert parse_manifest(dump_manifest(manifest)) == manifest
+    blank = parse_manifest(_MANIFEST + "contract_naming: {template: '{titre}', key_template: ''}\n")
+    assert blank.contract_naming == {"template": "{titre}"}

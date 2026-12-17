@@ -60,13 +60,14 @@ _ABSENT = object()
 
 # Ticket 02db8d37 : « l'outil d'écriture d'une source accepte la règle ».
 _NAMING_HELP = (
-    "Optional naming rule of exposed contracts: {template, remove_words}. The template mixes "
-    "fixed text and variables {titre} (contract title or class name), {fichier} (collected "
-    "file name), {dossier:n} (n-th folder from the end of the origin path, 1 = the folder "
-    "holding the file), {source} (source label); remove_words are whole words dropped from "
-    "the variables, case ignored. Or {preset: <slug>} alone: use a naming preset of the "
-    "space (list_contract_naming_presets), which then names the contracts of every source "
-    "that uses it."
+    "Optional naming rule of exposed contracts: {template, remove_words, key_template}. The "
+    "template mixes fixed text and variables {titre} (contract title or class name), "
+    "{fichier} (collected file name), {dossier:n} (n-th folder from the end of the origin "
+    "path, 1 = the folder holding the file), {source} (source label); remove_words are whole "
+    "words dropped from the variables, case ignored; key_template (optional, same variables "
+    "and removed words) gives the contract key, otherwise taken from the name. Or "
+    "{preset: <slug>} alone: use a naming preset of the space (list_contract_naming_presets), "
+    "which then names the contracts of every source that uses it."
 )
 
 # Ticket 83d5fc46 : « l'outil qui écrit une source accepte le propriétaire ».

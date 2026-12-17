@@ -19,6 +19,7 @@ Format :
     label: Contrôleurs
     template: "{titre}"
     remove_words: [ApiController, Controller]
+    key_template: "{dossier:2}-{titre}"   # facultatif (ticket 9b83d39f)
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ PRESET_SUFFIX = ".naming.yaml"
 # Le fait de l'index qui garde le texte d'un préréglage : l'aperçu et l'exposition lisent
 # les préréglages dans l'index, comme les manifestes (`contract_catalog`).
 PRESET_TEXT_FACT = "naming_preset"
-_KEYS = {"label", "template", "remove_words"}
+_KEYS = {"label", "template", "remove_words", "key_template"}
 
 
 @dataclass(frozen=True)
@@ -87,7 +88,7 @@ def parse_preset(slug: str, data: Any) -> tuple[NamingPreset | None, list[str]]:
     label = data.get("label", "")
     if not isinstance(label, str):
         errors.append("contract_naming_preset_label_invalid")
-    rule_part = {k: data[k] for k in ("template", "remove_words") if k in data}
+    rule_part = {k: data[k] for k in ("template", "remove_words", "key_template") if k in data}
     errors += validate_naming(rule_part)
     template = str(data.get("template") or "").strip()
     if not template and "contract_naming_invalid" not in errors:
@@ -95,7 +96,9 @@ def parse_preset(slug: str, data: Any) -> tuple[NamingPreset | None, list[str]]:
     if errors:
         return None, errors
     words = tuple(w.strip() for w in data.get("remove_words") or [] if w.strip())
-    return NamingPreset(slug, str(label).strip() or slug, NamingRule(template, words)), []
+    key_template = str(data.get("key_template") or "").strip()
+    rule = NamingRule(template, words, key_template)
+    return NamingPreset(slug, str(label).strip() or slug, rule), []
 
 
 def preset_document(preset: NamingPreset) -> dict[str, Any]:

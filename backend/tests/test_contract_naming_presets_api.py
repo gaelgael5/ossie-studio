@@ -216,6 +216,25 @@ async def test_reference_inconnue_refusee_absent_signale(app: FastAPI, space: Ap
     assert kept.json()["contract_naming"] == {"preset": "disparu"}
 
 
+async def test_prereglage_avec_gabarit_de_cle(space: ApiSpace) -> None:
+    """Ticket 9b83d39f : le gabarit de clé d'un préréglage s'applique aux sources qui le
+    référencent ; une variable inconnue y est refusée en la nommant."""
+    url = _presets_url(space, "par-dossier")
+    keyed = {**_PRESET, "key_template": "{dossier:2}-{titre}"}
+    created = await space.client.put(url, params={"create": "true"}, json=keyed)
+    assert created.status_code == 200, created.text
+    assert created.json()["key_template"] == "{dossier:2}-{titre}"
+    assert (await _set_naming(space, "boutique", {"preset": "par-dossier"})).status_code == 200
+    body = await _preview(space, "boutique", {"preset": "par-dossier"})
+    assert [(r["name"], r["key"]) for r in body["contracts"]] == [
+        ("CARTS", "SRC-CARTS"),
+        ("ORDERS", "SRC-ORDERS"),
+    ]
+    refused = await space.client.put(url, json={**_PRESET, "key_template": "{inconnu}"})
+    assert refused.status_code == 400
+    assert refused.json()["error_args"] == {"variable": "{inconnu}"}
+
+
 async def test_prereglage_invalide(space: ApiSpace) -> None:
     unknown = await space.client.put(
         _presets_url(space, "x"), params={"create": "true"}, json={"template": "{inconnu}"}

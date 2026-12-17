@@ -701,6 +701,8 @@ export interface SourceItem {
 export interface ContractNaming {
   template: string
   remove_words?: string[]
+  /** Gabarit de la clé (ticket 9b83d39f) ; absent : la clé est tirée du nom. */
+  key_template?: string
 }
 
 /** Référence d'un préréglage de nommage, exclusive d'une règle propre (ticket 369cfbd2). */
@@ -718,6 +720,7 @@ export interface NamingPreset {
   label: string
   template: string
   remove_words?: string[]
+  key_template?: string
   /** Motifs d'un fichier illisible (le préréglage ne nomme alors rien). */
   errors: string[]
   /** Les sources qui le référencent. */
@@ -728,6 +731,7 @@ export interface NamingPresetInput {
   label: string
   template: string
   remove_words: string[]
+  key_template?: string
 }
 
 /** Aperçu de la règle sur les contrats déjà collectés de la source. */

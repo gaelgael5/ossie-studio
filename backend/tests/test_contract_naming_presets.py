@@ -23,6 +23,7 @@ from ossie_studio.sources.naming_presets import (
     delete_preset,
     file_facts,
     parse_preset,
+    preset_document,
     preset_slug_of,
     preset_users,
     presets_in_index,
@@ -96,6 +97,19 @@ def test_parse_prereglage() -> None:
     # Sans libellé : le slug.
     assert parse_preset("ctrl", {"template": "{titre}"})[0] == NamingPreset(
         "ctrl", "ctrl", NamingRule("{titre}")
+    )
+    # Gabarit de clé facultatif (ticket 9b83d39f), gardé dans le fichier seulement rempli.
+    keyed = parse_preset("ctrl", {"template": "{titre}", "key_template": " {dossier:2} "})[0]
+    assert keyed is not None
+    assert keyed.rule == NamingRule("{titre}", (), "{dossier:2}")
+    assert preset_document(keyed) == {
+        "label": "ctrl",
+        "template": "{titre}",
+        "key_template": "{dossier:2}",
+    }
+    assert parse_preset("x", {"template": "{titre}", "key_template": "{inconnu}"}) == (
+        None,
+        ["contract_naming_template_invalid"],
     )
     assert parse_preset("x", {"template": ""}) == (None, ["contract_naming_template_missing"])
     assert parse_preset("x", {"template": "{inconnu}", "autre": 1}) == (
