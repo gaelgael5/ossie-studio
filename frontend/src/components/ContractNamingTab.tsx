@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
-import type { ContractNaming, ContractNamingSection, NamingPreset } from '../apiClient'
+import type { ContractNaming, ContractNamingSection, NamingPreset, NamingPresetInput } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from './BusyButton'
 import { ErrorList } from './ErrorList'
@@ -17,6 +17,9 @@ import { LabelSlugFields, useLabelSlug } from './LabelSlugFields'
 // pré-reglage ». La source RÉFÉRENCE le préréglage (décision de Gael) : le modifier change le
 // nommage de toutes les sources qui l'utilisent, d'où l'annonce du nombre de sources avant
 // d'écrire ; « Détacher » recopie ses valeurs en règle propre.
+//
+// Gabarit de clé (ticket 9b83d39f) : facultatif, mêmes variables et mêmes mots à retirer que
+// le gabarit du nom ; vide, la clé reste tirée du nom (Gael, 17/12/2026 : « ok fait le »).
 
 /** Attente après la dernière frappe avant de recalculer l'aperçu. */
 const PREVIEW_DELAY = 300
@@ -31,6 +34,8 @@ export interface NamingDraft {
   template: string
   /** Mots à retirer, tels que tapés (séparés par des virgules). */
   words: string
+  /** Gabarit de la clé ; vide : la clé est tirée du nom. */
+  keyTemplate: string
   /** Slug du préréglage choisi (mode `preset`). */
   preset: string
 }
@@ -43,14 +48,41 @@ function wordsOf(text: string): string[] {
 }
 
 export function namingDraftOf(section: ContractNamingSection | null | undefined): NamingDraft {
-  if (section && 'preset' in section) return { mode: 'preset', template: '', words: '', preset: section.preset }
-  if (!section) return { mode: 'none', template: '', words: '', preset: '' }
-  return { mode: 'own', template: section.template ?? '', words: (section.remove_words ?? []).join(', '), preset: '' }
+  const empty = { template: '', words: '', keyTemplate: '' }
+  if (section && 'preset' in section) return { mode: 'preset', ...empty, preset: section.preset }
+  if (!section) return { mode: 'none', ...empty, preset: '' }
+  return { mode: 'own', ...fieldsOf(section), preset: '' }
 }
 
-function ruleOf(template: string, words: string): ContractNaming {
+interface RuleText {
+  template: string
+  words: string
+  keyTemplate: string
+}
+
+/** Les champs saisis d'une règle (règle propre ou préréglage). */
+function fieldsOf(rule: ContractNaming): RuleText {
+  return {
+    template: rule.template ?? '',
+    words: (rule.remove_words ?? []).join(', '),
+    keyTemplate: rule.key_template ?? '',
+  }
+}
+
+/** La règle à envoyer : le gabarit de clé n'y est que rempli, comme dans le manifeste. */
+function ruleOf({ template, words, keyTemplate }: RuleText): ContractNaming {
   const list = wordsOf(words)
-  return { template: template.trim(), ...(list.length > 0 ? { remove_words: list } : {}) }
+  const key = keyTemplate.trim()
+  return {
+    template: template.trim(),
+    ...(list.length > 0 ? { remove_words: list } : {}),
+    ...(key ? { key_template: key } : {}),
+  }
+}
+
+function presetInput(label: string, fields: RuleText): NamingPresetInput {
+  const { template, remove_words = [], key_template } = ruleOf(fields)
+  return { label: label.trim(), template, remove_words, ...(key_template ? { key_template } : {}) }
 }
 
 /** La section à enregistrer : la référence du préréglage, la règle propre, ou un gabarit
@@ -58,7 +90,7 @@ function ruleOf(template: string, words: string): ContractNaming {
 export function namingOf(draft: NamingDraft): ContractNamingSection {
   if (draft.mode === 'preset') return { preset: draft.preset }
   if (draft.mode === 'none') return { template: '' }
-  return ruleOf(draft.template, draft.words)
+  return ruleOf(draft)
 }
 
 /** La section telle que le manifeste la montrera ; null : la section est omise. */
@@ -76,19 +108,23 @@ function useDebounced<T>(value: T, delay: number): T {
   return current
 }
 
-/** Gabarit et mots à retirer : saisis (règle propre, modification d'un préréglage) ou en
+/** Gabarits et mots à retirer : saisis (règle propre, modification d'un préréglage) ou en
  *  lecture (préréglage choisi). */
 function RuleFields({
   idPrefix,
   template,
+  keyTemplate,
   words,
   onTemplate,
+  onKeyTemplate,
   onWords,
 }: {
   idPrefix: string
   template: string
+  keyTemplate: string
   words: string
   onTemplate?: (value: string) => void
+  onKeyTemplate?: (value: string) => void
   onWords?: (value: string) => void
 }) {
   const { t } = useTranslation()
@@ -108,6 +144,20 @@ function RuleFields({
           onChange={(e) => onTemplate?.(e.target.value)}
         />
         {readOnly ? null : <span className="field-hint">{t('namingTemplateHint')}</span>}
+      </div>
+      <div className="field">
+        <label className="field-label" htmlFor={`${idPrefix}-key-template`}>
+          {t('namingKeyTemplate')}
+        </label>
+        <input
+          id={`${idPrefix}-key-template`}
+          className={readOnly ? 'input mono input-locked' : 'input mono'}
+          value={keyTemplate}
+          readOnly={readOnly}
+          placeholder={readOnly ? t('namingKeyTemplateFromName') : t('namingKeyTemplatePlaceholder')}
+          onChange={(e) => onKeyTemplate?.(e.target.value)}
+        />
+        {readOnly ? null : <span className="field-hint">{t('namingKeyTemplateHint')}</span>}
       </div>
       <div className="field">
         <label className="field-label" htmlFor={`${idPrefix}-words`}>
@@ -160,7 +210,7 @@ export function ContractNamingTab({
   const missing = draft.mode === 'preset' && presetsQuery.isSuccess && current === undefined
 
   const [panel, setPanel] = useState<Panel>(null)
-  const [edited, setEdited] = useState({ label: '', template: '', words: '' })
+  const [edited, setEdited] = useState({ label: '', template: '', words: '', keyTemplate: '' })
   const created = useLabelSlug()
 
   // Pendant la modification d'un préréglage, l'aperçu montre les valeurs en cours de saisie :
@@ -168,7 +218,7 @@ export function ContractNamingTab({
   const asked = useDebounced(
     JSON.stringify({
       label,
-      contract_naming: panel === 'edit' ? ruleOf(edited.template, edited.words) : namingOf(draft),
+      contract_naming: panel === 'edit' ? ruleOf(edited) : namingOf(draft),
     }),
     PREVIEW_DELAY,
   )
@@ -186,13 +236,7 @@ export function ContractNamingTab({
   const refreshPresets = () => queryClient.invalidateQueries({ queryKey: presetsKey })
   const createPreset = useMutation({
     mutationFn: () =>
-      api.saveNamingPreset(
-        spaceId,
-        branchId,
-        created.finalSlug,
-        { label: created.label.trim(), template: draft.template.trim(), remove_words: wordsOf(draft.words) },
-        true,
-      ),
+      api.saveNamingPreset(spaceId, branchId, created.finalSlug, presetInput(created.label, draft), true),
     onSuccess: async (saved) => {
       await refreshPresets()
       // Critère du ticket : la source passe au préréglage qu'elle vient de créer.
@@ -203,13 +247,7 @@ export function ContractNamingTab({
   })
   const savePreset = useMutation({
     mutationFn: () =>
-      api.saveNamingPreset(
-        spaceId,
-        branchId,
-        draft.preset,
-        { label: edited.label.trim(), template: edited.template.trim(), remove_words: wordsOf(edited.words) },
-        false,
-      ),
+      api.saveNamingPreset(spaceId, branchId, draft.preset, presetInput(edited.label, edited), false),
     onSuccess: async () => {
       await refreshPresets()
       setPanel(null)
@@ -272,8 +310,10 @@ export function ContractNamingTab({
           <RuleFields
             idPrefix="n"
             template={draft.template}
+            keyTemplate={draft.keyTemplate}
             words={draft.words}
             onTemplate={(template) => onChange({ ...draft, template })}
+            onKeyTemplate={(keyTemplate) => onChange({ ...draft, keyTemplate })}
             onWords={(words) => onChange({ ...draft, words })}
           />
           {panel === 'create' ? (
@@ -341,8 +381,10 @@ export function ContractNamingTab({
             <RuleFields
               idPrefix="ne"
               template={edited.template}
+              keyTemplate={edited.keyTemplate}
               words={edited.words}
               onTemplate={(template) => setEdited({ ...edited, template })}
+              onKeyTemplate={(keyTemplate) => setEdited({ ...edited, keyTemplate })}
               onWords={(words) => setEdited({ ...edited, words })}
             />
             <div className="row">
@@ -363,7 +405,7 @@ export function ContractNamingTab({
           </div>
         ) : (
           <>
-            <RuleFields idPrefix="n" template={current.template} words={(current.remove_words ?? []).join(', ')} />
+            <RuleFields idPrefix="n" {...fieldsOf(current)} />
             <span className="field-hint">
               {usedBy.length > 0
                 ? t('namingPresetUsedBy', { count: usedBy.length, sources: usedBy.join(', ') })
@@ -393,11 +435,7 @@ export function ContractNamingTab({
                   type="button"
                   className="btn"
                   onClick={() => {
-                    setEdited({
-                      label: current.label,
-                      template: current.template,
-                      words: (current.remove_words ?? []).join(', '),
-                    })
+                    setEdited({ label: current.label, ...fieldsOf(current) })
                     open('edit')
                   }}
                 >
@@ -407,12 +445,7 @@ export function ContractNamingTab({
                   type="button"
                   className="btn"
                   onClick={() =>
-                    onChange({
-                      mode: 'own',
-                      template: current.template,
-                      words: (current.remove_words ?? []).join(', '),
-                      preset: '',
-                    })
+                    onChange({ mode: 'own', ...fieldsOf(current), preset: '' })
                   }
                 >
                   {t('namingPresetDetach')}

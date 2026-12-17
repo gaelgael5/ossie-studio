@@ -496,7 +496,8 @@ CATALOG: tuple[Primitive, ...] = (
         access="read",
         capability="sources:read",
         description=(
-            "Contract naming presets of the space: slug, label, template, remove_words, and "
+            "Contract naming presets of the space: slug, label, template, remove_words, "
+            "key_template (optional: gives the contract key, otherwise taken from the name), and "
             "the sources that use each one (used_by). A source uses a preset with "
             "contract_naming: {preset: <slug>} in declare_source or update_source; changing "
             "a preset renames the contracts of every source that uses it."

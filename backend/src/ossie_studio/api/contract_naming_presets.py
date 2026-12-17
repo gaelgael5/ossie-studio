@@ -48,11 +48,13 @@ class PresetBody(BaseModel):
     label: str = ""
     template: str = ""
     remove_words: list[str] = []
+    # Facultatif (ticket 9b83d39f) : vide, la clé est tirée du nom.
+    key_template: str = ""
 
 
 def _parse_body(slug: str, body: PresetBody) -> NamingPreset:
     # Le refus qui nomme la variable fautive, comme pour la règle d'une source.
-    actions.check_contract_naming({"template": body.template})
+    actions.check_contract_naming({"template": body.template, "key_template": body.key_template})
     preset, errors = parse_preset(slug, body.model_dump())
     if preset is None:
         raise ApiError("contract_naming_preset_invalid", status_code=400, fields=errors)

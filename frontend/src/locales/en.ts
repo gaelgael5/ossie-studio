@@ -8376,6 +8376,11 @@ export const en = {
     namingTemplatePlaceholder: 'SHOP {titre}',
     namingTemplateHint:
       'Fixed text and variables: {titre} (contract title, class name for a contract rebuilt from code), {fichier} (collected file name), {dossier:n} (n-th folder from the end of the origin path; {dossier:1} is the folder holding the file), {source} (source label). Empty: no rule, the proposed names stay as they are today.',
+    namingKeyTemplate: 'Key template (optional)',
+    namingKeyTemplatePlaceholder: '{dossier:2}-{titre}',
+    namingKeyTemplateFromName: 'Empty: the key is taken from the name',
+    namingKeyTemplateHint:
+      'Same variables as the name template, same words removed; the key is its result in capitals, words joined by hyphens, 64 characters at most (beyond, the start followed by a fingerprint). Empty: the key is taken from the name.',
     namingWords: 'Words to remove',
     namingWordsPlaceholder: 'ApiController, Controller, Web',
     namingWordsHint:

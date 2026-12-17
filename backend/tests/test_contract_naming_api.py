@@ -101,6 +101,19 @@ async def test_apercu_refuse_une_variable_inconnue(space: ApiSpace) -> None:
     }
 
 
+async def test_apercu_gabarit_de_cle(space: ApiSpace) -> None:
+    """Ticket 9b83d39f : la colonne clé suit le gabarit de clé, le nom ne change pas ; les
+    doublons de clé restent signalés ; une variable inconnue du gabarit de clé est refusée."""
+    rule = {"template": "{source} {titre}", "remove_words": ["py"], "key_template": "{dossier:1}"}
+    body = (await _preview(space, "boutique", rule, label="Boutique")).json()
+    rows = [(r["name"], r["key"], r["duplicate"]) for r in body["contracts"]]
+    assert rows == [("BOUTIQUE CARTS", "SHOP", True), ("BOUTIQUE ORDERS", "SHOP", True)]
+    assert body["duplicates"] == 1
+    refused = await _preview(space, "boutique", {"template": "{titre}", "key_template": "{cle}"})
+    assert refused.status_code == 400
+    assert refused.json()["error_args"] == {"variable": "{cle}"}
+
+
 async def test_apercu_source_pas_encore_collectee(space: ApiSpace) -> None:
     for slug in ("neuve", "Slug Invalide"):
         body = (await _preview(space, slug, {"template": "{titre}"})).json()
@@ -120,6 +133,15 @@ async def test_regle_declaree_gardee_puis_retiree(space: ApiSpace) -> None:
     )
     assert declared.status_code == 201, declared.text
     assert declared.json()["contract_naming"] == rule
+    refused_key = await space.client.put(
+        f"{space.base}/sources/catalogue",
+        json={
+            **{k: GIT_SOURCE[k] for k in ("label", "connection", "parameters")},
+            "contract_naming": {**rule, "key_template": "{inconnu}"},
+        },
+    )
+    assert refused_key.status_code == 400
+    assert refused_key.json()["error_args"] == {"variable": "{inconnu}"}
 
     url = f"{space.base}/sources/catalogue"
     update = {k: GIT_SOURCE[k] for k in ("label", "connection", "parameters")}

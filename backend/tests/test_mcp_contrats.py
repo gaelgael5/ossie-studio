@@ -24,7 +24,7 @@ from ossie_studio.mcp_surface import write_guide
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.catalog import CATALOG
 from ossie_studio.sources.collect_core import checksum
-from tests.mcp_helpers import call_tool
+from tests.mcp_helpers import call_tool, person_agent
 from tests.raw_helpers import source_manifest, store_source_raw
 from tests.space_fixture import ApiSpace, draft_write, forge_edit, make_api_space
 from tests.test_contracts_graphql_wsdl import _SDL, _WSDL11
@@ -433,3 +433,96 @@ async def test_proprietaire_pose_par_l_agent_suit_la_regle_de_l_ecran(
         view="draft",
     )  # fmt: skip
     assert not error and read["content"]["proprietaire"] == "application/APP-01"
+
+
+async def test_sans_lire_la_cartographie_l_agent_ne_choisit_pas_le_proprietaire(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket 518727da porté au MCP (Gael, 17/12/2026) : pour une personne sans
+    `cartographie:read`, write_documents et patch_document refusent tout nouveau propriétaire
+    par `forbidden`, que l'objet existe ou non, mal formé compris ; retirer ou garder celui en
+    place restent permis. Qui lit la cartographie garde les réponses d'avant."""
+    forge_edit(
+        space,
+        {
+            "cartographie/types/application.schema.yaml": (
+                "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
+                "x-source-owner: true\n"
+            ),
+            "cartographie/objets/application/app-01.yaml": (
+                "cle: APP-01\ntype: application\nnom: Librairie en ligne\n"
+            ),
+            # Publié avec un propriétaire dont l'objet a disparu depuis.
+            "contrats/ventes.ctr-liv.contrat.yaml": (
+                "cle: CTR-LIV\nnom: API CTR-LIV\nformat: openapi\n"
+                "proprietaire: application/APP-77\n"
+            ),
+        },
+    )
+    blind = "agent-sans-cartographie"
+    await person_agent(
+        app, blind, "ana@example.org",
+        ["spaces:read", "contrats:read", "contrats:write"],
+        ["read_document", "write_documents", "patch_document"],
+    )  # fmt: skip
+
+    async def as_blind(tool: str, **args: Any) -> tuple[bool, Any]:
+        result = await call_tool(app, blind, tool, {"space": space.space_id, **args})
+        if result.is_error:
+            return True, json.loads(result.content[0].text)
+        return False, result.structured_content
+
+    async def current() -> str:
+        error, read = await as_blind(
+            "read_document", document_type="contrat", identity={"key": "CTR-LIV"}, view="draft"
+        )
+        assert not error, read
+        return str(read["version"])
+
+    def codes(body: Any) -> list[str]:
+        assert "errors" in body, body
+        return [e["code"] for e in body["errors"]]
+
+    for owner in ("application/APP-01", "application/APP-99", "APP-01"):
+        # Création : rien n'est en place.
+        error, body = await as_blind(
+            "write_documents",
+            message="Contrats",
+            documents=[_contrat("CTR-NEUF", proprietaire=owner)],
+        )
+        assert error and codes(body) == ["forbidden"], (owner, body)
+        # Remplacement et modification d'un contrat existant.
+        replaced = {**_contrat("CTR-LIV", proprietaire=owner), "version": await current()}
+        error, body = await as_blind("write_documents", message="Contrats", documents=[replaced])
+        assert error and codes(body) == ["forbidden"], (owner, body)
+        error, body = await as_blind(
+            "patch_document", document_type="contrat", identity={"key": "CTR-LIV"},
+            version=await current(),
+            operations=[{"op": "set", "path": "$.proprietaire", "value": owner}],
+        )  # fmt: skip
+        assert error and codes(body) == ["forbidden"], (owner, body)
+        # Même message, sans citer l'objet demandé.
+        assert owner not in json.dumps(body), body
+
+    # Garder celui en place (objet disparu compris) en changeant autre chose, puis le retirer.
+    error, body = await as_blind(
+        "patch_document", document_type="contrat", identity={"key": "CTR-LIV"},
+        version=await current(),
+        operations=[{"op": "set", "path": "$.nom", "value": "API des livres"}],
+    )  # fmt: skip
+    assert not error, body
+    error, body = await as_blind(
+        "patch_document", document_type="contrat", identity={"key": "CTR-LIV"},
+        version=await current(), operations=[{"op": "remove", "path": "$.proprietaire"}],
+    )  # fmt: skip
+    assert not error, body
+
+    # Avec la lecture de la cartographie (agent de l'administrateur) : réponses d'avant.
+    error, body = await _write(
+        app, space, [_contrat("CTR-NEUF", proprietaire="application/APP-99")]
+    )
+    assert error and body["errors"][0]["code"] == "contract_owner_unknown", body
+    error, body = await _write(
+        app, space, [_contrat("CTR-NEUF", proprietaire="application/APP-01")]
+    )
+    assert not error, body

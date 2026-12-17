@@ -110,7 +110,8 @@ class SourceBody(BaseModel):
     type: str = ""
     connection: str = ""  # identifiant de la connexion (forge ou base)
     parameters: dict[str, Any] = {}
-    # Règle de nommage des contrats (ticket 02db8d37) : `template`, `remove_words`.
+    # Règle de nommage des contrats (ticket 02db8d37) : `template`, `remove_words`, et
+    # `key_template` facultatif (ticket 9b83d39f).
     contract_naming: dict[str, Any] | None = None
     # Propriétaire (ticket 83d5fc46) : « type/CLÉ » d'un objet de la cartographie ; vide : aucun.
     owner: str = ""

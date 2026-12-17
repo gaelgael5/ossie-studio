@@ -185,6 +185,16 @@ async def test_regle_de_nommage_des_contrats_par_l_agent(app: FastAPI, space: Ap
     )
     assert refused["error"] == "contract_naming_template_invalid"
     assert "{titre" in json.dumps(refused)
+    # Gabarit de clé facultatif (ticket 9b83d39f) : accepté, et vérifié comme le gabarit.
+    keyed = {**rule, "key_template": "{dossier:1}-{titre}"}
+    changed = await _ok(app, AGENT, "update_source", {**update, "contract_naming": keyed})
+    assert changed["source"]["contract_naming"] == keyed
+    bad_key = {**rule, "key_template": "{cle}"}
+    refused_key = await _refusal(
+        app, AGENT, "update_source", {**update, "contract_naming": bad_key}
+    )
+    assert refused_key["error"] == "contract_naming_template_invalid"
+    assert "{cle}" in json.dumps(refused_key)
 
 
 async def test_prereglage_de_nommage_par_l_agent(app: FastAPI, space: ApiSpace) -> None:

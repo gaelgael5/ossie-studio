@@ -74,7 +74,11 @@ from ossie_studio.contrats.indexed import (
     files_text,
     is_manifest,
 )
-from ossie_studio.contrats.owner import resolve_owner
+from ossie_studio.contrats.owner import (
+    reads_cartographie_in_scope,
+    resolve_owner,
+    resolve_owner_unread,
+)
 from ossie_studio.contrats.raw import RawContracts, scoped_raw, split_raw_path
 from ossie_studio.contrats.schema_model import is_valid_schema_key
 from ossie_studio.contrats.url_fetch import masked_url
@@ -288,6 +292,12 @@ _MESSAGES = {
     ),
     "contract_owner_unknown": (
         "Aucun objet « {d} » dans la cartographie : choisir un objet existant."
+    ),
+    # Seul `resolve_owner_unread` lève ce code dans l'espace Contrats : le message le dit
+    # sans citer l'objet demandé, dont l'existence n'est pas à confirmer.
+    "forbidden": (
+        "Sans la lecture de la cartographie (cartographie:read), le propriétaire ne peut "
+        "qu'être retiré ou gardé tel qu'il est en place."
     ),
     "contract_owner_type_not_allowed": (
         "« {d} » n'est pas d'un type associable aux sources : le propriétaire d'un contrat est "
@@ -513,11 +523,16 @@ def _check_new_owner(root: Path, contract: Contract, before: Contract | None) ->
     """Un propriétaire nouveau suit la règle de l'écran (ticket de0043eb, critère 5) : un objet
     existant d'un type associable aux sources, mêmes codes d'erreur. Celui déjà en place, relu
     puis réécrit tel quel, n'est pas revérifié : il est signalé par la page du contrat, jamais
-    effacé ni refusé (un agent qui modifie autre chose ne doit pas buter dessus)."""
-    if not contract.owner or contract.owner == (before.owner if before is not None else ""):
-        return
+    effacé ni refusé (un agent qui modifie autre chose ne doit pas buter dessus). Sans
+    `cartographie:read` de la personne, comme à l'écran (ticket 518727da) : seulement retirer
+    ou garder ; tout autre choix est `forbidden` avant forme et existence, sans quoi
+    `contract_owner_unknown` dirait quels objets existent."""
+    current = before.owner if before is not None else ""
     try:
-        resolve_owner(read_cartographie(root), contract.owner)
+        if not reads_cartographie_in_scope():
+            resolve_owner_unread(current, contract.owner)
+        elif contract.owner and contract.owner != current:
+            resolve_owner(read_cartographie(root), contract.owner)
     except ContractError as exc:
         raise _refusal(exc, "$.proprietaire") from None
 

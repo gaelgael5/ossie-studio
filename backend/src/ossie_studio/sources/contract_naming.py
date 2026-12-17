@@ -42,7 +42,7 @@ VAR_FILE = "fichier"
 VAR_SOURCE = "source"
 VAR_FOLDER = "dossier"
 _FOLDER = re.compile(r"dossier:([1-9][0-9]{0,2})")
-_RULE_KEYS = {"template", "remove_words"}
+_RULE_KEYS = {"template", "remove_words", "key_template"}
 # La référence d'un préréglage (ticket 369cfbd2), exclusive d'une règle propre : une
 # section qui porterait les deux laisserait deviner laquelle compte.
 PRESET_KEY = "preset"
@@ -73,15 +73,22 @@ _WORD_CHUNK = re.compile(r"[^\W_]+")
 
 @dataclass(frozen=True)
 class NamingRule:
-    """La règle de nommage d'une source : gabarit et mots à retirer."""
+    """La règle de nommage d'une source : gabarit, mots à retirer et gabarit de clé.
+
+    `key_template` (ticket 9b83d39f) : facultatif ; vide, la clé est tirée du nom comme
+    avant (Gael, 17/12/2026 : une seule règle par défaut, la clé suit le nom). Rempli, il
+    donne une clé plus courte ou plus stable que le nom, sans toucher au libellé."""
 
     template: str
     remove_words: tuple[str, ...] = ()
+    key_template: str = ""
 
     def to_mapping(self) -> dict[str, Any]:
         mapping: dict[str, Any] = {"template": self.template}
         if self.remove_words:
             mapping["remove_words"] = list(self.remove_words)
+        if self.key_template:  # absente quand vide : les manifestes d'avant ne changent pas
+            mapping["key_template"] = self.key_template
         return mapping
 
 
@@ -149,9 +156,10 @@ def validate_naming(value: Any) -> list[str]:
         return errors
     template = value.get("template", "")
     words = value.get("remove_words", [])
-    if not isinstance(template, str):
+    key_template = value.get("key_template", "")
+    if not isinstance(template, str) or not isinstance(key_template, str):
         errors.append("contract_naming_invalid")
-    elif template_problem(template) is not None:
+    elif template_problem(template) is not None or template_problem(key_template) is not None:
         errors.append("contract_naming_template_invalid")
     if not isinstance(words, list) or any(not isinstance(w, str) for w in words):
         errors.append("contract_naming_words_invalid")
@@ -167,7 +175,8 @@ def rule_from_mapping(value: Any) -> NamingRule | None:
     if not template:
         return None
     words = (str(w).strip() for w in value.get("remove_words") or [])
-    return NamingRule(template, tuple(w for w in words if w))
+    key_template = str(value.get("key_template") or "").strip()
+    return NamingRule(template, tuple(w for w in words if w), key_template)
 
 
 def preset_of(value: Any) -> str | None:
@@ -308,18 +317,36 @@ def _variable(item: NamingInput, token: str) -> str:
     return _folder_variable(item, int(folder.group(1)))
 
 
-def computed_name(rule: NamingRule, item: NamingInput) -> str:
-    """Le nom que donne la règle, en majuscules comme les noms proposés jusque-là ; vide
-    si rien ne reste. Les mots ne sont retirés que des valeurs des variables : le texte
-    fixe du gabarit (un préfixe comme `BOUTIQUE`) est écrit exprès, il reste tel quel."""
+def _rendered(template: str, removed: tuple[str, ...], item: NamingInput) -> str:
+    """Un gabarit rendu : variables remplacées, mots retirés de leurs valeurs, en
+    majuscules ; vide si rien ne reste. Les mots ne sont retirés que des valeurs des
+    variables : le texte fixe du gabarit (un préfixe comme `BOUTIQUE`) est écrit exprès,
+    il reste tel quel."""
     words: list[str] = []
     pos = 0
-    for match in re.finditer(r"\{([^{}]*)\}", rule.template):
-        words += split_words(rule.template[pos : match.start()])
-        words += _without(split_words(_variable(item, match.group(1))), rule.remove_words)
+    for match in re.finditer(r"\{([^{}]*)\}", template):
+        words += split_words(template[pos : match.start()])
+        words += _without(split_words(_variable(item, match.group(1))), removed)
         pos = match.end()
-    words += split_words(rule.template[pos:])
+    words += split_words(template[pos:])
     return " ".join(words).upper()
+
+
+def computed_name(rule: NamingRule, item: NamingInput) -> str:
+    """Le nom que donne la règle, en majuscules comme les noms proposés jusque-là."""
+    return _rendered(rule.template, rule.remove_words, item)
+
+
+def computed_key(rule: NamingRule, item: NamingInput, name: str) -> str:
+    """La clé que donne la règle pour le nom `name` qu'elle a calculé. Le gabarit de clé
+    (ticket 9b83d39f) suit les mêmes variables et les mêmes mots à retirer que le nom :
+    une seule liste à tenir. Vide, ou s'il ne laisse rien : la clé tirée du nom, comme
+    avant le gabarit de clé (critère du ticket)."""
+    if rule.key_template:
+        key = contract_key(_rendered(rule.key_template, rule.remove_words, item))
+        if key:
+            return key
+    return contract_key(name)
 
 
 def _fingerprint(text: str) -> str:
@@ -374,7 +401,7 @@ def propose(rule: NamingRule | None, item: NamingInput) -> Proposal:
     repli sur la proposition actuelle »)."""
     if rule is not None:
         name = computed_name(rule, item)
-        key = contract_key(name)
+        key = computed_key(rule, item, name)
         if name and key:
             return Proposal(name, key, by_rule=True)
     return current_proposal(item)

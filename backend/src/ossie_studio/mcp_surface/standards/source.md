@@ -28,7 +28,9 @@ Content — the manifest as stored:
   `template` (fixed text and variables `{titre}`, `{fichier}`, `{dossier:n}` counted from the
   end of the origin path with `dossier:1` the folder holding the file, `{source}`) and
   `remove_words` (whole words removed from the variables, case ignored; `ApiController`
-  removes the words `Api Controller`). Or, alone, `preset: <slug>`: the source uses a naming
+  removes the words `Api Controller`), and optionally `key_template` (same variables and same
+  words removed; it gives the contract key, slug in capitals cut at 64 characters with a
+  fingerprint; absent or empty, the key is taken from the name). Or, alone, `preset: <slug>`: the source uses a naming
   preset of the space (`list_contract_naming_presets`; file `sources/<slug>.naming.yaml`),
   and follows its changes. Set through `declare_source` / `update_source`.
   `expose_contract` without key nor name takes the name and key of the rule, and exposes into

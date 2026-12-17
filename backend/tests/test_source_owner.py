@@ -30,7 +30,7 @@ from ossie_studio.sources.source_owner import (
     owner_for_new_contract,
     valid_source_owner,
 )
-from tests.mcp_helpers import call_tool
+from tests.mcp_helpers import call_tool, person_agent
 from tests.raw_helpers import raw_copies, store_source_raw
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_definitions import _as
@@ -413,3 +413,59 @@ async def test_agent_expose_avec_le_proprietaire_de_la_source(
         "application/APP-01",
         True,
     )
+
+
+async def test_agent_sans_lire_la_cartographie_seulement_garder_ou_retirer(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket 518727da porté au MCP (Gael, 17/12/2026) : declare_source, update_source et
+    expose_contract, pour une personne sans `cartographie:read`, refusent tout autre
+    propriétaire par `forbidden`, le même que l'objet existe ou non ; garder celui en place,
+    le retirer, ou (exposition) prendre celui de la source restent permis."""
+    blind = "agent-sans-cartographie"
+    await person_agent(
+        app, blind, "ana@example.org",
+        ["spaces:read", "sources:read", "sources:declare", "contrats:read", "contrats:write"],
+        ["declare_source", "update_source", "expose_contract"],
+    )  # fmt: skip
+    # La connexion de l'administrateur, partagée : sinon declare_source la refuse avant de
+    # regarder le propriétaire (`connection_invalid`).
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE connections SET shared = true WHERE slug = 'github'")
+
+    async def as_blind(tool: str, args: dict[str, Any]) -> tuple[bool, Any]:
+        result = await call_tool(app, blind, tool, {"space": space.space_id, **args})
+        if result.is_error:
+            return True, json.loads(result.content[0].text)
+        return False, result.structured_content
+
+    update = {"source": "boutique", "label": "Boutique", "connection": "github"}
+    update["parameters"] = {"repository": "o/r", "branch": "main", "parsers": ["markdown"]}
+    expose = {"source": "boutique", "path": _PATH, "version": "v1"}
+    expose |= {"contrat": "PANIERS", "name": "Paniers", "domain": "ventes"}
+    for owner in ("application/APP-02", "application/APP-99", "donnee/LIV-01", "APP-02"):
+        error, body = await as_blind("declare_source", {**GIT_SOURCE, "owner": owner})
+        assert error and body["error"] == "forbidden", (owner, body)
+        error, body = await as_blind("update_source", {**update, "owner": owner})
+        assert error and body["error"] == "forbidden", (owner, body)
+        error, body = await as_blind("expose_contract", {**expose, "owner": owner})
+        assert error and body["error"] == "forbidden", (owner, body)
+        assert owner not in json.dumps(body), body
+    assert (await space.client.get(f"{space.base}/contrats/PANIERS")).status_code == 404
+
+    # Exposer avec le propriétaire de la source : ce n'est pas un choix de la personne.
+    error, body = await as_blind("expose_contract", {**expose, "owner": "application/APP-01"})
+    assert not error and body["contract"]["owner"] == "application/APP-01", body
+    # Garder celui en place, puis le retirer.
+    error, body = await as_blind("update_source", {**update, "owner": "application/APP-01"})
+    assert not error and body["source"]["owner"] == "application/APP-01", body
+    error, body = await as_blind("update_source", {**update, "owner": ""})
+    assert not error and body["source"]["owner"] is None, body
+    error, body = await as_blind("declare_source", {**GIT_SOURCE, "owner": ""})
+    assert not error, body
+
+    # Avec la lecture de la cartographie (agent de l'administrateur) : réponses d'avant.
+    error, body = await _tool(
+        app, "update_source", {"space": space.space_id, **update, "owner": "application/APP-99"}
+    )
+    assert error and body["error"] == "contract_owner_unknown", body

@@ -17,6 +17,10 @@ propriétaire déjà en place d'un type décoché ensuite est signalé par la pa
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 from ossie_studio.cartographie.model import is_source_owner, is_valid_key, split_ref
 from ossie_studio.cartographie.space import Cartographie
 from ossie_studio.contrats.format import ContractError
@@ -53,3 +57,26 @@ def resolve_owner_unread(current: str, value: str | None) -> str:
     if ref and ref != current:
         raise ContractError("forbidden")
     return ref
+
+
+# Écritures génériques de l'agent (`write_documents`, `patch_document`) : le magasin du type
+# `contrat` n'a pas la personne sous la main, la primitive pose ici ce qu'elle lit (ticket
+# 518727da étendu au MCP, Gael, 17/12/2026). Hors portée : **pas de lecture**, pour qu'un
+# nouvel appelant qui oublie de la poser ne révèle pas quels objets existent ; il ne perd
+# que le choix d'un nouveau propriétaire, retirer ou garder restent permis.
+_READS_CARTOGRAPHIE: ContextVar[bool] = ContextVar("contrats_owner_reads", default=False)
+
+
+@contextmanager
+def owner_reads_scope(reads_cartographie: bool) -> Iterator[None]:
+    """Pose, pour l'écriture synchrone qui suit (un fil lancé depuis cette portée en hérite),
+    si la personne derrière l'agent lit la cartographie de l'espace."""
+    token = _READS_CARTOGRAPHIE.set(reads_cartographie)
+    try:
+        yield
+    finally:
+        _READS_CARTOGRAPHIE.reset(token)
+
+
+def reads_cartographie_in_scope() -> bool:
+    return _READS_CARTOGRAPHIE.get()

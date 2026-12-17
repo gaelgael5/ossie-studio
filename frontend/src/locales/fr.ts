@@ -8391,6 +8391,11 @@ export const fr = {
     namingTemplatePlaceholder: 'BOUTIQUE {titre}',
     namingTemplateHint:
       'Texte fixe et variables : {titre} (titre du contrat, nom de la classe pour un contrat reconstruit depuis le code), {fichier} (nom du fichier collecté), {dossier:n} (n-ième dossier en partant de la fin du chemin d’origine ; {dossier:1} est le dossier qui contient le fichier), {source} (libellé de la source). Vide : pas de règle, les noms proposés restent ceux d’aujourd’hui.',
+    namingKeyTemplate: 'Gabarit de la clé (facultatif)',
+    namingKeyTemplatePlaceholder: '{dossier:2}-{titre}',
+    namingKeyTemplateFromName: 'Vide : la clé est tirée du nom',
+    namingKeyTemplateHint:
+      'Mêmes variables que le gabarit du nom, mêmes mots retirés ; la clé est son résultat en majuscules, mots séparés par des tirets, 64 caractères au plus (au-delà, le début suivi d’une empreinte). Vide : la clé est tirée du nom.',
     namingWords: 'Mots à retirer',
     namingWordsPlaceholder: 'ApiController, Controller, Web',
     namingWordsHint:
