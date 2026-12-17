@@ -479,10 +479,28 @@ CATALOG: tuple[Primitive, ...] = (
         capability="sources:declare",
         description=(
             "Change the label, connection or parameters of a source (its triage rules are "
-            "kept). Written to the user's draft."
+            "kept), its contract naming rule (contract_naming; omitted: kept) or its owner "
+            "(owner: 'type/KEY' of a cartography object of a type checked 'source owner'; "
+            "omitted: kept; empty: removed). update_contracts_owner: true also gives the new "
+            "owner to the contracts exposed from the source that had the previous owner or "
+            "none (contracts_owner in the response). Written to the user's draft."
         ),
         person_only=True,
         idempotent=True,
+    ),
+    # Ticket 369cfbd2 : « MCP : lecture des préréglages, et choix d'un préréglage par
+    # l'outil d'écriture d'une source » (le choix passe par declare_source / update_source).
+    Primitive(
+        id="list_contract_naming_presets",
+        domain="sources",
+        access="read",
+        capability="sources:read",
+        description=(
+            "Contract naming presets of the space: slug, label, template, remove_words, and "
+            "the sources that use each one (used_by). A source uses a preset with "
+            "contract_naming: {preset: <slug>} in declare_source or update_source; changing "
+            "a preset renames the contracts of every source that uses it."
+        ),
     ),
     Primitive(
         id="delete_source",
@@ -541,6 +559,26 @@ CATALOG: tuple[Primitive, ...] = (
             "(contract_url_protected): only a person can open it and deposit the file. A file "
             "of another format is refused. Never replaces an existing version. Written to the "
             "user's draft."
+        ),
+        person_only=True,
+    ),
+    # Exposer un contrat collecté (ticket 1ffc4aab) : nom et clé de la règle de nommage de
+    # la source, contrat existant reconnu par la clé calculée, comme la fenêtre de l'écran.
+    Primitive(
+        id="expose_contract",
+        domain="contrats",
+        access="write",
+        capability="contrats:write",
+        description=(
+            "Expose a contract collected by a Git source as a version of a contract of the "
+            "Contracts space (nothing is copied: the version points to raw), like 'Expose this "
+            "contract' on the screen. Without key and name, those of the source's contract "
+            "naming rule: an existing contract of the same format carrying the computed key "
+            "receives the version, otherwise a contract is created in 'domain'. Without a "
+            "rule, the screen's former proposal. A created contract takes the source's owner "
+            "unless 'owner' is given (empty: none); an existing contract without owner takes "
+            "the source's, one with an owner keeps it. A file already exposed elsewhere is "
+            "refused (contract_version_already_exposed). Written to the user's draft."
         ),
         person_only=True,
     ),

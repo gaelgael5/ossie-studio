@@ -103,6 +103,11 @@ deleted; an exposed version only leaves the contract, raw is untouched).
 
 The actions `deposit_contract` (never replaces: remove first) and `remove_contract` do the same.
 
+`expose_contract` adds a version exposed from raw (`source`, `path`), like the screen: without
+`contrat` nor `name`, the source's naming rule gives them and an existing contract of the same
+format carrying the computed key receives the version; otherwise a contract is created in
+`domain`.
+
 ## contrat_document — a document's text
 
 Identity: `key` and `document`. Content: the markdown text. The document must be in the

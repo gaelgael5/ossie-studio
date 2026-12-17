@@ -24,7 +24,14 @@ from ossie_studio.doc_index import search
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
 from ossie_studio.sources.code_contracts import ORIGIN as CODE_ORIGIN
+from ossie_studio.sources.contract_naming import (
+    NamingInput,
+    NamingRule,
+    effective_rule,
+    preset_missing,
+)
 from ossie_studio.sources.explorer import ExplorerContract
+from ossie_studio.sources.naming_presets import presets_in_index
 from ossie_studio.sources.paths import SOURCES_DIR
 from ossie_studio.sources.raw_facts import IndexedSources
 from ossie_studio.sources.raw_index import db_raw_index, with_raw
@@ -38,6 +45,12 @@ class CatalogContract:
     source: str
     source_label: str
     contract: ExplorerContract
+    # La règle de nommage de la source, préréglage résolu (`effective_rule`, tickets
+    # 1ffc4aab et 369cfbd2) : celle que l'exposition applique. None : pas de règle,
+    # source hors de la vue (son manifeste n'est pas lu ici), ou préréglage absent
+    # (`naming_preset_missing`) — la proposition actuelle.
+    naming_rule: NamingRule | None = None
+    naming_preset_missing: bool = False
 
     @property
     def code(self) -> bool:
@@ -57,6 +70,18 @@ class CatalogContract:
             return self.contract.title
         return posixpath.basename(self.exposure_path)
 
+    def naming_input(self, source_label: str | None = None) -> NamingInput:
+        """Ce que la règle de nommage lit de ce contrat (ticket 02db8d37) : `{titre}` est
+        le titre (le nom de la classe pour un reconstruit), `{fichier}` vient du fichier
+        collecté, `{dossier:n}` du fichier d'origine (`contract.source`, celui de la
+        classe pour un reconstruit). `source_label` : le libellé en cours de saisie."""
+        return NamingInput(
+            title=self.name,
+            collected_path=self.contract.path,
+            origin_path=self.contract.source,
+            source_label=self.source_label if source_label is None else source_label,
+        )
+
 
 async def db_contract_catalog(
     conn: asyncpg.Connection,
@@ -65,9 +90,13 @@ async def db_contract_catalog(
     branch_ref: str,
     username: str,
     token: str | None,
+    only: str | None = None,
 ) -> list[CatalogContract]:
     """Les contrats de toutes les sources de la vue (et des sources collectées hors de
-    la vue), triés par source puis chemin. Lève WorkdirError (à traduire)."""
+    la vue), triés par source puis chemin. Lève WorkdirError (à traduire).
+
+    `only` : une seule source (aperçu du nommage, ticket 02db8d37) ; raw n'est alors lu
+    que pour elle."""
     view = await workdir.indexed_view(space.id, branch_ref, space.repo_url, username, token)
     snap = await search.snapshot(conn, view, (), facts_prefix=f"{SOURCES_DIR}/")
     declared = IndexedSources(snap.files).declared()
@@ -76,14 +105,20 @@ async def db_contract_catalog(
         for c in await db_list_raw_collections(conn, space.id)
         if c.source_slug not in declared
     }
-    raw = await db_raw_index(conn, space.id, sources=[*declared, *others])
+    slugs = sorted(s for s in [*declared, *others] if only is None or s == only)
+    raw = await db_raw_index(conn, space.id, sources=slugs)
     sources = IndexedSources(with_raw(snap.files, raw))
+    # Les préréglages sont sous `sources/` : déjà dans l'instantané, sans autre lecture.
+    presets = presets_in_index(snap.files)
     out: list[CatalogContract] = []
-    for slug in sorted([*declared, *others]):
+    for slug in slugs:
         found = sources.source(slug)
         collection = others.get(slug)
         # Une source hors de la vue n'a pas son manifeste ici (il est dans le brouillon
         # d'un autre) : son libellé vient de sa collecte, comme dans l'Explorateur.
         label = (collection.source_label or slug) if collection else found.meta().label
-        out.extend(CatalogContract(slug, label, c) for c in found.contracts())
+        manifest = None if collection else found.manifest()
+        rule = effective_rule(manifest, presets)
+        missing = manifest is not None and preset_missing(manifest.contract_naming, presets)
+        out.extend(CatalogContract(slug, label, c, rule, missing) for c in found.contracts())
     return out

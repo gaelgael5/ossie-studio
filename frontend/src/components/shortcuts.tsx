@@ -26,9 +26,14 @@ export interface Shortcut {
   code: string
   /** Ce qui s'affiche quand le clavier ne dit pas mieux : « X », « ↵ ». */
   label: string
+  /** Une touche de fonction seule, sans Alt (F3, F4) : elle ne tape aucun caractère, la
+   * règle « jamais une touche seule » ne la concerne pas. */
+  plain?: boolean
 }
 
 export const alt = (code: string, label = code.replace(/^Key/, '')): Shortcut => ({ code, label })
+/** Une touche de fonction seule (« F3 »). */
+export const fn = (code: string): Shortcut => ({ code, label: code, plain: true })
 
 /** Les raccourcis de la page d'un modèle (et de son cadre de dessin pour « Recentrer »). */
 export const SHORTCUTS = {
@@ -44,6 +49,10 @@ export const SHORTCUTS = {
   // « Légende » du cadre d'un modèle (ticket 87a8eec1) : G de « léGende », L étant pris par
   // le retour à la liste.
   legend: alt('KeyG'),
+  // Gael, 17/12/2026 : « touche F3 pour afficher cacher la boite à outils de gauche et F4 pour
+  // afficher / cacher la propertygrid de droite ». Touches seules, comme il les a demandées.
+  toolbox: fn('F3'),
+  inspector: fn('F4'),
 } as const
 
 // La disposition du clavier, lue une fois (Chrome, Edge) : `KeyX` → la lettre réellement
@@ -76,6 +85,7 @@ export function useShortcutText(): (shortcut: Shortcut) => string {
     return () => void watchers.delete(watcher)
   }, [])
   return (shortcut) => {
+    if (shortcut.plain) return shortcut.label
     const physical = layout?.get(shortcut.code)
     const key = physical && physical.length === 1 ? physical.toUpperCase() : shortcut.label
     return isMac() ? `⌥${key}` : `Alt+${key}`
@@ -109,7 +119,7 @@ function realTarget(e: KeyboardEvent): EventTarget | null {
 }
 
 export const isAlt = (e: KeyboardEvent, shortcut: Shortcut) =>
-  e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === shortcut.code
+  (shortcut.plain ? !e.altKey : e.altKey) && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === shortcut.code
 
 export interface ShortcutBinding {
   shortcut: Shortcut
@@ -131,7 +141,9 @@ export function useShortcuts(bindings: ShortcutBinding[]) {
     const onKeyDown = (e: KeyboardEvent) => {
       const binding = latest.current.find((b) => isAlt(e, b.shortcut))
       if (!binding) return
-      if (isTyping(realTarget(e)) || dialogOpen()) return
+      // Une touche de fonction ne tape rien : elle agit aussi depuis un champ (la grille des
+      // propriétés a souvent le clavier quand on veut la masquer).
+      if ((!binding.shortcut.plain && isTyping(realTarget(e))) || dialogOpen()) return
       e.preventDefault()
       // La touche tenue répète l'appui : pas un nouvel appui (comme Ctrl+S, ticket 1d534d68).
       if (e.repeat || binding.enabled === false) return

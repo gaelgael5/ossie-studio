@@ -422,6 +422,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // lecture seule, où le composant ne fait qu'afficher (rien d'enregistré). L'état est relu
   // dans le composant au moment du geste, pas dans l'écran, qui peut avoir un temps de retard.
   // Sans item, rien à montrer : le composant ne dessine pas de cartouche vide.
+  const inspectorToggle = useRef<(() => void) | null>(null)
   const legendUsable = legendView.items.length > 0
   const toggleLegend = () => {
     const drawing = element.current
@@ -438,6 +439,8 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     { shortcut: SHORTCUTS.keys, run: () => setShowKeys(true) },
     { shortcut: SHORTCUTS.stretch, run: () => setStretched((on) => !on) },
     { shortcut: SHORTCUTS.back, run: () => navigate(backTo) },
+    { shortcut: SHORTCUTS.toolbox, run: () => toggleToolbox(element.current) },
+    { shortcut: SHORTCUTS.inspector, run: () => inspectorToggle.current?.() },
   ])
   const keyText = useShortcutText()
   const shortcutRows = [
@@ -452,6 +455,8 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     { name: t('wikiHelp'), keys: keyText(SHORTCUTS.help) },
     { name: t('cartoModelStretch'), keys: keyText(SHORTCUTS.stretch) },
     { name: t('cartoBackToModels'), keys: keyText(SHORTCUTS.back) },
+    { name: t('cartoToolboxToggle'), keys: keyText(SHORTCUTS.toolbox) },
+    { name: t('cartoInspectorToggle'), keys: keyText(SHORTCUTS.inspector) },
     { name: t('shortcutsTitle'), keys: keyText(SHORTCUTS.keys) },
   ]
   const shownName = identity?.name ?? data?.name ?? slug
@@ -702,6 +707,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           // La boîte à outils, dans le composant, se replie déjà ; la grille aussi (08/12/2026).
           collapsible="right"
           collapseLabel={t('dslProperties')}
+          toggleRef={inspectorToggle}
           left={
             <ModelDiagram
               hydrated={editorModel}
@@ -964,4 +970,18 @@ function problemsOf(error: unknown): Problem[] {
   return error instanceof ApiRequestError && Array.isArray(error.body.error_args?.problems)
     ? (error.body.error_args.problems as Problem[])
     : []
+}
+
+/** Replie ou rouvre la boîte à outils du composant (raccourci F3). urban-archimate 0.17.1 n'a
+ * pas d'API publique pour elle : on actionne ses propres boutons (« Masquer » dans la boîte,
+ * « Afficher » quand elle est repliée), dans sa racine d'ombre ouverte, ce qui garde son état
+ * et ses rappels exacts. Écarté : basculer la classe `ua-toolbox-repliee` à la main, qui
+ * laisserait le bouton « Afficher » invisible. Si le composant change ses classes, F3 ne fait
+ * plus rien, sans erreur. */
+function toggleToolbox(element: HTMLElement | null) {
+  const root = element?.shadowRoot
+  if (!root) return
+  const folded = root.querySelector('.ua-toolbox-repliee') !== null
+  const button = root.querySelector<HTMLButtonElement>(folded ? '.ua-toolbox-rouvrir' : '.ua-toolbox-replier')
+  button?.click()
 }

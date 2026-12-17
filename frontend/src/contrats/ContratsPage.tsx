@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -11,7 +11,8 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { PageHeader } from '../components/PageHeader'
 import { asciiLower, slugify } from '../slug'
 import { useWorkspace } from '../workspace'
-import { CONTRATS_PATH, contratDomainPath, contratPath } from './paths'
+import { CONTRATS_PATH, contratDomainPath, contratPath, contratVersionPath } from './paths'
+import { useInvalidateContrats } from './ContratDocumentView'
 import { ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
 import { DomainLinksSection } from './DomainLinksSection'
 import { useSpaceCapabilities } from '../spaceCapabilities'
@@ -188,7 +189,7 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
           {filtering && inDomain.length === 0 ? <p className="empty-note">{t('contratsNone')}</p> : null}
           <div className="carto-grid">
             {inDomain.map((c) => (
-              <ContratCard key={c.key} contract={c} owners={owners} />
+              <ContratCard key={c.key} contract={c} owners={owners} spaceId={spaceId} branchId={branchId} editable={editable} />
             ))}
             {editable ? (
               <div className="carto-card carto-card-add">
@@ -213,7 +214,7 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
                 {items.length > 0 ? (
                   <div className="carto-grid">
                     {items.map((c) => (
-                      <ContratCard key={c.key} contract={c} owners={owners} />
+                      <ContratCard key={c.key} contract={c} owners={owners} spaceId={spaceId} branchId={branchId} editable={editable} />
                     ))}
                   </div>
                 ) : null}
@@ -305,7 +306,19 @@ function CreateDomainDialog({ spaceId, branchId, onClose }: { spaceId: string; b
   )
 }
 
-function ContratCard({ contract, owners }: { contract: ContratSummary; owners: Map<string, CartoObjectSummary> }) {
+function ContratCard({
+  contract,
+  owners,
+  spaceId,
+  branchId,
+  editable,
+}: {
+  contract: ContratSummary
+  owners: Map<string, CartoObjectSummary>
+  spaceId: string
+  branchId: string
+  editable: boolean
+}) {
   const { t } = useTranslation()
   // Vignette sobre (Gael, 07/12/2026 : « la mise en forme des vignettes est détestable ») :
   // format et état en tête, nom sur trois lignes au plus, clé tronquée sur une ligne, puis
@@ -334,6 +347,7 @@ function ContratCard({ contract, owners }: { contract: ContratSummary; owners: M
             {contract.latest_version}
           </span>
         ) : null}
+        <ContratCardMenu contract={contract} spaceId={spaceId} branchId={branchId} editable={editable} />
       </div>
       <h2 className="carto-card-title contrats-card-title" title={contract.name}>
         {contract.name}
@@ -365,6 +379,101 @@ function ContratCard({ contract, owners }: { contract: ContratSummary; owners: M
         ) : null}
       </div>
     </article>
+  )
+}
+
+/** Le menu « … » d'une vignette (Gael, 17/12/2026) : afficher la dernière version, supprimer
+ * le contrat (avec confirmation, droit d'écrire les contrats). Sans action possible, pas de menu. */
+function ContratCardMenu({
+  contract,
+  spaceId,
+  branchId,
+  editable,
+}: {
+  contract: ContratSummary
+  spaceId: string
+  branchId: string
+  editable: boolean
+}) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const invalidate = useInvalidateContrats()
+  const [menu, setMenu] = useState<'closed' | 'open' | 'confirm'>('closed')
+  const box = useRef<HTMLSpanElement>(null)
+  const remove = useMutation({
+    mutationFn: () => api.deleteContrat(spaceId, branchId, contract.key),
+    onSuccess: async () => {
+      setMenu('closed')
+      await invalidate()
+    },
+  })
+  // Un clic ailleurs ou Échap referment le menu ; la suppression en cours le garde ouvert.
+  useEffect(() => {
+    if (menu === 'closed') return
+    const close = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node) && !remove.isPending) setMenu('closed')
+    }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [menu, remove.isPending])
+  const latest = contract.latest_version_ref ?? null
+  if (latest === null && !editable) return null
+  const label = t('contratCardMenu', { name: contract.name })
+  return (
+    <span
+      ref={box}
+      className={`contrats-card-actions${menu === 'closed' ? '' : ' open'}`}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && menu !== 'closed' && !remove.isPending) {
+          e.stopPropagation()
+          setMenu('closed')
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="btn btn-sm contrats-card-menu-button"
+        aria-label={label}
+        title={label}
+        aria-haspopup="menu"
+        aria-expanded={menu !== 'closed'}
+        onClick={() => setMenu(menu === 'closed' ? 'open' : 'closed')}
+      >
+        {'…'}
+      </button>
+      {menu === 'open' ? (
+        <div className="contrats-card-menu" role="menu" aria-label={label}>
+          {latest !== null ? (
+            <button type="button" role="menuitem" className="btn btn-sm" onClick={() => navigate(contratVersionPath(contract.key, latest))}>
+              {t('contratShowLatestVersion')}
+            </button>
+          ) : null}
+          {editable ? (
+            <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setMenu('confirm')}>
+              {t('contratDelete')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {menu === 'confirm' ? (
+        <div className="contrats-card-menu" role="group" aria-label={label}>
+          <span className="small">{t('contratDeleteNamed', { name: contract.name })}</span>
+          <BusyButton
+            type="button"
+            className="btn btn-sm btn-danger"
+            busy={remove.isPending}
+            busyText={t('contratDeleting')}
+            onClick={() => remove.mutate()}
+          >
+            {t('contratDelete')}
+          </BusyButton>
+          <button type="button" className="btn btn-sm" disabled={remove.isPending} onClick={() => setMenu('closed')}>
+            {t('cancelEdit')}
+          </button>
+          <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+        </div>
+      ) : null}
+    </span>
   )
 }
 

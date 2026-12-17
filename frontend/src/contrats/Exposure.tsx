@@ -11,6 +11,7 @@ import { SLUG_MAX_LENGTH, slugify, slugLetters } from '../slug'
 import { suggestedContratKey } from './ContratsPage'
 import { contratPath } from './paths'
 import { useSpaceCapabilities } from '../spaceCapabilities'
+import { OwnerField, ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
 
 // « Exposer » depuis l'explorateur raw (ticket 072448de). Gael : « Les contrats trouvés
 // par la collecte (Git) restent dans raw, où on les voit comme aujourd'hui. Ce qui
@@ -266,9 +267,19 @@ function ExposeContractDialog({
   // tombe sur un contrat existant ; il faut par défaut tomber sur un nouveau contrat »).
   const [mode, setMode] = useState<'existing' | 'new'>('new')
   const [chosen, setChosen] = useState('')
-  // Nouveau contrat : nom et clé proposés depuis le fichier collecté (`exposeProposal`). Une
-  // clé saisie à la main n'est plus recalculée.
-  const proposal = exposeProposal(file, title)
+  // Nom et clé de la règle de nommage de la source, calculés par le serveur (ticket 1ffc4aab :
+  // le calcul de l'aperçu de l'onglet « Nommage des contrats », pas une copie ici). Lus une
+  // fois par ouverture ; en échec, la fenêtre garde la proposition d'avant la règle.
+  const naming = useQuery({
+    queryKey: ['contrat-exposure-naming', spaceId, branchId, source, path],
+    queryFn: () => api.proposeExposureNaming(spaceId, branchId, source, path),
+    retry: false,
+  })
+  const byRule = naming.data?.by_rule === true ? naming.data : undefined
+  // Sans règle : nom et clé proposés depuis le fichier collecté (`exposeProposal`). Une clé
+  // saisie à la main n'est plus recalculée.
+  const fallback = exposeProposal(file, title)
+  const proposal = byRule ? { name: byRule.name, key: byRule.key } : fallback
   const proposedName = proposal.name
   const [name, setName] = useState(proposedName)
   const [key, setKey] = useState('')
@@ -279,8 +290,10 @@ function ExposeContractDialog({
   // Gael (ticket d3b5a4d9) : « dans le cas où le système détecte que le nom du contrat existe
   // déjà, il propose contrat existant et présélectionne le contrat. Il affiche une popup pour
   // informer de ce choix. » Décidé une fois à l'arrivée de la liste : la personne peut
-  // ensuite repasser en « Un nouveau contrat ».
-  const wanted = sameName(proposedName)
+  // ensuite repasser en « Un nouveau contrat ». Avec une règle, la reconnaissance se fait par
+  // la clé calculée (`byRule.existing`, ci-dessous) : un nom retouché à la main ne la casse
+  // plus (Gael, 17/12/2026). Le nom ne sert qu'aux sources sans règle.
+  const wanted = byRule ? '' : sameName(proposedName)
   const namesakes = (contracts.data?.contracts ?? []).filter(
     (c) => c.format === format && wanted !== '' && sameName(c.name) === wanted,
   )
@@ -304,9 +317,17 @@ function ExposeContractDialog({
       setNoticeSeen(true)
     }
   }
-  if (!initialized && contracts.isSuccess) {
+  // Décidé quand la liste des contrats et la proposition de la règle sont là (ou que la
+  // proposition a échoué : repli sur celle d'avant la règle).
+  if (!initialized && contracts.isSuccess && !naming.isPending) {
     setInitialized(true)
-    const found = namesakes.length === 1 ? namesakes[0] : namesakeIn(domainChoice)
+    // Le nom arrivé après l'ouverture remplace le nom de repli, sauf s'il a déjà été retouché.
+    if (byRule && name === fallback.name) setName(byRule.name)
+    const found = byRule
+      ? (byRule.existing ?? undefined)
+      : namesakes.length === 1
+        ? namesakes[0]
+        : namesakeIn(domainChoice)
     if (found) preselect(found)
   }
   const effectiveMode = sameFormat.length === 0 ? 'new' : mode
@@ -329,6 +350,18 @@ function ExposeContractDialog({
   })
   const views = proposed.data?.views ?? []
   const shownVersion = version ?? proposed.data?.name ?? ''
+  // Propriétaire (ticket 83d5fc46). Gael, 17/12/2026 : « a l'exposition je serais capable de
+  // remplir le owner automatiquement ». Celui de la source, s'il désigne encore un objet
+  // associable (le serveur l'a vérifié), préremplit un nouveau contrat ; la personne peut le
+  // changer ou le vider. `null` : pas retouché, il suit la proposition arrivée après l'ouverture.
+  const sourceOwner = naming.data?.source_owner ?? ''
+  const [ownerChoice, setOwnerChoice] = useState<string | null>(null)
+  const owner = ownerChoice ?? sourceOwner
+  const { index: cartoIndex } = useCartoObjectIndex(spaceId, branchId)
+  // Vers un contrat existant, le serveur pose celui de la source seulement si le contrat n'en a
+  // pas, jamais à la place d'un autre : la fenêtre l'annonce avant « Exposer ».
+  const targetContract = effectiveMode === 'existing' ? sameFormat.find((c) => c.key === target) : undefined
+  const ownerSet = targetContract && !targetContract.owner && sourceOwner ? sourceOwner : ''
   const expose = useMutation({
     mutationFn: () =>
       api.exposeContratVersion(spaceId, branchId, {
@@ -343,6 +376,9 @@ function ExposeContractDialog({
         ...(view ? { view } : {}),
         // Le libellé tel que saisi : le serveur le slugifie et le garde pour un domaine neuf.
         ...(effectiveMode === 'new' ? { domain: creatingDomain ? newDomain.trim() : domainChoice } : {}),
+        // Proposition illisible et champ pas retouché : rien d'envoyé, le serveur prend alors
+        // lui-même celui de la source plutôt qu'un « aucun » que la personne n'a pas choisi.
+        ...(effectiveMode === 'new' && (naming.isSuccess || ownerChoice !== null) ? { owner } : {}),
       }),
     onSuccess: async () => {
       await invalidate()
@@ -467,8 +503,21 @@ function ExposeContractDialog({
                     }}
                   />
                 </label>
+                <OwnerField
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  value={owner}
+                  onChange={setOwnerChoice}
+                  label={t('contratOwner')}
+                  hint={sourceOwner ? t('exposeOwnerHint') : undefined}
+                />
               </>
             )}
+            {ownerSet ? (
+              <p className="muted small" role="status">
+                {t('exposeOwnerSet', { owner: ownerLabel(ownerSet, cartoIndex.get(ownerSet)) })}
+              </p>
+            ) : null}
             <label className="field">
               <span>{t('contratVersionName')}</span>
               <input

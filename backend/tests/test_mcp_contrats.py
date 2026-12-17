@@ -387,3 +387,49 @@ async def test_contrat_par_l_agent_ne_fige_pas_le_serveur(
     )
     assert not error, body
     assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant l'écriture du manifeste"
+
+
+async def test_proprietaire_pose_par_l_agent_suit_la_regle_de_l_ecran(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket de0043eb, critère 5 : un propriétaire nouveau doit être un objet d'un type
+    associable aux sources (mêmes codes qu'à l'écran) ; celui déjà en place, d'un type décoché
+    depuis, est gardé quand l'agent réécrit le manifeste pour autre chose."""
+    app_type = "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
+    forge_edit(
+        space,
+        {
+            "cartographie/types/application.schema.yaml": app_type + "x-source-owner: true\n",
+            "cartographie/objets/application/app-01.yaml": (
+                "cle: APP-01\ntype: application\nnom: Librairie en ligne\n"
+            ),
+            "cartographie/types/donnee.schema.yaml": (
+                "title: Donnée\nx-archimate: DataObject\ntype: object\n"
+            ),
+            "cartographie/objets/donnee/liv-01.yaml": "cle: LIV-01\ntype: donnee\nnom: Livre\n",
+        },
+    )
+    for owner, code in (
+        ("donnee/LIV-01", "contract_owner_type_not_allowed"),
+        ("application/APP-99", "contract_owner_unknown"),
+        ("APP-01", "contract_owner_invalid"),
+    ):
+        error, body = await _write(app, space, [_contrat("CTR-LIV", proprietaire=owner)])
+        assert error and body["errors"][0]["code"] == code, body
+    error, body = await _write(app, space, [_contrat("CTR-LIV", proprietaire="application/APP-01")])
+    assert not error, body
+
+    forge_edit(space, {"cartographie/types/application.schema.yaml": app_type})
+    error, current = await _call(
+        app, "read_document", space, document_type="contrat", identity={"key": "CTR-LIV"},
+        view="draft",
+    )  # fmt: skip
+    assert not error, current
+    renamed = _contrat("CTR-LIV", proprietaire="application/APP-01", nom="API des livres")
+    error, body = await _write(app, space, [{**renamed, "version": current["version"]}])
+    assert not error, body
+    error, read = await _call(
+        app, "read_document", space, document_type="contrat", identity={"key": "CTR-LIV"},
+        view="draft",
+    )  # fmt: skip
+    assert not error and read["content"]["proprietaire"] == "application/APP-01"

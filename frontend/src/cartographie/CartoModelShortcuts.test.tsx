@@ -404,3 +404,44 @@ describe('page d’un modèle : liste des raccourcis et retour (critère 3)', ()
     expect(await screen.findByText('Liste des modèles')).toBeInTheDocument()
   })
 })
+
+// Gael, 17/12/2026 : « touche F3 pour afficher cacher la boite à outils de gauche et F4 pour
+// afficher / cacher la propertygrid de droite ».
+describe('page d’un modèle : F3 et F4', () => {
+  /** La boîte à outils du composant, dans sa racine d'ombre : « Masquer » replie, « Afficher »
+   *  rouvre (comme urban-archimate 0.17.1). */
+  function fakeToolbox(d: FakeDiagram) {
+    const root = d.shadowRoot ?? d.attachShadow({ mode: 'open' })
+    const box = root.appendChild(document.createElement('div'))
+    box.className = 'ua-toolbox'
+    const hide = box.appendChild(document.createElement('button'))
+    hide.className = 'ua-toolbox-replier'
+    hide.addEventListener('click', () => box.classList.add('ua-toolbox-repliee'))
+    const show = root.appendChild(document.createElement('button'))
+    show.className = 'ua-toolbox-rouvrir'
+    show.addEventListener('click', () => box.classList.remove('ua-toolbox-repliee'))
+    return box
+  }
+
+  it('F3 replie puis rouvre la boîte à outils, même depuis un champ', async () => {
+    setup()
+    const box = fakeToolbox(await diagram())
+    expect(press({ key: 'F3', code: 'F3' }).defaultPrevented).toBe(true)
+    expect(box).toHaveClass('ua-toolbox-repliee')
+    const field = document.body.appendChild(document.createElement('input'))
+    press({ key: 'F3', code: 'F3' }, field)
+    expect(box).not.toHaveClass('ua-toolbox-repliee')
+    field.remove()
+  })
+
+  it('F4 replie puis rouvre le panneau des propriétés ; Alt+F4 n’est pas retenu', async () => {
+    setup()
+    await diagram()
+    expect(screen.getByRole('complementary', { name: 'Inspecteur du diagramme' })).toBeInTheDocument()
+    press({ key: 'F4', code: 'F4' })
+    expect(await screen.findByRole('button', { name: /Propriétés/, expanded: false })).toBeInTheDocument()
+    press({ key: 'F4', code: 'F4' })
+    await waitFor(() => expect(screen.queryByRole('button', { expanded: false, name: /Propriétés/ })).toBeNull())
+    expect(press({ altKey: true, key: 'F4', code: 'F4' }).defaultPrevented).toBe(false)
+  })
+})

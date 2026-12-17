@@ -291,6 +291,12 @@ async def test_exposer_corriger_retirer(space: ApiSpace) -> None:
         ("1.0", "1.0", "", ""),
         ("1.0@passerelle", "1.0", "passerelle", "Passerelle"),
     ]
+    # La vignette : la dernière version lisible, et ce qui l'ouvre (vue comprise).
+    [item] = (await space.client.get(base)).json()["contracts"]
+    assert (item["latest_version"], item["latest_version_ref"]) == (
+        "1.0 (passerelle)",
+        "1.0@passerelle",
+    )
     third = await space.client.post(
         f"{base}/exposer",
         json={"key": "CTR-COMMANDES", "version": "1.0", "source": "librairie",

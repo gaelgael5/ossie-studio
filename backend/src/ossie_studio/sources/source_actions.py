@@ -68,6 +68,7 @@ from ossie_studio.sources.connection_use import (
     connection_table,
     source_target,
 )
+from ossie_studio.sources.contract_naming import template_problem
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.jobs import CollectJob, CollectJobs, JobKey
 from ossie_studio.sources.manifest import (
@@ -80,6 +81,7 @@ from ossie_studio.sources.manifest import (
     SourceManifest,
     manifest_from_mapping,
 )
+from ossie_studio.sources.naming_presets import PresetFile, preset_users, read_preset_files
 from ossie_studio.sources.org_links import db_relink_space
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, is_valid_source_slug
 from ossie_studio.sources.progress import CollectProgress
@@ -144,9 +146,12 @@ async def build_manifest(
     connection: str,
     parameters: dict[str, Any],
     triage: list[dict[str, Any]] | None = None,
+    contract_naming: dict[str, Any] | None = None,
+    owner: str = "",
 ) -> tuple[SourceManifest, dict[str, object] | None]:
     if not is_valid_source_slug(slug):
         raise SourceError("invalid_request", 400, fields=["slug_invalid"])
+    check_contract_naming(contract_naming)
     connection_info = await resolve_connection(conn, source_type, connection)
     try:
         manifest = manifest_from_mapping(
@@ -158,11 +163,23 @@ async def build_manifest(
                 "connection": connection_info["slug"],
                 "parameters": parameters,
                 "triage": triage or [],
+                **({"contract_naming": contract_naming} if contract_naming is not None else {}),
+                **({"owner": owner} if owner else {}),
             }
         )
     except ManifestError as exc:
         raise SourceError("invalid_request", 400, fields=exc.fields) from None
     return manifest, connection_info
+
+
+def check_contract_naming(value: dict[str, Any] | None) -> None:
+    """Refuse un gabarit de nommage dont une variable est inconnue ou mal écrite, en la
+    nommant (ticket 02db8d37 : « refusée à l'enregistrement, message lisible »). La
+    validation du manifeste refuse aussi, mais sans dire quel morceau est en cause."""
+    template = value.get("template") if isinstance(value, dict) else None
+    problem = template_problem(template) if isinstance(template, str) else None
+    if problem is not None:
+        raise SourceError("contract_naming_template_invalid", 400, variable=problem)
 
 
 async def check_git_parsers(conn: asyncpg.Connection, manifest: SourceManifest) -> None:
@@ -218,6 +235,8 @@ async def prepare_manifest(
     connection: str,
     parameters: dict[str, Any],
     triage: list[dict[str, Any]] | None = None,
+    contract_naming: dict[str, Any] | None = None,
+    owner: str = "",
     user: User | None = None,
     existing: SourceManifest | None = None,
 ) -> tuple[SourceManifest, dict[str, object] | None]:
@@ -243,9 +262,12 @@ async def prepare_manifest(
             # changer le dépôt ou la base ferait lire au jeton d'un autre une cible que
             # son propriétaire n'a pas choisie.
             locked_target = source_target(kept)
+    # Le propriétaire (ticket 83d5fc46) n'est contrôlé qu'à l'écriture, avec la
+    # cartographie de la vue (`source_owner.check_source_owner`).
     manifest, connection_info = await build_manifest(
-        conn, slug, label, source_type, connection, parameters, triage
-    )
+        conn, slug, label, source_type, connection, parameters, triage, contract_naming,
+        owner.strip(),
+    )  # fmt: skip
     # Avant la sonde de branche ci-dessous, qui interroge la forge avec ce jeton : un
     # refus placé après elle laisserait sonder les dépôts et les branches qu'il voit.
     if locked_target is not None and source_target(manifest) != locked_target:
@@ -325,7 +347,42 @@ def entry_payload(entry: SourceEntry, connection: dict[str, object] | None) -> d
         # Nombre de règles de tri : la liste des sources les montre, comme les
         # répertoires exclus (elles se règlent dans la configuration de la source).
         "triage_count": len(manifest.triage),
+        # Règle de nommage des contrats (ticket 02db8d37), ou référence d'un préréglage
+        # `{preset: <slug>}` (ticket 369cfbd2) ; None : pas de règle.
+        "contract_naming": manifest.contract_naming,
+        # Propriétaire (ticket 83d5fc46) : « type/CLÉ » d'un objet de la cartographie ; None :
+        # aucun. Ce qui ne va plus avec lui est ajouté par la liste (`owner_problem`).
+        "owner": manifest.owner or None,
     }
+
+
+# --- Préréglages de nommage des contrats (ticket 369cfbd2), communs à l'écran et à l'agent
+
+
+def naming_by_source(root: Path) -> list[tuple[str, dict[str, Any] | None]]:
+    """(slug, section `contract_naming`) de chaque source lisible de la vue."""
+    return [(e.slug, e.manifest.contract_naming) for e in read_sources_tree(root) if e.manifest]
+
+
+def preset_payload(file: PresetFile, used_by: list[str]) -> dict[str, object]:
+    preset = file.preset
+    return {
+        "slug": file.slug,
+        "path": file.path,
+        "label": preset.label if preset else file.slug,
+        **(preset.rule.to_mapping() if preset else {"template": ""}),
+        "errors": list(file.errors),
+        # Les sources qui le référencent : « Modifier le préréglage » les annonce avant
+        # d'écrire, la suppression est refusée tant qu'il y en a.
+        "used_by": used_by,
+    }
+
+
+def naming_presets_listing(root: Path) -> list[dict[str, object]]:
+    """Les préréglages de la vue, triés par slug, avec les sources qui les référencent.
+    Un fichier illisible est listé avec ses motifs (`errors`), jamais tu."""
+    naming = naming_by_source(root)
+    return [preset_payload(f, preset_users(naming, f.slug)) for f in read_preset_files(root)]
 
 
 async def existing_manifest(

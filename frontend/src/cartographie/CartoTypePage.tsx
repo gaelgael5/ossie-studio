@@ -39,6 +39,7 @@ import type { SaveProblem } from './TypeInspector'
 import { TYPE_TRIGRAM_FIELD as TYPE_TRIGRAM_KEY, TypeTrigramField, typeTrigramBlocks } from './TypeTrigramField'
 import { RelationStyleField, STYLE_KEY, validStyle } from './RelationStyleField'
 import { RelationAsObjectField, AS_OBJECT_KEY } from './RelationAsObjectField'
+import { SourceOwnerField, SOURCE_OWNER_KEY } from './SourceOwnerField'
 import type { CartoRelationStyle } from '../apiClient'
 import { ObjectOriginBack } from './ObjectOriginBack'
 import { ProblemSummary } from './ProblemSummary'
@@ -65,8 +66,9 @@ const ARCHIMATE = 'x-archimate'
 // associables » du Résumé (ticket 2e089666).
 // `x-trigram` : le trigramme du type (ticket 68e9dbd1), saisi dans le Résumé.
 // `x-as-object` : « vu comme un objet » d'un type de relation (ticket 09a64d56), coché dans le Résumé.
+// `x-source-owner` : « associable aux sources » d'un composant ou service applicatif (ticket de0043eb).
 // `x-style` : le style du trait d'un type de relation (ticket 19e6b7fe), réglé dans le Résumé.
-const TYPE_KEYS = new Set(['$schema', 'title', 'description', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details', TYPE_TRIGRAM_KEY, STYLE_KEY, AS_OBJECT_KEY])
+const TYPE_KEYS = new Set(['$schema', 'title', 'description', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details', TYPE_TRIGRAM_KEY, STYLE_KEY, AS_OBJECT_KEY, SOURCE_OWNER_KEY])
 type Tab = 'summary' | 'properties' | 'relations' | 'imports' | 'producers'
 
 // La page d'aide du wiki de chaque onglet (ticket ba275df4).
@@ -526,6 +528,16 @@ function TypeEditor({
     else delete next[AS_OBJECT_KEY]
     setText(modelText(next))
   }
+  // « Associable aux sources » (`x-source-owner`, ticket de0043eb) : même mécanique que « vu
+  // comme un objet » ; décoché, la clé est retirée (jamais `false`).
+  const sourceOwner = parsed.ok ? parsed.model[SOURCE_OWNER_KEY] === true : (detail.source_owner ?? false)
+  const setSourceOwner = (checked: boolean) => {
+    if (!parsed.ok) return
+    const next: RefModel = { ...parsed.model }
+    if (checked) next[SOURCE_OWNER_KEY] = true
+    else delete next[SOURCE_OWNER_KEY]
+    setText(modelText(next))
+  }
   /** « Annuler », ou « Recharger » après une écriture faite ailleurs : la version enregistrée. */
   const discard = () => {
     setText(detail.yaml)
@@ -907,6 +919,16 @@ function TypeEditor({
               id="carto-type-as-object"
               checked={asObject}
               onChange={setAsObject}
+              readOnly={readOnly || !parsed.ok}
+            />
+          ) : null}
+          {detail.source_owner_allowed ? (
+            // Composant ou service applicatif seulement (Gael, 17/12/2026) ; ailleurs, une clé
+            // posée à la main est signalée par le serveur parmi les problèmes du type.
+            <SourceOwnerField
+              id="carto-type-source-owner"
+              checked={sourceOwner}
+              onChange={setSourceOwner}
               readOnly={readOnly || !parsed.ok}
             />
           ) : null}

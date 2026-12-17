@@ -11,7 +11,9 @@ from ossie_studio.domains.documents import read_domain, write_domain
 from ossie_studio.domains.manual import detach_dataset
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
+from ossie_studio.repo_files import DiskFiles
 from ossie_studio.roundtrip import write_document
+from ossie_studio.sources.contract_naming import preset_of
 from ossie_studio.sources.exclusion_prune import db_prune_excluded_raw
 from ossie_studio.sources.manifest import (
     GIT_TYPE,
@@ -21,6 +23,7 @@ from ossie_studio.sources.manifest import (
     dump_manifest,
     parse_manifest,
 )
+from ossie_studio.sources.naming_presets import presets_from
 from ossie_studio.sources.org_links import declared_org
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
@@ -31,6 +34,7 @@ from ossie_studio.sources.paths import (
 from ossie_studio.sources.raw_store import db_delete_raw
 from ossie_studio.sources.source_error import SourceError
 from ossie_studio.sources.source_impacts import source_datasets
+from ossie_studio.sources.source_owner import check_source_owner
 
 log = structlog.get_logger(__name__)
 
@@ -126,9 +130,31 @@ def check_declared_org(workdir: Path, manifest: SourceManifest) -> None:
         raise SourceError("invalid_request", 400, fields=["salesforce_org_not_salesforce"], org=org)
 
 
-def _write_manifest_fn(manifest: SourceManifest, *, must_be_new: bool) -> Callable[[Path], None]:
+def check_naming_preset(workdir: Path, manifest: SourceManifest) -> None:
+    """Le préréglage de nommage que référence le manifeste (ticket 369cfbd2) doit exister
+    dans la vue et être lisible : sinon refus qui le nomme. Lu dans la même écriture que
+    le manifeste, sous le verrou de la vue. Une référence déjà écrite est gardée même si
+    son préréglage a disparu (fichier supprimé à la main) : modifier le libellé de la
+    source ne doit pas exiger de réparer d'abord son nommage — l'écran signale l'absence."""
+    preset = preset_of(manifest.contract_naming)
+    if preset is None or preset in presets_from(DiskFiles(workdir)):
+        return
+    current = safe_source_path(workdir, manifest.slug) / MANIFEST_FILENAME
+    try:
+        before = parse_manifest(current.read_text(encoding="utf-8")) if current.is_file() else None
+    except (ManifestError, OSError, UnicodeDecodeError):
+        before = None
+    if before is None or preset_of(before.contract_naming) != preset:
+        raise SourceError("contract_naming_preset_unknown", 400, preset=preset)
+
+
+def _write_manifest_fn(
+    manifest: SourceManifest, *, must_be_new: bool, reads_cartographie: bool = False
+) -> Callable[[Path], None]:
     def write(workdir: Path) -> None:
         check_declared_org(workdir, manifest)
+        # Propriétaire (ticket 83d5fc46) : contrôlé avec la cartographie de la même vue.
+        check_source_owner(workdir, manifest, reads_cartographie=reads_cartographie)
         target = safe_source_path(workdir, manifest.slug)
         # Le manifeste, et non le dossier : des assets orphelins d'une source
         # supprimée avant le ticket 74367161 sont retrouvés en la redéclarant.
@@ -136,6 +162,7 @@ def _write_manifest_fn(manifest: SourceManifest, *, must_be_new: bool) -> Callab
             raise SourceExistsError(manifest.slug)
         if not must_be_new and not (target / MANIFEST_FILENAME).is_file():
             raise SourceNotFoundError(manifest.slug)
+        check_naming_preset(workdir, manifest)
         target.mkdir(parents=True, exist_ok=True)
         # Aller-retour (14bb8eb8) : un manifeste modifié garde commentaires et forme.
         write_document(
@@ -253,7 +280,11 @@ async def declare_source(
     author_name: str,
     author_email: str,
     manifest: SourceManifest,
+    *,
+    reads_cartographie: bool = False,
 ) -> None:
+    """`reads_cartographie` : la personne lit la cartographie de l'espace ; sans ce droit,
+    le propriétaire de la source ne peut que rester ou être retiré (ticket 83d5fc46)."""
     await workdir.commit_to_branch(
         space.id,
         branch_slug,
@@ -263,7 +294,7 @@ async def declare_source(
         author_name,
         author_email,
         f"déclare la source {manifest.slug}",
-        _write_manifest_fn(manifest, must_be_new=True),
+        _write_manifest_fn(manifest, must_be_new=True, reads_cartographie=reads_cartographie),
     )
     await _prune_excluded_in_db(workdir, space, manifest)
     log.info("source_declared", space_id=str(space.id), slug=manifest.slug, type=manifest.type)
@@ -278,7 +309,11 @@ async def update_source(
     author_name: str,
     author_email: str,
     manifest: SourceManifest,
+    *,
+    reads_cartographie: bool = False,
 ) -> None:
+    """`reads_cartographie` : la personne lit la cartographie de l'espace ; sans ce droit,
+    le propriétaire de la source ne peut que rester ou être retiré (ticket 83d5fc46)."""
     await workdir.commit_to_branch(
         space.id,
         branch_slug,
@@ -288,7 +323,7 @@ async def update_source(
         author_name,
         author_email,
         f"modifie la source {manifest.slug}",
-        _write_manifest_fn(manifest, must_be_new=False),
+        _write_manifest_fn(manifest, must_be_new=False, reads_cartographie=reads_cartographie),
     )
     await _prune_excluded_in_db(workdir, space, manifest)
     log.info("source_updated", space_id=str(space.id), slug=manifest.slug)

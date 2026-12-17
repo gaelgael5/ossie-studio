@@ -40,14 +40,17 @@ export function FilesSpecSections({
   branchId,
   contract,
   editable,
+  initialVersion = null,
 }: {
   spaceId: string
   branchId: string
   contract: ContratDetail
   editable: boolean
+  /** La version demandée par l'adresse (`?version=`), sinon la dernière. */
+  initialVersion?: string | null
 }) {
   // La version choisie dans la liste ; aucune : la dernière (y compris après en avoir créé une).
-  const [chosen, setChosen] = useState<string | null>(null)
+  const [chosen, setChosen] = useState<string | null>(initialVersion)
   const latest = contract.versions.at(-1)?.name ?? null
   if (latest === null) return <FirstVersion spaceId={spaceId} branchId={branchId} contract={contract} editable={editable} />
   const version = chosen !== null && contract.versions.some((v) => v.name === chosen) ? chosen : latest

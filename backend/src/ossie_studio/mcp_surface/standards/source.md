@@ -24,6 +24,23 @@ Content — the manifest as stored:
   record); optional `quota_reserve_percent` (share of the org's API quota left untouched,
   default 10) and `record_type_values` (read picklist values per record type, default true);
 - `relation_profiles` (optional): the relation profiles a SQL source applies;
+- `contract_naming` (optional): how the contracts of the source are named when exposed —
+  `template` (fixed text and variables `{titre}`, `{fichier}`, `{dossier:n}` counted from the
+  end of the origin path with `dossier:1` the folder holding the file, `{source}`) and
+  `remove_words` (whole words removed from the variables, case ignored; `ApiController`
+  removes the words `Api Controller`). Or, alone, `preset: <slug>`: the source uses a naming
+  preset of the space (`list_contract_naming_presets`; file `sources/<slug>.naming.yaml`),
+  and follows its changes. Set through `declare_source` / `update_source`.
+  `expose_contract` without key nor name takes the name and key of the rule, and exposes into
+  the existing contract of the same format carrying that key. Changing the rule renames no
+  existing contract: only the next exposures change;
+- `owner` (optional): the owner of the source, `type/KEY` of a cartography object of a type
+  checked "source owner" (`x-source-owner`), same form as `proprietaire` in a `contrat.yaml`.
+  Checked when chosen (`declare_source` / `update_source`, codes `contract_owner_*`); an object
+  deleted or whose type is unchecked later is reported, never removed. Exposing a contract of
+  the source gives it this owner: a new contract by default, an existing one only if it has none;
+  changing it later leaves the exposed contracts as they are, unless `update_source` is called
+  with `update_contracts_owner: true` (contracts that had the previous owner or none follow);
 - `triage` (optional): the sorting rules (document type `regles_tri`).
 
 A manifest that Ossie cannot read is still listed, with `ok: false` and the reason in `error`

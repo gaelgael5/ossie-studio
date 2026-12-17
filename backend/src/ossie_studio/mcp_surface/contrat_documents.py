@@ -29,6 +29,7 @@ from typing import Any
 import yaml
 
 from ossie_studio.cartographie.model import is_valid_key
+from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.contrats.domains import ensure_domain_file
 from ossie_studio.contrats.format import (
     FILES_NATURE,
@@ -73,6 +74,7 @@ from ossie_studio.contrats.indexed import (
     files_text,
     is_manifest,
 )
+from ossie_studio.contrats.owner import resolve_owner
 from ossie_studio.contrats.raw import RawContracts, scoped_raw, split_raw_path
 from ossie_studio.contrats.schema_model import is_valid_schema_key
 from ossie_studio.contrats.url_fetch import masked_url
@@ -280,6 +282,18 @@ _MESSAGES = {
         "Clé permise absente du catalogue de la colonne (`plusieurs.cles`) : {d}."
     ),
     "contract_files_item_not_found": "Élément introuvable : {d}.",
+    "contract_owner_invalid": (
+        "Propriétaire mal désigné : « {d} ». « proprietaire » porte la référence « type/CLÉ » "
+        "d'un objet de la cartographie."
+    ),
+    "contract_owner_unknown": (
+        "Aucun objet « {d} » dans la cartographie : choisir un objet existant."
+    ),
+    "contract_owner_type_not_allowed": (
+        "« {d} » n'est pas d'un type associable aux sources : le propriétaire d'un contrat est "
+        "un objet d'un type coché « Associable aux sources » sur sa fiche (x-source-owner, "
+        "composant ou service applicatif)."
+    ),
     "contract_version_view_unknown": (
         "Vue inconnue pour ce format : « {d} ». Une vue se déclare dans les Réglages "
         "(section « Vues des contrats ») ; « vue » porte sa clé."
@@ -445,6 +459,7 @@ class ContratStore:
                 expected=location.identity["key"],
                 received=contract.key,
             )
+        _check_new_owner(root, contract, None if create else read_contract(root, contract.key))
         raw = scoped_raw()
         _check_new_raw_targets(
             root, raw, contract, None if create else read_contract(root, contract.key)
@@ -492,6 +507,19 @@ class ContratStore:
             delete_contract(root, location.identity["key"])
         except ContractError as exc:
             raise _refusal(exc, "key") from None
+
+
+def _check_new_owner(root: Path, contract: Contract, before: Contract | None) -> None:
+    """Un propriétaire nouveau suit la règle de l'écran (ticket de0043eb, critère 5) : un objet
+    existant d'un type associable aux sources, mêmes codes d'erreur. Celui déjà en place, relu
+    puis réécrit tel quel, n'est pas revérifié : il est signalé par la page du contrat, jamais
+    effacé ni refusé (un agent qui modifie autre chose ne doit pas buter dessus)."""
+    if not contract.owner or contract.owner == (before.owner if before is not None else ""):
+        return
+    try:
+        resolve_owner(read_cartographie(root), contract.owner)
+    except ContractError as exc:
+        raise _refusal(exc, "$.proprietaire") from None
 
 
 def _kept_views(contract: Contract, before: Contract | None) -> Contract:

@@ -94,11 +94,18 @@ IMPLEMENTATIONS: Mapping[str, Implementation] = {
     "delete_source": Implementation(writes.SourceWriteArgs, source_writes.delete_source_primitive),
     "collect_source": Implementation(source_writes.CollectSourceArgs, source_writes.collect_source),
     "get_collect_status": Implementation(writes.SourceWriteArgs, source_writes.get_collect_status),
+    "list_contract_naming_presets": Implementation(
+        BranchArgs, source_writes.list_contract_naming_presets
+    ),
     "deposit_contract": Implementation(
         contrat_writes.DepositContractArgs, contrat_writes.deposit_contract
     ),
     "remove_contract": Implementation(
         contrat_writes.ContractVersionArgs, contrat_writes.remove_contract
+    ),
+    # Exposer un contrat collecté, nommé par la règle de la source (ticket 1ffc4aab).
+    "expose_contract": Implementation(
+        contrat_writes.ExposeContractArgs, contrat_writes.expose_contract
     ),
     # Version par URL, d'un contrat ou d'un schéma complémentaire (ticket 61508122).
     "deposit_contract_from_url": Implementation(

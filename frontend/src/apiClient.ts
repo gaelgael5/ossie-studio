@@ -685,6 +685,68 @@ export interface SourceItem {
   /** Source Git : les parseurs en vigueur, profil de parsing résolu ; null : tous
    * (manifeste sans liste) ; vide : profil supprimé. */
   parsers?: string[] | null
+  /** Règle de nommage des contrats exposés (ticket 02db8d37), ou référence d'un préréglage
+   * (ticket 369cfbd2) ; null : pas de règle. */
+  contract_naming?: ContractNamingSection | null
+  /** La source référence un préréglage qui n'existe plus : proposition actuelle. */
+  naming_preset_missing?: boolean
+  /** Propriétaire de la source (ticket 83d5fc46) : `type/CLÉ` d'un objet de la cartographie ; null : aucun. */
+  owner?: string | null
+  /** Le propriétaire en place a disparu (`unknown`) ou n'est plus d'un type associable
+   * (`type_not_allowed`) : signalé, jamais retiré. Absent sans lecture de la cartographie. */
+  owner_problem?: 'unknown' | 'type_not_allowed' | null
+}
+
+/** Règle de nommage des contrats d'une source : gabarit à variables et mots retirés. */
+export interface ContractNaming {
+  template: string
+  remove_words?: string[]
+}
+
+/** Référence d'un préréglage de nommage, exclusive d'une règle propre (ticket 369cfbd2). */
+export interface ContractNamingPresetRef {
+  preset: string
+}
+
+/** La section `contract_naming` d'un manifeste : règle propre ou préréglage. */
+export type ContractNamingSection = ContractNaming | ContractNamingPresetRef
+
+/** Un préréglage de nommage de l'espace (`sources/<slug>.naming.yaml`). */
+export interface NamingPreset {
+  slug: string
+  path: string
+  label: string
+  template: string
+  remove_words?: string[]
+  /** Motifs d'un fichier illisible (le préréglage ne nomme alors rien). */
+  errors: string[]
+  /** Les sources qui le référencent. */
+  used_by: string[]
+}
+
+export interface NamingPresetInput {
+  label: string
+  template: string
+  remove_words: string[]
+}
+
+/** Aperçu de la règle sur les contrats déjà collectés de la source. */
+export interface ContractNamingPreview {
+  contracts: {
+    path: string
+    exposure_path: string
+    title: string
+    origin: 'code' | 'found'
+    name: string
+    key: string
+    /** Faux : la règle ne donne rien, la proposition d'avant est gardée. */
+    by_rule: boolean
+    /** Une autre ligne a la même clé : les deux fichiers iraient dans le même contrat. */
+    duplicate: boolean
+  }[]
+  duplicates: number
+  /** Le préréglage demandé n'existe pas (ou plus) : l'aperçu est la proposition actuelle. */
+  preset_missing?: boolean
 }
 
 /** Un profil de parsing : des parseurs de code regroupés sous un nom (Gael, 08/12/2026). */
@@ -753,6 +815,10 @@ export interface SourceInput {
   type: string
   connection: string
   parameters: Record<string, unknown>
+  /** Absente à la modification : la règle en place est gardée ; gabarit vide : retirée. */
+  contract_naming?: ContractNamingSection
+  /** Propriétaire (`type/CLÉ`) ; absent à la modification : gardé ; vide : retiré. */
+  owner?: string
 }
 
 export interface CollectJobStatus {
@@ -2425,6 +2491,8 @@ export interface CartoTypeSummary {
   style?: CartoRelationStyle | null
   /** Type de relation « vu comme un objet » (`x-as-object`, ticket 09a64d56) : l'onglet Objets le classe avec les éléments. */
   as_object?: boolean
+  /** Type « associable aux sources » (`x-source-owner`, ticket de0043eb) : ses objets peuvent être propriétaires d'un contrat. */
+  source_owner?: boolean
   path: string
   properties: number
   objects: number
@@ -2460,6 +2528,10 @@ export interface CartoTypeDetail {
   style?: CartoRelationStyle | null
   /** Type de relation « vu comme un objet » (`x-as-object`, ticket 09a64d56). */
   as_object?: boolean
+  /** « Associable aux sources » effectif (`x-source-owner`, ticket de0043eb). */
+  source_owner?: boolean
+  /** La case « Associable aux sources » se propose sur ce type : composant ou service applicatif seulement. */
+  source_owner_allowed?: boolean
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   /** Les documents de détail rattachés à ses objets, tous standards (ticket 2e089666). */
@@ -5040,6 +5112,8 @@ export interface ContratSummary {
   versions_signaled: number
   /** La dernière version ajoutée au manifeste (vignette), null sans version. */
   latest_version?: string | null
+  /** Ce qui désigne cette dernière version (nom, vue comprise) : la fiche s'ouvre sur elle. */
+  latest_version_ref?: string | null
   documents: number
   problems: ContratProblem[]
   state: 'created' | 'modified' | null
@@ -5647,6 +5721,36 @@ export interface CollectedContract {
 }
 
 /** Un contrat ou un document de raw exposé dans un contrat (ticket 072448de). */
+/** Proposition de la règle de nommage pour exposer un contrat collecté (ticket 1ffc4aab). */
+export interface ExposureNaming {
+  name: string
+  key: string
+  by_rule: boolean
+  existing: { key: string; name: string; domain: string } | null
+  /** Propriétaire de la source s'il désigne encore un objet associable (ticket 83d5fc46) ;
+   * vide sinon. Prérempli pour un nouveau contrat, posé sur un contrat existant sans propriétaire. */
+  source_owner?: string
+}
+
+/** Un contrat exposé depuis une source dont le propriétaire change (ticket a7e882d1). */
+export interface SourceOwnedContract {
+  key: string
+  name: string
+  /** Propriétaire actuel (`type/CLÉ`) ; null : aucun. */
+  owner: string | null
+  /** Coché d'office : l'ancien propriétaire de la source, ou aucun. */
+  checked: boolean
+}
+
+/** Résultat d'un contrat : écrit (`updated`), ou refusé (`error`, code de l'API, et `detail`). */
+export interface SourceOwnedContractResult {
+  key: string
+  updated?: boolean
+  owner?: string | null
+  error?: string
+  detail?: string
+}
+
 export interface ContratExposure {
   source: string
   path: string
@@ -7174,6 +7278,30 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  // Aperçu du nommage des contrats (ticket 02db8d37) : rien n'est écrit.
+  previewContractNaming: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    body: { label: string; contract_naming: ContractNamingSection },
+  ) =>
+    apiFetch<ContractNamingPreview>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/contract-naming/preview`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  // Préréglages de nommage des contrats de l'espace (ticket 369cfbd2).
+  listNamingPresets: (spaceId: string, branchId: string) =>
+    apiFetch<{ presets: NamingPreset[] }>(`/api/spaces/${spaceId}/branches/${branchId}/contract-naming-presets`),
+  /** `create` : un slug déjà pris est refusé (409) ; sinon le préréglage doit exister (404). */
+  saveNamingPreset: (spaceId: string, branchId: string, slug: string, body: NamingPresetInput, create: boolean) =>
+    apiFetch<NamingPreset>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contract-naming-presets/${encodeURIComponent(slug)}${create ? '?create=true' : ''}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  deleteNamingPreset: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/contract-naming-presets/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    }),
   // Ce qui dépend d'une source, avant de la supprimer (ticket 298a55a5).
   sourceImpacts: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<SourceImpacts>(`/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/impacts`),
@@ -8227,6 +8355,12 @@ export const api = {
     apiFetch<{ name: string; format: ContratFormat; views?: ContractView[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer/nom-propose?${new URLSearchParams({ key, source, path, view })}`,
     ),
+  // Nom et clé de la règle de nommage de la source, et le contrat du même format qui porte
+  // cette clé (ticket 1ffc4aab). `by_rule` faux : pas de règle, la fenêtre garde sa proposition.
+  proposeExposureNaming: (spaceId: string, branchId: string, source: string, path: string) =>
+    apiFetch<ExposureNaming>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer/proposition?${new URLSearchParams({ source, path })}`,
+    ),
   // Vues des contrats (ticket 9cfc2116) : la section des Réglages, réservée aux administrateurs.
   listContractViews: (spaceId: string, branchId: string) =>
     apiFetch<{ views: ContractViewEntry[]; state: string | null }>(
@@ -8267,6 +8401,8 @@ export const api = {
       domain?: string
       /** La vue de la version (ticket 9cfc2116) ; absente ou vide : aucune. */
       view?: string
+      /** Propriétaire du contrat créé (`create`) ; absent : celui de la source ; vide : aucun. */
+      owner?: string
     },
   ) =>
     apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer`, {
@@ -8327,6 +8463,19 @@ export const api = {
   listContratsOwnedBy: (spaceId: string, branchId: string, ref: string) =>
     apiFetch<{ contracts: ContratOwned[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/proprietaire?ref=${encodeURIComponent(ref)}`,
+    ),
+  /** Les contrats qui ont une version exposée depuis la source, et la case proposée quand son
+   * propriétaire quitte `previous` (ticket a7e882d1). */
+  listSourceOwnedContracts: (spaceId: string, branchId: string, source: string, previous: string) =>
+    apiFetch<{ contracts: SourceOwnedContract[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/source-proprietaire?source=${encodeURIComponent(source)}&previous=${encodeURIComponent(previous)}`,
+    ),
+  /** Pose le propriétaire de la source (vide : retiré) sur les contrats `keys`, contrat par
+   * contrat : un refus est rendu pour ce contrat seul (ticket a7e882d1). */
+  saveSourceOwnedContracts: (spaceId: string, branchId: string, source: string, owner: string, keys: string[]) =>
+    apiFetch<{ contracts: SourceOwnedContractResult[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/source-proprietaire`,
+      { method: 'PUT', body: JSON.stringify({ source, owner, keys }) },
     ),
   /** Supprime un domaine vide (15/12/2026) et ses liens ; refusé tant qu'un contrat y est rangé. */
   deleteContratDomain: (spaceId: string, branchId: string, slug: string) =>
