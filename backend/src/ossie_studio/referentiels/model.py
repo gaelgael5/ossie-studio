@@ -6,6 +6,13 @@ Types de propriété acceptés, à toute profondeur : chaîne (éventuellement
 **objet** et **tableau** (d'objets ou de valeurs simples). Gael : « comment ça
 ferait si l'objet avait un tableau d'objets ? ».
 
+**Mots-clés admis** (faille H5) : ceux de la liste blanche de chaque type
+(`schema_guard.PROPERTY_KEYWORDS` : annotations, `enum`, `format`, longueurs, `pattern`
+qu'évalue RE2, bornes, `items`, `properties`, `required`, `additionalProperties` booléen)
+et les extensions `x-…` ; le reste est refusé. Un `$ref` l'est toujours : ni l'écran ni le
+serveur ne gèrent les références, et une référence vers une adresse ou un fichier ferait
+sortir le serveur.
+
 La clé (`x-key`) est une liste ordonnée d'une ou plusieurs propriétés de premier
 niveau (clé composée possible), **simples** et **obligatoires**.
 
@@ -44,6 +51,14 @@ import yaml
 
 from ossie_studio.parsers.conventions import SchemaReadError, check_json_types, load_schema
 from ossie_studio.referentiels.errors import Problem, ReferentielError
+from ossie_studio.schema_guard import (
+    MODEL_KEYWORDS,
+    PROPERTY_KEYWORDS,
+    compiled_pattern,
+    is_local_ref,
+    keywords_of,
+    unsupported_keywords,
+)
 from ossie_studio.slugs import is_valid_slug
 
 KEY_KEYWORD = "x-key"
@@ -90,6 +105,18 @@ def _check_property(schema: Any, path: str) -> list[Problem]:
     if not isinstance(schema, dict):
         return [Problem(path, "property_invalid")]
     kind = schema.get("type")
+    if not isinstance(kind, str) or kind not in PROPERTY_KEYWORDS:
+        if kind is None and "$ref" in schema:
+            # Une référence vers une définition (`$defs`), que l'éditeur visuel sait écrire :
+            # un code à part pour que le message dise quoi faire (ticket c7407566, Gael :
+            # « on verra ce que je dois faire pour corriger en lisant le message ») ; la
+            # prise en charge des références reste à décider.
+            return [_ref_problem(schema["$ref"], path)]
+        return [Problem(path, "property_type_unsupported", "" if kind is None else str(kind))]
+    return _check_kind(schema, kind, path) + _keyword_problems(schema, path)
+
+
+def _check_kind(schema: dict[str, Any], kind: str, path: str) -> list[Problem]:
     if kind == "string":
         problems: list[Problem] = []
         fmt = schema.get("format")
@@ -105,8 +132,6 @@ def _check_property(schema: Any, path: str) -> list[Problem]:
             ):
                 problems.append(Problem(path, "property_enum_invalid"))
         return problems
-    if kind in ("integer", "number", "boolean"):
-        return []
     if kind == "object":
         return _check_object(schema, path)
     if kind == "array":
@@ -114,18 +139,36 @@ def _check_property(schema: Any, path: str) -> list[Problem]:
         if not isinstance(items, dict):
             return [Problem(path, "property_items_missing")]
         return _check_property(items, f"{path}[]")
-    if kind is None and "$ref" in schema:
-        # Une référence vers une définition (`$defs`), que l'éditeur visuel sait écrire :
-        # un code à part pour que le message dise quoi faire (ticket c7407566, Gael :
-        # « on verra ce que je dois faire pour corriger en lisant le message ») ; la
-        # prise en charge des références reste à décider.
-        return [Problem(path, "property_ref_unsupported", str(schema["$ref"]))]
-    return [Problem(path, "property_type_unsupported", "" if kind is None else str(kind))]
+    return []
+
+
+def _ref_problem(ref: Any, path: str) -> Problem:
+    """Une référence est toujours refusée. Vers l'extérieur (adresse, fichier), elle a son
+    propre code (faille H5) : rien n'est jamais cherché hors du modèle."""
+    code = "property_ref_unsupported" if is_local_ref(ref) else "property_ref_external"
+    return Problem(path, code, str(ref))
+
+
+def _keyword_problems(
+    schema: dict[str, Any], path: str, allowed: frozenset[str] | None = None
+) -> list[Problem]:
+    """Les mots-clés hors de la liste blanche du schéma (`schema_guard`), et un `pattern`
+    que RE2 n'évalue pas en temps linéaire (faille H5)."""
+    allowed = keywords_of(schema) if allowed is None else allowed
+    problems = [
+        _ref_problem(schema[key], path)
+        if key == "$ref"
+        else Problem(path, "property_keyword_unsupported", key)
+        for key in unsupported_keywords(schema, allowed)
+    ]
+    if "pattern" in schema and "pattern" in allowed and compiled_pattern(schema["pattern"]) is None:
+        problems.append(Problem(path, "property_pattern_invalid", str(schema["pattern"])))
+    return problems
 
 
 def check_property(schema: Any, path: str) -> list[Problem]:
-    """Les problèmes d'une propriété (types et formats acceptés par un modèle de
-    référentiel) ; sert aussi aux types de la cartographie."""
+    """Les problèmes d'une propriété (types, formats et mots-clés acceptés par un modèle de
+    référentiel) ; sert aussi aux types de la cartographie et au modèle des définitions."""
     return _check_property(schema, path)
 
 
@@ -163,6 +206,8 @@ def check_model(model: Any) -> list[Problem]:
     if not isinstance(model, dict) or model.get("type") != "object":
         return [Problem("", "model_not_object")]
     problems = _check_object(model, "")
+    # La racine est elle-même un schéma, appliqué à chaque valeur (faille H5).
+    problems.extend(_keyword_problems(model, "", MODEL_KEYWORDS))
     problems.extend(_check_constraints(model))
     raw_properties = model.get("properties")
     properties: dict[str, Any] = raw_properties if isinstance(raw_properties, dict) else {}

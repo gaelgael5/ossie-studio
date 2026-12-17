@@ -238,7 +238,9 @@ def test_types_et_structure_du_modele() -> None:
 
 def test_reference_vers_une_definition_dit_quoi() -> None:
     """Ticket c7407566 : une liste d'éléments `$ref` (écrite par l'éditeur visuel) a son
-    propre code, avec la référence en détail, pour que le message dise quoi corriger."""
+    propre code, avec la référence en détail, pour que le message dise quoi corriger.
+    Les définitions elles-mêmes (`$defs`) sont hors de la liste blanche de la racine
+    (faille H5) : signalées à part."""
     model = copy.deepcopy(MODEL)
     model["$defs"] = {"Contrat": {"type": "object", "properties": {"n": {"type": "string"}}}}
     model["properties"]["contrats"] = {"type": "array", "items": {"$ref": "#/$defs/Contrat"}}
@@ -246,6 +248,7 @@ def test_reference_vers_une_definition_dit_quoi() -> None:
     assert check_model(model) == [
         Problem("contrats[]", "property_ref_unsupported", "#/$defs/Contrat"),
         Problem("vide", "property_type_unsupported", ""),
+        Problem("", "property_keyword_unsupported", "$defs"),
     ]
 
 

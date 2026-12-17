@@ -38,13 +38,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from jsonschema import Draft202012Validator
-
 from ossie_studio.cartographie.catalog import ArchimateType, Catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels.model import check_property, dump_model
 from ossie_studio.schema_extend import property_renames as schema_property_renames
+from ossie_studio.schema_guard import guarded_validator
 from ossie_studio.slugs import is_valid_slug
 
 CARTO_DIR = "cartographie"
@@ -760,7 +759,9 @@ def check_object(
         Problem(path, "property_invalid", f"{value} is not a finite number", field=where)
         for where, value in not_finite.items()
     )
-    validator = Draft202012Validator(properties_schema(ctype, base))
+    # Sans récupération de référence, `pattern` par RE2, mots-clés hors liste sans effet
+    # (faille H5) : le type vient du brouillon, donc de Git.
+    validator = guarded_validator(properties_schema(ctype, base))
     for error in sorted(validator.iter_errors(properties), key=lambda e: list(e.absolute_path)):
         where = "/".join(str(p) for p in error.absolute_path)
         if error.validator == "additionalProperties":

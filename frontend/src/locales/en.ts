@@ -5920,6 +5920,9 @@ export const en = {
     // Modèles et processus dans la publication (ticket 8b97e443).
     cartoProblem_model_unreadable: 'model unreadable',
     cartoProblem_property_ref_unsupported: 'reference to a definition ({{detail}}) not supported: describe the object directly',
+    cartoProblem_property_ref_external: 'external reference ({{detail}}) refused: a type never fetches a schema from elsewhere; describe the property directly',
+    cartoProblem_property_keyword_unsupported: 'keyword “{{detail}}” not supported: only the editor settings and x-… extensions are accepted',
+    cartoProblem_property_pattern_invalid: 'pattern “{{detail}}” refused: the RE2 engine cannot evaluate it (backreference, lookahead, lookbehind)',
     cartoProblem_model_invalid: 'model does not follow its format ({{detail}})',
     cartoProblem_rules_unreadable: 'rules file unreadable',
     cartoProblem_rules_invalid: 'rules file does not follow its format ({{detail}})',
@@ -6088,6 +6091,11 @@ export const en = {
     refModelProblem_property_type_unsupported: 'type “{{detail}}” not supported: text, integer, number, boolean, object or list',
     refModelProblem_property_type_missing: 'no type: choose text, integer, number, boolean, object or list',
     refModelProblem_property_ref_unsupported: 'references ({{detail}}) and definitions are not supported in a reference list: describe the object directly here (Object type, with its fields)',
+    // Flaw H5: a reference to an address or a file, a keyword outside the allow list, a
+    // pattern that RE2 cannot evaluate in linear time.
+    refModelProblem_property_ref_external: 'external reference ({{detail}}) refused: a model never fetches a schema from an address or a file; describe the field directly here',
+    refModelProblem_property_keyword_unsupported: 'keyword “{{detail}}” not supported: only the editor settings (title, description, default value, allowed values, format, lengths, pattern, bounds, list items, object fields) and x-… extensions are accepted',
+    refModelProblem_property_pattern_invalid: 'pattern “{{detail}}” refused: it must be text that the RE2 engine can evaluate (no backreference, lookahead or lookbehind)',
     refModelProblem_required_invalid: 'malformed list of required fields',
     refModelProblem_required_unknown: 'declared required but missing from the properties',
     refModelProblem_tags_invalid: 'invalid tags: each non-empty, no surrounding spaces, at most 40 characters',

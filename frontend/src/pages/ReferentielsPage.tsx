@@ -657,6 +657,10 @@ const MODEL_PROBLEM_CODES = new Set([
   'property_items_missing',
   'property_type_unsupported',
   'property_ref_unsupported',
+  // Faille H5 : référence externe, mot-clé hors liste, motif hors RE2.
+  'property_ref_external',
+  'property_keyword_unsupported',
+  'property_pattern_invalid',
   'required_invalid',
   'required_unknown',
   'tags_invalid',
