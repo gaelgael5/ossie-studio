@@ -1864,6 +1864,11 @@ export const fr = {
     contratDelete: 'Supprimer le contrat',
     contratDeleteConfirm: 'Supprimer le contrat et ses fichiers déposés ? Rien n’est retiré de raw.',
     contratDeleting: 'Suppression…',
+    // Menu « … » d'une vignette de contrat (Gael, 17/12/2026).
+    contratCardMenu: 'Actions sur «\u00a0{{name}}\u00a0»',
+    contratShowLatestVersion: 'Afficher la dernière version',
+    // Espaces insécables : le nom ne se sépare pas de ses guillemets en fin de ligne.
+    contratDeleteNamed: 'Supprimer «\u00a0{{name}}\u00a0» et ses fichiers déposés\u00a0? Rien n’est retiré de raw.',
     contratSaving: 'Enregistrement…',
     contratVersions: 'Versions',
     contratVersion: 'Version',

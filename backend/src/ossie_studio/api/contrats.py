@@ -415,6 +415,9 @@ def _summary(
         # La dernière version, sur la vignette (Gael, 08/12/2026) : la dernière ajoutée au
         # manifeste, dépôt, raw ou URL confondus.
         "latest_version": version_label(contract.versions[-1]) if contract.versions else None,
+        # Ce qui la désigne (nom, vue comprise) : « Afficher la dernière version » du menu de
+        # la vignette ouvre la fiche sur elle (`?version=`, Gael, 17/12/2026).
+        "latest_version_ref": contract.versions[-1].ref if contract.versions else None,
         "documents": len(contract.documents),
         "tags": list(contract.tags),
         # Propriétaire (ticket 1ec36a9e), « type/CLÉ » : l'écran le nomme et signale un

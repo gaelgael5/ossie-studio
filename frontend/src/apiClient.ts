@@ -5112,6 +5112,8 @@ export interface ContratSummary {
   versions_signaled: number
   /** La dernière version ajoutée au manifeste (vignette), null sans version. */
   latest_version?: string | null
+  /** Ce qui désigne cette dernière version (nom, vue comprise) : la fiche s'ouvre sur elle. */
+  latest_version_ref?: string | null
   documents: number
   problems: ContratProblem[]
   state: 'created' | 'modified' | null

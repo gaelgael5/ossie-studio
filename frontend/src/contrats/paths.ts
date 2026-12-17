@@ -25,6 +25,14 @@ export function contratFilePage(path: string): string | null {
 /** Le paramètre d'adresse qui ouvre un document sur la fiche du contrat. */
 export const CONTRAT_DOCUMENT_PARAM = 'document'
 
+/** Le paramètre d'adresse qui ouvre une version sur la fiche du contrat (sa référence : nom, vue comprise). */
+export const CONTRAT_VERSION_PARAM = 'version'
+
+/** La fiche d'un contrat, cette version ouverte (« Afficher la dernière version » du menu d'une vignette). */
+export function contratVersionPath(key: string, versionRef: string): string {
+  return `${contratPath(key)}?${new URLSearchParams({ [CONTRAT_VERSION_PARAM]: versionRef }).toString()}`
+}
+
 /** La fiche d'un contrat, ce document ouvert (« Employé dans » d'une définition, ticket c56a976a). */
 export function contratDocumentPath(key: string, documentKey: string): string {
   return `${contratPath(key)}?${new URLSearchParams({ [CONTRAT_DOCUMENT_PARAM]: documentKey }).toString()}`
