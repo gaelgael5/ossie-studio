@@ -8440,6 +8440,21 @@ export const fr = {
     sourceOwnerProblemShort_type_not_allowed: 'propriétaire d’un type non associable',
     sourceOwnerHint:
       'Facultatif. Exposer un contrat de cette source le propose comme propriétaire du contrat (un nouveau contrat, ou un contrat existant qui n’en a pas).',
+    sourceOwnerContractsTitle: 'Contrats exposés depuis cette source',
+    sourceOwnerContractsIntro:
+      'Le propriétaire de la source change. Les contrats cochés prennent le nouveau propriétaire ({{owner}}) ; les autres gardent le leur.',
+    sourceOwnerContractsIntroRemoved:
+      'La source n’a plus de propriétaire. Les contrats cochés perdent le leur ; les autres le gardent.',
+    sourceOwnerContractsUpdate: 'Mettre à jour',
+    sourceOwnerContractsUpdateOne: 'Mettre à jour le contrat {{key}}',
+    sourceOwnerContractsKey: 'Clé',
+    sourceOwnerContractsName: 'Nom',
+    sourceOwnerContractsCurrent: 'Propriétaire actuel',
+    sourceOwnerContractsBack: 'Retour au formulaire',
+    sourceOwnerContractsKept:
+      'Vous n’avez pas le droit de modifier les contrats : ceux exposés depuis cette source garderont leur propriétaire.',
+    sourceOwnerContractsSavedWithErrors: 'La source est enregistrée, mais ces contrats n’ont pas été mis à jour :',
+    sourceOwnerContractFailed: 'Contrat {{key}} : {{reason}}',
     ownerFieldNone: 'Aucun propriétaire',
     ownerFieldChoose: 'Choisir un propriétaire',
     exposeOwnerHint: 'Prérempli avec le propriétaire de la source : modifiable, ou à retirer.',
@@ -9517,6 +9532,7 @@ export const fr = {
       contract_owner_invalid: 'Propriétaire mal désigné : « {{detail}} » (attendu : type/CLÉ d’un objet de la cartographie).',
       contract_owner_unknown: 'Aucun objet « {{detail}} » dans la cartographie : choisissez un objet existant.',
       contract_owner_type_not_allowed: '« {{detail}} » n’est pas d’un type associable aux sources : choisissez un objet d’un type coché « Associable aux sources » sur sa fiche.',
+      contract_not_exposed_from_source: 'Le contrat « {{detail}} » n’a aucune version exposée depuis cette source.',
       carto_type_relations_in_use: 'Des relations existantes utilisent ce couple : {{count}} relation(s). Supprimez-les ou gardez le couple.',
       carto_type_links_invalid: 'Ces liens vers les référentiels ne sont pas valides ; rien n’a été écrit.',
       carto_type_categories_invalid: 'Ces catégories ne sont pas valides ; rien n’a été écrit.',

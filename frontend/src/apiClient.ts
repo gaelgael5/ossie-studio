@@ -5730,6 +5730,25 @@ export interface ExposureNaming {
   source_owner?: string
 }
 
+/** Un contrat exposé depuis une source dont le propriétaire change (ticket a7e882d1). */
+export interface SourceOwnedContract {
+  key: string
+  name: string
+  /** Propriétaire actuel (`type/CLÉ`) ; null : aucun. */
+  owner: string | null
+  /** Coché d'office : l'ancien propriétaire de la source, ou aucun. */
+  checked: boolean
+}
+
+/** Résultat d'un contrat : écrit (`updated`), ou refusé (`error`, code de l'API, et `detail`). */
+export interface SourceOwnedContractResult {
+  key: string
+  updated?: boolean
+  owner?: string | null
+  error?: string
+  detail?: string
+}
+
 export interface ContratExposure {
   source: string
   path: string
@@ -8442,6 +8461,19 @@ export const api = {
   listContratsOwnedBy: (spaceId: string, branchId: string, ref: string) =>
     apiFetch<{ contracts: ContratOwned[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/proprietaire?ref=${encodeURIComponent(ref)}`,
+    ),
+  /** Les contrats qui ont une version exposée depuis la source, et la case proposée quand son
+   * propriétaire quitte `previous` (ticket a7e882d1). */
+  listSourceOwnedContracts: (spaceId: string, branchId: string, source: string, previous: string) =>
+    apiFetch<{ contracts: SourceOwnedContract[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/source-proprietaire?source=${encodeURIComponent(source)}&previous=${encodeURIComponent(previous)}`,
+    ),
+  /** Pose le propriétaire de la source (vide : retiré) sur les contrats `keys`, contrat par
+   * contrat : un refus est rendu pour ce contrat seul (ticket a7e882d1). */
+  saveSourceOwnedContracts: (spaceId: string, branchId: string, source: string, owner: string, keys: string[]) =>
+    apiFetch<{ contracts: SourceOwnedContractResult[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/source-proprietaire`,
+      { method: 'PUT', body: JSON.stringify({ source, owner, keys }) },
     ),
   /** Supprime un domaine vide (15/12/2026) et ses liens ; refusé tant qu'un contrat y est rangé. */
   deleteContratDomain: (spaceId: string, branchId: string, slug: string) =>

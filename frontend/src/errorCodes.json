@@ -367,6 +367,7 @@
   "contract_owner_invalid",
   "contract_owner_unknown",
   "contract_owner_type_not_allowed",
+  "contract_not_exposed_from_source",
   "carto_type_relations_in_use",
   "carto_type_links_invalid",
   "carto_type_categories_invalid",

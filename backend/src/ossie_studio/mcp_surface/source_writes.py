@@ -12,10 +12,16 @@ brouillon de la personne.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 from pydantic import Field
 
+from ossie_studio.contrats.source_owner_sync import (
+    apply_source_owner,
+    owner_resolver,
+    source_contracts,
+)
 from ossie_studio.drafts.store import db_get_draft, db_list_objects
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.branch import (
@@ -94,6 +100,18 @@ class UpdateSourceArgs(SourceWriteArgs):
     )
     owner: str | None = Field(
         default=None, description=f"{_OWNER_HELP} Omitted: kept; empty: removed."
+    )
+    # Ticket a7e882d1 : l'écran propose de reporter le nouveau propriétaire sur les contrats
+    # exposés depuis la source. L'agent peut le demander, jamais par défaut : il ne voit pas la
+    # liste avant d'écrire, et un propriétaire posé à la main n'est pas à écraser sans le dire.
+    update_contracts_owner: bool = Field(
+        default=False,
+        description=(
+            "When the owner changes: also give the new owner (or none) to the contracts that "
+            "have a version exposed from this source and whose owner is the previous owner of "
+            "the source or empty; a contract with another owner keeps it. Requires the "
+            "contracts write right. Default: contracts keep their owner."
+        ),
     )
 
 
@@ -229,10 +247,56 @@ async def update_source_primitive(ctx: PrimitiveContext, args: UpdateSourceArgs)
         raise PrimitiveError("source_not_found", source=args.source) from None
     except WorkdirError as exc:
         raise PrimitiveError(exc.code) from None
+    contracts = None
+    if args.update_contracts_owner and manifest.owner != existing.owner:
+        contracts = await _update_contracts_owner(
+            ctx, user, bv, manifest.slug, existing.owner, manifest.owner
+        )
     return {
         "view": "draft",
         "changed_paths": _changed(before, await _snapshot(ctx, user, bv)),
         "source": actions.entry_payload(SourceEntry(manifest.slug, manifest, None), connection),
+        **({"contracts_owner": contracts} if contracts is not None else {}),
+    }
+
+
+async def _update_contracts_owner(
+    ctx: PrimitiveContext, user: User, bv: BranchView, slug: str, previous: str, owner: str
+) -> dict[str, Any]:
+    """Les contrats que l'écran cocherait d'office (ticket a7e882d1) reçoivent le nouveau
+    propriétaire, contrat par contrat, après la source qui reste écrite. Sans le droit
+    d'écrire les contrats, rien ne change et la réponse le dit, comme le message de l'écran."""
+    capabilities = await load_capabilities(ctx.conn, user, bv.space.id)
+    if "contrats:write" not in capabilities:
+        return {"updated": [], "failed": [], "skipped": "forbidden"}
+    reads_cartographie = "cartographie:read" in capabilities
+
+    def write(root: Path) -> list[dict[str, object]]:
+        listed = source_contracts(root, slug, previous)
+        keys = [str(c["key"]) for c in listed if c["checked"]]
+        resolve = owner_resolver(root, owner, reads_cartographie=reads_cartographie)
+        return apply_source_owner(root, slug, keys, resolve)
+
+    results: list[list[dict[str, object]]] = []
+    try:
+        await bv.workdir.commit_to_branch(
+            bv.space.id,
+            bv.branch.git_ref,
+            bv.space.repo_url,
+            bv.username,
+            bv.token,
+            user.email,
+            user.email,
+            f"contrats : propriétaire de la source {slug}",
+            lambda root: results.append(write(root)),
+            offload=True,
+        )
+    except WorkdirError as exc:
+        raise PrimitiveError(exc.code) from None
+    done = results[-1] if results else []
+    return {
+        "updated": [r["key"] for r in done if "error" not in r],
+        "failed": [r for r in done if "error" in r],
     }
 
 

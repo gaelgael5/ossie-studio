@@ -8424,6 +8424,21 @@ export const en = {
     sourceOwnerProblemShort_type_not_allowed: 'owner of a type not linkable to sources',
     sourceOwnerHint:
       'Optional. Exposing a contract of this source proposes it as the contract owner (a new contract, or an existing contract without one).',
+    sourceOwnerContractsTitle: 'Contracts exposed from this source',
+    sourceOwnerContractsIntro:
+      'The owner of the source changes. Checked contracts take the new owner ({{owner}}); the others keep theirs.',
+    sourceOwnerContractsIntroRemoved:
+      'The source no longer has an owner. Checked contracts lose theirs; the others keep it.',
+    sourceOwnerContractsUpdate: 'Update',
+    sourceOwnerContractsUpdateOne: 'Update contract {{key}}',
+    sourceOwnerContractsKey: 'Key',
+    sourceOwnerContractsName: 'Name',
+    sourceOwnerContractsCurrent: 'Current owner',
+    sourceOwnerContractsBack: 'Back to the form',
+    sourceOwnerContractsKept:
+      'You may not edit contracts: those exposed from this source will keep their owner.',
+    sourceOwnerContractsSavedWithErrors: 'The source is saved, but these contracts were not updated:',
+    sourceOwnerContractFailed: 'Contract {{key}}: {{reason}}',
     ownerFieldNone: 'No owner',
     ownerFieldChoose: 'Choose an owner',
     exposeOwnerHint: 'Prefilled with the owner of the source: change it or remove it.',
@@ -9496,6 +9511,7 @@ export const en = {
       contract_owner_invalid: 'Badly formed owner: “{{detail}}” (expected: type/KEY of a cartography object).',
       contract_owner_unknown: 'No object “{{detail}}” in the cartography: choose an existing object.',
       contract_owner_type_not_allowed: '“{{detail}}” is not of a type that can be linked to sources: choose an object of a type ticked “Can be linked to sources” on its page.',
+      contract_not_exposed_from_source: 'Contract “{{detail}}” has no version exposed from this source.',
       carto_type_relations_in_use: 'Existing relationships use this pair: {{count}} relationship(s). Delete them or keep the pair.',
       carto_type_links_invalid: 'These links to reference data are not valid; nothing was written.',
       carto_type_categories_invalid: 'These categories are not valid; nothing was written.',

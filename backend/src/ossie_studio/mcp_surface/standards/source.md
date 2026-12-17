@@ -39,6 +39,8 @@ Content — the manifest as stored:
   Checked when chosen (`declare_source` / `update_source`, codes `contract_owner_*`); an object
   deleted or whose type is unchecked later is reported, never removed. Exposing a contract of
   the source gives it this owner: a new contract by default, an existing one only if it has none;
+  changing it later leaves the exposed contracts as they are, unless `update_source` is called
+  with `update_contracts_owner: true` (contracts that had the previous owner or none follow);
 - `triage` (optional): the sorting rules (document type `regles_tri`).
 
 A manifest that Ossie cannot read is still listed, with `ok: false` and the reason in `error`

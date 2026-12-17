@@ -99,6 +99,11 @@ from ossie_studio.contrats.pdf.wsdl import WsdlView, wsdl_view
 from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_path
 from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
 from ossie_studio.contrats.schemas import flow_payload, schemas_payload
+from ossie_studio.contrats.source_owner_sync import (
+    apply_source_owner,
+    owner_resolver,
+    source_contracts,
+)
 from ossie_studio.contrats.tags import inherited_tags, resolve_tags, tags_payload, vocabulary
 from ossie_studio.contrats.url_fetch import masked_url
 from ossie_studio.contrats.views import ContractView, find_view, read_views
@@ -252,6 +257,17 @@ class OwnerBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     owner: str | None = Field(default=None, max_length=300)
+
+
+class SourceOwnerBody(BaseModel):
+    """Le nouveau propriétaire d'une source reporté sur les contrats cochés (ticket a7e882d1) :
+    « type/CLÉ », ou vide pour le retirer."""
+
+    model_config = ConfigDict(extra="forbid")
+    source: str = Field(max_length=200)
+    owner: str = Field(default="", max_length=300)
+    # Les contrats exposés depuis la source se comptent par dizaines au plus.
+    keys: list[str] = Field(default_factory=list, max_length=1000)
 
 
 class DescriptionBody(BaseModel):
@@ -683,6 +699,64 @@ async def list_owned_contracts(
         ]
 
     return {"contracts": await _read(conn, crypto, workdir, space_id, branch_id, user, read)}
+
+
+@router.get("/source-proprietaire")
+async def list_source_contracts(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    source: str = Query(max_length=200),
+    previous: str = Query(default="", max_length=300),
+) -> dict[str, object]:
+    """Les contrats qui ont au moins une version exposée depuis `source` (ticket a7e882d1),
+    avec la case proposée quand le propriétaire de la source passe de `previous` à un autre :
+    la fenêtre de la source les liste avant d'enregistrer."""
+    contracts = await _read(
+        conn,
+        crypto,
+        workdir,
+        space_id,
+        branch_id,
+        user,
+        lambda root, _raw: source_contracts(root, source, previous.strip()),
+    )
+    return {"contracts": contracts}
+
+
+@router.put("/source-proprietaire")
+async def save_source_contracts_owner(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    body: SourceOwnerBody,
+) -> dict[str, object]:
+    """Pose le propriétaire de la source sur les contrats cochés (ticket a7e882d1), contrat
+    par contrat : mêmes contrôles que `PUT {clé}/proprietaire`, un refus rapporté pour ce
+    contrat seul (`error`), les autres écrits dans la même révision du brouillon. Appelée
+    après l'écriture de la source, qui reste enregistrée quoi qu'il arrive ici."""
+    reads_cartographie = "cartographie:read" in await load_capabilities(conn, user, space_id)
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+
+    def write(root: Path) -> list[dict[str, object]]:
+        resolve = owner_resolver(root, body.owner, reads_cartographie=reads_cartographie)
+        return apply_source_owner(root, body.source.strip(), body.keys, resolve)
+
+    try:
+        results, revision = await target.write(
+            f"propriétaire de la source {body.source.strip()}", write, offload=True
+        )
+    except ContractError as exc:
+        raise _error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {"contracts": results, "revision": revision}
 
 
 @router.get("/exposer/nom-propose")

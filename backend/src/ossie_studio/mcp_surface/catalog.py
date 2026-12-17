@@ -481,7 +481,9 @@ CATALOG: tuple[Primitive, ...] = (
             "Change the label, connection or parameters of a source (its triage rules are "
             "kept), its contract naming rule (contract_naming; omitted: kept) or its owner "
             "(owner: 'type/KEY' of a cartography object of a type checked 'source owner'; "
-            "omitted: kept; empty: removed). Written to the user's draft."
+            "omitted: kept; empty: removed). update_contracts_owner: true also gives the new "
+            "owner to the contracts exposed from the source that had the previous owner or "
+            "none (contracts_owner in the response). Written to the user's draft."
         ),
         person_only=True,
         idempotent=True,

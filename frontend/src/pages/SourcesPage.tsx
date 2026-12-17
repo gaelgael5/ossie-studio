@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { SourceInput, SourceItem } from '../apiClient'
-import { errorMessages } from '../errors'
+import type { SourceInput, SourceItem, SourceOwnedContract } from '../apiClient'
+import { errorMessages, translateError } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { SourceDeleteDialog } from '../components/SourceDeleteDialog'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
@@ -19,6 +19,7 @@ import { SchemaPicker } from '../components/SchemaPicker'
 import { TriRulesEditor, useTriRules } from '../components/TriRulesEditor'
 import { ContractNamingTab, namingDraftOf, namingInManifest, namingOf } from '../components/ContractNamingTab'
 import { OwnerField } from '../contrats/ContractOwnerSection'
+import { SourceOwnerContracts } from '../contrats/SourceOwnerContracts'
 import { ClassBadges } from '../components/ClassBadges'
 import { useReadingMode } from '../readingMode'
 import { IconButton } from '../components/IconButton'
@@ -553,6 +554,17 @@ function GitSourceModal({
   const namingShown = namingInManifest(naming)
   // Propriétaire de la source (ticket 83d5fc46) : « type/CLÉ », vide sans propriétaire.
   const [owner, setOwner] = useState(source?.owner ?? '')
+  // Propriétaire changé (posé, remplacé ou retiré, ticket a7e882d1) : avant d'écrire, la
+  // fenêtre propose de reporter le nouveau sur les contrats exposés depuis la source. Seulement
+  // à la modification : une source qu'on déclare n'a encore exposé aucun contrat.
+  const previousOwner = source?.owner ?? ''
+  const ownerChanged = editMode && owner !== previousOwner
+  const canWriteContracts = useSpaceCapabilities(spaceId).can('contrats:write')
+  const [review, setReview] = useState<{ contracts: SourceOwnedContract[]; checked: Set<string> } | null>(null)
+  // Source écrite mais des contrats refusés : la fenêtre reste ouverte pour le dire, et
+  // n'offre plus que « Fermer » (réenregistrer rouvrirait la liste sur une source déjà écrite).
+  const [written, setWritten] = useState(false)
+  const queryClient = useQueryClient()
   const tri = useTriRules(spaceId, branchId, source?.slug)
   // Écriture en deux temps (ticket 86c29891) : la source (`sources:declare`), puis ses règles
   // de tri (droit `rules` des assets). Sans ce second droit, l'éditeur des règles n'est pas
@@ -661,55 +673,126 @@ function GitSourceModal({
             })
             .then(async (saved) => {
               await tri.persist()
-              return saved
+              return { saved, failures: await updateContracts() }
             })
-        : api.declareSource(spaceId, branchId, body)
+        : api.declareSource(spaceId, branchId, body).then((saved) => ({ saved, failures: [] }))
     },
-    onSuccess: (saved) => (collectAfter.current ? onDeclaredCollect(source?.slug ?? saved.slug) : onSaved()),
+    onSuccess: ({ saved, failures }) => {
+      if (failures.length > 0) {
+        setWritten(true)
+        setMessages([t('sourceOwnerContractsSavedWithErrors'), ...failures])
+        return
+      }
+      if (collectAfter.current) onDeclaredCollect(source?.slug ?? saved.slug)
+      else onSaved()
+    },
     onError: (err) => setMessages(errorMessages(t, err)),
   })
+
+  /** Après la source, le propriétaire des contrats cochés, contrat par contrat (critère 4) :
+   * rend un message par contrat refusé. La source reste écrite quoi qu'il arrive ici, donc un
+   * refus d'ensemble (réseau, droit) est rapporté de même au lieu de faire échouer la fenêtre. */
+  async function updateContracts(): Promise<string[]> {
+    const keys = review ? [...review.checked] : []
+    if (keys.length === 0 || !source) return []
+    try {
+      const done = await api.saveSourceOwnedContracts(spaceId, branchId, source.slug, owner, keys)
+      await refreshAfterDraftWrite(queryClient, ['contrats', 'contrat'])
+      return done.contracts
+        .filter((c) => c.error)
+        .map((c) =>
+          t('sourceOwnerContractFailed', {
+            key: c.key,
+            reason: translateError(t, { error: c.error as string, error_args: { detail: c.detail ?? '' } }),
+          }),
+        )
+    } catch (err) {
+      return errorMessages(t, err)
+    }
+  }
+
+  const listing = useMutation({
+    mutationFn: () => api.listSourceOwnedContracts(spaceId, branchId, source!.slug, previousOwner),
+    onSuccess: ({ contracts }) => {
+      // Aucun contrat concerné : enregistrement direct, comme avant le ticket.
+      if (contracts.length === 0) save.mutate()
+      else setReview({ contracts, checked: new Set(contracts.filter((c) => c.checked).map((c) => c.key)) })
+    },
+    onError: (err) => setMessages(errorMessages(t, err)),
+  })
+
+  function submit(collect: boolean) {
+    setMessages([])
+    collectAfter.current = collect
+    // Sans le droit de modifier les contrats, ni liste ni case : la source s'enregistre seule
+    // (le message sous le propriétaire le dit). La liste déjà montrée n'est pas relue.
+    if (ownerChanged && canWriteContracts && review === null) listing.mutate()
+    else save.mutate()
+  }
+
   const disabled =
-    save.isPending || !label || !slug || !connSlug || !repository || !branch || parsers.length === 0
+    save.isPending ||
+    listing.isPending ||
+    !label ||
+    !slug ||
+    !connSlug ||
+    !repository ||
+    !branch ||
+    parsers.length === 0
 
   return (
     <Modal
       title={editMode ? t('editGitSource') : t('newGitSource')}
       onClose={onClose}
       footer={
-        <>
-          <button type="button" className="btn" onClick={onClose}>
-            {t('cancelEdit')}
-          </button>
-          {/* En modification aussi (0d85e746) : enregistrer puis collecter
-              dans la foulée, sans repasser par la page de la source. */}
-          <button
-            type="button"
-            className="btn"
-            disabled={disabled}
-            onClick={() => {
-              setMessages([])
-              collectAfter.current = true
-              save.mutate()
-            }}
-          >
-            {editMode ? t('saveAndCollect') : t('declareAndCollect')}
-          </button>
+        written ? (
           <button
             type="button"
             className="btn btn-primary"
-            disabled={disabled}
-            onClick={() => {
-              setMessages([])
-              collectAfter.current = false
-              save.mutate()
-            }}
+            onClick={() => (collectAfter.current && source ? onDeclaredCollect(source.slug) : onSaved())}
           >
-            {editMode ? t('save') : t('declare')}
+            {t('close')}
           </button>
-        </>
+        ) : (
+          <>
+            <button type="button" className="btn" onClick={onClose}>
+              {t('cancelEdit')}
+            </button>
+            {/* En modification aussi (0d85e746) : enregistrer puis collecter
+                dans la foulée, sans repasser par la page de la source. */}
+            <button type="button" className="btn" disabled={disabled} onClick={() => submit(true)}>
+              {editMode ? t('saveAndCollect') : t('declareAndCollect')}
+            </button>
+            <button type="button" className="btn btn-primary" disabled={disabled} onClick={() => submit(false)}>
+              {editMode ? t('save') : t('declare')}
+            </button>
+          </>
+        )
       }
     >
       <ErrorList messages={messages} />
+      {review && !written ? (
+        <SourceOwnerContracts
+          spaceId={spaceId}
+          branchId={branchId}
+          owner={owner}
+          contracts={review.contracts}
+          checked={review.checked}
+          onToggle={(key, next) =>
+            setReview((r) => {
+              if (!r) return r
+              const checked = new Set(r.checked)
+              if (next) checked.add(key)
+              else checked.delete(key)
+              return { ...r, checked }
+            })
+          }
+          onBack={() => setReview(null)}
+        />
+      ) : null}
+      {/* La liste des contrats remplace le formulaire, masqué plutôt que retiré : « Retour »
+          retrouve la saisie telle quelle. */}
+      <div className="stack" style={review || written ? { display: 'none' } : undefined}>
       <div className="tabs" role="tablist">
         <button
           type="button"
@@ -860,6 +943,12 @@ function GitSourceModal({
             label={t('contratOwner')}
             hint={t('sourceOwnerHint')}
           />
+          {/* Critère 5 : sans le droit de modifier les contrats, la source s'enregistre seule. */}
+          {ownerChanged && !canWriteContracts ? (
+            <p className="muted" role="status">
+              {t('sourceOwnerContractsKept')}
+            </p>
+          ) : null}
           {editMode && canRules ? <TriRulesEditor state={tri} /> : null}
           {orgs.length > 0 || salesforceOrg ? (
             <div className="field">
@@ -946,6 +1035,7 @@ function GitSourceModal({
           <ManifestPreview manifest={preview} />
           <div className="info-note">{t('sourceSecretNote')}</div>
         </div>
+      </div>
       </div>
     </Modal>
   )
