@@ -283,6 +283,19 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     expect(screen.queryByRole('link', { name: 'API Commandes' })).not.toBeInTheDocument()
   })
 
+  it('opérateurs et / ou / non dans la recherche (ticket 8e48b01c)', async () => {
+    setup({ at: '/contrats/domaines/ventes' })
+    await screen.findByRole('link', { name: 'API Commandes' })
+    const box = screen.getByRole('searchbox', { name: 'Rechercher un contrat (nom, clé, propriétaire)' })
+    await userEvent.type(box, 'commandes | soap')
+    expect(screen.getByRole('link', { name: 'API Commandes' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
+    await userEvent.clear(box)
+    await userEvent.type(box, 'ctr & !soap')
+    expect(screen.getByRole('link', { name: 'API Commandes' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Service SOAP' })).not.toBeInTheDocument()
+  })
+
   it('recherche par propriétaire (17/12/2026)', async () => {
     setup({ at: '/contrats/domaines/ventes' })
     await screen.findByRole('link', { name: 'API Commandes' })

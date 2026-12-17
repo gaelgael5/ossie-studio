@@ -15,6 +15,7 @@ import { CONTRATS_PATH, contratDomainPath, contratPath, contratVersionPath } fro
 import { useInvalidateContrats } from './ContratDocumentView'
 import { ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
 import { DomainLinksSection } from './DomainLinksSection'
+import { matchesBooleanQuery, parseBooleanQuery } from '../search/booleanQuery'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Espace Contrats (epic « Contrats — espace Contrats et formats GraphQL / WSDL », ticket
@@ -137,11 +138,13 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
   // Le propriétaire de chaque contrat, nommé d'après les objets de la cartographie (ticket 1ec36a9e).
   const owners = useCartoObjectIndex(spaceId, branchId).index
   const needle = asciiLower(search.trim())
+  // Opérateurs et / ou / non, comme l'exploration des contrats (ticket 8e48b01c).
+  const expression = parseBooleanQuery(search)
   // Le propriétaire compte aussi (Gael, 17/12/2026 : « rechercher par owner ») : sa référence
   // `type/CLÉ` et son libellé tel que la carte l'affiche (type — nom).
   const ownerText = (c: ContratSummary) => (c.owner ? `${c.owner} ${ownerLabel(c.owner, owners.get(c.owner))}` : '')
   const matches = (c: ContratSummary) =>
-    (!needle || asciiLower(`${c.name} ${c.key} ${ownerText(c)}`).includes(needle)) &&
+    (!expression || matchesBooleanQuery(expression, [c.name, c.key, ownerText(c)])) &&
     (format === 'all' || c.format === format)
   const filtering = needle !== '' || format !== 'all'
   const inDomain = current ? contracts.filter((c) => c.domain === current.slug && matches(c)).sort(byName) : []
@@ -149,7 +152,7 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
   // ou si son libellé correspond (tous ses contrats du format choisi, alors).
   const tree = domains
     .map((d) => {
-      const labelHit = needle !== '' && asciiLower(d.label).includes(needle)
+      const labelHit = expression !== null && matchesBooleanQuery(expression, [d.label])
       const items = contracts
         .filter((c) => c.domain === d.slug && (labelHit ? format === 'all' || c.format === format : matches(c)))
         .sort(byName)
@@ -219,6 +222,7 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
             type="search"
             className="input carto-object-search"
             aria-label={t('contratsSearch')}
+            title={t('searchSyntaxHint')}
             placeholder={t('contratsSearch')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
