@@ -7,7 +7,7 @@ import type { ContratExposure, ContratFormat } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { slugify } from '../slug'
+import { SLUG_MAX_LENGTH, slugify, slugLetters } from '../slug'
 import { suggestedContratKey } from './ContratsPage'
 import { contratPath } from './paths'
 import { useSpaceCapabilities } from '../spaceCapabilities'
@@ -40,8 +40,34 @@ export function exposeProposal(
   const stem = file.key.replace(VERSION_MARK, '') || file.key
   return {
     name: suggestedContratKey(stem).replace(/-/g, ' '),
-    key: slugify(file.name.replace(FILE_EXTENSION, '')).toUpperCase(),
+    key: fileKey(file.name.replace(FILE_EXTENSION, '')),
   }
+}
+
+/** La clé tirée d'un nom de fichier. Au-delà de la longueur d'une clé, `slugify` coupe la
+ * fin ; or les fichiers reconstruits depuis le code d'une même application partagent un long
+ * début et ne diffèrent qu'à la fin : coupés, ils proposaient tous la même clé (Gael,
+ * 17/12/2026 : « ça donne des clefs identiques »). Un nom trop long garde son début et finit
+ * par une empreinte du nom complet : la clé reste stable pour un même fichier et distincte
+ * d'un fichier voisin. Écarté : garder la fin, que les fichiers voisins partagent aussi
+ * (suffixe de collecte) ; numéroter selon les clés prises, qui changerait la clé d'un même
+ * fichier d'une exposition à l'autre. */
+export function fileKey(stem: string): string {
+  const letters = slugLetters(stem).replace(/^-+|-+$/g, '')
+  if (letters.length <= SLUG_MAX_LENGTH) return letters.toUpperCase()
+  const print = fingerprint(letters)
+  const head = letters.slice(0, SLUG_MAX_LENGTH - print.length - 1).replace(/-+$/, '')
+  return `${head}-${print}`.toUpperCase()
+}
+
+/** Empreinte courte et stable d'un texte (FNV-1a sur 32 bits, en base 36). */
+function fingerprint(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(36)
 }
 
 /** Forme de comparaison des noms : casse et tirets ignorés. Un contrat exposé quand le nom
