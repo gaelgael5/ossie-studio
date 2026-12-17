@@ -902,6 +902,12 @@ input[type='radio'] {
 .table-wrap {
   overflow-x: auto;
 }
+/* Chemins de l'exploration des contrats : coupés n'importe où (`anywhere` réduit aussi la
+ * largeur minimale de la colonne, ce que `break-word` ne fait pas dans un tableau). */
+.contract-explorer-path {
+  overflow-wrap: anywhere;
+  min-width: 12rem;
+}
 /*
  * Champ posé dans une cellule : une largeur minimale, pour que le tableau
  * défile (table-wrap) au lieu d'écraser le champ sur un écran étroit.
