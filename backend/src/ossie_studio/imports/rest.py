@@ -76,6 +76,7 @@ from ossie_studio.imports.rest_request import (
     request_document,
 )
 from ossie_studio.parsers import openapi
+from ossie_studio.secretstore.targets import http_target
 
 log = structlog.get_logger(__name__)
 
@@ -100,6 +101,17 @@ SECRET_AUTH: dict[str, str] = {
     "api_key": APIKEY,
     "api_oauth2_client": OAUTH2,
 }
+
+
+def secret_targets(category: str, url: str, settings: AuthSettings) -> list[str | None]:
+    """Où part le secret d'un import par API (faille H4, `secretstore/targets.py`) :
+    l'origine de l'API appelée (les pages suivantes restent sur cette origine,
+    `api_pages`). Un client OAuth2 part d'abord au point d'accès du jeton, puis le jeton
+    obtenu avec lui part vers l'API : les deux origines doivent être des cibles."""
+    targets = [http_target(url)]
+    if SECRET_AUTH.get(category) == OAUTH2:
+        targets.append(http_target(settings.token_url))
+    return targets
 
 
 class RestError(Exception):

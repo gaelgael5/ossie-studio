@@ -6611,6 +6611,10 @@ export type SecretRow = {
    * citent, dans les espaces que la personne voit ; les autres sont seulement comptés. */
   cited_by?: SecretCitingImport[]
   cited_elsewhere?: number
+  /** Les cibles autorisées d'un secret sans propriétaire (faille H4) : partagé, il ne part
+   * que vers elles — une origine http(s) ou `hôte:port` d'une base. Vide pour un secret
+   * personnel. */
+  allowed_targets?: string[]
 }
 
 /** Un import publié qui cite un secret : où, sa cible (référentiel ou type de la
@@ -7079,6 +7083,13 @@ export const api = {
     apiFetch<SecretRow>(`/api/secrets/${encodeURIComponent(slug)}/shared`, {
       method: 'PUT',
       body: JSON.stringify({ shared }),
+    }),
+  /** Pose les cibles autorisées d'un secret sans propriétaire (faille H4) ; le serveur
+   * les normalise et rend le secret. */
+  setSecretTargets: (slug: string, targets: string[]) =>
+    apiFetch<SecretRow>(`/api/secrets/${encodeURIComponent(slug)}/targets`, {
+      method: 'PUT',
+      body: JSON.stringify({ targets }),
     }),
   deleteSecret: (slug: string) =>
     apiFetch(`/api/secrets/${encodeURIComponent(slug)}`, { method: 'DELETE' }),

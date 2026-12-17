@@ -455,6 +455,14 @@ export const en = {
     secretCitedElsewhere_other: '{{count}} imports in spaces you cannot see',
     secretSharedHint:
       'Shared: any signed-in person can choose this secret, without ever seeing its value. Only you can change it.',
+    // Allowed targets of a shared secret (H4 flaw)
+    secretTargetsLabel: 'Allowed targets',
+    secretTargetsHint:
+      'One per line: the origin of an address (https://api.example.com, with the port if it is not the default one) or the host and port of a database (db.example.com:5432). When shared, the secret is only sent to these targets, for everyone, you included.',
+    secretTargetsSave: 'Save targets',
+    secretTargetsNone: 'No target',
+    secretTargetsNoneHint:
+      'This shared secret has no target: nobody can send it anywhere. Add the target of each use.',
     navMySecrets: 'My secrets',
     mySecretsTitle: 'My secrets',
     mySecretsIntro:
@@ -9719,6 +9727,10 @@ export const en = {
       signup_mail_failed: 'The email could not be sent: try again later.',
       signup_token_invalid: 'This link is no longer valid: it was already used or it expired.',
       secret_in_use: 'Secret used by {{count}} object(s): remove them first.',
+      secret_target_not_allowed:
+        'The shared secret “{{secret}}” cannot be sent to “{{target}}”: it is not one of its allowed targets. The secrets administrator can add it on the Secrets page.',
+      secret_target_invalid:
+        '“{{target}}” is not a target: enter the origin of an address (https://api.example.com) or the host and port of a database (db.example.com:5432).',
       oidc_issuer_unreachable: 'Issuer unreachable or invalid.',
       oidc_issuer_already_declared: 'A connector already exists for this issuer.',
       oidc_domain_taken: 'The domain “{{domain}}” already belongs to the connector “{{connector}}”: a domain goes to one connector only. Remove it from “{{connector}}” first.',

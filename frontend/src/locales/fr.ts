@@ -456,6 +456,14 @@ export const fr = {
     secretCitedElsewhere_other: '{{count}} imports dans des espaces que vous ne voyez pas',
     secretSharedHint:
       'Partagé : toute personne connectée peut choisir ce secret, sans jamais voir sa valeur. Vous seul le modifiez.',
+    // Cibles autorisées d'un secret partagé (faille H4)
+    secretTargetsLabel: 'Cibles autorisées',
+    secretTargetsHint:
+      'Une par ligne : l’origine d’une adresse (https://api.example.com, avec le port s’il n’est pas celui par défaut) ou l’hôte et le port d’une base (db.example.com:5432). Partagé, le secret ne part que vers ces cibles, pour tout le monde, vous compris.',
+    secretTargetsSave: 'Enregistrer les cibles',
+    secretTargetsNone: 'Sans cible',
+    secretTargetsNoneHint:
+      'Ce secret partagé n’a aucune cible : personne ne peut l’envoyer nulle part. Ajoutez la cible de chaque usage.',
     navMySecrets: 'Mes secrets',
     mySecretsTitle: 'Mes secrets',
     mySecretsIntro:
@@ -9742,6 +9750,10 @@ export const fr = {
       signup_mail_failed: 'Le mail n’a pas pu être envoyé : réessayez plus tard.',
       signup_token_invalid: 'Ce lien n’est plus valable : il a déjà servi ou il a expiré.',
       secret_in_use: 'Secret utilisé par {{count}} objet(s) : retirez-les d’abord.',
+      secret_target_not_allowed:
+        'Le secret partagé « {{secret}} » ne peut pas partir vers « {{target}} » : ce n’est pas une de ses cibles autorisées. L’administrateur des secrets peut l’ajouter sur la page Secrets.',
+      secret_target_invalid:
+        '« {{target}} » n’est pas une cible : saisissez l’origine d’une adresse (https://api.example.com) ou l’hôte et le port d’une base (db.example.com:5432).',
       oidc_issuer_unreachable: 'Issuer injoignable ou invalide.',
       oidc_issuer_already_declared: 'Un connecteur existe déjà sur cet issuer.',
       oidc_domain_taken: 'Le domaine « {{domain}} » est déjà rattaché au connecteur « {{connector}} » : un domaine ne va qu’à un seul connecteur. Retirez-le de « {{connector}} » d’abord.',

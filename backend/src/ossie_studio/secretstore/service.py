@@ -142,6 +142,21 @@ async def db_set_secret_shared(conn: asyncpg.Connection, slug: str, shared: bool
     return Secret.from_row(row)
 
 
+async def db_set_secret_targets(conn: asyncpg.Connection, slug: str, targets: list[str]) -> Secret:
+    """Pose les cibles autorisées d'un secret **sans propriétaire** (faille H4,
+    `secretstore/targets.py`) ; le secret d'une personne répond comme un slug inconnu.
+    `targets` : déjà sous leur forme comparable (`targets.normalized_targets`)."""
+    row = await conn.fetchrow(
+        "UPDATE secrets SET allowed_targets = $2::text[], updated_at = now() "
+        "WHERE slug = $1 AND owner_id IS NULL RETURNING *",
+        slug,
+        targets,
+    )
+    if row is None:
+        raise SecretNotFoundError(slug)
+    return Secret.from_row(row)
+
+
 async def db_delete_secret(
     conn: asyncpg.Connection, slug: str, owner_id: uuid.UUID | None = None
 ) -> bool:

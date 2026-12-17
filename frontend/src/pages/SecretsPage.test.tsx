@@ -158,6 +158,39 @@ describe('SecretsPage — partage par l’administrateur (ticket 8b109524)', () 
   })
 })
 
+describe('SecretsPage — cibles autorisées d’un secret partagé (faille H4)', () => {
+  it('signale le secret partagé sans cible, puis l’administrateur pose ses cibles, une par ligne', async () => {
+    let targets: string[] = []
+    const sent: { path: string; body: unknown }[] = []
+    stubSessionFetch(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body))
+          sent.push({ path, body })
+          targets = body.targets
+        }
+        const list = { ...LIST, secrets: [{ ...LIST.secrets[0], shared: true, allowed_targets: targets }] }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(list)) })
+      }),
+    )
+    const user = userEvent.setup()
+    renderPage()
+    // Partagé sans cible : personne ne peut l'envoyer, la ligne le dit.
+    expect(await screen.findByText('Sans cible')).toHaveAttribute('title', expect.stringContaining('aucune cible'))
+    const field = screen.getByRole('textbox', { name: /Cibles autorisées/ })
+    await user.type(field, 'https://forge.example.com{enter} {enter}db.example.com:5432')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les cibles' }))
+    await waitFor(() => expect(screen.queryByText('Sans cible')).not.toBeInTheDocument())
+    expect(sent).toEqual([
+      { path: '/api/secrets/gh-ci/targets', body: { targets: ['https://forge.example.com', 'db.example.com:5432'] } },
+    ])
+    expect(screen.getByRole('textbox', { name: /Cibles autorisées/ })).toHaveValue(
+      'https://forge.example.com\ndb.example.com:5432',
+    )
+  })
+})
+
 describe('SecretsPage — partage jamais réglé (décision de Gael, ticket 1491e6ba)', () => {
   it('marque le secret d’import dont le partage n’a jamais été réglé, pas les autres', async () => {
     stubSessionFetch(

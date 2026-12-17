@@ -54,6 +54,83 @@ function pairLabels(t: TFunction, category: string) {
   }
 }
 
+/** Les cibles autorisées d'un secret sans propriétaire (faille H4) : partagé, il ne part
+ * que vers elles, pour tout le monde (l'administrateur compris). Une par ligne ; le
+ * serveur les normalise, et la liste rendue remplace la saisie (clé du composant). */
+function SecretTargets({
+  secret,
+  canWrite,
+  invalidate,
+  onError,
+}: {
+  secret: SecretItem
+  canWrite: boolean
+  invalidate: () => void
+  onError: (err: unknown) => void
+}) {
+  const { t } = useTranslation()
+  const saved = secret.allowed_targets ?? []
+  const [text, setText] = useState(saved.join('\n'))
+  const save = useMutation({
+    mutationFn: () =>
+      api.setSecretTargets(
+        secret.slug,
+        text
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean),
+      ),
+    onSuccess: invalidate,
+    onError,
+  })
+  const id = `targets-${secret.slug}`
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={id}>
+        {t('secretTargetsLabel')}
+        {secret.shared && saved.length === 0 ? (
+          <>
+            {' '}
+            <span className="badge badge-warn" title={t('secretTargetsNoneHint')}>
+              {t('secretTargetsNone')}
+            </span>
+          </>
+        ) : null}
+      </label>
+      {canWrite ? (
+        <>
+          <textarea
+            id={id}
+            className="textarea"
+            rows={Math.max(2, saved.length)}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+          <span className="field-hint">{t('secretTargetsHint')}</span>
+          <div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={save.isPending || text === saved.join('\n')}
+              onClick={() => save.mutate()}
+            >
+              {t('secretTargetsSave')}
+            </button>
+          </div>
+        </>
+      ) : (
+        <ul id={id}>
+          {saved.map((target) => (
+            <li key={target}>
+              <code>{target}</code>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function SecretRow({
   scope,
   secret,
@@ -153,6 +230,15 @@ function SecretRow({
               />
               {t('secretSharedWithAll')}
             </label>
+            {/* La liste vient du serveur (normalisée, complétée au partage) : un
+                changement remonte le composant avec elle. */}
+            <SecretTargets
+              key={(secret.allowed_targets ?? []).join('\n')}
+              secret={secret}
+              canWrite={canWrite}
+              invalidate={invalidate}
+              onError={onError}
+            />
             {/* Décision de Gael (ticket 1491e6ba) : un secret d'import au partage jamais
                 réglé ne sert plus les imports des autres personnes ; marqué ici pour que
                 l'administrateur le règle (partager, ou partager puis retirer). */}

@@ -218,6 +218,7 @@ from ossie_studio.oauth.service import db_purge_oauth, resolve_oauth_token
 from ossie_studio.oidc.login_routes import router as oidc_login_router
 from ossie_studio.read_timing import ReadTimingLabelMiddleware
 from ossie_studio.secretstore.access import db_report_unsettled_secrets
+from ossie_studio.secretstore.usage_targets import db_settle_secret_targets
 from ossie_studio.signup import public_url
 from ossie_studio.signup.configs import db_report_admin_signup_teams
 from ossie_studio.signup.service import db_purge_account_tokens
@@ -375,6 +376,10 @@ async def _start_runtime(app: FastAPI, *, fresh: bool) -> None:
         # la tolérance est retirée, les imports qui les citent sont refusés aux autres
         # personnes tant que l'administrateur n'a pas réglé leur partage.
         await db_report_unsettled_secrets(conn, tuple(SECRET_AUTH))
+        # Faille H4 (migration 0140) : un secret partagé ne part plus que vers ses cibles.
+        # Ceux d'avant reçoivent, une fois, les cibles de leurs usages en place : rien ne
+        # casse, et le journal les nomme pour que l'administrateur les relise.
+        await db_settle_secret_targets(conn, app.state.workdir_manager.root)
     # Espaces de travail temporaires (enabler 7111d6f7) : verrou PostgreSQL par branche
     # de base ; ce qu'un arrêt brutal a laissé est supprimé au démarrage.
     app.state.worktrees = TempWorkspaces(

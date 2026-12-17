@@ -98,6 +98,10 @@ class Secret:
     # le ticket ; voir `secretstore/access.py`).
     owner_id: uuid.UUID | None = None
     shared: bool | None = False
+    # Migration 0140 : les seules cibles vers lesquelles le secret, partagé, peut partir
+    # (`secretstore/targets.py`). Jamais posées (NULL, avant le calcul du démarrage) :
+    # aucune.
+    allowed_targets: tuple[str, ...] = ()
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> Secret:
@@ -111,6 +115,7 @@ class Secret:
             updated_at=row["updated_at"],
             owner_id=row["owner_id"],
             shared=row["shared"],
+            allowed_targets=tuple(row["allowed_targets"] or ()),
         )
 
 

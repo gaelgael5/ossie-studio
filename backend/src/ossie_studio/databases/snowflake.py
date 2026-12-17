@@ -19,6 +19,7 @@ from ossie_studio.databases.base import (
     timeout_seconds,
 )
 from ossie_studio.databases.catalog_build import fk_groups, grouped_keys
+from ossie_studio.secretstore.targets import host_target
 
 # Longueur « sans limite » de VARCHAR dans Snowflake : pas de maxLength alors.
 _SF_MAX_TEXT = 16777216
@@ -308,6 +309,11 @@ class SnowflakeEngine(DatabaseEngine):
     clé, par mot de passe / jeton d'accès programmatique (dc22b381 : on doit
     pouvoir éprouver une connexion sans clé privée). Lecture de métadonnées
     uniquement. Non éprouvable dans cet environnement (pilote absent)."""
+
+    def secret_target(self, params: dict[str, str]) -> str | None:
+        # Le pilote se connecte à l'hôte du compte, en HTTPS.
+        account = (params.get("account") or "").strip()
+        return host_target(f"{account}.snowflakecomputing.com", 443) if account else None
 
     def _connect(
         self, params: dict[str, str], secret_value: str, *, query_timeout: float | None = None
