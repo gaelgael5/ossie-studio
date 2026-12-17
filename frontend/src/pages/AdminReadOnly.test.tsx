@@ -81,11 +81,12 @@ function routes(path: string): unknown {
   return {}
 }
 
-function show(page: ReactElement, capabilities: string[]) {
+function show(page: ReactElement, capabilities: string[], isAdmin = false) {
   stubSessionFetch(
     'fetch',
     (path) => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(routes(path))) }),
     capabilities,
+    isAdmin,
   )
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -235,11 +236,27 @@ describe('écrans d’administration : lecture seule', () => {
     noButton('+ Ajouter une correspondance')
   })
 
-  it('Connecteurs OIDC : `oidc:write` montre les gestes', async () => {
+  it('Connecteurs OIDC : `oidc:write` sans être administrateur gère les correspondances, pas le connecteur', async () => {
+    // Déclarer un connecteur, ses domaines, sa phrase et ses revendications décide qui se
+    // connecte et où part le secret : réservé à l'administrateur, et dit à l'écran.
     await i18n.changeLanguage('fr')
     show(<ConnectorsPage />, ['oidc:read', 'oidc:write', 'profiles:read'])
+    expect(await screen.findByRole('button', { name: '+ Ajouter une correspondance' })).toBeInTheDocument()
+    // Retirer une correspondance, retirer le connecteur.
+    expect(screen.getAllByRole('button', { name: 'Supprimer' })).toHaveLength(2)
+    noButton('+ Nouveau connecteur')
+    noButton('Enregistrer')
+    expect(screen.getByText(/est réservé à un administrateur/)).toBeInTheDocument()
+    expect(screen.getAllByText('Réservé à un administrateur.')).toHaveLength(3)
+    expect(screen.getByLabelText("Domaines d'email attendus")).toHaveAttribute('readonly')
+  })
+
+  it('Connecteurs OIDC : l’administrateur déclare et règle le connecteur', async () => {
+    await i18n.changeLanguage('fr')
+    show(<ConnectorsPage />, ['oidc:read', 'oidc:write', 'profiles:read'], true)
     expect(await screen.findByRole('button', { name: '+ Nouveau connecteur' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '+ Ajouter une correspondance' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Enregistrer' })).toHaveLength(3)
+    expect(screen.queryByText('Réservé à un administrateur.')).toBeNull()
   })
 
   it('Connexions : `connections:read` seul voit forges et bases, sans ajouter, tester, partager ni supprimer', async () => {

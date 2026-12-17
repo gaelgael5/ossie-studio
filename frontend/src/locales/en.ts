@@ -464,6 +464,9 @@ export const en = {
     secretChoiceShared: '{{name}} — shared',
 
     connectorsTitle: 'OIDC connectors',
+    connectorsAdminOnlyHint:
+      'Declaring a connector, its email domains, its sign-in phrase and its roles and team claims is reserved to an administrator: these settings decide who can sign in and where the client secret goes. You manage role mappings, within your own rights, and can remove a connector.',
+    connectorAdminOnlyField: 'Reserved to an administrator.',
     connectorsIntro:
       'Each connector becomes a button on the sign-in screen. The client_secret is encrypted and never shown again.',
     colIssuer: 'Issuer',
@@ -2560,6 +2563,8 @@ export const en = {
     loginRoutingTitle: 'Sign-in by domain',
     loginRoutingHint:
       'People whose email belongs to these domains are sent straight to this provider as soon as they have typed their address. A connector with a domain never appears in the list of providers on the sign-in screen; without a domain, it does, with this phrase on its button.',
+    loginRoutingAdminBridgeHint:
+      'An administrator account is linked by its email address only to a connector that declares the domain of that address; otherwise, it signs in with its password.',
     emailDomainsLabel: 'Expected email domains',
     emailDomainsHint: 'One or more, comma-separated (e.g. @example.com). A domain can belong to one connector only.',
     loginPromptLabel: 'Phrase on the sign-in screen',
@@ -9714,6 +9719,7 @@ export const en = {
       oidc_signup_refused: 'Login refused: no sign-up configuration accepts your address. Ask an administrator for access.',
       oidc_flow_invalid: 'Login flow invalid or expired.',
       oidc_client_secret_unreadable: 'Sign-in with this identity provider is misconfigured: its client secret cannot be read. Tell an administrator.',
+      oidc_admin_link_refused: 'Sign-in refused: this account is not linked to this identity provider by its email address. Sign in with your password; an administrator can declare the address’s domain on the connector (“Sign-in by domain”).',
       connection_token_invalid: 'Invalid or expired token.',
       connection_token_scope_insufficient: 'The token is recognised but lacks the required scopes (GitLab: read_api or api to read, api or write_repository for a space).',
       credential_not_found: 'Credential not found.',

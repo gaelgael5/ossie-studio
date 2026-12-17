@@ -631,8 +631,12 @@ async def test_connexion_de_base_le_secret_doit_pouvoir_etre_choisi(
 async def test_connecteur_oidc_le_secret_doit_pouvoir_etre_choisi(
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
+    """Déclarer un connecteur OIDC, donc choisir son secret, est réservé à l'administrateur
+    (`test_oidc_reglages_admin.py`) : `oidc:write` n'y choisit aucun secret, même partagé.
+    Il peut retirer le connecteur, sans supprimer pour autant le secret de l'administrateur."""
     wire_fake_idp(app, FakeIdP().app())
     await _admin_secret(admin, "oidc-reserve", "oidc", "secret-du-client")
+    await _share(admin, "oidc-reserve")
     ana = await join("ana@example.org", ["oidc:read", "oidc:write"])
 
     def body(slug: str) -> dict[str, str]:
@@ -644,18 +648,12 @@ async def test_connecteur_oidc_le_secret_doit_pouvoir_etre_choisi(
             "scopes": "openid email profile",
         }
 
-    unknown = await ana.post("/api/oidc/connectors", json=body("inconnu"))
-    refused = await ana.post("/api/oidc/connectors", json=body("oidc-reserve"))
-    assert (unknown.status_code, unknown.json()["error"]) == (400, "oidc_secret_invalid")
-    assert refused.status_code == 400
-    assert refused.json() == {
-        "error": "oidc_secret_invalid",
-        "error_args": {"slug": "oidc-reserve"},
-    }
+    for slug in ("inconnu", "oidc-reserve"):
+        refused = await ana.post("/api/oidc/connectors", json=body(slug))
+        assert (refused.status_code, refused.json()["error"]) == (403, "forbidden")
     assert await db_fetchval(app, "SELECT count(*) FROM oidc_connectors") == 0
 
-    await _share(admin, "oidc-reserve")
-    created = await ana.post("/api/oidc/connectors", json=body("oidc-reserve"))
+    created = await admin.post("/api/oidc/connectors", json=body("oidc-reserve"))
     assert created.status_code == 201, created.text
     connector_id = await db_fetchval(app, "SELECT id FROM oidc_connectors")
     removed = await ana.delete(f"/api/oidc/connectors/{connector_id}?delete_secret=true")

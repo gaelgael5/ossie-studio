@@ -6,9 +6,13 @@ import { vi } from 'vitest'
 
 type FetchImpl = (path: string, init?: RequestInit) => unknown
 
-/** Enveloppe un faux `fetch` : `/api/session` répond avec ces capacités (globales), le reste
- * passe au faux d'origine. */
-export function withSession(impl: FetchImpl, capabilities: string[] = ALL_WRITE): FetchImpl {
+/** Enveloppe un faux `fetch` : `/api/session` répond avec ces capacités (globales), et la
+ * marque administrateur si `isAdmin`, le reste passe au faux d'origine. */
+export function withSession(
+  impl: FetchImpl,
+  capabilities: string[] = ALL_WRITE,
+  isAdmin = false,
+): FetchImpl {
   return (path, init) => {
     if (path === '/api/session') {
       return Promise.resolve({
@@ -22,7 +26,7 @@ export function withSession(impl: FetchImpl, capabilities: string[] = ALL_WRITE)
               user: { email: 'lea@example.org', role: 'user' },
               capabilities,
               space_capabilities: [],
-              is_admin: false,
+              is_admin: isAdmin,
             }),
           ),
       })
@@ -45,6 +49,11 @@ export const ALL_WRITE = [
 
 /** Remplace `vi.stubGlobal('fetch', ...)` : le faux `fetch` répond aussi à la session, avec
  * toutes les capacités d'écriture. */
-export function stubSessionFetch(name: 'fetch', impl: FetchImpl, capabilities?: string[]): void {
-  vi.stubGlobal(name, vi.fn(withSession(impl, capabilities)))
+export function stubSessionFetch(
+  name: 'fetch',
+  impl: FetchImpl,
+  capabilities?: string[],
+  isAdmin = false,
+): void {
+  vi.stubGlobal(name, vi.fn(withSession(impl, capabilities, isAdmin)))
 }

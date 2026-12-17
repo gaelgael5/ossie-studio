@@ -49,12 +49,20 @@ async def test_nouvel_arrivant_provisionne_au_role_par_defaut(app: FastAPI) -> N
 
 
 async def test_admin_local_garde_son_role_en_revenant_par_oidc(app: FastAPI) -> None:
-    """Le pont email épingle le couple sur le compte admin existant."""
+    """Le pont email épingle le couple sur le compte admin existant, quand le connecteur
+    déclare le domaine de son adresse (sans lui : refusé, `test_oidc_reglages_admin.py`)."""
     admin_id = await _insert_user(app, "gael@example.org", role=ROLE_ADMIN)
-    claims = VerifiedClaims(subject="s-admin", email="gael@example.org", email_verified=True)
-    decision = await _resolve(app, claims)
-    assert decision.outcome is LinkOutcome.LINKED_EXISTING  # type: ignore[attr-defined]
-    assert decision.user_id == admin_id  # type: ignore[attr-defined]
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE users SET profile_id = (SELECT id FROM profiles WHERE is_admin) WHERE id = $1",
+            admin_id,
+        )
+        claims = VerifiedClaims(subject="s-admin", email="gael@example.org", email_verified=True)
+        decision = await resolve_federated_login(
+            conn, ISSUER, claims, email_domains=["example.org"]
+        )
+    assert decision.outcome is LinkOutcome.LINKED_EXISTING
+    assert decision.user_id == admin_id
     owner = await db_fetchval(app, "SELECT user_id FROM user_identities")
     assert owner == admin_id
 

@@ -10,7 +10,7 @@ import structlog
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
 
-from ossie_studio.api.common import OidcRead, OidcWrite
+from ossie_studio.api.common import AdminUser, OidcRead, OidcWrite
 from ossie_studio.audit.service import (
     CREATED,
     DELETED,
@@ -55,6 +55,16 @@ from ossie_studio.users.service import db_count_pinned_users
 log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/api/oidc/connectors")
+
+# Qui règle quoi. Un connecteur décide QUI peut ouvrir une session (le fournisseur affirme
+# l'adresse, le pont email la rattache à un compte ; les revendications choisissent le profil
+# et l'équipe) et OÙ part le secret du client (le point /token que désigne la découverte de
+# l'issuer). Déclarer un connecteur, ses domaines et sa phrase de connexion, ses
+# revendications des rôles et de l'équipe est donc réservé à l'administrateur (`AdminUser`) :
+# laissé à `oidc:write`, ce droit délégué ouvrait la session d'un administrateur par un
+# fournisseur choisi par le titulaire, et envoyait chez lui un secret partagé. `oidc:write`
+# garde ce qui n'ouvre aucune porte : lire, retirer un connecteur, et les correspondances de
+# rôle, qui ne donnent jamais plus que les droits de leur auteur (`add_mapping`).
 
 HttpFactoryDep = Annotated[Callable[[], httpx.AsyncClient], Depends(get_http_client_factory)]
 
@@ -155,10 +165,11 @@ class IssuerBody(BaseModel):
 
 @router.post("/check-discovery")
 async def check_discovery(
-    _: OidcWrite, http_client_factory: HttpFactoryDep, body: IssuerBody
+    _: AdminUser, http_client_factory: HttpFactoryDep, body: IssuerBody
 ) -> dict[str, bool]:
     # Vérification à la demande, sans rien enregistrer : alimente le bouton
-    # « Vérifier la découverte » du dialogue d'ajout.
+    # « Vérifier la découverte » du dialogue d'ajout, réservé comme lui à l'administrateur
+    # (le serveur appelle l'adresse saisie).
     issuer = body.issuer.strip().rstrip("/")
     if not issuer:
         return {"ok": False}
@@ -186,7 +197,7 @@ async def connectors_discovery(
 @router.post("", status_code=201)
 async def create_connector(
     conn: ConnDep,
-    user: OidcWrite,
+    user: AdminUser,
     http_client_factory: HttpFactoryDep,
     body: ConnectorCreate,
 ) -> dict[str, str]:
@@ -295,8 +306,11 @@ def _connector_changed(
 
 @router.put("/{connector_id}/roles-claim")
 async def set_roles_claim(
-    conn: ConnDep, user: OidcWrite, connector_id: uuid.UUID, body: RolesClaimBody
+    conn: ConnDep, user: AdminUser, connector_id: uuid.UUID, body: RolesClaimBody
 ) -> dict[str, bool]:
+    # Réservé à l'administrateur : lire les rôles dans une revendication que la personne
+    # règle elle-même chez le fournisseur ferait jouer, pour elle, les correspondances déjà
+    # posées, jusqu'au profil Administrateur.
     label = await _require_connector(conn, connector_id)
     async with _connector_changed(conn, user, connector_id, label, "roles_claim"):
         await db_set_roles_claim(conn, connector_id, body.roles_claim.strip())
@@ -306,10 +320,14 @@ async def set_roles_claim(
 
 @router.put("/{connector_id}/login-routing")
 async def set_login_routing(
-    conn: ConnDep, user: OidcWrite, connector_id: uuid.UUID, body: LoginRoutingBody
+    conn: ConnDep, user: AdminUser, connector_id: uuid.UUID, body: LoginRoutingBody
 ) -> dict[str, object]:
     """Domaines d'email attendus et phrase de l'écran de connexion. Un domaine ne
-    peut être rattaché qu'à un seul connecteur (ticket 4cdd787d) : refus nommé."""
+    peut être rattaché qu'à un seul connecteur (ticket 4cdd787d) : refus nommé.
+
+    Réservé à l'administrateur : l'écran de connexion envoie les personnes de ces domaines
+    vers ce fournisseur, et un domaine déclaré le fait autorité sur ces adresses, jusqu'au
+    rattachement d'un compte administrateur (`oidc.service.resolve_federated_login`)."""
     label = await _require_connector(conn, connector_id)
     routing = parse_login_routing(body.email_domains, body.login_prompt)
     if routing.errors:
@@ -335,8 +353,11 @@ def _domain_taken(taken: EmailDomainTakenError) -> ApiError:
 
 @router.put("/{connector_id}/team-claim")
 async def set_team_claim(
-    conn: ConnDep, user: OidcWrite, connector_id: uuid.UUID, body: TeamClaimBody
+    conn: ConnDep, user: AdminUser, connector_id: uuid.UUID, body: TeamClaimBody
 ) -> dict[str, bool]:
+    # Réservé à l'administrateur, comme la revendication des rôles : une équipe de ce
+    # connecteur peut porter un profil, et une revendication que la personne règle elle-même
+    # la ferait entrer dans l'équipe de son choix.
     label = await _require_connector(conn, connector_id)
     async with _connector_changed(conn, user, connector_id, label, "team_claim"):
         await db_set_team_claim(conn, connector_id, body.team_claim.strip())

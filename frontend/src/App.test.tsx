@@ -763,6 +763,8 @@ test('connecteurs OIDC : bloc des correspondances rôle → profil', async () =>
         authenticated: true,
         user: { email: 'gael@example.org', role: 'admin' },
         capabilities: ADMIN_CAPS,
+        // Déclarer un connecteur est réservé à l'administrateur.
+        is_admin: true,
       },
     },
     '/api/oidc/connectors': {

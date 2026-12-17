@@ -467,6 +467,9 @@ export const fr = {
     connectorsTitle: 'Connecteurs OIDC',
     connectorsIntro:
       "Chaque connecteur devient un bouton sur l'écran de connexion. Le client_secret est chiffré et jamais réaffiché.",
+    connectorsAdminOnlyHint:
+      "Déclarer un connecteur, ses domaines d'email, sa phrase de connexion et ses revendications des rôles et de l'équipe est réservé à un administrateur : ces réglages décident qui peut se connecter et où part le secret du client. Vous gérez les correspondances de rôle, dans vos propres droits, et pouvez retirer un connecteur.",
+    connectorAdminOnlyField: 'Réservé à un administrateur.',
     colIssuer: 'Issuer',
     colAccounts: 'Comptes rattachés',
     addConnector: 'Ajouter un connecteur',
@@ -2565,6 +2568,8 @@ export const fr = {
     loginRoutingTitle: 'Connexion par domaine',
     loginRoutingHint:
       "Les personnes dont l'email appartient à ces domaines sont envoyées directement vers ce fournisseur dès qu'elles ont saisi leur adresse. Un connecteur qui a un domaine n'apparaît jamais dans la liste des fournisseurs de l'écran de connexion ; sans domaine, il y figure, avec cette phrase sur son bouton.",
+    loginRoutingAdminBridgeHint:
+      "Un compte administrateur ne se rattache par son adresse email qu'à un connecteur qui déclare le domaine de cette adresse ; sinon, il se connecte avec son mot de passe.",
     emailDomainsLabel: "Domaines d'email attendus",
     emailDomainsHint: 'Un ou plusieurs, séparés par des virgules (ex. @example.com). Un domaine ne peut être rattaché qu’à un seul connecteur.',
     loginPromptLabel: 'Phrase sur l’écran de connexion',
@@ -9736,6 +9741,7 @@ export const fr = {
       oidc_signup_refused: 'Connexion refusée : aucune configuration d’inscription n’accueille votre adresse. Demandez l’accès à un administrateur.',
       oidc_flow_invalid: 'Flux de connexion invalide ou expiré.',
       oidc_client_secret_unreadable: 'La connexion par ce fournisseur d’identité est mal configurée : son secret client ne peut pas être lu. Prévenez un administrateur.',
+      oidc_admin_link_refused: 'Connexion refusée : ce compte ne se rattache pas à ce fournisseur d’identité par son adresse email. Connectez-vous avec votre mot de passe ; un administrateur peut déclarer le domaine de l’adresse sur le connecteur (« Connexion par domaine »).',
       connection_token_invalid: 'Jeton invalide ou expiré.',
       connection_token_scope_insufficient: 'Le jeton est reconnu mais n’a pas les portées nécessaires (GitLab : read_api ou api pour lire, api ou write_repository pour un espace).',
       credential_not_found: 'Identifiant introuvable.',

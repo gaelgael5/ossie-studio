@@ -41,6 +41,7 @@
   "oidc_signup_refused",
   "oidc_flow_invalid",
   "oidc_client_secret_unreadable",
+  "oidc_admin_link_refused",
   "connection_token_invalid",
   "connection_token_scope_insufficient",
   "connection_url_unreachable",

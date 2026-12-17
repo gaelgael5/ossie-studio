@@ -54,6 +54,8 @@ ERROR_CODES: tuple[str, ...] = (
     "oidc_flow_invalid",
     # Ticket 35e6323c : secret du client OIDC indéchiffrable au retour du fournisseur.
     "oidc_client_secret_unreadable",
+    # Pont email vers un compte administrateur sans domaine déclaré sur le connecteur.
+    "oidc_admin_link_refused",
     "connection_token_invalid",
     "connection_token_scope_insufficient",
     "connection_url_unreachable",
