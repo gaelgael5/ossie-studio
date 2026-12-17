@@ -176,28 +176,36 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
             <button type="button" className="btn btn-primary" onClick={() => setCreatingDomain(true)}>
               {t('contratsDomainNewButton')}
             </button>
-          ) : current && deletable ? (
-            confirmDelete ? (
-              <span className="row">
-                <span className="muted small">{t('contratsDomainDeleteConfirm')}</span>
-                <BusyButton
-                  type="button"
-                  className="btn btn-sm btn-danger"
-                  busy={removeDomain.isPending}
-                  busyText={t('contratsDomainDeleting')}
-                  onClick={() => removeDomain.mutate(current.slug)}
-                >
+          ) : current && editable ? (
+            // « + Nouveau contrat » aussi en haut à droite (Gael, 17/12/2026 : « on doit avoir un
+            // bouton Ajouter en haut à droite en plus du bouton nouveau contrat ») : la vignette en
+            // fin de grille reste, mais elle est hors de vue quand le domaine a beaucoup de contrats.
+            <span className="row">
+              {!deletable ? null : confirmDelete ? (
+                <span className="row">
+                  <span className="muted small">{t('contratsDomainDeleteConfirm')}</span>
+                  <BusyButton
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    busy={removeDomain.isPending}
+                    busyText={t('contratsDomainDeleting')}
+                    onClick={() => removeDomain.mutate(current.slug)}
+                  >
+                    {t('contratsDomainDelete')}
+                  </BusyButton>
+                  <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(false)}>
+                    {t('cancelEdit')}
+                  </button>
+                </span>
+              ) : (
+                <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(true)}>
                   {t('contratsDomainDelete')}
-                </BusyButton>
-                <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(false)}>
-                  {t('cancelEdit')}
                 </button>
-              </span>
-            ) : (
-              <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(true)}>
-                {t('contratsDomainDelete')}
+              )}
+              <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+                {t('contratNew')}
               </button>
-            )
+            </span>
           ) : undefined
         }
       />

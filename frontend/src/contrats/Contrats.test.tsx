@@ -330,7 +330,8 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
 
   it('créer un contrat dans le domaine ouvert : clé proposée depuis le nom, format choisi', async () => {
     const calls = setup({ at: '/contrats/domaines/ventes-en-ligne' })
-    await userEvent.click(await screen.findByRole('button', { name: '+ Nouveau contrat' }))
+    // Le premier est celui du haut à droite ; la vignette en fin de grille est le second.
+    await userEvent.click((await screen.findAllByRole('button', { name: '+ Nouveau contrat' }))[0])
     const dialog = screen.getByRole('dialog', { name: 'Nouveau contrat' })
     // Le domaine est celui qu'on a ouvert (07/12/2026) : plus à saisir.
     expect(within(dialog).queryByLabelText('Domaine')).not.toBeInTheDocument()
@@ -351,7 +352,8 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
 
   it('créer un contrat au format Avro (ticket a4aa2865)', async () => {
     const calls = setup({ at: '/contrats/domaines/evenements' })
-    await userEvent.click(await screen.findByRole('button', { name: '+ Nouveau contrat' }))
+    // Le premier est celui du haut à droite ; la vignette en fin de grille est le second.
+    await userEvent.click((await screen.findAllByRole('button', { name: '+ Nouveau contrat' }))[0])
     const dialog = screen.getByRole('dialog', { name: 'Nouveau contrat' })
     await userEvent.type(within(dialog).getByLabelText('Nom'), 'Évènements commandes')
     const format = within(dialog).getByLabelText('Format')
@@ -365,7 +367,8 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
 
   it('créer un contrat au format Fichiers (ticket c568a195)', async () => {
     const calls = setup({ at: '/contrats/domaines/ventes' })
-    await userEvent.click(await screen.findByRole('button', { name: '+ Nouveau contrat' }))
+    // Le premier est celui du haut à droite ; la vignette en fin de grille est le second.
+    await userEvent.click((await screen.findAllByRole('button', { name: '+ Nouveau contrat' }))[0])
     const dialog = screen.getByRole('dialog', { name: 'Nouveau contrat' })
     await userEvent.type(within(dialog).getByLabelText('Nom'), 'Contrat de test')
     await userEvent.selectOptions(within(dialog).getByLabelText('Format'), 'Fichiers')
@@ -392,7 +395,7 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
       SPACE.union = UNION
       SPACE.caps = UNION
       setup({ capabilities: ['contrats:read'], at: '/contrats/domaines/ventes' })
-      expect(await screen.findByRole('button', { name: '+ Nouveau contrat' })).toBeInTheDocument()
+      expect(await screen.findAllByRole('button', { name: '+ Nouveau contrat' })).toHaveLength(2)
     })
   })
 
@@ -673,7 +676,7 @@ describe('Espace Contrats — domaines (07/12/2026)', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Ventes' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'API Commandes' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Articles' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '+ Nouveau contrat' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: '+ Nouveau contrat' })).toHaveLength(2)
   })
 
   it('« + Nouveau domaine » en haut à droite : libellé, slug, puis le domaine s’ouvre', async () => {
