@@ -548,6 +548,8 @@ function GitSourceModal({
   // Onglet « Nommage des contrats » (ticket 02db8d37) : seule la fenêtre Git l'a, les
   // contrats collectés venant du code et des fichiers d'un dépôt.
   const [tab, setTab] = useState<'source' | 'naming'>('source')
+  // Zone de la fenêtre où l'onglet « Nommage des contrats » pose son aperçu (pleine largeur).
+  const [namingPreviewSlot, setNamingPreviewSlot] = useState<HTMLDivElement | null>(null)
   const [naming, setNaming] = useState(() => namingDraftOf(source?.contract_naming))
   const namingRule = namingOf(naming)
   // Omise du manifeste sans règle ni préréglage (critère du ticket 02db8d37).
@@ -822,6 +824,7 @@ function GitSourceModal({
             label={label}
             draft={naming}
             onChange={setNaming}
+            previewSlot={namingPreviewSlot}
           />
         ) : null}
         {/* Masqué plutôt que retiré : les champs gardent leur saisie (et les listes déjà
@@ -1036,6 +1039,8 @@ function GitSourceModal({
           <div className="info-note">{t('sourceSecretNote')}</div>
         </div>
       </div>
+      {/* L'aperçu du nommage, sous les deux colonnes et sur toute la largeur de la fenêtre. */}
+      <div ref={setNamingPreviewSlot} style={tab === 'naming' ? undefined : { display: 'none' }} />
       </div>
     </Modal>
   )

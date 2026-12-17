@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
@@ -186,9 +187,14 @@ export function ContractNamingTab({
   label,
   draft,
   onChange,
+  previewSlot = null,
 }: {
   spaceId: string
   branchId: string
+  /** Où poser l'aperçu : la fenêtre de la source le met sous ses deux colonnes, sur toute
+   *  sa largeur (Gael, 17/12/2026 : les lignes doivent aller jusqu'au bout à droite) ;
+   *  absent, l'aperçu reste à la suite des réglages. */
+  previewSlot?: HTMLElement | null
   /** Le slug de la source ; vide pendant une déclaration pas encore nommée. */
   slug: string
   /** Le libellé en cours de saisie, pour `{source}`. */
@@ -278,6 +284,60 @@ export function ContractNamingTab({
 
   const usedBy = current?.used_by ?? []
   const mutationError = createPreset.error ?? savePreset.error ?? deletePreset.error
+
+  const previewField = (
+      <div className="field">
+        <span className="field-label">{t('namingPreview')}</span>
+        {preview.isError ? <ErrorList messages={errorMessages(t, preview.error)} /> : null}
+        {slug === '' ? (
+          <span className="muted">{t('namingPreviewNoSlug')}</span>
+        ) : preview.isPending ? (
+          <span className="muted">{t('namingPreviewLoading')}</span>
+        ) : rows.length === 0 && !preview.isError ? (
+          <span className="muted">{t('namingPreviewEmpty')}</span>
+        ) : rows.length > 0 ? (
+          <>
+            {duplicates > 0 ? (
+              <div className="info-note" role="status">
+                {t('namingDuplicates', { count: duplicates })}
+              </div>
+            ) : null}
+            <div style={{ maxHeight: 320, overflow: 'auto' }}>
+              <table className="table" aria-label={t('namingPreview')}>
+                <thead>
+                  <tr>
+                    <th>{t('namingColFile')}</th>
+                    <th>{t('namingColName')}</th>
+                    <th>{t('namingColKey')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.path}>
+                      <td className="mono small" style={{ overflowWrap: 'anywhere' }}>
+                        {r.exposure_path}
+                      </td>
+                      <td>
+                        {r.name}
+                        {r.by_rule ? null : (
+                          <span className="badge badge-muted" title={t('namingFallbackHint')}>
+                            {t('namingFallback')}
+                          </span>
+                        )}
+                      </td>
+                      <td className="mono small">
+                        {r.key}
+                        {r.duplicate ? <span className="badge badge-warn">{t('namingDuplicate')}</span> : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : null}
+      </div>
+  )
 
   return (
     <div className="stack">
@@ -459,57 +519,7 @@ export function ContractNamingTab({
         )
       ) : null}
 
-      <div className="field">
-        <span className="field-label">{t('namingPreview')}</span>
-        {preview.isError ? <ErrorList messages={errorMessages(t, preview.error)} /> : null}
-        {slug === '' ? (
-          <span className="muted">{t('namingPreviewNoSlug')}</span>
-        ) : preview.isPending ? (
-          <span className="muted">{t('namingPreviewLoading')}</span>
-        ) : rows.length === 0 && !preview.isError ? (
-          <span className="muted">{t('namingPreviewEmpty')}</span>
-        ) : rows.length > 0 ? (
-          <>
-            {duplicates > 0 ? (
-              <div className="info-note" role="status">
-                {t('namingDuplicates', { count: duplicates })}
-              </div>
-            ) : null}
-            <div style={{ maxHeight: 320, overflow: 'auto' }}>
-              <table className="table" aria-label={t('namingPreview')}>
-                <thead>
-                  <tr>
-                    <th>{t('namingColFile')}</th>
-                    <th>{t('namingColName')}</th>
-                    <th>{t('namingColKey')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((r) => (
-                    <tr key={r.path}>
-                      <td className="mono small" style={{ overflowWrap: 'anywhere' }}>
-                        {r.exposure_path}
-                      </td>
-                      <td>
-                        {r.name}
-                        {r.by_rule ? null : (
-                          <span className="badge badge-muted" title={t('namingFallbackHint')}>
-                            {t('namingFallback')}
-                          </span>
-                        )}
-                      </td>
-                      <td className="mono small">
-                        {r.key}
-                        {r.duplicate ? <span className="badge badge-warn">{t('namingDuplicate')}</span> : null}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        ) : null}
-      </div>
+      {previewSlot ? createPortal(previewField, previewSlot) : previewField}
     </div>
   )
 }

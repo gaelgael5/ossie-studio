@@ -133,6 +133,8 @@ describe('SourcesPage — onglet « Nommage des contrats » (02db8d37)', () => {
     const table = await within(dialog).findByRole('table', { name: 'Aperçu sur les contrats collectés' })
     expect(within(table).getAllByText('en double')).toHaveLength(2)
     expect(within(table).getByText('proposition actuelle')).toBeInTheDocument()
+    // Gael, 17/12/2026 : l'aperçu est sous les deux colonnes, sur toute la largeur de la fenêtre.
+    expect(table.closest('.master-detail')).toBeNull()
     expect(within(dialog).getByRole('status')).toHaveTextContent('1 clé est donnée à plusieurs fichiers')
     // Le manifeste affiché montre la règle.
     expect(within(dialog).getByText(/contract_naming:/)).toHaveTextContent('template: BOUTIQUE {titre}')
