@@ -12,6 +12,7 @@ import { suggestedContratKey } from './ContratsPage'
 import { contratPath } from './paths'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 import { OwnerField, ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
+import { matchesBooleanQuery, parseBooleanQuery } from '../search/booleanQuery'
 
 // « Exposer » depuis l'explorateur raw (ticket 072448de). Gael : « Les contrats trouvés
 // par la collecte (Git) restent dans raw, où on les voit comme aujourd'hui. Ce qui
@@ -82,6 +83,11 @@ const NEW_DOMAIN = '__new__'
 
 // `raw-contracts-all` : la page « Exploration des contrats » (ticket 5f34499f), dont
 // l'appel unique porte aussi les expositions.
+// Valeurs du filtre par propriétaire : tous, ou les contrats sans propriétaire (une
+// référence d'objet `type/CLÉ` contient toujours une barre, ces valeurs jamais).
+const ALL_OWNERS = '*'
+const NO_OWNER = '-'
+
 const INVALIDATED = ['contrats', 'contrat', 'contrat-exposures', 'raw-contracts-all', 'draft', 'draftChanges']
 
 /** Ce que l'espace Contrats expose d'une source, par chemin d'origine. `preloaded` : les
@@ -260,6 +266,7 @@ function ExposeContractDialog({
   const [newDomain, setNewDomain] = useState('')
   const domainSlug = creatingDomain ? slugify(newDomain) : domainChoice
   // Un contrat d'un autre format n'est pas proposé (critère 3), ni un contrat d'un autre domaine.
+  const { index: cartoIndexEarly } = useCartoObjectIndex(spaceId, branchId)
   const sameFormat = (contracts.data?.contracts ?? []).filter(
     (c) => c.format === format && !creatingDomain && c.domain === domainChoice,
   )
@@ -331,12 +338,27 @@ function ExposeContractDialog({
     if (found) preselect(found)
   }
   const effectiveMode = sameFormat.length === 0 ? 'new' : mode
-  const chosenInDomain = sameFormat.some((c) => c.key === chosen) ? chosen : ''
+  // Filtre de la liste des contrats existants (Gael, 17/12/2026 : « un filtre avec mot clef
+  // recherché et owner ») : mots avec opérateurs et / ou / non (ticket 8e48b01c) sur le nom,
+  // la clé et le propriétaire ; propriétaire choisi parmi ceux des contrats proposés.
+  const [contractSearch, setContractSearch] = useState('')
+  const [ownerFilter, setOwnerFilter] = useState(ALL_OWNERS)
+  const expression = parseBooleanQuery(contractSearch)
+  const ownerName = (ref: string) => ownerLabel(ref, cartoIndexEarly.get(ref))
+  const ownerOptions = [...new Set(sameFormat.map((c) => c.owner).filter((o): o is string => !!o))]
+    .map((ref) => ({ ref, label: ownerName(ref) }))
+    .sort((a, b) => a.label.localeCompare(b.label))
+  const shown = sameFormat.filter(
+    (c) =>
+      (ownerFilter === ALL_OWNERS || (ownerFilter === NO_OWNER ? !c.owner : c.owner === ownerFilter)) &&
+      (!expression || matchesBooleanQuery(expression, [c.name, c.key, c.owner ? `${c.owner} ${ownerName(c.owner)}` : ''])),
+  )
+  const chosenInDomain = shown.some((c) => c.key === chosen) ? chosen : ''
   // La clé suit le fichier, plus le nom (ticket 5ae20732) : un nom retouché ne la change pas.
   // Sans fichier connu, elle suit encore le nom, comme avant.
   const target =
     effectiveMode === 'existing'
-      ? chosenInDomain || sameFormat[0]?.key || ''
+      ? chosenInDomain || shown[0]?.key || ''
       : keyTouched
         ? key
         : proposal.key || suggestedContratKey(name)
@@ -357,7 +379,7 @@ function ExposeContractDialog({
   const sourceOwner = naming.data?.source_owner ?? ''
   const [ownerChoice, setOwnerChoice] = useState<string | null>(null)
   const owner = ownerChoice ?? sourceOwner
-  const { index: cartoIndex } = useCartoObjectIndex(spaceId, branchId)
+  const cartoIndex = cartoIndexEarly
   // Vers un contrat existant, le serveur pose celui de la source seulement si le contrat n'en a
   // pas, jamais à la place d'un autre : la fenêtre l'annonce avant « Exposer ».
   const targetContract = effectiveMode === 'existing' ? sameFormat.find((c) => c.key === target) : undefined
@@ -468,23 +490,63 @@ function ExposeContractDialog({
               <p className="muted small">{t('exposeNoContractInDomain')}</p>
             )}
             {effectiveMode === 'existing' ? (
-              <label className="field">
-                <span>{t('exposeContractChoice')}</span>
-                <select
-                  className="input"
-                  value={target}
-                  onChange={(e) => {
-                    setChosen(e.target.value)
-                    setVersion(null)
-                  }}
-                >
-                  {sameFormat.map((c) => (
-                    <option key={c.key} value={c.key}>
-                      {c.name} ({c.key})
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <>
+                <div className="form-grid">
+                  <label className="field">
+                    <span>{t('exposeContractSearch')}</span>
+                    <input
+                      type="search"
+                      className="input"
+                      value={contractSearch}
+                      title={t('searchSyntaxHint')}
+                      onChange={(e) => {
+                        setContractSearch(e.target.value)
+                        setVersion(null)
+                      }}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>{t('exposeContractOwnerFilter')}</span>
+                    <select
+                      className="input"
+                      value={ownerFilter}
+                      onChange={(e) => {
+                        setOwnerFilter(e.target.value)
+                        setVersion(null)
+                      }}
+                    >
+                      <option value={ALL_OWNERS}>{t('exposeOwnerFilterAll')}</option>
+                      <option value={NO_OWNER}>{t('exposeOwnerFilterNone')}</option>
+                      {ownerOptions.map((o) => (
+                        <option key={o.ref} value={o.ref}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                {shown.length === 0 ? (
+                  <p className="muted small">{t('exposeContractFilterEmpty')}</p>
+                ) : (
+                  <label className="field">
+                    <span>{t('exposeContractChoice')}</span>
+                    <select
+                      className="input"
+                      value={target}
+                      onChange={(e) => {
+                        setChosen(e.target.value)
+                        setVersion(null)
+                      }}
+                    >
+                      {shown.map((c) => (
+                        <option key={c.key} value={c.key}>
+                          {c.name} ({c.key})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </>
             ) : (
               <>
                 <label className="field">
