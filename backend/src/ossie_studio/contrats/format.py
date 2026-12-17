@@ -1436,7 +1436,7 @@ class Exposure:
     contract_key: str
     contract_name: str
     format: str
-    item: str  # nom de la version ou clé du document
+    item: str  # référence de la version (nom@vue) ou clé du document
 
     def payload(self) -> dict[str, str]:
         return {
@@ -1475,7 +1475,11 @@ def exposures(root: Path, source: str | None = None) -> list[Exposure]:
                         contract.key,
                         contract.name,
                         contract.format,
-                        version_label(v),
+                        # La référence (`v1@vue`), pas le libellé « v1 (vue) » : « Ne plus
+                        # exposer » la renvoie telle quelle au retrait de la version, qui
+                        # cherche par référence (bug du 17/12/2026 : version introuvable
+                        # pour toute version exposée avec une vue).
+                        v.ref,
                     )
                 )
         for d in contract.documents:
