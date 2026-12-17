@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from tests.conftest import ADMIN_EMAIL, bootstrap_admin, db_fetchval
+from tests.conftest import ADMIN_EMAIL, bootstrap_admin
 from tests.fake_listmonk import URL, FakeListmonk, configure
 from tests.test_grant_inclusion import _manager
 
@@ -81,8 +81,12 @@ async def test_un_compte_de_reglages_ne_detourne_pas_les_mails_par_le_serveur_de
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
     fake = await _reset_offered(admin_client, app)
-    # Un identifiant partagé : n'importe qui peut le choisir (ticket 8b109524).
-    await db_fetchval(app, "UPDATE secrets SET shared = true WHERE slug = 'listmonk' RETURNING 1")
+    # Un identifiant partagé : n'importe qui peut le choisir (ticket 8b109524), vers le seul
+    # serveur de mail réglé (sa cible, faille H4).
+    shared = await admin_client.put("/api/secrets/listmonk/shared", json={"shared": True})
+    assert shared.status_code == 200, shared.text
+    targets = await admin_client.put("/api/secrets/listmonk/targets", json={"targets": [URL]})
+    assert targets.status_code == 200, targets.text
     probes: list[str] = []
 
     def recording(request: httpx.Request) -> httpx.Response:

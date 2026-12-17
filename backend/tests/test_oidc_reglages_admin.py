@@ -85,7 +85,8 @@ async def _person(app: FastAPI, email: str, profile_id: uuid.UUID | None) -> uui
 
 
 async def _shared_oidc_secret(admin: AsyncClient) -> str:
-    """Un secret OIDC de l'administrateur, partagé pour que d'autres puissent le choisir."""
+    """Un secret OIDC de l'administrateur, partagé pour que d'autres puissent le choisir,
+    vers le seul fournisseur de test (sa cible, faille H4)."""
     created = await admin.post(
         "/api/secrets",
         json={
@@ -98,6 +99,8 @@ async def _shared_oidc_secret(admin: AsyncClient) -> str:
     assert created.status_code == 201, created.text
     shared = await admin.put("/api/secrets/oidc-commun/shared", json={"shared": True})
     assert shared.status_code == 200, shared.text
+    targets = await admin.put("/api/secrets/oidc-commun/targets", json={"targets": [ISSUER]})
+    assert targets.status_code == 200, targets.text
     return "oidc-commun"
 
 
