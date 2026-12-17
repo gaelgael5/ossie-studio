@@ -13,6 +13,7 @@ cocher.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 
@@ -166,3 +167,15 @@ def is_known_capability(capability: str) -> bool:
 
 def catalog_payload() -> list[dict[str, object]]:
     return [{"domain": d.key, "capabilities": list(d.capabilities)} for d in CATALOG]
+
+
+def space_write_capabilities(capabilities: Iterable[str]) -> list[str]:
+    """Les capacités d'écriture d'espace d'un profil : celles de `SPACE_SCOPED` qui ne sont
+    pas une simple lecture. Pour l'écran seulement (annoncer qu'un profil écrit dans tous
+    les espaces) : aucune règle de droits ne s'en sert. Lue ici plutôt que recopiée côté
+    interface, pour qu'une capacité ajoutée au catalogue soit comptée sans toucher l'écran."""
+    return sorted(
+        cap
+        for cap in set(capabilities) & SPACE_SCOPED
+        if not cap.endswith(("read", "internal_read"))
+    )

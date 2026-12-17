@@ -66,10 +66,23 @@ describe('useKindRights', () => {
     await waitFor(() => expect(screen.getByText('true,false,true')).toBeInTheDocument())
   })
 
-  it('sans réponse lisible, retombe sur les capacités de la session (comme avant)', async () => {
-    mockFetch({ '/api/session': { authenticated: true, capabilities: ['cartographie:read', 'cartographie:write'] } })
+  it('sans réponse lisible, retombe sur les capacités de l’espace (`/me`)', async () => {
+    mockFetch({
+      '/api/session': { authenticated: true, capabilities: [] },
+      '/api/spaces/s1/me': { capabilities: ['cartographie:read', 'cartographie:write'] },
+    })
     wrap(<Probe />)
     await waitFor(() => expect(screen.getByText('true,true,true')).toBeInTheDocument())
+  })
+
+  it('sans réponse lisible, ne retombe jamais sur l’union des espaces (ticket 86c29891)', async () => {
+    mockFetch({
+      '/api/session': { authenticated: true, capabilities: [], space_capabilities: ['cartographie:write'] },
+      '/api/spaces/s1/me': { capabilities: ['cartographie:read'] },
+    })
+    wrap(<Probe />)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(screen.getByText('false,false,false')).toBeInTheDocument()
   })
 })
 

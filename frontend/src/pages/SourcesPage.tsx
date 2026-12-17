@@ -11,6 +11,8 @@ import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { Combobox } from '../components/Combobox'
 import { useWorkspace } from '../workspace'
+import { ASSET, RULES, useKindRights } from '../kindRights'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 import { RawExplorer } from './RawExplorer'
 import { exclusionsOf, parseExclusionInput } from '../sourceExclusions'
 import { SchemaPicker } from '../components/SchemaPicker'
@@ -71,6 +73,12 @@ export function SourcesPage() {
   const queryClient = useQueryClient()
   const [menuOpen, setMenuOpen] = useState(false)
   const [editing, setEditing] = useState<Editing>(null)
+  // Boutons d'écriture selon les droits dans CET espace (ticket 86c29891), comme le serveur :
+  // déclarer, modifier, supprimer une source demandent `sources:declare`, la collecter
+  // `sources:collect`. Masqués tant que les droits de l'espace ne sont pas lus.
+  const space = useSpaceCapabilities(ws.spaceId)
+  const canDeclare = space.can('sources:declare')
+  const canCollect = space.can('sources:collect')
   // L'onglet vit dans l'adresse (?tab=raw) : un lien vers l'explorateur, ouvert
   // sur une source et un dossier, se partage et se rouvre tel quel.
   const [searchParams, setSearchParams] = useSearchParams()
@@ -151,55 +159,57 @@ export function SourcesPage() {
           <p className="page-sub">{t('sourcesSubtitle')}</p>
         </div>
         <div className="page-actions">
-          <div className="topnav-dropdown">
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setMenuOpen((v) => !v)}
-              aria-haspopup="true"
-              aria-expanded={menuOpen}
-            >
-              {t('sourcesDeclare')}
-              {' ▾'}
-            </button>
-            {menuOpen ? (
-              <div className="topnav-dropdown-menu" role="menu" style={{ left: 'auto', right: 0, minWidth: 260 }}>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ margin: 4, textAlign: 'left' }}
-                  onClick={() => {
-                    setMenuOpen(false)
-                    setEditing({ kind: 'git' })
-                  }}
-                >
-                  {t('sourceTypeGit')}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ margin: 4, textAlign: 'left' }}
-                  onClick={() => {
-                    setMenuOpen(false)
-                    setEditing({ kind: 'sql' })
-                  }}
-                >
-                  {t('sourceTypeSql')}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ margin: 4, textAlign: 'left' }}
-                  onClick={() => {
-                    setMenuOpen(false)
-                    setEditing({ kind: 'salesforce' })
-                  }}
-                >
-                  {t('sourceTypeSalesforce')}
-                </button>
-              </div>
-            ) : null}
-          </div>
+          {canDeclare ? (
+            <div className="topnav-dropdown">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-haspopup="true"
+                aria-expanded={menuOpen}
+              >
+                {t('sourcesDeclare')}
+                {' ▾'}
+              </button>
+              {menuOpen ? (
+                <div className="topnav-dropdown-menu" role="menu" style={{ left: 'auto', right: 0, minWidth: 260 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ margin: 4, textAlign: 'left' }}
+                    onClick={() => {
+                      setMenuOpen(false)
+                      setEditing({ kind: 'git' })
+                    }}
+                  >
+                    {t('sourceTypeGit')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ margin: 4, textAlign: 'left' }}
+                    onClick={() => {
+                      setMenuOpen(false)
+                      setEditing({ kind: 'sql' })
+                    }}
+                  >
+                    {t('sourceTypeSql')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ margin: 4, textAlign: 'left' }}
+                    onClick={() => {
+                      setMenuOpen(false)
+                      setEditing({ kind: 'salesforce' })
+                    }}
+                  >
+                    {t('sourceTypeSalesforce')}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -316,12 +326,12 @@ export function SourcesPage() {
                       </td>
                       <td>
                         <div className="row">
-                          {source.ok && SOURCE_TYPES.includes(source.type ?? '') ? (
+                          {canCollect && source.ok && SOURCE_TYPES.includes(source.type ?? '') ? (
                             <Link to={`/sources/${source.slug}`} className="btn btn-sm btn-primary">
                               {t('collect')}
                             </Link>
                           ) : null}
-                          {source.ok ? (
+                          {canDeclare && source.ok ? (
                             <button
                               type="button"
                               className="btn btn-sm"
@@ -330,13 +340,15 @@ export function SourcesPage() {
                               {t('editSource')}
                             </button>
                           ) : null}
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-danger"
-                            onClick={() => setDeleting({ slug: source.slug, label: source.label || source.slug })}
-                          >
-                            {t('delete')}
-                          </button>
+                          {canDeclare ? (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-danger"
+                              onClick={() => setDeleting({ slug: source.slug, label: source.label || source.slug })}
+                            >
+                              {t('delete')}
+                            </button>
+                          ) : null}
                         </div>
                       </td>
                     </tr>
@@ -527,6 +539,10 @@ function GitSourceModal({
   const [excludedDirs, setExcludedDirs] = useState(exclusionsOf(p).join(', '))
   const [messages, setMessages] = useState<string[]>([])
   const tri = useTriRules(spaceId, branchId, source?.slug)
+  // Écriture en deux temps (ticket 86c29891) : la source (`sources:declare`), puis ses règles
+  // de tri (droit `rules` des assets). Sans ce second droit, l'éditeur des règles n'est pas
+  // montré : l'enregistrement finirait sur un 403 après avoir écrit la source.
+  const canRules = useKindRights(spaceId)(ASSET, RULES)
 
   const connections = useQuery({ queryKey: ['connections'], queryFn: api.listConnections })
   const repos = useQuery({
@@ -764,7 +780,7 @@ function GitSourceModal({
             />
             <span className="field-hint">{t('excludedDirsHint')}</span>
           </div>
-          {editMode ? <TriRulesEditor state={tri} /> : null}
+          {editMode && canRules ? <TriRulesEditor state={tri} /> : null}
           {orgs.length > 0 || salesforceOrg ? (
             <div className="field">
               <label className="field-label" htmlFor="g-org">
@@ -888,6 +904,10 @@ function SqlSourceModal({
   const profileChoices = (profilesQuery.data?.profiles ?? []).filter((f) => f.profile)
   const [messages, setMessages] = useState<string[]>([])
   const tri = useTriRules(spaceId, branchId, source?.slug)
+  // Écriture en deux temps (ticket 86c29891) : la source (`sources:declare`), puis ses règles
+  // de tri (droit `rules` des assets). Sans ce second droit, l'éditeur des règles n'est pas
+  // montré : l'enregistrement finirait sur un 403 après avoir écrit la source.
+  const canRules = useKindRights(spaceId)(ASSET, RULES)
 
   const connections = useQuery({ queryKey: ['db-connections'], queryFn: api.listDbConnections })
   // Une connexion Salesforce n'est pas une base SQL : elle ne se propose pas ici.
@@ -1053,7 +1073,7 @@ function SqlSourceModal({
               <span className="field-hint">{t('sourceRelationProfilesHint')}</span>
             </fieldset>
           ) : null}
-          {editMode ? <TriRulesEditor state={tri} /> : null}
+          {editMode && canRules ? <TriRulesEditor state={tri} /> : null}
         </div>
         <div className="stack">
           <ManifestPreview manifest={preview} />
@@ -1094,6 +1114,10 @@ function SalesforceSourceModal({
   const [recordTypeValues, setRecordTypeValues] = useState(p.record_type_values !== false)
   const [messages, setMessages] = useState<string[]>([])
   const tri = useTriRules(spaceId, branchId, source?.slug)
+  // Écriture en deux temps (ticket 86c29891) : la source (`sources:declare`), puis ses règles
+  // de tri (droit `rules` des assets). Sans ce second droit, l'éditeur des règles n'est pas
+  // montré : l'enregistrement finirait sur un 403 après avoir écrit la source.
+  const canRules = useKindRights(spaceId)(ASSET, RULES)
 
   const connections = useQuery({ queryKey: ['db-connections'], queryFn: api.listDbConnections })
   const orgs = useMemo(
@@ -1228,7 +1252,7 @@ function SalesforceSourceModal({
             </label>
             <span className="field-hint">{t('fieldRecordTypeValuesHint')}</span>
           </div>
-          {editMode ? <TriRulesEditor state={tri} /> : null}
+          {editMode && canRules ? <TriRulesEditor state={tri} /> : null}
         </div>
         <div className="stack">
           <ManifestPreview manifest={preview} />

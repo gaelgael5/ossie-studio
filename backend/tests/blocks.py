@@ -40,6 +40,9 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_relation_profiles.py",
         "test_validation_carto_models.py",
         "test_kind_rights_cartographie.py",
+        # Import, exposition et fiches alignés sur les droits par type (ticket 7c2b2a5e).
+        "test_kind_rights_imports.py",
+        "test_kind_rights_exposition.py",
         # Clichés d'un diagramme exposés sur un site tiers (ticket 713ea657).
         "test_snapshots*.py",
     ),

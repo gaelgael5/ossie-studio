@@ -2,7 +2,7 @@ import { Suspense, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { ThemeDetail, ThemeElement, ThemeLocalDocument, ThemeProblem, ThemeReference } from '../apiClient'
 import { NEW_OBJECT_PATH } from '../cartographie/ObjectsTab'
 import { BusyButton } from '../components/BusyButton'
@@ -13,7 +13,6 @@ import { MarkdownView } from '../components/MarkdownView'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { DirectoryIcon, ThemeLocalIcon } from '../documentation/NatureIcon'
 import { ApiRequestError, errorMessages, translateError } from '../errors'
-import { useSession } from '../hooks'
 import { useKindRights } from '../kindRights'
 import { lazyChunk } from '../lazyChunk'
 import { OriginBack, useHere, withOrigin } from '../navigation/origin'
@@ -34,6 +33,7 @@ import { type ThemeGroup, type ThemeRow, themeGroups, themeSize } from './groups
 import { THEMES_PATH, THEMES_QUERY, THEME_PARAM } from './paths'
 import { DOC_PARAM, useThemeView } from './view'
 import { type ThemePreviews, ThemeTiles, useThemePreviews } from './ThemeTiles'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // L'écran d'un thème (epic « Thèmes », ticket eae7f3df). Gael : « Quand je fais valider ça
 // m'amène dans le thème. J'ai la possibilité de faire ajouter grâce à un bouton en haut.
@@ -102,7 +102,7 @@ export function ThemePage() {
 function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: string; slug: string }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const capabilities = sessionCapabilities(useSession().data)
+  const capabilities = useSpaceCapabilities(spaceId).caps
   const can = useKindRights(spaceId)
   const editable = capabilities.includes('themes:write')
   const [view, setView] = useThemeView()

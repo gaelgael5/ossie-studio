@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n'
 import { UsersPage } from './UsersPage'
+import { stubSessionFetch } from '../sessionStub'
 
 // Ticket 6b4f9048 : « + Créer une équipe… » en deux appels ; ce qui a été créé se voit,
 // même quand le rattachement qui suit échoue.
@@ -20,7 +21,7 @@ type Reply = { status: number; body: unknown }
 function setup({ create, attach }: { create: Reply; attach: Reply }): string[] {
   const calls: string[] = []
   let created = false
-  vi.stubGlobal('fetch', vi.fn((path: string, init?: RequestInit) => {
+  stubSessionFetch('fetch', vi.fn((path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     calls.push(`${method} ${path.split('?')[0]}`)
     let reply: Reply = { status: 200, body: {} }
@@ -116,7 +117,7 @@ describe('UsersPage : libellé des équipes (décision de Gael, ticket 9b3c392d)
     await i18n.changeLanguage('fr')
     const team = { id: 't-oidc', name: 'grp-data', label: 'Données', slug: 'grp-data', origin: 'oidc' }
     const member = { ...USER, teams: [{ id: 't-oidc', name: 'grp-data', label: 'Données', origin: 'oidc' }] }
-    vi.stubGlobal('fetch', vi.fn((path: string) => {
+    stubSessionFetch('fetch', vi.fn((path: string) => {
       let body: unknown = {}
       if (path === '/api/teams') body = { teams: [team] }
       else if (path.startsWith('/api/users')) body = { users: [member], total: 1 }
@@ -149,7 +150,7 @@ describe('UsersPage : droits personnels sur un espace (ticket b698df8e)', () => 
         { space_id: 's1', space_name: 'Entrepôt', right: 'spaces:delete' },
       ],
     }
-    vi.stubGlobal('fetch', vi.fn((path: string) => {
+    stubSessionFetch('fetch', vi.fn((path: string) => {
       let body: unknown = {}
       if (path === '/api/teams') body = { teams: [] }
       else if (path.startsWith('/api/users')) body = { users: [member], total: 1 }

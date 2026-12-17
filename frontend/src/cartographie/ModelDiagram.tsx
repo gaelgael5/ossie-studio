@@ -1,13 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
 import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
 import { ARCHIMATE_TAG, archimateLinkedSearch, archimateNavigator, loadUrbanArchimate } from './urbanArchimate'
-import type { ArchimateDelegates, ArchimateElement, ArchimateGeneric, ArchimateLinkEnd, ToolboxContext } from './urbanArchimate'
+import type {
+  ArchimateDelegates,
+  ArchimateElement,
+  ArchimateGeneric,
+  ArchimateLegendChange,
+  ArchimateLinkEnd,
+  ToolboxContext,
+} from './urbanArchimate'
 import type { DiagramSelection } from './ModelInspector'
 import { NO_RELATION_STYLES, applyRelationStyles } from './relationStyles'
 import type { RelationStyles } from './relationStyles'
+import { nextFrames } from './svgExport'
 
 // Le diagramme d'un modèle (ticket f5421cc7) : l'élément `<urban-archimate>`, qui reçoit
 // le modèle hydraté par Ossie et ses délégués (boîte à outils, pose, relations
@@ -40,6 +49,9 @@ import type { RelationStyles } from './relationStyles'
 // Le style du trait des relations par type (`setRelationStyles`, ticket 1b3f33e3) suit la même
 // règle : donné avant le premier chargement, redonné quand la table change (liste des types
 // relue). Le composant le garde d'un chargement à l'autre et ne l'enregistre jamais.
+// La légende du modèle (ticket 87a8eec1, urban-archimate 0.17.0) remonte par `legend-change`
+// (au chargement, au changement de vue, à chaque item, marquage ou cartouche, annulation
+// comprise) : la page en tire le bouton « Légende », qu'elle pose dans la barre du cadre (`tools`).
 
 interface Props {
   hydrated: Record<string, unknown>
@@ -47,8 +59,11 @@ interface Props {
   readOnly: boolean
   /** À chaque modification du dessin (indicateur « modifié »). */
   onChanged?: () => void
-  /** Une fois le modèle chargé : l'élément, pour l'enregistrement (ticket c3dd045c). */
-  onReady?: (element: ArchimateElement) => void
+  /** Une fois le modèle chargé : l'élément, pour l'enregistrement (ticket c3dd045c). Au premier
+   *  chargement d'un élément, la page peut rendre une promesse (ouverture d'une vue, objet
+   *  demandé montré) : le dessin est centré une fois elle réglée, sauf si elle rend `false`
+   *  (un objet demandé est à l'écran, le recentrer l'en ferait sortir). */
+  onReady?: (element: ArchimateElement) => void | boolean | Promise<void | boolean>
   /** L'élément retiré du document (modèle rechargé, page quittée) : ne plus l'appeler.
    *  Le suivant arrive par `onReady`, une fois son modèle chargé (bug 6b5aa6d4). */
   onDetached?: () => void
@@ -71,6 +86,11 @@ interface Props {
   objectsInError?: readonly string[]
   /** Le style du trait des relations, par slug de type (ticket 1b3f33e3) ; vide : la notation. */
   relationStyles?: RelationStyles
+  /** La légende ou le cartouche de la vue affichée ont changé, au chargement compris
+   *  (`legend-change`, urban-archimate 0.17.0, ticket 87a8eec1). */
+  onLegendChange?: (change: ArchimateLegendChange) => void
+  /** Les outils propres à l'écran, dans la barre du cadre (le bouton « Légende »). */
+  tools?: ReactNode
 }
 
 const NO_KEYS: readonly string[] = []
@@ -96,14 +116,16 @@ export function ModelDiagram({
   noUntranslatedMark = false,
   objectsInError = NO_KEYS,
   relationStyles = NO_RELATION_STYLES,
+  onLegendChange,
+  tools,
 }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection, onCopy, related, onCultureChange })
-  latest.current = { delegates, onChanged, onReady, onDetached, onSelection, onCopy, related, onCultureChange }
+  const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection, onCopy, related, onCultureChange, onLegendChange })
+  latest.current = { delegates, onChanged, onReady, onDetached, onSelection, onCopy, related, onCultureChange, onLegendChange }
   // Le modèle à montrer, l'élément en place et le modèle qu'il a chargé : un modèle relu se
   // recharge dans cet élément (`sync`), sans le recréer.
   const wanted = useRef(hydrated)
@@ -136,6 +158,14 @@ export function ModelDiagram({
 
   useEffect(() => {
     let cancelled = false
+    // Les vues déjà cadrées (ou montrées sur un objet) de cet élément : le composant ne cadre
+    // pas une vue qu'on ouvre, on le fait à sa première visite seulement, pour ne pas faire
+    // perdre à la personne le zoom qu'elle a laissé sur une vue qu'elle retrouve.
+    const fitted = new Set<string>()
+    // Compte les sélections reçues : une vue ouverte par `select` (recherche, objet demandé)
+    // émet la sienne juste après `vue-changed`, et l'objet cherché doit rester à l'écran. Le
+    // composant ne dit pas d'où vient un changement de vue.
+    let selections = 0
     const container = host.current
     setError(null)
     loadUrbanArchimate()
@@ -200,6 +230,9 @@ export function ModelDiagram({
         element.addEventListener('selection', (event) =>
           latest.current.onSelection?.(((event as CustomEvent).detail ?? {}) as DiagramSelection),
         )
+        element.addEventListener('legend-change', (event) =>
+          latest.current.onLegendChange?.(((event as CustomEvent).detail ?? { items: [], affichee: false }) as ArchimateLegendChange),
+        )
         container.replaceChildren(element)
         const first = wanted.current
         loading.current = true
@@ -211,13 +244,42 @@ export function ModelDiagram({
         // Une liste changée pendant ce premier chargement : donnée maintenant.
         applyErrors()
         applyStyles()
-        // À l'ouverture seulement : le dessin est centré dans sa zone, à une taille lisible
-        // (`fit`, comme « Recentrer »). Gael (12/12/2026) : « quand j'ouvre un modèle archimate,
-        // le modèle devrait être au milieu de l'écran, encore plus s'il ne dépasse pas ».
-        // Jamais au rechargement d'un modèle relu (`sync`) : là, rien ne doit bouger.
-        element.fit?.()
+        // Le centrage ne se fait qu'à l'arrivée (élément créé), jamais au rechargement d'un modèle
+        // relu (`sync`) : là, la personne garde son zoom et sa position (Gael, 12/12/2026 :
+        // « quand j'ouvre un modèle archimate, le modèle devrait être au milieu de l'écran »).
+        // `fit` ne cadre que ce qui est dessiné : on attend donc que la page ait ouvert la vue
+        // voulue et montré l'objet demandé, puis le dessin (deux images, comme `svgExport`).
+        // Un cadre masqué n'est pas un cas à boucler : le composant garde la demande et la
+        // joue quand l'élément prend une taille (`_pendingFit`, 0.16.0).
+        element.addEventListener('selection', () => {
+          selections += 1
+        })
+        element.addEventListener('vue-changed', (event) => {
+          const id = (event as CustomEvent<{ vueId?: string }>).detail?.vueId
+          if (!id || fitted.has(id)) return
+          fitted.add(id)
+          // Une vue ouverte par `select` est déjà cadrée sur l'objet cherché, et la vue
+          // d'ouverture l'est par le centrage d'arrivée plus bas.
+          if (arriving) return
+          const before = selections
+          void nextFrames().then(() => {
+            if (mounted.current === element && selections === before) element.fit?.()
+          })
+        })
         setNavigator(archimateNavigator(element, linked))
-        latest.current.onReady?.(element)
+        let arriving = true
+        let settled: void | boolean = undefined
+        try {
+          settled = await latest.current.onReady?.(element)
+        } catch {
+          // La page n'a pas pu ouvrir la vue ou l'objet voulu : le dessin est centré quand même.
+        }
+        if (cancelled) return
+        await nextFrames()
+        if (!cancelled && settled !== false) element.fit?.()
+        const shown = element.editor?.currentVue?.id
+        if (shown) fitted.add(shown)
+        arriving = false
         // Un modèle relu pendant ce premier chargement : rechargé tout de suite.
         await sync()
       })
@@ -304,7 +366,7 @@ export function ModelDiagram({
           {t('cartoModelFrozen')}
         </p>
       ) : null}
-      <DiagramFrame className="carto-model-canvas" label={t('cartoDiagram')} hostRef={host} navigator={navigator} />
+      <DiagramFrame className="carto-model-canvas" label={t('cartoDiagram')} hostRef={host} navigator={navigator} tools={tools} />
     </>
   )
 }

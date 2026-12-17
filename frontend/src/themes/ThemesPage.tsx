@@ -2,18 +2,18 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { ThemeSummary } from '../apiClient'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { errorMessages } from '../errors'
-import { useSession } from '../hooks'
 import { asciiLower } from '../slug'
 import { useWorkspace } from '../workspace'
 import { StateBadges, problemText } from './ThemePage'
 import { NewThemeDialog } from './dialogs'
 import { THEMES_QUERY, themePath, themeSlugOfPath } from './paths'
 import { useThemesFilter } from './view'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Menu « Thèmes » (epic « Thèmes — des répertoires thématiques de raccourcis vers la
 // cartographie et la documentation », ticket eae7f3df). Gael : « Je vais dans thèmes, je
@@ -46,7 +46,7 @@ export function ThemesPage() {
 function ThemesScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const editable = sessionCapabilities(useSession().data).includes('themes:write')
+  const editable = useSpaceCapabilities(spaceId).can('themes:write')
   const [text, setText] = useThemesFilter()
   const [creating, setCreating] = useState(false)
   const list = useQuery({

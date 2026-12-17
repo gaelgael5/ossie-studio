@@ -38,6 +38,14 @@ vi.mock('../referentiels/SchemaEditor', () => ({
   ),
 }))
 
+// Ticket 86c29891 : l'union des capacités gagnées sur les espaces (`space_capabilities`) et
+// celles de l'espace regardé (`/api/spaces/s1/me`). `caps` null : la réponse par défaut.
+const SPACE = { union: [] as string[], caps: null as string[] | null }
+afterEach(() => {
+  SPACE.union = []
+  SPACE.caps = null
+})
+
 const BASE = '/api/spaces/s1/branches/b1/referentiels'
 const MODEL = {
   title: 'Dégressifs',
@@ -103,7 +111,8 @@ function setup(
       const method = init?.method ?? 'GET'
       calls.push({ method, path, body: init?.body as string | undefined })
       let body: unknown = {}
-      if (path === '/api/session') body = { authenticated: true, capabilities }
+      if (path === '/api/session') body = { authenticated: true, capabilities, space_capabilities: SPACE.union }
+      else if (path === '/api/spaces/s1/me' && SPACE.caps) body = { capabilities: SPACE.caps }
       else if (path === BASE && method === 'GET')
         body = {
           readonly: options.readonly ?? false,
@@ -288,6 +297,27 @@ describe('Référentiels — page et onglet Modèle (ticket 829a86a7)', () => {
     expect(await screen.findByText('lecture seule')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Nouveau référentiel' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
+  })
+
+  describe('droits de l’espace courant (ticket 86c29891)', () => {
+    const READ = ['referentiels:read']
+    const UNION = ['referentiels:read', 'referentiels:write']
+
+    it('écrire ailleurs ne donne pas « + Nouveau référentiel » ici', async () => {
+      // Contributrice sur un autre espace (union de la session), lectrice sur celui-ci.
+      SPACE.union = UNION
+      SPACE.caps = READ
+      setup('/referentiels/degressifs/parametrage', { capabilities: ['referentiels:read'] })
+      await screen.findByText('referentiels/degressifs/modele.schema.yaml', { exact: false })
+      expect(screen.queryByRole('button', { name: '+ Nouveau référentiel' })).not.toBeInTheDocument()
+    })
+
+    it('écrire ici donne « + Nouveau référentiel »', async () => {
+      SPACE.union = UNION
+      SPACE.caps = UNION
+      setup('/referentiels/degressifs/parametrage', { capabilities: ['referentiels:read'] })
+      expect(await screen.findByRole('button', { name: '+ Nouveau référentiel' })).toBeInTheDocument()
+    })
   })
 
   it('sans le droit de modifier : consultation seule', async () => {

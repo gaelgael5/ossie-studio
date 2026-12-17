@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
@@ -46,6 +46,15 @@ export function FichesCheck({
     // Le brouillon a changé : ce qui le montre se relit.
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['draft', spaceId, branchId] }),
   })
+  // Les types ignorés se disent par leur titre : la liste des types ne se lit que si le serveur
+  // en signale (absent ou vide, ancien serveur compris : rien ne s'affiche, rien ne se lit).
+  const skipped = regenerate.data?.types_refuses ?? []
+  const types = useQuery({
+    queryKey: ['carto-types', spaceId, branchId],
+    queryFn: () => api.listCartoTypes(spaceId, branchId),
+    enabled: skipped.length > 0,
+  })
+  const titles = new Map((types.data?.types ?? []).map((type) => [type.slug, type.title]))
   const error = check.error ?? regenerate.error
   return (
     <section className="stack stack-tight carto-fiches-check" aria-labelledby="carto-fiches-check-title">
@@ -80,6 +89,11 @@ export function FichesCheck({
       {regenerate.data ? (
         <p role="status">
           {regeneratedText(t, regenerate.data.ecrites.length, regenerate.data.supprimees.length)}
+        </p>
+      ) : null}
+      {skipped.length > 0 ? (
+        <p className="text-warn" role="status">
+          {t('cartoFichesRegeneratedSkipped', { types: skipped.map((slug) => titles.get(slug) ?? slug).join(', ') })}
         </p>
       ) : null}
       {check.data ? <CheckResult result={check.data} withType={!typeSlug} /> : null}

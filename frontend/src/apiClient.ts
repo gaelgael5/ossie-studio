@@ -25,6 +25,13 @@ function storedWorkspace(): { space: string | null; branch: string | null } {
   }
 }
 
+/** L'espace regardé dans cet onglet (celui de l'en-tête), pour un écran qui n'a pas
+ * l'espace en main : les droits d'un espace (ticket 86c29891) se lisent alors sur celui
+ * où ses appels « /api/governance/… » écrivent. */
+export function currentSpaceId(): string | null {
+  return storedWorkspace().space
+}
+
 export function governancePath(path: string): string {
   if (!path.startsWith(GOVERNANCE)) return path
   const { space, branch } = storedWorkspace()
@@ -67,6 +74,25 @@ async function readJson(response: Response): Promise<unknown> {
   return text ? parseJson(text, response.status) : {}
 }
 
+// Une écriture qui peut changer les droits de la personne connectée (ticket 86c29891) :
+// profils, équipes, comptes, rattachement d'une équipe à un espace, droits par personne.
+// Les capacités d'un espace (`/me`) et ses droits par genre (`/kind-rights`) sont alors à
+// relire. Reconnue ici, au seul point de passage, plutôt que dans chaque page
+// d'administration : une page ajoutée plus tard n'aura pas à y penser.
+const RIGHTS_WRITE = /^\/api\/(profiles|teams|users)(\/|\?|$)|^\/api\/spaces\/[^/]+\/(teams|rights)(\/|$)/
+const rightsListeners = new Set<() => void>()
+
+/** S'abonne aux écritures qui changent des droits ; rend de quoi se désabonner. */
+export function onRightsChanged(listener: () => void): () => void {
+  rightsListeners.add(listener)
+  return () => rightsListeners.delete(listener)
+}
+
+function notifyRightsWrite(path: string, method: string | undefined): void {
+  if (!method || method.toUpperCase() === 'GET' || !RIGHTS_WRITE.test(path)) return
+  rightsListeners.forEach((listener) => listener())
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   // Le chemin développé d'abord (ticket c15d4366) : « /api/governance/… » ne nomme pas la
   // branche, et la bascule en vue « Fusionnée » la lit dans le chemin ; sur le chemin brut,
@@ -78,11 +104,15 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   })
-  if (response.status === 204) return undefined as T
+  if (response.status === 204) {
+    notifyRightsWrite(path, init?.method)
+    return undefined as T
+  }
   const body = await readJson(response)
   // Corps vérifié (ticket c8d91e9d) : un JSON hors du format de l'application devient une
   // erreur nommée au lieu d'un code `undefined`. Même garde aux trois autres lectures d'erreur.
   if (!response.ok) throw new ApiRequestError(apiErrorBody(body, response.status), response.status)
+  notifyRightsWrite(path, init?.method)
   return body as T
 }
 
@@ -135,7 +165,11 @@ export interface SessionState {
 export const ADMIN_ONLY = '@admin'
 
 /** Capacités qui ouvrent un écran : globales + gagnées sur au moins un espace.
- * Le serveur reste juge espace par espace ; l'écran ne fait que montrer. */
+ * Le serveur reste juge espace par espace ; l'écran ne fait que montrer.
+ *
+ * Réservée au menu, au routage (`gate()` d'App.tsx) et au hub des réglages : ouvrir une page
+ * avant de choisir son espace. Ce qu'un écran d'un espace lit ou écrit passe par
+ * `useSpaceCapabilities` ; une capacité globale par `globalCapabilities`. */
 export function sessionCapabilities(session: SessionState | undefined): string[] {
   return [
     ...(session?.capabilities ?? []),
@@ -150,6 +184,9 @@ export interface ProfileItem {
   slug: string
   description: string
   capabilities: string[]
+  /** Les capacités d'écriture d'espace du profil, calculées par le serveur depuis le
+   * catalogue : de quoi annoncer qu'un profil global écrit dans tous les espaces. */
+  space_writes?: string[]
   /** Droits par genre (ticket e33f145d) : `{clé: [actions]}`, clé `cartographie-objet:application`… */
   kind_rights?: Record<string, string[]>
   is_admin: boolean
@@ -4239,7 +4276,7 @@ export interface SignupSettings {
   public_url_configured: string
   public_url_effective: string
   public_url_source: 'page' | 'config' | 'relevee' | 'none'
-  profiles: { id: string; name: string }[]
+  profiles: { id: string; name: string; space_writes?: string[] }[]
   offered: { signup: boolean; reset: boolean; suspended: 'mail' | 'profile' | 'url' | null }
 }
 
@@ -4281,7 +4318,7 @@ export interface SignupConfig {
 export interface SignupConfigs {
   configs: SignupConfig[]
   teams: { id: string; name: string; label?: string; spaces: TeamSpaceAccess[] }[]
-  profiles: { id: string; name: string }[]
+  profiles: { id: string; name: string; space_writes?: string[] }[]
 }
 
 export interface SignupConfigBody {
@@ -6271,6 +6308,10 @@ export interface ImportTrial {
    * qu'une case « forcer » remplace, forcées ou non. Absents pour un référentiel. */
   forced?: number
   forceable_lines?: ImportForceableLine[]
+  /** Cartographie, essai seulement (ticket 3 bis, epic 55308e93) : les actions (`create`,
+   * `update`, `delete`) que le profil n'a pas sur le type importé et que l'import réel
+   * demanderait. Absent d'un référentiel et d'un ancien serveur. */
+  forbidden_actions?: string[]
 }
 
 /** Une relation encore utilisée dont le fichier change la source ou la cible (ticket
@@ -7620,7 +7661,7 @@ export const api = {
       }`,
     ),
   regenerateCartoFiches: (spaceId: string, branchId: string, typeSlug?: string) =>
-    apiFetch<{ ecrites: string[]; supprimees: string[]; revision: string | null }>(
+    apiFetch<{ ecrites: string[]; supprimees: string[]; revision: string | null; types_refuses?: string[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/fiches/regeneration`,
       { method: 'POST', body: JSON.stringify({ type: typeSlug ?? null }) },
     ),

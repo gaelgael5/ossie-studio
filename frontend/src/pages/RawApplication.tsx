@@ -3,13 +3,13 @@ import { useRawViewsReadOnly } from './rawReadOnly'
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { RawAppModule, RawApplication as RawApplicationData, RawLinkAnchors } from '../apiClient'
 import { errorMessages } from '../errors'
-import { useSession } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { refreshAfterDraftWrite } from '../draftRefresh'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Vue « Application » de l'Explorateur raw (epic « Cartographie applicative dans
 // raw », ticket 0fa620be). Gael : « Je voudrais dans la partie raw pouvoir dessiner
@@ -249,10 +249,10 @@ export function RawApplication({
       ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [selected, layout])
   // Ancres des liens (ticket a1fd0663) : modifiables par qui peut collecter.
-  const session = useSession()
+  const space = useSpaceCapabilities(spaceId)
   // Ancres écrites dans le brouillon : pas sur une source qu'il ne déclare pas (ticket 490a4b3c).
   const readOnly = useRawViewsReadOnly()
-  const canEdit = !readOnly && sessionCapabilities(session.data).includes('sources:collect')
+  const canEdit = !readOnly && space.can('sources:collect')
   const queryClient = useQueryClient()
   const svgRef = useRef<SVGSVGElement>(null)
   const dragged = useRef(false)

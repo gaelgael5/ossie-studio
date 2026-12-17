@@ -3,18 +3,23 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
+import { useGlobalCan } from '../hooks'
 import type { ProfileItem } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { extendedKinds } from '../profileScope'
 import { ProfileKindRights } from './ProfileKindRights'
 import type { KindRightsValue } from './ProfileKindRights'
 
 export function ProfilesPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  // Toutes les routes d'écriture des profils exigent `profiles:write` ; en lecture seule la
+  // liste reste visible, seuls les boutons qui écrivent disparaissent.
+  const canWrite = useGlobalCan()('profiles:write')
   const [messages, setMessages] = useState<string[]>([])
   const [creating, setCreating] = useState(false)
   const openCreate = () => {
@@ -30,6 +35,9 @@ export function ProfilesPage() {
   const [kindRights, setKindRights] = useState<KindRightsValue>({})
 
   const profiles = useQuery({ queryKey: ['profiles'], queryFn: api.listProfiles })
+  // Même clé que la grille des droits par type : une seule requête. Les replis par action
+  // viennent du serveur ; sans eux, la marque « étend par type » ne peut pas se calculer.
+  const kinds = useQuery({ queryKey: ['profile-kinds'], queryFn: api.listProfileKinds })
   // Les droits par genre de la personne connectée en dépendent (son équipe peut porter ce profil).
   const invalidate = () =>
     Promise.all([
@@ -118,13 +126,15 @@ export function ProfilesPage() {
         title={t('profilesTitle')}
         subtitle={t('profilesIntro')}
         actions={
-          <CreateButton open={creating || editingId !== null} onOpen={openCreate}>
-            {t('newProfileButton')}
-          </CreateButton>
+          canWrite ? (
+            <CreateButton open={creating || editingId !== null} onOpen={openCreate}>
+              {t('newProfileButton')}
+            </CreateButton>
+          ) : undefined
         }
       />
       <ErrorList messages={messages} />
-      {creating || editingId ? (
+      {canWrite && (creating || editingId) ? (
         <div className="page-section">
           <CreatePanel title={editingId ? t('updateProfile') : t('newProfileTitle')} onCancel={closeCreate}>
             <form
@@ -213,26 +223,37 @@ export function ProfilesPage() {
                       {profile.capabilities.length === 0
                         ? t('profileNoAccess')
                         : profile.capabilities.length}
+                      {extendedKinds(profile, kinds.data?.genres ?? []).length > 0 ? (
+                        <div>
+                          <span className="pill" title={t('profileExtendsByKindHint')}>
+                            {t('profileExtendsByKind', {
+                              types: extendedKinds(profile, kinds.data?.genres ?? []).join(', '),
+                            })}
+                          </span>
+                        </div>
+                      ) : null}
                     </td>
                     <td>
                       <div className="actions">
-                        {!profile.is_admin ? (
+                        {canWrite && !profile.is_admin ? (
                           <button type="button" className="btn btn-sm" onClick={() => startEdit(profile)}>
                             {t('editProfile')}
                           </button>
                         ) : null}
-                        <button type="button" className="btn btn-sm" onClick={() => duplicate.mutate(profile.id)}>
-                          {t('duplicateProfile')}
-                        </button>
+                        {canWrite ? (
+                          <button type="button" className="btn btn-sm" onClick={() => duplicate.mutate(profile.id)}>
+                            {t('duplicateProfile')}
+                          </button>
+                        ) : null}
                         <Link to={`/users?profile=${profile.id}`} className="btn btn-sm">
                           {t('viewUsers')}
                         </Link>
-                        {!profile.is_admin && !profile.is_default ? (
+                        {canWrite && !profile.is_admin && !profile.is_default ? (
                           <button type="button" className="btn btn-sm" onClick={() => setDefault.mutate(profile.id)}>
                             {t('setDefault')}
                           </button>
                         ) : null}
-                        {!profile.is_admin ? (
+                        {canWrite && !profile.is_admin ? (
                           <button
                             type="button"
                             className="btn btn-sm btn-danger"

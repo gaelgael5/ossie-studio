@@ -56,6 +56,8 @@ export function SettingsPage() {
   const { t } = useTranslation()
   const session = useSession()
   const [params] = useSearchParams()
+  // Usage exprès de l'union : le hub des réglages est une entrée de menu (certains réglages
+  // se lisent par une capacité d'espace) ; chaque réglage relit ses propres droits.
   const caps = sessionCapabilities(session.data)
   const can = (capability?: string | string[]) =>
     !capability || (Array.isArray(capability) ? capability : [capability]).some((c) => caps.includes(c))

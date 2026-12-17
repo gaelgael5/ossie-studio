@@ -62,7 +62,8 @@ async function shownBranch(): Promise<string | undefined> {
 describe('SpaceDetailPage : aucune branche regardée enregistrée', () => {
   it('espace à une seule branche : « Mon brouillon » et « Versions » portent sur elle, et l’on peut enregistrer une version', async () => {
     await i18n.changeLanguage('fr')
-    const calls = stub([MAIN], null)
+    // Enregistrer une version demande `spaces:version` dans l'espace (ticket 86c29891).
+    const calls = stub([MAIN], null, ['spaces:read', 'spaces:version'])
     renderPage()
     expect(await shownBranch()).toBe('b1')
     expect(await screen.findByRole('heading', { name: 'Versions' })).toBeInTheDocument()
@@ -140,14 +141,16 @@ const VERSION = { number: 1, label: 'Première', commit: 'abcdef123456', author:
 
 type Call = { method: string; path: string; body?: string }
 
-function stubRestore(lost: string[]): Call[] {
+function stubRestore(lost: string[], spacesCaps: string[] = ['spaces:read', 'spaces:version']): Call[] {
   const calls: Call[] = []
   vi.stubGlobal('fetch', vi.fn((path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     const body = init?.body as string | undefined
     calls.push({ method, path, body })
     let response: unknown = {}
-    if (path === '/api/session') response = { bootstrap_required: false, authenticated: true, user: { email: 'a@b.fr', role: 'admin' }, capabilities: ['spaces:read'] }
+    // Revenir à une version demande `spaces:version` dans l'espace (ticket 86c29891).
+    if (path === '/api/spaces/s1/me') response = { capabilities: spacesCaps }
+    else if (path === '/api/session') response = { bootstrap_required: false, authenticated: true, user: { email: 'a@b.fr', role: 'admin' }, capabilities: ['spaces:read'] }
     else if (path === '/api/spaces') response = { spaces: [SPACE] }
     else if (path === '/api/spaces/s1/branches') response = { branches: [MAIN], viewed_branch_id: 'b1' }
     else if (path === '/api/spaces/s1/teams') response = { teams: [] }
@@ -164,6 +167,19 @@ function stubRestore(lost: string[]): Call[] {
   }))
   return calls
 }
+
+describe('SpaceDetailPage : droits de l’espace courant (ticket 86c29891)', () => {
+  it('sans `spaces:version` ni `spaces:branch` : ni version à enregistrer, ni retour, ni branche à créer', async () => {
+    await i18n.changeLanguage('fr')
+    stubRestore([], ['spaces:read'])
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'Versions' })).toBeInTheDocument()
+    expect(await screen.findByText('Première')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Revenir à cette version' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Enregistrer une version' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Nouvelle branche/ })).not.toBeInTheDocument()
+  })
+})
 
 const restores = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && c.path.endsWith('/versions/1/restore'))
 

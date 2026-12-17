@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n'
 import { api } from '../apiClient'
 import { SourcesPage } from './SourcesPage'
@@ -44,6 +44,14 @@ beforeAll(async () => {
   await i18n.changeLanguage('fr')
 })
 afterEach(() => vi.restoreAllMocks())
+// Déclarer, modifier, collecter et régler le tri : droits de l'espace regardé (ticket 86c29891).
+beforeEach(() => {
+  vi.spyOn(api, 'session').mockResolvedValue({ bootstrap_required: false, authenticated: true, user: null, capabilities: [] })
+  vi.spyOn(api, 'mySpaceCapabilities').mockResolvedValue({
+    capabilities: ['sources:read', 'sources:declare', 'sources:collect', 'curation:rules'],
+  })
+  vi.spyOn(api, 'getKindRights').mockResolvedValue({ defaults: { asset: ['create', 'update', 'delete', 'review', 'rules'] }, kinds: {} })
+})
 
 describe('SourcesPage — source org Salesforce (8ee7db0e)', () => {
   it('déclare une org : connexion Salesforce seulement, réglages par défaut hors du manifeste', async () => {

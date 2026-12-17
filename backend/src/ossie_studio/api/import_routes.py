@@ -39,6 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from urban_json import FunctionRegistry
 
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
+from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE
 from ossie_studio.contrats.format import FORMAT_GRAPHQL, FORMAT_OPENAPI
 from ossie_studio.deps import ConnDep
 from ossie_studio.doc_index.queue import IMPORT, request_pass
@@ -269,6 +270,41 @@ class Handle(Protocol):
 
 
 @dataclass(frozen=True)
+class WriteRights:
+    """Les droits d'écriture par genre d'une personne sur le propriétaire d'un import
+    (ticket 7c2b2a5e : « l'import d'un type de cartographie respecte les droits par
+    type »). `allows(action)` : la décision ; `refusal(action)` : le refus de la route
+    équivalente de l'écran (même code, `kind_forbidden` ou `forbidden`)."""
+
+    allows: Callable[[str], bool]
+    refusal: Callable[[str], ApiError]
+
+    def refused(self, actions: list[str]) -> list[str]:
+        return [a for a in actions if not self.allows(a)]
+
+    def require(self, actions: list[str]) -> None:
+        """Toutes les actions ou aucune : la première refusée lève, avant toute écriture."""
+        for action in self.refused(actions):
+            raise self.refusal(action)
+
+
+def needed_actions(result: dict[str, Any]) -> list[str]:
+    """Les actions qu'un compte rendu d'import (`engine.report`) fera sur la cible :
+    « créer » pour un élément nouveau, « modifier » pour un élément modifié ou remplacé
+    (même clé : c'est l'objet existant qui change), « supprimer » pour un absent que la
+    stratégie retire. Tiré du compte rendu, qui sépare déjà création et modification
+    avant d'écrire : c'est le même calcul que l'essai montre à la personne."""
+    actions: list[str] = []
+    if result.get("new"):
+        actions.append(CREATE)
+    if result.get("modified") or result.get("replaced"):
+        actions.append(UPDATE)
+    if result.get("deleted"):
+        actions.append(DELETE)
+    return actions
+
+
+@dataclass(frozen=True)
 class ImportAdapter:
     """Ce qu'une cible apporte aux routes communes. `owner` : ce qui porte les
     imports dans la cible (le nom d'un référentiel, le slug d'un type)."""
@@ -309,6 +345,12 @@ class ImportAdapter:
     # retenir. Présent, la cible a `with_dedup` et les routes du réglage existent ;
     # absent (référentiels, hors du ticket), rien ne change pour elle.
     dedup_fields: Callable[[Path, str], list[str]] | None = None
+    # Facultatif (ticket 7c2b2a5e) : les droits d'écriture par genre sur le propriétaire,
+    # (connexion, branche ouverte, personne, espace, propriétaire). Présent, l'import et la
+    # suppression des éléments créés exigent l'action de chaque écriture, et l'essai
+    # annonce ce qui serait refusé ; absent (référentiels, sans droits par genre), rien ne
+    # change pour la cible.
+    write_rights: Callable[[Any, Handle, Any, uuid.UUID, str], Awaitable[WriteRights]] | None = None
 
 
 def checked_dedup(
@@ -1663,9 +1705,16 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         # processus d'évaluation que l'essai attend (ticket f285aac7). L'essai ne
         # consomme rien (ticket b2dbad17 : `sequence` ne tire aucun numéro).
         with await functions_scope(request, conn, user, space_id, body.template, trial=True):
-            return await asyncio.to_thread(
+            result = await asyncio.to_thread(
                 run_template, target, current, body.template, example, deletion, created
             )
+        if adapter.write_rights is not None:
+            # L'essai n'écrit rien : jamais refusé pour un droit d'écriture (il se lit avec
+            # la lecture seule), mais il annonce les actions que l'import refuserait
+            # (ticket 7c2b2a5e), pour que la personne le sache avant d'importer.
+            rights = await adapter.write_rights(conn, handle, user, space_id, owner)
+            result["forbidden_actions"] = rights.refused(needed_actions(result))
+        return result
 
     @router.post("/{slug}/erreurs.csv")
     async def errors_report(
@@ -1804,6 +1853,16 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
                 raise ApiError("import_file_too_large", status_code=413, limit=MAX_IMPORT_BYTES)
             file_name = file.filename or ""
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
+        rights = (
+            await adapter.write_rights(conn, handle, user, space_id, owner)
+            if adapter.write_rights is not None
+            else None
+        )
+        if rights is not None and len(rights.refused([CREATE, UPDATE, DELETE])) == 3:
+            # Aucune écriture permise sur le propriétaire : refus tout de suite, sans
+            # appeler l'API ni tirer de numéro de `sequence` (ticket 7c2b2a5e). « Créer »
+            # est l'action citée : la première qu'un import demande.
+            raise rights.refusal(CREATE)
 
         def read(root: Path) -> tuple[ImportTarget, list[Any], Import, _RestCall | None]:
             target, current = adapter.current(root, owner)
@@ -1868,11 +1927,19 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             plan = deletion_plan(now_target, now, done, strategy, created)
             items = imported_items(now_target, now, done, plan, rejected)
             assert items is not None  # done.writable
+            summary = report(now_target, now, done, plan, rejected)
+            if rights is not None:
+                # Droits par genre (ticket 7c2b2a5e) : toutes les actions de l'import
+                # (créer, modifier, supprimer) contrôlées ensemble, sur l'état relu sous le
+                # verrou et avant d'écrire quoi que ce soit — un import mixte n'écrit
+                # jamais sa part permise puis refuse le reste. Un refus levé ici n'écrit
+                # rien dans le brouillon (`CartographieTarget.write`).
+                rights.require(needed_actions(summary))
             adapter.write_items(root, owner, now_target, now, items)
             after = created_after(now_target, now, items, created)
             if after != created:
                 write_created(root, folder(owner), slug, after)
-            return report(now_target, now, done, plan, rejected), plan.in_use
+            return summary, plan.in_use
 
         result: dict[str, Any]
         kept: list[Absent]
@@ -1915,6 +1982,12 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         comme une exécution ; rejouer sans rien à supprimer n'écrit rien."""
         owner = owner_of(request)
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
+        if adapter.write_rights is not None:
+            # Le geste ne fait que supprimer (ticket 7c2b2a5e) : « supprimer » exigé avant
+            # tout, même s'il n'y a finalement rien à supprimer — la réponse ne dépend pas
+            # de l'état du brouillon.
+            rights = await adapter.write_rights(conn, handle, user, space_id, owner)
+            rights.require([DELETE])
         await handle.read(read_one(owner, slug))  # import inconnu : 404 nommé
         nothing = Transformed(template_problems=[])
 

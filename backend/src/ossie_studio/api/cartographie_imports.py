@@ -4,8 +4,10 @@ les routes communes d'import (`api/import_routes.py`) branchées sur la cible
 
 Différences avec les référentiels, décidées avec Gael : **fusion seulement**
 (aucune suppression par import, sujet à part), écran seulement (aucun import par
-clé d'API ni par MCP), droit « Cartographie : modifier » pour importer. Imports
-rangés sous `cartographie/imports/<slug du type>/`.
+clé d'API ni par MCP), droit « Cartographie : modifier » pour importer, et en plus les
+droits par type sur le type importé (« créer », « modifier », « supprimer » selon ce que
+l'import écrit, ticket 7c2b2a5e : `_write_rights`). Imports rangés sous
+`cartographie/imports/<slug du type>/`.
 
 Le template peut calculer la clé avec `sequence`, `object` et `type` (epic « Identifiants
 générés », ticket b2dbad17) : catalogue élargi (`registry`) et portée de leur évaluation
@@ -24,7 +26,13 @@ from fastapi import Request
 
 from ossie_studio.api.cartographie import api_error, cartographie_target
 from ossie_studio.api.common import require_capability
-from ossie_studio.api.import_routes import ImportAdapter, Skeleton, import_router
+from ossie_studio.api.import_routes import (
+    Handle,
+    ImportAdapter,
+    Skeleton,
+    WriteRights,
+    import_router,
+)
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.import_target import JOURNAL_TYPE, imports_dir, target_of
@@ -37,6 +45,7 @@ from ossie_studio.cartographie.key_counters import (
 from ossie_studio.cartographie.key_generation import generation_scope
 from ossie_studio.cartographie.key_rules import key_registry, uses_functions
 from ossie_studio.cartographie.model import BASE_PROPERTIES
+from ossie_studio.cartographie.rights import carto_kinds, refusal
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import read_cartographie, save_type
 from ossie_studio.errors import ApiError
@@ -62,6 +71,10 @@ def _translated(exc: Exception) -> ApiError:
 class _Handle:
     def __init__(self, target: CartographieTarget) -> None:
         self._target = target
+
+    @property
+    def target(self) -> CartographieTarget:
+        return self._target
 
     async def read(self, fn: Any) -> Any:
         try:
@@ -184,6 +197,28 @@ async def _functions(
     return generation_scope(counters, rights)
 
 
+async def _write_rights(
+    conn: Any, handle: Handle, user: Any, space_id: uuid.UUID, slug: str
+) -> WriteRights:
+    """Les droits par type sur le type importé (ticket 7c2b2a5e, audit des droits du
+    16/12/2026) : l'import n'est plus gardé par la seule capacité « Cartographie :
+    modifier », il demande ce que demandent la fiche, la suppression en masse et l'agent
+    pour les mêmes objets (`require_carto_action`). La clé suit le type : un type de
+    relation se règle par `cartographie-relation:<type>`, un type d'objet par
+    `cartographie-objet:<type>` (`carto_kinds`) — une ligne d'import est toujours un élément
+    du type importé, jamais d'un autre. Sans réglage par type, la clé non nommée suit la
+    capacité : un profil qui avait `cartographie:write` garde tout ; un administrateur
+    aussi (`KindRights.allows`)."""
+    rights = await load_kind_rights(conn, user, space_id)
+    # La branche ouverte par `_open` : celle de cette cible, qui tient la cartographie.
+    assert isinstance(handle, _Handle)
+    kind = (await carto_kinds(handle.target, rights, [slug]))[slug]
+    return WriteRights(
+        allows=lambda action: rights.allows(kind, action),
+        refusal=lambda action: refusal(rights, kind, action),
+    )
+
+
 ADAPTER = ImportAdapter(
     journal_type=JOURNAL_TYPE,
     read_dependency=require_capability("cartographie:read"),
@@ -201,6 +236,7 @@ ADAPTER = ImportAdapter(
     registry=key_registry(),
     functions=_functions,
     dedup_fields=_dedup_fields,
+    write_rights=_write_rights,
 )
 
 router = import_router(

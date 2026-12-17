@@ -170,7 +170,7 @@ export function RestoreSection() {
           </div>
           <label className="stack">
             <span>{t('restoreTypeWord', { word: expected })}</span>
-            <input value={word} onChange={(event) => setWord(event.target.value)} autoComplete="off" />
+            <input className="input" value={word} onChange={(event) => setWord(event.target.value)} autoComplete="off" />
           </label>
           <div className="row">
             <BusyButton

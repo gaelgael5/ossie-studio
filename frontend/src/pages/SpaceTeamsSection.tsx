@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
+import { extraWrites } from '../profileScope'
 
 // Droits par espace : les équipes rattachées à cet espace et le profil qu'elles
 // y donnent (union avec le profil de base de leurs membres). Gérer un
@@ -37,12 +38,24 @@ export function SpaceTeamsSection({ spaceId, canManage }: { spaceId: string; can
   })
 
   const rows = attached.data?.teams ?? []
+  // Ce que l'équipe écrit déjà partout par son profil propre, au-delà du rattachement : le
+  // serveur additionne les deux, l'écran le dit. Calculé ici avec les listes déjà lues
+  // (équipes, profils), donc seulement pour qui gère les rattachements ; les profils
+  // personnels des membres ne sont pas relus (voir le point « à demander » du ticket).
+  const extraOf = (teamId: string, attachedProfileId: string) => {
+    const all = profiles.data?.profiles ?? []
+    const own = all.find((p) => p.id === teams.data?.teams.find((x) => x.id === teamId)?.profile_id)
+    return own ? { name: own.name, caps: extraWrites(own, all.find((p) => p.id === attachedProfileId)) } : null
+  }
   return (
     <section className="page-section">
       <div className="section-head">
         <h2 className="section-title">{t('spaceTeamsTitle')}</h2>
       </div>
       <p className="muted">{t('spaceTeamsIntro')}</p>
+      <p className="info-note small" role="note">
+        {t('spaceTeamsGlobalNote')}
+      </p>
       <ErrorList messages={messages} />
       {rows.length > 0 ? (
         <div className="panel table-wrap">
@@ -58,7 +71,17 @@ export function SpaceTeamsSection({ spaceId, canManage }: { spaceId: string; can
               {rows.map((row) => (
                 <tr key={row.team_id}>
                   <td>{row.team_name}</td>
-                  <td>{row.profile_name}</td>
+                  <td>
+                    {row.profile_name}
+                    {(() => {
+                      const extra = canManage ? extraOf(row.team_id, row.profile_id) : null
+                      return extra && extra.caps.length > 0 ? (
+                        <p className="carto-model-warn small" role="note">
+                          {t('spaceTeamExtraWrites', { profile: extra.name, caps: extra.caps.join(', ') })}
+                        </p>
+                      ) : null
+                    })()}
+                  </td>
                   {canManage ? (
                     <td className="actions">
                       <button type="button" className="btn btn-sm" onClick={() => detach.mutate(row.team_id)}>

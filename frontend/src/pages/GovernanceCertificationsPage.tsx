@@ -9,6 +9,7 @@ import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import type { LabelSlug } from '../components/LabelSlugFields'
 import { GovernanceFrame } from '../components/GovernanceFrame'
 import { refreshAfterDraftWrite } from '../draftRefresh'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 const EMPTY: CertificationInput = {
   name: '',
@@ -69,6 +70,8 @@ export function GovernanceCertificationsPage() {
   const [form, setForm] = useState<CertificationInput>(EMPTY)
   // Nom puis slug (déduit du nom, figé une fois créé).
   const pair = useLabelSlug()
+  // Écrire la gouvernance demande `governance:write` dans CET espace (ticket 86c29891).
+  const canWrite = useSpaceCapabilities().can('governance:write')
 
   const certs = useQuery({ queryKey: ['certifications'], queryFn: api.listCertifications })
   // La gouvernance s'écrit dans le brouillon de la branche : son compteur aussi (ticket aa63e0f2).
@@ -131,11 +134,11 @@ export function GovernanceCertificationsPage() {
   const list = [...(certs.data?.certifications ?? [])].sort((a, b) => a.rank - b.rank)
   const selected = list.find((c) => c.id === selectedId) ?? null
 
-  const actions = (
+  const actions = canWrite ? (
     <button type="button" className="btn btn-primary" onClick={startCreate}>
       {t('newCertification')}
     </button>
-  )
+  ) : null
 
   return (
     <GovernanceFrame active="certifications" subtitle={t('certificationsIntro')} actions={actions}>
@@ -179,7 +182,7 @@ export function GovernanceCertificationsPage() {
 
       <div className="master-detail">
         <div className="stack">
-          {mode.kind !== 'view' ? (
+          {canWrite && mode.kind !== 'view' ? (
             <CertForm
               mode={mode}
               pair={pair}
@@ -205,20 +208,22 @@ export function GovernanceCertificationsPage() {
                     {selected.name}
                   </h2>
                 </div>
-                <div className="row">
-                  <button type="button" className="btn btn-sm" onClick={() => startEdit(selected)}>
-                    {t('editCertification')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger"
-                    onClick={() => {
-                      if (window.confirm(t('deleteCertificationConfirm'))) remove.mutate(selected.id)
-                    }}
-                  >
-                    {t('delete')}
-                  </button>
-                </div>
+                {canWrite ? (
+                  <div className="row">
+                    <button type="button" className="btn btn-sm" onClick={() => startEdit(selected)}>
+                      {t('editCertification')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      onClick={() => {
+                        if (window.confirm(t('deleteCertificationConfirm'))) remove.mutate(selected.id)
+                      }}
+                    >
+                      {t('delete')}
+                    </button>
+                  </div>
+                ) : null}
               </div>
               <div className="form-grid" style={{ marginTop: 12 }}>
                 <div className="field">

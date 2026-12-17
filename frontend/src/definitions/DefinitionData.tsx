@@ -2,10 +2,10 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { DefinitionDatasetLink, DefinitionFieldLink, DefinitionSummary } from '../apiClient'
 import { IconButton } from '../components/IconButton'
-import { useSession } from '../hooks'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 import { asciiLower } from '../slug'
 import { DEFINITIONS_QUERY } from './DefinitionsPage'
 import { definitionPath } from './paths'
@@ -123,8 +123,9 @@ export function DefinitionDataEditor({
   onFields: (next: DefinitionFieldLink[]) => void
 }) {
   const { t } = useTranslation()
-  // Choisir demande de lire les données ; sans ce droit, on retire seulement.
-  const canPick = sessionCapabilities(useSession().data).includes('curation:read')
+  // Choisir demande de lire les données DANS cet espace ; sans ce droit (ou tant qu'il n'est
+  // pas lu), on retire seulement.
+  const canPick = useSpaceCapabilities(spaceId).can('curation:read')
   return (
     <div className="field">
       <span className="field-label">{t('definitionData')}</span>
@@ -332,14 +333,14 @@ function FieldPicker({
 
 // --- Côté données --------------------------------------------------------------------------
 
-function useAllowed(): boolean {
-  return sessionCapabilities(useSession().data).includes('definitions:read')
+function useAllowed(spaceId: string): boolean {
+  return useSpaceCapabilities(spaceId).can('definitions:read')
 }
 
 /** Les définitions qui citent les datasets d'un domaine, par dataset (fiche du domaine).
  *  Rien sans `definitions:read`. */
 export function useDatasetDefinitions(spaceId: string, branchId: string, domain: string): (dataset: string) => DefinitionSummary[] {
-  const allowed = useAllowed()
+  const allowed = useAllowed(spaceId)
   const citing = useQuery({
     queryKey: [DEFINITIONS_QUERY, spaceId, branchId, 'dataset_domain', domain],
     queryFn: () => api.listDefinitions(spaceId, branchId, { datasetDomain: domain }),
@@ -352,7 +353,7 @@ export function useDatasetDefinitions(spaceId: string, branchId: string, domain:
 /** Les définitions qui citent les champs d'un asset, par champ (curation). Rien sans
  *  `definitions:read`. */
 export function useFieldDefinitions(spaceId: string, branchId: string, source: string, path: string): (field: string) => DefinitionSummary[] {
-  const allowed = useAllowed()
+  const allowed = useAllowed(spaceId)
   const citing = useQuery({
     queryKey: [DEFINITIONS_QUERY, spaceId, branchId, 'asset', source, path],
     queryFn: () => api.listDefinitions(spaceId, branchId, { assetSource: source, assetPath: path }),

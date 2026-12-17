@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { IconButton } from '../components/IconButton'
 import { ModelCulturesField, removedLabels } from './ModelCultures'
 import { cultureName } from '../definitions/DefinitionCultures'
+import { ModelLegendField, cleanItems, removedMarks, sameItems } from './ModelLegend'
+import type { ArchimateLegendItem } from './urbanArchimate'
 
 // Les propriétés modifiables d'un modèle ArchiMate : son nom et sa description. Gael
 // (12/12/2026) : « ajoute un bouton en haut à côté de Aide pour éditer les propriétés que l'on
@@ -24,24 +26,37 @@ export interface ModelCulturesInput {
   count: (culture: string) => number
 }
 
+/** La légende du modèle (ticket 87a8eec1), lue dans le composant qui la porte. */
+export interface ModelLegendInput {
+  initial: ArchimateLegendItem[]
+  /** Le nombre d'éléments qu'un item marque (`countLegendMarks` du composant). */
+  count: (id: string) => number
+}
+
 export function ModelPropertiesDialog({
   initial,
   readOnly,
   onApply,
   onClose,
   cultures,
+  legend,
 }: {
   initial: ModelIdentity
   readOnly: boolean
-  /** `codes` : les cultures choisies, absentes si le composant n'en gère pas. */
-  onApply: (identity: ModelIdentity, codes?: string[]) => void
+  /** `codes` : les cultures choisies, absentes si le composant n'en gère pas ou si elles
+   *  n'ont pas changé ; `items` : la légende, de même. Peut lever : le refus du composant est
+   *  montré dans la fenêtre, qui reste ouverte. */
+  onApply: (identity: ModelIdentity, codes?: string[], items?: ArchimateLegendItem[]) => void
   onClose: () => void
   cultures?: ModelCulturesInput
+  legend?: ModelLegendInput
 }) {
   const { t, i18n } = useTranslation()
   const [name, setName] = useState(initial.name)
   const [description, setDescription] = useState(initial.description)
   const [codes, setCodes] = useState<string[]>(() => cultures?.initial ?? [])
+  const [items, setItems] = useState<ArchimateLegendItem[]>(() => legend?.initial ?? [])
+  const [refused, setRefused] = useState<string | null>(null)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -54,7 +69,11 @@ export function ModelPropertiesDialog({
   }, [onClose])
   const nameMissing = !name.trim()
   const sameCodes = JSON.stringify(codes) === JSON.stringify(cultures?.initial ?? [])
-  const unchanged = name.trim() === initial.name && description.trim() === initial.description.trim() && sameCodes
+  const sameLegend = sameItems(items, legend?.initial ?? [])
+  const unchanged =
+    name.trim() === initial.name && description.trim() === initial.description.trim() && sameCodes && sameLegend
+  // Un item sans libellé : le composant refuserait toute la légende.
+  const legendIncomplete = items.some((item) => !item.libelle.trim())
   const apply = () => {
     // Ticket cde9907e : retirer une culture qui porte des libellés les supprime ; on le dit,
     // avec leur nombre, avant. Le composant les retire dès `setCultures`.
@@ -63,7 +82,21 @@ export function ModelPropertiesDialog({
       const names = gone.cultures.map((code) => cultureName(code, i18n.language)).join(', ')
       if (!window.confirm(t('cartoModelCultureRemoveConfirm', { count: gone.count, cultures: names }))) return
     }
-    onApply({ name: name.trim(), description: description.trim() }, cultures && !sameCodes ? codes : undefined)
+    // Piège 2 du ticket 87a8eec1 : retirer un item retire ses marquages, partout ; on le dit,
+    // avec le nombre d'objets marqués, comme pour une culture qui a des libellés.
+    const unmarked = legend ? removedMarks(legend.initial, items, legend.count) : { items: [], count: 0 }
+    if (unmarked.count > 0) {
+      if (!window.confirm(t('cartoModelLegendRemoveConfirm', { count: unmarked.count, items: unmarked.items.join(', ') }))) return
+    }
+    try {
+      onApply(
+        { name: name.trim(), description: description.trim() },
+        cultures && !sameCodes ? codes : undefined,
+        legend && !sameLegend ? cleanItems(items) : undefined,
+      )
+    } catch (e: unknown) {
+      setRefused(e instanceof Error ? e.message : String(e))
+    }
   }
   return (
     <div className="modal-backdrop">
@@ -99,6 +132,12 @@ export function ModelPropertiesDialog({
           />
         </div>
         {cultures ? <ModelCulturesField value={codes} readOnly={readOnly} onChange={setCodes} /> : null}
+        {legend ? <ModelLegendField value={items} initial={legend.initial} readOnly={readOnly} onChange={setItems} /> : null}
+        {refused ? (
+          <p className="field-error" role="alert">
+            {t('cartoModelPropertiesRefused', { message: refused })}
+          </p>
+        ) : null}
         {readOnly ? null : <span className="field-hint">{t('cartoModelPropertiesHint')}</span>}
         <div className="row modal-foot">
           {readOnly ? (
@@ -110,7 +149,7 @@ export function ModelPropertiesDialog({
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={nameMissing || unchanged}
+                disabled={nameMissing || unchanged || legendIncomplete}
                 onClick={apply}
               >
                 {t('cartoModelPropertiesApply')}

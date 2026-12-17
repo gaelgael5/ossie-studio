@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { DiagramPositions, RawClassDiagramClass, RawExplorerMode } from '../apiClient'
 import { BusyButton } from '../components/BusyButton'
 import { ClassDiagram } from '../components/ClassDiagram'
@@ -9,11 +9,11 @@ import { ErrorList } from '../components/ErrorList'
 import { downloadText } from '../components/downloadText'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 import { errorMessages } from '../errors'
-import { useSession } from '../hooks'
 import { UnsavedProvider, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import { slugify } from '../slug'
 import type { ClassItem, ClassSchemaResolver, UrbanClassElement } from '../urbanClass'
 import { useRawViewsReadOnly } from './rawReadOnly'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Explorateur raw : diagramme de classes de l'objet ouvert et de son voisinage (ticket docflow
 // 3e4c5040, epic dfd37035). Le serveur l'écrit à la demande depuis l'index (mêmes objets, même
@@ -76,9 +76,9 @@ function RawClassDiagramView({ spaceId, branchId, mode, center, onOpen, leavePar
   const [notice, setNotice] = useState<string | null>(null)
   const element = useRef<UrbanClassElement | null>(null)
   // Mise en page (d3011223) : enregistrable par qui peut collecter, sur une source déclarée.
-  const session = useSession()
   const readOnly = useRawViewsReadOnly()
-  const canSave = !readOnly && sessionCapabilities(session.data).includes('sources:collect')
+  const canCollect = useSpaceCapabilities(spaceId).can('sources:collect')
+  const canSave = !readOnly && canCollect
   const [moved, setMoved] = useState(false)
   // Nombre de déplacements : un déplacement fait pendant l'enregistrement reste à enregistrer.
   const moves = useRef(0)

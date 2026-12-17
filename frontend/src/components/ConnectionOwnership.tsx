@@ -1,6 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { ConnectionOwner } from '../apiClient'
+import { useGlobalCan } from '../hooks'
 
 // Connexions par personne (Gael, 08/12/2026 : « quand f.uliani se connecte il voit mes
 // secrets et mes connexions »). Une connexion est à qui la crée ; il peut la partager avec
@@ -42,12 +43,14 @@ export function ShareButton({
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
+  // Partager est une écriture : `connections:write`, même pour le propriétaire.
+  const canWrite = useGlobalCan()('connections:write')
   const toggle = useMutation({
     mutationFn: () => share(connection.id, !connection.shared),
     onSuccess: onDone,
     onError,
   })
-  if (!connection.owner || !canManage(connection)) return null
+  if (!canWrite || !connection.owner || !canManage(connection)) return null
   return (
     <button
       type="button"

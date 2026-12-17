@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
-import { api, sessionCapabilities } from './apiClient'
+import { api } from './apiClient'
 import type { KindRightsState } from './apiClient'
-import { useSession } from './hooks'
+import { useSpaceCapabilities } from './spaceCapabilities'
 
 // Droits par genre côté écran (ticket e33f145d), l'équivalent de `authz/kind_rights.py` :
 // une clé `<genre>:<type>` (`cartographie-objet:application`) et une action. L'écran ne fait
@@ -47,9 +47,11 @@ export function genreOf(kind: string): string {
   return kind.split(':', 1)[0]
 }
 
-// Le repli tant que l'état du serveur n'est pas lu (ou s'il est illisible) : les capacités
-// de la session, comme avant ce ticket. Copie volontaire de `GENRES[*].fallback` côté
-// serveur, limitée à cet intervalle : dès la réponse, `defaults` fait foi.
+// Le repli quand l'état du serveur est illisible (échec de `/kind-rights`) : les capacités
+// de la personne DANS l'espace (`/me`), jamais l'union de tous les espaces (ticket
+// 86c29891). Tant que `/kind-rights` n'a pas répondu, rien n'est permis : un geste ne
+// s'affiche pas pour disparaître ensuite. Copie volontaire de `GENRES[*].fallback` côté
+// serveur, limitée à ce cas : dès la réponse, `defaults` fait foi.
 const SESSION_FALLBACK: Record<string, Record<string, string>> = {
   [CARTO_OBJECT]: {
     [VIEW]: 'cartographie:read',
@@ -92,25 +94,28 @@ export type KindCan = (kind: string, action: string) => boolean
 /** « Peut-on faire `action` sur `kind` dans cet espace ? » Le ticket 11e4a372 s'en sert
  * avec `VIEW` pour refuser une fiche. */
 export function useKindRights(spaceId: string): KindCan {
-  const session = useSession()
+  const space = useSpaceCapabilities(spaceId || null)
   const rights = useQuery({
     queryKey: ['kind-rights', spaceId],
     queryFn: () => api.getKindRights(spaceId),
     enabled: Boolean(spaceId),
     staleTime: 30_000,
   })
-  const caps = sessionCapabilities(session.data)
   const state = isState(rights.data) ? rights.data : null
+  // Sans espace, en chargement : rien. En échec (ou réponse illisible) : le repli sur les
+  // capacités de l'espace, vides tant que `/me` n'a pas répondu.
+  const fallback = Boolean(spaceId) && (rights.isError || (rights.isSuccess && !state))
   return (kind, action) => {
     if (state) return kindAllows(state, kind, action)
+    if (!fallback) return false
     const capability = (SESSION_TYPE_FALLBACK[kind] ?? SESSION_FALLBACK[genreOf(kind)])?.[action]
-    return capability !== undefined && caps.includes(capability)
+    return capability !== undefined && space.can(capability)
   }
 }
 
-/** L'état du serveur est-il lu (ou en échec, le repli de session faisant alors foi) ? Pour un
+/** L'état du serveur est-il lu (ou en échec, le repli sur l'espace faisant alors foi) ? Pour un
  * éditeur qui fixe sa lecture seule au montage (ticket 6aee9bd6) : sans l'attendre, il serait
- * monté sur le repli de session puis ne suivrait pas le réglage de l'équipe. Même requête que
+ * monté sans droits puis ne suivrait pas le réglage de l'équipe. Même requête que
  * `useKindRights` (même clé, une seule lecture). */
 export function useKindRightsReady(spaceId: string): boolean {
   const rights = useQuery({
@@ -119,7 +124,10 @@ export function useKindRightsReady(spaceId: string): boolean {
     enabled: Boolean(spaceId),
     staleTime: 30_000,
   })
-  return !rights.isPending || !spaceId
+  // En échec, le repli lit `/me` : l'attendre aussi, sinon l'éditeur se fixerait en lecture
+  // seule avant que les capacités de l'espace ne soient connues.
+  const space = useSpaceCapabilities(spaceId || null)
+  return !spaceId || (!rights.isPending && !(rights.isError && space.pending))
 }
 
 /** L'état d'un geste à griser (désactivé, message au survol) plutôt qu'à masquer : dans les

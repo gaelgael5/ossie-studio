@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DatabasesSection } from './DatabasesSection'
+import { stubSessionFetch } from '../sessionStub'
 
 // Ticket 7d7afcd3 — une connexion de base dit combien de sources publiées la citent, et
 // le refus de la supprimer s'affiche avec le nombre et les sources nommées.
@@ -33,7 +34,7 @@ function row(over: Record<string, unknown> = {}) {
 
 function setup(rows: unknown[], refusal?: { error: string; error_args: Record<string, unknown> }) {
   const deleted: string[] = []
-  vi.stubGlobal(
+  stubSessionFetch(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'

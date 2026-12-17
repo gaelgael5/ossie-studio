@@ -66,6 +66,8 @@ export function SignupConfigsSection({ readOnly }: { readOnly: boolean }) {
     setRows((list) => (list ? list.map((r, i) => (i === index ? { ...r, ...patch } : r)) : list))
   const accessOf = (teamId: string): TeamSpaceAccess[] =>
     data?.teams.find((team) => team.id === teamId)?.spaces ?? []
+  const writesOf = (profileId: string): string[] =>
+    data?.profiles.find((p) => p.id === profileId)?.space_writes ?? []
   const errors = query.error ? errorMessages(t, query.error) : save.error ? errorMessages(t, save.error) : []
   // L'effet d'ensemble de ce qui est ENREGISTRÉ (pas de la saisie en cours) : sans
   // configuration, aucune contrainte ; sans configuration sans domaine, les autres domaines
@@ -138,6 +140,9 @@ export function SignupConfigsSection({ readOnly }: { readOnly: boolean }) {
                       ))}
                     </select>
                     {row.team_id ? (
+                      <span className="field-hint">{t('profileGlobalTeam')}</span>
+                    ) : null}
+                    {row.team_id ? (
                       <span className="field-hint">
                         {access.length > 0
                           ? t('domainRulesGives', {
@@ -169,6 +174,12 @@ export function SignupConfigsSection({ readOnly }: { readOnly: boolean }) {
                         ))}
                       </select>
                       <span className="field-hint">{t('signupConfigsProfileHint')}</span>
+                      <span className="field-hint">{t('profileGlobalSignup')}</span>
+                      {writesOf(row.profile_id).length > 0 ? (
+                        <p className="carto-model-warn small" role="note">
+                          {t('profileSpaceWritesWarn', { caps: writesOf(row.profile_id).join(', ') })}
+                        </p>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>

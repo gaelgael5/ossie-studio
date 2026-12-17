@@ -2,16 +2,16 @@ import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { ImportContractItem, ImportContractUse } from '../apiClient'
 import { ApiRequestError, errorMessages, translateError } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { ImportContractDialog, importContractsQuery, useInvalidateImportContracts } from './ImportContractDialog'
 import { IMPORT_CONTRACTS_WRITE } from './importContractPaths'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Page « Connecteurs Imports » du menu Réglages (ticket 7b164d3f, epic « Imports par
 // API »). Gael : « Pour aller voir la liste complète des contrats d'import on peut aussi
@@ -53,7 +53,7 @@ function UseLink({ use }: { use: ImportContractUse }) {
 
 function ImportContractsScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
-  const caps = sessionCapabilities(useSession().data)
+  const caps = useSpaceCapabilities(spaceId).caps
   const editable = IMPORT_CONTRACTS_WRITE.some((c) => caps.includes(c))
   // null : fenêtre fermée ; 'new' : un nouveau contrat ; sinon le contrat à remplacer.
   const [depositing, setDepositing] = useState<ImportContractItem | 'new' | null>(null)

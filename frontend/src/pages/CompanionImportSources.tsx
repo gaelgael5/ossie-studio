@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
+import { globalCapabilities } from '../spaceCapabilities'
 import type { CompanionImportSource, CompanionImportSources as Sources } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -22,7 +23,7 @@ const QUERY_KEY = ['companion-import-sources']
 export function CompanionImportSources() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const readOnly = !sessionCapabilities(useSession().data).includes('companions:write')
+  const readOnly = !globalCapabilities(useSession().data).includes('companions:write')
   const list = useQuery({ queryKey: QUERY_KEY, queryFn: api.getCompanionImportSources })
   const [adding, setAdding] = useState(false)
   const [notice, setNotice] = useState('')

@@ -62,8 +62,22 @@ export function translateError(t: TFunction, body: ApiErrorBody): string {
   return t(`errors.${body.error}`, {
     ...body.error_args,
     ...ruleReason(t, body),
+    ...kindRefusal(t, body),
     defaultValue: t('errors.generic', { code: body.error }),
   })
+}
+
+/** Un refus par type (`kind_forbidden`) dit l'action en mot (« créer ») et le type sans son
+ * genre (`cartographie-objet:serveur` donne `serveur`) : le code de l'action et la clé du
+ * genre ne sont pas des textes à lire. Le titre du type, que le serveur ne donne pas, est
+ * posé par l'écran qui le connaît (voir `ImportRunPanel`). */
+function kindRefusal(t: TFunction, body: ApiErrorBody): { action?: string; kind?: string } {
+  const args = body.error_args
+  if (body.error !== 'kind_forbidden' || typeof args?.action !== 'string' || typeof args.kind !== 'string') return {}
+  return {
+    action: t(`kindAction.${args.action}`, { defaultValue: args.action }).toLocaleLowerCase(),
+    kind: args.kind.slice(args.kind.indexOf(':') + 1),
+  }
 }
 
 /** La raison d'une clé que la règle du type n'a pas pu calculer (ticket bf0709ed) : le refus

@@ -19,6 +19,7 @@ import { SpacePlugins } from './SpacePlugins'
 import { FichesCheck } from '../cartographie/FichesCheck'
 import { WatchPanel } from '../components/BranchWatch'
 import { useOptionalWorkspace } from '../workspace'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 export function SpaceDetailPage() {
   const { t, i18n } = useTranslation()
@@ -146,9 +147,14 @@ export function SpaceDetailPage() {
   // « plugins » : ticket a30b4bd8, plugins utilisés sur la branche regardée.
   // « fiches » : ticket 79eb7c44, contrôle des fiches produites de tout l'espace et « Tout
   // régénérer », pour qui peut lire la cartographie de l'espace.
-  const me = useQuery({ queryKey: ['space-me', spaceId], queryFn: () => api.mySpaceCapabilities(spaceId) })
-  const spaceCaps = me.data?.capabilities ?? []
-  const canReadCarto = spaceCaps.includes('cartographie:read')
+  // Capacités dans CET espace, par le hook commun (ticket 86c29891) : même lecture `/me`,
+  // plus les capacités globales ; vides tant qu'elle n'a pas répondu.
+  const space = useSpaceCapabilities(spaceId)
+  const canReadCarto = space.can('cartographie:read')
+  // Créer une branche (fille ou base) : `spaces:branch` ; créer ou restaurer une version :
+  // `spaces:version`, comme les routes `branches/child`, `branches/base` et `…/versions`.
+  const canBranch = space.can('spaces:branch')
+  const canVersion = space.can('spaces:version')
   const onglet = params.get('onglet')
   const tab: 'branches' | 'history' | 'plugins' | 'fiches' =
     onglet === 'historique'
@@ -185,7 +191,7 @@ export function SpaceDetailPage() {
         title={t('branchesTitle')}
         subtitle={t('branchesIntro')}
         actions={
-          hasBase ? (
+          hasBase && canBranch ? (
             <CreateButton open={creating} onOpen={openCreate}>
               {t('newChildButton')}
             </CreateButton>
@@ -193,7 +199,7 @@ export function SpaceDetailPage() {
         }
       />
       <ErrorList messages={messages} />
-      {data && !hasBase ? (
+      {data && !hasBase && canBranch ? (
         <div className="page-section">
           <section className="panel panel-form stack" aria-label={t('newBaseTitle')}>
             <h3 className="panel-title">{t('newBaseTitle')}</h3>
@@ -202,7 +208,7 @@ export function SpaceDetailPage() {
           </section>
         </div>
       ) : null}
-      {creating && hasBase ? (
+      {creating && hasBase && canBranch ? (
         <div className="page-section">
           <CreatePanel title={t('newChildTitle')} onCancel={closeCreate}>
             <form
@@ -293,7 +299,7 @@ export function SpaceDetailPage() {
               <FichesCheck
                 spaceId={spaceId}
                 branchId={viewedId ?? data.branches[0].id}
-                readOnly={!spaceCaps.includes('cartographie:write')}
+                readOnly={!space.can('cartographie:write')}
               />
             </div>
           ) : tab === 'plugins' ? (
@@ -373,6 +379,7 @@ export function SpaceDetailPage() {
               </div>
               <p className="muted">{t('versionsIntro')}</p>
               <div className="stack">
+                {canVersion ? (
                 <form
                   onSubmit={(e) => {
                     e.preventDefault()
@@ -398,6 +405,7 @@ export function SpaceDetailPage() {
                     </div>
                   </div>
                 </form>
+                ) : null}
                 {versionList.length > 0 ? (
                   <div className="panel table-wrap">
                     <table className="table">
@@ -430,6 +438,7 @@ export function SpaceDetailPage() {
                             <td>{formatDate(v.date)}</td>
                             <td>
                               <div className="actions">
+                                {canVersion ? (
                                 <button
                                   type="button"
                                   className="btn btn-sm"
@@ -443,6 +452,7 @@ export function SpaceDetailPage() {
                                 >
                                   {t('restoreVersion')}
                                 </button>
+                                ) : null}
                               </div>
                             </td>
                           </tr>

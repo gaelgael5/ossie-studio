@@ -1,13 +1,12 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { DocumentationDocument, DocumentationNature } from '../apiClient'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { SplitPane } from '../components/SplitPane'
 import { errorMessages } from '../errors'
-import { useSession } from '../hooks'
 import { OriginBack } from '../navigation/origin'
 import { UnsavedProvider, useSwitchGuard } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
@@ -30,6 +29,7 @@ import { ThemeEntryPane } from './ThemeEntryPane'
 import { NATURES, ancestorsOf, buildTree, findDirectoryNode, hasFilter, matchesFilters, nearestDirectory, parentOf } from './tree'
 import { useDocumentationView } from './view'
 import { contractEntries, countsAsDocument, isVirtualId, referencedDocumentId, themeEntries } from './virtual'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Espace « Documentation » (epic 7609b4d5, ticket ecd59686). Gael, 04/12/2026 : « Nous
 // allons ajouter un espace documentation dans les menus principaux. Dedans on aura la
@@ -71,7 +71,7 @@ export function DocumentationPage() {
 
 function DocumentationScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
-  const editable = sessionCapabilities(useSession().data).includes('documentation:write')
+  const editable = useSpaceCapabilities(spaceId).can('documentation:write')
   const [view, setView] = useDocumentationView()
   const [dialog, setDialog] = useState<Dialog | null>(null)
   // Un document local tout juste créé s'ouvre dans l'éditeur.

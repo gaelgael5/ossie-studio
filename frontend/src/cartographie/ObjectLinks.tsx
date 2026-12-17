@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type {
   CartoCitingObject,
   CartoContractLink,
@@ -16,7 +16,7 @@ import { FlowContractsEditor } from '../contrats/FlowContractsControl'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { errorMessages } from '../errors'
-import { useSession } from '../hooks'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 import { DOCUMENTATION_QUERY, documentationDocPath } from '../documentation/paths'
 import { cartoObjectPath } from './ObjectsTab'
 
@@ -370,14 +370,15 @@ export function CitingCartoObjects({ objects }: { objects: CartoCitingObject[] }
   )
 }
 
-function useCartoReadable(): boolean {
-  const session = useSession()
-  return sessionCapabilities(session.data).includes('cartographie:read')
+// La lecture se décide dans l'espace de la page, pas sur l'union des espaces : lisible
+// ailleurs seulement, la requête finirait en 403.
+function useCartoReadable(spaceId: string): boolean {
+  return useSpaceCapabilities(spaceId).can('cartographie:read')
 }
 
 /** Les objets qui citent les datasets d'un domaine, par dataset : une lecture par domaine. */
 export function useDomainCitingObjects(spaceId: string, branchId: string, domain: string): (dataset: string) => CartoCitingObject[] {
-  const allowed = useCartoReadable()
+  const allowed = useCartoReadable(spaceId)
   const citing = useQuery({
     queryKey: [OBJECT_LINKS_KEY, 'domain', spaceId, branchId, domain],
     queryFn: () => api.getCartoObjectsCitingDomain(spaceId, branchId, domain),
@@ -389,7 +390,7 @@ export function useDomainCitingObjects(spaceId: string, branchId: string, domain
 
 /** Les objets qui citent une page de l'espace Documentation. */
 export function CitingDocumentObjects({ spaceId, branchId, document }: { spaceId: string; branchId: string; document: string }) {
-  const allowed = useCartoReadable()
+  const allowed = useCartoReadable(spaceId)
   const citing = useQuery({
     queryKey: [OBJECT_LINKS_KEY, 'document', spaceId, branchId, document],
     queryFn: () => api.getCartoObjectsCitingDocument(spaceId, branchId, document),

@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.common import SettingsRead, SettingsWrite
 from ossie_studio.audit.service import UPDATED, audited
+from ossie_studio.authz.catalog import space_write_capabilities
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
@@ -52,7 +53,7 @@ async def _payload(conn: Any) -> dict[str, Any]:
         "ORDER BY lower(COALESCE(NULLIF(label, ''), name))"
     )
     access = await configs.db_team_access(conn, [t["id"] for t in teams])
-    profiles = await conn.fetch("SELECT id, name, is_admin FROM profiles ORDER BY lower(name)")
+    profiles = await conn.fetch("SELECT id, name, is_admin, capabilities FROM profiles ORDER BY lower(name)")
     return {
         "configs": await configs.db_list_configs(conn),
         # Les équipes à proposer, avec ce qu'elles donnent : la page montre l'effet d'une
@@ -69,7 +70,14 @@ async def _payload(conn: Any) -> dict[str, Any]:
         ],
         # Les profils à appliquer : l'administrateur n'en fait pas partie.
         "profiles": [
-            {"id": str(p["id"]), "name": p["name"]} for p in profiles if not p["is_admin"]
+            {
+                "id": str(p["id"]),
+                "name": p["name"],
+                # Pour l'avertissement de l'écran : ce profil vaut sur tous les espaces.
+                "space_writes": space_write_capabilities(p["capabilities"] or []),
+            }
+            for p in profiles
+            if not p["is_admin"]
         ],
     }
 

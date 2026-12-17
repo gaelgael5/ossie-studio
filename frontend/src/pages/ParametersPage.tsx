@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
+import { globalCapabilities } from '../spaceCapabilities'
 import type { AppSetting } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
@@ -18,7 +19,7 @@ const KB = 1024
 export function ParametersPage() {
   const { t } = useTranslation()
   const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('settings:write')
+  const canWrite = globalCapabilities(session.data).includes('settings:write')
   const [messages, setMessages] = useState<string[]>([])
   const [notice, setNotice] = useState('')
   const settings = useQuery({ queryKey: ['app-settings'], queryFn: api.listSettings })

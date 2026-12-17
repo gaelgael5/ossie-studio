@@ -14,7 +14,7 @@ import { isMac } from '../imports/jsltKeys'
 //   la lettre, d'où `event.code` (piège 4). Alt + E et Alt + F ouvrent le menu du navigateur
 //   sous Windows et Linux : ces deux lettres ne sont jamais choisies.
 // - Le code désigne la position physique : sur un clavier AZERTY, `KeyQ` est la touche A. Les
-//   lettres retenues (C, I, K, L, O, P, R, X) sont à la même place sur QWERTY, AZERTY et
+//   lettres retenues (C, G, I, K, L, O, P, R, X) sont à la même place sur QWERTY, AZERTY et
 //   QWERTZ ; l'infobulle montre en plus la touche que le clavier du moment met à cette
 //   position (`navigator.keyboard.getLayoutMap`, là où le navigateur la donne).
 // - AltGr, sous Windows, arrive comme Ctrl + Alt : il sert à taper des caractères, jamais un
@@ -41,6 +41,9 @@ export const SHORTCUTS = {
   stretch: alt('Enter', '↵'),
   back: alt('KeyL'),
   fit: alt('KeyR'),
+  // « Légende » du cadre d'un modèle (ticket 87a8eec1) : G de « léGende », L étant pris par
+  // le retour à la liste.
+  legend: alt('KeyG'),
 } as const
 
 // La disposition du clavier, lue une fois (Chrome, Edge) : `KeyX` → la lettre réellement

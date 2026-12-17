@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { CartoObjectSummary, DefinitionObjectLink } from '../apiClient'
 import { IconButton } from '../components/IconButton'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
-import { useSession } from '../hooks'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 import { asciiLower } from '../slug'
 import { DEFINITIONS_QUERY } from './DefinitionsPage'
 import { definitionPath } from './paths'
@@ -77,8 +77,9 @@ export function DefinitionObjectsEditor({
   onChange: (next: DefinitionObjectLink[]) => void
 }) {
   const { t } = useTranslation()
-  // Chercher un objet demande de lire la cartographie ; sans ce droit, on retire seulement.
-  const canSearch = sessionCapabilities(useSession().data).includes('cartographie:read')
+  // Chercher un objet demande de lire la cartographie DANS cet espace ; sans ce droit (ou
+  // tant qu'il n'est pas lu), on retire seulement.
+  const canSearch = useSpaceCapabilities(spaceId).can('cartographie:read')
   const [search, setSearch] = useState('')
   const objects = useQuery({
     queryKey: ['carto-objects', spaceId, branchId],
@@ -161,7 +162,7 @@ export function ObjectDefinitionsSection({
   objectRef: string
 }) {
   const { t } = useTranslation()
-  const allowed = sessionCapabilities(useSession().data).includes('definitions:read')
+  const allowed = useSpaceCapabilities(spaceId).can('definitions:read')
   const citing = useQuery({
     queryKey: [DEFINITIONS_QUERY, spaceId, branchId, 'object', objectRef],
     queryFn: () => api.listDefinitions(spaceId, branchId, { object: objectRef }),

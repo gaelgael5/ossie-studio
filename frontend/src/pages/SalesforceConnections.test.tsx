@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ForgesPage } from './ForgesPage'
 import { salesforceNavigation } from './SalesforcePopup'
+import { stubSessionFetch } from '../sessionStub'
 
 // Ticket 8f6ce237 — connexion Salesforce : compte technique et connexion utilisateur.
 // L'org est simulée : seules les réponses de l'API d'Ossie-studio sont jouées ici.
@@ -51,7 +52,7 @@ interface Call {
 
 function setup(options: { url?: string; rows?: unknown[]; refuse?: Record<string, string> } = {}) {
   const calls: Call[] = []
-  vi.stubGlobal(
+  stubSessionFetch(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'

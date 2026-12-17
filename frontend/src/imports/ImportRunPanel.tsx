@@ -1,6 +1,7 @@
 import { type ReactNode, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { isApiImportFormat } from '../apiClient'
@@ -11,8 +12,7 @@ import { IconButton } from '../components/IconButton'
 import { ErrorList } from '../components/ErrorList'
 import { ImportReport, TaggedLines } from './ImportReport'
 import { keyOf, refusalOf, replayTrial, useAddToReferentiel, useTagReferentiels } from './AddToReferentiel'
-import { sessionCapabilities } from '../apiClient'
-import { useSession } from '../hooks'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // « Importer » (ticket a909dc66), dans le sous-onglet Template JSLT : écrire les
 // valeurs du fichier (l'exemple ou un autre) dans les modifications de la personne.
@@ -38,6 +38,38 @@ import { useSession } from '../hooks'
 // la cible déclare (valeurs d'un référentiel, objets de la cartographie).
 const QUERIES = ['referentielImport', 'referentielImports', 'draft', 'draftChanges']
 
+const ACTIONS = ['create', 'update', 'delete'] as const
+
+/** Les actions que l'essai annonce refusées, dans l'ordre de l'écran ; une valeur inconnue
+ * d'un serveur plus récent est ignorée plutôt que montrée en code. */
+function forbiddenOf(trial: ImportTrial | null): string[] {
+  const listed = trial?.forbidden_actions
+  return Array.isArray(listed) ? ACTIONS.filter((action) => listed.includes(action)) : []
+}
+
+/** Les nombres du compte rendu d'essai : `new`, `modified` + `replaced` (même clé, l'objet
+ * existant change), `deleted` ; la phrase sans nombre quand le compte rendu n'en porte pas. */
+function forbiddenText(t: TFunction, action: string, trial: ImportTrial | null): string {
+  const count =
+    action === 'create' ? trial?.new : action === 'update' ? (trial?.modified ?? 0) + (trial?.replaced ?? 0) : trial?.deleted
+  return count ? t(`refImportForbidden_${action}`, { count }) : t(`refImportForbidden_${action}_nocount`)
+}
+
+/** Le refus 403 `kind_forbidden` de l'import réel (course : le droit a changé depuis l'essai)
+ * se dit avec l'action et le titre du type ; les autres erreurs gardent leur message. */
+function runMessages(t: TFunction, error: unknown, typeTitle?: string): string[] {
+  if (error instanceof ApiRequestError && error.body.error === 'kind_forbidden' && typeTitle) {
+    const action = error.body.error_args?.action
+    return [
+      t('refImportKindForbidden', {
+        action: t(`kindAction.${String(action)}`, { defaultValue: String(action) }).toLocaleLowerCase(),
+        type: typeTitle,
+      }),
+    ]
+  }
+  return errorMessages(t, error)
+}
+
 export function ImportRunPanel({
   imports,
   detail,
@@ -47,6 +79,8 @@ export function ImportRunPanel({
   toolbarHost = null,
   disabled = false,
   onDeleteObject,
+  trial = null,
+  typeTitle,
 }: {
   imports: ImportsApi
   detail: ReferentielImportDetail
@@ -65,6 +99,11 @@ export function ImportRunPanel({
   /** « Supprimer » un objet cité par une erreur de dédoublonnage (ticket 468a71e0), dans
    * le compte rendu de l'import comme dans celui de l'essai. */
   onDeleteObject?: (ref: string) => Promise<void>
+  /** Le dernier essai : ses `forbidden_actions` disent ce que les droits par type refuseraient
+   * à l'import réel (ticket 3 bis de l'epic 55308e93). */
+  trial?: ImportTrial | null
+  /** Le titre du type importé, pour le refus du serveur ; la clé du refus en l'absence. */
+  typeTitle?: string
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -83,8 +122,7 @@ export function ImportRunPanel({
   // L'espace et la branche de la cible, lus dans l'adresse de ses imports (le panneau sert
   // aux référentiels comme à la cartographie, hors du fournisseur d'espace dans les tests).
   const [, spaceId, branchId] = /^\/api\/spaces\/([^/]+)\/branches\/([^/]+)\//.exec(imports.base) ?? []
-  const session = useSession()
-  const canAdd = sessionCapabilities(session.data).includes('referentiels:write') && !readOnly
+  const canAdd = useSpaceCapabilities(spaceId ?? null).can('referentiels:write') && !readOnly
   const [cleared, setCleared] = useState(false)
   const referentiels = useTagReferentiels(spaceId ?? '', branchId ?? '', review?.tagged_lines ?? [], canAdd && !!spaceId && !!branchId)
   const addValue = useAddToReferentiel(spaceId ?? '', branchId ?? '', (referentiel, value) => {
@@ -158,6 +196,10 @@ export function ImportRunPanel({
   const blocked = review !== null || run.isPending
   // Les relations forcées (ticket 976a3dc3) sont un choix de l'essai, pas un contenu non enregistré.
   const unsaved = shown !== undefined && Object.entries(shown).some(([name, v]) => name !== 'force' && v !== undefined)
+  // Absent (ancien serveur, référentiel) ou vide : rien ne s'affiche ni ne se bloque. Un
+  // essai refait remplace le précédent : la liste vide d'un essai plus récent débloque.
+  const forbidden = forbiddenOf(trial)
+  const noRight = !readOnly && forbidden.length > 0
   const exampleName = shown?.example?.name ?? detail.example_name
   const rest = isApiImportFormat(detail.format)
   const toolbar = (
@@ -168,12 +210,19 @@ export function ImportRunPanel({
           <IconButton
             icon="import"
             label={rest ? t('refImportDoRest') : t('refImportDoExample', { name: exampleName })}
-            disabled={blocked || disabled || (!rest && detail.example_size === 0 && !shown?.example)}
+            disabled={noRight || blocked || disabled || (!rest && detail.example_size === 0 && !shown?.example)}
+            tooltip={noRight ? t('refImportForbiddenTooltip') : undefined}
             aria-busy={run.isPending && file === undefined}
             onClick={() => start(undefined)}
           />
           {rest ? null : (
-            <IconButton icon="upload" label={t('refImportDoFile')} disabled={blocked || disabled} onClick={() => picker.current?.click()} />
+            <IconButton
+              icon="upload"
+              label={t('refImportDoFile')}
+              disabled={noRight || blocked || disabled}
+              tooltip={noRight ? t('refImportForbiddenTooltip') : undefined}
+              onClick={() => picker.current?.click()}
+            />
           )}
           <IconButton
             icon="delete"
@@ -207,7 +256,15 @@ export function ImportRunPanel({
       {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
       {readOnly ? null : <p className="muted small">{t(`refImportDeletionHelp_${detail.deletion}`)}</p>}
       {!readOnly && unsaved ? <p className="muted small">{t('refImportUsesShown')}</p> : null}
-      <ErrorList messages={run.error && !reviewing ? errorMessages(t, run.error) : []} />
+      {noRight ? (
+        <div className="notice text-warn stack stack-tight" role="status" aria-label={t('refImportForbiddenTitle')}>
+          <strong>{t('refImportForbiddenTitle')}</strong>
+          {forbidden.map((action) => (
+            <span key={action}>{forbiddenText(t, action, trial)}</span>
+          ))}
+        </div>
+      ) : null}
+      <ErrorList messages={run.error && !reviewing ? runMessages(t, run.error, typeTitle) : []} />
       <ErrorList messages={purge.error ? errorMessages(t, purge.error) : []} />
       {purging ? (
         <div className="row notice" role="group" aria-label={t('refImportDeleteCreated')}>

@@ -2,12 +2,11 @@ import { useMemo, useState, useId } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { ArchimateTypeInfo, CartoCatalog, CartoDecisionSummary, CartoProcessSummary, CartoSequenceSummary, CartoTypeSummary, CartoTypeOverview } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { asciiLower } from '../slug'
 import { AddTypeDialog } from '../cartographie/AddTypeDialog'
@@ -41,6 +40,7 @@ import {
   diagramKind,
   useKindRights,
 } from '../kindRights'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Écrans de la cartographie (epic « Cartographie — types et objets ») : Types
 // (ticket e7521e80, /cartographie/types), Objets (ticket 6f71bcba,
@@ -98,10 +98,11 @@ const LIST_HELP: Record<Screen, WikiTopic> = {
 
 function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  // Les capacités de CET espace, pas l'union de tous (ticket 86c29891).
+  const space = useSpaceCapabilities(spaceId)
+  const canWrite = space.can('cartographie:write')
   // L'import d'une séquence « depuis raw » (ticket 4ddec033) lit raw : `sources:read`.
-  const canReadRaw = sessionCapabilities(session.data).includes('sources:read')
+  const canReadRaw = space.can('sources:read')
   // « Ajouter dans un thème » depuis le menu « … » d'une vignette (ticket c3b4d25d) : sans
   // `themes:write`, `open` est nul et l'entrée n'est pas montrée.
   const themes = useAddToThemes(spaceId, branchId)

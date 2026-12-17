@@ -509,7 +509,7 @@ function ObjectEditor({
   const color = objectColor(schema, properties)
   // « Ajouter dans un thème » (ticket c3b4d25d) : pour un objet enregistré, hors édition.
   // L'entrée dépend de `themes:write`, pas du droit d'écrire la cartographie.
-  const themable = useCanEditThemes()
+  const themable = useCanEditThemes(spaceId)
   const themeEntry =
     detail && !editing ? (
       <AddToThemesEntry

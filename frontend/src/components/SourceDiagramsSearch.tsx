@@ -7,6 +7,7 @@ import { errorMessages } from '../errors'
 import { BusyButton } from './BusyButton'
 import { ErrorList } from './ErrorList'
 import { contractParserChosen } from './SourceContractsSearch'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // « Rechercher les diagrammes » d'une source Git (ticket docflow ee2949c2), sur le
 // modèle de « Rechercher les contrats » : on voit, avant de collecter, les diagrammes
@@ -50,6 +51,9 @@ export function SourceDiagramsSearch({
 }) {
   const { t } = useTranslation()
   const [messages, setMessages] = useState<string[]>([])
+  // La recherche passe par la route `…-search` d'une source, sous `sources:collect`, lu
+  // dans CET espace (ticket 86c29891).
+  const canSearch = useSpaceCapabilities(spaceId).can('sources:collect')
   const search = useMutation({
     mutationFn: () => api.searchSourceDiagrams(spaceId, branchId, source.slug),
     onMutate: () => setMessages([]),
@@ -62,6 +66,7 @@ export function SourceDiagramsSearch({
       <p className="muted small">{t('diagramsSearchIntro')}</p>
       {!anyDiagramParserChosen(source) ? <p className="muted small">{t('diagramsSearchNotChosen')}</p> : null}
       <ErrorList messages={messages} />
+      {canSearch ? (
       <div>
         <BusyButton
           type="button"
@@ -73,6 +78,7 @@ export function SourceDiagramsSearch({
           {t('diagramsSearchRun')}
         </BusyButton>
       </div>
+      ) : null}
       {diagrams && diagrams.length === 0 ? <p className="muted">{t('diagramsSearchNone')}</p> : null}
       {diagrams && diagrams.length > 0 ? (
         <div className="table-wrap">

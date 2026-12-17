@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
+import { globalCapabilities } from '../spaceCapabilities'
 import type {
   AnnouncedModel,
   CompanionConnection,
@@ -32,7 +33,7 @@ const QUERY_KEY = ['companion-connections']
 export function CompanionConnections() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const readOnly = !sessionCapabilities(useSession().data).includes('companions:write')
+  const readOnly = !globalCapabilities(useSession().data).includes('companions:write')
   const list = useQuery({ queryKey: QUERY_KEY, queryFn: api.getCompanionConnections })
   const [creating, setCreating] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)

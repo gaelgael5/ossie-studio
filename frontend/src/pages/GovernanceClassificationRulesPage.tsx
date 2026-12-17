@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, CLASSIFICATION_RULE_CONDITIONS, sessionCapabilities } from '../apiClient'
+import { api, CLASSIFICATION_RULE_CONDITIONS } from '../apiClient'
 import type {
   ClassificationRuleCondition,
   ClassificationRuleFile,
@@ -14,10 +14,10 @@ import { errorMessages } from '../errors'
 import { ClassBadges } from '../components/ClassBadges'
 import { ErrorList } from '../components/ErrorList'
 import { GovernanceFrame } from '../components/GovernanceFrame'
-import { useSession } from '../hooks'
 import { slugify } from '../slug'
 import { useWorkspace } from '../workspace'
 import { refreshAfterDraftWrite } from '../draftRefresh'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Règles de classification (ticket docflow cfc33d51). Gael, 24/11/2026 : « ajoute-
 // moi une page "règle de classification" pour taguer les propriétés ». Une règle
@@ -122,8 +122,7 @@ function explorerHref(o: ClassifiedObject & { folder?: string }): string {
 export function GovernanceClassificationRulesPage() {
   const { t } = useTranslation()
   const ws = useWorkspace()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('governance:write')
+  const canWrite = useSpaceCapabilities(ws.spaceId).can('governance:write')
   const queryClient = useQueryClient()
   const [messages, setMessages] = useState<string[]>([])
   const [notice, setNotice] = useState('')

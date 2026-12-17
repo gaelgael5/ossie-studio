@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n'
 import { ForgesPage } from './ForgesPage'
+import { stubSessionFetch } from '../sessionStub'
 
 // Ticket 153d3873 : « Tester » une connexion (forge ou base) ne finit jamais en silence.
 
@@ -23,7 +24,7 @@ type Reply = { status: number; body: string }
 
 /** `tests` : réponses successives des `POST …/test`, par chemin. */
 function setup(tests: Record<string, Reply[]>) {
-  vi.stubGlobal('fetch', vi.fn((path: string) => {
+  stubSessionFetch('fetch', vi.fn((path: string) => {
     let reply: Reply = { status: 200, body: '{}' }
     if (tests[path]) reply = tests[path].shift() ?? reply
     else if (path === '/api/connections') reply = { status: 200, body: JSON.stringify({ connections: [FORGE] }) }

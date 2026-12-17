@@ -402,7 +402,9 @@ describe('Documentation — répertoires thématiques (ticket 5c0bd047)', () => 
     await userEvent.click(within(await inTheme('x/y (référence cassée)')).getByText('x/y'))
     expect(await screen.findByRole('region', { name: 'x/y' })).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(calls.filter((call) => call !== 'GET /api/session' && call !== `GET ${TREE}`)).toEqual([])
+    // Seules lectures permises : la session, l'arbre, et les droits dans l'espace (ticket 86c29891).
+    const reads = new Set(['GET /api/session', `GET ${TREE}`, 'GET /api/spaces/s1/me'])
+    expect(calls.filter((call) => !reads.has(call))).toEqual([])
     // Dans la liste du répertoire aussi.
     await userEvent.click(within(await inTheme(/^Objets de cartographie/)).getByText('Objets de cartographie'))
     const list = await screen.findByRole('table', { name: 'Contenu de « Objets de cartographie »' })

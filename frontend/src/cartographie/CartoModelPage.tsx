@@ -19,7 +19,14 @@ import { AttachDialog } from './AttachDialog'
 import type { CartoAttachAdmitted, CartoDropResult } from '../apiClient'
 import { SplitPane } from '../components/SplitPane'
 import { MODELS_TAB_PATH, MODEL_FOCUS_PARAM } from './ModelsTab'
-import type { ArchimateDelegates, ArchimateElement, ArchimateGeneric, ArchimateNewView, ConnectResult } from './urbanArchimate'
+import type {
+  ArchimateDelegates,
+  ArchimateElement,
+  ArchimateGeneric,
+  ArchimateLegendItem,
+  ArchimateNewView,
+  ConnectResult,
+} from './urbanArchimate'
 import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp, wikiUrl } from '../components/WikiHelp'
 import { Icon, IconButton } from '../components/IconButton'
@@ -36,6 +43,8 @@ import { cartoModelHydratedQuery } from './diagramQueries'
 import { useRelatedNames } from './relatedNames'
 import { relationStylesOf } from './relationStyles'
 import type { CultureControls } from './ModelCultures'
+import type { LegendControls } from './ModelLegend'
+import type { NoteColorControls } from './NoteColor'
 import { ManagedCulturesProvider, managedOrNull, useManagedCultures } from '../definitions/managedCultures'
 
 // Page d'un modèle de la cartographie (on y arrive par « Ouvrir », ticket 5a05c7bb) :
@@ -108,6 +117,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   const [cultureView, setCultureView] = useState<{ codes: string[]; shown: string | null }>({ codes: [], shown: null })
   // Un libellé posé : la grille relit ceux de l'objet dans le composant.
   const [, setLabelsRead] = useState(0)
+  // La légende du modèle et le cartouche de la vue affichée, tels que le composant les annonce
+  // (`legend-change`, ticket 87a8eec1) : il les porte, l'écran ne fait que les montrer.
+  const [legendView, setLegendView] = useState<{ items: ArchimateLegendItem[]; shown: boolean }>({ items: [], shown: false })
   // Les cultures que « Propriétés » propose : les cultures gérées (Réglages), sinon toutes.
   const managedCultures = useManagedCultures(spaceId, branchId)
   const [selection, setSelection] = useState<DiagramSelection | null>(null)
@@ -406,7 +418,18 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // sans le droit n'a pas de liaison ; un bouton grisé garde la sienne, qui ne fait rien
   // (piège 7). « Enregistrer » (Ctrl/⌘ + S) et « Rechercher » (Ctrl/⌘ + F) ont les leurs ailleurs.
   const backTo = origin?.to ?? MODELS_TAB_PATH
+  // « Légende » (ticket 87a8eec1) : montre ou cache le cartouche de la vue affichée. Permis en
+  // lecture seule, où le composant ne fait qu'afficher (rien d'enregistré). L'état est relu
+  // dans le composant au moment du geste, pas dans l'écran, qui peut avoir un temps de retard.
+  // Sans item, rien à montrer : le composant ne dessine pas de cartouche vide.
+  const legendUsable = legendView.items.length > 0
+  const toggleLegend = () => {
+    const drawing = element.current
+    if (!drawing?.setLegendShown) return
+    drawing.setLegendShown(!(drawing.isLegendShown?.() ?? legendView.shown))
+  }
   useShortcuts([
+    { shortcut: SHORTCUTS.legend, enabled: legendUsable, run: toggleLegend },
     { shortcut: SHORTCUTS.properties, enabled: Boolean(model.data), run: () => setEditingProperties(true) },
     { shortcut: SHORTCUTS.export, run: () => setExporting(true) },
     { shortcut: SHORTCUTS.expose, run: () => exposeControls.current?.expose() },
@@ -421,6 +444,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     { name: t('cartoModelSave'), keys: modText('S') },
     { name: t('diagramSearch'), keys: modText('F') },
     { name: t('diagramFit'), keys: keyText(SHORTCUTS.fit) },
+    { name: t('cartoLegendToggle'), keys: keyText(SHORTCUTS.legend) },
     { name: t('cartoModelProperties'), keys: keyText(SHORTCUTS.properties) },
     { name: t('exportMenu'), keys: keyText(SHORTCUTS.export) },
     { name: t('snapshotExpose'), keys: keyText(SHORTCUTS.expose) },
@@ -466,6 +490,37 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       setLabelsRead((n) => n + 1)
     },
   }
+  // Les marques de l'objet sélectionné, posées et relues dans le composant (ticket 87a8eec1).
+  const legendControls: LegendControls = {
+    items: legendView.items,
+    canEdit: canWrite,
+    marksOf: (target) => element.current?.getElementLegend?.(target) ?? [],
+    setMarks: (target, ids) => element.current?.setElementLegend?.(target, ids),
+  }
+  // La couleur de fond de la note sélectionnée (ticket b7963f48) : la palette du composant,
+  // jamais recopiée ; la couleur relue dans le composant (un clic droit la change aussi).
+  const noteColorControls: NoteColorControls = {
+    palette: element.current?.getNoteColors?.() ?? [],
+    canEdit: canWrite,
+    colorOf: (noteId) => element.current?.getNoteColor?.(noteId) ?? null,
+    setColor: (noteId, color) => element.current?.setNoteColor?.(noteId, color),
+  }
+  const legendTitle = legendUsable
+    ? withShortcut(legendView.shown ? t('cartoLegendHide') : t('cartoLegendShow'), keyText(SHORTCUTS.legend))
+    : t('cartoLegendEmpty')
+  const legendTool = (
+    <button
+      type="button"
+      className="btn btn-sm diagram-frame-tool"
+      title={legendTitle}
+      aria-pressed={legendView.shown}
+      disabled={!legendUsable}
+      onClick={toggleLegend}
+    >
+      <Icon name="legend" />
+      {t('cartoLegendToggle')}
+    </button>
+  )
   const hydratedKeys = hydrated.data as { elements?: unknown[]; relationships?: unknown[] } | undefined
   const summary = {
     name: data?.name ?? slug,
@@ -577,7 +632,16 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 ? { initial: cultureView.codes, count: (culture) => element.current?.countLabels?.(culture) ?? 0 }
                 : undefined
             }
-            onApply={(next, codes) => {
+            legend={
+              element.current?.setLegend
+                ? { initial: legendView.items, count: (id) => element.current?.countLegendMarks?.(id) ?? 0 }
+                : undefined
+            }
+            onApply={(next, codes, items) => {
+              // La légende d'abord : un refus du composant (item invalide) lève ici et laisse la
+              // fenêtre ouverte, sans avoir rien appliqué d'autre. Le composant la garde dans le
+              // modèle et signale la modification (`changed`) : elle part avec « Enregistrer ».
+              if (items) element.current?.setLegend?.(items)
               // Revenu aux valeurs enregistrées : plus rien en attente pour « Enregistrer ».
               const same = next.name === data.name && next.description === (data.description ?? '').trim()
               setIdentity(same ? null : next)
@@ -645,6 +709,8 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               // leur retrait. La marque « non traduit » reste : on traduit ici (ticket 378c7cfb).
               objectsInError={vanishedErrorKeys}
               relationStyles={relationStyles}
+              tools={legendTool}
+              onLegendChange={(change) => setLegendView({ items: change.items, shown: change.affichee })}
               delegates={delegates}
               readOnly={!canWrite}
               related={related}
@@ -654,7 +720,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               frozen={save.isPending || awaitingReload}
               onChanged={() => {
                 setDirty(true)
-                if (selection?.generique) setDrawn((n) => n + 1)
+                // Un générique se relit dans le dessin ; une note aussi, dont la couleur change par
+                // le clic droit du composant ou une annulation (ticket b7963f48).
+                if (selection?.generique || selection?.kind === 'note') setDrawn((n) => n + 1)
                 if (refreshOnChange.current) {
                   refreshOnChange.current = false
                   // Le composant signale la modification avant d'avoir rangé la connexion
@@ -665,20 +733,39 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               onReady={(ready) => {
                 element.current = ready
                 setCultureView({ codes: ready.getCultures?.() ?? [], shown: ready.getDisplayedCulture?.() ?? null })
+                // Relue après chaque chargement, « Enregistrer » compris (piège 4) : rien de périmé.
+                setLegendView({ items: ready.getLegend?.() ?? [], shown: ready.isLegendShown?.() ?? false })
                 const wanted = viewToRestore.current
                 viewToRestore.current = undefined
-                // Repli volontaire : une vue disparue du modèle relu (supprimée entre-temps)
-                // ne s'ouvre pas, le dessin reste sur la première vue.
-                if (wanted && ready.editor?.currentVue?.id !== wanted) void ready.setCurrentVue?.(wanted).catch(() => undefined)
                 setAwaitingReload(false)
                 setDirty(false)
                 setSelection(null)
                 setCounts(null)
                 const focus = focusOnOpen.current
                 focusOnOpen.current = null
-                // `select` ouvre une vue qui place l'objet si la vue affichée ne le place pas ;
-                // faux si aucune ne le place.
-                if (focus) void ready.select(focus).then((found) => setNotPlaced(found ? null : focus), () => setNotPlaced(focus))
+                // La suite est rendue au diagramme, qui centre le dessin une fois la vue ouverte
+                // (ticket b9d9e405). À l'arrivée seulement : après « Enregistrer », le modèle relu
+                // passe ici aussi mais le diagramme ne lit pas ce retour (rien ne bouge).
+                // Repli volontaire : une vue disparue du modèle relu (supprimée entre-temps)
+                // ne s'ouvre pas, le dessin reste sur la première vue.
+                const opening =
+                  wanted && ready.editor?.currentVue?.id !== wanted
+                    ? ready.setCurrentVue?.(wanted).catch(() => undefined)
+                    : undefined
+                return Promise.resolve(opening).then(async () => {
+                  if (!focus) return true
+                  // `select` ouvre une vue qui place l'objet si la vue affichée ne le place pas ;
+                  // faux si aucune ne le place. Un objet demandé à l'écran prime : pas de
+                  // recentrage après lui, il en sortirait.
+                  try {
+                    const found = await ready.select(focus)
+                    setNotPlaced(found ? null : focus)
+                    return !found
+                  } catch {
+                    setNotPlaced(focus)
+                    return true
+                  }
+                })
               }}
               // Bug 6b5aa6d4 : un élément retiré (page quittée, passage en lecture seule) n'est
               // plus appelé ; on retombe sur le modèle relu.
@@ -721,6 +808,8 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 onAssociate={(connectionId) => void element.current?.associateLink?.(connectionId)}
                 onRenameGeneric={(target, name) => renameGeneric(element.current, target, name)}
                 cultures={cultureControls}
+                legend={legendControls}
+                noteColors={noteColorControls}
               />
             </aside>
           }

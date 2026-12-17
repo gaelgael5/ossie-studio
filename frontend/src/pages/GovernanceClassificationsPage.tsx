@@ -9,6 +9,7 @@ import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { GovernanceFrame } from '../components/GovernanceFrame'
 import { refreshAfterDraftWrite } from '../draftRefresh'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 const EMPTY_LEVEL: LevelInput = {
   name: '',
@@ -41,6 +42,9 @@ export function GovernanceClassificationsPage() {
   const [showImport, setShowImport] = useState(false)
   const [showAddMenu, setShowAddMenu] = useState(false)
   const [importText, setImportText] = useState('')
+  // Écrire la gouvernance demande `governance:write` dans CET espace (ticket 86c29891) :
+  // importer, ajouter, réordonner les schémas, et tout ce qu'en règle la fiche.
+  const canWrite = useSpaceCapabilities().can('governance:write')
 
   const schemes = useQuery({ queryKey: ['schemes'], queryFn: api.listSchemes })
   // La gouvernance s'écrit dans le brouillon de la branche : son compteur aussi (ticket aa63e0f2).
@@ -91,7 +95,7 @@ export function GovernanceClassificationsPage() {
     reorderSchemes.mutate({ a: list[index], b: neighbor })
   }
 
-  const actions = (
+  const actions = !canWrite ? null : (
     <>
       <button type="button" className="btn" onClick={() => setShowImport((v) => !v)}>
         {t('importYaml')}
@@ -146,7 +150,7 @@ export function GovernanceClassificationsPage() {
     <GovernanceFrame active="classifications" subtitle={t('classificationsIntro')} actions={actions}>
       <ErrorList messages={messages} />
 
-      {showImport ? (
+      {canWrite && showImport ? (
         <div className="panel" style={{ marginBottom: 20 }}>
           <p className="panel-label">{t('importScheme')}</p>
           <form
@@ -198,6 +202,7 @@ export function GovernanceClassificationsPage() {
                         {scheme.multi_value ? <span className="pill">{t('multiBadge')}</span> : null}
                       </span>
                     </button>
+                    {canWrite ? (
                     <span className="row">
                       <button
                         type="button"
@@ -218,6 +223,7 @@ export function GovernanceClassificationsPage() {
                         ↓
                       </button>
                     </span>
+                    ) : null}
                   </li>
                 ))}
               </ul>
@@ -231,7 +237,7 @@ export function GovernanceClassificationsPage() {
         </div>
 
         <div className="stack">
-          {creating ? (
+          {canWrite && creating ? (
             <NewSchemeForm
               onCancel={() => setCreating(false)}
               onCreated={async (id) => {
@@ -355,6 +361,8 @@ function SchemeDetail({
   setMessages: (m: string[]) => void
 }) {
   const { t } = useTranslation()
+  // Mêmes droits que la page (ticket 86c29891) : sans eux, le schéma se lit seulement.
+  const canWrite = useSpaceCapabilities().can('governance:write')
   const [name, setName] = useState(scheme.name)
   const [description, setDescription] = useState(scheme.description)
   const [badgePrefix, setBadgePrefix] = useState(scheme.badge_prefix)
@@ -470,6 +478,7 @@ function SchemeDetail({
             <button type="button" className="btn btn-sm" onClick={onExport}>
               {t('exportYaml')}
             </button>
+            {canWrite ? (
             <button
               type="button"
               className="btn btn-sm btn-danger"
@@ -481,6 +490,7 @@ function SchemeDetail({
             >
               {t('delete')}
             </button>
+            ) : null}
           </div>
         </div>
         <form
@@ -492,6 +502,8 @@ function SchemeDetail({
             save.mutate()
           }}
         >
+          {/* Lecture seule sans le droit : les champs se lisent, grisés, sans « Enregistrer ». */}
+          <fieldset disabled={!canWrite} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} className="stack">
           <div className="form-grid">
             <div className="field">
               <label className="field-label" htmlFor="d-name">
@@ -535,11 +547,14 @@ function SchemeDetail({
             />
             {t('primaryLabel')}
           </label>
-          <div className="row">
-            <button type="submit" className="btn btn-primary" disabled={save.isPending}>
-              {t('saveScheme')}
-            </button>
-          </div>
+          </fieldset>
+          {canWrite ? (
+            <div className="row">
+              <button type="submit" className="btn btn-primary" disabled={save.isPending}>
+                {t('saveScheme')}
+              </button>
+            </div>
+          ) : null}
         </form>
       </div>
 
@@ -574,6 +589,7 @@ function SchemeDetail({
                   <td className="muted">{lv.description}</td>
                   <td className="muted">{usedBy(lv)}</td>
                   <td>
+                    {canWrite ? (
                     <div className="row">
                       <button type="button" className="btn btn-sm" aria-label={t('moveUp')} disabled={index === 0} onClick={() => move(index, -1)}>
                         ↑
@@ -598,6 +614,7 @@ function SchemeDetail({
                         {t('delete')}
                       </button>
                     </div>
+                    ) : null}
                   </td>
                 </tr>
               ))}
@@ -608,6 +625,7 @@ function SchemeDetail({
         )}
         <p className="field-hint">{t('rankSensitiveNote')}</p>
 
+        {canWrite ? (
         <form
           className="stack"
           style={{ marginTop: 12, borderTop: '1px solid var(--border)', paddingTop: 12 }}
@@ -680,6 +698,7 @@ function SchemeDetail({
             ) : null}
           </div>
         </form>
+        ) : null}
 
         <div className="banner banner-warn">{t('renameWarnNote')}</div>
         <div className="banner banner-danger">{t('deleteWarnNote')}</div>

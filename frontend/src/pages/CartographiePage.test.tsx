@@ -7,6 +7,14 @@ import { CartographiePage } from './CartographiePage'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 
+// Ticket 86c29891 : l'union des capacités gagnées sur les espaces (`space_capabilities`) et
+// celles de l'espace regardé (`/api/spaces/s1/me`). `caps` null : la réponse par défaut.
+const SPACE = { union: [] as string[], caps: null as string[] | null }
+afterEach(() => {
+  SPACE.union = []
+  SPACE.caps = null
+})
+
 const BASE = '/api/spaces/s1/branches/b1/cartographie'
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12h20"/></svg>'
 
@@ -88,7 +96,8 @@ function setup(options: { capabilities?: string[]; types?: unknown[] } = {}) {
       const method = init?.method ?? 'GET'
       calls.push({ method, path, body: init?.body as string | undefined })
       let body: unknown = {}
-      if (path === '/api/session') body = { authenticated: true, capabilities }
+      if (path === '/api/session') body = { authenticated: true, capabilities, space_capabilities: SPACE.union }
+      else if (path === '/api/spaces/s1/me' && SPACE.caps) body = { capabilities: SPACE.caps }
       else if (path === `${BASE}/catalogue`) body = CATALOG
       else if (path === `${BASE}/types` && method === 'GET') body = { readonly: false, types: options.types ?? TYPES }
       else if (path === `${BASE}/types/-/survol`) body = { types: OVERVIEW }
@@ -327,6 +336,27 @@ describe('Cartographie — types en vignettes (ticket e7521e80)', () => {
     await user.type(within(dialog).getByLabelText('Libellé'), 'Client')
     expect(within(dialog).getByText('Ce slug est déjà pris par un type de l’espace.')).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Ajouter' })).toBeDisabled()
+  })
+
+  describe('droits de l’espace courant (ticket 86c29891)', () => {
+    const READ = ['cartographie:read']
+    const UNION = ['cartographie:read', 'cartographie:write']
+
+    it('écrire ailleurs ne donne pas « + Ajouter » (un type) ici', async () => {
+      // Contributrice sur un autre espace (union de la session), lectrice sur celui-ci.
+      SPACE.union = UNION
+      SPACE.caps = READ
+      setup({ capabilities: ['cartographie:read'] })
+      expect(await screen.findByRole('link', { name: 'Client' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '+ Ajouter' })).not.toBeInTheDocument()
+    })
+
+    it('écrire ici donne « + Ajouter »', async () => {
+      SPACE.union = UNION
+      SPACE.caps = UNION
+      setup({ capabilities: ['cartographie:read'] })
+      expect((await screen.findAllByRole('button', { name: '+ Ajouter' })).length).toBeGreaterThan(0)
+    })
   })
 
   it('sans le droit de modifier : vignettes visibles, pas de « + Ajouter » (critère 8)', async () => {

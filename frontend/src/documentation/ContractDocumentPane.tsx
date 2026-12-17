@@ -1,12 +1,11 @@
 import { useTranslation } from 'react-i18next'
-import { sessionCapabilities } from '../apiClient'
 import type { DocumentationDirectory, DocumentationDocument } from '../apiClient'
 import { ContratDocumentView } from '../contrats/ContratDocumentView'
 import { contratDocumentPath } from '../contrats/paths'
-import { useSession } from '../hooks'
 import { OriginLink } from '../navigation/origin'
 import { DirectoryTrail } from './DocumentPane'
 import { NatureIcon } from './NatureIcon'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Un document d'un contrat, ouvert depuis le répertoire virtuel « Contrats » (ticket
 // cdebc9cc). Il s'affiche comme dans l'espace Contrats — avec le même composant — et s'y
@@ -30,7 +29,7 @@ export function ContractDocumentPane({
   onOpenDirectory: (id: string) => void
 }) {
   const { t } = useTranslation()
-  const editable = sessionCapabilities(useSession().data).includes('contrats:write')
+  const editable = useSpaceCapabilities(spaceId).can('contrats:write')
   const contract = document.contract
   if (!contract) return null
   return (

@@ -37,6 +37,14 @@ vi.mock('../components/MarkdownEditor', () => ({
   },
 }))
 
+// Ticket 86c29891 : l'union des capacités gagnées sur les espaces (`space_capabilities`) et
+// celles de l'espace regardé (`/api/spaces/s1/me`). `caps` null : la réponse par défaut.
+const SPACE = { union: [] as string[], caps: null as string[] | null }
+afterEach(() => {
+  SPACE.union = []
+  SPACE.caps = null
+})
+
 const BASE = '/api/spaces/s1/branches/b1/documentation'
 const CONTRATS = '/api/spaces/s1/branches/b1/contrats'
 
@@ -135,7 +143,8 @@ function setup(options: Options = {}) {
         status = options.refuse!.status
         body = { error: options.refuse!.error, error_args: options.refuse!.error_args, detail: options.refuse!.error }
       }
-      if (path === '/api/session') body = { authenticated: true, capabilities }
+      if (path === '/api/session') body = { authenticated: true, capabilities, space_capabilities: SPACE.union }
+      else if (path === '/api/spaces/s1/me' && SPACE.caps) body = { capabilities: SPACE.caps }
       else if (path === BASE) body = { directories, documents, problems: options.problems ?? [], contracts: options.contracts ?? [] }
       else if (path.startsWith(`${CONTRATS}/`)) {
         // Le document d'un contrat, lu par l'API de l'espace Contrats.
@@ -540,6 +549,27 @@ describe('Espace Documentation — droits (ticket ecd59686)', () => {
     for (const name of ['+ Document', '+ Lien externe', '+ Répertoire', 'Modifier', 'Déplacer', 'Supprimer']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
+  })
+
+  describe('droits de l’espace courant (ticket 86c29891)', () => {
+    const READ = ['documentation:read']
+    const UNION = ['documentation:read', 'documentation:write']
+
+    it('écrire ailleurs ne donne pas « + Document » ici', async () => {
+      // Contributrice sur un autre espace (union de la session), lectrice sur celui-ci.
+      SPACE.union = UNION
+      SPACE.caps = READ
+      setup({ capabilities: ['documentation:read'], directories: [], documents: [] })
+      expect(await screen.findByText('Cet espace n’a pas encore de documentation.')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '+ Document' })).not.toBeInTheDocument()
+    })
+
+    it('écrire ici donne « + Document »', async () => {
+      SPACE.union = UNION
+      SPACE.caps = UNION
+      setup({ capabilities: ['documentation:read'], directories: [], documents: [] })
+      expect(await screen.findByRole('button', { name: '+ Document' })).toBeInTheDocument()
+    })
   })
 
   it('sans le droit d’écrire, un espace vide ne propose pas de créer', async () => {

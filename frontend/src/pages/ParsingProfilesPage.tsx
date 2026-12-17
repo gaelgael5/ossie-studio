@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
+import { globalCapabilities } from '../spaceCapabilities'
 import type { ParsingProfile } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -22,7 +23,7 @@ type CodePlugin = { id: string; label: string; globs: string[] }
 export function ParsingProfilesPage() {
   const { t } = useTranslation()
   const session = useSession()
-  const canManage = sessionCapabilities(session.data).includes('parsing:manage')
+  const canManage = globalCapabilities(session.data).includes('parsing:manage')
   const profiles = useQuery({ queryKey: ['parsing-profiles'], queryFn: api.listParsingProfiles })
   const codePlugins = useQuery({ queryKey: ['code-plugins'], queryFn: api.listCodePlugins })
   const plugins = codePlugins.data?.plugins ?? []

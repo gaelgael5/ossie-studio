@@ -68,6 +68,7 @@ from typing import Any
 
 import yaml
 
+from ossie_studio.authz import diagram_types
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.decision import (
     DECISION_SUFFIX,
@@ -209,6 +210,12 @@ class Genre:
     # supprimer un cliché : celle qui écrit le fichier de son pointeur (tickets d3278ec4
     # et 61baa446) ; None : la lecture suffit.
     write_capability: str | None = None
+    # Le type de diagramme du registre des droits par genre (`authz/diagram_types.py`) :
+    # exposer écrit le pointeur dans le brouillon, c'est une modification du diagramme, qui
+    # demande aussi le droit `diagramme:<type>` « modifier » (audit des droits du 16/12/2026,
+    # ticket 7c2b2a5e) ; sans lui, un profil qui retire « modifier » sur un type pouvait
+    # encore écrire dans ses fichiers par un cliché.
+    diagram_type: str | None = None
 
     def document(self, key: str) -> str:
         return self.files(key)[0]
@@ -550,6 +557,7 @@ GENRES: dict[str, Genre] = {
             settings=_model_settings,
             watches=_model_watches,
             write_capability=CARTOGRAPHIE_WRITE,
+            diagram_type=diagram_types.ARCHIMATE,
         ),
         # Ticket f67dbc4b : le Mermaid et son annexe ; les pointeurs vont dans l'annexe. Le
         # nom, la description (ticket 000d3a27), le rattachement et l'origine sont des clés
@@ -564,6 +572,7 @@ GENRES: dict[str, Genre] = {
             canonical=str.upper,
             undrawn=frozenset({POINTERS_KEY, NAME_KEY, DESCRIPTION_KEY, DETAIL_KEY, ORIGIN_KEY}),
             write_capability=CARTOGRAPHIE_WRITE,
+            diagram_type=diagram_types.SEQUENCE,
         ),
         # Ticket 59ac0d8d : le fichier BPMN seul ; ses pointeurs à côté.
         Genre(
@@ -576,6 +585,7 @@ GENRES: dict[str, Genre] = {
             canonical=str.upper,
             shows=_references(parse_process, process_path, frozenset({"process", "collaboration"})),
             write_capability=CARTOGRAPHIE_WRITE,
+            diagram_type=diagram_types.BPMN,
         ),
         # Ticket acbc47fe : le fichier DMN seul ; le cliché cadre le graphe des décisions.
         # Une table de décision attend un export d'image de urban-dmn (son ticket 884646c9).
@@ -593,6 +603,7 @@ GENRES: dict[str, Genre] = {
             settings=lambda _root, _key: frozenset({DMN_SETTINGS_PATH}),
             watches=lambda path: path == DMN_SETTINGS_PATH,
             write_capability=CARTOGRAPHIE_WRITE,
+            diagram_type=diagram_types.DMN,
         ),
         # Ticket 91a40b5e : le diagramme d'un domaine, d'un dataset ou un diagramme ajouté.
         # Se lit avec les droits de ses écrans (`curation:read`) ; ses GUID vont dans sa
@@ -611,6 +622,7 @@ GENRES: dict[str, Genre] = {
             relocate=classes.relocate,
             write_pointers=classes.write_pointers,
             write_capability="curation:write",
+            diagram_type=diagram_types.CLASSES,
         ),
     )
 }

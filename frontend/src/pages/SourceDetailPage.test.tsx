@@ -13,10 +13,14 @@ function Where() {
   return <output data-testid="where">{`${loc.pathname}${loc.search}`}</output>
 }
 
-function renderAt(entry: string, body = '{"sources":[]}') {
+// Collecter, arrêter, modifier : droits de l'espace regardé (`/api/spaces/s1/me`, ticket 86c29891).
+const ME = '/api/spaces/s1/me'
+const CAN_ALL = JSON.stringify({ capabilities: ['sources:read', 'sources:collect', 'sources:declare'] })
+
+function renderAt(entry: string, body = '{"sources":[]}', me = CAN_ALL) {
   vi.stubGlobal(
     'fetch',
-    vi.fn(() => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(body) })),
+    vi.fn((url: string) => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(url === ME ? me : body) })),
   )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -89,6 +93,20 @@ describe('SourceDetailPage — bouton Collecter', () => {
   })
 })
 
+describe('SourceDetailPage — droits de l’espace courant (ticket 86c29891)', () => {
+  it('lecteur de l’espace : ni « Collecter », ni « Modifier la source », ni collecte complète', async () => {
+    const body = JSON.stringify({
+      sources: [{ slug: 'app', label: 'App', type: 'git', ok: true, connection: { slug: 'c', label: 'C' }, parameters: {} }],
+    })
+    renderAt('/sources/app', body, JSON.stringify({ capabilities: ['sources:read'] }))
+    expect(await screen.findByRole('heading', { name: /App/ })).toBeInTheDocument()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(screen.queryByRole('button', { name: 'Collecter' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Modifier' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+  })
+})
+
 describe('SourceDetailPage — onglet Collectes', () => {
   it('ne montre plus d’historique des collectes lu dans Git, ni ne le demande (26d6e7a4)', async () => {
     const body = JSON.stringify({
@@ -133,7 +151,8 @@ describe('SourceDetailPage — Arrêter la collecte (3abe7ca7)', () => {
       'fetch',
       vi.fn((url: string, init?: RequestInit) => {
         let body: unknown = {}
-        if (url.endsWith('/sources')) body = JSON.parse(SOURCES)
+        if (url === ME) body = JSON.parse(CAN_ALL)
+        else if (url.endsWith('/sources')) body = JSON.parse(SOURCES)
         else if (url.endsWith('/collect/stop') && init?.method === 'POST')
           body = { state: 'stopped', started_at: started, error: null }
         else if (url.endsWith('/collect')) body = { state: collectState, started_at: started }

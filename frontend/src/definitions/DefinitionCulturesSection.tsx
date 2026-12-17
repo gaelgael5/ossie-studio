@@ -1,16 +1,16 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { ManagedCultures } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { LEXICON_CULTURES, cultureName } from './DefinitionCultures'
 import { MANAGED_CULTURES_QUERY, useManagedCultures } from './managedCultures'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Section « Cultures » de la page Réglages (ticket 01e335eb). Gael, 15/12/2026 : « Dans
 // les réglages ajoute une section pour selectionner les cultures que l'on veut gérer dans
@@ -31,7 +31,7 @@ export function DefinitionCulturesSection() {
 
 function CulturesScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
-  const canWrite = sessionCapabilities(useSession().data).includes('cartographie:write')
+  const canWrite = useSpaceCapabilities(spaceId).can('cartographie:write')
   const detail = useManagedCultures(spaceId, branchId)
   return (
     <div className="stack">

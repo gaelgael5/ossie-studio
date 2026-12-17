@@ -57,13 +57,19 @@ const FOUND = {
   ],
 }
 
-function setup(src: SourceItem, payload: unknown = FOUND) {
+// La recherche demande `sources:collect` dans l'espace regardé (ticket 86c29891) : la session
+// et `/api/spaces/s1/me` répondent à part, hors des appels relevés.
+function setup(src: SourceItem, payload: unknown = FOUND, spaceCaps: string[] = ['sources:collect']) {
   const calls: { method: string; url: string }[] = []
+  const answer = (body: unknown) =>
+    Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
+      if (url === '/api/session') return answer({ authenticated: true, capabilities: [], space_capabilities: ['sources:collect'] })
+      if (url === '/api/spaces/s1/me') return answer({ capabilities: spaceCaps })
       calls.push({ method: init?.method ?? 'GET', url })
-      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(payload)) })
+      return answer(payload)
     }),
   )
   render(
@@ -80,7 +86,7 @@ describe('SourceDiagramsSearch', () => {
   it('liste les diagrammes du dépôt, un par bloc, sans rien écrire', async () => {
     const user = userEvent.setup()
     const calls = setup(source(['plantuml', 'mermaid']))
-    await user.click(screen.getByRole('button', { name: 'Rechercher les diagrammes' }))
+    await user.click(await screen.findByRole('button', { name: 'Rechercher les diagrammes' }))
     const rows = await screen.findAllByRole('row')
     expect(rows).toHaveLength(4) // en-tête + 3 diagrammes
     expect(calls).toEqual([
@@ -100,14 +106,14 @@ describe('SourceDiagramsSearch', () => {
     const user = userEvent.setup()
     setup(source(['csharp']))
     expect(screen.getByText(/Aucun parseur de diagrammes/)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Rechercher les diagrammes' }))
+    await user.click(await screen.findByRole('button', { name: 'Rechercher les diagrammes' }))
     expect(await screen.findAllByText(/non collecté/)).toHaveLength(2)
   })
 
   it('aucun diagramme trouvé', async () => {
     const user = userEvent.setup()
     setup(source(), { diagrams: [] })
-    await user.click(screen.getByRole('button', { name: 'Rechercher les diagrammes' }))
+    await user.click(await screen.findByRole('button', { name: 'Rechercher les diagrammes' }))
     expect(await screen.findByText('Aucun diagramme trouvé dans le dépôt.')).toBeInTheDocument()
   })
 
@@ -115,5 +121,12 @@ describe('SourceDiagramsSearch', () => {
     expect(anyDiagramParserChosen(source())).toBe(true)
     expect(anyDiagramParserChosen(source(['mermaid']))).toBe(true)
     expect(anyDiagramParserChosen(source(['openapi']))).toBe(false)
+  })
+
+  it('sans `sources:collect` dans cet espace, pas de bouton de recherche (ticket 86c29891)', async () => {
+    // La session l'accorde sur un autre espace (union) : cela ne suffit pas ici.
+    setup(source(['openapi']), FOUND, ['sources:read'])
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(screen.queryByRole('button', { name: 'Rechercher les diagrammes' })).not.toBeInTheDocument()
   })
 })

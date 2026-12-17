@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
+import { globalCapabilities } from '../spaceCapabilities'
 import type { SignupSettings } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -38,7 +39,7 @@ export function SignupSettingsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const session = useSession()
-  const readOnly = !sessionCapabilities(session.data).includes('settings:write')
+  const readOnly = !globalCapabilities(session.data).includes('settings:write')
   const settings = useQuery({ queryKey: ['signup-settings'], queryFn: api.getSignupSettings })
   const [form, setForm] = useState<Form | null>(null)
   const [shown, setShown] = useState<SignupSettings | null>(null)
@@ -62,6 +63,9 @@ export function SignupSettingsPage() {
     },
   })
   const data = settings.data
+  // Le profil en cours de saisie (pas seulement l'enregistré) : l'avertissement apparaît dès
+  // qu'on le choisit, avant d'enregistrer.
+  const chosenWrites = data?.profiles.find((p) => p.id === form?.profile_id)?.space_writes ?? []
   const dirty = Boolean(form && data && JSON.stringify(form) !== JSON.stringify(formOf(data)))
   return (
     <PageMain>
@@ -108,6 +112,12 @@ export function SignupSettingsPage() {
                   ))}
                 </select>
                 <span className="field-hint">{t('signupProfileHint')}</span>
+                <span className="field-hint">{t('profileGlobalSignup')}</span>
+                {chosenWrites.length > 0 ? (
+                  <p className="carto-model-warn small" role="note">
+                    {t('profileSpaceWritesWarn', { caps: chosenWrites.join(', ') })}
+                  </p>
+                ) : null}
               </div>
             </div>
           </section>

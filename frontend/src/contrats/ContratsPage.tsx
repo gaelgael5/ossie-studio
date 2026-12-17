@@ -2,19 +2,19 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { CartoObjectSummary, ContratDomain, ContratFormat, ContratSummary } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { PageHeader } from '../components/PageHeader'
-import { useSession } from '../hooks'
 import { asciiLower, slugify } from '../slug'
 import { useWorkspace } from '../workspace'
 import { CONTRATS_PATH, contratDomainPath, contratPath } from './paths'
 import { ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
 import { DomainLinksSection } from './DomainLinksSection'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Espace Contrats (epic « Contrats — espace Contrats et formats GraphQL / WSDL », ticket
 // 872a2cd7). Gael : « l'upload des contrats doit se faire dans ce nouvel espace
@@ -51,8 +51,7 @@ const byName = (a: ContratSummary, b: ContratSummary) =>
 // Dans un domaine : ses contrats et « + Nouveau contrat », qui y crée.
 function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branchId: string; domain: string }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const editable = sessionCapabilities(session.data).includes('contrats:write')
+  const editable = useSpaceCapabilities(spaceId).can('contrats:write')
   const [search, setSearch] = useState('')
   const [format, setFormat] = useState<ContratFormat | 'all'>('all')
   const [creating, setCreating] = useState(false)

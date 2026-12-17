@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiKeysPage } from './ApiKeysPage'
+import { stubSessionFetch } from '../sessionStub'
 
 const SECRET = 'osk_abcdefgh0123456789abcdefgh0123456789abcde'
 
@@ -32,7 +33,7 @@ const OPTIONS = {
 
 function mockApi(keys: unknown[] = [KEY]) {
   const calls: { method: string; path: string; body?: string }[] = []
-  vi.stubGlobal(
+  stubSessionFetch(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'

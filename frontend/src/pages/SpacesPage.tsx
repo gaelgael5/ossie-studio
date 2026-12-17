@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
 import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
+import { useGlobalCan } from '../hooks'
 import { ApiRequestError, errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
@@ -40,6 +41,8 @@ export function SpacesPage() {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  // `spaces:create` est globale : la création n'est jamais permise par un droit d'espace.
+  const canCreate = useGlobalCan()('spaces:create')
   const [messages, setMessages] = useState<string[]>([])
   const pair = useLabelSlug()
   const [connectionId, setConnectionId] = useState('')
@@ -105,13 +108,15 @@ export function SpacesPage() {
         title={t('spacesTitle')}
         subtitle={t('spacesIntro')}
         actions={
-          <CreateButton open={creating} onOpen={openCreate}>
-            {t('newSpaceButton')}
-          </CreateButton>
+          canCreate ? (
+            <CreateButton open={creating} onOpen={openCreate}>
+              {t('newSpaceButton')}
+            </CreateButton>
+          ) : undefined
         }
       />
       <ErrorList messages={messages} />
-      {creating ? (
+      {creating && canCreate ? (
         <div className="page-section">
           <CreatePanel title={t('addSpace')} onCancel={closeCreate}>
             <p className="muted">{t('probeHint')}</p>

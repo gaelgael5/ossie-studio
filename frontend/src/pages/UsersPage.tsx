@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
+import { useGlobalCan } from '../hooks'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
@@ -12,6 +13,8 @@ const PAGE = 50
 export function UsersPage() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
+  // Profil, épingle et équipes d'un compte : toutes ces routes exigent `users:write`.
+  const canWrite = useGlobalCan()('users:write')
   const [params] = useSearchParams()
   const [messages, setMessages] = useState<string[]>([])
   const [q, setQ] = useState('')
@@ -79,6 +82,10 @@ export function UsersPage() {
   return (
     <main>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('usersTitle')} subtitle={t('usersIntro')} />
+      {/* Le profil personnel vaut dans tous les espaces, en plus des rattachements. */}
+      <p className="info-note small" role="note">
+        {t('profileGlobalUser')}
+      </p>
       <ErrorList messages={messages} />
 
       <div className="page-body stack">
@@ -150,7 +157,7 @@ export function UsersPage() {
                     <th>{t('colName')}</th>
                     <th>{t('colType')}</th>
                     <th>{t('colLastLogin')}</th>
-                    <th>{t('colProfile')}</th>
+                    <th title={t('profileGlobalColumn')}>{t('colProfile')}</th>
                     <th>{t('colTeam')}</th>
                   </tr>
                 </thead>
@@ -166,6 +173,9 @@ export function UsersPage() {
                       <td>
                         {/* La marque sous la liste : sur une même ligne, elle écrase la liste. */}
                         <div className="stack stack-tight">
+                          {!canWrite ? (
+                            <span>{u.profile_name ?? '—'}</span>
+                          ) : (
                           <select
                             className="select"
                             aria-label={t('userProfileAria', { name: u.display_name || u.email })}
@@ -182,14 +192,17 @@ export function UsersPage() {
                               </option>
                             ))}
                           </select>
+                          )}
                           {u.profile_pinned ? (
                             <div className="row">
                               <span className="pill" title={t('pinnedHint')}>
                                 {t('pinnedBadge')}
                               </span>
-                              <button type="button" className="btn btn-sm" onClick={() => removePin.mutate(u.id)}>
-                                {t('removePin')}
-                              </button>
+                              {canWrite ? (
+                                <button type="button" className="btn btn-sm" onClick={() => removePin.mutate(u.id)}>
+                                  {t('removePin')}
+                                </button>
+                              ) : null}
                             </div>
                           ) : null}
                         </div>
@@ -215,16 +228,18 @@ export function UsersPage() {
                                       {t('teamManualBadge')}
                                     </span>
                                   )}
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm"
-                                    onClick={() => {
-                                      setMessages([])
-                                      removeTeam.mutate({ userId: u.id, teamId: team.id })
-                                    }}
-                                  >
-                                    {t('teamRemove')}
-                                  </button>
+                                  {canWrite ? (
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      onClick={() => {
+                                        setMessages([])
+                                        removeTeam.mutate({ userId: u.id, teamId: team.id })
+                                      }}
+                                    >
+                                      {t('teamRemove')}
+                                    </button>
+                                  ) : null}
                                 </li>
                               ))}
                             </ul>
@@ -244,6 +259,7 @@ export function UsersPage() {
                               })}
                             </span>
                           ))}
+                          {canWrite ? (
                           <select
                             className="select"
                             value=""
@@ -269,6 +285,7 @@ export function UsersPage() {
                               ))}
                             <option value={CREATE_TEAM}>{t('createTeamOption')}</option>
                           </select>
+                          ) : null}
                         </div>
                       </td>
                     </tr>

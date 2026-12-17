@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import { errorMessages } from '../errors'
-import { useSession } from '../hooks'
 import { BusyButton } from './BusyButton'
 import { ErrorList } from './ErrorList'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Raw resté dans un dépôt d'avant l'epic « Raw hors du dépôt de travail » (ticket
 // 1e5b3664). Raw vit en base : la collecte n'écrit plus sous `sources/<source>/raw/`,
@@ -18,8 +18,7 @@ import { ErrorList } from './ErrorList'
 export function LeftoverRawNotice({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('sources:declare')
+  const canWrite = useSpaceCapabilities(spaceId).can('sources:declare')
   const leftover = useQuery({
     queryKey: ['leftover-raw', spaceId, branchId],
     queryFn: () => api.listLeftoverRaw(spaceId, branchId),

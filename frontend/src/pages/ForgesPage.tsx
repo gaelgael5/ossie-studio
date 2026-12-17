@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { Connection, ForgeSpec } from '../apiClient'
 import { errorMessages } from '../errors'
+import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 import { ForgePopup, forgeName } from '../components/ForgePopup'
@@ -74,6 +75,9 @@ function ConnectionPanel({ connection }: { connection: Connection }) {
 export function ForgesPage() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
+  // Écrire une connexion exige `connections:write` (toutes les routes) ET, côté serveur, d'en être
+  // le propriétaire (`can_manage`) : l'écran montre les gestes seulement quand les deux sont vrais.
+  const canWrite = useGlobalCan()('connections:write')
   const [messages, setMessages] = useState<string[]>([])
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuSearch, setMenuSearch] = useState('')
@@ -132,7 +136,9 @@ export function ForgesPage() {
     setPopupForge(null)
     setMenuOpen(false)
     setSelected(c.id)
-    setEditing(c)
+    // La fiche reste consultable (dépôts lisibles) ; le formulaire de modification seulement
+    // pour qui peut écrire cette connexion.
+    setEditing(canWrite && canManage(c) ? c : null)
   }
   const editingSpec = editing ? forgeSpecs.find((f) => f.forge === editing.forge) : undefined
 
@@ -144,6 +150,7 @@ export function ForgesPage() {
       <section className="page-section">
         <div className="section-head">
           <h2 className="section-title">{t('forgesList')}</h2>
+          {canWrite ? (
           <div className="menu-anchor">
             <button
               type="button"
@@ -186,9 +193,10 @@ export function ForgesPage() {
               </div>
             ) : null}
           </div>
+          ) : null}
         </div>
 
-        {popupForge ? (
+        {popupForge && canWrite ? (
           <ForgePopup key={popupForge.forge} spec={popupForge} onClose={closePopup} invalidate={invalidate} />
         ) : null}
         {editing && editingSpec ? (
@@ -244,6 +252,7 @@ export function ForgesPage() {
                     <td>{formatDate(c.last_checked_at)}</td>
                     <td onClick={(e) => e.stopPropagation()}>
                       {canManage(c) ? (
+                      canWrite ? (
                       <div className="actions">
                         <BusyButton
                           type="button"
@@ -304,6 +313,7 @@ export function ForgesPage() {
                           </button>
                         )}
                       </div>
+                      ) : null
                       ) : (
                         <span className="muted small">{t('connectionNotMine')}</span>
                       )}

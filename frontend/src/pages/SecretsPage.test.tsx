@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MySecretsPage, SecretsPage } from './SecretsPage'
+import { stubSessionFetch } from '../sessionStub'
 
 const LIST = {
   secrets: [
@@ -15,7 +16,7 @@ const LIST = {
 
 function mockApi() {
   const calls: string[] = []
-  vi.stubGlobal(
+  stubSessionFetch(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'
@@ -64,7 +65,7 @@ describe('SecretsPage — suppression', () => {
 describe('SecretsPage — secret Listmonk (ticket 5d38be0c)', () => {
   it('la catégorie Listmonk demande un utilisateur d’API et un jeton, envoyés à part', async () => {
     const bodies: unknown[] = []
-    vi.stubGlobal(
+    stubSessionFetch(
       'fetch',
       vi.fn((_path: string, init?: RequestInit) => {
         if (init?.method === 'POST') bodies.push(JSON.parse(String(init.body)))
@@ -92,7 +93,7 @@ describe('SecretsPage — secret Listmonk (ticket 5d38be0c)', () => {
 describe('SecretsPage — client OAuth2 (ticket 9f2bbf44)', () => {
   it('identifiant et secret du client, envoyés à part ; la ligne existante a les mêmes libellés', async () => {
     const bodies: unknown[] = []
-    vi.stubGlobal(
+    stubSessionFetch(
       'fetch',
       vi.fn((_path: string, init?: RequestInit) => {
         if (init?.method === 'POST') bodies.push(JSON.parse(String(init.body)))
@@ -129,7 +130,7 @@ describe('SecretsPage — partage par l’administrateur (ticket 8b109524)', () 
   it('la case « Partagé avec tous » partage le secret, puis retire le partage', async () => {
     let shared = false
     const sent: { path: string; body: unknown }[] = []
-    vi.stubGlobal(
+    stubSessionFetch(
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         if (init?.method === 'PUT') {
@@ -159,7 +160,7 @@ describe('SecretsPage — partage par l’administrateur (ticket 8b109524)', () 
 
 describe('SecretsPage — partage jamais réglé (décision de Gael, ticket 1491e6ba)', () => {
   it('marque le secret d’import dont le partage n’a jamais été réglé, pas les autres', async () => {
-    vi.stubGlobal(
+    stubSessionFetch(
       'fetch',
       vi.fn(() => {
         const list = {
@@ -183,7 +184,7 @@ describe('SecretsPage — partage jamais réglé (décision de Gael, ticket 1491
 
 describe('SecretsPage — imports qui citent un secret au partage jamais réglé (ticket 666d7d9a)', () => {
   it('nomme les imports publiés des espaces visibles et compte les autres', async () => {
-    vi.stubGlobal(
+    stubSessionFetch(
       'fetch',
       vi.fn(() => {
         const list = {
@@ -227,7 +228,7 @@ describe('MySecretsPage — « Mes secrets » (ticket 8b109524)', () => {
 
   function mockMine(secrets = MINE.secrets) {
     const calls: { method: string; path: string; body?: unknown }[] = []
-    vi.stubGlobal(
+    stubSessionFetch(
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'

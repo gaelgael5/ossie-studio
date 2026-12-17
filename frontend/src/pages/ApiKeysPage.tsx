@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api, type ApiKeyItem, type ApiKeyOptions } from '../apiClient'
 import { errorMessages } from '../errors'
+import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
@@ -154,6 +155,8 @@ function ApiKeyRow({
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
+  // Changer le profil et révoquer exigent `api_keys:write` ; en lecture, la ligne reste lisible.
+  const canWrite = useGlobalCan()('api_keys:write')
   const [profileId, setProfileId] = useState(apiKey.agent_profile.id)
   // Révocation définitive : confirmée en ligne.
   const [confirming, setConfirming] = useState(false)
@@ -183,7 +186,7 @@ function ApiKeyRow({
         <code>{apiKey.prefix}…</code>
       </td>
       <td>
-        {active ? (
+        {active && canWrite ? (
           <div className="field-inline">
             <ProfileSelect
               id={`profile-${apiKey.id}`}
@@ -218,12 +221,12 @@ function ApiKeyRow({
         </span>
       </td>
       <td className="actions">
-        {active && !confirming ? (
+        {canWrite && active && !confirming ? (
           <button type="button" className="btn btn-sm btn-danger" onClick={() => setConfirming(true)}>
             {t('apiKeysRevoke')}
           </button>
         ) : null}
-        {confirming ? (
+        {canWrite && confirming ? (
           <div className="stack stack-tight" role="alert">
             <span>{t('apiKeysRevokeConfirm', { label: apiKey.label })}</span>
             <span className="actions">
@@ -249,6 +252,7 @@ function ApiKeyRow({
 export function ApiKeysPage() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
+  const canWrite = useGlobalCan()('api_keys:write')
   const [messages, setMessages] = useState<string[]>([])
   const [creating, setCreating] = useState(false)
   const [label, setLabel] = useState('')
@@ -299,9 +303,11 @@ export function ApiKeysPage() {
         title={t('apiKeysTitle')}
         subtitle={t('apiKeysIntro')}
         actions={
-          <CreateButton open={creating} onOpen={openCreate}>
-            {t('apiKeysNew')}
-          </CreateButton>
+          canWrite ? (
+            <CreateButton open={creating} onOpen={openCreate}>
+              {t('apiKeysNew')}
+            </CreateButton>
+          ) : undefined
         }
       />
       <ErrorList messages={messages} />
@@ -317,7 +323,7 @@ export function ApiKeysPage() {
         </div>
       ) : null}
 
-      {creating ? (
+      {creating && canWrite ? (
         <div className="page-section">
           <CreatePanel title={t('apiKeysIssueTitle')} onCancel={closeCreate}>
             <form

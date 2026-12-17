@@ -30,6 +30,14 @@ vi.mock('../components/MarkdownEditor', () => ({
   },
 }))
 
+// Ticket 86c29891 : l'union des capacités gagnées sur les espaces (`space_capabilities`) et
+// celles de l'espace regardé (`/api/spaces/s1/me`). `caps` null : la réponse par défaut.
+const RIGHTS = { union: [] as string[], caps: null as string[] | null }
+afterEach(() => {
+  RIGHTS.union = []
+  RIGHTS.caps = null
+})
+
 const SPACE = '/api/spaces/s1/branches/b1'
 const BASE = `${SPACE}/definitions`
 
@@ -124,7 +132,8 @@ function setup(options: Options = {}) {
       calls.push({ method, path, body: init?.body as string | undefined })
       let status = 200
       let body: unknown = {}
-      if (path === '/api/session') body = { authenticated: true, capabilities }
+      if (path === '/api/session') body = { authenticated: true, capabilities, space_capabilities: RIGHTS.union }
+      else if (path === '/api/spaces/s1/me' && RIGHTS.caps) body = { capabilities: RIGHTS.caps }
       else if (path.startsWith(BASE) && !path.startsWith(`${BASE}/`) && method === 'GET') {
         const params = new URL(path, 'http://t').searchParams
         const q = (params.get('q') ?? '').toLowerCase()
@@ -252,6 +261,27 @@ describe('Section Définitions — liste (ticket 2b3be079)', () => {
     expect(await screen.findByText(/Le glossaire est vide. Créez la première définition/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Créer la première définition' })).toHaveAttribute('href', '/definitions/nouvelle')
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+
+  describe('droits de l’espace courant (ticket 86c29891)', () => {
+    const READ = ['definitions:read']
+    const UNION = ['definitions:read', 'definitions:write']
+
+    it('écrire ailleurs ne donne pas « + Nouvelle définition » ici', async () => {
+      // Contributrice sur un autre espace (union de la session), lectrice sur celui-ci.
+      RIGHTS.union = UNION
+      RIGHTS.caps = READ
+      setup({ capabilities: ['definitions:read'] })
+      await screen.findByRole('table', { name: 'Définitions' })
+      expect(screen.queryByRole('link', { name: '+ Nouvelle définition' })).not.toBeInTheDocument()
+    })
+
+    it('écrire ici donne « + Nouvelle définition »', async () => {
+      RIGHTS.union = UNION
+      RIGHTS.caps = UNION
+      setup({ capabilities: ['definitions:read'] })
+      expect(await screen.findByRole('link', { name: '+ Nouvelle définition' })).toBeInTheDocument()
+    })
   })
 
   it('sans le droit d’écrire : ni bouton de création ni lien vers la création', async () => {

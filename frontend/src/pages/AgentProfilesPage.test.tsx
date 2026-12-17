@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentProfilesPage } from './AgentProfilesPage'
+import { stubSessionFetch } from '../sessionStub'
 
 const CATALOG = [
   { id: 'list_spaces', domain: 'spaces', access: 'read', capability: 'spaces:read', person_only: false },
@@ -37,7 +38,7 @@ const REPERAGE = {
 
 function mockApi(deleteError?: unknown) {
   const calls: { method: string; path: string; body?: string }[] = []
-  vi.stubGlobal(
+  stubSessionFetch(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'

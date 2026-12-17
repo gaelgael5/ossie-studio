@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
-import { useSession } from '../hooks'
+import { api } from '../apiClient'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 import { useWorkspace } from '../workspace'
 import { contratPath } from './paths'
 
@@ -65,8 +65,7 @@ export function FlowContractsEditor({
 }) {
   const { t } = useTranslation()
   const ws = useWorkspace()
-  const session = useSession()
-  const canRead = sessionCapabilities(session.data).includes('contrats:read')
+  const canRead = useSpaceCapabilities(ws.spaceId).can('contrats:read')
   const [adding, setAdding] = useState(false)
   const refs = refsOf(value)
   const set = (next: FlowContractRef[]) => onChange(next.length > 0 ? next : undefined)

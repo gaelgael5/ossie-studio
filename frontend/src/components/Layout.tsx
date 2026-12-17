@@ -23,6 +23,8 @@ export function Layout({ children }: { children: ReactNode }) {
   const session = useSession()
   const authenticated = session.data?.authenticated ?? false
   const user = session.data?.user
+  // Usage exprès de l'union : le menu montre les pages ouvrables, quel que soit l'espace ;
+  // chaque écran d'un espace relit ses droits par `useSpaceCapabilities`.
   const caps = sessionCapabilities(session.data)
 
   if (!authenticated || !user) {

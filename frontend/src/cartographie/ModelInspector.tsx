@@ -16,6 +16,10 @@ import { linkedProperties, useLinkChoices } from './ReferentielFields'
 import { DisplayIcons } from '../propertyGrid/display'
 import { ObjectCultureLabels, ShownCultureSheet } from './ModelCultures'
 import type { CultureControls } from './ModelCultures'
+import { ElementLegendMarks } from './ModelLegend'
+import type { LegendControls } from './ModelLegend'
+import { NoteColorInspector } from './NoteColor'
+import type { NoteColorControls } from './NoteColor'
 
 // L'inspecteur du diagramme d'un modèle (epic « Property grid », ticket 5468fbed) : à
 // droite du diagramme, l'objet de cartographie de l'élément ou de la relation
@@ -45,6 +49,8 @@ export interface DiagramSelectionElement {
   viewElementId?: string
   /** Un élément générique ou un lien dessiné seulement (maquette, ticket 4a43e2d2) : sans clé. */
   generique?: boolean
+  /** La couleur de fond d'une note (urban-archimate 0.17.0) : un id, null pour le fond par défaut. */
+  couleur?: string | null
 }
 
 /** La sélection signalée par le composant (événement `selection`). `cle` et `kind` sont
@@ -55,6 +61,8 @@ export interface DiagramSelection {
   kind?: string | null
   viewElementId?: string
   generique?: boolean
+  /** La couleur de fond du premier objet, une note (ticket b7963f48). */
+  couleur?: string | null
   elements?: DiagramSelectionElement[]
 }
 
@@ -126,6 +134,8 @@ export function ModelInspector({
   onAssociate,
   onRenameGeneric,
   cultures,
+  legend,
+  noteColors,
 }: {
   spaceId: string
   branchId: string
@@ -149,6 +159,10 @@ export function ModelInspector({
   onRenameGeneric?: (generic: GenericSelection, name: string) => void
   /** Les cultures du modèle (ticket cde9907e) ; absentes : pas de culture à montrer. */
   cultures?: CultureControls
+  /** La légende du modèle (ticket 87a8eec1) ; absente : pas de case à montrer. */
+  legend?: LegendControls
+  /** La couleur de fond des notes (ticket b7963f48) ; absente : pas de ligne à montrer. */
+  noteColors?: NoteColorControls
 }) {
   const { t } = useTranslation()
   const can = useKindRights(spaceId)
@@ -158,23 +172,41 @@ export function ModelInspector({
   if (elements.length > 1) return <SelectionSummary elements={elements} />
   if (generic) {
     return (
-      <GenericInspector
-        generic={generic}
-        readOnly={readOnly}
-        onAction={() => (generic.kind === 'node' ? onAttach?.(generic.id) : onAssociate?.(generic.id))}
-        onRename={onRenameGeneric ? (name) => onRenameGeneric(generic, name) : undefined}
-      />
+      <>
+        <GenericInspector
+          generic={generic}
+          readOnly={readOnly}
+          onAction={() => (generic.kind === 'node' ? onAttach?.(generic.id) : onAssociate?.(generic.id))}
+          onRename={onRenameGeneric ? (name) => onRenameGeneric(generic, name) : undefined}
+        />
+        {/* Un élément générique n'a pas de clé : le composant le désigne par son nœud dans la
+            vue affichée. Un lien dessiné n'est pas marqué (une relation non plus). */}
+        {legend && generic.kind === 'node' ? (
+          <ElementLegendMarks key={generic.id} target={{ viewElementId: generic.id }} controls={legend} />
+        ) : null}
+      </>
     )
+  }
+  // Une note seule : sa couleur de fond, dans la palette du composant (ticket b7963f48).
+  if (selection?.kind === 'note' && selection.viewElementId && noteColors && noteColors.palette.length > 0) {
+    return <NoteColorInspector key={selection.viewElementId} noteId={selection.viewElementId} controls={noteColors} />
   }
   const object = selection?.cle && (selection.kind === 'node' || selection.kind === 'connection')
   if (!object) return <ModelSummary model={model} cultures={cultures} />
   // Les libellés par culture sont ceux du modèle, pas de l'objet : ils suivent le droit de
   // modifier le modèle, même sur un objet verrouillé ou une relation pas encore écrite.
   const labels = cultures && selection.cle ? <ObjectCultureLabels key={selection.cle} objectKey={selection.cle} controls={cultures} /> : null
+  // Les marques de légende aussi (ticket 87a8eec1) : propres au modèle, elles suivent le droit
+  // de le modifier, pas celui de l'objet. Un élément seulement : les relations ne se marquent pas.
+  const marks =
+    legend && selection.cle && selection.kind === 'node' ? (
+      <ElementLegendMarks key={`legend:${selection.cle}`} target={selection.cle} controls={legend} />
+    ) : null
   if (!objectRef) {
     return (
       <>
         <p className="empty-note">{t('pgInspNewRelation', { key: selection.cle })}</p>
+        {marks}
         {labels}
       </>
     )
@@ -194,6 +226,7 @@ export function ModelInspector({
         onEdit={(edit) => onEdit(objectRef, edit)}
         onInvalid={(invalid) => onInvalid(objectRef, invalid)}
       />
+      {marks}
       {labels}
     </>
   )

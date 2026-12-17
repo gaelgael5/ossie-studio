@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
+import { globalCapabilities } from '../spaceCapabilities'
 import type { MailServer } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -32,7 +33,7 @@ export function MailServerPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const session = useSession()
-  const capabilities = sessionCapabilities(session.data)
+  const capabilities = globalCapabilities(session.data)
   const canWrite = capabilities.includes('settings:write')
   const canCreateSecret = capabilities.includes('secrets:write')
   const [showNewSecret, setShowNewSecret] = useState(false)

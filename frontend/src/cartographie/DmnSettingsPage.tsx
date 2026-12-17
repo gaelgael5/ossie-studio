@@ -12,6 +12,7 @@ import { WikiHelp } from '../components/WikiHelp'
 import { errorMessages } from '../errors'
 import { useWorkspace } from '../workspace'
 import { DECISIONS_TAB_PATH } from './DecisionsTab'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Écran « Personnalisation des diagrammes DMN » (ticket 78636c31, Gael le 05/12 : « il faut un
 // endroit dans la configuration pour paramétrer la personnalisation des diagram dmn »). Deux
@@ -39,7 +40,12 @@ function SettingsScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const key = ['dmn-settings', spaceId, branchId]
-  const answer = useQuery({ queryKey: key, queryFn: () => api.getDmnSettings(spaceId, branchId) })
+  // Le menu ouvre la page sur l'union des droits (pour pouvoir changer d'espace) ; la
+  // lecture et l'enregistrement exigent `cartographie:write` dans CET espace (ticket
+  // 86c29891). Sans lui, ni lecture vouée au 403, ni « Enregistrer » : un message.
+  const space = useSpaceCapabilities(spaceId)
+  const canWrite = space.can('cartographie:write')
+  const answer = useQuery({ queryKey: key, queryFn: () => api.getDmnSettings(spaceId, branchId), enabled: canWrite })
   const save = useMutation({
     mutationFn: (body: DmnSettings) => api.saveDmnSettings(spaceId, branchId, body),
     onSuccess: async (saved) => {
@@ -54,8 +60,9 @@ function SettingsScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
         {t('cartoTitle')} › <Link to={DECISIONS_TAB_PATH}>{t('cartoTabDecisions')}</Link> › {t('dmnSettingsTitle')}
       </div>
       <ErrorList messages={answer.error ? errorMessages(t, answer.error) : []} />
-      {answer.isLoading ? <p className="muted">{t('loading')}</p> : null}
-      {answer.data ? (
+      {space.pending || answer.isLoading ? <p className="muted">{t('loading')}</p> : null}
+      {!space.pending && !canWrite ? <div className="empty-note">{t('spaceNoWriteRight')}</div> : null}
+      {canWrite && answer.data ? (
         // Remonté sur la réponse enregistrée : la saisie repart de ce qui est écrit.
         <SettingsForm key={JSON.stringify(answer.data.reglages)} answer={answer.data} saving={save.isPending} error={save.error} onSave={(body) => save.mutate(body)} />
       ) : null}
