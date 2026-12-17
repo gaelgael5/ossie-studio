@@ -28,7 +28,7 @@ from ossie_studio.contrats.source_owner_sync import (
 )
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.sources.explorer import clear_caches
-from tests.mcp_helpers import call_tool
+from tests.mcp_helpers import call_tool, person_agent
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_definitions import _as
 
@@ -318,3 +318,47 @@ async def test_agent_demande_la_mise_a_jour_des_contrats(app: FastAPI, space: Ap
     # Rejeu sans changer le propriétaire : rien n'est proposé ni écrit.
     error, again = await _tool(app, {**args, "update_contracts_owner": True})
     assert not error and "contracts_owner" not in again
+
+
+async def test_agent_sans_lire_la_cartographie_contrats_seulement_retires(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket 518727da porté au MCP (Gael, 17/12/2026) : sans `cartographie:read`, le
+    nouveau propriétaire de la source est refusé (`forbidden`, le même que l'objet existe ou
+    non) avant d'atteindre les contrats ; retirer celui de la source le retire des contrats
+    cochés."""
+    blind = "agent-sans-cartographie"
+    await person_agent(
+        app, blind, "ana@example.org",
+        ["spaces:read", "sources:read", "sources:declare", "contrats:read", "contrats:write"],
+        ["update_source", "read_document"],
+    )  # fmt: skip
+
+    async def as_blind(args: dict[str, Any], tool: str = "update_source") -> tuple[bool, Any]:
+        result = await call_tool(app, blind, tool, args)
+        if result.is_error:
+            return True, json.loads(result.content[0].text)
+        return False, result.structured_content
+
+    async def owners() -> list[str | None]:
+        """Lus dans le brouillon de la personne, où l'agent écrit (pas celui de l'admin)."""
+        out = []
+        for key in ("PANIERS", "COMMANDES", "AVIS"):
+            read = {"space": space.space_id, "document_type": "contrat", "view": "draft"}
+            error, body = await as_blind({**read, "identity": {"key": key}}, "read_document")
+            assert not error, body
+            out.append(body["content"].get("proprietaire"))
+        return out
+
+    args = {"space": space.space_id, "source": "boutique", **_UPDATE}
+    args["update_contracts_owner"] = True
+    for owner in (Y, "application/APP-99"):
+        error, body = await as_blind({**args, "owner": owner})
+        assert error and body["error"] == "forbidden", (owner, body)
+        assert owner not in json.dumps(body), body
+    assert await owners() == [X, None, Z]
+    error, done = await as_blind({**args, "owner": ""})
+    assert not error, done
+    assert "PANIERS" in done["contracts_owner"]["updated"], done
+    assert done["contracts_owner"]["failed"] == [], done
+    assert await owners() == [None, None, Z]

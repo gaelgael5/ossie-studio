@@ -42,6 +42,7 @@ from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, KindRights
 from ossie_studio.cartographie.key_counters import loop_counters
 from ossie_studio.cartographie.key_generation import generation_scope
 from ossie_studio.cartographie.space import read_cartographie
+from ossie_studio.contrats.owner import owner_reads_scope
 from ossie_studio.doc_index.queue import WRITE_BATCH, request_pass
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.mcp_surface import internal_referentiels as internal
@@ -156,6 +157,13 @@ async def _kind_rights(ctx: PrimitiveContext, space_id: Any) -> KindRights:
     if ctx.user is None:  # `_open` refusera : aucune écriture sans personne
         return KindRights()
     return await load_kind_rights(ctx.conn, ctx.user, space_id)
+
+
+async def _reads_cartographie(ctx: PrimitiveContext, space_id: Any) -> bool:
+    """La personne lit la cartographie de l'espace visé : sinon le propriétaire d'un contrat
+    ne peut être que gardé ou retiré, comme à l'écran (ticket 518727da)."""
+    assert ctx.user is not None  # après `_capability_refusals`, qui l'exige aussi
+    return "cartographie:read" in await load_capabilities(ctx.conn, ctx.user, space_id)
 
 
 # Ce que fait une étape de `write_documents`, en action des droits par genre.
@@ -607,7 +615,11 @@ async def write_documents(ctx: PrimitiveContext, args: WriteDocumentsArgs) -> di
 
     # Les compteurs de `sequence` et ce que `object()` peut lire, pour une création sans clé
     # d'un objet d'un type à identifiant généré (ticket bf0709ed) ; rien d'autre ne s'en sert.
-    with generation_scope(loop_counters(ctx.state.pool, bv.space.id), rights):
+    reads = await _reads_cartographie(ctx, bv.space.id)
+    with (
+        generation_scope(loop_counters(ctx.state.pool, bv.space.id), rights),
+        owner_reads_scope(reads),
+    ):
         result, revision = await _commit(ctx, bv, args.message.strip(), write)
     changed = [d["path"] for d in result["documents"] if d["action"] != "unchanged"]
     if revision and len(args.documents) > 1 and ctx.user is not None:
@@ -770,7 +782,8 @@ async def patch_document(ctx: PrimitiveContext, args: PatchDocumentArgs) -> dict
 
     label = json.dumps(args.identity, ensure_ascii=False)
     message = (args.message or "").strip() or f"modifie {doc_type.label} {label}"
-    result, revision = await _commit(ctx, bv, message, write)
+    with owner_reads_scope(await _reads_cartographie(ctx, bv.space.id)):
+        result, revision = await _commit(ctx, bv, message, write)
     return {
         "written": True,
         "revision": revision,
