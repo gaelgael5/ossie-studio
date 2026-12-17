@@ -25,6 +25,7 @@ from ossie_studio.contrats.format import (
     save_contract,
 )
 from ossie_studio.contrats.owner import resolve_owner, resolve_owner_unread
+from ossie_studio.sources.source_owner import valid_source_owner
 
 # Contrat demandé qui n'a aucune version exposée depuis la source : la mise à jour ne touche
 # que ceux que la fenêtre a pu lister, pas un contrat quelconque désigné par sa clé.
@@ -62,13 +63,23 @@ def source_contracts(root: Path, source: str, previous: str) -> list[dict[str, o
 
 
 def owner_resolver(
-    root: Path, owner: str, *, reads_cartographie: bool
+    root: Path, source: str, owner: str, *, reads_cartographie: bool
 ) -> Callable[[Contract], str]:
     """Le contrôle de `PUT contrats/{clé}/proprietaire`, contrat par contrat : avec la
     cartographie, un objet existant d'un type associable (lue une fois pour tous) ; sans
-    elle, seulement retirer ou garder celui en place (`resolve_owner_unread`)."""
+    elle, retirer, garder celui en place (`resolve_owner_unread`) ou poser le propriétaire
+    **actuel de la source**, comme l'exposition (`owner_for_new_contract`, Gael, 17/12/2026) :
+    il n'est pas un choix de la personne, et il est valide (`valid_source_owner` rend vide
+    un propriétaire signalé). Un autre objet reste `forbidden`, existant ou non."""
     if not reads_cartographie:
-        return lambda contract: resolve_owner_unread(contract.owner, owner)
+        of_source = valid_source_owner(root, source)
+
+        def unread(contract: Contract) -> str:
+            if of_source and owner.strip() == of_source:
+                return of_source
+            return resolve_owner_unread(contract.owner, owner)
+
+        return unread
     space = read_cartographie(root)
     return lambda _contract: resolve_owner(space, owner)
 

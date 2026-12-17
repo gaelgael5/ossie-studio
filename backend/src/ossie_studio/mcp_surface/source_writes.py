@@ -275,7 +275,7 @@ async def _update_contracts_owner(
     def write(root: Path) -> list[dict[str, object]]:
         listed = source_contracts(root, slug, previous)
         keys = [str(c["key"]) for c in listed if c["checked"]]
-        resolve = owner_resolver(root, owner, reads_cartographie=reads_cartographie)
+        resolve = owner_resolver(root, slug, owner, reads_cartographie=reads_cartographie)
         return apply_source_owner(root, slug, keys, resolve)
 
     results: list[list[dict[str, object]]] = []
