@@ -24,6 +24,11 @@ Content — the manifest as stored:
   record); optional `quota_reserve_percent` (share of the org's API quota left untouched,
   default 10) and `record_type_values` (read picklist values per record type, default true);
 - `relation_profiles` (optional): the relation profiles a SQL source applies;
+- `contract_naming` (optional): how the contracts of the source are named when exposed —
+  `template` (fixed text and variables `{titre}`, `{fichier}`, `{dossier:n}` counted from the
+  end of the origin path with `dossier:1` the folder holding the file, `{source}`) and
+  `remove_words` (whole words removed from the variables, case ignored; `ApiController`
+  removes the words `Api Controller`). Set through `declare_source` / `update_source`;
 - `triage` (optional): the sorting rules (document type `regles_tri`).
 
 A manifest that Ossie cannot read is still listed, with `ok: false` and the reason in `error`

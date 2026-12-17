@@ -17,6 +17,7 @@ import { RawExplorer } from './RawExplorer'
 import { exclusionsOf, parseExclusionInput } from '../sourceExclusions'
 import { SchemaPicker } from '../components/SchemaPicker'
 import { TriRulesEditor, useTriRules } from '../components/TriRulesEditor'
+import { ContractNamingTab, namingDraftOf, namingOf } from '../components/ContractNamingTab'
 import { ClassBadges } from '../components/ClassBadges'
 import { useReadingMode } from '../readingMode'
 import { IconButton } from '../components/IconButton'
@@ -538,6 +539,11 @@ function GitSourceModal({
   const [dirs, setDirs] = useState(asList(p.directories).join(', '))
   const [excludedDirs, setExcludedDirs] = useState(exclusionsOf(p).join(', '))
   const [messages, setMessages] = useState<string[]>([])
+  // Onglet « Nommage des contrats » (ticket 02db8d37) : seule la fenêtre Git l'a, les
+  // contrats collectés venant du code et des fichiers d'un dépôt.
+  const [tab, setTab] = useState<'source' | 'naming'>('source')
+  const [naming, setNaming] = useState(() => namingDraftOf(source?.contract_naming))
+  const namingRule = namingOf(naming)
   const tri = useTriRules(spaceId, branchId, source?.slug)
   // Écriture en deux temps (ticket 86c29891) : la source (`sources:declare`), puis ses règles
   // de tri (droit `rules` des assets). Sans ce second droit, l'éditeur des règles n'est pas
@@ -609,18 +615,35 @@ function GitSourceModal({
   const kept = hiddenKeptConnection(source, connections.data ? forges : undefined)
   const keptText = useKeptConnectionText()
   const connSlug = forges.find((c) => c.id === connectionId)?.slug ?? (!connectionId && kept ? kept.slug : '')
-  const preview = { slug, label, type: 'git', connection: connSlug, parameters }
+  // Le manifeste montré porte la règle telle qu'elle sera écrite (critère du ticket).
+  const preview = {
+    slug,
+    label,
+    type: 'git',
+    connection: connSlug,
+    parameters,
+    ...(namingRule.template ? { contract_naming: namingRule } : {}),
+  }
 
   const collectAfter = useRef(false)
   const save = useMutation({
     mutationFn: () => {
-      const body: SourceInput = { slug, label, type: 'git', connection: connSlug, parameters }
+      const body: SourceInput = {
+        slug,
+        label,
+        type: 'git',
+        connection: connSlug,
+        parameters,
+        ...(namingRule.template ? { contract_naming: namingRule } : {}),
+      }
       return editMode
         ? api
             .updateSource(spaceId, branchId, source!.slug, {
               label,
               connection: connSlug,
               parameters,
+              // Toujours envoyée : un gabarit vidé retire la règle.
+              contract_naming: namingRule,
             })
             .then(async (saved) => {
               await tri.persist()
@@ -673,8 +696,40 @@ function GitSourceModal({
       }
     >
       <ErrorList messages={messages} />
+      <div className="tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'source'}
+          className={`tab${tab === 'source' ? ' active' : ''}`}
+          onClick={() => setTab('source')}
+        >
+          {t('sourceTabSettings')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'naming'}
+          className={`tab${tab === 'naming' ? ' active' : ''}`}
+          onClick={() => setTab('naming')}
+        >
+          {t('sourceTabNaming')}
+        </button>
+      </div>
       <div className="master-detail">
-        <div className="stack">
+        {tab === 'naming' ? (
+          <ContractNamingTab
+            spaceId={spaceId}
+            branchId={branchId}
+            slug={slug}
+            label={label}
+            draft={naming}
+            onChange={setNaming}
+          />
+        ) : null}
+        {/* Masqué plutôt que retiré : les champs gardent leur saisie (et les listes déjà
+            chargées) quand on passe d'un onglet à l'autre. */}
+        <div className="stack" style={tab === 'source' ? undefined : { display: 'none' }}>
           <div className="form-grid">
             <LabelSlugFields
               idPrefix="g"

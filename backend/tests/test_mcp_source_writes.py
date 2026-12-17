@@ -167,6 +167,26 @@ async def test_declarer_modifier_supprimer_une_source_git(app: FastAPI, space: A
     assert again["error"] == "source_not_found"
 
 
+async def test_regle_de_nommage_des_contrats_par_l_agent(app: FastAPI, space: ApiSpace) -> None:
+    """Ticket 02db8d37 : « l'outil d'écriture d'une source accepte la règle »."""
+    rule = {"template": "BOUTIQUE {titre}", "remove_words": ["Controller"]}
+    declared = await _ok(
+        app, AGENT, "declare_source", _branch(space, **GIT_SOURCE, contract_naming=rule)
+    )
+    assert declared["source"]["contract_naming"] == rule
+    update = _branch(
+        space, source="api", label="API", connection="github", parameters=GIT_SOURCE["parameters"]
+    )
+    # Omise : gardée.
+    kept = await _ok(app, AGENT, "update_source", update)
+    assert kept["source"]["contract_naming"] == rule
+    refused = await _refusal(
+        app, AGENT, "update_source", {**update, "contract_naming": {"template": "{titre"}}
+    )
+    assert refused["error"] == "contract_naming_template_invalid"
+    assert "{titre" in json.dumps(refused)
+
+
 async def _source_traces(app: FastAPI, space: ApiSpace) -> tuple[int, int]:
     """Index de collecte et surveillance de la source `api` : (lignes, flux)."""
     async with app.state.pool.acquire() as conn:

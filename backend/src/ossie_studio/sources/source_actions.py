@@ -68,6 +68,7 @@ from ossie_studio.sources.connection_use import (
     connection_table,
     source_target,
 )
+from ossie_studio.sources.contract_naming import template_problem
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.jobs import CollectJob, CollectJobs, JobKey
 from ossie_studio.sources.manifest import (
@@ -144,9 +145,11 @@ async def build_manifest(
     connection: str,
     parameters: dict[str, Any],
     triage: list[dict[str, Any]] | None = None,
+    contract_naming: dict[str, Any] | None = None,
 ) -> tuple[SourceManifest, dict[str, object] | None]:
     if not is_valid_source_slug(slug):
         raise SourceError("invalid_request", 400, fields=["slug_invalid"])
+    check_contract_naming(contract_naming)
     connection_info = await resolve_connection(conn, source_type, connection)
     try:
         manifest = manifest_from_mapping(
@@ -158,11 +161,22 @@ async def build_manifest(
                 "connection": connection_info["slug"],
                 "parameters": parameters,
                 "triage": triage or [],
+                **({"contract_naming": contract_naming} if contract_naming is not None else {}),
             }
         )
     except ManifestError as exc:
         raise SourceError("invalid_request", 400, fields=exc.fields) from None
     return manifest, connection_info
+
+
+def check_contract_naming(value: dict[str, Any] | None) -> None:
+    """Refuse un gabarit de nommage dont une variable est inconnue ou mal écrite, en la
+    nommant (ticket 02db8d37 : « refusée à l'enregistrement, message lisible »). La
+    validation du manifeste refuse aussi, mais sans dire quel morceau est en cause."""
+    template = value.get("template") if isinstance(value, dict) else None
+    problem = template_problem(template) if isinstance(template, str) else None
+    if problem is not None:
+        raise SourceError("contract_naming_template_invalid", 400, variable=problem)
 
 
 async def check_git_parsers(conn: asyncpg.Connection, manifest: SourceManifest) -> None:
@@ -218,6 +232,7 @@ async def prepare_manifest(
     connection: str,
     parameters: dict[str, Any],
     triage: list[dict[str, Any]] | None = None,
+    contract_naming: dict[str, Any] | None = None,
     user: User | None = None,
     existing: SourceManifest | None = None,
 ) -> tuple[SourceManifest, dict[str, object] | None]:
@@ -244,7 +259,7 @@ async def prepare_manifest(
             # son propriétaire n'a pas choisie.
             locked_target = source_target(kept)
     manifest, connection_info = await build_manifest(
-        conn, slug, label, source_type, connection, parameters, triage
+        conn, slug, label, source_type, connection, parameters, triage, contract_naming
     )
     # Avant la sonde de branche ci-dessous, qui interroge la forge avec ce jeton : un
     # refus placé après elle laisserait sonder les dépôts et les branches qu'il voit.
@@ -325,6 +340,8 @@ def entry_payload(entry: SourceEntry, connection: dict[str, object] | None) -> d
         # Nombre de règles de tri : la liste des sources les montre, comme les
         # répertoires exclus (elles se règlent dans la configuration de la source).
         "triage_count": len(manifest.triage),
+        # Règle de nommage des contrats (ticket 02db8d37) ; None : pas de règle.
+        "contract_naming": manifest.contract_naming,
     }
 
 

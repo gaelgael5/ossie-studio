@@ -198,6 +198,8 @@ ERROR_CODES: tuple[str, ...] = (
     "plugin_param_not_found",
     "parseur_unknown",
     "parseur_conflict",
+    # Gabarit de nommage des contrats : variable inconnue ou mal écrite (ticket 02db8d37).
+    "contract_naming_template_invalid",
     "parsing_profile_not_found",
     "parsing_profile_exists",
     "asset_origin_missing",

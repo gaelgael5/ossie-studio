@@ -479,7 +479,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="sources:declare",
         description=(
             "Change the label, connection or parameters of a source (its triage rules are "
-            "kept). Written to the user's draft."
+            "kept), or its contract naming rule (contract_naming; omitted: kept). Written to "
+            "the user's draft."
         ),
         person_only=True,
         idempotent=True,

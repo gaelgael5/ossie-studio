@@ -685,6 +685,31 @@ export interface SourceItem {
   /** Source Git : les parseurs en vigueur, profil de parsing résolu ; null : tous
    * (manifeste sans liste) ; vide : profil supprimé. */
   parsers?: string[] | null
+  /** Règle de nommage des contrats exposés (ticket 02db8d37) ; null : pas de règle. */
+  contract_naming?: ContractNaming | null
+}
+
+/** Règle de nommage des contrats d'une source : gabarit à variables et mots retirés. */
+export interface ContractNaming {
+  template: string
+  remove_words?: string[]
+}
+
+/** Aperçu de la règle sur les contrats déjà collectés de la source. */
+export interface ContractNamingPreview {
+  contracts: {
+    path: string
+    exposure_path: string
+    title: string
+    origin: 'code' | 'found'
+    name: string
+    key: string
+    /** Faux : la règle ne donne rien, la proposition d'avant est gardée. */
+    by_rule: boolean
+    /** Une autre ligne a la même clé : les deux fichiers iraient dans le même contrat. */
+    duplicate: boolean
+  }[]
+  duplicates: number
 }
 
 /** Un profil de parsing : des parseurs de code regroupés sous un nom (Gael, 08/12/2026). */
@@ -753,6 +778,8 @@ export interface SourceInput {
   type: string
   connection: string
   parameters: Record<string, unknown>
+  /** Absente à la modification : la règle en place est gardée ; gabarit vide : retirée. */
+  contract_naming?: ContractNaming
 }
 
 export interface CollectJobStatus {
@@ -7180,6 +7207,17 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  // Aperçu du nommage des contrats (ticket 02db8d37) : rien n'est écrit.
+  previewContractNaming: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    body: { label: string; contract_naming: ContractNaming },
+  ) =>
+    apiFetch<ContractNamingPreview>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/contract-naming/preview`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
   // Ce qui dépend d'une source, avant de la supprimer (ticket 298a55a5).
   sourceImpacts: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<SourceImpacts>(`/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/impacts`),

@@ -39,6 +39,8 @@ from ossie_studio.profiles.kind_guard import require_kind
 from ossie_studio.sources import source_actions as actions
 from ossie_studio.sources.collect import CollectionError, SourceCollector
 from ossie_studio.sources.connection_use import check_connection_use
+from ossie_studio.sources.contract_catalog import db_contract_catalog
+from ossie_studio.sources.contract_naming import duplicate_keys, propose, rule_from_mapping
 from ossie_studio.sources.curation_assets import source_classifications
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.explorer import DEFAULT_MODE
@@ -96,6 +98,8 @@ class SourceBody(BaseModel):
     type: str = ""
     connection: str = ""  # identifiant de la connexion (forge ou base)
     parameters: dict[str, Any] = {}
+    # Règle de nommage des contrats (ticket 02db8d37) : `template`, `remove_words`.
+    contract_naming: dict[str, Any] | None = None
 
 
 class SourceUpdateBody(BaseModel):
@@ -103,6 +107,16 @@ class SourceUpdateBody(BaseModel):
     label: str = ""
     connection: str = ""
     parameters: dict[str, Any] = {}
+    # Absente : la règle en place est gardée (un appel qui ne la connaît pas ne l'efface
+    # pas) ; un gabarit vide la retire.
+    contract_naming: dict[str, Any] | None = None
+
+
+class NamingPreviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Le libellé en cours de saisie, pour `{source}`.
+    label: str = ""
+    contract_naming: dict[str, Any] = {}
 
 
 def _workdir_http_error(exc: WorkdirError) -> ApiError:
@@ -253,6 +267,7 @@ async def declare_branch_source(
         source_type=body.type,
         connection=body.connection,
         parameters=body.parameters,
+        contract_naming=body.contract_naming,
         user=user,
     )
     space, username, token = await space_credentials(conn, crypto, space_id)
@@ -297,6 +312,9 @@ async def update_branch_source(
         parameters=body.parameters,
         # Les règles de tri se gèrent à part : une édition de source les préserve.
         triage=existing.triage,
+        contract_naming=(
+            existing.contract_naming if body.contract_naming is None else body.contract_naming
+        ),
         user=user,
         existing=existing,
     )
@@ -310,6 +328,55 @@ async def update_branch_source(
     except WorkdirError as exc:
         raise _workdir_http_error(exc) from None
     return actions.entry_payload(SourceEntry(manifest.slug, manifest, None), connection)
+
+
+@router.post("/{slug}/contract-naming/preview")
+async def preview_contract_naming(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: SourcesRead,
+    workdir: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: NamingPreviewBody,
+) -> dict[str, object]:
+    """Aperçu de l'onglet « Nommage des contrats » (ticket 02db8d37) : nom et clé que la
+    règle en cours de saisie donne aux contrats déjà collectés de la source, et les clés
+    en double. Rien n'est écrit : lecture, au droit de lire les sources. Le calcul est
+    celui de l'exposition (`contract_naming.propose`)."""
+    branch_slug = await _branch_slug(conn, space_id, branch_id)
+    actions.check_contract_naming(body.contract_naming)
+    rule = rule_from_mapping(body.contract_naming)
+    if not is_valid_source_slug(slug):
+        # Déclaration en cours, slug pas encore valable : rien de collecté sous ce nom.
+        return {"contracts": [], "duplicates": 0}
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    try:
+        found = await db_contract_catalog(
+            conn, workdir, space, branch_slug, username, token, only=slug
+        )
+    except WorkdirError as exc:
+        raise _workdir_http_error(exc) from None
+    label = body.label.strip() or None
+    proposals = [propose(rule, item.naming_input(label)) for item in found]
+    twice = duplicate_keys(proposals)
+    return {
+        "contracts": [
+            {
+                "path": item.contract.path,
+                "exposure_path": item.exposure_path,
+                "title": item.name,
+                "origin": "code" if item.code else "found",
+                "name": proposal.name,
+                "key": proposal.key,
+                "by_rule": proposal.by_rule,
+                "duplicate": proposal.key in twice,
+            }
+            for item, proposal in zip(found, proposals, strict=True)
+        ],
+        "duplicates": len(twice),
+    }
 
 
 @router.get("/{slug}/impacts")

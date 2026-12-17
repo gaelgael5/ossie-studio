@@ -50,6 +50,15 @@ _ABSENT = object()
 
 # --- Arguments --------------------------------------------------------------------------
 
+# Ticket 02db8d37 : « l'outil d'écriture d'une source accepte la règle ».
+_NAMING_HELP = (
+    "Optional naming rule of exposed contracts: {template, remove_words}. The template mixes "
+    "fixed text and variables {titre} (contract title or class name), {fichier} (collected "
+    "file name), {dossier:n} (n-th folder from the end of the origin path, 1 = the folder "
+    "holding the file), {source} (source label); remove_words are whole words dropped from "
+    "the variables, case ignored."
+)
+
 
 class DeclareSourceArgs(BranchArgs):
     slug: str = Field(description="Slug of the new source (lowercase, digits, single hyphens).")
@@ -60,12 +69,17 @@ class DeclareSourceArgs(BranchArgs):
         default_factory=dict,
         description="Type-specific parameters, as in the manifest (document type 'source').",
     )
+    contract_naming: dict[str, Any] | None = Field(default=None, description=_NAMING_HELP)
 
 
 class UpdateSourceArgs(SourceWriteArgs):
     label: str
     connection: str = ""
     parameters: dict[str, Any] = Field(default_factory=dict)
+    contract_naming: dict[str, Any] | None = Field(
+        default=None,
+        description=f"{_NAMING_HELP} Omitted: the rule is kept; an empty template removes it.",
+    )
 
 
 class CollectSourceArgs(SourceWriteArgs):
@@ -113,6 +127,7 @@ async def declare_source_primitive(
             source_type=args.type,
             connection=args.connection,
             parameters=args.parameters,
+            contract_naming=args.contract_naming,
             user=user,
         )
         # La règle de l'écran (décision de Gael, ticket e59f8a26) : une source déjà
@@ -167,6 +182,9 @@ async def update_source_primitive(ctx: PrimitiveContext, args: UpdateSourceArgs)
             parameters=args.parameters,
             # Les règles de tri se gèrent à part : une modification les préserve.
             triage=existing.triage,
+            contract_naming=(
+                existing.contract_naming if args.contract_naming is None else args.contract_naming
+            ),
             user=user,
             existing=existing,
         )

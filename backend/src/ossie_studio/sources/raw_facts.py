@@ -249,6 +249,7 @@ def _manifest_json(text: str | None) -> dict[str, Any]:
         "connection": manifest.connection,
         "parameters": manifest.parameters,
         "triage": list(manifest.triage),
+        "contract_naming": manifest.contract_naming,
     }
 
 
@@ -538,6 +539,9 @@ class IndexedSource:
             connection=facts["connection"],
             parameters=dict(facts["parameters"]),
             triage=list(facts["triage"]),
+            # `.get` : des faits indexés avant la règle de nommage (ticket 02db8d37) n'ont
+            # pas la clé ; la relecture du manifeste suivante la pose.
+            contract_naming=facts.get("contract_naming"),
         )
 
     def entry(self) -> SourceEntry:
