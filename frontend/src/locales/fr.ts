@@ -4411,6 +4411,8 @@ export const fr = {
     cartoModelLegendRemoveConfirm_other: 'Retirer {{items}} enlève leur pastille de {{count}} objets. Continuer ?',
     cartoModelPropertiesRefused: 'Le diagramme refuse la modification : {{message}}',
     cartoLegendMarks: 'Légende',
+    cartoToolboxToggle: 'Afficher ou masquer la boîte à outils',
+    cartoInspectorToggle: 'Afficher ou masquer les propriétés',
     cartoLegendToggle: 'Légende',
     cartoLegendShow: 'Montrer la légende de la vue',
     cartoLegendHide: 'Cacher la légende de la vue',

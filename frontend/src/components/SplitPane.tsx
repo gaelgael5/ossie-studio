@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, type MutableRefObject, type PointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../hooks'
 
@@ -60,6 +60,8 @@ type Props = {
    * (lu sur le bouton). Replié, il laisse une bande étroite qui le rouvre. */
   collapsible?: 'left' | 'right'
   collapseLabel?: string
+  /** Reçoit de quoi replier ou rouvrir le côté depuis l'écran (raccourci F4 du modèle). */
+  toggleRef?: MutableRefObject<(() => void) | null>
 }
 
 /** Largeur de la bande d'un côté replié. */
@@ -82,7 +84,7 @@ function writeCollapsed(key: string, value: boolean): void {
   }
 }
 
-export function SplitPane({ id, defaultRatio = 0.5, left, right, className, collapsible, collapseLabel = '' }: Props) {
+export function SplitPane({ id, defaultRatio = 0.5, left, right, className, collapsible, collapseLabel = '', toggleRef }: Props) {
   const { t } = useTranslation()
   const session = useSession()
   const key = storageKey(id, session.data?.user?.email)
@@ -95,6 +97,10 @@ export function SplitPane({ id, defaultRatio = 0.5, left, right, className, coll
     setCollapsedState(value)
     writeCollapsed(key, value)
   }
+  useEffect(() => {
+    if (!toggleRef) return
+    toggleRef.current = collapsible ? () => setCollapsed(!collapsed) : null
+  })
 
   // L'utilisateur peut arriver après le premier rendu (session chargée) : relire.
   useEffect(() => {

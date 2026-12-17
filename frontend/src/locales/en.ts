@@ -4402,6 +4402,8 @@ export const en = {
     cartoModelLegendRemoveConfirm_other: 'Removing {{items}} takes their dot off {{count}} objects. Continue?',
     cartoModelPropertiesRefused: 'The diagram refuses the change: {{message}}',
     cartoLegendMarks: 'Legend',
+    cartoToolboxToggle: 'Show or hide the toolbox',
+    cartoInspectorToggle: 'Show or hide the properties',
     cartoLegendToggle: 'Legend',
     cartoLegendShow: 'Show the legend of the view',
     cartoLegendHide: 'Hide the legend of the view',
