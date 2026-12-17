@@ -44,14 +44,17 @@ type CopyState = 'idle' | 'copied' | 'failed'
 /** `icon` : la forme compacte des actions d'un message du compagnon (deux carrés, puis
  * une coche) ; le libellé passe alors en infobulle et en nom accessible.
  * `button` : la forme d'un bouton (`btn btn-sm`), parmi d'autres boutons d'une même ligne
- * d'actions (liste des clichés, ticket f77ca91b) ; `label` remplace alors « copier ». */
+ * d'actions (liste des clichés, ticket f77ca91b) ; `label` remplace alors « copier ».
+ * `text` peut être une fonction qui va chercher le texte au clic (« Copier le schéma »,
+ * ticket ef6b04ca : le schéma autonome se calcule à la demande, pas à l'ouverture de la
+ * fiche) ; si elle échoue, le bouton dit que la copie a échoué. */
 export function CopyButton({
   text,
   icon = false,
   button = false,
   label: idle,
 }: {
-  text: string
+  text: string | (() => Promise<string>)
   icon?: boolean
   button?: boolean
   label?: string
@@ -65,6 +68,17 @@ export function CopyButton({
     return () => window.clearTimeout(timer)
   }, [state])
 
+  const copy = async () => {
+    let value: string
+    try {
+      value = typeof text === 'string' ? text : await text()
+    } catch {
+      setState('failed')
+      return
+    }
+    setState((await copyText(value)) ? 'copied' : 'failed')
+  }
+
   const label = state === 'copied' ? `✓ ${t('copied')}` : state === 'failed' ? t('copyFailed') : (idle ?? t('copy'))
   if (icon) {
     return (
@@ -73,7 +87,7 @@ export function CopyButton({
         className={`icon-action copy-button${state === 'copied' ? ' is-copied' : ''}${state === 'failed' ? ' is-failed' : ''}`}
         aria-label={label}
         title={label}
-        onClick={async () => setState((await copyText(text)) ? 'copied' : 'failed')}
+        onClick={copy}
       >
         {state === 'copied' ? <CheckIcon /> : <CopyIcon />}
       </button>
@@ -83,7 +97,7 @@ export function CopyButton({
     <button
       type="button"
       className={`${button ? 'btn btn-sm' : 'btn-link'} copy-button${state === 'copied' ? ' is-copied' : ''}${state === 'failed' ? ' is-failed' : ''}`}
-      onClick={async () => setState((await copyText(text)) ? 'copied' : 'failed')}
+      onClick={copy}
     >
       {/* Annoncé aux lecteurs d'écran quand le libellé change. */}
       <span aria-live="polite">{label}</span>

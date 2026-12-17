@@ -208,9 +208,14 @@ export function RawExclusive(props: ExclusiveProps) {
               {t('rawOpenInForge')}
             </a>
           ) : null}
-          {/* Le texte du fichier `.schema.yaml`, tel que l'onglet YAML le montre : à coller
-              dans un contrat (« Importer depuis un schéma ») plutôt que d'en faire un asset. */}
-          <CopyButton text={d.json} button label={t('rawCopySchema')} />
+          {/* Le schéma à coller dans un contrat (« Importer depuis un schéma ») plutôt que
+              d'en faire un asset : rendu autonome au clic (ticket ef6b04ca), les schémas
+              raw qu'il référence recopiés sous `$defs`. */}
+          <CopyButton
+            text={async () => (await api.getRawObjectStandalone(spaceId, branchId, slug, d.file)).text}
+            button
+            label={t('rawCopySchema')}
+          />
           <AssetButton />
         </div>
       </header>

@@ -7404,6 +7404,12 @@ export const api = {
     apiFetch<RawObjectDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/object?mode=${mode}&file=${encodeURIComponent(file)}`,
     ),
+  // « Copier le schéma » (ticket ef6b04ca) : le schéma rendu autonome, les schémas raw
+  // qu'il référence recopiés sous `$defs` ; demandé au clic seulement.
+  getRawObjectStandalone: (spaceId: string, branchId: string, slug: string, file: string) =>
+    apiFetch<{ file: string; text: string }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/object/standalone?file=${encodeURIComponent(file)}`,
+    ),
   getRawObjectChanges: (spaceId: string, branchId: string, slug: string, file: string) =>
     apiFetch<RawObjectChanges>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/object/changes?file=${encodeURIComponent(file)}`,

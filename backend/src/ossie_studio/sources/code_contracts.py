@@ -69,6 +69,7 @@ from ossie_studio.parsers.conventions import (
 from ossie_studio.sources.contract_links import route_key
 from ossie_studio.sources.jvm_modules import LANGUAGES as JVM_LANGUAGES
 from ossie_studio.sources.module_functions import is_functions_index
+from ossie_studio.sources.schema_bundle import unique_schema_name
 from ossie_studio.sources.schema_resolve import REF_SOURCE_KEY
 
 CODE_CONTRACT_SUFFIX = ".code.openapi.yaml"
@@ -221,13 +222,7 @@ class _Components:
             return self.names[key]
         data = _load(self.final.get(schema_file(key)))
         title = data.get("title") if isinstance(data, dict) else None
-        name = _COMPONENT_NAME.sub("_", str(title)).strip("_") if title else ""
-        if not name or name in self._taken:
-            name = _COMPONENT_NAME.sub("_", key).strip("_") or "schema"
-        base, n = name, 2
-        while name in self._taken:
-            name, n = f"{base}_{n}", n + 1
-        self._taken.add(name)
+        name = unique_schema_name(title, key, self._taken)
         self.names[key] = name
         self._pending.append(key)
         return name
