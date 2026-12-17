@@ -114,6 +114,9 @@ function setup(
     run?: { status: number; body: unknown }
     /** Les capacités de la personne ; par défaut, elle administre les secrets. */
     capabilities?: string[]
+    /** Administrateur de l'instance, seul à créer un secret sans propriétaire qu'il pourra
+     * choisir (faille H11) ; par défaut, oui. */
+    admin?: boolean
     /** Les secrets qu'elle peut choisir en plus de ceux de l'administrateur (ticket 8b109524). */
     choices?: Record<string, unknown>[]
   } = {},
@@ -128,7 +131,8 @@ function setup(
       calls.push({ method, path, body: init?.body })
       let body: unknown = {}
       let status = 200
-      if (path === '/api/session') body = { capabilities: options.capabilities ?? ['secrets:read', 'secrets:write'] }
+      if (path === '/api/session')
+        body = { capabilities: options.capabilities ?? ['secrets:read', 'secrets:write'], is_admin: options.admin ?? true }
       else if ((path === '/api/secrets' || path === '/api/me/secrets') && method === 'POST') {
         const sent = JSON.parse(String(init?.body))
         created.push({ slug: sent.slug, label: sent.label, category: sent.category, mine: path === '/api/me/secrets' })
@@ -428,9 +432,14 @@ describe('Imports — format « API REST » (ticket cca4fc61)', () => {
 // personne. Elle y choisit ses secrets et les secrets partagés ; « + » lui crée un secret à
 // elle, sans capacité.
 describe('Imports par API — les secrets de la personne (ticket 8b109524)', () => {
-  it('sans administrer les secrets : ses secrets et les secrets partagés au choix ; « + » crée un secret à elle', async () => {
+  // Le délégué des secrets (`secrets:write`) n'est pas l'administrateur de l'instance : il ne
+  // pourrait pas choisir un secret sans propriétaire, « + » lui crée donc le sien (faille H11).
+  it.each([[[] as string[]], [['secrets:read', 'secrets:write']]])(
+    'sans être administrateur (capacités %j) : ses secrets et les secrets partagés au choix ; « + » crée un secret à elle',
+    async (capabilities) => {
     const calls = setup({
-      capabilities: [],
+      capabilities,
+      admin: false,
       detail: { secret: '', secret_category: null },
       choices: [
         { slug: 'jeton-ana', label: 'Mon jeton', category: 'api_token', updated_at: '', mine: true, shared: false },
@@ -455,7 +464,8 @@ describe('Imports par API — les secrets de la personne (ticket 8b109524)', () 
     expect(calls.some((c) => c.method === 'POST' && c.path === '/api/secrets')).toBe(false)
     expect(await screen.findByRole('option', { name: 'Jeton régions (jeton-regions) — à moi' })).toBeInTheDocument()
     expect(document.body.textContent).not.toContain('tres-secret-123')
-  })
+    },
+  )
 })
 
 // Pagination des réponses (ticket 1d19915c) : le réglage se fait sous la requête, le curl

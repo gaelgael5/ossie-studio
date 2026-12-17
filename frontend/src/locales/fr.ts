@@ -461,6 +461,7 @@ export const fr = {
     secretTargetsHint:
       'Une par ligne : l’origine d’une adresse (https://api.example.com, avec le port s’il n’est pas celui par défaut) ou l’hôte et le port d’une base (db.example.com:5432). Partagé, le secret ne part que vers ces cibles, pour tout le monde, vous compris.',
     secretTargetsSave: 'Enregistrer les cibles',
+    secretTargetsAdminOnly: 'Seul un administrateur pose les cibles.',
     secretTargetsNone: 'Sans cible',
     secretTargetsNoneHint:
       'Ce secret partagé n’a aucune cible : personne ne peut l’envoyer nulle part. Ajoutez la cible de chaque usage.',

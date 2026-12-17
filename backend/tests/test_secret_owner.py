@@ -860,7 +860,8 @@ async def test_supprimer_la_personne_qui_a_cree_un_secret_partage_le_garde(
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
     """Un secret sans propriétaire n'appartient pas à celui qui l'a créé : il survit à
-    son départ, avec les objets qui le désignent."""
+    son départ, avec les objets qui le désignent. Le délégué des secrets le crée ; seul
+    l'administrateur de l'instance le choisit pour une connexion (faille H11)."""
     wire_fake_idp(app, fake_github_app())
     chef = await join("chef@example.org", ["secrets:read", "secrets:write", "connections:write"])
     created = await chef.post(
@@ -868,7 +869,8 @@ async def test_supprimer_la_personne_qui_a_cree_un_secret_partage_le_garde(
         json={"slug": "gh", "label": "Jeton", "category": "github", "value": GOOD_TOKEN},
     )
     assert created.status_code == 201, created.text
-    assert (await chef.post("/api/connections", json=_connection("gh"))).status_code == 201
+    assert (await chef.post("/api/connections", json=_connection("gh"))).status_code == 400
+    assert (await admin.post("/api/connections", json=_connection("gh"))).status_code == 201
     async with app.state.pool.acquire() as conn:
         await conn.execute("DELETE FROM users WHERE email = 'chef@example.org'")
     assert await db_fetchval(app, "SELECT secret_slug FROM connections") == "gh"

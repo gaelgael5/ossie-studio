@@ -460,6 +460,7 @@ export const en = {
     secretTargetsHint:
       'One per line: the origin of an address (https://api.example.com, with the port if it is not the default one) or the host and port of a database (db.example.com:5432). When shared, the secret is only sent to these targets, for everyone, you included.',
     secretTargetsSave: 'Save targets',
+    secretTargetsAdminOnly: 'Only an administrator sets the targets.',
     secretTargetsNone: 'No target',
     secretTargetsNoneHint:
       'This shared secret has no target: nobody can send it anywhere. Add the target of each use.',

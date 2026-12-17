@@ -139,7 +139,7 @@ function setup(
       calls.push({ method, path, body: init?.body })
       let body: unknown = {}
       let status = 200
-      if (path === '/api/session') body = { capabilities: ['secrets:read', 'secrets:write'] }
+      if (path === '/api/session') body = { capabilities: ['secrets:read', 'secrets:write'], is_admin: true }
       else if (path === '/api/me/secrets/choices?usage=person')
         body = {
           secrets: [

@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
 import type { SecretRow as SecretData } from '../apiClient'
 import { errorMessages } from '../errors'
-import { useGlobalCan } from '../hooks'
+import { useGlobalCan, useSession } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
@@ -119,13 +119,16 @@ function SecretTargets({
           </div>
         </>
       ) : (
-        <ul id={id}>
-          {saved.map((target) => (
-            <li key={target}>
-              <code>{target}</code>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul id={id}>
+            {saved.map((target) => (
+              <li key={target}>
+                <code>{target}</code>
+              </li>
+            ))}
+          </ul>
+          <span className="field-hint">{t('secretTargetsAdminOnly')}</span>
+        </>
       )}
     </div>
   )
@@ -151,6 +154,7 @@ function SecretRow({
   // « Mes secrets » est ouvert à tous (routes sans capacité) ; l'écran de l'application,
   // lui, écrit avec `secrets:write`.
   const canWrite = useGlobalCan()('secrets:write') || scope === 'mine'
+  const isAdmin = useSession().data?.is_admin === true
   const source = SOURCES[scope]
   const labels = pairLabels(t, secret.category)
   const [label, setLabel] = useState(secret.label)
@@ -232,10 +236,11 @@ function SecretRow({
             </label>
             {/* La liste vient du serveur (normalisée, complétée au partage) : un
                 changement remonte le composant avec elle. */}
+            {/* Seul l'administrateur de l'instance pose les cibles (faille H11). */}
             <SecretTargets
               key={(secret.allowed_targets ?? []).join('\n')}
               secret={secret}
-              canWrite={canWrite}
+              canWrite={isAdmin}
               invalidate={invalidate}
               onError={onError}
             />

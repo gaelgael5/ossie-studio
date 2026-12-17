@@ -4,10 +4,13 @@ Trois sortes de secrets :
 
 - le secret **d'une personne** (`owner_id`) : elle seule le voit, le choisit, le modifie
   et le supprime ;
-- le secret **sans propriétaire** : réservé à l'administrateur des secrets (capacités
-  `secrets:read` / `secrets:write`). C'est le cas de tous les secrets d'avant le ticket ;
-- le secret sans propriétaire **partagé** par l'administrateur (`shared`) : toute personne
-  connectée peut le choisir, jamais voir sa valeur ; l'administrateur seul le modifie.
+- le secret **sans propriétaire** : seul l'administrateur de l'instance le choisit (faille
+  H11). Les capacités `secrets:read` / `secrets:write` donnent la liste et la gestion du
+  coffre (créer, modifier, partager, supprimer), jamais le choix : sinon un profil délégué
+  enverrait le secret vers l'adresse qu'il saisit. C'est le cas de tous les secrets d'avant
+  le ticket ;
+- le secret sans propriétaire **partagé** (`shared`) : toute personne connectée peut le
+  choisir, jamais voir sa valeur, et seulement vers ses cibles (faille H4).
 
 Deux familles d'usages :
 
@@ -47,7 +50,7 @@ import structlog
 
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.models import Secret, User
-from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.profiles.service import is_admin, load_capabilities
 from ossie_studio.secretstore.service import (
     SecretNotFoundError,
     db_get_secret,
@@ -64,9 +67,9 @@ class SecretActor:
     """La personne au nom de qui un secret est choisi ou utilisé."""
 
     user_id: uuid.UUID
-    # Administrateur des secrets : voit et choisit les secrets sans propriétaire. Une des
-    # deux capacités suffit (elles sont indépendantes : qui crée un secret avec « + » doit
-    # pouvoir le choisir aussitôt, même sans `secrets:read`).
+    # Administrateur de l'instance (profil Administrateur, personnel ou d'équipe) : lui
+    # seul choisit un secret sans propriétaire non partagé (faille H11, décision de Gael du
+    # 17/12/2026). `secrets:read` et `secrets:write` n'y suffisent plus.
     admin: bool
     # Peut modifier et supprimer un secret sans propriétaire (`secrets:write`).
     admin_write: bool
@@ -76,8 +79,9 @@ async def secret_actor(conn: asyncpg.Connection, user: User) -> SecretActor:
     """Les droits de la personne sur les secrets, relus à chaque requête. Les capacités
     `secrets:*` sont globales : l'espace de la route n'y change rien."""
     held = await load_capabilities(conn, user)
-    write = "secrets:write" in held
-    return SecretActor(user.id, admin="secrets:read" in held or write, admin_write=write)
+    return SecretActor(
+        user.id, admin=await is_admin(conn, user), admin_write="secrets:write" in held
+    )
 
 
 def can_select(secret: Secret, actor: SecretActor, *, personal: bool) -> bool:

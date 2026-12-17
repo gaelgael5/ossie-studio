@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
-import { globalCapabilities } from '../spaceCapabilities'
 import type { ImportRestTest, ReferentielImportDetail } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -151,9 +150,10 @@ export function ApiSecretPanel({
   const queryClient = useQueryClient()
   const id = useId()
   const session = useSession()
-  // Qui administre les secrets crée, comme avant, un secret sans propriétaire ; les autres
-  // créent un secret à eux (« Mes secrets »).
-  const admin = globalCapabilities(session.data).includes('secrets:write')
+  // L'administrateur de l'instance crée un secret sans propriétaire : lui seul peut le
+  // choisir ensuite (faille H11). Les autres, délégués des secrets compris, créent un
+  // secret à eux (« Mes secrets »).
+  const admin = session.data?.is_admin === true
   const pair = useLabelSlug()
   const [kind, setKind] = useState('api_token')
   const [username, setUsername] = useState('')

@@ -173,6 +173,8 @@ describe('SecretsPage — cibles autorisées d’un secret partagé (faille H4)'
         const list = { ...LIST, secrets: [{ ...LIST.secrets[0], shared: true, allowed_targets: targets }] }
         return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(list)) })
       }),
+      undefined,
+      true,
     )
     const user = userEvent.setup()
     renderPage()
@@ -188,6 +190,21 @@ describe('SecretsPage — cibles autorisées d’un secret partagé (faille H4)'
     expect(screen.getByRole('textbox', { name: /Cibles autorisées/ })).toHaveValue(
       'https://forge.example.com\ndb.example.com:5432',
     )
+  })
+
+  it('un délégué des secrets, sans être administrateur, voit les cibles sans les changer (faille H11)', async () => {
+    stubSessionFetch('fetch', () => {
+      const list = {
+        ...LIST,
+        secrets: [{ ...LIST.secrets[0], shared: true, allowed_targets: ['https://forge.example.com'] }],
+      }
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(list)) })
+    })
+    renderPage()
+    expect(await screen.findByText('https://forge.example.com')).toBeInTheDocument()
+    expect(screen.getByText('Seul un administrateur pose les cibles.')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: /Cibles autorisées/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Enregistrer les cibles' })).not.toBeInTheDocument()
   })
 })
 

@@ -2,8 +2,9 @@
 
 - `/api/secrets` : les secrets **sans propriétaire**, gérés par l'administrateur des
   secrets (`secrets:read` / `secrets:write`), qui peut partager un secret avec tout le
-  monde (`PUT …/{slug}/shared`) et dit où un secret partagé peut partir (`PUT
-  …/{slug}/targets`, faille H4). Le secret d'une personne y répond comme un slug inconnu.
+  monde (`PUT …/{slug}/shared`). Seul l'administrateur de l'instance dit où un secret
+  partagé peut partir (`PUT …/{slug}/targets`, failles H4 et H11). Le secret d'une
+  personne y répond comme un slug inconnu.
 - `/api/me/secrets` : « Mes secrets », pour toute personne connectée, sans capacité. Elle
   crée, voit, modifie et supprime **ses** secrets ; celui d'un autre, ou de
   l'administrateur, y répond comme un slug inconnu.
@@ -28,7 +29,7 @@ import structlog
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from ossie_studio.api.common import CurrentUser, SecretsRead, SecretsWrite
+from ossie_studio.api.common import AdminUser, CurrentUser, SecretsRead, SecretsWrite
 from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.deps import ConnDep, get_crypto
@@ -422,11 +423,13 @@ async def set_shared(
 
 @router.put("/{slug}/targets")
 async def set_targets(
-    conn: ConnDep, user: SecretsWrite, slug: str, body: SecretTargetsBody
+    conn: ConnDep, user: AdminUser, slug: str, body: SecretTargetsBody
 ) -> dict[str, object]:
     """Pose les cibles autorisées d'un secret sans propriétaire (faille H4,
     `secretstore/targets.py`) : partagé, il ne part que vers elles, au choix comme à chaque
-    envoi, pour tout le monde. La liste remplace la précédente ; vide, le secret partagé ne
+    envoi, pour tout le monde. Réservé à l'administrateur de l'instance (faille H11) : avec
+    `secrets:write`, un profil délégué ajoutait son hôte, puis y envoyait le secret.
+    La liste remplace la précédente ; vide, le secret partagé ne
     part plus nulle part. Une saisie qui n'est ni une adresse http(s) ni `hôte:port` est
     refusée en la nommant, rien n'est écrit."""
     targets, refused = normalized_targets(body.targets)
