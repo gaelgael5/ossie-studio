@@ -279,9 +279,9 @@ describe('Diagramme d’un modèle — inspecteur (ticket 5468fbed)', () => {
     await pick('REL-ECRIT', 'connection')
     const user = userEvent.setup()
     await user.click(await within(inspector()).findByRole('button', { name: '+ Ajouter un contrat' }))
-    const choice = within(inspector()).getByRole('combobox', { name: 'Contrat' })
-    await waitFor(() => expect(within(choice).getAllByRole('option')).toHaveLength(2))
-    await user.selectOptions(choice, 'CTR-PUSH')
+    // La fenêtre de recherche des contrats (ticket fef44da4) : rendue au-dessus de la page.
+    const dialog = screen.getByRole('dialog', { name: 'Ajouter un contrat au flux' })
+    await user.click(await within(dialog).findByRole('option', { name: /CTR-PUSH/ }))
     expect(screen.getByText('modifié, non enregistré')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(puts).toHaveLength(1))

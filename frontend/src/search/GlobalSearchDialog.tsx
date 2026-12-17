@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
@@ -13,7 +13,6 @@ import {
   PAGES,
   SECTION_LABEL_KEYS,
   SERVER_SECTIONS,
-  highlight,
   isServerSection,
   matchPages,
   newTabLabel,
@@ -24,6 +23,7 @@ import {
   type Scope,
   type ServerSection,
 } from './globalSearch'
+import { Highlighted, KeyHint, KindIcon, SearchFieldIcon, SearchPanel, stepActive, useDelayed, type Kind } from './SearchPanel'
 
 type Can = (capability?: string | string[]) => boolean
 
@@ -59,15 +59,6 @@ interface Group {
   note?: string
 }
 
-function useDelayed(value: string, delay: number): string {
-  const [delayed, setDelayed] = useState(value)
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDelayed(value), delay)
-    return () => window.clearTimeout(timer)
-  }, [value, delay])
-  return delayed
-}
-
 /** Les pages de l'application que la personne peut ouvrir, avec le menu qui les contient. */
 function usePages(can: Can): PageEntry[] {
   const { t } = useTranslation()
@@ -100,8 +91,6 @@ function sameResult(a: GlobalSearchResult, b: GlobalSearchResult): boolean {
 
 // --- Les pictogrammes, par famille de document --------------------------------------------
 
-type Kind = 'obj' | 'mod' | 'proc' | 'ctr' | 'ref' | 'doc' | 'src' | 'tag' | 'page'
-
 const KIND_OF: Record<string, Kind> = {
   carto_objet: 'obj',
   carto_type: 'obj',
@@ -123,75 +112,6 @@ const KIND_OF: Record<string, Kind> = {
   tag: 'tag',
   classification: 'tag',
   certification: 'tag',
-}
-
-const KIND_PATHS: Record<Kind, ReactNode> = {
-  obj: (
-    <>
-      <rect x="3" y="5" width="18" height="14" rx="1.5" />
-      <path d="M3 9.5h18" />
-    </>
-  ),
-  mod: (
-    <>
-      <circle cx="6" cy="7" r="2.5" />
-      <circle cx="18" cy="7" r="2.5" />
-      <circle cx="12" cy="18" r="2.5" />
-      <path d="M8.5 7h7M7.3 9.2l3.5 6.6M16.7 9.2l-3.5 6.6" />
-    </>
-  ),
-  proc: <path d="M3 8.5h10V5l8 7-8 7v-3.5H3z" />,
-  ctr: (
-    <path d="M9 4C7 4 6.5 5 6.5 7v2.5C6.5 11 5.5 12 4 12c1.5 0 2.5 1 2.5 2.5V17c0 2 .5 3 2.5 3M15 4c2 0 2.5 1 2.5 3v2.5c0 1.5 1 2.5 2.5 2.5-1.5 0-2.5 1-2.5 2.5V17c0 2-.5 3-2.5 3" />
-  ),
-  ref: (
-    <>
-      <path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z" />
-      <path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19M9 8h6" />
-    </>
-  ),
-  doc: (
-    <>
-      <path d="M6 3h8l4 4v14H6z" />
-      <path d="M14 3v4h4M9 12h6M9 16h6" />
-    </>
-  ),
-  src: (
-    <>
-      <ellipse cx="12" cy="6" rx="7" ry="2.5" />
-      <path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5" />
-    </>
-  ),
-  tag: (
-    <>
-      <path d="M3 12V4h8l10 10-8 8z" />
-      <circle cx="7.5" cy="8.5" r="1.5" />
-    </>
-  ),
-  page: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="1.5" />
-      <path d="M3 8h18M7 12h6" />
-    </>
-  ),
-}
-
-function KindIcon({ kind, large }: { kind: Kind; large?: boolean }) {
-  return (
-    <span className={`gs-ic gs-k-${kind}${large ? ' gs-ic-large' : ''}`} aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        {KIND_PATHS[kind]}
-      </svg>
-    </span>
-  )
-}
-
-function Highlighted({ text, query }: { text: string; query: string }) {
-  return (
-    <>
-      {highlight(text, query).map((part, i) => (part.hit ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>))}
-    </>
-  )
 }
 
 /**
@@ -386,7 +306,7 @@ export function GlobalSearchDialog({
       e.preventDefault()
       if (rows.length === 0) return
       const step = e.key === 'ArrowDown' ? 1 : -1
-      setActive((a) => (Math.min(a, rows.length - 1) + step + rows.length) % rows.length)
+      setActive((a) => stepActive(a, step, rows.length))
     } else if (e.key === 'Enter') {
       e.preventDefault()
       open(current, e.ctrlKey || e.metaKey)
@@ -396,18 +316,6 @@ export function GlobalSearchDialog({
     } else if (e.key === 'Backspace' && query === '' && scope !== ALL) {
       e.preventDefault()
       setScope(ALL)
-    }
-  }
-
-  const onPanelKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      e.stopPropagation()
-      onClose(true)
-    } else if (e.key === 'Tab' && e.target !== input.current) {
-      // Le clavier reste dans la fenêtre : Tab revient au champ.
-      e.preventDefault()
-      input.current?.focus()
     }
   }
 
@@ -432,164 +340,144 @@ export function GlobalSearchDialog({
   const scopeChip = scope !== ALL ? chips.find((c) => c.scope === scope) : undefined
 
   return (
-    <div className="gs-backdrop" onMouseDown={() => onClose(true)}>
-      <div
-        className="gs-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('gsTitle')}
-        onMouseDown={(e) => e.stopPropagation()}
-        onKeyDown={onPanelKey}
-      >
-        <div className="gs-field">
-          <svg className="gs-field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-            <circle cx="10.5" cy="10.5" r="6.5" />
-            <path d="M15.5 15.5L21 21" />
-          </svg>
-          {scopeChip ? (
+    // `gs-global` : la recherche globale se reconnaît à elle-même (Ctrl+K la resélectionne),
+    // alors qu'un sélecteur qui reprend son apparence compte comme une autre fenêtre.
+    <SearchPanel label={t('gsTitle')} className="gs-global" input={input} onClose={onClose}>
+      <div className="gs-field">
+        <SearchFieldIcon />
+        {scopeChip ? (
+          <button
+            type="button"
+            className="gs-scope"
+            title={t('gsScopeRemove', { section: scopeChip.label })}
+            aria-label={t('gsScopeRemove', { section: scopeChip.label })}
+            onClick={() => {
+              setScope(ALL)
+              input.current?.focus()
+            }}
+          >
+            {scopeChip.label}
+            <span aria-hidden="true">{' ×'}</span>
+          </button>
+        ) : null}
+        <input
+          ref={input}
+          className="gs-input"
+          type="text"
+          role="combobox"
+          aria-expanded={rows.length > 0}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={current ? `${listId}-${current.id}` : undefined}
+          aria-label={t('gsTitle')}
+          placeholder={t('gsPlaceholder')}
+          title={t('searchSyntaxHint')}
+          value={query}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={onFieldKey}
+        />
+        {status ? <span className="gs-count" role="status">{status}</span> : null}
+        <kbd className="gs-kbd">{t('gsEsc')}</kbd>
+      </div>
+      <div className="gs-chips" role="group" aria-label={t('gsFilters')}>
+        {chips.map((chip) => {
+          const off = chip.count === 0 && chip.scope !== scope
+          return (
             <button
+              key={chip.scope}
               type="button"
-              className="gs-scope"
-              title={t('gsScopeRemove', { section: scopeChip.label })}
-              aria-label={t('gsScopeRemove', { section: scopeChip.label })}
+              className={`gs-chip${chip.scope === scope ? ' on' : ''}${off ? ' off' : ''}`}
+              aria-pressed={chip.scope === scope}
+              disabled={off}
+              tabIndex={-1}
               onClick={() => {
-                setScope(ALL)
+                setScope(chip.scope)
                 input.current?.focus()
               }}
             >
-              {scopeChip.label}
-              <span aria-hidden="true">{' ×'}</span>
+              {chip.label}
+              {chip.count !== undefined ? <span className="gs-chip-n">{chip.count}</span> : null}
             </button>
+          )
+        })}
+      </div>
+      <div className="gs-split">
+        <div className="gs-list" id={listId} role="listbox" aria-label={t('gsResults')}>
+          {!ready ? <p className="gs-note">{t('gsNoSpace')}</p> : null}
+          {delayed && searched.isError ? <p className="gs-note gs-error">{t('gsFailed')}</p> : null}
+          {!delayed && groups.length === 0 ? <p className="gs-note">{t('gsEmptyHint')}</p> : null}
+          {/* La syntaxe des opérateurs, montrée tant que rien n'est tapé : ensuite la place
+              va aux résultats, et l'info-bulle du champ la garde. */}
+          {!delayed ? <p className="gs-note">{t('searchSyntaxHint')}</p> : null}
+          {delayed && rows.length === 0 && (!ready || !searched.isFetching) && !searched.isError ? (
+            <p className="gs-note">{t('gsNothing', { query: delayed })}</p>
           ) : null}
-          <input
-            ref={input}
-            className="gs-input"
-            type="text"
-            role="combobox"
-            aria-expanded={rows.length > 0}
-            aria-controls={listId}
-            aria-autocomplete="list"
-            aria-activedescendant={current ? `${listId}-${current.id}` : undefined}
-            aria-label={t('gsTitle')}
-            placeholder={t('gsPlaceholder')}
-            title={t('searchSyntaxHint')}
-            value={query}
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={onFieldKey}
-          />
-          {status ? <span className="gs-count" role="status">{status}</span> : null}
-          <kbd className="gs-kbd">{t('gsEsc')}</kbd>
-        </div>
-        <div className="gs-chips" role="group" aria-label={t('gsFilters')}>
-          {chips.map((chip) => {
-            const off = chip.count === 0 && chip.scope !== scope
-            return (
-              <button
-                key={chip.scope}
-                type="button"
-                className={`gs-chip${chip.scope === scope ? ' on' : ''}${off ? ' off' : ''}`}
-                aria-pressed={chip.scope === scope}
-                disabled={off}
-                tabIndex={-1}
-                onClick={() => {
-                  setScope(chip.scope)
-                  input.current?.focus()
-                }}
-              >
-                {chip.label}
-                {chip.count !== undefined ? <span className="gs-chip-n">{chip.count}</span> : null}
-              </button>
-            )
-          })}
-        </div>
-        <div className="gs-split">
-          <div className="gs-list" id={listId} role="listbox" aria-label={t('gsResults')}>
-            {!ready ? <p className="gs-note">{t('gsNoSpace')}</p> : null}
-            {delayed && searched.isError ? <p className="gs-note gs-error">{t('gsFailed')}</p> : null}
-            {!delayed && groups.length === 0 ? <p className="gs-note">{t('gsEmptyHint')}</p> : null}
-            {/* La syntaxe des opérateurs, montrée tant que rien n'est tapé : ensuite la place
-                va aux résultats, et l'info-bulle du champ la garde. */}
-            {!delayed ? <p className="gs-note">{t('searchSyntaxHint')}</p> : null}
-            {delayed && rows.length === 0 && (!ready || !searched.isFetching) && !searched.isError ? (
-              <p className="gs-note">{t('gsNothing', { query: delayed })}</p>
-            ) : null}
-            {groups.map((group) => (
-              <div key={group.id} role="presentation">
-                <div className="gs-sec" role="presentation">
-                  {group.title}
-                  {group.count !== undefined ? <span>{group.count}</span> : null}
-                </div>
-                {group.rows.map((row) => {
-                  const on = current?.id === row.id
-                  const index = rows.indexOf(row)
-                  return (
-                    <div
-                      key={row.id}
-                      id={`${listId}-${row.id}`}
-                      role="option"
-                      aria-selected={on}
-                      className={row.kind === 'more' ? `gs-more${on ? ' on' : ''}` : `gs-row${on ? ' on' : ''}`}
-                      onMouseMove={() => (index !== active ? setActive(index) : undefined)}
-                      onClick={(e) => open(row, e.ctrlKey || e.metaKey)}
-                    >
-                      <RowContent row={row} query={delayed} typeLabel={typeLabel} />
-                    </div>
-                  )
-                })}
-                {group.note ? <p className="gs-note">{group.note}</p> : null}
+          {groups.map((group) => (
+            <div key={group.id} role="presentation">
+              <div className="gs-sec" role="presentation">
+                {group.title}
+                {group.count !== undefined ? <span>{group.count}</span> : null}
               </div>
-            ))}
-          </div>
-          <div className="gs-preview">
-            {current ? (
-              <Preview
-                row={current}
-                typeLabel={typeLabel}
-                sectionLabel={sectionLabel}
-                copied={copied}
-                blocked={targetOf(current).blocked}
-                onOpen={() => open(current, false)}
-                onCopy={(url) => void copy(url)}
-              />
-            ) : null}
-          </div>
+              {group.rows.map((row) => {
+                const on = current?.id === row.id
+                const index = rows.indexOf(row)
+                return (
+                  <div
+                    key={row.id}
+                    id={`${listId}-${row.id}`}
+                    role="option"
+                    aria-selected={on}
+                    className={row.kind === 'more' ? `gs-more${on ? ' on' : ''}` : `gs-row${on ? ' on' : ''}`}
+                    onMouseMove={() => (index !== active ? setActive(index) : undefined)}
+                    onClick={(e) => open(row, e.ctrlKey || e.metaKey)}
+                  >
+                    <RowContent row={row} query={delayed} typeLabel={typeLabel} />
+                  </div>
+                )
+              })}
+              {group.note ? <p className="gs-note">{group.note}</p> : null}
+            </div>
+          ))}
         </div>
-        <div className="gs-foot">
-          <span>
-            <kbd className="gs-kbd">{'↑'}</kbd>
-            <kbd className="gs-kbd">{'↓'}</kbd>
-            {t('gsKeyChoose')}
-          </span>
-          <span>
-            <kbd className="gs-kbd">{'↵'}</kbd>
-            {t('gsKeyOpen')}
-          </span>
-          <span>
-            <kbd className="gs-kbd">{newTabLabel(mac)}</kbd>
-            {t('gsKeyNewTab')}
-          </span>
-          <span>
-            <kbd className="gs-kbd">{'Tab'}</kbd>
-            {t('gsKeyFilter')}
-          </span>
-          {scope !== ALL ? (
-            <span>
-              <kbd className="gs-kbd">{'⌫'}</kbd>
-              {t('gsKeyRemoveFilter')}
-            </span>
-          ) : null}
-          <span>
-            <kbd className="gs-kbd">{t('gsEsc')}</kbd>
-            {t('gsKeyClose')}
-          </span>
-          {space ? (
-            <span className="gs-where">{t('gsWhere', { space: space.name, branch: branch?.label ?? '' })}</span>
+        <div className="gs-preview">
+          {current ? (
+            <Preview
+              row={current}
+              typeLabel={typeLabel}
+              sectionLabel={sectionLabel}
+              copied={copied}
+              blocked={targetOf(current).blocked}
+              onOpen={() => open(current, false)}
+              onCopy={(url) => void copy(url)}
+            />
           ) : null}
         </div>
       </div>
-    </div>
+      <div className="gs-foot">
+        <KeyHint keys={['↑', '↓']} label={t('gsKeyChoose')} />
+        <KeyHint keys={['↵']} label={t('gsKeyOpen')} />
+        <span>
+          <kbd className="gs-kbd">{newTabLabel(mac)}</kbd>
+          {t('gsKeyNewTab')}
+        </span>
+        <span>
+          <kbd className="gs-kbd">{'Tab'}</kbd>
+          {t('gsKeyFilter')}
+        </span>
+        {scope !== ALL ? (
+          <span>
+            <kbd className="gs-kbd">{'⌫'}</kbd>
+            {t('gsKeyRemoveFilter')}
+          </span>
+        ) : null}
+        <KeyHint keys={[t('gsEsc')]} label={t('gsKeyClose')} />
+        {space ? (
+          <span className="gs-where">{t('gsWhere', { space: space.name, branch: branch?.label ?? '' })}</span>
+        ) : null}
+      </div>
+    </SearchPanel>
   )
 }
 
