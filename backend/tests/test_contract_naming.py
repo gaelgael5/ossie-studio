@@ -45,6 +45,14 @@ def test_titre_sans_les_mots_retires() -> None:
     assert got == Proposal("LIVRES RECOMMANDES", "LIVRES-RECOMMANDES", by_rule=True)
 
 
+def test_titre_sans_extension_de_fichier() -> None:
+    """Gael, 17/12/2026 : le titre d'un contrat trouvé qui vaut son nom de fichier perd
+    `.yaml`, `.yml` ou `.json` sans qu'on ajoute « yaml » aux mots à retirer."""
+    assert _name("{titre}", title="Commandes_v1.0.yaml").name == "COMMANDES V1 0"
+    assert _name("{titre}", title="stocks.JSON").name == "STOCKS"
+    assert _name("{titre}", title="API Commandes").name == "API COMMANDES"
+
+
 def test_prefixe_et_dossier_compte_depuis_la_fin() -> None:
     got = _name(
         "BOUTIQUE {dossier:2} {titre}",

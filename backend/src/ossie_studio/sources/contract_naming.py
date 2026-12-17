@@ -295,7 +295,10 @@ def _folder_variable(item: NamingInput, rank: int) -> str:
 
 def _variable(item: NamingInput, token: str) -> str:
     if token == VAR_TITLE:
-        return item.title
+        # Le titre d'un contrat trouvé vaut souvent le nom de son fichier : son extension
+        # (`.yaml`, `.yml`, `.json`) est retirée (Gael, 17/12/2026 : oui, plutôt que d'ajouter
+        # « yaml » aux mots à retirer de chaque règle).
+        return _FILE_EXTENSION.sub("", item.title.strip())
     if token == VAR_FILE:
         return _file_variable(item)
     if token == VAR_SOURCE:
