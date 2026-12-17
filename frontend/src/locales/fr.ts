@@ -9877,7 +9877,7 @@ export const fr = {
       team_oidc_rename_refused: 'Cette équipe est désignée par l’annuaire (claim OIDC) : son nom ne peut pas changer, sinon ses membres perdraient leurs droits à leur prochaine connexion.',
       team_in_signup_config: 'Cette équipe est visée par {{count}} configuration(s) d’inscription : retirez-la d’abord (Réglages > Inscriptions), sinon l’inscription changerait de règle.',
       grant_needs_profiles_write: 'Donner des droits demande aussi le droit de gérer les profils : rattacher à une équipe qui porte un profil (ou un rattachement d’espace), ou attribuer le profil Administrateur.',
-      grant_exceeds_own_rights: 'Vous ne pouvez attribuer, à une personne, à une équipe, à une équipe rattachée à un espace, à une correspondance de rôle ou à une configuration d’inscription, qu’un profil dont vous avez vous-même toutes les capacités (sur cet espace pour un rattachement). Le profil Administrateur est réservé aux administrateurs.',
+      grant_exceeds_own_rights: 'Vous ne pouvez attribuer, à une personne, à une équipe, à une équipe rattachée à un espace, à une correspondance de rôle, à une configuration d’inscription ou comme profil attribué des inscriptions, qu’un profil dont vous avez vous-même toutes les capacités (sur cet espace pour un rattachement). Le profil Administrateur est réservé aux administrateurs.',
       profile_exceeds_own_rights: 'Vous ne pouvez ajouter à un profil que des capacités, ou des droits par type, que vous avez vous-même. Demandez à un administrateur d’ajouter les autres.',
       team_profile_admin_in_signup_config: 'Cette équipe est visée par {{count}} configuration(s) d’inscription : elle ne peut pas recevoir le profil Administrateur, une inscription ne fait jamais un administrateur.',
     },

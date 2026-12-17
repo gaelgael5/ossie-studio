@@ -9854,7 +9854,7 @@ export const en = {
       team_oidc_rename_refused: 'This team is designated by the directory (OIDC claim): its name cannot change, otherwise its members would lose their rights at their next sign-in.',
       team_in_signup_config: 'This team is targeted by {{count}} sign-up configuration(s): remove it from them first (Settings > Sign-ups), otherwise the sign-up rule would change.',
       grant_needs_profiles_write: 'Granting rights also requires the right to manage profiles: adding someone to a team that carries a profile (or a space attachment), or assigning the Administrator profile.',
-      grant_exceeds_own_rights: 'You can only assign, to a person, a team, a team attached to a space, a role mapping or a sign-up configuration, a profile whose capabilities you all hold yourself (on that space for an attachment). The Administrator profile is reserved to administrators.',
+      grant_exceeds_own_rights: 'You can only assign, to a person, a team, a team attached to a space, a role mapping, a sign-up configuration or as the assigned profile of sign-ups, a profile whose capabilities you all hold yourself (on that space for an attachment). The Administrator profile is reserved to administrators.',
       profile_exceeds_own_rights: 'You can only add to a profile capabilities, or per-type rights, that you hold yourself. Ask an administrator to add the others.',
       team_profile_admin_in_signup_config: 'This team is targeted by {{count}} sign-up configuration(s): it cannot receive the Administrator profile, a sign-up never makes an administrator.',
     },

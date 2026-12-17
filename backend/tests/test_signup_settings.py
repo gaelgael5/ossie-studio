@@ -9,6 +9,8 @@ from httpx import AsyncClient
 from ossie_studio.signup.settings import normalized_domains
 from tests.conftest import bootstrap_admin, create_plain_user, db_fetchval, login
 from tests.fake_listmonk import URL, FakeListmonk, configure
+from tests.test_grant_inclusion import _SIGNUP_MANAGER, _manager, _refused
+from tests.test_grant_inclusion import _profile as _given_profile
 
 
 @pytest.fixture
@@ -159,3 +161,53 @@ async def test_sans_adresse_de_l_application_rien_n_est_propose_puis_la_page_la_
     assert page.json()["offered"] == {"signup": True, "reset": True, "suspended": None}
     stored = await db_fetchval(app, "SELECT app_url FROM signup_settings")
     assert stored == "https://studio.exemple.fr"
+
+
+# --- Le « Profil attribué » ne dépasse pas les droits de qui le fixe -------------------------
+
+
+async def test_reglages_ne_font_pas_naitre_des_comptes_plus_puissants_qu_eux(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Attaque : un compte qui n'a que le droit de modifier les réglages choisit comme
+    « Profil attribué » un profil plus large que le sien (gestion des comptes, lecture des
+    secrets…), active l'inscription, puis s'inscrit sous une autre adresse : le compte créé
+    reçoit ce profil. Même règle que les configurations d'inscription (ticket fe7a46f9) :
+    un non-administrateur ne donne jamais plus que ce qu'il a, et rien n'est enregistré."""
+    wider = await _given_profile(app, ["users:write", "secrets:read"])
+    # Le réglage par genre étend : « créer » des assets à un profil de lecture.
+    extends = await _given_profile(app, ["users:read"], '{"asset": ["create"]}')
+    included = await _given_profile(app, ["users:read"])
+    await _manager(app, admin_client, _SIGNUP_MANAGER)
+    for profile in (wider, extends):
+        refused = await admin_client.put("/api/signup/settings", json={"profile_id": str(profile)})
+        _refused(refused, "grant_exceeds_own_rights")
+    assert await db_fetchval(app, "SELECT count(*) FROM signup_settings") == 0
+    accepted = await admin_client.put("/api/signup/settings", json={"profile_id": str(included)})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["profile_id"] == str(included)
+
+
+async def test_profil_attribue_par_l_administrateur_garde_tel_quel_n_empeche_pas_d_enregistrer(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Seul un profil nouveau ou changé compte, comme pour les configurations : celui
+    qu'un administrateur a fixé reste enregistrable tel quel (corriger une durée), mais le
+    quitter puis y revenir, c'est le fixer soi-même."""
+    wider = await _given_profile(app, ["users:write"])
+    included = await _given_profile(app, ["users:read"])
+    body = {"profile_id": str(wider), "link_minutes": 30}
+    by_admin = await admin_client.put("/api/signup/settings", json=body)
+    assert by_admin.status_code == 200, by_admin.text
+    await _manager(app, admin_client, _SIGNUP_MANAGER)
+    kept = await admin_client.put("/api/signup/settings", json={**body, "link_minutes": 45})
+    assert kept.status_code == 200, kept.text
+    other = await _given_profile(app, ["secrets:read"])
+    _refused(
+        await admin_client.put("/api/signup/settings", json={"profile_id": str(other)}),
+        "grant_exceeds_own_rights",
+    )
+    left = await admin_client.put("/api/signup/settings", json={"profile_id": str(included)})
+    assert left.status_code == 200, left.text
+    _refused(await admin_client.put("/api/signup/settings", json=body), "grant_exceeds_own_rights")
+    assert await db_fetchval(app, "SELECT profile_id::text FROM signup_settings") == str(included)
