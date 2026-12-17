@@ -1,4 +1,4 @@
-"""Connexions par personne (Gael, 08/12/2026 : « quand f.uliani se connecte il voit mes
+"""Connexions par personne (Gael, 08/12/2026 : « quand [un collègue] se connecte il voit mes
 secrets et mes connexions, et moi je vois sa connexion Snowflake »).
 
 Une connexion — forge (`connections`) ou base et org Salesforce (`db_connections`) — a un

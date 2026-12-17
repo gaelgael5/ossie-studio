@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { ConnectionOwner } from '../apiClient'
 import { useGlobalCan } from '../hooks'
 
-// Connexions par personne (Gael, 08/12/2026 : « quand f.uliani se connecte il voit mes
+// Connexions par personne (Gael, 08/12/2026 : « quand [un collègue] se connecte il voit mes
 // secrets et mes connexions »). Une connexion est à qui la crée ; il peut la partager avec
 // les personnes qui lisent les connexions. Ici : à qui elle est, et le partage.
 
