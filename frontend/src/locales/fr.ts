@@ -2641,6 +2641,7 @@ export const fr = {
     spaceRightsIntro:
       'Droits accordés par personne sur cet espace : l’administrer (accorder ou retirer ces droits) et le supprimer, avec les brouillons de tout le monde. Supprimer exige aussi de voir l’espace. Le créateur de l’espace les reçoit à la création ; l’administrateur général les a sur tous les espaces.',
     spaceRightsEmpty: 'Aucun droit accordé sur cet espace.',
+    spaceRightsLastAdmin: 'Dernier administrateur de l’espace : nommez-en un autre avant de le retirer.',
     spaceRightsColPerson: 'Personne',
     spaceRightsColRights: 'Droits',
     spaceRightsEmail: 'Adresse de la personne',
@@ -9900,6 +9901,8 @@ export const fr = {
       user_not_found: 'Utilisateur introuvable.',
       admin_lockout:
         'Impossible : ce serait retirer le profil Administrateur au dernier administrateur actif.',
+      space_last_admin:
+        'Impossible : c’est le dernier administrateur de l’espace. Nommez-en un autre d’abord.',
       profile_in_signup_config: 'Ce profil est appliqué par {{count}} configuration(s) d’inscription : changez-les d’abord (Réglages > Inscriptions).',
       profile_in_mapping:
         'Profil visé par {{count}} correspondance(s) OIDC : retirez-les d’abord.',

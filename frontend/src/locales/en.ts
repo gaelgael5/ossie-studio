@@ -2636,6 +2636,7 @@ export const en = {
     spaceRightsIntro:
       'Rights granted per person on this space: administering it (granting or removing these rights) and deleting it, along with everyone’s drafts. Deleting also requires seeing the space. The creator of the space receives them on creation; the global administrator holds them on every space.',
     spaceRightsEmpty: 'No right granted on this space.',
+    spaceRightsLastAdmin: 'Last administrator of the space: name another one before removing them.',
     spaceRightsColPerson: 'Person',
     spaceRightsColRights: 'Rights',
     spaceRightsEmail: 'Email of the person',
@@ -9876,6 +9877,8 @@ export const en = {
       user_not_found: 'User not found.',
       admin_lockout:
         'Not possible: this would remove the Administrator profile from the last active administrator.',
+      space_last_admin:
+        'Not possible: this is the last administrator of the space. Name another one first.',
       profile_in_signup_config: 'This profile is applied by {{count}} sign-up configuration(s): change them first (Settings > Sign-ups).',
       profile_in_mapping:
         'Profile targeted by {{count}} OIDC mapping(s): remove them first.',

@@ -23,6 +23,7 @@ from ossie_studio.authz.catalog import SPACE_PERSONAL_RIGHTS
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.spaces.user_rights import (
+    LastSpaceAdminError,
     db_find_user_by_email,
     db_grant_space_right,
     db_list_space_user_rights,
@@ -95,7 +96,12 @@ async def revoke_space_right(
         raise ApiError("not_found", status_code=404)
     email = str(await conn.fetchval("SELECT email FROM users WHERE id = $1", user_id) or "")
     object_id, label, detail = await _audit_target(conn, space_id, user_id, email, right)
-    async with audited(conn, user, DELETED, AUDIT_TYPE, object_id, label, detail):
-        if not await db_revoke_space_right(conn, space_id, user_id, right):
-            raise ApiError("not_found", status_code=404)
+    try:
+        async with audited(conn, user, DELETED, AUDIT_TYPE, object_id, label, detail):
+            if not await db_revoke_space_right(conn, space_id, user_id, right):
+                raise ApiError("not_found", status_code=404)
+    except LastSpaceAdminError:
+        # Un espace garde toujours un administrateur nommé (ticket 3e06da82) : refus sans
+        # écriture ni ligne d'audit, la transaction d'`audited` est annulée.
+        raise ApiError("space_last_admin", status_code=409) from None
     log.info("space_right_revoked", space_id=str(space_id), right=right)

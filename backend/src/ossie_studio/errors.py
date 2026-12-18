@@ -133,6 +133,7 @@ ERROR_CODES: tuple[str, ...] = (
     "profile_default_protected",
     "user_not_found",
     "admin_lockout",
+    "space_last_admin",
     "profile_in_mapping",
     "profile_in_signup_config",
     "mapping_duplicate",
