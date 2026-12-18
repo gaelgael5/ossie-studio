@@ -15,6 +15,7 @@ import yaml
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.api.contrats_associate import compared_text
 from ossie_studio.api.contrats_public import _shown
 from ossie_studio.cartographie.object_links import read_links_file
 from ossie_studio.contrats import associate as associate_module
@@ -585,3 +586,15 @@ async def test_plan_avertit_d_une_regle_de_nommage_qui_calcule_un_absorbe(
     assert [(n["source"], n["path"], n["key"]) for n in plan.json()["naming"]] == [
         ("boutique", _SECOND, "PANIERS")
     ]
+
+
+def test_la_difference_montre_le_json_en_yaml() -> None:
+    """Un fichier JSON se compare en YAML, ordre des clés gardé (Gael, 18/12/2026) ; un
+    YAML, ou un JSON illisible, reste tel quel."""
+    json_text = '{"openapi": "3.0.0", "info": {"title": "Librairie", "version": "1"}}'
+    assert compared_text("raw/librairie/api.json", json_text) == (
+        "openapi: 3.0.0\ninfo:\n  title: Librairie\n  version: '1'\n"
+    )
+    assert compared_text("contrats/ventes.v1.yaml", "a: 1\n") == "a: 1\n"
+    assert compared_text("raw/librairie/api.json", "{pas du json") == "{pas du json"
+    assert compared_text("", None) is None

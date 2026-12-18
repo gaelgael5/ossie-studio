@@ -9,7 +9,7 @@ flux comprises) ; le plan n'est montré qu'à qui peut associer."""
 from __future__ import annotations
 
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query
@@ -34,6 +34,7 @@ from ossie_studio.contrats.format import (
     ContractError,
     contract_path,
     document_content_path,
+    json_text_as_yaml,
     read_content,
     version_content_path,
 )
@@ -234,8 +235,24 @@ async def association_difference(
     texts: list[str | None] = []
     for rel, data in found:
         loaded = await _raw_bytes(conn, space_id, raw, rel, data) if rel else None
-        texts.append(loaded.decode("utf-8", errors="replace") if loaded is not None else None)
-    return {"path": found[1][0] or found[0][0], "current": texts[0], "incoming": texts[1]}
+        text = loaded.decode("utf-8", errors="replace") if loaded is not None else None
+        texts.append(compared_text(rel, text))
+    path = found[1][0] or found[0][0]
+    if any(rel.lower().endswith(".json") for rel, _ in found):
+        path = str(PurePosixPath(path).with_suffix(".yaml"))
+    return {"path": path, "current": texts[0], "incoming": texts[1]}
+
+
+def compared_text(rel: str, text: str | None) -> str | None:
+    """Le contenu tel que la différence le montre (Gael, 18/12/2026 : « si les fichiers sont
+    en json tu les mets en yaml ») : un fichier JSON en YAML, par la conversion du dépôt
+    (`converted_deposit`), pour que les deux côtés se comparent ligne à ligne — un contrat
+    déposé en JSON est rangé en YAML, sa copie dans raw est restée en JSON. Un JSON illisible
+    reste tel quel : la différence montre alors ce qui est dans le fichier."""
+    if text is None or not rel.lower().endswith(".json"):
+        return text
+    converted = json_text_as_yaml(text)
+    return converted if converted is not None else text
 
 
 def _located(
