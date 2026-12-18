@@ -5044,6 +5044,9 @@ export interface GlobalSearchResult {
   url: string | null
   match: 'name' | 'identity' | 'content'
   viewable?: boolean
+  /** Le propriétaire d'un contrat ou d'une source : sa référence « type/CLÉ » ; son nom et le
+   * titre de son type pour qui lit la cartographie. */
+  owner?: { ref: string; name?: string; type_title?: string }
 }
 
 export interface GlobalSearchSection {

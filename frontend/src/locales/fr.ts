@@ -4770,6 +4770,8 @@ export const fr = {
     gsTruncated: 'Les {{shown}} premiers résultats sur {{total}} : précisez la recherche.',
     gsScopeRemove: 'Retirer le filtre {{section}}',
     gsOpen: 'Ouvrir',
+    gsOpenNewTab: 'Nouvel onglet',
+    gsOwner: 'Propriétaire : {{owner}}',
     gsCopyLink: 'Copier le lien',
     gsCopied: 'Lien copié',
     gsMatchIdentity: 'Trouvé par sa clé.',

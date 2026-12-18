@@ -245,9 +245,48 @@ describe('recherche globale : résultats', () => {
     await user.type(field(), 'stock')
     await waitFor(() => expect(screen.getByText("Vous pouvez voir qu'il existe, mais pas ouvrir sa fiche.")).toBeInTheDocument())
     expect(screen.getByRole('button', { name: /^Ouvrir/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^Nouvel onglet/ })).toBeDisabled()
     await user.keyboard('{Enter}')
     expect(where()).toBe('/accueil')
     expect(dialog()).toBeInTheDocument()
+  })
+
+  it('un contrat nomme son propriétaire, sur la ligne et dans l’aperçu', async () => {
+    const owned = { ...CONTRAT, owner: { ref: 'application/APP-CAISSE', name: 'Caisse', type_title: 'Application' } }
+    const bare = { ...CONTRAT, name: 'Retours', url: '/contrats/retours', owner: { ref: 'application/APP-STOCK' } }
+    const { user } = setup({
+      answer: (p) => ({
+        query: p.get('q') ?? '',
+        total: 2,
+        best: null,
+        sections: [{ key: 'contrats', total: 2, results: [owned, bare] }],
+      }),
+    })
+    await openSearch(user)
+    await user.type(field(), 'comm')
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(2))
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Commandes en ligneContrat · Propriétaire : Caisse',
+      'RetoursContrat · Propriétaire : application/APP-STOCK',
+    ])
+    expect(screen.getByText('Propriétaire : Application — Caisse')).toBeInTheDocument()
+    // Sans le droit de lire la cartographie, la référence seule.
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByText('Propriétaire : application/APP-STOCK', { selector: '.gs-pv-owner' })).toBeInTheDocument()
+  })
+
+  it('« Nouvel onglet » de l’aperçu ouvre l’élément dans un autre onglet', async () => {
+    const { user } = setup({ answer: (p) => (p.get('q') === 'comm' ? ALL_COMM : empty(p.get('q') ?? '')) })
+    const opened = vi.fn()
+    vi.stubGlobal('open', opened)
+    await openSearch(user)
+    await user.type(field(), 'comm')
+    await waitFor(() => expect(screen.getByText('Meilleur résultat')).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: /^Nouvel onglet/ }))
+    expect(opened).toHaveBeenCalledTimes(1)
+    expect(String(opened.mock.calls[0][0])).toContain('/cartographie/objets/COMMANDE')
+    expect(opened.mock.calls[0][1]).toBe('_blank')
+    expect(where()).toBe('/accueil')
   })
 })
 

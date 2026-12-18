@@ -1051,6 +1051,9 @@ def _sources_list(provider: _Provider, query: ListQuery) -> list[Item]:
                 "connection": manifest.connection,
                 "parameters": manifest.parameters,
             }
+            # Le propriétaire « type/CLÉ » : la recherche globale le nomme sur le résultat.
+            if manifest.owner:
+                summary["owner"] = manifest.owner
             name, text = manifest.label or entry.slug, f"{manifest.type} {manifest.connection}"
         path = f"{directory}/{MANIFEST_FILENAME}"
         out.append(

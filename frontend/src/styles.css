@@ -11399,9 +11399,16 @@ a.theme-row-label:hover {
   overflow-wrap: anywhere;
   margin-bottom: 10px;
 }
+.gs-pv-owner {
+  font-size: 0.84rem;
+  margin-bottom: 6px;
+}
 .gs-pv-note {
   font-size: 0.84rem;
   margin: 6px 0 0;
+}
+.gs-pv-actions {
+  flex-wrap: wrap;
 }
 .gs-pv-actions {
   display: flex;

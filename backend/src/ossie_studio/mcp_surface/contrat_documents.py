@@ -907,6 +907,9 @@ def _contrats(provider: _Contrats, query: ListQuery) -> list[Item]:
             "documents": [d.key for d in contract.documents],
             "schemas": [s.key for s in contract.schemas],
         }
+        # Le propriétaire « type/CLÉ » : la recherche globale le nomme sur le résultat.
+        if contract.owner:
+            summary["owner"] = contract.owner
         written = [provider.written_text(contract, d.key) for d in contract.documents if d.written]
         described = _latest_files_text(provider, contract)
         text = " ".join(

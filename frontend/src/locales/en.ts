@@ -4758,6 +4758,8 @@ export const en = {
     gsTruncated: 'First {{shown}} results out of {{total}}: refine the search.',
     gsScopeRemove: 'Remove the {{section}} filter',
     gsOpen: 'Open',
+    gsOpenNewTab: 'New tab',
+    gsOwner: 'Owner: {{owner}}',
     gsCopyLink: 'Copy link',
     gsCopied: 'Link copied',
     gsMatchIdentity: 'Found by its key.',
