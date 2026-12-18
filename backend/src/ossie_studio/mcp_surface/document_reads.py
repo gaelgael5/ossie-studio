@@ -41,11 +41,12 @@ from typing import Any
 
 from pydantic import Field
 
+from ossie_studio.app_settings.service import document_max_bytes
 from ossie_studio.authz.catalog import SPACE_SCOPED
 from ossie_studio.doc_index import search
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface import internal_referentiels as internal
-from ossie_studio.mcp_surface import raw_documents
+from ossie_studio.mcp_surface import raw_documents, source_files
 from ossie_studio.mcp_surface.branch import BranchArgs, BranchView, open_branch
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.document_type_base import (
@@ -86,6 +87,22 @@ class ReadDocumentArgs(BranchArgs):
             "for a "
             "document type whose path is fixed (all document types today)."
         ),
+    )
+    # Plage de lignes (ticket 4a4d7d86) : un fichier du code d'une source se lit par
+    # morceaux quand il dépasse la taille d'une réponse. Arguments de read_document plutôt
+    # qu'une primitive de plus (Gael : ne pas « exploser la liste des API »).
+    line_start: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Only for document_type 'fichier_source': first line to read (from 1, as "
+            "x-ossie-source.line). Refused for the other document types."
+        ),
+    )
+    line_end: int | None = Field(
+        default=None,
+        ge=1,
+        description=("Only for document_type 'fichier_source': last line to read (included)."),
     )
 
 
@@ -209,7 +226,18 @@ async def read_document(ctx: PrimitiveContext, args: ReadDocumentArgs) -> dict[s
     # Référentiel à usage interne : introuvable pour un agent (ticket a1a25b99).
     guard = internal.guarded(doc_type.name) and not internal.agents_may_see_internal(ctx.caller)
     await require_read(ctx, args.space_id, doc_type, "read_document")
+    lines = source_files.LineRange(args.line_start, args.line_end)
+    if not doc_type.reads_source_code and (lines.start is not None or lines.end is not None):
+        raise PrimitiveError(
+            "lines_not_supported",
+            document_type=doc_type.name,
+            message="line_start / line_end ne servent qu'au type de document fichier_source.",
+        )
     bv = await open_branch(ctx, args)
+    if doc_type.reads_source_code:
+        return await source_files.read_source_file(
+            ctx, bv, args.identity, lines, await document_max_bytes(ctx.conn, ctx.state.settings)
+        )
     identity = dict(args.identity)
     names = [f.name for f in doc_type.identity]
     partial = identity and all(n in names for n in identity) and len(identity) < len(names)
@@ -458,6 +486,29 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
             "has_more": args.offset + len(page) < len(matching),
             "documents": [_listed(doc_type, bv, root, item) for item in page],
             **tally,
+        }
+
+    if doc_type.reads_source_code:
+        # Les fichiers du clone d'une source (ticket 4a4d7d86) : ni index ni dépôt.
+        code_items, code_facts = await source_files.list_source_files(ctx, bv, query)
+        matching = [i for i in code_items if _matches(i, args.identity, needle)]
+        page = matching[args.offset : args.offset + args.limit]
+        return {
+            "view": bv.view,
+            "document_type": doc_type.name,
+            "total": len(matching),
+            "has_more": args.offset + len(page) < len(matching),
+            "documents": [
+                {
+                    "document_type": doc_type.name,
+                    "identity": i.identity,
+                    "name": i.name,
+                    "path": i.path,
+                    **i.summary,
+                }
+                for i in page
+            ],
+            **code_facts,
         }
 
     if doc_type.index_lister is not None:

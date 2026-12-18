@@ -81,6 +81,7 @@ def test_le_registre_declare_les_genres_du_tableau() -> None:
         "theme_document",
         "schema_raw",
         "extension_raw",
+        "fichier_source",
         "point_entree",
         "vue_module",
         "schema_asset",
