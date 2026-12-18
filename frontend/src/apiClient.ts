@@ -5310,6 +5310,9 @@ export interface ContratVersionItem {
   note?: string
   updated_at?: string
   available: boolean
+  /** Reconstruite depuis le code (ticket 17e78b64) : la fiche propose de générer la
+   *  description par le compagnon. Absent d'une réponse plus ancienne. */
+  from_code?: boolean
   problems: ContratProblem[]
 }
 

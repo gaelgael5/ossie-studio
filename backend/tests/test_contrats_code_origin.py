@@ -235,3 +235,20 @@ async def test_comparaison_donne_la_methode_dans_le_code(space: ApiSpace) -> Non
     assert code["CTR-LIVRES"]["source"] == "librairie"
     # La copie sans source : la méthode, sans lien.
     assert (code["CTR-AUTRE"]["source"], code["CTR-AUTRE"]["forge_url"]) == ("", None)
+
+
+async def test_fiche_marque_les_versions_reconstruites(space: ApiSpace) -> None:
+    """Ticket 17e78b64 : la fiche dit quelles versions viennent du code (bouton « Générer »
+    de la description) — exposée depuis raw, copie déposée ; un OpenAPI ordinaire, non."""
+
+    async def from_code(key: str) -> list[bool]:
+        shown = (await space.client.get(f"{space.base}/contrats/{key}")).json()
+        return [v["from_code"] for v in shown["versions"]]
+
+    await _expose(space, "CTR-LIVRES")
+    assert await from_code("CTR-LIVRES") == [True]
+    await _deposit(space, "CTR-COPIE", dump_schema(_document()))
+    assert await from_code("CTR-COPIE") == [True]
+    plain = "openapi: 3.1.0\ninfo: {title: API, version: '1'}\npaths: {}\n"
+    await _deposit(space, "CTR-SIMPLE", plain)
+    assert await from_code("CTR-SIMPLE") == [False]

@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import type { ContratDetail } from '../apiClient'
 import { type WriteRequest, useCompanion } from './CompanionProvider'
 
 // Demande de confirmation d'une écriture du compagnon (ticket 33ce53bb ; Gael : « pour
@@ -18,9 +19,25 @@ function display(value: unknown): string {
   return text.length > 160 ? `${text.slice(0, 160)}…` : text
 }
 
+/** L'écriture remplace-t-elle la description déjà renseignée d'un contrat (ticket
+ *  17e78b64 : « la confirmation signale le remplacement ») ? Lue dans les fiches de contrat
+ *  déjà chargées par l'écran : le volet ne relit rien pour une carte de confirmation, et
+ *  une fiche jamais ouverte n'a pas été vue par la personne. */
+export function replacesContractDescription(request: WriteRequest, queryClient: QueryClient): boolean {
+  const args = request.arguments
+  if (request.server || request.tool !== 'patch_document' || args.document_type !== 'contrat') return false
+  const operations = Array.isArray(args.operations) ? (args.operations as { path?: unknown }[]) : []
+  if (!operations.some((op) => op?.path === '$.description')) return false
+  const key = (args.identity as { key?: unknown } | undefined)?.key
+  return queryClient
+    .getQueriesData<ContratDetail>({ queryKey: ['contrat'] })
+    .some(([, data]) => data?.key === key && Boolean(data?.description?.trim()))
+}
+
 export function WriteConfirmation({ request }: { request: WriteRequest }) {
   const { t } = useTranslation()
   const companion = useCompanion()
+  const queryClient = useQueryClient()
   const [answered, setAnswered] = useState<boolean | null>(null)
   const decide = useMutation({
     mutationFn: (accepted: boolean) => companion!.decide(request.id, accepted),
@@ -56,6 +73,11 @@ export function WriteConfirmation({ request }: { request: WriteRequest }) {
             </div>
           ))}
         </dl>
+      ) : null}
+      {replacesContractDescription(request, queryClient) ? (
+        <p className="small">
+          <span className="badge badge-warn">{t('companionConfirmReplacesDescription')}</span>
+        </p>
       ) : null}
       <p className="muted small">{t(request.server ? 'companionConfirmExternalNote' : 'companionConfirmDraft')}</p>
       <ErrorList messages={decide.error ? errorMessages(t, decide.error) : []} />

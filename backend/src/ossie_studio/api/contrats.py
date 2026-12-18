@@ -32,7 +32,7 @@ from ossie_studio.api.common import ContratsRead, ContratsWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import read_cartographie
-from ossie_studio.contrats.code_origin import CodeOrigin, read_code_origin
+from ossie_studio.contrats.code_origin import CodeOrigin, read_code_origin, version_from_code
 from ossie_studio.contrats.compare import (
     MAX_COMPARED,
     STATUS_NO_VERSION,
@@ -376,6 +376,9 @@ def _version_payload(
         "note": version.note,
         "updated_at": version.updated_at,
         "available": version_content_path(root, raw, contract, version) is not None,
+        # Reconstruite depuis le code (ticket 17e78b64) : la fiche propose de générer la
+        # description du contrat par le compagnon.
+        "from_code": version_from_code(root, raw, contract, version),
         "problems": own,
     }
 
