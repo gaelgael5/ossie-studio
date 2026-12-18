@@ -29,6 +29,7 @@ export const fr = {
     pgShowYaml: 'YAML',
     pgShowSheet: 'Fiche',
     pgOpenSheet: 'Ouvrir la fiche',
+    markdownConvertHtml: 'Convertir le HTML en Markdown',
     openInNewTab: '{{label}} dans un nouvel onglet',
     pgMarkReferentiel: 'référentiel',
     pgSheet: 'Fiche de {{name}}',
