@@ -16,6 +16,7 @@ import { useInvalidateContrats } from './ContratDocumentView'
 import { ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
 import { DomainLinksSection } from './DomainLinksSection'
 import { CompareContractsDialog } from './CompareContractsDialog'
+import { DuplicatesPanel } from './DuplicatesPanel'
 import { matchesBooleanQuery, parseBooleanQuery } from '../search/booleanQuery'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 
@@ -199,6 +200,13 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
   // contrats paraissent (page d'un domaine, liste filtrée) et avec le droit de les écrire.
   const [stored, setSelected] = useContratsSelection(spaceId)
   const [comparing, setComparing] = useState(false)
+  // « Rechercher les doublons » (Gael, 18/12/2026) : les lignes proposées à la place des contrats.
+  const [duplicates, setDuplicates] = useState(false)
+  const duplicatesButton = editable ? (
+    <button type="button" className="btn" aria-pressed={duplicates} onClick={() => setDuplicates(!duplicates)}>
+      {t('contratDuplicatesButton')}
+    </button>
+  ) : null
   const byKey = new Map(contracts.map((c) => [c.key, c]))
   // Un contrat coché puis supprimé ou disparu de la liste ne compte plus.
   const selected = list.isSuccess ? stored.filter((k) => byKey.has(k)) : stored
@@ -246,6 +254,7 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
           !current && editable ? (
             <span className="row">
               {associate}
+              {duplicatesButton}
               <button type="button" className="btn btn-primary" onClick={() => setCreatingDomain(true)}>
                 {t('contratsDomainNewButton')}
               </button>
@@ -277,6 +286,7 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
                 </button>
               )}
               {associate}
+              {duplicatesButton}
               <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
                 {t('contratNew')}
               </button>
@@ -299,6 +309,20 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
           ))}
         </ul>
       ) : null}
+      {duplicates ? (
+        <DuplicatesPanel
+          spaceId={spaceId}
+          branchId={branchId}
+          onClose={() => setDuplicates(false)}
+          onCompare={(keys) => {
+            setSelected(keys)
+            setComparing(true)
+          }}
+        />
+      ) : null}
+      {/* Les doublons s'affichent à la place des contrats : filtres et vignettes reviennent à la fermeture. */}
+      {duplicates ? null : (
+        <>
       <div className="panel carto-filters carto-object-filters">
         <div className="carto-filter-row">
           <input
@@ -388,6 +412,8 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
               </article>
             ))}
           </div>
+        </>
+      )}
         </>
       )}
       {creating && current ? (

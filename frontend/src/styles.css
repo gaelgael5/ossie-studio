@@ -11624,3 +11624,38 @@ html.work-stretched body {
   padding-left: 8px;
   padding-right: 8px;
 }
+
+/* Doublons présumés des contrats (Gael, 18/12/2026) : une ligne par association proposée. */
+.contrats-duplicates-title {
+  margin: 0;
+  font-size: 1.1rem;
+}
+.contrats-duplicate-row {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+.contrats-duplicate-items,
+.contrats-duplicate-reasons {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+.contrats-duplicate-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+}
+.contrats-duplicate-name {
+  font-weight: 600;
+}
+.contrats-duplicate-reasons {
+  color: var(--muted);
+  flex-direction: column;
+  gap: 2px;
+}

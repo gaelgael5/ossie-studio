@@ -1,0 +1,64 @@
+"""Chercher les doublons présumés parmi les contrats, pour les associer (Gael, 18/12/2026) :
+`contrats/duplicates.py` et la route `contrats/associer/doublons`. Une librairie inventée."""
+
+from __future__ import annotations
+
+from fastapi import FastAPI
+
+from ossie_studio.contrats.duplicates import (
+    METHODS,
+    NAME,
+    SAME_CONTENT,
+    Candidate,
+    find_duplicates,
+    name_words,
+)
+from tests.space_fixture import ApiSpace
+from tests.test_contrats_associate import _V1, _V1_AUTRE, _create, space  # noqa: F401
+
+M = frozenset
+
+
+def test_les_mots_qui_distinguent_un_nom() -> None:
+    assert name_words("CTR OPENAPI Catalogue-Livres v2") == {"catalogue", "livres"}
+    assert name_words("Catalogue des livres 1.0") == {"catalogue", "des", "livres"}
+
+
+def test_trois_indices_et_des_lignes_par_format() -> None:
+    found = find_duplicates(
+        [
+            Candidate("CTR-A", "Catalogue", "openapi", M({"GET /livres", "GET /auteurs"}), "d1"),
+            Candidate("CTR-B", "Autre nom", "openapi", M({"GET /livres", "GET /auteurs"}), "d1"),
+            # Proche de B par ses méthodes : la même ligne, de proche en proche.
+            Candidate("CTR-C", "Encore", "openapi", M({"GET /livres", "GET /auteurs", "POST /x"})),
+            # Même nom que A mais un autre format : jamais avec A.
+            Candidate("CTR-D", "OPENAPI Catalogue", "wsdl"),
+            Candidate("CTR-E", "CTR Catalogue v2", "wsdl"),
+            Candidate("CTR-F", "Paiements", "openapi", M({"POST /paiements"})),
+        ]
+    )
+    assert [g.keys for g in found] == [["CTR-A", "CTR-B", "CTR-C"], ["CTR-D", "CTR-E"]]
+    reasons = {(p.a, p.b): p.reasons for p in found[0].pairs}
+    assert reasons[("CTR-A", "CTR-B")] == [SAME_CONTENT, METHODS]
+    assert reasons[("CTR-A", "CTR-C")] == [METHODS]
+    assert found[1].pairs[0].reasons == [NAME]
+
+
+def test_une_methode_trop_commune_ne_rapproche_personne() -> None:
+    many = [
+        Candidate(f"CTR-{i:02}", f"Rayon{i}", "openapi", M({"GET /health", f"GET /x{i}"}))
+        for i in range(50)
+    ]
+    assert find_duplicates(many) == []
+
+
+async def test_route_rend_les_lignes(app: FastAPI, space: ApiSpace) -> None:  # noqa: F811
+    await _create(space, "CTR-LIVRES", content=_V1)
+    await _create(space, "CTR-LIVRES-GW", content=_V1)
+    await _create(space, "CTR-AUTEURS", content=_V1_AUTRE)
+    response = await space.client.get(f"{space.base}/contrats/associer/doublons")
+    assert response.status_code == 200, response.text
+    [group] = response.json()["groups"]
+    assert [c["key"] for c in group["contracts"]] == ["CTR-LIVRES", "CTR-LIVRES-GW"]
+    assert group["contracts"][0]["latest_version"] == "v1"
+    assert group["pairs"][0]["reasons"][0] == SAME_CONTENT

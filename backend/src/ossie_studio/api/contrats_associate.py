@@ -8,7 +8,9 @@ flux comprises) ; le plan n'est montré qu'à qui peut associer."""
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 
@@ -28,18 +30,22 @@ from ossie_studio.contrats.associate import (
     associate,
     plan_association,
 )
+from ossie_studio.contrats.compare_read import COMPARABLE_FORMATS, read_methods
 from ossie_studio.contrats.domains import domain_label
+from ossie_studio.contrats.duplicates import Candidate, content_digest, find_duplicates
 from ossie_studio.contrats.format import (
     Contract,
     ContractError,
     contract_path,
     document_content_path,
     json_text_as_yaml,
+    load_contracts,
     read_content,
     version_content_path,
+    version_label,
 )
 from ossie_studio.contrats.public_links import db_active_link_keys
-from ossie_studio.contrats.raw import RawContracts
+from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_path
 from ossie_studio.contrats.views import read_views
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
@@ -275,6 +281,95 @@ def _located(
     if rel is None:
         return "", None
     return rel, read_content(root, raw, rel)
+
+
+@router.get("/associer/doublons")
+async def find_duplicates_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """Les doublons présumés, rangés en lignes d'association (`contrats/duplicates.py`,
+    Gael 18/12/2026) : la dernière version de chaque contrat est lue, ses méthodes et son
+    empreinte comparées à celles des contrats de même format. Lecture seule ; montrée à qui
+    peut associer, comme le plan."""
+
+    def read(root: Path, raw: RawContracts) -> tuple[RawContracts, list[_Read]]:
+        out: list[_Read] = []
+        for contract in load_contracts(root).values():
+            version = contract.versions[-1] if contract.versions else None
+            rel = version_content_path(root, raw, contract, version) if version else None
+            data = read_content(root, raw, rel) if rel else None
+            out.append(
+                _Read(
+                    contract,
+                    domain_label(root, contract.domain),
+                    version_label(version) if version else None,
+                    rel,
+                    data,
+                )
+            )
+        return raw, out
+
+    raw, found = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+    wanted = [w for f in found if f.data is None and f.rel for w in [split_raw_path(f.rel)] if w]
+    loaded = await db_with_contents(conn, space_id, raw, wanted) if wanted else raw
+
+    def compute() -> dict[str, Any]:
+        candidates = [_candidate(f, loaded) for f in found]
+        groups = find_duplicates(candidates)
+        shown = {f.contract.key: f for f in found}
+        return {
+            "groups": [
+                {
+                    "contracts": [_shown_contract(shown[k]) for k in g.keys],
+                    "pairs": [p.payload() for p in g.pairs],
+                }
+                for g in groups
+            ]
+        }
+
+    # Hors de la boucle d'événements : lire les méthodes de tous les contrats prend du temps.
+    return await asyncio.to_thread(compute)
+
+
+@dataclass(frozen=True)
+class _Read:
+    contract: Contract
+    domain_label: str
+    latest_version: str | None
+    rel: str | None
+    data: bytes | None
+
+
+def _candidate(found: _Read, raw: RawContracts) -> Candidate:
+    data = found.data
+    if data is None and found.rel:
+        where = split_raw_path(found.rel)
+        data = raw.content(*where) if where else None
+    methods: frozenset[str] | None = None
+    if data is not None and found.rel and found.contract.format in COMPARABLE_FORMATS:
+        reading = read_methods(found.contract.format, found.rel, data)
+        if not reading.error:
+            methods = frozenset(reading.methods)
+    contract = found.contract
+    name = contract.name or contract.key
+    return Candidate(contract.key, name, contract.format, methods, content_digest(data))
+
+
+def _shown_contract(found: _Read) -> dict[str, Any]:
+    contract = found.contract
+    return {
+        "key": contract.key,
+        "name": contract.name or contract.key,
+        "format": contract.format,
+        "domain": contract.domain,
+        "domain_label": found.domain_label,
+        "latest_version": found.latest_version,
+    }
 
 
 __all__ = ["router"]

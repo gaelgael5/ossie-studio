@@ -8702,6 +8702,9 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/associer`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
+  // Les doublons présumés, en lignes d'association (Gael, 18/12/2026).
+  contratDuplicates: (spaceId: string, branchId: string) =>
+    apiFetch<ContratDuplicates>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/associer/doublons`),
   contratAssociationDifference: (spaceId: string, branchId: string, step: ContratAssociateStep) => {
     const query = new URLSearchParams({
       genre: step.kind,
@@ -10553,4 +10556,24 @@ export const companionKeysApi = {
       `${COMPANION_KEYS_MINE}/${encodeURIComponent(connectionId)}/models`,
       { method: 'POST', body: JSON.stringify(key ? { key } : {}) },
     ),
+}
+
+/** Un contrat d'une ligne de doublons présumés. */
+export interface ContratDuplicateItem {
+  key: string
+  name: string
+  format: ContratFormat
+  domain: string
+  domain_label: string
+  latest_version: string | null
+}
+
+/** Une ligne : des contrats qui se ressemblent deux à deux, et pourquoi. */
+export interface ContratDuplicateGroup {
+  contracts: ContratDuplicateItem[]
+  pairs: { a: string; b: string; reasons: ('same_content' | 'methods' | 'name')[]; methods_share?: number }[]
+}
+
+export interface ContratDuplicates {
+  groups: ContratDuplicateGroup[]
 }
