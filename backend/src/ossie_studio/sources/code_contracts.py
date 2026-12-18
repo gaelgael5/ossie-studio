@@ -87,6 +87,10 @@ FILE_CONTRACT_PREFIX = "file~"
 _FILE_SEPARATOR = "~"
 OPENAPI_VERSION = "3.1.0"
 ORIGIN = "code"
+# La source collectée, dans `info` (ticket 9ec29768) : une copie déposée du document garde
+# ainsi de quoi ouvrir sa classe dans l'explorateur raw et ses fichiers dans la forge ;
+# une version marquée depuis raw connaît déjà sa source.
+SOURCE_NAME_KEY = "x-ossie-source-name"
 
 _VERBS = ("GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE")
 _PARAM = re.compile(r"\{([^{}]*)\}")
@@ -648,6 +652,7 @@ def build_contract(
     module: str | None,
     class_key: str | None = None,
     file: str | None = None,
+    source_name: str = "",
 ) -> dict[str, Any]:
     """Le document OpenAPI 3.1 d'un groupe de points d'entrée : ceux de la classe
     `class_key`, ou les fonctions libres du fichier `file`."""
@@ -717,6 +722,8 @@ def build_contract(
         info["x-ossie-class"] = schema_file(class_key)
     if file:
         info["x-ossie-file"] = file
+    if source_name:
+        info[SOURCE_NAME_KEY] = source_name
     document: dict[str, Any] = {"openapi": OPENAPI_VERSION, "info": info, "paths": paths}
     component_block: dict[str, Any] = {}
     if components.schemas:
@@ -737,13 +744,17 @@ def build_contract(
 
 
 def sync_code_contracts(
-    existing: Mapping[str, str], writes: list[OutputAction], deletes: list[str]
+    existing: Mapping[str, str],
+    writes: list[OutputAction],
+    deletes: list[str],
+    source: str = "",
 ) -> tuple[list[OutputAction], list[str]]:
     """`existing` : `raw/` avant la collecte ; `writes`/`deletes` : actions de la
     collecte. Rend les actions complétées des contrats reconstruits : écrits quand
     leur contenu change, retirés quand leur classe ou leur fichier n'a plus de point
     d'entrée HTTP. Tout autre `*.code.openapi.yaml` de la racine, dont les contrats
-    par module d'avant le ticket 15b74980, est retiré."""
+    par module d'avant le ticket 15b74980, est retiré. `source` : la source collectée,
+    nommée dans chaque contrat."""
     removed = set(deletes)
     before = {path: text for path, text in existing.items() if path not in removed}
     final = dict(before)
@@ -758,6 +769,7 @@ def sync_code_contracts(
             module=group.module,
             class_key=group.class_key,
             file=group.file,
+            source_name=source,
         )
         wanted[code_contract_file(key)] = dump_schema(document)
 

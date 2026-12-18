@@ -5077,7 +5077,7 @@ export interface ThemeMemberships {
 
 // Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses
 // versions, déposées ou marquées depuis raw, et ses documents.
-export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro' | 'fichiers'
+export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro' | 'fichiers' | 'messages'
 
 export interface ContratProblem {
   path: string
@@ -5130,6 +5130,122 @@ export interface ContratSummary {
   description?: string
   /** Propriétaire (ticket 1ec36a9e) : `type/CLÉ` d'un objet de la cartographie ; null : aucun. */
   owner?: string | null
+  /** Contrat de messages (ticket 49e90b62) : la technologie de sa dernière version ; null sinon. */
+  technology?: ContratMessagesTechnology | null
+}
+
+/** Comparer des contrats avant de les associer (ticket e4e7018f) : l'état d'une méthode d'un
+ * autre contrat face à la référence (définitions dans `contrats/compare.py`). */
+export type ContratCompareState = 'same' | 'close' | 'different' | 'missing'
+/** L'état d'un champ dans le détail d'une méthode : `minor` = précision de type ou description. */
+export type ContratCompareFieldState = 'same' | 'type' | 'required' | 'missing' | 'extra' | 'minor'
+
+export interface ContratCompared {
+  key: string
+  name: string
+  domain_label: string
+  /** La version la plus haute (la dernière du manifeste) ; vide sans version. */
+  version: string
+  view: string
+  view_label: string
+  status: 'ok' | 'no_version' | 'unavailable' | 'unreadable'
+  error: string
+}
+
+export interface ContratCompareField {
+  label: string
+  type: string
+  format: string
+  required: boolean
+  description: string
+}
+
+export interface ContratCompareSection {
+  key: string
+  /** parameters, request, response, arguments, result, input, output, fault, fields, symbols ;
+   * fichiers : shape, columns, values, keys, rules ; messages : envelope, payload */
+  kind: string
+  name: string
+  outcome: boolean
+  /** La partie a-t-elle chez la référence (`reference`) et chez chaque autre contrat (sa clé) ? */
+  present: Record<string, boolean>
+  truncated: boolean
+  fields: {
+    key: string
+    reference: ContratCompareField | null
+    others: Record<string, { state: ContratCompareFieldState | null; field: ContratCompareField | null }>
+  }[]
+}
+
+export interface ContratComparison {
+  format: ContratFormat
+  /** Faux : format que le serveur ne sait pas encore comparer. */
+  supported: boolean
+  reference: string
+  /** Sous ce taux de ressemblance, les contrats ne semblent pas être le même. */
+  threshold: number
+  contracts: ContratCompared[]
+  rows: { key: string; label: string; cells: Record<string, { state: ContratCompareState; reasons: string[] }> }[]
+  extras: Record<string, { key: string; label: string }[]>
+  similarity: Record<string, number>
+  detail: {
+    method: string
+    description: Record<string, string>
+    sections: ContratCompareSection[]
+    /** Contrats OpenAPI reconstruits depuis le code (ticket 9ec29768) : la méthode dans le code,
+     * par clé de contrat ; un contrat qui n'est pas reconstruit n'y est pas. */
+    code?: Record<string, ContratCodeMethod>
+  } | null
+  /** Ce qui vaut pour tout un contrat et diffère de la référence (la technologie d'un contrat de
+   * messages, ticket bfbd89dd) : signalé en tête de la fenêtre. */
+  trait_gaps?: { key: string; trait: string; reference: string; value: string }[]
+}
+
+/** Associer des contrats (ticket 551113b9) : le corps du plan et de l'association. */
+export interface ContratAssociateBody {
+  kept: string
+  /** Tous les contrats cochés, le gardé compris. */
+  keys: string[]
+  /** La vue choisie pour une version d'un absorbé (sa référence) ; vide : aucune. */
+  views: { contract: string; version: string; view: string }[]
+  confirmed?: boolean
+}
+
+export type ContratAssociateAction = 'added' | 'same' | 'replaces'
+
+export interface ContratAssociateStep {
+  kind: 'version' | 'document' | 'schema'
+  contract: string
+  item: string
+  target: string
+  action: ContratAssociateAction
+  origin: string
+  view: string
+  /** Le contrat dont l'élément déjà en place sous `target` est comparé. */
+  against: string
+}
+
+export interface ContratAssociateHead {
+  key: string
+  name: string
+  domain_label: string
+  owner: string | null
+  tags: string[]
+}
+
+export interface ContratAssociationPlan {
+  kept: ContratAssociateHead
+  absorbed: ContratAssociateHead[]
+  format: ContratFormat
+  views: { key: string; label: string; format: string }[]
+  steps: ContratAssociateStep[]
+  replaced: number
+  objects: { ref: string; name: string; contracts: string[]; cites_kept: boolean }[]
+  replaces: string[]
+  tags: string[]
+  owners_differ: boolean
+  public_links: string[]
+  naming: { source: string; source_label: string; path: string; key: string }[]
 }
 
 /** Un contrat dont un objet de la cartographie est le propriétaire (15/12/2026). */
@@ -5441,6 +5557,88 @@ export interface ContratSpecification {
   shapes: string[]
 }
 
+// --- Contrat de messages (MOM, ticket 49e90b62) : le YAML d'une version, clés comprises ---
+
+export type ContratMessagesTechnology = 'kafka' | 'rabbitmq' | 'mqtt' | 'other'
+
+export interface ContratMessagesHeader {
+  name: string
+  description?: string
+  required: boolean
+}
+
+/** Les champs d'enveloppe : seuls ceux de la technologie sont écrits. */
+export interface ContratMessagesEnvelope {
+  topic?: string
+  key?: string
+  exchange?: string
+  exchange_type?: string
+  routing_key?: string
+  queue?: string
+  qos?: number
+  retain?: boolean
+  headers?: ContratMessagesHeader[]
+}
+
+export interface ContratMessagesPayload {
+  format: string
+  /** Le texte du schéma, tel que saisi (YAML ou JSON) ; absent : pas encore de schéma. */
+  schema?: string
+  /** Le schéma lu, pour la lecture facile (rendu par le serveur) ; null s'il ne se lit pas. */
+  document?: unknown
+}
+
+export interface ContratMessagesMessage {
+  name: string
+  description?: string
+  payload: ContratMessagesPayload
+}
+
+export interface ContratMessagesChannel {
+  name: string
+  description?: string
+  envelope: ContratMessagesEnvelope
+  messages: ContratMessagesMessage[]
+}
+
+export interface ContratMessagesSpec {
+  technology: string
+  channels: ContratMessagesChannel[]
+}
+
+export interface ContratMessagesContent {
+  version: string
+  /** Une ancienne version : figée, elle ne s'écrit plus. */
+  frozen: boolean
+  note: string
+  updated_at: string
+  spec: ContratMessagesSpec
+  problems: ContratFilesProblem[]
+  technologies: ContratMessagesTechnology[]
+  /** Les champs d'enveloppe de chaque technologie. */
+  envelope_fields: Record<string, string[]>
+  exchange_types: string[]
+  qos_levels: number[]
+  payload_formats: string[]
+}
+
+/** Ce que rend une écriture d'un contrat de messages : la fiche relue et le contenu écrit. */
+export interface ContratMessagesWrite extends ContratDetail {
+  messages: ContratMessagesContent
+}
+
+export interface ContratMessagesChannelBody {
+  name: string
+  description: string
+  envelope: ContratMessagesEnvelope
+}
+
+export interface ContratMessagesMessageBody {
+  name: string
+  description: string
+  payload: { format: string; schema: string }
+}
+
 /** Ce que rend une écriture : la fiche relue et le contenu écrit. */
 export interface ContratSpecificationWrite extends ContratDetail {
   specification: ContratSpecification
@@ -5489,6 +5687,47 @@ export interface ContratVersionContent {
   view: ContratReadableView | null
   /** Le fichier ne se lit pas : pourquoi (la fiche le dit à la place de la lecture facile). */
   readable_error: string | null
+  /** Version reconstruite depuis le code (ticket 9ec29768) : d'où vient chaque opération ; null
+   * pour un autre contrat. */
+  code?: ContratCodeOrigin | null
+}
+
+/** Un point d'entrée dans le code. `forge_url` est calculé par le serveur ; null : pas de forge
+ * connue, le fichier et la ligne s'affichent en texte. */
+export interface ContratCodePlace {
+  function: string
+  file: string
+  line: number | null
+  forge_url: string | null
+}
+
+export interface ContratCodeOperation extends ContratCodePlace {
+  roles: string[]
+  policies: string[]
+  route_attribute: string
+}
+
+/** La méthode d'un contrat reconstruit dans la comparaison, avec de quoi ouvrir sa classe. */
+export interface ContratCodeMethod extends ContratCodeOperation {
+  /** La source dans l'espace ; vide : source inconnue ici, pas de lien vers l'explorateur raw. */
+  source: string
+  class_file: string
+}
+
+export interface ContratCodeOrigin {
+  source: string
+  /** Le fichier de schéma raw de la classe (vide pour des fonctions libres). */
+  class_file: string
+  /** Le fichier des fonctions libres (vide pour une classe). */
+  file: string
+  module_file: string
+  /** Le fichier ouvert par « Ouvrir dans la forge » en tête de la version. */
+  main_file: string
+  main_forge_url: string | null
+  /** Par « VERBE chemin », comme les opérations de la lecture facile. */
+  operations: Record<string, ContratCodeOperation>
+  unplaced: (ContratCodePlace & { verb: string; reason: string })[]
+  collisions: { verb: string; path: string; kept: ContratCodePlace; dropped: ContratCodePlace[] }[]
 }
 
 /** Un type écrit dans la notation de son format : `before` + nom + `after` (`[`, `Element`,
@@ -6663,6 +6902,11 @@ const branchParam = (sep: '?' | '&', branchId?: string | null) =>
 /** Le chemin d'un contrat dans l'API de l'espace Contrats. */
 function contratPath(spaceId: string, branchId: string, key: string): string {
   return `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`
+}
+
+/** Le chemin du contenu d'une version d'un contrat de messages (ticket 49e90b62). */
+function messagesPath(spaceId: string, branchId: string, key: string, version: string): string {
+  return `${contratPath(spaceId, branchId, key)}/messages/versions/${encodeURIComponent(version)}`
 }
 
 /** Le chemin du contenu d'une version d'un contrat de fichiers. */
@@ -8428,6 +8672,36 @@ export const api = {
       /** Les domaines (Gael, 07/12/2026) : décrits par un fichier ou utilisés par un contrat. */
       domains: ContratDomain[]
     }>(`/api/spaces/${spaceId}/branches/${branchId}/contrats`),
+  /** Comparer les méthodes de contrats cochés avant de les associer (ticket e4e7018f). */
+  compareContrats: (spaceId: string, branchId: string, keys: string[], reference: string, method = '') => {
+    const query = new URLSearchParams()
+    for (const key of keys) query.append('cles', key)
+    if (reference) query.set('reference', reference)
+    if (method) query.set('methode', method)
+    return apiFetch<ContratComparison>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/comparer?${query}`)
+  },
+  planContratAssociation: (spaceId: string, branchId: string, body: ContratAssociateBody) =>
+    apiFetch<ContratAssociationPlan>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/associer/plan`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  associateContrats: (spaceId: string, branchId: string, body: ContratAssociateBody) =>
+    apiFetch<{ kept: string; deleted: string[]; links: string[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/associer`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  contratAssociationDifference: (spaceId: string, branchId: string, step: ContratAssociateStep) => {
+    const query = new URLSearchParams({
+      genre: step.kind,
+      contrat: step.contract,
+      element: step.item,
+      contre: step.against,
+      cible: step.target,
+    })
+    return apiFetch<{ path: string; current: string | null; incoming: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/associer/difference?${query}`,
+    )
+  },
   createContrat: (
     spaceId: string,
     branchId: string,
@@ -8735,6 +9009,52 @@ export const api = {
     }),
   dropContratFilesList: (spaceId: string, branchId: string, key: string, version: string, listKey: string) =>
     apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/listes/${encodeURIComponent(listKey)}`, {
+      method: 'DELETE',
+    }),
+  // Contrat de messages (MOM, ticket 49e90b62).
+  getContratMessages: (spaceId: string, branchId: string, key: string, version: string) =>
+    apiFetch<ContratMessagesContent>(messagesPath(spaceId, branchId, key, version)),
+  /** Nouvelle version : copie de la dernière ; la première part vide, avec sa technologie. */
+  createContratMessagesVersion: (spaceId: string, branchId: string, key: string, name: string, technology = '') =>
+    apiFetch<ContratMessagesWrite>(`${contratPath(spaceId, branchId, key)}/messages/versions`, {
+      method: 'POST',
+      body: JSON.stringify({ name, technology }),
+    }),
+  setContratMessagesVersionNote: (spaceId: string, branchId: string, key: string, version: string, note: string) =>
+    apiFetch<ContratMessagesWrite>(`${messagesPath(spaceId, branchId, key, version)}/note`, {
+      method: 'PUT',
+      body: JSON.stringify({ note }),
+    }),
+  setContratMessagesTechnology: (spaceId: string, branchId: string, key: string, version: string, technology: string) =>
+    apiFetch<ContratMessagesWrite>(`${messagesPath(spaceId, branchId, key, version)}/technologie`, {
+      method: 'PUT',
+      body: JSON.stringify({ technology }),
+    }),
+  /** Ajoute un canal (`previous` vide) ou modifie le canal `previous` ; ses messages sont gardés. */
+  putContratMessagesChannel: (spaceId: string, branchId: string, key: string, version: string, channel: ContratMessagesChannelBody, previous = '') =>
+    apiFetch<ContratMessagesWrite>(`${messagesPath(spaceId, branchId, key, version)}/canaux`, {
+      method: 'PUT',
+      body: JSON.stringify({ channel, previous }),
+    }),
+  deleteContratMessagesChannel: (spaceId: string, branchId: string, key: string, version: string, channel: string) =>
+    apiFetch<ContratMessagesWrite>(`${messagesPath(spaceId, branchId, key, version)}/canaux?${new URLSearchParams({ channel })}`, {
+      method: 'DELETE',
+    }),
+  putContratMessagesMessage: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    version: string,
+    channel: string,
+    message: ContratMessagesMessageBody,
+    previous = '',
+  ) =>
+    apiFetch<ContratMessagesWrite>(`${messagesPath(spaceId, branchId, key, version)}/canaux/messages`, {
+      method: 'PUT',
+      body: JSON.stringify({ channel, message, previous }),
+    }),
+  deleteContratMessagesMessage: (spaceId: string, branchId: string, key: string, version: string, channel: string, message: string) =>
+    apiFetch<ContratMessagesWrite>(`${messagesPath(spaceId, branchId, key, version)}/canaux/messages?${new URLSearchParams({ channel, message })}`, {
       method: 'DELETE',
     }),
   removeContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>

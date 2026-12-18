@@ -27,6 +27,7 @@ contrats/<domaine>.<clé>.<version>.swagger2.<ext>      ← Swagger 2.0 reçu, q
 contrats/<domaine>.<clé>.<document>.document.md        ← documents rédigés
 contrats/<domaine>.<clé>.<schéma>.<version>.schema.<ext> ← schémas complémentaires
 contrats/<domaine>.<clé>.<version>.fichiers.yaml        ← contrat de fichiers : une version
+contrats/<domaine>.<clé>.<version>.messages.yaml        ← contrat de messages : une version
 ```
 
 `<clé>` est en minuscules. Ni un domaine (slug) ni une clé ne contiennent de point :
@@ -51,6 +52,8 @@ n'est pas déposé. Chaque version a son contenu dans un fichier à elle (`files
 le manifeste garde sa note et sa date de mise à jour. **Seules les anciennes versions sont
 figées** (Gael : « on ne fige que les anciennes versions ») : toute écriture sur une version
 qui n'est pas la dernière est refusée ; la dernière reste modifiable, même publiée.
+Le contrat de messages (ticket 49e90b62, format `messages`, `messages_model.py`) suit la
+même règle : ces deux formats sont les formats **écrits** (`WRITTEN_FORMATS`).
 
 Les contrôles se font à la lecture, chacun avec la clé en cause ; une version ou un
 document marqué depuis raw dont la cible a disparu est **signalé, pas supprimé**.
@@ -76,6 +79,9 @@ import yaml
 from ossie_studio.cartographie.model import is_valid_key
 from ossie_studio.contrats.files_model import SIGNALED as FILES_SIGNALED
 from ossie_studio.contrats.files_model import FilesUnreadable, parse_files, spec_problems
+from ossie_studio.contrats.messages_model import SIGNALED as MESSAGES_SIGNALED
+from ossie_studio.contrats.messages_model import MessagesUnreadable, parse_messages
+from ossie_studio.contrats.messages_model import spec_problems as messages_problems
 from ossie_studio.contrats.raw import RawContracts, raw_path, split_raw_path
 from ossie_studio.contrats.schema_model import (
     SCHEMAS_DIR,
@@ -115,9 +121,18 @@ FORMAT_WSDL = "wsdl"
 FORMAT_AVRO = "avro"
 # Contrat de fichiers (ticket dd1813f8) : écrit dans Ossie, jamais déposé.
 FORMAT_FILES = "fichiers"
-FORMATS = (FORMAT_OPENAPI, FORMAT_GRAPHQL, FORMAT_WSDL, FORMAT_AVRO, FORMAT_FILES)
+# Contrat de messages (MOM, ticket 49e90b62) : écrit dans Ossie, jamais déposé.
+FORMAT_MESSAGES = "messages"
+FORMATS = (
+    FORMAT_OPENAPI, FORMAT_GRAPHQL, FORMAT_WSDL, FORMAT_AVRO, FORMAT_FILES, FORMAT_MESSAGES,
+)  # fmt: skip
+# Les formats écrits dans Ossie : leurs versions ne se déposent pas, ne s'exposent pas depuis
+# raw, et seules les anciennes sont figées.
+WRITTEN_FORMATS = (FORMAT_FILES, FORMAT_MESSAGES)
 # Le contenu d'une version d'un contrat de fichiers : `fichiers/<version>.yaml` (interne).
 FILES_DIR = "fichiers"
+# Le contenu d'une version d'un contrat de messages : `messages/<version>.yaml` (interne).
+MESSAGES_DIR = "messages"
 
 # Extension d'un fichier déposé → extension rangée, par format. Le fichier est gardé
 # tel quel : JSON reste JSON (un JSON d'introspection pour GraphQL) ; un schéma Avro
@@ -144,6 +159,7 @@ ORIGINAL_SUFFIX = "swagger2"
 DOCUMENT_NATURE = "document"
 SCHEMA_SUFFIX = "schema"
 FILES_NATURE = "fichiers"
+MESSAGES_NATURE = "messages"
 # Un chemin interne de forme inconnue (manifeste retouché à la main) ne désigne aucun
 # fichier : ce nom, sans barre oblique, n'existe jamais et ne sort pas de `contrats/`.
 _NOWHERE = "!inconnu"
@@ -273,6 +289,12 @@ class Contract:
     # champ pour la description ») ; vide : aucune, et la clé n'est pas écrite. Après le
     # domaine pour ne pas décaler les constructions par position.
     description: str = ""
+    # Les clés des contrats que celui-ci a absorbés (« Associer », ticket 551113b9,
+    # `contrats/associate.py`), chaîne comprise. Décision de Gael (18/12/2026) : un lien
+    # public, rangé en base par clé, dont le contrat n'est plus publié sert le contrat
+    # publié qui déclare le remplacer (`replacing_contract`). Rien n'est modifié en base à
+    # l'association : tout reste dans le brouillon et s'annule avec lui.
+    replaces: tuple[str, ...] = ()
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "nom": self.name, "format": self.format}
@@ -288,6 +310,8 @@ class Contract:
             out["documents"] = [d.mapping() for d in self.documents]
         if self.schemas:
             out["schemas"] = [s.mapping() for s in self.schemas]
+        if self.replaces:
+            out["remplace"] = list(self.replaces)
         return out
 
     def schema(self, key: str) -> OperationSchema | None:
@@ -346,6 +370,8 @@ def _flat_name(inner: str) -> str:
         return f"{parts[1]}.{stem}.{SCHEMA_SUFFIX}.{ext}"
     if len(parts) == 2 and parts[0] == FILES_DIR and ext == "yaml":
         return f"{stem}.{FILES_NATURE}.{ext}"
+    if len(parts) == 2 and parts[0] == MESSAGES_DIR and ext == "yaml":
+        return f"{stem}.{MESSAGES_NATURE}.{ext}"
     return _NOWHERE
 
 
@@ -436,11 +462,26 @@ def files_content_file(name: str) -> str:
     return f"{FILES_DIR}/{name}.yaml"
 
 
+def messages_content_file(name: str) -> str:
+    """Le chemin interne du contenu d'une version d'un contrat de messages."""
+    return f"{MESSAGES_DIR}/{name}.yaml"
+
+
+def written_content_file(fmt: str, name: str) -> str:
+    """Le chemin interne du contenu écrit d'une version, selon le format écrit du contrat
+    (vide pour un format qui ne s'écrit pas dans Ossie)."""
+    if fmt == FORMAT_FILES:
+        return files_content_file(name)
+    if fmt == FORMAT_MESSAGES:
+        return messages_content_file(name)
+    return ""
+
+
 def is_frozen(contract: Contract, ref: str) -> bool:
-    """Une version figée : d'un contrat de fichiers, et pas la dernière du manifeste (Gael :
-    « on ne fige que les anciennes versions »)."""
+    """Une version figée : d'un contrat écrit dans Ossie (fichiers, messages), et pas la
+    dernière du manifeste (Gael : « on ne fige que les anciennes versions »)."""
     return (
-        contract.format == FORMAT_FILES
+        contract.format in WRITTEN_FORMATS
         and bool(contract.versions)
         and contract.versions[-1].ref != ref
     )
@@ -518,6 +559,7 @@ def parse_contract(text: str) -> Contract:
         raise ContractError("contract_unreadable", "objet attendu")
     raw_versions, raw_documents = data.get("versions"), data.get("documents")
     raw_tags = data.get("tags")
+    raw_replaces = data.get("remplace")
     versions: list[Any] = raw_versions if isinstance(raw_versions, list) else []
     documents: list[Any] = raw_documents if isinstance(raw_documents, list) else []
     return Contract(
@@ -562,6 +604,10 @@ def parse_contract(text: str) -> Contract:
             if isinstance(row, dict)
         ),
         schemas=parse_schemas(data.get("schemas")),
+        # Absente ou mal formée : aucune (un contrat d'avant se réécrit à l'identique).
+        replaces=tuple(k for k in raw_replaces if isinstance(k, str))
+        if isinstance(raw_replaces, list)
+        else (),
     )
 
 
@@ -793,7 +839,7 @@ def check_deposit(fmt: str, filename: str, raw: bytes) -> str:
     « contract_version_malformed » (du bon format, mais mal formé) ;
     « contract_version_not_depositable » pour un contrat de fichiers, qui s'écrit dans
     Ossie."""
-    if fmt == FORMAT_FILES:
+    if fmt in WRITTEN_FORMATS:
         raise ContractError("contract_version_not_depositable", filename)
     extension = deposit_extension(fmt, filename)
     found = detect_format(filename, raw)
@@ -917,7 +963,7 @@ def _version_problems(
 
     if not is_valid_version_name(version.name):
         return [problem("contract_version_name_invalid")]
-    if contract.format == FORMAT_FILES:
+    if contract.format in WRITTEN_FORMATS:
         return _written_version_problems(root, contract, path, rank, version)
     if version.written:
         return [problem("contract_version_origin_invalid")]
@@ -961,7 +1007,8 @@ def _version_problems(
 def _written_version_problems(
     root: Path, contract: Contract, path: str, rank: int, version: ContractVersion
 ) -> list[Problem]:
-    """Une version d'un contrat de fichiers : son contenu écrit, puis ce qu'il porte."""
+    """Une version d'un contrat écrit dans Ossie (fichiers, messages) : son contenu écrit,
+    puis ce qu'il porte."""
 
     def problem(code: str, detail: str = version.name) -> Problem:
         return Problem(path, code, detail, index=rank, field=f"versions[{rank}]")
@@ -975,11 +1022,17 @@ def _written_version_problems(
         or version.original
     ):
         return [problem("contract_version_origin_invalid")]
-    if version.content != files_content_file(version.ref):
+    if version.content != written_content_file(contract.format, version.ref):
         return [problem("contract_version_content_invalid", version.content)]
     target = root / contract_path(contract, version.content)
     if not target.is_file():
         return [problem("contract_version_content_missing")]
+    if contract.format == FORMAT_MESSAGES:
+        try:
+            messages = parse_messages(target.read_text(encoding="utf-8"))
+        except (MessagesUnreadable, UnicodeDecodeError) as exc:
+            return [problem("contract_version_content_unreadable", f"{version.name} · {exc}")]
+        return messages_problems(messages, path, rank, version.name)
     try:
         spec = parse_files(target.read_text(encoding="utf-8"))
     except (FilesUnreadable, UnicodeDecodeError) as exc:
@@ -1187,6 +1240,16 @@ def read_contract(root: Path, key: str) -> Contract | None:
     return read_manifest(root, path) if path is not None else None
 
 
+def replacing_contract(root: Path, key: str) -> Contract | None:
+    """Le contrat qui déclare avoir absorbé la clé `key` (`Contract.replaces`), ou None.
+    Sert à la page publique d'un lien dont le contrat a été associé à un autre : la clé
+    se compare sans la casse, comme le lien en base. Plusieurs (fusion Git) : le premier
+    par clé, pour que la réponse ne dépende pas de l'ordre des fichiers."""
+    wanted = key.upper()
+    found = [c for c in load_contracts(root).values() if wanted in {k.upper() for k in c.replaces}]
+    return min(found, key=lambda c: c.key) if found else None
+
+
 def contract_domains(root: Path) -> list[str]:
     """Les domaines des contrats présents, triés : il n'y a pas d'autre liste des
     domaines (Gael, 07/12/2026), un domaine existe dès qu'un contrat y est rangé."""
@@ -1261,7 +1324,7 @@ def _blocking(problems: list[Problem]) -> list[Problem]:
     publication la bloque, mais le contrat doit rester modifiable pour la corriger."""
     signaled = {"contract_version_source_missing", "contract_version_raw_missing",
                 "contract_document_raw_missing", "contract_version_view_unknown",
-                *SCHEMA_SIGNALED, *FILES_SIGNALED}  # fmt: skip
+                *SCHEMA_SIGNALED, *FILES_SIGNALED, *MESSAGES_SIGNALED}  # fmt: skip
     return [p for p in problems if p.code not in signaled]
 
 
@@ -1317,7 +1380,7 @@ def deposit_version(
     contract = read_contract(root, key)
     if contract is None:
         raise ContractError("contract_not_found", key)
-    if contract.format == FORMAT_FILES:
+    if contract.format in WRITTEN_FORMATS:
         raise ContractError("contract_version_not_depositable", filename)
     # `name` peut être une référence (ticket 9cfc2116) : redéposer une version qui porte
     # une vue la garde.
@@ -1395,7 +1458,7 @@ def expose_version(
     absent de raw (en base), ou d'un autre format que celui du contrat. Le manifeste est
     écrit (le contrat peut être nouveau). Un contrat de fichiers s'écrit dans Ossie : rien
     ne s'y expose."""
-    if contract.format == FORMAT_FILES:
+    if contract.format in WRITTEN_FORMATS:
         raise ContractError("contract_version_not_depositable", path)
     if not is_valid_version_name(name):
         raise ContractError("contract_version_name_invalid", name)
@@ -1530,7 +1593,7 @@ def remove_version(root: Path, key: str, name: str) -> Contract:
         raise ContractError("contract_version_frozen", name)
     if version.deposited:
         _unlink_version_file(root, contract, version)
-    if version.written and version.content == files_content_file(name):
+    if version.written and version.content == written_content_file(contract.format, name):
         (root / contract_path(contract, version.content)).unlink(missing_ok=True)
         _drop_version_metadata(root, contract, name)
     updated = replace(
@@ -1581,8 +1644,8 @@ def set_version_view(root: Path, key: str, ref: str, view: str) -> Contract:
         extension = version.original.rpartition(".")[2]
         moved = replace(moved, original=original_file(new_ref, extension))
         _move_own_file(root, contract, version.original, moved.original)
-    if version.written and version.content == files_content_file(ref):
-        moved = replace(moved, content=files_content_file(new_ref))
+    if version.written and version.content == written_content_file(contract.format, ref):
+        moved = replace(moved, content=written_content_file(contract.format, new_ref))
         _move_own_file(root, contract, version.content, moved.content)
         _rename_version_metadata(root, contract, ref, new_ref)
     updated = replace(

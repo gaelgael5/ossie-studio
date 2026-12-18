@@ -1401,8 +1401,10 @@ DOCUMENT_TYPES = (
         description=(
             "A contract of the Contracts space (an API and its versions, one format: openapi, "
             "graphql, wsdl or avro — or a files contract, format 'fichiers', written in Ossie "
-            "with write_files_contract), filed in a domain: 'domaine' (a free label, slugified; "
-            "required when creating; another domain on update moves the contract, its files "
+            "with write_files_contract — or a messages contract (MOM: Kafka, RabbitMQ, MQTT, "
+            "other), format 'messages', written with write_messages_contract), filed in a "
+            "domain: 'domaine' (a free label, slugified; required when creating; another "
+            "domain on update moves the contract, its files "
             "are renamed). Its manifest — name, format, versions (deposited file, or a "
             "contract found in a Git source: 'source' + 'chemin', nothing is copied) and the "
             "list of its documents (key, subject, optional version; written here, or a "
@@ -1445,7 +1447,10 @@ DOCUMENT_TYPES = (
             "Deleting removes the version (raw is untouched). A version of a files contract "
             "(format 'fichiers') reads structured — parties, files with their columns, "
             "controlling column and rules, value lists — in the shape write_files_contract "
-            "writes; it is written with that action, not here."
+            "writes; it is written with that action, not here. Likewise a version of a "
+            "messages contract (format 'messages') reads structured — technology, channels "
+            "with their envelope and messages, each payload schema as text — in the shape "
+            "write_messages_contract writes."
         ),
         label="version de contrat",
         identity=(

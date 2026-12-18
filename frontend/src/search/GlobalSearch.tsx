@@ -12,7 +12,7 @@ const GlobalSearchContext = createContext<(() => void) | null>(null)
 /** Une fenêtre d'Ossie (autre que la recherche) ouverte par-dessus la page garde le
  * clavier : on ne quitte pas un formulaire en cours sur un raccourci. */
 function otherDialogOpen(): boolean {
-  return document.querySelector('[role="dialog"]:not(.gs-panel), dialog[open]') !== null
+  return document.querySelector('[role="dialog"]:not(.gs-global), dialog[open]') !== null
 }
 
 /**

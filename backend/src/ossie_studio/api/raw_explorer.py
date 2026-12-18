@@ -40,14 +40,13 @@ from ossie_studio.api.common import SourcesCollect, SourcesRead
 from ossie_studio.api.relation_profiles import RelationProfileBody
 from ossie_studio.api.relation_profiles import parse_body as parse_profile_body
 from ossie_studio.api.tag_rules import TagRuleBody
-from ossie_studio.connections.service import db_get_connection_by_slug
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
 from ossie_studio.diagram_text import position_of
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
-from ossie_studio.forges.links import forge_file_url
+from ossie_studio.forges.source_links import source_forge_linker
 from ossie_studio.governance.classification_rules import (
     CLASSIFICATION_REMOVALS_FILE,
     parse_classification_removals,
@@ -79,7 +78,6 @@ from ossie_studio.sources.draft_changes import asset_names, group_changes
 from ossie_studio.sources.explorer import (
     DEFAULT_MODE,
     FAMILIES,
-    GIT_SOURCE_TYPE,
     MODES,
     SEARCH_LIMIT,
     ExplorerContract,
@@ -113,7 +111,6 @@ from ossie_studio.sources.explorer_service import (
     reference_graph,
 )
 from ossie_studio.sources.explorer_tags import apply_tag_rules, dependents_losing, index_removals
-from ossie_studio.sources.manifest import ManifestError, parse_manifest
 from ossie_studio.sources.module_views import module_view_path, store_module_link
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.raw_store import db_get_raw_collection, db_get_raw_object
@@ -790,25 +787,8 @@ async def _forge_link(
 ) -> str | None:
     """« Ouvrir dans la forge » : seulement pour une source Git dont la
     connexion est connue (absent pour une base ou un contrat déposé)."""
-    if not manifest_text or not path:
-        return None
-    try:
-        manifest = parse_manifest(manifest_text)
-    except ManifestError:
-        return None
-    if manifest.type != GIT_SOURCE_TYPE:
-        return None
-    connection = await db_get_connection_by_slug(conn, manifest.connection)
-    if connection is None:
-        return None
-    return forge_file_url(
-        connection.forge,
-        connection.url,
-        str(manifest.parameters.get("repository") or ""),
-        str(manifest.parameters.get("branch") or ""),
-        path,
-        line,
-    )
+    link = await source_forge_linker(conn, manifest_text)
+    return link(path, line) if link is not None else None
 
 
 @router.get("/{slug}/object")

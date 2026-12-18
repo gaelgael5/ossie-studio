@@ -15,6 +15,7 @@ import { CONTRATS_PATH, contratDomainPath, contratPath, contratVersionPath } fro
 import { useInvalidateContrats } from './ContratDocumentView'
 import { ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
 import { DomainLinksSection } from './DomainLinksSection'
+import { CompareContractsDialog } from './CompareContractsDialog'
 import { matchesBooleanQuery, parseBooleanQuery } from '../search/booleanQuery'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 
@@ -25,7 +26,7 @@ import { useSpaceCapabilities } from '../spaceCapabilities'
 // versions signalées. Filtres : recherche, format. Rangés par domaine (Gael, 07/12/2026 :
 // domaines propres aux contrats, obligatoires) ; « + Nouveau contrat » dans un domaine.
 
-export const CONTRAT_FORMATS: ContratFormat[] = ['openapi', 'graphql', 'wsdl', 'avro', 'fichiers']
+export const CONTRAT_FORMATS: ContratFormat[] = ['openapi', 'graphql', 'wsdl', 'avro', 'fichiers', 'messages']
 
 export function ContratsPage() {
   const { t } = useTranslation()
@@ -98,6 +99,41 @@ function useContratsFilter(
   return [search, (v) => update('q', v, ''), format, (v) => update('format', v, 'all')]
 }
 
+// Associer des contrats (ticket e4e7018f) : les contrats cochés, dans l'ordre où ils l'ont été
+// (le premier est la référence de la comparaison). La sélection tient quand la recherche ou
+// le filtre de format change, et d'un domaine à l'autre (domaines différents permis) : elle
+// est retenue pour la session de l'onglet, par espace, comme le filtre.
+const SELECTION_STORE = 'ossie.contrats.selection.'
+
+function useContratsSelection(spaceId: string): [string[], (next: string[]) => void] {
+  const [selected, setSelected] = useState<string[]>(() => {
+    try {
+      const stored = JSON.parse(window.sessionStorage.getItem(SELECTION_STORE + spaceId) ?? '[]') as unknown
+      return Array.isArray(stored) ? stored.filter((k): k is string => typeof k === 'string') : []
+    } catch {
+      return []
+    }
+  })
+  const update = (next: string[]) => {
+    setSelected(next)
+    try {
+      if (next.length > 0) window.sessionStorage.setItem(SELECTION_STORE + spaceId, JSON.stringify(next))
+      else window.sessionStorage.removeItem(SELECTION_STORE + spaceId)
+    } catch {
+      // Stockage refusé : la sélection tient jusqu'au changement de domaine seulement.
+    }
+  }
+  return [selected, update]
+}
+
+/** La coche d'une vignette : absente sans droit d'écrire les contrats. */
+interface CardSelection {
+  checked: boolean
+  /** Un contrat d'un autre format est déjà coché : la vignette n'est pas cochable. */
+  otherFormat: ContratFormat | null
+  onToggle: () => void
+}
+
 const byName = (a: ContratSummary, b: ContratSummary) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key)
 
@@ -159,6 +195,41 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
       return { domain: d, items, show: items.length > 0 || (labelHit && format === 'all') }
     })
     .filter((n) => n.show)
+  // Sélection pour « Associer… » (ticket e4e7018f) : seulement là où les vignettes des
+  // contrats paraissent (page d'un domaine, liste filtrée) et avec le droit de les écrire.
+  const [stored, setSelected] = useContratsSelection(spaceId)
+  const [comparing, setComparing] = useState(false)
+  const byKey = new Map(contracts.map((c) => [c.key, c]))
+  // Un contrat coché puis supprimé ou disparu de la liste ne compte plus.
+  const selected = list.isSuccess ? stored.filter((k) => byKey.has(k)) : stored
+  const selectedFormat = selected.length > 0 ? (byKey.get(selected[0])?.format ?? null) : null
+  const selectable = editable && (current !== null || filtering)
+  const selection = (c: ContratSummary): CardSelection | undefined =>
+    selectable
+      ? {
+          checked: selected.includes(c.key),
+          otherFormat: selectedFormat !== null && selectedFormat !== c.format ? selectedFormat : null,
+          onToggle: () => setSelected(selected.includes(c.key) ? selected.filter((k) => k !== c.key) : [...selected, c.key]),
+        }
+      : undefined
+  const associate = selectable ? (
+    <>
+      {selected.length > 0 ? (
+        <button type="button" className="btn-link small" onClick={() => setSelected([])}>
+          {t('contratCompareClear')}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="btn"
+        disabled={selected.length < 2}
+        title={selected.length < 2 ? t('contratCompareButtonHint') : undefined}
+        onClick={() => setComparing(true)}
+      >
+        {t('contratCompareButton', { count: selected.length })}
+      </button>
+    </>
+  ) : null
   return (
     <main>
       <PageHeader
@@ -173,31 +244,43 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
         subtitle={current ? undefined : t('contratsIntro')}
         actions={
           !current && editable ? (
-            <button type="button" className="btn btn-primary" onClick={() => setCreatingDomain(true)}>
-              {t('contratsDomainNewButton')}
-            </button>
-          ) : current && deletable ? (
-            confirmDelete ? (
-              <span className="row">
-                <span className="muted small">{t('contratsDomainDeleteConfirm')}</span>
-                <BusyButton
-                  type="button"
-                  className="btn btn-sm btn-danger"
-                  busy={removeDomain.isPending}
-                  busyText={t('contratsDomainDeleting')}
-                  onClick={() => removeDomain.mutate(current.slug)}
-                >
-                  {t('contratsDomainDelete')}
-                </BusyButton>
-                <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(false)}>
-                  {t('cancelEdit')}
-                </button>
-              </span>
-            ) : (
-              <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(true)}>
-                {t('contratsDomainDelete')}
+            <span className="row">
+              {associate}
+              <button type="button" className="btn btn-primary" onClick={() => setCreatingDomain(true)}>
+                {t('contratsDomainNewButton')}
               </button>
-            )
+            </span>
+          ) : current && editable ? (
+            // « + Nouveau contrat » aussi en haut à droite (Gael, 17/12/2026 : « on doit avoir un
+            // bouton Ajouter en haut à droite en plus du bouton nouveau contrat ») : la vignette en
+            // fin de grille reste, mais elle est hors de vue quand le domaine a beaucoup de contrats.
+            <span className="row">
+              {!deletable ? null : confirmDelete ? (
+                <span className="row">
+                  <span className="muted small">{t('contratsDomainDeleteConfirm')}</span>
+                  <BusyButton
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    busy={removeDomain.isPending}
+                    busyText={t('contratsDomainDeleting')}
+                    onClick={() => removeDomain.mutate(current.slug)}
+                  >
+                    {t('contratsDomainDelete')}
+                  </BusyButton>
+                  <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(false)}>
+                    {t('cancelEdit')}
+                  </button>
+                </span>
+              ) : (
+                <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(true)}>
+                  {t('contratsDomainDelete')}
+                </button>
+              )}
+              {associate}
+              <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+                {t('contratNew')}
+              </button>
+            </span>
           ) : undefined
         }
       />
@@ -252,7 +335,7 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
           {filtering && inDomain.length === 0 ? <p className="empty-note">{t('contratsNone')}</p> : null}
           <div className="carto-grid">
             {inDomain.map((c) => (
-              <ContratCard key={c.key} contract={c} owners={owners} spaceId={spaceId} branchId={branchId} editable={editable} />
+              <ContratCard key={c.key} contract={c} owners={owners} spaceId={spaceId} branchId={branchId} editable={editable} selection={selection(c)} />
             ))}
             {editable ? (
               <div className="carto-card carto-card-add">
@@ -277,7 +360,7 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
                 {items.length > 0 ? (
                   <div className="carto-grid">
                     {items.map((c) => (
-                      <ContratCard key={c.key} contract={c} owners={owners} spaceId={spaceId} branchId={branchId} editable={editable} />
+                      <ContratCard key={c.key} contract={c} owners={owners} spaceId={spaceId} branchId={branchId} editable={editable} selection={selection(c)} />
                     ))}
                   </div>
                 ) : null}
@@ -312,6 +395,21 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
       ) : null}
       {creatingDomain ? (
         <CreateDomainDialog spaceId={spaceId} branchId={branchId} onClose={() => setCreatingDomain(false)} />
+      ) : null}
+      {comparing && selected.length >= 2 ? (
+        <CompareContractsDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          keys={selected}
+          onClose={() => setComparing(false)}
+          onAssociated={() => {
+            // Les absorbés n'existent plus : la sélection se vide (ticket 551113b9). Tout se relit :
+            // l'association touche aussi les liens des objets de la cartographie.
+            setComparing(false)
+            setSelected([])
+            void queryClient.invalidateQueries()
+          }}
+        />
       ) : null}
     </main>
   )
@@ -375,14 +473,17 @@ function ContratCard({
   spaceId,
   branchId,
   editable,
+  selection,
 }: {
   contract: ContratSummary
   owners: Map<string, CartoObjectSummary>
   spaceId: string
   branchId: string
   editable: boolean
+  selection?: CardSelection
 }) {
   const { t } = useTranslation()
+  const off = selection?.otherFormat ? t('contratCompareOtherFormat', { format: t(`contratFormatLabel.${selection.otherFormat}`) }) : null
   // Vignette sobre (Gael, 07/12/2026 : « la mise en forme des vignettes est détestable ») :
   // format et état en tête, nom sur trois lignes au plus, clé tronquée sur une ligne, puis
   // seulement les compteurs non nuls, en pied.
@@ -394,10 +495,30 @@ function ContratCard({
     contract.flow_count ? t('contratFlowsCount', { count: contract.flow_count }) : null,
   ].filter((c): c is string => c !== null)
   return (
-    <article className="carto-card carto-card-link contrats-card">
+    <article
+      className={`carto-card carto-card-link contrats-card${off ? ' contrats-card-off' : ''}${selection?.checked ? ' contrats-card-checked' : ''}`}
+    >
       <Link to={contratPath(contract.key)} className="carto-card-cover" aria-label={contract.name} />
       <div className="contrats-card-head">
+        {selection ? (
+          // Le titre est sur l'étiquette : une case désactivée ne montre pas d'info-bulle.
+          <label className="contrats-card-check" title={off ?? t('contratCompareSelect', { name: contract.name })}>
+            <input
+              type="checkbox"
+              aria-label={t('contratCompareSelect', { name: contract.name })}
+              checked={selection.checked}
+              disabled={off !== null && !selection.checked}
+              onChange={selection.onToggle}
+            />
+          </label>
+        ) : null}
         <span className="badge">{t(`contratFormatLabel.${contract.format}`)}</span>
+        {/* Contrat de messages (ticket 49e90b62) : la technologie choisie, d'un coup d'œil. */}
+        {contract.technology ? (
+          <span className="badge contrats-card-technology" title={t('contratMessagesTechnology')}>
+            {t(`contratMessagesTechnologyLabel.${contract.technology}`)}
+          </span>
+        ) : null}
         {contract.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
         {contract.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
         {/* La dernière version, d'un coup d'œil (Gael, 08/12/2026). */}

@@ -228,6 +228,22 @@ _BY_CODE: dict[str, dict[str, str]] = {
             "contract_files_value_not_allowed",
             "contract_files_key_not_allowed",
             "contract_version_not_depositable",
+            # Contrat de messages (ticket 49e90b62) : sa forme aussi est dans le standard.
+            "contract_messages_technology_unknown",
+            "contract_messages_no_channel",
+            "contract_messages_channel_no_message",
+            "contract_messages_schema_missing",
+            "contract_messages_destination_missing",
+            "contract_messages_envelope_field_unused",
+            "contract_messages_name_missing",
+            "contract_messages_duplicate",
+            "contract_messages_topic_invalid",
+            "contract_messages_exchange_type_unknown",
+            "contract_messages_qos_invalid",
+            "contract_messages_payload_format_unknown",
+            "contract_messages_schema_unreadable",
+            "contract_messages_schema_not_object",
+            "contract_messages_not_depositable",
         )
     },
 }

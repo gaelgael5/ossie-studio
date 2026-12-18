@@ -34,6 +34,8 @@ from ossie_studio.contrats.domains import ensure_domain_file
 from ossie_studio.contrats.format import (
     FILES_NATURE,
     FORMAT_FILES,
+    FORMAT_MESSAGES,
+    MESSAGES_NATURE,
     Contract,
     ContractError,
     check_contract,
@@ -98,8 +100,11 @@ from ossie_studio.tree_guard import is_plain_file, read_plain_bytes, read_plain_
 STANDARD = "contrat"
 # Le contenu d'une version d'un contrat de fichiers : `<domaine>.<clé>.<version>.fichiers.yaml`.
 FILES_CONTENT_SUFFIX = f".{FILES_NATURE}.yaml"
+# Le contenu d'une version d'un contrat de messages (ticket 49e90b62).
+MESSAGES_CONTENT_SUFFIX = f".{MESSAGES_NATURE}.yaml"
 FORMAT: ListFilter = ListFilter(
-    "format", "Format of the contract: 'openapi', 'graphql', 'wsdl', 'avro' or 'fichiers'."
+    "format",
+    "Format of the contract: 'openapi', 'graphql', 'wsdl', 'avro', 'fichiers' or 'messages'.",
 )
 
 
@@ -286,6 +291,51 @@ _MESSAGES = {
         "Clé permise absente du catalogue de la colonne (`plusieurs.cles`) : {d}."
     ),
     "contract_files_item_not_found": "Élément introuvable : {d}.",
+    # Contrat de messages (ticket 49e90b62) : les mêmes codes que l'écran ; le détail nomme
+    # la version, le canal et le message en cause (`v1 · commandes · CommandePassee`).
+    "contract_messages_not_depositable": (
+        "Un contrat de messages s'écrit dans Ossie, il ne se dépose pas ({d}) : créer une "
+        "version avec create_messages_contract_version, puis écrire ses canaux avec "
+        "write_messages_contract."
+    ),
+    "contract_messages_format_required": (
+        "Le contrat {d} n'est pas un contrat de messages (format « messages ») : ces actions "
+        "ne s'appliquent qu'à lui."
+    ),
+    "contract_messages_technology_unknown": (
+        "Technologie inconnue : « {d} » (kafka, rabbitmq, mqtt ou other)."
+    ),
+    "contract_messages_no_channel": "La version {d} n'a encore aucun canal.",
+    "contract_messages_channel_no_message": "Le canal n'a encore aucun message : {d}.",
+    "contract_messages_schema_missing": "Le message n'a pas encore de schéma : {d}.",
+    "contract_messages_destination_missing": (
+        "Canal sans destination : {d} (`envelope.topic`, obligatoire en kafka et en mqtt)."
+    ),
+    "contract_messages_envelope_field_unused": (
+        "Champ d'enveloppe d'une autre technologie : {d}. Le retirer, ou changer de "
+        "technologie."
+    ),
+    "contract_messages_name_missing": "Nom manquant : {d} (`name`).",
+    "contract_messages_duplicate": "« {d} » apparaît deux fois : un nom est unique.",
+    "contract_messages_topic_invalid": (
+        "Sujet MQTT invalide : {d}. `+` occupe un niveau entier ; `#` est seul, au dernier "
+        "niveau."
+    ),
+    "contract_messages_exchange_type_unknown": (
+        "Type d'exchange inconnu : {d} (direct, topic, fanout ou headers)."
+    ),
+    "contract_messages_qos_invalid": "QoS invalide : {d} (`envelope.qos` : 0, 1 ou 2).",
+    "contract_messages_payload_format_unknown": (
+        "Format de payload inconnu : {d} (seul `json-schema` existe)."
+    ),
+    "contract_messages_schema_unreadable": (
+        "Le schéma ne se lit pas : {d}. Le texte doit être du JSON ou du YAML valide."
+    ),
+    "contract_messages_schema_not_object": (
+        "Le schéma n'est pas un objet : {d}. Un JSON Schema est un objet (`type`, "
+        "`properties`…), pas une liste ni une valeur seule."
+    ),
+    "contract_messages_item_not_found": "Élément introuvable : {d}.",
     "contract_owner_invalid": (
         "Propriétaire mal désigné : « {d} ». « proprietaire » porte la référence « type/CLÉ » "
         "d'un objet de la cartographie."
@@ -307,6 +357,27 @@ _MESSAGES = {
     "contract_version_view_unknown": (
         "Vue inconnue pour ce format : « {d} ». Une vue se déclare dans les Réglages "
         "(section « Vues des contrats ») ; « vue » porte sa clé."
+    ),
+    # Associer des contrats (ticket 551113b9).
+    "contract_compare_count": "Associer porte sur 2 à {d} contrats, le contrat gardé compris.",
+    "contract_associate_formats": "Seuls des contrats de même format s'associent ({d}).",
+    "contract_associate_view_collision": (
+        "Deux versions du même contrat arriveraient sous la même référence ({d}) : choisir "
+        "une autre vue pour l'une des deux (views)."
+    ),
+    "contract_associate_unconfirmed": (
+        "{d} élément(s) du contrat gardé seraient remplacés par un contenu différent : relire "
+        "le plan (plan_only) puis rappeler avec confirm_replacements=true."
+    ),
+    "contract_associate_file_missing": (
+        "Un fichier à reprendre manque ({d}) : rien n'a été associé."
+    ),
+    "contract_associate_link_unreadable": (
+        "Le fichier de liens {d} ne se lit pas et cite un contrat absorbé : le corriger avant "
+        "d'associer. Rien n'a été associé."
+    ),
+    "contract_associate_link_left": (
+        "L'objet {d} citerait encore un contrat absorbé après l'association : rien n'a été associé."
     ),
 }
 
@@ -644,7 +715,11 @@ class ContratVersionStore:
         # Une version d'un contrat de fichiers (ticket 5a6c232e) se lit structurée : parties,
         # fichiers (forme, colonnes, colonne qui commande, règles) et listes, sous la forme
         # que write_files_contract écrit. Un contenu illisible est rendu tel quel, en texte.
-        if location.path is not None and location.path.endswith(FILES_CONTENT_SUFFIX):
+        # Celle d'un contrat de messages (ticket 49e90b62) aussi, sous la forme que
+        # write_messages_contract écrit.
+        if location.path is not None and location.path.endswith(
+            (FILES_CONTENT_SUFFIX, MESSAGES_CONTENT_SUFFIX)
+        ):
             return _file(root, location.path, _files_content)
         return _file(root, location.path, lambda d: d.decode("utf-8-sig", errors="replace"))
 
@@ -655,6 +730,8 @@ class ContratVersionStore:
             # Écrire toute une version d'un coup écraserait un travail en cours : un contrat de
             # fichiers s'écrit élément par élément (write_files_contract).
             raise _refusal(ContractError("contract_version_not_depositable", f"{key} · {name}"))
+        if contract.format == FORMAT_MESSAGES:
+            raise _refusal(ContractError("contract_messages_not_depositable", f"{key} · {name}"))
         if not isinstance(content, str):
             raise DocumentError(
                 "write_content_invalid",

@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
+import { SearchPicker, descriptionExcerpt, type PickerItem } from '../search/SearchPicker'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 import { useWorkspace } from '../workspace'
+import { ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
 import { contratPath } from './paths'
 
 // Relation Flux → contrats (ticket 38b57b11). Gael : « c'est un array, pas une seule et
@@ -67,18 +69,31 @@ export function FlowContractsEditor({
   const ws = useWorkspace()
   const canRead = useSpaceCapabilities(ws.spaceId).can('contrats:read')
   const [adding, setAdding] = useState(false)
+  const addButton = useRef<HTMLButtonElement>(null)
   const refs = refsOf(value)
   const set = (next: FlowContractRef[]) => onChange(next.length > 0 ? next : undefined)
   const scope = canRead && ws.spaceId && ws.branchId ? { spaceId: ws.spaceId, branchId: ws.branchId } : null
+  // La description de chaque contrat relié, au survol de son lien (ticket fef44da4, Gael :
+  // « quand on passe la souris sur un contrat il faut afficher la description dessus »).
+  // La liste des contrats est celle du sélecteur et de la page Contrats (même cache).
+  const listed = useQuery({
+    queryKey: ['contrats', scope?.spaceId, scope?.branchId],
+    queryFn: () => api.listContrats(scope?.spaceId as string, scope?.branchId as string),
+    enabled: scope !== null && refs.length > 0,
+  })
+  const descriptions = useMemo(
+    () => new Map((listed.data?.contracts ?? []).map((c) => [c.key, descriptionExcerpt(c.description)])),
+    [listed.data],
+  )
   return (
     <div className="flow-contracts">
-      {refs.length === 0 && !adding ? <span className="pg-empty">{t('flowContractsNone')}</span> : null}
+      {refs.length === 0 ? <span className="pg-empty">{t('flowContractsNone')}</span> : null}
       {refs.length > 0 ? (
         <ul className="flow-contracts-list">
           {refs.map((ref, index) => (
             <li key={`${ref.contrat}-${index}`} className="row">
               {canRead ? (
-                <Link to={contratPath(ref.contrat)} className="mono">
+                <Link to={contratPath(ref.contrat)} className="mono" title={descriptions.get(ref.contrat) || undefined}>
                   {ref.contrat}
                 </Link>
               ) : (
@@ -122,20 +137,26 @@ export function FlowContractsEditor({
         </ul>
       ) : null}
       {editable && scope ? (
-        adding ? (
-          <FlowContractPicker
-            {...scope}
-            onCancel={() => setAdding(false)}
-            onPick={(contrat) => {
-              set([...refs, { contrat }])
-              setAdding(false)
-            }}
-          />
-        ) : (
-          <button type="button" className="btn btn-sm" onClick={() => setAdding(true)}>
+        <>
+          <button ref={addButton} type="button" className="btn btn-sm" onClick={() => setAdding(true)}>
             {t('flowContractAdd')}
           </button>
-        )
+          {adding ? (
+            <FlowContractPicker
+              {...scope}
+              linked={refs.map((r) => r.contrat)}
+              onClose={(restoreFocus) => {
+                setAdding(false)
+                if (restoreFocus) addButton.current?.focus()
+              }}
+              onPick={(contrat) => {
+                set([...refs, { contrat }])
+                setAdding(false)
+                addButton.current?.focus()
+              }}
+            />
+          ) : null}
+        </>
       ) : null}
     </div>
   )
@@ -302,44 +323,60 @@ function SchemaChoice({
   )
 }
 
-/** Le choix d'un contrat à ajouter : la sélection l'ajoute aussitôt. */
+/** Le choix d'un contrat à ajouter (ticket fef44da4). Gael, sur la fiche d'un flux : « Il
+ *  est assez difficile de pouvoir choisir un contrat dans la liste. Je propose de
+ *  réutiliser la fenêtre de recherche cmd + K mais avec un filtre uniquement sur les
+ *  éléments possibles. » Les possibles : les contrats de l'espace moins ceux déjà reliés au
+ *  flux. On cherche sur le nom, la clé, le domaine (slug et libellé) et le propriétaire
+ *  (référence `type/CLÉ` et libellé, comme la page Contrats) ; choisir l'ajoute aussitôt,
+ *  comme le faisait la liste déroulante. */
 function FlowContractPicker({
   spaceId,
   branchId,
+  linked,
   onPick,
-  onCancel,
+  onClose,
 }: {
   spaceId: string
   branchId: string
+  linked: string[]
   onPick: (contrat: string) => void
-  onCancel: () => void
+  onClose: (restoreFocus: boolean) => void
 }) {
   const { t } = useTranslation()
   const contracts = useQuery({
     queryKey: ['contrats', spaceId, branchId],
     queryFn: () => api.listContrats(spaceId, branchId),
   })
+  const owners = useCartoObjectIndex(spaceId, branchId).index
+  const items: PickerItem[] = useMemo(() => {
+    const taken = new Set(linked)
+    return (contracts.data?.contracts ?? [])
+      .filter((c) => !taken.has(c.key))
+      .map((c) => {
+        const owner = c.owner ? ownerLabel(c.owner, owners.get(c.owner)) : null
+        const domain = c.domain_label || c.domain
+        return {
+          id: c.key,
+          name: c.name || c.key,
+          meta: [c.key, t(`contratFormatLabel.${c.format}`, { defaultValue: c.format }), domain, owner],
+          searchable: [c.key, c.domain, c.domain_label, c.owner, owner],
+          description: c.description,
+        }
+      })
+  }, [contracts.data, linked, owners, t])
   return (
-    <div className="row flow-contract-picker">
-      <select
-        className="input"
-        aria-label={t('flowContractChoice')}
-        value=""
-        autoFocus
-        onChange={(e) => {
-          if (e.target.value) onPick(e.target.value)
-        }}
-      >
-        <option value="">{t('flowContractChoose')}</option>
-        {(contracts.data?.contracts ?? []).map((c) => (
-          <option key={c.key} value={c.key}>
-            {c.name} ({c.key})
-          </option>
-        ))}
-      </select>
-      <button type="button" className="btn btn-sm" onClick={onCancel}>
-        {t('cancelEdit')}
-      </button>
-    </div>
+    <SearchPicker
+      title={t('flowContractPickerTitle')}
+      placeholder={t('flowContractPickerPlaceholder')}
+      kind="ctr"
+      items={items}
+      loading={contracts.isPending}
+      failed={contracts.isError}
+      emptyText={t((contracts.data?.contracts.length ?? 0) > 0 ? 'flowContractPickerAllLinked' : 'flowContractPickerNone')}
+      pickLabel={t('flowContractPickerPick')}
+      onPick={onPick}
+      onClose={onClose}
+    />
   )
 }

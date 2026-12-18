@@ -596,6 +596,27 @@ CATALOG: tuple[Primitive, ...] = (
         person_only=True,
         destructive=True,
     ),
+    # Associer des contrats (ticket 551113b9) : comme « Associer » de l'écran, même calcul et
+    # mêmes refus ; destructif (les absorbés sont supprimés).
+    Primitive(
+        id="associate_contracts",
+        domain="contrats",
+        access="write",
+        capability="contrats:write",
+        description=(
+            "Associate contracts of the same format: 'kept' stays, the others are absorbed. "
+            "Every version of an absorbed contract is taken under the view chosen in 'views' "
+            "(missing reference: added; same reference and content: skipped; same reference, "
+            "different content: replaced only with confirm_replacements). Documents and "
+            "additional schemas follow the same rule, tags are merged, the kept owner stays. "
+            "Links of cartography objects are repointed to 'kept', the kept contract records "
+            "the absorbed keys (public links keep working once published), then the absorbed "
+            "contracts are deleted. One write to the user's draft, all or nothing. Call with "
+            "plan_only first to read the plan."
+        ),
+        person_only=True,
+        destructive=True,
+    ),
     # Contrat de fichiers (ticket 5a6c232e) : Gael a choisi que le compagnon recopie dans
     # Ossie une spécification d'échange existante ; les mêmes outils la tiennent à jour.
     Primitive(
@@ -657,6 +678,56 @@ CATALOG: tuple[Primitive, ...] = (
         ),
         person_only=True,
         idempotent=True,
+    ),
+    # Contrat de messages (MOM, ticket 49e90b62) : les outils qui écrivent les contrats de
+    # fichiers acceptent aussi ce format, par des actions sœurs.
+    Primitive(
+        id="create_messages_contract_version",
+        domain="contrats",
+        access="write",
+        capability="contrats:write",
+        description=(
+            "Create a version of a messages contract (MOM; format 'messages', created with "
+            "write_documents, document type 'contrat'): the first one is empty and needs its "
+            "technology (kafka, rabbitmq, mqtt or other), the next ones are a full copy of the "
+            "latest version, which becomes frozen (only the latest version is written). "
+            "Version name: lowercase, digits, dots, hyphens, e.g. 'v1'. Written to the user's "
+            "draft."
+        ),
+        person_only=True,
+    ),
+    Primitive(
+        id="write_messages_contract",
+        domain="contrats",
+        access="write",
+        capability="contrats:write",
+        description=(
+            "Add or replace, in the latest version of a messages contract, whole channels "
+            "(by name: description, envelope of the technology — topic, key, exchange, "
+            "exchange_type, routing_key, queue, qos, retain, headers — and messages, each "
+            "with its payload JSON Schema as text, YAML or JSON, kept as given), in one "
+            "call; optionally change the technology first (envelope fields that no longer "
+            "apply are removed) and set the version note. What is not given is kept "
+            "(remove_messages_contract_channels removes). Same checks and refusal codes as "
+            "the screen: a schema that does not read or is not an object refuses the whole "
+            "call, nothing is written. Replaying the same call changes nothing. Read back "
+            "with read_document (document type 'contrat_version'). Written to the user's "
+            "draft. See describe_standard('contrat')."
+        ),
+        person_only=True,
+        idempotent=True,
+    ),
+    Primitive(
+        id="remove_messages_contract_channels",
+        domain="contrats",
+        access="write",
+        capability="contrats:write",
+        description=(
+            "Remove channels (and their messages) from the latest version of a messages "
+            "contract, by name. Written to the user's draft."
+        ),
+        person_only=True,
+        destructive=True,
     ),
     # --- Écriture commune par type de document (epic « Primitives MCP — écriture commune par type
     # de document »)

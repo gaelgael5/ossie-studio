@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from ossie_studio.mcp_surface import (
     admin_tools,
     contrat_files,
+    contrat_messages,
     contrat_writes,
     document_reads,
     document_writes,
@@ -107,6 +108,10 @@ IMPLEMENTATIONS: Mapping[str, Implementation] = {
     "expose_contract": Implementation(
         contrat_writes.ExposeContractArgs, contrat_writes.expose_contract
     ),
+    # Associer des contrats : le même calcul que l'écran (ticket 551113b9).
+    "associate_contracts": Implementation(
+        contrat_writes.AssociateContractsArgs, contrat_writes.associate_contracts
+    ),
     # Version par URL, d'un contrat ou d'un schéma complémentaire (ticket 61508122).
     "deposit_contract_from_url": Implementation(
         contrat_writes.DepositFromUrlArgs, contrat_writes.deposit_contract_from_url
@@ -123,5 +128,17 @@ IMPLEMENTATIONS: Mapping[str, Implementation] = {
     ),
     "remove_files_contract_items": Implementation(
         contrat_files.RemoveFilesItemsArgs, contrat_files.remove_files_contract_items
+    ),
+    # Contrat de messages (MOM), écrit canal par canal (ticket 49e90b62).
+    "create_messages_contract_version": Implementation(
+        contrat_messages.CreateMessagesVersionArgs,
+        contrat_messages.create_messages_contract_version,
+    ),
+    "write_messages_contract": Implementation(
+        contrat_messages.WriteMessagesContractArgs, contrat_messages.write_messages_contract
+    ),
+    "remove_messages_contract_channels": Implementation(
+        contrat_messages.RemoveMessagesChannelsArgs,
+        contrat_messages.remove_messages_contract_channels,
     ),
 }
