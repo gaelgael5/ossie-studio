@@ -16,7 +16,7 @@ const GITLAB = { forge: 'gitlab', default_url: 'https://gitlab.com', url_require
 const EXISTING = {
   id: 'c1', label: 'GitLab interne', slug: 'gitlab-interne', forge: 'gitlab', url: 'https://gitlab.example',
   identity: 'gael', last_status: 'ok', last_error_code: null, last_checked_at: null, secret_slug: 'gl',
-  secret_label: 'Jeton GitLab', secret_used_by_others: 0, used_by_spaces: 0, used_by_sources: 0,
+  secret_label: 'Jeton GitLab', secret_used_by_others: 0, used_by_spaces: 0,
 }
 
 const ENGINE = {

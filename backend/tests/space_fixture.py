@@ -1,5 +1,8 @@
 """Espace Git de test prêt à l'emploi par l'API : administrateur connecté,
-connexion GitHub (fausse forge), dépôt nu local, branche de base créée."""
+connexion GitHub (fausse forge), dépôt nu local, branche de base créée.
+
+L'espace a aussi sa forge « github » (ticket d6c0e8f2) : une source ne cite qu'une
+connexion de son espace, et les sources des tests citent ce slug."""
 
 from __future__ import annotations
 
@@ -16,6 +19,7 @@ from ossie_studio.crypto import SecretValue
 from ossie_studio.drafts.workdir import DraftWorkdir
 from tests.conftest import bootstrap_admin, wire_fake_idp
 from tests.fake_forge import GOOD_TOKEN, fake_github_app
+from tests.space_connection_helpers import add_space_forge
 
 
 @dataclass
@@ -118,6 +122,9 @@ async def make_api_space(client: AsyncClient, app: FastAPI, tmp: Path) -> ApiSpa
             uuid.UUID(connection["id"]),
             url,
         )
+    # La forge de l'espace, au slug de la connexion globale : les sources des tests le
+    # citent (ticket d6c0e8f2).
+    await add_space_forge(app, space_id, slug=connection["slug"])
     base = await client.post(
         f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
     )

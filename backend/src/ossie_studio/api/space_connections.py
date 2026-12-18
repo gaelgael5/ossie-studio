@@ -31,6 +31,8 @@ from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.common import SpacesAdmin, require_any_capability
 from ossie_studio.api.connection_kinds import engine_kinds, forge_kinds
+from ossie_studio.api.connections import forge_branches, forge_repositories
+from ossie_studio.api.db_connections import database_schemas
 from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.connections.check import check_saved_connection
 from ossie_studio.connections.forms import validate_connection
@@ -370,6 +372,36 @@ async def test_space_forge(
     return _forge_payload(await _forge(conn, space_id, connection_id), citing)
 
 
+@router.get("/forges/{connection_id}/repositories")
+async def list_space_forge_repositories(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: SpaceConnectionsUse,
+    http_client_factory: HttpFactoryDep,
+    space_id: uuid.UUID,
+    connection_id: uuid.UUID,
+) -> dict[str, object]:
+    """Les dépôts que lit une forge de l'espace : le choix du dépôt d'une source
+    (ticket d6c0e8f2). Une connexion d'un autre espace répond comme une inconnue."""
+    forge = await _forge(conn, space_id, connection_id)
+    return await forge_repositories(conn, crypto, http_client_factory, forge)
+
+
+@router.get("/forges/{connection_id}/branches")
+async def list_space_forge_branches(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: SpaceConnectionsUse,
+    http_client_factory: HttpFactoryDep,
+    space_id: uuid.UUID,
+    connection_id: uuid.UUID,
+    repo: str = "",
+) -> dict[str, object]:
+    """Les branches d'un dépôt lu par une forge de l'espace : la « branche suivie »."""
+    forge = await _forge(conn, space_id, connection_id)
+    return await forge_branches(conn, crypto, http_client_factory, forge, repo)
+
+
 @router.delete("/forges/{connection_id}", status_code=204)
 async def delete_space_forge(
     conn: ConnDep, user: SpacesAdmin, space_id: uuid.UUID, connection_id: uuid.UUID
@@ -386,7 +418,7 @@ async def delete_space_forge(
             count=len(spaces),
             spaces=", ".join(space.name for space in visible),
         )
-    await refuse_if_cited(conn, user, FORGES, current.slug, space_id=space_id)
+    await refuse_if_cited(conn, user, FORGES, current.slug, space_id)
     detail = {**await _audit_space(conn, space_id), "forge": current.forge, "url": current.url}
     async with audited(
         conn, user, DELETED, AUDIT_FORGE, current.id, current.label, detail
@@ -573,12 +605,27 @@ async def test_space_database(
     return _db_payload(await _database(conn, space_id, connection_id), citing, manage)
 
 
+@router.get("/databases/{connection_id}/schemas")
+async def list_space_database_schemas(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: SpaceConnectionsUse,
+    space_id: uuid.UUID,
+    connection_id: uuid.UUID,
+    database: str = "",
+) -> dict[str, object]:
+    """Les schémas d'une base de l'espace, pour la liste à cocher d'une source (ticket
+    d6c0e8f2). Structure seulement, jamais de donnée."""
+    found = await _database(conn, space_id, connection_id)
+    return await database_schemas(conn, crypto, found, database)
+
+
 @router.delete("/databases/{connection_id}", status_code=204)
 async def delete_space_database(
     conn: ConnDep, user: SpacesAdmin, space_id: uuid.UUID, connection_id: uuid.UUID
 ) -> None:
     current = await _database(conn, space_id, connection_id)
-    await refuse_if_cited(conn, user, DATABASES, current.slug, space_id=space_id)
+    await refuse_if_cited(conn, user, DATABASES, current.slug, space_id)
     detail = {
         **await _audit_space(conn, space_id),
         "engine": current.engine,

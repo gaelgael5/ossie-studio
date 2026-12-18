@@ -569,15 +569,14 @@ export interface Connection {
    * propriétaire avec `secrets:write` (ticket 0c59c37d). */
   secret_deletable?: boolean
   used_by_spaces: number
-  used_by_sources: number
-  /** Connexions par personne (08/12/2026) : à moi, à l'application (sans propriétaire), ou
-   * à une autre personne (alors partagée) ; seul qui la gère la modifie. */
+  /** Connexions par personne (08/12/2026) : à moi, ou à l'application (sans propriétaire).
+   * Une connexion personnelle ne se partage pas (ticket d6c0e8f2) : ce qui se partage, ce
+   * sont les connexions d'un espace. */
   owner?: ConnectionOwner
-  shared?: boolean
   can_manage?: boolean
 }
 
-export type ConnectionOwner = 'me' | 'application' | 'other'
+export type ConnectionOwner = 'me' | 'application'
 
 export interface ForgeSpec {
   forge: string
@@ -603,16 +602,11 @@ export interface DbConnectionItem {
   /** La case « supprimer aussi le secret » aura un effet : secret de l'appelant, ou sans
    * propriétaire avec `secrets:write` (ticket 0c59c37d). */
   secret_deletable?: boolean
-  /** Sources publiées qui citent la connexion, tous espaces confondus (ticket 7d7afcd3).
-   * Absent d'une réponse d'avant ce compteur. */
-  used_by_sources?: number
   /** Salesforce : mode (`client_credentials` | `user`), org et version d'API. Vide pour
    * les autres moteurs. */
   details?: Record<string, string>
-  /** Connexions par personne (08/12/2026) : à moi, à l'application (sans propriétaire), ou
-   * à une autre personne (alors partagée) ; seul qui la gère la modifie. */
+  /** Connexions par personne (08/12/2026) : à moi, ou à l'application (sans propriétaire). */
   owner?: ConnectionOwner
-  shared?: boolean
   can_manage?: boolean
 }
 
@@ -7187,16 +7181,10 @@ export const api = {
     params: Record<string, string>
     secret_slug: string
   }) => apiFetch<DbConnectionItem>('/api/db-connections', { method: 'POST', body: JSON.stringify(body) }),
-  listDbSchemas: (id: string, database: string) =>
-    apiFetch<{ schemas: { name: string; tables: number }[] }>(
-      `/api/db-connections/${id}/schemas?database=${encodeURIComponent(database)}`,
-    ),
   testDbConnection: (id: string) =>
     apiFetch<DbConnectionItem>(`/api/db-connections/${id}/test`, { method: 'POST' }),
   deleteDbConnection: (id: string, deleteSecret = false) =>
     apiFetch(`/api/db-connections/${id}?delete_secret=${deleteSecret}`, { method: 'DELETE' }),
-  setDbConnectionShared: (id: string, shared: boolean) =>
-    apiFetch<DbConnectionItem>(`/api/db-connections/${id}/shared`, { method: 'PUT', body: JSON.stringify({ shared }) }),
   /** Salesforce (ticket 8f6ce237) : l'adresse de retour OAuth à déclarer dans l'External
    * Client App, et les portées demandées. */
   salesforceSetup: () =>
@@ -7231,8 +7219,6 @@ export const api = {
     apiFetch<Connection>(`/api/connections/${id}/test`, { method: 'POST' }),
   deleteConnection: (id: string, deleteSecret = false) =>
     apiFetch(`/api/connections/${id}?delete_secret=${deleteSecret}`, { method: 'DELETE' }),
-  setConnectionShared: (id: string, shared: boolean) =>
-    apiFetch<Connection>(`/api/connections/${id}/shared`, { method: 'PUT', body: JSON.stringify({ shared }) }),
 
   listSpaces: () => apiFetch<{ spaces: GitSpace[] }>('/api/spaces'),
   mySpaceCapabilities: (spaceId: string) =>
@@ -7269,6 +7255,19 @@ export const api = {
   // Connexions de l'espace (ticket bafcd5de) : gérées par qui administre l'espace,
   // vues et testées par qui y déclare des sources. Le secret s'écrit, jamais ne se relit.
   listSpaceConnections: (spaceId: string) => apiFetch<SpaceConnections>(`/api/spaces/${spaceId}/connections`),
+  /** Ce que lit une connexion de l'espace, pour le formulaire d'une source (ticket d6c0e8f2). */
+  listSpaceForgeRepositories: (spaceId: string, id: string) =>
+    apiFetch<{ repositories: { full_name: string; url: string; clone_url: string }[]; total: number }>(
+      `/api/spaces/${spaceId}/connections/forges/${id}/repositories`,
+    ),
+  listSpaceForgeBranches: (spaceId: string, id: string, repo: string) =>
+    apiFetch<{ branches: string[]; default: string }>(
+      `/api/spaces/${spaceId}/connections/forges/${id}/branches?repo=${encodeURIComponent(repo)}`,
+    ),
+  listSpaceDbSchemas: (spaceId: string, id: string, database: string) =>
+    apiFetch<{ schemas: { name: string; tables: number }[] }>(
+      `/api/spaces/${spaceId}/connections/databases/${id}/schemas?database=${encodeURIComponent(database)}`,
+    ),
   listSpaceConnectionKinds: (spaceId: string) =>
     apiFetch<{ forges: ForgeSpec[]; engines: DbEngineSpec[] }>(`/api/spaces/${spaceId}/connections/kinds`),
   createSpaceForge: (
@@ -7335,10 +7334,6 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ branch_id: branchId }),
     }),
-  listConnectionBranches: (id: string, repo: string) =>
-    apiFetch<{ branches: string[]; default: string }>(
-      `/api/connections/${id}/branches?repo=${encodeURIComponent(repo)}`,
-    ),
   listSources: (spaceId: string, branchId: string) =>
     apiFetch<{ sources: SourceItem[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources`,

@@ -8,7 +8,7 @@ import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 import { ForgePopup, forgeName } from '../components/ForgePopup'
-import { OwnerBadge, ShareButton, canManage } from '../components/ConnectionOwnership'
+import { OwnerBadge, canManage } from '../components/ConnectionOwnership'
 import { ConnectionStatus } from '../components/ConnectionStatus'
 import { BusyButton } from '../components/BusyButton'
 import { DatabasesSection } from './DatabasesSection'
@@ -38,10 +38,7 @@ function ConnectionPanel({ connection }: { connection: Connection }) {
       </p>
       <p className="muted">{t('connectionUsageHint')}</p>
       <p>
-        {t('usedByCount', {
-          sources: connection.used_by_sources,
-          spaces: connection.used_by_spaces,
-        })}
+        {t('usedByCount', { spaces: connection.used_by_spaces })}
       </p>
       {!valid ? (
         <p className="text-danger">{t('panelError')}</p>
@@ -263,7 +260,6 @@ export function ForgesPage() {
                         >
                           {t('test')}
                         </BusyButton>
-                        <ShareButton connection={c} share={api.setConnectionShared} onDone={invalidate} onError={onError} />
 
                         {deleting === c.id ? (
                           <div className="stack stack-tight">

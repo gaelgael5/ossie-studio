@@ -2,10 +2,10 @@
 secrets et mes connexions, et moi je vois sa connexion Snowflake »).
 
 - une connexion est à qui la crée : lui seul la voit, la teste, la supprime ;
-- partagée, elle se voit et se choisit, sans se gérer ;
+- elle ne se partage plus (ticket d6c0e8f2) : une source ne cite qu'une connexion de son
+  espace, et ce qu'une équipe partage est une connexion de l'espace ;
 - un administrateur ne voit pas la connexion personnelle d'un autre ;
 - une connexion sans propriétaire (reprise) est réservée aux administrateurs ;
-- une connexion qu'on ne voit pas ne se choisit pas pour une source ;
 - la reprise donne à chaque connexion le créateur noté au journal d'audit.
 """
 
@@ -50,7 +50,7 @@ async def _listed(http: AsyncClient) -> dict[str, Any]:
     return {c["label"]: c for c in answer.json()["connections"]}
 
 
-async def test_une_connexion_est_a_qui_la_cree_et_se_partage(
+async def test_une_connexion_est_a_qui_la_cree_et_ne_se_partage_pas(
     admin: AsyncClient,  # noqa: F811
     app: FastAPI,
     join: Join,  # noqa: F811
@@ -71,19 +71,13 @@ async def test_une_connexion_est_a_qui_la_cree_et_se_partage(
         refused = await attempt
         assert (refused.status_code, refused.json()["error"]) == (404, "db_connection_not_found")
 
-    # Partagée : Bob la voit et la lit, sans la gérer.
-    shared = await ana.put(f"{url}/shared", json={"shared": True})
-    assert shared.status_code == 200, shared.text
-    seen = (await _listed(bob))["PG d'Ana"]
-    assert (seen["owner"], seen["shared"], seen["can_manage"]) == ("other", True, False)
-    assert (await bob.get(f"{url}/schemas")).status_code == 200
-    for attempt in (
-        bob.post(f"{url}/test"),
-        bob.delete(url),
-        bob.put(f"{url}/shared", json={"shared": False}),
-    ):
-        assert (await attempt).status_code == 403
+    # Plus de partage : la route n'existe plus, la liste ne porte plus la case.
+    assert (await ana.put(f"{url}/shared", json={"shared": True})).status_code == 404
+    assert "shared" not in mine["PG d'Ana"]
+    assert list(await _listed(bob)) == ["PG de Bob"]
+    # Ana, elle, la teste et explore sa base comme avant.
     assert (await ana.post(f"{url}/test")).status_code == 200
+    assert (await ana.get(f"{url}/schemas")).status_code == 200
 
 
 async def test_connexion_sans_proprietaire_reservee_aux_administrateurs(
@@ -109,12 +103,13 @@ async def test_la_reprise_donne_le_createur_du_journal(
     ana = await join("ana@example.org", CAPS)
     connection_id = await _personal_pg(ana, "pg-ana", "PG d'Ana")
     async with app.state.pool.acquire() as conn:
-        # L'état d'avant : ni propriétaire, ni partage ; puis la migration.
+        # L'état d'avant : pas de propriétaire ; puis la migration (qui ajoute aussi la
+        # colonne de partage, retirée depuis par la migration 0142).
         await conn.execute(
             "DROP INDEX uq_db_connection; DROP INDEX uq_connection_forge_url_identity; "
-            "ALTER TABLE db_connections DROP COLUMN owner_id, DROP COLUMN shared, "
+            "ALTER TABLE db_connections DROP COLUMN owner_id, "
             "ADD CONSTRAINT uq_db_connection UNIQUE (engine, target, identity); "
-            "ALTER TABLE connections DROP COLUMN owner_id, DROP COLUMN shared, "
+            "ALTER TABLE connections DROP COLUMN owner_id, "
             "ADD CONSTRAINT uq_connection_forge_url_identity UNIQUE (forge, url, identity)"
         )
         await conn.execute(MIGRATION)

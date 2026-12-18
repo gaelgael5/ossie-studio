@@ -64,11 +64,14 @@ function setup(source: unknown) {
   vi.spyOn(api, 'getCurationRules').mockResolvedValue({ rules: [] } as never)
   vi.spyOn(api, 'listCodePlugins').mockResolvedValue({ plugins: [] })
   vi.spyOn(api, 'listParsingProfiles').mockResolvedValue({ profiles: [{ slug: 'p1', label: 'Profil 1', parsers: ['x'] }] })
-  vi.spyOn(api, 'listConnections').mockResolvedValue({
-    connections: [{ id: 'f1', slug: 'gh', label: 'GitHub', identity: 'moi' }],
+  // Les forges de l'espace de la source (ticket d6c0e8f2).
+  vi.spyOn(api, 'listSpaceConnections').mockResolvedValue({
+    can_manage: false,
+    forges: [{ id: 'f1', slug: 'gh', label: 'GitHub', identity: 'moi' }],
+    databases: [],
   } as never)
-  vi.spyOn(api, 'listConnectionRepositories').mockResolvedValue({ repositories: [] } as never)
-  vi.spyOn(api, 'listConnectionBranches').mockResolvedValue({ branches: ['main'], default: 'main' } as never)
+  vi.spyOn(api, 'listSpaceForgeRepositories').mockResolvedValue({ repositories: [], total: 0 })
+  vi.spyOn(api, 'listSpaceForgeBranches').mockResolvedValue({ branches: ['main'], default: 'main' })
   vi.spyOn(api, 'listNamingPresets').mockImplementation(async () => ({ presets: presets() }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(

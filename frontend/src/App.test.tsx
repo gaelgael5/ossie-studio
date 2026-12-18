@@ -234,7 +234,7 @@ test('forges : une connexion se réédite, slug figé, valeurs reprises', async 
             id: 'c1', label: 'gitlab gael', slug: 'gitlab-gael', forge: 'gitlab', url: 'https://gitlab.com',
             identity: 'gael', last_status: 'error', last_error_code: 'connection_token_invalid',
             last_checked_at: null, secret_slug: 'gl-old', secret_label: 'Ancien', secret_used_by_others: 0,
-            used_by_spaces: 0, used_by_sources: 0,
+            used_by_spaces: 0,
           },
         ],
       },

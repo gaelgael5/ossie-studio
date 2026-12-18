@@ -4,12 +4,13 @@ import uuid
 from collections.abc import Callable
 from typing import Annotated
 
+import asyncpg
 import httpx
 import structlog
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
-from ossie_studio.api.common import ConnectionsRead, ConnectionsReadForSources, ConnectionsWrite
+from ossie_studio.api.common import ConnectionsRead, ConnectionsWrite
 from ossie_studio.api.connection_kinds import forge_kinds
 from ossie_studio.audit.service import (
     CREATED,
@@ -32,7 +33,6 @@ from ossie_studio.connections.service import (
     db_update_connection,
     resolve_connection_token,
 )
-from ossie_studio.connections.usage import FORGES, db_citing_counts, refuse_if_cited
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.errors import ApiError
@@ -93,11 +93,6 @@ def _payload(c: Connection) -> dict[str, object]:
     }
 
 
-class SharedBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    shared: bool
-
-
 async def _visible(
     conn: ConnDep, user: User, connection_id: uuid.UUID, *, manage: bool = False
 ) -> tuple[Connection, ownership.Viewer]:
@@ -106,7 +101,7 @@ async def _visible(
     une connexion de l'application) ; une connexion partagée se voit sans se gérer."""
     found = await db_get_connection(conn, connection_id)
     who = await ownership.viewer(conn, user)
-    if found is None or not ownership.can_see(found.owner_id, found.shared, who):
+    if found is None or not ownership.can_see(found.owner_id, who):
         raise ApiError("connection_not_found", status_code=404)
     if manage and not ownership.can_manage(found.owner_id, who):
         raise ApiError("forbidden", status_code=403)
@@ -117,7 +112,6 @@ async def _row(
     conn: ConnDep,
     c: Connection,
     who: ownership.Viewer,
-    citing: dict[str, int],
     actor: SecretActor,
 ) -> dict[str, object]:
     secret = await db_get_secret(conn, c.secret_slug)
@@ -131,23 +125,19 @@ async def _row(
         # La case « supprimer aussi le secret » n'est proposée que si elle aura un
         # effet (ticket 0c59c37d) : la suppression répond 204 quelle que soit l'issue.
         "secret_deletable": secret is not None and can_remove_with_object(secret, actor),
-        # « Utilisée par » : les espaces Git, et les sources publiées qui la citent
-        # (`citing`, lu dans l'index des documents — ticket 7d7afcd3).
+        # « Utilisée par » : les espaces Git. Aucune source ne la cite : une source ne
+        # cite qu'une connexion de son espace (ticket d6c0e8f2).
         "used_by_spaces": len(spaces),
-        "used_by_sources": citing.get(c.slug, 0),
-        **ownership.kind(c.owner_id, c.shared, who),
+        **ownership.kind(c.owner_id, who),
     }
 
 
 @router.get("")
-async def list_connections(conn: ConnDep, user: ConnectionsReadForSources) -> dict[str, object]:
+async def list_connections(conn: ConnDep, user: ConnectionsRead) -> dict[str, object]:
     who = await ownership.viewer(conn, user)
-    connections = [
-        c for c in await db_list_connections(conn) if ownership.can_see(c.owner_id, c.shared, who)
-    ]
-    citing = await db_citing_counts(conn, FORGES)
+    connections = [c for c in await db_list_connections(conn) if ownership.can_see(c.owner_id, who)]
     actor = await secret_actor(conn, user)
-    return {"connections": [await _row(conn, c, who, citing, actor) for c in connections]}
+    return {"connections": [await _row(conn, c, who, actor) for c in connections]}
 
 
 @router.get("/forges")
@@ -160,11 +150,22 @@ async def list_forges(_: ConnectionsRead) -> dict[str, object]:
 async def list_connection_repositories(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ConnectionsReadForSources,
+    user: ConnectionsRead,
     http_client_factory: HttpFactoryDep,
     connection_id: uuid.UUID,
 ) -> dict[str, object]:
     connection, _who = await _visible(conn, user, connection_id)
+    return await forge_repositories(conn, crypto, http_client_factory, connection)
+
+
+async def forge_repositories(
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    http_client_factory: Callable[[], httpx.AsyncClient],
+    connection: Connection,
+) -> dict[str, object]:
+    """Les dépôts que lit la connexion, déjà autorisée par l'appelant (connexion
+    personnelle visible, ou connexion de l'espace du chemin)."""
     token = (await resolve_connection_token(conn, crypto, connection)).reveal()
     strategy = get_strategy(connection.forge)
     async with http_client_factory() as client:
@@ -193,7 +194,7 @@ async def list_connection_repositories(
 async def list_connection_branches(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ConnectionsReadForSources,
+    user: ConnectionsRead,
     http_client_factory: HttpFactoryDep,
     connection_id: uuid.UUID,
     repo: str = "",
@@ -201,6 +202,18 @@ async def list_connection_branches(
     """Branches d'un dépôt lisible par la connexion : sert à proposer la
     « branche suivie » d'une source Git."""
     connection, _who = await _visible(conn, user, connection_id)
+    return await forge_branches(conn, crypto, http_client_factory, connection, repo)
+
+
+async def forge_branches(
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    http_client_factory: Callable[[], httpx.AsyncClient],
+    connection: Connection,
+    repo: str,
+) -> dict[str, object]:
+    """Les branches d'un dépôt lu par la connexion, déjà autorisée par l'appelant, et la
+    branche à présélectionner."""
     if not repo.strip():
         raise ApiError("invalid_request", status_code=400, fields=["repo_required"])
     token = (await resolve_connection_token(conn, crypto, connection)).reveal()
@@ -363,11 +376,10 @@ async def test_connection(
 async def delete_connection(
     conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, delete_secret: bool = False
 ) -> None:
-    found, _who = await _visible(conn, user, connection_id, manage=True)
+    await _visible(conn, user, connection_id, manage=True)
     # Une connexion utilisée par un ou plusieurs espaces Git ne se supprime pas. Le
     # refus les compte, et ne nomme que ceux que la personne voit (ticket c0e44166) : le
-    # propriétaire d'une connexion partagée n'a pas forcément accès aux espaces qui
-    # l'utilisent, comme pour `connection_used_by_sources` (ticket 7d7afcd3).
+    # propriétaire de la connexion n'a pas forcément accès aux espaces qui l'utilisent.
     spaces = await db_spaces_using_connection(conn, connection_id)
     if spaces:
         visible = await visible_among(conn, user, spaces)
@@ -377,8 +389,6 @@ async def delete_connection(
             count=len(spaces),
             spaces=", ".join(space.name for space in visible),
         )
-    # Ni une connexion citée par des sources publiées (ticket 7d7afcd3).
-    await refuse_if_cited(conn, user, FORGES, found.slug)
     current = await db_get_connection(conn, connection_id)
     secret_outcome = "kept"  # noqa: S105  (état journalisé, pas un secret)
     async with audited(
@@ -397,19 +407,3 @@ async def delete_connection(
             conn, user, slug, lambda: db_remove_secret_with_object(conn, user, slug)
         )
     log.info("connection_removed", secret=secret_outcome)
-
-
-@router.put("/{connection_id}/shared")
-async def set_connection_shared(
-    conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, body: SharedBody
-) -> dict[str, object]:
-    """Partage la connexion avec les personnes qui lisent les connexions, ou retire ce
-    partage (connexions par personne, 08/12/2026). Son propriétaire seul le règle."""
-    current, who = await _visible(conn, user, connection_id, manage=True)
-    detail = {"change": "shared" if body.shared else "unshared"}
-    async with audited(conn, user, UPDATED, "connection", connection_id, current.label, detail):
-        await ownership.db_set_shared(conn, "connections", connection_id, body.shared)
-    updated = await db_get_connection(conn, connection_id)
-    assert updated is not None
-    citing = await db_citing_counts(conn, FORGES)
-    return await _row(conn, updated, who, citing, await secret_actor(conn, user))

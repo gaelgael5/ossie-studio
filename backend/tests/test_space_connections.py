@@ -36,7 +36,6 @@ from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.models import Connection
 from ossie_studio.sources.manifest import dump_manifest, manifest_from_mapping
 from tests.conftest import db_fetch, db_fetchrow, db_fetchval
-from tests.fake_forge import GOOD_TOKEN
 from tests.salesforce_org import CLIENT_ID, CLIENT_SECRET, DOMAIN, ORG_ID, FakeOrg
 from tests.space_fixture import forge_edit, make_api_space, run_passes
 from tests.test_db_connections import PG_PARAMS, PG_PASSWORD, _encrypted_key
@@ -378,12 +377,8 @@ async def test_une_connexion_citee_par_une_source_publiee_ne_se_supprime_pas(
 ) -> None:
     space = await make_api_space(client, app, tmp_path)
     space_id = uuid.UUID(space.space_id)
-    forge = await client.post(
-        _url(space_id),
-        json={"label": "Forge", "slug": "forge-espace", "forge": "github",
-              "url": "https://github.com", "secret": GOOD_TOKEN},
-    )  # fmt: skip
-    assert forge.status_code == 201, forge.text
+    # La forge de l'espace : celle que l'espace de test a déjà (`make_api_space`).
+    (forge,) = (await _listed(client, space_id))["forges"]
     base = await client.post(
         _url(space_id, "databases"),
         json={"label": "Base", "slug": "base-espace", "engine": "postgres",
@@ -399,12 +394,15 @@ async def test_une_connexion_citee_par_une_source_publiee_ne_se_supprime_pas(
         await run_passes(app)
 
     await publish(
-        {**_source("depot", "git", "forge-espace"), **_source("erp", "postgres", "base-espace")}
+        {**_source("depot", "git", forge["slug"]), **_source("erp", "postgres", "base-espace")}
     )
     listed = await _listed(client, space_id)
     assert [c["used_by_sources"] for c in listed["forges"] + listed["databases"]] == [1, 1]
-    for kind, created, source in (("forges", forge, "depot"), ("databases", base, "erp")):
-        refused = await client.delete(_url(space_id, kind, created.json()["id"]))
+    for kind, connection_id, source in (
+        ("forges", forge["id"], "depot"),
+        ("databases", base.json()["id"], "erp"),
+    ):
+        refused = await client.delete(_url(space_id, kind, connection_id))
         assert refused.status_code == 409, refused.text
         assert refused.json() == {
             "error": "connection_used_by_sources",
@@ -413,8 +411,8 @@ async def test_une_connexion_citee_par_une_source_publiee_ne_se_supprime_pas(
     assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE space_id = $1", space_id) == 2
 
     await publish({"sources/depot/manifest.yaml": None, "sources/erp/manifest.yaml": None})
-    for kind, created in (("forges", forge), ("databases", base)):
-        removed = await client.delete(_url(space_id, kind, created.json()["id"]))
+    for kind, connection_id in (("forges", forge["id"]), ("databases", base.json()["id"])):
+        removed = await client.delete(_url(space_id, kind, connection_id))
         assert removed.status_code == 204, removed.text
     assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE space_id = $1", space_id) == 0
     actions = await db_fetch(

@@ -428,10 +428,8 @@ async def test_agent_sans_lire_la_cartographie_seulement_garder_ou_retirer(
         ["spaces:read", "sources:read", "sources:declare", "contrats:read", "contrats:write"],
         ["declare_source", "update_source", "expose_contract"],
     )  # fmt: skip
-    # La connexion de l'administrateur, partagée : sinon declare_source la refuse avant de
-    # regarder le propriétaire (`connection_invalid`).
-    async with app.state.pool.acquire() as conn:
-        await conn.execute("UPDATE connections SET shared = true WHERE slug = 'github'")
+    # « github » est la forge de l'espace (`make_api_space`) : declare_source l'accepte et
+    # regarde ensuite le propriétaire.
 
     async def as_blind(tool: str, args: dict[str, Any]) -> tuple[bool, Any]:
         result = await call_tool(app, blind, tool, {"space": space.space_id, **args})

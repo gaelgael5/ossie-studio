@@ -34,6 +34,7 @@ from ossie_studio.forges.registry import get_strategy
 from ossie_studio.sources import source_actions
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, create_plain_user, login
+from tests.space_connection_helpers import add_space_forge
 
 GH_TOKEN = "ghp_jeton-connexion-github"
 GL_PAT = "glpat-jeton-connexion-gitlab"
@@ -228,6 +229,19 @@ class Env:
         return f"/api/spaces/{self.space_id}/branches/{self.branch_id}/sources"
 
 
+_TOKENS = {"github": GH_TOKEN, "gitlab": GL_PAT, "azure_devops": AZ_PAT}
+
+
+async def _space_forges(app: FastAPI, space_id: uuid.UUID, connections: dict[str, str]) -> None:
+    """Les forges de l'espace, aux slugs que citent les sources : une source ne cite qu'une
+    connexion de son espace (ticket d6c0e8f2)."""
+    for forge, slug in connections.items():
+        await add_space_forge(
+            app, space_id, slug=slug, label=forge, forge=forge, url=FORGE_URLS[forge],
+            token=_TOKENS[forge],
+        )  # fmt: skip
+
+
 @pytest.fixture
 async def env(
     client: AsyncClient, app: FastAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -266,6 +280,7 @@ async def env(
             github_id,
             space_repo.url,
         )
+    await _space_forges(app, space_id, connections)
     base = await client.post(
         f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
     )
@@ -495,24 +510,30 @@ async def test_chaque_flux_a_son_rythme(env: Env) -> None:
     assert (reads("octo/app"), reads("octo/lib")) == (4, 2)
 
 
-async def test_une_seule_lecture_pour_une_source_et_un_espace_sur_la_meme_branche(
-    env: Env,
-) -> None:
+async def test_une_seule_lecture_par_branche_et_par_jeton(env: Env) -> None:
+    """Deux flux de même cible et de même jeton : la forge n'est lue qu'une fois. Depuis le
+    ticket d6c0e8f2, une source lit avec la forge de son espace, l'espace avec la connexion
+    de son dépôt (connexion de l'application jusqu'au ticket 4) : deux jetons, deux
+    lectures ; deux sources sur la même forge de l'espace n'en font qu'une."""
     async with env.app.state.pool.acquire() as conn:
         connection_id = await conn.fetchval(
-            "SELECT id FROM connections WHERE slug = $1", env.connections["github"]
+            "SELECT id FROM connections WHERE slug = $1 AND space_id IS NULL",
+            env.connections["github"],
         )
         space_id = await conn.fetchval(
             "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
             "VALUES ('partage', $1, 'https://github.com/octo/app.git', 'valid') RETURNING id",
             connection_id,
         )
+    await _space_forges(env.app, space_id, {"github": env.connections["github"]})
+    watches = ((KIND_SPACE, ""), (KIND_SOURCE, "app"), (KIND_SOURCE, "app-bis"))
+    async with env.app.state.pool.acquire() as conn:
         await conn.execute(
             "INSERT INTO space_branches (space_id, label, slug, kind, git_ref) "
             "VALUES ($1, 'main', 'main', 'base', 'main')",
             space_id,
         )
-        for kind, slug in ((KIND_SPACE, ""), (KIND_SOURCE, "app")):
+        for kind, slug in watches:
             await db_save_settings(
                 conn,
                 space_id=space_id,
@@ -530,10 +551,10 @@ async def test_une_seule_lecture_pour_une_source_et_un_espace_sur_la_meme_branch
             )
     repo = make_repo(env.tmp, "partage")
     env.forges.repos[("github", "octo/app")] = repo.bare
-    assert await env.app.state.branch_watcher.run_due(utcnow()) == 2
-    assert env.forges.calls == [("github", "octo/app", "main")]
+    assert await env.app.state.branch_watcher.run_due(utcnow()) == 3
+    assert env.forges.calls == [("github", "octo/app", "main")] * 2
     async with env.app.state.pool.acquire() as conn:
-        for kind, slug in ((KIND_SPACE, ""), (KIND_SOURCE, "app")):
+        for kind, slug in watches:
             watch = await db_get_watch(conn, space_id, kind, slug)
             assert watch is not None
             assert watch.remote_commit == _git(repo.bare, "rev-parse", "refs/heads/main")
@@ -959,11 +980,11 @@ ANA_CONNECTIONS = (("gl-ana-autre", OTHER_GITLAB), ("gl-ana-meme", "https://gitl
 async def _feed_watch_left_by_admin(
     env: Env, sent: list[tuple[str, str | None]]
 ) -> AsyncIterator[tuple[AsyncClient, str]]:
-    """Une source GitLab publiée (connexion de l'application, `gitlab.example`) dont Ana
-    règle le flux avec « glfeed » partagé, puis l'administrateur retire le partage : Ana
-    garde le jeton en place sans pouvoir le choisir. Ana a sa propre connexion GitLab
-    vers un autre hôte, et une seconde sur l'hôte du flux à la barre finale près.
-    `sent` note (hôte, feed_token) de chaque appel sortant."""
+    """Une source GitLab publiée (forge de l'espace, `gitlab.example`) dont Ana règle le
+    flux avec « glfeed » partagé, puis l'administrateur retire le partage : Ana garde le
+    jeton en place sans pouvoir le choisir. L'espace a deux autres forges GitLab, que la
+    source peut citer (ticket d6c0e8f2) : vers un autre hôte, et sur l'hôte du flux à la
+    barre finale près. `sent` note (hôte, feed_token) de chaque appel sortant."""
     real = env.forges.handler
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -982,18 +1003,14 @@ async def _feed_watch_left_by_admin(
             "INSERT INTO profiles (name, capabilities) VALUES ('Déclarante', $1) RETURNING id",
             ["spaces:read", "sources:read", "sources:declare", "sources:collect"],
         )
-        ana_id = await conn.fetchval(
-            "UPDATE users SET profile_id = $1 WHERE email = 'ana@example.org' RETURNING id",
-            profile,
+        await conn.execute(
+            "UPDATE users SET profile_id = $1 WHERE email = 'ana@example.org'", profile
         )
-        for slug, address in ANA_CONNECTIONS:
-            await conn.execute(
-                "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, "
-                "last_status, owner_id) VALUES ($1, $1, 'gitlab', $2, 'gl', 'ana', 'valid', $3)",
-                slug,
-                address,
-                ana_id,
-            )
+    for slug, address in ANA_CONNECTIONS:
+        await add_space_forge(
+            env.app, env.space_id, slug=slug, label=slug, forge="gitlab", url=address,
+            token=GL_PAT, identity=slug,
+        )  # fmt: skip
     async with AsyncClient(transport=ASGITransport(app=env.app), base_url="http://test") as ana:
         await login(ana, "ana@example.org", "motdepasse-solide")
         await env.client.put("/api/secrets/glfeed/shared", json={"shared": True})
@@ -1088,17 +1105,32 @@ async def test_jeton_de_flux_en_place_suit_la_collecte_sur_la_meme_adresse(env: 
 # --- Ticket e88b2f7b : l'adresse de la connexion elle-même change -------------------
 
 
-async def _move_connection(env: Env, address: str) -> None:
-    """L'administrateur modifie l'adresse de la connexion GitLab de l'application, celle
-    du flux réglé par Ana (en ressaisissant son propre secret, ticket 381fa462)."""
-    async with env.app.state.pool.acquire() as conn:
-        connection_id = await conn.fetchval(
-            "SELECT id FROM connections WHERE slug = $1", env.connections["gitlab"]
+async def _move_connection(env: Env, address: str, *, of_space: bool = True) -> None:
+    """L'administrateur modifie l'adresse de la forge GitLab de l'espace, celle que cite la
+    source du flux réglé par Ana, en ressaisissant le jeton (ticket bafcd5de). Avec
+    `of_space=False` : la connexion GitLab de l'application, celle du dépôt de l'espace (en
+    ressaisissant son propre secret, ticket 381fa462)."""
+    slug = env.connections["gitlab"]
+    if of_space:
+        async with env.app.state.pool.acquire() as conn:
+            connection_id = await conn.fetchval(
+                "SELECT id FROM connections WHERE slug = $1 AND space_id = $2",
+                slug,
+                uuid.UUID(env.space_id),
+            )
+        moved = await env.client.put(
+            f"/api/spaces/{env.space_id}/connections/forges/{connection_id}",
+            json={"label": "gitlab", "url": address, "secret": GL_PAT},
         )
-    moved = await env.client.put(
-        f"/api/connections/{connection_id}",
-        json={"label": "gitlab", "url": address, "secret_slug": "gl"},
-    )
+    else:
+        async with env.app.state.pool.acquire() as conn:
+            connection_id = await conn.fetchval(
+                "SELECT id FROM connections WHERE slug = $1 AND space_id IS NULL", slug
+            )
+        moved = await env.client.put(
+            f"/api/connections/{connection_id}",
+            json={"label": "gitlab", "url": address, "secret_slug": "gl"},
+        )
     assert moved.status_code == 200, moved.text
 
 
@@ -1178,7 +1210,8 @@ async def test_jeton_de_flux_d_un_espace_ne_suit_pas_l_adresse_de_sa_connexion(
     async with env.app.state.pool.acquire() as conn:
         await conn.execute(
             "UPDATE git_spaces SET connection_id = "
-            "(SELECT id FROM connections WHERE slug = $1), repo_url = $2 WHERE id = $3",
+            "(SELECT id FROM connections WHERE slug = $1 AND space_id IS NULL), repo_url = $2 "
+            "WHERE id = $3",
             env.connections["gitlab"],
             "https://gitlab.example/g/espace.git",
             uuid.UUID(env.space_id),
@@ -1191,7 +1224,7 @@ async def test_jeton_de_flux_d_un_espace_ne_suit_pas_l_adresse_de_sa_connexion(
     assert first.json()["status"] == "ok", first.text
     assert ("gitlab.example", FEED_TOKEN) in sent
 
-    await _move_connection(env, OTHER_GITLAB)
+    await _move_connection(env, OTHER_GITLAB, of_space=False)
     sent.clear()
     checked = await env.client.post(f"{url}/check")
     assert checked.status_code == 200, checked.text
@@ -1207,7 +1240,8 @@ async def test_migration_adresse_du_jeton_de_flux_reprend_celle_de_la_connexion(
     (source : par son slug ; espace : la connexion de l'espace). Rejouable."""
     async with env.app.state.pool.acquire() as conn:
         gitlab_id = await conn.fetchval(
-            "SELECT id FROM connections WHERE slug = $1", env.connections["gitlab"]
+            "SELECT id FROM connections WHERE slug = $1 AND space_id IS NULL",
+            env.connections["gitlab"],
         )
         await conn.execute("UPDATE git_spaces SET connection_id = $1", gitlab_id)
         for kind, slug in ((KIND_SPACE, ""), (KIND_SOURCE, "app")):

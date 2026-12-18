@@ -1,16 +1,16 @@
-"""Connexion d'une autre personne : ce qu'elle lit ne se choisit pas à sa place (ticket
-3bd09538, suite des connexions par personne du 08/12/2026).
+"""Une source ne cite qu'une connexion de son espace (epic 20eafba0, ticket d6c0e8f2).
 
-Bob a une connexion privée ; Alice, qui ne la voit pas, déclare et collecte des sources
-dans le même espace :
+Décision de Gael (17 et 18/12/2026) : une source de l'espace A ne cite qu'une connexion de
+A — forge, base ou org Salesforce. Il n'y a plus d'exception « ce qui est publié fait foi ».
 
-- une source publiée avec la connexion de Bob reste modifiable et collectable par Alice
-  tant que sa cible (dépôt et branche, ou base et schémas) ne bouge pas ;
-- Alice ne change pas cette cible : ni par l'écran, ni par l'agent, ni en restaurant une
-  sauvegarde de brouillon ;
-- un manifeste arrivé autrement dans son brouillon ne se collecte pas, ne se cherche pas,
-  ne se surveille pas : le jeton de Bob n'est même pas lu ;
-- le propriétaire, et tous si la connexion est partagée, gardent la main.
+- à l'écriture (écran, agent, sauvegarde de brouillon restaurée) : une connexion
+  personnelle, ou d'un autre espace, est refusée par un code nommé ;
+- à chaque usage (collecte, recherches dans le dépôt, surveillance) : la connexion est
+  cherchée dans l'espace de la source avant de lire son secret, que le manifeste soit au
+  brouillon ou publié, et pour tout le monde, administrateur global compris ;
+- une source de A qui cite une connexion de A se collecte par quiconque collecte dans A ;
+- une connexion personnelle ne se partage plus ; son propriétaire la teste et explore sa
+  base comme avant.
 """
 
 from __future__ import annotations
@@ -29,16 +29,22 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient, Response
 
+from ossie_studio.api import db_connections as db_connections_api
 from ossie_studio.api import sources as sources_api
+from ossie_studio.branch_watch.service import TargetError, resolve_target
+from ossie_studio.branch_watch.store import KIND_SOURCE, db_save_settings
+from ossie_studio.connections import service as connection_service
+from ossie_studio.databases.base import DbTable
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.mcp_surface.caller import McpCaller
+from ossie_studio.secretstore import service as secret_service
 from ossie_studio.sources import source_actions
-from ossie_studio.sources.connection_use import source_target
-from ossie_studio.sources.manifest import SourceManifest, dump_manifest, manifest_from_mapping
+from ossie_studio.sources.manifest import dump_manifest, manifest_from_mapping
 from tests.conftest import db_fetchval
 from tests.fake_forge import GOOD_TOKEN
 from tests.mcp_helpers import call_tool
+from tests.space_connection_helpers import add_space_database, add_space_forge
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_collect_service import _make_bare_with
 from tests.test_db_connections import PG_PARAMS, PG_PASSWORD
@@ -60,64 +66,18 @@ GIT_PARAMS = {
     "directories": ["src"],
     "parsers": ["jsonschema-demo"],
 }
-PG_SOURCE_PARAMS = {"database": "postgres", "schemas": ["public", "ventes"]}
-LOCKED = {"error": "invalid_request", "error_args": {"fields": ["connection_target_locked"]}}
+PG_SOURCE_PARAMS = {"database": "postgres", "schemas": ["public"]}
+SEARCHES = ("openapi-search", "diagrams-search")
 
 
-# --- Unité : la cible d'une source ---------------------------------------------------------
+def _not_in_space(connection: str) -> tuple[int, dict[str, Any]]:
+    return 400, {
+        "error": "source_connection_not_in_space",
+        "error_args": {"connection": connection},
+    }
 
 
-def _manifest(source_type: str, connection: str, parameters: dict[str, Any]) -> SourceManifest:
-    return manifest_from_mapping(
-        {
-            "version": 2,
-            "slug": "s",
-            "label": "S",
-            "type": source_type,
-            "connection": connection,
-            "parameters": parameters,
-        }
-    )
-
-
-def test_la_cible_ne_retient_que_ce_que_la_connexion_lit() -> None:
-    base = source_target(_manifest("git", "gh", GIT_PARAMS))
-    # Répertoires, parseurs, exclusions : ce qu'on garde du dépôt, pas un autre dépôt.
-    narrowed = {**GIT_PARAMS, "directories": ["docs"], "parsers": ["markdown"], "exclusions": ["x"]}
-    assert source_target(_manifest("git", "gh", narrowed)) == base
-    assert source_target(_manifest("git", "gh", {**GIT_PARAMS, "repository": "octocat/r1"})) != base
-    assert source_target(_manifest("git", "gh", {**GIT_PARAMS, "branch": "develop"})) != base
-    assert source_target(_manifest("git", "autre", GIT_PARAMS)) != base
-
-
-def test_la_cible_d_une_base_est_sa_base_et_ses_schemas_sans_ordre() -> None:
-    base = source_target(_manifest("postgres", "pg", PG_SOURCE_PARAMS))
-    same = {"database": "postgres", "schemas": ["ventes", "public"], "exclusions": ["tmp_*"]}
-    assert source_target(_manifest("postgres", "pg", same)) == base
-    for other in (
-        {"database": "autre", "schemas": ["public", "ventes"]},
-        {"database": "postgres", "schemas": ["public"]},
-        {"database": "postgres", "schemas": ["public", "ventes", "rh"]},
-        # Sans schéma nommé, la collecte lit tous les schémas : une cible plus large.
-        {"database": "postgres"},
-        {"database": "postgres", "schemas": []},
-    ):
-        assert source_target(_manifest("postgres", "pg", other)) != base, other
-    # Aucun schéma nommé et liste vide : la même cible (tous les schémas).
-    assert source_target(_manifest("postgres", "pg", {"database": "postgres"})) == source_target(
-        _manifest("postgres", "pg", {"database": "postgres", "schemas": []})
-    )
-    # Même slug dans l'autre table de connexions : une autre connexion.
-    assert source_target(_manifest("sqlserver", "pg", PG_SOURCE_PARAMS)) != base
-
-
-def test_la_cible_d_une_org_salesforce_est_sa_connexion() -> None:
-    base = source_target(_manifest("salesforce", "sf", {}))
-    assert source_target(_manifest("salesforce", "sf", {"quota_reserve_percent": 50})) == base
-    assert source_target(_manifest("salesforce", "sf-2", {})) != base
-
-
-# --- La scène : un espace, Bob et sa connexion privée, Alice ------------------------------
+# --- La scène : l'espace A et sa forge, l'espace B et la sienne, Alice et la sienne ---------
 
 
 class _Forge:
@@ -144,6 +104,7 @@ class _Forge:
 class Stage:
     app: FastAPI
     space: ApiSpace
+    other_space: uuid.UUID
     admin: AsyncClient
     bob: AsyncClient
     alice: AsyncClient
@@ -155,13 +116,18 @@ class Stage:
     def sources(self) -> str:
         return f"{self.space.base}/sources"
 
+    @property
+    def everyone(self) -> list[AsyncClient]:
+        """Alice, Bob, et l'administrateur global : la garde ne fait d'exception pour
+        personne."""
+        return [self.alice, self.bob, self.admin]
+
     def publish(self, slug: str, manifest: str) -> None:
-        """Le manifeste est sur la branche publiée (déclaré par Bob, puis publié)."""
+        """Le manifeste est sur la branche publiée, par un commit poussé hors d'Ossie."""
         forge_edit(self.space, {f"sources/{slug}/manifest.yaml": manifest})
 
     async def draft(self, email: str, files: dict[str, str]) -> None:
-        """Écrit des fichiers dans le brouillon d'une personne sans passer par un écran :
-        un manifeste arrivé par une voie que les routes ne contrôlent pas."""
+        """Écrit des fichiers dans le brouillon d'une personne sans passer par un écran."""
         user_id = await db_fetchval(self.app, "SELECT id FROM users WHERE email = $1", email)
         assert isinstance(user_id, uuid.UUID)
         state = self.app.state
@@ -196,8 +162,8 @@ class Stage:
         return {s["slug"]: s for s in answer.json()["sources"]}
 
 
-async def _forge_connection(http: AsyncClient, slug: str) -> str:
-    """Un secret personnel puis une connexion GitHub privée ; rend l'id de la connexion."""
+async def _personal_forge(http: AsyncClient, slug: str) -> str:
+    """Un secret personnel puis une connexion GitHub personnelle ; rend son id."""
     secret = await http.post(
         "/api/me/secrets",
         json={"slug": f"{slug}-jeton", "label": "Jeton", "category": "github", "value": GOOD_TOKEN},
@@ -212,7 +178,7 @@ async def _forge_connection(http: AsyncClient, slug: str) -> str:
     return str(created.json()["id"])
 
 
-async def _pg_connection(http: AsyncClient, slug: str) -> str:
+async def _personal_pg(http: AsyncClient, slug: str) -> str:
     secret = await http.post(
         "/api/me/secrets",
         json={"slug": slug, "label": "Mot de passe", "category": "postgres", "value": PG_PASSWORD},
@@ -227,6 +193,18 @@ async def _pg_connection(http: AsyncClient, slug: str) -> str:
     return str(created.json()["id"])
 
 
+async def _other_space(app: FastAPI) -> uuid.UUID:
+    """L'espace B (rangé directement : seul son identifiant compte ici)."""
+    async with app.state.pool.acquire() as conn:
+        value = await conn.fetchval(
+            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
+            "SELECT 'espace-b', connection_id, 'https://github.com/acme/b', 'valid' "
+            "FROM git_spaces LIMIT 1 RETURNING id"
+        )
+    assert isinstance(value, uuid.UUID)
+    return value
+
+
 @pytest.fixture
 async def stage(
     client: AsyncClient,
@@ -236,9 +214,14 @@ async def stage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Stage:
     space = await make_api_space(client, app, tmp_path)
+    other = await _other_space(app)
+    # Un autre compte que la forge « github » que l'espace de test a déjà : une forge ne
+    # se déclare qu'une fois par compte dans un espace.
+    await add_space_forge(app, space.space_id, slug="forge-a", label="Forge A", identity="robot")
+    await add_space_forge(app, other, slug="forge-b", label="Forge B")
     bob = await join(BOB, CAPS)
     alice = await join(ALICE, CAPS)
-    await _forge_connection(bob, "bob-gh")
+    await _personal_forge(alice, "alice-gh")
     url, _work = _make_bare_with(
         tmp_path,
         "depot-local",
@@ -248,23 +231,23 @@ async def stage(
         },
     )
     forge = _Forge(url)
-    out = Stage(app, space, client, bob, alice, forge)
+    out = Stage(app, space, other, client, bob, alice, forge)
 
     def spied(real: Callable[..., Awaitable[Any]], slug_of: Callable[[Any], str]) -> Any:
-        async def spy(conn: Any, crypto: Any, target: Any) -> Any:
+        async def spy(conn: Any, crypto: Any, target: Any, **kwargs: Any) -> Any:
             out.secrets_read.append(slug_of(target))
-            return await real(conn, crypto, target)
+            return await real(conn, crypto, target, **kwargs)
 
         return spy
 
-    token = spied(source_actions.resolve_connection_token, lambda connection: connection.slug)
+    token = spied(connection_service.resolve_connection_token, lambda connection: connection.slug)
     for module in (source_actions, sources_api):
         monkeypatch.setattr(module, "get_strategy", lambda _forge: forge)
         monkeypatch.setattr(module, "resolve_connection_token", token)
     monkeypatch.setattr(
         source_actions,
         "resolve_secret_value",
-        spied(source_actions.resolve_secret_value, lambda slug: f"secret:{slug}"),
+        spied(secret_service.resolve_secret_value, lambda slug: f"secret:{slug}"),
     )
     return out
 
@@ -284,7 +267,7 @@ def _git(slug: str, connection: str, *, label: str = "Dépôt", **params: object
     )
 
 
-def _pg(slug: str, connection: str, **params: object) -> str:
+def _pg(slug: str, connection: str) -> str:
     return dump_manifest(
         manifest_from_mapping(
             {
@@ -293,99 +276,94 @@ def _pg(slug: str, connection: str, **params: object) -> str:
                 "label": "Base",
                 "type": "postgres",
                 "connection": connection,
-                "parameters": {**PG_SOURCE_PARAMS, **params},
+                "parameters": PG_SOURCE_PARAMS,
             }
         )
     )
 
 
-def _update(connection: str, *, label: str = "Dépôt", **params: object) -> dict[str, object]:
+def _body(connection: str, *, label: str = "Dépôt", **params: object) -> dict[str, object]:
     return {"label": label, "connection": connection, "parameters": {**GIT_PARAMS, **params}}
 
 
-def _refusal(response: Response) -> tuple[int, dict[str, Any]]:
+def _answer(response: Response) -> tuple[int, dict[str, Any]]:
     body: dict[str, Any] = response.json()
     return response.status_code, body
 
 
-# --- Modifier une source qui cite la connexion d'un autre --------------------------------
+# --- Critères 1 et 5 : une connexion de l'espace ------------------------------------------
 
 
-async def test_changer_la_cible_avec_la_connexion_d_un_autre_est_refuse(stage: Stage) -> None:
-    stage.publish("depot", _git("depot", "bob-gh"))
-    for change in ({"repository": "octocat/r1"}, {"branch": "develop"}):
-        refused = await stage.alice.put(f"{stage.sources}/depot", json=_update("bob-gh", **change))
-        assert _refusal(refused) == (400, LOCKED), change
-    # Refusé avant la sonde de branche : le jeton de Bob n'a rien interrogé pour Alice.
-    assert stage.secrets_read == []
-    kept = (await stage.listed(stage.alice))["depot"]["parameters"]
-    assert (kept["repository"], kept["branch"]) == ("octocat/r0", "main")
+async def test_declarer_avec_une_connexion_de_l_espace_puis_collecter(stage: Stage) -> None:
+    declared = await stage.alice.post(
+        stage.sources, json={"slug": "depot", "type": "git", **_body("forge-a")}
+    )
+    assert declared.status_code == 201, declared.text
+    assert declared.json()["connection"]["slug"] == "forge-a"
+    collected = await stage.alice.post(f"{stage.sources}/depot/collect")
+    assert collected.status_code == 200, collected.text
+    assert collected.json()["added"] == 2
+    assert stage.forge.cloned == ["octocat/r0"]
+    # Seul le jeton de la forge de l'espace a été lu (sonde de branche, puis collecte).
+    assert stage.secrets_read and set(stage.secrets_read) == {"forge-a"}
+    # Les recherches dans le dépôt et la surveillance passent aussi.
+    for search in SEARCHES:
+        assert (await stage.alice.post(f"{stage.sources}/depot/{search}")).status_code == 200
+    watched = await stage.alice.put(
+        f"{stage.sources}/depot/watch", json={"enabled": False, "interval_minutes": 60}
+    )
+    assert watched.status_code == 200, watched.text
 
 
-async def test_modifier_sans_changer_la_cible_reste_permis(stage: Stage) -> None:
-    stage.publish("depot", _git("depot", "bob-gh"))
-    body = _update("bob-gh", label="Renommé", directories=["docs"], exclusions=["**/test/**"])
-    saved = await stage.alice.put(f"{stage.sources}/depot", json=body)
-    assert saved.status_code == 200, saved.text
-    mine = (await stage.listed(stage.alice))["depot"]
-    assert (mine["label"], mine["parameters"]["directories"]) == ("Renommé", ["docs"])
-    assert mine["connection"]["slug"] == "bob-gh"
-
-
-async def test_le_proprietaire_change_la_cible_et_le_partage_la_donne_a_tous(
+async def test_une_source_publiee_de_l_espace_se_collecte_par_qui_collecte_dans_l_espace(
     stage: Stage,
 ) -> None:
-    stage.publish("depot", _git("depot", "bob-gh"))
-    moved = await stage.bob.put(f"{stage.sources}/depot", json=_update("bob-gh", branch="develop"))
-    assert moved.status_code == 200, moved.text
-
-    bob_gh = await db_fetchval(stage.app, "SELECT id FROM connections WHERE slug = 'bob-gh'")
-    shared = await stage.bob.put(f"/api/connections/{bob_gh}/shared", json={"shared": True})
-    assert shared.status_code == 200, shared.text
-    body = _update("bob-gh", repository="octocat/r1")
-    assert (await stage.alice.put(f"{stage.sources}/depot", json=body)).status_code == 200
+    stage.publish("depot", _git("depot", "forge-a"))
+    for person in (stage.bob, stage.alice):
+        collected = await person.post(f"{stage.sources}/depot/collect", params={"force": True})
+        assert collected.status_code == 200, collected.text
+    assert stage.forge.cloned == ["octocat/r0", "octocat/r0"]
+    listed = (await stage.listed(stage.bob))["depot"]["connection"]
+    assert (listed["slug"], listed["kind"], listed["label"]) == ("forge-a", "forge", "Forge A")
 
 
-async def test_connexion_de_l_application_sa_cible_reste_a_l_administrateur(stage: Stage) -> None:
-    """Sans propriétaire, une connexion n'est vue que des administrateurs : pour les
-    autres, elle se comporte comme la connexion privée de quelqu'un d'autre."""
-    stage.publish("depot", _git("depot", "bob-gh"))
-    async with stage.app.state.pool.acquire() as conn:
-        await conn.execute("UPDATE connections SET owner_id = NULL WHERE slug = 'bob-gh'")
-    body = _update("bob-gh", repository="octocat/r1")
-    for person in (stage.alice, stage.bob):
-        assert _refusal(await person.put(f"{stage.sources}/depot", json=body)) == (400, LOCKED)
-    assert (await stage.alice.post(f"{stage.sources}/depot/collect")).status_code == 200
-    assert (await stage.admin.put(f"{stage.sources}/depot", json=body)).status_code == 200
+# --- Critère 2 : sa connexion personnelle, ou celle d'un autre espace, à l'écriture --------
 
 
-async def test_base_d_un_autre_ni_la_base_ni_les_schemas_ne_changent(stage: Stage) -> None:
-    await _pg_connection(stage.bob, "pg-bob")
-    stage.publish("erp", _pg("erp", "pg-bob"))
-    for change in (
-        {"database": "autre", "schemas": ["public", "ventes"]},
-        {"database": "postgres", "schemas": ["public"]},
-        {"database": "postgres", "schemas": ["public", "ventes", "rh"]},
-        {"database": "postgres"},
-    ):
-        body = {"label": "Base", "connection": "pg-bob", "parameters": change}
-        assert _refusal(await stage.alice.put(f"{stage.sources}/erp", json=body)) == (400, LOCKED)
-    # Libellé, exclusions, ordre des schémas : la connexion lit toujours la même chose.
-    same = {"database": "postgres", "schemas": ["ventes", "public"], "exclusions": ["tmp_*"]}
-    saved = await stage.alice.put(
-        f"{stage.sources}/erp", json={"label": "ERP", "connection": "pg-bob", "parameters": same}
-    )
-    assert saved.status_code == 200, saved.text
-
-    # Un manifeste arrivé autrement dans le brouillon d'Alice : la collecte ne lit pas le
-    # mot de passe de la connexion de Bob.
-    await stage.draft(ALICE, {"sources/erp/manifest.yaml": _pg("erp", "pg-bob", database="rh")})
-    refused = await stage.alice.post(f"{stage.sources}/erp/collect")
-    assert _refusal(refused) == (400, LOCKED)
+async def test_sa_connexion_personnelle_ou_d_un_autre_espace_est_refusee_a_l_ecriture(
+    stage: Stage,
+) -> None:
+    for connection in ("alice-gh", "forge-b", "inconnue"):
+        declared = await stage.alice.post(
+            stage.sources, json={"slug": "depot", "type": "git", **_body(connection)}
+        )
+        assert _answer(declared) == _not_in_space(connection)
+    # Une source de l'espace ne passe pas non plus à une autre connexion en modification.
+    stage.publish("depot", _git("depot", "forge-a"))
+    moved = await stage.alice.put(f"{stage.sources}/depot", json=_body("alice-gh"))
+    assert _answer(moved) == _not_in_space("alice-gh")
+    # Refusé avant la sonde de branche : aucun jeton n'a été lu.
     assert stage.secrets_read == []
 
 
-# --- Restaurer une sauvegarde de brouillon -----------------------------------------------
+async def test_base_personnelle_refusee_base_de_l_espace_acceptee(stage: Stage) -> None:
+    await _personal_pg(stage.alice, "pg-alice")
+    await add_space_database(
+        stage.app, stage.space.space_id, slug="pg-a", engine="postgres", params=PG_PARAMS,
+        secret=PG_PASSWORD,
+    )  # fmt: skip
+    body = {"slug": "erp", "type": "postgres", "label": "ERP", "parameters": PG_SOURCE_PARAMS}
+    refused = await stage.alice.post(stage.sources, json={**body, "connection": "pg-alice"})
+    assert _answer(refused) == _not_in_space("pg-alice")
+    # Une forge de l'espace n'est pas une base : même refus.
+    wrong = await stage.alice.post(stage.sources, json={**body, "connection": "forge-a"})
+    assert _answer(wrong) == _not_in_space("forge-a")
+    accepted = await stage.alice.post(stage.sources, json={**body, "connection": "pg-a"})
+    assert accepted.status_code == 201, accepted.text
+    assert stage.secrets_read == []
+
+
+# --- Critère 3 : restaurer une sauvegarde de brouillon ------------------------------------
 
 
 def _archive(files: dict[str, str]) -> bytes:
@@ -409,124 +387,194 @@ async def _draft_count(stage: Stage, http: AsyncClient) -> int:
     return int((await http.get(f"{stage.space.base}/draft")).json()["count"])
 
 
-async def test_restaurer_un_manifeste_qui_cite_la_connexion_d_un_autre_est_refuse(
+async def test_restaurer_un_manifeste_qui_cite_une_connexion_hors_de_l_espace_est_refuse(
     stage: Stage,
 ) -> None:
-    stage.publish("depot", _git("depot", "bob-gh"))
-    cases = {
-        # Une source neuve avec la connexion de Bob.
-        "sources/vol/manifest.yaml": _git("vol", "bob-gh", repository="bob/prive"),
-        # La source publiée, vers un autre dépôt.
-        "sources/depot/manifest.yaml": _git("depot", "bob-gh", repository="bob/prive"),
-        # Une connexion inconnue répond pareil : l'existence d'un slug n'est pas révélée,
-        # et un slug réservé d'avance ne servira pas à la connexion créée plus tard.
-        "sources/futur/manifest.yaml": _git("futur", "pas-encore", repository="bob/prive"),
-    }
-    for path, manifest in cases.items():
+    for connection in ("forge-b", "alice-gh", "pas-encore"):
+        path = "sources/vol/manifest.yaml"
         # Le document qui l'accompagne, lui, est permis : l'archive est refusée en entier.
-        files = {"sources/vol/documents/lisez-moi.md": "x", path: manifest}
-        refused = await _restore(stage, stage.alice, files)
-        assert _refusal(refused) == (
-            403,
-            {"error": "draft_restore_connection", "error_args": {"path": path, "count": 1}},
-        )
+        files = {"sources/vol/documents/lisez-moi.md": "x", path: _git("vol", connection)}
+        for person in (stage.alice, stage.admin):
+            refused = await _restore(stage, person, files)
+            assert _answer(refused) == (
+                400,
+                {"error": "draft_restore_connection", "error_args": {"path": path, "count": 1}},
+            ), connection
     assert await _draft_count(stage, stage.alice) == 0  # rien n'a été restauré
-
-
-async def test_restaurer_sa_connexion_ou_la_cible_publiee_reste_permis(stage: Stage) -> None:
-    stage.publish("depot", _git("depot", "bob-gh"))
-    await _forge_connection(stage.alice, "alice-gh")
     restored = await _restore(
-        stage,
-        stage.alice,
-        {
-            "sources/mienne/manifest.yaml": _git("mienne", "alice-gh", repository="alice/depot"),
-            # La source publiée, renommée : la connexion de Bob lit toujours le même dépôt.
-            "sources/depot/manifest.yaml": _git("depot", "bob-gh", label="Renommé"),
-        },
+        stage, stage.alice, {"sources/mienne/manifest.yaml": _git("mienne", "forge-a")}
     )
     assert restored.status_code == 200, restored.text
-    assert sorted(restored.json()["restored"]) == [
-        "sources/depot/manifest.yaml",
-        "sources/mienne/manifest.yaml",
-    ]
-    # Bob restaure la même cible refusée à Alice : c'est sa connexion.
-    mine = await _restore(
-        stage, stage.bob, {"sources/vol/manifest.yaml": _git("vol", "bob-gh", repository="b/p")}
-    )
-    assert mine.status_code == 200, mine.text
+    assert restored.json()["restored"] == ["sources/mienne/manifest.yaml"]
 
 
-# --- Collecter, chercher, surveiller ------------------------------------------------------
+# --- Critère 4 : à l'usage, pour tout le monde, publié ou non -----------------------------
 
 
-async def test_un_manifeste_non_publie_ne_lit_rien_avec_la_connexion_d_un_autre(
-    stage: Stage,
-) -> None:
-    stage.publish("depot", _git("depot", "bob-gh"))
-    await stage.draft(
-        ALICE,
-        {
-            "sources/vol/manifest.yaml": _git("vol", "bob-gh", repository="bob/prive"),
-            "sources/depot/manifest.yaml": _git("depot", "bob-gh", repository="bob/prive"),
-        },
-    )
-    for slug in ("vol", "depot"):
-        collected = await stage.alice.post(f"{stage.sources}/{slug}/collect")
-        assert _refusal(collected) == (400, LOCKED), slug
-        for search in ("openapi-search", "diagrams-search"):
-            searched = await stage.alice.post(f"{stage.sources}/{slug}/{search}")
-            assert _refusal(searched) == (400, LOCKED), (slug, search)
-        watched = await stage.alice.put(
-            f"{stage.sources}/{slug}/watch", json={"enabled": True, "interval_minutes": 60}
-        )
-        assert _refusal(watched) == (400, LOCKED), slug
-    # Ni jeton lu, ni dépôt demandé à la forge, ni flux enregistré pour le travailleur.
+async def test_publie_avec_une_connexion_hors_de_l_espace_rien_n_est_lu(stage: Stage) -> None:
+    stage.publish("vol", _git("vol", "forge-b", repository="acme/prive"))
+    stage.publish("perso", _git("perso", "alice-gh", repository="alice/prive"))
+    for slug, connection in (("vol", "forge-b"), ("perso", "alice-gh")):
+        for person in stage.everyone:
+            collected = await person.post(f"{stage.sources}/{slug}/collect")
+            assert _answer(collected) == _not_in_space(connection), slug
+            for search in SEARCHES:
+                searched = await person.post(f"{stage.sources}/{slug}/{search}")
+                assert _answer(searched) == _not_in_space(connection), (slug, search)
+            watched = await person.put(
+                f"{stage.sources}/{slug}/watch", json={"enabled": True, "interval_minutes": 60}
+            )
+            assert _answer(watched) == _not_in_space(connection), slug
+        # La liste le dit : la connexion n'est pas une connexion de l'espace.
+        listed = (await stage.listed(stage.admin))[slug]["connection"]
+        assert listed == {"slug": connection, "kind": "missing"}
+    # Ni secret lu, ni dépôt demandé à la forge, ni flux enregistré pour le travailleur.
     assert stage.secrets_read == []
     assert stage.forge.cloned == []
     assert await db_fetchval(stage.app, "SELECT count(*) FROM branch_watches") == 0
 
 
-async def test_une_source_publiee_se_collecte_par_qui_ne_voit_pas_sa_connexion(
+async def test_un_brouillon_avec_une_connexion_hors_de_l_espace_ne_lit_rien(
     stage: Stage,
 ) -> None:
-    stage.publish("depot", _git("depot", "bob-gh"))
-    collected = await stage.alice.post(f"{stage.sources}/depot/collect")
-    assert collected.status_code == 200, collected.text
-    assert collected.json()["added"] == 2
-    assert stage.forge.cloned == ["octocat/r0"]
-    # Son brouillon renomme la source : la cible est toujours celle qui est publiée.
-    renamed = await stage.alice.put(f"{stage.sources}/depot", json=_update("bob-gh", label="R"))
-    assert renamed.status_code == 200, renamed.text
-    again = await stage.alice.post(f"{stage.sources}/depot/collect", params={"force": True})
-    assert again.status_code == 200, again.text
-    watched = await stage.alice.put(
-        f"{stage.sources}/depot/watch", json={"enabled": False, "interval_minutes": 60}
+    stage.publish("depot", _git("depot", "forge-a"))
+    await stage.draft(
+        ALICE,
+        {
+            "sources/depot/manifest.yaml": _git("depot", "forge-b"),
+            "sources/base/manifest.yaml": _pg("base", "pg-ailleurs"),
+        },
     )
-    assert watched.status_code == 200, watched.text
+    assert _answer(await stage.alice.post(f"{stage.sources}/depot/collect")) == _not_in_space(
+        "forge-b"
+    )
+    assert _answer(await stage.alice.post(f"{stage.sources}/base/collect")) == _not_in_space(
+        "pg-ailleurs"
+    )
+    assert stage.secrets_read == []
+    assert stage.forge.cloned == []
 
 
-async def test_le_proprietaire_et_la_connexion_partagee_collectent_un_brouillon(
-    stage: Stage,
+async def _watch(stage: Stage, connection_slug: str) -> Any:
+    async with stage.app.state.pool.acquire() as conn:
+        return await db_save_settings(
+            conn,
+            space_id=uuid.UUID(stage.space.space_id),
+            kind=KIND_SOURCE,
+            source_slug="depot",
+            label="Dépôt",
+            enabled=True,
+            interval_minutes=60,
+            feed_secret_slug=None,
+            feed_url=None,
+            connection_slug=connection_slug,
+            repository="octocat/r0",
+            branch="main",
+            next_check_at=None,
+        )
+
+
+async def test_la_surveillance_ne_suit_qu_une_forge_de_l_espace(stage: Stage) -> None:
+    """Un flux enregistré avant la règle (ou par une autre voie) avec une connexion qui
+    n'est pas de l'espace : le travailleur ne lit pas son jeton."""
+    for outside in ("forge-b", "alice-gh"):
+        watch = await _watch(stage, outside)
+        async with stage.app.state.pool.acquire() as conn:
+            with pytest.raises(TargetError) as refused:
+                await resolve_target(conn, watch)
+        assert refused.value.code == "watch_connection_not_in_space"
+    watch = await _watch(stage, "forge-a")
+    async with stage.app.state.pool.acquire() as conn:
+        target = await resolve_target(conn, watch)
+        secret = await conn.fetchval(
+            "SELECT secret_slug FROM connections WHERE slug = 'forge-a' AND space_id = $1",
+            uuid.UUID(stage.space.space_id),
+        )
+    assert target.secret_slug == secret
+
+
+# --- Le formulaire d'une source : ce que lit une connexion de l'espace --------------------
+
+
+async def test_le_formulaire_lit_les_depots_et_les_schemas_des_connexions_de_l_espace(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    declared = await stage.bob.post(
-        stage.sources, json={"slug": "neuve", "type": "git", **_update("bob-gh")}
+    connections = f"/api/spaces/{stage.space.space_id}/connections"
+    listed = (await stage.alice.get(connections)).json()
+    forge_a = next(f["id"] for f in listed["forges"] if f["slug"] == "forge-a")
+    repos = await stage.alice.get(f"{connections}/forges/{forge_a}/repositories")
+    assert repos.status_code == 200, repos.text
+    branches = await stage.alice.get(
+        f"{connections}/forges/{forge_a}/branches", params={"repo": "octocat/r0"}
     )
-    assert declared.status_code == 201, declared.text
-    mine = await stage.bob.post(f"{stage.sources}/neuve/collect")
-    assert mine.status_code == 200, mine.text
+    assert branches.status_code == 200, branches.text
+    assert "main" in branches.json()["branches"]
+    # La forge de B, demandée par le chemin de A : inconnue.
+    forge_b = await db_fetchval(stage.app, "SELECT id FROM connections WHERE slug = 'forge-b'")
+    assert (
+        await stage.alice.get(f"{connections}/forges/{forge_b}/repositories")
+    ).status_code == 404
 
-    bob_gh = await db_fetchval(stage.app, "SELECT id FROM connections WHERE slug = 'bob-gh'")
-    shared = await stage.bob.put(f"/api/connections/{bob_gh}/shared", json={"shared": True})
-    assert shared.status_code == 200, shared.text
-    chosen = await stage.alice.post(
-        stage.sources,
-        json={"slug": "choisie", "type": "git", **_update("bob-gh", repository="octocat/r1")},
+    async def structure(*_args: Any) -> list[DbTable]:
+        return [DbTable("ventes", "commandes"), DbTable("pg_catalog", "x")]
+
+    monkeypatch.setattr(db_connections_api, "saved_structure", structure)
+    pg_a = await add_space_database(
+        stage.app, stage.space.space_id, slug="pg-a", engine="postgres", params=PG_PARAMS,
+        secret=PG_PASSWORD,
+    )  # fmt: skip
+    schemas = await stage.alice.get(
+        f"{connections}/databases/{pg_a.id}/schemas", params={"database": "postgres"}
     )
-    assert chosen.status_code == 201, chosen.text
-    theirs = await stage.alice.post(f"{stage.sources}/choisie/collect")
-    assert theirs.status_code == 200, theirs.text
-    assert stage.forge.cloned == ["octocat/r0", "octocat/r1"]
+    assert schemas.status_code == 200, schemas.text
+    assert schemas.json() == {"schemas": [{"name": "ventes", "tables": 1}]}
+
+
+# --- Critères 6 et 7 : plus de partage ; le propriétaire garde la main --------------------
+
+
+async def test_une_connexion_personnelle_ne_se_partage_plus(stage: Stage) -> None:
+    alice_gh = await db_fetchval(stage.app, "SELECT id FROM connections WHERE slug = 'alice-gh'")
+    pg = await _personal_pg(stage.alice, "pg-alice")
+    for route in (f"/api/connections/{alice_gh}/shared", f"/api/db-connections/{pg}/shared"):
+        assert (await stage.alice.put(route, json={"shared": True})).status_code == 404
+    forges = (await stage.alice.get("/api/connections")).json()["connections"]
+    mine = next(c for c in forges if c["slug"] == "alice-gh")
+    assert "shared" not in mine and "used_by_sources" not in mine
+    assert mine["owner"] == "me"
+    bases = (await stage.alice.get("/api/db-connections")).json()["connections"]
+    assert all("shared" not in c and "used_by_sources" not in c for c in bases)
+    # Bob ne voit pas la connexion d'Alice : rien ne la lui ouvre.
+    seen = (await stage.bob.get("/api/connections")).json()["connections"]
+    assert all(c["slug"] != "alice-gh" for c in seen)
+    columns = await db_fetchval(
+        stage.app,
+        "SELECT count(*) FROM information_schema.columns "
+        "WHERE table_name IN ('connections', 'db_connections') AND column_name = 'shared'",
+    )
+    assert columns == 0
+
+
+async def test_le_proprietaire_teste_sa_connexion_et_explore_sa_base(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alice_gh = await db_fetchval(stage.app, "SELECT id FROM connections WHERE slug = 'alice-gh'")
+    tested = await stage.alice.post(f"/api/connections/{alice_gh}/test")
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["last_status"] == "valid"
+
+    async def structure(*_args: Any) -> list[DbTable]:
+        return [DbTable("public", "clients")]
+
+    monkeypatch.setattr(db_connections_api, "saved_structure", structure)
+    pg = await _personal_pg(stage.alice, "pg-alice")
+    schemas = await stage.alice.get(
+        f"/api/db-connections/{pg}/schemas", params={"database": "postgres"}
+    )
+    assert schemas.status_code == 200, schemas.text
+    assert schemas.json() == {"schemas": [{"name": "public", "tables": 1}]}
+    # Une autre personne n'y a pas accès.
+    assert (await stage.bob.get(f"/api/db-connections/{pg}/schemas")).status_code == 404
 
 
 # --- L'agent suit la même règle -------------------------------------------------------------
@@ -559,26 +607,28 @@ async def _tool(stage: Stage, token: str, name: str, **args: Any) -> tuple[bool,
     return True, done
 
 
-async def test_l_agent_ne_change_pas_la_cible_et_ne_collecte_pas_plus(stage: Stage) -> None:
-    stage.publish("depot", _git("depot", "bob-gh"))
+async def test_l_agent_ne_cite_qu_une_connexion_de_l_espace(stage: Stage) -> None:
     token = await _agent(stage, ALICE)
-    locked = {"error": "invalid_request", "fields": ["connection_target_locked"]}
-
-    moved = _update("bob-gh", repository="octocat/r1")
-    assert await _tool(stage, token, "update_source", source="depot", **moved) == (False, locked)
-    declared = await _tool(
-        stage, token, "declare_source", slug="vol", type="git", **_update("bob-gh")
-    )
-    assert declared == (False, {"error": "invalid_request", "fields": ["connection_invalid"]})
+    for connection in ("alice-gh", "forge-b"):
+        declared = await _tool(
+            stage, token, "declare_source", slug="vol", type="git", **_body(connection)
+        )
+        refusal = {"error": "source_connection_not_in_space", "connection": connection}
+        assert declared == (False, refusal)
+    stage.publish("depot", _git("depot", "forge-a"))
+    moved = await _tool(stage, token, "update_source", source="depot", **_body("alice-gh"))
+    assert moved == (False, {"error": "source_connection_not_in_space", "connection": "alice-gh"})
     assert stage.secrets_read == []
 
     ok, kept = await _tool(
-        stage, token, "update_source", source="depot", **_update("bob-gh", label="Renommé")
+        stage, token, "update_source", source="depot", **_body("forge-a", label="Renommé")
     )
     assert ok and kept["source"]["label"] == "Renommé", kept
 
-    await stage.draft(
-        ALICE, {"sources/vol/manifest.yaml": _git("vol", "bob-gh", repository="bob/prive")}
+    await stage.draft(ALICE, {"sources/vol/manifest.yaml": _git("vol", "forge-b")})
+    collected = await _tool(stage, token, "collect_source", source="vol")
+    assert collected == (
+        False,
+        {"error": "source_connection_not_in_space", "connection": "forge-b"},
     )
-    assert await _tool(stage, token, "collect_source", source="vol") == (False, locked)
     assert stage.forge.cloned == []

@@ -12,12 +12,12 @@ import { stubSessionFetch } from '../sessionStub'
 const FORGE = {
   id: 'c1', label: 'GitLab interne', slug: 'gitlab-interne', forge: 'gitlab', url: 'https://gitlab.example',
   identity: 'gael', last_status: 'valid', last_error_code: null, last_checked_at: null, secret_slug: 'gl',
-  secret_label: 'Jeton GitLab', secret_used_by_others: 0, used_by_spaces: 0, used_by_sources: 0,
+  secret_label: 'Jeton GitLab', secret_used_by_others: 0, used_by_spaces: 0,
 }
 const DB = {
   id: 'pg-1', label: 'PG ventes', slug: 'pg-ventes', engine: 'postgres', target: 'pg.example:5432/ventes',
   identity: 'ossie', server_version: '16.2', last_status: 'valid', last_error_code: null, last_checked_at: null,
-  secret_slug: 'pg', secret_label: 'Mot de passe', secret_used_by_others: 0, used_by_sources: 0,
+  secret_slug: 'pg', secret_label: 'Mot de passe', secret_used_by_others: 0,
 }
 
 type Reply = { status: number; body: string }

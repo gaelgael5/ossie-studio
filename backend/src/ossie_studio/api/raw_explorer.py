@@ -40,7 +40,7 @@ from ossie_studio.api.common import SourcesCollect, SourcesRead
 from ossie_studio.api.relation_profiles import RelationProfileBody
 from ossie_studio.api.relation_profiles import parse_body as parse_profile_body
 from ossie_studio.api.tag_rules import TagRuleBody
-from ossie_studio.connections.service import db_get_connection_by_slug
+from ossie_studio.connections.space_connections import db_space_connection_by_slug
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
 from ossie_studio.diagram_text import position_of
@@ -785,10 +785,14 @@ def _json_object(text: str) -> dict[str, object]:
 
 
 async def _forge_link(
-    conn: ConnDep, manifest_text: str | None, path: str, line: int | None
+    conn: ConnDep,
+    space_id: uuid.UUID,
+    manifest_text: str | None,
+    path: str,
+    line: int | None,
 ) -> str | None:
-    """« Ouvrir dans la forge » : seulement pour une source Git dont la
-    connexion est connue (absent pour une base ou un contrat déposé)."""
+    """« Ouvrir dans la forge » : seulement pour une source Git dont la connexion est une
+    connexion de l'espace (ticket d6c0e8f2) ; absent pour une base ou un contrat déposé."""
     if not manifest_text or not path:
         return None
     try:
@@ -797,7 +801,7 @@ async def _forge_link(
         return None
     if manifest.type != GIT_SOURCE_TYPE:
         return None
-    connection = await db_get_connection_by_slug(conn, manifest.connection)
+    connection = await db_space_connection_by_slug(conn, space_id, manifest.connection)
     if connection is None:
         return None
     return forge_file_url(
@@ -881,7 +885,9 @@ async def get_explorer_object(
         if r.object == f"{slug}/{file}"
     ]
     origin = detail["origin"]
-    detail["forge_url"] = await _forge_link(conn, manifest_text, obj.origin, origin["line"])
+    detail["forge_url"] = await _forge_link(
+        conn, space_id, manifest_text, obj.origin, origin["line"]
+    )
     return detail
 
 

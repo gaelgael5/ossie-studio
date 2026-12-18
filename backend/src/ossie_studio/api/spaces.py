@@ -218,7 +218,7 @@ async def create_space(
     # 08/12/2026) ; une autre répond comme une connexion absente.
     chosen = await db_get_connection(conn, connection_id)
     who = await ownership.viewer(conn, user)
-    if chosen is None or not ownership.can_see(chosen.owner_id, chosen.shared, who):
+    if chosen is None or not ownership.can_see(chosen.owner_id, who):
         raise ApiError("invalid_request", status_code=400, fields=["connection_required"])
     repo_url = normalize_repo_url(body.repo_url)
     # Ticket 921333b4 : la sonde ci-dessous ÉCRIT sur la forge (branche et commit

@@ -19,7 +19,6 @@ from ossie_studio.branch_watch.service import badge_payload
 from ossie_studio.branch_watch.store import KIND_SOURCE, db_list_watches
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.connections.service import (
-    db_get_connection_by_slug,
     resolve_connection_token,
 )
 from ossie_studio.crypto import CryptoService
@@ -35,14 +34,13 @@ from ossie_studio.domains.documents import DomainError
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.registry import get_strategy
-from ossie_studio.models import User
 from ossie_studio.parsers.profiles import db_list_profiles, effective_parsers
 from ossie_studio.profiles.kind_guard import require_kind
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.repo_files import DiskFiles
 from ossie_studio.sources import source_actions as actions
 from ossie_studio.sources.collect import CollectionError, SourceCollector
-from ossie_studio.sources.connection_use import check_connection_use
+from ossie_studio.sources.connection_use import forge_for_source
 from ossie_studio.sources.contract_catalog import db_contract_catalog
 from ossie_studio.sources.contract_naming import (
     NamingRule,
@@ -214,7 +212,9 @@ async def list_branch_sources(
     sources: list[dict[str, object]] = []
     for entry in entries:
         connection = (
-            await actions.connection_display(conn, entry.manifest.type, entry.manifest.connection)
+            await actions.connection_display(
+                conn, space_id, entry.manifest.type, entry.manifest.connection
+            )
             if entry.manifest is not None
             else None
         )
@@ -309,6 +309,7 @@ async def declare_branch_source(
         conn,
         crypto,
         http_client_factory,
+        space_id=space_id,
         slug=body.slug.strip(),
         label=body.label,
         source_type=body.type,
@@ -316,7 +317,6 @@ async def declare_branch_source(
         parameters=body.parameters,
         contract_naming=body.contract_naming,
         owner=body.owner,
-        user=user,
     )
     reads_cartographie = "cartographie:read" in await load_capabilities(conn, user, space_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
@@ -355,6 +355,7 @@ async def update_branch_source(
         conn,
         crypto,
         http_client_factory,
+        space_id=space_id,
         slug=slug,
         label=body.label,
         source_type=existing.type,
@@ -366,8 +367,6 @@ async def update_branch_source(
             existing.contract_naming if body.contract_naming is None else body.contract_naming
         ),
         owner=existing.owner if body.owner is None else body.owner,
-        user=user,
-        existing=existing,
     )
     reads_cartographie = "cartographie:read" in await load_capabilities(conn, user, space_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
@@ -613,7 +612,6 @@ async def collect_status(
 async def _repo_search(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: User,
     workdir: WorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -626,18 +624,11 @@ async def _repo_search(
     manifest = await actions.existing_manifest(conn, crypto, workdir, space_id, branch_slug, slug)
     if manifest.type != GIT_TYPE:
         raise ApiError("invalid_request", status_code=400, fields=["not_git_source"])
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    # Ticket 3bd09538 : ces recherches descendent le dépôt avec le jeton de la connexion,
-    # comme une collecte — même garde, avant de lire ce jeton.
-    try:
-        await check_connection_use(
-            conn, user, workdir, space, branch_slug, username, token, manifest
-        )
-    except WorkdirError as exc:
-        raise _workdir_http_error(exc) from None
-    connection = await db_get_connection_by_slug(conn, manifest.connection)
-    if connection is None:
-        raise ApiError("invalid_request", status_code=400, fields=["connection_invalid"])
+    space, _username, _token = await space_credentials(conn, crypto, space_id)
+    # Ces recherches descendent le dépôt avec le jeton de la connexion, comme une collecte :
+    # même garde (ticket d6c0e8f2), avant de lire ce jeton — la forge est cherchée dans
+    # l'espace de la source, et nulle part ailleurs.
+    connection = await forge_for_source(conn, space_id, manifest)
     strategy = get_strategy(connection.forge)
     source_token = (await resolve_connection_token(conn, crypto, connection)).reveal()
     return {
@@ -669,7 +660,7 @@ async def search_branch_source_contracts(
     contrats OpenAPI que la collecte prendrait, sans rien écrire dans le
     brouillon. Le dépôt est descendu (ou mis à jour) sur le volume des sources,
     comme pour une collecte : d'où la capacité de collecter."""
-    args = await _repo_search(conn, crypto, user, workdir, space_id, branch_id, slug)
+    args = await _repo_search(conn, crypto, workdir, space_id, branch_id, slug)
     try:
         found = await collector.find_contracts(**args)
     except CollectionError as exc:
@@ -704,7 +695,7 @@ async def search_branch_source_diagrams(
     """« Rechercher les diagrammes » d'une source Git (ticket ee2949c2) : les
     diagrammes PlantUML et Mermaid que la collecte prendrait, un par diagramme, sans
     rien écrire dans le brouillon (même principe que « Rechercher les contrats »)."""
-    args = await _repo_search(conn, crypto, user, workdir, space_id, branch_id, slug)
+    args = await _repo_search(conn, crypto, workdir, space_id, branch_id, slug)
     try:
         found = await collector.find_diagrams(**args)
     except CollectionError as exc:

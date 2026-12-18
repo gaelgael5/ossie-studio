@@ -4,21 +4,20 @@ import asyncio
 import uuid
 from typing import Annotated
 
+import asyncpg
 import structlog
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
-from ossie_studio.api.common import ConnectionsRead, ConnectionsReadForSources, ConnectionsWrite
+from ossie_studio.api.common import ConnectionsRead, ConnectionsWrite
 from ossie_studio.api.connection_kinds import engine_kinds
 from ossie_studio.audit.service import (
     CREATED,
     DELETED,
-    UPDATED,
     audited,
     audited_secret_removal,
 )
 from ossie_studio.connections import ownership
-from ossie_studio.connections.usage import DATABASES, db_citing_counts, refuse_if_cited
 from ossie_studio.crypto import CryptoService
 from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError
 from ossie_studio.databases.registry import (
@@ -99,11 +98,6 @@ def _payload(c: DbConnection) -> dict[str, object]:
     }
 
 
-class SharedBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    shared: bool
-
-
 async def _visible(
     conn: ConnDep, user: User, connection_id: uuid.UUID, *, manage: bool = False
 ) -> tuple[DbConnection, ownership.Viewer]:
@@ -111,7 +105,7 @@ async def _visible(
     sinon. `manage` : il doit aussi pouvoir la gérer (voir `connections/ownership.py`)."""
     found = await db_get_db_connection(conn, connection_id)
     who = await ownership.viewer(conn, user)
-    if found is None or not ownership.can_see(found.owner_id, found.shared, who):
+    if found is None or not ownership.can_see(found.owner_id, who):
         raise ApiError("db_connection_not_found", status_code=404)
     if manage and not ownership.can_manage(found.owner_id, who):
         raise ApiError("forbidden", status_code=403)
@@ -122,7 +116,6 @@ async def _row(
     conn: ConnDep,
     c: DbConnection,
     who: ownership.Viewer,
-    citing: dict[str, int],
     actor: SecretActor,
 ) -> dict[str, object]:
     secret = await db_get_secret(conn, c.secret_slug)
@@ -135,24 +128,18 @@ async def _row(
         # La case « supprimer aussi le secret » n'est proposée que si elle aura un
         # effet (ticket 0c59c37d) : la suppression répond 204 quelle que soit l'issue.
         "secret_deletable": secret is not None and can_remove_with_object(secret, actor),
-        # Les sources publiées qui la citent (`citing`, lu dans l'index des documents —
-        # ticket 7d7afcd3), comme pour une connexion de forge.
-        "used_by_sources": citing.get(c.slug, 0),
-        **ownership.kind(c.owner_id, c.shared, who),
+        **ownership.kind(c.owner_id, who),
     }
 
 
 @router.get("")
-async def list_db_connections(conn: ConnDep, user: ConnectionsReadForSources) -> dict[str, object]:
+async def list_db_connections(conn: ConnDep, user: ConnectionsRead) -> dict[str, object]:
     who = await ownership.viewer(conn, user)
     connections = [
-        c
-        for c in await db_list_db_connections(conn)
-        if ownership.can_see(c.owner_id, c.shared, who)
+        c for c in await db_list_db_connections(conn) if ownership.can_see(c.owner_id, who)
     ]
-    citing = await db_citing_counts(conn, DATABASES)
     actor = await secret_actor(conn, user)
-    return {"connections": [await _row(conn, c, who, citing, actor) for c in connections]}
+    return {"connections": [await _row(conn, c, who, actor) for c in connections]}
 
 
 @router.get("/engines")
@@ -245,14 +232,23 @@ _SYSTEM_SCHEMAS = {"information_schema", "pg_catalog", "pg_toast", "sys", "guest
 async def list_db_schemas(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ConnectionsReadForSources,
+    user: ConnectionsRead,
     connection_id: uuid.UUID,
     database: str = "",
 ) -> dict[str, object]:
-    """Schémas visibles d'une connexion, pour la liste à cocher d'une source
-    (eebe6994). Structure seulement ; la base de la source remplace celle de la
-    connexion, comme à la collecte (api/sources)."""
+    """Schémas visibles d'une connexion personnelle, que son propriétaire explore
+    (eebe6994). Structure seulement ; la base demandée remplace celle de la connexion,
+    comme à la collecte. Le formulaire d'une source passe par la route de l'espace
+    (ticket d6c0e8f2)."""
     connection, _who = await _visible(conn, user, connection_id)
+    return await database_schemas(conn, crypto, connection, database)
+
+
+async def database_schemas(
+    conn: asyncpg.Connection, crypto: CryptoService, connection: DbConnection, database: str
+) -> dict[str, object]:
+    """Les schémas que lit la connexion, déjà autorisée par l'appelant (connexion
+    personnelle visible, ou connexion de l'espace du chemin), sans les schémas système."""
     try:
         tables = await asyncio.wait_for(
             saved_structure(conn, crypto, connection, database.strip()),
@@ -284,10 +280,9 @@ async def test_db_connection(
 async def delete_db_connection(
     conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, delete_secret: bool = False
 ) -> None:
+    # Aucune source ne la cite : une source ne cite qu'une connexion de son espace
+    # (ticket d6c0e8f2). Le refus d'une connexion citée vaut pour les connexions d'espace.
     current, _who = await _visible(conn, user, connection_id, manage=True)
-    # Une connexion citée par des sources publiées ne se supprime pas : elles ne se
-    # collecteraient plus, sans que personne soit prévenu (ticket 7d7afcd3).
-    await refuse_if_cited(conn, user, DATABASES, current.slug)
     secret_outcome = "kept"  # noqa: S105  (état journalisé, pas un secret)
     async with audited(
         conn, user, DELETED, "db_connection", connection_id, current.label if current else ""
@@ -307,19 +302,3 @@ async def delete_db_connection(
             conn, user, slug, lambda: db_remove_secret_with_object(conn, user, slug)
         )
     log.info("db_connection_removed", secret=secret_outcome)
-
-
-@router.put("/{connection_id}/shared")
-async def set_db_connection_shared(
-    conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, body: SharedBody
-) -> dict[str, object]:
-    """Partage la connexion avec les personnes qui lisent les connexions, ou retire ce
-    partage (connexions par personne, 08/12/2026). Son propriétaire seul le règle."""
-    current, who = await _visible(conn, user, connection_id, manage=True)
-    detail = {"change": "shared" if body.shared else "unshared"}
-    async with audited(conn, user, UPDATED, "db_connection", connection_id, current.label, detail):
-        await ownership.db_set_shared(conn, "db_connections", connection_id, body.shared)
-    updated = await db_get_db_connection(conn, connection_id)
-    assert updated is not None
-    citing = await db_citing_counts(conn, DATABASES)
-    return await _row(conn, updated, who, citing, await secret_actor(conn, user))

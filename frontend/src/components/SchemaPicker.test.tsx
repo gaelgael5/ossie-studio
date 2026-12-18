@@ -15,6 +15,7 @@ function Harness({ initial = [] as string[], onValue, autoLoad = false }: { init
     <>
       <input aria-label="base" value={db} onChange={(e) => setDb(e.target.value)} />
       <SchemaPicker
+        spaceId="s1"
         connectionId="c1"
         database={db}
         value={value}
@@ -47,7 +48,7 @@ afterEach(() => vi.restoreAllMocks())
 
 describe('SchemaPicker', () => {
   it('ne lit rien pendant la frappe ; « Rafraîchir » lit une fois, et relit au clic suivant (89752930)', async () => {
-    const spy = vi.spyOn(api, 'listDbSchemas').mockResolvedValue({
+    const spy = vi.spyOn(api, 'listSpaceDbSchemas').mockResolvedValue({
       schemas: [
         { name: 'PUBLIC', tables: 3 },
         { name: 'SALES', tables: 1 },
@@ -60,7 +61,8 @@ describe('SchemaPicker', () => {
     await userEvent.click(refresh())
     expect(await screen.findByText('Tous les schémas (2)')).toBeInTheDocument()
     expect(spy).toHaveBeenCalledTimes(1)
-    expect(spy).toHaveBeenCalledWith('c1', 'DB_SHOP_DEV')
+    // La base d'une connexion de l'espace de la source (ticket d6c0e8f2).
+    expect(spy).toHaveBeenCalledWith('s1', 'c1', 'DB_SHOP_DEV')
     await userEvent.click(screen.getByText('Tous les schémas (2)'))
     expect(screen.getByText('3 tables')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('checkbox', { name: /SALES/ }))
@@ -72,7 +74,7 @@ describe('SchemaPicker', () => {
   })
 
   it('en modification, lecture unique à l’ouverture ; un schéma disparu reste coché, introuvable', async () => {
-    const spy = vi.spyOn(api, 'listDbSchemas').mockResolvedValue({ schemas: [{ name: 'PUBLIC', tables: 1 }] })
+    const spy = vi.spyOn(api, 'listSpaceDbSchemas').mockResolvedValue({ schemas: [{ name: 'PUBLIC', tables: 1 }] })
     renderPicker(['OLD'], vi.fn(), true)
     await userEvent.click(await screen.findByLabelText('Schémas à inclure'))
     expect(screen.getByRole('checkbox', { name: /OLD/ })).toBeChecked()
@@ -81,7 +83,7 @@ describe('SchemaPicker', () => {
   })
 
   it('lecture en échec : message traduit et saisie libre', async () => {
-    vi.spyOn(api, 'listDbSchemas').mockRejectedValue(new ApiRequestError({ error: 'db_not_found' }, 400))
+    vi.spyOn(api, 'listSpaceDbSchemas').mockRejectedValue(new ApiRequestError({ error: 'db_not_found' }, 400))
     const onValue = renderPicker()
     await userEvent.click(refresh())
     await waitFor(() => expect(screen.getByText(/Base introuvable ou inaccessible/)).toBeInTheDocument())

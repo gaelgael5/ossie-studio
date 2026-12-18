@@ -17,6 +17,7 @@ from ossie_studio.sources.paths import is_valid_source_slug, safe_source_path
 from ossie_studio.sources.service import read_sources_tree
 from tests.conftest import bootstrap_admin, create_plain_user, login, wire_fake_idp
 from tests.fake_forge import GOOD_TOKEN, fake_github_app
+from tests.space_connection_helpers import add_space_forge
 
 
 # ---------------------------------------------------------------------------
@@ -238,6 +239,9 @@ async def branch(
             uuid.UUID(connection["id"]),
             url,
         )
+    # La forge de l'espace, au slug que citent les sources (ticket d6c0e8f2 : une source
+    # ne cite qu'une connexion de son espace).
+    await add_space_forge(app, space_id, slug=connection["slug"])
     base = await client.post(
         f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
     )
@@ -360,9 +364,13 @@ async def test_branche_inexistante_refuse(branch: tuple[AsyncClient, str, str, s
 async def test_connexion_mauvais_genre_refuse(branch: tuple[AsyncClient, str, str, str]) -> None:
     client, space_id, branch_id, _ = branch
     base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    r = await client.post(base, json=_git_body(str(uuid.uuid4())))
-    assert r.status_code == 400
-    assert "connection_invalid" in r.json()["error_args"]["fields"]
+    unknown = str(uuid.uuid4())
+    r = await client.post(base, json=_git_body(unknown))
+    # Aucune forge de l'espace ne porte ce slug (ticket d6c0e8f2) : refus nommé.
+    assert (r.status_code, r.json()) == (
+        400,
+        {"error": "source_connection_not_in_space", "error_args": {"connection": unknown}},
+    )
 
 
 async def test_cle_inconnue_refuse(branch: tuple[AsyncClient, str, str, str]) -> None:

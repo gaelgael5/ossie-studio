@@ -46,7 +46,8 @@ from ossie_studio.branch_watch.store import (
     db_save_settings,
     same_address,
 )
-from ossie_studio.connections.service import db_get_connection, db_get_connection_by_slug
+from ossie_studio.connections.service import db_get_connection
+from ossie_studio.connections.space_connections import db_space_connection_by_slug
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir, get_http_client_factory
 from ossie_studio.drafts.workdir import DraftWorkdir
@@ -54,7 +55,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources import source_actions as actions
-from ossie_studio.sources.connection_use import check_connection_use
+from ossie_studio.sources.connection_use import forge_for_source
 from ossie_studio.sources.manifest import GIT_TYPE, SourceManifest
 from ossie_studio.spaces.branch_service import db_get_base, db_get_branch
 from ossie_studio.spaces.service import db_get_space
@@ -100,11 +101,8 @@ async def _git_manifest(
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
-    *,
-    watched_by: User | None = None,
 ) -> SourceManifest:
-    """Le manifeste de la source Git, dans la vue de la personne. `watched_by` : la
-    personne qui en règle la surveillance."""
+    """Le manifeste de la source Git, dans la vue de la personne."""
     branch = await db_get_branch(conn, branch_id)
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
@@ -114,14 +112,6 @@ async def _git_manifest(
         )
         if manifest.type != GIT_TYPE:
             raise ApiError("invalid_request", status_code=400, fields=["not_git_source"])
-        if watched_by is not None:
-            # Ticket 3bd09538 : le flux enregistré fait interroger la forge par le
-            # travailleur avec la connexion du manifeste — même garde que la collecte,
-            # sinon un manifeste de brouillon ferait suivre le dépôt privé d'un autre.
-            space, username, token = await space_credentials(conn, crypto, space_id)
-            await check_connection_use(
-                conn, watched_by, workdir, space, branch.git_ref, username, token, manifest
-            )
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     return manifest
@@ -139,8 +129,9 @@ def _saved_feed_secret(current: BranchWatch | None, target_url: str | None) -> s
     return current.feed_secret_slug if same_address(current.feed_url, target_url) else None
 
 
-async def _forge_of(conn: ConnDep, connection_slug: str) -> str | None:
-    connection = await db_get_connection_by_slug(conn, connection_slug)
+async def _forge_of(conn: ConnDep, space_id: uuid.UUID, connection_slug: str) -> str | None:
+    """La forge de la connexion citée, si c'est une connexion de l'espace (affichage)."""
+    connection = await db_space_connection_by_slug(conn, space_id, connection_slug)
     return connection.forge if connection else None
 
 
@@ -159,7 +150,7 @@ async def get_source_watch(
     return await watch_payload(
         conn,
         watch,
-        forge=await _forge_of(conn, manifest.connection),
+        forge=await _forge_of(conn, space_id, manifest.connection),
         can_edit=await _can(conn, user, space_id, "sources:declare"),
         user=user,
     )
@@ -176,12 +167,13 @@ async def save_source_watch(
     slug: str,
     body: WatchBody,
 ) -> dict[str, object]:
-    manifest = await _git_manifest(
-        conn, crypto, workdir, space_id, branch_id, slug, watched_by=user
-    )
-    target = await db_get_connection_by_slug(conn, manifest.connection)
-    forge = target.forge if target else None
-    target_url = target.url if target else None
+    manifest = await _git_manifest(conn, crypto, workdir, space_id, branch_id, slug)
+    # Ticket d6c0e8f2 : le flux enregistré fait interroger la forge par le travailleur
+    # avec la connexion du manifeste — même garde que la collecte : une connexion de
+    # l'espace de la source, sinon refus nommé.
+    target = await forge_for_source(conn, space_id, manifest)
+    forge = target.forge
+    target_url = target.url
     current = await db_get_watch(conn, space_id, KIND_SOURCE, slug)
     feed_secret = await validate_settings(
         conn,
@@ -251,7 +243,11 @@ async def check_source_watch(
         conn, crypto, http_factory, known, await db_get_watch(conn, space_id, KIND_SOURCE, slug)
     )
     return await watch_payload(
-        conn, watch, forge=await _forge_of(conn, watch.connection_slug), can_edit=True, user=user
+        conn,
+        watch,
+        forge=await _forge_of(conn, space_id, watch.connection_slug),
+        can_edit=True,
+        user=user,
     )
 
 

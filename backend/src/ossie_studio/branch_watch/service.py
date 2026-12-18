@@ -31,7 +31,8 @@ from ossie_studio.branch_watch.store import (
     db_record_success,
     same_address,
 )
-from ossie_studio.connections.service import db_get_connection, db_get_connection_by_slug
+from ossie_studio.connections.service import db_get_connection
+from ossie_studio.connections.space_connections import db_space_connection_by_slug
 from ossie_studio.crypto import CryptoService, DecryptionFailedError
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import ForgeError, commits_behind
@@ -172,9 +173,12 @@ async def resolve_target(conn: asyncpg.Connection, watch: BranchWatch) -> Target
     if watch.kind == KIND_SPACE:
         connection, repository, branch = await space_target(conn, watch.space_id)
     else:
-        found = await db_get_connection_by_slug(conn, watch.connection_slug)
+        # Ticket d6c0e8f2 : la forge d'une source surveillée est une connexion de l'espace
+        # de la source, cherchée là et nulle part ailleurs, avant de lire son jeton. Une
+        # connexion personnelle ou d'un autre espace n'est pas trouvée.
+        found = await db_space_connection_by_slug(conn, watch.space_id, watch.connection_slug)
         if found is None:
-            raise TargetError("watch_connection_missing")
+            raise TargetError("watch_connection_not_in_space")
         connection = found
         repository, branch = watch.repository, watch.branch
         if not repository or not branch:

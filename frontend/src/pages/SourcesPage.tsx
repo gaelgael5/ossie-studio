@@ -24,7 +24,7 @@ import { ClassBadges } from '../components/ClassBadges'
 import { useReadingMode } from '../readingMode'
 import { IconButton } from '../components/IconButton'
 import { WatchBadge } from '../components/BranchWatch'
-import { KeptConnectionNote, hiddenKeptConnection, useKeptConnectionText } from '../components/KeptConnection'
+import { OutsideSpaceNote, connectionOutsideSpace } from '../components/OutsideSpaceConnection'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 import { SOURCE_TYPES } from '../sourceTypes'
 
@@ -306,7 +306,7 @@ export function SourcesPage() {
                             {source.type}
                             <div className="muted small">
                               {source.connection?.kind === 'missing'
-                                ? t('connectionMissing')
+                                ? t('sourceConnectionNotInSpace', { slug: source.connection.slug })
                                 : source.connection?.label}
                             </div>
                           </>
@@ -571,16 +571,20 @@ function GitSourceModal({
   // montré : l'enregistrement finirait sur un 403 après avoir écrit la source.
   const canRules = useKindRights(spaceId)(ASSET, RULES)
 
-  const connections = useQuery({ queryKey: ['connections'], queryFn: api.listConnections })
+  // Ticket d6c0e8f2 : une source ne cite qu'une connexion de son espace.
+  const connections = useQuery({
+    queryKey: ['space-connections', spaceId],
+    queryFn: () => api.listSpaceConnections(spaceId),
+  })
   const repos = useQuery({
-    queryKey: ['repos', connectionId],
-    queryFn: () => api.listConnectionRepositories(connectionId),
+    queryKey: ['space-repos', spaceId, connectionId],
+    queryFn: () => api.listSpaceForgeRepositories(spaceId, connectionId),
     enabled: !!connectionId,
     retry: false,
   })
   const branches = useQuery({
-    queryKey: ['forge-branches', connectionId, repository],
-    queryFn: () => api.listConnectionBranches(connectionId, repository),
+    queryKey: ['space-forge-branches', spaceId, connectionId, repository],
+    queryFn: () => api.listSpaceForgeBranches(spaceId, connectionId, repository),
     enabled: !!connectionId && !!repository,
     retry: false,
   })
@@ -588,7 +592,7 @@ function GitSourceModal({
   // sinon main / master / root) : dérivée au rendu, jamais recopiée en état.
   const branch = branchChoice || (branches.data?.default ?? '')
 
-  const forges = useMemo(() => connections.data?.connections ?? [], [connections.data])
+  const forges = useMemo(() => connections.data?.forges ?? [], [connections.data])
 
   const codePlugins = useQuery({ queryKey: ['code-plugins'], queryFn: api.listCodePlugins })
   const plugins = useMemo(() => codePlugins.data?.plugins ?? [], [codePlugins.data])
@@ -631,11 +635,10 @@ function GitSourceModal({
       : {}),
     ...(salesforceOrg ? { salesforce_org: salesforceOrg } : {}),
   }
-  // Connexion d'un collègue non partagée (ticket 2539ed94) : tant que je n'en choisis pas
-  // une des miennes, la source garde la sienne, avec son dépôt et sa branche.
-  const kept = hiddenKeptConnection(source, connections.data ? forges : undefined)
-  const keptText = useKeptConnectionText()
-  const connSlug = forges.find((c) => c.id === connectionId)?.slug ?? (!connectionId && kept ? kept.slug : '')
+  // Connexion citée qui n'est pas de l'espace (ticket d6c0e8f2) : refusée par le serveur,
+  // l'écran fait choisir une forge de l'espace avant d'enregistrer.
+  const outside = connectionOutsideSpace(source, connections.data ? forges : undefined)
+  const connSlug = forges.find((c) => c.id === connectionId)?.slug ?? ''
   // Le manifeste montré porte la règle telle qu'elle sera écrite (critère du ticket).
   const preview = {
     slug,
@@ -847,27 +850,25 @@ function GitSourceModal({
                 value={connectionId}
                 onChange={(e) => {
                   setConnectionId(e.target.value)
-                  // Revenir à la connexion gardée rend le dépôt et la branche de la source,
-                  // les seuls qu'elle peut lire (cible verrouillée côté serveur).
-                  setRepository(e.target.value || !kept ? '' : String(p.repository ?? ''))
-                  setBranch(e.target.value || !kept ? '' : String(p.branch ?? ''))
+                  // Remplacer une connexion hors de l'espace garde le dépôt et la branche de
+                  // la source : la forge de l'espace les lit peut-être aussi.
+                  if (!outside) {
+                    setRepository('')
+                    setBranch('')
+                  }
                 }}
               >
-                <option value="">{kept ? keptText(kept) : t('chooseConnection')}</option>
+                <option value="">{t('chooseConnection')}</option>
                 {forges.map((c) => (
                   <option key={c.id} value={c.id}>
                     {`${c.label} · ${c.identity}`}
                   </option>
                 ))}
               </select>
-            ) : kept ? (
-              <KeptConnectionNote id="g-conn" kept={kept} />
             ) : (
               <span className="muted">{t('noForgeConnections')}</span>
             )}
-            {kept && forges.length > 0 && !connectionId && kept.kind !== 'missing' ? (
-              <span className="field-hint">{t('keptConnectionHint')}</span>
-            ) : null}
+            {outside && !connectionId ? <OutsideSpaceNote slug={outside} /> : null}
           </div>
           {/* Listes filtrables : un dépôt Azure en compte des centaines. */}
           <div className="field">
@@ -1079,11 +1080,19 @@ function SqlSourceModal({
   // montré : l'enregistrement finirait sur un 403 après avoir écrit la source.
   const canRules = useKindRights(spaceId)(ASSET, RULES)
 
-  const connections = useQuery({ queryKey: ['db-connections'], queryFn: api.listDbConnections })
-  // Une connexion Salesforce n'est pas une base SQL : elle ne se propose pas ici.
+  // Ticket d6c0e8f2 : une source ne cite qu'une connexion de son espace.
+  const connections = useQuery({
+    queryKey: ['space-connections', spaceId],
+    queryFn: () => api.listSpaceConnections(spaceId),
+  })
+  // Une connexion Salesforce n'est pas une base SQL : elle ne se propose pas ici. En
+  // modification, le moteur de la source est fixé : seules ses connexions se proposent.
   const dbs = useMemo(
-    () => (connections.data?.connections ?? []).filter((c) => c.engine !== 'salesforce'),
-    [connections.data],
+    () =>
+      (connections.data?.databases ?? []).filter((c) =>
+        source?.type ? c.engine === source.type : c.engine !== 'salesforce',
+      ),
+    [connections.data, source?.type],
   )
 
   useEffect(() => {
@@ -1095,9 +1104,9 @@ function SqlSourceModal({
 
   const chosen = dbs.find((c) => c.id === connectionId)
   const engine = source?.type ?? chosen?.engine ?? ''
-  // Connexion d'un collègue non partagée (ticket 2539ed94) : la source la garde.
-  const kept = hiddenKeptConnection(source, connections.data ? dbs : undefined)
-  const connSlug = chosen?.slug ?? (kept ? kept.slug : '')
+  // Connexion citée qui n'est pas de l'espace (ticket d6c0e8f2) : à remplacer.
+  const outside = connectionOutsideSpace(source, connections.data ? dbs : undefined)
+  const connSlug = chosen?.slug ?? ''
   const parameters: Record<string, unknown> = {
     database,
     ...(schemas.length > 0 ? { schemas } : {}),
@@ -1180,15 +1189,15 @@ function SqlSourceModal({
             <label className="field-label" htmlFor="s-conn">
               {t('fieldConnection')}
             </label>
-            {kept ? (
-              <KeptConnectionNote id="s-conn" kept={kept} />
-            ) : dbs.length > 0 ? (
+            {dbs.length > 0 ? (
               <select
                 id="s-conn"
                 className="select"
                 value={connectionId}
                 onChange={(e) => setConnectionId(e.target.value)}
-                disabled={editMode}
+                // En modification, la connexion ne change que pour remplacer une connexion
+                // qui n'est pas de l'espace.
+                disabled={editMode && !outside}
               >
                 <option value="">{t('chooseConnection')}</option>
                 {dbs.map((c) => (
@@ -1200,6 +1209,7 @@ function SqlSourceModal({
             ) : (
               <span className="muted">{t('noDbConnections')}</span>
             )}
+            {outside && !connectionId ? <OutsideSpaceNote slug={outside} /> : null}
           </div>
           <div className="field">
             <label className="field-label" htmlFor="s-database">
@@ -1212,7 +1222,7 @@ function SqlSourceModal({
               <label className="field-label" htmlFor="s-schemas">
                 {t('fieldSchemas')}
               </label>
-              <SchemaPicker connectionId={connectionId} database={database} value={schemas} onChange={setSchemas} autoLoad={editMode} />
+              <SchemaPicker spaceId={spaceId} connectionId={connectionId} database={database} value={schemas} onChange={setSchemas} autoLoad={editMode} />
             </div>
             <div className="field">
               <label className="field-label" htmlFor="s-excl">
@@ -1289,9 +1299,13 @@ function SalesforceSourceModal({
   // montré : l'enregistrement finirait sur un 403 après avoir écrit la source.
   const canRules = useKindRights(spaceId)(ASSET, RULES)
 
-  const connections = useQuery({ queryKey: ['db-connections'], queryFn: api.listDbConnections })
+  // Ticket d6c0e8f2 : une source ne cite qu'une connexion de son espace.
+  const connections = useQuery({
+    queryKey: ['space-connections', spaceId],
+    queryFn: () => api.listSpaceConnections(spaceId),
+  })
   const orgs = useMemo(
-    () => (connections.data?.connections ?? []).filter((c) => c.engine === 'salesforce'),
+    () => (connections.data?.databases ?? []).filter((c) => c.engine === 'salesforce'),
     [connections.data],
   )
 
@@ -1302,9 +1316,9 @@ function SalesforceSourceModal({
     }
   }, [editMode, connectionId, orgs, source])
 
-  // Connexion d'un collègue non partagée (ticket 2539ed94) : la source la garde.
-  const kept = hiddenKeptConnection(source, connections.data ? orgs : undefined)
-  const connSlug = orgs.find((c) => c.id === connectionId)?.slug ?? (kept ? kept.slug : '')
+  // Connexion citée qui n'est pas de l'espace (ticket d6c0e8f2) : à remplacer.
+  const outside = connectionOutsideSpace(source, connections.data ? orgs : undefined)
+  const connSlug = orgs.find((c) => c.id === connectionId)?.slug ?? ''
   const reserveValue = Number(reserve)
   const reserveValid = reserve.trim() !== '' && Number.isInteger(reserveValue) && reserveValue >= 0 && reserveValue <= 100
   // Le manifeste ne porte que ce qui s'écarte du réglage par défaut.
@@ -1371,15 +1385,15 @@ function SalesforceSourceModal({
             <label className="field-label" htmlFor="sf-conn">
               {t('fieldConnection')}
             </label>
-            {kept ? (
-              <KeptConnectionNote id="sf-conn" kept={kept} />
-            ) : orgs.length > 0 ? (
+            {orgs.length > 0 ? (
               <select
                 id="sf-conn"
                 className="select"
                 value={connectionId}
                 onChange={(e) => setConnectionId(e.target.value)}
-                disabled={editMode}
+                // En modification, la connexion ne change que pour remplacer une connexion
+                // qui n'est pas de l'espace.
+                disabled={editMode && !outside}
               >
                 <option value="">{t('chooseConnection')}</option>
                 {orgs.map((c) => (
@@ -1391,6 +1405,7 @@ function SalesforceSourceModal({
             ) : (
               <span className="muted">{t('noSalesforceConnections')}</span>
             )}
+            {outside && !connectionId ? <OutsideSpaceNote slug={outside} /> : null}
           </div>
           <div className="info-note">{t('salesforceSourceScope')}</div>
           <div className="field">

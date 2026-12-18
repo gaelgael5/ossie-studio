@@ -82,6 +82,7 @@ ERROR_CODES: tuple[str, ...] = (
     "connection_not_found",
     "connection_in_use",
     "connection_used_by_sources",
+    "source_connection_not_in_space",
     "connection_secret_invalid",
     "space_name_taken",
     "space_repo_taken",

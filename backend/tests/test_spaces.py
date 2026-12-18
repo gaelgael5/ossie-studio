@@ -556,14 +556,19 @@ async def _person(app: FastAPI, email: str, caps: list[str]) -> uuid.UUID:
     return user_id
 
 
-async def _shared_connection(admin_client: AsyncClient, app: FastAPI) -> str:
-    """La connexion de l'administrateur, partagée : une autre personne peut la choisir."""
-    connection_id = await _make_connection(admin_client)
+async def _own_connection(app: FastAPI, model_id: str, owner_id: uuid.UUID) -> str:
+    """La connexion personnelle de `owner_id`, copiée de celle de l'administrateur : une
+    connexion personnelle ne se partage plus (ticket d6c0e8f2), chacun crée un espace avec
+    la sienne."""
     async with app.state.pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE connections SET shared = true WHERE id = $1", uuid.UUID(connection_id)
+        created = await conn.fetchval(
+            "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, "
+            "last_status, owner_id) SELECT label, slug || '-perso', forge, url, secret_slug, "
+            "identity, last_status, $2 FROM connections WHERE id = $1 RETURNING id",
+            uuid.UUID(model_id),
+            owner_id,
         )
-    return connection_id
+    return str(created)
 
 
 async def _space_by(client: AsyncClient, connection_id: str, name: str) -> str:
@@ -594,7 +599,7 @@ async def test_suppression_avec_spaces_create_et_lecture_refusee_403(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
     """Le défaut du ticket : `spaces:create`, même avec la lecture, ne supprime plus."""
-    connection_id = await _shared_connection(admin_client, app)
+    connection_id = await _make_connection(admin_client)
     wire_git_probe(app, _ok_probe())
     space_id = await _space_by(admin_client, connection_id, "modele")
     await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
@@ -756,12 +761,13 @@ async def test_creation_sonde_en_echec_ni_audit_ni_droits(
 async def test_createur_supprime_son_espace_mais_pas_celui_d_un_autre(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    connection_id = await _shared_connection(admin_client, app)
+    connection_id = await _make_connection(admin_client)
     wire_git_probe(app, _ok_probe())
     other_space = await _space_by(admin_client, connection_id, "autre")
-    await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
+    creator_id = await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
+    own = await _own_connection(app, connection_id, creator_id)
     async with _as(app, "createur@example.org") as creator:
-        mine = await _space_by(creator, connection_id, "mien")
+        mine = await _space_by(creator, own, "mien")
         spaces = (await creator.get("/api/spaces")).json()["spaces"]
         me = (await creator.get(f"/api/spaces/{mine}/me")).json()["capabilities"]
         refused = await creator.delete(f"/api/spaces/{other_space}")
@@ -781,11 +787,12 @@ async def test_createur_sans_lecture_ne_supprime_pas_son_espace(
 ) -> None:
     """Supprimer exige aussi de voir l'espace : le créateur sans `spaces:read` garde son
     droit de suppression sans pouvoir s'en servir."""
-    connection_id = await _shared_connection(admin_client, app)
+    connection_id = await _make_connection(admin_client)
     wire_git_probe(app, _ok_probe())
-    await _person(app, "aveugle@example.org", ["spaces:create"])
+    creator_id = await _person(app, "aveugle@example.org", ["spaces:create"])
+    own = await _own_connection(app, connection_id, creator_id)
     async with _as(app, "aveugle@example.org") as creator:
-        mine = await _space_by(creator, connection_id, "mien")
+        mine = await _space_by(creator, own, "mien")
         response = await creator.delete(f"/api/spaces/{mine}")
     assert response.status_code == 403
     assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 1
@@ -814,7 +821,7 @@ async def test_admin_global_supprime_un_espace_sans_createur_connu(
 async def test_relance_de_la_sonde_avec_spaces_create_seul_refusee_403(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    connection_id = await _shared_connection(admin_client, app)
+    connection_id = await _make_connection(admin_client)
     wire_git_probe(app, _ok_probe())
     space_id = await _space_by(admin_client, connection_id, "modele")
     called = _probe_spy(app)
@@ -829,12 +836,13 @@ async def test_relance_de_la_sonde_par_l_administrateur_de_cet_espace_seulement(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
     # Le créateur administre l'espace qu'il crée (ticket 19a24032), pas les autres.
-    connection_id = await _shared_connection(admin_client, app)
+    connection_id = await _make_connection(admin_client)
     wire_git_probe(app, _ok_probe())
     theirs = await _space_by(admin_client, connection_id, "autre")
-    await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
+    creator_id = await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
+    own = await _own_connection(app, connection_id, creator_id)
     async with _as(app, "createur@example.org") as creator:
-        mine = await _space_by(creator, connection_id, "mien")
+        mine = await _space_by(creator, own, "mien")
         called = _probe_spy(app)
         allowed = await creator.post(f"/api/spaces/{mine}/probe")
         refused = await creator.post(f"/api/spaces/{theirs}/probe")
@@ -846,11 +854,12 @@ async def test_relance_de_la_sonde_par_l_administrateur_de_cet_espace_seulement(
 async def test_relance_de_la_sonde_sans_lecture_refusee_meme_sur_son_espace(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    connection_id = await _shared_connection(admin_client, app)
+    connection_id = await _make_connection(admin_client)
     wire_git_probe(app, _ok_probe())
-    await _person(app, "aveugle@example.org", ["spaces:create"])
+    creator_id = await _person(app, "aveugle@example.org", ["spaces:create"])
+    own = await _own_connection(app, connection_id, creator_id)
     async with _as(app, "aveugle@example.org") as creator:
-        mine = await _space_by(creator, connection_id, "mien")
+        mine = await _space_by(creator, own, "mien")
         called = _probe_spy(app)
         response = await creator.post(f"/api/spaces/{mine}/probe")
     assert response.status_code == 403

@@ -223,9 +223,9 @@ class Connection:
     last_error_code: str | None
     last_checked_at: datetime | None
     created_at: datetime
-    # Propriétaire (connexions par personne, 08/12/2026) ; None : l'application.
+    # Propriétaire (connexions par personne, 08/12/2026) ; None : l'application. Une
+    # connexion personnelle ne se partage pas (ticket d6c0e8f2).
     owner_id: uuid.UUID | None = None
-    shared: bool = False
     # Connexion d'espace (ticket bafcd5de) : l'espace à qui elle appartient ; None pour une
     # connexion personnelle ou de l'application. Elle ne sert que dans cet espace
     # (`connections/space_connections.py`).
@@ -246,7 +246,6 @@ class Connection:
             last_checked_at=row["last_checked_at"],
             created_at=row["created_at"],
             owner_id=row.get("owner_id"),
-            shared=bool(row.get("shared") or False),
             space_id=row.get("space_id"),
         )
 
@@ -269,9 +268,9 @@ class DbConnection:
     # Salesforce, connexion utilisateur (ticket 8f6ce237) : le secret, rangé par le
     # serveur, qui porte le jeton de rafraîchissement. None pour tout autre cas.
     token_secret_slug: str | None = None
-    # Propriétaire (connexions par personne, 08/12/2026) ; None : l'application.
+    # Propriétaire (connexions par personne, 08/12/2026) ; None : l'application. Une
+    # connexion personnelle ne se partage pas (ticket d6c0e8f2).
     owner_id: uuid.UUID | None = None
-    shared: bool = False
     # Connexion d'espace (ticket bafcd5de), comme `Connection.space_id`.
     space_id: uuid.UUID | None = None
 
@@ -293,7 +292,6 @@ class DbConnection:
             created_at=row["created_at"],
             token_secret_slug=row.get("token_secret_slug"),
             owner_id=row.get("owner_id"),
-            shared=bool(row.get("shared") or False),
             space_id=row.get("space_id"),
         )
 

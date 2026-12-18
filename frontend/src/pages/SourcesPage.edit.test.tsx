@@ -18,6 +18,11 @@ const SF = {
   parameters: { database: 'DB_SHOP_DEV' }, triage_count: 0, classification: [],
 }
 
+/** Les connexions de l'espace de la source : seules proposées (ticket d6c0e8f2). */
+function spaceConnections(forges: unknown[], databases: unknown[]) {
+  return vi.spyOn(api, 'listSpaceConnections').mockResolvedValue({ can_manage: false, forges, databases } as never)
+}
+
 beforeAll(async () => {
   await i18n.changeLanguage('fr')
 })
@@ -35,10 +40,8 @@ describe('SourcesPage — modifier une source base (0d85e746)', () => {
   it('« Enregistrer et collecter » enregistre, collecte et ouvre la source', async () => {
     vi.spyOn(api, 'listSources').mockResolvedValue({ sources: [SF] } as never)
     vi.spyOn(api, 'listSchemes').mockResolvedValue({ schemes: [] } as never)
-    vi.spyOn(api, 'listDbConnections').mockResolvedValue({
-      connections: [{ id: 'c1', slug: 'sf', label: 'SF', engine: 'snowflake' }],
-    } as never)
-    vi.spyOn(api, 'listDbSchemas').mockResolvedValue({ schemas: [] })
+    spaceConnections([], [{ id: 'c1', slug: 'sf', label: 'SF', engine: 'snowflake' }])
+    vi.spyOn(api, 'listSpaceDbSchemas').mockResolvedValue({ schemas: [] })
     vi.spyOn(api, 'getCurationRules').mockResolvedValue({ rules: [] } as never)
     vi.spyOn(api, 'listRelationProfiles').mockResolvedValue({
       profiles: [{ id: 'ossie-datavault', path: '', errors: [], builtin: true, profile: { id: 'ossie-datavault', name: 'Data Vault 2.0', rules: [] } }],
@@ -74,10 +77,11 @@ describe('SourcesPage — modifier une source base (0d85e746)', () => {
   })
 })
 
-// Ticket 2539ed94 : la connexion d'une source peut appartenir à un collègue qui ne la
-// partage pas ; elle n'est alors pas dans la liste des connexions que je vois. La source
-// la garde (le serveur l'accepte : `kept`), et je peux enregistrer mes autres changements.
-describe('SourcesPage — modifier une source dont la connexion n’est pas visible (2539ed94)', () => {
+// Ticket d6c0e8f2 : une source ne cite qu'une connexion de son espace. Une source qui en
+// cite une autre (connexion personnelle d'avant la règle, ou poussée dans le dépôt) n'est
+// plus collectée : à sa modification, l'écran le dit et fait choisir une connexion de
+// l'espace ; rien ne s'enregistre avec l'autre connexion.
+describe('SourcesPage — connexion qui n’est pas de l’espace (d6c0e8f2)', () => {
   function renderPage() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
@@ -95,7 +99,7 @@ describe('SourcesPage — modifier une source dont la connexion n’est pas visi
     vi.spyOn(api, 'listSchemes').mockResolvedValue({ schemes: [] } as never)
     vi.spyOn(api, 'getCurationRules').mockResolvedValue({ rules: [] } as never)
     vi.spyOn(api, 'listRelationProfiles').mockResolvedValue({ profiles: [] })
-    vi.spyOn(api, 'listDbSchemas').mockResolvedValue({ schemas: [] })
+    vi.spyOn(api, 'listSpaceDbSchemas').mockResolvedValue({ schemas: [] })
     vi.spyOn(api, 'listCodePlugins').mockResolvedValue({ plugins: [] })
     vi.spyOn(api, 'listParsingProfiles').mockResolvedValue({ profiles: [{ slug: 'p1', label: 'Profil 1', parsers: ['x'] }] })
   }
@@ -105,100 +109,111 @@ describe('SourcesPage — modifier une source dont la connexion n’est pas visi
     return screen.findByRole('dialog')
   }
 
-  it('base SQL : la connexion gardée s’affiche, « Enregistrer » est actif et le PUT renvoie son slug', async () => {
-    common({ ...SF, connection: { slug: 'crm-db', label: 'CRM d’Alice', kind: 'db', engine: 'snowflake' } })
-    // Je ne vois qu'une autre connexion : pas celle de la source.
-    vi.spyOn(api, 'listDbConnections').mockResolvedValue({
-      connections: [{ id: 'c9', slug: 'mine', label: 'La mienne', engine: 'snowflake' }],
-    } as never)
+  it('la liste des sources le dit sur la ligne de la source', async () => {
+    common({ ...SF, connection: { slug: 'crm-db', kind: 'missing' } })
+    spaceConnections([], [])
+    renderPage()
+    expect(await screen.findByText('« crm-db » n’est pas une connexion de l’espace')).toBeInTheDocument()
+  })
+
+  it('base SQL : message, « Enregistrer » inactif tant qu’une base de l’espace n’est pas choisie', async () => {
+    common({ ...SF, connection: { slug: 'crm-db', kind: 'missing' } })
+    // L'espace a une base du même moteur, et une autre d'un autre moteur, non proposée.
+    spaceConnections(
+      [],
+      [
+        { id: 'c9', slug: 'entrepot', label: 'Entrepôt', engine: 'snowflake' },
+        { id: 'c8', slug: 'pg', label: 'PG', engine: 'postgres' },
+      ],
+    )
     const update = vi.spyOn(api, 'updateSource').mockResolvedValue(SF as never)
-    const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     renderPage()
     const dialog = await openEdit('Datavault')
-    expect(await within(dialog).findByText(/CRM d’Alice/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/cite la connexion « crm-db », qui n’est pas une connexion de cet espace/)).toBeInTheDocument()
     const save = within(dialog).getByRole('button', { name: 'Enregistrer' })
+    expect(save).toBeDisabled()
+    const select = within(dialog).getByLabelText('Connexion')
+    expect(select).toBeEnabled()
+    expect(within(select).queryByRole('option', { name: /PG/ })).not.toBeInTheDocument()
+    await userEvent.selectOptions(select, 'c9')
     await waitFor(() => expect(save).toBeEnabled())
     await userEvent.click(save)
     await waitFor(() => expect(update).toHaveBeenCalled())
-    expect(update.mock.calls[0][3]).toMatchObject({ connection: 'crm-db', parameters: { database: 'DB_SHOP_DEV' } })
-    // Ticket aa63e0f2 : le manifeste est écrit dans le brouillon, son compteur est relu.
-    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
-    expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })
+    expect(update.mock.calls[0][3]).toMatchObject({ connection: 'entrepot', parameters: { database: 'DB_SHOP_DEV' } })
   })
 
-  it('org Salesforce : même chose', async () => {
+  it('org Salesforce sans org dans l’espace : rien à enregistrer', async () => {
     const org = {
       slug: 'org-acme', label: 'Org Acme', type: 'salesforce', ok: true,
-      connection: { slug: 'acme', label: 'Acme d’Alice', kind: 'db', engine: 'salesforce' },
+      connection: { slug: 'acme', kind: 'missing' },
       parameters: {}, triage_count: 0, classification: [],
     }
     common(org)
-    vi.spyOn(api, 'listDbConnections').mockResolvedValue({ connections: [] } as never)
-    const update = vi.spyOn(api, 'updateSource').mockResolvedValue(org as never)
+    spaceConnections([], [])
     renderPage()
     const dialog = await openEdit('Org Acme')
-    expect(await within(dialog).findByText(/Acme d’Alice/)).toBeInTheDocument()
-    const save = within(dialog).getByRole('button', { name: 'Enregistrer' })
-    await waitFor(() => expect(save).toBeEnabled())
-    await userEvent.click(save)
-    await waitFor(() => expect(update).toHaveBeenCalled())
-    expect(update.mock.calls[0][3]).toMatchObject({ connection: 'acme' })
+    expect(await within(dialog).findByText(/Aucune org Salesforce dans cet espace/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/cite la connexion « acme »/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
   })
 
-  it('Git : dépôt et branche de la source gardés sans rien choisir ; choisir une de mes connexions les fait rechoisir', async () => {
+  it('Git : une forge de l’espace remplace l’autre connexion, dépôt et branche gardés', async () => {
     const git = {
       slug: 'app', label: 'Application', type: 'git', ok: true,
-      connection: { slug: 'gh-alice', label: 'GitHub d’Alice', kind: 'forge', forge: 'github' },
+      connection: { slug: 'gh-perso', kind: 'missing' },
       parameters: { repository: 'acme/app', branch: 'main', parsing_profile: 'p1' },
       triage_count: 0, classification: [],
     }
     common(git)
-    vi.spyOn(api, 'listConnections').mockResolvedValue({
-      connections: [{ id: 'f1', slug: 'gh-bob', label: 'GitHub de Bob', identity: 'bob' }],
-    } as never)
-    vi.spyOn(api, 'listConnectionRepositories').mockResolvedValue({ repositories: [] } as never)
+    spaceConnections([{ id: 'f1', slug: 'gh-espace', label: 'GitHub de l’espace', identity: 'robot' }], [])
+    const repos = vi.spyOn(api, 'listSpaceForgeRepositories').mockResolvedValue({ repositories: [], total: 0 })
+    const branches = vi
+      .spyOn(api, 'listSpaceForgeBranches')
+      .mockResolvedValue({ branches: ['main'], default: 'main' })
     const update = vi.spyOn(api, 'updateSource').mockResolvedValue(git as never)
     renderPage()
     const dialog = await openEdit('Application')
-    const select = within(dialog).getByLabelText('Connexion')
-    await waitFor(() => expect(within(select).getByRole('option', { name: /GitHub d’Alice/ })).toBeInTheDocument())
+    expect(await within(dialog).findByText(/cite la connexion « gh-perso »/)).toBeInTheDocument()
     const save = within(dialog).getByRole('button', { name: 'Enregistrer' })
+    expect(save).toBeDisabled()
+    await userEvent.selectOptions(within(dialog).getByLabelText('Connexion'), 'f1')
     await waitFor(() => expect(save).toBeEnabled())
+    // Les dépôts et les branches sont lus avec la forge de l'espace de la source.
+    expect(repos).toHaveBeenCalledWith('s1', 'f1')
+    expect(branches).toHaveBeenCalledWith('s1', 'f1', 'acme/app')
     await userEvent.click(save)
     await waitFor(() => expect(update).toHaveBeenCalled())
     expect(update.mock.calls[0][3]).toMatchObject({
-      connection: 'gh-alice',
+      connection: 'gh-espace',
       parameters: { repository: 'acme/app', branch: 'main', parsing_profile: 'p1' },
     })
-    // Une de mes connexions : comportement d'avant, dépôt et branche à rechoisir.
-    await userEvent.selectOptions(select, 'f1')
-    expect(save).toBeDisabled()
   })
 
-  it('connexion introuvable : le refus du serveur s’affiche dans la fenêtre', async () => {
-    common({ ...SF, connection: { slug: 'gone', kind: 'missing' } })
-    vi.spyOn(api, 'listDbConnections').mockResolvedValue({ connections: [] } as never)
+  it('le refus du serveur se lit dans la fenêtre', async () => {
+    common(SF)
+    spaceConnections([], [{ id: 'c1', slug: 'sf', label: 'SF', engine: 'snowflake' }])
     vi.spyOn(api, 'updateSource').mockRejectedValue(
-      new ApiRequestError({ error: 'invalid_request', error_args: { fields: ['connection_invalid'] } }, 400),
+      new ApiRequestError({ error: 'source_connection_not_in_space', error_args: { connection: 'sf' } }, 400),
     )
     renderPage()
     const dialog = await openEdit('Datavault')
-    expect(await within(dialog).findByText(/Connexion introuvable/)).toBeInTheDocument()
     const save = within(dialog).getByRole('button', { name: 'Enregistrer' })
     await waitFor(() => expect(save).toBeEnabled())
     await userEvent.click(save)
-    expect(await within(dialog).findByText(/Connexion inexistante ou d’un autre genre/)).toBeInTheDocument()
+    expect(
+      await within(dialog).findByText(/La connexion « sf » n’est pas une connexion de cet espace/),
+    ).toBeInTheDocument()
   })
 
-  it('connexion visible : présélectionnée dans la liste, sans mention de connexion gardée', async () => {
+  it('connexion de l’espace : présélectionnée, liste figée, aucun message', async () => {
     common(SF)
-    vi.spyOn(api, 'listDbConnections').mockResolvedValue({
-      connections: [{ id: 'c1', slug: 'sf', label: 'SF', engine: 'snowflake' }],
-    } as never)
+    spaceConnections([], [{ id: 'c1', slug: 'sf', label: 'SF', engine: 'snowflake' }])
     renderPage()
     const dialog = await openEdit('Datavault')
-    await waitFor(() => expect(within(dialog).getByLabelText('Connexion')).toHaveValue('c1'))
-    expect(within(dialog).queryByText(/non partagée/)).not.toBeInTheDocument()
+    const select = within(dialog).getByLabelText('Connexion')
+    await waitFor(() => expect(select).toHaveValue('c1'))
+    expect(select).toBeDisabled()
+    expect(within(dialog).queryByText(/n’est pas une connexion de cet espace/)).not.toBeInTheDocument()
   })
 })
 
@@ -222,11 +237,9 @@ describe('SourcesPage — org Salesforce d’une source Git (590c6db9)', () => {
     vi.spyOn(api, 'getCurationRules').mockResolvedValue({ rules: [] } as never)
     vi.spyOn(api, 'listCodePlugins').mockResolvedValue({ plugins: [] })
     vi.spyOn(api, 'listParsingProfiles').mockResolvedValue({ profiles: [{ slug: 'p1', label: 'Profil 1', parsers: ['x'] }] })
-    vi.spyOn(api, 'listConnections').mockResolvedValue({
-      connections: [{ id: 'f1', slug: 'gh', label: 'GitHub', identity: 'moi' }],
-    } as never)
-    vi.spyOn(api, 'listConnectionRepositories').mockResolvedValue({ repositories: [] } as never)
-    vi.spyOn(api, 'listConnectionBranches').mockResolvedValue({ branches: ['main'], default: 'main' } as never)
+    spaceConnections([{ id: 'f1', slug: 'gh', label: 'GitHub', identity: 'moi' }], [])
+    vi.spyOn(api, 'listSpaceForgeRepositories').mockResolvedValue({ repositories: [], total: 0 })
+    vi.spyOn(api, 'listSpaceForgeBranches').mockResolvedValue({ branches: ['main'], default: 'main' })
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={client}>
@@ -291,10 +304,8 @@ describe('SourcesPage — droits de l’espace courant (ticket 86c29891)', () =>
   function renderList() {
     vi.spyOn(api, 'listSources').mockResolvedValue({ sources: [SF] } as never)
     vi.spyOn(api, 'listSchemes').mockResolvedValue({ schemes: [] } as never)
-    vi.spyOn(api, 'listDbConnections').mockResolvedValue({
-      connections: [{ id: 'c1', slug: 'sf', label: 'SF', engine: 'snowflake' }],
-    } as never)
-    vi.spyOn(api, 'listDbSchemas').mockResolvedValue({ schemas: [] })
+    spaceConnections([], [{ id: 'c1', slug: 'sf', label: 'SF', engine: 'snowflake' }])
+    vi.spyOn(api, 'listSpaceDbSchemas').mockResolvedValue({ schemas: [] })
     vi.spyOn(api, 'getCurationRules').mockResolvedValue({ rules: [] } as never)
     vi.spyOn(api, 'listRelationProfiles').mockResolvedValue({ profiles: [] })
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
