@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CartoDecisionPage } from './CartoDecisionPage'
+import { describeWorkStretch } from './workStretchTesting'
 import type { DmnAddOptions, DmnSelectedElement } from './urbanDmn'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
@@ -875,3 +876,5 @@ describe('Cartographie — « Table » ouvre la décision sélectionnée (ticket
     expect(element.openedDecisionId).toBeUndefined()
   })
 })
+
+describeWorkStretch('la page d’une décision', 'Actions de la décision', '← Décisions', () => setup({ detail: true }), editor)

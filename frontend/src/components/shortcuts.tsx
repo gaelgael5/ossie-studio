@@ -53,6 +53,10 @@ export const SHORTCUTS = {
   // afficher / cacher la propertygrid de droite ». Touches seules, comme il les a demandées.
   toolbox: fn('F3'),
   inspector: fn('F4'),
+  // « Rattacher… » d'un processus, d'une décision, d'une séquence (Gael, 18/12/2026 : boutons
+  // harmonisés avec ceux d'un modèle) : T de « raTTacher », à la même place sur QWERTY,
+  // AZERTY et QWERTZ ; A n'y est pas.
+  attach: alt('KeyT'),
 } as const
 
 // La disposition du clavier, lue une fois (Chrome, Edge) : `KeyX` → la lettre réellement

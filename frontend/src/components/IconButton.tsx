@@ -35,6 +35,8 @@ export type IconName =
   | 'keyboard'
   | 'legend'
   | 'new-tab'
+  | 'attach'
+  | 'detach'
 
 const PATHS: Record<IconName, ReactNode> = {
   // Agrandir à toute la surface (zoom d'un bloc du treemap, ticket c35f924c) : quatre coins.
@@ -89,6 +91,22 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M8 4H3.5v11.5H15V11" />
       <path d="M10 3.5h5.5V9M15.5 3.5L8.5 10.5" />
+    </>
+  ),
+  // Rattacher à un objet de la cartographie (pages d'un processus, d'une décision, d'une
+  // séquence, Gael 18/12/2026) : deux maillons ; détacher : les deux maillons écartés.
+  attach: (
+    <>
+      <path d="M8 11l3-3" />
+      <path d="M10 5.5l1.2-1.2a2.8 2.8 0 014 4L14 9.5" />
+      <path d="M9 13.5l-1.2 1.2a2.8 2.8 0 01-4-4L5 9.5" />
+    </>
+  ),
+  detach: (
+    <>
+      <path d="M10 5.5l1.2-1.2a2.8 2.8 0 014 4L14 9.5" />
+      <path d="M9 13.5l-1.2 1.2a2.8 2.8 0 01-4-4L5 9.5" />
+      <path d="M4 4l2 2M15 15l-2-2" />
     </>
   ),
   snapshots: (

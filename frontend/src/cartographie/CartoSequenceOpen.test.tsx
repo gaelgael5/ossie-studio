@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CartoSequencePage } from './CartoSequencePage'
+import { describeWorkStretch } from './workStretchTesting'
 import { DiagramReader } from './DiagramReader'
 import { referenceFrom } from './SequenceInspector'
 import { foundReferences, withCurrentNames, withReference } from './SequenceLinks'
@@ -1097,3 +1098,5 @@ describe('Séquence : style du trait des messages liés à une relation (ticket 
     expect(element.readonly).toBe(true)
   })
 })
+
+describeWorkStretch('la page d’une séquence', 'Actions de la séquence', '← Séquences', () => setup(), editor)

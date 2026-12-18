@@ -3,14 +3,19 @@ import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { BackLink } from '../navigation/origin'
+import { BackLink, useOrigin } from '../navigation/origin'
+import { IconButton } from '../components/IconButton'
+import { ShortcutsDialog } from '../components/ShortcutsDialog'
+import { SHORTCUTS, modText, useShortcutText, useShortcuts, withShortcut } from '../components/shortcuts'
+import type { ExposeControls } from '../snapshots/ExposeButton'
+import { STRETCHED_CLASS, SaveIconButton, StretchButton, useWorkStretch } from './workStretch'
 import { api } from '../apiClient'
 import type { CartoProblem, CartoSequenceDetail, CartoSequenceObjectTool, CartoSequenceOrigin } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { WikiHelp } from '../components/WikiHelp'
+import { WikiHelp, wikiUrl } from '../components/WikiHelp'
 import { useSession } from '../hooks'
 import { DIAGRAM_SEQUENCE, UPDATE, diagramKind, useKindRights, useKindRightsReady } from '../kindRights'
 import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
@@ -134,12 +139,18 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   const canReadRaw = useSpaceCapabilities(spaceId).can('sources:read')
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const origin = useOrigin()
   const element = useRef<SequenceElement | null>(null)
   // La modification renvoyée au composant : `apply` de la dernière sélection.
   const applyRef = useRef<((id: string, patch: SequencePatch) => void) | null>(null)
   const [attaching, setAttaching] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [editingProperties, setEditingProperties] = useState(false)
+  // Plein écran de travail et raccourcis, comme la page d'un modèle (Gael, 18/12/2026). Le
+  // composant urban-sequence suit seul la taille de sa zone : rien à recalculer.
+  const { stretched, toggle: toggleStretch } = useWorkStretch()
+  const [showKeys, setShowKeys] = useState(false)
+  const exposeControls = useRef<ExposeControls | null>(null)
   const { dirty, touch, mark, settle, reset } = useEditorDirty()
   const [view, setView] = useState<SequenceView>('diagram')
   const [selection, setSelection] = useState<SequenceItem[]>([])
@@ -363,13 +374,41 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
       .map((r) => targetOf(r, found)),
   )
   const messagesCount = model.items.filter((i) => i.kind === 'message').length
+  // Un raccourci par bouton, comme la page d'un modèle (un seul écouteur, retiré au démontage) ;
+  // un bouton absent n'a pas de liaison.
+  const attachable = canWrite && data !== undefined
+  useShortcuts([
+    { shortcut: SHORTCUTS.properties, enabled: Boolean(data), run: () => setEditingProperties(true) },
+    { shortcut: SHORTCUTS.export, enabled: Boolean(data), run: () => setExporting(true) },
+    { shortcut: SHORTCUTS.expose, run: () => exposeControls.current?.expose() },
+    { shortcut: SHORTCUTS.snapshots, run: () => exposeControls.current?.openList() },
+    { shortcut: SHORTCUTS.help, run: () => window.open(wikiUrl('cartoSequences'), '_blank', 'noopener,noreferrer') },
+    { shortcut: SHORTCUTS.keys, run: () => setShowKeys(true) },
+    { shortcut: SHORTCUTS.stretch, run: toggleStretch },
+    { shortcut: SHORTCUTS.back, run: () => navigate(origin?.to ?? backPath) },
+    ...(attachable ? [{ shortcut: SHORTCUTS.attach, run: () => setAttaching(true) }] : []),
+  ])
+  const keyText = useShortcutText()
+  const attachLabel = detail ? t('cartoDecisionChangeDetail') : t('cartoProcessAttach')
+  const shortcutRows = [
+    { name: t('cartoModelSave'), keys: modText('S') },
+    { name: t('cartoModelProperties'), keys: keyText(SHORTCUTS.properties) },
+    { name: t('exportMenu'), keys: keyText(SHORTCUTS.export) },
+    { name: t('snapshotExpose'), keys: keyText(SHORTCUTS.expose) },
+    { name: t('snapshotListName'), keys: keyText(SHORTCUTS.snapshots) },
+    { name: t('wikiHelp'), keys: keyText(SHORTCUTS.help) },
+    { name: t('cartoModelStretch'), keys: keyText(SHORTCUTS.stretch) },
+    { name: t('cartoBackToSequences'), keys: keyText(SHORTCUTS.back) },
+    ...(attachable ? [{ name: attachLabel, keys: keyText(SHORTCUTS.attach) }] : []),
+    { name: t('shortcutsTitle'), keys: keyText(SHORTCUTS.keys) },
+  ]
   return (
-    <main className="carto-model-page carto-sequence-page">
+    <main className={stretched ? `carto-model-page carto-sequence-page ${STRETCHED_CLASS}` : 'carto-model-page carto-sequence-page'}>
       <div className="breadcrumb">
         {t('cartoTitle')} › <Link to={SEQUENCES_TAB_PATH}>{t('cartoTabSequences')}</Link> › {name}
       </div>
       <div className="page-head">
-        <div>
+        <div className="carto-work-head">
           <h1 className="page-title">{name}</h1>
           <div className="carto-type-head">
             <span className="pill carto-key">{sequenceKey}</span>
@@ -402,64 +441,77 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
           ) : null}
           <AttachableTypes standard="sequence" types={accepting} />
         </div>
-        <div className="page-actions">
+        {/* Les boutons en icônes, comme la page d'un modèle (Gael, 18/12/2026) : le nom
+            accessible reste celui des boutons texte, l'infobulle y ajoute le raccourci. */}
+        <div className="page-actions" role="toolbar" aria-label={t('cartoSequenceActions')}>
           {editing && dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
-          <WikiHelp topic="cartoSequences" />
+          <WikiHelp topic="cartoSequences" icon shortcut={keyText(SHORTCUTS.help)} />
           {data ? (
-            <button type="button" className="btn" onClick={() => setEditingProperties(true)}>
-              {t('cartoModelProperties')}
-            </button>
+            <IconButton
+              icon="properties"
+              label={t('cartoModelProperties')}
+              tooltip={withShortcut(t('cartoModelProperties'), keyText(SHORTCUTS.properties))}
+              onClick={() => setEditingProperties(true)}
+            />
           ) : null}
           {/* Export (ticket d4cf683f) : ce qui est enregistré, pas les modifications en cours. */}
           {data ? (
-            <button
-              type="button"
-              className="btn"
-              title={editing && dirty ? t('exportSavedOnly') : undefined}
+            <IconButton
+              icon="export"
+              label={t('exportMenu')}
+              tooltip={withShortcut(editing && dirty ? `${t('exportMenu')} — ${t('exportSavedOnly')}` : t('exportMenu'), keyText(SHORTCUTS.export))}
               onClick={() => setExporting(true)}
-            >
-              {t('exportMenu')}
-            </button>
+            />
           ) : null}
           {/* Exposer sur un site tiers (ticket f67dbc4b) : un cliché de la version publiée. */}
           {data ? (
-            <ExposeButton spaceId={spaceId} branchId={branchId} genre="sequences" docKey={sequenceKey} name={name} />
+            <ExposeButton
+              spaceId={spaceId}
+              branchId={branchId}
+              genre="sequences"
+              docKey={sequenceKey}
+              name={name}
+              icons
+              controls={exposeControls}
+              exposeShortcut={keyText(SHORTCUTS.expose)}
+              listShortcut={keyText(SHORTCUTS.snapshots)}
+            />
           ) : null}
+          <IconButton
+            icon="keyboard"
+            label={t('shortcutsTitle')}
+            tooltip={withShortcut(t('shortcutsTitle'), keyText(SHORTCUTS.keys))}
+            onClick={() => setShowKeys(true)}
+          />
+          <StretchButton stretched={stretched} onToggle={toggleStretch} shortcut={keyText(SHORTCUTS.stretch)} />
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
-          <BackLink to={backPath}>{t('cartoBackToSequences')}</BackLink>
-          {canWrite && data ? (
+          <BackLink to={backPath} icon={{ label: t('cartoBackToSequences') }} shortcut={keyText(SHORTCUTS.back)}>
+            {t('cartoBackToSequences')}
+          </BackLink>
+          {attachable ? (
             <>
-              <button type="button" className="btn" onClick={() => setAttaching(true)}>
-                {detail ? t('cartoDecisionChangeDetail') : t('cartoProcessAttach')}
-              </button>
+              <IconButton
+                icon="attach"
+                label={attachLabel}
+                tooltip={withShortcut(attachLabel, keyText(SHORTCUTS.attach))}
+                onClick={() => setAttaching(true)}
+              />
               {detail ? (
-                <BusyButton
-                  type="button"
-                  className="btn"
-                  busy={detach.isPending}
-                  busyText={t('cartoSequenceDetachBusy')}
+                <IconButton
+                  icon="detach"
+                  label={detach.isPending ? t('cartoSequenceDetachBusy') : t('cartoSequenceDetach')}
+                  aria-busy={detach.isPending}
+                  disabled={detach.isPending}
                   onClick={() => detach.mutate()}
-                >
-                  {t('cartoSequenceDetach')}
-                </BusyButton>
+                />
               ) : null}
               <DeleteSequence busy={remove.isPending} onDelete={() => remove.mutate()} />
             </>
           ) : null}
-          {editing ? (
-            <BusyButton
-              type="button"
-              className="btn btn-primary"
-              busy={save.isPending}
-              busyText={t('cartoModelSaveBusy')}
-              disabled={!dirty}
-              onClick={() => save.mutate()}
-            >
-              {t('cartoModelSave')}
-            </BusyButton>
-          ) : null}
+          {editing ? <SaveIconButton busy={save.isPending} disabled={!dirty} onClick={() => save.mutate()} /> : null}
         </div>
       </div>
+      {showKeys ? <ShortcutsDialog rows={shortcutRows} onClose={() => setShowKeys(false)} /> : null}
       <ErrorList
         messages={[sequence.error, content.query.error, detach.error, remove.error].flatMap((e) => (e ? errorMessages(t, e) : []))}
       />
@@ -668,11 +720,8 @@ function DeleteSequence({ busy, onDelete }: { busy: boolean; onDelete: () => voi
       </>
     )
   }
-  return (
-    <button type="button" className="btn" onClick={() => setConfirming(true)}>
-      {t('cartoDeleteSequence')}
-    </button>
-  )
+  // En icône, comme les autres boutons de l'en-tête ; la confirmation reste en toutes lettres.
+  return <IconButton icon="delete" label={t('cartoDeleteSequence')} onClick={() => setConfirming(true)} />
 }
 
 /** Sans sélection, le panneau montre la séquence : ce qu'elle compte, ses réglages

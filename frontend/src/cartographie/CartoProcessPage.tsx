@@ -2,12 +2,16 @@ import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fileProblemLine } from './problemLine'
-import { Link, useParams } from 'react-router-dom'
-import { BackLink } from '../navigation/origin'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { BackLink, useOrigin } from '../navigation/origin'
 import { api } from '../apiClient'
 import type { CartoAttachAdmitted, CartoBpmnObject, CartoObjectSummary } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
-import { BusyButton } from '../components/BusyButton'
+import { IconButton } from '../components/IconButton'
+import { ShortcutsDialog } from '../components/ShortcutsDialog'
+import { SHORTCUTS, modText, useShortcutText, useShortcuts, withShortcut } from '../components/shortcuts'
+import type { ExposeControls } from '../snapshots/ExposeButton'
+import { STRETCHED_CLASS, SaveIconButton, StretchButton, useWorkStretch } from './workStretch'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { DIAGRAM_BPMN, UPDATE, diagramKind, useKindRights } from '../kindRights'
@@ -27,8 +31,9 @@ import { cartoProcessContentQuery } from './diagramQueries'
 import { useEditorContent, useEditorDirty } from './editorContent'
 import { ChangedElsewhereNotice } from './ChangedElsewhereNotice'
 import { useRelatedNames } from './relatedNames'
+import { refreshCanvasSize } from './urbanBpmn'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
-import { WikiHelp } from '../components/WikiHelp'
+import { WikiHelp, wikiUrl } from '../components/WikiHelp'
 import { DiagramPropertiesDialog, useDiagramDescription } from './DiagramProperties'
 
 // Page d'un processus BPMN de la cartographie (on y arrive par « Ouvrir », par l'import
@@ -97,6 +102,15 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
   const [attaching, setAttaching] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [editingProperties, setEditingProperties] = useState(false)
+  // Plein écran de travail et raccourcis, comme la page d'un modèle (Gael, 18/12/2026) ; le
+  // dessin bpmn-js se recalcule à l'entrée et à la sortie.
+  const { stretched, toggle: toggleStretch } = useWorkStretch(() => {
+    if (element.current) refreshCanvasSize(element.current)
+  })
+  const [showKeys, setShowKeys] = useState(false)
+  const exposeControls = useRef<ExposeControls | null>(null)
+  const navigate = useNavigate()
+  const origin = useOrigin()
   const [relating, setRelating] = useState<Relating | null>(null)
   const [picking, setPicking] = useState<Picking | null>(null)
   const process = useQuery({
@@ -202,13 +216,40 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
   const detail = data?.detail_of
   const asking = canWrite && data !== undefined && !detail && !continued
   const saveProblems = problemsOf(save.error)
+  // Un raccourci par bouton, comme la page d'un modèle ; un bouton grisé garde le sien, qui ne
+  // fait rien, un bouton absent n'en a pas.
+  const attachable = canWrite && data !== undefined && !asking
+  useShortcuts([
+    { shortcut: SHORTCUTS.properties, enabled: Boolean(data), run: () => setEditingProperties(true) },
+    { shortcut: SHORTCUTS.export, run: () => setExporting(true) },
+    { shortcut: SHORTCUTS.expose, run: () => exposeControls.current?.expose() },
+    { shortcut: SHORTCUTS.snapshots, run: () => exposeControls.current?.openList() },
+    { shortcut: SHORTCUTS.help, run: () => window.open(wikiUrl('bpmn'), '_blank', 'noopener,noreferrer') },
+    { shortcut: SHORTCUTS.keys, run: () => setShowKeys(true) },
+    { shortcut: SHORTCUTS.stretch, run: toggleStretch },
+    { shortcut: SHORTCUTS.back, run: () => navigate(origin?.to ?? backPath) },
+    ...(attachable ? [{ shortcut: SHORTCUTS.attach, enabled: !dirty, run: () => setAttaching(true) }] : []),
+  ])
+  const keyText = useShortcutText()
+  const shortcutRows = [
+    { name: t('cartoModelSave'), keys: modText('S') },
+    { name: t('cartoModelProperties'), keys: keyText(SHORTCUTS.properties) },
+    { name: t('exportMenu'), keys: keyText(SHORTCUTS.export) },
+    { name: t('snapshotExpose'), keys: keyText(SHORTCUTS.expose) },
+    { name: t('snapshotListName'), keys: keyText(SHORTCUTS.snapshots) },
+    { name: t('wikiHelp'), keys: keyText(SHORTCUTS.help) },
+    { name: t('cartoModelStretch'), keys: keyText(SHORTCUTS.stretch) },
+    { name: t('cartoBackToProcesses'), keys: keyText(SHORTCUTS.back) },
+    ...(attachable ? [{ name: t('cartoProcessAttach'), keys: keyText(SHORTCUTS.attach) }] : []),
+    { name: t('shortcutsTitle'), keys: keyText(SHORTCUTS.keys) },
+  ]
   return (
-    <main className="carto-model-page">
+    <main className={stretched ? `carto-model-page ${STRETCHED_CLASS}` : 'carto-model-page'}>
       <div className="breadcrumb">
         {t('cartoTitle')} › <Link to={PROCESSES_TAB_PATH}>{t('cartoTabProcesses')}</Link> › {data?.name ?? processKey}
       </div>
       <div className="page-head">
-        <div>
+        <div className="carto-work-head">
           <h1 className="page-title">{data?.name ?? processKey}</h1>
           <div className="carto-type-head">
             <span className="pill carto-key">{processKey}</span>
@@ -229,49 +270,64 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
           </div>
           <AttachableTypes standard="bpmn" types={accepting} />
         </div>
-        <div className="page-actions">
+        {/* Les boutons en icônes, comme la page d'un modèle (Gael, 18/12/2026) : le nom
+            accessible reste celui des boutons texte, l'infobulle y ajoute le raccourci. */}
+        <div className="page-actions" role="toolbar" aria-label={t('cartoProcessActions')}>
           {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
-          <WikiHelp topic="bpmn" />
+          <WikiHelp topic="bpmn" icon shortcut={keyText(SHORTCUTS.help)} />
           {data ? (
-            <button type="button" className="btn" onClick={() => setEditingProperties(true)}>
-              {t('cartoModelProperties')}
-            </button>
+            <IconButton
+              icon="properties"
+              label={t('cartoModelProperties')}
+              tooltip={withShortcut(t('cartoModelProperties'), keyText(SHORTCUTS.properties))}
+              onClick={() => setEditingProperties(true)}
+            />
           ) : null}
           {/* Export (ticket 9a7e6794) : ce qui est enregistré, pas les modifications en cours. */}
-          <button type="button" className="btn" title={dirty ? t('exportSavedOnly') : undefined} onClick={() => setExporting(true)}>
-            {t('exportMenu')}
-          </button>
+          <IconButton
+            icon="export"
+            label={t('exportMenu')}
+            tooltip={withShortcut(dirty ? `${t('exportMenu')} — ${t('exportSavedOnly')}` : t('exportMenu'), keyText(SHORTCUTS.export))}
+            onClick={() => setExporting(true)}
+          />
           {/* Exposer sur un site tiers (ticket 59ac0d8d) : un cliché de la version publiée. */}
           {data ? (
-            <ExposeButton spaceId={spaceId} branchId={branchId} genre="processus" docKey={processKey} name={data.name ?? processKey} />
+            <ExposeButton
+              spaceId={spaceId}
+              branchId={branchId}
+              genre="processus"
+              docKey={processKey}
+              name={data.name ?? processKey}
+              icons
+              controls={exposeControls}
+              exposeShortcut={keyText(SHORTCUTS.expose)}
+              listShortcut={keyText(SHORTCUTS.snapshots)}
+            />
           ) : null}
+          <IconButton
+            icon="keyboard"
+            label={t('shortcutsTitle')}
+            tooltip={withShortcut(t('shortcutsTitle'), keyText(SHORTCUTS.keys))}
+            onClick={() => setShowKeys(true)}
+          />
+          <StretchButton stretched={stretched} onToggle={toggleStretch} shortcut={keyText(SHORTCUTS.stretch)} />
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
-          <BackLink to={backPath}>{t('cartoBackToProcesses')}</BackLink>
-          {canWrite && data && !asking ? (
-            <button
-              type="button"
-              className="btn"
+          <BackLink to={backPath} icon={{ label: t('cartoBackToProcesses') }} shortcut={keyText(SHORTCUTS.back)}>
+            {t('cartoBackToProcesses')}
+          </BackLink>
+          {attachable ? (
+            <IconButton
+              icon="attach"
+              label={t('cartoProcessAttach')}
               disabled={dirty}
-              title={dirty ? t('cartoProcessSaveFirst') : undefined}
+              tooltip={dirty ? t('cartoProcessSaveFirst') : withShortcut(t('cartoProcessAttach'), keyText(SHORTCUTS.attach))}
               onClick={() => setAttaching(true)}
-            >
-              {t('cartoProcessAttach')}
-            </button>
+            />
           ) : null}
-          {canWrite && !asking ? (
-            <BusyButton
-              type="button"
-              className="btn btn-primary"
-              busy={save.isPending}
-              busyText={t('cartoModelSaveBusy')}
-              disabled={!dirty}
-              onClick={() => save.mutate()}
-            >
-              {t('cartoModelSave')}
-            </BusyButton>
-          ) : null}
+          {canWrite && !asking ? <SaveIconButton busy={save.isPending} disabled={!dirty} onClick={() => save.mutate()} /> : null}
         </div>
       </div>
+      {showKeys ? <ShortcutsDialog rows={shortcutRows} onClose={() => setShowKeys(false)} /> : null}
       <ErrorList messages={process.error ? errorMessages(t, process.error) : []} />
       <ErrorList messages={content.query.error ? errorMessages(t, content.query.error) : []} />
       {/* Décision de Gael, ticket 8e1b1bc0 : dessin gardé, changement venu d'ailleurs signalé. */}

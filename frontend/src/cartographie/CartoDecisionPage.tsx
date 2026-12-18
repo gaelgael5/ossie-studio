@@ -1,12 +1,15 @@
 import { useCallback, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useParams } from 'react-router-dom'
-import { BackLink } from '../navigation/origin'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { BackLink, useOrigin } from '../navigation/origin'
+import { ShortcutsDialog } from '../components/ShortcutsDialog'
+import { SHORTCUTS, modText, useShortcutText, useShortcuts, withShortcut } from '../components/shortcuts'
+import type { ExposeControls } from '../snapshots/ExposeButton'
+import { STRETCHED_CLASS, SaveIconButton, StretchButton, useWorkStretch } from './workStretch'
 import { api } from '../apiClient'
 import type { CartoAttachAdmitted, CartoDmnMissing, CartoDmnTool, CartoObjectSummary, CartoProblem } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
-import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { NoBranchNote } from '../components/NoBranchNote'
@@ -34,7 +37,7 @@ import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStand
 import { cartoObjectPath } from './ObjectsTab'
 import { RelateDialog } from './RelateDialog'
 import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement } from './urbanDmn'
-import { WikiHelp } from '../components/WikiHelp'
+import { WikiHelp, wikiUrl } from '../components/WikiHelp'
 
 // Page d'une décision DMN (on y arrive par « Ouvrir », par l'import ou par « Ouvrir le
 // détail DMN » de la fiche d'un objet ; ticket c5a78542). L'éditeur urban-dmn s'y installe
@@ -102,6 +105,13 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const [continued, setContinued] = useState(false)
   const [attaching, setAttaching] = useState(false)
   const [exporting, setExporting] = useState(false)
+  // Plein écran de travail et raccourcis, comme la page d'un modèle (Gael, 18/12/2026). Le
+  // composant urban-dmn suit seul la taille de sa zone : rien à recalculer.
+  const { stretched, toggle: toggleStretch } = useWorkStretch()
+  const [showKeys, setShowKeys] = useState(false)
+  const exposeControls = useRef<ExposeControls | null>(null)
+  const navigate = useNavigate()
+  const origin = useOrigin()
   const [view, setView] = useState<DecisionView>('schema')
   // « Table » (ticket a82fa90f) : sans décision dans le modèle, le bouton est désactivé ;
   // `null` = nombre inconnu, le bouton reste actif.
@@ -239,13 +249,39 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
     if (source && target) setRelating({ ref: warning.ref, source, target, archimate: warning.missing.relation })
   }
   const saveProblems = problemsOf(save.error)
+  // Un raccourci par bouton, comme la page d'un modèle ; un bouton grisé garde le sien, qui ne
+  // fait rien, un bouton absent n'en a pas. Une décision n'a pas de fenêtre « Propriétés ».
+  const attachable = canWrite && data !== undefined && !asking
+  const attachLabel = detail ? t('cartoDecisionChangeDetail') : t('cartoProcessAttach')
+  useShortcuts([
+    { shortcut: SHORTCUTS.export, run: () => setExporting(true) },
+    { shortcut: SHORTCUTS.expose, run: () => exposeControls.current?.expose() },
+    { shortcut: SHORTCUTS.snapshots, run: () => exposeControls.current?.openList() },
+    { shortcut: SHORTCUTS.help, run: () => window.open(wikiUrl('dmn'), '_blank', 'noopener,noreferrer') },
+    { shortcut: SHORTCUTS.keys, run: () => setShowKeys(true) },
+    { shortcut: SHORTCUTS.stretch, run: toggleStretch },
+    { shortcut: SHORTCUTS.back, run: () => navigate(origin?.to ?? backPath) },
+    ...(attachable ? [{ shortcut: SHORTCUTS.attach, enabled: !dirty, run: () => setAttaching(true) }] : []),
+  ])
+  const keyText = useShortcutText()
+  const shortcutRows = [
+    { name: t('cartoModelSave'), keys: modText('S') },
+    { name: t('exportMenu'), keys: keyText(SHORTCUTS.export) },
+    { name: t('snapshotExpose'), keys: keyText(SHORTCUTS.expose) },
+    { name: t('snapshotListName'), keys: keyText(SHORTCUTS.snapshots) },
+    { name: t('wikiHelp'), keys: keyText(SHORTCUTS.help) },
+    { name: t('cartoModelStretch'), keys: keyText(SHORTCUTS.stretch) },
+    { name: t('cartoBackToDecisions'), keys: keyText(SHORTCUTS.back) },
+    ...(attachable ? [{ name: attachLabel, keys: keyText(SHORTCUTS.attach) }] : []),
+    { name: t('shortcutsTitle'), keys: keyText(SHORTCUTS.keys) },
+  ]
   return (
-    <main className="carto-model-page carto-decision-page">
+    <main className={stretched ? `carto-model-page carto-decision-page ${STRETCHED_CLASS}` : 'carto-model-page carto-decision-page'}>
       <div className="breadcrumb">
         {t('cartoTitle')} › <Link to={DECISIONS_TAB_PATH}>{t('cartoTabDecisions')}</Link> › {data?.name ?? decisionKey}
       </div>
       <div className="page-head">
-        <div>
+        <div className="carto-work-head">
           <h1 className="page-title">{data?.name ?? decisionKey}</h1>
           <div className="carto-type-head">
             <span className="pill carto-key">{decisionKey}</span>
@@ -267,48 +303,66 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
           </div>
           <AttachableTypes standard="dmn" types={accepting} />
         </div>
-        <div className="page-actions">
+        {/* Les boutons en icônes, comme la page d'un modèle (Gael, 18/12/2026) : le nom
+            accessible reste celui des boutons texte, l'infobulle y ajoute le raccourci. */}
+        <div className="page-actions" role="toolbar" aria-label={t('cartoDecisionActions')}>
           {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
-          <WikiHelp topic="dmn" />
+          <WikiHelp topic="dmn" icon shortcut={keyText(SHORTCUTS.help)} />
           {/* Export (ticket 13c856d1 ; Gael, 05/12/2026 : « ok ») : ce qui est enregistré, pas les
               modifications en cours ; produit par le composant urban-dmn. La lecture suffit. */}
-          <button type="button" className="btn" title={dirty ? t('exportSavedOnly') : undefined} onClick={() => setExporting(true)}>
-            {t('exportMenu')}
-          </button>
+          <IconButton
+            icon="export"
+            label={t('exportMenu')}
+            tooltip={withShortcut(dirty ? `${t('exportMenu')} — ${t('exportSavedOnly')}` : t('exportMenu'), keyText(SHORTCUTS.export))}
+            onClick={() => setExporting(true)}
+          />
           {/* Exposer sur un site tiers (ticket acbc47fe) : un cliché du graphe des décisions,
               sur la version publiée. */}
           {data ? (
-            <ExposeButton spaceId={spaceId} branchId={branchId} genre="decisions" docKey={decisionKey} name={data.name ?? decisionKey} />
+            <ExposeButton
+              spaceId={spaceId}
+              branchId={branchId}
+              genre="decisions"
+              docKey={decisionKey}
+              name={data.name ?? decisionKey}
+              icons
+              controls={exposeControls}
+              exposeShortcut={keyText(SHORTCUTS.expose)}
+              listShortcut={keyText(SHORTCUTS.snapshots)}
+            />
           ) : null}
+          <IconButton
+            icon="keyboard"
+            label={t('shortcutsTitle')}
+            tooltip={withShortcut(t('shortcutsTitle'), keyText(SHORTCUTS.keys))}
+            onClick={() => setShowKeys(true)}
+          />
+          <StretchButton stretched={stretched} onToggle={toggleStretch} shortcut={keyText(SHORTCUTS.stretch)} />
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
-          <BackLink to={backPath}>{t('cartoBackToDecisions')}</BackLink>
-          {canWrite && data && !asking ? (
-            <button
-              type="button"
-              className="btn"
+          <BackLink to={backPath} icon={{ label: t('cartoBackToDecisions') }} shortcut={keyText(SHORTCUTS.back)}>
+            {t('cartoBackToDecisions')}
+          </BackLink>
+          {attachable ? (
+            <IconButton
+              icon="attach"
+              label={attachLabel}
               disabled={dirty}
-              title={dirty ? t('cartoProcessSaveFirst') : undefined}
+              tooltip={dirty ? t('cartoProcessSaveFirst') : withShortcut(attachLabel, keyText(SHORTCUTS.attach))}
               onClick={() => setAttaching(true)}
-            >
-              {detail ? t('cartoDecisionChangeDetail') : t('cartoProcessAttach')}
-            </button>
+            />
           ) : null}
           {editing ? (
-            <BusyButton
-              type="button"
-              className="btn btn-primary"
+            <SaveIconButton
               busy={save.isPending}
-              busyText={t('cartoModelSaveBusy')}
               disabled={!dirty}
               onClick={() => {
                 if (commitGrid()) save.mutate()
               }}
-            >
-              {t('cartoModelSave')}
-            </BusyButton>
+            />
           ) : null}
         </div>
       </div>
+      {showKeys ? <ShortcutsDialog rows={shortcutRows} onClose={() => setShowKeys(false)} /> : null}
       <ErrorList messages={decision.error ? errorMessages(t, decision.error) : []} />
       <ErrorList messages={content.query.error ? errorMessages(t, content.query.error) : []} />
       {/* Décision de Gael, ticket 8e1b1bc0 : dessin gardé, changement venu d'ailleurs signalé. */}

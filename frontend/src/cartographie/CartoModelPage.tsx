@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fileProblemLine } from './problemLine'
@@ -31,7 +31,8 @@ import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp, wikiUrl } from '../components/WikiHelp'
 import { Icon, IconButton } from '../components/IconButton'
 import { ShortcutsDialog } from '../components/ShortcutsDialog'
-import { SHORTCUTS, modText, useEscape, useShortcutText, useShortcuts, withShortcut } from '../components/shortcuts'
+import { SHORTCUTS, modText, useShortcutText, useShortcuts, withShortcut } from '../components/shortcuts'
+import { STRETCHED_CLASS, SaveIconButton, StretchButton, useWorkStretch } from './workStretch'
 import type { ExposeControls } from '../snapshots/ExposeButton'
 import { VanishedBanner, forEditor, isMoved, vanishedOf, vanishedOfError } from './VanishedItems'
 import { DiagramExportDialog } from './DiagramExport'
@@ -107,8 +108,12 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   const [identity, setIdentity] = useState<ModelIdentity | null>(null)
   const [editingProperties, setEditingProperties] = useState(false)
   // Plein écran de travail (ticket fe227f74) : le dessin prend toute la fenêtre. Propre à la
-  // visite de la page : rien n'est retenu d'une visite à l'autre.
-  const [stretched, setStretched] = useState(false)
+  // visite de la page : rien n'est retenu d'une visite à l'autre. Le dessin se recalcule à
+  // l'entrée et à la sortie (`workStretch.tsx`).
+  const { stretched, toggle: toggleStretch } = useWorkStretch(() => {
+    const canvas = element.current?.editor?.getDiagram().get('canvas') as { resized?: () => void } | undefined
+    canvas?.resized?.()
+  })
   const [showKeys, setShowKeys] = useState(false)
   const exposeControls = useRef<ExposeControls | null>(null)
   const navigate = useNavigate()
@@ -387,34 +392,6 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   useSaveShortcut(() => EDITOR_ID, { quietWhenDialog: true })
   const data = model.data
 
-  // Plein écran de travail. Mise en page CSS (élément fixé sur toute la fenêtre) plutôt que l'API
-  // Fullscreen du navigateur, ticket fe227f74 piège 9 : l'API cache tout ce qui n'est pas rendu
-  // dans l'élément (infobulles, fenêtres « Propriétés », « Exporter »…), sort sur Échap sans que
-  // la page ait la main, et exige un geste de la personne (un raccourci clavier n'en est pas
-  // toujours un). Le défilement de la page derrière est bloqué (piège 11) ; le dessin se
-  // recalcule à l'entrée et à la sortie (piège 10) : diagram-js ne voit pas seul que son
-  // conteneur change de taille. Deux passages, le second quand la mise en page a fini de bouger.
-  useEffect(() => {
-    document.documentElement.classList.toggle('work-stretched', stretched)
-    const resize = () => {
-      try {
-        const canvas = element.current?.editor?.getDiagram().get('canvas') as { resized?: () => void } | undefined
-        canvas?.resized?.()
-      } catch {
-        // Dessin pas encore monté ou déjà retiré : rien à recalculer.
-      }
-    }
-    const first = requestAnimationFrame(resize)
-    const second = window.setTimeout(resize, 150)
-    return () => {
-      cancelAnimationFrame(first)
-      window.clearTimeout(second)
-    }
-  }, [stretched])
-  // La page quittée dans ce mode : le défilement de la page suivante est rendu.
-  useEffect(() => () => document.documentElement.classList.remove('work-stretched'), [])
-  useEscape(stretched, () => setStretched(false))
-
   // Un raccourci par bouton (piège 5 : un seul écouteur, retiré au démontage). Un bouton absent
   // sans le droit n'a pas de liaison ; un bouton grisé garde la sienne, qui ne fait rien
   // (piège 7). « Enregistrer » (Ctrl/⌘ + S) et « Rechercher » (Ctrl/⌘ + F) ont les leurs ailleurs.
@@ -439,7 +416,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     { shortcut: SHORTCUTS.snapshots, run: () => exposeControls.current?.openList() },
     { shortcut: SHORTCUTS.help, run: () => window.open(wikiUrl('archimate'), '_blank', 'noopener,noreferrer') },
     { shortcut: SHORTCUTS.keys, run: () => setShowKeys(true) },
-    { shortcut: SHORTCUTS.stretch, run: () => setStretched((on) => !on) },
+    { shortcut: SHORTCUTS.stretch, run: toggleStretch },
     { shortcut: SHORTCUTS.back, run: () => navigate(backTo) },
     { shortcut: SHORTCUTS.toolbox, run: () => toggleToolbox(element.current) },
     { shortcut: SHORTCUTS.inspector, run: () => inspectorToggle.current?.() },
@@ -535,7 +512,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     relationships: counts?.relationships ?? hydratedKeys?.relationships?.length ?? 0,
   }
   return (
-    <main className={stretched ? 'carto-model-page carto-model-page-stretched' : 'carto-model-page'}>
+    <main className={stretched ? `carto-model-page ${STRETCHED_CLASS}` : 'carto-model-page'}>
       <div className="breadcrumb">
         {t('cartoTitle')} › <Link to={MODELS_TAB_PATH}>{t('cartoTabModels')}</Link> › {data?.name ?? slug}
       </div>
@@ -598,33 +575,13 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
             tooltip={withShortcut(t('shortcutsTitle'), keyText(SHORTCUTS.keys))}
             onClick={() => setShowKeys(true)}
           />
-          <IconButton
-            icon={stretched ? 'collapse' : 'expand'}
-            label={stretched ? t('cartoModelStretchOff') : t('cartoModelStretch')}
-            tooltip={withShortcut(stretched ? t('cartoModelStretchOff') : t('cartoModelStretch'), keyText(SHORTCUTS.stretch))}
-            aria-pressed={stretched}
-            onClick={() => setStretched((on) => !on)}
-          />
+          <StretchButton stretched={stretched} onToggle={toggleStretch} shortcut={keyText(SHORTCUTS.stretch)} />
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
           <BackLink to={modelsBack} icon={{ label: t('cartoBackToModels') }} shortcut={keyText(SHORTCUTS.back)}>
             {t('cartoBackToModels')}
           </BackLink>
           {canWrite ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm btn-icon"
-              aria-label={t('cartoModelSave')}
-              title={withShortcut(t('cartoModelSave'), modText('S'))}
-              aria-busy={save.isPending}
-              disabled={!changed || !saveable || save.isPending}
-              onClick={() => save.mutate(false)}
-            >
-              {save.isPending ? (
-                <span className="spinner spinner-sm" role="status" aria-label={t('cartoModelSaveBusy')} />
-              ) : (
-                <Icon name="save" />
-              )}
-            </button>
+            <SaveIconButton busy={save.isPending} disabled={!changed || !saveable} onClick={() => save.mutate(false)} />
           ) : null}
         </div>
       </div>

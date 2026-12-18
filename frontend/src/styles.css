@@ -11520,7 +11520,8 @@ a.theme-row-label:hover {
   background: var(--bg);
 }
 .carto-model-page-stretched > .breadcrumb,
-.carto-model-page-stretched .carto-model-head {
+.carto-model-page-stretched .carto-model-head,
+.carto-model-page-stretched .carto-work-head {
   display: none;
 }
 .carto-model-page-stretched .page-head {

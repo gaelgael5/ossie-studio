@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CartoProcessPage } from './CartoProcessPage'
+import { describeWorkStretch } from './workStretchTesting'
 import { chooseDetail, openDetail } from './detailPickerTesting'
 import type { BpmnDelegates } from './urbanBpmn'
 
@@ -386,3 +387,5 @@ describe('Cartographie — noms des objets rattachés de même clé (ticket 9330
     expect(await search('boutique', [placed('ORG-BOUTIQUE', 'acteur')])).toEqual(['ORG-BOUTIQUE'])
   })
 })
+
+describeWorkStretch('la page d’un processus', 'Actions du processus', '← Processus', () => setup({ detail: true }), editor)
