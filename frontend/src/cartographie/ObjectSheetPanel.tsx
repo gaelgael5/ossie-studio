@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { CartoCategories, CartoObjectDetail } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
@@ -19,6 +18,7 @@ import { displaySettingsOf } from '../propertyGrid/display'
 import type { CartoLinkChoices } from '../apiClient'
 import type { PropertySettings } from '../propertyGrid/valueKinds'
 import type { Schema } from '../propertyGrid/controls'
+import { OpenSplitLink } from '../components/OpenSplitLink'
 
 // Onglet « Résumé » d'un type (epic « Property grid », ticket 83c2cf15) : le panneau de
 // droite est la fiche de l'objet sélectionné, en lecture d'abord, groupée par catégories ;
@@ -144,9 +144,7 @@ function ObjectSheet({
         <button type="button" className="btn btn-sm" aria-pressed={yaml} onClick={() => setYaml(!yaml)}>
           {yaml ? t('pgShowSheet') : t('pgShowYaml')}
         </button>
-        <Link to={cartoObjectPath(detail.ref)} className="link-strong small">
-          {t('pgOpenSheet')}
-        </Link>
+        <OpenSplitLink to={cartoObjectPath(detail.ref)} label={t('pgOpenSheet')} />
         {changed > 0 || errors > 0 ? (
           <span className={`pg-counter push-right${errors > 0 ? ' pg-counter-errors' : ''}`}>
             {[changed > 0 ? t('pgChanges', { count: changed }) : '', errors > 0 ? t('pgErrors', { count: errors }) : '']

@@ -13,7 +13,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { WikiHelp } from '../components/WikiHelp'
 import { useSession } from '../hooks'
 import { DIAGRAM_SEQUENCE, UPDATE, diagramKind, useKindRights, useKindRightsReady } from '../kindRights'
-import { DomainChip, useCanPlace } from './PlaceInDomain'
+import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { longDate } from './dates'
@@ -128,6 +128,8 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_SEQUENCE), UPDATE)
   // Ranger dans un domaine (ticket 6de133fd) : en plus, `cartographie:write`, comme au serveur.
   const canPlace = useCanPlace(spaceId, DIAGRAM_SEQUENCE)
+  // Le retour mène au domaine où l'élément est rangé (Gael, 18/12/2026).
+  const backPath = useDomainBackPath(spaceId, branchId, { type: 'sequence', id: sequenceKey }, SEQUENCES_TAB_PATH)
   const rightsReady = useKindRightsReady(spaceId)
   const canReadRaw = useSpaceCapabilities(spaceId).can('sources:read')
   const queryClient = useQueryClient()
@@ -424,7 +426,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
             <ExposeButton spaceId={spaceId} branchId={branchId} genre="sequences" docKey={sequenceKey} name={name} />
           ) : null}
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
-          <BackLink to={SEQUENCES_TAB_PATH}>{t('cartoBackToSequences')}</BackLink>
+          <BackLink to={backPath}>{t('cartoBackToSequences')}</BackLink>
           {canWrite && data ? (
             <>
               <button type="button" className="btn" onClick={() => setAttaching(true)}>

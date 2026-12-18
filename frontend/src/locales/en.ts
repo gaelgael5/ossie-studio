@@ -29,6 +29,7 @@ export const en = {
     pgShowYaml: 'YAML',
     pgShowSheet: 'Sheet',
     pgOpenSheet: 'Open the sheet',
+    openInNewTab: '{{label}} in a new tab',
     pgMarkReferentiel: 'reference list',
     pgSheet: 'Sheet of {{name}}',
     pgSheetOf: 'Properties of {{name}}',

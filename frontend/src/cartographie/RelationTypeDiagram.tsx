@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { CartoRelationSide } from '../apiClient'
 import { CollapsibleSide, useCollapsed } from '../components/CollapsibleSide'
@@ -8,6 +8,7 @@ import { MarkdownView } from '../components/MarkdownView'
 import { useWorkspace } from '../workspace'
 import { NeighbourhoodExportDialog } from './DiagramExport'
 import { cartoObjectPath } from './ObjectsTab'
+import { OpenSplitLink } from '../components/OpenSplitLink'
 
 // Le diagramme d'un type de relation autour d'un objet (ticket 7f35a574, Gael : « un
 // diagramme pour chaque type de relation, comme ceux faits pour les collectes »). Même
@@ -355,9 +356,7 @@ export function RelationTypeDiagram({
                 <div className="mono muted small">{picked.sub}</div>
                 {picked.ends ? <div className="small">{picked.ends}</div> : null}
                 {picked.ref ? (
-                  <Link to={cartoObjectPath(picked.ref)} className="btn btn-sm" onClick={onClose}>
-                    {t('cartoRelDiagramOpenSheet')}
-                  </Link>
+                  <OpenSplitLink to={cartoObjectPath(picked.ref)} label={t('cartoRelDiagramOpenSheet')} onOpen={onClose} />
                 ) : null}
                 <div className="carto-rel-diagram-doc">
                   {picked.documentation.trim() ? (

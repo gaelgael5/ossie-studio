@@ -12,7 +12,7 @@ import { IconButton } from '../components/IconButton'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { DIAGRAM_DMN, UPDATE, diagramKind, useKindRights, useKindRightsReady } from '../kindRights'
-import { DomainChip, useCanPlace } from './PlaceInDomain'
+import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
@@ -93,6 +93,8 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_DMN), UPDATE)
   // Ranger dans un domaine (ticket 6de133fd) : en plus, `cartographie:write`, comme au serveur.
   const canPlace = useCanPlace(spaceId, DIAGRAM_DMN)
+  // Le retour mène au domaine où l'élément est rangé (Gael, 18/12/2026).
+  const backPath = useDomainBackPath(spaceId, branchId, { type: 'decision', id: decisionKey }, DECISIONS_TAB_PATH)
   const rightsReady = useKindRightsReady(spaceId)
   const queryClient = useQueryClient()
   const element = useRef<DmnElement | null>(null)
@@ -279,7 +281,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
             <ExposeButton spaceId={spaceId} branchId={branchId} genre="decisions" docKey={decisionKey} name={data.name ?? decisionKey} />
           ) : null}
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
-          <BackLink to={DECISIONS_TAB_PATH}>{t('cartoBackToDecisions')}</BackLink>
+          <BackLink to={backPath}>{t('cartoBackToDecisions')}</BackLink>
           {canWrite && data && !asking ? (
             <button
               type="button"

@@ -11603,3 +11603,24 @@ html.work-stretched body {
   gap: 6px;
   font-size: 13px;
 }
+
+/* Le bouton double « Ouvrir la fiche » (OpenSplitLink, Gael 18/12/2026) : à gauche le même
+   onglet, à droite un nouvel onglet, collés comme un seul bouton. */
+.open-split {
+  display: inline-flex;
+  align-items: stretch;
+  vertical-align: middle;
+}
+.open-split .open-split-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.open-split .open-split-tab {
+  display: inline-flex;
+  align-items: center;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  margin-left: -1px;
+  padding-left: 8px;
+  padding-right: 8px;
+}

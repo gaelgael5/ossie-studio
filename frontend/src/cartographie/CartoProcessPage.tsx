@@ -11,7 +11,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { DIAGRAM_BPMN, UPDATE, diagramKind, useKindRights } from '../kindRights'
-import { DomainChip, useCanPlace } from './PlaceInDomain'
+import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { cartoObjectPath } from './ObjectsTab'
@@ -86,6 +86,8 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
   const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_BPMN), UPDATE)
   // Ranger dans un domaine (ticket 6de133fd) : en plus, `cartographie:write`, comme au serveur.
   const canPlace = useCanPlace(spaceId, DIAGRAM_BPMN)
+  // Le retour mène au domaine où l'élément est rangé (Gael, 18/12/2026).
+  const backPath = useDomainBackPath(spaceId, branchId, { type: 'processus', id: processKey }, PROCESSES_TAB_PATH)
   const queryClient = useQueryClient()
   const element = useRef<BpmnElement | null>(null)
   // La collaboration que le dessin désigne, si une a été posée depuis l'ouverture.
@@ -244,7 +246,7 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
             <ExposeButton spaceId={spaceId} branchId={branchId} genre="processus" docKey={processKey} name={data.name ?? processKey} />
           ) : null}
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
-          <BackLink to={PROCESSES_TAB_PATH}>{t('cartoBackToProcesses')}</BackLink>
+          <BackLink to={backPath}>{t('cartoBackToProcesses')}</BackLink>
           {canWrite && data && !asking ? (
             <button
               type="button"

@@ -34,6 +34,7 @@ export type IconName =
   | 'help'
   | 'keyboard'
   | 'legend'
+  | 'new-tab'
 
 const PATHS: Record<IconName, ReactNode> = {
   // Agrandir à toute la surface (zoom d'un bloc du treemap, ticket c35f924c) : quatre coins.
@@ -77,6 +78,14 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   share: (
+    <>
+      <path d="M8 4H3.5v11.5H15V11" />
+      <path d="M10 3.5h5.5V9M15.5 3.5L8.5 10.5" />
+    </>
+  ),
+  // Ouvrir dans un nouvel onglet (bouton double « Ouvrir la fiche », Gael 18/12/2026) : une
+  // flèche qui sort d'un cadre, le signe d'usage d'un lien externe.
+  'new-tab': (
     <>
       <path d="M8 4H3.5v11.5H15V11" />
       <path d="M10 3.5h5.5V9M15.5 3.5L8.5 10.5" />

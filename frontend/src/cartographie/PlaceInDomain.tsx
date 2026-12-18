@@ -11,7 +11,7 @@ import { DialogFoot, DialogForm } from '../documentation/dialogs'
 import { errorMessages } from '../errors'
 import { UPDATE, diagramKind, useKindRights } from '../kindRights'
 import { asciiLower } from '../slug'
-import { NewDomainFields, useCartoDomains, useDomainsRefresh } from './CartoDomains'
+import { NewDomainFields, domainTabPath, useCartoDomains, useDomainsRefresh } from './CartoDomains'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Ranger un modèle, une séquence, un processus BPMN ou une décision DMN dans un domaine
@@ -258,6 +258,23 @@ function domainIn(data: AnyList | undefined, member: DomainMember): string | nul
  * décision (ticket 6de133fd) : « Domaine : Ventes » ou « Sans domaine ». Avec le droit de
  * ranger, elle ouvre la fenêtre de choix ; sinon elle se lit sans se changer (critère 6).
  */
+/** Le domaine où l'élément est rangé : son slug, null hors domaine, undefined tant que la
+ * liste n'est pas lue. La même requête que la pastille : un seul appel pour les deux. */
+export function useMemberDomain(spaceId: string, branchId: string, member: DomainMember): string | null | undefined {
+  const items = useQuery({
+    queryKey: [LISTS[member.type], spaceId, branchId],
+    queryFn: () => readMembers(spaceId, branchId, member.type),
+  })
+  return domainIn(items.data as AnyList | undefined, member)
+}
+
+/** Le retour d'une page vers son onglet (Gael, 18/12/2026 : le retour d'un modèle rangé
+ * dans un domaine menait à la racine des modèles) : le domaine ouvert, sinon la racine. */
+export function useDomainBackPath(spaceId: string, branchId: string, member: DomainMember, tabPath: string): string {
+  const slug = useMemberDomain(spaceId, branchId, member)
+  return slug ? domainTabPath(tabPath, slug) : tabPath
+}
+
 export function DomainChip({
   spaceId,
   branchId,
@@ -272,13 +289,9 @@ export function DomainChip({
   canPlace: boolean
 }) {
   const { t } = useTranslation()
-  const items = useQuery({
-    queryKey: [LISTS[member.type], spaceId, branchId],
-    queryFn: () => readMembers(spaceId, branchId, member.type),
-  })
+  const slug = useMemberDomain(spaceId, branchId, member)
   const domains = useCartoDomains(spaceId, branchId)
   const placing = usePlaceInDomain(spaceId, branchId)
-  const slug = domainIn(items.data as AnyList | undefined, member)
   if (slug === undefined || !domains.isSuccess) return null
   const domain = slug ? (domains.data.domains ?? []).find((d) => d.slug === slug) : undefined
   const text = domain ? t('cartoDomainChip', { label: domain.label }) : t('cartoDomainNone')

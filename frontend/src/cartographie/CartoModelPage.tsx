@@ -9,7 +9,7 @@ import { ApiRequestError, errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { DIAGRAM_ARCHIMATE, UPDATE, diagramKind, useKindRights } from '../kindRights'
-import { DomainChip, useCanPlace } from './PlaceInDomain'
+import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { ModelDiagram } from './ModelDiagram'
@@ -97,6 +97,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_ARCHIMATE), UPDATE)
   // Ranger dans un domaine (ticket 6de133fd) : en plus, `cartographie:write`, comme au serveur.
   const canPlace = useCanPlace(spaceId, DIAGRAM_ARCHIMATE)
+  const modelsBack = useDomainBackPath(spaceId, branchId, { type: 'carto_modele', id: slug }, MODELS_TAB_PATH)
   const queryClient = useQueryClient()
   const element = useRef<ArchimateElement | null>(null)
   const [dirty, setDirty] = useState(false)
@@ -417,7 +418,8 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // Un raccourci par bouton (piège 5 : un seul écouteur, retiré au démontage). Un bouton absent
   // sans le droit n'a pas de liaison ; un bouton grisé garde la sienne, qui ne fait rien
   // (piège 7). « Enregistrer » (Ctrl/⌘ + S) et « Rechercher » (Ctrl/⌘ + F) ont les leurs ailleurs.
-  const backTo = origin?.to ?? MODELS_TAB_PATH
+  // Le retour mène au domaine du modèle quand il est rangé dans un (Gael, 18/12/2026).
+  const backTo = origin?.to ?? modelsBack
   // « Légende » (ticket 87a8eec1) : montre ou cache le cartouche de la vue affichée. Permis en
   // lecture seule, où le composant ne fait qu'afficher (rien d'enregistré). L'état est relu
   // dans le composant au moment du geste, pas dans l'écran, qui peut avoir un temps de retard.
@@ -604,7 +606,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
             onClick={() => setStretched((on) => !on)}
           />
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
-          <BackLink to={MODELS_TAB_PATH} icon={{ label: t('cartoBackToModels') }} shortcut={keyText(SHORTCUTS.back)}>
+          <BackLink to={modelsBack} icon={{ label: t('cartoBackToModels') }} shortcut={keyText(SHORTCUTS.back)}>
             {t('cartoBackToModels')}
           </BackLink>
           {canWrite ? (
