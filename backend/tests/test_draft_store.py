@@ -21,6 +21,7 @@ from ossie_studio.drafts.store import (
     db_set_decision,
     validate_draft_path,
 )
+from tests.space_connection_helpers import insert_space
 
 
 @pytest.fixture
@@ -37,11 +38,7 @@ async def ids(app: FastAPI) -> dict[str, uuid.UUID]:
             "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, "
             "last_status) VALUES ('c', 'c', 'github', 'https://g', 's', 'i', 'valid') RETURNING id"
         )
-        space = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ('e', $1, 'https://g/o/r', 'valid') RETURNING id",
-            connection,
-        )
+        space = await insert_space(conn, name="e", like=connection, repo_url="https://g/o/r")
         branch = await conn.fetchval(
             "INSERT INTO space_branches (space_id, label, slug, kind, git_ref) "
             "VALUES ($1, 'B', 'b', 'base', 'work/b') RETURNING id",

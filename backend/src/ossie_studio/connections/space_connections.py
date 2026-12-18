@@ -31,7 +31,7 @@ from datetime import UTC, datetime
 import asyncpg
 import structlog
 
-from ossie_studio.models import Connection, DbConnection
+from ossie_studio.models import Connection, DbConnection, GitSpace
 
 log = structlog.get_logger(__name__)
 
@@ -81,6 +81,15 @@ async def db_get_space_connection(
         "SELECT * FROM connections WHERE id = $1 AND space_id = $2", connection_id, space_id
     )
     return Connection.from_row(row) if row is not None else None
+
+
+async def db_space_repo_connection(conn: asyncpg.Connection, space: GitSpace) -> Connection | None:
+    """La connexion du dépôt de l'espace (ticket fd8c350e) : une connexion de cet espace,
+    jamais celle d'une personne. Toute opération Git du serveur sur le dépôt de l'espace et
+    toute vérification de sa surveillance la lisent ici, garde comprise, avant de lire son
+    secret. La base le garantit aussi (migration 0143) ; None si elle manque."""
+    found = await db_get_space_connection(conn, space.id, space.connection_id)
+    return found if found is not None and serves_space(found, space.id) else None
 
 
 async def db_get_space_db_connection(
@@ -183,6 +192,51 @@ async def db_replace_space_secret(
     return result != "UPDATE 0"
 
 
+async def db_put_space_feed_secret(
+    conn: asyncpg.Connection,
+    space_id: uuid.UUID,
+    connection: Connection,
+    *,
+    category: str,
+    value_encrypted: bytes,
+) -> None:
+    """Pose ou remplace le jeton de flux d'une connexion de forge de l'espace (ticket
+    fd8c350e) : son second secret, propre à elle comme le premier. À appeler dans la
+    transaction qui modifie la connexion."""
+    if connection.feed_secret_slug:
+        await db_replace_space_secret(conn, space_id, connection.feed_secret_slug, value_encrypted)
+        return
+    slug = await db_create_space_secret(
+        conn, space_id, category=category, label=connection.label, value_encrypted=value_encrypted
+    )
+    await conn.execute(
+        "UPDATE connections SET feed_secret_slug = $3 WHERE id = $1 AND space_id = $2",
+        connection.id,
+        space_id,
+        slug,
+    )
+
+
+async def db_remove_space_feed_secret(
+    conn: asyncpg.Connection, space_id: uuid.UUID, connection: Connection
+) -> bool:
+    """Retire le jeton de flux de la connexion et supprime son secret ; False s'il n'y en
+    avait pas. À appeler dans la transaction qui modifie la connexion."""
+    if not connection.feed_secret_slug:
+        return False
+    await conn.execute(
+        "UPDATE connections SET feed_secret_slug = NULL WHERE id = $1 AND space_id = $2",
+        connection.id,
+        space_id,
+    )
+    await conn.execute(
+        "DELETE FROM secrets WHERE slug = $1 AND space_id = $2",
+        connection.feed_secret_slug,
+        space_id,
+    )
+    return True
+
+
 # --- Écritures ------------------------------------------------------------------------
 
 
@@ -246,10 +300,13 @@ async def db_delete_space_connection(
     conn: asyncpg.Connection, table: str, space_id: uuid.UUID, connection_id: uuid.UUID
 ) -> bool:
     """Supprime la connexion de l'espace, puis ses secrets (le sien et, pour une connexion
-    Salesforce, le jeton rangé par le serveur) : ils ne servaient qu'à elle. False si
-    l'espace n'a pas cette connexion. À appeler dans une transaction."""
+    Salesforce, le jeton rangé par le serveur ; pour une forge, son jeton de flux) : ils ne
+    servaient qu'à elle. False si l'espace n'a pas cette connexion. À appeler dans une
+    transaction."""
     assert table in TABLES
-    tokens = ", token_secret_slug" if table == DATABASES else ", NULL AS token_secret_slug"
+    tokens = (
+        ", token_secret_slug" if table == DATABASES else ", feed_secret_slug AS token_secret_slug"
+    )
     row = await conn.fetchrow(
         f"DELETE FROM {table} WHERE id = $1 AND space_id = $2 "  # noqa: S608 — table fixe
         f"RETURNING secret_slug{tokens}",

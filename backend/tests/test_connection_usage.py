@@ -32,7 +32,7 @@ from ossie_studio.models import Connection, DbConnection
 from ossie_studio.sources.manifest import dump_manifest, manifest_from_mapping
 from tests.conftest import db_fetchval
 from tests.fake_forge import GOOD_TOKEN
-from tests.space_connection_helpers import add_space_database, add_space_forge
+from tests.space_connection_helpers import add_space_database, add_space_forge, insert_space
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space, run_passes
 from tests.test_db_connections import PG_PARAMS, PG_PASSWORD
 from tests.test_secret_owner import Join, join  # noqa: F401 — fixture partagée
@@ -129,16 +129,16 @@ async def _child(stage: Stage, ref: str) -> dict[str, str]:
 
 
 async def _other_space(stage: Stage) -> uuid.UUID:
-    """Un second espace, qui a lui aussi sa forge « forge-espace »."""
+    """Un second espace, qui a lui aussi sa forge « forge-espace » (et sa connexion de
+    dépôt, copie de celle de A, ticket fd8c350e)."""
     async with stage.app.state.pool.acquire() as conn:
-        other: uuid.UUID = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "SELECT 'autre', connection_id, repo_url || '-autre', 'valid' FROM git_spaces "
-            "WHERE id = $1 "
-            "RETURNING id",
-            stage.space_id,
+        row = await conn.fetchrow(
+            "SELECT connection_id, repo_url FROM git_spaces WHERE id = $1", stage.space_id
         )
-    await add_space_forge(stage.app, other, slug="forge-espace")
+        other = await insert_space(
+            conn, name="autre", like=row["connection_id"], repo_url=row["repo_url"] + "-autre"
+        )
+    await add_space_forge(stage.app, other, slug="forge-espace", identity="robot")
     return other
 
 
@@ -181,8 +181,8 @@ async def test_le_meme_slug_dans_un_autre_espace_est_une_autre_connexion(stage: 
     await stage.publish(_source("depot", "git", "forge-espace"))
     listed = await stage.space.client.get(f"/api/spaces/{other}/connections")
     assert listed.status_code == 200, listed.text
-    (forge_b,) = listed.json()["forges"]
-    assert (forge_b["slug"], forge_b["used_by_sources"]) == ("forge-espace", 0)
+    forge_b = next(c for c in listed.json()["forges"] if c["slug"] == "forge-espace")
+    assert forge_b["used_by_sources"] == 0
     removed = await stage.space.client.delete(
         f"/api/spaces/{other}/connections/forges/{forge_b['id']}"
     )

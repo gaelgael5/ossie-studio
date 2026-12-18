@@ -83,7 +83,15 @@ export function SpaceConnectionsSection({ spaceId }: { spaceId: string }) {
     setEditing(next)
   }
 
-  const actions = (kind: 'forge' | 'database', id: string, label: string, onEdit?: () => void) => (
+  // `canDelete` faux : la connexion du dépôt de l'espace, que le serveur refuse de
+  // supprimer (ticket fd8c350e) ; le geste n'est pas proposé.
+  const actions = (
+    kind: 'forge' | 'database',
+    id: string,
+    label: string,
+    onEdit?: () => void,
+    canDelete = true,
+  ) => (
     <div className="actions">
       <BusyButton
         type="button"
@@ -106,7 +114,7 @@ export function SpaceConnectionsSection({ spaceId }: { spaceId: string }) {
           >
             {t('spaceConnectionEdit')}
           </button>
-          {deleting === id ? (
+          {!canDelete ? null : deleting === id ? (
             <span className="actions">
               <span>{t('spaceConnectionDeleteConfirm', { label })}</span>
               <button
@@ -170,8 +178,21 @@ export function SpaceConnectionsSection({ spaceId }: { spaceId: string }) {
                   <tr key={c.id}>
                     <td>
                       {c.label}
+                      {c.is_repo ? (
+                        <>
+                          {' '}
+                          <span className="badge" title={t('spaceConnectionRepoNote')}>
+                            {t('spaceConnectionRepoBadge')}
+                          </span>
+                        </>
+                      ) : null}
                       <div className="mono muted small">{c.slug}</div>
                       <div className="muted small">{t('dbUsedBySources', { sources: c.used_by_sources })}</div>
+                      {c.needs_feed_token ? (
+                        <div className="muted small">
+                          {t(c.has_feed_token ? 'spaceConnectionFeedTokenSet' : 'spaceConnectionFeedTokenNone')}
+                        </div>
+                      ) : null}
                     </td>
                     <td>{forgeName(t, c.forge)}</td>
                     <td>
@@ -183,7 +204,13 @@ export function SpaceConnectionsSection({ spaceId }: { spaceId: string }) {
                     </td>
                     <td>{formatDate(c.last_checked_at)}</td>
                     <td>
-                      {actions('forge', c.id, c.label, spec ? () => open({ kind: 'forge', spec, connection: c }) : undefined)}
+                      {actions(
+                        'forge',
+                        c.id,
+                        c.label,
+                        spec ? () => open({ kind: 'forge', spec, connection: c }) : undefined,
+                        !c.is_repo,
+                      )}
                     </td>
                   </tr>
                 )
@@ -383,11 +410,28 @@ function ForgeForm({ spaceId, spec, connection, onClose, onSaved }: FormProps<Fo
   const pair = useLabelSlug(connection ? { label: connection.label, slug: connection.slug } : undefined)
   const [url, setUrl] = useState(connection ? connection.url : spec.default_url)
   const [secret, setSecret] = useState('')
+  // GitLab : le jeton de flux de la surveillance de branche, second secret de la
+  // connexion (ticket fd8c350e) ; écrit, jamais relu.
+  const feedable = connection ? connection.needs_feed_token : !!spec.needs_feed_token
+  const [feedSecret, setFeedSecret] = useState('')
+  const [removeFeed, setRemoveFeed] = useState(false)
   const save = useMutation({
     mutationFn: () =>
       connection
-        ? api.updateSpaceForge(spaceId, connection.id, { label: pair.label, url, secret })
-        : api.createSpaceForge(spaceId, { label: pair.label, slug: pair.finalSlug, forge: spec.forge, url, secret }),
+        ? api.updateSpaceForge(spaceId, connection.id, {
+            label: pair.label,
+            url,
+            secret,
+            ...(feedable ? { feed_secret: removeFeed ? '' : feedSecret, remove_feed_secret: removeFeed } : {}),
+          })
+        : api.createSpaceForge(spaceId, {
+            label: pair.label,
+            slug: pair.finalSlug,
+            forge: spec.forge,
+            url,
+            secret,
+            ...(feedable ? { feed_secret: feedSecret } : {}),
+          }),
     onSuccess: async () => {
       await onSaved()
       onClose()
@@ -430,6 +474,33 @@ function ForgeForm({ spaceId, spec, connection, onClose, onSaved }: FormProps<Fo
         onChange={setSecret}
         editing={!!connection}
       />
+      {connection?.is_repo ? <p className="muted small">{t('spaceConnectionRepoNote')}</p> : null}
+      {feedable ? (
+        <div className="field">
+          <label className="field-label" htmlFor="space-forge-feed">
+            {t('spaceConnectionFeedToken')}
+          </label>
+          <input
+            id="space-forge-feed"
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            value={feedSecret}
+            disabled={removeFeed}
+            onChange={(e) => setFeedSecret(e.target.value)}
+          />
+          <p className="muted small">{t('spaceConnectionFeedTokenHint')}</p>
+          {connection?.has_feed_token ? (
+            <>
+              <p className="muted small">{t('spaceConnectionFeedTokenKeep')}</p>
+              <label className="row small">
+                <input type="checkbox" checked={removeFeed} onChange={(e) => setRemoveFeed(e.target.checked)} />
+                {t('spaceConnectionFeedTokenRemove')}
+              </label>
+            </>
+          ) : null}
+        </div>
+      ) : null}
     </FormFrame>
   )
 }

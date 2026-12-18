@@ -10,7 +10,12 @@ Salesforce qui appartiennent à l'espace du chemin (règles : `connections/space
   de le saisir de nouveau : sinon, un administrateur de l'espace enverrait vers une
   adresse de son choix le jeton qu'un autre avait confié pour une forge précise ;
 - chaque création, modification (avec ou sans nouveau secret) et suppression est inscrite
-  au journal d'audit.
+  au journal d'audit ;
+- une forge GitLab porte aussi son jeton de flux, second secret lu par la surveillance des
+  branches (ticket fd8c350e). Il se saisit comme le premier, et changer l'hôte de la
+  connexion le retire s'il n'est pas saisi de nouveau ;
+- la connexion du dépôt de l'espace (ticket fd8c350e) ne se supprime pas, et son adresse
+  reste celle de la forge du dépôt : le jeton ne part jamais vers un autre hôte.
 
 Salesforce : le compte technique seulement. La connexion utilisateur porte l'identité
 d'une personne (son propre accès à l'org) : elle reste une connexion personnelle.
@@ -51,6 +56,8 @@ from ossie_studio.connections.space_connections import (
     db_get_space_db_connection,
     db_list_space_connections,
     db_list_space_db_connections,
+    db_put_space_feed_secret,
+    db_remove_space_feed_secret,
     db_replace_space_secret,
     db_space_slug_exists,
     db_update_space_connection,
@@ -72,13 +79,14 @@ from ossie_studio.databases.service import (
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import ForgeError, ForgeIdentity
-from ossie_studio.forges.registry import get_strategy
+from ossie_studio.forges.registry import feed_secret_category, get_strategy
 from ossie_studio.models import Connection, DbConnection, User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.secretstore.categories import SECRET_CATEGORY_INPUTS
 from ossie_studio.secretstore.service import resolve_secret_value
 from ossie_studio.secretstore.targets import http_target
 from ossie_studio.slugs import is_valid_slug
+from ossie_studio.spaces.forms import is_repo_under_connection, normalize_repo_url
 from ossie_studio.spaces.service import db_get_space, db_spaces_using_connection, visible_among
 
 log = structlog.get_logger(__name__)
@@ -111,6 +119,8 @@ class ForgeCreate(BaseModel):
     forge: str = ""
     url: str = ""
     secret: str = ""
+    # GitLab : le jeton de flux, facultatif (la surveillance des branches le lit).
+    feed_secret: str = ""
 
 
 class ForgeUpdate(BaseModel):
@@ -119,6 +129,10 @@ class ForgeUpdate(BaseModel):
     url: str = ""
     # Vide : le secret en place est gardé (seulement si l'adresse ne change pas d'hôte).
     secret: str = ""
+    # GitLab : vide, le jeton de flux en place est gardé (même règle d'hôte que le secret,
+    # mais retiré plutôt qu'exigé : il est facultatif) ; `remove_feed_secret` le retire.
+    feed_secret: str = ""
+    remove_feed_secret: bool = False
 
 
 class DatabaseCreate(BaseModel):
@@ -147,7 +161,9 @@ class DatabaseUpdate(BaseModel):
 # --- Ce que l'écran reçoit : jamais rien du secret ---------------------------------------
 
 
-def _forge_payload(c: Connection, citing: dict[str, int]) -> dict[str, object]:
+def _forge_payload(
+    c: Connection, citing: dict[str, int], repo_id: uuid.UUID | None
+) -> dict[str, object]:
     return {
         "id": str(c.id),
         "label": c.label,
@@ -159,6 +175,10 @@ def _forge_payload(c: Connection, citing: dict[str, int]) -> dict[str, object]:
         "last_error_code": c.last_error_code,
         "last_checked_at": c.last_checked_at.isoformat() if c.last_checked_at else None,
         "used_by_sources": citing.get(c.slug, 0),
+        # La connexion du dépôt de l'espace : ni supprimable, ni déplaçable hors de sa forge.
+        "is_repo": c.id == repo_id,
+        "needs_feed_token": feed_secret_category(c.forge) is not None,
+        "has_feed_token": bool(c.feed_secret_slug),
     }
 
 
@@ -205,6 +225,11 @@ async def _database(conn: ConnDep, space_id: uuid.UUID, connection_id: uuid.UUID
     return found
 
 
+async def _repo_id(conn: ConnDep, space_id: uuid.UUID) -> uuid.UUID | None:
+    space = await db_get_space(conn, space_id)
+    return space.connection_id if space else None
+
+
 async def _audit_space(conn: ConnDep, space_id: uuid.UUID) -> dict[str, object]:
     """L'espace, figé dans la ligne d'audit : lisible après sa suppression."""
     space = await db_get_space(conn, space_id)
@@ -228,10 +253,12 @@ async def list_space_connections(
     manage = await _can_manage(conn, user, space_id)
     forges = await db_citing_counts(conn, FORGES, space_id)
     databases = await db_citing_counts(conn, DATABASES, space_id)
+    repo_id = await _repo_id(conn, space_id)
     return {
         "can_manage": manage,
         "forges": [
-            _forge_payload(c, forges) for c in await db_list_space_connections(conn, space_id)
+            _forge_payload(c, forges, repo_id)
+            for c in await db_list_space_connections(conn, space_id)
         ],
         "databases": [
             _db_payload(c, databases, manage)
@@ -250,7 +277,7 @@ async def list_space_connection_kinds(_: SpacesAdmin, space_id: uuid.UUID) -> di
 # --- Forges -----------------------------------------------------------------------------
 
 
-async def _verify_forge(
+async def verify_forge(
     factory: Callable[[], httpx.AsyncClient], forge: str, url: str, token: str
 ) -> ForgeIdentity:
     """L'identité que la forge rend pour ce jeton, à cette adresse seule ; refus nommé."""
@@ -272,6 +299,10 @@ async def create_space_forge(
 ) -> dict[str, object]:
     fields = validate_connection(body.label, body.forge, body.url, body.secret.strip())
     slug = _slug_or_refusal(body.slug, fields)
+    feed = body.feed_secret.strip()
+    feed_category = feed_secret_category(body.forge)
+    if feed and feed_category is None and "forge_invalid" not in fields:
+        fields.append("feed_secret_not_for_forge")
     if fields:
         raise ApiError("invalid_request", status_code=400, fields=fields)
     # Slug pris dans l'espace : refusé avant d'interroger la forge.
@@ -280,7 +311,7 @@ async def create_space_forge(
     url = body.url.strip().rstrip("/")
     token = body.secret.strip()
     # Vérification AVANT enregistrement : rien n'est écrit si la forge refuse.
-    identity = await _verify_forge(http_client_factory, body.forge, url, token)
+    identity = await verify_forge(http_client_factory, body.forge, url, token)
     detail = {**await _audit_space(conn, space_id), "forge": body.forge, "url": url}
     try:
         async with audited(conn, user, CREATED, AUDIT_FORGE, detail=detail) as entry:
@@ -301,12 +332,22 @@ async def create_space_forge(
                 slug=slug,
                 space_id=space_id,
             )
+            if feed and feed_category is not None:
+                await db_put_space_feed_secret(
+                    conn,
+                    space_id,
+                    created,
+                    category=feed_category,
+                    value_encrypted=crypto.encrypt(SecretValue(feed)),
+                )
             entry.target(created.id, created.label)
     except ConnectionSlugTakenError:
         raise ApiError("connection_slug_taken", status_code=409, slug=slug) from None
     except ConnectionDuplicateError:
         raise ApiError("connection_duplicate", status_code=409) from None
-    return _forge_payload(created, {})
+    return _forge_payload(
+        await _forge(conn, space_id, created.id), {}, await _repo_id(conn, space_id)
+    )
 
 
 @router.put("/forges/{connection_id}")
@@ -321,17 +362,44 @@ async def update_space_forge(
 ) -> dict[str, object]:
     current = await _forge(conn, space_id, connection_id)
     new_secret = body.secret.strip()
+    feed = body.feed_secret.strip()
+    feed_category = feed_secret_category(current.forge)
     # Le jeton n'est exigé que si l'adresse change d'hôte (plus bas).
     fields = validate_connection(body.label, current.forge, body.url, None)
     url = body.url.strip().rstrip("/")
-    if not fields and not new_secret and http_target(url) != http_target(current.url):
+    host_changed = http_target(url) != http_target(current.url)
+    if not fields and not new_secret and host_changed:
         fields.append("secret_required_new_address")
+    if (feed or body.remove_feed_secret) and feed_category is None:
+        fields.append("feed_secret_not_for_forge")
     if fields:
         raise ApiError("invalid_request", status_code=400, fields=fields)
+    # Ticket fd8c350e : la connexion du dépôt de l'espace reste sur la forge du dépôt,
+    # contrôlé AVANT tout appel (règle du ticket d1a2c1c4) : git remettrait son jeton à
+    # l'hôte du dépôt, et le jeton ne part qu'à l'hôte de la connexion.
+    space = await db_get_space(conn, space_id)
+    if space is not None and space.connection_id == current.id:
+        if not is_repo_under_connection(space.repo_url, url):
+            raise ApiError(
+                "invalid_request",
+                status_code=400,
+                fields=["space_repo_outside_connection"],
+                repo_url=normalize_repo_url(space.repo_url),
+            )
     token = new_secret or (await resolve_connection_token(conn, crypto, current)).reveal()
     # Vérification AVANT d'écrire : refusée, la connexion reste telle qu'elle était.
-    identity = await _verify_forge(http_client_factory, current.forge, url, token)
-    detail = {**await _audit_space(conn, space_id), "url": url, "access_renewed": bool(new_secret)}
+    identity = await verify_forge(http_client_factory, current.forge, url, token)
+    # Changer d'hôte sans ressaisir le jeton de flux le retire : il avait été confié à
+    # l'ancien hôte seulement.
+    drop_feed = (
+        not feed and bool(current.feed_secret_slug) and (body.remove_feed_secret or host_changed)
+    )
+    detail = {
+        **await _audit_space(conn, space_id),
+        "url": url,
+        "access_renewed": bool(new_secret),
+        "feed_access": "renewed" if feed else "removed" if drop_feed else "kept",
+    }
     try:
         async with audited(
             conn, user, UPDATED, AUDIT_FORGE, current.id, body.label.strip(), detail
@@ -350,10 +418,22 @@ async def update_space_forge(
             )
             if updated is None:
                 raise ApiError("connection_not_found", status_code=404)
+            if feed and feed_category is not None:
+                await db_put_space_feed_secret(
+                    conn,
+                    space_id,
+                    updated,
+                    category=feed_category,
+                    value_encrypted=crypto.encrypt(SecretValue(feed)),
+                )
+            elif drop_feed:
+                await db_remove_space_feed_secret(conn, space_id, updated)
     except asyncpg.UniqueViolationError:
         raise ApiError("connection_duplicate", status_code=409) from None
     citing = await db_citing_counts(conn, FORGES, space_id)
-    return _forge_payload(updated, citing)
+    return _forge_payload(
+        await _forge(conn, space_id, connection_id), citing, await _repo_id(conn, space_id)
+    )
 
 
 @router.post("/forges/{connection_id}/test")
@@ -369,7 +449,9 @@ async def test_space_forge(
     current = await _forge(conn, space_id, connection_id)
     await check_saved_connection(conn, crypto, http_client_factory, current)
     citing = await db_citing_counts(conn, FORGES, space_id)
-    return _forge_payload(await _forge(conn, space_id, connection_id), citing)
+    return _forge_payload(
+        await _forge(conn, space_id, connection_id), citing, await _repo_id(conn, space_id)
+    )
 
 
 @router.get("/forges/{connection_id}/repositories")

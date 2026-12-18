@@ -44,7 +44,7 @@ from ossie_studio.sources.manifest import dump_manifest, manifest_from_mapping
 from tests.conftest import db_fetchval
 from tests.fake_forge import GOOD_TOKEN
 from tests.mcp_helpers import call_tool
-from tests.space_connection_helpers import add_space_database, add_space_forge
+from tests.space_connection_helpers import add_space_database, add_space_forge, insert_space
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_collect_service import _make_bare_with
 from tests.test_db_connections import PG_PARAMS, PG_PASSWORD
@@ -196,10 +196,11 @@ async def _personal_pg(http: AsyncClient, slug: str) -> str:
 async def _other_space(app: FastAPI) -> uuid.UUID:
     """L'espace B (rangé directement : seul son identifiant compte ici)."""
     async with app.state.pool.acquire() as conn:
-        value = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "SELECT 'espace-b', connection_id, 'https://github.com/acme/b', 'valid' "
-            "FROM git_spaces LIMIT 1 RETURNING id"
+        value = await insert_space(
+            conn,
+            name="espace-b",
+            like=await conn.fetchval("SELECT connection_id FROM git_spaces LIMIT 1"),
+            repo_url="https://github.com/acme/b",
         )
     assert isinstance(value, uuid.UUID)
     return value
@@ -215,10 +216,10 @@ async def stage(
 ) -> Stage:
     space = await make_api_space(client, app, tmp_path)
     other = await _other_space(app)
-    # Un autre compte que la forge « github » que l'espace de test a déjà : une forge ne
-    # se déclare qu'une fois par compte dans un espace.
+    # Un autre compte que la forge « github » que chaque espace a déjà (la connexion de son
+    # dépôt, ticket fd8c350e) : une forge ne se déclare qu'une fois par compte dans un espace.
     await add_space_forge(app, space.space_id, slug="forge-a", label="Forge A", identity="robot")
-    await add_space_forge(app, other, slug="forge-b", label="Forge B")
+    await add_space_forge(app, other, slug="forge-b", label="Forge B", identity="robot")
     bob = await join(BOB, CAPS)
     alice = await join(ALICE, CAPS)
     await _personal_forge(alice, "alice-gh")
@@ -465,8 +466,6 @@ async def _watch(stage: Stage, connection_slug: str) -> Any:
             label="Dépôt",
             enabled=True,
             interval_minutes=60,
-            feed_secret_slug=None,
-            feed_url=None,
             connection_slug=connection_slug,
             repository="octocat/r0",
             branch="main",

@@ -25,21 +25,20 @@ from ossie_studio.branch_watch.store import (
     MIN_INTERVAL_MINUTES,
     BranchWatch,
     db_align_known,
-    db_drop_feed_token,
     db_list_outdated,
     db_record_failure,
     db_record_success,
-    same_address,
 )
-from ossie_studio.connections.service import db_get_connection
-from ossie_studio.connections.space_connections import db_space_connection_by_slug
+from ossie_studio.connections.space_connections import (
+    db_space_connection_by_slug,
+    db_space_repo_connection,
+)
 from ossie_studio.crypto import CryptoService, DecryptionFailedError
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import ForgeError, commits_behind
-from ossie_studio.forges.registry import get_strategy, is_known_forge
+from ossie_studio.forges.registry import feed_secret_category, get_strategy, is_known_forge
 from ossie_studio.models import Connection, User
 from ossie_studio.profiles.service import load_capabilities
-from ossie_studio.secretstore.access import db_application_choices, db_application_secret
 from ossie_studio.secretstore.service import SecretNotFoundError, resolve_secret_value
 from ossie_studio.secretstore.targets import SecretTargetRefusedError, http_target
 from ossie_studio.sources.download import SourceDownloader, SourceDownloadError
@@ -141,14 +140,6 @@ class TargetError(Exception):
         self.code = code
 
 
-class FeedAddressChangedError(TargetError):
-    """Le jeton de flux a été confié à une autre adresse que celle de la connexion
-    actuelle : il est retiré et la vérification rend `watch_feed_token_missing`."""
-
-    def __init__(self) -> None:
-        super().__init__("watch_feed_token_missing")
-
-
 def _repository(forge: str, base_url: str, repo_url: str) -> str:
     # Le nom du dépôt pour l'API, selon la forge (Azure DevOps : « projet/dépôt »).
     return get_strategy(forge).repo_name(base_url, repo_url)
@@ -157,10 +148,10 @@ def _repository(forge: str, base_url: str, repo_url: str) -> str:
 async def space_target(
     conn: asyncpg.Connection, space_id: uuid.UUID
 ) -> tuple[Connection, str, str]:
-    """La cible d'un espace, relue sur l'espace : sa connexion, son dépôt et sa branche
-    de base."""
+    """La cible d'un espace, relue sur l'espace : sa connexion de dépôt (une connexion de
+    l'espace, garde comprise, ticket fd8c350e), son dépôt et sa branche de base."""
     space = await db_get_space(conn, space_id)
-    connection = await db_get_connection(conn, space.connection_id) if space else None
+    connection = await db_space_repo_connection(conn, space) if space else None
     if space is None or connection is None:
         raise TargetError("watch_connection_missing")
     base = await db_get_base(conn, space_id)
@@ -185,16 +176,14 @@ async def resolve_target(conn: asyncpg.Connection, watch: BranchWatch) -> Target
             raise TargetError("watch_target_missing")
     if not is_known_forge(connection.forge):
         raise TargetError("watch_connection_missing")
-    if get_strategy(connection.forge).watch_secret_category():
-        if not watch.feed_secret_slug:
+    if needs_feed_token(connection):
+        # Ticket fd8c350e : le jeton de flux est le second secret de la connexion d'espace
+        # lue, posé par un administrateur de l'espace pour l'adresse de cette connexion ;
+        # changer l'hôte de la connexion le retire. Un flux ne choisit aucun jeton : celui
+        # d'un autre espace n'est jamais lu ici.
+        if not connection.feed_secret_slug:
             raise TargetError("watch_feed_token_missing")
-        # Ticket e88b2f7b : la connexion (de la source, ou de l'espace) peut avoir changé
-        # d'adresse depuis que le jeton a été confié (`PUT /api/connections/{id}`). Contrôlé
-        # ici, au moment d'envoyer, parce que c'est la seule voie commune à tous ces
-        # changements ; le jeton ne part jamais vers une adresse qu'on ne lui a pas choisie.
-        if not same_address(watch.feed_url, connection.url):
-            raise FeedAddressChangedError()
-        secret = watch.feed_secret_slug
+        secret = connection.feed_secret_slug
     else:
         secret = connection.secret_slug
     return Target(connection.forge, connection.url, repository, branch, secret)
@@ -233,10 +222,6 @@ async def check_watches(
         try:
             target = await resolve_target(conn, watch)
         except TargetError as exc:
-            if isinstance(exc, FeedAddressChangedError):
-                # Retiré pour de bon (pas seulement ignoré) : la fiche le montre absent
-                # et un réenregistrement tel quel ne peut pas le reconfier sans ressaisie.
-                await db_drop_feed_token(conn, watch.id, watch.feed_url)
             await _fail(conn, watch, commit, exc.code, now)
             continue
         targets[target.key] = target
@@ -330,44 +315,28 @@ def next_check(
     return max(now, last_checked_at + timedelta(minutes=interval_minutes))
 
 
-async def validate_settings(
-    conn: asyncpg.Connection,
-    user: User,
-    *,
-    enabled: bool,
-    interval_minutes: int,
-    feed_secret_slug: str | None,
-    saved_feed_secret_slug: str | None,
-    forge: str | None,
-    url: str | None,
-) -> str | None:
-    """Valide le réglage d'un flux AVANT d'écrire ; rend le jeton de flux à garder (None
-    pour une forge qui lit avec la connexion). Le jeton déjà enregistré reste accepté ;
-    un autre doit pouvoir être choisi par `user` (ticket 8b109524), sinon il est refusé
-    comme un slug inconnu. `url` : l'adresse de la forge où le jeton partira ; partagé, il
-    ne part que vers ses cibles (faille H4), refus nommé sinon."""
+def needs_feed_token(connection: Connection) -> bool:
+    """La forge de la connexion lit la tête d'une branche avec un jeton de flux (GitLab) ?"""
+    return feed_secret_category(connection.forge) is not None
+
+
+def validate_settings(
+    *, enabled: bool, interval_minutes: int, connection: Connection | None
+) -> None:
+    """Valide le réglage d'un flux AVANT d'écrire. Le jeton de flux n'en fait plus partie
+    (ticket fd8c350e) : pour une forge qui lit avec lui, activer le flux exige que la
+    connexion lue en ait un, posé par un administrateur de l'espace ; refus nommé sinon."""
     if interval_minutes < MIN_INTERVAL_MINUTES:
         raise ApiError("watch_interval_too_short", status_code=400, minimum=MIN_INTERVAL_MINUTES)
     if interval_minutes > MAX_INTERVAL_MINUTES:
         raise ApiError("invalid_request", status_code=400, fields=["watch_interval_invalid"])
-    category = (
-        get_strategy(forge).watch_secret_category() if forge and is_known_forge(forge) else None
-    )
-    if category is None:
-        return None
-    slug = (feed_secret_slug or "").strip() or None
-    if slug is None:
-        if enabled:
-            raise ApiError(
-                "invalid_request", status_code=400, fields=["watch_feed_secret_required"]
-            )
-        return None
-    secret = await db_application_secret(
-        conn, user, slug, saved=saved_feed_secret_slug, target=http_target(url)
-    )
-    if secret is None or secret.category != category:
-        raise ApiError("invalid_request", status_code=400, fields=["watch_feed_secret_invalid"])
-    return slug
+    if (
+        enabled
+        and connection is not None
+        and needs_feed_token(connection)
+        and not connection.feed_secret_slug
+    ):
+        raise ApiError("invalid_request", status_code=400, fields=["watch_feed_token_required"])
 
 
 # --- Ce que voient les écrans ------------------------------------------------------------
@@ -390,36 +359,22 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
-async def watch_payload(
-    conn: asyncpg.Connection,
-    watch: BranchWatch | None,
-    *,
-    forge: str | None,
-    can_edit: bool,
-    user: User,
+def watch_payload(
+    watch: BranchWatch | None, *, connection: Connection | None, can_edit: bool
 ) -> dict[str, object]:
-    """Le bloc « Surveillance » d'une fiche : réglage, dernière vérification, et pour
-    GitLab les jetons de flux au choix (slug et libellé, jamais de valeur) : ceux que
-    `user` a le droit de choisir (ticket 8b109524), et celui déjà en place."""
-    category = (
-        get_strategy(forge).watch_secret_category() if forge and is_known_forge(forge) else None
-    )
-    feed_secrets = (
-        await db_application_choices(
-            conn, user, category, saved=[watch.feed_secret_slug if watch else None]
-        )
-        if category and can_edit
-        else []
-    )
+    """Le bloc « Surveillance » d'une fiche : réglage et dernière vérification. Pour GitLab,
+    seulement si la connexion lue a son jeton de flux et son libellé, jamais rien du
+    jeton (ticket fd8c350e)."""
+    needs_feed = connection is not None and needs_feed_token(connection)
     return {
-        "forge": forge,
+        "forge": connection.forge if connection else None,
         "enabled": watch.enabled if watch else False,
         "interval_minutes": watch.interval_minutes if watch else DEFAULT_INTERVAL_MINUTES,
         "min_interval_minutes": MIN_INTERVAL_MINUTES,
         "default_interval_minutes": DEFAULT_INTERVAL_MINUTES,
-        "needs_feed_token": category is not None,
-        "feed_secret_slug": watch.feed_secret_slug if watch else None,
-        "feed_secrets": feed_secrets,
+        "needs_feed_token": needs_feed,
+        "feed_token_ready": bool(needs_feed and connection and connection.feed_secret_slug),
+        "connection_label": connection.label if connection else None,
         "repository": watch.repository if watch else "",
         "branch": watch.branch if watch else "",
         "status": watch.last_status if watch else "never_checked",

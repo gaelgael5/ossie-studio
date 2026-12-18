@@ -723,6 +723,12 @@ export const en = {
     addSpace: 'Create a space',
     spaceNameLabel: 'Space name',
     connectionSelectLabel: 'Connection',
+    spaceAccessLabel: 'Repository access',
+    spaceAccessCopy: 'One of my connections',
+    spaceAccessToken: 'Enter a token',
+    spaceAccessHint:
+      'The repository connection belongs to the space, not to you: Ossie copies your connection (it stays yours, unchanged) or stores the entered token in the space. The space administrators manage it afterwards.',
+    spaceAccessForge: 'Forge',
     repoUrlLabel: 'Repository URL',
     repoPickLabel: 'Repository',
     repoLoading: 'Loading the connection’s repositories…',
@@ -1319,11 +1325,11 @@ export const en = {
     watchEnabled: 'Monitor the branch',
     watchInterval: 'Check interval (minutes)',
     watchIntervalHint: 'At least {{minimum}} minutes; {{default}} by default (4 hours).',
-    watchFeedSecret: 'GitLab feed token',
-    watchFeedSecretHint:
-      'GitLab: the check reads the Atom feed of the branch commits with a secret of category “GitLab feed token”.',
-    watchFeedSecretNone: '— choose a feed token —',
-    watchFeedSecretEmpty: 'No “GitLab feed token” secret: create one in the secrets.',
+    watchFeedToken: 'GitLab feed token',
+    watchFeedTokenReady: 'Set on the connection “{{connection}}”.',
+    watchFeedTokenMissing: 'The connection “{{connection}}” has no feed token: monitoring cannot read GitLab.',
+    watchFeedTokenHint:
+      'GitLab: the check reads the Atom feed of the branch commits with the feed token of the space connection. A space administrator sets it in the space connections.',
     watchSave: 'Save',
     watchSaving: 'Saving…',
     watchSaved: 'Monitoring saved.',
@@ -1362,7 +1368,7 @@ export const en = {
       forge_branch_not_found: 'branch not found (deleted or renamed)',
       connection_url_unreachable: 'forge unreachable',
       connection_azure_org_not_found: 'Azure DevOps organization not found',
-      watch_feed_token_missing: 'no GitLab feed token chosen',
+      watch_feed_token_missing: 'the space connection has no GitLab feed token',
       watch_connection_missing: 'forge connection not found',
       watch_connection_not_in_space: 'the source does not use a connection of its space',
       watch_target_missing: 'repository or branch not set',
@@ -2644,6 +2650,17 @@ export const en = {
     spaceConnectionSecretKeep:
       'Leave empty to keep the current secret. It must be entered again if the address changes.',
     spaceConnectionVerifying: 'Checking…',
+    // Space repository connection and GitLab feed token (ticket fd8c350e)
+    spaceConnectionRepoBadge: 'Space repository',
+    spaceConnectionRepoNote:
+      'This connection serves the space repository: it cannot be deleted, and its address stays on the repository forge.',
+    spaceConnectionFeedTokenSet: 'GitLab feed token set',
+    spaceConnectionFeedTokenNone: 'No GitLab feed token: branch monitoring cannot read this forge',
+    spaceConnectionFeedToken: 'GitLab feed token (optional)',
+    spaceConnectionFeedTokenHint:
+      'For branch monitoring: GitLab reads the Atom feed of commits with this token, in this space only. Changing host without entering it again removes it.',
+    spaceConnectionFeedTokenKeep: 'Leave empty to keep the current feed token.',
+    spaceConnectionFeedTokenRemove: 'Remove the feed token',
     spaceRightsTitle: 'Administrators of the space',
     spaceRightsIntro:
       'Rights granted per person on this space: administering it (granting or removing these rights) and deleting it, along with everyone’s drafts. Deleting also requires seeing the space. The creator of the space receives them on creation; the global administrator holds them on every space.',
@@ -2828,15 +2845,19 @@ export const en = {
       forge_unreachable: 'forge unreachable',
       git_failed: 'git error',
     },
-
-      // Branch monitoring (ticket ccb505f1)
+    fields: {
+      // Branch monitoring (tickets ccb505f1 and fd8c350e)
       watch_interval_invalid: 'The check interval is too long (one week at most).',
-      watch_feed_secret_required: 'Choose a GitLab feed token to monitor a GitLab branch.',
-      watch_feed_secret_invalid: 'The chosen feed token cannot be found or is not of category “GitLab feed token”.',
+      watch_feed_token_required:
+        'The space connection has no GitLab feed token: a space administrator must set it in the space connections.',
       watch_not_configured: 'Monitoring is not set up yet: save it first.',
       watch_no_base_branch: 'The space has no base branch to monitor.',
       not_git_source: 'Monitoring only applies to Git sources.',
-    fields: {
+      // Space repository connection (ticket fd8c350e)
+      space_access_twice: 'Choose one of your connections OR enter a token, not both.',
+      space_repo_outside_connection:
+        'This connection serves the space repository ({{repo_url}}): its address must stay on the repository forge.',
+      feed_secret_not_for_forge: 'Only a GitLab connection has a feed token.',
       companion_message_empty: 'The message is empty.',
       companion_message_too_long: 'The message exceeds the 20,000-character limit.',
       companion_attachments_too_large: 'The attached files exceed the maximum size of {{max_kb}} KB (set in Settings › Parameters).',

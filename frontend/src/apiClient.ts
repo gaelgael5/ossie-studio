@@ -583,6 +583,8 @@ export interface ForgeSpec {
   default_url: string
   url_required: boolean
   secret_category: string
+  /** GitLab : un jeton de flux, second secret d'une connexion d'espace (ticket fd8c350e). */
+  needs_feed_token?: boolean
 }
 
 export interface DbConnectionItem {
@@ -640,6 +642,13 @@ export interface SpaceForgeConnection {
   last_checked_at: string | null
   /** Sources publiées de l'espace qui la citent. */
   used_by_sources: number
+  /** La connexion du dépôt de l'espace (ticket fd8c350e) : ni supprimable, ni déplaçable
+   * hors de la forge du dépôt. */
+  is_repo: boolean
+  /** GitLab : la surveillance lit le flux Atom avec un jeton de flux, second secret de la
+   * connexion, posé par qui gère les connexions de l'espace. */
+  needs_feed_token: boolean
+  has_feed_token: boolean
 }
 
 /** Connexion de base d'un espace (ticket bafcd5de). `params` : les paramètres en clair,
@@ -687,6 +696,8 @@ export interface GitSpace {
   name: string
   slug: string
   connection_id: string
+  /** Le libellé de sa connexion de dépôt, une connexion de l'espace (ticket fd8c350e). */
+  connection_label: string | null
   repo_url: string
   last_probe_status: string | null
   last_probe_at: string | null
@@ -821,11 +832,13 @@ export interface BranchWatch {
   interval_minutes: number
   min_interval_minutes: number
   default_interval_minutes: number
-  /** GitLab : la vérification lit le flux Atom avec un « Jeton de flux GitLab ». */
+  /** GitLab : la vérification lit le flux Atom avec le jeton de flux de la connexion
+   * d'espace lue (ticket fd8c350e) ; le flux n'en choisit aucun. */
   needs_feed_token: boolean
-  feed_secret_slug: string | null
-  /** Les jetons de flux proposés (slug et libellé, jamais de valeur) ; vide sans droit. */
-  feed_secrets: { slug: string; label: string }[]
+  /** Ce jeton est posé sur la connexion (jamais sa valeur). */
+  feed_token_ready: boolean
+  /** Le libellé de la connexion d'espace lue ; null si elle est introuvable. */
+  connection_label: string | null
   repository: string
   branch: string
   status: 'never_checked' | 'ok' | 'error'
@@ -842,7 +855,6 @@ export interface BranchWatch {
 export interface BranchWatchInput {
   enabled: boolean
   interval_minutes: number
-  feed_secret_slug: string | null
 }
 
 /** Un flux à mettre à jour, pour l'indicateur global de l'en-tête. */
@@ -7272,13 +7284,17 @@ export const api = {
     apiFetch<{ forges: ForgeSpec[]; engines: DbEngineSpec[] }>(`/api/spaces/${spaceId}/connections/kinds`),
   createSpaceForge: (
     spaceId: string,
-    body: { label: string; slug: string; forge: string; url: string; secret: string },
+    body: { label: string; slug: string; forge: string; url: string; secret: string; feed_secret?: string },
   ) =>
     apiFetch<SpaceForgeConnection>(`/api/spaces/${spaceId}/connections/forges`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateSpaceForge: (spaceId: string, id: string, body: { label: string; url: string; secret: string }) =>
+  updateSpaceForge: (
+    spaceId: string,
+    id: string,
+    body: { label: string; url: string; secret: string; feed_secret?: string; remove_feed_secret?: boolean },
+  ) =>
     apiFetch<SpaceForgeConnection>(`/api/spaces/${spaceId}/connections/forges/${id}`, {
       method: 'PUT',
       body: JSON.stringify(body),
@@ -9681,7 +9697,17 @@ export const api = {
   resetMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'DELETE' }),
   getCommit: (spaceId: string, sha: string, branchId?: string | null) =>
     apiFetch<CommitDetails>(`/api/spaces/${spaceId}/commits/${encodeURIComponent(sha)}${branchParam('?', branchId)}`),
-  createSpace: (body: { name: string; slug: string; connection_id: string; repo_url: string }) =>
+  /** L'accès au dépôt (ticket fd8c350e) : une connexion personnelle (`connection_id`, copiée
+   * dans l'espace) OU un jeton saisi (`forge`, `url`, `token`). */
+  createSpace: (body: {
+    name: string
+    slug: string
+    repo_url: string
+    connection_id?: string
+    forge?: string
+    url?: string
+    token?: string
+  }) =>
     apiFetch<GitSpace & { probe: unknown }>('/api/spaces', {
       method: 'POST',
       body: JSON.stringify(body),

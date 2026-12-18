@@ -17,7 +17,7 @@ from ossie_studio.sources.paths import is_valid_source_slug, safe_source_path
 from ossie_studio.sources.service import read_sources_tree
 from tests.conftest import bootstrap_admin, create_plain_user, login, wire_fake_idp
 from tests.fake_forge import GOOD_TOKEN, fake_github_app
-from tests.space_connection_helpers import add_space_forge
+from tests.space_connection_helpers import insert_space
 
 
 # ---------------------------------------------------------------------------
@@ -232,16 +232,10 @@ async def branch(
     connection = (await client.get("/api/connections")).json()["connections"][0]
     url = _seed_bare(tmp_path / "git")
     async with app.state.pool.acquire() as conn:
-        space_id = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ($1, $2, $3, 'valid') RETURNING id",
-            "modele",
-            uuid.UUID(connection["id"]),
-            url,
-        )
-    # La forge de l'espace, au slug que citent les sources (ticket d6c0e8f2 : une source
-    # ne cite qu'une connexion de son espace).
-    await add_space_forge(app, space_id, slug=connection["slug"])
+        space_id = await insert_space(conn, name="modele", like=connection["id"], repo_url=url)
+    # La forge que citent les sources est la connexion du dépôt, copiée dans l'espace avec
+    # le même slug (tickets d6c0e8f2 et fd8c350e : une source ne cite qu'une connexion de
+    # son espace, et la connexion du dépôt en est une).
     base = await client.post(
         f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
     )

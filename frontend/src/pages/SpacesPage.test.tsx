@@ -143,3 +143,78 @@ describe('SpacesPage : « Supprimer »', () => {
     await waitFor(() => expect(calls).toContain('DELETE /api/spaces/s2'))
   })
 })
+
+// Ticket fd8c350e : la connexion du dépôt appartient à l'espace. À la création, Ossie copie
+// une connexion de la personne, ou range dans l'espace le jeton qu'elle saisit.
+describe('SpacesPage : accès au dépôt à la création', () => {
+  function stub(connections: object[]): { method: string; path: string; body: unknown }[] {
+    const calls: { method: string; path: string; body: unknown }[] = []
+    stubSessionFetch('fetch', vi.fn((path: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+      let body: unknown = {}
+      if (path === '/api/spaces' && method === 'GET') body = { spaces: [] }
+      else if (path === '/api/connections') body = { connections }
+      else if (path.endsWith('/repositories')) body = { repositories: [], total: 0 }
+      else if (path === '/api/spaces') body = { ...SPACE, connection_label: 'Ossie' }
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+    }))
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <SpacesPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    return calls
+  }
+  const posted = (calls: { method: string; path: string; body: unknown }[]) =>
+    calls.find((c) => c.method === 'POST' && c.path === '/api/spaces')?.body as Record<string, unknown> | undefined
+
+  it('sans connexion personnelle : le jeton saisi part avec la forge, son adresse et le dépôt', async () => {
+    await i18n.changeLanguage('fr')
+    const calls = stub([])
+    await userEvent.click(await screen.findByRole('button', { name: '+ Nouvel espace' }))
+    await userEvent.type(screen.getByLabelText("Nom de l'espace"), 'Librairie')
+    expect(await screen.findByRole('radio', { name: 'Une de mes connexions' })).toBeDisabled()
+    expect(screen.getByRole('radio', { name: 'Saisir un jeton' })).toBeChecked()
+    expect(screen.getByLabelText('URL de la forge ou de l’organisation')).toHaveValue('https://github.com')
+    await userEvent.selectOptions(screen.getByLabelText('Forge'), 'gitlab')
+    expect(screen.getByLabelText('URL de la forge ou de l’organisation')).toHaveValue('https://gitlab.com')
+    await userEvent.type(screen.getByLabelText("Jeton d'accès personnel"), 'jeton-1')
+    await userEvent.type(screen.getByLabelText('URL du dépôt'), 'https://gitlab.com/acme/librairie.git')
+    await userEvent.click(screen.getByRole('button', { name: 'Éprouver les cinq droits et créer' }))
+    await waitFor(() => expect(posted(calls)).toBeDefined())
+    expect(posted(calls)).toMatchObject({
+      name: 'Librairie',
+      forge: 'gitlab',
+      url: 'https://gitlab.com',
+      token: 'jeton-1',
+      repo_url: 'https://gitlab.com/acme/librairie.git',
+    })
+    expect(posted(calls)).not.toHaveProperty('connection_id')
+  })
+
+  it('avec une connexion personnelle : elle est proposée d’abord, et seul son id part', async () => {
+    await i18n.changeLanguage('fr')
+    const calls = stub([{ id: 'c1', label: 'Mon GitHub' }])
+    await userEvent.click(await screen.findByRole('button', { name: '+ Nouvel espace' }))
+    await userEvent.type(screen.getByLabelText("Nom de l'espace"), 'Librairie')
+    expect(await screen.findByRole('radio', { name: 'Une de mes connexions' })).toBeChecked()
+    expect(screen.getByLabelText('Connexion')).toHaveValue('c1')
+    await userEvent.click(screen.getByRole('button', { name: 'Saisir l’URL à la main' }))
+    await userEvent.type(screen.getByLabelText('URL du dépôt'), 'https://github.com/acme/librairie.git')
+    await userEvent.click(screen.getByRole('button', { name: 'Éprouver les cinq droits et créer' }))
+    await waitFor(() => expect(posted(calls)).toBeDefined())
+    expect(posted(calls)).toMatchObject({ connection_id: 'c1', repo_url: 'https://github.com/acme/librairie.git' })
+    expect(posted(calls)).not.toHaveProperty('token')
+    expect(posted(calls)).not.toHaveProperty('forge')
+  })
+
+  it('la liste montre le libellé de la connexion de l’espace, sans lire les connexions personnelles', async () => {
+    await i18n.changeLanguage('fr')
+    const calls = setup([], [{ ...SPACE, connection_label: 'Dépôt de la librairie' }])
+    expect(await screen.findByText('Dépôt de la librairie')).toBeInTheDocument()
+    expect(calls).not.toContain('GET /api/connections')
+  })
+})

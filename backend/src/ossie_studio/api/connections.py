@@ -49,7 +49,7 @@ from ossie_studio.secretstore.service import db_get_secret, resolve_secret_value
 from ossie_studio.secretstore.targets import http_target
 from ossie_studio.secretstore.usages import db_count_secret_usages
 from ossie_studio.slugs import is_valid_slug
-from ossie_studio.spaces.service import db_spaces_using_connection, visible_among
+from ossie_studio.spaces.service import db_spaces_using_connection
 
 log = structlog.get_logger(__name__)
 
@@ -377,18 +377,9 @@ async def delete_connection(
     conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, delete_secret: bool = False
 ) -> None:
     await _visible(conn, user, connection_id, manage=True)
-    # Une connexion utilisée par un ou plusieurs espaces Git ne se supprime pas. Le
-    # refus les compte, et ne nomme que ceux que la personne voit (ticket c0e44166) : le
-    # propriétaire de la connexion n'a pas forcément accès aux espaces qui l'utilisent.
-    spaces = await db_spaces_using_connection(conn, connection_id)
-    if spaces:
-        visible = await visible_among(conn, user, spaces)
-        raise ApiError(
-            "connection_in_use",
-            status_code=409,
-            count=len(spaces),
-            spaces=", ".join(space.name for space in visible),
-        )
+    # Aucun espace Git n'utilise une connexion d'ici : la connexion du dépôt d'un espace
+    # appartient à l'espace (ticket fd8c350e, imposé par une clé étrangère). Sa suppression
+    # est refusée par la section « Connexions de l'espace ».
     current = await db_get_connection(conn, connection_id)
     secret_outcome = "kept"  # noqa: S105  (état journalisé, pas un secret)
     async with audited(

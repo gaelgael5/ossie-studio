@@ -106,10 +106,8 @@ _TABLE_TARGETS: dict[tuple[str, str], TargetsOf] = {
     ("db_connections", "token_secret_slug"): _db_connections,
     ("mail_server", "secret_slug"): _url_column("mail_server", "secret_slug", "url"),
     ("companion_settings", "secret_slug"): _companion_settings,
-    # Le jeton de flux part à l'adresse à laquelle il a été confié (ticket e88b2f7b).
-    ("branch_watches", "feed_secret_slug"): _url_column(
-        "branch_watches", "feed_secret_slug", "feed_url"
-    ),
+    # Le jeton de flux d'une connexion d'espace part à l'adresse de la connexion.
+    ("connections", "feed_secret_slug"): _url_column("connections", "feed_secret_slug", "url"),
     ("companion_mcp_servers", "oauth_secret_slug"): _url_column(
         "companion_mcp_servers", "oauth_secret_slug", "url"
     ),

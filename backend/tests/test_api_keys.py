@@ -17,6 +17,7 @@ from ossie_studio.api_keys.service import KEY_PREFIX, key_hash
 from ossie_studio.mcp_surface.catalog import PERSON_ONLY, READ_PRIMITIVES
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, create_plain_user, login
 from tests.mcp_helpers import call_tool, raw_mcp_status, tool_names
+from tests.space_connection_helpers import insert_space
 
 PASSWORD = "motdepasse-solide"
 # Ce qu'un profil « toutes les lectures » donne à une clé (sans personne, sans brouillon).
@@ -225,10 +226,12 @@ async def test_capacite_gagnee_sur_un_seul_espace_ne_suffit_pas(
             "VALUES ('GH', 'gh', 'github', 'https://github.com', 'gh', 'moi', 'valid') "
             "RETURNING id"
         )
-        space_id = await conn.fetchval(
-            "INSERT INTO git_spaces (name, slug, connection_id, repo_url, last_probe_status) "
-            "VALUES ('ventes', 'ventes', $1, 'https://github.com/o/v', 'valid') RETURNING id",
-            connection_id,
+        space_id = await insert_space(
+            conn,
+            name="ventes",
+            slug="ventes",
+            like=connection_id,
+            repo_url="https://github.com/o/v",
         )
         team_id = await conn.fetchval(
             "INSERT INTO teams (name, slug, origin) VALUES ('t', 't', 'manual') RETURNING id"

@@ -37,6 +37,7 @@ from ossie_studio.models import Connection
 from ossie_studio.sources.manifest import dump_manifest, manifest_from_mapping
 from tests.conftest import db_fetch, db_fetchrow, db_fetchval
 from tests.salesforce_org import CLIENT_ID, CLIENT_SECRET, DOMAIN, ORG_ID, FakeOrg
+from tests.space_connection_helpers import add_space_forge, insert_space
 from tests.space_fixture import forge_edit, make_api_space, run_passes
 from tests.test_db_connections import PG_PARAMS, PG_PASSWORD, _encrypted_key
 from tests.test_salesforce_connections import org  # noqa: F401 — fixture partagée
@@ -82,12 +83,8 @@ async def _space(app: FastAPI, name: str) -> uuid.UUID:
                 "last_status) VALUES ('Dépôt', 'depot', 'github', 'https://github.com', "
                 "'depot', 'moi', 'valid') RETURNING id"
             )
-        value = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ($1, $2, $3, 'valid') RETURNING id",
-            name,
-            connection_id,
-            f"https://github.com/acme/{name}",
+        value = await insert_space(
+            conn, name=name, like=connection_id, repo_url=f"https://github.com/acme/{name}"
         )
     assert isinstance(value, uuid.UUID)
     return value
@@ -228,10 +225,12 @@ async def test_qui_declare_dans_l_espace_voit_et_teste_sans_gerer(
 
     seen = await _listed(dan, space_a)
     assert seen["can_manage"] is False
-    assert [(c["slug"], c["url"], c["forge"]) for c in seen["forges"]] == [
-        ("forge-a", f"https://{FORGE_HOST}", "gitlab")
+    # La connexion du dépôt de l'espace en fait partie (ticket fd8c350e).
+    assert [(c["slug"], c["url"], c["forge"], c["is_repo"]) for c in seen["forges"]] == [
+        ("depot", "https://github.com", "github", True),
+        ("forge-a", f"https://{FORGE_HOST}", "gitlab", False),
     ]
-    assert "secret_slug" not in seen["forges"][0]
+    assert all("secret_slug" not in c for c in seen["forges"])
     url = _url(space_a, connection_id=created["id"])
     tested = await dan.post(f"{url}/test")
     assert tested.status_code == 200, tested.text
@@ -251,7 +250,9 @@ async def test_qui_declare_dans_l_espace_voit_et_teste_sans_gerer(
     # Qui déclare dans B seulement ne voit ni ne teste la connexion de A.
     assert (await eve.get(f"/api/spaces/{space_a}/connections")).status_code == 403
     assert (await eve.post(f"{url}/test")).status_code == 403
-    assert (await _listed(eve, space_b))["forges"] == []
+    b_forges = (await _listed(eve, space_b))["forges"]
+    assert [c["slug"] for c in b_forges] == ["depot"]  # la connexion du dépôt de B
+    assert created["id"] not in str(b_forges)
     unknown = await eve.post(f"{_url(space_b, connection_id=created['id'])}/test")
     assert (unknown.status_code, unknown.json()["error"]) == (404, "connection_not_found")
     assert hosts.count(FORGE_HOST) == 2  # la création, puis le test de Dan
@@ -377,8 +378,17 @@ async def test_une_connexion_citee_par_une_source_publiee_ne_se_supprime_pas(
 ) -> None:
     space = await make_api_space(client, app, tmp_path)
     space_id = uuid.UUID(space.space_id)
-    # La forge de l'espace : celle que l'espace de test a déjà (`make_api_space`).
-    (forge,) = (await _listed(client, space_id))["forges"]
+    # La connexion du dépôt de l'espace ne se supprime pas tant qu'elle sert le dépôt
+    # (ticket fd8c350e) ; les sources citent une autre forge de l'espace.
+    (repo,) = (await _listed(client, space_id))["forges"]
+    assert repo["is_repo"] is True
+    in_use = await client.delete(_url(space_id, "forges", repo["id"]))
+    assert in_use.status_code == 409, in_use.text
+    assert in_use.json() == {
+        "error": "connection_in_use",
+        "error_args": {"count": 1, "spaces": "modele"},
+    }
+    forge = await add_space_forge(app, space_id, slug="forge-sources", identity="robot")
     base = await client.post(
         _url(space_id, "databases"),
         json={"label": "Base", "slug": "base-espace", "engine": "postgres",
@@ -394,12 +404,16 @@ async def test_une_connexion_citee_par_une_source_publiee_ne_se_supprime_pas(
         await run_passes(app)
 
     await publish(
-        {**_source("depot", "git", forge["slug"]), **_source("erp", "postgres", "base-espace")}
+        {**_source("depot", "git", forge.slug), **_source("erp", "postgres", "base-espace")}
     )
     listed = await _listed(client, space_id)
-    assert [c["used_by_sources"] for c in listed["forges"] + listed["databases"]] == [1, 1]
+    assert {c["slug"]: c["used_by_sources"] for c in listed["forges"] + listed["databases"]} == {
+        repo["slug"]: 0,
+        "forge-sources": 1,
+        "base-espace": 1,
+    }
     for kind, connection_id, source in (
-        ("forges", forge["id"], "depot"),
+        ("forges", str(forge.id), "depot"),
         ("databases", base.json()["id"], "erp"),
     ):
         refused = await client.delete(_url(space_id, kind, connection_id))
@@ -408,13 +422,14 @@ async def test_une_connexion_citee_par_une_source_publiee_ne_se_supprime_pas(
             "error": "connection_used_by_sources",
             "error_args": {"count": 1, "sources": f"modele / {source} (work/principale)"},
         }
-    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE space_id = $1", space_id) == 2
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE space_id = $1", space_id) == 3
 
     await publish({"sources/depot/manifest.yaml": None, "sources/erp/manifest.yaml": None})
-    for kind, connection_id in (("forges", forge["id"]), ("databases", base.json()["id"])):
+    for kind, connection_id in (("forges", str(forge.id)), ("databases", base.json()["id"])):
         removed = await client.delete(_url(space_id, kind, connection_id))
         assert removed.status_code == 204, removed.text
-    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE space_id = $1", space_id) == 0
+    # Reste le secret de la connexion du dépôt.
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE space_id = $1", space_id) == 1
     actions = await db_fetch(
         app,
         "SELECT object_type FROM audit_log WHERE action = 'deleted' "
@@ -447,13 +462,14 @@ async def test_supprimer_l_espace_emporte_ses_connexions_et_leurs_secrets(
             app,
             f"SELECT count(*) FROM {table} WHERE space_id IS NOT NULL",  # noqa: S608
         )
-        assert left == (1 if table != "db_connections" else 0), table
+        # Restent celles de B : la connexion de son dépôt et sa forge, et leurs secrets.
+        assert left == (2 if table != "db_connections" else 0), table
     assert await db_fetchval(app, "SELECT count(*) FROM connections WHERE space_id = $1", space_b)
     audit = await db_fetchrow(
         app, "SELECT detail FROM audit_log WHERE object_type = 'space' AND action = 'deleted'"
     )
     assert audit is not None
-    assert audit["detail"]["connections"] == 2
+    assert audit["detail"]["connections"] == 3  # le dépôt, la forge et la base de A
 
 
 # --- Critère 8 : bases et orgs Salesforce ------------------------------------------------
@@ -501,7 +517,8 @@ async def test_connexion_de_base_de_l_espace(
     assert (renamed.status_code, renamed.json()["label"]) == (200, "Base renommée")
 
     assert (await gil.delete(url)).status_code == 204
-    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE space_id = $1", space_a) == 0
+    left = await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = $1", secret["slug"])
+    assert left == 0
 
 
 async def test_connexion_salesforce_de_l_espace(
@@ -535,8 +552,10 @@ async def test_connexion_salesforce_de_l_espace(
     assert (tested.status_code, tested.json()["last_status"]) == (200, "valid")
     assert {r.url.host for r in org.requests} == {org.host}
     assert (await dan.delete(url)).status_code == 403
+    secret = await _secret_row(app, "db_connections", created.json()["id"])
     assert (await admin.delete(url)).status_code == 204
-    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE space_id = $1", space_a) == 0
+    left = await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = $1", secret["slug"])
+    assert left == 0
 
 
 # --- Snowflake : le fichier de clé privée, ouvert au serveur ------------------------------

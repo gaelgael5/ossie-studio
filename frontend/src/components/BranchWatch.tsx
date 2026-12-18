@@ -67,7 +67,7 @@ export function WatchPanel({ target }: { target: WatchTarget }) {
   })
   const data = watch.data
   const form: BranchWatchInput | null =
-    draft ?? (data ? { enabled: data.enabled, interval_minutes: data.interval_minutes, feed_secret_slug: data.feed_secret_slug } : null)
+    draft ?? (data ? { enabled: data.enabled, interval_minutes: data.interval_minutes } : null)
 
   // Ce qui montre le signalement ailleurs : les listes et l'indicateur de l'en-tête.
   const refresh = async (next: BranchWatch) => {
@@ -191,33 +191,17 @@ export function WatchPanel({ target }: { target: WatchTarget }) {
             {t('watchIntervalHint', { minimum: data.min_interval_minutes, default: data.default_interval_minutes })}
           </span>
         </div>
+        {/* Ticket fd8c350e : le jeton de flux GitLab est celui de la connexion d'espace lue,
+            posé par un administrateur de l'espace ; le flux n'en choisit aucun. */}
         {data.needs_feed_token ? (
-          <div className="field">
-            <label className="field-label" htmlFor={`watch-feed-${target.kind}`}>
-              {t('watchFeedSecret')}
-            </label>
-            {readOnly ? (
-              <span id={`watch-feed-${target.kind}`} className="mono">
-                {data.feed_secret_slug ?? '—'}
-              </span>
-            ) : (
-              <select
-                id={`watch-feed-${target.kind}`}
-                className="select"
-                value={form.feed_secret_slug ?? ''}
-                onChange={(e) => setDraft({ ...form, feed_secret_slug: e.target.value || null })}
-              >
-                <option value="">{t('watchFeedSecretNone')}</option>
-                {data.feed_secrets.map((s) => (
-                  <option key={s.slug} value={s.slug}>
-                    {s.label ? `${s.label} (${s.slug})` : s.slug}
-                  </option>
-                ))}
-              </select>
-            )}
-            <span className="field-hint">
-              {!readOnly && data.feed_secrets.length === 0 ? t('watchFeedSecretEmpty') : t('watchFeedSecretHint')}
+          <div className="field" role="group" aria-label={t('watchFeedToken')}>
+            <span className="field-label">{t('watchFeedToken')}</span>
+            <span className={data.feed_token_ready ? 'small' : 'text-warn small'}>
+              {t(data.feed_token_ready ? 'watchFeedTokenReady' : 'watchFeedTokenMissing', {
+                connection: data.connection_label ?? '—',
+              })}
             </span>
+            <span className="field-hint">{t('watchFeedTokenHint')}</span>
           </div>
         ) : null}
         {readOnly ? null : (

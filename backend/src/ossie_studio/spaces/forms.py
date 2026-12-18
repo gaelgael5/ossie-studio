@@ -3,18 +3,43 @@ from __future__ import annotations
 import uuid
 from urllib.parse import unquote, urlparse, urlsplit, urlunsplit
 
+from ossie_studio.forges.base import FORGES
 
-def validate_space(name: str, connection_id: str, repo_url: str) -> list[str]:
-    """Valide les champs AVANT tout usage ; renvoie des codes de champ."""
+
+def validate_space(name: str, repo_url: str) -> list[str]:
+    """Valide les champs AVANT tout usage ; renvoie des codes de champ. La connexion du
+    dépôt se valide à part (`validate_repo_access`)."""
     errors: list[str] = []
     if not name.strip():
         errors.append("space_name_required")
-    if not _is_uuid(connection_id):
-        errors.append("connection_required")
     if not repo_url.strip():
         errors.append("repo_url_required")
     elif not _is_http_url(repo_url.strip()):
         errors.append("repo_url_invalid")
+    return errors
+
+
+def validate_repo_access(connection_id: str, forge: str, url: str, token: str) -> list[str]:
+    """Le choix de l'accès au dépôt à la création d'un espace (ticket fd8c350e) : une
+    connexion personnelle (identifiant), ou une forge, son adresse et un jeton — l'un ou
+    l'autre, jamais les deux."""
+    by_connection = bool(connection_id.strip())
+    by_token = bool(forge.strip() or url.strip() or token.strip())
+    if by_connection and by_token:
+        return ["space_access_twice"]
+    if by_connection:
+        return [] if _is_uuid(connection_id.strip()) else ["connection_required"]
+    if not by_token:
+        return ["connection_required"]
+    errors: list[str] = []
+    if forge.strip() not in FORGES:
+        errors.append("forge_invalid")
+    if not url.strip():
+        errors.append("url_required")
+    elif not _is_http_url(url.strip()):
+        errors.append("url_invalid")
+    if not token.strip():
+        errors.append("token_required")
     return errors
 
 

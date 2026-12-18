@@ -20,6 +20,7 @@ from ossie_studio.sources.collect_core import checksum
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from tests.mcp_helpers import call_tool
 from tests.raw_helpers import collect_raw
+from tests.space_connection_helpers import insert_space
 from tests.space_fixture import (
     ApiSpace,
     admin_workdir,
@@ -522,11 +523,14 @@ async def test_capacite_d_un_autre_espace_ne_vaut_pas_ici(app: FastAPI, space: A
         user_id = await conn.fetchval(
             "INSERT INTO users (email, role) VALUES ('ana@example.org', 'user') RETURNING id"
         )
-        other = await conn.fetchval(
-            "INSERT INTO git_spaces (name, slug, connection_id, repo_url, last_probe_status) "
-            "SELECT 'autre', 'autre', connection_id, 'file:///x', 'valid' FROM git_spaces "
-            "WHERE id = $1 RETURNING id",
-            uuid.UUID(space.space_id),
+        other = await insert_space(
+            conn,
+            name="autre",
+            slug="autre",
+            like=await conn.fetchval(
+                "SELECT connection_id FROM git_spaces WHERE id = $1", uuid.UUID(space.space_id)
+            ),
+            repo_url="file:///x",
         )
         team = await conn.fetchval(
             "INSERT INTO teams (name, slug, origin) VALUES ('t', 't', 'manual') RETURNING id"

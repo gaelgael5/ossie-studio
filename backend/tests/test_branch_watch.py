@@ -34,21 +34,19 @@ from ossie_studio.forges.registry import get_strategy
 from ossie_studio.sources import source_actions
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, create_plain_user, login
-from tests.space_connection_helpers import add_space_forge
+from tests.space_connection_helpers import add_space_forge, insert_space
 
 GH_TOKEN = "ghp_jeton-connexion-github"
 GL_PAT = "glpat-jeton-connexion-gitlab"
 AZ_PAT = "az-jeton-connexion-azure"
 FEED_TOKEN = "glft-jeton-de-flux-tres-secret"
+OTHER_FEED = "glft-jeton-de-flux-de-l-autre-hote"
 
 FORGE_URLS = {
     "github": "https://github.com",
     "gitlab": "https://gitlab.example",
     "azure_devops": "https://dev.azure.com/org",
 }
-FEED_URL_MIGRATION = (
-    Path(__file__).parents[1] / "src/ossie_studio/db/migrations/0096_branch_watch_feed_url.sql"
-).read_text()
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -234,11 +232,12 @@ _TOKENS = {"github": GH_TOKEN, "gitlab": GL_PAT, "azure_devops": AZ_PAT}
 
 async def _space_forges(app: FastAPI, space_id: uuid.UUID, connections: dict[str, str]) -> None:
     """Les forges de l'espace, aux slugs que citent les sources : une source ne cite qu'une
-    connexion de son espace (ticket d6c0e8f2)."""
+    connexion de son espace (ticket d6c0e8f2). La forge GitLab porte son jeton de flux,
+    second secret de la connexion (ticket fd8c350e)."""
     for forge, slug in connections.items():
         await add_space_forge(
             app, space_id, slug=slug, label=forge, forge=forge, url=FORGE_URLS[forge],
-            token=_TOKENS[forge],
+            token=_TOKENS[forge], feed_token=FEED_TOKEN if forge == "gitlab" else None,
         )  # fmt: skip
 
 
@@ -255,7 +254,6 @@ async def env(
         ("gh", "github", GH_TOKEN),
         ("gl", "gitlab", GL_PAT),
         ("az", "azure_devops", AZ_PAT),
-        ("glfeed", "gitlab_feed", FEED_TOKEN),
     ):
         r = await client.post(
             "/api/secrets", json={"slug": slug, "label": slug, "category": category, "value": value}
@@ -274,13 +272,10 @@ async def env(
         github_id = await conn.fetchval(
             "SELECT id FROM connections WHERE slug = $1", connections["github"]
         )
-        space_id = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ('modele', $1, $2, 'valid') RETURNING id",
-            github_id,
-            space_repo.url,
-        )
-    await _space_forges(app, space_id, connections)
+        space_id = await insert_space(conn, name="modele", like=github_id, repo_url=space_repo.url)
+    # GitHub : la connexion du dépôt de l'espace, copie de la connexion GitHub (même slug),
+    # est la forge GitHub de l'espace que citent les sources (ticket fd8c350e).
+    await _space_forges(app, space_id, {f: s for f, s in connections.items() if f != "github"})
     base = await client.post(
         f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
     )
@@ -317,10 +312,17 @@ async def env(
 
 
 async def declare_source(
-    env: Env, forge: str, repository: str, slug: str, *, published: bool = False
+    env: Env,
+    forge: str,
+    repository: str,
+    slug: str,
+    *,
+    published: bool = False,
+    sources: str | None = None,
 ) -> Repo:
     """Déclare une source Git sur un dépôt simulé de la forge. `published` : le manifeste
-    est posé directement sur la base de l'espace (source publiée, visible de tous)."""
+    est posé directement sur la base de l'espace (source publiée, visible de tous) ;
+    `sources` : les sources d'un autre espace que celui de `env`."""
     repo = make_repo(env.tmp, slug)
     env.forges.repos[(forge, repository)] = repo.bare
     env.clone_urls[repository] = repo.url
@@ -341,7 +343,7 @@ async def declare_source(
         _git(clone, "push", "-q", "origin", "work/principale")
         return repo
     r = await env.client.post(
-        env.sources,
+        sources or env.sources,
         json={
             "slug": slug,
             "label": f"Source {slug}",
@@ -376,25 +378,27 @@ def source_badge(listing: dict[str, Any], slug: str) -> Any:
 
 
 @pytest.mark.parametrize(
-    ("forge", "repository", "feed_secret", "behind"),
+    ("forge", "repository", "behind"),
     [
-        ("gitlab", "g/app", "glfeed", 1),
-        ("github", "octo/app", None, 1),
+        ("gitlab", "g/app", 1),
+        ("github", "octo/app", 1),
         # Azure ne rend que la tête : « en retard », sans nombre de commits.
-        ("azure_devops", "proj/app", None, None),
+        ("azure_devops", "proj/app", None),
     ],
 )
 async def test_commit_pousse_signale_puis_collecte_efface(
-    env: Env, forge: str, repository: str, feed_secret: str | None, behind: int | None
+    env: Env, forge: str, repository: str, behind: int | None
 ) -> None:
     repo = await declare_source(env, forge, repository, "app")
     first = await collect(env, "app")
     saved = await env.client.put(
-        f"{env.sources}/app/watch",
-        json={"enabled": True, "interval_minutes": 240, "feed_secret_slug": feed_secret},
+        f"{env.sources}/app/watch", json={"enabled": True, "interval_minutes": 240}
     )
     assert saved.status_code == 200, saved.text
+    # GitLab : le jeton de flux est celui de la connexion citée, prêt (ticket fd8c350e).
     assert saved.json()["needs_feed_token"] is (forge == "gitlab")
+    assert saved.json()["feed_token_ready"] is (forge == "gitlab")
+    assert saved.json()["connection_label"] == forge
 
     t0 = utcnow()
     assert await env.app.state.branch_watcher.run_due(t0) == 1
@@ -511,21 +515,17 @@ async def test_chaque_flux_a_son_rythme(env: Env) -> None:
 
 
 async def test_une_seule_lecture_par_branche_et_par_jeton(env: Env) -> None:
-    """Deux flux de même cible et de même jeton : la forge n'est lue qu'une fois. Depuis le
-    ticket d6c0e8f2, une source lit avec la forge de son espace, l'espace avec la connexion
-    de son dépôt (connexion de l'application jusqu'au ticket 4) : deux jetons, deux
-    lectures ; deux sources sur la même forge de l'espace n'en font qu'une."""
+    """Des flux de même cible et de même jeton : la forge n'est lue qu'une fois. Depuis le
+    ticket fd8c350e, la connexion du dépôt d'un espace est une connexion de cet espace :
+    l'espace et les deux sources qui la citent lisent avec le même jeton, une lecture."""
     async with env.app.state.pool.acquire() as conn:
         connection_id = await conn.fetchval(
             "SELECT id FROM connections WHERE slug = $1 AND space_id IS NULL",
             env.connections["github"],
         )
-        space_id = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ('partage', $1, 'https://github.com/octo/app.git', 'valid') RETURNING id",
-            connection_id,
+        space_id = await insert_space(
+            conn, name="partage", like=connection_id, repo_url="https://github.com/octo/app.git"
         )
-    await _space_forges(env.app, space_id, {"github": env.connections["github"]})
     watches = ((KIND_SPACE, ""), (KIND_SOURCE, "app"), (KIND_SOURCE, "app-bis"))
     async with env.app.state.pool.acquire() as conn:
         await conn.execute(
@@ -542,8 +542,6 @@ async def test_une_seule_lecture_par_branche_et_par_jeton(env: Env) -> None:
                 label=slug or "partage",
                 enabled=True,
                 interval_minutes=240,
-                feed_secret_slug=None,
-                feed_url=None,
                 connection_slug=env.connections["github"] if kind == KIND_SOURCE else "",
                 repository="octo/app" if kind == KIND_SOURCE else "",
                 branch="main" if kind == KIND_SOURCE else "",
@@ -552,7 +550,7 @@ async def test_une_seule_lecture_par_branche_et_par_jeton(env: Env) -> None:
     repo = make_repo(env.tmp, "partage")
     env.forges.repos[("github", "octo/app")] = repo.bare
     assert await env.app.state.branch_watcher.run_due(utcnow()) == 3
-    assert env.forges.calls == [("github", "octo/app", "main")] * 2
+    assert env.forges.calls == [("github", "octo/app", "main")]
     async with env.app.state.pool.acquire() as conn:
         for kind, slug in watches:
             watch = await db_get_watch(conn, space_id, kind, slug)
@@ -589,10 +587,7 @@ async def test_flux_en_erreur_avec_sa_cause_les_autres_continuent(
     await declare_source(env, "gitlab", "g/lib", "lib")
     await collect(env, "app")
     await env.client.put(f"{env.sources}/app/watch", json={"enabled": True, "interval_minutes": 60})
-    await env.client.put(
-        f"{env.sources}/lib/watch",
-        json={"enabled": True, "interval_minutes": 60, "feed_secret_slug": "glfeed"},
-    )
+    await env.client.put(f"{env.sources}/lib/watch", json={"enabled": True, "interval_minutes": 60})
     watcher = env.app.state.branch_watcher
     t0 = utcnow()
     await watcher.run_due(t0)
@@ -662,18 +657,69 @@ async def test_panne_inattendue_d_une_lecture_n_arrete_pas_les_autres_flux(
     assert (await env.client.get(f"{env.sources}/lib/watch")).json()["status"] == "ok"
 
 
+async def _gitlab_forge_id(env: Env) -> uuid.UUID:
+    async with env.app.state.pool.acquire() as conn:
+        found: uuid.UUID = await conn.fetchval(
+            "SELECT id FROM connections WHERE slug = $1 AND space_id = $2",
+            env.connections["gitlab"],
+            uuid.UUID(env.space_id),
+        )
+    return found
+
+
+async def _edit_gitlab_forge(env: Env, **changes: object) -> dict[str, Any]:
+    """Un administrateur de l'espace modifie la forge GitLab de l'espace (ticket bafcd5de),
+    celle que citent les sources GitLab ; rend la connexion telle que l'API la montre."""
+    connection_id = await _gitlab_forge_id(env)
+    body = {"label": "gitlab", "url": FORGE_URLS["gitlab"], **changes}
+    edited = await env.client.put(
+        f"/api/spaces/{env.space_id}/connections/forges/{connection_id}", json=body
+    )
+    assert edited.status_code == 200, edited.text
+    payload: dict[str, Any] = edited.json()
+    return payload
+
+
 async def test_gitlab_sans_jeton_de_flux_refuse(env: Env) -> None:
+    """Ticket fd8c350e : le jeton de flux est celui de la connexion d'espace que cite la
+    source, posé par un administrateur de l'espace. Retiré, le flux ne s'active plus
+    (refus nommé) ; un flux déjà actif échoue avec sa cause, sans lire la forge. Le
+    réglage d'un flux ne nomme aucun jeton."""
     await declare_source(env, "gitlab", "g/app", "app")
-    r = await env.client.put(
-        f"{env.sources}/app/watch", json={"enabled": True, "interval_minutes": 60}
+    url = f"{env.sources}/app/watch"
+    saved = await env.client.put(url, json={"enabled": True, "interval_minutes": 60})
+    assert saved.status_code == 200, saved.text
+    named = await env.client.put(
+        url, json={"enabled": True, "interval_minutes": 60, "feed_secret_slug": "glfeed"}
     )
-    assert r.status_code == 400
-    assert r.json()["error_args"]["fields"] == ["watch_feed_secret_required"]
-    wrong = await env.client.put(
-        f"{env.sources}/app/watch",
-        json={"enabled": True, "interval_minutes": 60, "feed_secret_slug": "gl"},
-    )
-    assert wrong.json()["error_args"]["fields"] == ["watch_feed_secret_invalid"]
+    assert named.status_code == 422
+    assert named.json()["error_args"]["problems"] == [
+        {"field": "feed_secret_slug", "type": "extra_forbidden"}
+    ]
+
+    removed = await _edit_gitlab_forge(env, remove_feed_secret=True)
+    assert removed["has_feed_token"] is False
+    block = (await env.client.get(url)).json()
+    assert (block["needs_feed_token"], block["feed_token_ready"]) == (True, False)
+    calls = len(env.forges.calls)
+    checked = await env.client.post(f"{url}/check")
+    assert checked.status_code == 200, checked.text
+    assert checked.json()["error_code"] == "watch_feed_token_missing"
+    assert len(env.forges.calls) == calls
+
+    refused = await env.client.put(url, json={"enabled": True, "interval_minutes": 120})
+    assert refused.status_code == 400
+    assert refused.json()["error_args"]["fields"] == ["watch_feed_token_required"]
+    # Arrêter la surveillance reste possible.
+    stopped = await env.client.put(url, json={"enabled": False, "interval_minutes": 60})
+    assert stopped.status_code == 200, stopped.text
+
+    # Le jeton reposé par l'administrateur : le flux reprend.
+    renewed = await _edit_gitlab_forge(env, feed_secret=FEED_TOKEN)
+    assert renewed["has_feed_token"] is True
+    again = await env.client.put(url, json={"enabled": True, "interval_minutes": 60})
+    assert again.status_code == 200, again.text
+    assert (await env.client.post(f"{url}/check")).json()["status"] == "ok"
 
 
 # --- Redémarrage ----------------------------------------------------------------------------
@@ -810,8 +856,7 @@ async def test_le_jeton_de_flux_n_apparait_ni_dans_l_api_ni_dans_les_journaux(
     bodies = [
         (
             await env.client.put(
-                f"{env.sources}/app/watch",
-                json={"enabled": True, "interval_minutes": 60, "feed_secret_slug": "glfeed"},
+                f"{env.sources}/app/watch", json={"enabled": True, "interval_minutes": 60}
             )
         ).text
     ]
@@ -825,11 +870,11 @@ async def test_le_jeton_de_flux_n_apparait_ni_dans_l_api_ni_dans_les_journaux(
         env.sources,
         "/api/watches/outdated",
         "/api/secrets",
-        "/api/secrets?category=gitlab_feed",
+        f"/api/spaces/{env.space_id}/connections",
     ):
         bodies.append((await env.client.get(path)).text)
     assert '"error_code":"connection_token_invalid"' in bodies[2]
-    assert "glfeed" in bodies[-1]  # le secret est listé, par son slug et son libellé
+    assert '"has_feed_token":true' in bodies[-1]  # la connexion dit qu'elle l'a, sans plus
     for body in bodies:
         assert FEED_TOKEN not in body
     # La requête vers GitLab a bien été journalisée par le client HTTP… jeton masqué.
@@ -841,18 +886,25 @@ async def test_le_jeton_de_flux_n_apparait_ni_dans_l_api_ni_dans_les_journaux(
     assert FEED_TOKEN not in captured.err
 
 
-async def test_secret_jeton_de_flux_dans_les_categories_et_ses_usages(env: Env) -> None:
-    categories = (await env.client.get("/api/secrets")).json()["categories"]
-    assert categories["gitlab_feed"] == "Jeton de flux GitLab"
-    await declare_source(env, "gitlab", "g/app", "app")
-    await env.client.put(
-        f"{env.sources}/app/watch",
-        json={"enabled": True, "interval_minutes": 60, "feed_secret_slug": "glfeed"},
+async def test_jeton_de_flux_range_avec_sa_connexion_d_espace(env: Env) -> None:
+    """Ticket fd8c350e : le jeton de flux est un secret de l'espace, propre à sa connexion :
+    absent du coffre, il part avec la connexion quand on la supprime."""
+    vault = (await env.client.get("/api/secrets")).json()
+    assert vault["categories"]["gitlab_feed"] == "Jeton de flux GitLab"
+    assert [s for s in vault["secrets"] if s["category"] == "gitlab_feed"] == []
+    connection_id = await _gitlab_forge_id(env)
+    async with env.app.state.pool.acquire() as conn:
+        feed_slug = await conn.fetchval(
+            "SELECT feed_secret_slug FROM connections WHERE id = $1", connection_id
+        )
+        owner = await conn.fetchval("SELECT space_id FROM secrets WHERE slug = $1", feed_slug)
+    assert owner == uuid.UUID(env.space_id)
+    deleted = await env.client.delete(
+        f"/api/spaces/{env.space_id}/connections/forges/{connection_id}"
     )
-    # Un jeton de flux utilisé par un flux ne se supprime pas en silence.
-    refused = await env.client.delete("/api/secrets/glfeed")
-    assert refused.status_code == 409
-    assert refused.json()["error"] == "secret_in_use"
+    assert deleted.status_code == 204, deleted.text
+    async with env.app.state.pool.acquire() as conn:
+        assert await conn.fetchval("SELECT count(*) FROM secrets WHERE slug = $1", feed_slug) == 0
 
 
 async def test_supprimer_la_source_retire_son_flux(env: Env) -> None:
@@ -864,168 +916,117 @@ async def test_supprimer_la_source_retire_son_flux(env: Env) -> None:
         assert await db_get_watch(conn, uuid.UUID(env.space_id), KIND_SOURCE, "app") is None
 
 
-# --- Propriétaire et partage du jeton de flux (ticket docflow 8b109524) ----------------------
-
-
-async def _feed_targets(env: Env, *forges: str) -> None:
-    """Faille H4 : le jeton de flux partagé ne part que vers les forges posées pour cibles."""
-    posed = await env.client.put("/api/secrets/glfeed/targets", json={"targets": list(forges)})
-    assert posed.status_code == 200, posed.text
-
-
-async def test_jeton_de_flux_choisi_parmi_ceux_que_la_personne_peut_choisir(env: Env) -> None:
-    """Le flux est un objet de l'application : il ne prend qu'un secret sans propriétaire
-    que la personne peut choisir (partagé, ou n'importe lequel pour l'administrateur des
-    secrets). Sinon le jeton est refusé comme un slug inconnu. Le partage retiré, le flux
-    garde son jeton et continue de lire la forge."""
-    await declare_source(env, "gitlab", "g/app", "app", published=True)
-    await create_plain_user(env.app, "ana@example.org", "motdepasse-solide")
-    async with env.app.state.pool.acquire() as conn:
-        profile = await conn.fetchval(
-            "INSERT INTO profiles (name, capabilities) VALUES ('Déclarante', $1) RETURNING id",
-            ["spaces:read", "sources:read", "sources:declare"],
-        )
-        await conn.execute(
-            "UPDATE users SET profile_id = $1 WHERE email = 'ana@example.org'", profile
-        )
-    url = f"{env.sources}/app/watch"
-    settings = {"enabled": True, "interval_minutes": 60, "feed_secret_slug": "glfeed"}
-    async with AsyncClient(transport=ASGITransport(app=env.app), base_url="http://test") as ana:
-        await login(ana, "ana@example.org", "motdepasse-solide")
-        assert (await ana.get(url)).json()["feed_secrets"] == []
-        refused = await ana.put(url, json=settings)
-        unknown = await ana.put(url, json={**settings, "feed_secret_slug": "inconnu"})
-        assert refused.status_code == unknown.status_code == 400
-        assert refused.json() == unknown.json()
-        assert refused.json()["error_args"]["fields"] == ["watch_feed_secret_invalid"]
-
-        shared = await env.client.put("/api/secrets/glfeed/shared", json={"shared": True})
-        assert shared.status_code == 200, shared.text
-        await _feed_targets(env, FORGE_URLS["gitlab"])
-        assert (await ana.get(url)).json()["feed_secrets"] == [
-            {"slug": "glfeed", "label": "glfeed"}
-        ]
-        saved = await ana.put(url, json=settings)
-        assert saved.status_code == 200, saved.text
-        assert saved.json()["feed_secret_slug"] == "glfeed"
-
-        await env.client.put("/api/secrets/glfeed/shared", json={"shared": False})
-        # Le jeton en place reste montré et accepté tel quel ; le flux lit toujours la forge.
-        kept = await ana.put(url, json={**settings, "interval_minutes": 120})
-        assert kept.status_code == 200, kept.text
-        assert kept.json()["feed_secrets"] == [{"slug": "glfeed", "label": "glfeed"}]
-        checked = await ana.post(f"{url}/check")
-        assert (checked.status_code, checked.json()["status"]) == (200, "ok")
-        assert FEED_TOKEN not in refused.text + saved.text + kept.text + checked.text
-
-
-async def test_jeton_de_flux_partage_ne_part_que_vers_ses_cibles(env: Env) -> None:
-    """Faille H4 : le jeton de flux partagé ne part que vers les forges que l'administrateur
-    lui a posées pour cibles. Sans cible, Ana ne peut pas le régler sur sa source (refus
-    nommé) ; avec la forge de la source pour cible, le flux la lit ; la cible retirée
-    ensuite, la vérification échoue avec sa cause et le jeton ne part plus."""
-    await declare_source(env, "gitlab", "g/app", "app", published=True)
-    await create_plain_user(env.app, "ana@example.org", "motdepasse-solide")
-    async with env.app.state.pool.acquire() as conn:
-        profile = await conn.fetchval(
-            "INSERT INTO profiles (name, capabilities) VALUES ('Déclarante', $1) RETURNING id",
-            ["spaces:read", "sources:read", "sources:declare"],
-        )
-        await conn.execute(
-            "UPDATE users SET profile_id = $1 WHERE email = 'ana@example.org'", profile
-        )
-    url = f"{env.sources}/app/watch"
-    settings = {"enabled": True, "interval_minutes": 60, "feed_secret_slug": "glfeed"}
-    shared = await env.client.put("/api/secrets/glfeed/shared", json={"shared": True})
-    assert shared.status_code == 200, shared.text
-    async with AsyncClient(transport=ASGITransport(app=env.app), base_url="http://test") as ana:
-        await login(ana, "ana@example.org", "motdepasse-solide")
-        refused = await ana.put(url, json=settings)
-        assert (refused.status_code, refused.json()) == (
-            409,
-            {
-                "error": "secret_target_not_allowed",
-                "error_args": {"secret": "glfeed", "target": FORGE_URLS["gitlab"]},
-            },
-        )
-
-        targets = {"targets": [FORGE_URLS["gitlab"]]}
-        posed = await env.client.put("/api/secrets/glfeed/targets", json=targets)
-        assert posed.status_code == 200, posed.text
-        saved = await ana.put(url, json=settings)
-        assert saved.status_code == 200, saved.text
-        checked = await ana.post(f"{url}/check")
-        assert (checked.status_code, checked.json()["status"]) == (200, "ok")
-
-        cleared = await env.client.put("/api/secrets/glfeed/targets", json={"targets": []})
-        assert cleared.status_code == 200, cleared.text
-        calls = len(env.forges.calls)
-        checked = await ana.post(f"{url}/check")
-        assert (checked.json()["status"], checked.json()["error_code"]) == (
-            "error",
-            "watch_secret_target_not_allowed",
-        )
-        assert len(env.forges.calls) == calls
-        assert FEED_TOKEN not in refused.text + saved.text + checked.text
-
-
-# --- Le jeton de flux suit l'adresse où il a été enregistré (ticket docflow ef4ca39b) -------
+# --- Le jeton de flux appartient à la connexion d'espace (ticket fd8c350e) -------------------
 
 
 OTHER_GITLAB = "https://gitlab.autre.example"
-ANA_CONNECTIONS = (("gl-ana-autre", OTHER_GITLAB), ("gl-ana-meme", "https://gitlab.example/"))
 
 
-@asynccontextmanager
-async def _feed_watch_left_by_admin(
-    env: Env, sent: list[tuple[str, str | None]]
-) -> AsyncIterator[tuple[AsyncClient, str]]:
-    """Une source GitLab publiée (forge de l'espace, `gitlab.example`) dont Ana règle le
-    flux avec « glfeed » partagé, puis l'administrateur retire le partage : Ana garde le
-    jeton en place sans pouvoir le choisir. L'espace a deux autres forges GitLab, que la
-    source peut citer (ticket d6c0e8f2) : vers un autre hôte, et sur l'hôte du flux à la
-    barre finale près. `sent` note (hôte, feed_token) de chaque appel sortant."""
-    real = env.forges.handler
+def _tracked(env: Env, sent: list[tuple[str, str | None]]) -> None:
+    """Note (hôte, feed_token) de chaque appel sortant. `gitlab.autre.example` est une
+    seconde forge GitLab simulée, mêmes dépôts, dont le jeton de flux est OTHER_FEED."""
+    other = FakeForges(repos=env.forges.repos, calls=env.forges.calls, feed_token=OTHER_FEED)
 
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append((request.url.host, request.url.params.get("feed_token")))
         if request.url.host == "gitlab.autre.example":
-            return env.forges._gitlab(request, request.url.path)
-        return real(request)
+            return other._gitlab(request, request.url.path)
+        return env.forges.handler(request)
 
     env.app.state.http_client_factory = lambda: httpx.AsyncClient(
         transport=httpx.MockTransport(handler)
     )
-    await declare_source(env, "gitlab", "g/app", "app", published=True)
-    await create_plain_user(env.app, "ana@example.org", "motdepasse-solide")
+
+
+async def test_jeton_de_flux_d_un_espace_ne_sert_pas_un_autre_espace(env: Env) -> None:
+    """Critère 4 du ticket fd8c350e : le jeton de flux GitLab de l'espace A ne se choisit
+    pas pour un flux de l'espace B. Dans B, la forge GitLab de même slug et de même adresse
+    n'a pas de jeton de flux : le flux ne s'active pas, le réglage ne peut pas nommer le
+    jeton de A, et la vérification de B ne l'envoie jamais ; le flux de A lit avec le sien."""
+    sent: list[tuple[str, str | None]] = []
+    _tracked(env, sent)
+    await declare_source(env, "gitlab", "g/app", "app")
+    settings = {"enabled": True, "interval_minutes": 60}
+    a_saved = await env.client.put(f"{env.sources}/app/watch", json=settings)
+    assert a_saved.status_code == 200, a_saved.text
+
+    space_repo = make_repo(env.tmp, "espace-b")
     async with env.app.state.pool.acquire() as conn:
-        profile = await conn.fetchval(
-            "INSERT INTO profiles (name, capabilities) VALUES ('Déclarante', $1) RETURNING id",
-            ["spaces:read", "sources:read", "sources:declare", "sources:collect"],
+        github_id = await conn.fetchval(
+            "SELECT id FROM connections WHERE slug = $1 AND space_id IS NULL",
+            env.connections["github"],
         )
-        await conn.execute(
-            "UPDATE users SET profile_id = $1 WHERE email = 'ana@example.org'", profile
+        space_b = await insert_space(conn, name="espace B", like=github_id, repo_url=space_repo.url)
+        a_feed = await conn.fetchval(
+            "SELECT feed_secret_slug FROM connections WHERE id = $1", await _gitlab_forge_id(env)
         )
-    for slug, address in ANA_CONNECTIONS:
+    await add_space_forge(
+        env.app, space_b, slug=env.connections["gitlab"], label="gitlab", forge="gitlab",
+        url=FORGE_URLS["gitlab"], token=GL_PAT, identity="gl",
+    )  # fmt: skip
+    base = await env.client.post(
+        f"/api/spaces/{space_b}/branches/base", json={"new_ref": "work/principale"}
+    )
+    assert base.status_code == 201, base.text
+    b_sources = f"/api/spaces/{space_b}/branches/{base.json()['id']}/sources"
+    await declare_source(env, "gitlab", "g/lib", "lib", sources=b_sources)
+    b_watch = f"{b_sources}/lib/watch"
+
+    block = (await env.client.get(b_watch)).json()
+    assert (block["needs_feed_token"], block["feed_token_ready"]) == (True, False)
+    refused = await env.client.put(b_watch, json=settings)
+    assert refused.status_code == 400
+    assert refused.json()["error_args"]["fields"] == ["watch_feed_token_required"]
+    named = await env.client.put(b_watch, json={**settings, "feed_secret_slug": a_feed})
+    assert named.status_code == 422
+    assert named.json()["error_args"]["problems"] == [
+        {"field": "feed_secret_slug", "type": "extra_forbidden"}
+    ]
+
+    # Même actif (réglage rangé directement), le flux de B ne lit rien avec le jeton de A.
+    async with env.app.state.pool.acquire() as conn:
+        await db_save_settings(
+            conn,
+            space_id=space_b,
+            kind=KIND_SOURCE,
+            source_slug="lib",
+            label="lib",
+            enabled=True,
+            interval_minutes=60,
+            connection_slug=env.connections["gitlab"],
+            repository="g/lib",
+            branch="main",
+            next_check_at=None,
+        )
+    sent.clear()
+    assert await env.app.state.branch_watcher.run_due(utcnow()) == 2
+    async with env.app.state.pool.acquire() as conn:
+        b_state = await db_get_watch(conn, space_b, KIND_SOURCE, "lib")
+    assert b_state is not None
+    assert (b_state.last_status, b_state.last_error_code) == ("error", "watch_feed_token_missing")
+    assert [c for c in env.forges.calls if c[1] == "g/lib"] == []
+    assert sent == [("gitlab.example", FEED_TOKEN)]  # le seul envoi : le flux de A
+    assert (await env.client.get(f"{env.sources}/app/watch")).json()["status"] == "ok"
+
+
+ANOTHER_GITLAB = (
+    ("gl-autre", OTHER_GITLAB, OTHER_FEED),
+    ("gl-sans-flux", "https://gitlab.example/", None),
+)
+
+
+async def _more_gitlab_forges(env: Env) -> None:
+    """Deux autres forges GitLab de l'espace, que la source peut citer : sur un autre hôte
+    avec son propre jeton de flux, et sur le même hôte (à la barre finale près) sans."""
+    for slug, address, feed in ANOTHER_GITLAB:
         await add_space_forge(
             env.app, env.space_id, slug=slug, label=slug, forge="gitlab", url=address,
-            token=GL_PAT, identity=slug,
+            token=GL_PAT, identity=slug, feed_token=feed,
         )  # fmt: skip
-    async with AsyncClient(transport=ASGITransport(app=env.app), base_url="http://test") as ana:
-        await login(ana, "ana@example.org", "motdepasse-solide")
-        await env.client.put("/api/secrets/glfeed/shared", json={"shared": True})
-        await _feed_targets(env, FORGE_URLS["gitlab"])
-        url = f"{env.sources}/app/watch"
-        saved = await ana.put(
-            url, json={"enabled": True, "interval_minutes": 60, "feed_secret_slug": "glfeed"}
-        )
-        assert saved.status_code == 200, saved.text
-        await env.client.put("/api/secrets/glfeed/shared", json={"shared": False})
-        yield ana, url
 
 
-async def _move_source(ana: AsyncClient, env: Env, connection: str) -> None:
-    moved = await ana.put(
+async def _move_source(env: Env, connection: str) -> None:
+    moved = await env.client.put(
         f"{env.sources}/app",
         json={
             "label": "Source app",
@@ -1036,229 +1037,148 @@ async def _move_source(ana: AsyncClient, env: Env, connection: str) -> None:
     assert moved.status_code == 200, moved.text
 
 
-async def test_jeton_de_flux_en_place_vers_une_autre_adresse_refuse_au_reenregistrement(
+async def test_le_flux_lit_avec_le_jeton_de_la_connexion_citee(env: Env) -> None:
+    """Ticket fd8c350e : un flux ne garde aucun jeton à lui ; il lit avec le jeton de flux de
+    la connexion que cite sa source. La source passe sur la forge GitLab d'un autre hôte : le
+    réglage réenregistré, la vérification envoie le jeton de cette connexion à son hôte,
+    jamais celui de la première (règle des tickets ef4ca39b et d1a2c1c4). Sur une forge sans
+    jeton de flux, même hôte compris, le flux ne s'active pas."""
+    sent: list[tuple[str, str | None]] = []
+    _tracked(env, sent)
+    await _more_gitlab_forges(env)
+    await declare_source(env, "gitlab", "g/app", "app")
+    url = f"{env.sources}/app/watch"
+    settings = {"enabled": True, "interval_minutes": 60}
+    assert (await env.client.put(url, json=settings)).status_code == 200
+
+    await _move_source(env, "gl-autre")
+    saved = await env.client.put(url, json=settings)
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["connection_label"], saved.json()["feed_token_ready"]) == (
+        "gl-autre",
+        True,
+    )
+    sent.clear()
+    checked = await env.client.post(f"{url}/check")
+    assert checked.json()["status"] == "ok", checked.text
+    assert sent == [("gitlab.autre.example", OTHER_FEED)]
+
+    await _move_source(env, "gl-sans-flux")
+    refused = await env.client.put(url, json=settings)
+    assert refused.status_code == 400
+    assert refused.json()["error_args"]["fields"] == ["watch_feed_token_required"]
+
+
+async def test_la_collecte_fait_suivre_au_flux_le_jeton_de_la_nouvelle_connexion(
     env: Env,
 ) -> None:
-    """Ticket ef4ca39b : changer la connexion de la source vers un autre hôte, puis
-    réenregistrer sans ressaisir le jeton, est refusé ; le jeton ne part jamais vers
-    l'hôte de la nouvelle connexion."""
+    """La collecte fait suivre au flux la connexion du manifeste, sans réenregistrement : le
+    flux lit alors avec le jeton de flux de cette connexion ; sans jeton de flux, il échoue
+    avec sa cause et n'envoie rien, même vers le même hôte."""
     sent: list[tuple[str, str | None]] = []
-    async with _feed_watch_left_by_admin(env, sent) as (ana, url):
-        await _move_source(ana, env, "gl-ana-autre")
-        settings = {"enabled": True, "interval_minutes": 120, "feed_secret_slug": "glfeed"}
-        refused = await ana.put(url, json=settings)
-        assert (refused.status_code, refused.json()["error"]) == (400, "invalid_request")
-        assert refused.json()["error_args"]["fields"] == ["watch_feed_secret_invalid"]
-        sent.clear()
-        await ana.post(f"{url}/check")
-        assert ("gitlab.autre.example", FEED_TOKEN) not in sent
+    _tracked(env, sent)
+    await _more_gitlab_forges(env)
+    await declare_source(env, "gitlab", "g/app", "app")
+    url = f"{env.sources}/app/watch"
+    await env.client.put(url, json={"enabled": True, "interval_minutes": 60})
 
-        # Même adresse, à la barre finale près (autre connexion) : accepté comme avant.
-        await _move_source(ana, env, "gl-ana-meme")
-        kept = await ana.put(url, json=settings)
-        assert kept.status_code == 200, kept.text
-        sent.clear()
-        checked = await ana.post(f"{url}/check")
-        assert (checked.status_code, checked.json()["status"]) == (200, "ok")
-        assert sent == [("gitlab.example", FEED_TOKEN)]
+    await _move_source(env, "gl-autre")
+    await collect(env, "app")
+    sent.clear()
+    checked = await env.client.post(f"{url}/check")
+    assert checked.json()["status"] == "ok", checked.text
+    assert sent == [("gitlab.autre.example", OTHER_FEED)]
 
-        # Partagé, le jeton peut être choisi, mais ne part que vers ses cibles (faille H4) :
-        # Ana le dirige vers son autre hôte une fois que l'administrateur l'y a ajouté.
-        await env.client.put("/api/secrets/glfeed/shared", json={"shared": True})
-        await _move_source(ana, env, "gl-ana-autre")
-        refused = await ana.put(url, json=settings)
-        assert (refused.status_code, refused.json()["error"]) == (409, "secret_target_not_allowed")
-        await _feed_targets(env, FORGE_URLS["gitlab"], OTHER_GITLAB)
-        assert (await ana.put(url, json=settings)).status_code == 200
+    await _move_source(env, "gl-sans-flux")
+    await collect(env, "app")
+    sent.clear()
+    checked = await env.client.post(f"{url}/check")
+    assert checked.status_code == 200, checked.text
+    assert checked.json()["error_code"] == "watch_feed_token_missing"
+    assert sent == []
 
 
-async def test_jeton_de_flux_en_place_ne_suit_pas_la_collecte_vers_une_autre_adresse(
-    env: Env,
-) -> None:
-    """Ticket ef4ca39b : la collecte fait suivre au flux la connexion du manifeste, sans
-    réenregistrement. Vers un autre hôte, le jeton en place ne la suit pas : il faut le
-    ressaisir, la vérification le dit."""
+async def test_changer_l_hote_de_la_connexion_retire_son_jeton_de_flux(env: Env) -> None:
+    """Ticket fd8c350e (règle du ticket e88b2f7b) : un administrateur de l'espace change
+    l'hôte de la forge GitLab sans ressaisir le jeton de flux. Le jeton est retiré : jamais
+    envoyé au nouvel hôte, ni par la vérification ni par la tâche de fond. Ressaisi pour le
+    nouvel hôte, le flux reprend avec lui."""
     sent: list[tuple[str, str | None]] = []
-    async with _feed_watch_left_by_admin(env, sent) as (ana, url):
-        await _move_source(ana, env, "gl-ana-autre")
-        collected = await ana.post(f"{env.sources}/app/collect")
-        assert collected.status_code == 200, collected.text
-        sent.clear()
-        checked = await ana.post(f"{url}/check")
-        assert checked.status_code == 200, checked.text
-        assert ("gitlab.autre.example", FEED_TOKEN) not in sent
-        assert checked.json()["error_code"] == "watch_feed_token_missing"
-        assert checked.json()["feed_secret_slug"] is None
+    _tracked(env, sent)
+    await declare_source(env, "gitlab", "g/app", "app")
+    url = f"{env.sources}/app/watch"
+    await env.client.put(url, json={"enabled": True, "interval_minutes": 60})
 
+    moved = await _edit_gitlab_forge(env, url=OTHER_GITLAB, secret=GL_PAT)
+    assert moved["has_feed_token"] is False
+    sent.clear()
+    checked = await env.client.post(f"{url}/check")
+    assert checked.status_code == 200, checked.text
+    assert checked.json()["error_code"] == "watch_feed_token_missing"
+    async with env.app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE branch_watches SET next_check_at = NULL")
+    await env.app.state.branch_watcher.run_due(utcnow())
+    assert sent == []
 
-async def test_jeton_de_flux_en_place_suit_la_collecte_sur_la_meme_adresse(env: Env) -> None:
-    sent: list[tuple[str, str | None]] = []
-    async with _feed_watch_left_by_admin(env, sent) as (ana, url):
-        await _move_source(ana, env, "gl-ana-meme")
-        assert (await ana.post(f"{env.sources}/app/collect")).status_code == 200
-        sent.clear()
-        checked = await ana.post(f"{url}/check")
-        assert (checked.json()["status"], checked.json()["feed_secret_slug"]) == ("ok", "glfeed")
-        assert sent == [("gitlab.example", FEED_TOKEN)]
-
-
-# --- Ticket e88b2f7b : l'adresse de la connexion elle-même change -------------------
-
-
-async def _move_connection(env: Env, address: str, *, of_space: bool = True) -> None:
-    """L'administrateur modifie l'adresse de la forge GitLab de l'espace, celle que cite la
-    source du flux réglé par Ana, en ressaisissant le jeton (ticket bafcd5de). Avec
-    `of_space=False` : la connexion GitLab de l'application, celle du dépôt de l'espace (en
-    ressaisissant son propre secret, ticket 381fa462)."""
-    slug = env.connections["gitlab"]
-    if of_space:
-        async with env.app.state.pool.acquire() as conn:
-            connection_id = await conn.fetchval(
-                "SELECT id FROM connections WHERE slug = $1 AND space_id = $2",
-                slug,
-                uuid.UUID(env.space_id),
-            )
-        moved = await env.client.put(
-            f"/api/spaces/{env.space_id}/connections/forges/{connection_id}",
-            json={"label": "gitlab", "url": address, "secret": GL_PAT},
-        )
-    else:
-        async with env.app.state.pool.acquire() as conn:
-            connection_id = await conn.fetchval(
-                "SELECT id FROM connections WHERE slug = $1 AND space_id IS NULL", slug
-            )
-        moved = await env.client.put(
-            f"/api/connections/{connection_id}",
-            json={"label": "gitlab", "url": address, "secret_slug": "gl"},
-        )
-    assert moved.status_code == 200, moved.text
-
-
-async def test_jeton_de_flux_ne_suit_pas_la_connexion_dont_l_adresse_change(env: Env) -> None:
-    """Ticket e88b2f7b : le flux suit sa connexion ; si l'adresse de celle-ci change, le
-    jeton n'est jamais envoyé à la nouvelle adresse. Il est retiré, à ressaisir."""
-    sent: list[tuple[str, str | None]] = []
-    async with _feed_watch_left_by_admin(env, sent) as (ana, url):
-        await _move_connection(env, OTHER_GITLAB)
-        sent.clear()
-        checked = await ana.post(f"{url}/check")
-        assert checked.status_code == 200, checked.text
-        assert ("gitlab.autre.example", FEED_TOKEN) not in sent
-        assert checked.json()["error_code"] == "watch_feed_token_missing"
-        assert checked.json()["feed_secret_slug"] is None
-        # Ana ne peut pas choisir « glfeed » (non partagé) : pas de réenregistrement tel
-        # quel vers la nouvelle adresse.
-        settings = {"enabled": True, "interval_minutes": 120, "feed_secret_slug": "glfeed"}
-        refused = await ana.put(url, json=settings)
-        assert refused.json()["error_args"]["fields"] == ["watch_feed_secret_invalid"]
-        # La tâche de fond non plus.
-        sent.clear()
-        async with env.app.state.pool.acquire() as conn:
-            await conn.execute("UPDATE branch_watches SET next_check_at = NULL")
-        await env.app.state.branch_watcher.run_due(utcnow())
-        assert ("gitlab.autre.example", FEED_TOKEN) not in sent
-
-
-async def test_jeton_de_flux_reenregistre_sans_ressaisie_ne_suit_pas_l_adresse(
-    env: Env,
-) -> None:
-    """Réenregistrer le réglage (sans ressaisie) après le changement d'adresse, avant
-    toute vérification : le jeton en place n'est pas confié à la nouvelle adresse."""
-    sent: list[tuple[str, str | None]] = []
-    async with _feed_watch_left_by_admin(env, sent) as (ana, url):
-        await _move_connection(env, OTHER_GITLAB)
-        settings = {"enabled": True, "interval_minutes": 120, "feed_secret_slug": "glfeed"}
-        refused = await ana.put(url, json=settings)
-        assert (refused.status_code, refused.json()["error"]) == (400, "invalid_request")
-        assert refused.json()["error_args"]["fields"] == ["watch_feed_secret_invalid"]
-        sent.clear()
-        await ana.post(f"{url}/check")
-        assert ("gitlab.autre.example", FEED_TOKEN) not in sent
+    renewed = await _edit_gitlab_forge(env, url=OTHER_GITLAB, feed_secret=OTHER_FEED)
+    assert renewed["has_feed_token"] is True
+    sent.clear()
+    checked = await env.client.post(f"{url}/check")
+    assert checked.json()["status"] == "ok", checked.text
+    assert sent == [("gitlab.autre.example", OTHER_FEED)]
 
 
 async def test_jeton_de_flux_garde_si_l_adresse_ne_change_qu_a_la_barre_finale(
     env: Env,
 ) -> None:
     sent: list[tuple[str, str | None]] = []
-    async with _feed_watch_left_by_admin(env, sent) as (ana, url):
-        await _move_connection(env, "https://gitlab.example/")
-        sent.clear()
-        checked = await ana.post(f"{url}/check")
-        assert (checked.json()["status"], checked.json()["feed_secret_slug"]) == ("ok", "glfeed")
-        assert sent == [("gitlab.example", FEED_TOKEN)]
-        settings = {"enabled": True, "interval_minutes": 120, "feed_secret_slug": "glfeed"}
-        assert (await ana.put(url, json=settings)).status_code == 200
+    _tracked(env, sent)
+    await declare_source(env, "gitlab", "g/app", "app")
+    url = f"{env.sources}/app/watch"
+    await env.client.put(url, json={"enabled": True, "interval_minutes": 60})
+    kept = await _edit_gitlab_forge(env, url="https://gitlab.example/")
+    assert kept["has_feed_token"] is True
+    sent.clear()
+    checked = await env.client.post(f"{url}/check")
+    assert checked.json()["status"] == "ok", checked.text
+    assert sent == [("gitlab.example", FEED_TOKEN)]
 
 
-async def test_jeton_de_flux_d_un_espace_ne_suit_pas_l_adresse_de_sa_connexion(
-    env: Env,
-) -> None:
-    """Le flux d'un espace relit la connexion de l'espace à chaque vérification : même
-    règle que pour une source quand l'adresse de cette connexion change."""
+async def test_la_connexion_du_depot_ne_quitte_pas_l_hote_du_depot(env: Env) -> None:
+    """Le flux d'un espace lit avec la connexion de son dépôt, une connexion de l'espace
+    (ticket fd8c350e). Changer l'hôte de cette connexion est refusé, refus nommé et avant
+    tout appel : git remettrait son jeton à l'hôte du dépôt (ticket d1a2c1c4). Le jeton de
+    flux reste en place et le flux continue."""
     sent: list[tuple[str, str | None]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        sent.append((request.url.host, request.url.params.get("feed_token")))
-        if request.url.host == "gitlab.autre.example":
-            return env.forges._gitlab(request, request.url.path)
-        return env.forges.handler(request)
-
-    env.app.state.http_client_factory = lambda: httpx.AsyncClient(
-        transport=httpx.MockTransport(handler)
-    )
+    _tracked(env, sent)
     env.forges.repos[("gitlab", "g/espace")] = env.space_bare
+    gitlab_id = await _gitlab_forge_id(env)
     async with env.app.state.pool.acquire() as conn:
         await conn.execute(
-            "UPDATE git_spaces SET connection_id = "
-            "(SELECT id FROM connections WHERE slug = $1 AND space_id IS NULL), repo_url = $2 "
-            "WHERE id = $3",
-            env.connections["gitlab"],
+            "UPDATE git_spaces SET connection_id = $1, repo_url = $2 WHERE id = $3",
+            gitlab_id,
             "https://gitlab.example/g/espace.git",
             uuid.UUID(env.space_id),
         )
     url = f"/api/spaces/{env.space_id}/watch"
-    settings = {"enabled": True, "interval_minutes": 60, "feed_secret_slug": "glfeed"}
-    saved = await env.client.put(url, json=settings)
+    saved = await env.client.put(url, json={"enabled": True, "interval_minutes": 60})
     assert saved.status_code == 200, saved.text
+    assert saved.json()["connection_label"] == "gitlab"
     first = await env.client.post(f"{url}/check")
     assert first.json()["status"] == "ok", first.text
     assert ("gitlab.example", FEED_TOKEN) in sent
 
-    await _move_connection(env, OTHER_GITLAB, of_space=False)
     sent.clear()
+    refused = await env.client.put(
+        f"/api/spaces/{env.space_id}/connections/forges/{gitlab_id}",
+        json={"label": "gitlab", "url": OTHER_GITLAB, "secret": GL_PAT},
+    )
+    assert refused.status_code == 400
+    assert refused.json()["error_args"] == {
+        "fields": ["space_repo_outside_connection"],
+        "repo_url": "https://gitlab.example/g/espace.git",
+    }
+    assert sent == []
     checked = await env.client.post(f"{url}/check")
-    assert checked.status_code == 200, checked.text
-    assert ("gitlab.autre.example", FEED_TOKEN) not in sent
-    assert checked.json()["error_code"] == "watch_feed_token_missing"
-    assert checked.json()["feed_secret_slug"] is None
-
-
-async def test_migration_adresse_du_jeton_de_flux_reprend_celle_de_la_connexion(
-    env: Env,
-) -> None:
-    """La migration 0096 donne aux flux existants l'adresse actuelle de leur connexion
-    (source : par son slug ; espace : la connexion de l'espace). Rejouable."""
-    async with env.app.state.pool.acquire() as conn:
-        gitlab_id = await conn.fetchval(
-            "SELECT id FROM connections WHERE slug = $1 AND space_id IS NULL",
-            env.connections["gitlab"],
-        )
-        await conn.execute("UPDATE git_spaces SET connection_id = $1", gitlab_id)
-        for kind, slug in ((KIND_SPACE, ""), (KIND_SOURCE, "app")):
-            await conn.execute(
-                "INSERT INTO branch_watches (space_id, kind, source_slug, label, enabled, "
-                "interval_minutes, feed_secret_slug, connection_slug, repository, branch) "
-                "VALUES ($1, $2, $3, 'x', true, 240, 'glfeed', $4, 'g/app', 'main')",
-                uuid.UUID(env.space_id),
-                kind,
-                slug,
-                env.connections["gitlab"] if kind == KIND_SOURCE else "",
-            )
-        await conn.execute("UPDATE branch_watches SET feed_url = NULL")
-        await conn.execute(FEED_URL_MIGRATION)
-        await conn.execute(FEED_URL_MIGRATION)
-        rows = await conn.fetch("SELECT kind, feed_url FROM branch_watches ORDER BY kind")
-    assert [(r["kind"], r["feed_url"]) for r in rows] == [
-        (KIND_SOURCE, FORGE_URLS["gitlab"]),
-        (KIND_SPACE, FORGE_URLS["gitlab"]),
-    ]
+    assert checked.json()["status"] == "ok", checked.text
+    assert sent == [("gitlab.example", FEED_TOKEN)]

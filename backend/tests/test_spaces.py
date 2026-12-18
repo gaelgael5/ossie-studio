@@ -158,19 +158,31 @@ async def test_suppression_espace_ne_touche_pas_au_depot(
     assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 0
 
 
-async def test_supprimer_connexion_utilisee_refuse_avec_les_espaces(
+async def test_supprimer_la_connexion_copiee_ne_coupe_pas_l_espace(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
+    """Ticket fd8c350e : la création copie la connexion choisie dans l'espace. La connexion
+    d'origine se supprime librement ; celle de l'espace, qui sert son dépôt, ne se supprime
+    pas (refus nommé)."""
     connection_id = await _make_connection(admin_client)
     wire_git_probe(app, _ok_probe())
-    await admin_client.post(
+    created = await admin_client.post(
         "/api/spaces", json={"name": "modele", "connection_id": connection_id, "repo_url": REPO}
     )
-    response = await admin_client.delete(f"/api/connections/{connection_id}")
+    assert created.status_code == 201, created.text
+    space_id = created.json()["id"]
+    assert (await admin_client.delete(f"/api/connections/{connection_id}")).status_code == 204
+    listed = await admin_client.get(f"/api/spaces/{space_id}/connections")
+    (repo,) = listed.json()["forges"]
+    assert (repo["is_repo"], repo["slug"], repo["url"]) == (True, "github", "https://github.com")
+    response = await admin_client.delete(f"/api/spaces/{space_id}/connections/forges/{repo['id']}")
     assert response.status_code == 409
-    body = response.json()
-    assert body["error"] == "connection_in_use"
-    assert body["error_args"] == {"count": 1, "spaces": "modele"}
+    assert response.json() == {
+        "error": "connection_in_use",
+        "error_args": {"count": 1, "spaces": "modele"},
+    }
+    reprobed = await admin_client.post(f"/api/spaces/{space_id}/probe")
+    assert (reprobed.status_code, reprobed.json()["ok"]) == (200, True)
 
 
 async def test_champ_invalide_refuse(admin_client: AsyncClient) -> None:

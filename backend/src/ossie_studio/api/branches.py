@@ -11,7 +11,8 @@ from ossie_studio.api.common import (
     SpacesRead,
     SpacesVersion,
 )
-from ossie_studio.connections.service import db_get_connection, resolve_connection_token
+from ossie_studio.connections.service import resolve_connection_token
+from ossie_studio.connections.space_connections import db_space_repo_connection
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import (
     ConnDep,
@@ -97,7 +98,7 @@ async def space_credentials(
     space = await db_get_space(conn, space_id)
     if space is None:
         raise ApiError("space_not_found", status_code=404)
-    connection = await db_get_connection(conn, space.connection_id)
+    connection = await db_space_repo_connection(conn, space)
     if connection is None:
         raise ApiError("space_not_found", status_code=404)
     token = (await resolve_connection_token(conn, crypto, connection)).reveal()

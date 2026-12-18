@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ossie_studio.databases.registry import list_engine_specs
-from ossie_studio.forges.registry import list_form_specs
+from ossie_studio.forges.registry import feed_secret_category, list_form_specs
 
 
 def forge_kinds() -> list[dict[str, object]]:
@@ -23,6 +23,9 @@ def forge_kinds() -> list[dict[str, object]]:
             "default_url": spec.default_url,
             "url_required": spec.url_required,
             "secret_category": spec.forge,
+            # GitLab : la surveillance de branche lit avec un second secret, le jeton de
+            # flux, posé sur une connexion d'espace (ticket fd8c350e).
+            "needs_feed_token": feed_secret_category(spec.forge) is not None,
         }
         for spec in list_form_specs()
     ]

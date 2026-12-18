@@ -17,8 +17,8 @@ const WATCH: BranchWatch = {
   min_interval_minutes: 15,
   default_interval_minutes: 240,
   needs_feed_token: false,
-  feed_secret_slug: null,
-  feed_secrets: [],
+  feed_token_ready: false,
+  connection_label: 'github',
   repository: 'octo/app',
   branch: 'main',
   status: 'ok',
@@ -122,7 +122,7 @@ describe('WatchPanel', () => {
     ).toBeInTheDocument()
     const put = calls.find((c) => c.method === 'PUT')!
     expect(put.url).toBe('/api/spaces/s1/branches/b1/sources/app/watch')
-    expect(JSON.parse(put.body!)).toEqual({ enabled: true, interval_minutes: 10, feed_secret_slug: null })
+    expect(JSON.parse(put.body!)).toEqual({ enabled: true, interval_minutes: 10 })
   })
 
   it('intervalle « 7.5 » refusé par le contrôle de forme du serveur : message traduit qui nomme le champ (c8d91e9d)', async () => {
@@ -144,28 +144,51 @@ describe('WatchPanel', () => {
     expect(screen.queryByText(/Une erreur est survenue/)).not.toBeInTheDocument()
   })
 
-  it('GitLab : choisit un jeton de flux parmi les secrets, sans jamais en voir la valeur', async () => {
-    const gitlab = {
-      ...WATCH,
-      forge: 'gitlab',
-      enabled: false,
-      needs_feed_token: true,
-      feed_secrets: [{ slug: 'glfeed', label: 'Flux de Gael' }],
-      status: 'never_checked' as const,
-      remote_commit: null,
-      outdated: false,
-    }
-    const calls = stubFetch((method) => ({
-      body: method === 'PUT' ? { ...gitlab, enabled: true, feed_secret_slug: 'glfeed' } : gitlab,
-    }))
+  const GITLAB: BranchWatch = {
+    ...WATCH,
+    forge: 'gitlab',
+    enabled: false,
+    needs_feed_token: true,
+    feed_token_ready: true,
+    connection_label: 'Forge interne',
+    status: 'never_checked',
+    remote_commit: null,
+    outdated: false,
+  }
+
+  it('GitLab : le jeton de flux est celui de la connexion de l’espace, le flux n’en choisit aucun (fd8c350e)', async () => {
+    const calls = stubFetch((method) => ({ body: method === 'PUT' ? { ...GITLAB, enabled: true } : GITLAB }))
     const user = userEvent.setup()
     wrap(<WatchPanel target={SOURCE_TARGET} />)
-    await user.click(await screen.findByLabelText('Surveiller la branche'))
-    await user.selectOptions(screen.getByLabelText('Jeton de flux GitLab'), 'glfeed')
+    expect(await screen.findByText('Posé sur la connexion « Forge interne ».')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    await user.click(screen.getByLabelText('Surveiller la branche'))
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     expect(await screen.findByText('Surveillance enregistrée.')).toBeInTheDocument()
     const put = calls.find((c) => c.method === 'PUT')!
-    expect(JSON.parse(put.body!)).toEqual({ enabled: true, interval_minutes: 240, feed_secret_slug: 'glfeed' })
+    expect(JSON.parse(put.body!)).toEqual({ enabled: true, interval_minutes: 240 })
+  })
+
+  it('GitLab sans jeton de flux sur la connexion : le dit, et le refus du serveur est traduit (fd8c350e)', async () => {
+    stubFetch((method) =>
+      method === 'PUT'
+        ? { status: 400, body: { error: 'invalid_request', error_args: { fields: ['watch_feed_token_required'] } } }
+        : { body: { ...GITLAB, feed_token_ready: false } },
+    )
+    const user = userEvent.setup()
+    wrap(<WatchPanel target={SOURCE_TARGET} />)
+    expect(
+      await screen.findByText(
+        'La connexion « Forge interne » n’a pas de jeton de flux : la surveillance ne peut pas lire GitLab.',
+      ),
+    ).toBeInTheDocument()
+    await user.click(screen.getByLabelText('Surveiller la branche'))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(
+      await screen.findByText(
+        'La connexion de l’espace n’a pas de jeton de flux GitLab : un administrateur de l’espace doit le poser dans les connexions de l’espace.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('espace : « Vérifier maintenant » et « Mettre à jour depuis la forge », gestes volontaires', async () => {

@@ -31,3 +31,10 @@ def get_strategy(forge: str) -> ForgeStrategy:
 
 def is_known_forge(forge: str) -> bool:
     return forge in FORGES
+
+
+def feed_secret_category(forge: str) -> str | None:
+    """La catégorie du jeton de flux avec lequel la forge lit la tête d'une branche
+    (GitLab), None si elle lit avec le jeton de la connexion. Le jeton de flux est le second
+    secret d'une connexion d'espace (ticket fd8c350e)."""
+    return get_strategy(forge).watch_secret_category() if is_known_forge(forge) else None

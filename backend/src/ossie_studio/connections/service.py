@@ -89,12 +89,15 @@ async def db_create_connection(
     slug: str = "",
     owner_id: uuid.UUID | None = None,
     space_id: uuid.UUID | None = None,
+    connection_id: uuid.UUID | None = None,
 ) -> Connection:
     """Enregistre la connexion, qui désigne un secret existant par son slug (de
     la catégorie de la forge). La valeur du jeton n'est jamais touchée ici : elle
     vit dans la table des secrets. Doublon (forge, url, identité) → rien n'est
     écrit. La clé étrangère garantit que le secret existe. `space_id` : connexion
-    d'espace (`connections/space_connections.py`), sans propriétaire."""
+    d'espace (`connections/space_connections.py`), sans propriétaire. `connection_id` :
+    l'identifiant déjà promis à l'espace qui la cite comme connexion de dépôt (ticket
+    fd8c350e) ; tiré par la base sinon."""
     # Slug saisi : pris tel quel (déjà validé et vérifié libre par l'appelant ;
     # une course est rattrapée par l'index unique). Absent : déduit du libellé
     # et rendu libre par suffixe — compatibilité des appels sans slug.
@@ -102,9 +105,10 @@ async def db_create_connection(
         slug = await _free_connection_slug(conn, slugify(label, fallback="connexion"), space_id)
     try:
         row = await conn.fetchrow(
-            "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, "
+            "INSERT INTO connections (id, label, slug, forge, url, secret_slug, identity, "
             "last_status, last_checked_at, owner_id, space_id) "
-            "VALUES ($1, $2, $3, $4, $5, $6, 'valid', $7, $8, $9) RETURNING *",
+            "VALUES (COALESCE($10, gen_random_uuid()), $1, $2, $3, $4, $5, $6, 'valid', $7, "
+            "$8, $9) RETURNING *",
             label,
             slug,
             forge,
@@ -114,6 +118,7 @@ async def db_create_connection(
             datetime.now(UTC),
             owner_id,
             space_id,
+            connection_id,
         )
     except asyncpg.UniqueViolationError as exc:
         if exc.constraint_name in ("uq_connection_slug", "uq_space_connection_slug"):

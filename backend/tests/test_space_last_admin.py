@@ -25,6 +25,7 @@ from ossie_studio.spaces.user_rights import (
     db_revoke_space_right,
 )
 from tests.conftest import bootstrap_admin, create_plain_user, db_fetch, db_fetchval, login
+from tests.space_connection_helpers import insert_space
 
 PASSWORD = "motdepasse-solide"
 ADMIN = "spaces:admin"
@@ -58,12 +59,8 @@ async def _space(app: FastAPI, name: str) -> uuid.UUID:
                 "last_status) VALUES ('GH', 'gh', 'github', 'https://github.com', "
                 "'gh-dernier-admin', 'moi', 'valid') RETURNING id"
             )
-        value = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ($1, $2, $3, 'valid') RETURNING id",
-            name,
-            connection_id,
-            f"https://github.com/o/{name}",
+        value = await insert_space(
+            conn, name=name, like=connection_id, repo_url=f"https://github.com/o/{name}"
         )
     assert isinstance(value, uuid.UUID)
     return value

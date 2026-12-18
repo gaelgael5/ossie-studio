@@ -230,6 +230,9 @@ class Connection:
     # connexion personnelle ou de l'application. Elle ne sert que dans cet espace
     # (`connections/space_connections.py`).
     space_id: uuid.UUID | None = None
+    # Jeton de flux GitLab d'une connexion d'espace (ticket fd8c350e) : second secret de la
+    # connexion, posé par un administrateur de l'espace, lu par la surveillance des branches.
+    feed_secret_slug: str | None = None
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> Connection:
@@ -247,6 +250,7 @@ class Connection:
             created_at=row["created_at"],
             owner_id=row.get("owner_id"),
             space_id=row.get("space_id"),
+            feed_secret_slug=row.get("feed_secret_slug"),
         )
 
 

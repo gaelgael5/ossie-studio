@@ -34,7 +34,7 @@ from ossie_studio.api.cartographie_gabarits import object_linker
 from ossie_studio.api.common import CurrentUser, SpacesRead
 from ossie_studio.cartographie.gabarits import fiche_of_path
 from ossie_studio.cartographie.production import FicheFailed
-from ossie_studio.connections.service import db_get_connection
+from ossie_studio.connections.space_connections import db_space_repo_connection
 from ossie_studio.credentials.service import STATUS_VALID, resolve_personal_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
@@ -497,7 +497,7 @@ async def _publish_locked(
     draft, objects = await _objects_as_verified(conn, user.id, branch_id, verified)
     _d, _o, impacts = await draft_impacts(conn, crypto, workdir, space_id, branch_id)
     space, read_username, read_token = await space_credentials(conn, crypto, space_id)
-    connection = await db_get_connection(conn, space.connection_id)
+    connection = await db_space_repo_connection(conn, space)
     token = await resolve_personal_token(conn, crypto, user.id, space.connection_id)
     if connection is None or token is None:
         raise ApiError("publish_not_ready", status_code=409, reasons=["credential_not_valid"])

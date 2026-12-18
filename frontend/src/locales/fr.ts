@@ -725,6 +725,12 @@ export const fr = {
     addSpace: 'Créer un espace',
     spaceNameLabel: "Nom de l'espace",
     connectionSelectLabel: 'Connexion',
+    spaceAccessLabel: 'Accès au dépôt',
+    spaceAccessCopy: 'Une de mes connexions',
+    spaceAccessToken: 'Saisir un jeton',
+    spaceAccessHint:
+      'La connexion du dépôt appartient à l’espace, pas à vous : Ossie copie votre connexion (elle reste à vous, inchangée) ou range le jeton saisi dans l’espace. Les administrateurs de l’espace la gèrent ensuite.',
+    spaceAccessForge: 'Forge',
     repoUrlLabel: 'URL du dépôt',
     repoPickLabel: 'Dépôt',
     repoLoading: 'Chargement des dépôts de la connexion…',
@@ -1321,11 +1327,11 @@ export const fr = {
     watchEnabled: 'Surveiller la branche',
     watchInterval: 'Intervalle de vérification (minutes)',
     watchIntervalHint: 'Au moins {{minimum}} minutes ; {{default}} par défaut (4 heures).',
-    watchFeedSecret: 'Jeton de flux GitLab',
-    watchFeedSecretHint:
-      'GitLab : la vérification lit le flux Atom des commits de la branche avec un secret de catégorie « Jeton de flux GitLab ».',
-    watchFeedSecretNone: '— choisir un jeton de flux —',
-    watchFeedSecretEmpty: 'Aucun secret « Jeton de flux GitLab » : créez-en un dans les secrets.',
+    watchFeedToken: 'Jeton de flux GitLab',
+    watchFeedTokenReady: 'Posé sur la connexion « {{connection}} ».',
+    watchFeedTokenMissing: 'La connexion « {{connection}} » n’a pas de jeton de flux : la surveillance ne peut pas lire GitLab.',
+    watchFeedTokenHint:
+      'GitLab : la vérification lit le flux Atom des commits de la branche avec le jeton de flux de la connexion de l’espace. Un administrateur de l’espace le pose dans les connexions de l’espace.',
     watchSave: 'Enregistrer',
     watchSaving: 'Enregistrement…',
     watchSaved: 'Surveillance enregistrée.',
@@ -1364,7 +1370,7 @@ export const fr = {
       forge_branch_not_found: 'branche introuvable (supprimée ou renommée)',
       connection_url_unreachable: 'forge injoignable',
       connection_azure_org_not_found: 'organisation Azure DevOps introuvable',
-      watch_feed_token_missing: 'aucun jeton de flux GitLab choisi',
+      watch_feed_token_missing: 'la connexion de l’espace n’a pas de jeton de flux GitLab',
       watch_connection_missing: 'connexion de forge introuvable',
       watch_connection_not_in_space: 'la source ne cite pas une connexion de son espace',
       watch_target_missing: 'dépôt ou branche non renseigné',
@@ -2649,6 +2655,17 @@ export const fr = {
     spaceConnectionSecretKeep:
       'Laisser vide pour garder le secret actuel. Il faut le saisir de nouveau si l’adresse change.',
     spaceConnectionVerifying: 'Vérification…',
+    // Connexion du dépôt de l'espace et jeton de flux GitLab (ticket fd8c350e)
+    spaceConnectionRepoBadge: 'Dépôt de l’espace',
+    spaceConnectionRepoNote:
+      'Cette connexion sert le dépôt de l’espace : elle ne se supprime pas, et son adresse reste celle de la forge du dépôt.',
+    spaceConnectionFeedTokenSet: 'Jeton de flux GitLab posé',
+    spaceConnectionFeedTokenNone: 'Sans jeton de flux GitLab : la surveillance de branche ne peut pas lire cette forge',
+    spaceConnectionFeedToken: 'Jeton de flux GitLab (facultatif)',
+    spaceConnectionFeedTokenHint:
+      'Pour la surveillance des branches : GitLab lit le flux Atom des commits avec ce jeton, dans cet espace seulement. Changer d’hôte sans le ressaisir le retire.',
+    spaceConnectionFeedTokenKeep: 'Laisser vide pour garder le jeton de flux actuel.',
+    spaceConnectionFeedTokenRemove: 'Retirer le jeton de flux',
     spaceRightsTitle: 'Administrateurs de l’espace',
     spaceRightsIntro:
       'Droits accordés par personne sur cet espace : l’administrer (accorder ou retirer ces droits) et le supprimer, avec les brouillons de tout le monde. Supprimer exige aussi de voir l’espace. Le créateur de l’espace les reçoit à la création ; l’administrateur général les a sur tous les espaces.',
@@ -2833,15 +2850,19 @@ export const fr = {
       forge_unreachable: 'forge injoignable',
       git_failed: 'erreur git',
     },
-
-      // Surveillance des branches (ticket ccb505f1)
+    fields: {
+      // Surveillance des branches (tickets ccb505f1 et fd8c350e)
       watch_interval_invalid: 'L’intervalle de vérification est trop long (une semaine au plus).',
-      watch_feed_secret_required: 'Choisissez un jeton de flux GitLab pour surveiller une branche GitLab.',
-      watch_feed_secret_invalid: 'Le jeton de flux choisi est introuvable ou n’est pas de la catégorie « Jeton de flux GitLab ».',
+      watch_feed_token_required:
+        'La connexion de l’espace n’a pas de jeton de flux GitLab : un administrateur de l’espace doit le poser dans les connexions de l’espace.',
       watch_not_configured: 'La surveillance n’est pas encore réglée : enregistrez-la d’abord.',
       watch_no_base_branch: 'L’espace n’a pas de branche de base à surveiller.',
       not_git_source: 'La surveillance ne concerne que les sources Git.',
-    fields: {
+      // Connexion du dépôt de l'espace (ticket fd8c350e)
+      space_access_twice: 'Choisissez une de vos connexions OU saisissez un jeton, pas les deux.',
+      space_repo_outside_connection:
+        'Cette connexion sert le dépôt de l’espace ({{repo_url}}) : son adresse doit rester celle de la forge du dépôt.',
+      feed_secret_not_for_forge: 'Seule une connexion GitLab a un jeton de flux.',
       companion_message_empty: 'Le message est vide.',
       companion_message_too_long: 'Le message dépasse la limite de 20 000 caractères.',
       companion_attachments_too_large: 'Les fichiers joints dépassent la taille maximale de {{max_kb}} Ko (réglable dans Réglages › Paramètres).',

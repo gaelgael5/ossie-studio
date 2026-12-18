@@ -17,6 +17,7 @@ from tests.conftest import (
     wire_fake_idp,
 )
 from tests.fake_forge import GITHUB_LOGIN, GOOD_TOKEN, fake_github_app
+from tests.space_connection_helpers import insert_space
 
 URL = "https://github.com"
 
@@ -554,11 +555,11 @@ async def _by_team(app: FastAPI, email: str, caps: list[str]) -> AsyncIterator[A
             user_id,
             team,
         )
-        space = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "SELECT $1, id, $2, 'valid' FROM connections LIMIT 1 RETURNING id",
-            f"finance-{uuid.uuid4().hex[:6]}",
-            f"{URL}/o/{uuid.uuid4().hex[:8]}",
+        space = await insert_space(
+            conn,
+            name=f"finance-{uuid.uuid4().hex[:6]}",
+            like=await conn.fetchval("SELECT id FROM connections LIMIT 1"),
+            repo_url=f"{URL}/o/{uuid.uuid4().hex[:8]}",
         )
         await conn.execute(
             "INSERT INTO space_team_profiles (space_id, team_id, profile_id) VALUES ($1, $2, $3)",

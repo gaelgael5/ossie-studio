@@ -51,6 +51,22 @@ const FORGE = {
   last_error_code: null,
   last_checked_at: null,
   used_by_sources: 2,
+  is_repo: false,
+  needs_feed_token: true,
+  has_feed_token: true,
+}
+// La connexion du dépôt de l'espace (ticket fd8c350e).
+const REPO = {
+  ...FORGE,
+  id: 'r1',
+  label: 'Dépôt',
+  slug: 'depot',
+  forge: 'github',
+  url: 'https://github.com',
+  used_by_sources: 0,
+  is_repo: true,
+  needs_feed_token: false,
+  has_feed_token: false,
 }
 const DATABASE = {
   id: 'd1',
@@ -109,6 +125,7 @@ describe('SpaceConnectionsSection', () => {
     const row = (await screen.findByText('forge-a')).closest('tr')
     expect(row).toHaveTextContent('https://forge-a.example.org')
     expect(row).toHaveTextContent('Utilisée par : 2 source(s)')
+    expect(row).toHaveTextContent('Jeton de flux GitLab posé')
     expect(screen.getByText('192.0.2.10')).toBeInTheDocument()
     expect(screen.getByText(i18n.t('spaceConnectionsIntroUse'))).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Modifier|Supprimer|Ajouter/ })).toBeNull()
@@ -207,5 +224,108 @@ describe('SpaceConnectionsSection', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       i18n.t('errors.connection_used_by_sources', { count: 1, sources: 'Livres' }),
     )
+  })
+
+  it('la connexion du dépôt de l’espace : badge, modifiable, jamais supprimable (fd8c350e)', async () => {
+    const calls = mockApi({
+      'GET /api/spaces/s1/me': me(['spaces:admin']),
+      [`GET ${BASE}`]: { status: 200, body: { can_manage: true, forges: [REPO, FORGE], databases: [] } },
+      [`GET ${BASE}/kinds`]: {
+        status: 200,
+        body: { ...KINDS, forges: [...KINDS.forges, { ...KINDS.forges[0], forge: 'github' }] },
+      },
+      [`PUT ${BASE}/forges/r1`]: {
+        status: 400,
+        body: {
+          error: 'invalid_request',
+          error_args: { fields: ['space_repo_outside_connection'], repo_url: 'https://github.com/acme/livres' },
+        },
+      },
+    })
+    const user = userEvent.setup()
+    renderSection()
+    const row = (await screen.findByText('depot')).closest('tr')!
+    expect(within(row).getByText('Dépôt de l’espace')).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'Supprimer la connexion Dépôt' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Supprimer la connexion Forge A' })).toBeInTheDocument()
+
+    await user.click(within(row).getByRole('button', { name: 'Modifier la connexion Dépôt' }))
+    const dialog = screen.getByRole('dialog', { name: 'Modifier la connexion Dépôt' })
+    expect(within(dialog).getByText(i18n.t('spaceConnectionRepoNote'))).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText('Jeton de flux GitLab (facultatif)')).toBeNull()
+    const url = within(dialog).getByLabelText('URL de la forge ou de l’organisation')
+    await user.clear(url)
+    await user.type(url, 'https://forge-b.example.org')
+    await user.type(within(dialog).getByLabelText("Jeton d'accès personnel"), 'jeton-b')
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Cette connexion sert le dépôt de l’espace (https://github.com/acme/livres) : son adresse doit rester celle de la forge du dépôt.',
+    )
+    const put = calls.find((c) => c.method === 'PUT')
+    expect(JSON.parse(put?.body ?? '{}')).toEqual({
+      label: 'Dépôt',
+      url: 'https://forge-b.example.org',
+      secret: 'jeton-b',
+    })
+  })
+
+  it('GitLab : l’administrateur pose, garde ou retire le jeton de flux, jamais relu (fd8c350e)', async () => {
+    const calls = mockApi({
+      'GET /api/spaces/s1/me': me(['spaces:admin']),
+      [`GET ${BASE}`]: listed(true),
+      [`GET ${BASE}/kinds`]: { status: 200, body: KINDS },
+      [`PUT ${BASE}/forges/f1`]: { status: 200, body: FORGE },
+    })
+    const user = userEvent.setup()
+    renderSection()
+    await user.click(await screen.findByRole('button', { name: 'Modifier la connexion Forge A' }))
+    let dialog = screen.getByRole('dialog', { name: 'Modifier la connexion Forge A' })
+    const feed = within(dialog).getByLabelText('Jeton de flux GitLab (facultatif)')
+    expect(feed).toHaveAttribute('type', 'password')
+    expect(feed).toHaveValue('')
+    expect(within(dialog).getByText(i18n.t('spaceConnectionFeedTokenKeep'))).toBeInTheDocument()
+    await user.type(feed, 'glft-nouveau')
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const puts = () => calls.filter((c) => c.method === 'PUT').map((c) => JSON.parse(c.body ?? '{}'))
+    expect(puts()[0]).toEqual({
+      label: 'Forge A',
+      url: 'https://forge-a.example.org',
+      secret: '',
+      feed_secret: 'glft-nouveau',
+      remove_feed_secret: false,
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Modifier la connexion Forge A' }))
+    dialog = screen.getByRole('dialog', { name: 'Modifier la connexion Forge A' })
+    await user.click(within(dialog).getByLabelText('Retirer le jeton de flux'))
+    expect(within(dialog).getByLabelText('Jeton de flux GitLab (facultatif)')).toBeDisabled()
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(puts()).toHaveLength(2))
+    expect(puts()[1]).toMatchObject({ feed_secret: '', remove_feed_secret: true })
+  })
+
+  it('GitLab : le jeton de flux se saisit dès la création de la forge (fd8c350e)', async () => {
+    const calls = mockApi({
+      'GET /api/spaces/s1/me': me(['spaces:admin']),
+      [`GET ${BASE}`]: { status: 200, body: { can_manage: true, forges: [], databases: [] } },
+      [`GET ${BASE}/kinds`]: {
+        status: 200,
+        body: { ...KINDS, forges: [{ ...KINDS.forges[0], needs_feed_token: true }] },
+      },
+      [`POST ${BASE}/forges`]: { status: 201, body: FORGE },
+    })
+    const user = userEvent.setup()
+    renderSection()
+    await user.click(await screen.findByRole('button', { name: 'Ajouter une forge GitLab' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouvelle connexion GitLab' })
+    await user.type(within(dialog).getByLabelText('Libellé'), 'Forge A')
+    await user.type(within(dialog).getByLabelText("Jeton d'accès personnel"), 'jeton-a')
+    await user.type(within(dialog).getByLabelText('Jeton de flux GitLab (facultatif)'), 'glft-a')
+    expect(within(dialog).queryByLabelText('Retirer le jeton de flux')).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    const post = calls.find((c) => c.method === 'POST')
+    expect(JSON.parse(post?.body ?? '{}')).toMatchObject({ forge: 'gitlab', secret: 'jeton-a', feed_secret: 'glft-a' })
   })
 })
