@@ -2632,6 +2632,24 @@ export const en = {
     spaceTeamAttach: 'Attach',
     spaceTeamDetach: 'Remove',
     // Administering a space and the right to delete it, per person (ticket 19a24032).
+    spaceConnectionsTitle: 'Space connections',
+    spaceConnectionsIntroManage:
+      'The forges and databases that sources of this space can cite. They only serve in this space. Their secret is entered here and is never shown again.',
+    spaceConnectionsIntroUse:
+      'The forges and databases you can cite in sources of this space. Only its administrators change them.',
+    spaceConnectionsForges: 'Forges',
+    spaceConnectionsDatabases: 'Databases',
+    spaceConnectionsNoForge: 'No forge in this space.',
+    spaceConnectionsNoDatabase: 'No database in this space.',
+    spaceConnectionsAddForge: 'Add a {{forge}} forge',
+    spaceConnectionsAddDatabase: 'Add a {{engine}} database',
+    spaceConnectionEdit: 'Edit',
+    spaceConnectionTestNamed: 'Test the connection {{label}}',
+    spaceConnectionDeleteNamed: 'Delete the connection {{label}}',
+    spaceConnectionDeleteConfirm: 'Delete “{{label}}”? Its secret is deleted with it.',
+    spaceConnectionSecretKeep:
+      'Leave empty to keep the current secret. It must be entered again if the address changes.',
+    spaceConnectionVerifying: 'Checking…',
     spaceRightsTitle: 'Administrators of the space',
     spaceRightsIntro:
       'Rights granted per person on this space: administering it (granting or removing these rights) and deleting it, along with everyone’s drafts. Deleting also requires seeing the space. The creator of the space receives them on creation; the global administrator holds them on every space.',
@@ -2920,6 +2938,12 @@ export const en = {
       slug_required: 'The slug is required.',
       slug_invalid: 'The slug must contain lowercase letters, digits, hyphens and underscores.',
       connection_slug_invalid: 'The slug may only contain lowercase letters, digits and single hyphens.',
+      engine_invalid: 'This database engine does not exist.',
+      secret_required: 'The secret is required.',
+      secret_required_new_address: 'The address changes: enter the secret again.',
+      sf_user_mode_not_in_space:
+        'A Salesforce user connection carries one person’s access: it stays a personal connection, not a space connection.',
+      key_file_required: 'Choose a private key file or enter a password.',
       branch_slug_invalid: 'The slug may only contain lowercase letters, digits and single hyphens.',
       base_ref_required: 'Pick an existing branch or enter the name of a new one.',
       branch_name_invalid: 'Invalid branch name (no space, “..”, ~ ^ : ? * [ \\).',
@@ -7169,6 +7193,8 @@ export const en = {
       carto_process: 'BPMN process',
       space: 'Space',
       space_right: 'Right on a space',
+      space_connection: 'Forge connection of a space',
+      space_db_connection: 'Database connection of a space',
       space_team: 'Team attached to a space',
       contract_public_link: 'Contract public link',
       diagram_snapshot: 'Diagram snapshot',

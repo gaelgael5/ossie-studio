@@ -4,13 +4,13 @@ import uuid
 from collections.abc import Callable
 from typing import Annotated
 
-import asyncpg
 import httpx
 import structlog
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.common import ConnectionsRead, ConnectionsReadForSources, ConnectionsWrite
+from ossie_studio.api.connection_kinds import forge_kinds
 from ossie_studio.audit.service import (
     CREATED,
     DELETED,
@@ -19,6 +19,7 @@ from ossie_studio.audit.service import (
     audited_secret_removal,
 )
 from ossie_studio.connections import ownership
+from ossie_studio.connections.check import check_saved_connection
 from ossie_studio.connections.forms import validate_connection
 from ossie_studio.connections.service import (
     ConnectionDuplicateError,
@@ -29,7 +30,6 @@ from ossie_studio.connections.service import (
     db_get_connection,
     db_list_connections,
     db_update_connection,
-    db_update_connection_status,
     resolve_connection_token,
 )
 from ossie_studio.connections.usage import FORGES, db_citing_counts, refuse_if_cited
@@ -37,7 +37,7 @@ from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import ForgeError
-from ossie_studio.forges.registry import get_strategy, list_form_specs
+from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import Connection, User
 from ossie_studio.secretstore.access import (
     SecretActor,
@@ -152,19 +152,8 @@ async def list_connections(conn: ConnDep, user: ConnectionsReadForSources) -> di
 
 @router.get("/forges")
 async def list_forges(_: ConnectionsRead) -> dict[str, object]:
-    # Menu « Ajouter une forge » : une entrée par stratégie enregistrée. Les
-    # textes (nom, précision, portées) sont rendus par l'interface, par forge.
-    return {
-        "forges": [
-            {
-                "forge": spec.forge,
-                "default_url": spec.default_url,
-                "url_required": spec.url_required,
-                "secret_category": spec.forge,
-            }
-            for spec in list_form_specs()
-        ]
-    }
+    # Menu « Ajouter une forge » : une entrée par stratégie enregistrée.
+    return {"forges": forge_kinds()}
 
 
 @router.get("/{connection_id}/repositories")
@@ -364,30 +353,7 @@ async def test_connection(
     connection_id: uuid.UUID,
 ) -> dict[str, object]:
     connection, _who = await _visible(conn, user, connection_id, manage=True)
-    token = (await resolve_connection_token(conn, crypto, connection)).reveal()
-    strategy = get_strategy(connection.forge)
-    async with http_client_factory() as client:
-        try:
-            identity = await strategy.verify(client, connection.url, token)
-        except ForgeError as exc:
-            await db_update_connection_status(
-                conn, connection_id, status="error", identity=None, error_code=exc.code
-            )
-            updated = await db_get_connection(conn, connection_id)
-            assert updated is not None
-            return _payload(updated)
-    try:
-        await db_update_connection_status(
-            conn, connection_id, status="valid", identity=identity.username, error_code=None
-        )
-    except asyncpg.UniqueViolationError:
-        # Ticket 4d787096 : le jeton désigne désormais le compte d'une autre connexion du
-        # même propriétaire (unicité de la migration 0092). On le dit, comme
-        # `test_db_connection`, sans réécrire l'identité. Hors transaction : la connexion
-        # PostgreSQL reste utilisable pour ce second UPDATE.
-        await db_update_connection_status(
-            conn, connection_id, status="error", identity=None, error_code="connection_duplicate"
-        )
+    await check_saved_connection(conn, crypto, http_client_factory, connection)
     updated = await db_get_connection(conn, connection_id)
     assert updated is not None
     return _payload(updated)

@@ -102,6 +102,9 @@ class Secret:
     # (`secretstore/targets.py`). Jamais posées (NULL, avant le calcul du démarrage) :
     # aucune.
     allowed_targets: tuple[str, ...] = ()
+    # Secret d'une connexion d'espace (ticket bafcd5de) : l'espace de sa connexion. Il
+    # n'est qu'à elle : jamais choisi, absent du coffre, supprimé avec elle.
+    space_id: uuid.UUID | None = None
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> Secret:
@@ -116,6 +119,7 @@ class Secret:
             owner_id=row["owner_id"],
             shared=row["shared"],
             allowed_targets=tuple(row["allowed_targets"] or ()),
+            space_id=row.get("space_id"),
         )
 
 
@@ -222,6 +226,10 @@ class Connection:
     # Propriétaire (connexions par personne, 08/12/2026) ; None : l'application.
     owner_id: uuid.UUID | None = None
     shared: bool = False
+    # Connexion d'espace (ticket bafcd5de) : l'espace à qui elle appartient ; None pour une
+    # connexion personnelle ou de l'application. Elle ne sert que dans cet espace
+    # (`connections/space_connections.py`).
+    space_id: uuid.UUID | None = None
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> Connection:
@@ -239,6 +247,7 @@ class Connection:
             created_at=row["created_at"],
             owner_id=row.get("owner_id"),
             shared=bool(row.get("shared") or False),
+            space_id=row.get("space_id"),
         )
 
 
@@ -263,6 +272,8 @@ class DbConnection:
     # Propriétaire (connexions par personne, 08/12/2026) ; None : l'application.
     owner_id: uuid.UUID | None = None
     shared: bool = False
+    # Connexion d'espace (ticket bafcd5de), comme `Connection.space_id`.
+    space_id: uuid.UUID | None = None
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> DbConnection:
@@ -283,6 +294,7 @@ class DbConnection:
             token_secret_slug=row.get("token_secret_slug"),
             owner_id=row.get("owner_id"),
             shared=bool(row.get("shared") or False),
+            space_id=row.get("space_id"),
         )
 
 

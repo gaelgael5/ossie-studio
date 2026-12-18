@@ -26,6 +26,7 @@ from ossie_studio.branch_watch.store import (
 )
 from ossie_studio.connections import ownership
 from ossie_studio.connections.service import db_get_connection, resolve_connection_token
+from ossie_studio.connections.space_connections import db_count_space_connections
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import (
     ConnDep,
@@ -297,10 +298,13 @@ async def delete_space(
     async with audited(conn, user, DELETED, "space", space_id) as entry:
         # Relu dans la transaction : un espace supprimé entre-temps rend 404 sans ligne.
         space = await db_get_space(conn, space_id)
+        # Ses connexions et leurs secrets partent avec lui (migration 0141, ticket
+        # bafcd5de) : le journal en garde le nombre.
+        connections = await db_count_space_connections(conn, space_id)
         if space is None or not await db_delete_space(conn, space_id):
             raise ApiError("space_not_found", status_code=404)
         entry.target(space.id, space.name)
-        entry.detail = _audit_detail(space)
+        entry.detail = {**_audit_detail(space), "connections": connections}
     # Une fois la suppression validée seulement (ticket d26bd25a) : ses copies locales
     # quittent les volumes (clones et vues, code descendu des sources). Un retrait qui
     # échoue est journalisé sans faire échouer la suppression ; aucun lien n'est suivi.

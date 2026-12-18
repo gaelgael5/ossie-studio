@@ -285,10 +285,11 @@ async def db_record_collect(
     await conn.execute(
         "UPDATE branch_watches SET known_commit = $3, remote_commit = $3, behind_by = 0, "
         "feed_secret_slug = CASE WHEN rtrim(feed_url, '/') = "
-        "(SELECT rtrim(url, '/') FROM connections WHERE slug = $4) "
+        "(SELECT rtrim(url, '/') FROM connections WHERE slug = $4 AND space_id IS NULL) "
         "THEN feed_secret_slug END, "
         "feed_url = CASE WHEN rtrim(feed_url, '/') = "
-        "(SELECT rtrim(url, '/') FROM connections WHERE slug = $4) THEN feed_url END, "
+        "(SELECT rtrim(url, '/') FROM connections WHERE slug = $4 AND space_id IS NULL) "
+        "THEN feed_url END, "
         "connection_slug = $4, repository = $5, branch = $6, updated_at = now() "
         "WHERE space_id = $1 AND kind = 'source' AND source_slug = $2",
         space_id,

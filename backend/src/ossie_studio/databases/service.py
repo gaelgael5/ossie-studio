@@ -20,31 +20,50 @@ class DbConnectionSlugTakenError(Exception):
     """Le slug saisi désigne déjà une autre connexion de base."""
 
 
+# Comme `connections/service.py` : ces lectures ne voient pas les connexions d'espace
+# (ticket bafcd5de), qui ne se lisent que dans leur espace
+# (`connections/space_connections.py`).
+
+
 async def db_list_db_connections(conn: asyncpg.Connection) -> list[DbConnection]:
-    rows = await conn.fetch("SELECT * FROM db_connections ORDER BY label")
+    rows = await conn.fetch("SELECT * FROM db_connections WHERE space_id IS NULL ORDER BY label")
     return [DbConnection.from_row(row) for row in rows]
 
 
 async def db_get_db_connection(
     conn: asyncpg.Connection, connection_id: uuid.UUID
 ) -> DbConnection | None:
-    row = await conn.fetchrow("SELECT * FROM db_connections WHERE id = $1", connection_id)
+    row = await conn.fetchrow(
+        "SELECT * FROM db_connections WHERE id = $1 AND space_id IS NULL", connection_id
+    )
     return DbConnection.from_row(row) if row is not None else None
 
 
 async def db_get_db_connection_by_slug(conn: asyncpg.Connection, slug: str) -> DbConnection | None:
-    row = await conn.fetchrow("SELECT * FROM db_connections WHERE slug = $1", slug)
+    row = await conn.fetchrow(
+        "SELECT * FROM db_connections WHERE slug = $1 AND space_id IS NULL", slug
+    )
     return DbConnection.from_row(row) if row is not None else None
 
 
 async def db_db_connection_slug_exists(conn: asyncpg.Connection, slug: str) -> bool:
-    return bool(await conn.fetchval("SELECT 1 FROM db_connections WHERE slug = $1", slug))
+    return bool(
+        await conn.fetchval(
+            "SELECT 1 FROM db_connections WHERE slug = $1 AND space_id IS NULL", slug
+        )
+    )
 
 
-async def _free_db_slug(conn: asyncpg.Connection, base: str) -> str:
+async def _free_db_slug(
+    conn: asyncpg.Connection, base: str, space_id: uuid.UUID | None = None
+) -> str:
     slug = base
     counter = 2
-    while await conn.fetchval("SELECT 1 FROM db_connections WHERE slug = $1", slug):
+    while await conn.fetchval(
+        "SELECT 1 FROM db_connections WHERE slug = $1 AND space_id IS NOT DISTINCT FROM $2",
+        slug,
+        space_id,
+    ):
         slug = f"{base}-{counter}"
         counter += 1
     return slug
@@ -62,18 +81,20 @@ async def db_create_db_connection(
     server_version: str,
     slug: str = "",
     owner_id: uuid.UUID | None = None,
+    space_id: uuid.UUID | None = None,
 ) -> DbConnection:
     """Enregistre la connexion, qui désigne un secret existant par son slug. La
-    clé étrangère garantit que le secret existe. Doublon → rien n'est écrit."""
+    clé étrangère garantit que le secret existe. Doublon → rien n'est écrit.
+    `space_id` : connexion d'espace (`connections/space_connections.py`)."""
     # Slug saisi : pris tel quel (validé et vérifié libre par l'appelant). Absent :
     # déduit du libellé et rendu libre par suffixe.
     if not slug:
-        slug = await _free_db_slug(conn, slugify(label, fallback="base"))
+        slug = await _free_db_slug(conn, slugify(label, fallback="base"), space_id)
     try:
         row = await conn.fetchrow(
             "INSERT INTO db_connections (label, slug, engine, target, params, secret_slug, "
-            "identity, server_version, last_status, last_checked_at, owner_id) "
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'valid', $9, $10) RETURNING *",
+            "identity, server_version, last_status, last_checked_at, owner_id, space_id) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'valid', $9, $10, $11) RETURNING *",
             label,
             slug,
             engine,
@@ -84,9 +105,10 @@ async def db_create_db_connection(
             server_version,
             datetime.now(UTC),
             owner_id,
+            space_id,
         )
     except asyncpg.UniqueViolationError as exc:
-        if exc.constraint_name == "uq_db_connection_slug":
+        if exc.constraint_name in ("uq_db_connection_slug", "uq_space_db_connection_slug"):
             raise DbConnectionSlugTakenError from exc
         raise DbConnectionDuplicateError from exc
     log.info("db_connection_created", engine=engine, identity=identity)

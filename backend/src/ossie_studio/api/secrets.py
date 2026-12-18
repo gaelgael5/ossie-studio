@@ -19,8 +19,6 @@ ligne du journal d'audit, sans la valeur.
 from __future__ import annotations
 
 import asyncio
-import base64
-import binascii
 import uuid
 from typing import Annotated, Literal
 
@@ -89,18 +87,12 @@ def _opened_key_value(body: SecretCreate) -> str:
     passe ou jeton d'accès programmatique Snowflake) est stockée telle quelle, et
     le moteur choisit la méthode d'authentification d'après la forme du secret."""
     from ossie_studio.databases.base import DbEngineError
-    from ossie_studio.databases.keys import open_private_key
+    from ossie_studio.databases.keys import keyfile_secret_value
 
-    if not body.key_file:
-        if not body.value:
-            raise ApiError("invalid_request", status_code=400, fields=["key_file_required"])
-        return body.value
+    if not body.key_file and not body.value:
+        raise ApiError("invalid_request", status_code=400, fields=["key_file_required"])
     try:
-        pem = base64.b64decode(body.key_file, validate=True)
-    except (binascii.Error, ValueError):
-        raise ApiError("db_key_rejected", status_code=400) from None
-    try:
-        return open_private_key(pem, body.passphrase)
+        return keyfile_secret_value(body.value, body.key_file, body.passphrase)
     except DbEngineError:
         raise ApiError("db_key_rejected", status_code=400) from None
 

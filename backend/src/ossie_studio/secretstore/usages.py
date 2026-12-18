@@ -125,7 +125,8 @@ async def db_delete_secret_if_unused(
             return "in_use"
         try:
             result: str = await conn.execute(
-                "DELETE FROM secrets WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $2",
+                "DELETE FROM secrets WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $2 "
+                "AND space_id IS NULL",
                 slug,
                 owner_id,
             )

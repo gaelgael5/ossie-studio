@@ -4,12 +4,12 @@ import asyncio
 import uuid
 from typing import Annotated
 
-import asyncpg
 import structlog
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.common import ConnectionsRead, ConnectionsReadForSources, ConnectionsWrite
+from ossie_studio.api.connection_kinds import engine_kinds
 from ossie_studio.audit.service import (
     CREATED,
     DELETED,
@@ -20,20 +20,15 @@ from ossie_studio.audit.service import (
 from ossie_studio.connections import ownership
 from ossie_studio.connections.usage import DATABASES, db_citing_counts, refuse_if_cited
 from ossie_studio.crypto import CryptoService
-from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError, DbIdentity, DbTable
+from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError
 from ossie_studio.databases.registry import (
     get_engine,
     is_known_engine,
-    list_engine_specs,
     secret_target,
 )
 from ossie_studio.databases.salesforce import ENGINE as SALESFORCE
-from ossie_studio.databases.salesforce_service import (
-    db_delete_token_secret,
-    db_record_identity,
-    list_connection_objects,
-    verify_connection,
-)
+from ossie_studio.databases.salesforce_service import db_delete_token_secret
+from ossie_studio.databases.saved import check_saved_db_connection, saved_structure
 from ossie_studio.databases.service import (
     DbConnectionDuplicateError,
     DbConnectionSlugTakenError,
@@ -42,7 +37,6 @@ from ossie_studio.databases.service import (
     db_delete_db_connection,
     db_get_db_connection,
     db_list_db_connections,
-    db_update_db_connection_status,
 )
 from ossie_studio.deps import ConnDep, get_crypto
 from ossie_studio.errors import ApiError
@@ -56,11 +50,6 @@ from ossie_studio.secretstore.access import (
 from ossie_studio.secretstore.service import db_get_secret, resolve_secret_value
 from ossie_studio.secretstore.usages import db_count_secret_usages
 from ossie_studio.slugs import is_valid_slug
-
-
-def _str_params(params: dict[str, object]) -> dict[str, str]:
-    return {k: str(v) for k, v in params.items()}
-
 
 log = structlog.get_logger(__name__)
 
@@ -168,29 +157,8 @@ async def list_db_connections(conn: ConnDep, user: ConnectionsReadForSources) ->
 
 @router.get("/engines")
 async def list_engines(_: ConnectionsRead) -> dict[str, object]:
-    # Menu « Ajouter une base » : une entrée par moteur enregistré, avec la
-    # description de son formulaire (les textes sont rendus par l'interface).
-    return {
-        "engines": [
-            {
-                "engine": spec.engine,
-                "secret_category": spec.secret_category,
-                "secret_kind": spec.secret_kind,
-                "target_field": spec.target_field,
-                "fields": [
-                    {
-                        "name": f.name,
-                        "kind": f.kind,
-                        "default": f.default,
-                        "required": f.required,
-                        "options": list(f.options),
-                    }
-                    for f in spec.fields
-                ],
-            }
-            for spec in list_engine_specs()
-        ]
-    }
+    # Menu « Ajouter une base » : une entrée par moteur enregistré.
+    return {"engines": engine_kinds()}
 
 
 @router.post("", status_code=201)
@@ -268,42 +236,6 @@ async def create_db_connection(
     return _payload(created)
 
 
-async def _verify_saved(conn: ConnDep, crypto: CryptoService, c: DbConnection) -> DbIdentity:
-    """Vérifie une connexion enregistrée. Une connexion Salesforce a ses propres secrets
-    (jeton de rafraîchissement, remplacé à l'usage) : elle passe par son service, et ce
-    que la vérification apprend (org, version d'API) est inscrit dans la connexion."""
-    if c.engine == SALESFORCE:
-        found = await verify_connection(conn, crypto, c)
-        await db_record_identity(conn, c, found)
-        return found.as_db_identity()
-    # Les paramètres enregistrés peuvent avoir changé depuis le choix du secret : la
-    # cible est relue à chaque envoi (faille H4).
-    secret_value = (
-        await resolve_secret_value(
-            conn, crypto, c.secret_slug, target=secret_target(c.engine, c.params)
-        )
-    ).reveal()
-    return await get_engine(c.engine).verify(_str_params(c.params), secret_value)
-
-
-async def _saved_structure(
-    conn: ConnDep, crypto: CryptoService, c: DbConnection, database: str
-) -> list[DbTable]:
-    """Les objets visibles d'une connexion enregistrée (structure seulement). Pour
-    Salesforce, les « schémas » sont les familles d'objets."""
-    if c.engine == SALESFORCE:
-        return await list_connection_objects(conn, crypto, c)
-    params = _str_params(c.params)
-    if database:
-        params["database"] = database
-    secret_value = (
-        await resolve_secret_value(
-            conn, crypto, c.secret_slug, target=secret_target(c.engine, params)
-        )
-    ).reveal()
-    return await get_engine(c.engine).list_structure(params, secret_value)
-
-
 # Schémas système : jamais proposés au choix d'une source (ils ne portent pas
 # de modèle métier, et la collecte les écarte déjà).
 _SYSTEM_SCHEMAS = {"information_schema", "pg_catalog", "pg_toast", "sys", "guest", "db_owner"}
@@ -323,7 +255,7 @@ async def list_db_schemas(
     connection, _who = await _visible(conn, user, connection_id)
     try:
         tables = await asyncio.wait_for(
-            _saved_structure(conn, crypto, connection, database.strip()),
+            saved_structure(conn, crypto, connection, database.strip()),
             timeout=VERIFY_TIMEOUT_SECONDS * 3,
         )
     except DbEngineError as exc:
@@ -342,39 +274,7 @@ async def test_db_connection(
     conn: ConnDep, crypto: CryptoDep, user: ConnectionsWrite, connection_id: uuid.UUID
 ) -> dict[str, object]:
     connection, _who = await _visible(conn, user, connection_id, manage=True)
-    try:
-        identity = await asyncio.wait_for(
-            _verify_saved(conn, crypto, connection), timeout=VERIFY_TIMEOUT_SECONDS + 2
-        )
-    except (DbEngineError, TimeoutError) as exc:
-        code = exc.code if isinstance(exc, DbEngineError) else "db_host_unreachable"
-        await db_update_db_connection_status(
-            conn, connection_id, status="error", identity=None, server_version=None, error_code=code
-        )
-        updated = await db_get_db_connection(conn, connection_id)
-        assert updated is not None
-        return _payload(updated)
-    try:
-        await db_update_db_connection_status(
-            conn,
-            connection_id,
-            status="valid",
-            identity=identity.username,
-            server_version=identity.server_version,
-            error_code=None,
-        )
-    except asyncpg.UniqueViolationError:
-        # Le compte derrière la connexion a changé chez le serveur (Salesforce :
-        # l'utilisateur d'exécution du compte technique) et c'est désormais celui d'une
-        # autre connexion : on le dit, sans réécrire l'identité.
-        await db_update_db_connection_status(
-            conn,
-            connection_id,
-            status="error",
-            identity=None,
-            server_version=None,
-            error_code="db_connection_duplicate",
-        )
+    await check_saved_db_connection(conn, crypto, connection)
     updated = await db_get_db_connection(conn, connection_id)
     assert updated is not None
     return _payload(updated)

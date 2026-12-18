@@ -75,28 +75,38 @@ class CitingSource:
         return f"{self.space} / {self.source} ({', '.join(self.branches)})"
 
 
-async def db_citing_counts(conn: asyncpg.Connection, table: str) -> dict[str, int]:
+async def db_citing_counts(
+    conn: asyncpg.Connection, table: str, space_id: uuid.UUID | None = None
+) -> dict[str, int]:
     """Slug de connexion → nombre de sources publiées qui la citent, pour toutes les
-    connexions de `table` d'un coup (la liste de la page)."""
+    connexions de `table` d'un coup (la liste de la page). `space_id` : les sources de
+    cet espace seulement (une connexion d'espace ne sert que dans le sien, ticket
+    bafcd5de)."""
     assert table in (FORGES, DATABASES)
     rows = await conn.fetch(
         f"SELECT connection, count(*) AS sources FROM "  # noqa: S608 — requête fixe
-        f"(SELECT DISTINCT space_id, source, connection FROM ({_PUBLISHED}) m) d "
+        f"(SELECT DISTINCT space_id, source, connection FROM ({_PUBLISHED}) m "
+        "WHERE $2::uuid IS NULL OR space_id = $2) d "
         "GROUP BY connection",
         table == FORGES,
+        space_id,
     )
     return {row["connection"]: int(row["sources"]) for row in rows}
 
 
-async def db_citing_sources(conn: asyncpg.Connection, table: str, slug: str) -> list[CitingSource]:
-    """Les sources publiées qui citent la connexion `slug` de `table`, par espace."""
+async def db_citing_sources(
+    conn: asyncpg.Connection, table: str, slug: str, space_id: uuid.UUID | None = None
+) -> list[CitingSource]:
+    """Les sources publiées qui citent la connexion `slug` de `table`, par espace ; celles
+    de l'espace `space_id` seulement, s'il est donné."""
     assert table in (FORGES, DATABASES)
     rows = await conn.fetch(
         f"SELECT space_id, space, source, array_agg(branch ORDER BY branch) AS branches "  # noqa: S608
-        f"FROM ({_PUBLISHED}) m WHERE connection = $2 "
+        f"FROM ({_PUBLISHED}) m WHERE connection = $2 AND ($3::uuid IS NULL OR space_id = $3) "
         "GROUP BY space_id, space, source ORDER BY space, source, space_id",
         table == FORGES,
         slug,
+        space_id,
     )
     return [
         CitingSource(row["space_id"], row["space"], row["source"], tuple(row["branches"]))
@@ -104,7 +114,14 @@ async def db_citing_sources(conn: asyncpg.Connection, table: str, slug: str) -> 
     ]
 
 
-async def refuse_if_cited(conn: asyncpg.Connection, user: User, table: str, slug: str) -> None:
+async def refuse_if_cited(
+    conn: asyncpg.Connection,
+    user: User,
+    table: str,
+    slug: str,
+    *,
+    space_id: uuid.UUID | None = None,
+) -> None:
     """Refuse (409 `connection_used_by_sources`) la suppression d'une connexion que des
     sources publiées citent : elles ne se collecteraient plus, sans que personne soit
     prévenu — et son slug, redevenu libre, les ferait pointer sans bruit vers la
@@ -112,8 +129,11 @@ async def refuse_if_cited(conn: asyncpg.Connection, user: User, table: str, slug
 
     Le refus nomme les premières sources, sauf celles des espaces où `user` ne lit pas
     les sources : le propriétaire d'une connexion n'a pas forcément accès aux espaces
-    qui la citent, il n'en reçoit alors que le nombre."""
-    citing = await db_citing_sources(conn, table, slug)
+    qui la citent, il n'en reçoit alors que le nombre.
+
+    `space_id` : une connexion d'espace (ticket bafcd5de) ; seules les sources de son
+    espace comptent, puisqu'elle ne sert que là."""
+    citing = await db_citing_sources(conn, table, slug, space_id)
     if not citing:
         return
     everywhere = _READ_SOURCES in await load_capabilities(conn, user)

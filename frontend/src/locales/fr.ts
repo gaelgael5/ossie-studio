@@ -2637,6 +2637,24 @@ export const fr = {
     spaceTeamAttach: 'Rattacher',
     spaceTeamDetach: 'Retirer',
     // Administration d'un espace et droit de le supprimer, par personne (ticket 19a24032).
+    spaceConnectionsTitle: 'Connexions de l’espace',
+    spaceConnectionsIntroManage:
+      'Les forges et les bases que les sources de cet espace peuvent citer. Elles ne servent que dans cet espace. Leur secret se saisit ici et ne se relit jamais.',
+    spaceConnectionsIntroUse:
+      'Les forges et les bases que vous pouvez citer dans les sources de cet espace. Seuls ses administrateurs les modifient.',
+    spaceConnectionsForges: 'Forges',
+    spaceConnectionsDatabases: 'Bases de données',
+    spaceConnectionsNoForge: 'Aucune forge dans cet espace.',
+    spaceConnectionsNoDatabase: 'Aucune base dans cet espace.',
+    spaceConnectionsAddForge: 'Ajouter une forge {{forge}}',
+    spaceConnectionsAddDatabase: 'Ajouter une base {{engine}}',
+    spaceConnectionEdit: 'Modifier',
+    spaceConnectionTestNamed: 'Tester la connexion {{label}}',
+    spaceConnectionDeleteNamed: 'Supprimer la connexion {{label}}',
+    spaceConnectionDeleteConfirm: 'Supprimer « {{label}} » ? Son secret est supprimé avec elle.',
+    spaceConnectionSecretKeep:
+      'Laisser vide pour garder le secret actuel. Il faut le saisir de nouveau si l’adresse change.',
+    spaceConnectionVerifying: 'Vérification…',
     spaceRightsTitle: 'Administrateurs de l’espace',
     spaceRightsIntro:
       'Droits accordés par personne sur cet espace : l’administrer (accorder ou retirer ces droits) et le supprimer, avec les brouillons de tout le monde. Supprimer exige aussi de voir l’espace. Le créateur de l’espace les reçoit à la création ; l’administrateur général les a sur tous les espaces.',
@@ -2925,6 +2943,12 @@ export const fr = {
       slug_required: 'Le slug est obligatoire.',
       slug_invalid: 'Le slug doit contenir minuscules, chiffres, tirets et tirets bas.',
       connection_slug_invalid: 'Le slug ne contient que des minuscules, des chiffres et des tirets simples.',
+      engine_invalid: 'Ce moteur de base n’existe pas.',
+      secret_required: 'Le secret est obligatoire.',
+      secret_required_new_address: 'L’adresse change : saisissez de nouveau le secret.',
+      sf_user_mode_not_in_space:
+        'La connexion utilisateur Salesforce porte l’accès d’une personne : elle reste une connexion personnelle, pas une connexion d’espace.',
+      key_file_required: 'Choisissez un fichier de clé privée ou saisissez un mot de passe.',
       branch_slug_invalid: 'Le slug ne contient que des minuscules, des chiffres et des tirets simples.',
       base_ref_required: 'Choisissez une branche existante ou saisissez le nom d’une nouvelle branche.',
       branch_name_invalid: 'Nom de branche invalide (pas d’espace, ni « .. », ni ~ ^ : ? * [ \\).',
@@ -7183,6 +7207,8 @@ export const fr = {
       carto_process: 'Processus BPMN',
       space: 'Espace',
       space_right: 'Droit sur un espace',
+      space_connection: 'Connexion de forge d’un espace',
+      space_db_connection: 'Connexion de base d’un espace',
       space_team: 'Équipe rattachée à un espace',
       contract_public_link: 'Lien public de contrat',
       diagram_snapshot: 'Cliché de diagramme',

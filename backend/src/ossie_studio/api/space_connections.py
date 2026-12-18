@@ -1,0 +1,592 @@
+"""Connexions d'un espace (epic 20eafba0, ticket bafcd5de) : forges, bases et orgs
+Salesforce qui appartiennent à l'espace du chemin (règles : `connections/space_connections.py`).
+
+- `spaces:admin` sur l'espace (l'administrateur global le tient partout) : créer, modifier,
+  changer le secret, supprimer. La capacité globale `connections:write` n'est pas exigée
+  (décision de Gael, 18/12/2026) ;
+- `sources:declare` sur l'espace (profil, ou équipe rattachée à l'espace) : voir et tester ;
+- une connexion d'un autre espace répond comme une connexion inconnue ;
+- le secret se saisit en valeur, jamais ne se relit. Changer l'adresse où il part exige
+  de le saisir de nouveau : sinon, un administrateur de l'espace enverrait vers une
+  adresse de son choix le jeton qu'un autre avait confié pour une forge précise ;
+- chaque création, modification (avec ou sans nouveau secret) et suppression est inscrite
+  au journal d'audit.
+
+Salesforce : le compte technique seulement. La connexion utilisateur porte l'identité
+d'une personne (son propre accès à l'org) : elle reste une connexion personnelle.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from collections.abc import Callable
+from typing import Annotated
+
+import asyncpg
+import httpx
+import structlog
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict
+
+from ossie_studio.api.common import SpacesAdmin, require_any_capability
+from ossie_studio.api.connection_kinds import engine_kinds, forge_kinds
+from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
+from ossie_studio.connections.check import check_saved_connection
+from ossie_studio.connections.forms import validate_connection
+from ossie_studio.connections.service import (
+    ConnectionDuplicateError,
+    ConnectionSlugTakenError,
+    db_create_connection,
+    resolve_connection_token,
+)
+from ossie_studio.connections.space_connections import (
+    DATABASES,
+    FORGES,
+    db_create_space_secret,
+    db_delete_space_connection,
+    db_get_space_connection,
+    db_get_space_db_connection,
+    db_list_space_connections,
+    db_list_space_db_connections,
+    db_replace_space_secret,
+    db_space_slug_exists,
+    db_update_space_connection,
+    db_update_space_db_connection,
+)
+from ossie_studio.connections.usage import db_citing_counts, refuse_if_cited
+from ossie_studio.crypto import CryptoService, SecretValue
+from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError, DbIdentity
+from ossie_studio.databases.keys import keyfile_secret_value
+from ossie_studio.databases.registry import get_engine, is_known_engine, secret_target
+from ossie_studio.databases.salesforce import ENGINE as SALESFORCE
+from ossie_studio.databases.salesforce import MODE_USER
+from ossie_studio.databases.saved import check_saved_db_connection
+from ossie_studio.databases.service import (
+    DbConnectionDuplicateError,
+    DbConnectionSlugTakenError,
+    db_create_db_connection,
+)
+from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
+from ossie_studio.errors import ApiError
+from ossie_studio.forges.base import ForgeError, ForgeIdentity
+from ossie_studio.forges.registry import get_strategy
+from ossie_studio.models import Connection, DbConnection, User
+from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.secretstore.categories import SECRET_CATEGORY_INPUTS
+from ossie_studio.secretstore.service import resolve_secret_value
+from ossie_studio.secretstore.targets import http_target
+from ossie_studio.slugs import is_valid_slug
+from ossie_studio.spaces.service import db_get_space, db_spaces_using_connection, visible_among
+
+log = structlog.get_logger(__name__)
+
+router = APIRouter(prefix="/api/spaces/{space_id}/connections")
+
+CryptoDep = Annotated[CryptoService, Depends(get_crypto)]
+HttpFactoryDep = Annotated[Callable[[], httpx.AsyncClient], Depends(get_http_client_factory)]
+# Voir et tester : qui déclare des sources dans l'espace, ou l'administre. Évalué dans le
+# contexte de l'espace du chemin (profil de base, équipes rattachées, droits par personne).
+SpaceConnectionsUse = Annotated[
+    User, Depends(require_any_capability("sources:declare", "spaces:admin"))
+]
+
+AUDIT_FORGE = "space_connection"
+AUDIT_DATABASE = "space_db_connection"
+SPACE_ADMIN = "spaces:admin"
+# Salesforce : paramètres qu'une connexion peut recevoir de l'écran ; le reste vient de la
+# vérification (comme pour une connexion personnelle, `api/db_connections.py`).
+_SALESFORCE_PARAMS = ("domain", "client_id", "mode")
+_SALESFORCE_DETAILS = ("mode", "org_id", "org_name", "api_version")
+# Ce que le formulaire d'un espace ne propose pas (le serveur le refuse de toute façon).
+_WITHHELD_OPTIONS = {(SALESFORCE, "mode"): frozenset({MODE_USER})}
+
+
+class ForgeCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = ""
+    slug: str = ""
+    forge: str = ""
+    url: str = ""
+    secret: str = ""
+
+
+class ForgeUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = ""
+    url: str = ""
+    # Vide : le secret en place est gardé (seulement si l'adresse ne change pas d'hôte).
+    secret: str = ""
+
+
+class DatabaseCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = ""
+    slug: str = ""
+    engine: str = ""
+    params: dict[str, str] = {}
+    secret: str = ""
+    # Moteurs à secret « keyfile » (Snowflake) : un fichier de clé privée (base64) et sa
+    # phrase de passe facultative, ouverts ici ; c'est la clé ouverte qui est stockée, la
+    # phrase de passe ne l'est pas. Sans fichier, `secret` est stocké tel quel.
+    key_file: str = ""
+    passphrase: str = ""
+
+
+class DatabaseUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = ""
+    params: dict[str, str] = {}
+    secret: str = ""
+    key_file: str = ""
+    passphrase: str = ""
+
+
+# --- Ce que l'écran reçoit : jamais rien du secret ---------------------------------------
+
+
+def _forge_payload(c: Connection, citing: dict[str, int]) -> dict[str, object]:
+    return {
+        "id": str(c.id),
+        "label": c.label,
+        "slug": c.slug,
+        "forge": c.forge,
+        "url": c.url,
+        "identity": c.identity,
+        "last_status": c.last_status,
+        "last_error_code": c.last_error_code,
+        "last_checked_at": c.last_checked_at.isoformat() if c.last_checked_at else None,
+        "used_by_sources": citing.get(c.slug, 0),
+    }
+
+
+def _db_payload(c: DbConnection, citing: dict[str, int], manage: bool) -> dict[str, object]:
+    details = (
+        {key: str(c.params.get(key) or "") for key in _SALESFORCE_DETAILS}
+        if c.engine == SALESFORCE
+        else {}
+    )
+    return {
+        "id": str(c.id),
+        "label": c.label,
+        "slug": c.slug,
+        "engine": c.engine,
+        "target": c.target,
+        "identity": c.identity,
+        "server_version": c.server_version,
+        "last_status": c.last_status,
+        "last_error_code": c.last_error_code,
+        "last_checked_at": c.last_checked_at.isoformat() if c.last_checked_at else None,
+        "details": details,
+        # Les paramètres en clair (hôte, port, base, compte) : pour le formulaire de
+        # modification, à qui gère la connexion seulement.
+        "params": {k: str(v) for k, v in c.params.items()} if manage else {},
+        "used_by_sources": citing.get(c.slug, 0),
+    }
+
+
+async def _can_manage(conn: ConnDep, user: User, space_id: uuid.UUID) -> bool:
+    return SPACE_ADMIN in await load_capabilities(conn, user, space_id)
+
+
+async def _forge(conn: ConnDep, space_id: uuid.UUID, connection_id: uuid.UUID) -> Connection:
+    found = await db_get_space_connection(conn, space_id, connection_id)
+    if found is None:
+        raise ApiError("connection_not_found", status_code=404)
+    return found
+
+
+async def _database(conn: ConnDep, space_id: uuid.UUID, connection_id: uuid.UUID) -> DbConnection:
+    found = await db_get_space_db_connection(conn, space_id, connection_id)
+    if found is None:
+        raise ApiError("db_connection_not_found", status_code=404)
+    return found
+
+
+async def _audit_space(conn: ConnDep, space_id: uuid.UUID) -> dict[str, object]:
+    """L'espace, figé dans la ligne d'audit : lisible après sa suppression."""
+    space = await db_get_space(conn, space_id)
+    return {"space_id": str(space_id), "space": space.name if space else ""}
+
+
+def _slug_or_refusal(slug: str, fields: list[str]) -> str:
+    slug = slug.strip()
+    if slug and not is_valid_slug(slug):
+        fields.append("connection_slug_invalid")
+    return slug
+
+
+# --- Liste ------------------------------------------------------------------------------
+
+
+@router.get("")
+async def list_space_connections(
+    conn: ConnDep, user: SpaceConnectionsUse, space_id: uuid.UUID
+) -> dict[str, object]:
+    manage = await _can_manage(conn, user, space_id)
+    forges = await db_citing_counts(conn, FORGES, space_id)
+    databases = await db_citing_counts(conn, DATABASES, space_id)
+    return {
+        "can_manage": manage,
+        "forges": [
+            _forge_payload(c, forges) for c in await db_list_space_connections(conn, space_id)
+        ],
+        "databases": [
+            _db_payload(c, databases, manage)
+            for c in await db_list_space_db_connections(conn, space_id)
+        ],
+    }
+
+
+@router.get("/kinds")
+async def list_space_connection_kinds(_: SpacesAdmin, space_id: uuid.UUID) -> dict[str, object]:
+    """Les forges et les moteurs proposés à la création, pour qui gère les connexions de
+    l'espace (sans exiger la capacité globale `connections:read`)."""
+    return {"forges": forge_kinds(), "engines": engine_kinds(_WITHHELD_OPTIONS)}
+
+
+# --- Forges -----------------------------------------------------------------------------
+
+
+async def _verify_forge(
+    factory: Callable[[], httpx.AsyncClient], forge: str, url: str, token: str
+) -> ForgeIdentity:
+    """L'identité que la forge rend pour ce jeton, à cette adresse seule ; refus nommé."""
+    async with factory() as client:
+        try:
+            return await get_strategy(forge).verify(client, url, token)
+        except ForgeError as exc:
+            raise ApiError(exc.code, status_code=400) from None
+
+
+@router.post("/forges", status_code=201)
+async def create_space_forge(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: SpacesAdmin,
+    http_client_factory: HttpFactoryDep,
+    space_id: uuid.UUID,
+    body: ForgeCreate,
+) -> dict[str, object]:
+    fields = validate_connection(body.label, body.forge, body.url, body.secret.strip())
+    slug = _slug_or_refusal(body.slug, fields)
+    if fields:
+        raise ApiError("invalid_request", status_code=400, fields=fields)
+    # Slug pris dans l'espace : refusé avant d'interroger la forge.
+    if slug and await db_space_slug_exists(conn, FORGES, space_id, slug):
+        raise ApiError("connection_slug_taken", status_code=409, slug=slug)
+    url = body.url.strip().rstrip("/")
+    token = body.secret.strip()
+    # Vérification AVANT enregistrement : rien n'est écrit si la forge refuse.
+    identity = await _verify_forge(http_client_factory, body.forge, url, token)
+    detail = {**await _audit_space(conn, space_id), "forge": body.forge, "url": url}
+    try:
+        async with audited(conn, user, CREATED, AUDIT_FORGE, detail=detail) as entry:
+            secret_slug = await db_create_space_secret(
+                conn,
+                space_id,
+                category=body.forge,
+                label=body.label.strip(),
+                value_encrypted=crypto.encrypt(SecretValue(token)),
+            )
+            created = await db_create_connection(
+                conn,
+                label=body.label.strip(),
+                forge=body.forge,
+                url=url,
+                secret_slug=secret_slug,
+                identity=identity,
+                slug=slug,
+                space_id=space_id,
+            )
+            entry.target(created.id, created.label)
+    except ConnectionSlugTakenError:
+        raise ApiError("connection_slug_taken", status_code=409, slug=slug) from None
+    except ConnectionDuplicateError:
+        raise ApiError("connection_duplicate", status_code=409) from None
+    return _forge_payload(created, {})
+
+
+@router.put("/forges/{connection_id}")
+async def update_space_forge(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: SpacesAdmin,
+    http_client_factory: HttpFactoryDep,
+    space_id: uuid.UUID,
+    connection_id: uuid.UUID,
+    body: ForgeUpdate,
+) -> dict[str, object]:
+    current = await _forge(conn, space_id, connection_id)
+    new_secret = body.secret.strip()
+    # Le jeton n'est exigé que si l'adresse change d'hôte (plus bas).
+    fields = validate_connection(body.label, current.forge, body.url, None)
+    url = body.url.strip().rstrip("/")
+    if not fields and not new_secret and http_target(url) != http_target(current.url):
+        fields.append("secret_required_new_address")
+    if fields:
+        raise ApiError("invalid_request", status_code=400, fields=fields)
+    token = new_secret or (await resolve_connection_token(conn, crypto, current)).reveal()
+    # Vérification AVANT d'écrire : refusée, la connexion reste telle qu'elle était.
+    identity = await _verify_forge(http_client_factory, current.forge, url, token)
+    detail = {**await _audit_space(conn, space_id), "url": url, "access_renewed": bool(new_secret)}
+    try:
+        async with audited(
+            conn, user, UPDATED, AUDIT_FORGE, current.id, body.label.strip(), detail
+        ):
+            if new_secret:
+                await db_replace_space_secret(
+                    conn, space_id, current.secret_slug, crypto.encrypt(SecretValue(new_secret))
+                )
+            updated = await db_update_space_connection(
+                conn,
+                space_id,
+                current.id,
+                label=body.label.strip(),
+                url=url,
+                identity=identity.username,
+            )
+            if updated is None:
+                raise ApiError("connection_not_found", status_code=404)
+    except asyncpg.UniqueViolationError:
+        raise ApiError("connection_duplicate", status_code=409) from None
+    citing = await db_citing_counts(conn, FORGES, space_id)
+    return _forge_payload(updated, citing)
+
+
+@router.post("/forges/{connection_id}/test")
+async def test_space_forge(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: SpaceConnectionsUse,
+    http_client_factory: HttpFactoryDep,
+    space_id: uuid.UUID,
+    connection_id: uuid.UUID,
+) -> dict[str, object]:
+    """Le test n'appelle que l'adresse enregistrée de la connexion, avec son secret."""
+    current = await _forge(conn, space_id, connection_id)
+    await check_saved_connection(conn, crypto, http_client_factory, current)
+    citing = await db_citing_counts(conn, FORGES, space_id)
+    return _forge_payload(await _forge(conn, space_id, connection_id), citing)
+
+
+@router.delete("/forges/{connection_id}", status_code=204)
+async def delete_space_forge(
+    conn: ConnDep, user: SpacesAdmin, space_id: uuid.UUID, connection_id: uuid.UUID
+) -> None:
+    current = await _forge(conn, space_id, connection_id)
+    # Une connexion qui sert le dépôt d'un espace ne se supprime pas (la clé étrangère le
+    # refuserait aussi) ; ni une connexion citée par une source publiée de l'espace.
+    spaces = await db_spaces_using_connection(conn, current.id)
+    if spaces:
+        visible = await visible_among(conn, user, spaces)
+        raise ApiError(
+            "connection_in_use",
+            status_code=409,
+            count=len(spaces),
+            spaces=", ".join(space.name for space in visible),
+        )
+    await refuse_if_cited(conn, user, FORGES, current.slug, space_id=space_id)
+    detail = {**await _audit_space(conn, space_id), "forge": current.forge, "url": current.url}
+    async with audited(
+        conn, user, DELETED, AUDIT_FORGE, current.id, current.label, detail
+    ) as entry:
+        entry.skip = not await db_delete_space_connection(conn, FORGES, space_id, current.id)
+    if entry.skip:
+        raise ApiError("connection_not_found", status_code=404)
+
+
+# --- Bases et orgs Salesforce ----------------------------------------------------------
+
+
+def _engine_params(engine: str, raw: dict[str, str]) -> dict[str, object]:
+    params: dict[str, object] = dict(raw)
+    if engine == SALESFORCE:
+        params = {key: value for key, value in params.items() if key in _SALESFORCE_PARAMS}
+        if params.get("mode") == MODE_USER:
+            # La connexion utilisateur porte l'accès d'une personne à son org : pas une
+            # connexion d'espace (voir le module).
+            raise ApiError("invalid_request", status_code=400, fields=["sf_user_mode_not_in_space"])
+    return params
+
+
+def _entered_secret(engine: str, body: DatabaseCreate | DatabaseUpdate) -> str:
+    """Le secret saisi, prêt à stocker ; vide : rien de saisi."""
+    # Comme le coffre (`api/secrets.py`) : la catégorie dit comment le secret se saisit.
+    if SECRET_CATEGORY_INPUTS.get(get_engine(engine).form_spec().secret_category) != "keyfile":
+        return body.secret.strip()
+    try:
+        return keyfile_secret_value(body.secret.strip(), body.key_file, body.passphrase)
+    except DbEngineError as exc:
+        raise ApiError(exc.code, status_code=400) from None
+
+
+async def _verify_database(engine: str, params: dict[str, object], secret: str) -> DbIdentity:
+    """Vérifie, dans un délai, la base que visent ces paramètres ; refus nommé."""
+    try:
+        return await asyncio.wait_for(
+            get_engine(engine).verify({k: str(v) for k, v in params.items()}, secret),
+            timeout=VERIFY_TIMEOUT_SECONDS + 2,
+        )
+    except DbEngineError as exc:
+        raise ApiError(exc.code, status_code=400) from None
+    except TimeoutError:
+        raise ApiError("db_host_unreachable", status_code=400) from None
+
+
+@router.post("/databases", status_code=201)
+async def create_space_database(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: SpacesAdmin,
+    space_id: uuid.UUID,
+    body: DatabaseCreate,
+) -> dict[str, object]:
+    fields: list[str] = []
+    if not body.label.strip():
+        fields.append("label_required")
+    if not is_known_engine(body.engine):
+        fields.append("engine_invalid")
+    if not body.secret.strip() and not body.key_file:
+        fields.append("secret_required")
+    slug = _slug_or_refusal(body.slug, fields)
+    if fields:
+        raise ApiError("invalid_request", status_code=400, fields=fields)
+    if slug and await db_space_slug_exists(conn, DATABASES, space_id, slug):
+        raise ApiError("db_connection_slug_taken", status_code=409, slug=slug)
+    engine = get_engine(body.engine)
+    spec = engine.form_spec()
+    params = _engine_params(body.engine, body.params)
+    secret = _entered_secret(body.engine, body)
+    identity = await _verify_database(body.engine, params, secret)
+    # Ce que la vérification a appris et que le moteur veut garder (Salesforce : org,
+    # version d'API, adresse normalisée).
+    params.update(identity.details)
+    target = str(params.get(spec.target_field, ""))
+    detail = {**await _audit_space(conn, space_id), "engine": body.engine, "target": target}
+    try:
+        async with audited(conn, user, CREATED, AUDIT_DATABASE, detail=detail) as entry:
+            secret_slug = await db_create_space_secret(
+                conn,
+                space_id,
+                category=spec.secret_category,
+                label=body.label.strip(),
+                value_encrypted=crypto.encrypt(SecretValue(secret)),
+            )
+            created = await db_create_db_connection(
+                conn,
+                label=body.label.strip(),
+                engine=body.engine,
+                target=target,
+                params=params,
+                secret_slug=secret_slug,
+                identity=identity.username,
+                server_version=identity.server_version,
+                slug=slug,
+                space_id=space_id,
+            )
+            entry.target(created.id, created.label)
+    except DbConnectionSlugTakenError:
+        raise ApiError("db_connection_slug_taken", status_code=409, slug=slug) from None
+    except DbConnectionDuplicateError:
+        raise ApiError("db_connection_duplicate", status_code=409) from None
+    return _db_payload(created, {}, manage=True)
+
+
+@router.put("/databases/{connection_id}")
+async def update_space_database(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: SpacesAdmin,
+    space_id: uuid.UUID,
+    connection_id: uuid.UUID,
+    body: DatabaseUpdate,
+) -> dict[str, object]:
+    current = await _database(conn, space_id, connection_id)
+    if not body.label.strip():
+        raise ApiError("invalid_request", status_code=400, fields=["label_required"])
+    params = _engine_params(current.engine, body.params)
+    new_secret = _entered_secret(current.engine, body)
+    moved = secret_target(current.engine, params) != secret_target(current.engine, current.params)
+    if moved and not new_secret:
+        raise ApiError("invalid_request", status_code=400, fields=["secret_required_new_address"])
+    secret = (
+        new_secret
+        or (
+            await resolve_secret_value(
+                conn,
+                crypto,
+                current.secret_slug,
+                target=secret_target(current.engine, current.params),
+            )
+        ).reveal()
+    )
+    identity = await _verify_database(current.engine, params, secret)
+    params.update(identity.details)
+    spec = get_engine(current.engine).form_spec()
+    target = str(params.get(spec.target_field, ""))
+    detail = {
+        **await _audit_space(conn, space_id),
+        "engine": current.engine,
+        "target": target,
+        "access_renewed": bool(new_secret),
+    }
+    try:
+        async with audited(
+            conn, user, UPDATED, AUDIT_DATABASE, current.id, body.label.strip(), detail
+        ):
+            if new_secret:
+                await db_replace_space_secret(
+                    conn, space_id, current.secret_slug, crypto.encrypt(SecretValue(new_secret))
+                )
+            updated = await db_update_space_db_connection(
+                conn,
+                space_id,
+                current.id,
+                label=body.label.strip(),
+                target=target,
+                params=params,
+                identity=identity.username,
+                server_version=identity.server_version,
+            )
+            if updated is None:
+                raise ApiError("db_connection_not_found", status_code=404)
+    except asyncpg.UniqueViolationError:
+        raise ApiError("db_connection_duplicate", status_code=409) from None
+    citing = await db_citing_counts(conn, DATABASES, space_id)
+    return _db_payload(updated, citing, manage=True)
+
+
+@router.post("/databases/{connection_id}/test")
+async def test_space_database(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: SpaceConnectionsUse,
+    space_id: uuid.UUID,
+    connection_id: uuid.UUID,
+) -> dict[str, object]:
+    """Le test n'appelle que la cible enregistrée de la connexion, avec son secret."""
+    current = await _database(conn, space_id, connection_id)
+    await check_saved_db_connection(conn, crypto, current)
+    citing = await db_citing_counts(conn, DATABASES, space_id)
+    manage = await _can_manage(conn, user, space_id)
+    return _db_payload(await _database(conn, space_id, connection_id), citing, manage)
+
+
+@router.delete("/databases/{connection_id}", status_code=204)
+async def delete_space_database(
+    conn: ConnDep, user: SpacesAdmin, space_id: uuid.UUID, connection_id: uuid.UUID
+) -> None:
+    current = await _database(conn, space_id, connection_id)
+    await refuse_if_cited(conn, user, DATABASES, current.slug, space_id=space_id)
+    detail = {
+        **await _audit_space(conn, space_id),
+        "engine": current.engine,
+        "target": current.target,
+    }
+    async with audited(
+        conn, user, DELETED, AUDIT_DATABASE, current.id, current.label, detail
+    ) as entry:
+        entry.skip = not await db_delete_space_connection(conn, DATABASES, space_id, current.id)
+    if entry.skip:
+        raise ApiError("db_connection_not_found", status_code=404)

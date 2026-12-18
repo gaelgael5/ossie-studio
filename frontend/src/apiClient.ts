@@ -632,6 +632,56 @@ export interface DbEngineSpec {
   fields: DbEngineField[]
 }
 
+/** Connexion de forge d'un espace (ticket bafcd5de) : elle appartient à l'espace et ne
+ * sert que dans lui. Jamais rien de son secret. */
+export interface SpaceForgeConnection {
+  id: string
+  label: string
+  slug: string
+  forge: string
+  url: string
+  identity: string
+  last_status: string
+  last_error_code: string | null
+  last_checked_at: string | null
+  /** Sources publiées de l'espace qui la citent. */
+  used_by_sources: number
+}
+
+/** Connexion de base d'un espace (ticket bafcd5de). `params` : les paramètres en clair,
+ * pour le formulaire de modification, rendus à qui gère les connexions de l'espace
+ * seulement (vide sinon). */
+export interface SpaceDbConnection {
+  id: string
+  label: string
+  slug: string
+  engine: string
+  target: string
+  identity: string
+  server_version: string
+  last_status: string
+  last_error_code: string | null
+  last_checked_at: string | null
+  details: Record<string, string>
+  params: Record<string, string>
+  used_by_sources: number
+}
+
+export interface SpaceConnections {
+  /** La personne gère les connexions de l'espace (`spaces:admin` sur lui). */
+  can_manage: boolean
+  forges: SpaceForgeConnection[]
+  databases: SpaceDbConnection[]
+}
+
+/** Le secret saisi en valeur : vide à la modification, l'actuel est gardé. `key_file`
+ * (base64) et `passphrase` : moteurs à fichier de clé privée (Snowflake). */
+export interface SpaceSecretInput {
+  secret: string
+  key_file?: string
+  passphrase?: string
+}
+
 export const FORGE_DEFAULT_URL: Record<string, string> = {
   github: 'https://github.com',
   gitlab: 'https://gitlab.com',
@@ -7216,6 +7266,49 @@ export const api = {
     }),
   revokeSpaceRight: (spaceId: string, userId: string, right: string) =>
     apiFetch(`/api/spaces/${spaceId}/rights/${userId}/${right}`, { method: 'DELETE' }),
+  // Connexions de l'espace (ticket bafcd5de) : gérées par qui administre l'espace,
+  // vues et testées par qui y déclare des sources. Le secret s'écrit, jamais ne se relit.
+  listSpaceConnections: (spaceId: string) => apiFetch<SpaceConnections>(`/api/spaces/${spaceId}/connections`),
+  listSpaceConnectionKinds: (spaceId: string) =>
+    apiFetch<{ forges: ForgeSpec[]; engines: DbEngineSpec[] }>(`/api/spaces/${spaceId}/connections/kinds`),
+  createSpaceForge: (
+    spaceId: string,
+    body: { label: string; slug: string; forge: string; url: string; secret: string },
+  ) =>
+    apiFetch<SpaceForgeConnection>(`/api/spaces/${spaceId}/connections/forges`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateSpaceForge: (spaceId: string, id: string, body: { label: string; url: string; secret: string }) =>
+    apiFetch<SpaceForgeConnection>(`/api/spaces/${spaceId}/connections/forges/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  testSpaceForge: (spaceId: string, id: string) =>
+    apiFetch<SpaceForgeConnection>(`/api/spaces/${spaceId}/connections/forges/${id}/test`, { method: 'POST' }),
+  deleteSpaceForge: (spaceId: string, id: string) =>
+    apiFetch(`/api/spaces/${spaceId}/connections/forges/${id}`, { method: 'DELETE' }),
+  createSpaceDatabase: (
+    spaceId: string,
+    body: { label: string; slug: string; engine: string; params: Record<string, string> } & SpaceSecretInput,
+  ) =>
+    apiFetch<SpaceDbConnection>(`/api/spaces/${spaceId}/connections/databases`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateSpaceDatabase: (
+    spaceId: string,
+    id: string,
+    body: { label: string; params: Record<string, string> } & SpaceSecretInput,
+  ) =>
+    apiFetch<SpaceDbConnection>(`/api/spaces/${spaceId}/connections/databases/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  testSpaceDatabase: (spaceId: string, id: string) =>
+    apiFetch<SpaceDbConnection>(`/api/spaces/${spaceId}/connections/databases/${id}/test`, { method: 'POST' }),
+  deleteSpaceDatabase: (spaceId: string, id: string) =>
+    apiFetch(`/api/spaces/${spaceId}/connections/databases/${id}`, { method: 'DELETE' }),
   listBranches: (spaceId: string) =>
     apiFetch<{
       branches: { id: string; label: string; slug: string; kind: string; git_ref: string }[]

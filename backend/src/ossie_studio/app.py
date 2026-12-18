@@ -156,6 +156,7 @@ from ossie_studio.api.snapshots import public_router as snapshots_public_router
 from ossie_studio.api.snapshots import router as api_snapshots_router
 from ossie_studio.api.sources import router as api_sources_router
 from ossie_studio.api.sources import source_error_handler
+from ossie_studio.api.space_connections import router as api_space_connections_router
 from ossie_studio.api.space_plugins import router as api_space_plugins_router
 from ossie_studio.api.space_teams import router as api_space_teams_router
 from ossie_studio.api.space_user_rights import router as api_space_user_rights_router
@@ -660,6 +661,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_teams_router)
     app.include_router(api_space_teams_router)
     app.include_router(api_space_user_rights_router)
+    app.include_router(api_space_connections_router)
     app.include_router(api_kind_rights_router)
     app.include_router(api_credentials_router)
     app.include_router(api_drafts_router)

@@ -1,0 +1,550 @@
+import { useState } from 'react'
+import type { ReactNode } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { api } from '../apiClient'
+import type { DbEngineSpec, ForgeSpec, SpaceDbConnection, SpaceForgeConnection } from '../apiClient'
+import { errorMessages } from '../errors'
+import { BusyButton } from '../components/BusyButton'
+import { ConnectionStatus } from '../components/ConnectionStatus'
+import { ErrorList } from '../components/ErrorList'
+import { forgeName } from '../components/ForgePopup'
+import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
+
+// Connexions de l'espace (epic 20eafba0, ticket bafcd5de, décisions de Gael des 17 et
+// 18/12/2026) : elles appartiennent à l'espace et ne servent que dans lui.
+// - qui administre l'espace (`spaces:admin`) les crée, les modifie, change leur secret et
+//   les supprime ;
+// - qui y déclare des sources (`sources:declare`) les voit et les teste ;
+// - le secret se saisit en valeur et ne se relit jamais : à la modification, un champ vide
+//   garde l'actuel. Le serveur exige de le saisir de nouveau quand l'adresse change.
+// Le serveur redemande ces droits à chaque appel ; l'écran ne fait que cacher les gestes.
+
+const USE = ['sources:declare', 'spaces:admin']
+
+type Editing =
+  | { kind: 'forge'; spec: ForgeSpec; connection?: SpaceForgeConnection }
+  | { kind: 'database'; spec: DbEngineSpec; connection?: SpaceDbConnection }
+
+const engineName = (t: (k: string) => string, engine: string) => t(`dbEngine_${engine}`)
+
+export function SpaceConnectionsSection({ spaceId }: { spaceId: string }) {
+  const { t, i18n } = useTranslation()
+  const queryClient = useQueryClient()
+  const [messages, setMessages] = useState<string[]>([])
+  const [editing, setEditing] = useState<Editing | null>(null)
+  const [deleting, setDeleting] = useState('')
+
+  const me = useQuery({ queryKey: ['space-me', spaceId], queryFn: () => api.mySpaceCapabilities(spaceId) })
+  const canUse = (me.data?.capabilities ?? []).some((c) => USE.includes(c))
+  const list = useQuery({
+    queryKey: ['space-connections', spaceId],
+    queryFn: () => api.listSpaceConnections(spaceId),
+    enabled: canUse,
+  })
+  const canManage = list.data?.can_manage ?? false
+  const kinds = useQuery({
+    queryKey: ['space-connection-kinds', spaceId],
+    queryFn: () => api.listSpaceConnectionKinds(spaceId),
+    enabled: canManage,
+  })
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['space-connections', spaceId] })
+  const onError = (err: unknown) => setMessages(errorMessages(t, err))
+
+  // Un refus de la forge ou de la base est une réponse 200 qui met la ligne à jour ; une
+  // erreur de requête s'affiche.
+  const test = useMutation({
+    mutationFn: async (target: { kind: 'forge' | 'database'; id: string }) => {
+      if (target.kind === 'forge') await api.testSpaceForge(spaceId, target.id)
+      else await api.testSpaceDatabase(spaceId, target.id)
+    },
+    onMutate: () => setMessages([]),
+    onSuccess: invalidate,
+    onError,
+  })
+  const remove = useMutation({
+    mutationFn: (target: { kind: 'forge' | 'database'; id: string }) =>
+      target.kind === 'forge' ? api.deleteSpaceForge(spaceId, target.id) : api.deleteSpaceDatabase(spaceId, target.id),
+    onSuccess: async () => {
+      setDeleting('')
+      await invalidate()
+    },
+    onError,
+  })
+
+  if (!canUse || !list.data) return null
+  const forgeSpecs = kinds.data?.forges ?? []
+  const engineSpecs = kinds.data?.engines ?? []
+  const formatDate = (iso: string | null) =>
+    iso ? new Intl.DateTimeFormat(i18n.resolvedLanguage).format(new Date(iso)) : t('neverChecked')
+  const open = (next: Editing) => {
+    setMessages([])
+    setDeleting('')
+    setEditing(next)
+  }
+
+  const actions = (kind: 'forge' | 'database', id: string, label: string, onEdit?: () => void) => (
+    <div className="actions">
+      <BusyButton
+        type="button"
+        className="btn btn-sm"
+        busy={test.isPending && test.variables?.id === id}
+        busyText={t('testRunning')}
+        aria-label={t('spaceConnectionTestNamed', { label })}
+        onClick={() => test.mutate({ kind, id })}
+      >
+        {t('test')}
+      </BusyButton>
+      {canManage ? (
+        <>
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-label={t('editConnectionNamed', { label })}
+            disabled={!onEdit}
+            onClick={onEdit}
+          >
+            {t('spaceConnectionEdit')}
+          </button>
+          {deleting === id ? (
+            <span className="actions">
+              <span>{t('spaceConnectionDeleteConfirm', { label })}</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                disabled={remove.isPending}
+                onClick={() => remove.mutate({ kind, id })}
+              >
+                {t('confirmDelete')}
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => setDeleting('')}>
+                {t('cancel')}
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              aria-label={t('spaceConnectionDeleteNamed', { label })}
+              onClick={() => {
+                setMessages([])
+                setDeleting(id)
+              }}
+            >
+              {t('delete')}
+            </button>
+          )}
+        </>
+      ) : null}
+    </div>
+  )
+
+  const { forges, databases } = list.data
+  return (
+    <section className="page-section">
+      <div className="section-head">
+        <h2 className="section-title">{t('spaceConnectionsTitle')}</h2>
+      </div>
+      <p className="muted">{canManage ? t('spaceConnectionsIntroManage') : t('spaceConnectionsIntroUse')}</p>
+      <ErrorList messages={messages} />
+
+      <h3 className="panel-title">{t('spaceConnectionsForges')}</h3>
+      {forges.length > 0 ? (
+        <div className="panel table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t('colLabel')}</th>
+                <th>{t('colForge')}</th>
+                <th>{t('colUrl')}</th>
+                <th>{t('colIdentity')}</th>
+                <th>{t('colStatus')}</th>
+                <th>{t('colLastCheck')}</th>
+                <th>{t('colActions')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {forges.map((c) => {
+                const spec = forgeSpecs.find((s) => s.forge === c.forge)
+                return (
+                  <tr key={c.id}>
+                    <td>
+                      {c.label}
+                      <div className="mono muted small">{c.slug}</div>
+                      <div className="muted small">{t('dbUsedBySources', { sources: c.used_by_sources })}</div>
+                    </td>
+                    <td>{forgeName(t, c.forge)}</td>
+                    <td>
+                      <code>{c.url}</code>
+                    </td>
+                    <td>{c.identity}</td>
+                    <td>
+                      <ConnectionStatus status={c.last_status} errorCode={c.last_error_code} />
+                    </td>
+                    <td>{formatDate(c.last_checked_at)}</td>
+                    <td>
+                      {actions('forge', c.id, c.label, spec ? () => open({ kind: 'forge', spec, connection: c }) : undefined)}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="empty-note">{t('spaceConnectionsNoForge')}</div>
+      )}
+      {canManage && forgeSpecs.length > 0 ? (
+        <div className="actions">
+          {forgeSpecs.map((spec) => (
+            <button key={spec.forge} type="button" className="btn btn-sm" onClick={() => open({ kind: 'forge', spec })}>
+              {t('spaceConnectionsAddForge', { forge: forgeName(t, spec.forge) })}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <h3 className="panel-title">{t('spaceConnectionsDatabases')}</h3>
+      {databases.length > 0 ? (
+        <div className="panel table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t('colLabel')}</th>
+                <th>{t('colEngine')}</th>
+                <th>{t('colTarget')}</th>
+                <th>{t('colIdentity')}</th>
+                <th>{t('colStatus')}</th>
+                <th>{t('colLastCheck')}</th>
+                <th>{t('colActions')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {databases.map((c) => {
+                const spec = engineSpecs.find((s) => s.engine === c.engine)
+                return (
+                  <tr key={c.id}>
+                    <td>
+                      {c.label}
+                      <div className="mono muted small">{c.slug}</div>
+                      <div className="muted small">{t('dbUsedBySources', { sources: c.used_by_sources })}</div>
+                    </td>
+                    <td>{engineName(t, c.engine)}</td>
+                    <td>
+                      <code>{c.target}</code>
+                    </td>
+                    <td>{c.identity}</td>
+                    <td>
+                      <ConnectionStatus status={c.last_status} errorCode={c.last_error_code} />
+                    </td>
+                    <td>{formatDate(c.last_checked_at)}</td>
+                    <td>
+                      {actions(
+                        'database',
+                        c.id,
+                        c.label,
+                        spec ? () => open({ kind: 'database', spec, connection: c }) : undefined,
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="empty-note">{t('spaceConnectionsNoDatabase')}</div>
+      )}
+      {canManage && engineSpecs.length > 0 ? (
+        <div className="actions">
+          {engineSpecs.map((spec) => (
+            <button
+              key={spec.engine}
+              type="button"
+              className="btn btn-sm"
+              onClick={() => open({ kind: 'database', spec })}
+            >
+              {t('spaceConnectionsAddDatabase', { engine: engineName(t, spec.engine) })}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {editing?.kind === 'forge' ? (
+        <ForgeForm
+          key={editing.connection?.id ?? `new-${editing.spec.forge}`}
+          spaceId={spaceId}
+          spec={editing.spec}
+          connection={editing.connection}
+          onClose={() => setEditing(null)}
+          onSaved={invalidate}
+        />
+      ) : null}
+      {editing?.kind === 'database' ? (
+        <DatabaseForm
+          key={editing.connection?.id ?? `new-${editing.spec.engine}`}
+          spaceId={spaceId}
+          spec={editing.spec}
+          connection={editing.connection}
+          onClose={() => setEditing(null)}
+          onSaved={invalidate}
+        />
+      ) : null}
+    </section>
+  )
+}
+
+interface FormProps<Spec, Item> {
+  spaceId: string
+  spec: Spec
+  connection?: Item
+  onClose: () => void
+  onSaved: () => Promise<void>
+}
+
+/** Le champ du secret : saisi, jamais rendu. À la modification, vide garde l'actuel. */
+function SecretField({
+  id,
+  label,
+  value,
+  onChange,
+  editing,
+}: {
+  id: string
+  label: string
+  value: string
+  onChange: (value: string) => void
+  editing: boolean
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={id}>
+        {label}
+      </label>
+      <input
+        id={id}
+        className="input"
+        type="password"
+        autoComplete="new-password"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      {editing ? <p className="muted small">{t('spaceConnectionSecretKeep')}</p> : null}
+    </div>
+  )
+}
+
+function FormFrame({
+  title,
+  errors,
+  busy,
+  onClose,
+  onSubmit,
+  children,
+}: {
+  title: string
+  errors: string[]
+  busy: boolean
+  onClose: () => void
+  onSubmit: () => void
+  children: ReactNode
+}) {
+  const { t } = useTranslation()
+  return (
+    <section role="dialog" aria-label={title} className="panel panel-form stack">
+      <div className="panel-head">
+        <h3 className="panel-title">{title}</h3>
+        <button type="button" className="btn btn-sm" onClick={onClose}>
+          {t('cancel')}
+        </button>
+      </div>
+      <ErrorList messages={errors} />
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          onSubmit()
+        }}
+      >
+        {children}
+        <div className="actions">
+          <BusyButton type="submit" className="btn btn-primary" busy={busy} busyText={t('spaceConnectionVerifying')}>
+            {t('save')}
+          </BusyButton>
+        </div>
+      </form>
+    </section>
+  )
+}
+
+function ForgeForm({ spaceId, spec, connection, onClose, onSaved }: FormProps<ForgeSpec, SpaceForgeConnection>) {
+  const { t } = useTranslation()
+  const pair = useLabelSlug(connection ? { label: connection.label, slug: connection.slug } : undefined)
+  const [url, setUrl] = useState(connection ? connection.url : spec.default_url)
+  const [secret, setSecret] = useState('')
+  const save = useMutation({
+    mutationFn: () =>
+      connection
+        ? api.updateSpaceForge(spaceId, connection.id, { label: pair.label, url, secret })
+        : api.createSpaceForge(spaceId, { label: pair.label, slug: pair.finalSlug, forge: spec.forge, url, secret }),
+    onSuccess: async () => {
+      await onSaved()
+      onClose()
+    },
+  })
+  const title = connection
+    ? t('editConnectionNamed', { label: connection.label })
+    : t('newConnectionFor', { forge: forgeName(t, spec.forge) })
+  return (
+    <FormFrame
+      title={title}
+      errors={save.error ? errorMessages(t, save.error) : []}
+      busy={save.isPending}
+      onClose={onClose}
+      onSubmit={() => save.mutate()}
+    >
+      <LabelSlugFields
+        idPrefix="space-forge"
+        state={pair}
+        labelText={t('colLabel')}
+        slugText={t('slugLabel')}
+        slugLocked={!!connection}
+      />
+      <div className="field">
+        <label className="field-label" htmlFor="space-forge-url">
+          {t('urlLabel')}
+        </label>
+        <input
+          id="space-forge-url"
+          className="input"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder={spec.url_required ? t('azureOrgPlaceholder') : ''}
+        />
+      </div>
+      <SecretField
+        id="space-forge-secret"
+        label={t('tokenLabel')}
+        value={secret}
+        onChange={setSecret}
+        editing={!!connection}
+      />
+    </FormFrame>
+  )
+}
+
+function DatabaseForm({ spaceId, spec, connection, onClose, onSaved }: FormProps<DbEngineSpec, SpaceDbConnection>) {
+  const { t } = useTranslation()
+  const pair = useLabelSlug(connection ? { label: connection.label, slug: connection.slug } : undefined)
+  // Les champs du moteur seuls : ce que la vérification a ajouté (org, version) ne se saisit pas.
+  const [params, setParams] = useState<Record<string, string>>(
+    Object.fromEntries(spec.fields.map((f) => [f.name, connection?.params[f.name] ?? f.default])),
+  )
+  const [secret, setSecret] = useState('')
+  const [keyFile, setKeyFile] = useState('')
+  const [passphrase, setPassphrase] = useState('')
+  const isKeyfile = spec.secret_kind === 'keyfile'
+  const entered = isKeyfile ? { secret, key_file: keyFile, passphrase } : { secret }
+  const save = useMutation({
+    mutationFn: () =>
+      connection
+        ? api.updateSpaceDatabase(spaceId, connection.id, { label: pair.label, params, ...entered })
+        : api.createSpaceDatabase(spaceId, {
+            label: pair.label,
+            slug: pair.finalSlug,
+            engine: spec.engine,
+            params,
+            ...entered,
+          }),
+    onSuccess: async () => {
+      await onSaved()
+      onClose()
+    },
+  })
+  const onKeyFile = (file: File | undefined) => {
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => setKeyFile(String(reader.result).split(',')[1] ?? '')
+    reader.readAsDataURL(file)
+  }
+  const title = connection
+    ? t('editConnectionNamed', { label: connection.label })
+    : t('newConnectionFor', { forge: engineName(t, spec.engine) })
+  return (
+    <FormFrame
+      title={title}
+      errors={save.error ? errorMessages(t, save.error) : []}
+      busy={save.isPending}
+      onClose={onClose}
+      onSubmit={() => save.mutate()}
+    >
+      <LabelSlugFields
+        idPrefix="space-db"
+        state={pair}
+        labelText={t('colLabel')}
+        slugText={t('slugLabel')}
+        slugLocked={!!connection}
+      />
+      {spec.fields.map((f) => (
+        <div key={f.name} className="field">
+          <label className="field-label" htmlFor={`space-db-${f.name}`}>
+            {t(`dbField_${f.name}`)}
+          </label>
+          {f.kind === 'select' ? (
+            <select
+              id={`space-db-${f.name}`}
+              className="select"
+              value={params[f.name] ?? ''}
+              onChange={(e) => setParams((p) => ({ ...p, [f.name]: e.target.value }))}
+            >
+              {f.options.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              id={`space-db-${f.name}`}
+              className="input"
+              type={f.kind === 'number' ? 'number' : 'text'}
+              value={params[f.name] ?? ''}
+              onChange={(e) => setParams((p) => ({ ...p, [f.name]: e.target.value }))}
+            />
+          )}
+        </div>
+      ))}
+      <SecretField
+        id="space-db-secret"
+        label={t('dbSecretLabel')}
+        value={secret}
+        onChange={setSecret}
+        editing={!!connection}
+      />
+      {isKeyfile ? (
+        <>
+          <div className="field">
+            <label className="field-label" htmlFor="space-db-keyfile">
+              {t('keyFileOptionalLabel')}
+            </label>
+            <input id="space-db-keyfile" type="file" onChange={(e) => onKeyFile(e.target.files?.[0])} />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="space-db-passphrase">
+              {t('passphraseLabel')}
+            </label>
+            <input
+              id="space-db-passphrase"
+              className="input"
+              type="password"
+              autoComplete="new-password"
+              value={passphrase}
+              onChange={(e) => setPassphrase(e.target.value)}
+            />
+          </div>
+        </>
+      ) : null}
+    </FormFrame>
+  )
+}

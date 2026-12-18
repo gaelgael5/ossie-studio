@@ -32,6 +32,9 @@ Deux familles d'usages :
 Un secret que l'appelant ne peut pas choisir répond partout comme un slug inconnu : son
 existence n'est pas révélée.
 
+Le secret d'une connexion d'espace (`space_id`, ticket bafcd5de) n'est qu'à elle : personne
+ne le choisit, pas même l'administrateur de l'instance, et il ne se supprime qu'avec elle.
+
 Choisir un secret ne suffit pas à l'envoyer n'importe où (faille H4, migration 0140) : un
 secret partagé ne part que vers ses cibles autorisées, au choix comme à chaque envoi
 (`secretstore/targets.py`). Les fonctions de choix prennent donc la cible de l'usage ;
@@ -87,7 +90,9 @@ async def secret_actor(conn: asyncpg.Connection, user: User) -> SecretActor:
 def can_select(secret: Secret, actor: SecretActor, *, personal: bool) -> bool:
     """`actor` peut-il choisir ce secret ? `personal` : pour un usage fait à son nom (il
     accepte alors son propre secret) ; faux : pour un objet de l'application, qui ne prend
-    qu'un secret sans propriétaire."""
+    qu'un secret sans propriétaire. Le secret d'une connexion d'espace : jamais."""
+    if secret.space_id is not None:
+        return False
     if secret.owner_id is not None:
         return personal and secret.owner_id == actor.user_id
     return secret.shared is True or actor.admin
@@ -118,7 +123,7 @@ async def db_list_selectable_secrets(
 ) -> list[Secret]:
     """Les secrets que `actor` peut choisir (`can_select`), d'une catégorie ou de toutes."""
     rows = await conn.fetch(
-        "SELECT * FROM secrets WHERE ($1 = '' OR category = $1) AND ("
+        "SELECT * FROM secrets WHERE ($1 = '' OR category = $1) AND space_id IS NULL AND ("
         "(owner_id IS NULL AND (shared IS TRUE OR $2)) OR ($3 AND owner_id = $4)"
         ") ORDER BY slug",
         category,
@@ -224,7 +229,10 @@ def can_remove_with_object(secret: Secret, actor: SecretActor) -> bool:
     """`actor` peut-il supprimer ce secret avec l'objet qui le désigne ? Son propre secret,
     oui (ticket 0c59c37d : les connexions par personne citent le secret de la personne) ;
     celui d'une autre personne, jamais ; un secret sans propriétaire, partagé ou non,
-    seulement par la main de l'administrateur (`secrets:write`, ticket 8b109524)."""
+    seulement par la main de l'administrateur (`secrets:write`, ticket 8b109524). Le secret
+    d'une connexion d'espace part avec elle, jamais par ce chemin."""
+    if secret.space_id is not None:
+        return False
     if secret.owner_id is not None:
         return secret.owner_id == actor.user_id
     return actor.admin_write
