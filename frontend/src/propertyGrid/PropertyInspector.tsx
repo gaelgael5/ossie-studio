@@ -15,6 +15,8 @@ import { conditionOf } from './conditions'
 import { enumLabel, itemsOf } from './controls'
 import {
   EXTRA,
+  INDEXABLE_TYPES,
+  INDEXED,
   INSPECTOR_KEYS,
   ITEM_TYPES,
   PROPERTY_NAME,
@@ -46,7 +48,8 @@ export type SchemaKind = 'carto_type' | 'referentiel'
 /** Les réglages de l'Inspecteur et les genres de schéma auxquels chacun s'applique. */
 export const INSPECTOR_SETTINGS: { key: string; kinds: SchemaKind[] }[] = [
   { key: 'category', kinds: ['carto_type'] },
-  ...INSPECTOR_KEYS.map((key) => ({ key, kinds: ['carto_type', 'referentiel'] as SchemaKind[] })),
+  // « Indexée » : seuls les objets de la cartographie sont cherchés en texte intégral.
+  ...INSPECTOR_KEYS.map((key) => ({ key, kinds: (key === INDEXED ? ['carto_type'] : ['carto_type', 'referentiel']) as SchemaKind[] })),
 ]
 
 /** Les réglages qui s'appliquent à un genre de schéma. */
@@ -107,6 +110,7 @@ export function settingsSchema(type: string, settings: Settings, t: TFunction, e
   } else if (type === 'object') {
     props.properties = { type: 'string' }
   }
+  if (INDEXABLE_TYPES.includes(type)) props[INDEXED] = { type: 'boolean' }
   Object.assign(props, extra)
   props.control = { type: 'string' }
   // L'aide (ticket 77e13556) : texte court, sans mise en forme — un champ d'une ligne.

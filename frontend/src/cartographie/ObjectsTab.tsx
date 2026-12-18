@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { cartoRefPath } from '../apiClient'
+import { useQuery } from '@tanstack/react-query'
+import { api, cartoRefPath } from '../apiClient'
+import { useDelayed } from '../search/SearchPanel'
 import type { CartoCatalog, CartoObjectColumn, CartoObjectSummary, CartoTypeSummary } from '../apiClient'
 import { asciiLower } from '../slug'
 import { ArchimateIcon } from './ArchimateIcon'
@@ -100,6 +102,8 @@ function writeView(view: View): void {
 // gardée pour la session : « Retour aux objets » et le fil d'Ariane de la fiche y ramènent.
 export const OBJECTS_PATH = '/cartographie/objets'
 const LIST_KEY = 'ossie.carto.objects.query'
+// L'attente avant de chercher dans le contenu au serveur : pas un appel par lettre tapée.
+const CONTENT_DELAY_MS = 250
 
 /** La liste des objets avec le filtre et la recherche laissés en la quittant. */
 export function objectsListPath(): string {
@@ -239,11 +243,21 @@ export function ObjectsTab({
   // Les pastilles : les types d'élément de l'espace, et les types de relation « vus comme un objet ».
   const elementTypes = types.filter((ty) => !relationTypes.has(ty.archimate) || ty.as_object)
   const needle = asciiLower(search.trim())
+  // Le texte intégral (documentation, propriétés « indexées ») se cherche au serveur, qui
+  // garde le texte : la liste ne reçoit que les références trouvées, ajoutées à ce qu'elle
+  // trouve elle-même par nom et clé. Une réponse pour une recherche dépassée est ignorée.
+  const delayedSearch = useDelayed(search.trim(), CONTENT_DELAY_MS)
+  const content = useQuery({
+    queryKey: ['carto-objects', spaceId, branchId, 'contenu', delayedSearch],
+    queryFn: () => api.searchCartoObjectContent(spaceId, branchId, delayedSearch),
+    enabled: delayedSearch.length > 0,
+  })
+  const inContent = new Set(delayedSearch === search.trim() ? (content.data?.refs ?? []) : [])
   const pool = type === RELATIONS_FILTER ? relations : type ? elements.filter((o) => o.type === type) : elements
   const imported = (o: CartoObjectSummary) => (o.imported_by ?? []).length > 0
   const searched = pool.filter(
     (o) =>
-      (!needle || asciiLower(`${o.name} ${o.key}`).includes(needle)) &&
+      (!needle || asciiLower(`${o.name} ${o.key}`).includes(needle) || inContent.has(o.ref)) &&
       (origin === '' || (origin === 'importes' ? imported(o) : !imported(o))) &&
       (tagFilter === '' || (o.tags ?? []).includes(tagFilter)),
   )

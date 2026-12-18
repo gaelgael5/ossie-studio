@@ -8132,6 +8132,12 @@ export const api = {
     ),
   getCartoObjectColumns: (spaceId: string, branchId: string) =>
     apiFetch<CartoObjectColumns>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets-colonnes`),
+  // Les objets trouvés dans leur texte intégral (documentation, propriétés « indexées »,
+  // Gael 18/12/2026) : leurs références, que la liste ajoute à ce qu'elle trouve par nom.
+  searchCartoObjectContent: (spaceId: string, branchId: string, q: string) =>
+    apiFetch<{ refs: string[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/contenu?q=${encodeURIComponent(q)}`,
+    ),
   listCartoObjects: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; objects: CartoObjectSummary[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets`,

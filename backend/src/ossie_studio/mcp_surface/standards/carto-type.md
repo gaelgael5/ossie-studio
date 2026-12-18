@@ -37,6 +37,11 @@ Content — the type's schema file:
   `enum`, `format: date`, number, integer, boolean, object, array; names in lowercase, digits and
   `_`). The base (key, name, documentation, the ArchiMate attributes of the type) comes from the
   catalogue and is not rewritten; an added property cannot take an ArchiMate attribute's name.
+  An added property may carry `x-indexed: true|false`: it is then searched as full text by the
+  global search and by the list of objects (the documentation of an object always is).
+  Without the keyword, a property entered on several lines (`x-multiline: true`) is indexed
+  and the others are not; write the keyword only to depart from this rule. A boolean or an
+  object has no text to search.
 - `x-relations` (optional): relationships disabled or added for this type.
 - `x-identifiant` (optional): the **generated key** rule of the type,
   `{actif: true|false, formule: "<JSLT expression>"}`. It is kept in the type's extension

@@ -72,6 +72,8 @@ def test_objet_et_relation() -> None:
             "excerpt": "",
             "properties": [],
             "tags": [],
+            # Texte intégral (version 37) : rien à chercher, ni documentation ni propriété.
+            "texts": {},
         },
     }
 

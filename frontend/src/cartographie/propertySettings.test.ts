@@ -14,6 +14,7 @@ describe('réglages d’une propriété', () => {
       format: 'date',
       display: 'text',
       category: 'planning',
+      'x-indexed': false,
       control: 'date',
       'extra:examples': ['2026-01-01'],
     })
@@ -57,6 +58,32 @@ describe('réglages d’une propriété', () => {
     const moved = applySettings(model, CATS, 'fin', { name: 'fin', type: 'string', required: false, category: 'planning' })
     expect(moved.model).toEqual(model)
     expect(moved.cats.properties).toEqual({ debut: 'planning', fin: 'planning' })
+  })
+
+  it('« Indexée » : cochée d’office sur plusieurs lignes, écrite seulement pour s’en écarter', () => {
+    expect(settingsOf('notice', { type: 'string', 'x-multiline': true }, false, undefined)['x-indexed']).toBe(true)
+    expect(settingsOf('rayon', { type: 'string' }, false, undefined)['x-indexed']).toBe(false)
+    expect(settingsOf('actif', { type: 'boolean' }, false, undefined)).not.toHaveProperty('x-indexed')
+    // Cochée sur une propriété d'une ligne : écrite.
+    expect(propertySchemaOf({ type: 'string' }, { type: 'string', 'x-indexed': true })).toEqual({ type: 'string', 'x-indexed': true })
+    // Décochée sur une propriété multiligne : écrite à faux.
+    expect(propertySchemaOf({ type: 'string', 'x-multiline': true }, { type: 'string', 'x-multiline': true, 'x-indexed': false })).toEqual({
+      type: 'string',
+      'x-multiline': true,
+      'x-indexed': false,
+    })
+    // Laissée telle quelle, elle suit « Plusieurs lignes » : rien n'est écrit.
+    expect(propertySchemaOf({ type: 'string' }, { type: 'string', 'x-multiline': true, 'x-indexed': false })).toEqual({
+      type: 'string',
+      'x-multiline': true,
+    })
+    // Revenue à la règle : le mot-clé part.
+    expect(propertySchemaOf({ type: 'string', 'x-indexed': true }, { type: 'string', 'x-multiline': true, 'x-indexed': true })).toEqual({
+      type: 'string',
+      'x-multiline': true,
+    })
+    // Un booléen n'a pas de texte à chercher.
+    expect(propertySchemaOf({ type: 'string', 'x-indexed': true }, { type: 'boolean' })).toEqual({ type: 'boolean' })
   })
 
   it('ne plus être requise retire la liste vide', () => {

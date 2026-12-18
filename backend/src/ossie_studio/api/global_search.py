@@ -15,6 +15,7 @@ l'écran, dans le contexte de l'espace). Comme les listes de l'écran :
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
@@ -100,7 +101,16 @@ async def _entries(
         rights = await load_kind_rights(conn, user, space_id)
         items = doc_type.list_view(catalog.carto, None, catalog.items[document_type], rights)
         section = entries[0].section
-        entries = [catalog.entry(section, document_type, item) for item in items]
+        # Un objet que la personne ne peut pas voir reste trouvé par son nom, jamais par son
+        # contenu (sa documentation n'a pas à en dire plus que la liste).
+        entries = [
+            catalog.entry(
+                section,
+                document_type,
+                replace(item, text="") if item.summary.get("viewable") is False else item,
+            )
+            for item in items
+        ]
     if INTERNAL_READ not in caps:
         entries = without_internal(entries, catalog.internal_referentiels)
     return entries

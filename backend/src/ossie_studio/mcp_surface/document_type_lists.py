@@ -370,8 +370,15 @@ def carto_objects_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
         if obj.is_relation:
             summary["source"] = space.end(obj.source)
             summary["target"] = space.end(obj.target)
+        # Le texte intégral (documentation, propriétés cochées « indexée ») : la recherche
+        # globale trouve l'objet par son contenu.
         return Item(
-            {"type": obj.type, "key": obj.key}, obj.name, obj.path, summary, version=obj.blob
+            {"type": obj.type, "key": obj.key},
+            obj.name,
+            obj.path,
+            summary,
+            text=space.text_of(obj),
+            version=obj.blob,
         )
 
     graph = _Graph(space.resolve, space.users, lambda ref: space.objects[ref], space.objects.values)

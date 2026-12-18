@@ -25,6 +25,7 @@ import asyncpg
 
 from ossie_studio.cartographie.format import FORMAT_PATH, effective_details
 from ossie_studio.cartographie.model import OBJECTS_DIR, details_value, object_ref, split_ref
+from ossie_studio.cartographie.summary import DOCUMENTATION
 from ossie_studio.doc_index import search
 from ossie_studio.doc_index.extract import ANY_TYPE, doc_key
 from ossie_studio.doc_index.search import IndexedDoc, Snapshot
@@ -137,6 +138,13 @@ class IndexedObject:
     excerpt: str = ""
     properties: tuple[dict[str, str], ...] = ()
     tags: tuple[str, ...] = ()  # ticket 77a27410
+    # Le texte de la documentation et de chaque propriété renseignée (`summary.searchable_texts`).
+    texts: tuple[tuple[str, str], ...] = ()
+
+    def searchable_text(self, indexed: Iterable[str]) -> str:
+        """Le texte intégral cherché : la documentation, et les propriétés `indexed` du type."""
+        wanted = {DOCUMENTATION, *indexed}
+        return " ".join(text for name, text in self.texts if name in wanted)
 
     @property
     def ref(self) -> str:
@@ -166,7 +174,14 @@ def indexed_object(doc: IndexedDoc) -> IndexedObject | None:
         str(found.get("excerpt") or ""),
         tuple(found.get("properties") or ()),
         tuple(str(t) for t in found.get("tags") or ()),
+        _texts(found.get("texts")),
     )
+
+
+def _texts(value: Any) -> tuple[tuple[str, str], ...]:
+    if not isinstance(value, dict):
+        return ()
+    return tuple((str(k), v) for k, v in value.items() if isinstance(v, str))
 
 
 class IndexedCartographie:
@@ -214,6 +229,13 @@ class IndexedCartographie:
         """Comme `Cartographie.archimate_of`."""
         fields = self.types.get(type_slug)
         return str(fields.get("archimate") or "") if fields is not None else None
+
+    def text_of(self, obj: IndexedObject) -> str:
+        """Le texte intégral cherché d'un objet : sa documentation et les propriétés que son
+        type fait chercher (`summary.is_indexed`)."""
+        fields = self.types.get(obj.type) or {}
+        indexed = fields.get("indexed")
+        return obj.searchable_text(indexed if isinstance(indexed, list) else ())
 
     def details_of(self, type_slug: str) -> tuple[str, ...]:
         """Comme `Cartographie.details_of`. L'index garde `x-details` en liste (ticket
