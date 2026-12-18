@@ -596,6 +596,27 @@ CATALOG: tuple[Primitive, ...] = (
         person_only=True,
         destructive=True,
     ),
+    # Associer des contrats (ticket 551113b9) : comme « Associer » de l'écran, même calcul et
+    # mêmes refus ; destructif (les absorbés sont supprimés).
+    Primitive(
+        id="associate_contracts",
+        domain="contrats",
+        access="write",
+        capability="contrats:write",
+        description=(
+            "Associate contracts of the same format: 'kept' stays, the others are absorbed. "
+            "Every version of an absorbed contract is taken under the view chosen in 'views' "
+            "(missing reference: added; same reference and content: skipped; same reference, "
+            "different content: replaced only with confirm_replacements). Documents and "
+            "additional schemas follow the same rule, tags are merged, the kept owner stays. "
+            "Links of cartography objects are repointed to 'kept', the kept contract records "
+            "the absorbed keys (public links keep working once published), then the absorbed "
+            "contracts are deleted. One write to the user's draft, all or nothing. Call with "
+            "plan_only first to read the plan."
+        ),
+        person_only=True,
+        destructive=True,
+    ),
     # Contrat de fichiers (ticket 5a6c232e) : Gael a choisi que le compagnon recopie dans
     # Ossie une spécification d'échange existante ; les mêmes outils la tiennent à jour.
     Primitive(

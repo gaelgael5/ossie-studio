@@ -69,6 +69,21 @@ async def db_active_link(
     return PublicLink.from_row(row) if row else None
 
 
+async def db_active_link_keys(
+    conn: asyncpg.Connection, space_id: uuid.UUID, contract_keys: list[str]
+) -> list[str]:
+    """Les clés, parmi `contract_keys`, qui ont un lien actif (l'étape « Associer » les
+    montre : leur lien servira le contrat gardé, `format.replacing_contract`)."""
+    rows = await conn.fetch(
+        "SELECT contract_key FROM contract_public_links"
+        " WHERE space_id = $1 AND lower(contract_key) = ANY($2::text[]) AND revoked_at IS NULL"
+        " ORDER BY contract_key",
+        space_id,
+        [k.lower() for k in contract_keys],
+    )
+    return [row["contract_key"] for row in rows]
+
+
 async def db_link_secret(
     conn: asyncpg.Connection, crypto: CryptoService, link_id: uuid.UUID
 ) -> str:

@@ -18,8 +18,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
+from ossie_studio.contrats.associate import Plan, associate, plan_association
 from ossie_studio.contrats.domains import ensure_domain_file
 from ossie_studio.contrats.exposure_naming import (
     ExposureNaming,
@@ -409,3 +410,90 @@ async def expose_contract(ctx: PrimitiveContext, args: ExposeContractArgs) -> di
         }
 
     return await _write(ctx, args, f"expose {path} ({source})", expose, opened=opened)
+
+
+# --- Associer des contrats (ticket 551113b9) -----------------------------------------------
+
+
+class AssociateViewArgs(BaseModel):
+    contrat: str = Field(description="Key of an absorbed contract.")
+    version: str = Field(description="Reference of its version (name, or 'name@view').")
+    view: str = Field(
+        default="", description="View under which the kept contract stores it; empty: none."
+    )
+
+
+class AssociateContractsArgs(BranchArgs):
+    kept: str = Field(description="Key of the contract that is kept; the others are absorbed.")
+    contrats: list[str] = Field(
+        description="Keys of all the contracts to associate (the kept one included), same format.",
+        max_length=50,
+    )
+    views: list[AssociateViewArgs] = Field(
+        default_factory=list,
+        description="View chosen for a version of an absorbed contract; a version not listed "
+        "keeps its own view.",
+        max_length=2000,
+    )
+    plan_only: bool = Field(
+        default=False, description="Only compute the plan (nothing is written)."
+    )
+    confirm_replacements: bool = Field(
+        default=False,
+        description="Required when the plan replaces content of the kept contract "
+        "(same reference, different content): the user has seen it.",
+    )
+
+
+def _association_plan(plan: Plan) -> dict[str, Any]:
+    return {
+        "kept": plan.kept.key,
+        "absorbed": [c.key for c in plan.absorbed],
+        "steps": [s.payload() for s in plan.steps],
+        "replaced": plan.replaced,
+        "objects": [o.payload() for o in plan.objects],
+        "replaces": list(plan.replaces),
+        "tags": list(plan.tags),
+    }
+
+
+async def associate_contracts(
+    ctx: PrimitiveContext, args: AssociateContractsArgs
+) -> dict[str, Any]:
+    """« Associer » de l'écran (ticket 551113b9) : même calcul, mêmes refus
+    (`contrats/associate.py`)."""
+    kept = args.kept.strip()
+    keys = [k.strip() for k in args.contrats]
+    views = {(v.contrat.strip(), v.version.strip()): v.view.strip() for v in args.views}
+    opened = await open_for_write(ctx, args)
+    bv = opened[0]
+    if args.plan_only:
+
+        def read(root: Path) -> dict[str, Any]:
+            try:
+                plan = plan_association(root, scoped_raw(), kept, keys, views)
+            except ContractError as exc:
+                raise _refusal(exc) from None
+            return {"plan": _association_plan(plan)}
+
+        try:
+            found: dict[str, Any] = await bv.workdir.read_branch(
+                bv.space.id, bv.branch.git_ref, bv.space.repo_url, bv.username, bv.token, read,
+                offload=True,
+            )  # fmt: skip
+        except WorkdirError as exc:
+            raise PrimitiveError(exc.code) from None
+        return found
+
+    def write(root: Path) -> dict[str, Any]:
+        done = associate(root, scoped_raw(), kept, keys, views, confirmed=args.confirm_replacements)
+        return {
+            "association": {
+                **_association_plan(done.plan),
+                "deleted": [c.key for c in done.plan.absorbed],
+                "links": done.links,
+            }
+        }
+
+    others = ", ".join(k for k in keys if k != kept)
+    return await _write(ctx, args, f"associe {others} au contrat {kept}", write, opened=opened)

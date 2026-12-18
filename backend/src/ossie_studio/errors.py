@@ -759,6 +759,13 @@ ERROR_CODES: tuple[str, ...] = (
     # Comparer des contrats avant de les associer (ticket e4e7018f).
     "contract_compare_count",
     "contract_compare_formats",
+    # Associer des contrats (ticket 551113b9, `contrats/associate.py`).
+    "contract_associate_formats",
+    "contract_associate_view_collision",
+    "contract_associate_unconfirmed",
+    "contract_associate_file_missing",
+    "contract_associate_link_unreadable",
+    "contract_associate_link_left",
     "contract_schema_content_invalid",
     "contract_schema_not_found",
     "contract_schema_version_not_found",

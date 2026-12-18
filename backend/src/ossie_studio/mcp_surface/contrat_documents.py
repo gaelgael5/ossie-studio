@@ -358,6 +358,27 @@ _MESSAGES = {
         "Vue inconnue pour ce format : « {d} ». Une vue se déclare dans les Réglages "
         "(section « Vues des contrats ») ; « vue » porte sa clé."
     ),
+    # Associer des contrats (ticket 551113b9).
+    "contract_compare_count": "Associer porte sur 2 à {d} contrats, le contrat gardé compris.",
+    "contract_associate_formats": "Seuls des contrats de même format s'associent ({d}).",
+    "contract_associate_view_collision": (
+        "Deux versions du même contrat arriveraient sous la même référence ({d}) : choisir "
+        "une autre vue pour l'une des deux (views)."
+    ),
+    "contract_associate_unconfirmed": (
+        "{d} élément(s) du contrat gardé seraient remplacés par un contenu différent : relire "
+        "le plan (plan_only) puis rappeler avec confirm_replacements=true."
+    ),
+    "contract_associate_file_missing": (
+        "Un fichier à reprendre manque ({d}) : rien n'a été associé."
+    ),
+    "contract_associate_link_unreadable": (
+        "Le fichier de liens {d} ne se lit pas et cite un contrat absorbé : le corriger avant "
+        "d'associer. Rien n'a été associé."
+    ),
+    "contract_associate_link_left": (
+        "L'objet {d} citerait encore un contrat absorbé après l'association : rien n'a été associé."
+    ),
 }
 
 

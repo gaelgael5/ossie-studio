@@ -109,6 +109,14 @@ The actions `deposit_contract` (never replaces: remove first) and `remove_contra
 format carrying the computed key receives the version; otherwise a contract is created in
 `domain`.
 
+`associate_contracts` associates contracts of the same format, like « Associer » on the screen:
+`kept` stays, the other contracts are absorbed and deleted. Call it with `plan_only` first: the
+plan lists each version, document and schema taken (`added`, `same`: skipped, `replaces`: a
+different content under the same reference, written only with `confirm_replacements`) and the
+cartography objects whose links are repointed. The kept manifest records the absorbed keys in
+`remplace` (a public link of an absorbed contract then serves the kept one, once published); do
+not edit this list by hand.
+
 ## contrat_document — a document's text
 
 Identity: `key` and `document`. Content: the markdown text. The document must be in the

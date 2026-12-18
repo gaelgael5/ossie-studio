@@ -109,12 +109,51 @@ function comparison(reference: string, method: string) {
   }
 }
 
+// Étape 2 (ticket 551113b9) : le plan que rendrait le serveur, selon les vues envoyées. La passerelle
+// est la seule vue du format : la fenêtre la préremplit ; « aucune » met v1 en collision.
+type AssociateSent = {
+  kept: string
+  keys: string[]
+  views: { contract: string; version: string; view: string }[]
+  confirmed?: boolean
+}
+let posted: { path: string; body: AssociateSent }[] = []
+
+function associationPlan(sent: AssociateSent) {
+  const chosen = (version: string) => sent.views.find((v) => v.contract === 'CTR-LIVRES-GW' && v.version === version)?.view ?? ''
+  const view = chosen('v1')
+  const v3 = chosen('v3')
+  const v1 = view
+    ? { target: `v1@${view}`, action: 'added', against: '' }
+    : { target: 'v1', action: 'replaces', against: 'CTR-LIVRES' }
+  const steps = [
+    { kind: 'version', contract: 'CTR-LIVRES-GW', item: 'v1', origin: 'deposited', view, ...v1 },
+    { kind: 'version', contract: 'CTR-LIVRES-GW', item: 'v3', target: v3 ? `v3@${v3}` : 'v3', action: 'added', origin: 'raw', view: v3, against: '' },
+    { kind: 'document', contract: 'CTR-LIVRES-GW', item: 'guide', target: 'guide', action: 'same', origin: 'written', view: '', against: 'CTR-LIVRES' },
+  ]
+  const head = (key: string, name: string, owner: string) => ({ key, name, domain_label: 'Ventes', owner, tags: [] })
+  return {
+    kept: head('CTR-LIVRES', 'Livres en direct', 'application/APP-BOUTIQUE'),
+    absorbed: [head('CTR-LIVRES-GW', 'Livres passerelle', 'application/APP-STOCK')],
+    format: 'openapi',
+    views: [{ key: 'passerelle', label: 'Passerelle', format: 'openapi' }],
+    steps,
+    replaced: steps.filter((s) => s.action === 'replaces').length,
+    objects: [{ ref: 'flux/REL-STOCK', name: 'Lit le stock', contracts: ['CTR-LIVRES-GW'], cites_kept: false }],
+    replaces: ['CTR-LIVRES-GW'],
+    tags: [],
+    owners_differ: true,
+    public_links: ['CTR-LIVRES-GW'],
+    naming: [{ source: 'depot', source_label: 'Dépôt librairie', path: 'api/livres.yaml', key: 'CTR-LIVRES-GW' }],
+  }
+}
+
 function setup(options: { capabilities?: string[]; at?: string } = {}) {
   const calls: string[] = []
   const capabilities = options.capabilities ?? ['contrats:read', 'contrats:write']
   vi.stubGlobal(
     'fetch',
-    vi.fn((path: string) => {
+    vi.fn((path: string, init?: RequestInit) => {
       calls.push(path)
       let body: unknown = {}
       if (path === '/api/session') body = { authenticated: true, capabilities, space_capabilities: [] }
@@ -167,6 +206,15 @@ function setup(options: { capabilities?: string[]; at?: string } = {}) {
             trait_gaps: [{ key: 'CTR-MOM-BIS', trait: 'technology', reference: 'kafka', value: 'rabbitmq' }],
           }
         } else body = comparison(params.get('reference') || keys[0], params.get('methode') ?? '')
+      } else if (path === `${BASE}/associer/plan`) {
+        const sent = JSON.parse(String(init?.body)) as AssociateSent
+        posted.push({ path, body: sent })
+        body = associationPlan(sent)
+      } else if (path === `${BASE}/associer`) {
+        posted.push({ path, body: JSON.parse(String(init?.body)) as AssociateSent })
+        body = { kept: 'CTR-LIVRES', deleted: ['CTR-LIVRES-GW'], links: [], revision: 'draft:3' }
+      } else if (path.startsWith(`${BASE}/associer/difference?`)) {
+        body = { path: 'contrats/ventes.ctr-livres.v1.version.yaml', current: 'a: 1\n', incoming: 'a: 2\n' }
       }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -187,6 +235,7 @@ function setup(options: { capabilities?: string[]; at?: string } = {}) {
 afterEach(() => {
   vi.unstubAllGlobals()
   window.sessionStorage.clear()
+  posted = []
 })
 
 const box = (name: string) => screen.getByRole('checkbox', { name: `Cocher « ${name} » pour l’associer` })
@@ -312,5 +361,73 @@ describe('Associer des contrats : la fenêtre de comparaison', () => {
     expect(alerts).toContain(
       '« Commandes Rabbit » passe par rabbitmq, la référence par kafka : la technologie n’est pas la même.',
     )
+  })
+})
+
+describe('Associer des contrats : étape 2, associer', () => {
+  async function continueTo() {
+    const calls = setup()
+    await screen.findByText('Livres en direct')
+    fireEvent.click(box('Livres en direct'))
+    fireEvent.click(box('Livres passerelle'))
+    fireEvent.click(screen.getByRole('button', { name: 'Associer (2)' }))
+    const first = await screen.findByRole('dialog', { name: 'Associer des contrats : comparer les méthodes' })
+    await within(first).findByText('GET /livres/{id}')
+    fireEvent.click(within(first).getByRole('button', { name: 'Continuer →' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Associer des contrats : choisir le contrat gardé' })
+    return { calls, dialog }
+  }
+
+  it('référence gardée par défaut, vue unique préremplie, liens, suppressions et avertissements', async () => {
+    const { dialog } = await continueTo()
+    expect(within(dialog).getByRole('combobox', { name: 'Contrat gardé' })).toHaveValue('CTR-LIVRES')
+    // La seule vue du format est préremplie sur la version sans vue : v1 arrive à côté de v1.
+    expect(await within(dialog).findByText('ajoutée v1@passerelle')).toBeInTheDocument()
+    expect(within(dialog).getByRole('combobox', { name: 'Vue de la version v1 de CTR-LIVRES-GW' })).toHaveValue(
+      'passerelle',
+    )
+    expect(posted.at(-1)?.body.views).toEqual([
+      { contract: 'CTR-LIVRES-GW', version: 'v1', view: 'passerelle' },
+      { contract: 'CTR-LIVRES-GW', version: 'v3', view: 'passerelle' },
+    ])
+    expect(within(dialog).getByText('ajoutée v3@passerelle')).toBeInTheDocument()
+    expect(within(dialog).getByText('déjà présente, identique')).toBeInTheDocument()
+    expect(within(dialog).getByText('1 objet de la cartographie')).toBeInTheDocument()
+    expect(within(dialog).getByText('Lit le stock (flux/REL-STOCK) : CTR-LIVRES-GW')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('1 lien public, qui servira le contrat gardé une fois publié'),
+    ).toBeInTheDocument()
+    const deleted = within(dialog).getByRole('region', { name: 'Contrats supprimés' })
+    expect(within(deleted).getByText('Livres passerelle')).toBeInTheDocument()
+    expect(within(dialog).getByText(/n’ont pas le même propriétaire/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'La règle de nommage de la source « Dépôt librairie » calcule encore la clé CTR-LIVRES-GW',
+    )
+    // Rien à confirmer : « Associer » actif, sans case.
+    expect(within(dialog).queryByRole('checkbox')).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Associer' })).toBeEnabled()
+  })
+
+  it('« aucune » vue : un fichier différent remplacé, la case débloque « Associer », la sélection se vide', async () => {
+    const { calls, dialog } = await continueTo()
+    const view = await within(dialog).findByRole('combobox', { name: 'Vue de la version v1 de CTR-LIVRES-GW' })
+    fireEvent.change(view, { target: { value: '' } })
+    expect(await within(dialog).findByText('⚠ remplace un fichier différent (v1)')).toBeInTheDocument()
+    const submit = within(dialog).getByRole('button', { name: 'Associer' })
+    expect(submit).toBeDisabled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Voir la différence' }))
+    await waitFor(() => expect(calls.some((c) => c.startsWith(`${BASE}/associer/difference?genre=version`))).toBe(true))
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'J’ai vu qu’un fichier différent sera remplacé' }))
+    expect(submit).toBeEnabled()
+    fireEvent.click(submit)
+    await waitFor(() => expect(posted.some((p) => p.path === `${BASE}/associer`)).toBe(true))
+    const sent = posted.find((p) => p.path === `${BASE}/associer`)!.body
+    expect(sent).toMatchObject({ kept: 'CTR-LIVRES', confirmed: true })
+    expect(sent.views).toEqual([
+      { contract: 'CTR-LIVRES-GW', version: 'v1', view: '' },
+      { contract: 'CTR-LIVRES-GW', version: 'v3', view: 'passerelle' },
+    ])
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Associer (0)' })).toBeDisabled()
   })
 })

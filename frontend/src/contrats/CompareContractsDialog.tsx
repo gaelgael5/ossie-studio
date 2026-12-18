@@ -12,12 +12,13 @@ import type {
 } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
+import { AssociateStep } from './AssociateStep'
 
 // « Associer… » (ticket e4e7018f, epic 041b09e0) : avant d'associer des contrats, la fenêtre
 // compare leurs méthodes pour « aider l'utilisateur à ne pas se tromper » (Gael, 17/12/2026).
 // Le calcul est fait par le serveur (`contrats/compare.py`, où les états et les seuils sont
-// définis) ; l'écran affiche. La fenêtre est faite d'étapes (`step`) : celle-ci compare ;
-// l'association elle-même (ticket 3) s'ajoutera comme étape suivante, sans changer celle-ci.
+// définis) ; l'écran affiche. La fenêtre est faite d'étapes (`step`) : la première compare ;
+// « Continuer → » ouvre la seconde, l'association elle-même (ticket 551113b9, `AssociateStep`).
 
 const STATE_CLASS: Record<ContratCompareState, string> = {
   same: 'badge-ok',
@@ -41,14 +42,18 @@ export function CompareContractsDialog({
   branchId,
   keys,
   onClose,
+  onAssociated,
 }: {
   spaceId: string
   branchId: string
   /** Les contrats cochés, dans l'ordre où ils l'ont été : le premier est la référence. */
   keys: string[]
   onClose: () => void
+  /** Après l'association (étape 2) : la page vide la sélection et relit la liste. */
+  onAssociated: () => void
 }) {
   const { t } = useTranslation()
+  const [step, setStep] = useState<'compare' | 'associate'>('compare')
   const [reference, setReference] = useState(keys[0])
   const [onlyGaps, setOnlyGaps] = useState(false)
   // La méthode dont on lit le détail ; null : le tableau.
@@ -58,66 +63,90 @@ export function CompareContractsDialog({
     queryFn: () => api.compareContrats(spaceId, branchId, keys, reference),
   })
   const data = table.data
+  const title = t(step === 'compare' ? 'contratCompareTitle' : 'contratAssociateTitle')
   return (
     <div className="modal-backdrop">
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={t('contratCompareTitle')}
+        aria-label={title}
         className="panel modal-panel stack contrats-compare"
         onKeyDown={(e) => {
           if (e.key === 'Escape') onClose()
         }}
       >
         <div className="row modal-head">
-          <h2>{t('contratCompareTitle')}</h2>
+          <h2>{title}</h2>
           <button type="button" className="btn btn-sm" onClick={onClose}>
             {t('contratCompareClose')}
           </button>
         </div>
-        <p className="muted small">{t('contratCompareIntro')}</p>
-        <div className="row contrats-compare-options">
-          <label className="row">
-            <span>{t('contratCompareReference')}</span>
-            <select
-              className="input"
-              aria-label={t('contratCompareReference')}
-              value={reference}
-              onChange={(e) => {
-                setReference(e.target.value)
-                setMethod(null)
-              }}
-            >
-              {keys.map((key) => (
-                <option key={key} value={key}>
-                  {data?.contracts.find((c) => c.key === key)?.name ?? key} ({key})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="row">
-            <input type="checkbox" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} />
-            <span>{t('contratCompareOnlyGaps')}</span>
-          </label>
-        </div>
-        <ErrorList messages={table.error ? errorMessages(t, table.error) : []} />
-        {table.isPending ? <span className="spinner" aria-label="…" /> : null}
-        {data ? (
-          method === null ? (
-            <CompareTable data={data} onlyGaps={onlyGaps} onOpen={setMethod} />
-          ) : (
-            <MethodDetail
-              spaceId={spaceId}
-              branchId={branchId}
-              keys={keys}
-              reference={data.reference}
-              contracts={data.contracts}
-              method={method}
-              onlyGaps={onlyGaps}
-              onBack={() => setMethod(null)}
-            />
-          )
-        ) : null}
+        {step === 'associate' ? (
+          <AssociateStep
+            spaceId={spaceId}
+            branchId={branchId}
+            keys={keys}
+            initialKept={reference}
+            onBack={() => setStep('compare')}
+            onDone={onAssociated}
+          />
+        ) : (
+          <>
+            <p className="muted small">{t('contratCompareIntro')}</p>
+            <div className="row contrats-compare-options">
+              <label className="row">
+                <span>{t('contratCompareReference')}</span>
+                <select
+                  className="input"
+                  aria-label={t('contratCompareReference')}
+                  value={reference}
+                  onChange={(e) => {
+                    setReference(e.target.value)
+                    setMethod(null)
+                  }}
+                >
+                  {keys.map((key) => (
+                    <option key={key} value={key}>
+                      {data?.contracts.find((c) => c.key === key)?.name ?? key} ({key})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="row">
+                <input type="checkbox" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} />
+                <span>{t('contratCompareOnlyGaps')}</span>
+              </label>
+            </div>
+            <ErrorList messages={table.error ? errorMessages(t, table.error) : []} />
+            {table.isPending ? <span className="spinner" aria-label="…" /> : null}
+            {data ? (
+              method === null ? (
+                <CompareTable data={data} onlyGaps={onlyGaps} onOpen={setMethod} />
+              ) : (
+                <MethodDetail
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  keys={keys}
+                  reference={data.reference}
+                  contracts={data.contracts}
+                  method={method}
+                  onlyGaps={onlyGaps}
+                  onBack={() => setMethod(null)}
+                />
+              )
+            ) : null}
+            <div className="row">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!data}
+                onClick={() => setStep('associate')}
+              >
+                {t('contratCompareContinue')}
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   )

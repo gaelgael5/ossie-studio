@@ -470,7 +470,8 @@ async def test_un_point_d_entree_ne_s_ecrit_pas_et_primitives_retirees(
     # set_files_contract_version_note (contrats de fichiers, 09/12/2026).
     # create_messages_contract_version, write_messages_contract,
     # remove_messages_contract_channels (contrats de messages, ticket 49e90b62) : 46 avant.
-    assert len(CATALOG) == 49
+    # associate_contracts (associer des contrats, ticket 551113b9).
+    assert len(CATALOG) == 50
     kinds = (await call_tool(app, KEY, "list_document_types", {})).structured_content[
         "document_types"
     ]

@@ -397,7 +397,19 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
         <CreateDomainDialog spaceId={spaceId} branchId={branchId} onClose={() => setCreatingDomain(false)} />
       ) : null}
       {comparing && selected.length >= 2 ? (
-        <CompareContractsDialog spaceId={spaceId} branchId={branchId} keys={selected} onClose={() => setComparing(false)} />
+        <CompareContractsDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          keys={selected}
+          onClose={() => setComparing(false)}
+          onAssociated={() => {
+            // Les absorbés n'existent plus : la sélection se vide (ticket 551113b9). Tout se relit :
+            // l'association touche aussi les liens des objets de la cartographie.
+            setComparing(false)
+            setSelected([])
+            void queryClient.invalidateQueries()
+          }}
+        />
       ) : null}
     </main>
   )

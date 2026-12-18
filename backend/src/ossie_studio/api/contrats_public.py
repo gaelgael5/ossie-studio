@@ -46,7 +46,12 @@ from ossie_studio.api.contrats_pdf import (
 )
 from ossie_studio.api.governance_common import CryptoDep
 from ossie_studio.audit.service import CREATED, DELETED, audited
-from ossie_studio.contrats.format import Contract, ContractError, read_contract
+from ossie_studio.contrats.format import (
+    Contract,
+    ContractError,
+    read_contract,
+    replacing_contract,
+)
 from ossie_studio.contrats.pdf import pdf_renderer
 from ossie_studio.contrats.public_links import (
     PUBLIC_PREFIX,
@@ -274,7 +279,10 @@ class _Shown:
 
 
 def _shown(root: Path, raw: RawContracts, key: str, version: str) -> _Shown | None:
-    contract = _published_contract(root, key)
+    # Contrat associé à un autre (ticket 551113b9, décision de Gael du 18/12/2026) : le lien,
+    # rangé en base sous la clé absorbée, sert le contrat publié qui déclare la remplacer.
+    # Seulement ici, sur la page publique : la diffusion d'une fiche reste celle de sa clé.
+    contract = _published_contract(root, key) or replacing_contract(root, key)
     if contract is None or pdf_renderer(contract) is None or not contract.versions:
         return None
     name = version or contract.versions[-1].name

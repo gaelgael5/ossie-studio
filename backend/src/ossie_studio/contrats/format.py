@@ -289,6 +289,12 @@ class Contract:
     # champ pour la description ») ; vide : aucune, et la clé n'est pas écrite. Après le
     # domaine pour ne pas décaler les constructions par position.
     description: str = ""
+    # Les clés des contrats que celui-ci a absorbés (« Associer », ticket 551113b9,
+    # `contrats/associate.py`), chaîne comprise. Décision de Gael (18/12/2026) : un lien
+    # public, rangé en base par clé, dont le contrat n'est plus publié sert le contrat
+    # publié qui déclare le remplacer (`replacing_contract`). Rien n'est modifié en base à
+    # l'association : tout reste dans le brouillon et s'annule avec lui.
+    replaces: tuple[str, ...] = ()
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "nom": self.name, "format": self.format}
@@ -304,6 +310,8 @@ class Contract:
             out["documents"] = [d.mapping() for d in self.documents]
         if self.schemas:
             out["schemas"] = [s.mapping() for s in self.schemas]
+        if self.replaces:
+            out["remplace"] = list(self.replaces)
         return out
 
     def schema(self, key: str) -> OperationSchema | None:
@@ -551,6 +559,7 @@ def parse_contract(text: str) -> Contract:
         raise ContractError("contract_unreadable", "objet attendu")
     raw_versions, raw_documents = data.get("versions"), data.get("documents")
     raw_tags = data.get("tags")
+    raw_replaces = data.get("remplace")
     versions: list[Any] = raw_versions if isinstance(raw_versions, list) else []
     documents: list[Any] = raw_documents if isinstance(raw_documents, list) else []
     return Contract(
@@ -595,6 +604,10 @@ def parse_contract(text: str) -> Contract:
             if isinstance(row, dict)
         ),
         schemas=parse_schemas(data.get("schemas")),
+        # Absente ou mal formée : aucune (un contrat d'avant se réécrit à l'identique).
+        replaces=tuple(k for k in raw_replaces if isinstance(k, str))
+        if isinstance(raw_replaces, list)
+        else (),
     )
 
 
@@ -1225,6 +1238,16 @@ def read_contract(root: Path, key: str) -> Contract | None:
     """Le contrat de cette clé, quel que soit son domaine (lu dans le nom du manifeste)."""
     path = find_manifest(root, key)
     return read_manifest(root, path) if path is not None else None
+
+
+def replacing_contract(root: Path, key: str) -> Contract | None:
+    """Le contrat qui déclare avoir absorbé la clé `key` (`Contract.replaces`), ou None.
+    Sert à la page publique d'un lien dont le contrat a été associé à un autre : la clé
+    se compare sans la casse, comme le lien en base. Plusieurs (fusion Git) : le premier
+    par clé, pour que la réponse ne dépende pas de l'ordre des fichiers."""
+    wanted = key.upper()
+    found = [c for c in load_contracts(root).values() if wanted in {k.upper() for k in c.replaces}]
+    return min(found, key=lambda c: c.key) if found else None
 
 
 def contract_domains(root: Path) -> list[str]:

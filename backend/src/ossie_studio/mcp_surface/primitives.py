@@ -108,6 +108,10 @@ IMPLEMENTATIONS: Mapping[str, Implementation] = {
     "expose_contract": Implementation(
         contrat_writes.ExposeContractArgs, contrat_writes.expose_contract
     ),
+    # Associer des contrats : le même calcul que l'écran (ticket 551113b9).
+    "associate_contracts": Implementation(
+        contrat_writes.AssociateContractsArgs, contrat_writes.associate_contracts
+    ),
     # Version par URL, d'un contrat ou d'un schéma complémentaire (ticket 61508122).
     "deposit_contract_from_url": Implementation(
         contrat_writes.DepositFromUrlArgs, contrat_writes.deposit_contract_from_url

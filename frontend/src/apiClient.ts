@@ -5194,6 +5194,53 @@ export interface ContratComparison {
   trait_gaps?: { key: string; trait: string; reference: string; value: string }[]
 }
 
+/** Associer des contrats (ticket 551113b9) : le corps du plan et de l'association. */
+export interface ContratAssociateBody {
+  kept: string
+  /** Tous les contrats cochés, le gardé compris. */
+  keys: string[]
+  /** La vue choisie pour une version d'un absorbé (sa référence) ; vide : aucune. */
+  views: { contract: string; version: string; view: string }[]
+  confirmed?: boolean
+}
+
+export type ContratAssociateAction = 'added' | 'same' | 'replaces'
+
+export interface ContratAssociateStep {
+  kind: 'version' | 'document' | 'schema'
+  contract: string
+  item: string
+  target: string
+  action: ContratAssociateAction
+  origin: string
+  view: string
+  /** Le contrat dont l'élément déjà en place sous `target` est comparé. */
+  against: string
+}
+
+export interface ContratAssociateHead {
+  key: string
+  name: string
+  domain_label: string
+  owner: string | null
+  tags: string[]
+}
+
+export interface ContratAssociationPlan {
+  kept: ContratAssociateHead
+  absorbed: ContratAssociateHead[]
+  format: ContratFormat
+  views: { key: string; label: string; format: string }[]
+  steps: ContratAssociateStep[]
+  replaced: number
+  objects: { ref: string; name: string; contracts: string[]; cites_kept: boolean }[]
+  replaces: string[]
+  tags: string[]
+  owners_differ: boolean
+  public_links: string[]
+  naming: { source: string; source_label: string; path: string; key: string }[]
+}
+
 /** Un contrat dont un objet de la cartographie est le propriétaire (15/12/2026). */
 export interface ContratOwned {
   key: string
@@ -8584,6 +8631,28 @@ export const api = {
     if (reference) query.set('reference', reference)
     if (method) query.set('methode', method)
     return apiFetch<ContratComparison>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/comparer?${query}`)
+  },
+  planContratAssociation: (spaceId: string, branchId: string, body: ContratAssociateBody) =>
+    apiFetch<ContratAssociationPlan>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/associer/plan`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  associateContrats: (spaceId: string, branchId: string, body: ContratAssociateBody) =>
+    apiFetch<{ kept: string; deleted: string[]; links: string[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/associer`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  contratAssociationDifference: (spaceId: string, branchId: string, step: ContratAssociateStep) => {
+    const query = new URLSearchParams({
+      genre: step.kind,
+      contrat: step.contract,
+      element: step.item,
+      contre: step.against,
+      cible: step.target,
+    })
+    return apiFetch<{ path: string; current: string | null; incoming: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/associer/difference?${query}`,
+    )
   },
   createContrat: (
     spaceId: string,

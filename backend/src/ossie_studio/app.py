@@ -96,6 +96,7 @@ from ossie_studio.api.connections import router as api_connections_router
 from ossie_studio.api.contract_explorer import router as api_contract_explorer_router
 from ossie_studio.api.contract_naming_presets import router as api_contract_naming_presets_router
 from ossie_studio.api.contrats import router as api_contrats_router
+from ossie_studio.api.contrats_associate import router as api_contrats_associate_router
 from ossie_studio.api.contrats_files import router as api_contrats_files_router
 from ossie_studio.api.contrats_messages import router as api_contrats_messages_router
 from ossie_studio.api.contrats_migrate import router as api_contrats_migrate_router
@@ -580,6 +581,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Contrat de messages (MOM, ticket 49e90b62).
     app.include_router(api_contrats_messages_router)
     app.include_router(api_contrats_migrate_router)
+    app.include_router(api_contrats_associate_router)
     # PDF d'une version de contrat (ticket 93a2df79).
     app.include_router(api_contrats_pdf_router)
     # Lien public d'un contrat (ticket a5207031) : la diffusion sur la fiche, et la page
