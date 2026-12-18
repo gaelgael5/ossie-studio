@@ -8,6 +8,8 @@
 // suivi : la version déposée est un fichier seul, et aller chercher une adresse ferait
 // une requête depuis le navigateur du lecteur. Il est montré tel quel, « non résolu ».
 
+import { fold, matchesBooleanQuery, parseBooleanQuery } from '../search/booleanQuery'
+
 export type Schema = Record<string, unknown>
 
 /** Au-delà, l'arbre s'arrête (schéma très profond) : le texte brut reste lisible. */
@@ -222,4 +224,65 @@ export function walk(node: SchemaNode, out: SchemaNode[] = []): SchemaNode[] {
 export function ancestorIds(id: string): string[] {
   const parts = id.split('/').slice(1)
   return parts.map((_, i) => (i === 0 ? '' : `/${parts.slice(0, i).join('/')}`))
+}
+
+export interface SchemaFilter {
+  /** Les nœuds dont le nom, le titre, la description ou le type correspond. */
+  matches: Set<string>
+  /** Les correspondances et leurs ancêtres : ce qu'il faut garder pour les atteindre. */
+  keep: Set<string>
+}
+
+/** Cherche dans l'arbre avec la même grammaire que la liste des contrats (et / ou / non,
+ * sans casse ni accents). Null quand la saisie ne demande rien : l'arbre reste entier.
+ * La racine n'est jamais une correspondance : son nom est celui du schéma entier, la
+ * compter ferait « trouver » tout l'arbre dès qu'on tape le nom du contrat. */
+export function filterSchemaTree(tree: SchemaNode, text: string): SchemaFilter | null {
+  const query = parseBooleanQuery(text)
+  if (!query) return null
+  const matches = new Set<string>()
+  const keep = new Set<string>([''])
+  for (const node of walk(tree)) {
+    if (node.id === '') continue
+    const title = typeof node.schema.title === 'string' ? node.schema.title : ''
+    const description = typeof node.schema.description === 'string' ? node.schema.description : ''
+    if (!matchesBooleanQuery(query, [node.name, title, description, typeLabel(node)])) continue
+    matches.add(node.id)
+    keep.add(node.id)
+    for (const id of ancestorIds(node.id)) keep.add(id)
+  }
+  return { matches, keep }
+}
+
+/** Découpe un texte en morceaux, ceux qui contiennent un des mots (sans casse ni accents)
+ * étant marqués. Le repli se fait caractère par caractère pour garder la correspondance
+ * avec le texte d'origine : replier le texte entier changerait ses indices. */
+export function highlightParts(text: string, words: string[]): { text: string; hit: boolean }[] {
+  const needles = words.map(fold).filter(Boolean)
+  if (needles.length === 0 || !text) return [{ text, hit: false }]
+  let folded = ''
+  const origin: number[] = []
+  Array.from(text).reduce((index, char) => {
+    for (const c of fold(char)) {
+      folded += c
+      origin.push(index)
+    }
+    return index + char.length
+  }, 0)
+  const marked = new Array<boolean>(text.length).fill(false)
+  for (const needle of needles) {
+    for (let at = folded.indexOf(needle); at !== -1; at = folded.indexOf(needle, at + 1)) {
+      const from = origin[at]
+      const last = origin[at + needle.length - 1]
+      const end = last + (text.codePointAt(last)! > 0xffff ? 2 : 1)
+      for (let i = from; i < end; i += 1) marked[i] = true
+    }
+  }
+  const parts: { text: string; hit: boolean }[] = []
+  for (let i = 0; i < text.length; i += 1) {
+    const last = parts[parts.length - 1]
+    if (last && last.hit === marked[i]) last.text += text[i]
+    else parts.push({ text: text[i], hit: marked[i] })
+  }
+  return parts
 }

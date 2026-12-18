@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ancestorIds, buildSchemaTree, resolvePointer, typeLabel, walk, type SchemaNode } from './jsonSchemaModel'
+import { ancestorIds, buildSchemaTree, filterSchemaTree, highlightParts, resolvePointer, typeLabel, walk, type SchemaNode } from './jsonSchemaModel'
 
 // Modèle de la lecture facile d'un JSON Schema : arborescence, `$ref` internes suivis,
 // `allOf` fusionné, variantes, renvois externes et récursifs arrêtés.
@@ -106,5 +106,54 @@ describe('resolvePointer', () => {
     expect(resolvePointer(root, '#/$defs/%C3%A9%20t')).toEqual({ z: 1 })
     expect(resolvePointer(root, 'autre.json#/x')).toBeNull()
     expect(resolvePointer(root, '#/$defs/%E0%A4%A')).toBeNull()
+  })
+})
+
+describe('filterSchemaTree', () => {
+  const tree = buildSchemaTree(
+    {
+      title: 'Commande',
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Identifiant de la commande' },
+        client: { type: 'object', properties: { prénom: { type: 'string' }, ville: { type: 'string', title: 'Ville de livraison' } } },
+        lignes: { type: 'array', items: { type: 'object', properties: { sku: { type: 'string' } } } },
+      },
+    },
+    'Schéma',
+  )!
+
+  it('saisie vide : pas de filtre', () => {
+    expect(filterSchemaTree(tree, '   ')).toBeNull()
+  })
+
+  it('cherche le nom sans casse ni accents et garde les ancêtres', () => {
+    const f = filterSchemaTree(tree, 'PRENOM')!
+    expect([...f.matches]).toEqual(['/client/pr%C3%A9nom'])
+    expect(f.keep).toEqual(new Set(['', '/client', '/client/pr%C3%A9nom']))
+  })
+
+  it('cherche aussi dans le titre, la description et le type', () => {
+    expect([...filterSchemaTree(tree, 'livraison')!.matches]).toEqual(['/client/ville'])
+    expect([...filterSchemaTree(tree, 'identifiant')!.matches]).toEqual(['/id'])
+    expect([...filterSchemaTree(tree, 'object[]')!.matches]).toEqual(['/lignes'])
+  })
+
+  it('opérateurs de la liste des contrats, racine jamais comptée', () => {
+    expect(filterSchemaTree(tree, 'sku | ville')!.matches.size).toBe(2)
+    expect(filterSchemaTree(tree, 'zzz')!.matches.size).toBe(0)
+    expect(filterSchemaTree(tree, 'commande')!.matches).toEqual(new Set(['/id']))
+  })
+})
+
+describe('highlightParts', () => {
+  it('marque sans casse ni accents en gardant le texte d’origine', () => {
+    expect(highlightParts('Prénom client', ['prenom'])).toEqual([
+      { text: 'Prénom', hit: true },
+      { text: ' client', hit: false },
+    ])
+  })
+  it('sans mot : texte inchangé', () => {
+    expect(highlightParts('abc', [])).toEqual([{ text: 'abc', hit: false }])
   })
 })
