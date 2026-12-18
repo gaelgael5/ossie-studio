@@ -756,6 +756,9 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_view_label_invalid",
     "contract_view_duplicate",
     "contract_view_not_found",
+    # Comparer des contrats avant de les associer (ticket e4e7018f).
+    "contract_compare_count",
+    "contract_compare_formats",
     "contract_schema_content_invalid",
     "contract_schema_not_found",
     "contract_schema_version_not_found",

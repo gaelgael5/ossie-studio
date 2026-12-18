@@ -1,0 +1,274 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ContratsPage } from './ContratsPage'
+
+// Associer des contrats (ticket e4e7018f) : cocher des contrats, « Associer (n) » ouvre la
+// comparaison de leurs méthodes. Exemples inventés : une librairie en ligne.
+
+vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+
+const BASE = '/api/spaces/s1/branches/b1/contrats'
+
+function summary(key: string, name: string, format: string, domain = 'ventes') {
+  return {
+    key,
+    name,
+    format,
+    domain,
+    path: `contrats/${domain}.${key.toLowerCase()}.contrat.yaml`,
+    versions_deposited: 1,
+    versions_raw: 0,
+    versions_signaled: 0,
+    documents: 0,
+    problems: [],
+    state: null,
+    latest_version: 'v1',
+    latest_version_ref: 'v1',
+  }
+}
+
+const LIST = [
+  summary('CTR-LIVRES', 'Livres en direct', 'openapi'),
+  summary('CTR-LIVRES-GW', 'Livres passerelle', 'openapi'),
+  summary('CTR-AUTEURS', 'Auteurs', 'openapi', 'catalogue'),
+  summary('CTR-SOAP', 'Service SOAP', 'wsdl'),
+  summary('CTR-FICHIERS', 'Export', 'fichiers'),
+  summary('CTR-FICHIERS-BIS', 'Export bis', 'fichiers'),
+]
+
+const contract = (key: string, name: string, version = 'v1', status = 'ok', error = '') => ({
+  key,
+  name,
+  domain_label: 'Ventes',
+  version,
+  view: '',
+  view_label: '',
+  status,
+  error,
+})
+
+function comparison(reference: string, method: string) {
+  const others = ['CTR-LIVRES', 'CTR-LIVRES-GW'].filter((k) => k !== reference)
+  const cell = (state: string, reasons: string[] = []) => Object.fromEntries(others.map((k) => [k, { state, reasons }]))
+  return {
+    format: 'openapi',
+    supported: true,
+    reference,
+    threshold: 0.3,
+    contracts: [contract('CTR-LIVRES', 'Livres en direct'), contract('CTR-LIVRES-GW', 'Livres passerelle', 'v3')],
+    rows: [
+      { key: 'GET /livres/{}', label: 'GET /livres/{id}', cells: cell('same') },
+      { key: 'POST /livres', label: 'POST /livres', cells: cell('different', ['type_changed']) },
+      { key: 'DELETE /livres/{}', label: 'DELETE /livres/{id}', cells: cell('missing') },
+    ],
+    extras: Object.fromEntries(others.map((k) => [k, [{ key: 'GET /auteurs', label: 'GET /auteurs' }]])),
+    similarity: Object.fromEntries(others.map((k) => [k, reference === 'CTR-LIVRES' ? 0.31 : 0.2])),
+    detail:
+      method === 'POST /livres'
+        ? {
+            method,
+            description: {},
+            sections: [
+              {
+                key: 'request',
+                kind: 'request',
+                name: '',
+                outcome: false,
+                present: { reference: true, 'CTR-LIVRES-GW': true },
+                truncated: false,
+                fields: [
+                  {
+                    key: 'titre',
+                    reference: { label: 'titre', type: 'string', format: '', required: true, description: '' },
+                    others: {
+                      'CTR-LIVRES-GW': {
+                        state: 'type',
+                        field: { label: 'titre', type: 'integer', format: '', required: true, description: '' },
+                      },
+                    },
+                  },
+                  {
+                    key: 'resume',
+                    reference: null,
+                    others: {
+                      'CTR-LIVRES-GW': {
+                        state: 'extra',
+                        field: { label: 'resume', type: 'string', format: '', required: false, description: '' },
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          }
+        : null,
+  }
+}
+
+function setup(options: { capabilities?: string[]; at?: string } = {}) {
+  const calls: string[] = []
+  const capabilities = options.capabilities ?? ['contrats:read', 'contrats:write']
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string) => {
+      calls.push(path)
+      let body: unknown = {}
+      if (path === '/api/session') body = { authenticated: true, capabilities, space_capabilities: [] }
+      else if (path === BASE) {
+        body = {
+          contracts: LIST,
+          problems: [],
+          formats: ['openapi', 'wsdl', 'fichiers'],
+          domains: [
+            { slug: 'catalogue', label: 'Catalogue', contracts: 1 },
+            { slug: 'ventes', label: 'Ventes', contracts: 5 },
+          ],
+        }
+      } else if (path.startsWith(`${BASE}/comparer?`)) {
+        const params = new URL(path, 'http://t').searchParams
+        const keys = params.getAll('cles')
+        if (keys.includes('CTR-FICHIERS')) {
+          body = {
+            ...comparison('CTR-FICHIERS', ''),
+            format: 'fichiers',
+            supported: false,
+            reference: 'CTR-FICHIERS',
+            contracts: [contract('CTR-FICHIERS', 'Export'), contract('CTR-FICHIERS-BIS', 'Export bis', '', 'no_version')],
+            rows: [],
+            extras: {},
+            similarity: {},
+          }
+        } else body = comparison(params.get('reference') || keys[0], params.get('methode') ?? '')
+      }
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+    }),
+  )
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[options.at ?? '/contrats/domaines/ventes']}>
+        <Routes>
+          <Route path="/contrats" element={<ContratsPage />} />
+          <Route path="/contrats/domaines/:domain" element={<ContratsPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return calls
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  window.sessionStorage.clear()
+})
+
+const box = (name: string) => screen.getByRole('checkbox', { name: `Cocher « ${name} » pour l’associer` })
+
+describe('Associer des contrats : sélection', () => {
+  it('coches décochées, autre format grisé, bouton actif à deux, tout décocher', async () => {
+    setup()
+    await screen.findByText('Livres en direct')
+    const button = screen.getByRole('button', { name: 'Associer (0)' })
+    expect(button).toBeDisabled()
+    expect(box('Livres en direct')).not.toBeChecked()
+    fireEvent.click(box('Livres en direct'))
+    expect(screen.getByRole('button', { name: 'Associer (1)' })).toBeDisabled()
+    // Un autre format n'est plus cochable, et l'info-bulle dit pourquoi.
+    expect(box('Service SOAP')).toBeDisabled()
+    expect(box('Service SOAP').closest('label')).toHaveAttribute(
+      'title',
+      'Un contrat OpenAPI est déjà coché : seuls des contrats de même format s’associent.',
+    )
+    fireEvent.click(box('Livres passerelle'))
+    expect(screen.getByRole('button', { name: 'Associer (2)' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Tout décocher' }))
+    expect(screen.getByRole('button', { name: 'Associer (0)' })).toBeDisabled()
+    expect(box('Service SOAP')).toBeEnabled()
+  })
+
+  it('la sélection tient quand la recherche ou le format change', async () => {
+    setup({ at: '/contrats?q=livres' })
+    await screen.findByText('Livres en direct')
+    fireEvent.click(box('Livres en direct'))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'auteurs' } })
+    // La liste filtrée couvre plusieurs domaines : un contrat d'un autre domaine se coche aussi.
+    await screen.findByText('Auteurs')
+    fireEvent.click(box('Auteurs'))
+    expect(screen.getByRole('button', { name: 'Associer (2)' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Fichiers' }))
+    expect(screen.getByRole('button', { name: 'Associer (2)' })).toBeEnabled()
+  })
+
+  it('sans contrats:write, ni coches ni bouton', async () => {
+    setup({ capabilities: ['contrats:read'] })
+    await screen.findByText('Livres en direct')
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Associer/ })).toBeNull()
+  })
+})
+
+describe('Associer des contrats : la fenêtre de comparaison', () => {
+  async function open() {
+    const calls = setup()
+    await screen.findByText('Livres en direct')
+    fireEvent.click(box('Livres en direct'))
+    fireEvent.click(box('Livres passerelle'))
+    fireEvent.click(screen.getByRole('button', { name: 'Associer (2)' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Associer des contrats : comparer les méthodes' })
+    await within(dialog).findByText('GET /livres/{id}')
+    return { calls, dialog }
+  }
+
+  it('compare la version la plus haute, états, ressemblance et méthodes en plus', async () => {
+    const { calls, dialog } = await open()
+    expect(calls).toContain(`${BASE}/comparer?cles=CTR-LIVRES&cles=CTR-LIVRES-GW&reference=CTR-LIVRES`)
+    expect(within(dialog).getByText('version v3')).toBeInTheDocument()
+    expect(within(dialog).getByText('pareil')).toBeInTheDocument()
+    expect(within(dialog).getByText('différent')).toBeInTheDocument()
+    expect(within(dialog).getByText('manquant')).toBeInTheDocument()
+    expect(within(dialog).getByText('un champ change de type')).toBeInTheDocument()
+    expect(within(dialog).getByText('Ressemblance : 31 %')).toBeInTheDocument()
+    expect(within(dialog).getByText('GET /auteurs')).toBeInTheDocument()
+    // 31 % : au-dessus du seuil, pas d'avertissement.
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    // N'afficher que les écarts : la ligne pareille disparaît.
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'N’afficher que les écarts' }))
+    expect(within(dialog).queryByText('GET /livres/{id}')).toBeNull()
+    expect(within(dialog).getByText('POST /livres')).toBeInTheDocument()
+  })
+
+  it('changer de référence recalcule et prévient sous le seuil', async () => {
+    const { calls, dialog } = await open()
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Référence' }), { target: { value: 'CTR-LIVRES-GW' } })
+    await waitFor(() =>
+      expect(calls).toContain(`${BASE}/comparer?cles=CTR-LIVRES&cles=CTR-LIVRES-GW&reference=CTR-LIVRES-GW`),
+    )
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      '« Livres en direct » ne semble pas être le même contrat que la référence (ressemblance 20 %).',
+    )
+  })
+
+  it('un clic sur une ligne montre le détail champ par champ', async () => {
+    const { calls, dialog } = await open()
+    fireEvent.click(within(dialog).getByText('POST /livres').closest('tr')!)
+    await waitFor(() => expect(calls.some((c) => c.includes('methode=POST+%2Flivres'))).toBe(true))
+    const section = await within(dialog).findByRole('region', { name: 'Corps de la requête' })
+    expect(within(section).getByText('type différent')).toBeInTheDocument()
+    expect(within(section).getByText('en plus')).toBeInTheDocument()
+    expect(within(dialog).getByText('Livres passerelle : 2 écarts de champs')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: '← Retour au tableau' }))
+    expect(within(dialog).getByText('GET /livres/{id}')).toBeInTheDocument()
+  })
+
+  it('contrats de fichiers : la fenêtre s’ouvre et dit que la comparaison arrive', async () => {
+    setup()
+    await screen.findByText('Export')
+    fireEvent.click(box('Export'))
+    fireEvent.click(box('Export bis'))
+    fireEvent.click(screen.getByRole('button', { name: 'Associer (2)' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText(/La comparaison des contrats Fichiers arrive bientôt/)).toBeInTheDocument()
+    expect(within(dialog).getByText('Aucune version : rien à comparer.')).toBeInTheDocument()
+  })
+})

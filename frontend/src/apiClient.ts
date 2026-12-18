@@ -5134,6 +5134,62 @@ export interface ContratSummary {
   technology?: ContratMessagesTechnology | null
 }
 
+/** Comparer des contrats avant de les associer (ticket e4e7018f) : l'état d'une méthode d'un
+ * autre contrat face à la référence (définitions dans `contrats/compare.py`). */
+export type ContratCompareState = 'same' | 'close' | 'different' | 'missing'
+/** L'état d'un champ dans le détail d'une méthode : `minor` = précision de type ou description. */
+export type ContratCompareFieldState = 'same' | 'type' | 'required' | 'missing' | 'extra' | 'minor'
+
+export interface ContratCompared {
+  key: string
+  name: string
+  domain_label: string
+  /** La version la plus haute (la dernière du manifeste) ; vide sans version. */
+  version: string
+  view: string
+  view_label: string
+  status: 'ok' | 'no_version' | 'unavailable' | 'unreadable'
+  error: string
+}
+
+export interface ContratCompareField {
+  label: string
+  type: string
+  format: string
+  required: boolean
+  description: string
+}
+
+export interface ContratCompareSection {
+  key: string
+  /** parameters, request, response, arguments, result, input, output, fault, fields, symbols */
+  kind: string
+  name: string
+  outcome: boolean
+  /** La partie a-t-elle chez la référence (`reference`) et chez chaque autre contrat (sa clé) ? */
+  present: Record<string, boolean>
+  truncated: boolean
+  fields: {
+    key: string
+    reference: ContratCompareField | null
+    others: Record<string, { state: ContratCompareFieldState | null; field: ContratCompareField | null }>
+  }[]
+}
+
+export interface ContratComparison {
+  format: ContratFormat
+  /** Faux : format pas encore comparé (fichiers, messages : ticket 2 de l'epic). */
+  supported: boolean
+  reference: string
+  /** Sous ce taux de ressemblance, les contrats ne semblent pas être le même. */
+  threshold: number
+  contracts: ContratCompared[]
+  rows: { key: string; label: string; cells: Record<string, { state: ContratCompareState; reasons: string[] }> }[]
+  extras: Record<string, { key: string; label: string }[]>
+  similarity: Record<string, number>
+  detail: { method: string; description: Record<string, string>; sections: ContratCompareSection[] } | null
+}
+
 /** Un contrat dont un objet de la cartographie est le propriétaire (15/12/2026). */
 export interface ContratOwned {
   key: string
@@ -8517,6 +8573,14 @@ export const api = {
       /** Les domaines (Gael, 07/12/2026) : décrits par un fichier ou utilisés par un contrat. */
       domains: ContratDomain[]
     }>(`/api/spaces/${spaceId}/branches/${branchId}/contrats`),
+  /** Comparer les méthodes de contrats cochés avant de les associer (ticket e4e7018f). */
+  compareContrats: (spaceId: string, branchId: string, keys: string[], reference: string, method = '') => {
+    const query = new URLSearchParams()
+    for (const key of keys) query.append('cles', key)
+    if (reference) query.set('reference', reference)
+    if (method) query.set('methode', method)
+    return apiFetch<ContratComparison>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/comparer?${query}`)
+  },
   createContrat: (
     spaceId: string,
     branchId: string,

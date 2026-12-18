@@ -10269,6 +10269,70 @@ a.theme-row-label:hover {
   box-shadow: var(--shadow);
 }
 
+/* Associer des contrats (ticket e4e7018f) : la coche d'une vignette, au-dessus du lien de
+   couverture comme le menu « … ». */
+.contrats-card-check {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+}
+.contrats-card-check input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+}
+.contrats-card-check input:disabled {
+  cursor: not-allowed;
+}
+/* Une vignette d'un autre format que la sélection : grisée. */
+.contrats-card.contrats-card-off {
+  opacity: 0.55;
+}
+.contrats-card.contrats-card-checked {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+/* La fenêtre de comparaison : une colonne par contrat, le tableau défile en largeur. */
+.modal-panel.contrats-compare {
+  width: min(1400px, 100%);
+}
+.contrats-compare-options {
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.contrats-compare-scroll {
+  overflow-x: auto;
+}
+.contrats-compare-table th,
+.contrats-compare-table td {
+  vertical-align: top;
+  min-width: 160px;
+}
+.contrats-compare-heads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+.contrats-compare-head {
+  font-weight: normal;
+}
+.contrats-compare-reasons {
+  display: block;
+}
+.contrats-compare-extra-list {
+  margin: 0;
+  padding-left: 16px;
+}
+.contrats-compare-method,
+.contrats-compare-section {
+  margin: 0;
+}
+.contrats-compare-gaps {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* Diagramme des versions (« chemin de fer », 08/12/2026) : les voies dessinées à gauche,
  * une rangée de texte par commit à droite, à la même hauteur ; le détail du commit choisi
  * à côté (en dessous sur un écran étroit). */

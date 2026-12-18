@@ -19,9 +19,9 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,6 +32,16 @@ from ossie_studio.api.common import ContratsRead, ContratsWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import read_cartographie
+from ossie_studio.contrats.compare import (
+    MAX_COMPARED,
+    STATUS_NO_VERSION,
+    STATUS_OK,
+    STATUS_UNAVAILABLE,
+    STATUS_UNREADABLE,
+    Compared,
+    comparison_payload,
+)
+from ossie_studio.contrats.compare_read import COMPARABLE_FORMATS, read_methods
 from ossie_studio.contrats.domains import (
     delete_empty_domain,
     domain_label,
@@ -1022,6 +1032,93 @@ async def delete_domain_route(
         raise _error(exc) from None
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
+
+
+@router.get("/comparer")
+async def compare_contracts_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    cles: Annotated[list[str] | None, Query()] = None,
+    reference: str = "",
+    methode: str = "",
+) -> dict[str, object]:
+    """Comparer les méthodes de contrats cochés avant de les associer (ticket e4e7018f) :
+    la version la plus haute de chacun (la dernière du manifeste), face à la référence
+    (`reference`, la première clé sinon). `methode` : le détail de cette méthode, champ
+    par champ. Lecture seule ; les contrats sont de même format (seuls ceux-là
+    s'associent)."""
+    keys = list(dict.fromkeys(cles or []))
+    if not 2 <= len(keys) <= MAX_COMPARED:
+        raise _error(ContractError("contract_compare_count", str(MAX_COMPARED)))
+
+    def read(root: Path, raw: RawContracts) -> tuple[RawContracts, list[_Pending]]:
+        contracts = [_require(root, k) for k in keys]
+        if len({c.format for c in contracts}) > 1:
+            raise _error(ContractError("contract_compare_formats", ", ".join(keys)))
+        views = read_views(root)
+        out: list[_Pending] = []
+        for contract in contracts:
+            version = contract.versions[-1] if contract.versions else None
+            rel = version_content_path(root, raw, contract, version) if version else None
+            data = read_content(root, raw, rel) if rel else None
+            found = (
+                find_view(views, contract.format, version.view)
+                if version and version.view
+                else None
+            )
+            head = Compared(
+                contract.key,
+                contract.name,
+                domain_label(root, contract.domain),
+                version.name if version else "",
+                version.view if version else "",
+                found.label if found else (version.view if version else ""),
+                STATUS_OK if version else STATUS_NO_VERSION,
+            )
+            out.append(_Pending(contract.format, head, rel, data))
+        return raw, out
+
+    raw, pending = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+    # Les copies raw se lisent en base, d'un coup, après la lecture de la vue.
+    wanted = [w for p in pending if p.data is None and p.rel for w in [split_raw_path(p.rel)] if w]
+    loaded = await db_with_contents(conn, space_id, raw, wanted) if wanted else raw
+    fmt = pending[0].format
+    supported = fmt in COMPARABLE_FORMATS
+
+    def compute() -> dict[str, Any]:
+        compared = [_compared(p, loaded, supported) for p in pending]
+        return comparison_payload(fmt, compared, reference, methode, supported=supported)
+
+    # Hors de la boucle d'événements : lire plusieurs contrats de quelques Mo prend du temps.
+    return await asyncio.to_thread(compute)
+
+
+@dataclass(frozen=True)
+class _Pending:
+    format: str
+    head: Compared
+    rel: str | None
+    data: bytes | None
+
+
+def _compared(pending: _Pending, raw: RawContracts, supported: bool) -> Compared:
+    head = pending.head
+    if head.status != STATUS_OK or not supported:
+        return head
+    data = pending.data
+    if data is None and pending.rel:
+        where = split_raw_path(pending.rel)
+        data = raw.content(*where) if where else None
+    if data is None or pending.rel is None:
+        return replace(head, status=STATUS_UNAVAILABLE)
+    reading = read_methods(pending.format, pending.rel, data)
+    if reading.error:
+        return replace(head, status=STATUS_UNREADABLE, error=reading.error)
+    return replace(head, methods=reading.methods)
 
 
 @router.get("/{key}")
