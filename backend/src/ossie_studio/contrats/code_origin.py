@@ -18,13 +18,22 @@ ligne restent affichés en texte, sans lien vers la forge ni vers l'explorateur 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ossie_studio.contrats.compare_read import openapi_method_key
+from ossie_studio.contrats.format import (
+    FORMAT_OPENAPI,
+    Contract,
+    ContractVersion,
+    version_content_path,
+)
+from ossie_studio.contrats.raw import RawContracts
 from ossie_studio.forges.source_links import ForgeLinker
-from ossie_studio.sources.code_contracts import ORIGIN, SOURCE_NAME_KEY
+from ossie_studio.sources.code_contracts import CODE_CONTRACT_SUFFIX, ORIGIN, SOURCE_NAME_KEY
 from ossie_studio.sources.paths import is_valid_source_slug
 
 _HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
@@ -180,6 +189,32 @@ def _operation(verb: str, path: str, op: Mapping[str, Any]) -> CodeOperation:
 def is_code_document(doc: object) -> bool:
     info = doc.get("info") if isinstance(doc, Mapping) else None
     return isinstance(info, Mapping) and info.get("x-ossie-origin") == ORIGIN
+
+
+# `x-ossie-origin: code` dans le texte d'un fichier déposé, YAML ou JSON, guillemets ou non.
+_ORIGIN_TEXT = re.compile(rb"""["']?x-ossie-origin["']?\s*:\s*["']?code\b""")
+
+
+def version_from_code(
+    root: Path, raw: RawContracts | None, contract: Contract, version: ContractVersion
+) -> bool:
+    """La version est-elle reconstruite depuis le code (ticket 17e78b64 : la fiche propose
+    alors de générer la description) ? Une version marquée depuis raw l'est quand elle
+    pointe un `*.code.openapi.yaml`, que seule la reconstruction écrit (toujours avec
+    `x-ossie-origin: code`) : aucune lecture en base. Une copie déposée l'est quand son
+    texte porte la marque : recherche dans les octets plutôt que lecture du YAML, la
+    fiche d'un contrat de quelques Mo ne doit pas tout charger pour un bouton."""
+    if contract.format != FORMAT_OPENAPI or version.written:
+        return False
+    if not version.deposited:
+        return version.path.endswith(CODE_CONTRACT_SUFFIX)
+    rel = version_content_path(root, raw, contract, version)
+    if rel is None:
+        return False
+    try:
+        return _ORIGIN_TEXT.search((root / rel).read_bytes()) is not None
+    except OSError:
+        return False
 
 
 def read_code_origin(doc: object, source: str = "") -> CodeOrigin | None:

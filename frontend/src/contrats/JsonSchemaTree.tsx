@@ -1,7 +1,8 @@
 import { Fragment, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Icon } from '../components/IconButton'
-import { ancestorIds, asSchema, buildSchemaTree, type SchemaNode, typeLabel, walk } from './jsonSchemaModel'
+import { positiveWords, parseBooleanQuery } from '../search/booleanQuery'
+import { ancestorIds, asSchema, buildSchemaTree, filterSchemaTree, highlightParts, type SchemaNode, typeLabel, walk } from './jsonSchemaModel'
 
 // Lecture facile d'un JSON Schema (ticket 91d29a37) : à gauche l'arborescence de l'objet,
 // à droite ce qu'on sait de la propriété choisie (Gael, 10/12/2026). Lecture seule ; le
@@ -29,6 +30,22 @@ function shown(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
 }
 
+function Highlighted({ text, words }: { text: string; words: string[] }) {
+  return (
+    <>
+      {highlightParts(text, words).map((part, i) =>
+        part.hit ? (
+          <mark key={i} className="jst-mark">
+            {part.text}
+          </mark>
+        ) : (
+          part.text
+        ),
+      )}
+    </>
+  )
+}
+
 function nodeLabel(node: SchemaNode, t: (key: string, options?: Record<string, unknown>) => string): string {
   return node.variant ? t('contratSchemaVariant', { kind: node.variant.kind, index: node.variant.index + 1 }) : node.name
 }
@@ -48,14 +65,27 @@ function SchemaExplorer({ tree }: { tree: SchemaNode }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['']))
   const [selected, setSelected] = useState('')
   const items = useRef(new Map<string, HTMLLIElement>())
+  const [search, setSearch] = useState('')
   const current = byId.get(selected) ?? tree
+  const filter = useMemo(() => filterSchemaTree(tree, search), [tree, search])
+  const words = useMemo(() => positiveWords(parseBooleanQuery(search)), [search])
+
+  // Pendant une recherche, l'arbre se réduit aux correspondances et à leurs ancêtres, tous
+  // ouverts : les branches sans rien dedans sont masquées plutôt que repliées, car un
+  // nœud replié « au cas où » oblige à le déplier pour constater qu'il est vide, et sur un
+  // gros schéma c'est tout l'intérêt de chercher qui serait perdu. Vider le champ rend
+  // l'arbre tel que l'utilisateur l'avait déplié.
+  const childrenOf = (node: SchemaNode) => (filter ? node.children.filter((c) => filter.keep.has(c.id)) : node.children)
+  const isOpen = (node: SchemaNode) => (filter ? childrenOf(node).length > 0 : expanded.has(node.id))
 
   const visible: SchemaNode[] = []
   const collect = (node: SchemaNode) => {
     visible.push(node)
-    if (expanded.has(node.id)) node.children.forEach(collect)
+    if (isOpen(node)) childrenOf(node).forEach(collect)
   }
   collect(tree)
+  // Le nœud choisi peut avoir été masqué par la recherche : le premier visible reprend le focus clavier.
+  const tabbable = visible.some((n) => n.id === current.id) ? current.id : tree.id
 
   const choose = (id: string, focus = false) => {
     setSelected(id)
@@ -64,7 +94,9 @@ function SchemaExplorer({ tree }: { tree: SchemaNode }) {
     if (focus) requestAnimationFrame(() => items.current.get(id)?.focus())
   }
   const toggle = (id: string, open?: boolean) =>
-    setExpanded((prev) => {
+    filter
+      ? undefined
+      : setExpanded((prev) => {
       const next = new Set(prev)
       if (open ?? !next.has(id)) next.add(id)
       else next.delete(id)
@@ -88,21 +120,22 @@ function SchemaExplorer({ tree }: { tree: SchemaNode }) {
     } else if (event.key === 'End') {
       handled()
       choose(visible[visible.length - 1].id, true)
-    } else if (event.key === 'ArrowRight' && node.children.length > 0) {
+    } else if (event.key === 'ArrowRight' && childrenOf(node).length > 0) {
       handled()
-      if (!expanded.has(node.id)) toggle(node.id, true)
-      else choose(node.children[0].id, true)
+      if (!isOpen(node)) toggle(node.id, true)
+      else choose(childrenOf(node)[0].id, true)
     } else if (event.key === 'ArrowLeft') {
       handled()
-      if (expanded.has(node.id) && node.children.length > 0) toggle(node.id, false)
+      if (isOpen(node) && childrenOf(node).length > 0) toggle(node.id, false)
       else if (node.id !== '') choose(ancestorIds(node.id).pop() ?? '', true)
     }
   }
 
   const row = (node: SchemaNode, level: number) => {
-    const open = expanded.has(node.id)
-    const expandable = node.children.length > 0
+    const open = isOpen(node)
+    const expandable = childrenOf(node).length > 0
     const active = node.id === current.id
+    const hit = filter?.matches.has(node.id) ?? false
     const type = typeLabel(node)
     return (
       <li
@@ -111,7 +144,7 @@ function SchemaExplorer({ tree }: { tree: SchemaNode }) {
         aria-level={level}
         aria-expanded={expandable ? open : undefined}
         aria-selected={active}
-        tabIndex={active ? 0 : -1}
+        tabIndex={node.id === tabbable ? 0 : -1}
         ref={(el) => {
           if (el) items.current.set(node.id, el)
           else items.current.delete(node.id)
@@ -119,7 +152,7 @@ function SchemaExplorer({ tree }: { tree: SchemaNode }) {
         className="carto-tree-item"
       >
         <div
-          className={`row carto-tree-row jst-row${active ? ' active' : ''}`}
+          className={`row carto-tree-row jst-row${active ? ' active' : ''}${hit ? ' jst-hit' : ''}`}
           style={{ paddingLeft: `${(level - 1) * 18}px` }}
           onClick={() => choose(node.id)}
         >
@@ -137,17 +170,17 @@ function SchemaExplorer({ tree }: { tree: SchemaNode }) {
           ) : (
             <span className="carto-tree-toggle carto-tree-leaf" aria-hidden="true" />
           )}
-          <span className={`jst-name${node.variant ? '' : ' mono'}`}>{nodeLabel(node, t)}</span>
+          <span className={`jst-name${node.variant ? '' : ' mono'}`}>{hit ? <Highlighted text={nodeLabel(node, t)} words={words} /> : nodeLabel(node, t)}</span>
           {node.required ? (
             <span className="text-danger" title={t('contratSchemaRequired')} aria-label={t('contratSchemaRequired')}>
               *
             </span>
           ) : null}
-          {type ? <span className="jst-type mono">{type}</span> : null}
+          {type ? <span className="jst-type mono">{hit ? <Highlighted text={type} words={words} /> : type}</span> : null}
         </div>
         {expandable && open ? (
           <ul role="group" className="carto-tree-group">
-            {node.children.map((child) => row(child, level + 1))}
+            {childrenOf(node).map((child) => row(child, level + 1))}
           </ul>
         ) : null}
       </li>
@@ -158,11 +191,27 @@ function SchemaExplorer({ tree }: { tree: SchemaNode }) {
   return (
     <div className="jst">
       <div className="jst-tree">
+        <div className="jst-search">
+          <input
+            type="search"
+            className="input"
+            aria-label={t('contratSchemaSearch')}
+            title={t('searchSyntaxHint')}
+            placeholder={t('contratSchemaSearch')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {filter ? (
+            <p className="muted small" role="status">
+              {filter.matches.size > 0 ? t('contratSchemaSearchCount', { count: filter.matches.size }) : t('contratSchemaSearchNone')}
+            </p>
+          ) : null}
+        </div>
         <div className="row jst-tree-actions">
-          <button type="button" className="btn btn-sm" onClick={() => setExpanded(new Set(expandable))}>
+          <button type="button" className="btn btn-sm" disabled={filter !== null} onClick={() => setExpanded(new Set(expandable))}>
             {t('cartoTreeExpandAll')}
           </button>
-          <button type="button" className="btn btn-sm" onClick={() => setExpanded(new Set(['']))}>
+          <button type="button" className="btn btn-sm" disabled={filter !== null} onClick={() => setExpanded(new Set(['']))}>
             {t('cartoTreeCollapseAll')}
           </button>
         </div>

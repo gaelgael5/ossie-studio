@@ -87,6 +87,7 @@ from ossie_studio.mcp_surface import (
     documentation_documents,
     fiche_documents,
     raw_documents,
+    source_files,
     theme_documents,
 )
 from ossie_studio.mcp_surface import document_type_domains as domains
@@ -227,6 +228,11 @@ class DocumentType:
     # Le décompte ajouté à la réponse de list_documents (ticket 59ccd341 : le voisinage d'un
     # objet de la cartographie) ; None : la réponse n'a que la page et son total.
     list_tally: ListTally | None = None
+    # Le document est un fichier du code d'une source, lu dans son clone sur le volume des
+    # sources (ticket 4a4d7d86, `source_files.py`) : ni dans le dépôt de l'espace ni en
+    # base. `read_document` et `list_documents` passent alors par ce module, qui tient
+    # les gardes propres à un contenu tiers (liens, `.git`, exclusions, binaires).
+    reads_source_code: bool = False
 
     def kind_action(self, action: str) -> str:
         return (self.kind_actions or {}).get(action, action)
@@ -603,6 +609,15 @@ def _source(root: Path | None, identity: Mapping[str, Any]) -> Location:
     if not isinstance(source, str) or not is_valid_source_slug(source):
         raise _bad("source", "source", source, "le slug d'une source (list_documents)")
     return Location("source", {"source": source}, f"{source_rel_dir(source)}/{MANIFEST_FILENAME}")
+
+
+def _source_file(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    """Un fichier du code d'une source (ticket 4a4d7d86) : son chemin est celui du dépôt
+    de la source, contrôlé par `source_files.check_path` ; il ne vit pas dans l'espace."""
+    source = identity["source"]
+    if not isinstance(source, str) or not is_valid_source_slug(source):
+        raise _bad("fichier_source", "source", source, "le slug d'une source")
+    return Location("fichier_source", dict(identity), identity["path"])
 
 
 def _raw_extension(root: Path | None, identity: Mapping[str, Any]) -> Location:
@@ -1678,6 +1693,40 @@ DOCUMENT_TYPES = (
         list_filters=(lists.RAW_MODULE,),
         writable=False,
         produced_by=("collect_source",),
+    ),
+    DocumentType(
+        name="fichier_source",
+        description=(
+            "A file of the code of a Git source, read in the copy of the repository that "
+            "Ossie downloaded for the collection (never from the forge). Identity: the source "
+            "and the path from the root of the repository, exactly the 'file' of "
+            "x-ossie-source in a contract rebuilt from the code, or of 'source' in an "
+            "extension_raw. read_document gives the text, its encoding, the number of lines "
+            "and the commit read; line_start / line_end read a range (lines counted from 1, "
+            "as x-ossie-source.line). list_documents needs identity.source and "
+            "filters.directory. Files excluded by the manifest of the source, '.git', binary "
+            "files and paths through a symbolic link are refused. Read-only: the code is "
+            "downloaded by collect_source."
+        ),
+        label="fichier source",
+        identity=(
+            _SOURCE_FIELD,
+            IdentityField(
+                "path",
+                "Path of the file from the root of the repository (x-ossie-source.file).",
+                "relative path: 'src/orders/service.py'",
+            ),
+        ),
+        standard="fichier-source",
+        syntax="jsonpath",
+        capability="sources:collect",
+        read_capability="sources:read",
+        locator=_source_file,
+        store=stores.ReadOnlyStore("fichier source", ("collect_source",)),
+        list_filters=(source_files.DIRECTORY,),
+        writable=False,
+        produced_by=("collect_source",),
+        reads_source_code=True,
     ),
     DocumentType(
         name="point_entree",

@@ -3026,6 +3026,22 @@ td .raw-ref-menu {
   max-height: 70vh;
   overflow: auto;
 }
+.jst-search {
+  display: grid;
+  gap: 4px;
+  margin: 0 4px 8px;
+}
+.jst-search p {
+  margin: 0;
+}
+.jst-hit {
+  background: rgba(250, 204, 21, 0.14);
+}
+.jst-mark {
+  background: rgba(250, 204, 21, 0.45);
+  color: inherit;
+  border-radius: 2px;
+}
 .jst-tree-actions {
   gap: 6px;
   margin: 0 0 8px 4px;

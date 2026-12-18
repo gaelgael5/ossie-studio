@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
-import type { ContratDetail } from '../apiClient'
+import type { ContratDetail, ContratVersionItem } from '../apiClient'
 import { ContractDescriptionSection } from './ContractDescriptionSection'
 
 // Description d'un contrat (Gael, 07/12/2026 : « il manque un champ pour la description »).
@@ -30,6 +30,29 @@ vi.mock('../components/MarkdownEditor', () => ({
   },
 }))
 
+// Le compagnon de la personne (ticket 17e78b64) : son état est réglé par chaque test.
+const companionState: { value: unknown } = { value: null }
+vi.mock('../companion/CompanionProvider', () => ({ useCompanion: () => companionState.value }))
+
+function fakeCompanion(over: Record<string, unknown> = {}, companion: Record<string, unknown> = {}) {
+  const value = {
+    companion: { id: 'claude', label: 'Claude', linked: true, max_chars: 10000, ...companion },
+    needsChoice: false,
+    setOpen: vi.fn(),
+    send: vi.fn(() => Promise.resolve(true)),
+    ...over,
+  }
+  companionState.value = value
+  return value
+}
+
+function version(name: string, fromCode: boolean): ContratVersionItem {
+  return {
+    name, origin: fromCode ? 'raw' : 'deposited', file: '', source: 'boutique', path: '',
+    available: true, from_code: fromCode, problems: [],
+  }
+}
+
 const BASE = '/api/spaces/s1/branches/b1'
 
 function contract(description: string): ContratDetail {
@@ -41,7 +64,7 @@ function contract(description: string): ContratDetail {
   }
 }
 
-function setup(description: string, editable = true) {
+function setup(description: string, editable = true, versions: ContratVersionItem[] = []) {
   const puts: unknown[] = []
   vi.stubGlobal(
     'fetch',
@@ -57,13 +80,16 @@ function setup(description: string, editable = true) {
   )
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <ContractDescriptionSection spaceId="s1" branchId="b1" contract={contract(description)} editable={editable} />
+      <ContractDescriptionSection spaceId="s1" branchId="b1" contract={{ ...contract(description), versions }}
+        editable={editable}
+      />
     </QueryClientProvider>,
   )
   return puts
 }
 
 afterEach(() => {
+  companionState.value = null
   cleanup()
   vi.unstubAllGlobals()
 })
@@ -93,5 +119,60 @@ describe('Description d’un contrat', () => {
     setup('', false)
     expect(screen.getByText('Aucune description.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Ajouter une description' })).toBeNull()
+  })
+
+  it('contrat déposé (aucune version reconstruite) : pas de « Générer »', () => {
+    fakeCompanion()
+    setup('', true, [version('v1', false)])
+    expect(screen.queryByRole('button', { name: 'Générer' })).toBeNull()
+  })
+
+  it('« Générer » ouvre le volet et demande la version reconstruite la plus récente', async () => {
+    const companion = fakeCompanion()
+    setup('', true, [version('v1', true), version('v2', true), version('v3', false)])
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Générer' }))
+    expect(companion.setOpen).toHaveBeenCalledWith(true)
+    const [[prompt]] = companion.send.mock.calls as unknown as [[string]]
+    expect(prompt).toContain('CTR-A')
+    expect(prompt).toContain('v2')
+    expect(prompt).not.toContain('v3')
+  })
+
+  it.each([
+    ['aucun compagnon accepté', () => fakeCompanion({ companion: null }), 'Aucun compagnon'],
+    ['compagnon non relié', () => fakeCompanion({}, { linked: false }), 'Reliez d’abord'],
+    ['moteur à choisir', () => fakeCompanion({ needsChoice: true }), 'Choisissez d’abord'],
+  ])('%s : bouton désactivé, l’infobulle dit quoi faire', (_name, make, hint) => {
+    make()
+    setup('', true, [version('v1', true)])
+    const button = screen.getByRole('button', { name: 'Générer' })
+    expect(button).toBeDisabled()
+    expect(button.getAttribute('title')).toContain(hint)
+  })
+
+  it('écriture non enregistrée : la question vient avant, rien n’est perdu sans réponse', async () => {
+    const companion = fakeCompanion()
+    const puts = setup('Ancienne.', true, [version('v1', true)])
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Modifier la description' }))
+    await user.type(await screen.findByRole('textbox', { name: 'Description' }), ' Ajout.')
+    await user.click(screen.getByRole('button', { name: 'Générer' }))
+    expect(companion.send).not.toHaveBeenCalled()
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer puis générer' }))
+    await waitFor(() => expect(puts).toEqual([{ description: 'Ancienne. Ajout.' }]))
+    await waitFor(() => expect(companion.send).toHaveBeenCalledTimes(1))
+  })
+
+  it('écriture non enregistrée : « Abandonner et générer » n’enregistre rien', async () => {
+    const companion = fakeCompanion()
+    const puts = setup('', true, [version('v1', true)])
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Ajouter une description' }))
+    await user.type(await screen.findByRole('textbox', { name: 'Description' }), 'Brouillon')
+    await user.click(screen.getByRole('button', { name: 'Générer' }))
+    await user.click(screen.getByRole('button', { name: 'Abandonner et générer' }))
+    expect(puts).toEqual([])
+    expect(companion.send).toHaveBeenCalledTimes(1)
   })
 })
