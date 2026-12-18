@@ -32,6 +32,7 @@ from ossie_studio.api.common import ContratsRead, ContratsWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import read_cartographie
+from ossie_studio.contrats.code_origin import CodeOrigin, read_code_origin
 from ossie_studio.contrats.compare import (
     MAX_COMPARED,
     STATUS_NO_VERSION,
@@ -89,6 +90,8 @@ from ossie_studio.contrats.format import (
     require_view,
     save_contract,
     save_document_text,
+    source_exists,
+    source_manifest_path,
     suggest_exposed_name,
     utc_now,
     version_content_path,
@@ -121,6 +124,7 @@ from ossie_studio.contrats.views import ContractView, find_view, read_views
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
+from ossie_studio.forges.source_links import source_forge_linker
 from ossie_studio.models import User
 from ossie_studio.parsers import avro, graphql, openapi, wsdl
 from ossie_studio.parsers.base import ParserError
@@ -1079,7 +1083,8 @@ async def compare_contracts_route(
                 found.label if found else (version.view if version else ""),
                 STATUS_OK if version else STATUS_NO_VERSION,
             )
-            out.append(_Pending(contract.format, head, rel, data))
+            source = version.source if version else ""
+            out.append(_Pending(contract.format, head, rel, data, source))
         return raw, out
 
     raw, pending = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
@@ -1094,7 +1099,16 @@ async def compare_contracts_route(
         return comparison_payload(fmt, compared, reference, methode, supported=supported)
 
     # Hors de la boucle d'événements : lire plusieurs contrats de quelques Mo prend du temps.
-    return await asyncio.to_thread(compute)
+    result = await asyncio.to_thread(compute)
+    detail = result.get("detail")
+    if isinstance(detail, dict) and fmt == FORMAT_OPENAPI:
+        # Une méthode d'un contrat reconstruit depuis le code (ticket 9ec29768) : sa
+        # méthode dans le code, son fichier à la ligne et sa classe, en tête de colonne.
+        origins = await asyncio.to_thread(_code_origins, pending, loaded)
+        detail["code"] = await _method_code(
+            conn, crypto, workdir, space_id, branch_id, user, origins, methode
+        )
+    return result
 
 
 @dataclass(frozen=True)
@@ -1103,16 +1117,62 @@ class _Pending:
     head: Compared
     rel: str | None
     data: bytes | None
+    # La source d'une version marquée depuis raw (vide pour une version déposée).
+    source: str = ""
+
+
+def _pending_bytes(pending: _Pending, raw: RawContracts) -> bytes | None:
+    if pending.data is not None or not pending.rel:
+        return pending.data
+    where = split_raw_path(pending.rel)
+    return raw.content(*where) if where else None
+
+
+def _code_origins(pending: list[_Pending], raw: RawContracts) -> dict[str, CodeOrigin]:
+    """Les contrats comparés qui sont reconstruits depuis le code, par clé. Le document
+    est relu ici : seul le détail d'une méthode en a besoin, pas le tableau."""
+    out: dict[str, CodeOrigin] = {}
+    for p in pending:
+        data = _pending_bytes(p, raw) if p.head.status == STATUS_OK else None
+        if data is None:
+            continue
+        try:
+            origin = read_code_origin(openapi.load_document(data), p.source)
+        except openapi.OpenApiError:
+            continue
+        if origin is not None:
+            out[p.head.key] = origin
+    return out
+
+
+async def _method_code(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    user: User,
+    origins: dict[str, CodeOrigin],
+    method: str,
+) -> dict[str, dict[str, Any]]:
+    """La méthode `method` de chaque contrat reconstruit qui l'a, avec ses liens."""
+    sources = {o.source for o in origins.values() if o.source}
+    manifests = await _source_manifests(conn, crypto, workdir, space_id, branch_id, user, sources)
+    linkers = {s: await source_forge_linker(conn, text) for s, text in manifests.items()}
+    out: dict[str, dict[str, Any]] = {}
+    for key, origin in origins.items():
+        known = origin if origin.source in manifests else replace(origin, source="")
+        found = known.method_payload(method, linkers.get(known.source))
+        if found is not None:
+            out[key] = found
+    return out
 
 
 def _compared(pending: _Pending, raw: RawContracts, supported: bool) -> Compared:
     head = pending.head
     if head.status != STATUS_OK or not supported:
         return head
-    data = pending.data
-    if data is None and pending.rel:
-        where = split_raw_path(pending.rel)
-        data = raw.content(*where) if where else None
+    data = _pending_bytes(pending, raw)
     if data is None or pending.rel is None:
         return replace(head, status=STATUS_UNAVAILABLE)
     reading = read_methods(pending.format, pending.rel, data)
@@ -1472,6 +1532,50 @@ async def _version_content(
     return contract, rel, data
 
 
+async def _source_manifests(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    user: User,
+    sources: set[str],
+) -> dict[str, str]:
+    """Le manifeste de chaque source de `sources` présente dans la vue ; une source
+    absente (copie déposée venue d'un autre espace, source retirée) n'y est pas."""
+
+    def read(root: Path, _raw: RawContracts) -> dict[str, str]:
+        return {
+            s: (root / source_manifest_path(s)).read_text(encoding="utf-8", errors="replace")
+            for s in sorted(sources)
+            if source_exists(root, s)
+        }
+
+    if not sources:
+        return {}
+    return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+
+
+async def _code_origin_payload(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    user: User,
+    origin: CodeOrigin,
+) -> dict[str, Any]:
+    """L'origine d'une version reconstruite depuis le code, liens vers la forge calculés
+    ici (ticket 9ec29768 : l'écran n'en fabrique pas). Une source hors de la vue ne donne
+    ni lien vers la forge ni lien vers l'explorateur raw : `source` est vidé."""
+    wanted = {origin.source} if origin.source else set()
+    manifests = await _source_manifests(conn, crypto, workdir, space_id, branch_id, user, wanted)
+    manifest = manifests.get(origin.source)
+    if manifest is None:
+        origin = replace(origin, source="")
+    return origin.payload(await source_forge_linker(conn, manifest))
+
+
 @router.get("/{key}/versions/{name}")
 async def get_version(
     conn: ConnDep,
@@ -1495,11 +1599,20 @@ async def get_version(
     readable = None
     view: GraphqlView | WsdlView | AvroView | None = None
     error: str | None = None
+    code: dict[str, Any] | None = None
     if contract.format == FORMAT_OPENAPI:
         try:
-            readable = readable_contract(openapi.load_document(raw), {})
+            document = openapi.load_document(raw)
+            readable = readable_contract(document, {})
         except openapi.OpenApiError as exc:
             error = str(exc)
+        else:
+            version = contract.version(name)
+            origin = read_code_origin(document, version.source if version else "")
+            if origin is not None:
+                code = await _code_origin_payload(
+                    conn, crypto, workdir, space_id, branch_id, user, origin
+                )
     elif contract.format == FORMAT_GRAPHQL:
         try:
             view = graphql_view(graphql.read_contract(rel, raw))
@@ -1523,6 +1636,9 @@ async def get_version(
         "readable": readable,
         "view": view,
         "readable_error": error,
+        # Contrat reconstruit depuis le code (ticket 9ec29768) : d'où vient chaque
+        # opération, avec ses liens vers la forge ; None pour un autre contrat.
+        "code": code,
     }
 
 

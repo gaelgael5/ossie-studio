@@ -5188,7 +5188,14 @@ export interface ContratComparison {
   rows: { key: string; label: string; cells: Record<string, { state: ContratCompareState; reasons: string[] }> }[]
   extras: Record<string, { key: string; label: string }[]>
   similarity: Record<string, number>
-  detail: { method: string; description: Record<string, string>; sections: ContratCompareSection[] } | null
+  detail: {
+    method: string
+    description: Record<string, string>
+    sections: ContratCompareSection[]
+    /** Contrats OpenAPI reconstruits depuis le code (ticket 9ec29768) : la méthode dans le code,
+     * par clé de contrat ; un contrat qui n'est pas reconstruit n'y est pas. */
+    code?: Record<string, ContratCodeMethod>
+  } | null
   /** Ce qui vaut pour tout un contrat et diffère de la référence (la technologie d'un contrat de
    * messages, ticket bfbd89dd) : signalé en tête de la fenêtre. */
   trait_gaps?: { key: string; trait: string; reference: string; value: string }[]
@@ -5680,6 +5687,47 @@ export interface ContratVersionContent {
   view: ContratReadableView | null
   /** Le fichier ne se lit pas : pourquoi (la fiche le dit à la place de la lecture facile). */
   readable_error: string | null
+  /** Version reconstruite depuis le code (ticket 9ec29768) : d'où vient chaque opération ; null
+   * pour un autre contrat. */
+  code?: ContratCodeOrigin | null
+}
+
+/** Un point d'entrée dans le code. `forge_url` est calculé par le serveur ; null : pas de forge
+ * connue, le fichier et la ligne s'affichent en texte. */
+export interface ContratCodePlace {
+  function: string
+  file: string
+  line: number | null
+  forge_url: string | null
+}
+
+export interface ContratCodeOperation extends ContratCodePlace {
+  roles: string[]
+  policies: string[]
+  route_attribute: string
+}
+
+/** La méthode d'un contrat reconstruit dans la comparaison, avec de quoi ouvrir sa classe. */
+export interface ContratCodeMethod extends ContratCodeOperation {
+  /** La source dans l'espace ; vide : source inconnue ici, pas de lien vers l'explorateur raw. */
+  source: string
+  class_file: string
+}
+
+export interface ContratCodeOrigin {
+  source: string
+  /** Le fichier de schéma raw de la classe (vide pour des fonctions libres). */
+  class_file: string
+  /** Le fichier des fonctions libres (vide pour une classe). */
+  file: string
+  module_file: string
+  /** Le fichier ouvert par « Ouvrir dans la forge » en tête de la version. */
+  main_file: string
+  main_forge_url: string | null
+  /** Par « VERBE chemin », comme les opérations de la lecture facile. */
+  operations: Record<string, ContratCodeOperation>
+  unplaced: (ContratCodePlace & { verb: string; reason: string })[]
+  collisions: { verb: string; path: string; kept: ContratCodePlace; dropped: ContratCodePlace[] }[]
 }
 
 /** Un type écrit dans la notation de son format : `before` + nom + `after` (`[`, `Element`,

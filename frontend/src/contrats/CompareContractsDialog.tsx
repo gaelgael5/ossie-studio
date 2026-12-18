@@ -2,7 +2,10 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
+import type { TFunction } from 'i18next'
 import type {
+  ContratFormat,
+  ContratCodeMethod,
   ContratCompareField,
   ContratCompareFieldState,
   ContratCompareSection,
@@ -13,6 +16,9 @@ import type {
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { AssociateStep } from './AssociateStep'
+import { CodeMethodLinks } from './CodeOrigin'
+import { technologyLabel } from './MessagesContract'
+import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // « Associer… » (ticket e4e7018f, epic 041b09e0) : avant d'associer des contrats, la fenêtre
 // compare leurs méthodes pour « aider l'utilisateur à ne pas se tromper » (Gael, 17/12/2026).
@@ -36,6 +42,18 @@ const FIELD_CLASS: Record<ContratCompareFieldState, string> = {
 }
 
 const percent = (value: number) => Math.round(value * 100)
+
+// Ce que la fenêtre compare dépend du format : une méthode d'API, un fichier d'un contrat de
+// fichiers, un message (« canal / message ») d'un contrat MOM. Les textes qui nomment cette unité
+// ont une variante par format (contexte i18next `_fichiers`, `_messages`) ; les autres formats
+// gardent le texte de base (« méthode »).
+const unit = (format: ContratFormat | undefined) => ({ context: format })
+
+/** La valeur d'un trait, dans les mots de l'écran : la technologie par son libellé. */
+function traitValue(t: TFunction, trait: string, value: string): string {
+  if (!value) return '—'
+  return trait === 'technology' ? technologyLabel(t, value) : value
+}
 
 export function CompareContractsDialog({
   spaceId,
@@ -63,7 +81,7 @@ export function CompareContractsDialog({
     queryFn: () => api.compareContrats(spaceId, branchId, keys, reference),
   })
   const data = table.data
-  const title = t(step === 'compare' ? 'contratCompareTitle' : 'contratAssociateTitle')
+  const title = t(step === 'compare' ? 'contratCompareTitle' : 'contratAssociateTitle', unit(data?.format))
   return (
     <div className="modal-backdrop">
       <div
@@ -92,7 +110,7 @@ export function CompareContractsDialog({
           />
         ) : (
           <>
-            <p className="muted small">{t('contratCompareIntro')}</p>
+            <p className="muted small">{t('contratCompareIntro', unit(data?.format))}</p>
             <div className="row contrats-compare-options">
               <label className="row">
                 <span>{t('contratCompareReference')}</span>
@@ -214,8 +232,8 @@ function CompareTable({
         <p key={`${g.key}:${g.trait}`} role="alert" className="carto-model-warn">
           {t(`contratCompareTraitGap.${g.trait}`, {
             name: others.find((c) => c.key === g.key)?.name ?? g.key,
-            value: g.value || '—',
-            reference: g.reference || '—',
+            value: traitValue(t, g.trait, g.value),
+            reference: traitValue(t, g.trait, g.reference),
           })}
         </p>
       ))}
@@ -225,7 +243,9 @@ function CompareTable({
           <thead>
             <tr>
               <th>
-                <span className="muted small">{t('contratCompareReference')}</span>
+                <span className="muted small">
+                  {t('contratCompareMethod', unit(data.format))} · {t('contratCompareReference')}
+                </span>
                 <ContractHead contract={reference} data={data} />
               </th>
               {others.map((c) => (
@@ -273,14 +293,14 @@ function CompareTable({
             {reference.status === 'ok' && data.rows.length === 0 ? (
               <tr>
                 <td colSpan={others.length + 1} className="muted">
-                  {t('contratCompareNoMethod')}
+                  {t('contratCompareNoMethod', unit(data.format))}
                 </td>
               </tr>
             ) : null}
             {onlyGaps && rows.length === 0 && data.rows.length > 0 ? (
               <tr>
                 <td colSpan={others.length + 1} className="muted">
-                  {t('contratCompareNoGap')}
+                  {t('contratCompareNoGap', unit(data.format))}
                 </td>
               </tr>
             ) : null}
@@ -355,6 +375,7 @@ function MethodDetail({
     queryFn: () => api.compareContrats(spaceId, branchId, keys, reference, method),
   })
   const found = detail.data?.detail ?? null
+  const canReadRaw = useSpaceCapabilities(spaceId).can('sources:read')
   const others = contracts.filter((c) => c.key !== reference && c.status === 'ok')
   const ref = contracts.find((c) => c.key === reference)!
   // Les écarts de champs de chaque contrat, toutes parties confondues : « les champs sont
@@ -386,8 +407,18 @@ function MethodDetail({
               )
             })}
           </div>
-          {found.sections.map((section) => (
-            <DetailSection key={section.key} section={section} reference={ref} others={others} onlyGaps={onlyGaps} />
+          {found.sections.map((section, index) => (
+            <DetailSection
+              key={section.key}
+              section={section}
+              reference={ref}
+              others={others}
+              onlyGaps={onlyGaps}
+              // La méthode dans le code (ticket 9ec29768), une fois, en tête des colonnes de la
+              // première partie : répétée sous chaque partie, elle noierait les champs.
+              code={index === 0 ? (found.code ?? {}) : {}}
+              canReadRaw={canReadRaw}
+            />
           ))}
         </>
       ) : null}
@@ -400,11 +431,15 @@ function DetailSection({
   reference,
   others,
   onlyGaps,
+  code,
+  canReadRaw,
 }: {
   section: ContratCompareSection
   reference: ContratCompared
   others: ContratCompared[]
   onlyGaps: boolean
+  code: Record<string, ContratCodeMethod>
+  canReadRaw: boolean
 }) {
   const { t } = useTranslation()
   const fields = onlyGaps
@@ -423,11 +458,13 @@ function DetailSection({
               <th>
                 {reference.name}
                 {!section.present.reference ? <span className="muted small"> · {t('contratCompareSectionAbsent')}</span> : null}
+                {code[reference.key] ? <CodeMethodLinks method={code[reference.key]} canReadRaw={canReadRaw} /> : null}
               </th>
               {others.map((c) => (
                 <th key={c.key}>
                   {c.name}
                   {!section.present[c.key] ? <span className="muted small"> · {t('contratCompareSectionAbsent')}</span> : null}
+                  {code[c.key] ? <CodeMethodLinks method={code[c.key]} canReadRaw={canReadRaw} /> : null}
                 </th>
               ))}
             </tr>

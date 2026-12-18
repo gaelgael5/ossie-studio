@@ -48,7 +48,7 @@ function useApplyMessages(spaceId: string, branchId: string, contractKey: string
   }
 }
 
-function technologyLabel(t: TFunction, technology: string): string {
+export function technologyLabel(t: TFunction, technology: string): string {
   return t(`contratMessagesTechnologyLabel.${technology}`, {
     defaultValue: technology,
   })

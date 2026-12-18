@@ -41,6 +41,7 @@ import { SchemasSection, scrollToSchemas } from './SchemasSection'
 import { FilesSpecSections } from './FilesSpecSections'
 import { MessagesSpecSections } from './MessagesContract'
 import { useSpaceCapabilities } from '../spaceCapabilities'
+import { CodeOperationLinks, CodeOriginHeader } from './CodeOrigin'
 
 // Fiche d'un contrat (ticket 872a2cd7) : ses versions (déposées, ou marquées depuis raw
 // avec leur source et leur chemin), « Déposer une version » sur le modèle de l'onglet
@@ -704,6 +705,21 @@ function VersionView({
         {t('contratSchemaSee', { count: schemaCount(operation) })}
       </button>
     ) : null
+  // Contrat reconstruit depuis le code (ticket 9ec29768) : la méthode de chaque opération, son
+  // fichier à la ligne dans la forge et sa classe dans l'explorateur raw (avec `sources:read`).
+  const canReadRaw = useSpaceCapabilities(spaceId).can('sources:read')
+  const code = data?.code ?? null
+  const operationExtra = (operation: string) => {
+    const op = code?.operations[operation]
+    const schemas = schemasLink(operation)
+    if (!op || !code) return schemas
+    return (
+      <>
+        <CodeOperationLinks op={op} code={code} canReadRaw={canReadRaw} />
+        {schemas}
+      </>
+    )
+  }
   return (
     <section ref={box} className="panel oas" aria-label={t('contratVersionView', { name })}>
       <div className="row">
@@ -715,6 +731,7 @@ function VersionView({
         ) : null}
       </div>
       <ErrorList messages={version.error ? errorMessages(t, version.error) : []} />
+      {code ? <CodeOriginHeader code={code} canReadRaw={canReadRaw} /> : null}
       {data ? (
         <>
           {hasReadable || hasSwagger ? (
@@ -763,7 +780,7 @@ function VersionView({
               view={readable}
               onOpenObject={() => undefined}
               schemaCount={schemaCount}
-              operationExtra={schemasLink}
+              operationExtra={operationExtra}
             />
           ) : view?.kind === 'graphql' ? (
             <GraphqlReadableView view={view} operationExtra={schemasLink} />

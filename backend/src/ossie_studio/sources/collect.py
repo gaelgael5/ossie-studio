@@ -737,6 +737,7 @@ class SourceCollector:
             raw_files,
             writes,
             deletes,
+            source_slug,
             **where,
         )
 

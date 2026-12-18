@@ -72,6 +72,20 @@ function comparison(reference: string, method: string) {
         ? {
             method,
             description: {},
+            // La passerelle est reconstruite depuis le code (ticket 9ec29768) ; la référence non.
+            code: {
+              'CTR-LIVRES-GW': {
+                function: 'AddBook',
+                file: 'src/Library/BooksController.cs',
+                line: 30,
+                forge_url: 'https://forge.example.org/acme/librairie/BooksController.cs#L30',
+                roles: [],
+                policies: [],
+                route_attribute: '',
+                source: 'librairie',
+                class_file: 'books-controller.schema.yaml',
+              },
+            },
             sections: [
               {
                 key: 'request',
@@ -332,8 +346,32 @@ describe('Associer des contrats : la fenêtre de comparaison', () => {
     expect(within(section).getByText('type différent')).toBeInTheDocument()
     expect(within(section).getByText('en plus')).toBeInTheDocument()
     expect(within(dialog).getByText('Livres passerelle : 2 écarts de champs')).toBeInTheDocument()
+    // Contrat reconstruit : sa méthode et son fichier à la ligne en tête de colonne ; sans
+    // `sources:read`, pas de lien vers l'explorateur raw.
+    expect(within(section).getByText('AddBook')).toBeInTheDocument()
+    expect(within(section).getByRole('link', { name: 'src/Library/BooksController.cs:30' })).toHaveAttribute(
+      'href',
+      'https://forge.example.org/acme/librairie/BooksController.cs#L30',
+    )
+    expect(within(section).queryByRole('link', { name: 'Ouvrir la classe dans l’explorateur raw' })).toBeNull()
     fireEvent.click(within(dialog).getByRole('button', { name: '← Retour au tableau' }))
     expect(within(dialog).getByText('GET /livres/{id}')).toBeInTheDocument()
+  })
+
+  it('avec sources:read, la classe d’un contrat reconstruit s’ouvre dans l’explorateur raw', async () => {
+    setup({ capabilities: ['contrats:read', 'contrats:write', 'sources:read'] })
+    await screen.findByText('Livres en direct')
+    fireEvent.click(box('Livres en direct'))
+    fireEvent.click(box('Livres passerelle'))
+    fireEvent.click(screen.getByRole('button', { name: 'Associer (2)' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Associer des contrats : comparer les méthodes' })
+    fireEvent.click((await within(dialog).findByText('POST /livres')).closest('tr')!)
+    const section = await within(dialog).findByRole('region', { name: 'Corps de la requête' })
+    // Une seule colonne reconstruite : un seul lien.
+    expect(within(section).getByRole('link', { name: 'Ouvrir la classe dans l’explorateur raw' })).toHaveAttribute(
+      'href',
+      '/sources?tab=raw&source=librairie&sel=books-controller.schema.yaml',
+    )
   })
 
   it('contrats de fichiers : une ligne par fichier, mêmes états', async () => {
@@ -342,8 +380,10 @@ describe('Associer des contrats : la fenêtre de comparaison', () => {
     fireEvent.click(box('Export'))
     fireEvent.click(box('Export bis'))
     fireEvent.click(screen.getByRole('button', { name: 'Associer (2)' }))
-    const dialog = await screen.findByRole('dialog')
+    // L'unité comparée suit le format : le titre et l'en-tête de colonne parlent de fichiers.
+    const dialog = await screen.findByRole('dialog', { name: 'Associer des contrats : comparer les fichiers' })
     expect(await within(dialog).findByText('stock (STOCK)')).toBeInTheDocument()
+    expect(within(dialog).getByText('Fichier · Référence')).toBeInTheDocument()
     expect(within(dialog).getByText('presque pareil')).toBeInTheDocument()
     expect(within(dialog).getByText('un champ facultatif en plus')).toBeInTheDocument()
     expect(within(dialog).queryByRole('alert')).toBeNull()
@@ -355,11 +395,13 @@ describe('Associer des contrats : la fenêtre de comparaison', () => {
     fireEvent.click(box('Commandes Kafka'))
     fireEvent.click(box('Commandes Rabbit'))
     fireEvent.click(screen.getByRole('button', { name: 'Associer (2)' }))
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('dialog', { name: 'Associer des contrats : comparer les canaux et messages' })
     expect(await within(dialog).findByText('commandes / CommandePassee')).toBeInTheDocument()
+    expect(within(dialog).getByText('Canal / message · Référence')).toBeInTheDocument()
+    // Les technologies par leur libellé, pas par leur valeur brute.
     const alerts = within(dialog).getAllByRole('alert').map((a) => a.textContent)
     expect(alerts).toContain(
-      '« Commandes Rabbit » passe par rabbitmq, la référence par kafka : la technologie n’est pas la même.',
+      '« Commandes Rabbit » passe par RabbitMQ, la référence par Kafka : la technologie n’est pas la même.',
     )
   })
 })

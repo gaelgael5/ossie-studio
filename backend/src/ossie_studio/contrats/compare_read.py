@@ -284,7 +284,7 @@ class _OpenApi:
                 op = item.get(verb)
                 if not isinstance(op, dict):
                     continue
-                key = f"{verb.upper()} {_PATH_PARAM.sub('{}', str(route))}"
+                key = openapi_method_key(verb, str(route))
                 if key in out:
                     continue
                 sections = [self.parameters(str(route), item, op)]
@@ -308,6 +308,11 @@ class _OpenApi:
                     key, label, tuple(sections), _words(op.get("summary"), op.get("description"))
                 )
         return out
+
+
+def openapi_method_key(verb: str, route: str) -> str:
+    """La clé d'une méthode OpenAPI dans la comparaison (voir l'en-tête du module)."""
+    return f"{verb.upper()} {_PATH_PARAM.sub('{}', route)}"
 
 
 def openapi_methods(raw: bytes) -> dict[str, MethodSpec]:
