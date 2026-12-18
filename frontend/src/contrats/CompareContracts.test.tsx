@@ -36,6 +36,8 @@ const LIST = [
   summary('CTR-SOAP', 'Service SOAP', 'wsdl'),
   summary('CTR-FICHIERS', 'Export', 'fichiers'),
   summary('CTR-FICHIERS-BIS', 'Export bis', 'fichiers'),
+  summary('CTR-MOM', 'Commandes Kafka', 'messages'),
+  summary('CTR-MOM-BIS', 'Commandes Rabbit', 'messages'),
 ]
 
 const contract = (key: string, name: string, version = 'v1', status = 'ok', error = '') => ({
@@ -130,15 +132,39 @@ function setup(options: { capabilities?: string[]; at?: string } = {}) {
         const params = new URL(path, 'http://t').searchParams
         const keys = params.getAll('cles')
         if (keys.includes('CTR-FICHIERS')) {
+          // Ticket bfbd89dd : les contrats de fichiers se comparent, une ligne par fichier.
           body = {
             ...comparison('CTR-FICHIERS', ''),
             format: 'fichiers',
-            supported: false,
             reference: 'CTR-FICHIERS',
-            contracts: [contract('CTR-FICHIERS', 'Export'), contract('CTR-FICHIERS-BIS', 'Export bis', '', 'no_version')],
-            rows: [],
-            extras: {},
-            similarity: {},
+            contracts: [contract('CTR-FICHIERS', 'Export'), contract('CTR-FICHIERS-BIS', 'Export bis')],
+            rows: [
+              {
+                key: 'stock',
+                label: 'stock (STOCK)',
+                cells: { 'CTR-FICHIERS-BIS': { state: 'close', reasons: ['optional_added'] } },
+              },
+            ],
+            extras: { 'CTR-FICHIERS-BIS': [] },
+            similarity: { 'CTR-FICHIERS-BIS': 0.75 },
+            trait_gaps: [],
+          }
+        } else if (keys.includes('CTR-MOM')) {
+          body = {
+            ...comparison('CTR-MOM', ''),
+            format: 'messages',
+            reference: 'CTR-MOM',
+            contracts: [contract('CTR-MOM', 'Commandes Kafka'), contract('CTR-MOM-BIS', 'Commandes Rabbit')],
+            rows: [
+              {
+                key: 'commandes / CommandePassee',
+                label: 'commandes / CommandePassee',
+                cells: { 'CTR-MOM-BIS': { state: 'different', reasons: ['type_changed'] } },
+              },
+            ],
+            extras: { 'CTR-MOM-BIS': [] },
+            similarity: { 'CTR-MOM-BIS': 0.25 },
+            trait_gaps: [{ key: 'CTR-MOM-BIS', trait: 'technology', reference: 'kafka', value: 'rabbitmq' }],
           }
         } else body = comparison(params.get('reference') || keys[0], params.get('methode') ?? '')
       }
@@ -261,14 +287,30 @@ describe('Associer des contrats : la fenêtre de comparaison', () => {
     expect(within(dialog).getByText('GET /livres/{id}')).toBeInTheDocument()
   })
 
-  it('contrats de fichiers : la fenêtre s’ouvre et dit que la comparaison arrive', async () => {
+  it('contrats de fichiers : une ligne par fichier, mêmes états', async () => {
     setup()
     await screen.findByText('Export')
     fireEvent.click(box('Export'))
     fireEvent.click(box('Export bis'))
     fireEvent.click(screen.getByRole('button', { name: 'Associer (2)' }))
     const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByText(/La comparaison des contrats Fichiers arrive bientôt/)).toBeInTheDocument()
-    expect(within(dialog).getByText('Aucune version : rien à comparer.')).toBeInTheDocument()
+    expect(await within(dialog).findByText('stock (STOCK)')).toBeInTheDocument()
+    expect(within(dialog).getByText('presque pareil')).toBeInTheDocument()
+    expect(within(dialog).getByText('un champ facultatif en plus')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+  })
+
+  it('contrats de messages : une technologie différente est signalée en tête', async () => {
+    setup()
+    await screen.findByText('Commandes Kafka')
+    fireEvent.click(box('Commandes Kafka'))
+    fireEvent.click(box('Commandes Rabbit'))
+    fireEvent.click(screen.getByRole('button', { name: 'Associer (2)' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('commandes / CommandePassee')).toBeInTheDocument()
+    const alerts = within(dialog).getAllByRole('alert').map((a) => a.textContent)
+    expect(alerts).toContain(
+      '« Commandes Rabbit » passe par rabbitmq, la référence par kafka : la technologie n’est pas la même.',
+    )
   })
 })

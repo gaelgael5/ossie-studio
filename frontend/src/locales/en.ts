@@ -1872,8 +1872,10 @@ export const en = {
       unreadable: 'Version {{version}} cannot be read: {{error}}',
     },
     contratCompareReferenceUnreadable: 'The reference cannot be read: choose another one.',
-    contratCompareUnsupported:
-      'Comparing {{format}} contracts is coming soon: for now the window compares OpenAPI, GraphQL, WSDL and Avro contracts.',
+    contratCompareUnsupported: 'The window cannot compare {{format}} contracts yet.',
+    contratCompareTraitGap: {
+      technology: '“{{name}}” goes through {{value}}, the reference through {{reference}}: the technology is not the same.',
+    },
     contratCompareState: { same: 'same', close: 'almost the same', different: 'different', missing: 'missing' },
     contratCompareReason: {
       type_changed: 'a field changes type',
@@ -1906,6 +1908,13 @@ export const en = {
       fault: 'Fault {{name}}',
       fields: 'Fields',
       symbols: 'Values',
+      shape: 'File shape',
+      columns: 'Columns',
+      values: 'Allowed values of {{name}}',
+      keys: 'Keys of {{name}}',
+      rules: 'Rules',
+      envelope: 'Technology and envelope',
+      payload: 'Payload fields',
     },
     contratCompareSectionAbsent: 'absent',
     contratCompareTruncated: 'Very long part: only the first fields are compared.',

@@ -5162,7 +5162,8 @@ export interface ContratCompareField {
 
 export interface ContratCompareSection {
   key: string
-  /** parameters, request, response, arguments, result, input, output, fault, fields, symbols */
+  /** parameters, request, response, arguments, result, input, output, fault, fields, symbols ;
+   * fichiers : shape, columns, values, keys, rules ; messages : envelope, payload */
   kind: string
   name: string
   outcome: boolean
@@ -5178,7 +5179,7 @@ export interface ContratCompareSection {
 
 export interface ContratComparison {
   format: ContratFormat
-  /** Faux : format pas encore comparé (fichiers, messages : ticket 2 de l'epic). */
+  /** Faux : format que le serveur ne sait pas encore comparer. */
   supported: boolean
   reference: string
   /** Sous ce taux de ressemblance, les contrats ne semblent pas être le même. */
@@ -5188,6 +5189,9 @@ export interface ContratComparison {
   extras: Record<string, { key: string; label: string }[]>
   similarity: Record<string, number>
   detail: { method: string; description: Record<string, string>; sections: ContratCompareSection[] } | null
+  /** Ce qui vaut pour tout un contrat et diffère de la référence (la technologie d'un contrat de
+   * messages, ticket bfbd89dd) : signalé en tête de la fenêtre. */
+  trait_gaps?: { key: string; trait: string; reference: string; value: string }[]
 }
 
 /** Un contrat dont un objet de la cartographie est le propriétaire (15/12/2026). */

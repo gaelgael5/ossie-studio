@@ -14,7 +14,10 @@ Ce qu'est une « méthode » selon le format (ticket e4e7018f) :
   un paramètre de chemin se compare par sa **place** dans le chemin, pas par son nom ;
 - **GraphQL** : l'opération, `Query.x`, `Mutation.x`, `Subscription.x` ;
 - **WSDL** : l'opération (son nom, toutes interfaces confondues) ;
-- **Avro** : le type nommé (record, error, enum, fixed), par son nom complet.
+- **Avro** : le type nommé (record, error, enum, fixed), par son nom complet ;
+- **contrat de fichiers** (ticket bfbd89dd) : le fichier, par sa clé ;
+- **contrat de messages (MOM)** (ticket bfbd89dd) : le message, par son canal et son nom
+  (`canal / message`) ; son payload (JSON Schema) se déplie comme un corps OpenAPI.
 
 Les schémas sont dépliés champ par champ, `$ref` internes résolus (`#/…` d'OpenAPI, types
 nommés de GraphQL et du XSD d'un WSDL). Un `$ref` vers un autre fichier n'est pas suivi :
@@ -27,11 +30,20 @@ dépliage n'est pas redéplié.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from ossie_studio.contrats.format import FORMAT_AVRO, FORMAT_GRAPHQL, FORMAT_OPENAPI, FORMAT_WSDL
+from ossie_studio.contrats import files_model, messages_model
+from ossie_studio.contrats.format import (
+    FORMAT_AVRO,
+    FORMAT_FILES,
+    FORMAT_GRAPHQL,
+    FORMAT_MESSAGES,
+    FORMAT_OPENAPI,
+    FORMAT_WSDL,
+)
 from ossie_studio.contrats.pdf.api import TypeText
 from ossie_studio.contrats.pdf.avro import AvroType, avro_view
 from ossie_studio.contrats.pdf.wsdl import FieldView as WsdlField
@@ -514,18 +526,215 @@ def avro_methods(filename: str, raw: bytes) -> dict[str, MethodSpec]:
     return out
 
 
+# --- Contrat de fichiers ---------------------------------------------------------------------
+#
+# Ticket bfbd89dd (Gael, 18/12/2026 : « on les compare ») : presque pareil = colonnes
+# facultatives en plus ou en moins, descriptions ; différent = type, longueur ou obligation
+# d'une colonne commune, ou forme différente. Pour que la comparaison commune (`compare.py`)
+# donne ces états sans rien savoir des fichiers, ce qui rend « différent » est écrit dans le
+# `type` d'un champ (un écart de type est toujours « différent ») :
+#
+# - une colonne : son type, sa longueur et ce qu'elle contient à plusieurs (`texte(255)`,
+#   `texte [|=]`) ; `required` est l'obligation « obligatoire ». L'obligation « vide » (la
+#   colonne doit rester vide) n'est pas un booléen : elle s'écrit aussi dans le type, sinon
+#   « vide » et « facultative » seraient pareilles ;
+# - la forme : un champ par réglage, la valeur pour type ; aucun n'est absent d'un côté
+#   (valeur vide), si bien qu'un réglage changé est toujours un écart de type ;
+# - les valeurs d'une liste rattachée à une colonne, comme les symboles d'un enum Avro : une
+#   valeur retirée ou ajoutée change ce que le fichier accepte, donc « différent ». Les
+#   listes se comparent par leurs valeurs, pas par leur clé (deux contrats peuvent nommer
+#   autrement la même liste) ;
+# - les clés d'une colonne à paires clé-valeur : facultatives (une clé en plus : « presque
+#   pareil »), leur type et les valeurs de leur liste dans le type ;
+# - les règles de la colonne qui commande : la colonne, chaque valeur et son émetteur, et
+#   par colonne l'obligation et les valeurs permises ; une règle en plus ou en moins est
+#   « différente » (ce qu'une ligne doit contenir change).
+#
+# L'ordre des colonnes n'est pas comparé : le ticket ne le compte pas parmi les écarts.
+
+
+def _shown(value: object) -> str:
+    """Une valeur de réglage lisible telle quelle : un séparateur `;` ou une tabulation se
+    voient entre guillemets, un réglage vide aussi (`""`)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _column_type(column: files_model.Column) -> str:
+    text = column.type
+    if column.length is not None:
+        text += f"({column.length})"
+    if column.multiple is not None:
+        text += f" [{column.multiple.separator}{column.multiple.pair}]"
+    if column.obligation not in (files_model.OBLIGATORY, files_model.OPTIONAL):
+        text += f" · {column.obligation}"
+    return text
+
+
+def _list_text(values: list[str] | tuple[str, ...]) -> str:
+    return "{" + ", ".join(values) + "}"
+
+
+def _file_columns(
+    spec: files_model.FilesSpec, data_file: files_model.DataFile
+) -> tuple[Section, list[Section]]:
+    """Les colonnes, puis pour chacune ses valeurs permises et ses clés."""
+    columns = _Fields()
+    more: list[Section] = []
+    for column in data_file.columns:
+        columns.add(
+            FieldSpec(
+                column.name,
+                column.name,
+                _column_type(column),
+                column.obligation == files_model.OBLIGATORY,
+                column.format,
+                _words(column.description),
+            )
+        )
+        found = spec.value_list(column.list_key) if column.list_key else None
+        if found is not None:
+            values = _Fields()
+            for item in found.values:
+                values.add(
+                    FieldSpec(item.value, item.value, "valeur", True, "", _words(item.description))
+                )
+            more.append(values.section("values", column.name))
+        if column.multiple is not None and column.multiple.keys:
+            keys = _Fields()
+            for key in column.multiple.keys:
+                listed = spec.value_list(key.list_key) if key.list_key else None
+                kind = key.type
+                if listed is not None:
+                    kind += f" ∈ {_list_text([v.value for v in listed.values])}"
+                keys.add(
+                    FieldSpec(key.key, key.key, kind, False, key.format, _words(key.description))
+                )
+            more.append(keys.section("keys", column.name))
+    return columns.section("columns"), more
+
+
+def _file_rules(data_file: files_model.DataFile) -> Section | None:
+    rules = _Fields()
+    if data_file.controlled_by:
+        # Clé hors des valeurs possibles d'une règle (aucune ne commence par `$`).
+        rules.add(FieldSpec("$commande", "commande", data_file.controlled_by, True))
+    for rule in data_file.rules:
+        emitter = f"émetteur {rule.emitter}" if rule.emitter else "règle"
+        rules.add(FieldSpec(rule.value, rule.value, emitter, True, "", _words(rule.description)))
+        for cell in rule.cells:
+            path = f"{rule.value}.{cell.column}"
+            parts = [cell.obligation or "par défaut"]
+            if cell.values:
+                parts.append(f"∈ {_list_text(cell.values)}")
+            if cell.keys:
+                parts.append(f"clés {_list_text(cell.keys)}")
+            rules.add(FieldSpec(path, path, " ".join(parts), True, "", _words(cell.note)))
+    return rules.section("rules") if rules.items else None
+
+
+def _file_method(spec: files_model.FilesSpec, data_file: files_model.DataFile) -> MethodSpec:
+    shape = data_file.shape
+    form = _Fields()
+    for name, value in (
+        ("type", shape.kind),
+        ("separateur", shape.separator),
+        ("encodage", shape.encoding),
+        ("bom", shape.bom),
+        ("entete", shape.header),
+        ("guillemet", shape.quote),
+        ("echappement", shape.escape),
+    ):
+        form.add(FieldSpec(name, name, _shown(value)))
+    columns, more = _file_columns(spec, data_file)
+    rules = _file_rules(data_file)
+    sections = (form.section("shape"), columns, *more, *((rules,) if rules else ()))
+    label = f"{data_file.key} ({data_file.name})" if data_file.name else data_file.key
+    return MethodSpec(data_file.key, label, sections, _words(data_file.description))
+
+
+def files_methods(raw: bytes) -> dict[str, MethodSpec]:
+    spec = files_model.parse_files(raw.decode("utf-8", errors="replace"))
+    return {f.key: _file_method(spec, f) for f in spec.files if f.key}
+
+
+# --- Contrat de messages (MOM) ---------------------------------------------------------------
+#
+# Ticket bfbd89dd : une ligne par canal + message ; le détail montre la technologie et
+# l'enveloppe, puis les champs du payload dépliés comme un corps OpenAPI (mêmes règles,
+# `$ref` internes résolus depuis la racine du schéma : `#/$defs/…`, `#/definitions/…`).
+# Un réglage d'enveloppe changé, ajouté ou retiré est « différent » (le message ne part
+# plus au même endroit) ; un en-tête suit son obligation, comme un champ. La technologie
+# est aussi un trait du contrat (`Reading.traits`) : une technologie différente est
+# signalée en tête de la fenêtre, pas seulement message par message.
+
+TRAIT_TECHNOLOGY = "technology"
+# Le type d'un payload dont le schéma ne se lit pas : un schéma illisible ne doit pas
+# paraître pareil à un schéma vide.
+UNREADABLE_SCHEMA = "schéma illisible"
+
+
+def _envelope_section(technology: str, channel: messages_model.Channel) -> Section:
+    out = _Fields()
+    out.add(FieldSpec("technology", "technology", technology, True))
+    envelope = channel.envelope.for_technology(technology) if technology else channel.envelope
+    for name, value in envelope.mapping().items():
+        if name != "headers":
+            out.add(FieldSpec(name, name, _shown(value), True))
+    for header in envelope.headers:
+        path = f"headers.{header.name}"
+        out.add(FieldSpec(path, path, "en-tête", header.required, "", _words(header.description)))
+    return out.section("envelope")
+
+
+def _payload_section(message: messages_model.Message) -> Section:
+    out = _Fields()
+    text = message.payload.schema
+    if text.strip():
+        try:
+            schema: Any = messages_model.read_schema(text)
+        except messages_model.SchemaUnreadable:
+            out.add(FieldSpec(ROOT_FIELD, ROOT_FIELD, UNREADABLE_SCHEMA, True))
+        else:
+            reader = _OpenApi(schema)
+            kind, fmt = reader.type_of(schema)
+            out.add(FieldSpec(ROOT_FIELD, ROOT_FIELD, kind, True, fmt))
+            reader.flatten(schema, "", out, 0, ())
+    return out.section("payload")
+
+
+def messages_reading(raw: bytes) -> tuple[dict[str, MethodSpec], dict[str, str]]:
+    """Les messages d'une version, et ses traits (la technologie)."""
+    spec = messages_model.parse_messages(raw.decode("utf-8", errors="replace"))
+    out: dict[str, MethodSpec] = {}
+    for channel in spec.channels:
+        envelope = _envelope_section(spec.technology, channel)
+        for message in channel.messages:
+            key = f"{channel.name} / {message.name}"
+            if key not in out:
+                sections = (envelope, _payload_section(message))
+                out[key] = MethodSpec(key, key, sections, _words(message.description))
+    return out, {TRAIT_TECHNOLOGY: spec.technology}
+
+
 # --- Entrée ----------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Reading:
-    """Les méthodes d'un fichier, ou pourquoi il ne se lit pas (`error`)."""
+    """Les méthodes d'un fichier, ou pourquoi il ne se lit pas (`error`). `traits` : ce qui
+    vaut pour tout le contrat et doit être signalé en tête quand il diffère de la référence
+    (la technologie d'un contrat de messages)."""
 
     methods: dict[str, MethodSpec] = field(default_factory=dict)
     error: str = ""
+    traits: dict[str, str] = field(default_factory=dict)
 
 
-COMPARABLE_FORMATS = (FORMAT_OPENAPI, FORMAT_GRAPHQL, FORMAT_WSDL, FORMAT_AVRO)
+COMPARABLE_FORMATS = (
+    FORMAT_OPENAPI, FORMAT_GRAPHQL, FORMAT_WSDL, FORMAT_AVRO, FORMAT_FILES, FORMAT_MESSAGES,
+)  # fmt: skip
 
 
 def read_methods(fmt: str, filename: str, raw: bytes) -> Reading:
@@ -539,6 +748,13 @@ def read_methods(fmt: str, filename: str, raw: bytes) -> Reading:
             return Reading(wsdl_methods(raw))
         if fmt == FORMAT_AVRO:
             return Reading(avro_methods(filename, raw))
+        if fmt == FORMAT_FILES:
+            return Reading(files_methods(raw))
+        if fmt == FORMAT_MESSAGES:
+            methods, traits = messages_reading(raw)
+            return Reading(methods, traits=traits)
+    except (files_model.FilesUnreadable, messages_model.MessagesUnreadable) as exc:
+        return Reading(error=str(exc) or fmt)
     except openapi.OpenApiError as exc:
         return Reading(error=str(exc) or "openapi")
     except ParserError as exc:

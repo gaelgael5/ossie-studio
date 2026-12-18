@@ -179,6 +179,17 @@ function CompareTable({
           {t('contratCompareNotSame', { name: c.name, percent: percent(data.similarity[c.key]) })}
         </p>
       ))}
+      {/* Un trait de tout le contrat qui diffère (la technologie d'un contrat de messages) se dit en
+          tête, pas seulement ligne par ligne (ticket bfbd89dd). */}
+      {(data.trait_gaps ?? []).map((g) => (
+        <p key={`${g.key}:${g.trait}`} role="alert" className="carto-model-warn">
+          {t(`contratCompareTraitGap.${g.trait}`, {
+            name: others.find((c) => c.key === g.key)?.name ?? g.key,
+            value: g.value || '—',
+            reference: g.reference || '—',
+          })}
+        </p>
+      ))}
       {reference.status !== 'ok' ? <p className="carto-model-warn">{t('contratCompareReferenceUnreadable')}</p> : null}
       <div className="contrats-compare-scroll">
         <table className="table contrats-compare-table">

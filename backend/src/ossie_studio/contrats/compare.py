@@ -29,7 +29,7 @@ Une méthode « différente » pèse encore un peu : son nom au moins est le mê
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ossie_studio.contrats.compare_read import FieldSpec, MethodSpec, Section
@@ -262,6 +262,9 @@ class Compared:
     status: str = STATUS_OK
     error: str = ""
     methods: dict[str, MethodSpec] | None = None
+    # Ce qui vaut pour tout le contrat (`Reading.traits`, la technologie d'un contrat de
+    # messages) : un écart à la référence est signalé en tête de la fenêtre.
+    traits: dict[str, str] = field(default_factory=dict)
 
     def payload(self) -> dict[str, Any]:
         return {
@@ -279,8 +282,10 @@ class Compared:
 def comparison_payload(
     fmt: str, compared: list[Compared], reference: str, method: str, *, supported: bool
 ) -> dict[str, Any]:
-    """Ce que la fenêtre affiche. `supported` faux (contrats de fichiers et de messages,
-    ticket 2 de l'epic) : les contrats seulement, sans tableau."""
+    """Ce que la fenêtre affiche. `supported` faux (un format que `read_methods` ne lit
+    pas) : les contrats seulement, sans tableau. `trait_gaps` : chaque trait d'un autre
+    contrat qui diffère de celui de la référence (ticket bfbd89dd : « une technologie
+    différente entre deux contrats est signalée en tête »)."""
     ref = next((c for c in compared if c.key == reference), compared[0])
     others = [c for c in compared if c.key != ref.key]
     base: dict[str, Any] = {
@@ -293,9 +298,17 @@ def comparison_payload(
         "extras": {},
         "similarity": {},
         "detail": None,
+        "trait_gaps": [],
     }
     if not supported or ref.methods is None:
         return base
+    base["trait_gaps"] = [
+        {"key": c.key, "trait": trait, "reference": ref.traits.get(trait, ""), "value": value}
+        for c in others
+        if c.methods is not None
+        for trait, value in c.traits.items()
+        if ref.traits.get(trait, "") != value
+    ]
     readable = {c.key: c.methods for c in others if c.methods is not None}
     columns = {k: compare_contracts(ref.methods, m) for k, m in readable.items()}
     base["rows"] = [

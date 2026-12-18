@@ -321,9 +321,10 @@ async def test_route_refus(space: ApiSpace) -> None:
     assert (mixed.status_code, mixed.json()["error"]) == (422, "contract_compare_formats")
     unknown = await space.client.get(url, params=[("cles", "CTR-DIRECT"), ("cles", "CTR-NON")])
     assert unknown.status_code == 404
-    # Contrats de fichiers : la fenêtre s'ouvre, leur comparaison arrive (ticket 2).
+    # Contrats de fichiers sans version : comparés (ticket bfbd89dd), rien à montrer.
     files = await space.client.get(
         url, params=[("cles", "CTR-FICHIERS"), ("cles", "CTR-FICHIERS-BIS")]
     )
     assert files.status_code == 200, files.text
-    assert (files.json()["supported"], files.json()["rows"]) == (False, [])
+    assert (files.json()["supported"], files.json()["rows"]) == (True, [])
+    assert {c["status"] for c in files.json()["contracts"]} == {"no_version"}

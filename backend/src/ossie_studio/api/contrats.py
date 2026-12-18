@@ -1118,7 +1118,7 @@ def _compared(pending: _Pending, raw: RawContracts, supported: bool) -> Compared
     reading = read_methods(pending.format, pending.rel, data)
     if reading.error:
         return replace(head, status=STATUS_UNREADABLE, error=reading.error)
-    return replace(head, methods=reading.methods)
+    return replace(head, methods=reading.methods, traits=reading.traits)
 
 
 @router.get("/{key}")
