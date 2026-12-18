@@ -3,13 +3,22 @@ import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
-import type { DbEngineSpec, ForgeSpec, SpaceDbConnection, SpaceForgeConnection } from '../apiClient'
+import type {
+  ApiAuthMode,
+  DbEngineSpec,
+  ForgeSpec,
+  SpaceApiConnection,
+  SpaceDbConnection,
+  SpaceForgeConnection,
+} from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ConnectionStatus } from '../components/ConnectionStatus'
 import { ErrorList } from '../components/ErrorList'
 import { forgeName } from '../components/ForgePopup'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
+import { ApiAuthFields, modeAuth } from '../imports/ApiSourceParts'
+import { authDocument, authDraftOf, authForKind, checkAuth } from '../imports/apiAuth'
 
 // Connexions de l'espace (epic 20eafba0, ticket bafcd5de, décisions de Gael des 17 et
 // 18/12/2026) : elles appartiennent à l'espace et ne servent que dans lui.
@@ -19,12 +28,19 @@ import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 // - le secret se saisit en valeur et ne se relit jamais : à la modification, un champ vide
 //   garde l'actuel. Le serveur exige de le saisir de nouveau quand l'adresse change.
 // Le serveur redemande ces droits à chaque appel ; l'écran ne fait que cacher les gestes.
+// Connexions d'API (ticket 06e4a2f2) : l'adresse de base, l'authentification et le secret
+// que citent les imports par API de l'espace ; l'import n'y ajoute qu'un chemin.
 
 const USE = ['sources:declare', 'spaces:admin']
 
 type Editing =
   | { kind: 'forge'; spec: ForgeSpec; connection?: SpaceForgeConnection }
   | { kind: 'database'; spec: DbEngineSpec; connection?: SpaceDbConnection }
+  | { kind: 'api'; connection?: SpaceApiConnection }
+
+type Kind = 'forge' | 'database' | 'api'
+
+const API_MODES: ApiAuthMode[] = ['none', 'bearer', 'basic', 'apikey', 'oauth2']
 
 const engineName = (t: (k: string) => string, engine: string) => t(`dbEngine_${engine}`)
 
@@ -54,8 +70,9 @@ export function SpaceConnectionsSection({ spaceId }: { spaceId: string }) {
   // Un refus de la forge ou de la base est une réponse 200 qui met la ligne à jour ; une
   // erreur de requête s'affiche.
   const test = useMutation({
-    mutationFn: async (target: { kind: 'forge' | 'database'; id: string }) => {
+    mutationFn: async (target: { kind: Kind; id: string }) => {
       if (target.kind === 'forge') await api.testSpaceForge(spaceId, target.id)
+      else if (target.kind === 'api') await api.testSpaceApi(spaceId, target.id)
       else await api.testSpaceDatabase(spaceId, target.id)
     },
     onMutate: () => setMessages([]),
@@ -63,8 +80,12 @@ export function SpaceConnectionsSection({ spaceId }: { spaceId: string }) {
     onError,
   })
   const remove = useMutation({
-    mutationFn: (target: { kind: 'forge' | 'database'; id: string }) =>
-      target.kind === 'forge' ? api.deleteSpaceForge(spaceId, target.id) : api.deleteSpaceDatabase(spaceId, target.id),
+    mutationFn: (target: { kind: Kind; id: string }) =>
+      target.kind === 'forge'
+        ? api.deleteSpaceForge(spaceId, target.id)
+        : target.kind === 'api'
+          ? api.deleteSpaceApi(spaceId, target.id)
+          : api.deleteSpaceDatabase(spaceId, target.id),
     onSuccess: async () => {
       setDeleting('')
       await invalidate()
@@ -86,7 +107,7 @@ export function SpaceConnectionsSection({ spaceId }: { spaceId: string }) {
   // `canDelete` faux : la connexion du dépôt de l'espace, que le serveur refuse de
   // supprimer (ticket fd8c350e) ; le geste n'est pas proposé.
   const actions = (
-    kind: 'forge' | 'database',
+    kind: Kind,
     id: string,
     label: string,
     onEdit?: () => void,
@@ -148,6 +169,7 @@ export function SpaceConnectionsSection({ spaceId }: { spaceId: string }) {
   )
 
   const { forges, databases } = list.data
+  const apis = list.data.apis ?? []
   return (
     <section className="page-section">
       <div className="section-head">
@@ -297,6 +319,53 @@ export function SpaceConnectionsSection({ spaceId }: { spaceId: string }) {
         </div>
       ) : null}
 
+      <h3 className="panel-title">{t('spaceConnectionsApis')}</h3>
+      {apis.length > 0 ? (
+        <div className="panel table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t('colLabel')}</th>
+                <th>{t('spaceApiBaseUrl')}</th>
+                <th>{t('spaceApiAuthMode')}</th>
+                <th>{t('colStatus')}</th>
+                <th>{t('colLastCheck')}</th>
+                <th>{t('colActions')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {apis.map((c) => (
+                <tr key={c.id}>
+                  <td>
+                    {c.label}
+                    <div className="mono muted small">{c.slug}</div>
+                    <div className="muted small">{t('spaceApiUsedByImports', { count: c.used_by_imports })}</div>
+                  </td>
+                  <td>
+                    <code className="raw-break">{c.base_url}</code>
+                  </td>
+                  <td>{t(`spaceApiMode_${c.auth_mode}`, { defaultValue: c.auth_mode })}</td>
+                  <td>
+                    <ConnectionStatus status={c.last_status} errorCode={c.last_error_code} />
+                  </td>
+                  <td>{formatDate(c.last_checked_at)}</td>
+                  <td>{actions('api', c.id, c.label, () => open({ kind: 'api', connection: c }))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="empty-note">{t('spaceConnectionsNoApi')}</div>
+      )}
+      {canManage ? (
+        <div className="actions">
+          <button type="button" className="btn btn-sm" onClick={() => open({ kind: 'api' })}>
+            {t('spaceConnectionsAddApi')}
+          </button>
+        </div>
+      ) : null}
+
       {editing?.kind === 'forge' ? (
         <ForgeForm
           key={editing.connection?.id ?? `new-${editing.spec.forge}`}
@@ -312,6 +381,16 @@ export function SpaceConnectionsSection({ spaceId }: { spaceId: string }) {
           key={editing.connection?.id ?? `new-${editing.spec.engine}`}
           spaceId={spaceId}
           spec={editing.spec}
+          connection={editing.connection}
+          onClose={() => setEditing(null)}
+          onSaved={invalidate}
+        />
+      ) : null}
+      {editing?.kind === 'api' ? (
+        <ApiForm
+          key={editing.connection?.id ?? 'new-api'}
+          spaceId={spaceId}
+          spec={null}
           connection={editing.connection}
           onClose={() => setEditing(null)}
           onSaved={invalidate}
@@ -366,6 +445,7 @@ function FormFrame({
   title,
   errors,
   busy,
+  blocked = false,
   onClose,
   onSubmit,
   children,
@@ -373,6 +453,8 @@ function FormFrame({
   title: string
   errors: string[]
   busy: boolean
+  /** Un champ est à corriger (dit sous lui) : rien ne part. */
+  blocked?: boolean
   onClose: () => void
   onSubmit: () => void
   children: ReactNode
@@ -391,12 +473,18 @@ function FormFrame({
         className="stack"
         onSubmit={(e) => {
           e.preventDefault()
-          onSubmit()
+          if (!blocked) onSubmit()
         }}
       >
         {children}
         <div className="actions">
-          <BusyButton type="submit" className="btn btn-primary" busy={busy} busyText={t('spaceConnectionVerifying')}>
+          <BusyButton
+            type="submit"
+            className="btn btn-primary"
+            busy={busy}
+            busyText={t('spaceConnectionVerifying')}
+            disabled={blocked}
+          >
             {t('save')}
           </BusyButton>
         </div>
@@ -615,6 +703,121 @@ function DatabaseForm({ spaceId, spec, connection, onClose, onSaved }: FormProps
             />
           </div>
         </>
+      ) : null}
+    </FormFrame>
+  )
+}
+
+/** Une connexion d'API de l'espace (ticket 06e4a2f2) : adresse de base, mode
+ * d'authentification et ses réglages non secrets, secret. Basic et OAuth2 : l'identifiant
+ * (ou celui du client) se saisit avec le secret. Le serveur teste la connexion avant de
+ * l'enregistrer ; à la modification, un secret vide garde l'actuel, sauf si l'adresse où
+ * il part ou le mode changent. */
+function ApiForm({ spaceId, connection, onClose, onSaved }: FormProps<null, SpaceApiConnection>) {
+  const { t } = useTranslation()
+  const pair = useLabelSlug(connection ? { label: connection.label, slug: connection.slug } : undefined)
+  const [baseUrl, setBaseUrl] = useState(connection?.base_url ?? '')
+  const [mode, setMode] = useState<ApiAuthMode>(connection?.auth_mode ?? 'bearer')
+  const [settings, setSettings] = useState(authDraftOf(connection?.auth))
+  const [identifier, setIdentifier] = useState('')
+  const [secret, setSecret] = useState('')
+  const kind = modeAuth(mode)
+  const problems = checkAuth(settings, kind)
+  const withIdentifier = mode === 'basic' || mode === 'oauth2'
+  const input = () => ({
+    label: pair.label,
+    base_url: baseUrl.trim(),
+    auth_mode: mode,
+    auth: authDocument(authForKind(settings, kind)),
+    identifier,
+    secret,
+  })
+  const save = useMutation({
+    mutationFn: () =>
+      connection
+        ? api.updateSpaceApi(spaceId, connection.id, input())
+        : api.createSpaceApi(spaceId, { ...input(), slug: pair.finalSlug }),
+    onSuccess: async () => {
+      await onSaved()
+      onClose()
+    },
+  })
+  const title = connection ? t('editConnectionNamed', { label: connection.label }) : t('spaceApiNew')
+  return (
+    <FormFrame
+      title={title}
+      errors={save.error ? errorMessages(t, save.error) : []}
+      busy={save.isPending}
+      blocked={problems.length > 0}
+      onClose={onClose}
+      onSubmit={() => save.mutate()}
+    >
+      <LabelSlugFields
+        idPrefix="space-api"
+        state={pair}
+        labelText={t('colLabel')}
+        slugText={t('slugLabel')}
+        slugLocked={!!connection}
+      />
+      <div className="field">
+        <label className="field-label" htmlFor="space-api-base">
+          {t('spaceApiBaseUrl')}
+        </label>
+        <input
+          id="space-api-base"
+          className="input mono"
+          value={baseUrl}
+          placeholder="https://api.example.org/v1"
+          aria-describedby="space-api-base-hint"
+          onChange={(e) => setBaseUrl(e.target.value)}
+        />
+        <span id="space-api-base-hint" className="field-hint">
+          {t('spaceApiBaseUrlHint')}
+        </span>
+      </div>
+      <div className="field">
+        <label className="field-label" htmlFor="space-api-mode">
+          {t('spaceApiAuthMode')}
+        </label>
+        <select
+          id="space-api-mode"
+          className="select"
+          value={mode}
+          onChange={(e) => setMode(e.target.value as ApiAuthMode)}
+        >
+          {API_MODES.map((m) => (
+            <option key={m} value={m}>
+              {t(`spaceApiMode_${m}`)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <ApiAuthFields auth={kind} draft={settings} readOnly={false} problems={problems} onChange={setSettings} />
+      {withIdentifier ? (
+        <div className="field">
+          <label className="field-label" htmlFor="space-api-identifier">
+            {t(mode === 'oauth2' ? 'spaceApiClientId' : 'spaceApiIdentifier')}
+          </label>
+          <input
+            id="space-api-identifier"
+            className="input"
+            autoComplete="off"
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value)}
+          />
+        </div>
+      ) : null}
+      {mode !== 'none' ? (
+        <SecretField
+          id="space-api-secret"
+          label={t(`spaceApiSecret_${mode}`)}
+          value={secret}
+          onChange={setSecret}
+          editing={!!connection && connection.has_secret && connection.auth_mode === mode}
+        />
+      ) : null}
+      {withIdentifier && connection?.has_secret && connection.auth_mode === mode ? (
+        <p className="muted small">{t('spaceApiIdentifierKeep')}</p>
       ) : null}
     </FormFrame>
   )

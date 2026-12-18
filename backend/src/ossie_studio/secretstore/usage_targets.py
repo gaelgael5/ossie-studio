@@ -34,11 +34,10 @@ from ossie_studio.companions.settings import app_secret_target
 from ossie_studio.databases.registry import secret_target as db_secret_target
 from ossie_studio.doc_index.service import blob_reader
 from ossie_studio.imports.api_auth import parse_auth
-from ossie_studio.imports.declaration import API_FORMATS, GRAPHQL, parse_declaration
+from ossie_studio.imports.declaration import API_FORMATS, parse_declaration
 from ossie_studio.imports.errors import ImportsError
-from ossie_studio.imports.graphql_request import parse_graphql_request
 from ossie_studio.imports.rest import secret_targets as import_secret_targets
-from ossie_studio.imports.rest_request import RestRequestError, parse_request
+from ossie_studio.imports.rest_request import RestRequestError, check_url
 from ossie_studio.imports.secret_citations import FACT, declaration_place
 from ossie_studio.secretstore.targets import http_target
 from ossie_studio.secretstore.usages import SECRET_USAGES
@@ -164,14 +163,12 @@ def _declaration_targets(path: str, data: bytes, category: str) -> list[str | No
         return None
     try:
         decl = parse_declaration(place[2], data.decode("utf-8"))
-        if decl.format not in API_FORMATS or decl.request is None:
+        # Seule une déclaration de l'ancien format cite un secret et une adresse complète ;
+        # au nouveau format (ticket 06e4a2f2), le secret est celui d'une connexion d'API.
+        if decl.format not in API_FORMATS or not isinstance(decl.request, dict):
             return None
-        request = (
-            parse_graphql_request(decl.request)
-            if decl.format == GRAPHQL
-            else parse_request(decl.request)
-        )
-        return import_secret_targets(category, request.url, parse_auth(decl.auth))
+        url = check_url(decl.request.get("url"))
+        return import_secret_targets(category, url, parse_auth(decl.legacy.get("auth")))
     except (ImportsError, RestRequestError, UnicodeDecodeError):
         return None
 

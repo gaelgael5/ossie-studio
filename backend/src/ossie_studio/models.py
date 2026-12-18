@@ -301,6 +301,46 @@ class DbConnection:
 
 
 @dataclass(frozen=True)
+class ApiConnection:
+    """Connexion d'API d'un espace (ticket 06e4a2f2) : l'adresse de base que les imports
+    par API de l'espace complètent d'un chemin, la façon de s'authentifier et son secret.
+    Toujours d'un espace (`connections/api_connections.py`)."""
+
+    id: uuid.UUID
+    space_id: uuid.UUID
+    label: str
+    slug: str
+    base_url: str
+    # none | bearer | basic | apikey | oauth2.
+    auth_mode: str
+    # Réglages non secrets (`imports/api_auth.py`, forme de `auth_document`).
+    auth: dict[str, object]
+    # None si et seulement si `auth_mode` vaut « none ».
+    secret_slug: str | None
+    last_status: str
+    last_error_code: str | None
+    last_checked_at: datetime | None
+    created_at: datetime
+
+    @classmethod
+    def from_row(cls, row: asyncpg.Record) -> ApiConnection:
+        return cls(
+            id=row["id"],
+            space_id=row["space_id"],
+            label=row["label"],
+            slug=row["slug"],
+            base_url=row["base_url"],
+            auth_mode=row["auth_mode"],
+            auth=dict(row["auth"] or {}),
+            secret_slug=row["secret_slug"],
+            last_status=row["last_status"],
+            last_error_code=row["last_error_code"],
+            last_checked_at=row["last_checked_at"],
+            created_at=row["created_at"],
+        )
+
+
+@dataclass(frozen=True)
 class GitSpace:
     id: uuid.UUID
     name: str

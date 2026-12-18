@@ -32,7 +32,8 @@ ticket 1e5b3664) : il vit en base, avec ses faits (`sources/raw_index.py`), et u
 Pour un référentiel (ticket c854ad1e) : le modèle, les valeurs
 entières et la lisibilité de ses déclarations d'import (`referentiels/indexed.py`). Pour
 toute déclaration d'import par API (ticket 666d7d9a) : le secret qu'elle cite
-(`imports/secret_citations.py`).
+(`imports/secret_citations.py`), ou la connexion d'API de l'espace qu'elle cite (ticket
+06e4a2f2, `imports/connection_citations.py`).
 Pour un domaine (ticket fc5bb3b4) : ses documents lus (`domains/indexed.py`). Pour la
 gouvernance (ticket bb279dd6) : le texte de ses fichiers (`governance/files.py`). Pour
 les modèles de la cartographie (ticket 3ad04bfc) : le texte des modèles, graphiques et
@@ -124,7 +125,9 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # (réindexation acceptée par Gael, 16/12/2026).
 # 36 : type « associable aux sources » (`x-source-owner`), donné par la liste des types au
 # choix du propriétaire d'un contrat (ticket de0043eb).
-INDEXER_VERSION = 36
+# 37 : connexion d'API citée par la déclaration d'un import par API (`import_connection`),
+# pour compter les imports qui la citent et refuser sa suppression (ticket 06e4a2f2).
+INDEXER_VERSION = 37
 
 ANY_TYPE = "*"
 
@@ -778,6 +781,7 @@ def index_file(path: str, data: bytes) -> IndexedFile:
     from ossie_studio.documentation.indexed import file_facts as documentation_facts
     from ossie_studio.domains.indexed import file_facts as domain_facts
     from ossie_studio.governance.files import file_facts as governance_facts
+    from ossie_studio.imports.connection_citations import file_facts as import_connection_facts
     from ossie_studio.imports.secret_citations import file_facts as import_secret_facts
     from ossie_studio.referentiels.indexed import file_facts as referentiel_facts
     from ossie_studio.sources.raw_facts import file_facts as source_facts
@@ -795,7 +799,8 @@ def index_file(path: str, data: bytes) -> IndexedFile:
     )
     # Le secret cité par une déclaration d'import (ticket 666d7d9a), à côté des faits du
     # référentiel pour un import de référentiel.
-    cited = import_secret_facts(path, data)
-    if cited is not None:
-        facts = {**(facts or {}), **cited}
+    # La connexion d'API citée (ticket 06e4a2f2), de même.
+    for cited in (import_secret_facts(path, data), import_connection_facts(path, data)):
+        if cited is not None:
+            facts = {**(facts or {}), **cited}
     return IndexedFile(found.documents, list(dict.fromkeys(keys)), refs, facts)

@@ -670,11 +670,46 @@ export interface SpaceDbConnection {
   used_by_sources: number
 }
 
+/** Le mode d'authentification d'une connexion d'API (ticket 06e4a2f2). */
+export type ApiAuthMode = 'none' | 'bearer' | 'basic' | 'apikey' | 'oauth2'
+
+/** Connexion d'API d'un espace (ticket 06e4a2f2) : l'adresse de base, l'authentification
+ * et le secret que citent les imports par API de l'espace. `auth` : les réglages non
+ * secrets du mode (nom et emplacement d'une clé d'API ; adresse du jeton, portée, audience
+ * et envoi de l'identifiant d'un client OAuth2) ; le secret ne se relit jamais. */
+export interface SpaceApiConnection {
+  id: string
+  label: string
+  slug: string
+  base_url: string
+  auth_mode: ApiAuthMode
+  auth: Record<string, unknown>
+  has_secret: boolean
+  last_status: string
+  last_error_code: string | null
+  last_checked_at: string | null
+  /** Imports publiés de l'espace qui la citent. */
+  used_by_imports: number
+}
+
+/** Ce qui se saisit d'une connexion d'API : `identifier` (Basic : l'identifiant ; OAuth2 :
+ * l'identifiant du client) et `secret` (jeton, mot de passe, clé, secret du client). À la
+ * modification, un secret vide garde l'actuel. */
+export interface SpaceApiInput {
+  label: string
+  base_url: string
+  auth_mode: ApiAuthMode
+  auth: Record<string, unknown> | null
+  identifier: string
+  secret: string
+}
+
 export interface SpaceConnections {
   /** La personne gère les connexions de l'espace (`spaces:admin` sur lui). */
   can_manage: boolean
   forges: SpaceForgeConnection[]
   databases: SpaceDbConnection[]
+  apis: SpaceApiConnection[]
 }
 
 /** Le secret saisi en valeur : vide à la modification, l'actuel est gardé. `key_file`
@@ -6245,26 +6280,28 @@ export interface ReferentielImportDetail extends ReferentielImportSummary {
   paths: string[]
   template_problems?: TemplateProblem[]
   /** Format « API REST » (ticket cca4fc61) : l'opération choisie dans le contrat, la
-   * requête JSON (forme d'urban-http) et la RÉFÉRENCE du secret (son slug, jamais sa
-   * valeur). Format « GraphQL » (ticket 28032759) : le champ racine de `Query` choisi,
-   * la requête (adresse, requête GraphQL, variables) et la référence du secret. */
+   * requête JSON (forme d'urban-http, avec son chemin) et la connexion d'API de l'espace
+   * qu'elle cite (ticket 06e4a2f2 : son slug ; l'adresse de base, l'authentification et le
+   * secret sont ceux de la connexion). Format « GraphQL » (ticket 28032759) : le champ
+   * racine de `Query` choisi, la requête (chemin, requête GraphQL, variables). */
   operation?: string
   request?: Record<string, unknown> | null
-  secret?: string
-  /** Le secret désigné n'existe plus : ni essai ni import ne partent. */
-  secret_missing?: boolean
-  /** Le secret désigné existe mais son partage n'a jamais été réglé : il ne sert plus la
-   * personne (décision de Gael, ticket 1491e6ba) ; à faire régler par l'administrateur. */
-  secret_unshared?: boolean
-  secret_category?: string | null
-  /** Catégories de secrets utilisables, et l'authentification que chacune porte (clé
-   * d'API et client OAuth2 : ticket 9f2bbf44). */
-  secret_categories?: Record<string, 'bearer' | 'basic' | 'apikey' | 'oauth2'>
+  connection?: string
+  /** La connexion citée n'est pas (ou plus) une connexion d'API de l'espace : ni essai ni
+   * import ne partent. */
+  connection_missing?: boolean
+  connection_label?: string | null
+  connection_base_url?: string | null
+  /** Son mode d'authentification et ses réglages non secrets (nom d'une clé d'API, adresse
+   * du jeton OAuth2), pour le curl ; jamais rien de son secret. */
+  connection_auth_mode?: ApiAuthMode | null
+  connection_auth?: Record<string, unknown> | null
+  /** Ancien format (secret, réglages d'authentification, adresse complète dans la
+   * déclaration) : ce qu'il porte encore. Refusé tant que l'import n'est pas enregistré
+   * avec une connexion. */
+  legacy?: string[]
   /** Le réglage de pagination (ticket 1d19915c) ; null ou absent : « Aucune ». */
   pagination?: Record<string, unknown> | null
-  /** Les réglages NON secrets de l'authentification (ticket 9f2bbf44) : nom et emplacement
-   * d'une clé d'API, adresse du jeton OAuth2… ; null ou absent : aucun. */
-  auth?: Record<string, unknown> | null
 }
 
 /** Un format d'API tel que l'écran le montre : « API REST » (ticket cca4fc61) ou
@@ -6272,12 +6309,11 @@ export interface ReferentielImportDetail extends ReferentielImportSummary {
 export interface ImportRest {
   contract: string
   operation: string
+  /** Le slug de la connexion d'API de l'espace (ticket 06e4a2f2). */
+  connection: string
   request: Record<string, unknown> | null
-  secret: string
   /** Le réglage de pagination affiché (ticket 1d19915c) ; absent : « Aucune ». */
   pagination?: Record<string, unknown>
-  /** Les réglages non secrets de l'authentification affichés (ticket 9f2bbf44). */
-  auth?: Record<string, unknown> | null
 }
 
 /** « Tester » : la réponse de l'appel fait par le serveur, secret masqué. */
@@ -6308,6 +6344,9 @@ export interface ImportContractOperation {
   /** GraphQL : le nom du champ racine et son type (`[Pays!]!`). */
   name?: string
   type?: string
+  /** OpenAPI : l'adresse complète que décrit le contrat (ticket 06e4a2f2) ; l'écran en
+   * tire le chemin sous l'adresse de base de la connexion choisie. */
+  url?: string
   request: Record<string, unknown>
 }
 
@@ -7324,6 +7363,22 @@ export const api = {
     apiFetch<SpaceDbConnection>(`/api/spaces/${spaceId}/connections/databases/${id}/test`, { method: 'POST' }),
   deleteSpaceDatabase: (spaceId: string, id: string) =>
     apiFetch(`/api/spaces/${spaceId}/connections/databases/${id}`, { method: 'DELETE' }),
+  // Connexions d'API de l'espace (ticket 06e4a2f2) : éprouvées par le serveur avant d'être
+  // enregistrées ; la suppression est refusée tant qu'un import publié les cite.
+  createSpaceApi: (spaceId: string, body: SpaceApiInput & { slug: string }) =>
+    apiFetch<SpaceApiConnection>(`/api/spaces/${spaceId}/connections/apis`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateSpaceApi: (spaceId: string, id: string, body: SpaceApiInput) =>
+    apiFetch<SpaceApiConnection>(`/api/spaces/${spaceId}/connections/apis/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  testSpaceApi: (spaceId: string, id: string) =>
+    apiFetch<SpaceApiConnection>(`/api/spaces/${spaceId}/connections/apis/${id}/test`, { method: 'POST' }),
+  deleteSpaceApi: (spaceId: string, id: string) =>
+    apiFetch(`/api/spaces/${spaceId}/connections/apis/${id}`, { method: 'DELETE' }),
   listBranches: (spaceId: string) =>
     apiFetch<{
       branches: { id: string; label: string; slug: string; kind: string; git_ref: string }[]

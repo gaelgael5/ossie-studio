@@ -11,10 +11,9 @@ trois fichiers, dans le dossier d'imports que fixe sa cible (pour un référenti
                                   (`contract`, formats d'API) ; pour le format
                                   « API REST » (`rest`, ticket cca4fc61) et
                                   « GraphQL » (`graphql`, ticket 28032759),
-                                  l'opération, la requête, la référence du secret,
-                                  les réglages non secrets de son authentification
-                                  (`auth`, ticket 9f2bbf44 : nom et emplacement
-                                  d'une clé d'API, adresse du jeton OAuth2…) et le
+                                  l'opération, la connexion d'API de l'espace
+                                  (`connection`, ticket 06e4a2f2), la requête et
+                                  son chemin sous l'adresse de la connexion, et le
                                   réglage de pagination (ticket 1d19915c), qui
                                   porte le chemin des éléments (les
                                   enregistrements, même sans pagination)
@@ -35,23 +34,33 @@ fichier est une **stratégie de suppression** choisie par import (`deletion`) :
 `keep` (par défaut) n'en supprime aucun, `created` supprime ceux que cet import a
 créés, `all` les supprime tous. L'ancien mode « remplacement » (`mode: replace`)
 se lit comme `all`.
+
+**Imports par API : une connexion et un chemin** (epic 20eafba0, ticket 06e4a2f2 ;
+décision de Gael du 17/12/2026). La déclaration cite une connexion d'API de son espace
+(`connection`, son slug) et la requête porte un chemin (`request.path`) : l'adresse de
+base, l'authentification et le secret sont ceux de la connexion. Une déclaration de
+l'**ancien format** — un secret (`secret`), des réglages d'authentification (`auth`) ou
+une adresse complète (`request.url`) — est lue telle quelle (`legacy`, réécrite sans
+changement) mais refusée par `check_declaration` (`import_api_legacy_format`), donc à
+l'enregistrement, à la validation de publication et à l'appel : rien n'est converti en
+silence. Choisir une connexion et enregistrer la requête dans l'onglet Imports la
+réécrit au nouveau format.
 """
 
 from __future__ import annotations
 
 import codecs
-import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import yaml
 
-from ossie_studio.imports.api_auth import parse_auth
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.imports.graphql_request import parse_graphql_request
 from ossie_studio.imports.pagination import parse_pagination
 from ossie_studio.imports.rest_request import RestRequestError, parse_request
 from ossie_studio.problems import Problem
+from ossie_studio.slugs import is_valid_slug
 
 # Stratégies de suppression des éléments absents du fichier (ticket 6d36073b).
 KEEP = "keep"
@@ -76,8 +85,12 @@ API_FORMATS: tuple[ImportFormat, ...] = (REST, GRAPHQL)
 _EXAMPLE_EXTENSIONS: dict[str, str] = {REST: "json", GRAPHQL: "json"}
 # Longueur gardée d'une opération (`GET /pays/{code}`).
 _MAX_OPERATION = 500
-# Slug d'un secret (`secretstore.service.SLUG_PATTERN`, sans dépendre de la base).
-_SECRET_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+# Les clés de l'ancien format d'un import par API (avant le ticket 06e4a2f2) : la
+# référence d'un secret et ses réglages d'authentification, écrits dans la déclaration.
+LEGACY_KEYS = ("secret", "auth")
+# L'adresse complète de l'ancienne requête (`request.url`), remplacée par `request.path`.
+LEGACY_URL = "request.url"
+LEGACY_FORMAT = "import_api_legacy_format"
 
 
 @dataclass(frozen=True)
@@ -116,23 +129,24 @@ class ImportDeclaration:
     # imports qui utilisent un contrat et refuse la suppression d'un contrat utilisé.
     contract: str = ""
     # Format « API REST » (ticket cca4fc61) : l'opération choisie dans le contrat
-    # (`GET /pays`), la requête JSON (`rest_request`, forme d'urban-http) et la
-    # **référence** du secret (son slug, jamais sa valeur). Vides pour un fichier.
-    # Format « GraphQL » (ticket 28032759) : le champ racine de `Query` choisi (`pays`),
-    # la requête (`graphql_request` : adresse, requête GraphQL, variables) et le secret.
+    # (`GET /pays`) et la requête JSON (`rest_request`, forme d'urban-http, avec son
+    # chemin). Vides pour un fichier. Format « GraphQL » (ticket 28032759) : le champ
+    # racine de `Query` choisi (`pays`) et la requête (`graphql_request` : chemin, requête
+    # GraphQL, variables).
     operation: str = ""
     request: dict[str, Any] | None = None
-    secret: str = ""
+    # Formats d'API (ticket 06e4a2f2) : le slug de la connexion d'API de l'espace dont
+    # l'adresse de base précède le chemin de la requête, et dont le secret authentifie
+    # l'appel. Jamais un secret ni une adresse dans la déclaration.
+    connection: str = ""
     # Formats d'API : le réglage de pagination (ticket 1d19915c, `pagination`), à côté de
     # la requête ; None : « Aucune », un appel, une réponse. Il porte le chemin des
     # éléments (`items`), qui désigne les enregistrements même sans pagination
     # (`{mode: none, items: …}`) : une déclaration d'avant se lit telle quelle.
     pagination: dict[str, Any] | None = None
-    # Formats d'API : les réglages **non secrets** de l'authentification (ticket 9f2bbf44,
-    # `api_auth`) : nom et emplacement d'une clé d'API ; adresse du jeton, portée,
-    # audience et envoi de l'identifiant d'un client OAuth2. Jamais une valeur secrète.
-    # None : aucun réglage (jeton Bearer, Basic, sans secret).
-    auth: dict[str, Any] | None = None
+    # Ancien format d'un import par API (avant le ticket 06e4a2f2) : les clés `secret` et
+    # `auth` lues telles quelles, réécrites sans changement. Vide au nouveau format.
+    legacy: dict[str, Any] = field(default_factory=dict)
     # Identifiants de dédoublonnage (ticket 468a71e0, Gael : « ajouter un identifiant de
     # dédoublonnage, puis choisir les champs. on peut en ajouter plusieurs ») : réglés
     # **par import** (décision de Gael : deux imports du même type peuvent venir de
@@ -140,6 +154,25 @@ class ImportDeclaration:
     # Les champs permis dépendent du type : la route les contrôle à l'enregistrement,
     # pas `check_declaration`, que la règle de publication applique sans connaître le type.
     dedup: tuple[DedupIdentifier, ...] = ()
+
+
+def legacy_keys(decl: ImportDeclaration) -> list[str]:
+    """Ce qui fait d'une déclaration d'import par API une déclaration de l'ancien format :
+    `secret`, `auth`, `request.url`. Vide au nouveau format, et pour un import de fichier."""
+    if decl.format not in API_FORMATS:
+        return []
+    keys = [key for key in LEGACY_KEYS if key in decl.legacy]
+    if isinstance(decl.request, dict) and "url" in decl.request:
+        keys.append(LEGACY_URL)
+    return keys
+
+
+def legacy_secret(decl: ImportDeclaration) -> str:
+    """Le slug du secret que cite une déclaration de l'ancien format ; vide sinon. Lu par
+    les citations de secrets de la page Secrets (`secret_citations`) et la reprise des
+    cibles (`secretstore/usage_targets`), que le ticket b8e6820c retire."""
+    value = decl.legacy.get("secret")
+    return value if isinstance(value, str) else ""
 
 
 @dataclass(frozen=True)
@@ -209,7 +242,17 @@ def check_declaration(decl: ImportDeclaration) -> list[Problem]:
 
 
 def _api_problems(decl: ImportDeclaration) -> list[Problem]:
+    legacy = legacy_keys(decl)
+    if legacy:
+        # Ancien format : refusé tel quel, sans autre vérification ; le message dit de
+        # choisir une connexion d'API de l'espace (rien n'est converti en silence).
+        return [Problem("connection", LEGACY_FORMAT, ", ".join(legacy))]
     problems: list[Problem] = []
+    if decl.connection and not is_valid_slug(decl.connection):
+        problems.append(Problem("connection", "import_api_connection_invalid", decl.connection))
+    if decl.request is not None and not decl.connection:
+        # Une requête sans connexion ne peut partir nulle part.
+        problems.append(Problem("connection", "import_api_connection_required"))
     if decl.request is not None:
         try:
             if decl.format == GRAPHQL:
@@ -222,12 +265,6 @@ def _api_problems(decl: ImportDeclaration) -> list[Problem]:
         parse_pagination(decl.pagination, decl.format)
     except RestRequestError as exc:
         problems.append(Problem("pagination", exc.code, exc.field))
-    if decl.secret and not _SECRET_SLUG.fullmatch(decl.secret):
-        problems.append(Problem("secret", "import_rest_secret_invalid", decl.secret))
-    try:
-        parse_auth(decl.auth)
-    except RestRequestError as exc:
-        problems.append(Problem("auth", exc.code, exc.field))
     if len(decl.operation) > _MAX_OPERATION:
         problems.append(Problem("operation", "import_rest_operation_invalid"))
     return problems
@@ -258,10 +295,12 @@ def declaration_document(decl: ImportDeclaration) -> dict[str, Any]:
     if decl.format in API_FORMATS:
         if decl.operation:
             data["operation"] = decl.operation
-        if decl.secret:
-            data["secret"] = decl.secret
-        if decl.auth is not None:
-            data["auth"] = decl.auth
+        if decl.connection:
+            data["connection"] = decl.connection
+        # L'ancien format est réécrit tel qu'il a été lu : jamais converti en silence.
+        for key in LEGACY_KEYS:
+            if key in decl.legacy:
+                data[key] = decl.legacy[key]
         if decl.request is not None:
             data["request"] = decl.request
         if decl.pagination is not None:
@@ -305,7 +344,6 @@ def parse_declaration(slug: str, text: str) -> ImportDeclaration:
     header = data.get("header", True)
     request = data.get("request")
     pagination = data.get("pagination")
-    auth = data.get("auth")
     raw_mapping = data.get("mapping")
     mapping = (
         {str(k): "" if v is None else str(v) for k, v in raw_mapping.items()}
@@ -327,8 +365,8 @@ def parse_declaration(slug: str, text: str) -> ImportDeclaration:
         contract=str(data.get("contract") or ""),
         operation=str(data.get("operation") or ""),
         request=request if isinstance(request, dict) else None,
-        secret=str(data.get("secret") or ""),
+        connection=str(data.get("connection") or ""),
         pagination=pagination if isinstance(pagination, dict) else None,
-        auth=auth if isinstance(auth, dict) else None,
+        legacy={key: data[key] for key in LEGACY_KEYS if data.get(key) is not None},
         dedup=parse_dedup(data.get("dedup")),
     )

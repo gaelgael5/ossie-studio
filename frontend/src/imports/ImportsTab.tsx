@@ -28,11 +28,10 @@ import { isMac } from './jsltKeys'
 import { TemplateEditor } from './TemplateEditor'
 import { IconButton } from '../components/IconButton'
 import { RestSource, type RestDraft } from './RestSource'
-import { emptyRestRequest, parseRestRequest } from './restRequest'
+import { emptyRestRequest, legacyRestRequest, parseRestRequest } from './restRequest'
 import { GraphqlSource } from './GraphqlSource'
 import { graphqlDraftOf, graphqlTextChanged, parseGraphqlDraft, type GraphqlDraft } from './graphqlRequest'
 import { NO_PAGINATION, checkPagination, paginationDocument, paginationDraftOf, samePagination } from './apiPagination'
-import { EMPTY_AUTH, authChanged, authDocument, authDraftOf, checkAuth } from './apiAuth'
 import { DedupTab, dedupProblems, sameDedup } from './DedupTab'
 
 // Onglet Imports (ticket cda9c43a). Gael : « mets la liste des fichiers d'import sous
@@ -64,14 +63,17 @@ function savedRestText(detail: ReferentielImportDetail): string {
   return detail.request ? JSON.stringify(detail.request, null, 2) : emptyRestRequest()
 }
 
+/** La requête telle que la zone « API REST » la montre. Ancien format (adresse complète,
+ * ticket 06e4a2f2) : le chemin de l'adresse est proposé, à enregistrer avec une connexion
+ * d'API de l'espace ; rien n'est converti sans ce geste. */
 function restDraftOf(detail: ReferentielImportDetail): RestDraft {
+  const legacy = detail.request ? legacyRestRequest(detail.request) : null
   return {
     contract: detail.contract ?? '',
     operation: detail.operation ?? '',
-    text: savedRestText(detail),
-    secret: detail.secret ?? '',
+    text: legacy ? JSON.stringify(legacy, null, 2) : savedRestText(detail),
+    connection: detail.connection ?? '',
     pagination: paginationDraftOf(detail.pagination),
-    auth: authDraftOf(detail.auth),
   }
 }
 
@@ -236,7 +238,7 @@ function ExampleTab({
   pickError: unknown
   deletion: ImportDeletion
   onDeletion: (deletion: ImportDeletion) => void
-  /** « API REST » (ticket cca4fc61) : le contrat, le secret, la requête et « Tester »
+  /** « API REST » (ticket cca4fc61) : le contrat, la connexion, la requête et « Tester »
    * prennent la place du dépôt du fichier d'exemple. */
   source?: ReactNode
 }) {
@@ -777,8 +779,8 @@ function ImportView({
   const [pendingFile, setPendingFile] = useState<{ file: File; base64: string } | null>(null)
   const [pendingDeletion, setPendingDeletion] = useState<ImportDeletion | null>(null)
   // Formats d'API (« API REST », ticket cca4fc61 ; « GraphQL », ticket 28032759) :
-  // contrat, opération, requête et secret en attente jusqu'à « Enregistrer », comme le
-  // template.
+  // contrat, opération, connexion d'API et requête en attente jusqu'à « Enregistrer »,
+  // comme le template.
   const [restDraft, setRestDraft] = useState<RestDraft | null>(null)
   const [graphqlDraft, setGraphqlDraft] = useState<GraphqlDraft | null>(null)
   const [tested, setTested] = useState<ImportRestTest | null>(null)
@@ -819,10 +821,11 @@ function ImportView({
   const restParsed = parseRestRequest(rest?.text ?? '')
   const graphql = isGraphql && data ? (graphqlDraft ?? graphqlDraftOf(data)) : null
   const graphqlParsed = graphql ? parseGraphqlDraft(graphql) : null
-  // Ce que les deux formats ont en commun : contrat, opération, secret, requête.
+  // Ce que les deux formats ont en commun : contrat, opération, connexion, requête.
   const call = rest ?? graphql
   const callTextChanged =
-    !!data && (rest ? rest.text !== savedRestText(data) : !!graphql && graphqlTextChanged(graphql, graphqlDraftOf(data)))
+    !!data &&
+    (rest ? rest.text !== savedRestText(data) : !!graphql && graphqlTextChanged(graphql, graphqlDraftOf(data, true)))
   const callParsedOk = rest ? restParsed.ok : !!graphqlParsed?.ok
   const shownRequest = rest
     ? restParsed.ok
@@ -838,12 +841,11 @@ function ImportView({
   const shownPagination = call && paginationProblems.length === 0 ? paginationDocument(callPagination) : null
   const paginationChanged =
     !!data && !!call && (paginationProblems.length > 0 || !samePagination(shownPagination, data.pagination))
-  // Les réglages non secrets de l'authentification (ticket 9f2bbf44) : mal formés, le
-  // serveur les refuserait, rien ne part ; ceux qu'exige la catégorie du secret sont dits
-  // dans la zone de l'appel (`RestSource`, `GraphqlSource`).
-  const callAuth = call?.auth ?? EMPTY_AUTH
-  const authProblems = call ? checkAuth(callAuth) : []
-  const shownAuth = authDocument(callAuth)
+  // La connexion d'API de l'espace (ticket 06e4a2f2) : sans elle, ou absente de l'espace,
+  // rien ne part ; sans elle, rien ne s'enregistre (le serveur la demande).
+  const noConnection = !!call && call.connection === ''
+  const missingConnection =
+    !!call && !!data && call.connection === (data.connection ?? '') && data.connection_missing === true
   const restDirty =
     !!data &&
     !!call &&
@@ -851,27 +853,25 @@ function ImportView({
       paginationChanged ||
       call.contract !== (data.contract ?? '') ||
       call.operation !== (data.operation ?? '') ||
-      call.secret !== (data.secret ?? '') ||
-      authChanged(callAuth, data.auth))
+      call.connection !== (data.connection ?? '') ||
+      // Ancien format : seul l'enregistrement avec une connexion le convertit.
+      (data.legacy?.length ?? 0) > 0)
   const restShown: ImportRest | undefined =
     call && data
       ? {
           contract: call.contract,
           operation: call.operation,
-          secret: call.secret,
+          connection: call.connection,
           request: callTextChanged ? shownRequest : (data.request ?? null),
-          // Sans réglage (secret Bearer ou Basic, ou aucun) : la clé n'est pas envoyée, le
-          // serveur l'entend comme « aucun réglage ».
-          ...(shownAuth ? { auth: shownAuth } : {}),
           // « Aucune » sans chemin des éléments : la clé n'est pas envoyée.
           ...(shownPagination ? { pagination: shownPagination } : {}),
         }
       : undefined
   // « GraphQL » : la requête affichée est vérifiée par rapport au contrat par le serveur,
   // sans appel, un instant après la frappe ; ses erreurs s'affichent sous la requête. La
-  // pagination et les réglages de l'authentification n'y changent rien : ils ne sont pas envoyés.
+  // pagination n'y change rien : elle n'est pas envoyée.
   const checkKey = useSettled(
-    isGraphql && restShown && callParsedOk ? JSON.stringify({ ...restShown, pagination: undefined, auth: undefined }) : '',
+    isGraphql && restShown && callParsedOk ? JSON.stringify({ ...restShown, pagination: undefined }) : '',
     400,
   )
   const check = useQuery({
@@ -883,10 +883,14 @@ function ImportView({
   const checkError = checkKey !== '' && check.error instanceof ApiRequestError ? check.error : null
   // La requête affichée est mal formée (JSON, adresse, variables, syntaxe GraphQL) : le
   // serveur la refuserait, rien ne part (Tester, essai, import, Enregistrer).
-  const restBlocked =
-    (callTextChanged && (!callParsedOk || checkError?.status === 400)) || paginationProblems.length > 0 || authProblems.length > 0
-  // Invalide par rapport au contrat : elle s'enregistre, mais aucun appel ne part.
-  const callBlocked = restBlocked || (isGraphql && (checkError !== null || (check.data?.errors.length ?? 0) > 0))
+  const restBlocked = (callTextChanged && (!callParsedOk || checkError?.status === 400)) || paginationProblems.length > 0
+  // Invalide par rapport au contrat, ou sans connexion : elle s'enregistre, mais aucun
+  // appel ne part.
+  const callBlocked =
+    restBlocked ||
+    noConnection ||
+    missingConnection ||
+    (isGraphql && (checkError !== null || (check.data?.errors.length ?? 0) > 0))
   const effective =
     reading ?? (data ? { separator: data.separator, encoding: data.encoding, header: data.header, sheet: data.sheet ?? '' } : null)
   // L'aperçu suit les réglages affichés, avant même de les enregistrer.
@@ -941,7 +945,7 @@ function ImportView({
   const run = useMutation({
     // L'essai suit la stratégie de suppression affichée (ticket 6d36073b), et le
     // fichier d'exemple en attente avec ses réglages (ticket c7610715).
-    // « API REST » : le serveur refait l'appel (la requête et le secret affichés).
+    // « API REST » : le serveur refait l'appel (la requête et la connexion affichées).
     mutationFn: (source: string) =>
       imports.trial(
         slug,
@@ -1055,7 +1059,7 @@ function ImportView({
     {
       label: `${t('refTab_imports')} · ${data?.label ?? slug}`,
       dirty,
-      saveable: !restBlocked && !dedupInvalid,
+      saveable: !restBlocked && !dedupInvalid && !(restDirty && noConnection),
     },
     async () => {
       if (restDirty && restShown) {
@@ -1303,9 +1307,11 @@ function ImportView({
                   {t(
                     paginationProblems.length > 0
                       ? 'refImportApiPaginationBlocked'
-                      : authProblems.length > 0
-                        ? 'refImportApiAuthBlocked'
-                        : isGraphql
+                      : noConnection
+                        ? 'refImportApiConnectionBlocked'
+                        : missingConnection
+                          ? 'refImportApiConnectionMissingBlocked'
+                          : isGraphql
                         ? 'refImportGraphqlBlocked'
                         : 'refImportRestBlocked',
                   )}

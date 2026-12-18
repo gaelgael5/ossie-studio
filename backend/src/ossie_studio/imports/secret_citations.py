@@ -1,8 +1,9 @@
 """Les imports publiés qui citent un secret (ticket 666d7d9a ; décision A de Gael du 9
 décembre 2026, ticket 1491e6ba ; réindexation acceptée par Gael le 11/12/2026).
 
-Un import par API cite son secret par son slug, dans sa déclaration, rangée dans le dépôt
-de l'espace : `referentiels/<nom>/imports/<slug>.yaml` pour un référentiel,
+Un import par API de l'ancien format (avant le ticket 06e4a2f2, qui le fait citer une
+connexion d'API de son espace) cite son secret par son slug, dans sa déclaration, rangée
+dans le dépôt de l'espace : `referentiels/<nom>/imports/<slug>.yaml` pour un référentiel,
 `cartographie/imports/<type>/<slug>.yaml` pour un type de la cartographie. Aucune table ne
 relie les deux, et il n'en faut pas : Git est la source de vérité.
 
@@ -22,7 +23,7 @@ from typing import Any
 
 import asyncpg
 
-from ossie_studio.imports.declaration import API_FORMATS, parse_declaration
+from ossie_studio.imports.declaration import API_FORMATS, legacy_secret, parse_declaration
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.referentiels.repo import IMPORTS_DIR as REFERENTIEL_IMPORTS
 from ossie_studio.referentiels.repo import REFERENTIELS_DIR
@@ -63,9 +64,10 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
         decl = parse_declaration(slug, data.decode("utf-8"))
     except (ImportsError, UnicodeDecodeError):
         return None
-    if decl.format not in API_FORMATS or not decl.secret:
+    secret = legacy_secret(decl)
+    if decl.format not in API_FORMATS or not secret:
         return None
-    return {FACT: {"secret": decl.secret, "label": decl.label.strip() or slug}}
+    return {FACT: {"secret": secret, "label": decl.label.strip() or slug}}
 
 
 @dataclass(frozen=True)

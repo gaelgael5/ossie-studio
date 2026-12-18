@@ -1,7 +1,12 @@
 """Format d'import « API REST » (ticket docflow cca4fc61, epic « Imports par API ») :
-choix du contrat et du secret, requête JSON au format d'urban-http, Tester vers l'aperçu,
-essai et import qui refont l'appel. L'appel part toujours du serveur ; le secret n'en
-sort jamais (ni déclaration, ni journal, ni réponses d'API, ni logs).
+choix du contrat et de la connexion d'API de l'espace, requête JSON au format d'urban-http,
+Tester vers l'aperçu, essai et import qui refont l'appel. L'appel part toujours du serveur ;
+le secret n'en sort jamais (ni déclaration, ni journal, ni réponses d'API, ni logs).
+
+Depuis le ticket 06e4a2f2, la déclaration cite une connexion d'API de son espace (adresse de
+base, authentification et secret) et un chemin sous cette adresse : elle ne porte ni secret,
+ni adresse complète, ni réglage d'authentification. La connexion est relue dans l'espace de
+l'import à chaque appel ; l'ancien format est refusé, jamais converti en silence.
 
 Aucun appel réseau réel : un serveur HTTP local (127.0.0.1, port libre) joue l'API.
 """
@@ -29,12 +34,14 @@ from ossie_studio.crypto import SecretValue
 from ossie_studio.doc_index.queue import PUBLISH, request_pass
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.imports import api_send
+from ossie_studio.imports.api_pages import bind
 from ossie_studio.imports.contracts import create_contract, read_contract
 from ossie_studio.imports.declaration import (
     ImportDeclaration,
     check_declaration,
     dump_declaration,
     example_name,
+    legacy_keys,
     parse_declaration,
 )
 from ossie_studio.imports.rest import (
@@ -42,20 +49,31 @@ from ossie_studio.imports.rest import (
     auth_for,
     call,
     contract_operations,
+    full_url,
     scrub,
     secret_forms,
     to_model,
 )
-from ossie_studio.imports.rest_request import RestRequestError, document_of, parse_request
+from ossie_studio.imports.rest_request import (
+    RestRequestError,
+    document_of,
+    parse_request,
+    request_document,
+)
+from ossie_studio.imports.rules import ImportRule
+from ossie_studio.problems import Problem
 from ossie_studio.referentiels.model import dump_model
-from ossie_studio.referentiels.repo import model_path, values_path
+from ossie_studio.referentiels.repo import imports_dir, model_path, values_path
 from ossie_studio.referentiels.values import dump_values
 from ossie_studio.secretstore.usage_targets import db_settle_secret_targets
 from tests.conftest import create_plain_user, login
+from tests.space_connection_helpers import add_api_connection, insert_space
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space, run_passes
 
 TOKEN = "jeton-ultra-secret-4242"
 PASSWORD = "mdp-tres-secret-77"
+# La connexion d'API de l'espace que citent les imports des tests.
+API = "api-pays"
 
 # --- Le serveur HTTP local qui joue l'API ----------------------------------------------------
 
@@ -76,6 +94,12 @@ ROUTES: dict[str, tuple[int, str, bytes]] = {
         200,
         "application/json",
         json.dumps({"items": [{"cle": "APP-01", "nom": "Facturation"}]}).encode(),
+    ),
+    # Sous une adresse de base qui a un chemin (`<serveur>/v1`).
+    "/v1/livres": (
+        200,
+        "application/json",
+        json.dumps([{"code": "L1", "nom": "Un livre"}]).encode(),
     ),
     "/erreur": (500, "application/json", b'{"message": "panne du service"}'),
     "/interdit": (403, "application/json", b'{"message": "refus"}'),
@@ -198,7 +222,7 @@ def test_requete_json_lue_et_rangee_en_paires() -> None:
     request = parse_request(
         {
             "method": "get",
-            "url": "https://api.exemple.fr/pays",
+            "path": "/pays",
             "query": {"limit": 20, "actif": True},
             "headers": [["Accept", "application/json"]],
             "options": {"timeout_ms": 5000},
@@ -208,7 +232,7 @@ def test_requete_json_lue_et_rangee_en_paires() -> None:
     assert request.query == (("limit", "20"), ("actif", "true"))
     assert document_of(request) == {
         "method": "GET",
-        "url": "https://api.exemple.fr/pays",
+        "path": "/pays",
         "query": [["limit", "20"], ["actif", "true"]],
         "headers": [["Accept", "application/json"]],
         "options": {"timeout_ms": 5000},
@@ -219,25 +243,27 @@ def test_requete_json_lue_et_rangee_en_paires() -> None:
     ("data", "code", "field_"),
     [
         ([], "import_rest_request_invalid", ""),
-        ({"url": "ftp://x/y"}, "import_rest_request_invalid", "url"),
-        ({"url": "pays"}, "import_rest_request_invalid", "url"),
-        ({"method": "BREW", "url": "https://a.fr"}, "import_rest_request_invalid", "method"),
-        ({"url": "https://a.fr", "cookies": "x"}, "import_rest_request_invalid", "cookies"),
-        ({"url": "https://a.fr", "headers": [["A"]]}, "import_rest_request_invalid", "headers[0]"),
+        # Une adresse complète n'est plus une clé de la requête : celle de la connexion.
+        ({"url": "https://api.example.org/pays"}, "import_rest_request_invalid", "url"),
+        ({"path": "pays"}, "import_api_path_invalid", "path"),
+        ({"path": "https://autre.example.org/x"}, "import_api_path_outside", "path"),
+        ({"method": "BREW", "path": "/a"}, "import_rest_request_invalid", "method"),
+        ({"path": "/a", "cookies": "x"}, "import_rest_request_invalid", "cookies"),
+        ({"path": "/a", "headers": [["A"]]}, "import_rest_request_invalid", "headers[0]"),
         # Les options d'urban-http qui lisent des fichiers ou détournent l'appel : refusées.
         (
-            {"url": "https://a.fr", "options": {"client_cert": "/etc/x"}},
+            {"path": "/a", "options": {"client_cert": "/etc/x"}},
             "import_rest_request_invalid",
             "options.client_cert",
         ),
         (
-            {"url": "https://a.fr", "options": {"timeout_ms": 0}},
+            {"path": "/a", "options": {"timeout_ms": 0}},
             "import_rest_request_invalid",
             "options.timeout_ms",
         ),
-        # L'authentification vient du secret, jamais d'un en-tête écrit en clair.
+        # L'authentification vient de la connexion, jamais d'un en-tête écrit en clair.
         (
-            {"url": "https://a.fr", "headers": {"Authorization": "Bearer x"}},
+            {"path": "/a", "headers": {"Authorization": "Bearer x"}},
             "import_rest_authorization_header",
             "Authorization",
         ),
@@ -249,21 +275,36 @@ def test_requete_json_mal_formee(data: Any, code: str, field_: str) -> None:
     assert (refused.value.code, refused.value.field) == (code, field_)
 
 
-def test_modele_urban_http_parametres_dans_l_url_et_corps_json() -> None:
-    request = parse_request(
-        {
-            "method": "POST",
-            "url": "https://api.exemple.fr/pays?v=1",
-            "query": [["limit", "20"]],
-            "body": {"nom": "France"},
-        }
+def test_modele_urban_http_parametres_et_corps_json() -> None:
+    request = bind(
+        parse_request(
+            {
+                "method": "POST",
+                "path": "/pays",
+                "query": [["v", "1"], ["limit", "20"]],
+                "body": {"nom": "France"},
+            }
+        ),
+        "https://api.example.org",
     )
     model = to_model(request, auth_for("api_token", SecretValue(TOKEN)))
-    assert model.url == "https://api.exemple.fr/pays?v=1&limit=20"
+    assert model.url == "https://api.example.org/pays?v=1&limit=20"
     assert model.header("Content-Type") == "application/json"
     assert model.body.text == '{"nom": "France"}'
     assert (model.auth.kind, model.auth.token) == ("bearer", TOKEN)
     assert model.options.follow_redirects is False
+
+
+def test_requete_liee_a_l_adresse_de_base_de_la_connexion() -> None:
+    """L'adresse appelée est l'adresse de base de la connexion suivie du chemin ; une
+    requête qui n'a pas été liée ne part pas."""
+    request = parse_request({"path": "/livres"})
+    assert bind(request, "https://api.example.org/v1").url == "https://api.example.org/v1/livres"
+    assert bind(parse_request({}), "https://api.example.org/v1").url == (
+        "https://api.example.org/v1"
+    )
+    with pytest.raises(RuntimeError):
+        full_url(request)
 
 
 def test_secret_porte_par_urban_http_et_categories_refusees() -> None:
@@ -292,7 +333,7 @@ def test_masquage_du_secret_dans_une_valeur_json() -> None:
 
 
 def _get(api: FakeApi, path: str, **extra: Any) -> Any:
-    return parse_request({"method": "GET", "url": f"{api.url}{path}", **extra})
+    return bind(parse_request({"method": "GET", "path": path, **extra}), api.url)
 
 
 def test_appel_reussi_jeton_envoye_en_bearer(fake_api: FakeApi) -> None:
@@ -337,7 +378,7 @@ def test_delai_depasse(fake_api: FakeApi) -> None:
 
 
 def test_hote_injoignable(fake_api: FakeApi) -> None:
-    request = parse_request({"url": f"http://127.0.0.1:{_closed_port()}/pays"})
+    request = bind(parse_request({"path": "/pays"}), f"http://127.0.0.1:{_closed_port()}")
     with pytest.raises(RestError) as refused:
         call(request, auth_for("api_token", SecretValue(TOKEN)))
     assert refused.value.code == "import_rest_unreachable"
@@ -349,8 +390,16 @@ def test_hote_injoignable(fake_api: FakeApi) -> None:
 
 
 def test_operations_du_contrat_preremplissent_la_requete(tmp_path: Path) -> None:
+    """La requête préremplie porte le chemin de l'opération ; l'adresse complète décrite
+    par le contrat est rendue à part (`url`), pour que l'écran en tire le chemin sous
+    l'adresse de base de la connexion choisie."""
     create_contract(
-        tmp_path, "CTR-PAYS", "API Pays", "v1", "api.yaml", _openapi("https://api.pays.fr").encode()
+        tmp_path,
+        "CTR-PAYS",
+        "API Pays",
+        "v1",
+        "api.yaml",
+        _openapi("https://api.example.org").encode(),
     )
     contract = read_contract(tmp_path, "CTR-PAYS")
     assert contract is not None
@@ -358,41 +407,81 @@ def test_operations_du_contrat_preremplissent_la_requete(tmp_path: Path) -> None
     assert set(operations) == {"GET /pays", "PUT /pays/{code}"}
     listing = operations["GET /pays"]
     assert listing["summary"] == "Lister les pays"
+    assert listing["url"] == "https://api.example.org/pays"
     assert listing["request"] == {
         "method": "GET",
-        "url": "https://api.pays.fr/pays",
+        "path": "/pays",
         "query": [["limit", "20"]],
         "headers": [],
         "options": {"timeout_ms": 30000},
     }
     update = operations["PUT /pays/{code}"]["request"]
-    assert update["url"] == "https://api.pays.fr/pays/code"
+    assert update["path"] == "/pays/code"
     assert update["body"] == {"nom": "nom"}
     # La requête préremplie est valide telle quelle.
     parse_request(listing["request"])
 
 
-def test_declaration_garde_la_reference_du_secret_jamais_sa_valeur() -> None:
-    request = document_of(parse_request({"url": "https://api.pays.fr/pays"}))
+def test_declaration_cite_la_connexion_jamais_son_secret_ni_son_adresse() -> None:
+    request = document_of(parse_request({"path": "/pays"}))
     decl = ImportDeclaration(
         "pays-api",
         "Pays depuis l'API",
         "rest",
         contract="CTR-PAYS",
         operation="GET /pays",
+        connection=API,
         request=request,
-        secret="jeton-pays",
     )
     text = dump_declaration(decl)
-    assert "secret: jeton-pays" in text and "operation: GET /pays" in text
+    assert f"connection: {API}" in text and "operation: GET /pays" in text
+    assert "path: /pays" in text
+    assert "secret" not in text and "url" not in text and "http" not in text
     assert parse_declaration("pays-api", text) == decl
     assert check_declaration(decl) == []
     assert example_name("pays-api", "rest") == "pays-api.exemple.json"
-    bad = ImportDeclaration("x", "X", "rest", request={"url": "pays"}, secret="Pas un slug")
+    bad = ImportDeclaration("x", "X", "rest", request={"path": "pays"}, connection="Pas un slug")
     assert {p.code for p in check_declaration(bad)} == {
-        "import_rest_request_invalid",
-        "import_rest_secret_invalid",
+        "import_api_path_invalid",
+        "import_api_connection_invalid",
     }
+    # Une requête sans connexion ne peut partir nulle part.
+    alone = ImportDeclaration("x", "X", "rest", request={"path": "/pays"})
+    assert [p.code for p in check_declaration(alone)] == ["import_api_connection_required"]
+    outside = ImportDeclaration("x", "X", "rest", request={"path": "/../x"}, connection=API)
+    assert [(p.code, p.detail) for p in check_declaration(outside)] == [
+        ("import_api_path_outside", "path")
+    ]
+
+
+LEGACY = """label: Depuis l'API
+format: rest
+secret: jeton-pays
+auth:
+  name: X-Cle
+  location: header
+request:
+  method: GET
+  url: https://api.example.org/pays
+"""
+
+
+def test_ancien_format_lu_tel_quel_et_refuse_sans_conversion() -> None:
+    """Critère 7 : un fichier de l'ancien format (secret, réglages d'authentification,
+    adresse complète) est lu tel quel et refusé par la vérification de la déclaration, avec
+    un code nommé et ce qu'il porte ; réécrit, il reste tel quel (rien n'est converti en
+    silence). Une déclaration de fichier n'est jamais concernée."""
+    decl = parse_declaration("api", LEGACY)
+    assert legacy_keys(decl) == ["secret", "auth", "request.url"]
+    assert check_declaration(decl) == [
+        Problem("connection", "import_api_legacy_format", "secret, auth, request.url")
+    ]
+    assert parse_declaration("api", dump_declaration(decl)) == decl
+    assert "secret: jeton-pays" in dump_declaration(decl)
+    only_url = parse_declaration("api", LEGACY.replace("secret: jeton-pays\n", ""))
+    assert [p.detail for p in check_declaration(only_url)] == ["auth, request.url"]
+    csv = parse_declaration("fichier", "label: Fichier\nformat: csv\nsecret: x\n")
+    assert legacy_keys(csv) == []
 
 
 # --- Par l'API : référentiel et type de la cartographie --------------------------------------
@@ -408,8 +497,25 @@ PAYS_TEMPLATE = '{"code": $.code, "nom": $.nom}\n'
 CARTO_TYPE = "cartographie/types/application.schema.yaml"
 
 
+def test_ancien_format_refuse_a_la_validation_de_publication(tmp_path: Path) -> None:
+    """Critère 7 : le journal de validation de la publication refuse l'ancien format, au
+    niveau erreur, en disant ce qu'il porte."""
+    (tmp_path / model_path("pays")).parent.mkdir(parents=True)
+    (tmp_path / model_path("pays")).write_text(dump_model(MODEL))
+    folder = tmp_path / imports_dir("pays")
+    folder.mkdir(parents=True)
+    (folder / "api.yaml").write_text(LEGACY)
+    (folder / "api.jslt").write_text(PAYS_TEMPLATE)
+    findings = ImportRule().check(tmp_path)
+    assert [(f.level, f.message_code, f.args["detail"]) for f in findings] == [
+        ("error", "import_api_legacy_format", "secret, auth, request.url")
+    ]
+
+
 @pytest.fixture
-async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+async def space(app: FastAPI, client: AsyncClient, tmp_path: Path, fake_api: FakeApi) -> ApiSpace:
+    """L'espace des tests, son référentiel « pays » et sa connexion d'API `api-pays` vers
+    le serveur local, en jeton (Bearer)."""
     api_space = await make_api_space(client, app, tmp_path)
     forge_edit(
         api_space,
@@ -419,11 +525,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
             CARTO_TYPE: "title: Application\nx-archimate: ApplicationComponent\ntype: object\n",
         },
     )
-    secret = await client.post(
-        "/api/secrets",
-        json={"slug": "jeton-pays", "label": "Jeton", "category": "api_token", "value": TOKEN},
-    )
-    assert secret.status_code == 201, secret.text
+    await add_api_connection(app, api_space.space_id, base_url=fake_api.url, value=TOKEN)
     return api_space
 
 
@@ -435,9 +537,22 @@ def _carto(space: ApiSpace, rest: str = "") -> str:
     return f"{space.base}/cartographie/types/application/imports{rest}"
 
 
-async def _declare(space: ApiSpace, base: str, api: FakeApi, path: str, template: str) -> None:
-    """Un import « API REST » : contrat déposé, opération choisie, requête préremplie
-    pointée sur le serveur local, secret choisi, template enregistré."""
+def _shown(path: str, connection: str = API, **request: Any) -> dict[str, Any]:
+    """La connexion et la requête affichées à l'écran."""
+    return {"connection": connection, "request": {"method": "GET", "path": path, **request}}
+
+
+async def _declare(
+    space: ApiSpace,
+    base: str,
+    api: FakeApi,
+    path: str,
+    template: str,
+    connection: str = API,
+    base_url: str | None = None,
+) -> None:
+    """Un import « API REST » : contrat déposé, opération choisie, requête préremplie dont
+    le chemin est `path`, connexion d'API de l'espace choisie, template enregistré."""
     created = await space.client.post(
         base, json={"label": "Depuis l'API", "slug": "api", "format": "rest"}
     )
@@ -459,24 +574,27 @@ async def _declare(space: ApiSpace, base: str, api: FakeApi, path: str, template
     listed = await space.client.get(f"{contracts}/CTR-PAYS/operations")
     assert listed.status_code == 200, listed.text
     operation = next(o for o in listed.json()["operations"] if o["id"] == "GET /pays")
-    request = {**operation["request"], "url": f"{api.url}{path}", "query": []}
+    assert (operation["url"], operation["request"]["path"]) == (f"{api.url}/pays", "/pays")
+    request = {**operation["request"], "path": path, "query": []}
     saved = await space.client.put(
         f"{base}/api/rest",
         json={
             "contract": "CTR-PAYS",
             "operation": "GET /pays",
             "request": request,
-            "secret": "jeton-pays",
+            "connection": connection,
         },
     )
     assert saved.status_code == 200, saved.text
     body = saved.json()
-    assert (body["contract"], body["operation"], body["secret"]) == (
+    assert (body["contract"], body["operation"], body["connection"]) == (
         "CTR-PAYS",
         "GET /pays",
-        "jeton-pays",
+        connection,
     )
-    assert body["secret_missing"] is False
+    assert (body["connection_missing"], body["legacy"]) == (False, [])
+    assert body["connection_base_url"] == (base_url or api.url)
+    assert "secret" not in body and "auth" not in body
     written = await space.client.put(f"{base}/api/template", json={"template": template})
     assert written.status_code == 200, written.text
 
@@ -500,18 +618,21 @@ async def _everything_stored(app: FastAPI) -> str:
 async def test_referentiel_tester_essai_import(
     app: FastAPI, space: ApiSpace, fake_api: FakeApi, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Critère 1 : contrat, opération GET, secret de type jeton, Tester (200, JSON dans
-    l'aperçu), template, essai et import comme avec un fichier ; critère 4 : le secret
+    """Critère 1 : contrat, opération GET, connexion d'API de l'espace (jeton), Tester (200,
+    JSON dans l'aperçu), template, essai et import comme avec un fichier ; l'appel part à
+    l'adresse de base de la connexion suivie du chemin, avec son secret. Le secret
     n'apparaît ni dans la déclaration, ni dans le journal, ni dans les réponses, ni dans
-    les logs."""
+    les logs ; la déclaration ne porte ni secret ni adresse."""
     await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
     tested = await space.client.post(_ref(space, "/api/rest/tester"))
     assert tested.status_code == 200, tested.text
     result = tested.json()
     assert (result["status"], result["count"]) == (200, 2)
     assert result["duration_ms"] >= 0
+    assert result["target"] == f"GET {fake_api.url}/pays"
     assert json.loads(result["content"])[0] == {"code": "FR", "nom": "France"}
-    # L'appel est parti du serveur, avec le jeton porté par urban-http.
+    # L'appel est parti du serveur, avec le jeton de la connexion porté par urban-http.
+    assert fake_api.received[-1]["path"] == "/pays"
     assert fake_api.received[-1]["headers"]["Authorization"] == f"Bearer {TOKEN}"
     # L'aperçu lit la réponse comme un fichier JSON (envoyée en attente, puis enregistrée).
     pending = base64.b64encode(result["content"].encode()).decode()
@@ -526,10 +647,7 @@ async def test_referentiel_tester_essai_import(
     )
     assert kept.status_code == 200, kept.text
     assert kept.json()["example_size"] > 0
-    assert (kept.json()["secret"], kept.json()["request"]["url"]) == (
-        "jeton-pays",
-        f"{fake_api.url}/pays",
-    )
+    assert (kept.json()["connection"], kept.json()["request"]["path"]) == (API, "/pays")
     assert json.loads(await _draft(app, "referentiels/pays/imports/api.exemple.json"))[1] == {
         "code": "BE",
         "nom": "Belgique",
@@ -546,19 +664,51 @@ async def test_referentiel_tester_essai_import(
     values = (await space.client.get(f"{space.base}/referentiels/pays/valeurs")).json()["values"]
     assert {v["code"] for v in values} == {"DE", "FR", "BE"}
 
-    # La déclaration enregistrée porte la référence du secret, jamais sa valeur.
+    # La déclaration enregistrée cite la connexion et le chemin : ni secret, ni adresse.
     declaration = await _draft(app, "referentiels/pays/imports/api.yaml")
-    assert "secret: jeton-pays" in declaration and "contract: CTR-PAYS" in declaration
-    assert TOKEN not in declaration
+    assert f"connection: {API}" in declaration and "contract: CTR-PAYS" in declaration
+    assert "path: /pays" in declaration
+    assert TOKEN not in declaration and "secret" not in declaration
+    assert "127.0.0.1" not in declaration and "url" not in declaration
     # Ni le brouillon, ni le journal, ni les réponses d'API, ni les logs.
     stored = await _everything_stored(app)
     assert "referentiel_import" in stored and TOKEN not in stored
     detail = await space.client.get(_ref(space, "/api"))
+    assert (detail.json()["connection_label"], detail.json()["connection_missing"]) == (
+        "API Pays",
+        False,
+    )
     for answer in (tested, trial, done, detail):
         assert TOKEN not in answer.text
     logs = capfd.readouterr()
     assert "import_rest_call" in logs.out + logs.err
     assert TOKEN not in logs.out + logs.err
+
+
+async def test_adresse_de_base_avec_un_chemin(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi
+) -> None:
+    """L'adresse de base d'une connexion peut avoir un chemin : le chemin de l'import s'y
+    ajoute (`<serveur>/v1` + `/livres`)."""
+    await add_api_connection(
+        app, space.space_id, slug="api-v1", base_url=f"{fake_api.url}/v1/", value=TOKEN
+    )
+    await _declare(
+        space,
+        _ref(space),
+        fake_api,
+        "/livres",
+        PAYS_TEMPLATE,
+        connection="api-v1",
+        base_url=f"{fake_api.url}/v1",
+    )
+    tested = await space.client.post(_ref(space, "/api/rest/tester"))
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["target"] == f"GET {fake_api.url}/v1/livres"
+    assert fake_api.received[-1]["path"] == "/v1/livres"
+    assert fake_api.received[-1]["headers"]["Authorization"] == f"Bearer {TOKEN}"
+    done = await space.client.post(_ref(space, "/api/import"))
+    assert (done.status_code, done.json()["new"]) == (200, 1)
 
 
 async def test_type_de_cartographie_tester_essai_import(
@@ -590,10 +740,7 @@ async def test_type_de_cartographie_tester_essai_import(
 async def test_requete_affichee_non_enregistree(space: ApiSpace, fake_api: FakeApi) -> None:
     """Tester, l'essai et l'import appliquent la requête affichée sans l'enregistrer."""
     await _declare(space, _ref(space), fake_api, "/erreur", PAYS_TEMPLATE)
-    shown = {
-        "request": {"method": "GET", "url": f"{fake_api.url}/pays"},
-        "secret": "jeton-pays",
-    }
+    shown = _shown("/pays")
     tested = await space.client.post(_ref(space, "/api/rest/tester"), json=shown)
     assert tested.status_code == 200, tested.text
     trial = await space.client.post(
@@ -603,6 +750,7 @@ async def test_requete_affichee_non_enregistree(space: ApiSpace, fake_api: FakeA
     done = await space.client.post(_ref(space, "/api/import"), data={"rest": json.dumps(shown)})
     assert done.status_code == 200, done.text
     assert done.json()["new"] == 2
+    assert (await space.client.get(_ref(space, "/api"))).json()["request"]["path"] == "/erreur"
 
 
 async def test_champ_json_d_un_formulaire_avec_nombre_non_fini_refuse(
@@ -611,8 +759,7 @@ async def test_champ_json_d_un_formulaire_avec_nombre_non_fini_refuse(
     """Décision de Gael (ticket c2fd0ee1) : un champ de formulaire qui porte du JSON (`rest`,
     `reading`) suit la règle du corps des requêtes ; rien n'est importé."""
     await _declare(space, _ref(space), fake_api, "/erreur", PAYS_TEMPLATE)
-    shown = {"request": {"method": "GET", "url": f"{fake_api.url}/pays"}, "secret": "jeton-pays",
-             "pagination": {"page_size": float("nan")}}  # fmt: skip
+    shown = {**_shown("/pays"), "pagination": {"page_size": float("nan")}}
     text = json.dumps(shown)
     assert "NaN" in text
     for path, form_field in (("/api/import", "rest"), ("/api/erreurs.csv", "rest")):
@@ -660,15 +807,21 @@ async def test_appel_en_echec_rien_n_est_importe(
         )
 
 
-async def test_delai_et_hote_injoignable_par_l_api(space: ApiSpace, fake_api: FakeApi) -> None:
+async def test_delai_et_hote_injoignable_par_l_api(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi
+) -> None:
     await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
-    slow = {
-        "request": {"url": f"{fake_api.url}/lent", "options": {"timeout_ms": 200}},
-        "secret": "jeton-pays",
-    }
+    slow = _shown("/lent", options={"timeout_ms": 200})
     timed_out = await space.client.post(_ref(space, "/api/rest/tester"), json=slow)
     assert (timed_out.status_code, timed_out.json()["error"]) == (502, "import_rest_timeout")
-    nowhere = {"request": {"url": f"http://127.0.0.1:{_closed_port()}/pays"}, "secret": ""}
+    await add_api_connection(
+        app,
+        space.space_id,
+        slug="api-fermee",
+        base_url=f"http://127.0.0.1:{_closed_port()}",
+        mode="none",
+    )
+    nowhere = _shown("/pays", connection="api-fermee")
     unreachable = await space.client.post(_ref(space, "/api/rest/tester"), json=nowhere)
     assert unreachable.json()["error"] == "import_rest_unreachable"
     assert unreachable.json()["error_args"]["cause"]
@@ -678,73 +831,150 @@ async def test_requete_mal_formee_refusee(space: ApiSpace, fake_api: FakeApi) ->
     """Critère 6 (côté serveur) : une requête mal formée n'est ni enregistrée ni appelée."""
     await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
     calls = len(fake_api.received)
-    bad = {"request": {"url": "pas une adresse"}, "secret": "jeton-pays"}
-    saved = await space.client.put(_ref(space, "/api/rest"), json=bad)
-    assert (saved.status_code, saved.json()["error"]) == (400, "import_rest_request_invalid")
-    assert saved.json()["error_args"]["field"] == "url"
-    tested = await space.client.post(_ref(space, "/api/rest/tester"), json=bad)
-    assert tested.json()["error"] == "import_rest_request_invalid"
-    clear = {
-        "request": {"url": f"{fake_api.url}/pays", "headers": {"Authorization": "Bearer x"}},
-        "secret": "",
-    }
-    refused = await space.client.put(_ref(space, "/api/rest"), json=clear)
-    assert refused.json()["error"] == "import_rest_authorization_header"
+    for bad, code, field_ in (
+        (_shown("pas un chemin"), "import_api_path_invalid", "path"),
+        (
+            {"connection": API, "request": {"url": f"{fake_api.url}/pays"}},
+            "import_rest_request_invalid",
+            "url",
+        ),
+        (
+            _shown("/pays", headers={"Authorization": "Bearer x"}),
+            "import_rest_authorization_header",
+            "Authorization",
+        ),
+    ):
+        saved = await space.client.put(_ref(space, "/api/rest"), json=bad)
+        assert (saved.status_code, saved.json()["error"]) == (400, code), bad
+        assert saved.json()["error_args"]["field"] == field_
+        tested = await space.client.post(_ref(space, "/api/rest/tester"), json=bad)
+        assert (tested.status_code, tested.json()["error"]) == (400, code), bad
+    # Une requête sans connexion ne peut partir nulle part.
+    alone = await space.client.put(_ref(space, "/api/rest"), json=_shown("/pays", connection=""))
+    assert (alone.status_code, alone.json()["error"]) == (400, "import_api_connection_required")
+    bad_slug = await space.client.put(
+        _ref(space, "/api/rest"), json=_shown("/pays", connection="Pas un slug")
+    )
+    assert bad_slug.json()["error"] == "import_api_connection_invalid"
+    # Les anciennes clés (secret, réglages d'authentification) ne sont plus acceptées.
+    for legacy in ({"secret": "jeton-pays"}, {"auth": {"name": "cle"}}):
+        refused = await space.client.put(_ref(space, "/api/rest"), json={**_shown("/a"), **legacy})
+        assert refused.status_code == 422, refused.text
     assert len(fake_api.received) == calls
+    assert (await space.client.get(_ref(space, "/api"))).json()["request"]["path"] == "/pays"
 
 
-async def test_secret_supprime_ni_essai_ni_import(
+# --- Confinement sous l'adresse de base (ticket 06e4a2f2, critère 3) --------------------------
+
+
+def elsewhere(api: FakeApi) -> str:
+    """Une autre origine que celle de la connexion (autre nom d'hôte), servie par le même
+    faux serveur : si une requête y partait, `api.received` le montrerait."""
+    return api.url.replace("127.0.0.1", "localhost")
+
+
+async def test_chemin_qui_sortirait_de_l_adresse_de_base_refuse_avant_tout_appel(
+    space: ApiSpace, fake_api: FakeApi
+) -> None:
+    """Critère 3 : un chemin qui commence par `//`, une adresse complète, `..` au-dessus du
+    chemin de base, même encodés, sont refusés avec un code nommé : ni enregistrés, ni
+    testés, ni essayés, ni importés. Rien ne part."""
+    await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
+    other = elsewhere(fake_api)
+    calls = len(fake_api.received)
+    for path in (
+        f"//{other.split('://', 1)[1]}/pays",
+        "//autre.example.org/x",
+        "https://autre.example.org/x",
+        f"{other}/pays",
+        "/../../x",
+        "/%2e%2e/x",
+        "/..%2fx",
+        "/%252e%252e/x",
+        "/%2F%2Fautre.example.org/x",
+        "/a\\b",
+    ):
+        shown = _shown(path)
+        saved = await space.client.put(_ref(space, "/api/rest"), json=shown)
+        assert (saved.status_code, saved.json()) == (
+            400,
+            {"error": "import_api_path_outside", "error_args": {"field": "path"}},
+        ), path
+        for answer in (
+            await space.client.post(_ref(space, "/api/rest/tester"), json=shown),
+            await space.client.post(
+                _ref(space, "/api/essai"), json={"template": PAYS_TEMPLATE, "rest": shown}
+            ),
+            await space.client.post(
+                _ref(space, "/api/erreurs.csv"), data={"rest": json.dumps(shown)}
+            ),
+            await space.client.post(_ref(space, "/api/import"), data={"rest": json.dumps(shown)}),
+        ):
+            assert (answer.status_code, answer.json()["error"]) == (
+                400,
+                "import_api_path_outside",
+            ), path
+    assert len(fake_api.received) == calls
+    assert (await space.client.get(_ref(space, "/api"))).json()["request"]["path"] == "/pays"
+
+
+async def test_chemin_hors_base_ecrit_dans_un_fichier_publie_refuse(
     app: FastAPI, space: ApiSpace, fake_api: FakeApi
 ) -> None:
-    """Critère 7 : secret supprimé après coup, l'import le signale ; ni l'essai ni l'import
-    ne partent."""
-    await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
-    removed = await space.client.delete("/api/secrets/jeton-pays")
-    assert removed.status_code == 204, removed.text
-    detail = (await space.client.get(_ref(space, "/api"))).json()
-    assert detail["secret_missing"] is True
+    """Critère 3, par un fichier publié hors d'Ossie : le chemin qui sortirait de l'adresse
+    de base est refusé à la lecture de la déclaration, avant tout appel."""
+    folder = imports_dir("pays")
+    decl = ImportDeclaration(
+        "api", "Depuis l'API", "rest", connection=API, request={"path": "/%2e%2e/admin"}
+    )
+    forge_edit(
+        space,
+        {f"{folder}/api.yaml": dump_declaration(decl), f"{folder}/api.jslt": PAYS_TEMPLATE},
+    )
     calls = len(fake_api.received)
     for answer in (
         await space.client.post(_ref(space, "/api/rest/tester")),
-        await space.client.post(_ref(space, "/api/essai"), json={"template": PAYS_TEMPLATE}),
         await space.client.post(_ref(space, "/api/import")),
     ):
-        assert answer.status_code == 409, answer.text
-        assert answer.json() == {
-            "error": "import_rest_secret_missing",
-            "error_args": {"secret": "jeton-pays"},
-        }
+        assert (answer.status_code, answer.json()["error"]) == (400, "import_api_path_outside")
     assert len(fake_api.received) == calls
-    values = (await space.client.get(f"{space.base}/referentiels/pays/valeurs")).json()["values"]
-    assert [v["code"] for v in values] == ["DE"]
 
 
-async def test_secret_d_une_autre_categorie_refuse(space: ApiSpace, fake_api: FakeApi) -> None:
-    """Un jeton de forge (catégorie `github`) n'est jamais envoyé à l'adresse d'un import."""
+# --- La connexion d'API de l'espace (ticket 06e4a2f2) -----------------------------------------
+
+
+async def test_connexion_d_une_autre_categorie_que_l_api_refusee(
+    space: ApiSpace, fake_api: FakeApi
+) -> None:
+    """La forge de l'espace (connexion `github`, son jeton) n'est pas une connexion d'API :
+    l'import qui la citerait est refusé comme une connexion absente de l'espace, et le
+    jeton de forge ne part jamais vers l'adresse d'un import."""
     await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
     calls = len(fake_api.received)
-    shown = {"request": {"url": f"{fake_api.url}/pays"}, "secret": "gh"}
+    shown = _shown("/pays", connection="github")
     refused = await space.client.post(_ref(space, "/api/rest/tester"), json=shown)
-    assert (refused.status_code, refused.json()["error"]) == (422, "import_rest_secret_unsupported")
-    assert refused.json()["error_args"]["category"] == "github"
+    assert (refused.status_code, refused.json()) == (
+        409,
+        {"error": "import_api_connection_not_in_space", "error_args": {"connection": "github"}},
+    )
+    saved = await space.client.put(_ref(space, "/api/rest"), json=shown)
+    assert (saved.status_code, saved.json()["error"]) == (409, "import_api_connection_not_in_space")
     assert len(fake_api.received) == calls
 
 
-async def test_secret_basic_par_l_api(space: ApiSpace, fake_api: FakeApi) -> None:
-    created = await space.client.post(
-        "/api/secrets",
-        json={
-            "slug": "basic-pays",
-            "label": "Basic",
-            "category": "api_basic",
-            "username": "ana",
-            "value": PASSWORD,
-        },
+async def test_connexion_basic_par_l_api(app: FastAPI, space: ApiSpace, fake_api: FakeApi) -> None:
+    await add_api_connection(
+        app,
+        space.space_id,
+        slug="basic-pays",
+        base_url=fake_api.url,
+        mode="basic",
+        value=f"ana:{PASSWORD}",
     )
-    assert created.status_code == 201, created.text
     await _declare(space, _ref(space), fake_api, "/echo", PAYS_TEMPLATE)
-    shown = {"request": {"url": f"{fake_api.url}/echo"}, "secret": "basic-pays"}
-    tested = await space.client.post(_ref(space, "/api/rest/tester"), json=shown)
+    tested = await space.client.post(
+        _ref(space, "/api/rest/tester"), json=_shown("/echo", connection="basic-pays")
+    )
     assert tested.status_code == 200, tested.text
     encoded = base64.b64encode(f"ana:{PASSWORD}".encode()).decode()
     assert fake_api.received[-1]["headers"]["Authorization"] == f"Basic {encoded}"
@@ -753,20 +983,43 @@ async def test_secret_basic_par_l_api(space: ApiSpace, fake_api: FakeApi) -> Non
     assert json.loads(tested.json()["content"])["headers"]["Authorization"] == "Basic ***"
 
 
-# --- Propriétaire et partage du secret (ticket docflow 8b109524) ---------------------------
-#
-# Un import est fait au nom de la personne qui le règle ou le lance : elle y met son
-# secret, un secret partagé ou, administratrice des secrets, un secret sans propriétaire ;
-# et le secret est vérifié pour elle à chaque appel.
+async def test_connexion_supprimee_ni_essai_ni_import(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi
+) -> None:
+    """Connexion supprimée alors que l'import n'est pas publié (rien ne la cite encore) :
+    l'import le signale ; ni Tester, ni l'essai, ni l'import ne partent."""
+    await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
+    apis = f"/api/spaces/{space.space_id}/connections"
+    listed = (await space.client.get(apis)).json()["apis"]
+    assert [(a["slug"], a["used_by_imports"]) for a in listed] == [(API, 0)]
+    removed = await space.client.delete(f"{apis}/apis/{listed[0]['id']}")
+    assert removed.status_code == 204, removed.text
+    detail = (await space.client.get(_ref(space, "/api"))).json()
+    assert (detail["connection"], detail["connection_missing"]) == (API, True)
+    calls = len(fake_api.received)
+    for answer in (
+        await space.client.post(_ref(space, "/api/rest/tester")),
+        await space.client.post(_ref(space, "/api/essai"), json={"template": PAYS_TEMPLATE}),
+        await space.client.post(_ref(space, "/api/import")),
+    ):
+        assert answer.status_code == 409, answer.text
+        assert answer.json() == {
+            "error": "import_api_connection_not_in_space",
+            "error_args": {"connection": API},
+        }
+    assert len(fake_api.received) == calls
+    values = (await space.client.get(f"{space.base}/referentiels/pays/valeurs")).json()["values"]
+    assert [v["code"] for v in values] == ["DE"]
+
 
 IMPORT_CAPS = ["spaces:read", "referentiels:read", "referentiels:write"]
-ANA_TOKEN = "jeton-d-ana-tres-secret-5151"
 Person = Callable[[str], Awaitable[AsyncClient]]
 
 
 @pytest.fixture
 async def person(app: FastAPI) -> AsyncIterator[Person]:
-    """Ouvre la session d'une personne qui importe sans administrer les secrets."""
+    """Ouvre la session d'une personne qui importe, sans déclarer de sources ni
+    administrer l'espace."""
     opened: list[AsyncClient] = []
 
     async def _person(email: str) -> AsyncClient:
@@ -788,6 +1041,11 @@ async def person(app: FastAPI) -> AsyncIterator[Person]:
         await http.aclose()
 
 
+async def _caps(app: FastAPI, email: str, caps: list[str]) -> None:
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE profiles SET capabilities = $2 WHERE name = $1", email, caps)
+
+
 async def _publish(app: FastAPI, space: ApiSpace, email: str | None = None) -> None:
     """Pose sur la branche le brouillon de l'administrateur (ou de `email`) : les autres
     personnes voient alors l'import."""
@@ -802,163 +1060,36 @@ async def _publish(app: FastAPI, space: ApiSpace, email: str | None = None) -> N
     forge_edit(space, {r["path"]: bytes(r["content"]).decode() for r in rows})
 
 
-def _missing(secret: str) -> dict[str, Any]:
-    return {"error": "import_rest_secret_missing", "error_args": {"secret": secret}}
+async def _index_published(app: FastAPI, space: ApiSpace) -> None:
+    """Indexe la branche publiée, comme le travailleur de fond après une publication."""
+    async with app.state.pool.acquire() as conn:
+        view = ViewKey(uuid.UUID(space.space_id), uuid.UUID(space.branch_id), None)
+        await request_pass(conn, view, PUBLISH)
+    await run_passes(app)
 
 
-def _unshared(secret: str) -> dict[str, Any]:
-    return {"error": "import_rest_secret_unshared", "error_args": {"secret": secret}}
+def _choice_forbidden() -> dict[str, Any]:
+    return {"error": "import_api_connection_choice_forbidden", "error_args": {}}
 
 
 def _write_required() -> dict[str, Any]:
     return {"error": "import_api_call_write_required", "error_args": {}}
 
 
-async def _choose(http: AsyncClient, space: ApiSpace, secret: str) -> Any:
-    """Enregistre l'import avec un autre secret, le reste de l'appel inchangé."""
-    detail = (await http.get(_ref(space, "/api"))).json()
-    return await http.put(
-        _ref(space, "/api/rest"),
-        json={
-            "contract": detail["contract"],
-            "operation": detail["operation"],
-            "request": detail["request"],
-            "secret": secret,
-        },
-    )
-
-
-async def _share(space: ApiSpace, slug: str, shared: bool) -> None:
-    changed = await space.client.put(f"/api/secrets/{slug}/shared", json={"shared": shared})
-    assert changed.status_code == 200, changed.text
-
-
-async def _targets(space: ApiSpace, slug: str, *origins: str) -> None:
-    """Faille H4 : l'administrateur lie le secret partagé aux adresses où il peut partir."""
-    changed = await space.client.put(
-        f"/api/secrets/{slug}/targets", json={"targets": list(origins)}
-    )
-    assert changed.status_code == 200, changed.text
-
-
-def _target_refused(secret: str, target: str) -> dict[str, Any]:
-    args = {"secret": secret, "target": target}
-    return {"error": "secret_target_not_allowed", "error_args": args}
-
-
-async def test_secret_partage_ne_part_que_vers_ses_cibles(
+async def test_connexion_de_l_espace_servie_a_qui_importe_sans_voir_son_secret(
     app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
 ) -> None:
-    """Faille H4 : le jeton partagé d'un import ne part que vers les cibles que
-    l'administrateur lui a posées. Ana, qui ne l'administre pas, essaie l'import vers une
-    autre origine (`localhost` au lieu de `127.0.0.1` : le même faux service, qui noterait
-    le jeton) : refusé et nommé, rien ne part ; ni l'essai, ni l'enregistrement de cette
-    adresse dans la déclaration. Vers la cible permise, l'import tourne. Un client OAuth2
-    partagé est refusé si le point d'accès du jeton n'est pas une de ses cibles."""
+    """L'import publié tourne pour Ana, qui l'importe sans déclarer de sources : la connexion
+    de l'espace part avec son secret, qu'Ana ne voit jamais. Choisir une autre connexion
+    exige `sources:declare` (ou d'administrer l'espace), vérifié avant tout appel."""
     await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
-    await _publish(app, space)
-    await _share(space, "jeton-pays", True)
-    ana = await person("ana@example.org")
-    other = elsewhere(fake_api)
-    shown = {"request": {"url": f"{other}/pays"}, "secret": "jeton-pays"}
-    calls = len(fake_api.received)
-    tried = await ana.post(_ref(space, "/api/rest/tester"), json=shown)
-    assert (tried.status_code, tried.json()) == (409, _target_refused("jeton-pays", other))
-    assert len(fake_api.received) == calls
-
-    # Aucune cible encore : même l'adresse de la déclaration est refusée.
-    refused = await ana.post(_ref(space, "/api/rest/tester"))
-    assert (refused.status_code, refused.json()) == (
-        409,
-        _target_refused("jeton-pays", fake_api.url),
+    await add_api_connection(
+        app, space.space_id, slug="api-autre", base_url=fake_api.url, mode="none"
     )
-    await _targets(space, "jeton-pays", fake_api.url)
-    tested = await ana.post(_ref(space, "/api/rest/tester"))
-    assert tested.status_code == 200, tested.text
-    done = await ana.post(_ref(space, "/api/import"))
-    assert (done.status_code, done.json()["new"]) == (200, 2)
-    calls = len(fake_api.received)
-    for answer in (
-        await ana.post(_ref(space, "/api/rest/tester"), json=shown),
-        await space.client.post(_ref(space, "/api/rest/tester"), json=shown),
-    ):
-        assert (answer.status_code, answer.json()) == (409, _target_refused("jeton-pays", other))
-    detail = (await ana.get(_ref(space, "/api"))).json()
-    moved = await ana.put(
-        _ref(space, "/api/rest"),
-        json={
-            "contract": detail["contract"],
-            "operation": detail["operation"],
-            "request": {**detail["request"], "url": f"{other}/pays"},
-            "secret": "jeton-pays",
-        },
-    )
-    assert (moved.status_code, moved.json()) == (409, _target_refused("jeton-pays", other))
-    assert len(fake_api.received) == calls
-
-    # Client OAuth2 partagé : son secret part au point d'accès du jeton, puis le jeton
-    # obtenu vers l'API ; les deux doivent être des cibles.
-    created = await space.client.post(
-        "/api/secrets",
-        json={"slug": "client-pays", "label": "Client", "category": "api_oauth2_client"}
-        | {"username": "client-id", "value": "client-secret"},
-    )
-    assert created.status_code == 201, created.text
-    await _share(space, "client-pays", True)
-    await _targets(space, "client-pays", fake_api.url)
-    oauth = {
-        "request": {"url": f"{fake_api.url}/pays"},
-        "secret": "client-pays",
-        "auth": {"token_url": f"{other}/jeton"},
-    }
-    answer = await ana.post(_ref(space, "/api/rest/tester"), json=oauth)
-    assert (answer.status_code, answer.json()) == (409, _target_refused("client-pays", other))
-    assert len(fake_api.received) == calls
-
-
-async def test_reprise_un_secret_partage_garde_l_origine_des_imports_publies(
-    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
-) -> None:
-    """Faille H4, reprise au démarrage : un secret partagé d'avant la correction, cité par
-    un import publié, reçoit pour cible l'origine de l'API de la déclaration (relue dans la
-    copie de la branche publiée). L'import continue de tourner pour Ana."""
-    await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
-    await _publish(app, space)
-    async with app.state.pool.acquire() as conn:
-        view = ViewKey(uuid.UUID(space.space_id), uuid.UUID(space.branch_id), None)
-        await request_pass(conn, view, PUBLISH)
-    await run_passes(app)
-    async with app.state.pool.acquire() as conn:
-        await conn.execute("UPDATE secrets SET shared = true, allowed_targets = NULL")
-        settled = await db_settle_secret_targets(conn, app.state.workdir_manager.root)
-    assert settled["jeton-pays"] == [fake_api.url]
-    ana = await person("ana@example.org")
-    done = await ana.post(_ref(space, "/api/import"))
-    assert (done.status_code, done.json()["new"]) == (200, 2)
-
-
-async def test_partage_retire_l_import_le_signale_et_ne_part_plus(
-    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
-) -> None:
-    """Un secret de l'administrateur : réservé à lui tant qu'il ne le partage pas ;
-    partagé, tous s'en servent sans voir sa valeur ; le partage retiré, l'import qui le
-    désigne le signale et aucun appel ne part pour les autres."""
-    await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
     await _publish(app, space)
     ana = await person("ana@example.org")
-
-    detail = (await ana.get(_ref(space, "/api"))).json()
-    assert (detail["secret"], detail["secret_missing"]) == ("jeton-pays", True)
-    calls = len(fake_api.received)
-    refused = await ana.post(_ref(space, "/api/rest/tester"))
-    assert (refused.status_code, refused.json()) == (409, _missing("jeton-pays"))
-    assert len(fake_api.received) == calls
-
-    await _share(space, "jeton-pays", True)
-    await _targets(space, "jeton-pays", fake_api.url)
-    assert (await ana.get(_ref(space, "/api"))).json()["secret_missing"] is False
-    choices = (await ana.get("/api/me/secrets/choices")).json()["secrets"]
-    assert [(c["slug"], c["mine"], c["shared"]) for c in choices] == [("jeton-pays", False, True)]
+    detail = await ana.get(_ref(space, "/api"))
+    assert (detail.json()["connection"], detail.json()["connection_missing"]) == (API, False)
     tested = await ana.post(_ref(space, "/api/rest/tester"))
     assert tested.status_code == 200, tested.text
     assert fake_api.received[-1]["headers"]["Authorization"] == f"Bearer {TOKEN}"
@@ -966,163 +1097,244 @@ async def test_partage_retire_l_import_le_signale_et_ne_part_plus(
     assert trial.status_code == 200, trial.text
     done = await ana.post(_ref(space, "/api/import"))
     assert (done.status_code, done.json()["new"]) == (200, 2)
-    for answer in (tested, trial, done):
-        assert TOKEN not in answer.text and TOKEN not in json.dumps(choices)
+    for answer in (detail, tested, trial, done):
+        assert TOKEN not in answer.text
 
-    await _share(space, "jeton-pays", False)
-    assert (await ana.get(_ref(space, "/api"))).json()["secret_missing"] is True
-    assert (await ana.get("/api/me/secrets/choices")).json()["secrets"] == []
     calls = len(fake_api.received)
+    other = _shown("/pays", connection="api-autre")
     for answer in (
-        await ana.post(_ref(space, "/api/rest/tester")),
-        await ana.post(_ref(space, "/api/essai"), json={"template": PAYS_TEMPLATE}),
-        await ana.post(_ref(space, "/api/import")),
+        await ana.post(_ref(space, "/api/rest/tester"), json=other),
+        await ana.post(_ref(space, "/api/essai"), json={"template": PAYS_TEMPLATE, "rest": other}),
+        await ana.post(_ref(space, "/api/erreurs.csv"), data={"rest": json.dumps(other)}),
+        await ana.post(_ref(space, "/api/import"), data={"rest": json.dumps(other)}),
+        await ana.put(_ref(space, "/api/rest"), json=other),
     ):
-        assert (answer.status_code, answer.json()) == (409, _missing("jeton-pays"))
+        assert (answer.status_code, answer.json()) == (403, _choice_forbidden())
     assert len(fake_api.received) == calls
-    # L'administrateur, lui, s'en sert toujours.
-    assert (await space.client.get(_ref(space, "/api"))).json()["secret_missing"] is False
+    assert (await ana.get(_ref(space, "/api"))).json()["connection"] == API
+
+    # Avec `sources:declare`, Ana choisit la connexion.
+    await _caps(app, "ana@example.org", [*IMPORT_CAPS, "sources:declare"])
+    chosen = await ana.put(_ref(space, "/api/rest"), json=other)
+    assert chosen.status_code == 200, chosen.text
+    assert chosen.json()["connection"] == "api-autre"
+    tested = await ana.post(_ref(space, "/api/rest/tester"))
+    assert tested.status_code == 200, tested.text
+    assert "Authorization" not in fake_api.received[-1]["headers"]
+
+
+async def test_connexion_d_api_vue_et_testee_par_qui_declare_des_sources_sans_la_gerer(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
+) -> None:
+    """Qui déclare des sources dans l'espace voit ses connexions d'API et les teste, sans
+    jamais lire le secret ; les créer, les modifier et les supprimer reste à qui administre
+    l'espace. Qui ne fait qu'importer ne les liste ni ne les teste."""
+    base = f"/api/spaces/{space.space_id}/connections"
+    listed = await space.client.get(base)
+    found = next(c for c in listed.json()["apis"] if c["slug"] == API)
+    test_url = f"{base}/apis/{found['id']}/test"
+    ana = await person("ana@example.org")
+    calls = len(fake_api.received)
+    assert (await ana.get(base)).status_code == 403
+    assert (await ana.post(test_url)).status_code == 403
+    assert len(fake_api.received) == calls
+
+    await _caps(app, "ana@example.org", [*IMPORT_CAPS, "sources:declare"])
+    seen = await ana.get(base)
+    assert seen.status_code == 200, seen.text
+    assert seen.json()["can_manage"] is False
+    shown = next(c for c in seen.json()["apis"] if c["slug"] == API)
+    assert (shown["base_url"], shown["auth_mode"], shown["has_secret"]) == (
+        fake_api.url,
+        "bearer",
+        True,
+    )
+    tested = await ana.post(test_url)
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["last_status"] == "valid"
+    # Le test n'appelle que l'adresse de base, avec le secret de la connexion.
+    assert fake_api.received[-1]["path"] == "/"
+    assert fake_api.received[-1]["headers"]["Authorization"] == f"Bearer {TOKEN}"
+    for answer in (seen, tested):
+        assert TOKEN not in answer.text
+
+    edited = {"label": "Autre", "base_url": fake_api.url, "auth_mode": "none"}
+    for answer in (
+        await ana.post(f"{base}/apis", json={**edited, "slug": "api-ana"}),
+        await ana.put(f"{base}/apis/{found['id']}", json=edited),
+        await ana.delete(f"{base}/apis/{found['id']}"),
+    ):
+        assert answer.status_code == 403, answer.text
+    after = await space.client.get(base)
+    assert [(c["slug"], c["label"]) for c in after.json()["apis"]] == [(API, found["label"])]
+
+
+async def test_connexion_d_un_autre_espace_refusee_quel_que_soit_le_chemin_du_fichier(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
+) -> None:
+    """Critère 6 : un fichier de l'espace A qui cite une connexion de l'espace B, publié
+    hors d'Ossie : l'import le signale, et rien ne part, ni pour Ana ni pour
+    l'administrateur. La connexion de B ne se choisit pas non plus dans A."""
+    async with app.state.pool.acquire() as conn:
+        like = await conn.fetchval("SELECT id FROM connections WHERE space_id IS NULL LIMIT 1")
+        space_b = await insert_space(conn, name="autre", like=like, repo_url=f"{space.url}-autre")
+    await add_api_connection(
+        app, space_b, slug="api-b", base_url=elsewhere(fake_api), value="jeton-de-b-0909"
+    )
+    folder = imports_dir("pays")
+    decl = ImportDeclaration(
+        "api",
+        "Depuis l'API",
+        "rest",
+        connection="api-b",
+        request=request_document("GET", "/pays"),
+    )
+    forge_edit(
+        space,
+        {f"{folder}/api.yaml": dump_declaration(decl), f"{folder}/api.jslt": PAYS_TEMPLATE},
+    )
+    ana = await person("ana@example.org")
+    refused = {"error": "import_api_connection_not_in_space", "error_args": {"connection": "api-b"}}
+    calls = len(fake_api.received)
+    for http in (ana, space.client):
+        detail = (await http.get(_ref(space, "/api"))).json()
+        assert (detail["connection"], detail["connection_missing"]) == ("api-b", True)
+        assert detail["connection_base_url"] is None
+        for answer in (
+            await http.post(_ref(space, "/api/rest/tester")),
+            await http.post(_ref(space, "/api/essai"), json={"template": PAYS_TEMPLATE}),
+            await http.post(_ref(space, "/api/erreurs.csv")),
+            await http.post(_ref(space, "/api/import")),
+        ):
+            assert (answer.status_code, answer.json()) == (409, refused)
+    chosen = await space.client.put(
+        _ref(space, "/api/rest"), json=_shown("/pays", connection="api-b")
+    )
+    assert (chosen.status_code, chosen.json()) == (409, refused)
+    assert len(fake_api.received) == calls
+
+
+async def test_connexion_citee_par_un_import_publie_ne_se_supprime_pas(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi
+) -> None:
+    """Critère 8 : la connexion d'API citée par un import publié de l'espace ne se
+    supprime pas ; le refus nomme les imports. La liste des connexions dit combien
+    d'imports la citent. Plus citée, elle se supprime."""
+    await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
+    await _publish(app, space)
+    await _index_published(app, space)
+    async with app.state.pool.acquire() as conn:
+        branch = await conn.fetchval(
+            "SELECT label FROM space_branches WHERE id = $1", uuid.UUID(space.branch_id)
+        )
+    apis = f"/api/spaces/{space.space_id}/connections"
+    listed = (await space.client.get(apis)).json()["apis"]
+    assert [(a["slug"], a["used_by_imports"]) for a in listed] == [(API, 1)]
+    refused = await space.client.delete(f"{apis}/apis/{listed[0]['id']}")
+    assert (refused.status_code, refused.json()) == (
+        409,
+        {
+            "error": "connection_used_by_imports",
+            "error_args": {"count": 1, "imports": f"pays / Depuis l'API ({branch})"},
+        },
+    )
+    assert (await space.client.post(_ref(space, "/api/rest/tester"))).status_code == 200
+
+    # L'import publié cite une autre connexion : la première se supprime.
+    await add_api_connection(
+        app, space.space_id, slug="api-autre", base_url=fake_api.url, mode="none"
+    )
+    moved = await space.client.put(_ref(space, "/api/rest"), json=_shown("/pays", "api-autre"))
+    assert moved.status_code == 200, moved.text
+    await _publish(app, space)
+    await _index_published(app, space)
+    removed = await space.client.delete(f"{apis}/apis/{listed[0]['id']}")
+    assert removed.status_code == 204, removed.text
+
+
+# --- L'ancien format (secret, adresse complète, réglages d'authentification) ------------------
+
+
+async def _legacy_published(app: FastAPI, space: ApiSpace, api: FakeApi) -> str:
+    """Un import de l'ancien format publié hors d'Ossie : il cite le secret « jeton-pays »
+    (secret de l'instance, partage jamais réglé) et l'adresse complète de l'API. Rend son
+    texte."""
+    secret = await space.client.post(
+        "/api/secrets",
+        json={"slug": "jeton-pays", "label": "Jeton", "category": "api_token", "value": TOKEN},
+    )
+    assert secret.status_code == 201, secret.text
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE secrets SET shared = NULL WHERE slug = 'jeton-pays'")
+    text = LEGACY.replace("https://api.example.org", api.url).replace(
+        "auth:\n  name: X-Cle\n  location: header\n", ""
+    )
+    folder = imports_dir("pays")
+    forge_edit(space, {f"{folder}/api.yaml": text, f"{folder}/api.jslt": PAYS_TEMPLATE})
+    return text
+
+
+async def test_ancien_format_refuse_a_la_lecture_et_converti_par_un_geste_explicite(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
+) -> None:
+    """Critère 7 : un fichier de l'ancien format publié est lu, signalé (ce qu'il porte),
+    et refusé par Tester, l'essai, le compte rendu et l'import, avec un code nommé ; rien ne
+    part. Toute autre modification de l'import est refusée. Seul l'enregistrement de la
+    requête avec une connexion de l'espace le réécrit au nouveau format, par qui peut
+    choisir une connexion."""
+    await _legacy_published(app, space, fake_api)
+    ana = await person("ana@example.org")
+    refused = {
+        "error": "import_api_legacy_format",
+        "error_args": {"slug": "api", "keys": "secret, request.url"},
+    }
+    calls = len(fake_api.received)
+    for http in (space.client, ana):
+        detail = (await http.get(_ref(space, "/api"))).json()
+        assert (detail["legacy"], detail["connection"]) == (["secret", "request.url"], "")
+        assert "secret" not in detail
+        for answer in (
+            await http.post(_ref(space, "/api/rest/tester")),
+            await http.post(_ref(space, "/api/essai"), json={"template": PAYS_TEMPLATE}),
+            await http.post(_ref(space, "/api/erreurs.csv")),
+            await http.post(_ref(space, "/api/import")),
+        ):
+            assert (answer.status_code, answer.json()) == (409, refused)
+    assert len(fake_api.received) == calls
+    edited = await space.client.put(_ref(space, "/api/template"), json={"template": "{}"})
+    assert (edited.status_code, edited.json()["error"]) == (400, "import_invalid")
+    assert [p["code"] for p in edited.json()["error_args"]["problems"]] == [
+        "import_api_legacy_format"
+    ]
+
+    # Ana importe sans pouvoir choisir de connexion : elle ne le convertit pas.
+    converted = _shown("/pays")
+    assert (await ana.put(_ref(space, "/api/rest"), json=converted)).json() == _choice_forbidden()
+    saved = await space.client.put(_ref(space, "/api/rest"), json=converted)
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["legacy"], saved.json()["connection"]) == ([], API)
+    declaration = await _draft(app, "referentiels/pays/imports/api.yaml")
+    assert "secret" not in declaration and "url" not in declaration
     assert (await space.client.post(_ref(space, "/api/rest/tester"))).status_code == 200
 
 
-async def test_secret_d_une_personne_choisi_et_utilise_par_elle_seule(
+async def test_ancien_format_la_page_secrets_nomme_encore_les_imports_publies(
     app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
 ) -> None:
-    await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
-    await _publish(app, space)
+    """Ticket 666d7d9a, jusqu'au retrait du partage des secrets (ticket b8e6820c) : pour un
+    secret « Partage à régler », la page Secrets nomme les imports publiés de l'ancien
+    format qui le citent (espace, branche, cible, import), lus dans l'index des
+    documents. Une personne qui ne voit pas l'espace n'en a que le nombre ; aucune valeur
+    n'est montrée."""
+    await _legacy_published(app, space, fake_api)
     ana = await person("ana@example.org")
-    bob = await person("bob@example.org")
-    created = await ana.post(
-        "/api/me/secrets",
-        json={"slug": "jeton-ana", "label": "Mon jeton", "category": "api_token"}
-        | {"value": ANA_TOKEN},
-    )
-    assert created.status_code == 201, created.text
-
-    # Ana met son secret dans l'import : l'appel part avec lui.
-    saved = await _choose(ana, space, "jeton-ana")
-    assert saved.status_code == 200, saved.text
-    assert (saved.json()["secret"], saved.json()["secret_missing"]) == ("jeton-ana", False)
-    tested = await ana.post(_ref(space, "/api/rest/tester"))
-    assert tested.status_code == 200, tested.text
-    assert fake_api.received[-1]["headers"]["Authorization"] == f"Bearer {ANA_TOKEN}"
-    assert ANA_TOKEN not in saved.text + tested.text
-
-    # Bob et l'administrateur ne peuvent ni le choisir ni s'en servir : il répond comme un
-    # slug inconnu, et rien ne part.
-    calls = len(fake_api.received)
-    for http in (bob, space.client):
-        unknown = await _choose(http, space, "inconnu")
-        assert (unknown.status_code, unknown.json()) == (409, _missing("inconnu"))
-        chosen = await _choose(http, space, "jeton-ana")
-        assert (chosen.status_code, chosen.json()) == (409, _missing("jeton-ana"))
-        shown = {"request": {"url": f"{fake_api.url}/pays"}, "secret": "jeton-ana"}
-        tried = await http.post(_ref(space, "/api/rest/tester"), json=shown)
-        assert (tried.status_code, tried.json()) == (409, _missing("jeton-ana"))
-        assert (await http.get(_ref(space, "/api"))).json()["secret"] == "jeton-pays"
-    assert len(fake_api.received) == calls
-
-    # La déclaration d'Ana publiée : les autres voient l'import, qui signale le secret.
-    await _publish(app, space, "ana@example.org")
-    carl = await person("carl@example.org")
-    detail = (await carl.get(_ref(space, "/api"))).json()
-    assert (detail["secret"], detail["secret_missing"]) == ("jeton-ana", True)
-    refused = await carl.post(_ref(space, "/api/rest/tester"))
-    assert (refused.status_code, refused.json()) == (409, _missing("jeton-ana"))
-
-    # Ana supprimée : ses secrets partent avec elle, l'import le signale toujours.
+    await _index_published(app, space)
     async with app.state.pool.acquire() as conn:
-        await conn.execute("DELETE FROM users WHERE email = 'ana@example.org'")
-        assert await conn.fetchval("SELECT count(*) FROM secrets WHERE slug = 'jeton-ana'") == 0
-    assert (await carl.get(_ref(space, "/api"))).json()["secret_missing"] is True
-    for answer in (
-        await carl.post(_ref(space, "/api/rest/tester")),
-        await carl.post(_ref(space, "/api/import")),
-    ):
-        assert (answer.status_code, answer.json()) == (409, _missing("jeton-ana"))
-    assert len(fake_api.received) == calls
-
-
-async def test_secret_au_partage_non_regle_l_import_refuse_en_le_nommant(
-    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
-) -> None:
-    """Décision de Gael (ticket 1491e6ba, décision A) : la tolérance qui laissait un secret
-    d'avant le ticket 8b109524 (partage jamais réglé) servir l'import qui le désigne est
-    retirée. L'import échoue alors pour qui n'administre pas les secrets, avec un refus
-    nommé qui dit quoi faire (`import_rest_secret_unshared`), jamais en silence ; aucun
-    appel ne part. L'administratrice s'en sert toujours ; le partage réglé, tous."""
-    await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
-    other = await space.client.post(
-        "/api/secrets",
-        json={"slug": "jeton-autre", "label": "Autre", "category": "api_token", "value": "v-autre"},
-    )
-    assert other.status_code == 201, other.text
-    async with app.state.pool.acquire() as conn:
-        await conn.execute("UPDATE secrets SET shared = NULL")
-    await _publish(app, space)
-    ana = await person("ana@example.org")
-
-    detail = (await ana.get(_ref(space, "/api"))).json()
-    assert (detail["secret_missing"], detail["secret_unshared"]) == (False, True)
-    calls = len(fake_api.received)
-    for answer in (
-        await ana.post(_ref(space, "/api/rest/tester")),
-        await ana.post(_ref(space, "/api/essai"), json={"template": PAYS_TEMPLATE}),
-        await ana.post(_ref(space, "/api/erreurs.csv")),
-        await ana.post(_ref(space, "/api/import")),
-    ):
-        assert (answer.status_code, answer.json()) == (409, _unshared("jeton-pays"))
-    assert len(fake_api.received) == calls
-    # L'administratrice des secrets n'a jamais eu besoin de la tolérance.
-    by_admin = await space.client.post(_ref(space, "/api/rest/tester"))
-    assert by_admin.status_code == 200, by_admin.text
-    admin_detail = (await space.client.get(_ref(space, "/api"))).json()
-    assert admin_detail["secret_unshared"] is False
-
-    # Ni proposé, ni accepté pour une autre référence que celle déjà enregistrée.
-    assert (await ana.get("/api/me/secrets/choices")).json()["secrets"] == []
-    calls = len(fake_api.received)
-    chosen = await _choose(ana, space, "jeton-autre")
-    assert (chosen.status_code, chosen.json()) == (409, _missing("jeton-autre"))
-    shown = {"request": {"url": f"{fake_api.url}/pays"}, "secret": "jeton-autre"}
-    tried = await ana.post(_ref(space, "/api/rest/tester"), json=shown)
-    assert (tried.status_code, tried.json()) == (409, _missing("jeton-autre"))
-    assert len(fake_api.received) == calls
-
-    # Le partage réglé, et sa cible posée (faille H4) : l'import tourne pour Ana.
-    await _share(space, "jeton-pays", True)
-    await _targets(space, "jeton-pays", fake_api.url)
-    assert (await ana.get(_ref(space, "/api"))).json()["secret_unshared"] is False
-    done = await ana.post(_ref(space, "/api/import"))
-    assert (done.status_code, done.json()["new"]) == (200, 2)
-    # Puis retiré : le secret est réglé (réservé à l'administratrice), il répond comme un
-    # secret inconnu — le refus nommé ne vaut que pour un partage jamais réglé.
-    await _share(space, "jeton-pays", False)
-    detail = (await ana.get(_ref(space, "/api"))).json()
-    assert (detail["secret_missing"], detail["secret_unshared"]) == (True, False)
-    calls = len(fake_api.received)
-    refused = await ana.post(_ref(space, "/api/rest/tester"))
-    assert (refused.status_code, refused.json()) == (409, _missing("jeton-pays"))
-    assert len(fake_api.received) == calls
-
-
-async def test_secret_au_partage_non_regle_la_page_secrets_nomme_les_imports_publies(
-    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
-) -> None:
-    """Ticket 666d7d9a (décision A de Gael, ticket 1491e6ba) : pour un secret « Partage à
-    régler », la page Secrets nomme, avant tout refus, les imports publiés qui le citent
-    (espace, branche, cible, import), lus dans l'index des documents. Une personne qui ne
-    voit pas l'espace n'en a que le nombre ; aucune valeur n'est montrée."""
-    ana = await legacy_secret_import(app, space, fake_api, person)
-    async with app.state.pool.acquire() as conn:
-        view = ViewKey(uuid.UUID(space.space_id), uuid.UUID(space.branch_id), None)
-        await request_pass(conn, view, PUBLISH)
         names = await conn.fetchrow(
             "SELECT s.name AS space, b.label AS branch FROM git_spaces s "
             "JOIN space_branches b ON b.space_id = s.id WHERE b.id = $1",
             uuid.UUID(space.branch_id),
         )
-    await run_passes(app)
 
     async def row(http: AsyncClient) -> dict[str, Any]:
         listed = await http.get("/api/secrets")
@@ -1147,143 +1359,32 @@ async def test_secret_au_partage_non_regle_la_page_secrets_nomme_les_imports_pub
     ]
     assert unsettled["cited_elsewhere"] == 0
     # Lectrice des secrets qui ne voit pas l'espace : le nombre, pas le nom.
-    async with app.state.pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE profiles SET capabilities = $2 WHERE name = $1",
-            "ana@example.org",
-            ["secrets:read"],
-        )
+    await _caps(app, "ana@example.org", ["secrets:read"])
     hidden = await row(ana)
     assert (hidden["cited_by"], hidden["cited_elsewhere"]) == ([], 1)
-    # Le partage réglé, plus rien à signaler.
-    await _share(space, "jeton-pays", True)
+    changed = await space.client.put("/api/secrets/jeton-pays/shared", json={"shared": True})
+    assert changed.status_code == 200, changed.text
     settled = await row(space.client)
     assert settled["sharing_unsettled"] is False
     assert "cited_by" not in settled
 
 
-# --- La tolérance ne sert que l'appel enregistré (ticket docflow 1491e6ba) -----------------
-#
-# Choisir l'adresse où part un secret, c'est le choisir : une personne qui ne peut pas
-# choisir le secret d'avant le ticket 8b109524 ne l'utilise que là où la déclaration
-# enregistrée l'envoie (même origine, mêmes réglages d'authentification).
-
-
-async def legacy_secret_import(
-    app: FastAPI, space: ApiSpace, api: FakeApi, person: Person, caps: list[str] | None = None
-) -> AsyncClient:
-    """L'import réglé avec « jeton-pays », secret d'avant le ticket 8b109524 (partage jamais
-    réglé), publié ; rend la session d'Ana, qui n'administre pas les secrets (`caps` : ses
-    capacités, celles de `person` par défaut)."""
-    await _declare(space, _ref(space), api, "/pays", PAYS_TEMPLATE)
+async def test_ancien_format_reprise_des_cibles_du_secret_partage(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi
+) -> None:
+    """Faille H4, reprise au démarrage, jusqu'au ticket b8e6820c : un secret partagé cité par
+    un import publié de l'ancien format reçoit pour cible l'origine de l'API de la
+    déclaration. L'import, lui, reste refusé tant qu'il n'est pas converti."""
+    await _legacy_published(app, space, fake_api)
+    await _index_published(app, space)
     async with app.state.pool.acquire() as conn:
-        await conn.execute("UPDATE secrets SET shared = NULL")
-    await _publish(app, space)
-    ana = await person("ana@example.org")
-    if caps is not None:
-        async with app.state.pool.acquire() as conn:
-            await conn.execute(
-                "UPDATE profiles SET capabilities = $2 WHERE name = $1", "ana@example.org", caps
-            )
-    return ana
-
-
-def elsewhere(api: FakeApi) -> str:
-    """Une autre origine que celle de l'import (autre nom d'hôte), servie par le même faux
-    serveur : si le secret y partait, `api.received` le montrerait."""
-    return api.url.replace("127.0.0.1", "localhost")
-
-
-async def test_secret_en_place_lecture_seule_ne_part_pas_vers_une_autre_adresse(
-    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
-) -> None:
-    """Ana, en lecture seule. Décision de Gael (ticket 1491e6ba) : l'appel enregistré (sans
-    corps, ou avec un corps identique à la déclaration) n'a plus la tolérance — refus nommé
-    `import_rest_secret_unshared` ; tout autre appel exige le droit d'écriture (décision B),
-    vérifié avant le secret. Rien ne part."""
-    read_only = ["spaces:read", "referentiels:read"]
-    ana = await legacy_secret_import(app, space, fake_api, person, read_only)
-    tester = _ref(space, "/api/rest/tester")
-    detail = (await ana.get(_ref(space, "/api"))).json()
-    same = {
-        "request": detail["request"],
-        "secret": "jeton-pays",
-        "auth": detail["auth"],
-        "pagination": detail["pagination"],
-    }
-    calls = len(fake_api.received)
-    for body in (None, same):
-        tested = await ana.post(tester, json=body)
-        assert (tested.status_code, tested.json()) == (409, _unshared("jeton-pays"))
-    other = elsewhere(fake_api)
-    for shown in (
-        {"secret": "jeton-pays", "request": {"url": f"{fake_api.url}/applications"}},
-        {"secret": "jeton-pays", "request": {"method": "GET", "url": f"{other}/echo"}},
-        {**same, "auth": {"name": "jeton", "location": "query"}},
-        {**same, "auth": {"token_url": f"{other}/echo", "client_auth": "body"}},
-        {**same, "auth": {"token_url": f"{other}/echo", "scope": "tout", "audience": "x"}},
-    ):
-        refused = await ana.post(tester, json=shown)
-        assert (refused.status_code, refused.json()) == (403, _write_required()), shown
-    assert len(fake_api.received) == calls
-
-
-async def test_secret_en_place_essai_compte_rendu_import_et_enregistrement(
-    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
-) -> None:
-    """Critère 3 : même refus par l'essai, le compte rendu des erreurs et l'import. Et par
-    l'enregistrement : garder le secret en changeant sa destination, c'est le choisir."""
-    ana = await legacy_secret_import(app, space, fake_api, person)
-    calls = len(fake_api.received)
-    moved = {
-        "secret": "jeton-pays",
-        "request": {"method": "GET", "url": f"{elsewhere(fake_api)}/echo"},
-    }
-    for answer in (
-        await ana.post(_ref(space, "/api/essai"), json={"template": PAYS_TEMPLATE, "rest": moved}),
-        await ana.post(_ref(space, "/api/erreurs.csv"), data={"rest": json.dumps(moved)}),
-        await ana.post(_ref(space, "/api/import"), data={"rest": json.dumps(moved)}),
-        await ana.put(_ref(space, "/api/rest"), json=moved),
-    ):
-        assert (answer.status_code, answer.json()) == (409, _missing("jeton-pays"))
-    assert len(fake_api.received) == calls
-    assert (await ana.get(_ref(space, "/api"))).json()["request"]["url"] == f"{fake_api.url}/pays"
-    # L'appel enregistré n'a plus la tolérance (décision de Gael) : refus nommé. Ana règle
-    # encore ce qui ne déplace pas le secret (un autre chemin de la même origine).
-    saved_call = await ana.post(_ref(space, "/api/import"))
-    assert (saved_call.status_code, saved_call.json()) == (409, _unshared("jeton-pays"))
-    detail = (await ana.get(_ref(space, "/api"))).json()
-    kept = await ana.put(
-        _ref(space, "/api/rest"),
-        json={
-            "contract": detail["contract"],
-            "operation": detail["operation"],
-            "request": {**detail["request"], "url": f"{fake_api.url}/applications"},
-            "secret": "jeton-pays",
-        },
-    )
-    assert kept.status_code == 200, kept.text
-
-
-async def test_secret_en_place_qui_peut_le_choisir_change_l_adresse(
-    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
-) -> None:
-    """Critère 5 : l'administratrice des secrets, et toute personne une fois le secret
-    partagé, envoient le secret à l'adresse de leur choix — parmi les cibles que
-    l'administratrice a posées sur le secret partagé (faille H4)."""
-    ana = await legacy_secret_import(app, space, fake_api, person)
-    moved = {"secret": "jeton-pays", "request": {"url": f"{elsewhere(fake_api)}/pays"}}
-    by_admin = await space.client.post(_ref(space, "/api/rest/tester"), json=moved)
-    assert by_admin.status_code == 200, by_admin.text
-    sent = {k.lower(): v for k, v in fake_api.received[-1]["headers"].items()}
-    assert sent["host"].startswith("localhost")
-    await _share(space, "jeton-pays", True)
-    await _targets(space, "jeton-pays", elsewhere(fake_api))
-    calls = len(fake_api.received)
-    by_ana = await ana.post(_ref(space, "/api/rest/tester"), json=moved)
-    assert by_ana.status_code == 200, by_ana.text
-    assert len(fake_api.received) == calls + 1
-    assert fake_api.received[-1]["headers"]["Authorization"] == f"Bearer {TOKEN}"
+        await conn.execute(
+            "UPDATE secrets SET shared = true, allowed_targets = NULL WHERE slug = 'jeton-pays'"
+        )
+        settled = await db_settle_secret_targets(conn, app.state.workdir_manager.root)
+    assert settled["jeton-pays"] == [fake_api.url]
+    done = await space.client.post(_ref(space, "/api/import"))
+    assert (done.status_code, done.json()["error"]) == (409, "import_api_legacy_format")
 
 
 # --- Droit d'écriture pour un appel modifié (décision de Gael, tickets 1491e6ba et 5172f09c) --
@@ -1292,22 +1393,14 @@ async def test_secret_en_place_qui_peut_le_choisir_change_l_adresse(
 # envoyée diffère de la requête enregistrée ; la requête enregistrée se teste en lecture.
 
 
-async def _shared_import(
+async def _published_import(
     app: FastAPI, space: ApiSpace, api: FakeApi, person: Person
 ) -> AsyncClient:
-    """L'import publié, son secret partagé (Ana peut le choisir) ; rend la session d'Ana en
-    lecture seule."""
+    """L'import publié ; rend la session d'Ana en lecture seule."""
     await _declare(space, _ref(space), api, "/pays", PAYS_TEMPLATE)
-    await _share(space, "jeton-pays", True)
-    await _targets(space, "jeton-pays", api.url)
     await _publish(app, space)
     ana = await person("ana@example.org")
-    async with app.state.pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE profiles SET capabilities = $2 WHERE name = $1",
-            "ana@example.org",
-            ["spaces:read", "referentiels:read"],
-        )
+    await _caps(app, "ana@example.org", ["spaces:read", "referentiels:read"])
     return ana
 
 
@@ -1317,14 +1410,13 @@ async def test_lecture_seule_teste_la_requete_enregistree(
     """La requête enregistrée, sans corps ou renvoyée telle que l'écran l'a reçue (l'écran
     envoie toujours la requête affichée), se teste, s'essaie et donne son compte rendu avec
     le seul droit de lecture."""
-    ana = await _shared_import(app, space, fake_api, person)
+    ana = await _published_import(app, space, fake_api, person)
     detail = (await ana.get(_ref(space, "/api"))).json()
     echoed = {
         "contract": detail["contract"],
         "operation": detail["operation"],
+        "connection": detail["connection"],
         "request": detail["request"],
-        "secret": detail["secret"],
-        "auth": detail["auth"],
         "pagination": detail["pagination"],
     }
     for body in (None, echoed):
@@ -1341,20 +1433,22 @@ async def test_lecture_seule_teste_la_requete_enregistree(
 async def test_lecture_seule_appel_modifie_exige_le_droit_d_ecriture(
     app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
 ) -> None:
-    """Une autre adresse (même origine), une autre méthode, un en-tête, des réglages
-    d'authentification différents, ou un autre secret : refus nommé (403
-    `import_api_call_write_required`) avant tout appel, par Tester, l'essai et le compte
-    rendu."""
-    ana = await _shared_import(app, space, fake_api, person)
+    """Un autre chemin, une autre méthode, un en-tête, une autre connexion ou aucune :
+    refus nommé (403 `import_api_call_write_required`) avant tout appel, par Tester,
+    l'essai et le compte rendu."""
+    ana = await _published_import(app, space, fake_api, person)
+    await add_api_connection(
+        app, space.space_id, slug="api-autre", base_url=fake_api.url, mode="none"
+    )
     detail = (await ana.get(_ref(space, "/api"))).json()
-    base = {"request": detail["request"], "secret": "jeton-pays", "auth": detail["auth"]}
+    base = {"request": detail["request"], "connection": API}
     request = detail["request"]
     variants = [
-        {**base, "request": {**request, "url": f"{fake_api.url}/applications"}},
+        {**base, "request": {**request, "path": "/applications"}},
         {**base, "request": {**request, "method": "POST"}},
         {**base, "request": {**request, "headers": [["X-Essai", "1"]]}},
-        {**base, "auth": {"name": "jeton", "location": "query"}},
-        {**base, "secret": ""},
+        {**base, "connection": "api-autre"},
+        {**base, "connection": ""},
     ]
     calls = len(fake_api.received)
     for shown in variants:
@@ -1373,13 +1467,11 @@ async def test_lecture_seule_appel_modifie_exige_le_droit_d_ecriture(
 async def test_droit_d_ecriture_teste_un_appel_modifie(
     app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
 ) -> None:
-    """Avec le droit d'écriture, l'appel modifié part (le secret partagé se choisit)."""
+    """Avec le droit d'écriture, l'appel modifié part, sur la connexion enregistrée."""
     await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
-    await _share(space, "jeton-pays", True)
-    await _targets(space, "jeton-pays", fake_api.url)
     await _publish(app, space)
     ana = await person("ana@example.org")
-    shown = {"secret": "jeton-pays", "request": {"url": f"{fake_api.url}/pays?essai=1"}}
+    shown = _shown("/pays", query=[["essai", "1"]])
     tested = await ana.post(_ref(space, "/api/rest/tester"), json=shown)
     assert tested.status_code == 200, tested.text
     assert fake_api.received[-1]["path"].endswith("essai=1")

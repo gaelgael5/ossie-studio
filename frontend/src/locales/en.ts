@@ -1063,6 +1063,12 @@ export const en = {
     validation_import_encoding_unknown: 'import {{import}}: unknown encoding ({{detail}})',
     validation_import_deletion_unknown: 'import {{import}}: unknown deletion strategy ({{detail}})',
     validation_import_template_missing: 'import {{import}}: JSLT template missing (.jslt file)',
+    validation_import_api_legacy_format:
+      'import {{import}}: old format ({{detail}} in the declaration), to save with an API connection of the space',
+    validation_import_api_connection_required: 'import {{import}}: no API connection',
+    validation_import_api_connection_invalid: 'import {{import}}: badly named API connection ({{detail}})',
+    validation_import_api_path_outside: 'import {{import}}: the path leaves the connection base address',
+    validation_import_api_path_invalid: 'import {{import}}: request path refused',
     validation_template_syntax: 'import {{import}}: badly written JSLT template, line {{line}} ({{detail}})',
     validation_template_unknown_function: 'import {{import}}: unknown JSLT function, line {{line}} ({{detail}})',
     validation_template_unsupported: 'import {{import}}: unsupported JSLT construct ({{detail}})',
@@ -2643,6 +2649,28 @@ export const en = {
     spaceConnectionsNoDatabase: 'No database in this space.',
     spaceConnectionsAddForge: 'Add a {{forge}} forge',
     spaceConnectionsAddDatabase: 'Add a {{engine}} database',
+    spaceConnectionsApis: 'APIs',
+    spaceConnectionsNoApi: 'No API connection in this space.',
+    spaceConnectionsAddApi: 'Add an API connection',
+    spaceApiNew: 'New API connection',
+    spaceApiBaseUrl: 'Base address',
+    spaceApiBaseUrlHint:
+      'http or https, without parameters. Imports add a path to it; the secret is only sent to this address (and, for OAuth2, to the token address).',
+    spaceApiAuthMode: 'Authentication',
+    spaceApiMode_none: 'None',
+    spaceApiMode_bearer: 'Token (Bearer)',
+    spaceApiMode_basic: 'Username and password (Basic)',
+    spaceApiMode_apikey: 'API key',
+    spaceApiMode_oauth2: 'OAuth2 client (client credentials)',
+    spaceApiIdentifier: 'Username',
+    spaceApiClientId: 'Client identifier',
+    spaceApiSecret_bearer: 'Token',
+    spaceApiSecret_basic: 'Password',
+    spaceApiSecret_apikey: 'API key',
+    spaceApiSecret_oauth2: 'Client secret',
+    spaceApiIdentifierKeep: 'The identifier is entered with the secret: leave both empty to keep the current ones.',
+    spaceApiUsedByImports_one: 'Cited by {{count}} published import',
+    spaceApiUsedByImports_other: 'Cited by {{count}} published imports',
     spaceConnectionEdit: 'Edit',
     spaceConnectionTestNamed: 'Test the connection {{label}}',
     spaceConnectionDeleteNamed: 'Delete the connection {{label}}',
@@ -2954,6 +2982,15 @@ export const en = {
       engine_invalid: 'This database engine does not exist.',
       secret_required: 'The secret is required.',
       secret_required_new_address: 'The address changes: enter the secret again.',
+      api_base_url_invalid: 'Base address refused: http or https, without credentials, parameters or fragment.',
+      api_auth_mode_invalid: 'Unknown authentication mode.',
+      api_key_name_required: 'The API key name is required.',
+      api_key_name_invalid: 'API key name refused.',
+      api_token_url_required: 'The token address is required for an OAuth2 client.',
+      api_token_url_invalid: 'Token address refused: http or https.',
+      api_auth_settings_invalid: 'Authentication setting refused.',
+      api_identifier_required: 'The identifier is required with this mode.',
+      api_identifier_invalid: 'The identifier cannot contain “:”.',
       sf_user_mode_not_in_space:
         'A Salesforce user connection carries one person’s access: it stays a personal connection, not a space connection.',
       key_file_required: 'Choose a private key file or enter a password.',
@@ -6259,31 +6296,31 @@ export const en = {
     refImportFormatRest: 'REST API',
     refImportSub_rest: 'REST API',
     refImportRestTitle: 'REST API call',
-    refImportRestSecret: 'Secret',
-    refImportRestSecretNone: '— No secret —',
-    refImportRestSecretHint:
-      'Token (Bearer), username and password (Basic), API key or OAuth2 client. Only its reference is saved; the call is made by the server.',
-    refImportRestSecretGone: '{{secret}} (unavailable)',
-    refImportRestSecretMissing:
-      'The secret “{{secret}}” no longer exists or is not available to you: neither the trial nor the import will run. Choose another secret, or ask the administrator to share it.',
-    refImportRestSecretUnshared:
-      'The sharing of the secret “{{secret}}” has never been set: neither the trial nor the import will run for you. Ask the secrets administrator to set its sharing (Secrets page), or choose another secret.',
-    refImportRestSecretKind: 'Secret type',
-    refImportRestSecretKind_api_token: 'API token (Bearer)',
-    refImportRestSecretKind_api_basic: 'Username and password (Basic)',
-    refImportRestSecretUser: 'Username',
-    refImportRestSecretPassword: 'Password',
-    refImportRestSecretToken: 'Token',
-    refImportRestSecretKind_api_key: 'API key (header or parameter)',
-    refImportRestSecretKind_api_oauth2_client: 'OAuth2 client (client credentials)',
-    refImportRestSecretKey: 'API key',
-    refImportRestSecretClientId: 'Client ID',
-    refImportRestSecretClientSecret: 'Client secret',
+    refImportApiConnection: 'API connection',
+    refImportApiConnectionNone: '— Choose a connection —',
+    refImportApiConnectionGone: '{{connection}} (not in this space)',
+    refImportApiConnectionBase: 'Base address: {{url}}',
+    refImportApiConnectionHint:
+      'An API connection of this space: its base address, authentication and secret. The call always leaves from the server.',
+    refImportApiConnectionHintFixed:
+      'The saved connection is used for the call. Only people who declare sources in the space, or administer it, choose another one.',
+    refImportApiConnectionEmpty:
+      'This space has no API connection yet: a space administrator creates one (space page, Space connections).',
+    refImportApiConnectionMissing:
+      '“{{connection}}” is not an API connection of this space: no trial or import. Choose a connection of the space.',
+    refImportApiLegacy:
+      'This import uses the old format ({{keys}} in the declaration): it is refused until saved with an API connection of the space. The path of the old address is proposed below; choose the connection, check the path, then save.',
+    refImportApiPrefillOutside:
+      'The contract address ({{url}}) is not under the connection base address ({{base}}): check the request path.',
+    refImportApiCurlNoConnection: 'Choose an API connection to see the curl equivalent.',
+    refImportApiConnectionBlocked: 'No API connection chosen (call tab): no trial or import.',
+    refImportApiConnectionMissingBlocked:
+      'The import connection is not an API connection of this space (call tab): no trial or import.',
     // Non-secret authentication settings (ticket 9f2bbf44)
     refImportApiAuthKeyTitle: 'API key: where to send it',
     refImportApiAuthOauthTitle: 'OAuth2 client: getting the token',
     refImportApiAuthHint:
-      'These settings are written in the import declaration; the key, the client ID and the client secret stay in the secret store.',
+      'These settings belong to the connection; the key, the client identifier and the client secret are entered with it and never read back.',
     refImportApiAuthHeaderName: 'Header name',
     refImportApiAuthParamName: 'Parameter name',
     refImportApiAuthNameHint: 'For example X-API-Key (header) or api_key (parameter).',
@@ -6301,15 +6338,14 @@ export const en = {
     refImportApiAuthClientAuth_basic: 'Authorization header (Basic)',
     refImportApiAuthClientAuth_body: 'In the request body',
     refImportApiAuthOauthNote: 'The Bearer token is obtained by the server from {{url}} (client credentials).',
-    refImportApiAuthProblem_required: '{{field}}: required for this secret.',
+    refImportApiAuthProblem_required: '{{field}}: required for this mode.',
     refImportApiAuthProblem_invalid: '{{field}}: value refused.',
-    refImportApiAuthBlocked: 'The secret settings need fixing (call tab): no trial or import.',
     refImportRestOperation: 'Contract operation',
     refImportRestOperationNone: '— Choose an operation —',
     refImportRestOperationHint: 'Choosing an operation prefills the request with the contract’s example parameters.',
     refImportRestRequest: 'JSON request',
     refImportRestRequestHint:
-      'Keys: method, url (http or https), query and headers as [name, value] pairs, body, options.timeout_ms (at most 120000). No Authorization header: authentication comes from the secret.',
+      'Keys: method, path (under the connection base address, starting with /), query and headers as [name, value] pairs, body, options.timeout_ms (120000 at most). No full address and no Authorization header: the address and the authentication come from the connection.',
     refImportRestJsonSyntax: 'Malformed JSON: {{detail}}',
     refImportRestNotObject: 'The request must be a JSON object.',
     refImportRestCurl: 'curl equivalent',
@@ -6330,10 +6366,12 @@ export const en = {
     refImportGraphqlField: 'Query field',
     refImportGraphqlFieldNone: '— Choose a field —',
     refImportGraphqlFieldHint:
-      'Choosing a root field of Query fills in the query and its variables (example values); the address stays.',
-    refImportGraphqlUrl: 'Endpoint address',
-    refImportGraphqlUrlHint: 'http or https. A GraphQL contract does not carry the API address; the call is made by the server.',
-    refImportGraphqlUrlInvalid: 'The address must start with http:// or https://.',
+      'Choosing a Query root field prefills the query and its variables (example values); the path stays.',
+    refImportGraphqlPath: 'Endpoint path',
+    refImportGraphqlPathHint:
+      'Under the connection base address, starting with /; empty: the base address itself. A GraphQL contract does not carry the API address.',
+    refImportGraphqlPathHintBase: 'Under {{url}}, starting with /; empty: this address itself.',
+    refImportGraphqlCurlNone: 'Fix the path, the query or the variables to see the curl equivalent.',
     refImportGraphqlQuery: 'GraphQL query',
     refImportGraphqlQueryHint:
       'A single operation, of type query (an import only reads). It is checked against the contract before any call.',
@@ -9124,17 +9162,14 @@ export const en = {
       import_contract_format_unknown: 'Unknown format “{{detail}}” (OpenAPI or GraphQL).',
       import_rest_request_invalid: 'Invalid JSON request: the “{{field}}” field is not valid.',
       import_rest_request_missing: 'No request: choose an operation or write the JSON request.',
-      import_rest_authorization_header: 'The “{{field}}” header is refused: authentication comes from the chosen secret.',
+      import_rest_authorization_header:
+        'The “{{field}}” header is refused: authentication comes from the API connection.',
       import_rest_format_required: 'This import is not in the “REST API” format.',
       import_rest_contract_not_openapi: 'The contract “{{key}}” is not an OpenAPI contract.',
-      import_rest_secret_missing:
-        'The secret “{{secret}}” no longer exists or is not available to you: no call was made, nothing was imported.',
-      import_rest_secret_unshared:
-        'The sharing of the secret “{{secret}}” has never been set: it no longer serves the imports of people who do not administer secrets. Ask the secrets administrator to set its sharing (Secrets page); no call was made, nothing was imported.',
       import_api_call_write_required:
         'Testing a modified request requires the right to edit this import: save it, or ask for that right. The saved request can still be tested with the read right.',
       import_rest_secret_unsupported:
-        'The secret “{{secret}}” (category {{category}}) cannot authenticate an API call: choose an API token (Bearer), a username and password (Basic), an API key or an OAuth2 client.',
+        'The API connection secret (category {{category}}) cannot authenticate a call: a space administrator fixes it; no call was made.',
       import_rest_status:
         'The API answered {{http_status}} {{reason}} ({{duration_ms}} ms): nothing was imported. Start of the response: {{excerpt}}',
       import_rest_not_json:
@@ -9167,6 +9202,26 @@ export const en = {
         'The query does not declare the “${{variable}}” variable that receives the cursor: no call was made.',
       import_api_next_foreign:
         'The next page (after page {{page}}) leads elsewhere ({{scheme}}, host {{host}}, port {{port}}): refused, the secret is not sent there; nothing was imported.',
+      import_api_legacy_format:
+        'Import “{{slug}}” uses the old format ({{keys}} in the declaration): it is refused, nothing is converted without you. Choose an API connection of the space in the call tab and save the request.',
+      import_api_connection_required: 'No API connection chosen: choose a connection of the space; no call was made.',
+      import_api_connection_invalid: '“{{connection}}” is not a connection slug.',
+      import_api_connection_not_in_space:
+        '“{{connection}}” is not an API connection of this space: no call was made. An import only cites a connection of its space.',
+      import_api_connection_secret_missing:
+        'The secret of API connection “{{connection}}” cannot be found: a space administrator enters it again; no call was made.',
+      import_api_connection_choice_forbidden:
+        'Choosing the connection of an import requires declaring sources in the space, or administering it.',
+      import_api_path_outside:
+        'The path leaves the connection base address (another host, a full address or “..”): refused, no call was made.',
+      import_api_path_invalid:
+        'Path refused: it starts with /, without parameters (?), fragment (#) or control character; parameters go in query.',
+      api_connection_not_found: 'API connection not found.',
+      api_connection_auth_refused:
+        'The API refuses the authentication (status {{http_status}}): nothing is saved. Check the secret and the mode.',
+      api_connection_secret_missing: 'The secret of this connection cannot be found: enter it again.',
+      connection_used_by_imports:
+        'Deletion refused: {{count}} published import(s) cite this connection and would no longer run. Change their connection first, or delete them. {{imports}}',
       import_api_pagination_loop:
         'The cursor “{{value}}” came back twice in a row (page {{page}}): pagination is going round in circles, nothing was imported.',
       import_api_too_many_pages:
@@ -9176,7 +9231,7 @@ export const en = {
       import_api_page_failed: 'Page {{page}}: $t(errors.{{page_error}})',
       import_api_auth_invalid: 'Invalid authentication setting: the field “{{field}}” is not valid.',
       import_api_auth_incomplete:
-        'The secret “{{secret}}” (category {{category}}) needs the setting “{{field}}” in the declaration: no call was made, nothing is imported.',
+        'The API connection “{{connection}}” (category {{category}}) lacks the “{{field}}” setting: a space administrator fixes it; no call was made, nothing is imported.',
       import_api_oauth2_token_http_error:
         'The OAuth2 token endpoint ({{host}}) refused the client (status {{http_status}}, error “{{error}}”): no API call was made, nothing is imported.',
       import_api_oauth2_token_invalid_response:

@@ -1,5 +1,7 @@
 """Les sources publiées qui citent une connexion d'espace (ticket 7d7afcd3) : le compteur
 de la section « Connexions de l'espace », et le refus de supprimer une connexion citée.
+Les imports par API publiés qui citent une connexion d'API de l'espace suivent la même
+règle (ticket 06e4a2f2, `imports/connection_citations.py`, `refuse_if_cited_by_imports`).
 
 Une source ne cite qu'une connexion de son espace (ticket d6c0e8f2) : le compte se fait
 dans l'espace de la connexion, et un même slug dans un autre espace, ou porté par une
@@ -35,6 +37,7 @@ from dataclasses import dataclass
 import asyncpg
 
 from ossie_studio.errors import ApiError
+from ossie_studio.imports.connection_citations import db_citing_imports
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
 
@@ -135,4 +138,24 @@ async def refuse_if_cited(
         status_code=409,
         count=len(citing),
         sources=", ".join(c.named() for c in named),
+    )
+
+
+async def refuse_if_cited_by_imports(
+    conn: asyncpg.Connection, space_id: uuid.UUID, slug: str
+) -> None:
+    """Refuse (409 `connection_used_by_imports`) la suppression d'une connexion d'API de
+    l'espace que des imports publiés de cet espace citent (ticket 06e4a2f2) : ils ne
+    s'exécuteraient plus, et son slug, redevenu libre, les ferait appeler sans bruit la
+    connexion créée ensuite sous ce nom. Le refus donne leur nombre et nomme les premiers
+    (référentiel ou type, libellé, branches) : seul un administrateur de l'espace
+    supprime une connexion, et il lit l'espace."""
+    citing = await db_citing_imports(conn, space_id, slug)
+    if not citing:
+        return
+    raise ApiError(
+        "connection_used_by_imports",
+        status_code=409,
+        count=len(citing),
+        imports=", ".join(c.named() for c in citing[:NAMED_SOURCES]),
     )

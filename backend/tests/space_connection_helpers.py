@@ -8,6 +8,9 @@ la base : son secret est chiffré par le service de l'application et lui est pro
 Depuis le ticket fd8c350e, la connexion du dépôt d'un espace est aussi une connexion de cet
 espace, et la base le vérifie (migration 0143) : un espace rangé directement par un test
 passe par `insert_space`, qui lui donne la copie d'une connexion existante.
+
+Depuis le ticket 06e4a2f2, un import par API cite une connexion d'API de son espace (adresse
+de base, mode d'authentification et secret) et un chemin : `add_api_connection` la range.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from typing import Any
 import asyncpg
 from fastapi import FastAPI
 
+from ossie_studio.connections import api_connections as apis
 from ossie_studio.connections.service import db_create_connection
 from ossie_studio.connections.space_connections import (
     db_create_space_secret,
@@ -28,7 +32,8 @@ from ossie_studio.crypto import SecretValue
 from ossie_studio.databases.registry import get_engine
 from ossie_studio.databases.service import db_create_db_connection
 from ossie_studio.forges.base import ForgeIdentity
-from ossie_studio.models import Connection, DbConnection
+from ossie_studio.imports.api_target import check_base_url
+from ossie_studio.models import ApiConnection, Connection, DbConnection
 from tests.fake_forge import GOOD_TOKEN
 
 
@@ -164,4 +169,46 @@ async def add_space_database(
             server_version="",
             slug=slug,
             space_id=_space(space_id),
+        )
+
+
+async def add_api_connection(
+    app: FastAPI,
+    space_id: uuid.UUID | str,
+    *,
+    base_url: str,
+    slug: str = "api-pays",
+    label: str = "API Pays",
+    mode: str = "bearer",
+    value: str = "",
+    auth: dict[str, Any] | None = None,
+) -> ApiConnection:
+    """Une connexion d'API de l'espace `space_id`, valide, sans appel à l'API : `value` est
+    la valeur rangée du secret (`identifiant:secret` en Basic et OAuth2), absente en mode
+    `none` ; `auth`, les réglages non secrets du mode (nom de la clé, adresse du jeton…)."""
+    settings = apis.check_auth(mode, auth)
+    category = apis.secret_category(mode)
+    async with app.state.pool.acquire() as conn, conn.transaction():
+        secret_slug = (
+            await db_create_space_secret(
+                conn,
+                _space(space_id),
+                category=category,
+                label=label,
+                value_encrypted=app.state.crypto.encrypt(SecretValue(value)),
+            )
+            if category is not None
+            else None
+        )
+        return await apis.db_create_api_connection(
+            conn,
+            _space(space_id),
+            label=label,
+            slug=slug,
+            base_url=check_base_url(base_url),
+            auth_mode=mode,
+            auth=apis.auth_stored(settings),
+            secret_slug=secret_slug,
+            status=apis.VALID,
+            error_code=None,
         )

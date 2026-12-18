@@ -1,15 +1,18 @@
 // La requête d'un import « GraphQL » (ticket 28032759, epic « Imports par API ») et son
-// équivalent curl. Reprend le format « API REST » (`restRequest.ts`) : l'adresse se
+// équivalent curl. Reprend le format « API REST » (`restRequest.ts`) : le chemin se
 // vérifie de même, et le curl est celui du `POST` que fait le serveur, corps
 // `{"query": …, "variables": …}`, secret écrit `***`. La syntaxe GraphQL et la
 // conformité au contrat se vérifient sur le serveur (`checkGraphql`), qui reste juge.
+// Depuis le ticket 06e4a2f2, la requête porte le **chemin** du point d'accès sous
+// l'adresse de base de la connexion d'API de l'espace (vide : l'adresse de base même).
 
 import type { ReferentielImportDetail } from '../apiClient'
-import { authDraftOf } from './apiAuth'
 import type { AuthDraft } from './apiAuth'
 import { paginationDraftOf } from './apiPagination'
 import type { PaginationDraft } from './apiPagination'
-import { REST_DEFAULT_TIMEOUT_MS, isHttpUrl, restCurl } from './restRequest'
+import { checkPath, splitLegacyUrl } from './apiTarget'
+import type { PathProblem } from './apiTarget'
+import { REST_DEFAULT_TIMEOUT_MS, restCurl } from './restRequest'
 import type { RestAuth, RestPair, RestRequest } from './restRequest'
 
 /** Ce que l'écran tient en attente jusqu'à « Enregistrer ». */
@@ -17,25 +20,25 @@ export interface GraphqlDraft {
   contract: string
   /** Le champ racine de `Query` choisi dans le contrat. */
   operation: string
-  /** L'adresse du point d'accès (un contrat GraphQL ne la porte pas). */
-  url: string
+  /** La connexion d'API de l'espace (son slug, ticket 06e4a2f2). */
+  connection: string
+  /** Le chemin du point d'accès sous l'adresse de base de la connexion (un contrat
+   * GraphQL ne le porte pas) ; vide : l'adresse de base même. */
+  path: string
   query: string
   /** Les variables telles que tapées (JSON, peut être mal formé). */
   variables: string
-  secret: string
   /** Ce que l'écran ne montre pas, gardé tel quel : en-têtes et options enregistrés. */
   extra: Record<string, unknown>
   /** Le réglage de pagination (ticket 1d19915c) ; absent : « Aucune ». */
   pagination?: PaginationDraft
-  /** Les réglages non secrets de l'authentification (ticket 9f2bbf44) ; absents : aucun. */
-  auth?: AuthDraft
 }
 
-export type GraphqlField = 'url' | 'query' | 'variables'
+export type GraphqlField = 'path' | 'query' | 'variables'
 
 export interface GraphqlProblem {
   field: GraphqlField
-  code: 'required' | 'url' | 'json_syntax' | 'not_object'
+  code: 'required' | 'json_syntax' | 'not_object' | PathProblem
   detail?: string
 }
 
@@ -47,36 +50,40 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** La requête enregistrée, telle que la zone « GraphQL » l'affiche. */
-export function graphqlDraftOf(detail: ReferentielImportDetail): GraphqlDraft {
+/** La requête enregistrée, telle que la zone « GraphQL » l'affiche (`savedOnly` : sans
+ * la conversion proposée pour l'ancien format). Ancien format (adresse complète) : le
+ * chemin de l'adresse est proposé, à enregistrer avec une connexion ; rien n'est converti
+ * sans ce geste. */
+export function graphqlDraftOf(detail: ReferentielImportDetail, savedOnly = false): GraphqlDraft {
   const request = detail.request ?? {}
   const extra: Record<string, unknown> = {}
   if (request.headers !== undefined) extra.headers = request.headers
   if (request.options !== undefined) extra.options = request.options
+  const legacy = !savedOnly && typeof request.url === 'string' ? splitLegacyUrl(request.url) : null
   return {
     contract: detail.contract ?? '',
     operation: detail.operation ?? '',
-    url: typeof request.url === 'string' ? request.url : '',
+    connection: detail.connection ?? '',
+    path: legacy ? legacy.path : typeof request.path === 'string' ? request.path : '',
     query: typeof request.query === 'string' ? request.query : '',
     variables: JSON.stringify(isObject(request.variables) ? request.variables : {}, null, 2),
-    secret: detail.secret ?? '',
     extra,
     pagination: paginationDraftOf(detail.pagination),
-    auth: authDraftOf(detail.auth),
   }
 }
 
-/** L'adresse, la requête ou les variables ont-elles changé depuis l'enregistrement ? */
+/** Le chemin, la requête ou les variables ont-ils changé depuis l'enregistrement ? */
 export function graphqlTextChanged(draft: GraphqlDraft, saved: GraphqlDraft): boolean {
-  return draft.url !== saved.url || draft.query !== saved.query || draft.variables !== saved.variables
+  return draft.path !== saved.path || draft.query !== saved.query || draft.variables !== saved.variables
 }
 
-/** Vérifie ce qui se vérifie dans le navigateur : adresse http(s), requête non vide,
- * variables en objet JSON. La requête prête à envoyer au serveur, ou les problèmes. */
+/** Vérifie ce qui se vérifie dans le navigateur : chemin sous l'adresse de base, requête
+ * non vide, variables en objet JSON. La requête prête à envoyer au serveur, ou les
+ * problèmes. */
 export function parseGraphqlDraft(draft: GraphqlDraft): GraphqlParse {
   const problems: GraphqlProblem[] = []
-  if (!draft.url.trim()) problems.push({ field: 'url', code: 'required' })
-  else if (!isHttpUrl(draft.url.trim())) problems.push({ field: 'url', code: 'url' })
+  const pathProblem = checkPath(draft.path.trim())
+  if (pathProblem !== null) problems.push({ field: 'path', code: pathProblem })
   if (!draft.query.trim()) problems.push({ field: 'query', code: 'required' })
   let variables: unknown = {}
   if (draft.variables.trim()) {
@@ -89,7 +96,7 @@ export function parseGraphqlDraft(draft: GraphqlDraft): GraphqlParse {
     }
   }
   if (problems.length > 0) return { ok: false, problems }
-  return { ok: true, request: { ...draft.extra, url: draft.url.trim(), query: draft.query, variables } }
+  return { ok: true, request: { ...draft.extra, path: draft.path.trim(), query: draft.query, variables } }
 }
 
 function pairs(value: unknown): RestPair[] {
@@ -107,7 +114,7 @@ export function graphqlHttp(request: Record<string, unknown>): RestRequest {
   const timeout = typeof options.timeout_ms === 'number' ? options.timeout_ms : REST_DEFAULT_TIMEOUT_MS
   return {
     method: 'POST',
-    url: String(request.url ?? ''),
+    path: String(request.path ?? ''),
     query: [],
     headers,
     body: { query: request.query, variables: request.variables ?? {} },
@@ -115,8 +122,9 @@ export function graphqlHttp(request: Record<string, unknown>): RestRequest {
   }
 }
 
-/** L'équivalent curl de la requête GraphQL, le secret écrit `***` (`settings` : les réglages
- * non secrets de l'authentification, ticket 9f2bbf44). */
-export function graphqlCurl(request: Record<string, unknown>, auth: RestAuth, settings?: AuthDraft): string {
-  return restCurl(graphqlHttp(request), auth, settings)
+/** L'équivalent curl de la requête GraphQL sous l'adresse de base `base` de la connexion,
+ * le secret écrit `***` (`settings` : les réglages non secrets de l'authentification de la
+ * connexion, ticket 9f2bbf44). */
+export function graphqlCurl(request: Record<string, unknown>, base: string, auth: RestAuth, settings?: AuthDraft): string {
+  return restCurl(graphqlHttp(request), base, auth, settings)
 }

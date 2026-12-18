@@ -1065,6 +1065,12 @@ export const fr = {
     validation_import_encoding_unknown: 'import {{import}} : encodage inconnu ({{detail}})',
     validation_import_deletion_unknown: 'import {{import}} : stratégie de suppression inconnue ({{detail}})',
     validation_import_template_missing: 'import {{import}} : template JSLT absent (fichier .jslt)',
+    validation_import_api_legacy_format:
+      'import {{import}} : ancien format ({{detail}} dans la déclaration), à enregistrer avec une connexion d’API de l’espace',
+    validation_import_api_connection_required: 'import {{import}} : aucune connexion d’API',
+    validation_import_api_connection_invalid: 'import {{import}} : connexion d’API mal nommée ({{detail}})',
+    validation_import_api_path_outside: 'import {{import}} : le chemin sort de l’adresse de base de la connexion',
+    validation_import_api_path_invalid: 'import {{import}} : chemin de la requête refusé',
     validation_template_syntax: 'import {{import}} : template JSLT mal écrit, ligne {{line}} ({{detail}})',
     validation_template_unknown_function: 'import {{import}} : fonction JSLT inconnue, ligne {{line}} ({{detail}})',
     validation_template_unsupported: 'import {{import}} : construction JSLT non prise en charge ({{detail}})',
@@ -2648,6 +2654,29 @@ export const fr = {
     spaceConnectionsNoDatabase: 'Aucune base dans cet espace.',
     spaceConnectionsAddForge: 'Ajouter une forge {{forge}}',
     spaceConnectionsAddDatabase: 'Ajouter une base {{engine}}',
+    spaceConnectionsApis: 'API',
+    spaceConnectionsNoApi: 'Aucune connexion d’API dans cet espace.',
+    spaceConnectionsAddApi: 'Ajouter une connexion d’API',
+    spaceApiNew: 'Nouvelle connexion d’API',
+    spaceApiBaseUrl: 'Adresse de base',
+    spaceApiBaseUrlHint:
+      'http ou https, sans paramètres. Les imports y ajoutent un chemin ; le secret ne part qu’à cette adresse (et, en OAuth2, à l’adresse du jeton).',
+    spaceApiAuthMode: 'Authentification',
+    spaceApiMode_none: 'Aucune',
+    spaceApiMode_bearer: 'Jeton (Bearer)',
+    spaceApiMode_basic: 'Identifiant et mot de passe (Basic)',
+    spaceApiMode_apikey: 'Clé d’API',
+    spaceApiMode_oauth2: 'Client OAuth2 (client credentials)',
+    spaceApiIdentifier: 'Identifiant',
+    spaceApiClientId: 'Identifiant du client',
+    spaceApiSecret_bearer: 'Jeton',
+    spaceApiSecret_basic: 'Mot de passe',
+    spaceApiSecret_apikey: 'Clé d’API',
+    spaceApiSecret_oauth2: 'Secret du client',
+    spaceApiIdentifierKeep:
+      'L’identifiant se saisit avec le secret : laissez les deux vides pour garder ceux en place.',
+    spaceApiUsedByImports_one: 'Citée par {{count}} import publié',
+    spaceApiUsedByImports_other: 'Citée par {{count}} imports publiés',
     spaceConnectionEdit: 'Modifier',
     spaceConnectionTestNamed: 'Tester la connexion {{label}}',
     spaceConnectionDeleteNamed: 'Supprimer la connexion {{label}}',
@@ -2959,6 +2988,15 @@ export const fr = {
       engine_invalid: 'Ce moteur de base n’existe pas.',
       secret_required: 'Le secret est obligatoire.',
       secret_required_new_address: 'L’adresse change : saisissez de nouveau le secret.',
+      api_base_url_invalid: 'Adresse de base refusée : http ou https, sans identifiant, paramètres ni fragment.',
+      api_auth_mode_invalid: 'Mode d’authentification inconnu.',
+      api_key_name_required: 'Le nom de la clé d’API est obligatoire.',
+      api_key_name_invalid: 'Nom de la clé d’API refusé.',
+      api_token_url_required: 'L’adresse du jeton est obligatoire pour un client OAuth2.',
+      api_token_url_invalid: 'Adresse du jeton refusée : http ou https.',
+      api_auth_settings_invalid: 'Réglage d’authentification refusé.',
+      api_identifier_required: 'L’identifiant est obligatoire avec ce mode.',
+      api_identifier_invalid: 'L’identifiant ne peut pas contenir « : ».',
       sf_user_mode_not_in_space:
         'La connexion utilisateur Salesforce porte l’accès d’une personne : elle reste une connexion personnelle, pas une connexion d’espace.',
       key_file_required: 'Choisissez un fichier de clé privée ou saisissez un mot de passe.',
@@ -6271,31 +6309,31 @@ export const fr = {
     refImportFormatRest: 'API REST',
     refImportSub_rest: 'API REST',
     refImportRestTitle: 'Appel de l’API REST',
-    refImportRestSecret: 'Secret',
-    refImportRestSecretNone: '— Sans secret —',
-    refImportRestSecretHint:
-      'Jeton (Bearer), identifiant et mot de passe (Basic), clé d’API ou client OAuth2. Seule sa référence est enregistrée ; l’appel part du serveur.',
-    refImportRestSecretGone: '{{secret}} (indisponible)',
-    refImportRestSecretMissing:
-      'Le secret « {{secret}} » n’existe plus ou ne vous est pas accessible : ni l’essai ni l’import ne partent. Choisissez un autre secret, ou demandez à l’administrateur de le partager.',
-    refImportRestSecretUnshared:
-      'Le partage du secret « {{secret}} » n’a jamais été réglé : ni l’essai ni l’import ne partent pour vous. Demandez à l’administrateur des secrets de régler son partage (page Secrets), ou choisissez un autre secret.',
-    refImportRestSecretKind: 'Type de secret',
-    refImportRestSecretKind_api_token: 'Jeton d’API (Bearer)',
-    refImportRestSecretKind_api_basic: 'Identifiant et mot de passe (Basic)',
-    refImportRestSecretUser: 'Identifiant',
-    refImportRestSecretPassword: 'Mot de passe',
-    refImportRestSecretToken: 'Jeton',
-    refImportRestSecretKind_api_key: 'Clé d’API (en-tête ou paramètre)',
-    refImportRestSecretKind_api_oauth2_client: 'Client OAuth2 (client credentials)',
-    refImportRestSecretKey: 'Clé d’API',
-    refImportRestSecretClientId: 'Identifiant du client',
-    refImportRestSecretClientSecret: 'Secret du client',
+    refImportApiConnection: 'Connexion d’API',
+    refImportApiConnectionNone: '— Choisir une connexion —',
+    refImportApiConnectionGone: '{{connection}} (absente de l’espace)',
+    refImportApiConnectionBase: 'Adresse de base : {{url}}',
+    refImportApiConnectionHint:
+      'Une connexion d’API de cet espace : son adresse de base, son authentification et son secret. L’appel part toujours du serveur.',
+    refImportApiConnectionHintFixed:
+      'La connexion enregistrée sert à l’appel. Seuls ceux qui déclarent des sources dans l’espace ou l’administrent en choisissent une autre.',
+    refImportApiConnectionEmpty:
+      'Cet espace n’a pas encore de connexion d’API : un administrateur de l’espace en crée une (page de l’espace, Connexions de l’espace).',
+    refImportApiConnectionMissing:
+      'La connexion « {{connection}} » n’est pas une connexion d’API de cet espace : ni l’essai ni l’import ne partent. Choisissez une connexion de l’espace.',
+    refImportApiLegacy:
+      'Cet import est à l’ancien format ({{keys}} dans la déclaration) : il est refusé tant qu’il n’est pas enregistré avec une connexion d’API de l’espace. Le chemin de l’ancienne adresse est proposé ci-dessous ; choisissez la connexion, vérifiez le chemin, puis enregistrez.',
+    refImportApiPrefillOutside:
+      'L’adresse du contrat ({{url}}) n’est pas sous l’adresse de base de la connexion ({{base}}) : vérifiez le chemin de la requête.',
+    refImportApiCurlNoConnection: 'Choisissez une connexion d’API pour voir l’équivalent curl.',
+    refImportApiConnectionBlocked: 'Aucune connexion d’API choisie (onglet de l’appel) : ni essai ni import.',
+    refImportApiConnectionMissingBlocked:
+      'La connexion de l’import n’est pas une connexion d’API de cet espace (onglet de l’appel) : ni essai ni import.',
     // Réglages non secrets de l’authentification (ticket 9f2bbf44)
     refImportApiAuthKeyTitle: 'Clé d’API : où l’envoyer',
     refImportApiAuthOauthTitle: 'Client OAuth2 : obtention du jeton',
     refImportApiAuthHint:
-      'Ces réglages sont écrits dans la déclaration de l’import ; la clé, l’identifiant et le secret du client restent dans le magasin de secrets.',
+      'Ces réglages appartiennent à la connexion ; la clé, l’identifiant et le secret du client se saisissent avec elle et ne se relisent jamais.',
     refImportApiAuthHeaderName: 'Nom de l’en-tête',
     refImportApiAuthParamName: 'Nom du paramètre',
     refImportApiAuthNameHint: 'Par exemple X-API-Key (en-tête) ou api_key (paramètre).',
@@ -6313,15 +6351,14 @@ export const fr = {
     refImportApiAuthClientAuth_basic: 'En-tête Authorization (Basic)',
     refImportApiAuthClientAuth_body: 'Dans le corps de la demande',
     refImportApiAuthOauthNote: 'Le jeton Bearer est obtenu par le serveur auprès de {{url}} (client credentials).',
-    refImportApiAuthProblem_required: '{{field}} : obligatoire pour ce secret.',
+    refImportApiAuthProblem_required: '{{field}} : obligatoire pour ce mode.',
     refImportApiAuthProblem_invalid: '{{field}} : valeur refusée.',
-    refImportApiAuthBlocked: 'Les réglages du secret sont à corriger (onglet de l’appel) : ni essai ni import.',
     refImportRestOperation: 'Opération du contrat',
     refImportRestOperationNone: '— Choisir une opération —',
     refImportRestOperationHint: 'Choisir une opération préremplit la requête avec les paramètres d’exemple du contrat.',
     refImportRestRequest: 'Requête JSON',
     refImportRestRequestHint:
-      'Clés : method, url (http ou https), query et headers en paires [nom, valeur], body, options.timeout_ms (120000 au plus). Pas d’en-tête Authorization : l’authentification vient du secret.',
+      'Clés : method, path (chemin sous l’adresse de base de la connexion, commençant par /), query et headers en paires [nom, valeur], body, options.timeout_ms (120000 au plus). Pas d’adresse complète ni d’en-tête Authorization : l’adresse et l’authentification viennent de la connexion.',
     refImportRestJsonSyntax: 'JSON mal formé : {{detail}}',
     refImportRestNotObject: 'La requête doit être un objet JSON.',
     refImportRestCurl: 'Équivalent curl',
@@ -6342,10 +6379,12 @@ export const fr = {
     refImportGraphqlField: 'Champ de Query',
     refImportGraphqlFieldNone: '— Choisir un champ —',
     refImportGraphqlFieldHint:
-      'Choisir un champ racine de Query préremplit la requête et ses variables (valeurs d’exemple) ; l’adresse reste.',
-    refImportGraphqlUrl: 'Adresse du point d’accès',
-    refImportGraphqlUrlHint: 'http ou https. Un contrat GraphQL ne porte pas l’adresse de l’API ; l’appel part du serveur.',
-    refImportGraphqlUrlInvalid: 'L’adresse doit commencer par http:// ou https://.',
+      'Choisir un champ racine de Query préremplit la requête et ses variables (valeurs d’exemple) ; le chemin reste.',
+    refImportGraphqlPath: 'Chemin du point d’accès',
+    refImportGraphqlPathHint:
+      'Sous l’adresse de base de la connexion, commençant par / ; vide : l’adresse de base même. Un contrat GraphQL ne porte pas l’adresse de l’API.',
+    refImportGraphqlPathHintBase: 'Sous {{url}}, commençant par / ; vide : cette adresse même.',
+    refImportGraphqlCurlNone: 'Corrigez le chemin, la requête ou les variables pour voir l’équivalent curl.',
     refImportGraphqlQuery: 'Requête GraphQL',
     refImportGraphqlQueryHint:
       'Une seule opération, de type query (un import ne fait que lire). Elle est vérifiée par rapport au contrat avant tout appel.',
@@ -9144,17 +9183,14 @@ export const fr = {
       import_contract_format_unknown: 'Format inconnu « {{detail}} » (OpenAPI ou GraphQL).',
       import_rest_request_invalid: 'Requête JSON invalide : le champ « {{field}} » ne convient pas.',
       import_rest_request_missing: 'Aucune requête : choisissez une opération ou écrivez la requête JSON.',
-      import_rest_authorization_header: 'L’en-tête « {{field}} » est refusé : l’authentification vient du secret choisi.',
+      import_rest_authorization_header:
+        'L’en-tête « {{field}} » est refusé : l’authentification vient de la connexion d’API.',
       import_rest_format_required: 'Cet import n’est pas au format « API REST ».',
       import_rest_contract_not_openapi: 'Le contrat « {{key}} » n’est pas un contrat OpenAPI.',
-      import_rest_secret_missing:
-        'Le secret « {{secret}} » n’existe plus ou ne vous est pas accessible : aucun appel n’est parti, rien n’est importé.',
-      import_rest_secret_unshared:
-        'Le partage du secret « {{secret}} » n’a jamais été réglé : il ne sert plus aux imports des personnes qui n’administrent pas les secrets. Demandez à l’administrateur des secrets de régler son partage (page Secrets) ; aucun appel n’est parti, rien n’est importé.',
       import_api_call_write_required:
         'Tester une requête modifiée demande le droit de modifier cet import : enregistrez-la, ou demandez ce droit. La requête enregistrée, elle, se teste avec le droit de lecture.',
       import_rest_secret_unsupported:
-        'Le secret « {{secret}} » (catégorie {{category}}) ne peut pas authentifier un appel d’API : choisissez un jeton d’API (Bearer), un identifiant et mot de passe (Basic), une clé d’API ou un client OAuth2.',
+        'Le secret de la connexion d’API (catégorie {{category}}) ne peut pas authentifier un appel : un administrateur de l’espace la corrige ; aucun appel n’est parti.',
       import_rest_status:
         'L’API a répondu {{http_status}} {{reason}} ({{duration_ms}} ms) : rien n’est importé. Début de la réponse : {{excerpt}}',
       import_rest_not_json:
@@ -9189,6 +9225,27 @@ export const fr = {
         'La requête ne déclare pas la variable « ${{variable}} » qui reçoit le curseur : aucun appel n’est parti.',
       import_api_next_foreign:
         'La page suivante (après la page {{page}}) mène ailleurs ({{scheme}}, hôte {{host}}, port {{port}}) : refusée, le secret n’y part pas ; rien n’est importé.',
+      import_api_legacy_format:
+        'L’import « {{slug}} » est à l’ancien format ({{keys}} dans la déclaration) : il est refusé, rien n’est converti sans vous. Choisissez une connexion d’API de l’espace dans l’onglet de l’appel et enregistrez la requête.',
+      import_api_connection_required:
+        'Aucune connexion d’API choisie : choisissez une connexion de l’espace ; aucun appel n’est parti.',
+      import_api_connection_invalid: '« {{connection}} » n’est pas un slug de connexion.',
+      import_api_connection_not_in_space:
+        'La connexion « {{connection}} » n’est pas une connexion d’API de cet espace : aucun appel n’est parti. Un import ne cite qu’une connexion de son espace.',
+      import_api_connection_secret_missing:
+        'Le secret de la connexion d’API « {{connection}} » est introuvable : un administrateur de l’espace le saisit de nouveau ; aucun appel n’est parti.',
+      import_api_connection_choice_forbidden:
+        'Choisir la connexion d’un import demande de déclarer des sources dans l’espace, ou de l’administrer.',
+      import_api_path_outside:
+        'Le chemin sort de l’adresse de base de la connexion (autre hôte, adresse complète ou « .. ») : refusé, aucun appel n’est parti.',
+      import_api_path_invalid:
+        'Chemin refusé : il commence par /, sans paramètres (?), fragment (#) ni caractère de contrôle ; les paramètres vont dans query.',
+      api_connection_not_found: 'Connexion d’API introuvable.',
+      api_connection_auth_refused:
+        'L’API refuse l’authentification (statut {{http_status}}) : rien n’est enregistré. Vérifiez le secret et le mode.',
+      api_connection_secret_missing: 'Le secret de cette connexion est introuvable : saisissez-le de nouveau.',
+      connection_used_by_imports:
+        'Suppression refusée : {{count}} import(s) publié(s) citent cette connexion et ne s’exécuteraient plus. Changez d’abord leur connexion, ou supprimez-les. {{imports}}',
       import_api_pagination_loop:
         'Le curseur « {{value}} » revient deux fois de suite (page {{page}}) : la pagination tourne en rond, rien n’est importé.',
       import_api_too_many_pages:
@@ -9198,7 +9255,7 @@ export const fr = {
       import_api_page_failed: 'Page {{page}} : $t(errors.{{page_error}})',
       import_api_auth_invalid: 'Réglage d’authentification invalide : le champ « {{field}} » ne convient pas.',
       import_api_auth_incomplete:
-        'Le secret « {{secret}} » (catégorie {{category}}) demande le réglage « {{field}} » dans la déclaration : aucun appel n’est parti, rien n’est importé.',
+        'La connexion d’API « {{connection}} » (catégorie {{category}}) n’a pas le réglage « {{field}} » : un administrateur de l’espace la corrige ; aucun appel n’est parti, rien n’est importé.',
       import_api_oauth2_token_http_error:
         'Le point d’accès du jeton OAuth2 ({{host}}) a refusé le client (statut {{http_status}}, erreur « {{error}} ») : aucun appel à l’API n’est parti, rien n’est importé.',
       import_api_oauth2_token_invalid_response:
