@@ -4178,6 +4178,7 @@ export const fr = {
     cartoFilterArchimate: 'Type ArchiMate',
     cartoFilterAll: 'Tous',
     cartoLayerRelations: 'Relations',
+    cartoRelationTypes: 'Types de relation',
     cartoPropertiesCount_one: '{{count}} propriété',
     cartoPropertiesCount_other: '{{count}} propriétés',
     cartoObjectsCount_one: '{{count}} objet',

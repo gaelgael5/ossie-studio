@@ -150,7 +150,10 @@ export function ObjectsTab({
   const origin = params.get('origine') ?? ''
   // Tag gouverné (ticket 77a27410) : seuls les objets qui le portent ; vide : tous.
   const tagFilter = params.get('tag') ?? ''
-  const setFilter = (key: 'q' | 'type' | 'origine' | 'tag', value: string) => {
+  // Types de relation cochés sous « Relations » (Gael, 18/12/2026 : « actuellement on
+  // affiche toutes les relations ») : leurs slugs séparés par des virgules ; absent : tous.
+  const relationFilter = params.get('relations')
+  const setFilter = (key: 'q' | 'type' | 'origine' | 'tag' | 'relations', value: string) => {
     const next = new URLSearchParams(params)
     if (value) next.set(key, value)
     else next.delete(key)
@@ -253,7 +256,33 @@ export function ObjectsTab({
     enabled: delayedSearch.length > 0,
   })
   const inContent = new Set(delayedSearch === search.trim() ? (content.data?.refs ?? []) : [])
-  const pool = type === RELATIONS_FILTER ? relations : type ? elements.filter((o) => o.type === type) : elements
+  // Les types de relation de l'espace qui ont des relations, et leur nombre.
+  const relationCounts = new Map<string, number>()
+  for (const o of relations) relationCounts.set(o.type, (relationCounts.get(o.type) ?? 0) + 1)
+  const relationChoices = types
+    .filter((ty) => relationCounts.has(ty.slug))
+    .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
+  // Un type de relation sans fichier de type (illisible) reste choisi : il n'a pas de case.
+  const checkedRelations =
+    relationFilter === null ? null : new Set(relationFilter.split(',').filter(Boolean))
+  const relationShown = (slug: string) =>
+    checkedRelations === null || checkedRelations.has(slug) || !relationChoices.some((ty) => ty.slug === slug)
+  const toggleRelation = (slug: string) => {
+    const next = new Set(checkedRelations ?? relationChoices.map((ty) => ty.slug))
+    if (next.has(slug)) next.delete(slug)
+    else next.add(slug)
+    const all = relationChoices.every((ty) => next.has(ty.slug))
+    // Tout coché : le paramètre part, la liste suit les types ajoutés ensuite. Rien de
+    // coché s'écrit « , » : un paramètre vide voudrait dire « tous ».
+    setFilter('relations', all ? '' : [...next].join(',') || ',')
+    setShown(PAGE)
+  }
+  const pool =
+    type === RELATIONS_FILTER
+      ? relations.filter((o) => relationShown(o.type))
+      : type
+        ? elements.filter((o) => o.type === type)
+        : elements
   const imported = (o: CartoObjectSummary) => (o.imported_by ?? []).length > 0
   const searched = pool.filter(
     (o) =>
@@ -412,6 +441,17 @@ export function ObjectsTab({
             onClick={() => choose(RELATIONS_FILTER)}
           />
         </div>
+        {type === RELATIONS_FILTER && relationChoices.length > 1 ? (
+          <fieldset className="carto-relation-types">
+            <legend>{t('cartoRelationTypes')}</legend>
+            {relationChoices.map((ty) => (
+              <label key={ty.slug} className="carto-relation-type">
+                <input type="checkbox" checked={relationShown(ty.slug)} onChange={() => toggleRelation(ty.slug)} />
+                {ty.title} <span className="carto-pill-count">{relationCounts.get(ty.slug) ?? 0}</span>
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
         {allChoices ? <FilterChips conditions={filters} all={allChoices} onRemove={(i) => setFilters(filters.filter((_, j) => j !== i))} /> : null}
       </div>
       {objects.length > 0 && visible.length === 0 ? (

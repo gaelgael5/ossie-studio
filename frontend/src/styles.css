@@ -4020,6 +4020,29 @@ td.cell-error {
   align-items: center;
   gap: 6px;
 }
+.carto-relation-types {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  border: 0;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.carto-relation-types legend {
+  float: left;
+  margin-right: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.carto-relation-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
 .carto-filter-label {
   font-family: var(--mono);
   font-size: 0.72rem;
