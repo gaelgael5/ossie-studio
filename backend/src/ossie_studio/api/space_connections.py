@@ -78,7 +78,7 @@ from ossie_studio.connections.usage import (
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError, DbIdentity
 from ossie_studio.databases.keys import keyfile_secret_value
-from ossie_studio.databases.registry import get_engine, is_known_engine, secret_target
+from ossie_studio.databases.registry import get_engine, is_known_engine, secret_destination
 from ossie_studio.databases.salesforce import ENGINE as SALESFORCE
 from ossie_studio.databases.salesforce import MODE_USER
 from ossie_studio.databases.saved import check_saved_db_connection
@@ -100,8 +100,8 @@ from ossie_studio.imports.rest_request import RestRequestError
 from ossie_studio.models import ApiConnection, Connection, DbConnection, User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.secretstore.categories import SECRET_CATEGORY_INPUTS
+from ossie_studio.secretstore.destinations import http_destination
 from ossie_studio.secretstore.service import resolve_secret_value
-from ossie_studio.secretstore.targets import http_target
 from ossie_studio.slugs import is_valid_slug
 from ossie_studio.spaces.forms import is_repo_under_connection, normalize_repo_url
 from ossie_studio.spaces.service import db_get_space, db_spaces_using_connection, visible_among
@@ -389,7 +389,7 @@ async def update_space_forge(
     # Le jeton n'est exigé que si l'adresse change d'hôte (plus bas).
     fields = validate_connection(body.label, current.forge, body.url, None)
     url = body.url.strip().rstrip("/")
-    host_changed = http_target(url) != http_target(current.url)
+    host_changed = http_destination(url) != http_destination(current.url)
     if not fields and not new_secret and host_changed:
         fields.append("secret_required_new_address")
     if (feed or body.remove_feed_secret) and feed_category is None:
@@ -643,20 +643,12 @@ async def update_space_database(
         raise ApiError("invalid_request", status_code=400, fields=["label_required"])
     params = _engine_params(current.engine, body.params)
     new_secret = _entered_secret(current.engine, body)
-    moved = secret_target(current.engine, params) != secret_target(current.engine, current.params)
+    moved = secret_destination(current.engine, params) != secret_destination(
+        current.engine, current.params
+    )
     if moved and not new_secret:
         raise ApiError("invalid_request", status_code=400, fields=["secret_required_new_address"])
-    secret = (
-        new_secret
-        or (
-            await resolve_secret_value(
-                conn,
-                crypto,
-                current.secret_slug,
-                target=secret_target(current.engine, current.params),
-            )
-        ).reveal()
-    )
+    secret = new_secret or (await resolve_secret_value(conn, crypto, current.secret_slug)).reveal()
     identity = await _verify_database(current.engine, params, secret)
     params.update(identity.details)
     spec = get_engine(current.engine).form_spec()
@@ -941,8 +933,9 @@ async def update_space_api(
         # Le secret en place ne part que là où il a été confié, et dans sa forme : une autre
         # adresse de base, une autre adresse du jeton ou un autre mode exigent de le saisir.
         before = apis.settings_of(current)
-        moved = http_target(base) != http_target(current.base_url) or (
-            mode == OAUTH2 and http_target(settings.token_url) != http_target(before.token_url)
+        moved = http_destination(base) != http_destination(current.base_url) or (
+            mode == OAUTH2
+            and http_destination(settings.token_url) != http_destination(before.token_url)
         )
         if mode != current.auth_mode or not current.secret_slug:
             fields.append("secret_required")

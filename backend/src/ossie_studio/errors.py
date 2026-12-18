@@ -21,9 +21,6 @@ ERROR_CODES: tuple[str, ...] = (
     "secret_category_unknown",
     "secret_value_required",
     "secret_in_use",
-    # Faille H4 (migration 0140) : un secret partagé ne part que vers ses cibles autorisées.
-    "secret_target_not_allowed",
-    "secret_target_invalid",
     "mail_disabled",
     "mail_template_missing",
     "mail_listmonk_refused",

@@ -11,8 +11,9 @@ import { ErrorList } from '../components/ErrorList'
 // Mon accès à un MCP du catalogue (ticket e1c4c9ae) : son état, et de quoi le brancher —
 // « Se connecter » (OAuth : je m'identifie chez l'éditeur du MCP, le serveur garde la
 // connexion obtenue comme un de mes secrets), saisir un jeton (il devient un de mes
-// secrets), ou choisir un secret que je peux utiliser (le mien, ou un jeton partagé par
-// l'administrateur). Aucun jeton n'est jamais réaffiché : le serveur ne le rend pas.
+// secrets), ou choisir un secret que je peux utiliser (le mien ou, pour l'administrateur
+// de l'instance, un jeton de l'application ; aucun secret ne se partage, ticket b8e6820c).
+// Aucun jeton n'est jamais réaffiché : le serveur ne le rend pas.
 //
 // Le même bloc sert dans ma page de personnalisation et dans le back-office, où
 // l'administrateur branche son propre accès pour lire la liste des outils. Il n'est pas
@@ -102,7 +103,7 @@ export function McpAccess({
               ? 'companionMcpAccessOAuth'
               : access.secret.mine
                 ? 'companionMcpAccessMine'
-                : 'companionMcpAccessShared',
+                : 'companionMcpAccessApp',
             { label: access.secret.label },
           )}
         </p>
@@ -186,7 +187,7 @@ export function McpAccess({
                   <option value="">{t('companionMcpSecretNone')}</option>
                   {others.map((s) => (
                     <option key={s.slug} value={s.slug}>
-                      {t(s.mine ? 'companionMcpSecretMine' : 'companionMcpSecretShared', { label: s.label })}
+                      {t(s.mine ? 'companionMcpSecretMine' : 'companionMcpSecretApp', { label: s.label })}
                     </option>
                   ))}
                 </select>

@@ -84,9 +84,8 @@ async def _person(app: FastAPI, email: str, profile_id: uuid.UUID | None) -> uui
     return user_id
 
 
-async def _shared_oidc_secret(admin: AsyncClient) -> str:
-    """Un secret OIDC de l'administrateur, partagé pour que d'autres puissent le choisir,
-    vers le seul fournisseur de test (sa cible, faille H4)."""
+async def _oidc_secret(admin: AsyncClient) -> str:
+    """Un secret OIDC de l'administrateur : un secret de l'application."""
     created = await admin.post(
         "/api/secrets",
         json={
@@ -97,10 +96,6 @@ async def _shared_oidc_secret(admin: AsyncClient) -> str:
         },
     )
     assert created.status_code == 201, created.text
-    shared = await admin.put("/api/secrets/oidc-commun/shared", json={"shared": True})
-    assert shared.status_code == 200, shared.text
-    targets = await admin.put("/api/secrets/oidc-commun/targets", json={"targets": [ISSUER]})
-    assert targets.status_code == 200, targets.text
     return "oidc-commun"
 
 
@@ -115,7 +110,7 @@ def _connector_body(secret_slug: str) -> dict[str, str]:
 
 
 async def _admin_connector(admin: AsyncClient) -> uuid.UUID:
-    secret = await _shared_oidc_secret(admin)
+    secret = await _oidc_secret(admin)
     created = await admin.post("/api/oidc/connectors", json=_connector_body(secret))
     assert created.status_code == 201, created.text
     return uuid.UUID(created.json()["id"])
@@ -147,13 +142,13 @@ async def test_oidc_write_ne_declare_pas_un_fournisseur_pour_prendre_le_compte_a
     app: FastAPI, client: AsyncClient
 ) -> None:
     """Mallory gère les connecteurs (`oidc:write`) sans être administratrice. Elle déclare
-    un connecteur vers SON fournisseur, avec le secret partagé de l'administrateur : la
+    un connecteur vers SON fournisseur, avec le secret de l'administrateur : la
     déclaration est refusée, rien n'est écrit, et son fournisseur ne reçoit jamais le secret
     (avant la correction : connecteur créé, puis session ouverte sur le compte admin)."""
     idp = RecordingIdP()
     wire_fake_idp(app, idp.app())
     await bootstrap_admin(client)
-    secret = await _shared_oidc_secret(client)
+    secret = await _oidc_secret(client)
     await client.post("/api/logout")
 
     await _person(app, "mallory@example.com", await _profile(app, _MANAGER))

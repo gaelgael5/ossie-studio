@@ -6,7 +6,7 @@ compatibles ») utiliseront pour parler à un modèle : un protocole (`anthropic
 personnelles permises, les modèles autorisés pour la clé commune, et deux réglages
 pour une passerelle (l'en-tête d'identité, le lien vers sa console).
 
-La clé commune est un secret **sans propriétaire et non partagé**, de la catégorie
+La clé commune est un secret **de l'application** (sans propriétaire), de la catégorie
 `KEY_CATEGORY` : le serveur le crée avec la connexion, en remplace la valeur quand
 l'administrateur en saisit une autre, et le supprime avec la connexion. Aucune personne
 ne le choisit ; aucune route ne rend sa valeur. Ce module ne lit jamais la valeur : il ne
@@ -37,7 +37,6 @@ from ossie_studio.secretstore.service import (
     db_update_secret_label,
     resolve_secret_value,
 )
-from ossie_studio.secretstore.targets import SecretTargetRefusedError, http_target
 
 log = structlog.get_logger(__name__)
 
@@ -526,16 +525,7 @@ async def resolve_connection_key(
         return ConnectionKey(personal, personal=True)
     if connection.secret_slug is None:
         return None
-    try:
-        common = await resolve_secret_value(
-            conn, crypto, connection.secret_slug, target=http_target(connection.base_url)
-        )
-    except SecretTargetRefusedError as exc:
-        # La clé commune n'est pas partagée ; si l'admin l'a partagée, elle ne part que
-        # vers ses cibles (faille H4) : hors cible, la connexion n'a pas de clé.
-        log.warning("companion_connection_key_target_refused", secret=exc.slug, target=exc.target)
-        return None
-    return ConnectionKey(common)
+    return ConnectionKey(await resolve_secret_value(conn, crypto, connection.secret_slug))
 
 
 async def resolve_usable_connections(

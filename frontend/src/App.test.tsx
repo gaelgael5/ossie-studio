@@ -1281,9 +1281,9 @@ test('« Mes secrets » : dans le menu de l’utilisateur, ouvert sans aucune ca
     },
     '/api/me/secrets': {
       body: {
-        secrets: [{ slug: 'jeton-ana', label: 'Mon jeton', category: 'api_token', updated_at: '', shared: false }],
-        categories: { api_token: 'Jeton d’API (Bearer)' },
-        category_inputs: { api_token: 'masked' },
+        secrets: [{ slug: 'jeton-ana', label: 'Mon jeton', category: 'mcp_token', updated_at: '' }],
+        categories: { mcp_token: 'Jeton d’un serveur MCP (Bearer)' },
+        category_inputs: { mcp_token: 'masked' },
       },
     },
   })

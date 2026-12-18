@@ -169,10 +169,9 @@ async def test_enregistrer_sa_cle_la_range_sans_jamais_la_rendre(
     assert line["has_key"] is True
     assert line["state"] == "active"
     assert line["saved_at"]
-    # Un secret de la personne, non partagé, chiffré, de sa catégorie.
+    # Un secret de la personne, chiffré, de sa catégorie.
     [secret] = await _personal_secrets(app)
     assert secret["owner_id"] == alice_id
-    assert secret["shared"] is not True
     assert secret["label"] == "Clé personnelle — Mammouth"
     assert CLE_ALICE.encode() not in bytes(secret["value_encrypted"])
     assert app.state.crypto.decrypt(bytes(secret["value_encrypted"])).reveal() == CLE_ALICE

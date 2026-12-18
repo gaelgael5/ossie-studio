@@ -38,7 +38,7 @@ async def test_resolve_rend_la_valeur_sous_type_opaque(app: FastAPI) -> None:
     await _create_secret_via_db(app)
     pool = app.state.pool
     async with pool.acquire() as conn:
-        value = await resolve_secret_value(conn, app.state.crypto, "github-ci", target=None)
+        value = await resolve_secret_value(conn, app.state.crypto, "github-ci")
     assert str(value) == "******"
     assert value.reveal() == VALEUR
 
@@ -47,7 +47,7 @@ async def test_resolve_slug_inconnu_erreur_explicite(app: FastAPI) -> None:
     pool = app.state.pool
     async with pool.acquire() as conn:
         with pytest.raises(SecretNotFoundError, match="inconnu-slug"):
-            await resolve_secret_value(conn, app.state.crypto, "inconnu-slug", target=None)
+            await resolve_secret_value(conn, app.state.crypto, "inconnu-slug")
 
 
 async def test_base_copiee_autre_clef_erreur_claire_sans_plantage(
@@ -64,7 +64,7 @@ async def test_base_copiee_autre_clef_erreur_claire_sans_plantage(
         pool = second_app.state.pool
         async with pool.acquire() as conn:
             with pytest.raises(DecryptionFailedError, match="clef maître"):
-                await resolve_secret_value(conn, second_app.state.crypto, "github-ci", target=None)
+                await resolve_secret_value(conn, second_app.state.crypto, "github-ci")
         transport = ASGITransport(app=second_app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             await bootstrap_admin(client)
@@ -86,7 +86,7 @@ async def test_erreur_de_dechiffrement_aucune_valeur_dans_les_logs(
             "UPDATE secrets SET value_encrypted = $1 WHERE slug = $2", bytes(tampered), "github-ci"
         )
         with pytest.raises(DecryptionFailedError):
-            await resolve_secret_value(conn, app.state.crypto, "github-ci", target=None)
+            await resolve_secret_value(conn, app.state.crypto, "github-ci")
     captured = capfd.readouterr()
     logs = captured.out + captured.err
     assert "secret_decrypt_failed" in logs

@@ -93,15 +93,9 @@ class Secret:
     created_at: datetime
     updated_at: datetime
     # Ticket 8b109524. `owner_id` : la personne à qui appartient le secret ; None : secret
-    # sans propriétaire, réservé à l'administrateur. `shared` : partagé avec tout le monde
-    # (True), réservé à l'administrateur (False), ou jamais réglé (None : secret d'avant
-    # le ticket ; voir `secretstore/access.py`).
+    # sans propriétaire, celui de l'application, réservé à l'administrateur de l'instance
+    # (voir `secretstore/access.py`). Aucun secret ne se partage (ticket b8e6820c).
     owner_id: uuid.UUID | None = None
-    shared: bool | None = False
-    # Migration 0140 : les seules cibles vers lesquelles le secret, partagé, peut partir
-    # (`secretstore/targets.py`). Jamais posées (NULL, avant le calcul du démarrage) :
-    # aucune.
-    allowed_targets: tuple[str, ...] = ()
     # Secret d'une connexion d'espace (ticket bafcd5de) : l'espace de sa connexion. Il
     # n'est qu'à elle : jamais choisi, absent du coffre, supprimé avec elle.
     space_id: uuid.UUID | None = None
@@ -117,8 +111,6 @@ class Secret:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             owner_id=row["owner_id"],
-            shared=row["shared"],
-            allowed_targets=tuple(row["allowed_targets"] or ()),
             space_id=row.get("space_id"),
         )
 

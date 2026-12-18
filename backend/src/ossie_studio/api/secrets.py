@@ -1,18 +1,17 @@
 """Les secrets : ceux de l'administrateur, et ceux de chacun (ticket 8b109524).
 
-- `/api/secrets` : les secrets **sans propriétaire**, gérés par l'administrateur des
-  secrets (`secrets:read` / `secrets:write`), qui peut partager un secret avec tout le
-  monde (`PUT …/{slug}/shared`). Seul l'administrateur de l'instance dit où un secret
-  partagé peut partir (`PUT …/{slug}/targets`, failles H4 et H11). Le secret d'une
-  personne y répond comme un slug inconnu.
+- `/api/secrets` : les secrets **de l'application** (sans propriétaire), gérés par
+  l'administrateur des secrets (`secrets:read` / `secrets:write`). Aucun secret ne se
+  partage (ticket b8e6820c). Le secret d'une personne, ou d'une connexion d'espace, y
+  répond comme un slug inconnu.
 - `/api/me/secrets` : « Mes secrets », pour toute personne connectée, sans capacité. Elle
   crée, voit, modifie et supprime **ses** secrets ; celui d'un autre, ou de
   l'administrateur, y répond comme un slug inconnu.
 - `/api/me/secrets/choices` : ce qu'un écran propose au choix — les secrets de la
-  personne, les secrets partagés et, pour l'administrateur, les secrets sans propriétaire
+  personne et, pour l'administrateur de l'instance, les secrets de l'application
   (`secretstore/access.py`).
 
-La valeur d'un secret n'est jamais renvoyée, partagé ou non. Chaque changement est une
+La valeur d'un secret n'est jamais renvoyée. Chaque changement est une
 ligne du journal d'audit, sans la valeur.
 """
 
@@ -25,22 +24,16 @@ from typing import Annotated, Literal
 import asyncpg
 import structlog
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
-from ossie_studio.api.common import AdminUser, CurrentUser, SecretsRead, SecretsWrite
+from ossie_studio.api.common import CurrentUser, SecretsRead, SecretsWrite
 from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.deps import ConnDep, get_crypto
 from ossie_studio.errors import ApiError
-from ossie_studio.imports.rest import SECRET_AUTH
-from ossie_studio.imports.secret_citations import db_imports_citing
 from ossie_studio.models import Secret, User
 from ossie_studio.profiles.service import load_capabilities
-from ossie_studio.secretstore.access import (
-    db_list_selectable_secrets,
-    is_sharing_unsettled,
-    secret_actor,
-)
+from ossie_studio.secretstore.access import db_list_selectable_secrets, secret_actor
 from ossie_studio.secretstore.categories import (
     PERSONAL_CATEGORIES,
     SECRET_CATEGORIES,
@@ -58,18 +51,13 @@ from ossie_studio.secretstore.service import (
     db_get_owned_secret,
     db_list_secrets,
     db_replace_secret_value,
-    db_set_secret_shared,
-    db_set_secret_targets,
     db_update_secret_label,
 )
-from ossie_studio.secretstore.targets import MAX_TARGETS, normalized_targets
-from ossie_studio.secretstore.usage_targets import db_usage_targets
 from ossie_studio.secretstore.usages import (
     db_count_secret_usages,
     db_list_secret_usages,
     db_reset_status_for_secret,
 )
-from ossie_studio.spaces.service import list_visible_spaces
 
 log = structlog.get_logger(__name__)
 
@@ -158,19 +146,6 @@ class SecretLabelBody(BaseModel):
     label: str = ""
 
 
-class SecretSharedBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    shared: bool
-
-
-class SecretTargetsBody(BaseModel):
-    """Les cibles autorisées d'un secret partagé, telles que l'administrateur les saisit :
-    adresses http(s) (réduites à leur origine) ou `hôte:port` d'une base."""
-
-    model_config = ConfigDict(extra="forbid")
-    targets: list[str] = Field(default_factory=list, max_length=MAX_TARGETS)
-
-
 def _payload(secret: Secret) -> dict[str, object]:
     # La valeur n'est jamais renvoyée, ni chiffrée ni claire.
     return {
@@ -178,16 +153,6 @@ def _payload(secret: Secret) -> dict[str, object]:
         "label": secret.label,
         "category": secret.category,
         "updated_at": secret.updated_at.isoformat(),
-        # Partagé avec tout le monde par l'administrateur (jamais le secret d'une personne).
-        "shared": secret.shared is True,
-        # Décision de Gael (ticket 1491e6ba) : un secret d'import dont le partage n'a jamais
-        # été réglé ne sert plus les imports des autres personnes ; la page Secrets le marque
-        # pour que l'administrateur règle son partage. Les autres catégories ne servent que
-        # des objets de l'application, que le partage ne concerne pas.
-        "sharing_unsettled": is_sharing_unsettled(secret) and secret.category in SECRET_AUTH,
-        # Faille H4 : partagé, le secret ne part que vers ces cibles (secret sans
-        # propriétaire seulement ; celui d'une personne n'en a pas).
-        "allowed_targets": list(secret.allowed_targets) if secret.owner_id is None else [],
     }
 
 
@@ -324,34 +289,12 @@ async def _delete(
 # --- L'administrateur : les secrets sans propriétaire ------------------------------------
 
 
-async def _with_citing_imports(
-    conn: asyncpg.Connection, user: User, rows: list[dict[str, object]]
-) -> None:
-    """Pour un secret au partage jamais réglé, les imports publiés qui le citent (ticket
-    666d7d9a, décision A de Gael du ticket 1491e6ba) : l'administrateur sait, avant tout
-    refus, quels imports attendent le réglage du partage. Lus dans l'index des documents
-    (`imports/secret_citations.py`). Seuls ceux des espaces qu'il voit sont nommés
-    (`cited_by` : espace, branche, cible, import) ; les autres sont seulement comptés
-    (`cited_elsewhere`)."""
-    unsettled = [str(row["slug"]) for row in rows if row["sharing_unsettled"]]
-    citing = await db_imports_citing(conn, unsettled)
-    if not citing:
-        return
-    visible = {space.id for space in await list_visible_spaces(conn, user)}
-    for row in rows:
-        found = citing.get(str(row["slug"]), [])
-        if found:
-            row["cited_by"] = [c.payload() for c in found if c.space_id in visible]
-            row["cited_elsewhere"] = sum(1 for c in found if c.space_id not in visible)
-
-
 @router.get("")
 async def list_secrets(conn: ConnDep, user: SecretsRead, category: str = "") -> dict[str, object]:
     # Filtre optionnel par catégorie ; catégorie inconnue → refus explicite.
     _require_known_category(category)
     secrets = await db_list_secrets(conn, None, category.strip())
     rows = [{**_payload(s), "used_by": await db_count_secret_usages(conn, s.slug)} for s in secrets]
-    await _with_citing_imports(conn, user, rows)
     return {
         "secrets": rows,
         "categories": SECRET_CATEGORIES,
@@ -378,64 +321,6 @@ async def update_label(
     conn: ConnDep, user: SecretsWrite, slug: str, body: SecretLabelBody
 ) -> dict[str, object]:
     return await _update_label(conn, user, slug, body, None)
-
-
-@router.put("/{slug}/shared")
-async def set_shared(
-    conn: ConnDep, user: SecretsWrite, slug: str, body: SecretSharedBody
-) -> dict[str, object]:
-    """Partage un secret sans propriétaire avec tout le monde, ou retire ce partage.
-    Partagé : toute personne connectée peut le choisir, sans jamais voir sa valeur.
-    Retiré : il redevient réservé à l'administrateur, et les usages faits au nom d'une
-    autre personne répondent par une erreur explicite à leur utilisation suivante.
-
-    Partagé, il ne part que vers ses cibles (faille H4). Pour que le partage ne coupe pas
-    ce qui marche, il garde les cibles des objets de l'application qui le désignent déjà
-    (`usage_targets.db_usage_targets`) ; celles des imports, cités dans des fichiers que
-    n'importe qui peut écrire, se posent à la main."""
-    current = await db_get_owned_secret(conn, slug, None)
-    if current is None:
-        raise ApiError("secret_not_found", status_code=404, slug=slug)
-    try:
-        detail = {"change": "shared" if body.shared else "unshared"}
-        async with audited(conn, user, UPDATED, "secret", slug, detail=detail) as entry:
-            secret = await db_set_secret_shared(conn, slug, body.shared)
-            entry.object_label = secret.label
-            if body.shared and current.shared is not True:
-                kept = list(secret.allowed_targets)
-                targets = kept + [t for t in await db_usage_targets(conn, slug) if t not in kept]
-                if targets != kept:
-                    secret = await db_set_secret_targets(conn, slug, targets)
-                    entry.detail["targets"] = targets
-    except SecretNotFoundError:
-        raise ApiError("secret_not_found", status_code=404, slug=slug) from None
-    log.info("secret_sharing_changed", slug=slug, shared=body.shared)
-    return _payload(secret)
-
-
-@router.put("/{slug}/targets")
-async def set_targets(
-    conn: ConnDep, user: AdminUser, slug: str, body: SecretTargetsBody
-) -> dict[str, object]:
-    """Pose les cibles autorisées d'un secret sans propriétaire (faille H4,
-    `secretstore/targets.py`) : partagé, il ne part que vers elles, au choix comme à chaque
-    envoi, pour tout le monde. Réservé à l'administrateur de l'instance (faille H11) : avec
-    `secrets:write`, un profil délégué ajoutait son hôte, puis y envoyait le secret.
-    La liste remplace la précédente ; vide, le secret partagé ne
-    part plus nulle part. Une saisie qui n'est ni une adresse http(s) ni `hôte:port` est
-    refusée en la nommant, rien n'est écrit."""
-    targets, refused = normalized_targets(body.targets)
-    if refused:
-        raise ApiError("secret_target_invalid", status_code=400, target=refused[0])
-    try:
-        detail = {"change": "targets", "targets": targets}
-        async with audited(conn, user, UPDATED, "secret", slug, detail=detail) as entry:
-            secret = await db_set_secret_targets(conn, slug, targets)
-            entry.object_label = secret.label
-    except SecretNotFoundError:
-        raise ApiError("secret_not_found", status_code=404, slug=slug) from None
-    log.info("secret_targets_changed", slug=slug, targets=targets)
-    return _payload(secret)
 
 
 @router.delete("/{slug}", status_code=204)
@@ -467,9 +352,9 @@ async def list_secret_choices(
     usage: Literal["person", "application"] = "person",
 ) -> dict[str, object]:
     """Les secrets qu'un écran propose au choix. `usage` : « person » pour un usage fait
-    au nom de la personne (les siens, les secrets partagés et, pour l'administrateur, les
-    secrets sans propriétaire) ; « application » pour un objet réglé en administration,
-    qui ne prend qu'un secret sans propriétaire (les mêmes, sans les siens)."""
+    au nom de la personne (les siens et, pour l'administrateur de l'instance, les secrets
+    de l'application) ; « application » pour un objet réglé en administration, qui ne
+    prend qu'un secret de l'application (les mêmes, sans les siens)."""
     _require_known_category(category)
     actor = await secret_actor(conn, user)
     secrets = await db_list_selectable_secrets(

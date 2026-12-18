@@ -36,10 +36,11 @@ def list_engine_specs() -> list[DbEngineFormSpec]:
     return [engine.form_spec() for engine in _ENGINES.values()]
 
 
-def secret_target(engine: str, params: Mapping[str, object]) -> str | None:
-    """Où une connexion de ce moteur, avec ces paramètres, envoie son secret (faille H4,
-    `secretstore/targets.py`) ; None pour un moteur inconnu : un secret partagé n'y part
-    pas."""
+def secret_destination(engine: str, params: Mapping[str, object]) -> str | None:
+    """Où une connexion de ce moteur, avec ces paramètres, envoie son secret
+    (`secretstore/destinations.py`) ; None pour un moteur inconnu."""
     if engine not in _ENGINES:
         return None
-    return _ENGINES[engine].secret_target({k: str(v) for k, v in params.items() if v is not None})
+    return _ENGINES[engine].secret_destination(
+        {k: str(v) for k, v in params.items() if v is not None}
+    )

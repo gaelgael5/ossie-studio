@@ -31,7 +31,6 @@ from ossie_studio.companions.settings import (
     QUEUE_MAX,
     TURN_IDLE_MINUTES,
     CompanionSettings,
-    app_secret_target,
     db_get_settings,
     db_list_accepted,
     db_save_settings,
@@ -140,16 +139,9 @@ async def save_settings(
         )
     # Le secret déjà enregistré reste accepté ; un autre doit pouvoir être choisi par
     # l'appelant (ticket 8b109524). Sinon il compte comme absent, comme un slug inconnu :
-    # il n'est pas enregistré. Partagé, il ne part que vers ses cibles (faille H4) : refus
-    # nommé si la destination du compagnon n'en est pas une.
+    # il n'est pas enregistré.
     saved = current.secret_slug
-    if (
-        slug
-        and await db_application_secret(
-            conn, user, slug, saved=saved, target=app_secret_target(companion.id)
-        )
-        is None
-    ):
+    if slug and await db_application_secret(conn, user, slug, saved=saved) is None:
         slug = None
     settings = CompanionSettings(companion.id, body.client_id.strip(), slug, idle, queue_max)
     accepted = companion.id in await db_list_accepted(conn)

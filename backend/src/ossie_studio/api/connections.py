@@ -46,7 +46,6 @@ from ossie_studio.secretstore.access import (
     secret_actor,
 )
 from ossie_studio.secretstore.service import db_get_secret, resolve_secret_value
-from ossie_studio.secretstore.targets import http_target
 from ossie_studio.secretstore.usages import db_count_secret_usages
 from ossie_studio.slugs import is_valid_slug
 from ossie_studio.spaces.service import db_spaces_using_connection
@@ -256,17 +255,12 @@ async def create_connection(
 
     # Le jeton est un secret de la catégorie de la forge, désigné par son slug, et que
     # l'appelant a le droit de choisir (ticket 8b109524) : sinon, comme un slug inconnu.
-    # Une connexion étant à la personne (08/12/2026), son propre secret est accepté. Un
-    # secret partagé ne part que vers ses cibles (faille H4) : vers une autre forge, refus
-    # nommé avant tout appel.
+    # Une connexion étant à la personne (08/12/2026), son propre secret est accepté.
     url = body.url.strip().rstrip("/")
-    target = http_target(url)
-    secret = await ownership.db_connection_secret(
-        conn, user, body.secret_slug.strip(), target=target
-    )
+    secret = await ownership.db_connection_secret(conn, user, body.secret_slug.strip())
     if secret is None or secret.category != body.forge:
         raise ApiError("connection_secret_invalid", status_code=400, slug=body.secret_slug.strip())
-    token = (await resolve_secret_value(conn, crypto, secret.slug, target=target)).reveal()
+    token = (await resolve_secret_value(conn, crypto, secret.slug)).reveal()
 
     strategy = get_strategy(body.forge)
     # Vérification AVANT enregistrement : rien n'est écrit si la forge refuse.
@@ -318,17 +312,12 @@ async def update_connection(
     # aussi pouvoir être choisi (ticket 381fa462) : la vérification ci-dessous lui
     # enverrait le jeton.
     same_url = url == current.url.rstrip("/")
-    target = http_target(url)
     secret = await ownership.db_connection_secret(
-        conn,
-        user,
-        body.secret_slug.strip(),
-        saved=current.secret_slug if same_url else None,
-        target=target,
+        conn, user, body.secret_slug.strip(), saved=current.secret_slug if same_url else None
     )
     if secret is None or secret.category != current.forge:
         raise ApiError("connection_secret_invalid", status_code=400, slug=body.secret_slug.strip())
-    token = (await resolve_secret_value(conn, crypto, secret.slug, target=target)).reveal()
+    token = (await resolve_secret_value(conn, crypto, secret.slug)).reveal()
 
     # Vérification AVANT d'écrire : une modification refusée par la forge laisse
     # la connexion telle qu'elle était (les espaces qui s'en servent continuent).

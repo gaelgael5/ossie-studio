@@ -167,14 +167,6 @@ def legacy_keys(decl: ImportDeclaration) -> list[str]:
     return keys
 
 
-def legacy_secret(decl: ImportDeclaration) -> str:
-    """Le slug du secret que cite une déclaration de l'ancien format ; vide sinon. Lu par
-    les citations de secrets de la page Secrets (`secret_citations`) et la reprise des
-    cibles (`secretstore/usage_targets`), que le ticket b8e6820c retire."""
-    value = decl.legacy.get("secret")
-    return value if isinstance(value, str) else ""
-
-
 @dataclass(frozen=True)
 class Import:
     declaration: ImportDeclaration

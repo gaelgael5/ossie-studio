@@ -3,15 +3,15 @@ l'administrateur où l'on veut.
 
 L'attaque : Mallory a un profil avec `secrets:read` (pour consulter la liste des secrets)
 et `connections:write`. Elle crée une connexion vers `https://attacker.example` et choisit
-le jeton **non partagé** de l'administrateur ; la vérification de la connexion lui envoie le
-jeton. Avec `secrets:write`, elle pouvait aussi ajouter son hôte aux cibles d'un secret
-partagé (faille H4), puis l'y envoyer.
+le jeton de l'administrateur ; la vérification de la connexion lui envoie le jeton. Avec
+`secrets:write`, elle pouvait aussi ajouter son hôte aux cibles d'un secret partagé
+(faille H4), puis l'y envoyer.
 
-La règle (décision de Gael du 17/12/2026, en attendant le partage par les connexions) :
-seul l'administrateur de l'instance (profil Administrateur, personnel ou d'équipe) choisit
-un secret sans propriétaire non partagé, et lui seul pose les cibles d'un secret.
-`secrets:read` sert à voir la liste ; `secrets:write` à créer, modifier, partager et
-supprimer les secrets sans propriétaire.
+La règle (décision de Gael du 17/12/2026, gardée par le ticket b8e6820c) : seul
+l'administrateur de l'instance (profil Administrateur, personnel ou d'équipe) choisit un
+secret de l'application. `secrets:read` sert à voir la liste ; `secrets:write` à créer,
+modifier et supprimer les secrets de l'application, jamais à les choisir. Le partage et
+les cibles n'existent plus.
 """
 
 from __future__ import annotations
@@ -106,7 +106,7 @@ async def _choices(http: AsyncClient, usage: str) -> list[str]:
 
 
 @pytest.mark.parametrize("caps", [READER, WRITER], ids=["secrets-read", "secrets-write"])
-async def test_un_delegue_des_secrets_n_envoie_pas_le_secret_non_partage_chez_lui(
+async def test_un_delegue_des_secrets_n_envoie_pas_le_secret_de_l_administrateur_chez_lui(
     admin: AsyncClient, join: Join, forges: list[str], caps: Sequence[str]
 ) -> None:
     """Avant la correction : connexion créée (201) et jeton envoyé à l'attaquant."""
@@ -132,23 +132,21 @@ async def test_l_administrateur_de_l_instance_choisit_toujours_son_secret(
     assert forges and set(forges) == {"forge.example.com"}
 
 
-async def test_seul_l_administrateur_de_l_instance_pose_les_cibles(
-    admin: AsyncClient, join: Join
+async def test_un_delegue_des_secrets_gere_le_coffre_sans_rien_choisir(
+    admin: AsyncClient, join: Join, forges: list[str]
 ) -> None:
-    """Avant la correction : `secrets:write` ajoutait son hôte aux cibles (200)."""
+    """Avant la correction : `secrets:write` ajoutait son hôte aux cibles (200). Les
+    routes du partage et des cibles n'existent plus ; le délégué garde la gestion du
+    coffre, et ne choisit pas même le secret qu'il vient de créer."""
     await _admin_secret(admin)
-    shared = await admin.put("/api/secrets/forge-admin/shared", json={"shared": True})
-    assert shared.status_code == 200, shared.text
     chef = await join("chef@example.org", WRITER)
 
-    refused = await chef.put(
-        "/api/secrets/forge-admin/targets", json={"targets": [FORGE, ATTAQUANT]}
-    )
-
-    assert refused.status_code == 403
-    listed = (await admin.get("/api/secrets")).json()["secrets"]
-    assert [s["allowed_targets"] for s in listed] == [[]]
-    # Le délégué garde la gestion du coffre : il voit la liste, crée et partage.
+    for path, body in (
+        ("/api/secrets/forge-admin/targets", {"targets": [FORGE, ATTAQUANT]}),
+        ("/api/secrets/forge-admin/shared", {"shared": True}),
+    ):
+        assert (await chef.put(path, json=body)).status_code in (404, 405)
+    # Le délégué voit la liste, crée, modifie et supprime.
     assert [s["slug"] for s in (await chef.get("/api/secrets")).json()["secrets"]] == [
         "forge-admin"
     ]
@@ -157,4 +155,11 @@ async def test_seul_l_administrateur_de_l_instance_pose_les_cibles(
         json={"slug": "autre", "label": "Autre", "category": "github", "value": JETON},
     )
     assert created.status_code == 201, created.text
-    assert (await chef.put("/api/secrets/autre/shared", json={"shared": True})).status_code == 200
+    replaced = await chef.put("/api/secrets/autre/value", json={"value": "autre-valeur"})
+    assert replaced.status_code == 200, replaced.text
+    for slug in ("autre", "forge-admin"):
+        refused = await _connect(chef, ATTAQUANT, slug)
+        assert (refused.status_code, refused.json()["error"]) == (400, "connection_secret_invalid")
+    assert await _choices(chef, "application") == []
+    assert forges == []
+    assert (await chef.delete("/api/secrets/autre")).status_code == 204

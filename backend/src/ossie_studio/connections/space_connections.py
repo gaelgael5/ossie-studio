@@ -166,8 +166,8 @@ async def db_create_space_secret(
     connexion."""
     slug = f"espace-{uuid.uuid4().hex[:24]}"
     await conn.execute(
-        "INSERT INTO secrets (slug, label, category, value_encrypted, shared, space_id) "
-        "VALUES ($1, $2, $3, $4, false, $5)",
+        "INSERT INTO secrets (slug, label, category, value_encrypted, space_id) "
+        "VALUES ($1, $2, $3, $4, $5)",
         slug,
         label,
         category,

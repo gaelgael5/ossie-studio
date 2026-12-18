@@ -3,8 +3,8 @@
 Propriétaire (ticket 8b109524) : un secret appartient à une personne (`owner_id`) ou à
 personne (`owner_id` nul : secret de l'administrateur). Le slug reste **unique dans toute
 la table** : les objets qui désignent un secret le font par son slug seul. Les écritures
-(`db_replace_secret_value`, `db_update_secret_label`, `db_delete_secret`,
-`db_set_secret_shared`) prennent le propriétaire attendu : le secret d'un autre répond
+(`db_replace_secret_value`, `db_update_secret_label`, `db_delete_secret`) prennent le
+propriétaire attendu : le secret d'un autre répond
 comme un slug inconnu, sans rien révéler. Qui peut choisir ou utiliser un secret :
 `secretstore/access.py`.
 
@@ -23,7 +23,6 @@ import structlog
 
 from ossie_studio.crypto import CryptoService, DecryptionFailedError, SecretValue
 from ossie_studio.models import Secret
-from ossie_studio.secretstore.targets import require_target
 
 log = structlog.get_logger(__name__)
 
@@ -84,7 +83,7 @@ async def db_create_secret(
     value_encrypted: bytes,
     owner_id: uuid.UUID | None = None,
 ) -> Secret:
-    """Insère le secret (`owner_id` nul : secret de l'administrateur, non partagé) ;
+    """Insère le secret (`owner_id` nul : secret de l'application) ;
     l'unicité du slug, dans toute la table, est tranchée par la base."""
     try:
         row = await conn.fetchrow(
@@ -134,35 +133,6 @@ async def db_update_secret_label(
     return Secret.from_row(row)
 
 
-async def db_set_secret_shared(conn: asyncpg.Connection, slug: str, shared: bool) -> Secret:
-    """Partage, ou retire le partage, d'un secret **sans propriétaire** (le secret d'une
-    personne ne se partage pas : il répond comme un slug inconnu)."""
-    row = await conn.fetchrow(
-        "UPDATE secrets SET shared = $2, updated_at = now() "
-        "WHERE slug = $1 AND owner_id IS NULL AND space_id IS NULL RETURNING *",
-        slug,
-        shared,
-    )
-    if row is None:
-        raise SecretNotFoundError(slug)
-    return Secret.from_row(row)
-
-
-async def db_set_secret_targets(conn: asyncpg.Connection, slug: str, targets: list[str]) -> Secret:
-    """Pose les cibles autorisées d'un secret **sans propriétaire** (faille H4,
-    `secretstore/targets.py`) ; le secret d'une personne répond comme un slug inconnu.
-    `targets` : déjà sous leur forme comparable (`targets.normalized_targets`)."""
-    row = await conn.fetchrow(
-        "UPDATE secrets SET allowed_targets = $2::text[], updated_at = now() "
-        "WHERE slug = $1 AND owner_id IS NULL AND space_id IS NULL RETURNING *",
-        slug,
-        targets,
-    )
-    if row is None:
-        raise SecretNotFoundError(slug)
-    return Secret.from_row(row)
-
-
 async def db_delete_secret(
     conn: asyncpg.Connection, slug: str, owner_id: uuid.UUID | None = None
 ) -> bool:
@@ -177,9 +147,9 @@ async def db_delete_secret(
 
 
 async def resolve_secret_value(
-    conn: asyncpg.Connection, crypto: CryptoService, slug: str, *, target: str | None
+    conn: asyncpg.Connection, crypto: CryptoService, slug: str
 ) -> SecretValue:
-    """Rend la valeur d'un secret, sous le type opaque, pour l'envoyer vers `target`.
+    """Rend la valeur d'un secret, sous le type opaque.
 
     Slug inconnu → erreur explicite, jamais une valeur vide. Le déchiffrement
     qui échoue est journalisé sans la moindre donnée chiffrée ni claire.
@@ -188,15 +158,11 @@ async def resolve_secret_value(
     (connexions, connecteurs OIDC, serveur de mail…), qui servent tout le monde et
     tournent sans personne au nom de qui agir. Un usage fait au nom d'une personne
     passe par `access.resolve_secret_value_for` (ticket 8b109524).
-
-    `target` : où part la valeur (`secretstore/targets.py`), exigé de chaque appelant ;
-    un secret partagé hors de ses cibles est refusé (`SecretTargetRefusedError`) avant
-    d'être déchiffré, même si l'objet a été réglé quand la cible était permise.
     """
     secret = await db_get_secret(conn, slug)
     if secret is None:
         raise SecretNotFoundError(slug)
-    return decrypt_secret_to(crypto, secret, target)
+    return decrypt_secret(crypto, secret)
 
 
 def decrypt_secret(crypto: CryptoService, secret: Secret) -> SecretValue:
@@ -206,10 +172,3 @@ def decrypt_secret(crypto: CryptoService, secret: Secret) -> SecretValue:
     except DecryptionFailedError:
         log.warning("secret_decrypt_failed", slug=secret.slug)
         raise
-
-
-def decrypt_secret_to(crypto: CryptoService, secret: Secret, target: str | None) -> SecretValue:
-    """La valeur d'un secret déjà lu, pour l'envoyer vers `target` : un secret partagé
-    hors de ses cibles est refusé avant tout déchiffrement (`targets.require_target`)."""
-    require_target(secret, target)
-    return decrypt_secret(crypto, secret)

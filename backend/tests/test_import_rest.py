@@ -65,7 +65,6 @@ from ossie_studio.problems import Problem
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.repo import imports_dir, model_path, values_path
 from ossie_studio.referentiels.values import dump_values
-from ossie_studio.secretstore.usage_targets import db_settle_secret_targets
 from tests.conftest import create_plain_user, login
 from tests.space_connection_helpers import add_api_connection, insert_space
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space, run_passes
@@ -1257,15 +1256,12 @@ async def test_connexion_citee_par_un_import_publie_ne_se_supprime_pas(
 
 async def _legacy_published(app: FastAPI, space: ApiSpace, api: FakeApi) -> str:
     """Un import de l'ancien format publié hors d'Ossie : il cite le secret « jeton-pays »
-    (secret de l'instance, partage jamais réglé) et l'adresse complète de l'API. Rend son
-    texte."""
+    (un secret de l'application) et l'adresse complète de l'API. Rend son texte."""
     secret = await space.client.post(
         "/api/secrets",
         json={"slug": "jeton-pays", "label": "Jeton", "category": "api_token", "value": TOKEN},
     )
     assert secret.status_code == 201, secret.text
-    async with app.state.pool.acquire() as conn:
-        await conn.execute("UPDATE secrets SET shared = NULL WHERE slug = 'jeton-pays'")
     text = LEGACY.replace("https://api.example.org", api.url).replace(
         "auth:\n  name: X-Cle\n  location: header\n", ""
     )
@@ -1316,75 +1312,6 @@ async def test_ancien_format_refuse_a_la_lecture_et_converti_par_un_geste_explic
     declaration = await _draft(app, "referentiels/pays/imports/api.yaml")
     assert "secret" not in declaration and "url" not in declaration
     assert (await space.client.post(_ref(space, "/api/rest/tester"))).status_code == 200
-
-
-async def test_ancien_format_la_page_secrets_nomme_encore_les_imports_publies(
-    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
-) -> None:
-    """Ticket 666d7d9a, jusqu'au retrait du partage des secrets (ticket b8e6820c) : pour un
-    secret « Partage à régler », la page Secrets nomme les imports publiés de l'ancien
-    format qui le citent (espace, branche, cible, import), lus dans l'index des
-    documents. Une personne qui ne voit pas l'espace n'en a que le nombre ; aucune valeur
-    n'est montrée."""
-    await _legacy_published(app, space, fake_api)
-    ana = await person("ana@example.org")
-    await _index_published(app, space)
-    async with app.state.pool.acquire() as conn:
-        names = await conn.fetchrow(
-            "SELECT s.name AS space, b.label AS branch FROM git_spaces s "
-            "JOIN space_branches b ON b.space_id = s.id WHERE b.id = $1",
-            uuid.UUID(space.branch_id),
-        )
-
-    async def row(http: AsyncClient) -> dict[str, Any]:
-        listed = await http.get("/api/secrets")
-        assert listed.status_code == 200, listed.text
-        assert TOKEN not in listed.text
-        found: dict[str, Any] = next(
-            s for s in listed.json()["secrets"] if s["slug"] == "jeton-pays"
-        )
-        return found
-
-    unsettled = await row(space.client)
-    assert unsettled["sharing_unsettled"] is True
-    assert unsettled["cited_by"] == [
-        {
-            "space": names["space"],
-            "branch": names["branch"],
-            "target": "referentiel",
-            "owner": "pays",
-            "import": "api",
-            "label": "Depuis l'API",
-        }
-    ]
-    assert unsettled["cited_elsewhere"] == 0
-    # Lectrice des secrets qui ne voit pas l'espace : le nombre, pas le nom.
-    await _caps(app, "ana@example.org", ["secrets:read"])
-    hidden = await row(ana)
-    assert (hidden["cited_by"], hidden["cited_elsewhere"]) == ([], 1)
-    changed = await space.client.put("/api/secrets/jeton-pays/shared", json={"shared": True})
-    assert changed.status_code == 200, changed.text
-    settled = await row(space.client)
-    assert settled["sharing_unsettled"] is False
-    assert "cited_by" not in settled
-
-
-async def test_ancien_format_reprise_des_cibles_du_secret_partage(
-    app: FastAPI, space: ApiSpace, fake_api: FakeApi
-) -> None:
-    """Faille H4, reprise au démarrage, jusqu'au ticket b8e6820c : un secret partagé cité par
-    un import publié de l'ancien format reçoit pour cible l'origine de l'API de la
-    déclaration. L'import, lui, reste refusé tant qu'il n'est pas converti."""
-    await _legacy_published(app, space, fake_api)
-    await _index_published(app, space)
-    async with app.state.pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE secrets SET shared = true, allowed_targets = NULL WHERE slug = 'jeton-pays'"
-        )
-        settled = await db_settle_secret_targets(conn, app.state.workdir_manager.root)
-    assert settled["jeton-pays"] == [fake_api.url]
-    done = await space.client.post(_ref(space, "/api/import"))
-    assert (done.status_code, done.json()["error"]) == (409, "import_api_legacy_format")
 
 
 # --- Droit d'écriture pour un appel modifié (décision de Gael, tickets 1491e6ba et 5172f09c) --

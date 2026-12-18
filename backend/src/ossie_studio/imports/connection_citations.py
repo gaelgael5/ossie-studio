@@ -22,9 +22,32 @@ import asyncpg
 
 from ossie_studio.imports.declaration import API_FORMATS, legacy_keys, parse_declaration
 from ossie_studio.imports.errors import ImportsError
-from ossie_studio.imports.secret_citations import declaration_place
+from ossie_studio.referentiels.repo import IMPORTS_DIR as REFERENTIEL_IMPORTS
+from ossie_studio.referentiels.repo import REFERENTIELS_DIR
+from ossie_studio.slugs import is_valid_slug
 
 FACT = "import_connection"
+REFERENTIEL = "referentiel"
+CARTOGRAPHIE = "cartographie"
+# Le dossier des imports des types de la cartographie (`cartographie.import_target`, qui
+# tire tout le service de la cartographie : pas importé par l'index).
+CARTO_IMPORTS = ("cartographie", "imports")
+
+
+def declaration_place(path: str) -> tuple[str, str, str] | None:
+    """(cible, propriétaire, slug) d'une déclaration d'import ; None pour un autre fichier
+    (dont `<slug>.provenance.yaml`, au slug invalide)."""
+    parts = path.split("/")
+    if len(parts) != 4 or not parts[3].endswith(".yaml"):
+        return None
+    slug = parts[3][: -len(".yaml")]
+    if parts[0] == REFERENTIELS_DIR and parts[2] == REFERENTIEL_IMPORTS:
+        place = (REFERENTIEL, parts[1], slug)
+    elif (parts[0], parts[1]) == CARTO_IMPORTS:
+        place = (CARTOGRAPHIE, parts[2], slug)
+    else:
+        return None
+    return place if is_valid_slug(place[1]) and is_valid_slug(slug) else None
 
 
 def file_facts(path: str, data: bytes) -> dict[str, Any] | None:

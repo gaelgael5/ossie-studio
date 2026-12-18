@@ -6691,36 +6691,13 @@ function documentationIdPath(id: string): string {
   return id.split('/').map(encodeURIComponent).join('/')
 }
 
-/** Un secret tel que l'API le rend : jamais sa valeur. `shared` : partagé avec tout le monde
- * par l'administrateur (ticket 8b109524). */
+/** Un secret tel que l'API le rend : jamais sa valeur. Celui d'une personne, ou celui de
+ * l'application (sans propriétaire) ; aucun ne se partage (ticket b8e6820c). */
 export type SecretRow = {
   slug: string
   label: string
   category: string
   updated_at: string
-  shared: boolean
-  /** Secret d'import dont le partage n'a jamais été réglé (décision de Gael, ticket
-   * 1491e6ba) : la page Secrets le marque pour que l'administrateur le règle. */
-  sharing_unsettled?: boolean
-  /** Pour un secret au partage jamais réglé (ticket 666d7d9a) : les imports publiés qui le
-   * citent, dans les espaces que la personne voit ; les autres sont seulement comptés. */
-  cited_by?: SecretCitingImport[]
-  cited_elsewhere?: number
-  /** Les cibles autorisées d'un secret sans propriétaire (faille H4) : partagé, il ne part
-   * que vers elles — une origine http(s) ou `hôte:port` d'une base. Vide pour un secret
-   * personnel. */
-  allowed_targets?: string[]
-}
-
-/** Un import publié qui cite un secret : où, sa cible (référentiel ou type de la
- * cartographie), ce qui le porte, son slug et son libellé (ticket 666d7d9a). */
-export type SecretCitingImport = {
-  space: string
-  branch: string
-  target: 'referentiel' | 'cartographie'
-  owner: string
-  import: string
-  label: string
 }
 
 type SecretCatalog = {
@@ -7172,19 +7149,6 @@ export const api = {
     apiFetch(`/api/secrets/${encodeURIComponent(slug)}/label`, {
       method: 'PUT',
       body: JSON.stringify({ label }),
-    }),
-  /** Partage un secret avec tout le monde, ou retire ce partage (ticket 8b109524). */
-  setSecretShared: (slug: string, shared: boolean) =>
-    apiFetch<SecretRow>(`/api/secrets/${encodeURIComponent(slug)}/shared`, {
-      method: 'PUT',
-      body: JSON.stringify({ shared }),
-    }),
-  /** Pose les cibles autorisées d'un secret sans propriétaire (faille H4) ; le serveur
-   * les normalise et rend le secret. */
-  setSecretTargets: (slug: string, targets: string[]) =>
-    apiFetch<SecretRow>(`/api/secrets/${encodeURIComponent(slug)}/targets`, {
-      method: 'PUT',
-      body: JSON.stringify({ targets }),
     }),
   deleteSecret: (slug: string) =>
     apiFetch(`/api/secrets/${encodeURIComponent(slug)}`, { method: 'DELETE' }),

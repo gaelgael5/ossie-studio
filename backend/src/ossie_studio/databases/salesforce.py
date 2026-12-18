@@ -46,7 +46,7 @@ from ossie_studio.databases.base import (
     DbTable,
 )
 from ossie_studio.parsers.salesforce_format import classify_family
-from ossie_studio.secretstore.targets import http_target
+from ossie_studio.secretstore.destinations import http_destination
 
 log = structlog.get_logger(__name__)
 
@@ -127,13 +127,13 @@ def normalize_domain(value: str) -> str:
     return f"https://{host}"
 
 
-def domain_target(domain: str) -> str | None:
+def domain_destination(domain: str) -> str | None:
     """Où part le secret client (et le jeton de rafraîchissement) d'une connexion à ce
-    domaine (faille H4, `secretstore/targets.py`) : l'origine de l'org. Un autre domaine
+    domaine (`secretstore/destinations.py`) : l'origine de l'org. Un autre domaine
     Salesforce est une autre org, peut-être celle d'un autre. None pour un domaine
-    invalide : un secret partagé n'y part pas."""
+    invalide."""
     try:
-        return http_target(normalize_domain(domain))
+        return http_destination(normalize_domain(domain))
     except DbEngineError:
         return None
 
@@ -523,8 +523,8 @@ class SalesforceEngine:
     qui n'a besoin que du secret client ; une connexion utilisateur porte un jeton
     de rafraîchissement et passe par `salesforce_service`."""
 
-    def secret_target(self, params: Mapping[str, object]) -> str | None:
-        return domain_target(str(params.get("domain") or ""))
+    def secret_destination(self, params: Mapping[str, object]) -> str | None:
+        return domain_destination(str(params.get("domain") or ""))
 
     async def verify(self, params: dict[str, str], secret_value: str) -> DbIdentity:
         access = SfAccess.from_params(params, client_secret=secret_value)

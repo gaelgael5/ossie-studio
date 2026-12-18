@@ -13,7 +13,7 @@ import asyncpg
 
 from ossie_studio.crypto import CryptoService
 from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError, DbIdentity, DbTable
-from ossie_studio.databases.registry import get_engine, secret_target
+from ossie_studio.databases.registry import get_engine
 from ossie_studio.databases.salesforce import ENGINE as SALESFORCE
 from ossie_studio.databases.salesforce_service import (
     db_record_identity,
@@ -39,13 +39,7 @@ async def verify_saved(
         found = await verify_connection(conn, crypto, c)
         await db_record_identity(conn, c, found)
         return found.as_db_identity()
-    # Les paramètres enregistrés peuvent avoir changé depuis le choix du secret : la
-    # cible est relue à chaque envoi (faille H4).
-    secret_value = (
-        await resolve_secret_value(
-            conn, crypto, c.secret_slug, target=secret_target(c.engine, c.params)
-        )
-    ).reveal()
+    secret_value = (await resolve_secret_value(conn, crypto, c.secret_slug)).reveal()
     return await get_engine(c.engine).verify(str_params(c.params), secret_value)
 
 
@@ -59,11 +53,7 @@ async def saved_structure(
     params = str_params(c.params)
     if database:
         params["database"] = database
-    secret_value = (
-        await resolve_secret_value(
-            conn, crypto, c.secret_slug, target=secret_target(c.engine, params)
-        )
-    ).reveal()
+    secret_value = (await resolve_secret_value(conn, crypto, c.secret_slug)).reveal()
     return await get_engine(c.engine).list_structure(params, secret_value)
 
 

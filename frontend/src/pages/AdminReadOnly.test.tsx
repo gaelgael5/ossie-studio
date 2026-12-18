@@ -35,7 +35,7 @@ const KEY = {
   revoked_at: null, revoked_by: null, last_used_at: null,
 }
 const SECRET = {
-  slug: 'jeton-boutique', label: 'Jeton boutique', category: 'api_token', shared: false, used_by: 1,
+  slug: 'jeton-boutique', label: 'Jeton boutique', category: 'api_token', used_by: 1,
 }
 const AGENT_PROFILE = {
   id: 'ap1', name: 'Lecteur', slug: 'lecteur', description: '', primitives: [], all_read: true, effective: [],

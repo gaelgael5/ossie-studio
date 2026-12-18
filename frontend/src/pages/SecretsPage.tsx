@@ -5,15 +5,16 @@ import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
 import type { SecretRow as SecretData } from '../apiClient'
 import { errorMessages } from '../errors'
-import { useGlobalCan, useSession } from '../hooks'
+import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 
-// Deux écrans, les mêmes gestes (ticket 8b109524) : les secrets sans propriétaire, que
-// l'administrateur gère et peut partager avec tout le monde (`admin`), et « Mes secrets »,
-// ceux de la personne connectée (`mine`). Seule l'adresse de l'API change.
+// Deux écrans, les mêmes gestes (ticket 8b109524) : les secrets de l'application, que
+// l'administrateur des secrets gère (`admin`), et « Mes secrets », ceux de la personne
+// connectée (`mine`). Seule l'adresse de l'API change. Aucun secret ne se partage (ticket
+// b8e6820c).
 type Scope = 'admin' | 'mine'
 
 /** `used_by` : le nombre d'objets de l'application qui désignent le secret (administrateur). */
@@ -54,86 +55,6 @@ function pairLabels(t: TFunction, category: string) {
   }
 }
 
-/** Les cibles autorisées d'un secret sans propriétaire (faille H4) : partagé, il ne part
- * que vers elles, pour tout le monde (l'administrateur compris). Une par ligne ; le
- * serveur les normalise, et la liste rendue remplace la saisie (clé du composant). */
-function SecretTargets({
-  secret,
-  canWrite,
-  invalidate,
-  onError,
-}: {
-  secret: SecretItem
-  canWrite: boolean
-  invalidate: () => void
-  onError: (err: unknown) => void
-}) {
-  const { t } = useTranslation()
-  const saved = secret.allowed_targets ?? []
-  const [text, setText] = useState(saved.join('\n'))
-  const save = useMutation({
-    mutationFn: () =>
-      api.setSecretTargets(
-        secret.slug,
-        text
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean),
-      ),
-    onSuccess: invalidate,
-    onError,
-  })
-  const id = `targets-${secret.slug}`
-  return (
-    <div className="field">
-      <label className="field-label" htmlFor={id}>
-        {t('secretTargetsLabel')}
-        {secret.shared && saved.length === 0 ? (
-          <>
-            {' '}
-            <span className="badge badge-warn" title={t('secretTargetsNoneHint')}>
-              {t('secretTargetsNone')}
-            </span>
-          </>
-        ) : null}
-      </label>
-      {canWrite ? (
-        <>
-          <textarea
-            id={id}
-            className="textarea"
-            rows={Math.max(2, saved.length)}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <span className="field-hint">{t('secretTargetsHint')}</span>
-          <div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={save.isPending || text === saved.join('\n')}
-              onClick={() => save.mutate()}
-            >
-              {t('secretTargetsSave')}
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <ul id={id}>
-            {saved.map((target) => (
-              <li key={target}>
-                <code>{target}</code>
-              </li>
-            ))}
-          </ul>
-          <span className="field-hint">{t('secretTargetsAdminOnly')}</span>
-        </>
-      )}
-    </div>
-  )
-}
-
 function SecretRow({
   scope,
   secret,
@@ -154,7 +75,6 @@ function SecretRow({
   // « Mes secrets » est ouvert à tous (routes sans capacité) ; l'écran de l'application,
   // lui, écrit avec `secrets:write`.
   const canWrite = useGlobalCan()('secrets:write') || scope === 'mine'
-  const isAdmin = useSession().data?.is_admin === true
   const source = SOURCES[scope]
   const labels = pairLabels(t, secret.category)
   const [label, setLabel] = useState(secret.label)
@@ -165,12 +85,6 @@ function SecretRow({
 
   const rename = useMutation({
     mutationFn: () => source.rename(secret.slug, label.trim()),
-    onSuccess: invalidate,
-    onError,
-  })
-  // Partagé : toute personne connectée peut choisir le secret, sans jamais voir sa valeur.
-  const share = useMutation({
-    mutationFn: (shared: boolean) => api.setSecretShared(secret.slug, shared),
     onSuccess: invalidate,
     onError,
   })
@@ -221,62 +135,7 @@ function SecretRow({
         )}
       </td>
       <td>{categoryName}</td>
-      {scope === 'admin' ? (
-        <>
-          <td>{t('usedByValue', { count: secret.used_by ?? 0 })}</td>
-          <td>
-            <label className="check" title={t('secretSharedHint')}>
-              <input
-                type="checkbox"
-                checked={secret.shared}
-                disabled={share.isPending || !canWrite}
-                onChange={(e) => share.mutate(e.target.checked)}
-              />
-              {t('secretSharedWithAll')}
-            </label>
-            {/* La liste vient du serveur (normalisée, complétée au partage) : un
-                changement remonte le composant avec elle. */}
-            {/* Seul l'administrateur de l'instance pose les cibles (faille H11). */}
-            <SecretTargets
-              key={(secret.allowed_targets ?? []).join('\n')}
-              secret={secret}
-              canWrite={isAdmin}
-              invalidate={invalidate}
-              onError={onError}
-            />
-            {/* Décision de Gael (ticket 1491e6ba) : un secret d'import au partage jamais
-                réglé ne sert plus les imports des autres personnes ; marqué ici pour que
-                l'administrateur le règle (partager, ou partager puis retirer). */}
-            {secret.sharing_unsettled ? (
-              <span className="badge badge-warn" title={t('secretSharingUnsettledHint')}>
-                {t('secretSharingUnsettled')}
-              </span>
-            ) : null}
-            {/* Les imports publiés qui attendent ce réglage, avant tout refus (ticket
-                666d7d9a) : nommés dans les espaces visibles, comptés ailleurs. */}
-            {secret.cited_by?.length || secret.cited_elsewhere ? (
-              <div className="muted">
-                {t('secretCitedBy')}
-                <ul>
-                  {(secret.cited_by ?? []).map((c) => (
-                    <li key={`${c.space}/${c.branch}/${c.target}/${c.owner}/${c.import}`}>
-                      {t(c.target === 'referentiel' ? 'secretCitedByReferentiel' : 'secretCitedByCarto', {
-                        space: c.space,
-                        branch: c.branch,
-                        owner: c.owner,
-                        label: c.label,
-                      })}
-                    </li>
-                  ))}
-                  {secret.cited_elsewhere ? (
-                    <li>{t('secretCitedElsewhere', { count: secret.cited_elsewhere })}</li>
-                  ) : null}
-                </ul>
-              </div>
-            ) : null}
-          </td>
-        </>
-      ) : null}
+      {scope === 'admin' ? <td>{t('usedByValue', { count: secret.used_by ?? 0 })}</td> : null}
       <td>
         {canWrite ? (
         <>
@@ -488,12 +347,7 @@ function SecretsScreen({ scope }: { scope: Scope }) {
                   <th>{t('colSlug')}</th>
                   <th>{t('colLabel')}</th>
                   <th>{t('colCategory')}</th>
-                  {mine ? null : (
-                    <>
-                      <th>{t('colUsedBy')}</th>
-                      <th>{t('colShared')}</th>
-                    </>
-                  )}
+                  {mine ? null : <th>{t('colUsedBy')}</th>}
                   <th>{t('colActions')}</th>
                 </tr>
               </thead>

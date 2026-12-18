@@ -30,7 +30,6 @@ from ossie_studio.models import Secret, User
 from ossie_studio.profiles.service import is_admin
 from ossie_studio.secretstore.access import can_select, secret_actor
 from ossie_studio.secretstore.service import db_get_secret
-from ossie_studio.secretstore.targets import require_target
 
 
 @dataclass(frozen=True)
@@ -66,20 +65,13 @@ async def db_connection_secret(
     slug: str,
     *,
     saved: str | None = None,
-    target: str | None,
 ) -> Secret | None:
-    """Le secret qu'une connexion peut enregistrer : celui de la personne, un secret
-    partagé, ou, pour l'administrateur des secrets, un secret sans propriétaire. Le secret
-    déjà enregistré (`saved`) reste accepté. None sinon, comme un slug inconnu.
-
-    `target` : où la connexion enverra le secret (l'origine de la forge, `hôte:port` de
-    la base). Un secret partagé ne part que vers ses cibles (faille H4,
-    `secretstore/targets.py`) : hors d'elles, refus nommé `secret_target_not_allowed`,
-    même pour le secret déjà enregistré."""
+    """Le secret qu'une connexion personnelle peut enregistrer : celui de la personne ou,
+    pour l'administrateur de l'instance, un secret de l'application (`access.can_select`).
+    Le secret déjà enregistré (`saved`) reste accepté. None sinon, comme un slug inconnu."""
     secret = await db_get_secret(conn, slug)
     if secret is None:
         return None
     if slug != saved and not can_select(secret, await secret_actor(conn, user), personal=True):
         return None
-    require_target(secret, target)
     return secret

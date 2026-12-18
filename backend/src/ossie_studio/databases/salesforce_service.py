@@ -40,7 +40,6 @@ from ossie_studio.databases.salesforce import (
     SfAccess,
     SfIdentity,
     authorize_url,
-    domain_target,
     exchange_code,
     normalize_domain,
     object_tables,
@@ -59,7 +58,6 @@ from ossie_studio.secretstore.service import (
     db_replace_secret_value,
     resolve_secret_value,
 )
-from ossie_studio.secretstore.targets import SecretTargetRefusedError
 from ossie_studio.slugs import is_valid_slug
 
 log = structlog.get_logger(__name__)
@@ -111,21 +109,15 @@ async def connection_access(
 ) -> SfAccess:
     """De quoi s'identifier pour cette connexion : ses paramètres en clair, son secret
     client et, en connexion utilisateur, son jeton de rafraîchissement. Un jeton
-    disparu se dit comme un jeton révoqué : il faut se reconnecter. Un secret partagé ne
-    part que vers ses cibles (faille H4) : le domaine enregistré, relu à chaque envoi."""
-    target = domain_target(str(connection.params.get("domain") or ""))
-    client_secret = (
-        await resolve_secret_value(conn, crypto, connection.secret_slug, target=target)
-    ).reveal()
+    disparu se dit comme un jeton révoqué : il faut se reconnecter."""
+    client_secret = (await resolve_secret_value(conn, crypto, connection.secret_slug)).reveal()
     refresh_token = ""
     if connection_mode(connection) == MODE_USER:
         if not connection.token_secret_slug:
             raise DbEngineError(TOKEN_REVOKED)
         try:
             refresh_token = (
-                await resolve_secret_value(
-                    conn, crypto, connection.token_secret_slug, target=target
-                )
+                await resolve_secret_value(conn, crypto, connection.token_secret_slug)
             ).reveal()
         except (SecretNotFoundError, DecryptionFailedError):
             raise DbEngineError(TOKEN_REVOKED) from None
@@ -236,11 +228,8 @@ async def _new_flow(conn: asyncpg.Connection, user: User, request: FlowRequest) 
         raise SalesforceFlowError("invalid_request", fields)
     if slug and await db_db_connection_slug_exists(conn, slug):
         raise SalesforceFlowError(SLUG_TAKEN)
-    # Le secret de la personne est accepté : la connexion est à elle (08/12/2026). Un
-    # secret partagé ne part que vers ses cibles (faille H4) : refus nommé dès le départ.
-    secret = await ownership.db_connection_secret(
-        conn, user, request.secret_slug.strip(), target=domain_target(request.domain)
-    )
+    # Le secret de la personne est accepté : la connexion est à elle (08/12/2026).
+    secret = await ownership.db_connection_secret(conn, user, request.secret_slug.strip())
     if secret is None or secret.category != SECRET_CATEGORY:
         raise SalesforceFlowError(SECRET_INVALID)
     # Mêmes contrôles qu'à l'usage : adresse My Domain, identifiant client bien formé.
@@ -359,22 +348,13 @@ async def finish(
     if error or not code:
         log.info("salesforce_oauth_denied")
         raise SalesforceFlowError(DENIED)
-    # Le secret client est relu maintenant : le parcours n'en garde que le slug. Sa cible
-    # aussi (faille H4) : l'admin a pu la retirer depuis le départ. Le retour ne porte
-    # qu'un code ; le refus nommé est dans le journal.
-    target = domain_target(str(flow["domain"]))
-    try:
-        secret = await ownership.db_connection_secret(
-            conn, user, str(flow["secret_slug"]), saved=str(flow["secret_slug"]), target=target
-        )
-        if secret is None or secret.category != SECRET_CATEGORY:
-            raise SalesforceFlowError(SECRET_INVALID)
-        client_secret = (
-            await resolve_secret_value(conn, crypto, secret.slug, target=target)
-        ).reveal()
-    except SecretTargetRefusedError as exc:
-        log.warning("salesforce_secret_target_refused", secret=exc.slug, target=exc.target)
-        raise SalesforceFlowError(SECRET_INVALID) from None
+    # Le secret client est relu maintenant : le parcours n'en garde que le slug.
+    secret = await ownership.db_connection_secret(
+        conn, user, str(flow["secret_slug"]), saved=str(flow["secret_slug"])
+    )
+    if secret is None or secret.category != SECRET_CATEGORY:
+        raise SalesforceFlowError(SECRET_INVALID)
+    client_secret = (await resolve_secret_value(conn, crypto, secret.slug)).reveal()
     access = SfAccess.from_params(
         {"domain": str(flow["domain"]), "client_id": str(flow["client_id"]), "mode": MODE_USER},
         client_secret=client_secret,

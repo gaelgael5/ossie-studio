@@ -1,15 +1,13 @@
-"""Secrets : propriétaire et partage par l'administrateur (ticket docflow 8b109524).
+"""Secrets : propriétaire (ticket docflow 8b109524), sans partage (ticket b8e6820c).
 
-- un secret sans propriétaire (tous ceux d'avant le ticket) reste réservé à
-  l'administrateur des secrets ;
+- un secret sans propriétaire est un secret de l'application : seul l'administrateur de
+  l'instance le choisit ;
 - chacun crée, voit, modifie et supprime ses secrets (« Mes secrets »), sans capacité ;
 - personne ne voit, ne choisit ni ne modifie le secret d'un autre, par l'API non plus ;
-- l'administrateur partage un secret sans propriétaire : tous peuvent le choisir, lui
-  seul le modifie ; le partage retiré, il n'est plus proposé ni accepté ;
+- aucun secret ne se partage (le partage et les cibles ne sont plus : `test_secret_choice.py`) ;
 - supprimer une personne supprime ses secrets.
 
-Les imports par API (usage fait au nom d'une personne) sont éprouvés dans
-`test_import_rest.py`, le jeton de flux d'une surveillance dans `test_branch_watch.py`.
+Le jeton de flux d'une surveillance est éprouvé dans `test_branch_watch.py`.
 """
 
 from __future__ import annotations
@@ -17,10 +15,8 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from pathlib import Path
 from typing import Any
 
-import asyncpg
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -30,9 +26,9 @@ from ossie_studio.companions.catalog import GITHUB_COPILOT
 from ossie_studio.crypto import SecretValue
 from ossie_studio.imports.rest import SECRET_AUTH
 from ossie_studio.models import User
-from ossie_studio.secretstore.access import resolve_secret_value_for, secret_actor
+from ossie_studio.secretstore.access import db_usable_secret, secret_actor
 from ossie_studio.secretstore.categories import PERSONAL_CATEGORIES, SECRET_CATEGORIES
-from ossie_studio.secretstore.service import SecretNotFoundError, resolve_secret_value
+from ossie_studio.secretstore.service import resolve_secret_value
 from tests.conftest import (
     bootstrap_admin,
     create_plain_user,
@@ -52,15 +48,10 @@ from tests.test_db_connections import PG_PARAMS, PG_PASSWORD
 PASSWORD = "motdepasse-solide"
 VALEUR = "jeton-personnel-tres-secret-4242"
 VALEUR_ADMIN = "jeton-de-l-administrateur-7777"
-# Faille H4 : un secret partagé ne part que vers ses cibles. Ces tests éprouvent qui peut
-# choisir un secret ; `_share` lui pose pour cibles les destinations de leurs usages (où il
-# part est éprouvé dans `test_secret_targets.py`).
-API = "https://api.example.com"
-SHARED_TARGETS = ["https://github.com", f"{PG_PARAMS['host']}:{PG_PARAMS['port']}", API]
-SHARED_TARGETS += ["http://idp.test", LISTMONK_URL]
-MIGRATION = (
-    Path(__file__).parents[1] / "src/ossie_studio/db/migrations/0075_secret_owner_shared.sql"
-).read_text()
+# La catégorie des secrets personnels de ces tests : le jeton d'un serveur MCP, que les
+# compagnons acceptent au nom d'une personne. Les secrets d'API ne sont plus personnels
+# (ticket 06e4a2f2 : un import cite une connexion d'API de l'espace).
+PERSONNELLE = "mcp_token"
 
 Join = Callable[..., Awaitable[AsyncClient]]
 
@@ -113,28 +104,13 @@ async def _admin_secret(
 
 
 async def _my_secret(
-    http: AsyncClient, slug: str, category: str = "api_token", value: str = VALEUR
+    http: AsyncClient, slug: str, category: str = PERSONNELLE, value: str = VALEUR
 ) -> None:
     created = await http.post(
         "/api/me/secrets",
         json={"slug": slug, "label": f"Secret {slug}", "category": category, "value": value},
     )
     assert created.status_code == 201, created.text
-
-
-async def _share(admin: AsyncClient, slug: str, shared: bool = True) -> None:
-    changed = await admin.put(f"/api/secrets/{slug}/shared", json={"shared": shared})
-    assert changed.status_code == 200, changed.text
-    assert changed.json()["shared"] is shared
-    if shared:
-        posed = await admin.put(f"/api/secrets/{slug}/targets", json={"targets": SHARED_TARGETS})
-        assert posed.status_code == 200, posed.text
-
-
-async def _legacy(app: FastAPI, slug: str) -> None:
-    """Remet un secret dans l'état d'avant le ticket : son partage n'a jamais été réglé."""
-    async with app.state.pool.acquire() as conn:
-        await conn.execute("UPDATE secrets SET shared = NULL WHERE slug = $1", slug)
 
 
 async def _choices(http: AsyncClient, usage: str = "person", category: str = "") -> list[Any]:
@@ -164,49 +140,19 @@ def _not_found(slug: str) -> tuple[int, dict[str, Any]]:
     return 404, {"error": "secret_not_found", "error_args": {"slug": slug}}
 
 
-# --- Critère 1 : les secrets existants, sans migration, à l'administrateur seulement ------
+# --- Critère 1 : un secret de l'application, à l'administrateur de l'instance seulement ----
 
 
-async def test_migration_les_secrets_existants_restent_sans_proprietaire_ni_partage(
-    app: FastAPI,
-) -> None:
-    await create_plain_user(app, "ana@example.org", PASSWORD)
-    ana = (await _user(app, "ana@example.org")).id
-    insert = (
-        "INSERT INTO secrets (slug, label, category, value_encrypted{}) "
-        "VALUES ($1, 'Libellé', 'github', '\\x00'{})"
-    )
-    async with app.state.pool.acquire() as conn:
-        # La table d'avant le ticket, avec un secret dedans ; puis la migration.
-        await conn.execute("ALTER TABLE secrets DROP COLUMN owner_id, DROP COLUMN shared")
-        await conn.execute(insert.format("", ""), "ancien")
-        await conn.execute(MIGRATION)
-        row = await conn.fetchrow("SELECT * FROM secrets WHERE slug = 'ancien'")
-        assert (row["owner_id"], row["shared"]) == (None, None)
-        assert (row["label"], row["category"], row["value_encrypted"]) == (
-            "Libellé",
-            "github",
-            b"\x00",
-        )
-        # Un secret créé ensuite : réservé à l'administrateur tant qu'il ne le partage pas.
-        await conn.execute(insert.format("", ""), "nouveau")
-        assert await conn.fetchval("SELECT shared FROM secrets WHERE slug = 'nouveau'") is False
-        # Le secret d'une personne ne se partage pas.
-        with pytest.raises(asyncpg.CheckViolationError):
-            await conn.execute(insert.format(", owner_id, shared", ", $2, true"), "perso", ana)
-
-
-async def test_secret_existant_visible_et_utilisable_par_l_administrateur_seulement(
+async def test_secret_de_l_application_visible_et_utilisable_par_l_administrateur_seulement(
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
     wire_fake_idp(app, fake_github_app())
     await _admin_secret(admin, "ancien", "github", GOOD_TOKEN)
-    await _legacy(app, "ancien")
     ana = await join("ana@example.org")
 
-    # L'administrateur le voit, le choisit et s'en sert comme avant.
+    # L'administrateur le voit, le choisit et s'en sert.
     listed = (await admin.get("/api/secrets")).json()["secrets"]
-    assert [(s["slug"], s["shared"], s["used_by"]) for s in listed] == [("ancien", False, 0)]
+    assert [(s["slug"], s["used_by"]) for s in listed] == [("ancien", 0)]
     assert [c["slug"] for c in await _choices(admin, "application", "github")] == ["ancien"]
     connection = await admin.post(
         "/api/connections",
@@ -219,9 +165,7 @@ async def test_secret_existant_visible_et_utilisable_par_l_administrateur_seulem
     )
     assert connection.status_code == 201, connection.text
     async with app.state.pool.acquire() as conn:
-        value = await resolve_secret_value(
-            conn, app.state.crypto, "ancien", target="https://github.com"
-        )
+        value = await resolve_secret_value(conn, app.state.crypto, "ancien")
     assert value.reveal() == GOOD_TOKEN
 
     # Une autre personne : ni la liste de l'administrateur, ni la sienne, ni le choix.
@@ -251,21 +195,21 @@ async def test_mes_secrets_creer_voir_modifier_supprimer_sans_capacite(
     ana = await join("ana@example.org")
     created = await ana.post(
         "/api/me/secrets",
-        json={"slug": "jeton-ana", "label": "Mon jeton", "category": "api_token", "value": VALEUR},
+        json={"slug": "jeton-ana", "label": "Mon jeton", "category": PERSONNELLE, "value": VALEUR},
     )
     assert created.status_code == 201, created.text
-    assert created.json()["shared"] is False
+    assert set(created.json()) == {"slug", "label", "category", "updated_at"}
     row = await db_fetchrow(app, "SELECT * FROM secrets WHERE slug = 'jeton-ana'")
     assert row is not None
-    assert (row["owner_id"], row["shared"]) == ((await _user(app, "ana@example.org")).id, False)
+    assert row["owner_id"] == (await _user(app, "ana@example.org")).id
     assert VALEUR.encode() not in row["value_encrypted"]
 
     listing = await ana.get("/api/me/secrets")
     assert [(s["slug"], s["label"]) for s in listing.json()["secrets"]] == [
         ("jeton-ana", "Mon jeton")
     ]
-    chosen = await _choices(ana, "person", "api_token")
-    assert [(c["slug"], c["mine"], c["shared"]) for c in chosen] == [("jeton-ana", True, False)]
+    chosen = await _choices(ana, "person", PERSONNELLE)
+    assert [(c["slug"], c["mine"]) for c in chosen] == [("jeton-ana", True)]
 
     replaced = await ana.put("/api/me/secrets/jeton-ana/value", json={"value": "nouvelle-valeur"})
     assert replaced.status_code == 200, replaced.text
@@ -344,9 +288,11 @@ async def test_mes_secrets_seulement_les_categories_d_une_personne(
     assert await db_fetchval(app, "SELECT count(*) FROM secrets") == 0
 
 
-def test_les_categories_d_une_personne_couvrent_les_imports_par_api() -> None:
-    # Un usage fait au nom d'une personne doit pouvoir prendre son secret.
-    assert set(SECRET_AUTH) <= set(PERSONAL_CATEGORIES) <= set(SECRET_CATEGORIES)
+def test_les_secrets_d_api_ne_sont_plus_des_secrets_personnels() -> None:
+    # Ticket 06e4a2f2 : un import par API cite une connexion d'API de l'espace, qui porte
+    # son propre secret. Un secret d'API personnel ne servirait plus à rien.
+    assert set(PERSONAL_CATEGORIES) <= set(SECRET_CATEGORIES)
+    assert not set(SECRET_AUTH) & set(PERSONAL_CATEGORIES)
 
 
 # --- Critère 2 : le secret d'un autre, ni vu, ni choisi, ni modifié -----------------------
@@ -372,7 +318,7 @@ async def test_une_personne_ne_voit_ni_ne_modifie_le_secret_d_une_autre(
     # Le slug est unique dans toute la table : le refus ne dit rien d'autre du secret.
     taken = await bob.post(
         "/api/me/secrets",
-        json={"slug": "jeton-ana", "label": "À Bob", "category": "api_key", "value": "valeur-x"},
+        json={"slug": "jeton-ana", "label": "À Bob", "category": PERSONNELLE, "value": "valeur-x"},
     )
     assert taken.status_code == 409
     assert taken.json() == {"error": "secret_slug_taken", "error_args": {"slug": "jeton-ana"}}
@@ -381,7 +327,7 @@ async def test_une_personne_ne_voit_ni_ne_modifie_le_secret_d_une_autre(
 
     row = await db_fetchrow(app, "SELECT * FROM secrets")
     assert row is not None
-    assert (row["label"], row["category"]) == ("Secret jeton-ana", "api_token")
+    assert (row["label"], row["category"]) == ("Secret jeton-ana", PERSONNELLE)
     assert row["owner_id"] == (await _user(app, "ana@example.org")).id
     assert await _clear(app, "jeton-ana") == VALEUR
 
@@ -399,46 +345,29 @@ async def test_l_administrateur_ne_gere_pas_le_secret_d_une_personne(
     for answer in (
         await admin.put("/api/secrets/jeton-ana/value", json={"value": "valeur-admin"}),
         await admin.put("/api/secrets/jeton-ana/label", json={"label": "À l'admin"}),
-        await admin.put("/api/secrets/jeton-ana/shared", json={"shared": True}),
         await admin.delete("/api/secrets/jeton-ana"),
         await admin.delete("/api/me/secrets/jeton-ana"),
     ):
         assert (answer.status_code, answer.json()) == _not_found("jeton-ana")
     assert await _clear(app, "jeton-ana") == VALEUR
-    assert await db_fetchval(app, "SELECT shared FROM secrets") is False
+    assert (
+        await db_fetchval(app, "SELECT owner_id FROM secrets")
+        == (await _user(app, "ana@example.org")).id
+    )
 
 
-# --- Critère 3 : le partage par l'administrateur ------------------------------------------
+# --- Critère 3 : un secret de l'application ne se donne à personne d'autre ----------------
 
 
-async def test_partager_est_reserve_a_l_administrateur(admin: AsyncClient, join: Join) -> None:
-    await _admin_secret(admin, "commun")
-    ana = await join("ana@example.org")
-    lecteur = await join("lecteur@example.org", ["secrets:read"])
-    for http in (ana, lecteur):
-        refused = await http.put("/api/secrets/commun/shared", json={"shared": True})
-        assert refused.status_code == 403
-    await _share(admin, "commun")
-    assert (await admin.get("/api/secrets")).json()["secrets"][0]["shared"] is True
-    unknown = await admin.put("/api/secrets/inconnu/shared", json={"shared": True})
-    assert (unknown.status_code, unknown.json()) == _not_found("inconnu")
-
-
-async def test_secret_partage_choisi_par_tous_modifie_par_l_administrateur_seul(
+async def test_secret_de_l_application_ni_choisi_ni_modifie_par_une_autre_personne(
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
+    """Le partage n'est plus (ticket b8e6820c) : un secret de l'administrateur n'est
+    proposé à personne d'autre, et lui seul le modifie."""
     await _admin_secret(admin, "commun")
     ana = await join("ana@example.org")
-    assert await _choices(ana) == []
-
-    await _share(admin, "commun")
     for usage in ("person", "application"):
-        chosen = await _choices(ana, usage, "api_token")
-        assert [(c["slug"], c["label"], c["mine"], c["shared"]) for c in chosen] == [
-            ("commun", "Secret commun", False, True)
-        ]
-        assert VALEUR_ADMIN not in json.dumps(chosen) and "value" not in chosen[0]
-    # Choisi par tous, il n'entre pas pour autant dans « Mes secrets ».
+        assert await _choices(ana, usage) == []
     assert (await ana.get("/api/me/secrets")).json()["secrets"] == []
     for answer in (
         await ana.put("/api/me/secrets/commun/value", json={"value": "valeur-d-ana"}),
@@ -454,62 +383,47 @@ async def test_secret_partage_choisi_par_tous_modifie_par_l_administrateur_seul(
         assert answer.status_code == 403
     assert await _clear(app, "commun") == VALEUR_ADMIN
 
-    # L'administrateur, lui, le modifie ; le partage est gardé.
+    # L'administrateur, lui, le modifie, le choisit et le supprime.
     replaced = await admin.put("/api/secrets/commun/value", json={"value": "valeur-changee"})
-    assert (replaced.status_code, replaced.json()["shared"]) == (200, True)
+    assert replaced.status_code == 200, replaced.text
     assert await _clear(app, "commun") == "valeur-changee"
-
-    # Partage retiré : plus proposé à personne d'autre.
-    await _share(admin, "commun", False)
     for usage in ("person", "application"):
-        assert await _choices(ana, usage) == []
-    assert [c["slug"] for c in await _choices(admin)] == ["commun"]
+        chosen = await _choices(admin, usage)
+        assert [(c["slug"], c["mine"]) for c in chosen] == [("commun", False)]
+        assert "valeur-changee" not in json.dumps(chosen) and "value" not in chosen[0]
     assert (await admin.delete("/api/secrets/commun")).status_code == 204
 
 
 async def test_resolution_au_nom_d_une_personne(
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
-    """La règle d'un usage fait au nom d'une personne (`resolve_secret_value_for`) : son
-    secret, un secret partagé, ou un secret sans propriétaire pour l'administrateur ; tout
-    le reste est la même erreur explicite, y compris après le retrait du partage."""
+    """La règle d'un usage fait au nom d'une personne (`db_usable_secret`) : son secret
+    pour elle, un secret de l'application pour l'administrateur de l'instance ; rien
+    d'autre, et la même réponse qu'un slug inconnu."""
     ana = await join("ana@example.org")
     await join("bob@example.org")
     await _my_secret(ana, "jeton-ana")
     await _admin_secret(admin, "commun")
-    crypto = app.state.crypto
 
-    async def value(email: str, slug: str) -> str:
+    async def usable(email: str, slug: str) -> str | None:
         async with app.state.pool.acquire() as conn:
             actor = await secret_actor(conn, await _user(app, email))
-            return (await resolve_secret_value_for(conn, crypto, slug, actor, target=API)).reveal()
-
-    async def refused(email: str, slug: str) -> bool:
-        with pytest.raises(SecretNotFoundError):
-            await value(email, slug)
-        return True
+            secret = await db_usable_secret(conn, actor, slug)
+        return None if secret is None else secret.slug
 
     admin_email = str(await db_fetchval(app, "SELECT email FROM users WHERE is_bootstrap"))
-    assert await value("ana@example.org", "jeton-ana") == VALEUR
-    assert await refused("bob@example.org", "jeton-ana")
-    assert await refused(admin_email, "jeton-ana")
-    assert await value(admin_email, "commun") == VALEUR_ADMIN
-    assert await refused("ana@example.org", "commun")
-    assert await refused("ana@example.org", "inconnu")
-    await _share(admin, "commun")
-    assert await value("ana@example.org", "commun") == VALEUR_ADMIN
-    await _share(admin, "commun", False)
-    assert await refused("ana@example.org", "commun")
-    # Un secret d'avant le ticket n'est pas davantage lu pour une autre personne.
-    await _legacy(app, "commun")
-    assert await refused("ana@example.org", "commun")
-    assert await value(admin_email, "commun") == VALEUR_ADMIN
+    assert await usable("ana@example.org", "jeton-ana") == "jeton-ana"
+    assert await usable("bob@example.org", "jeton-ana") is None
+    assert await usable(admin_email, "jeton-ana") is None
+    assert await usable(admin_email, "commun") == "commun"
+    assert await usable("ana@example.org", "commun") is None
+    assert await usable("ana@example.org", "inconnu") is None
 
 
 # --- L'audit : chaque changement, jamais la valeur ----------------------------------------
 
 
-async def test_audit_des_secrets_d_une_personne_et_du_partage(
+async def test_audit_des_secrets_d_une_personne_et_de_l_application(
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
     ana = await join("ana@example.org")
@@ -518,8 +432,7 @@ async def test_audit_des_secrets_d_une_personne_et_du_partage(
     await ana.put("/api/me/secrets/jeton-ana/label", json={"label": "Renommé"})
     await ana.delete("/api/me/secrets/jeton-ana")
     await _admin_secret(admin, "commun")
-    await _share(admin, "commun")
-    await _share(admin, "commun", False)
+    await admin.put("/api/secrets/commun/label", json={"label": "Commun"})
 
     rows = await db_fetch(
         app,
@@ -529,17 +442,14 @@ async def test_audit_des_secrets_d_une_personne_et_du_partage(
     lines = [(r["actor_label"], r["action"], r["object_id"], r["detail"]) for r in rows]
     admin_email = await db_fetchval(app, "SELECT email FROM users WHERE is_bootstrap")
     assert lines == [
-        ("ana@example.org", "created", "jeton-ana", {"category": "api_token", "personal": True}),
+        ("ana@example.org", "created", "jeton-ana", {"category": PERSONNELLE, "personal": True}),
         ("ana@example.org", "updated", "jeton-ana", {"change": "value_replaced", "personal": True}),
         ("ana@example.org", "updated", "jeton-ana", {"change": "label", "personal": True}),
         ("ana@example.org", "deleted", "jeton-ana", {"personal": True}),
         (admin_email, "created", "commun", {"category": "api_token"}),
-        (admin_email, "updated", "commun", {"change": "shared"}),
-        # Faille H4 : les cibles posées par `_share`, auditées elles aussi.
-        (admin_email, "updated", "commun", {"change": "targets", "targets": SHARED_TARGETS}),
-        (admin_email, "updated", "commun", {"change": "unshared"}),
+        (admin_email, "updated", "commun", {"change": "label"}),
     ]
-    assert [r["object_label"] for r in rows][-2:] == ["Secret commun", "Secret commun"]
+    assert [r["object_label"] for r in rows][-1:] == ["Commun"]
     stored = json.dumps([dict(r) for r in rows], default=str)
     for secret in (VALEUR, "valeur-suivante", VALEUR_ADMIN):
         assert secret not in stored
@@ -547,9 +457,10 @@ async def test_audit_des_secrets_d_une_personne_et_du_partage(
 
 # --- Le choix d'un secret, vérifié par chaque route qui en enregistre un -------------------
 #
-# Les objets de l'application ne prennent qu'un secret sans propriétaire que l'appelant
-# peut choisir : partagé, ou n'importe lequel pour l'administrateur des secrets. Un secret
-# qu'il ne peut pas choisir répond comme un slug inconnu.
+# Les objets de l'application ne prennent qu'un secret de l'application, que seul
+# l'administrateur de l'instance choisit (faille H11) ; une connexion personnelle prend
+# aussi le secret de la personne. Un secret que l'appelant ne peut pas choisir répond comme
+# un slug inconnu.
 
 
 async def _personal_row(app: FastAPI, email: str, slug: str, category: str) -> None:
@@ -575,45 +486,59 @@ async def test_connexion_de_forge_le_secret_doit_pouvoir_etre_choisi(
 ) -> None:
     wire_fake_idp(app, fake_github_app())
     await _admin_secret(admin, "gh-reserve", "github", GOOD_TOKEN)
-    await _admin_secret(admin, "gh-commun", "github", GOOD_TOKEN)
-    await _share(admin, "gh-commun")
     ana = await join("ana@example.org", ["connections:read", "connections:write"])
     await _personal_row(app, "ana@example.org", "gh-ana", "github")
 
     unknown = await ana.post("/api/connections", json=_connection("inconnu"))
     assert (unknown.status_code, unknown.json()["error"]) == (400, "connection_secret_invalid")
-    # Le secret de la personne est accepté depuis les connexions par personne
-    # (08/12/2026, `test_connection_owners.py`) ; celui de l'administrateur, non partagé, non.
-    for slug in ("gh-reserve",):
-        refused = await ana.post("/api/connections", json=_connection(slug))
-        # La même réponse que pour un slug inconnu : rien ne dit que le secret existe.
-        assert refused.status_code == 400
-        assert refused.json() == {
-            "error": "connection_secret_invalid",
-            "error_args": {"slug": slug},
-        }
+    # Le secret de l'administrateur : la même réponse que pour un slug inconnu, rien ne
+    # dit que le secret existe.
+    refused = await ana.post("/api/connections", json=_connection("gh-reserve"))
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"error": "connection_secret_invalid", "error_args": {"slug": "gh-reserve"}},
+    )
     assert await db_fetchval(app, "SELECT count(*) FROM connections") == 0
 
-    created = await ana.post("/api/connections", json=_connection("gh-commun"))
+    # Son propre secret est accepté (connexions par personne, 08/12/2026).
+    created = await ana.post("/api/connections", json=_connection("gh-ana"))
     assert created.status_code == 201, created.text
-    connection_id = created.json()["id"]
+    url = f"/api/connections/{created.json()['id']}"
+    update = {"label": "Renommée", "url": "https://github.com"}
+    changed = await ana.put(url, json={**update, "secret_slug": "gh-reserve"})
+    assert (changed.status_code, changed.json()["error"]) == (400, "connection_secret_invalid")
+    assert await db_fetchval(app, "SELECT secret_slug FROM connections") == "gh-ana"
 
-    # Partage retiré : la connexion garde son secret (elle sert l'application), qui reste
-    # accepté tant qu'il n'est pas changé ; il ne peut plus être choisi de nouveau.
-    await _share(admin, "gh-commun", False)
+    # Supprimer la connexion « avec son secret » supprime le sien.
+    removed = await ana.delete(f"{url}?delete_secret=true")
+    assert removed.status_code == 204
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'gh-ana'") == 0
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'gh-reserve'") == 1
+
+
+async def test_connexion_qui_citait_un_secret_partage_le_garde_sans_le_rechoisir(
+    admin: AsyncClient, app: FastAPI, join: Join
+) -> None:
+    """Après la migration 0145, une connexion d'une personne qui citait un secret partagé
+    par l'administrateur le garde : modifiée sans changer de secret ni d'adresse, elle reste
+    acceptée. Le secret ne peut plus être choisi de nouveau par elle, et supprimer la
+    connexion « avec son secret » ne supprime pas celui de l'administrateur."""
+    wire_fake_idp(app, fake_github_app())
+    await _admin_secret(admin, "gh-commun", "github", GOOD_TOKEN)
+    ana = await join("ana@example.org", ["connections:read", "connections:write"])
+    connection_id = await db_fetchval(
+        app,
+        "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, last_status, "
+        "owner_id) VALUES ('GitHub', 'github', 'github', 'https://github.com', 'gh-commun', "
+        "'ana', 'valid', (SELECT id FROM users WHERE email = 'ana@example.org')) RETURNING id",
+    )
     url = f"/api/connections/{connection_id}"
     update = {"label": "Renommée", "url": "https://github.com"}
     kept = await ana.put(url, json={**update, "secret_slug": "gh-commun"})
     assert kept.status_code == 200, kept.text
-    changed = await ana.put(url, json={**update, "secret_slug": "gh-reserve"})
-    assert (changed.status_code, changed.json()["error"]) == (400, "connection_secret_invalid")
     again = await ana.post("/api/connections", json=_connection("gh-commun", "Autre"))
     assert (again.status_code, again.json()["error"]) == (400, "connection_secret_invalid")
-    assert await db_fetchval(app, "SELECT secret_slug FROM connections") == "gh-commun"
-
-    # Supprimer la connexion « avec son secret » ne supprime pas le secret de
-    # l'administrateur : il faut le droit de le modifier.
-    removed = await ana.delete(f"/api/connections/{connection_id}?delete_secret=true")
+    removed = await ana.delete(f"{url}?delete_secret=true")
     assert removed.status_code == 204
     assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'gh-commun'") == 1
 
@@ -631,25 +556,21 @@ async def test_connexion_de_base_le_secret_doit_pouvoir_etre_choisi(
     refused = await ana.post("/api/db-connections", json=body("pg-reserve"))
     assert (refused.status_code, refused.json()) == (unknown.status_code, unknown.json())
     assert (refused.status_code, refused.json()["error"]) == (400, "db_connection_secret_invalid")
+    assert await db_fetchval(app, "SELECT count(*) FROM db_connections") == 0
 
-    await _share(admin, "pg-reserve")
-    created = await ana.post("/api/db-connections", json=body("pg-reserve"))
+    # L'administrateur de l'instance, lui, le choisit.
+    created = await admin.post("/api/db-connections", json=body("pg-reserve"))
     assert created.status_code == 201, created.text
-    connection_id = await db_fetchval(app, "SELECT id FROM db_connections")
-    removed = await ana.delete(f"/api/db-connections/{connection_id}?delete_secret=true")
-    assert removed.status_code == 204
-    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'pg-reserve'") == 1
 
 
 async def test_connecteur_oidc_le_secret_doit_pouvoir_etre_choisi(
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
     """Déclarer un connecteur OIDC, donc choisir son secret, est réservé à l'administrateur
-    (`test_oidc_reglages_admin.py`) : `oidc:write` n'y choisit aucun secret, même partagé.
-    Il peut retirer le connecteur, sans supprimer pour autant le secret de l'administrateur."""
+    (`test_oidc_reglages_admin.py`) : `oidc:write` n'y choisit aucun secret. Il peut
+    retirer le connecteur, sans supprimer pour autant le secret de l'administrateur."""
     wire_fake_idp(app, FakeIdP().app())
     await _admin_secret(admin, "oidc-reserve", "oidc", "secret-du-client")
-    await _share(admin, "oidc-reserve")
     ana = await join("ana@example.org", ["oidc:read", "oidc:write"])
 
     def body(slug: str) -> dict[str, str]:
@@ -677,10 +598,10 @@ async def test_connecteur_oidc_le_secret_doit_pouvoir_etre_choisi(
 async def test_serveur_de_mail_le_secret_doit_pouvoir_etre_choisi(
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
-    """Les secrets Listmonk proposés suivent le droit de les choisir (ticket 8b109524) ;
-    enregistrer et tester le serveur sont réservés à l'administrateur (les mails et leurs
-    jetons partent par lui, `test_signup_links.py`) : même un secret partagé ne laisse pas
-    un compte de réglages y toucher, et aucun appel ne part."""
+    """Les secrets Listmonk proposés suivent le droit de les choisir (ticket 8b109524) :
+    aucun pour un compte de réglages. Enregistrer et tester le serveur sont réservés à
+    l'administrateur (les mails et leurs jetons partent par lui, `test_signup_links.py`) :
+    aucun appel ne part."""
     fake = FakeListmonk()
     hosts = _recording_listmonk(app, fake)
     api_user, token = LISTMONK_TOKEN.split(":", 1)
@@ -689,8 +610,7 @@ async def test_serveur_de_mail_le_secret_doit_pouvoir_etre_choisi(
     form = {"url": LISTMONK_URL, "secret_slug": "listmonk"}
 
     assert (await ana.get("/api/mail/server")).json()["secrets"] == []
-    await _share(admin, "listmonk")
-    assert (await ana.get("/api/mail/server")).json()["secrets"] == [
+    assert (await admin.get("/api/mail/server")).json()["secrets"] == [
         {"slug": "listmonk", "label": "Secret listmonk"}
     ]
     for slug in ("listmonk", "inconnu"):
@@ -738,16 +658,6 @@ async def test_serveur_de_mail_secret_en_place_vers_autre_adresse_refuse_sans_ap
 
     assert (await admin.post("/api/mail/server/test", json=elsewhere)).json() == {"ok": True}
     assert hosts == ["autre.example"]
-    # Partagé, le secret ne part que vers ses cibles, pour l'administrateur aussi (faille
-    # H4) : une autre adresse est refusée sans appel, jusqu'à ce qu'il l'y ajoute.
-    await _share(admin, "listmonk")
-    hosts.clear()
-    refused = (await admin.post("/api/mail/server/test", json=elsewhere)).json()
-    assert refused["error"] == "secret_target_not_allowed"
-    assert hosts == []
-    targets = {"targets": [*SHARED_TARGETS, "https://autre.example"]}
-    assert (await admin.put("/api/secrets/listmonk/targets", json=targets)).status_code == 200
-    assert (await admin.post("/api/mail/server/test", json=elsewhere)).json() == {"ok": True}
 
 
 def _recording_github(app: FastAPI) -> list[str]:
@@ -767,15 +677,18 @@ async def test_connexion_de_forge_secret_en_place_vers_autre_adresse_refuse_sans
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
     """Ticket 381fa462 : le secret en place d'une connexion ne part pas vers une adresse
-    nouvelle quand la personne ne peut pas le choisir."""
+    nouvelle quand la personne ne peut pas le choisir. Ici, une connexion d'Ana qui citait
+    un secret partagé par l'administrateur avant la migration 0145."""
     hosts = _recording_github(app)
     await _admin_secret(admin, "gh-commun", "github", GOOD_TOKEN)
-    await _share(admin, "gh-commun")
     ana = await join("ana@example.org", ["connections:read", "connections:write"])
-    created = await ana.post("/api/connections", json=_connection("gh-commun"))
-    assert created.status_code == 201, created.text
-    url = f"/api/connections/{created.json()['id']}"
-    await _share(admin, "gh-commun", False)
+    connection_id = await db_fetchval(
+        app,
+        "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, last_status, "
+        "owner_id) VALUES ('GitHub', 'github', 'github', 'https://github.com', 'gh-commun', "
+        "'ana', 'valid', (SELECT id FROM users WHERE email = 'ana@example.org')) RETURNING id",
+    )
+    url = f"/api/connections/{connection_id}"
 
     hosts.clear()
     moved = {"label": "X", "url": "https://attaquant.example", "secret_slug": "gh-commun"}
@@ -816,13 +729,13 @@ async def test_reglage_d_un_compagnon_le_secret_doit_pouvoir_etre_choisi(
         assert copilot(saved.json())["secret_slug"] is None
         assert "companion_client_secret_required" in copilot(saved.json())["missing"]
 
-    await _share(admin, "gh-app")
-    saved = await ana.put(url, json={"client_id": "Iv1.abc", "secret_slug": "gh-app"})
+    # L'administrateur de l'instance le choisit.
+    saved = await admin.put(url, json={"client_id": "Iv1.abc", "secret_slug": "gh-app"})
     assert copilot(saved.json())["secret_slug"] == "gh-app"
     assert saved.json()["secrets"] == [{"slug": "gh-app", "label": "Secret gh-app"}]
 
-    # Partage retiré : le réglage en place est gardé et reste accepté tel quel.
-    await _share(admin, "gh-app", False)
+    # Le réglage en place est gardé et reste accepté tel quel pour Ana, qui ne le choisit
+    # pas : la liste ne lui en donne pas le libellé.
     kept = await ana.put(url, json={"client_id": "Iv1.xyz", "secret_slug": "gh-app"})
     assert copilot(kept.json())["secret_slug"] == "gh-app"
     assert kept.json()["secrets"] == [{"slug": "gh-app", "label": "gh-app"}]
@@ -838,10 +751,9 @@ async def test_supprimer_une_personne_supprime_ses_secrets(
     ana = await join("ana@example.org")
     bob = await join("bob@example.org")
     await _my_secret(ana, "jeton-ana")
-    await _my_secret(ana, "cle-ana", "api_key")
+    await _my_secret(ana, "cle-ana", "github")
     await _my_secret(bob, "jeton-bob")
     await _admin_secret(admin, "commun")
-    await _share(admin, "commun")
 
     async with app.state.pool.acquire() as conn:
         await conn.execute("DELETE FROM users WHERE email = 'ana@example.org'")
@@ -852,11 +764,10 @@ async def test_supprimer_une_personne_supprime_ses_secrets(
     await _my_secret(bob, "jeton-ana")
     async with app.state.pool.acquire() as conn:
         actor = await secret_actor(conn, await _user(app, "bob@example.org"))
-        with pytest.raises(SecretNotFoundError):
-            await resolve_secret_value_for(conn, app.state.crypto, "cle-ana", actor, target=API)
+        assert await db_usable_secret(conn, actor, "cle-ana") is None
 
 
-async def test_supprimer_la_personne_qui_a_cree_un_secret_partage_le_garde(
+async def test_supprimer_la_personne_qui_a_cree_un_secret_de_l_application_le_garde(
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
     """Un secret sans propriétaire n'appartient pas à celui qui l'a créé : il survit à
@@ -876,53 +787,3 @@ async def test_supprimer_la_personne_qui_a_cree_un_secret_partage_le_garde(
     assert await db_fetchval(app, "SELECT secret_slug FROM connections") == "gh"
     assert await db_fetchval(app, "SELECT owner_id FROM secrets WHERE slug = 'gh'") is None
     assert uuid.UUID(str(await db_fetchval(app, "SELECT id FROM connections")))
-
-
-# --- Partage jamais réglé : signalé aux administrateurs (décision de Gael, ticket 1491e6ba) --
-
-
-async def test_secret_au_partage_non_regle_marque_dans_la_liste_de_l_administrateur(
-    admin: AsyncClient, app: FastAPI
-) -> None:
-    """Décision A : la tolérance des imports est retirée ; la page Secrets marque les secrets
-    d'une catégorie d'import dont le partage n'a jamais été réglé, pour que l'administrateur
-    le règle. Partagé, puis retiré : réglé, plus de marque. Une catégorie qui ne sert pas
-    aux imports (forge) n'est pas marquée : ses usages sont des objets de l'application."""
-    await _admin_secret(admin, "cle-api", "api_token")
-    await _admin_secret(admin, "forge", "github", GOOD_TOKEN)
-    await _legacy(app, "cle-api")
-    await _legacy(app, "forge")
-
-    def marks(listed: list[dict[str, Any]]) -> dict[str, bool]:
-        return {s["slug"]: s["sharing_unsettled"] for s in listed}
-
-    listed = (await admin.get("/api/secrets")).json()["secrets"]
-    assert marks(listed) == {"cle-api": True, "forge": False}
-    await _share(admin, "cle-api", True)
-    await _share(admin, "cle-api", False)
-    listed = (await admin.get("/api/secrets")).json()["secrets"]
-    assert marks(listed) == {"cle-api": False, "forge": False}
-
-
-async def test_secrets_au_partage_non_regle_signales_au_demarrage(
-    admin: AsyncClient, app: FastAPI, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Décision A : un journal au démarrage nomme les secrets d'import au partage jamais réglé
-    (jamais leur valeur) ; rien quand il n'y en a pas."""
-    from ossie_studio.secretstore.access import db_report_unsettled_secrets
-
-    async with app.state.pool.acquire() as conn:
-        assert await db_report_unsettled_secrets(conn, tuple(SECRET_AUTH)) == []
-    await _admin_secret(admin, "cle-b", "api_token", "valeur-secrete-b")
-    await _admin_secret(admin, "cle-a", "api_key", "valeur-secrete-a")
-    await _admin_secret(admin, "partagee", "api_token")
-    await _admin_secret(admin, "forge", "github", GOOD_TOKEN)
-    for slug in ("cle-a", "cle-b", "forge"):
-        await _legacy(app, slug)
-    capsys.readouterr()
-    async with app.state.pool.acquire() as conn:
-        found = await db_report_unsettled_secrets(conn, tuple(SECRET_AUTH))
-    assert found == ["cle-a", "cle-b"]
-    out = capsys.readouterr().out
-    assert '"event": "secrets_sharing_unsettled"' in out and "cle-a" in out
-    assert "valeur-secrete" not in out and "forge" not in out

@@ -32,7 +32,7 @@ from ossie_studio.branch_watch.store import db_delete_source_watch, db_record_co
 from ossie_studio.connections.service import resolve_connection_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.databases.base import CATALOG_TIMEOUT, DbEngineError
-from ossie_studio.databases.registry import get_engine, secret_target
+from ossie_studio.databases.registry import get_engine
 from ossie_studio.databases.salesforce import SESSION_REFUSED, TOKEN_REVOKED
 from ossie_studio.databases.salesforce_service import open_session
 from ossie_studio.databases.service import db_update_db_connection_status
@@ -725,14 +725,7 @@ async def _prepare_collect(
         db_params = {k: str(v) for k, v in db.params.items()}
         database = str(manifest.parameters.get("database", "") or db_params.get("database", ""))
         db_params["database"] = database
-        # Un secret partagé ne part que vers ses cibles (faille H4) : le refus
-        # (`SecretTargetRefusedError`, un `ApiError`) passe tel quel, comme les autres
-        # refus des couches du dessous.
-        secret_value = (
-            await resolve_secret_value(
-                conn, crypto, db.secret_slug, target=secret_target(db.engine, db_params)
-            )
-        ).reveal()
+        secret_value = (await resolve_secret_value(conn, crypto, db.secret_slug)).reveal()
         engine = db.engine
 
         async def launch_sql(view: DraftWorkdir) -> CollectReport:

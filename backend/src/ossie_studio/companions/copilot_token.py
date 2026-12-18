@@ -34,11 +34,10 @@ import structlog
 
 from ossie_studio.companions import errors
 from ossie_studio.companions.errors import CompanionError
-from ossie_studio.companions.settings import app_secret_target, db_get_settings
+from ossie_studio.companions.settings import db_get_settings
 from ossie_studio.crypto import CryptoService, DecryptionFailedError, SecretValue
 from ossie_studio.forges.github_copilot import GitHubGrant, refresh_grant
 from ossie_studio.secretstore.service import SecretNotFoundError, resolve_secret_value
-from ossie_studio.secretstore.targets import SecretTargetRefusedError
 
 log = structlog.get_logger(__name__)
 
@@ -266,22 +265,7 @@ class CopilotTokens:
             try:
                 if settings.secret_slug is None or not settings.client_id.strip():
                     raise SecretNotFoundError(companion_id)
-                secret = await resolve_secret_value(
-                    conn,
-                    self._crypto,
-                    settings.secret_slug,
-                    target=app_secret_target(companion_id),
-                )
-            except SecretTargetRefusedError as exc:
-                # Partagé, le secret ne part que vers ses cibles (faille H4) : l'admin a pu
-                # retirer celle du compagnon depuis son réglage, qui le lui avait dit.
-                log.warning(
-                    "companion_token_refresh_target_refused",
-                    companion_id=companion_id,
-                    secret=exc.slug,
-                    target=exc.target,
-                )
-                raise CompanionError(errors.COMPANION_NOT_ACCEPTED) from exc
+                secret = await resolve_secret_value(conn, self._crypto, settings.secret_slug)
             except (SecretNotFoundError, DecryptionFailedError) as exc:
                 log.warning("companion_token_refresh_unconfigured", companion_id=companion_id)
                 raise CompanionError(errors.COMPANION_NOT_ACCEPTED) from exc

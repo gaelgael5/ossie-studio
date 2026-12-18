@@ -442,35 +442,11 @@ export const en = {
     delete: 'Delete',
     save: 'Save',
     noSecrets: 'No secret stored.',
-    // Secret owner and sharing (ticket 8b109524)
-    colShared: 'Sharing',
-    secretSharedWithAll: 'Shared with everyone',
-    secretSharingUnsettled: 'Sharing to set',
-    secretSharingUnsettledHint:
-      'Sharing never set: API imports that use this secret are refused to people who do not administer secrets. Share it, or share then unshare it to keep it for yourself.',
-    secretCitedBy: 'Published imports that use it:',
-    secretCitedByReferentiel: '{{space}} / {{branch}} — reference data “{{owner}}”, import “{{label}}”',
-    secretCitedByCarto: '{{space}} / {{branch}} — cartography type “{{owner}}”, import “{{label}}”',
-    secretCitedElsewhere_one: '{{count}} import in a space you cannot see',
-    secretCitedElsewhere_other: '{{count}} imports in spaces you cannot see',
-    secretSharedHint:
-      'Shared: any signed-in person can choose this secret, without ever seeing its value. Only you can change it.',
-    // Allowed targets of a shared secret (H4 flaw)
-    secretTargetsLabel: 'Allowed targets',
-    secretTargetsHint:
-      'One per line: the origin of an address (https://api.example.com, with the port if it is not the default one) or the host and port of a database (db.example.com:5432). When shared, the secret is only sent to these targets, for everyone, you included.',
-    secretTargetsSave: 'Save targets',
-    secretTargetsAdminOnly: 'Only an administrator sets the targets.',
-    secretTargetsNone: 'No target',
-    secretTargetsNoneHint:
-      'This shared secret has no target: nobody can send it anywhere. Add the target of each use.',
     navMySecrets: 'My secrets',
     mySecretsTitle: 'My secrets',
     mySecretsIntro:
-      'Your secrets are yours alone: only you can see and choose them, for example in an API import. Their value is never shown: it is encrypted at rest and used server-side only.',
+      'Your secrets are yours alone: only you can see and choose them, for example for your access to an MCP server or for one of your connections. Their value is never shown: it is encrypted at rest and used server-side only.',
     noMySecrets: 'You have no secret yet.',
-    secretChoiceMine: '{{name}} — mine',
-    secretChoiceShared: '{{name}} — shared',
 
     connectorsTitle: 'OIDC connectors',
     connectorsAdminOnlyHint:
@@ -1379,8 +1355,6 @@ export const en = {
       watch_connection_not_in_space: 'the source does not use a connection of its space',
       watch_target_missing: 'repository or branch not set',
       watch_secret_missing: 'secret not found or unreadable',
-      watch_secret_target_not_allowed:
-        'shared secret not allowed to this forge: the secrets administrator must add it to its targets',
       watch_check_failed: 'unexpected response from the forge',
       unknown: 'unknown cause ({{code}})',
     },
@@ -3661,13 +3635,13 @@ export const en = {
       open: 'This server asks for no personal access.',
       unchecked: 'Your access has not been checked with the server yet; it will be when your next session opens.',
       none: 'Plug in your access: sign in, enter a token, or choose a secret.',
-      missing: 'The plugged-in secret can no longer be used (deleted, emptied, or no longer shared): plug in another one.',
+      missing: 'The plugged-in secret can no longer be used (deleted, emptied, or restricted to the instance administrator): plug in another one.',
       refused: 'The server refused your access: sign in again, or check and replace your token.',
       expired: 'Your access has expired: sign in again, or replace your token.',
       unreachable: 'The server did not answer the last check. Try again later.',
     },
     companionMcpAccessMine: 'Plugged-in secret: {{label}} (yours).',
-    companionMcpAccessShared: 'Plugged-in secret: {{label}} (shared by an administrator).',
+    companionMcpAccessApp: 'Plugged-in secret: {{label}} (application secret).',
     companionMcpAccessCheck: 'Check my access',
     companionMcpAccessRemove: 'Unplug',
     companionMcpToken: 'Access token',
@@ -3677,7 +3651,7 @@ export const en = {
     companionMcpSecret: 'Or use an existing secret',
     companionMcpSecretNone: '— choose —',
     companionMcpSecretMine: '{{label}} (mine)',
-    companionMcpSecretShared: '{{label}} (shared)',
+    companionMcpSecretApp: '{{label}} (application)',
     companionMcpSecretUse: 'Use this secret',
     companionMcpOAuth: 'Sign-in with the MCP server’s publisher (OAuth)',
     companionMcpOAuthConnect: 'Sign in',
@@ -9823,10 +9797,6 @@ export const en = {
       signup_mail_failed: 'The email could not be sent: try again later.',
       signup_token_invalid: 'This link is no longer valid: it was already used or it expired.',
       secret_in_use: 'Secret used by {{count}} object(s): remove them first.',
-      secret_target_not_allowed:
-        'The shared secret “{{secret}}” cannot be sent to “{{target}}”: it is not one of its allowed targets. The secrets administrator can add it on the Secrets page.',
-      secret_target_invalid:
-        '“{{target}}” is not a target: enter the origin of an address (https://api.example.com) or the host and port of a database (db.example.com:5432).',
       oidc_issuer_unreachable: 'Issuer unreachable or invalid.',
       oidc_issuer_already_declared: 'A connector already exists for this issuer.',
       oidc_domain_taken: 'The domain “{{domain}}” already belongs to the connector “{{connector}}”: a domain goes to one connector only. Remove it from “{{connector}}” first.',

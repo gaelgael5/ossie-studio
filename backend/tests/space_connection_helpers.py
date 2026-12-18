@@ -69,8 +69,8 @@ async def insert_space(
             probe_status,
         )
         await conn.execute(
-            "INSERT INTO secrets (slug, label, category, value_encrypted, shared, space_id) "
-            "SELECT $1, s.label, s.category, s.value_encrypted, false, $2 FROM secrets s "
+            "INSERT INTO secrets (slug, label, category, value_encrypted, space_id) "
+            "SELECT $1, s.label, s.category, s.value_encrypted, $2 FROM secrets s "
             "JOIN connections c ON c.secret_slug = s.slug WHERE c.id = $3",
             secret,
             space_id,

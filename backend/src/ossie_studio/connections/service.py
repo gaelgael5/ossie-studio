@@ -9,8 +9,7 @@ import structlog
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.forges.base import ForgeIdentity
 from ossie_studio.models import Connection
-from ossie_studio.secretstore.service import db_get_secret, decrypt_secret_to
-from ossie_studio.secretstore.targets import http_target
+from ossie_studio.secretstore.service import db_get_secret, decrypt_secret
 from ossie_studio.slugs import slugify
 
 log = structlog.get_logger(__name__)
@@ -196,11 +195,8 @@ async def resolve_connection_token(
     conn: asyncpg.Connection, crypto: CryptoService, connection: Connection
 ) -> SecretValue:
     """Le jeton de la connexion, pour l'envoyer à sa forge. Toutes les voies vers la forge
-    passent ici (listes, sonde et copies des espaces, sources, passes de validation) : un
-    secret partagé dont l'adresse actuelle de la connexion n'est pas une cible est refusé
-    avant d'être déchiffré (faille H4, `SecretTargetRefusedError`), même si l'adresse a
-    changé après le choix du secret."""
+    passent ici (listes, sonde et copies des espaces, sources, passes de validation)."""
     secret = await db_get_secret(conn, connection.secret_slug)
     if secret is None:
         raise ConnectionNotFoundError
-    return decrypt_secret_to(crypto, secret, http_target(connection.url))
+    return decrypt_secret(crypto, secret)

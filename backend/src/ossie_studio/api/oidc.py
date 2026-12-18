@@ -47,7 +47,6 @@ from ossie_studio.oidc.service import (
 )
 from ossie_studio.profiles.service import db_get_profile, db_list_profiles
 from ossie_studio.secretstore.access import db_application_secret, db_remove_secret_with_object
-from ossie_studio.secretstore.targets import http_target
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
 from ossie_studio.teams.service import db_list_teams_for_connector, db_set_team_claim
 from ossie_studio.users.grants import resolve_given_profile_refusal
@@ -224,8 +223,7 @@ async def create_connector(
     slug = body.client_secret_slug.strip()
     if not slug:
         raise ApiError("invalid_request", status_code=400, fields=["client_secret_required"])
-    # Partagé, il ne part que vers ses cibles (faille H4) : l'origine de l'émetteur.
-    secret = await db_application_secret(conn, user, slug, target=http_target(form.issuer))
+    secret = await db_application_secret(conn, user, slug)
     if secret is None or secret.category != OIDC_SECRET_CATEGORY:
         raise ApiError("oidc_secret_invalid", status_code=400, slug=slug)
 

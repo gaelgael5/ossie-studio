@@ -17,30 +17,10 @@ from dataclasses import dataclass
 
 import asyncpg
 
-from ossie_studio.companions.catalog import CATALOG, Companion
-from ossie_studio.forges.github_copilot import GITHUB_WEB
+from ossie_studio.companions.catalog import Companion
 from ossie_studio.secretstore.service import db_get_secret
-from ossie_studio.secretstore.targets import http_target
 
 GITHUB_OAUTH_CATEGORY = "github_oauth"
-
-# Où part le secret d'application d'un compagnon, selon ce qu'il déclare au catalogue
-# (`app_requires`) : la cible de ce secret s'il est partagé (faille H4,
-# `secretstore/targets.py`). L'application OAuth GitHub échange ses codes chez GitHub.
-APP_SECRET_DESTINATIONS: dict[str, str] = {"github_oauth_app": GITHUB_WEB}
-
-
-def app_secret_target(companion_id: str) -> str | None:
-    """La cible du secret d'application du compagnon `companion_id` ; None s'il n'est pas
-    au catalogue ou n'en déclare pas (un secret partagé n'y part alors pas)."""
-    for companion in CATALOG:
-        if companion.id != companion_id:
-            continue
-        for requirement in companion.app_requires:
-            if requirement in APP_SECRET_DESTINATIONS:
-                return http_target(APP_SECRET_DESTINATIONS[requirement])
-    return None
-
 
 # Champs manquants, nommés pour l'écran (clés i18n `fields.companion_<champ>_required`).
 FIELD_CLIENT_ID = "companion_client_id_required"

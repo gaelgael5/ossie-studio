@@ -21,7 +21,7 @@ from ossie_studio.databases.base import (
     DbIdentity,
     DbTable,
     checked_port,
-    host_port_target,
+    host_port_destination,
 )
 
 _TLS_MODES = ("prefer", "require", "disable")
@@ -132,8 +132,8 @@ class PostgresEngine(DatabaseEngine):
     """PostgreSQL via asyncpg. Session ouverte en lecture seule
     (`default_transaction_read_only`), aucune requête hors catalogue."""
 
-    def secret_target(self, params: dict[str, str]) -> str | None:
-        return host_port_target(params, 5432)
+    def secret_destination(self, params: dict[str, str]) -> str | None:
+        return host_port_destination(params, 5432)
 
     async def _connect(
         self, params: dict[str, str], password: str, *, command_timeout: float | None = None

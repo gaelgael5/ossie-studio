@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from ossie_studio.secretstore.targets import host_target
+from ossie_studio.secretstore.destinations import host_destination
 
 # Moteurs enregistrés. La valeur sert aussi de catégorie de secret. Salesforce
 # (ticket 8f6ce237) n'est pas une base SQL : il partage la page, le contrat et les
@@ -70,15 +70,15 @@ def checked_port(params: dict[str, str], default: int) -> int:
     return int(raw)
 
 
-def host_port_target(params: dict[str, str], default_port: int) -> str | None:
+def host_port_destination(params: dict[str, str], default_port: int) -> str | None:
     """`hôte:port` où part le secret d'un moteur qui se connecte à un hôte et un port
-    (faille H4, `secretstore/targets.py`) ; None si la saisie ne se lit pas (le secret
-    partagé est alors refusé, et l'erreur de saisie dite par le moteur)."""
+    (`secretstore/destinations.py`) ; None si la saisie ne se lit pas (l'erreur de
+    saisie est dite par le moteur)."""
     try:
         port = checked_port(params, default_port)
     except DbEngineError:
         return None
-    return host_target(params.get("host") or "", port)
+    return host_destination(params.get("host") or "", port)
 
 
 @dataclass(frozen=True)
@@ -201,8 +201,8 @@ class DatabaseEngine(Protocol):
         """Décrit le formulaire d'ajout de ce moteur."""
         ...
 
-    def secret_target(self, params: dict[str, str]) -> str | None:
-        """Où ces paramètres envoient le secret (faille H4) : `hôte:port` d'une base,
-        origine http(s) d'un service. None si on ne peut pas le dire : un secret partagé
-        n'y part pas."""
+    def secret_destination(self, params: dict[str, str]) -> str | None:
+        """Où ces paramètres envoient le secret (`secretstore/destinations.py`) :
+        `hôte:port` d'une base, origine http(s) d'un service. None si on ne peut pas le
+        dire."""
         ...

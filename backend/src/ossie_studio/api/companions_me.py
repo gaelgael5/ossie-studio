@@ -57,7 +57,6 @@ from ossie_studio.companions.service import (
 )
 from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.companions.settings import (
-    app_secret_target,
     db_get_settings,
     db_list_accepted,
     resolve_missing_fields,
@@ -333,10 +332,7 @@ async def _link(
     settings = await db_get_settings(conn, companion.id)
     if settings.secret_slug is None:
         raise CompanionError(errors.COMPANION_NOT_ACCEPTED)
-    # Partagé, le secret de l'application ne part que vers ses cibles (faille H4).
-    secret = await resolve_secret_value(
-        conn, crypto, settings.secret_slug, target=app_secret_target(companion.id)
-    )
+    secret = await resolve_secret_value(conn, crypto, settings.secret_slug)
     redirect_uri = callback_url(request, companion.id)
     grant = await exchange_code(http, settings.client_id, secret, code, redirect_uri)
     login = await check_copilot_access(http, grant.token)

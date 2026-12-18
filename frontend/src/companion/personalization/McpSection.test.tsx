@@ -263,22 +263,22 @@ describe('Mes MCP supplémentaires', () => {
     expect(within(card).getByRole('alert')).toBeInTheDocument()
   })
 
-  it('choisir un secret partagé par l’administrateur, vérifier, puis débrancher', async () => {
+  it('l’administrateur choisit un secret de l’application, vérifie, puis débranche', async () => {
     const { calls, fake } = setup({
       catalog: [entry({ enabled: true })],
       secrets: [
         { slug: 'mien', label: 'Mon jeton', mine: true },
-        { slug: 'equipe', label: 'Jeton d’équipe', mine: false },
+        { slug: 'appli', label: 'Jeton Acme', mine: false },
       ],
     })
     const user = userEvent.setup()
     const card = await screen.findByRole('group', { name: 'Notion' })
     const use = within(card).getByRole('button', { name: 'Utiliser ce secret' })
     expect(use).toBeDisabled()
-    await user.selectOptions(within(card).getByLabelText('Ou utiliser un secret existant'), 'Jeton d’équipe (partagé)')
+    await user.selectOptions(within(card).getByLabelText('Ou utiliser un secret existant'), 'Jeton Acme (de l’application)')
     await user.click(use)
 
-    expect(await within(card).findByText('Secret branché : Jeton d’équipe (partagé par un administrateur).')).toBeInTheDocument()
+    expect(await within(card).findByText('Secret branché : Jeton Acme (secret de l’application).')).toBeInTheDocument()
     expect(within(card).getAllByText('Accès en ordre').length).toBeGreaterThan(0)
 
     fake.verdict = 'refused'
@@ -288,7 +288,7 @@ describe('Mes MCP supplémentaires', () => {
     await user.click(within(card).getByRole('button', { name: 'Débrancher' }))
     await waitFor(() => expect(within(card).getAllByText('Accès absent').length).toBeGreaterThan(0))
     expect(writes(calls)).toEqual([
-      { path: `${MINE}/servers/s1/access`, method: 'PUT', body: { secret_slug: 'equipe' } },
+      { path: `${MINE}/servers/s1/access`, method: 'PUT', body: { secret_slug: 'appli' } },
       { path: `${MINE}/servers/s1/check`, method: 'POST', body: undefined },
       { path: `${MINE}/servers/s1/access`, method: 'DELETE', body: undefined },
     ])

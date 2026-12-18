@@ -193,7 +193,7 @@ async def test_l_administrateur_de_l_espace_cree_dans_son_espace_seulement(
     assert hosts == [FORGE_HOST]
     # Le secret est celui de la connexion : rangé par le serveur, à l'espace, à personne.
     secret = await _secret_row(app, "connections", created.json()["id"])
-    assert (secret["space_id"], secret["owner_id"], secret["shared"]) == (space_a, None, False)
+    assert (secret["space_id"], secret["owner_id"]) == (space_a, None)
     assert app.state.crypto.decrypt(bytes(secret["value_encrypted"])).reveal() == TOKEN
     audit = await db_fetchrow(app, "SELECT * FROM audit_log WHERE object_type = 'space_connection'")
     assert audit is not None
@@ -293,13 +293,12 @@ async def test_la_garde_ne_sert_la_connexion_que_dans_son_espace(
         refused = await attempt
         assert refused.status_code == 404, refused.text
 
-    # Son secret n'est pas dans le coffre : ni listé, ni choisi, ni modifié, ni partagé.
+    # Son secret n'est pas dans le coffre : ni listé, ni choisi, ni modifié, ni supprimé.
     slug = (await _secret_row(app, "connections", str(connection_id)))["slug"]
     assert slug not in (await admin.get("/api/secrets")).text
     assert slug not in (await admin.get("/api/me/secrets/choices?category=gitlab")).text
     for attempt in (
         admin.put(f"/api/secrets/{slug}/value", json={"value": "x"}),
-        admin.put(f"/api/secrets/{slug}/shared", json={"shared": True}),
         admin.delete(f"/api/secrets/{slug}"),
     ):
         assert (await attempt).status_code == 404
@@ -309,9 +308,9 @@ async def test_la_garde_ne_sert_la_connexion_que_dans_son_espace(
               "secret_slug": slug},
     )  # fmt: skip
     assert (chosen.status_code, chosen.json()["error"]) == (400, "connection_secret_invalid")
-    row = await db_fetchrow(app, "SELECT shared, space_id FROM secrets WHERE slug = $1", slug)
+    row = await db_fetchrow(app, "SELECT owner_id, space_id FROM secrets WHERE slug = $1", slug)
     assert row is not None
-    assert (row["shared"], row["space_id"]) == (False, space_a)
+    assert (row["owner_id"], row["space_id"]) == (None, space_a)
 
 
 # --- Critère 5 : le test n'appelle que l'adresse ; changer d'adresse exige le secret -----

@@ -23,7 +23,6 @@ from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError
 from ossie_studio.databases.registry import (
     get_engine,
     is_known_engine,
-    secret_target,
 )
 from ossie_studio.databases.salesforce import ENGINE as SALESFORCE
 from ossie_studio.databases.salesforce_service import db_delete_token_secret
@@ -172,17 +171,11 @@ async def create_db_connection(
         params = {key: value for key, value in params.items() if key in _SALESFORCE_PARAMS}
     # Un secret de la catégorie du moteur, que l'appelant a le droit de choisir (ticket
     # 8b109524) : sinon, comme un slug inconnu. La connexion étant à la personne
-    # (08/12/2026), son propre secret est accepté. Un secret partagé ne part que vers ses
-    # cibles (faille H4) : l'hôte et le port que visent ces paramètres.
-    destination = secret_target(body.engine, params)
-    secret = await ownership.db_connection_secret(
-        conn, user, body.secret_slug.strip(), target=destination
-    )
+    # (08/12/2026), son propre secret est accepté.
+    secret = await ownership.db_connection_secret(conn, user, body.secret_slug.strip())
     if secret is None or secret.category != spec.secret_category:
         raise ApiError("db_connection_secret_invalid", status_code=400)
-    secret_value = (
-        await resolve_secret_value(conn, crypto, secret.slug, target=destination)
-    ).reveal()
+    secret_value = (await resolve_secret_value(conn, crypto, secret.slug)).reveal()
 
     # Vérification AVANT enregistrement, avec un délai maximal.
     try:

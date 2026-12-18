@@ -17,32 +17,23 @@ SECRET_CATEGORIES: dict[str, str] = {
     # Le jeton de flux (feed token) d'un utilisateur GitLab : la surveillance des
     # branches lit avec lui le flux Atom des commits d'une branche (ticket ccb505f1).
     "gitlab_feed": "Jeton de flux GitLab",
-    # Les secrets des imports « API REST » (ticket cca4fc61) : un jeton envoyé en
-    # `Authorization: Bearer`, un identifiant et un mot de passe en `Authorization:
-    # Basic`. Seules ces catégories, et les deux qui suivent, partent vers une adresse
-    # choisie dans un import (`imports/rest.py`, `SECRET_AUTH`).
+    # Les secrets des connexions d'API de l'espace (tickets cca4fc61 et 06e4a2f2) : un
+    # jeton envoyé en `Authorization: Bearer`, un identifiant et un mot de passe en
+    # `Authorization: Basic`. Seules ces catégories, et les deux qui suivent, partent vers
+    # l'adresse d'une connexion d'API (`imports/rest.py`, `SECRET_AUTH`).
     "api_token": "Jeton d'API (Bearer)",
     "api_basic": "Identifiant et mot de passe d'API (Basic)",
     # Ticket 9f2bbf44 : une clé d'API (la valeur seule ; le nom de l'en-tête ou du
-    # paramètre et l'emplacement vont dans la déclaration de l'import), et l'identifiant
-    # et le secret d'un client OAuth2 (flux client credentials ; l'adresse du jeton, la
-    # portée et l'audience vont dans la déclaration).
+    # paramètre et l'emplacement vont dans la connexion), et l'identifiant et le secret
+    # d'un client OAuth2 (flux client credentials ; l'adresse du jeton, la portée et
+    # l'audience vont dans la connexion).
     "api_key": "Clé d'API (en-tête ou paramètre)",
     "api_oauth2_client": "Client OAuth2 (client credentials)",
 }
 
-# Catégories qu'une personne peut posséder (« Mes secrets », ticket 8b109524) : celles
-# des usages faits **au nom d'une personne**, les seuls à accepter son propre secret
-# (`secretstore/access.py`). Aujourd'hui les imports par API (`imports/rest.py`,
-# `SECRET_AUTH`). Les autres catégories ne servent qu'aux objets réglés en administration
-# (connexions, OIDC, serveur de mail…), qui n'acceptent qu'un secret sans propriétaire :
-# un secret personnel de ces catégories ne servirait à rien. Un ticket qui ajoute un usage
-# fait au nom d'une personne (lot 2 des compagnons) ajoute sa catégorie ici.
-PERSONAL_CATEGORIES: tuple[str, ...] = ("api_token", "api_basic", "api_key", "api_oauth2_client")
-
 # MCP supplémentaires des compagnons (ticket e1c4c9ae). `mcp_token` : le jeton d'accès à
 # un serveur MCP, envoyé en `Authorization: Bearer` au seul MCP où il est branché ; une
-# personne peut le posséder (son accès personnel), l'administrateur peut en partager un.
+# personne peut le posséder (son accès personnel).
 # `mcp_oauth` : la connexion OAuth que le serveur obtient pour une personne — créée par
 # le serveur à son nom, jamais saisie (elle n'est donc pas dans `PERSONAL_CATEGORIES`).
 # `mcp_oauth_client` : le secret de l'application OAuth enregistrée chez l'éditeur d'un
@@ -50,10 +41,18 @@ PERSONAL_CATEGORIES: tuple[str, ...] = ("api_token", "api_basic", "api_key", "ap
 SECRET_CATEGORIES["mcp_token"] = "Jeton d'un serveur MCP (Bearer)"  # noqa: S105 — un libellé
 SECRET_CATEGORIES["mcp_oauth"] = "Connexion OAuth à un serveur MCP"
 SECRET_CATEGORIES["mcp_oauth_client"] = "Application OAuth d'un serveur MCP"
-PERSONAL_CATEGORIES += ("mcp_token",)
+# Catégories qu'une personne peut posséder (« Mes secrets », ticket 8b109524) : celles
+# des usages faits **au nom d'une personne**, les seuls à accepter son propre secret
+# (`secretstore/access.py`). Les imports par API n'en sont plus (ticket 06e4a2f2) : ils
+# citent une connexion d'API de l'espace, qui porte son propre secret. Les autres
+# catégories ne servent qu'aux objets réglés en administration (OIDC, serveur de mail…),
+# qui n'acceptent qu'un secret de l'application : un secret personnel de ces catégories ne
+# servirait à rien. Un ticket qui ajoute un usage fait au nom d'une personne ajoute sa
+# catégorie ici.
+PERSONAL_CATEGORIES: tuple[str, ...] = ("mcp_token",)
 # Accès global d'un MCP supplémentaire (ticket 21ea221f) : le jeton saisi par
 # l'administrateur, rangé par le serveur sans propriétaire. Catégorie à part pour que
-# personne ne puisse le choisir comme accès individuel, même partagé par erreur.
+# personne ne puisse le choisir comme accès individuel.
 SECRET_CATEGORIES["mcp_global_token"] = "Jeton de l'accès global à un serveur MCP"  # noqa: S105
 
 # Connexions Salesforce (ticket 8f6ce237). `salesforce` : le secret client de
@@ -77,7 +76,7 @@ PERSONAL_CATEGORIES += (
 
 # Connexions de modèles des compagnons (ticket 4c851115) : la clé commune d'une
 # connexion, saisie par l'administrateur sur l'écran des connexions, rangée par le
-# serveur comme secret sans propriétaire et non partagé, supprimée avec la connexion.
+# serveur comme secret de l'application, supprimée avec la connexion.
 SECRET_CATEGORIES["companion_connection_key"] = "Clé commune d'une connexion de modèles"
 
 # Clé personnelle d'une personne sur une connexion de modèles (ticket cbcd24b2) : un

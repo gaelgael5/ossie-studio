@@ -71,7 +71,7 @@ async def _repo_connection(app: FastAPI, space_id: uuid.UUID) -> dict[str, objec
     row = await db_fetchrow(
         app,
         "SELECT c.*, s.space_id AS secret_space, s.owner_id AS secret_owner, "
-        "s.shared AS secret_shared, s.value_encrypted FROM git_spaces g "
+        "s.value_encrypted FROM git_spaces g "
         "JOIN connections c ON c.id = g.connection_id "
         "JOIN secrets s ON s.slug = c.secret_slug WHERE g.id = $1",
         space_id,
@@ -116,11 +116,7 @@ async def test_creation_avec_une_connexion_personnelle_la_copie_dans_l_espace(
     repo = await _repo_connection(app, space_id)
     assert repo["id"] != personal
     assert (repo["space_id"], repo["owner_id"]) == (space_id, None)
-    assert (repo["secret_space"], repo["secret_owner"], repo["secret_shared"]) == (
-        space_id,
-        None,
-        False,
-    )
+    assert (repo["secret_space"], repo["secret_owner"]) == (space_id, None)
     assert before is not None
     assert (repo["forge"], repo["url"], repo["identity"], repo["token"]) == (
         before["forge"],

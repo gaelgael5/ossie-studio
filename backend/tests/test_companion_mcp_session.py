@@ -398,7 +398,7 @@ async def test_le_jeton_d_une_personne_ne_sert_qu_a_ses_sessions(
 
 @pytest.mark.parametrize(
     "trouble",
-    ["refused", "unreachable", "slow", "secret_deleted", "share_withdrawn", "wrong_category"],
+    ["refused", "unreachable", "slow", "secret_deleted", "app_secret", "wrong_category"],
 )
 async def test_la_session_demarre_toujours_et_la_page_signale_l_erreur(
     app: FastAPI,
@@ -435,28 +435,37 @@ async def test_la_session_demarre_toujours_et_la_page_signale_l_erreur(
         assert (await ana.delete(f"/api/me/secrets/{slug}")).status_code == 204
         expected = "none"
     else:
-        category = "mcp_token" if trouble == "share_withdrawn" else "api_token"
-        created = await admin.post(
-            "/api/secrets",
-            json={"slug": "commun", "label": "Commun", "category": category, "value": GOOD_TOKEN},
-        )
-        assert created.status_code == 201, created.text
-        await admin.put("/api/secrets/commun/shared", json={"shared": True})
-        # Faille H4 : partagé, il ne part que vers ses cibles, ici le MCP du catalogue.
-        await admin.put("/api/secrets/commun/targets", json={"targets": ["https://mcp.test"]})
-        await ana.put(f"{MINE}/servers/{sid}/activation", json={"enabled": True})
-        if trouble == "share_withdrawn":
-            chosen = await ana.put(f"{MINE}/servers/{sid}/access", json={"secret_slug": "commun"})
-            assert chosen.status_code == 200, chosen.text
-            await admin.put("/api/secrets/commun/shared", json={"shared": False})
+        # Une ligne forcée en base. `app_secret` : un jeton MCP de l'application, celui
+        # qu'une personne avait choisi quand l'administrateur le partageait (avant la
+        # migration 0145) ; il n'est plus à elle. `wrong_category` : son propre secret,
+        # d'une catégorie qui ne part pas vers un MCP. Ni l'un ni l'autre ne part.
+        if trouble == "app_secret":
+            created = await admin.post(
+                "/api/secrets",
+                json={
+                    "slug": "commun",
+                    "label": "Commun",
+                    "category": "mcp_token",
+                    "value": GOOD_TOKEN,
+                },
+            )
         else:
-            # Une ligne forcée en base : un secret d'une autre catégorie ne part pas.
-            async with app.state.pool.acquire() as conn:
-                await conn.execute(
-                    "UPDATE companion_mcp_activations SET secret_slug = 'commun' "
-                    "WHERE server_id = $1",
-                    uuid.UUID(sid),
-                )
+            created = await ana.post(
+                "/api/me/secrets",
+                json={
+                    "slug": "commun",
+                    "label": "Commun",
+                    "category": "github",
+                    "value": GOOD_TOKEN,
+                },
+            )
+        assert created.status_code == 201, created.text
+        await ana.put(f"{MINE}/servers/{sid}/activation", json={"enabled": True})
+        async with app.state.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE companion_mcp_activations SET secret_slug = 'commun' WHERE server_id = $1",
+                uuid.UUID(sid),
+            )
         expected = "missing"
     seen = len(mcp.seen)
     # La session s'ouvre, le tour se déroule, et l'autre MCP, lui, est bien branché.
