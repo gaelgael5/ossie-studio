@@ -103,7 +103,7 @@ export function McpAccess({
               ? 'companionMcpAccessOAuth'
               : access.secret.mine
                 ? 'companionMcpAccessMine'
-                : 'companionMcpAccessApp',
+                : 'companionMcpAccessAdminOnly',
             { label: access.secret.label },
           )}
         </p>
@@ -187,7 +187,7 @@ export function McpAccess({
                   <option value="">{t('companionMcpSecretNone')}</option>
                   {others.map((s) => (
                     <option key={s.slug} value={s.slug}>
-                      {t(s.mine ? 'companionMcpSecretMine' : 'companionMcpSecretApp', { label: s.label })}
+                      {t(s.mine ? 'companionMcpSecretMine' : 'companionMcpSecretAdminOnly', { label: s.label })}
                     </option>
                   ))}
                 </select>

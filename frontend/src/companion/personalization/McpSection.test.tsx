@@ -275,10 +275,10 @@ describe('Mes MCP supplémentaires', () => {
     const card = await screen.findByRole('group', { name: 'Notion' })
     const use = within(card).getByRole('button', { name: 'Utiliser ce secret' })
     expect(use).toBeDisabled()
-    await user.selectOptions(within(card).getByLabelText('Ou utiliser un secret existant'), 'Jeton Acme (de l’application)')
+    await user.selectOptions(within(card).getByLabelText('Ou utiliser un secret existant'), 'Jeton Acme (réservé à l’administrateur)')
     await user.click(use)
 
-    expect(await within(card).findByText('Secret branché : Jeton Acme (secret de l’application).')).toBeInTheDocument()
+    expect(await within(card).findByText('Secret branché : Jeton Acme (réservé à l’administrateur).')).toBeInTheDocument()
     expect(within(card).getAllByText('Accès en ordre').length).toBeGreaterThan(0)
 
     fake.verdict = 'refused'
