@@ -16,6 +16,9 @@ sûr au plus lâche :
 - `name` : le nom dit la même chose, une fois retirés les mots qui ne distinguent rien
   (« contrat », « api », le format, un numéro de version : « OPENAPI CATALOGUE » et
   « CTR CATALOGUE v2 » se ressemblent) — au moins `NAME_THRESHOLD` des mots en commun.
+  Le nom ne suffit que si les méthodes ne se comparent pas (format sans méthodes, version
+  illisible) ou en partagent au moins `NAME_METHODS_FLOOR` : deux contrats au nom proche
+  sans aucune méthode commune ne sont pas le même (Gael, 19/12/2026 : « rien à voir »).
 
 Deux contrats qui se ressemblent par un indice forment une paire ; les paires qui se
 touchent forment une ligne (une association proposée). C'est une présomption : la personne
@@ -43,6 +46,7 @@ NAME = "name"
 
 METHODS_THRESHOLD = 0.6
 NAME_THRESHOLD = 0.75
+NAME_METHODS_FLOOR = 0.3
 # Une méthode ou un mot du nom porté par plus de contrats ne sert pas à les rapprocher.
 COMMON_LIMIT = 40
 # Au plus autant de lignes : au-delà, la personne affine d'abord.
@@ -158,13 +162,13 @@ def _pair(a: Candidate, b: Candidate) -> Pair | None:
     pair = Pair(a.key, b.key)
     if a.digest and a.digest == b.digest:
         pair.reasons.append(SAME_CONTENT)
-    if a.methods and b.methods:
-        share = _jaccard(a.methods, b.methods)
-        if share >= METHODS_THRESHOLD:
-            pair.reasons.append(METHODS)
-            pair.methods_share = share
+    methods_share = _jaccard(a.methods, b.methods) if a.methods and b.methods else None
+    if methods_share is not None and methods_share >= METHODS_THRESHOLD:
+        pair.reasons.append(METHODS)
+        pair.methods_share = methods_share
     wa, wb = a.words, b.words
-    if wa and wb:
+    name_allowed = methods_share is None or methods_share >= NAME_METHODS_FLOOR
+    if wa and wb and name_allowed:
         share = _jaccard(wa, wb)
         if share >= NAME_THRESHOLD:
             pair.reasons.append(NAME)

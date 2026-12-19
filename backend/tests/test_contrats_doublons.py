@@ -84,3 +84,17 @@ def test_jamais_entre_deux_domaines_mais_entre_deux_proprietaires() -> None:
         ]
     )
     assert [g.keys for g in found] == [["CTR-A", "CTR-B", "CTR-C", "CTR-E", "CTR-F"]]
+
+
+def test_un_nom_proche_sans_methode_commune_ne_suffit_pas() -> None:
+    """Gael, 19/12/2026 : « Suivi » et « Suivi API » sans aucune méthode commune remontaient
+    par le seul nom. Les méthodes lisibles décident ; illisibles, le nom suffit encore."""
+    found = find_duplicates(
+        [
+            Candidate("CTR-A", "Suivi", "openapi", M({"GET /suivi/{id}"})),
+            Candidate("CTR-B", "Suivi API", "openapi", M({"GET /Suivi/Dernier", "POST /x"})),
+            Candidate("CTR-C", "Stock", "wsdl"),
+            Candidate("CTR-D", "Stock API", "wsdl"),
+        ]
+    )
+    assert [g.keys for g in found] == [["CTR-C", "CTR-D"]]
