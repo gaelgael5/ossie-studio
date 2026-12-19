@@ -10185,6 +10185,8 @@ export const en = {
       // Refus de forme du serveur qui nomme le champ en cause (ticket c8d91e9d).
       invalid_request_fields: 'Invalid request: value refused for “{{fields}}”.',
       invalid_credentials: 'Wrong email or password.',
+      login_busy: 'Too many sign-ins in progress: try again in a moment.',
+      login_throttled: 'Too many attempts for this address: try again in {{seconds}} seconds.',
       admin_already_exists: 'An administrator already exists.',
       secret_slug_taken: 'The slug “{{slug}}” is already taken.',
       secret_not_found: 'Secret not found.',

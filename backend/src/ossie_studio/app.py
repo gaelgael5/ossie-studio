@@ -173,6 +173,7 @@ from ossie_studio.api.themes import router as api_themes_router
 from ossie_studio.api.users import router as api_users_router
 from ossie_studio.api.welcome import router as api_welcome_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
+from ossie_studio.auth.login_guard import LoginGuard
 from ossie_studio.backup.restore_job import RestoreGuard, RestoreState, Runtime, purge_stale
 from ossie_studio.backup.restore_job import recover as recover_restore
 from ossie_studio.branch_watch.scheduler import BranchWatcher
@@ -320,6 +321,9 @@ def _init_services(app: FastAPI) -> None:
     instance ne vaut plus."""
     settings: Settings = app.state.settings
     app.state.bootstrap_done = False
+    # Garde de la connexion par mot de passe (ticket c47365dc) : vérifications argon2
+    # simultanées bornées, essais limités par adresse.
+    app.state.login_guard = LoginGuard()
     app.state.workdir_manager = WorkdirManager(
         settings.work_volume_path, read_follows_forge=settings.git_read_follows_forge
     )

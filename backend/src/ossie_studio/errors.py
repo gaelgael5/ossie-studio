@@ -15,6 +15,8 @@ ERROR_CODES: tuple[str, ...] = (
     "not_found",
     "invalid_request",
     "invalid_credentials",
+    "login_busy",
+    "login_throttled",
     "admin_already_exists",
     "secret_slug_taken",
     "secret_not_found",
