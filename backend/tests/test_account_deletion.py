@@ -25,6 +25,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.companions import journal
 from ossie_studio.companions.service import db_issue_mcp_token, resolve_companion_token
 from ossie_studio.oauth.service import db_issue_tokens, db_upsert_connection, resolve_oauth_token
 from tests.conftest import db_fetch, db_fetchval
@@ -347,6 +348,70 @@ async def test_session_jeton_oauth_et_jeton_de_compagnon_refuses_apres(
     async with app.state.pool.acquire() as conn:
         assert await resolve_oauth_token(conn, oauth.access_token, RESOURCE) is None
         assert await resolve_companion_token(conn, companion.reveal(), RESOURCE) is None
+
+
+# Décision de Gael (19/12/2026) : « Garder le journal ». Les échanges de la personne avec un
+# compagnon restent au journal du compagnon, comme ce qu'elle a fait reste au journal d'audit.
+
+
+async def test_le_journal_du_compagnon_garde_les_echanges_de_la_personne_partie(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, ana: Person
+) -> None:
+    async with app.state.pool.acquire() as conn:
+        turn = await journal.start_turn(
+            conn,
+            user_id=ana.user_id,
+            companion_id="compagnon-x",
+            text="résume le catalogue",
+            context=None,
+            attachments=[],
+            prompt="résume le catalogue",
+            keep_days=90,
+        )
+        journal.follow_turn(app.state, ana.user_id, "compagnon-x", turn)
+        await journal.record_tool(
+            conn,
+            app.state,
+            user_id=ana.user_id,
+            companion_id="compagnon-x",
+            tool="list_spaces",
+            arguments={},
+            result="[]",
+            outcome="ok",
+            duration_ms=12,
+        )
+        journal.unfollow_turn(app.state, ana.user_id, "compagnon-x", turn)
+        await journal.end_turn(
+            conn,
+            journal.TurnEnd(turn, ana.user_id, "compagnon-x", "Aucun livre.", [], None, 40),
+        )
+
+    done = await _delete(client, ana.user_id)
+    assert done.status_code == 200, done.text
+    assert not await _exists(app, ana.user_id)
+
+    assert (
+        await db_fetchval(app, "SELECT count(*) FROM companion_journal WHERE turn_id = $1", turn)
+        == 3
+    )
+    # Le tour se lit toujours, avec l'adresse figée au journal et la marque du départ ;
+    # il se retrouve par cette adresse.
+    listed = await client.get("/api/companion-journal", params={"email": "ana@"})
+    assert listed.status_code == 200, listed.text
+    [summary] = listed.json()["turns"]
+    assert (summary["turn_id"], summary["email"], summary["account_deleted"]) == (
+        str(turn),
+        ANA,
+        True,
+    )
+    assert (summary["message"], summary["tool_calls"], summary["answered"]) == (
+        "résume le catalogue",
+        1,
+        True,
+    )
+    detail = (await client.get(f"/api/companion-journal/{turn}")).json()
+    assert (detail["email"], detail["account_deleted"]) == (ANA, True)
+    assert [event["kind"] for event in detail["events"]] == ["user", "tool", "assistant"]
 
 
 # --- Critères 2, 6 et 7 : connexions et secrets personnels, sources, journal ---------------

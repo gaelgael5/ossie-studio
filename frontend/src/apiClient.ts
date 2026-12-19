@@ -3809,7 +3809,9 @@ export interface CompanionAvailable {
 /** Un tour du journal des échanges avec le compagnon (08/12/2026), en résumé. */
 export interface CompanionJournalTurn {
   turn_id: string
+  // L'adresse figée au journal quand le compte a été supprimé depuis (ticket 5f912462).
   email: string
+  account_deleted: boolean
   companion_id: string
   started_at: string
   message: string
@@ -9536,7 +9538,13 @@ export const api = {
       `/api/companion-journal${journalQuery(f, { limit: '50', offset: String(offset) })}`,
     ),
   getCompanionJournalTurn: (turnId: string) =>
-    apiFetch<{ turn_id: string; email: string; companion_id: string; events: CompanionJournalEvent[] }>(
+    apiFetch<{
+      turn_id: string
+      email: string
+      account_deleted: boolean
+      companion_id: string
+      events: CompanionJournalEvent[]
+    }>(
       `/api/companion-journal/${encodeURIComponent(turnId)}`,
     ),
   exportCompanionJournal: (f: CompanionJournalFilter) =>

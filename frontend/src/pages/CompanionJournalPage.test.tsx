@@ -11,6 +11,7 @@ import { CompanionJournalPage } from './CompanionJournalPage'
 const TURN = {
   turn_id: 't1',
   email: 'ana@example.org',
+  account_deleted: false,
   companion_id: 'github-copilot',
   started_at: '2026-12-08T10:00:00+00:00',
   message: 'regarde le contrat',
@@ -22,6 +23,7 @@ const TURN = {
 const DETAIL = {
   turn_id: 't1',
   email: 'ana@example.org',
+  account_deleted: false,
   companion_id: 'github-copilot',
   events: [
     { kind: 'user', at: '', content: 'regarde le contrat', context: { screen: '/contrats/CTR-A' }, attachments: [], prompt: '[Ossie-studio context: screen /contrats/CTR-A]' },
@@ -30,7 +32,7 @@ const DETAIL = {
   ],
 }
 
-function setup() {
+function setup(turn: typeof TURN = TURN) {
   const calls: string[] = []
   vi.stubGlobal(
     'fetch',
@@ -38,7 +40,7 @@ function setup() {
       calls.push(url)
       let body: unknown = {}
       if (url.startsWith('/api/companion-journal/t1')) body = DETAIL
-      else if (url.startsWith('/api/companion-journal')) body = { turns: [TURN], total: 1 }
+      else if (url.startsWith('/api/companion-journal')) body = { turns: [turn], total: 1 }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -60,6 +62,7 @@ describe('Journal du compagnon (08/12/2026)', () => {
     const row = (await screen.findByText('regarde le contrat')).closest('tr')!
     expect(within(row).getByText('ana@example.org')).toBeInTheDocument()
     expect(within(row).getByText('2.3 s')).toBeInTheDocument()
+    expect(within(row).queryByText('compte supprimé')).toBeNull()
     await userEvent.click(row)
     const events = await screen.findByRole('list', { name: 'Journal du compagnon' })
     expect(within(events).getByText('Outil read_document')).toBeInTheDocument()
@@ -78,5 +81,14 @@ describe('Journal du compagnon (08/12/2026)', () => {
     await waitFor(() =>
       expect(calls.some((c) => c.includes('email=ana') && c.includes('text=contrat') && c.includes('errors=true'))).toBe(true),
     )
+  })
+
+  // Ticket 5f912462 (Gael, 19/12/2026 : « Garder le journal ») : les échanges d'une personne
+  // dont le compte a été supprimé restent, avec l'adresse figée au journal.
+  it('un tour d’un compte supprimé garde son adresse, marquée « compte supprimé »', async () => {
+    setup({ ...TURN, account_deleted: true })
+    const row = (await screen.findByText('regarde le contrat')).closest('tr')!
+    expect(within(row).getByText('ana@example.org')).toBeInTheDocument()
+    expect(within(row).getByText('compte supprimé')).toBeInTheDocument()
   })
 })
