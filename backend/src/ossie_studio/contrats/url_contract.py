@@ -15,32 +15,40 @@ pour un dépôt (`check_deposit`).
 
 from __future__ import annotations
 
+import asyncio
 import json
-import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from urllib.parse import urljoin, urlsplit
 
+from ossie_studio import linear_re
 from ossie_studio.contrats.format import default_filename
 from ossie_studio.contrats.url_fetch import Answer, UrlFetchError, fetch
 
 # Une configuration de Swagger UI pèse quelques Ko.
 MAX_CONFIG_BYTES = 1_000_000
+# Part d'une page HTML parcourue pour y trouver le contrat : une page Swagger UI ou Redoc
+# en pèse quelques Ko, sa configuration est en tête (ticket 046c2bf1).
+MAX_PAGE_SCAN = 1_000_000
 _KNOWN_SUFFIXES = (
     ".json", ".yaml", ".yml", ".graphql", ".graphqls", ".wsdl", ".xml", ".avsc", ".avpr",
 )  # fmt: skip
 _MARKERS = ("swagger-ui", "swaggeruibundle", "<redoc")
-_URLS_BLOCK = re.compile(r"""["']?urls["']?\s*:\s*\[(.*?)\]""", re.S)
-_OBJECT = re.compile(r"\{[^{}]*\}", re.S)
-# `(?<![A-Za-z])` : `configUrl` ou `specUrl` ne sont pas `url`.
-_URL = re.compile(r"""(?<![A-Za-z])["']?url["']?\s*:\s*["']([^"']+)["']""")
-_NAME = re.compile(r"""["']?name["']?\s*:\s*["']([^"']+)["']""")
-_CONFIG = re.compile(r"""["']?configUrl["']?\s*:\s*["']([^"']+)["']""")
-_INITIALIZER = re.compile(
-    r"""<script[^>]+src\s*=\s*["']([^"']*swagger-initializer[^"']*)["']""", re.I
+# Expressions appliquées à une page venue de l'extérieur : en temps linéaire (RE2,
+# `linear_re`). Avec le module `re`, une page de 240 Ko construite pour elles gelait tout
+# le serveur 52 s (ticket 046c2bf1).
+_URLS_BLOCK = linear_re.compile(r"""["']?urls["']?\s*:\s*\[(.*?)\]""", dot_all=True)
+_OBJECT = linear_re.compile(r"\{[^{}]*\}")
+# `(?:^|[^A-Za-z])` : `configUrl` ou `specUrl` ne sont pas `url` (RE2 n'a pas de regard
+# arrière ; le caractère d'avant est lu, le groupe reste l'adresse).
+_URL = linear_re.compile(r"""(?:^|[^A-Za-z])["']?url["']?\s*:\s*["']([^"']+)["']""")
+_NAME = linear_re.compile(r"""["']?name["']?\s*:\s*["']([^"']+)["']""")
+_CONFIG = linear_re.compile(r"""["']?configUrl["']?\s*:\s*["']([^"']+)["']""")
+_INITIALIZER = linear_re.compile(
+    r"""<script[^>]+src\s*=\s*["']([^"']*swagger-initializer[^"']*)["']""", ignore_case=True
 )
-_REDOC = re.compile(r"""<redoc[^>]+spec-url\s*=\s*["']([^"']+)["']""", re.I)
+_REDOC = linear_re.compile(r"""<redoc[^>]+spec-url\s*=\s*["']([^"']+)["']""", ignore_case=True)
 
 Fetcher = Callable[[str, int], Awaitable[Answer]]
 
@@ -133,24 +141,39 @@ def _from_config(data: object, page: str) -> list[Candidate]:
     return _candidates(page, [(url, "")]) if isinstance(url, str) else []
 
 
+def _text_of(body: bytes) -> str:
+    """Le texte parcouru : la tête de la ressource, bornée (ticket 046c2bf1)."""
+    return body[:MAX_PAGE_SCAN].decode("utf-8", errors="replace")
+
+
+def _initializer_of(html: str, page: str) -> str | None:
+    found = _INITIALIZER.search(html)
+    return _joined(page, found.group(1)) if found is not None else None
+
+
+def _scan(text: str, page: str) -> tuple[list[Candidate], str | None]:
+    """Les contrats cités par un texte, et l'adresse de sa configuration (`configUrl`)."""
+    config = _CONFIG.search(text)
+    return _from_text(text, page), _joined(page, config.group(1)) if config else None
+
+
 async def swagger_candidates(page: Answer, fetcher: Fetcher) -> list[Candidate] | None:
     """Les contrats que charge une page Swagger UI (ou Redoc), dédoublonnés ; None si la
     page n'en est pas une. Les URL relatives se lisent par rapport à la page, comme le
-    fait Swagger UI."""
-    html = page.body.decode("utf-8", errors="replace")
+    fait Swagger UI. Le texte est parcouru hors de la boucle d'événements, en temps
+    linéaire (ticket 046c2bf1)."""
+    html = _text_of(page.body)
     if not any(marker in html.lower() for marker in _MARKERS):
         return None
     texts = [html]
-    initializer = _INITIALIZER.search(html)
-    script_url = _joined(page.url, initializer.group(1)) if initializer is not None else None
+    script_url = await asyncio.to_thread(_initializer_of, html, page.url)
     if script_url is not None:
         script = await fetcher(script_url, MAX_CONFIG_BYTES)
-        texts.append(script.body.decode("utf-8", errors="replace"))
+        texts.append(_text_of(script.body))
     found: list[Candidate] = []
     for text in texts:
-        found += _from_text(text, page.url)
-        config = _CONFIG.search(text)
-        config_url = _joined(page.url, config.group(1)) if config is not None else None
+        listed, config_url = await asyncio.to_thread(_scan, text, page.url)
+        found += listed
         if config_url is not None:
             answer = await fetcher(config_url, MAX_CONFIG_BYTES)
             try:
