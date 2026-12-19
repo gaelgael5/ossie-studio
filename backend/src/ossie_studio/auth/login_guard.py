@@ -48,7 +48,9 @@ class LoginGuard:
         max_waiting: int = 32,
         wait_seconds: float = 10.0,
         free_failures: int = 5,
-        base_delay: float = 30.0,
+        # Décision de Gael (19/12/2026) : au 5e échec en 15 min, 1 min de refus, puis 2, 4,
+        # 8, et 15 min au plus.
+        base_delay: float = 60.0,
         max_delay: float = 15 * 60.0,
         window: float = 15 * 60.0,
         max_tracked: int = 10_000,

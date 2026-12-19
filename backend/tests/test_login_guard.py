@@ -102,6 +102,21 @@ def test_le_delai_double_a_chaque_echec_et_reste_plafonne() -> None:
     assert guard.record_failure("a@example.com") == 1
 
 
+def test_reglage_par_defaut_cinq_echecs_puis_une_minute_qui_double_jusqu_a_quinze() -> None:
+    """Décision de Gael : 5 échecs en 15 min, puis 1 min de refus, 2, 4, 8, 15 au plus ;
+    15 min sans échec effacent le compteur."""
+    now = [0.0]
+    guard = LoginGuard(clock=lambda: now[0])
+    delays = []
+    for _ in range(10):
+        guard.record_failure("a@example.com")
+        delays.append(guard.retry_after("a@example.com"))
+    assert delays == [None, None, None, None, 60, 120, 240, 480, 900, 900]
+    now[0] += 900 + 15 * 60
+    assert guard.retry_after("a@example.com") is None
+    assert guard.record_failure("a@example.com") == 1
+
+
 def test_la_memoire_des_echecs_est_bornee() -> None:
     guard = LoginGuard(max_tracked=50)
     for n in range(500):
