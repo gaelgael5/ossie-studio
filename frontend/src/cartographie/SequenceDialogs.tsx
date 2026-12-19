@@ -67,9 +67,15 @@ function KeyField({ value, onChange, taken }: { value: string; onChange: (v: str
         className="input mono"
         value={value}
         placeholder="SEQ-PASSAGE-COMMANDE"
+        aria-invalid={error !== null}
+        aria-describedby={error ? 'carto-sequence-key-error' : undefined}
         onChange={(e) => onChange(e.target.value.toUpperCase())}
       />
-      {error ? <span className="field-error">{error}</span> : null}
+      {error ? (
+        <span id="carto-sequence-key-error" className="field-error">
+          {error}
+        </span>
+      ) : null}
       {value && !error ? (
         <span className="field-hint">{t('cartoDecisionStoredIn', { path: `${SEQUENCES_DIR}/${value.toLowerCase()}.mmd` })}</span>
       ) : null}
