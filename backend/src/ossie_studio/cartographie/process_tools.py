@@ -11,8 +11,11 @@ diagramme (avec la liste de ses membres).
 
 Les objets sont désignés par `type/CLÉ` (ticket 421832ee). Un outil porte la clé
 seule (le composant la recopie dans la référence, avec le type que rend la pose),
-sauf si elle est ambiguë dans l'espace : il porte alors `type/CLÉ`, que
-l'enregistrement remet en clé seule."""
+sauf si elle est ambiguë dans l'espace : il porte alors `type/CLÉ`. Depuis urban-bpmn
+0.5.0 (ticket 0ca0822e), le composant découpe lui-même cet identifiant et écrit
+`cle="CLÉ" type="type"` ; l'enregistrement remet encore en clé seule une clé `type/CLÉ`
+écrite par une version plus ancienne (`_split_reference_keys`). La clé seule reste la
+règle pour une clé non ambiguë : rien ne change pour la personne dans ce cas ordinaire."""
 
 from __future__ import annotations
 

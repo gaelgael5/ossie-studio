@@ -28,14 +28,18 @@ export interface BpmnDelegates {
   toolbox?: (context: { palette?: string }) => Promise<CartoToolGroup[]>
   drop?: (cle: string) => Promise<BpmnDropResult>
   action?: (cle: string, action: string) => Promise<void> | void
+  /** `cle` : l'identifiant `type/CLÉ` de l'objet déjà rattaché (0.5.0), que `AttachDialog`
+   *  présélectionne tel quel ; ce qu'on rend garde la clé et le type séparés. */
   attach?: (context: { elementId: string; type: string; cle?: string }) => Promise<CartoBpmnObject | null>
   /** La recherche confiée à l'hôte (0.4.0) : reçoit TOUS les objets posés dans les vues,
    * rend les clés à garder, dans l'ordre. Absent, le composant cherche seul. */
   search?: (texte: string, candidats: BpmnSearchCandidate[]) => string[] | Promise<string[]>
 }
 
-/** Un objet proposé au délégué `search` (`SearchCandidate`). `cle` : la clé de l'objet de
- * la cartographie auquel l'élément est rattaché, sinon l'identifiant de l'élément BPMN.
+/** Un objet proposé au délégué `search` (`SearchCandidate`). `cle` (`ObjectId`, 0.5.0,
+ * ticket 0ca0822e) : `type/CLÉ` de l'objet de la cartographie auquel l'élément est
+ * rattaché, la clé seule si sa référence n'a pas de type, sinon l'id de l'élément BPMN.
+ * `objet.source` et `objet.cible` suivent la même forme.
  * `objet.type` : le type de l'objet rattaché, sinon le type BPMN (`bpmn:Task`). */
 export interface BpmnSearchCandidate {
   cle: string
@@ -58,10 +62,12 @@ export interface BpmnElement extends HTMLElement, StandardExport {
   fit: (options?: { minZoom?: number; maxZoom?: number; padding?: number }) => number | null
   /** Les objets (éléments et relations) posés dans les vues du processus dont le libellé
    *  contient le texte, casse et accents ignorés (0.4.0) ; un texte vide les liste tous.
-   *  `cle` : la clé de l'objet de la cartographie auquel l'élément est rattaché, sinon
-   *  l'identifiant de l'élément BPMN ; c'est ce que prend `select`. */
+   *  `cle` : `type/CLÉ` de l'objet de la cartographie auquel l'élément est rattaché
+   *  (0.5.0 : deux objets de même clé et de types différents restent deux résultats),
+   *  sinon l'identifiant de l'élément BPMN ; c'est ce que prend `select`. */
   search: (texte: string) => Promise<{ cle: string; libelle: string }[]>
-  /** Sélectionne l'objet de cette clé et l'amène à l'écran (0.4.0) ; ouvre d'abord la vue
+  /** Sélectionne l'objet de cet identifiant (`type/CLÉ` depuis 0.5.0 ; une clé seule portée
+   *  par un seul objet posé est encore acceptée) et l'amène à l'écran ; ouvre d'abord la vue
    *  qui le pose (sous-processus replié). Émet `selection`, comme un clic. `false` : aucune
    *  vue ne le pose. */
   select: (cle: string) => Promise<boolean>
@@ -99,6 +105,15 @@ export function bpmnObjectName(names: ReadonlyMap<string, string>, ref: { cle: s
   return same.length === 1 ? same[0]![1] : undefined
 }
 
+/** La clé d'un objet désigné par le composant (`ObjectId` d'urban-bpmn 0.5.0, ticket
+ * 0ca0822e) : ce qui suit le `/` de `type/CLÉ`, sinon la valeur telle quelle. Règle du
+ * composant : ni une clé ni un id d'élément BPMN ne contiennent de `/`. Ossie découpe
+ * lui-même plutôt qu'avec `referenceId` du paquet, qui n'est pas importable par l'écran (le
+ * module est chargé par une balise `<script>`, pas par le bundler). */
+export function objectKey(id: string): string {
+  return id.slice(id.indexOf('/') + 1)
+}
+
 /** La recherche d'un processus étendue aux objets liés. `nameOf` : le nom, dans la
  * cartographie, de l'objet de cette clé (rien pour un élément qui n'est rattaché à aucun
  * objet). Le composant applique ce nom à l'élément à l'ouverture ; renommé depuis dans le
@@ -112,7 +127,10 @@ export function bpmnLinkedSearch(
     // Rattaché : le composant en garde le type de l'objet ; sinon l'hôte connaît sa clé.
     const typed = !objet.type.startsWith(BPMN_TYPE)
     // Le type avec la clé (ticket 933068ae) : une clé n'est unique que dans son type.
-    const name = nameOf({ cle, type: typed ? objet.type : undefined })
+    // Depuis urban-bpmn 0.5.0 (ticket 0ca0822e), `cle` est l'identifiant `type/CLÉ` d'un
+    // élément rattaché : on n'en garde que la clé pour la table des noms. Une clé seule
+    // (référence sans type) ou l'id d'un élément BPMN ne contiennent pas de `/`.
+    const name = nameOf({ cle: objectKey(cle), type: typed ? objet.type : undefined })
     return {
       key: cle,
       found: trouve,

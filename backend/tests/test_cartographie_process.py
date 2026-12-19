@@ -143,34 +143,66 @@ def _ref(key: str, type_slug: str | None) -> str:
     )
 
 
-def test_cle_rattachee_a_deux_types_sans_nom_envoye(root: Path) -> None:
-    """Décision de Gael du 11/12/2026 (ticket 0527421d, voie a) : `acteur/1001` et
-    `objet-metier/1001` rattachés dans le même processus. Le composant apparie sur `cle`
-    seule : aucun nom n'est envoyé pour 1001 (un nom faux serait enregistré au prochain
-    « Enregistrer »). Les autres rattachements gardent leur nom à jour, même sans type."""
-    save_object(root, CartoObject("1001", "acteur", "Client"), create=True)
-    save_object(root, CartoObject("1001", "objet-metier", "ERP"), create=True)
-    xml = (
+def _two_types_xml(*stores: tuple[str, str, str | None]) -> str:
+    """Un participant rattaché à `acteur/1001`, puis un stockage par `(id, clé, type)`."""
+    data = "".join(
+        f'<bpmn:dataStoreReference id="{sid}" name="Vieux nom">{_ref(key, kind)}'
+        "</bpmn:dataStoreReference>"
+        for sid, key, kind in stores
+    )
+    return (
         f'<bpmn:definitions xmlns:bpmn="{BPMN_NS}" xmlns:bpmndi="{BPMNDI_NS}" '
         f'xmlns:dc="{DC_NS}" id="PRC-X">'
-        '<bpmn:collaboration id="C"><bpmn:participant id="Part_1" name="Client" '
+        '<bpmn:collaboration id="C"><bpmn:participant id="Part_1" name="Vieux nom" '
         f'processRef="P">{_ref("1001", "acteur")}</bpmn:participant></bpmn:collaboration>'
-        '<bpmn:process id="P">'
-        f'<bpmn:dataStoreReference id="Store_1" name="ERP">{_ref("1001", "objet-metier")}'
-        "</bpmn:dataStoreReference>"
-        f'<bpmn:dataStoreReference id="Store_2" name="Vieux nom">{_ref("OBJ-COMMANDE", None)}'
-        "</bpmn:dataStoreReference>"
-        f'<bpmn:dataStoreReference id="Store_3" name="ERP">{_ref("1001", "objet-metier")}'
-        "</bpmn:dataStoreReference></bpmn:process>"
+        f'<bpmn:process id="P">{data}</bpmn:process>'
         "</bpmn:definitions>"
     )
-    process = parse_process(xml)
+
+
+def test_cle_rattachee_a_deux_types_un_nom_par_objet(root: Path) -> None:
+    """Ticket 0ca0822e (critère 3), qui retire la voie (a) du ticket 0527421d côté
+    processus : urban-bpmn 0.5.0 apparie un élément à l'objet de même type ET de même
+    clé. `acteur/1001` et `objet-metier/1001`, rattachés dans le même processus,
+    reçoivent chacun leur nom à jour ; un objet renommé voit son nouveau nom, même quand
+    sa clé existe dans un autre type. Une référence sans type garde son nom à jour."""
+    save_object(root, CartoObject("1001", "acteur", "Client"), create=True)
+    save_object(root, CartoObject("1001", "objet-metier", "ERP"), create=True)
+    process = parse_process(
+        _two_types_xml(
+            ("Store_1", "1001", "objet-metier"),
+            ("Store_2", "OBJ-COMMANDE", None),
+            ("Store_3", "1001", "objet-metier"),
+        )
+    )
     assert [(r.key, r.type) for r in process.references] == [
         ("1001", "acteur"), ("1001", "objet-metier"), ("OBJ-COMMANDE", ""),
         ("1001", "objet-metier"),
     ]  # fmt: skip
     names = referenced_objects(process, read_cartographie(root))
-    assert names == [{"cle": "OBJ-COMMANDE", "nom": "Commande", "type": "objet-metier"}]
+    assert names == [
+        {"cle": "1001", "nom": "Client", "type": "acteur"},
+        {"cle": "1001", "nom": "ERP", "type": "objet-metier"},
+        {"cle": "OBJ-COMMANDE", "nom": "Commande", "type": "objet-metier"},
+    ]
+    save_object(root, CartoObject("1001", "objet-metier", "ERP central"), create=False)
+    renamed = referenced_objects(process, read_cartographie(root))
+    assert {"cle": "1001", "nom": "ERP central", "type": "objet-metier"} in renamed
+
+
+def test_reference_sans_type_d_une_cle_ambigue_rien_n_est_devine(root: Path) -> None:
+    """Ticket 0ca0822e (critère 6) : une référence sans type (fichier ancien) dont la clé
+    existe dans deux types ne désigne aucun objet. urban-bpmn 0.5.0 complète une telle
+    référence par l'objet de `references` de même clé quand il est seul : les deux
+    objets de l'espace sont envoyés, pour qu'il ne devine pas celui qu'un autre élément
+    rattache par son type (ici `acteur/1001`)."""
+    save_object(root, CartoObject("1001", "acteur", "Client"), create=True)
+    save_object(root, CartoObject("1001", "objet-metier", "ERP"), create=True)
+    process = parse_process(_two_types_xml(("Store_1", "1001", None)))
+    names = referenced_objects(process, read_cartographie(root))
+    assert sorted((n["type"], n["cle"], n["nom"]) for n in names) == [
+        ("acteur", "1001", "Client"), ("objet-metier", "1001", "ERP"),
+    ]  # fmt: skip
 
 
 def test_reference_vers_une_cle_supprimee(root: Path) -> None:

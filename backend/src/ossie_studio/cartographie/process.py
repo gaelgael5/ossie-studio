@@ -388,24 +388,29 @@ def read_process(
 
 def referenced_objects(process: Process, space: Cartographie) -> list[dict[str, Any]]:
     """Les objets que le processus référence, **noms à jour** : ce que reçoit le
-    composant à l'ouverture (`references`) pour remettre les noms des éléments."""
+    composant à l'ouverture (`references`) pour remettre les noms des éléments.
+
+    Une entrée par objet, désigné par son type et sa clé : urban-bpmn 0.5.0 apparie un
+    élément à l'objet de même type ET de même clé (ticket 0ca0822e). La voie (a) du
+    ticket 0527421d, qui taisait une clé rattachée à deux types, n'a plus lieu d'être
+    ici ; elle reste dans `decision.py` tant qu'urban-dmn apparie sur la clé seule."""
     out: dict[str, dict[str, Any]] = {}
-    # Décision de Gael du 11/12/2026 (ticket 0527421d, voie a) : le composant apparie les
-    # noms sur `cle` seule. Une clé que le processus rattache à des objets de deux types
-    # (`acteur/1001` et `application/1001`) n'est pas envoyée : un nom non rafraîchi vaut
-    # mieux que le nom d'un autre objet, enregistré ensuite dans le fichier. À retirer
-    # quand le composant appariera sur `cle` et `type` (tickets 87f04f0e et 6d0963f2).
-    ambiguous: set[str] = set()
     for ref in process.references:
         found = space.find(resolve_reference(space, ref))
-        if found is None:
+        if found is not None:
+            objects = [found[1]]
+        elif not ref.type:
+            # Une référence sans type (fichier ancien) dont la clé existe dans plusieurs
+            # types ne désigne rien. Le composant complète une telle référence par l'objet
+            # de `references` de même clé quand il est seul : sans les autres, il
+            # prendrait celui qu'un autre élément rattache par son type. On les envoie
+            # tous, pour qu'il ne devine pas (critère 6).
+            objects = [space.objects[r][1] for r in space.keys_of(ref.key)]
+        else:
             continue
-        known = out.setdefault(
-            ref.key, {"cle": ref.key, "nom": found[1].name, "type": found[1].type}
-        )
-        if known["type"] != found[1].type:
-            ambiguous.add(ref.key)
-    return [entry for key, entry in out.items() if key not in ambiguous]
+        for obj in objects:
+            out.setdefault(obj.ref, {"cle": obj.key, "nom": obj.name, "type": obj.type})
+    return list(out.values())
 
 
 def processes_detailing_described(

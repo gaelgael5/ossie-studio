@@ -337,6 +337,11 @@ class Cartographie:
         refs = self._keys.get(key, [])
         return refs[0] if len(refs) == 1 else None
 
+    def keys_of(self, key: str) -> list[str]:
+        """Les identifiants `type/CLÉ` des objets qui portent cette clé seule, dans tous
+        les types (une clé n'est unique que dans son type, ticket 421832ee)."""
+        return list(self._keys.get(key, []))
+
     def find(self, value: str | None) -> tuple[str, CartoObject] | None:
         """(chemin, objet) que désigne `value` (voir `resolve`)."""
         ref = self.resolve(value)
