@@ -13,7 +13,7 @@ import { DecisionPreview } from './DecisionPreview'
 import { cartoDecisionPath } from './DecisionsTab'
 import { Check, Dialog, DetailPicker } from './DialogParts'
 import type { DetailChoice } from './DialogParts'
-import { CreatedInDomainNote, usePlaceCreated } from './CartoDomains'
+import { CreatedInDomainNote, useDomainsCountRefresh } from './CartoDomains'
 import type { DomainTarget } from './CartoDomains'
 
 // Fenêtres de l'écran Décisions (ticket c5a78542), sur le modèle de celles des processus :
@@ -119,7 +119,7 @@ export function NewDecisionDialog({
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
-  const placeCreated = usePlaceCreated(spaceId, branchId)
+  const refreshDomains = useDomainsCountRefresh()
   const initial = choices.find((c) => c.ref === initialDetail)
   const [name, setName] = useState(initial?.name ?? '')
   const [key, setKey] = useState(initial ? suggestedKey(initial.name) : '')
@@ -129,8 +129,8 @@ export function NewDecisionDialog({
   const ready = KEY_FORMAT.test(key) && !taken.has(key) && name.trim() !== ''
   const create = useMutation({
     mutationFn: async () => {
-      const created = await api.createCartoDecision(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null })
-      await placeCreated('decision', created.key, created.name, domain)
+      const created = await api.createCartoDecision(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null, ...(domain ? { domain: domain.slug } : {}) })
+      if (domain) await refreshDomains()
       return created
     },
     onSuccess: async (created) => {
@@ -205,7 +205,7 @@ export function ImportDecisionDialog({
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
-  const placeCreated = usePlaceCreated(spaceId, branchId)
+  const refreshDomains = useDomainsCountRefresh()
   const [file, setFile] = useState<{ name: string; size: number; content: string } | null>(null)
   const [checked, setChecked] = useState<CartoDecisionCheck | null>(null)
   const [key, setKey] = useState('')
@@ -226,9 +226,10 @@ export function ImportDecisionDialog({
         key,
         name: name.trim(),
         detail_of: detail || null,
+        ...(domain ? { domain: domain.slug } : {}),
         content: file?.content ?? '',
       })
-      await placeCreated('decision', imported.key, imported.name, domain)
+      if (domain) await refreshDomains()
       return imported
     },
     onSuccess: async (imported) => {

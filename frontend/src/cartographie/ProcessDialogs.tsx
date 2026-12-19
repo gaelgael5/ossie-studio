@@ -13,7 +13,7 @@ import type { DetailChoice } from './DialogParts'
 import { ProcessPreview } from './ProcessPreview'
 import { cartoProcessPath } from './ProcessesTab'
 import { IconButton } from '../components/IconButton'
-import { CreatedInDomainNote, usePlaceCreated } from './CartoDomains'
+import { CreatedInDomainNote, useDomainsCountRefresh } from './CartoDomains'
 import type { DomainTarget } from './CartoDomains'
 
 // Fenêtres de l'écran Processus (ticket 7e061c3e, maquette validée par Gael) : créer un
@@ -121,7 +121,7 @@ export function NewProcessDialog({
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
-  const placeCreated = usePlaceCreated(spaceId, branchId)
+  const refreshDomains = useDomainsCountRefresh()
   const initial = choices.find((c) => c.ref === initialDetail)
   const initialName = initial?.name
   const [key, setKey] = useState(initial ? `${initial.key}-DETAIL` : '')
@@ -134,8 +134,8 @@ export function NewProcessDialog({
   const ready = KEY_FORMAT.test(key) && !taken.has(key) && name.trim() !== ''
   const create = useMutation({
     mutationFn: async () => {
-      const created = await api.createCartoProcess(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null })
-      await placeCreated('processus', created.key, created.name, domain)
+      const created = await api.createCartoProcess(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null, ...(domain ? { domain: domain.slug } : {}) })
+      if (domain) await refreshDomains()
       return created
     },
     onSuccess: async (created) => {
@@ -210,7 +210,7 @@ export function ImportProcessDialog({
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
-  const placeCreated = usePlaceCreated(spaceId, branchId)
+  const refreshDomains = useDomainsCountRefresh()
   const [file, setFile] = useState<{ name: string; size: number; content: string } | null>(null)
   const [checked, setChecked] = useState<CartoProcessCheck | null>(null)
   const [key, setKey] = useState('')
@@ -231,9 +231,10 @@ export function ImportProcessDialog({
         key,
         name: name.trim(),
         detail_of: detail || null,
+        ...(domain ? { domain: domain.slug } : {}),
         content: file?.content ?? '',
       })
-      await placeCreated('processus', imported.key, imported.name, domain)
+      if (domain) await refreshDomains()
       return imported
     },
     onSuccess: async (imported) => {

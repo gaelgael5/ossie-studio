@@ -75,7 +75,7 @@ function setup(options: { capabilities?: string[]; sequences?: unknown[]; diagra
       else if (path === `${CARTO}/sequences/importer`) {
         const req = JSON.parse(String(init?.body)) as { key: string; name: string }
         body = { key: req.key, name: req.name, revision: 'draft:1' }
-      } else if (path === `${CARTO}/domaines/-/rattachement`) body = { domains: DOMAINS, problems: [], revision: 'draft:2' }
+      }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -95,7 +95,7 @@ function setup(options: { capabilities?: string[]; sequences?: unknown[]; diagra
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Exposer une séquence collectée dans la carto', () => {
-  it('choisir un domaine, poser nom, clé et objet détaillé, puis importer et ranger', async () => {
+  it('choisir un domaine, poser nom, clé et objet détaillé, puis importer dans ce domaine en une écriture', async () => {
     const calls = setup()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Exposer dans la carto' }))
@@ -118,11 +118,12 @@ describe('Exposer une séquence collectée dans la carto', () => {
       key: 'SEQ-PASSAGE-DE-COMMANDE',
       name: 'Commande en ligne',
       detail_of: 'interaction/INT-COMMANDE',
+      domain: 'ventes',
       content: TEXT,
       origin: { source: 'app', path: COPY },
     })
-    const placed = calls.find((c) => c.path === `${CARTO}/domaines/-/rattachement`)
-    expect(JSON.parse(String(placed?.body))).toEqual({ type: 'sequence', id: 'SEQ-PASSAGE-DE-COMMANDE', domain: 'ventes' })
+    // Créée et rangée dans la même écriture : pas d'appel de rangement à part.
+    expect(calls.some((c) => c.path === `${CARTO}/domaines/-/rattachement`)).toBe(false)
   })
 
   it('sans titre : le nom proposé est le fichier sans extension, tirets changés en espaces ; la clé est sous le nom', async () => {

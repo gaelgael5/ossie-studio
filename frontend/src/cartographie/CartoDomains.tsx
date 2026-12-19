@@ -8,7 +8,6 @@ import { errorMessages, translateError } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { DialogFoot, DialogForm } from '../documentation/dialogs'
-import { showToast } from '../components/Toast'
 import { asciiLower } from '../slug'
 
 // Domaines de la cartographie (epic f2143af8, ticket c3980ec3). Gael, 13/12/2026 : « Pour
@@ -73,24 +72,14 @@ export function useDomainsRefresh(): () => Promise<unknown> {
 }
 
 /**
- * Range un élément tout juste créé dans le domaine ouvert (« + Nouveau » dans un domaine,
- * ticket c3980ec3 : « crée l'élément directement dans ce domaine »). Le serveur crée puis
- * range en deux écritures : si le rangement est refusé, l'élément existe déjà. La fenêtre
- * ne reste donc pas ouverte sur un refus (renvoyer la création heurterait « clé déjà
- * prise ») : l'élément s'ouvre comme d'habitude, sans domaine, et un message dit pourquoi.
+ * Relit les domaines après une création faite depuis un domaine (« + Nouveau » dans un
+ * domaine, ticket c3980ec3). Le serveur crée l'élément et le range dans la même écriture
+ * (Gael, 19/12/2026) : si le rangement est refusé, rien n'est créé et la fenêtre montre
+ * l'erreur. Seuls les compteurs des domaines restent à relire.
  */
-export function usePlaceCreated(spaceId: string, branchId: string) {
-  const { t } = useTranslation()
+export function useDomainsCountRefresh(): () => Promise<void> {
   const queryClient = useQueryClient()
-  return async (type: CartoDomainMemberType, id: string, title: string, domain: DomainTarget | null | undefined) => {
-    if (!domain) return
-    try {
-      await api.placeInCartoDomain(spaceId, branchId, type, id, domain.slug)
-    } catch (error) {
-      showToast(t('cartoDomainPlaceAfterCreateFailed', { title, domain: domain.label, reason: errorMessages(t, error).join(' ') }))
-    }
-    await queryClient.invalidateQueries({ queryKey: [CARTO_DOMAINS_QUERY] })
-  }
+  return () => queryClient.invalidateQueries({ queryKey: [CARTO_DOMAINS_QUERY] })
 }
 
 /** La note des fenêtres de création ouvertes depuis un domaine. */

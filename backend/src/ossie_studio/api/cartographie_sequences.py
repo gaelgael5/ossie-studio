@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import WorkdirDep
 from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
+from ossie_studio.api.cartographie_domains import create_in_domain, placing_domain
 from ossie_studio.api.cartographie_objects import carto_history, dates_payload
 from ossie_studio.api.common import CartographieAccess, CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
@@ -85,6 +86,7 @@ class SequenceBody(BaseModel):
     key: str = ""
     name: str = ""
     detail_of: str | None = None  # l'objet détaillé, `type/CLÉ` ou clé (facultatif)
+    domain: str | None = None  # le domaine où la ranger, dans la même écriture (facultatif)
 
 
 class OriginBody(BaseModel):
@@ -329,10 +331,14 @@ async def create_sequence(
     if not name:
         raise api_error(CartographieError("sequence_name_missing"))
     detail = (body.detail_of or "").strip() or None
+    domain = await placing_domain(conn, user, space_id, SEQUENCE_REF, body.domain)
 
     def write(root: Path) -> None:
         annex = new_annex(name, _designation(root, detail))
-        save_sequence(root, key, new_sequence_mermaid(), annex, create=True)
+        create_in_domain(
+            root, SEQUENCE_REF, key, domain,
+            lambda: save_sequence(root, key, new_sequence_mermaid(), annex, create=True),
+        )  # fmt: skip
 
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
@@ -374,10 +380,15 @@ async def import_sequence(
         raise api_error(CartographieError("sequence_name_missing"))
     detail = (body.detail_of or "").strip() or None
     origin = _origin(body.origin)
+    domain = await placing_domain(conn, user, space_id, SEQUENCE_REF, body.domain)
 
     def write(root: Path) -> None:
         annex = new_annex(name, _designation(root, detail), origin)
-        save_sequence(root, key, _checked(body.content), annex, create=True)
+        content = _checked(body.content)
+        create_in_domain(
+            root, SEQUENCE_REF, key, domain,
+            lambda: save_sequence(root, key, content, annex, create=True),
+        )  # fmt: skip
 
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,

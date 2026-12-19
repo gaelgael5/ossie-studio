@@ -37,7 +37,7 @@ l'élément est montré dans le premier par ordre de slug.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -368,6 +368,20 @@ def unplace(root: Path, kind: str, ident: str) -> None:
         kept = tuple(m for m in domain.members if not _same(m, reference))
         if len(kept) != len(domain.members):
             _write(root, replace(domain, members=_ordered(kept)))
+
+
+def create_placed(
+    root: Path, reference: Reference, slug: str | None, create: Callable[[], object]
+) -> None:
+    """Crée un élément (`create`) et le range dans le domaine `slug`, dans la même écriture :
+    un élément créé depuis un domaine n'atterrit jamais « sans domaine » (Gael,
+    19/12/2026). Le domaine est contrôlé avant `create` : s'il manque, rien n'est écrit.
+    `slug` nul : la création seule."""
+    if slug is not None:
+        _existing(root, slug)
+    create()
+    if slug is not None:
+        place(root, reference, slug)
 
 
 def place(root: Path, reference: Reference, slug: str | None) -> None:

@@ -16,7 +16,7 @@ import { SequenceAttachHelp } from './SequenceAttachHelp'
 import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
 import { loadUrbanSequence, sequenceErrorOf } from './urbanSequence'
 import type { PlantUmlWarning } from './urbanSequence'
-import { CreatedInDomainNote, usePlaceCreated } from './CartoDomains'
+import { CreatedInDomainNote, useDomainsCountRefresh } from './CartoDomains'
 import { SequencePaste } from './SequencePaste'
 import { detectSequenceFormat, mermaidFrontMatter, mermaidTitle } from './sequenceFormat'
 import type { SequenceFormat } from './sequenceFormat'
@@ -134,7 +134,7 @@ export function NewSequenceDialog({
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
-  const placeCreated = usePlaceCreated(spaceId, branchId)
+  const refreshDomains = useDomainsCountRefresh()
   const initial = choices.find((c) => c.ref === initialDetail)
   const [name, setName] = useState(initial?.name ?? '')
   const [key, setKey] = useState(initial ? suggestedKey(initial.name) : '')
@@ -144,8 +144,8 @@ export function NewSequenceDialog({
   const ready = KEY_FORMAT.test(key) && !taken.has(key) && name.trim() !== ''
   const create = useMutation({
     mutationFn: async () => {
-      const created = await api.createCartoSequence(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null })
-      await placeCreated('sequence', created.key, created.name, domain)
+      const created = await api.createCartoSequence(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null, ...(domain ? { domain: domain.slug } : {}) })
+      if (domain) await refreshDomains()
       return created
     },
     onSuccess: async (created) => {
@@ -291,7 +291,7 @@ export function ImportSequenceDialog({
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
-  const placeCreated = usePlaceCreated(spaceId, branchId)
+  const refreshDomains = useDomainsCountRefresh()
   const [mode, setMode] = useState<ImportMode>(exposing ? 'raw' : 'file')
   // La fenêtre de sélection d'un diagramme de raw est ouverte (à la place de celle-ci).
   const [picking, setPicking] = useState(false)
@@ -345,10 +345,11 @@ export function ImportSequenceDialog({
         key,
         name: name.trim(),
         detail_of: detail || null,
+        ...(domain ? { domain: domain.slug } : {}),
         content: file?.content ?? '',
         ...(file?.origin ? { origin: file.origin } : {}),
       })
-      await placeCreated('sequence', imported.key, imported.name, domain)
+      if (domain) await refreshDomains()
       return imported
     },
     onSuccess: async (imported) => {

@@ -5134,7 +5134,6 @@ export const en = {
     cartoDomainKind_decision: 'the decision',
     cartoDomainMissing: 'This domain does not exist (any more).',
     cartoDomainCreateIn: 'It will be put in the “{{domain}}” domain.',
-    cartoDomainPlaceAfterCreateFailed: '“{{title}}” is created, but could not be put in “{{domain}}”: {{reason}}',
     cartoDomainPlace: 'Put in a domain…',
     cartoDomainPlaceTitle: 'Put “{{title}}” in a domain',
     cartoDomainPlaceSearch: 'Search a domain',
