@@ -1842,7 +1842,7 @@ requires-dist = [
     { name = "tree-sitter-python", specifier = ">=0.25.0" },
     { name = "tree-sitter-typescript", specifier = ">=0.23.2" },
     { name = "urban-archimate", specifier = "==0.18.0" },
-    { name = "urban-bpmn", specifier = "==0.5.0" },
+    { name = "urban-bpmn", specifier = "==0.5.1" },
     { name = "urban-class", specifier = "==1.1.1" },
     { name = "urban-dmn", specifier = "==3.0.1" },
     { name = "urban-http", specifier = "==0.2.0" },
@@ -2877,14 +2877,14 @@ wheels = [
 
 [[package]]
 name = "urban-bpmn"
-version = "0.5.0"
+version = "0.5.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/74/3a/19dd38a493d740ce16e0454403ad8c75fd0393059842ba3a416422ced57d/urban_bpmn-0.5.0.tar.gz", hash = "sha256:5668461f36f48fff68ad2377aee242176cb7961a4e4084d12cd4f983dbfa13a4", size = 1090828, upload-time = "2026-12-17T06:46:53.478Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4f/4b/a0b5c66b19d1670b4a599db8f5af1291cb79b75d763a139b6ed986efad3d/urban_bpmn-0.5.1.tar.gz", hash = "sha256:f9165b3368dc14a54f015474db8326a17a9e17a0f81260db4aa826e5a3ee156a", size = 1090881, upload-time = "2026-12-19T18:59:49.716Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/eb/b1/2afe1fcafabc496a771e7f0a498e41b7b99d4db1787c147a4f0f5c07f1f5/urban_bpmn-0.5.0-py3-none-any.whl", hash = "sha256:f602e1e55807d4c31ddd27e9fbf093768931033ab64df91f6dc74d8ce9fb56e5", size = 1113899, upload-time = "2026-12-17T06:46:51.702Z" },
+    { url = "https://files.pythonhosted.org/packages/12/f5/8b69003d945d0c1d0666920af5cf0769cc330539ac97a61e37fe4968346e/urban_bpmn-0.5.1-py3-none-any.whl", hash = "sha256:850c271619b964c2fbbbf74eeb3226bacd83ae4d14adf4011ec22c938ff9c760", size = 1113965, upload-time = "2026-12-19T18:59:47.802Z" },
 ]
 
 [[package]]

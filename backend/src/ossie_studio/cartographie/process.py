@@ -599,9 +599,10 @@ def save_process(
     signalements (aucun aujourd'hui).
 
     Tags (ticket 7658c23f) : `tags` donnés (l'agent, contrôlés avant) sont écrits ; sinon
-    un texte qui n'en porte pas garde ceux du fichier. urban-bpmn ne connaît pas
-    `urban:tags` et le retire à l'ouverture : sans cette reprise, enregistrer le dessin
-    effacerait les tags."""
+    un texte qui n'en porte pas garde ceux du fichier. Avant sa 0.5.1, urban-bpmn retirait
+    `urban:tags` à l'ouverture ; depuis, il rend les tags tels qu'ils étaient à l'ouverture,
+    et un tag retiré entre-temps par la fenêtre Propriétés reviendrait : les routes de
+    l'éditeur passent donc toujours les tags du fichier."""
     cat = cat or catalog()
     if not is_valid_key(key):
         raise CartographieError("process_key_invalid", key=key)
