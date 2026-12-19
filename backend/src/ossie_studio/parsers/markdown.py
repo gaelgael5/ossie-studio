@@ -20,6 +20,7 @@ from typing import Any
 
 import yaml
 
+from ossie_studio import linear_re
 from ossie_studio.parsers.base import (
     CIBLE_RAW,
     STATUT_ERREUR,
@@ -46,14 +47,18 @@ _GLOBS = ["**/*.md", "**/*.markdown"]
 _DEFAULT_MAX_KB = 512
 PARAM_MAX_KB = "taille_max_ko"
 
-_H1 = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
-_HEADING = re.compile(r"^#{2,6}\s+(.+?)\s*$", re.MULTILINE)
-_FENCE = re.compile(r"```.*?\n(.*?)```", re.DOTALL)
+# Titres et blocs de code : motifs qui reviennent en arrière sur un fichier piégé (espaces
+# au milieu d'un long titre, « ``` » répété sans fermeture). RE2, en temps linéaire
+# (faille H6, ticket e4b892f0).
+_H1 = linear_re.compile(r"^#\s+(.+?)\s*$", multi_line=True)
+_HEADING = linear_re.compile(r"^#{2,6}\s+(.+?)\s*$", multi_line=True)
+_FENCE = linear_re.compile(r"```.*?\n(.*?)```", dot_all=True)
 _INLINE_CODE = re.compile(r"`([^`\n]+)`")
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{2,}")
 _PASCAL = re.compile(r"\b([A-Z][a-zA-Z0-9]*[a-z][a-zA-Z0-9]*)\b")
-_IMAGE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
-_LINK = re.compile(r"(?<!\!)\[[^\]]*\]\(([^)]+)\)")
+# La cible d'une image (`![…](cible)`) ou d'un lien (`[…](cible)`) : les deux vont dans
+# la même liste. RE2 : `[` répété sans `]` faisait revenir `re` en arrière (faille H6).
+_TARGET = linear_re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 _FOLLOWED_SCHEMES = ("http://", "https://", "mailto:", "#")
 
 
@@ -106,7 +111,7 @@ def dump_docs_index(entries: dict[str, DocEntry]) -> str:
 def _title(path: str, text: str) -> str:
     match = _H1.search(text)
     if match:
-        return match.group(1).strip()
+        return str(match.group(1)).strip()
     return path.rsplit("/", 1)[-1]
 
 
@@ -127,7 +132,7 @@ def _mentions(text: str) -> list[str]:
 def _resources(text: str) -> list[str]:
     """Images et liens relatifs — non copiés, non suivis."""
     found: set[str] = set()
-    for target in _IMAGE.findall(text) + _LINK.findall(text):
+    for target in _TARGET.findall(text):
         ref = target.strip().split()[0] if target.strip() else ""
         if ref and not ref.lower().startswith(_FOLLOWED_SCHEMES):
             found.add(ref)

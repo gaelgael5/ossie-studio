@@ -24,6 +24,8 @@ from typing import Any
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from ossie_studio.body_limit import is_json_body
+
 # Type du problème rendu sous `invalid_request` (format du ticket c8d91e9d), à côté du
 # `json_invalid` de FastAPI : même famille de refus (le corps n'est pas du JSON valide).
 NON_FINITE_PROBLEM = "json_number_not_finite"
@@ -77,17 +79,6 @@ def non_finite_problem(field: str = "") -> dict[str, str]:
     return {"field": field, "type": NON_FINITE_PROBLEM}
 
 
-def _is_json(scope: Scope) -> bool:
-    """Corps lu comme du JSON par FastAPI : `application/json`, `…+json`, ou aucun type
-    déclaré (FastAPI tente alors le JSON)."""
-    content_type = b""
-    for key, value in scope.get("headers", []):
-        if key.lower() == b"content-type":
-            content_type = value
-    main = content_type.split(b";", 1)[0].strip().lower()
-    return not main or main == b"application/json" or main.endswith(b"+json")
-
-
 def _refusal(path: str) -> JSONResponse:
     if path == _MCP_PREFIX or path.startswith(f"{_MCP_PREFIX}/"):
         error = {
@@ -105,7 +96,8 @@ def _refusal(path: str) -> JSONResponse:
 class NonFiniteJsonGuard:
     """Middleware ASGI : lit le corps JSON d'une requête, le refuse s'il porte un nombre
     non fini, sinon le rend tel quel à la suite de la pile (relu morceau pour morceau
-    à l'identique). Posé le plus à l'extérieur pour couvrir aussi `/mcp`, que la garde
+    à l'identique). Le corps gardé ici est borné par `BodySizeLimit`, posé devant. Posé
+    à l'extérieur pour couvrir aussi `/mcp`, que la garde
     MCP aiguille avant le routeur de l'IHM."""
 
     def __init__(self, app: ASGIApp) -> None:
@@ -115,7 +107,7 @@ class NonFiniteJsonGuard:
         if (
             scope["type"] != "http"
             or scope.get("method") not in _METHODS_WITH_BODY
-            or not _is_json(scope)
+            or not is_json_body(scope)
         ):
             await self.app(scope, receive, send)
             return

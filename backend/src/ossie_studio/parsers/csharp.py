@@ -27,6 +27,7 @@ from typing import Any
 import structlog
 from tree_sitter import Node
 
+from ossie_studio import linear_re
 from ossie_studio.parsers.application import dump_functions
 from ossie_studio.parsers.base import (
     CIBLE_RAW,
@@ -347,8 +348,12 @@ def _doc_blob(src: bytes, node: Node) -> str:
 _XML_REF = re.compile(
     r"<(?:see|seealso|paramref|typeparamref)\s+(?:cref|name|langword|href)\s*=\s*\"([^\"]*)\"\s*/>"
 )
-_XML_LINK = re.compile(r"<see\s+href\s*=\s*\"[^\"]*\"\s*>(.*?)</see>", re.DOTALL)
-_XML_TAG = re.compile(r"</?[A-Za-z][^>]*>")
+# RE2, en temps linéaire : ces motifs reviennent en arrière sur un commentaire
+# piégé (faille H6, ticket e4b892f0, voir `linear_re`).
+_XML_LINK = linear_re.compile(r"<see\s+href\s*=\s*\"[^\"]*\"\s*>(.*?)</see>", dot_all=True)
+_XML_TAG = linear_re.compile(r"</?[A-Za-z][^>]*>")
+_SUMMARY = linear_re.compile(r"<summary>(.*?)</summary>", dot_all=True)
+_PARAM = linear_re.compile(r'<param\s+name\s*=\s*"([^"]+)"\s*>(.*?)</param>', dot_all=True)
 _XML_ENTITIES = {"&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'", "&amp;": "&"}
 
 
@@ -367,7 +372,7 @@ def _xml_text(fragment: str) -> str:
 
 def _doc_comment(src: bytes, node: Node) -> str:
     blob = _doc_blob(src, node)
-    match = re.search(r"<summary>(.*?)</summary>", blob, re.DOTALL)
+    match = _SUMMARY.search(blob)
     return _xml_text(match.group(1) if match else blob)
 
 
@@ -375,10 +380,7 @@ def _doc_params(src: bytes, node: Node) -> dict[str, str]:
     """`<param name="X">…</param>` du commentaire d'un type : la doc des
     paramètres d'un record positionnel, qui deviennent ses propriétés."""
     blob = _doc_blob(src, node)
-    return {
-        m.group(1): _xml_text(m.group(2))
-        for m in re.finditer(r'<param\s+name\s*=\s*"([^"]+)"\s*>(.*?)</param>', blob, re.DOTALL)
-    }
+    return {m.group(1): _xml_text(m.group(2)) for m in _PARAM.finditer(blob)}
 
 
 def _attributes(src: bytes, node: Node) -> tuple[list[dict[str, Any]], bool, int | None]:

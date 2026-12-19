@@ -22,10 +22,13 @@ from typing import Any
 import re2  # type: ignore[import-untyped]
 
 
-def compile(pattern: str, *, ignore_case: bool = False, dot_all: bool = False) -> Any:
+def compile(
+    pattern: str, *, ignore_case: bool = False, dot_all: bool = False, multi_line: bool = False
+) -> Any:
     """L'expression compilée par RE2 ; elle a les méthodes de `re.Pattern` (`search`,
     `match`, `fullmatch`, `findall`, `finditer`, `sub`, `split`). `dot_all` : `.` lit
-    aussi le saut de ligne (`re.S`) ; `ignore_case` : sans la casse (`re.I`). Une
+    aussi le saut de ligne (`re.S`) ; `ignore_case` : sans la casse (`re.I`) ; `multi_line` :
+    `^` et `$` lisent aussi le début et la fin de chaque ligne (`re.M`). Une
     expression hors de la syntaxe RE2 lève `re2.error` à l'import du module qui la
     déclare : l'erreur se voit tout de suite."""
     options = re2.Options()
@@ -33,4 +36,4 @@ def compile(pattern: str, *, ignore_case: bool = False, dot_all: bool = False) -
     options.log_errors = False
     options.case_sensitive = not ignore_case
     options.dot_nl = dot_all
-    return re2.compile(pattern, options)
+    return re2.compile(f"(?m){pattern}" if multi_line else pattern, options)

@@ -78,13 +78,19 @@ async def resolve_bootstrap_admin(conn: asyncpg.Connection, email: str, password
     return user
 
 
-async def resolve_login(conn: asyncpg.Connection, email: str, password: str) -> User | None:
-    """Authentifie en local ; None si email inconnu ou mot de passe faux."""
-    user = await db_get_user_by_email(conn, email)
+async def resolve_login(pool: asyncpg.Pool, email: str, password: str) -> User | None:
+    """Authentifie en local ; None si email inconnu ou mot de passe faux.
+
+    Prend le pool, pas une connexion : le calcul argon2, lent, se fait connexion rendue
+    (ticket c47365dc). Tenir une connexion pendant ce calcul laissait un flot anonyme de
+    tentatives occuper tout le pool, et l'application entière répondait 503."""
+    async with pool.acquire() as conn:
+        user = await db_get_user_by_email(conn, email)
     if user is None:
         await asyncio.to_thread(waste_time_like_a_verification)
         return None
     if not await asyncio.to_thread(verify_password, user.password_hash, password):
         return None
-    await db_touch_login(conn, user.id)
+    async with pool.acquire() as conn:
+        await db_touch_login(conn, user.id)
     return user

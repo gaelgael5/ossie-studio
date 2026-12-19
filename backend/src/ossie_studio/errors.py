@@ -14,7 +14,11 @@ ERROR_CODES: tuple[str, ...] = (
     "unauthenticated",
     "not_found",
     "invalid_request",
+    # Corps de requête trop gros (faille H7) : refusé avant d'être lu en entier.
+    "request_too_large",
     "invalid_credentials",
+    "login_busy",
+    "login_throttled",
     "admin_already_exists",
     "secret_slug_taken",
     "secret_not_found",

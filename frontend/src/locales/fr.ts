@@ -10210,9 +10210,12 @@ export const fr = {
       unauthenticated: 'Vous devez être connecté.',
       not_found: 'Introuvable.',
       invalid_request: 'Requête invalide.',
+      request_too_large: 'Requête trop volumineuse : le serveur l’a refusée avant de la lire.',
       // Refus de forme du serveur qui nomme le champ en cause (ticket c8d91e9d).
       invalid_request_fields: 'Requête invalide : valeur refusée pour « {{fields}} ».',
       invalid_credentials: 'Email ou mot de passe incorrect.',
+      login_busy: 'Trop de connexions en cours : réessayez dans un instant.',
+      login_throttled: 'Trop d’essais pour cette adresse : réessayez dans {{seconds}} secondes.',
       admin_already_exists: 'Un administrateur existe déjà.',
       secret_slug_taken: 'Le slug « {{slug}} » est déjà pris.',
       secret_not_found: 'Secret introuvable.',
