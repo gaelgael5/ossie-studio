@@ -8,6 +8,12 @@ passent par le **vrai** transport gardé (`api_send.transport_factory` n'est pas
 et l'ouverture d'une connexion est remplacée elle aussi : chaque tentative est notée
 (`Net.connects`), et seule l'adresse « publique » `PUBLIC` aboutit — à un faux serveur sur
 la boucle locale, qui joue l'API publique.
+
+Depuis le ticket 06e4a2f2, l'adresse appelée est l'adresse de base de la connexion d'API de
+l'espace suivie du chemin de l'import (`api_pages.bind`) : la garde s'applique à cette
+adresse, à l'adresse du jeton OAuth2 de la connexion, au test de la connexion à sa création,
+et à chaque page. Le secret ne part jamais hors de l'adresse de base : ni redirection
+suivie, ni page suivante sur un autre hôte.
 """
 
 from __future__ import annotations
@@ -35,16 +41,18 @@ from ossie_studio.companions import mcp_net
 from ossie_studio.crypto import SecretValue
 from ossie_studio.imports import api_send, internal_hosts, rest
 from ossie_studio.imports.api_auth import AuthSettings, parse_auth
-from ossie_studio.imports.api_pages import fetch_pages
+from ossie_studio.imports.api_pages import bind, fetch_pages
+from ossie_studio.imports.api_target import check_base_url
 from ossie_studio.imports.graphql_api import call as graphql_call
-from ossie_studio.imports.graphql_request import parse_graphql_request
+from ossie_studio.imports.graphql_request import GraphQLRequest, parse_graphql_request
 from ossie_studio.imports.pagination import parse_pagination
 from ossie_studio.imports.rest import RestError, auth_for, call
-from ossie_studio.imports.rest_request import RestRequestError, parse_request
+from ossie_studio.imports.rest_request import RestRequest, RestRequestError, parse_request
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.repo import model_path, values_path
 from ossie_studio.referentiels.values import dump_values
 from tests.conftest import bootstrap_admin, create_plain_user, login
+from tests.space_connection_helpers import add_api_connection
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_import_rest import CARTO_TYPE, MODEL, PAYS_TEMPLATE, _carto, _publish, _ref
 
@@ -218,6 +226,11 @@ def api() -> Iterator[FakeApi]:
                 host = self.headers.get("Host", "")
                 extra = {"Link": f'<http://{host}/pages?page=2>; rel="next"'} if page == 1 else {}
                 self._send(200, [PAYS[page - 1]], extra)
+            elif parts.path == "/pages-ailleurs":
+                # La page suivante annoncée sur un autre hôte, servi par le même serveur :
+                # s'il recevait la requête, `received` le montrerait.
+                link = f'<http://autre.exemple:{fake.port}/pays?page=2>; rel="next"'
+                self._send(200, [PAYS[0]], {"Link": link})
             elif parts.path == "/graphql":
                 self._send(200, {"data": {"pays": PAYS}})
             elif parts.path == "/redirection":
@@ -275,6 +288,25 @@ def _oauth(token_url: str) -> AuthSpec:
     return auth_for("api_oauth2_client", SecretValue(CLIENT), AuthSettings(token_url=token_url))
 
 
+def _split(url: str) -> tuple[str, str]:
+    """L'adresse de base d'une connexion (l'origine de `url`, vérifiée comme à son
+    enregistrement) et le chemin de l'import (le reste)."""
+    parts = urlsplit(url)
+    return check_base_url(f"{parts.scheme}://{parts.netloc}"), parts.path
+
+
+def _bound(url: str, **extra: Any) -> RestRequest:
+    """La requête d'un import « API REST » qui part à `url` : chemin sous l'adresse de base
+    de sa connexion, liée comme à l'appel."""
+    base, path = _split(url)
+    return bind(parse_request({"path": path, **extra}), base)
+
+
+def _bound_graphql(url: str, query: str) -> GraphQLRequest:
+    base, path = _split(url)
+    return bind(parse_graphql_request({"path": path, "query": query}), base)
+
+
 # --- Adresses refusées, sans connexion ------------------------------------------------------
 
 
@@ -323,7 +355,7 @@ def test_adresse_non_publique_refusee_sans_connexion(net: Net, url: str, host: s
             "mixte.exemple": [[PUBLIC, "192.168.0.10"]],
         }
     )
-    refused = _refused(lambda: call(parse_request({"url": url}), None))
+    refused = _refused(lambda: call(_bound(url), None))
     assert (refused.code, refused.status) == (FORBIDDEN, 422)
     # Le refus nomme l'hôte saisi, jamais l'adresse résolue.
     assert refused.detail == {"host": host}
@@ -332,19 +364,17 @@ def test_adresse_non_publique_refusee_sans_connexion(net: Net, url: str, host: s
 
 def test_methode_et_en_tetes_libres_ne_passent_pas_la_garde(net: Net) -> None:
     """Le `PUT` qui obtient le jeton du service de métadonnées d'un hébergeur."""
-    request = parse_request(
-        {
-            "method": "PUT",
-            "url": "http://169.254.169.254/latest/api/token",
-            "headers": [["X-aws-ec2-metadata-token-ttl-seconds", "21600"]],
-        }
+    request = _bound(
+        "http://169.254.169.254/latest/api/token",
+        method="PUT",
+        headers=[["X-aws-ec2-metadata-token-ttl-seconds", "21600"]],
     )
     assert _refused(lambda: call(request, None)).code == FORBIDDEN
     assert net.connects == []
 
 
 def test_graphql_adresse_non_publique_refusee_sans_connexion(net: Net) -> None:
-    request = parse_graphql_request({"url": "http://10.0.0.1/graphql", "query": "{ pays { nom } }"})
+    request = _bound_graphql("http://10.0.0.1/graphql", "{ pays { nom } }")
     refused = _refused(lambda: graphql_call(request, None))
     assert (refused.code, refused.detail) == (FORBIDDEN, {"host": "10.0.0.1"})
     assert net.connects == []
@@ -388,9 +418,7 @@ def test_aucune_connexion_n_arrive_sur_la_boucle_locale(dns: Net, target: str) -
     dns.table["boucle.exemple"] = [["127.0.0.1"]]
     listener = _Listener()
     # Délai court : si la garde cédait, le port écouterait sans répondre.
-    request = parse_request(
-        {"url": target.format(port=listener.port), "options": {"timeout_ms": 2000}}
-    )
+    request = _bound(target.format(port=listener.port), options={"timeout_ms": 2000})
     try:
         assert _refused(lambda: call(request, None)).code == FORBIDDEN
         assert listener.connected() is False
@@ -404,7 +432,7 @@ def test_nom_qui_change_de_reponse_la_connexion_part_vers_l_adresse_verifiee(
     """Critère 4 : publique au contrôle, 127.0.0.1 ensuite. Le nom n'est résolu qu'une
     fois, par la garde, et la connexion part vers l'adresse qu'elle a vérifiée."""
     net.table["change.exemple"] = [[PUBLIC], ["127.0.0.1"]]
-    request = parse_request({"url": api.url("/pays", "change.exemple")})
+    request = _bound(api.url("/pays", "change.exemple"))
     assert call(request, None).status == 200
     assert net.asked == ["change.exemple"]
     assert net.connects == [(PUBLIC, api.port)]
@@ -428,7 +456,7 @@ def test_adresse_du_jeton_non_publique_refusee_le_secret_du_client_ne_part_pas(
     net: Net, api: FakeApi, token_url: str, host: str
 ) -> None:
     net.table.update({"api.exemple": [[PUBLIC]], "sso-interne.exemple": [["10.0.0.8"]]})
-    refused = _refused(lambda: call(parse_request({"url": api.url("/pays")}), _oauth(token_url)))
+    refused = _refused(lambda: call(_bound(api.url("/pays")), _oauth(token_url)))
     assert (refused.code, refused.status, refused.detail) == (FORBIDDEN, 422, {"host": host})
     # Ni la demande de jeton, ni l'appel à l'API.
     assert net.connects == [] and api.tokens == [] and api.received == []
@@ -436,7 +464,7 @@ def test_adresse_du_jeton_non_publique_refusee_le_secret_du_client_ne_part_pas(
 
 def test_oauth2_public_le_jeton_est_demande_puis_porte(net: Net, api: FakeApi) -> None:
     net.table.update({"api.exemple": [[PUBLIC]], "sso.exemple": [[PUBLIC]]})
-    request = parse_request({"url": api.url("/pays")})
+    request = _bound(api.url("/pays"))
     auth = _oauth(api.url("/oauth/token", "sso.exemple"))
     assert call(request, auth).status == 200
     [asked] = api.tokens
@@ -452,7 +480,7 @@ def test_oauth2_public_le_jeton_est_demande_puis_porte(net: Net, api: FakeApi) -
 def test_oauth2_jeton_du_cache_refuse_redemande_une_fois(net: Net, api: FakeApi) -> None:
     """Un 401 avec un jeton pris dans le cache : jeté, redemandé, l'appel rejoué une fois."""
     net.table.update({"api.exemple": [[PUBLIC]]})
-    request = parse_request({"url": api.url("/pays")})
+    request = _bound(api.url("/pays"))
     auth = _oauth(api.url("/oauth/token"))
     assert call(request, auth).status == 200
     api.statuses.append(401)
@@ -472,7 +500,7 @@ def test_oauth2_identifiant_dans_le_corps_portee_et_audience(net: Net, api: Fake
         }
     )
     auth = auth_for("api_oauth2_client", SecretValue(CLIENT), settings)
-    assert call(parse_request({"url": api.url("/pays")}), auth).status == 200
+    assert call(_bound(api.url("/pays")), auth).status == 200
     [asked] = api.tokens
     assert "authorization" not in asked["headers"]
     assert dict(parse_qsl(asked["body"])) == {
@@ -489,9 +517,7 @@ def test_oauth2_identifiant_dans_le_corps_portee_et_audience(net: Net, api: Fake
 
 def test_api_publique_appelee_par_son_nom_avec_le_secret(net: Net, api: FakeApi) -> None:
     net.table["api.exemple"] = [[PUBLIC]]
-    request = parse_request(
-        {"url": api.url("/pays"), "query": [["limit", "20"]], "headers": [["X-Version", "2"]]}
-    )
+    request = _bound(api.url("/pays"), query=[["limit", "20"]], headers=[["X-Version", "2"]])
     answer = call(request, auth_for("api_token", SecretValue(TOKEN)))
     assert (answer.status, answer.reason, answer.data) == (200, "OK", PAYS)
     [seen] = api.received
@@ -506,10 +532,10 @@ def test_api_publique_appelee_par_son_nom_avec_le_secret(net: Net, api: FakeApi)
 
 def test_corps_json_et_corps_texte_sans_type_declare(net: Net, api: FakeApi) -> None:
     net.table["api.exemple"] = [[PUBLIC]]
-    call(parse_request({"method": "POST", "url": api.url("/pays"), "body": {"a": 1}}), None)
+    call(_bound(api.url("/pays"), method="POST", body={"a": 1}), None)
     assert api.received[-1]["body"] == '{"a": 1}'
     assert api.received[-1]["headers"]["content-type"] == "application/json"
-    call(parse_request({"method": "POST", "url": api.url("/pays"), "body": "a=1&b=2"}), None)
+    call(_bound(api.url("/pays"), method="POST", body="a=1&b=2"), None)
     assert api.received[-1]["body"] == "a=1&b=2"
     # Le défaut qu'urllib posait : un import déjà réglé part comme avant.
     assert api.received[-1]["headers"]["content-type"] == "application/x-www-form-urlencoded"
@@ -517,7 +543,7 @@ def test_corps_json_et_corps_texte_sans_type_declare(net: Net, api: FakeApi) -> 
 
 def test_graphql_public(net: Net, api: FakeApi) -> None:
     net.table["api.exemple"] = [[PUBLIC]]
-    request = parse_graphql_request({"url": api.url("/graphql"), "query": "{ pays { code nom } }"})
+    request = _bound_graphql(api.url("/graphql"), "{ pays { code nom } }")
     answer = graphql_call(request, auth_for("api_token", SecretValue(TOKEN)))
     assert answer.data == PAYS
     assert api.received[-1]["headers"]["authorization"] == f"Bearer {TOKEN}"
@@ -527,9 +553,9 @@ def test_pagination_chaque_page_repasse_par_la_garde(net: Net, api: FakeApi) -> 
     """La page 1 est lue ; à la page 2 le nom répond une adresse interne : refus nommé de
     la page, aucune connexion vers cette adresse, rien n'est rendu."""
     net.table["api.exemple"] = [[PUBLIC], ["10.0.0.7"]]
-    request = parse_request({"url": api.url("/pages")})
+    request = parse_request({"path": "/pages"})
     pagination = parse_pagination({"mode": "link"}, "rest")
-    refused = _refused(lambda: fetch_pages(request, None, pagination))
+    refused = _refused(lambda: fetch_pages(request, None, pagination, base=api.url("")))
     assert (refused.code, refused.status) == ("import_api_page_failed", 422)
     assert refused.detail == {"page": 2, "page_error": FORBIDDEN, "host": "api.exemple"}
     assert net.connects == [(PUBLIC, api.port)]
@@ -539,17 +565,47 @@ def test_pagination_chaque_page_repasse_par_la_garde(net: Net, api: FakeApi) -> 
 def test_pagination_publique_toutes_les_pages(net: Net, api: FakeApi) -> None:
     net.table["api.exemple"] = [[PUBLIC]]
     collected = fetch_pages(
-        parse_request({"url": api.url("/pages")}), None, parse_pagination({"mode": "link"}, "rest")
+        parse_request({"path": "/pages"}),
+        auth_for("api_token", SecretValue(TOKEN)),
+        parse_pagination({"mode": "link"}, "rest"),
+        base=api.url(""),
     )
     assert (collected.pages, collected.response.data) == (2, PAYS)
     assert net.connects == [(PUBLIC, api.port), (PUBLIC, api.port)]
+    assert [r["headers"]["authorization"] for r in api.received] == [f"Bearer {TOKEN}"] * 2
 
 
-def test_redirection_non_suivie(net: Net, api: FakeApi) -> None:
+def test_page_suivante_sur_un_autre_hote_ne_recoit_jamais_le_secret(net: Net, api: FakeApi) -> None:
+    """Critère 4 du ticket 06e4a2f2 : la page suivante annoncée sur un autre hôte (public,
+    servi par le même faux serveur) sort de l'adresse de base de la connexion : refus nommé,
+    aucune connexion vers lui, le secret n'est parti qu'à l'adresse de base."""
+    net.table.update({"api.exemple": [[PUBLIC]], "autre.exemple": [[PUBLIC]]})
+    refused = _refused(
+        lambda: fetch_pages(
+            parse_request({"path": "/pages-ailleurs"}),
+            auth_for("api_token", SecretValue(TOKEN)),
+            parse_pagination({"mode": "link"}, "rest"),
+            base=api.url(""),
+        )
+    )
+    assert (refused.code, refused.detail["host"]) == ("import_api_next_foreign", "autre.exemple")
+    assert TOKEN not in json.dumps(refused.detail)
+    assert net.asked == ["api.exemple"] and net.connects == [(PUBLIC, api.port)]
+    assert [(r["path"], r["headers"]["host"]) for r in api.received] == [
+        ("/pages-ailleurs", f"api.exemple:{api.port}")
+    ]
+
+
+def test_redirection_non_suivie_le_secret_ne_part_pas_ailleurs(net: Net, api: FakeApi) -> None:
+    """Critère 4 du ticket 06e4a2f2 : la redirection (vers les métadonnées d'un hébergeur)
+    n'est pas suivie ; le secret n'est parti qu'à l'adresse de base de la connexion."""
     net.table["api.exemple"] = [[PUBLIC]]
-    refused = _refused(lambda: call(parse_request({"url": api.url("/redirection")}), None))
+    auth = auth_for("api_token", SecretValue(TOKEN))
+    refused = _refused(lambda: call(_bound(api.url("/redirection")), auth))
     assert (refused.code, refused.detail["http_status"]) == ("import_rest_status", 302)
-    assert net.connects == [(PUBLIC, api.port)]
+    assert TOKEN not in json.dumps(refused.detail)
+    assert net.asked == ["api.exemple"] and net.connects == [(PUBLIC, api.port)]
+    assert [r["path"] for r in api.received] == ["/redirection"]
 
 
 def test_mandataire_de_l_environnement_ignore(
@@ -560,7 +616,7 @@ def test_mandataire_de_l_environnement_ignore(
         for name in ("http_proxy", "HTTP_PROXY", "ALL_PROXY", "all_proxy"):
             monkeypatch.setenv(name, f"http://127.0.0.1:{listener.port}")
         net.table["api.exemple"] = [[PUBLIC]]
-        assert call(parse_request({"url": api.url("/pays")}), None).status == 200
+        assert call(_bound(api.url("/pays")), None).status == 200
         assert net.connects == [(PUBLIC, api.port)]
         assert listener.connected() is False
     finally:
@@ -569,9 +625,9 @@ def test_mandataire_de_l_environnement_ignore(
 
 def test_hote_inconnu_ou_injoignable_n_est_pas_un_refus_d_adresse(net: Net) -> None:
     net.table.update({"inconnu.exemple": [[]], "eteint.exemple": [["93.184.216.35"]]})
-    unknown = _refused(lambda: call(parse_request({"url": "http://inconnu.exemple/"}), None))
+    unknown = _refused(lambda: call(_bound("http://inconnu.exemple/"), None))
     assert (unknown.code, unknown.detail["host"]) == ("import_rest_unreachable", "inconnu.exemple")
-    down = _refused(lambda: call(parse_request({"url": "http://eteint.exemple/"}), None))
+    down = _refused(lambda: call(_bound("http://eteint.exemple/"), None))
     assert (down.code, down.detail["host"]) == ("import_rest_unreachable", "eteint.exemple")
     # L'adresse résolue ne revient pas dans le motif.
     assert "93.184.216.35" not in json.dumps(down.detail)
@@ -584,7 +640,7 @@ def test_hote_inconnu_ou_injoignable_n_est_pas_un_refus_d_adresse(net: Net) -> N
 def test_reponse_trop_lourde_annoncee_refusee_sans_lire_le_corps(net: Net, api: FakeApi) -> None:
     net.table["api.exemple"] = [[PUBLIC]]
     started = time.monotonic()
-    refused = _refused(lambda: call(parse_request({"url": api.url("/gros")}), None))
+    refused = _refused(lambda: call(_bound(api.url("/gros")), None))
     assert (refused.code, refused.status) == ("import_rest_too_large", 413)
     assert refused.detail == {"limit": api_send.MAX_RESPONSE_BYTES}
     assert time.monotonic() - started < 5
@@ -597,7 +653,7 @@ def test_reponse_sans_taille_annoncee_abandonnee_pendant_la_lecture(
     n'a pas pu écrire tout son corps (32 Mo pour une borne de 256 Ko)."""
     monkeypatch.setattr(api_send, "MAX_RESPONSE_BYTES", 256 * 1024)
     net.table["api.exemple"] = [[PUBLIC]]
-    request = parse_request({"url": api.url("/flot"), "options": {"timeout_ms": 20_000}})
+    request = _bound(api.url("/flot"), options={"timeout_ms": 20_000})
     refused = _refused(lambda: call(request, None))
     assert (refused.code, refused.detail) == ("import_rest_too_large", {"limit": 256 * 1024})
     assert api.stream_done.wait(10)
@@ -608,7 +664,7 @@ def test_reponse_goutte_a_goutte_coupee_au_delai_total(net: Net, api: FakeApi) -
     """Un octet toutes les 50 ms : aucune lecture ne dépasse le délai, l'appel entier si."""
     net.table["api.exemple"] = [[PUBLIC]]
     started = time.monotonic()
-    request = parse_request({"url": api.url("/goutte"), "options": {"timeout_ms": 400}})
+    request = _bound(api.url("/goutte"), options={"timeout_ms": 400})
     refused = _refused(lambda: call(request, None))
     assert (refused.code, refused.detail) == ("import_rest_timeout", {"timeout_ms": 400})
     assert 0.3 < time.monotonic() - started < 3
@@ -616,7 +672,7 @@ def test_reponse_goutte_a_goutte_coupee_au_delai_total(net: Net, api: FakeApi) -
 
 def test_jeton_goutte_a_goutte_le_delai_total_couvre_aussi_le_jeton(net: Net, api: FakeApi) -> None:
     net.table["api.exemple"] = [[PUBLIC]]
-    request = parse_request({"url": api.url("/pays"), "options": {"timeout_ms": 400}})
+    request = _bound(api.url("/pays"), options={"timeout_ms": 400})
     started = time.monotonic()
     refused = _refused(lambda: call(request, _oauth(api.url("/goutte"))))
     assert refused.code == "import_api_oauth2_token_unreachable"
@@ -631,22 +687,28 @@ def test_jeton_goutte_a_goutte_le_delai_total_couvre_aussi_le_jeton(net: Net, ap
 @pytest.mark.parametrize(
     "url",
     [
-        "http://utilisateur:motdepasse@api.exemple.fr/pays",
-        "https://jeton@api.exemple.fr/pays",
-        "http://api.exemple.fr:99999/pays",
+        "http://utilisateur:motdepasse@api.example.org/pays",
+        "https://jeton@api.example.org/pays",
+        "http://api.example.org:99999/pays",
         "http://[::1/pays",
     ],
 )
 def test_adresse_avec_identifiant_ou_illisible_refusee_a_la_lecture(url: str) -> None:
-    with pytest.raises(RestRequestError) as rest:
-        parse_request({"url": url})
-    assert (rest.value.code, rest.value.field) == ("import_rest_request_invalid", "url")
-    with pytest.raises(RestRequestError) as gql:
-        parse_graphql_request({"url": url, "query": "{ pays { code } }"})
-    assert (gql.value.code, gql.value.field) == ("import_graphql_request_invalid", "url")
+    """L'adresse de base d'une connexion, l'adresse du jeton OAuth2 : refusées avec un
+    identifiant ou illisibles. Écrite comme chemin d'un import, l'adresse sortirait de
+    l'adresse de base : refusée aussi."""
+    with pytest.raises(RestRequestError) as base:
+        check_base_url(url)
+    assert (base.value.code, base.value.field) == ("api_connection_base_url_invalid", "base_url")
     with pytest.raises(RestRequestError) as auth:
         parse_auth({"token_url": url})
     assert (auth.value.code, auth.value.field) == ("import_api_auth_invalid", "auth.token_url")
+    with pytest.raises(RestRequestError) as rest:
+        parse_request({"path": url})
+    assert (rest.value.code, rest.value.field) == ("import_api_path_outside", "path")
+    with pytest.raises(RestRequestError) as gql:
+        parse_graphql_request({"path": url, "query": "{ pays { code } }"})
+    assert (gql.value.code, gql.value.field) == ("import_api_path_outside", "path")
 
 
 # --- Adresses internes admises par l'administrateur (décision de Gael du 11/12/2026) -------
@@ -723,7 +785,7 @@ def test_api_interne_admise_par_son_nom_connexion_vers_l_adresse_verifiee(
 ) -> None:
     net.table["api.interne.exemple"] = [[INTERNAL]]
     net.routed.add(INTERNAL)
-    request = parse_request({"url": api.url("/pays", "api.interne.exemple")})
+    request = _bound(api.url("/pays", "api.interne.exemple"))
     answer = _call_admitted(_admitted("api.interne.exemple"), request)
     assert answer.status == 200 and json.loads(answer.content) == PAYS
     assert net.connects == [(INTERNAL, api.port)]
@@ -738,12 +800,12 @@ def test_api_interne_admise_par_sa_plage_quel_que_soit_le_nom(net: Net, api: Fak
     net.table["autre.interne.exemple"] = [["10.20.9.9"]]
     net.routed |= {INTERNAL, "10.20.9.9"}
     admitted = _admitted("10.20.0.0/16")
-    by_address = parse_request({"url": api.url("/pays", INTERNAL)})
-    by_name = parse_request({"url": api.url("/pays", "autre.interne.exemple")})
+    by_address = _bound(api.url("/pays", INTERNAL))
+    by_name = _bound(api.url("/pays", "autre.interne.exemple"))
     assert _call_admitted(admitted, by_address).status == 200
     assert _call_admitted(admitted, by_name).status == 200
     assert net.connects == [(INTERNAL, api.port), ("10.20.9.9", api.port)]
-    outside = parse_request({"url": api.url("/pays", "10.21.0.1")})
+    outside = _bound(api.url("/pays", "10.21.0.1"))
     assert _refused(lambda: _call_admitted(admitted, outside)).code == FORBIDDEN
     assert len(net.connects) == 2
 
@@ -767,7 +829,7 @@ def test_adresse_admise_n_ouvre_pas_la_voie_a_une_autre(
 ) -> None:
     net.table["api.interne.exemple"] = [answers]
     net.routed.add(INTERNAL)
-    request = parse_request({"url": "http://api.interne.exemple/pays"})
+    request = _bound("http://api.interne.exemple/pays")
     refused = _refused(lambda: _call_admitted(_admitted(*entries), request))
     assert (refused.code, refused.detail) == (FORBIDDEN, {"host": "api.interne.exemple"})
     assert net.connects == []
@@ -778,7 +840,7 @@ def test_api_interne_admise_redirection_non_suivie(net: Net, api: FakeApi) -> No
     jointe."""
     net.table["api.interne.exemple"] = [[INTERNAL]]
     net.routed.add(INTERNAL)
-    request = parse_request({"url": api.url("/redirection", "api.interne.exemple")})
+    request = _bound(api.url("/redirection", "api.interne.exemple"))
     refused = _refused(lambda: _call_admitted(_admitted("api.interne.exemple"), request))
     assert refused.code == "import_rest_status"
     assert net.connects == [(INTERNAL, api.port)]
@@ -790,7 +852,7 @@ def test_jeton_oauth2_interne_admis_seulement_si_son_adresse_est_listee(
     """L'adresse du jeton passe par la même règle : l'API admise n'admet pas son jeton."""
     net.table.update({"api.interne.exemple": [[INTERNAL]], "sso.interne.exemple": [["10.30.0.2"]]})
     net.routed |= {INTERNAL, "10.30.0.2"}
-    request = parse_request({"url": api.url("/pays", "api.interne.exemple")})
+    request = _bound(api.url("/pays", "api.interne.exemple"))
     auth = _oauth(api.url("/oauth/token", "sso.interne.exemple"))
     refused = _refused(lambda: _call_admitted(_admitted("api.interne.exemple"), request, auth))
     assert (refused.code, refused.detail) == (FORBIDDEN, {"host": "sso.interne.exemple"})
@@ -815,13 +877,24 @@ def test_les_mcp_ne_lisent_pas_la_liste(dns: Net) -> None:
 
 # --- Par les routes : les cinq portes, sur un référentiel et sur un type de cartographie ---
 #
-# Tests avec base. L'import est réglé vers un nom public (jamais appelé ici) ; chaque route
-# reçoit ensuite une requête affichée qui vise une adresse interne.
+# Tests avec base. L'import est réglé sur une connexion d'API de l'espace vers un nom public
+# (jamais appelé ici) ; chaque route reçoit ensuite une requête affichée qui cite une
+# connexion de l'espace dont l'adresse de base est interne (ticket 06e4a2f2 : l'adresse
+# appelée est toujours celle d'une connexion, suivie du chemin).
 
 PASSWORD = "mdp-tres-secret-77"
 READ_CAPS = ["spaces:read", "referentiels:read", "cartographie:read"]
 GQL_QUERY = "{ pays { code nom } }"
-METADATA = {"method": "GET", "url": "http://169.254.169.254/latest/meta-data/"}
+PUBLIC_BASE = "https://api.example.org"
+# Connexions de l'espace dont l'adresse de base est interne : slug → (adresse, hôte refusé).
+INTERNAL_CONNECTIONS = {
+    "metadonnees": ("http://169.254.169.254", "169.254.169.254"),
+    "interne": ("https://interne.exemple/v1", "interne.exemple"),
+    "boucle": ("http://[::1]:8080", "::1"),
+    "reseau-prive": ("http://10.0.0.1", "10.0.0.1"),
+    "reseau-local": ("http://192.168.1.1", "192.168.1.1"),
+}
+METADATA = {"connection": "metadonnees", "request": {"method": "GET", "path": "/latest/meta-data/"}}
 
 
 @pytest.fixture
@@ -835,20 +908,30 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
             CARTO_TYPE: "title: Application\nx-archimate: ApplicationComponent\ntype: object\n",
         },
     )
+    await add_api_connection(
+        app, api_space.space_id, slug="api-publique", base_url=PUBLIC_BASE, mode="none"
+    )
+    # Rangées sans test (comme une connexion dont le nom a changé de réponse depuis) : la
+    # garde les refuse à chaque appel. Le jeton ne doit jamais y partir.
+    for slug, (base_url, _host) in INTERNAL_CONNECTIONS.items():
+        await add_api_connection(app, api_space.space_id, slug=slug, base_url=base_url, value=TOKEN)
     for base in (_ref(api_space), _carto(api_space)):
         await _declare_public(api_space, base)
     return api_space
 
 
 async def _declare_public(space: ApiSpace, base: str) -> None:
-    """Un import « API REST » (`api`) et un import « GraphQL » (`gql`) vers un nom public."""
+    """Un import « API REST » (`api`) et un import « GraphQL » (`gql`) sur la connexion
+    publique de l'espace."""
     for slug, fmt, request in (
-        ("api", "rest", {"method": "GET", "url": "https://api.exemple.fr/v1/pays"}),
-        ("gql", "graphql", {"url": "https://api.exemple.fr/graphql", "query": GQL_QUERY}),
+        ("api", "rest", {"method": "GET", "path": "/v1/pays"}),
+        ("gql", "graphql", {"path": "/graphql", "query": GQL_QUERY}),
     ):
         created = await space.client.post(base, json={"label": slug, "slug": slug, "format": fmt})
         assert created.status_code == 201, created.text
-        saved = await space.client.put(f"{base}/{slug}/{fmt}", json={"request": request})
+        saved = await space.client.put(
+            f"{base}/{slug}/{fmt}", json={"connection": "api-publique", "request": request}
+        )
         assert saved.status_code == 200, saved.text
         written = await space.client.put(
             f"{base}/{slug}/template", json={"template": PAYS_TEMPLATE}
@@ -884,17 +967,19 @@ def _is_forbidden(answer: Response, host: str) -> bool:
 
 @pytest.mark.parametrize("target", ["referentiel", "cartographie"])
 async def test_routes_en_lecture_seule_adresse_interne_refusee_sans_connexion(
-    space: ApiSpace, reader: AsyncClient, net: Net, target: str
+    app: FastAPI, space: ApiSpace, reader: AsyncClient, net: Net, target: str
 ) -> None:
     """Critère 1 : Tester (REST et GraphQL), l'essai et le compte rendu des erreurs refusent
-    une adresse interne sans ouvrir de connexion. Avec le seul droit de lecture, une requête
-    modifiée est refusée plus tôt encore : droit d'écriture exigé (décision de Gael, tickets
-    1491e6ba et 5172f09c) ; avec le droit d'écriture, la garde d'adresse refuse."""
+    l'adresse interne d'une connexion sans ouvrir de connexion réseau. Avec le seul droit de
+    lecture, une requête modifiée (une autre connexion) est refusée plus tôt encore : droit
+    d'écriture exigé (décision de Gael, tickets 1491e6ba et 5172f09c) ; avec le droit
+    d'écriture, la garde d'adresse refuse. Et l'import enregistré sur une connexion interne,
+    que la lecture seule suffit à tester, est refusé par la garde de même."""
     net.table["interne.exemple"] = [["10.0.0.7"]]
     base = _ref(space) if target == "referentiel" else _carto(space)
-    shown = {"request": METADATA}
-    by_name = {"request": {"method": "GET", "url": "https://interne.exemple/v1/pays"}}
-    gql = {"request": {"url": "http://[::1]:8080/graphql", "query": GQL_QUERY}}
+    shown = METADATA
+    by_name = {"connection": "interne", "request": {"method": "GET", "path": "/pays"}}
+    gql = {"connection": "boucle", "request": {"path": "/graphql", "query": GQL_QUERY}}
     write_required = {"error": "import_api_call_write_required", "error_args": {}}
 
     for http, expect in ((reader, None), (space.client, "garde")):
@@ -915,6 +1000,15 @@ async def test_routes_en_lecture_seule_adresse_interne_refusee_sans_connexion(
                     assert (answer.status_code, answer.json()) == (403, write_required)
                 else:
                     assert _is_forbidden(answer, host), answer.text
+                assert TOKEN not in answer.text
+    assert net.connects == []
+
+    # L'import enregistré, publié, cite la connexion interne : refusé pour Ana aussi.
+    saved = await space.client.put(f"{base}/api/rest", json=by_name)
+    assert saved.status_code == 200, saved.text
+    await _publish(app, space)
+    tested = await reader.post(f"{base}/api/rest/tester")
+    assert _is_forbidden(tested, "interne.exemple"), tested.text
     assert net.connects == []
 
 
@@ -924,14 +1018,16 @@ async def test_route_import_adresse_interne_refusee_rien_n_est_importe(
     """Critère 1, avec le droit d'écriture : `…/import` refuse de même, sans connexion, et
     rien n'est écrit ni journalisé."""
     for slug, shown in (
-        ("api", {"request": {"method": "GET", "url": "http://10.0.0.1/pays"}}),
-        ("gql", {"request": {"url": "http://192.168.1.1/graphql", "query": GQL_QUERY}}),
+        ("api", {"connection": "reseau-prive", "request": {"method": "GET", "path": "/pays"}}),
+        (
+            "gql",
+            {"connection": "reseau-local", "request": {"path": "/graphql", "query": GQL_QUERY}},
+        ),
     ):
         done = await space.client.post(
             _ref(space, f"/{slug}/import"), data={"rest": json.dumps(shown)}
         )
-        host = urlsplit(shown["request"]["url"]).hostname or ""
-        assert _is_forbidden(done, host), done.text
+        assert _is_forbidden(done, INTERNAL_CONNECTIONS[shown["connection"]][1]), done.text
     assert net.connects == []
     values = (await space.client.get(f"{space.base}/referentiels/pays/valeurs")).json()["values"]
     assert {v["code"] for v in values} == {"DE"}
@@ -943,41 +1039,75 @@ async def test_route_import_adresse_interne_refusee_rien_n_est_importe(
 
 
 async def test_route_adresse_du_jeton_interne_refusee_le_secret_ne_part_pas(
-    space: ApiSpace, net: Net
+    app: FastAPI, space: ApiSpace, net: Net
 ) -> None:
-    """Critère 2 : `auth.token_url` vers une adresse interne, par Tester."""
+    """Critère 2 : l'adresse du jeton OAuth2 d'une connexion vers une adresse interne. Par
+    Tester : refusée, ni le secret du client ni l'appel ne partent. À la création de la
+    connexion, son test passe par la même garde : refusée, rien n'est enregistré."""
+    net.table["api.example.org"] = [[PUBLIC]]
     client_id, _, client_secret = CLIENT.partition(":")
-    secret = await space.client.post(
-        "/api/secrets",
-        json={
-            "slug": "client",
-            "label": "Client",
-            "category": "api_oauth2_client",
-            "username": client_id,
-            "value": client_secret,
-        },
+    await add_api_connection(
+        app,
+        space.space_id,
+        slug="client",
+        base_url=f"{PUBLIC_BASE}/v1",
+        mode="oauth2",
+        value=CLIENT,
+        auth={"token_url": "http://169.254.169.254/oauth/token"},
     )
-    assert secret.status_code == 201, secret.text
-    shown = {
-        "request": {"method": "GET", "url": "https://api.exemple.fr/v1/pays"},
-        "secret": "client",
-        "auth": {"token_url": "http://169.254.169.254/oauth/token"},
-    }
+    shown = {"connection": "client", "request": {"method": "GET", "path": "/pays"}}
     tested = await space.client.post(_ref(space, "/api/rest/tester"), json=shown)
     assert _is_forbidden(tested, "169.254.169.254"), tested.text
     assert net.connects == []
     assert client_secret not in tested.text
 
+    apis = f"/api/spaces/{space.space_id}/connections/apis"
+    created = await space.client.post(
+        apis,
+        json={
+            "label": "Client interne",
+            "slug": "client-interne",
+            "base_url": f"{PUBLIC_BASE}/v1",
+            "auth_mode": "oauth2",
+            "auth": {"token_url": "http://169.254.169.254/oauth/token"},
+            "identifier": client_id,
+            "secret": client_secret,
+        },
+    )
+    assert (created.status_code, created.json()) == (
+        400,
+        {"error": FORBIDDEN, "error_args": {"host": "169.254.169.254"}},
+    )
+    assert net.connects == []
+    listed = (await space.client.get(f"/api/spaces/{space.space_id}/connections")).json()
+    assert "client-interne" not in [a["slug"] for a in listed["apis"]]
+
 
 async def test_route_adresse_avec_identifiant_refusee_et_non_enregistree(
     space: ApiSpace, net: Net
 ) -> None:
-    """Critère 3 : `utilisateur:motdepasse@` n'est ni appelé ni enregistré."""
-    request = {"method": "GET", "url": "https://ana:secret@api.exemple.fr/v1/pays"}
-    tested = await space.client.post(_ref(space, "/api/rest/tester"), json={"request": request})
-    assert (tested.status_code, tested.json()["error"]) == (400, "import_rest_request_invalid")
-    saved = await space.client.put(_ref(space, "/api/rest"), json={"request": request})
-    assert (saved.status_code, saved.json()["error"]) == (400, "import_rest_request_invalid")
+    """Critère 3 : `utilisateur:motdepasse@` n'est ni enregistré comme adresse de base d'une
+    connexion, ni accepté comme chemin d'un import (il sortirait de l'adresse de base) ;
+    rien n'est appelé."""
+    apis = f"/api/spaces/{space.space_id}/connections/apis"
+    created = await space.client.post(
+        apis,
+        json={
+            "label": "Avec identifiant",
+            "base_url": "https://ana:secret@api.example.org/v1",
+            "auth_mode": "none",
+        },
+    )
+    assert (created.status_code, created.json()["error"]) == (400, "invalid_request")
+    assert "api_base_url_invalid" in created.json()["error_args"]["fields"]
+    shown = {
+        "connection": "api-publique",
+        "request": {"method": "GET", "path": "//ana:secret@api.example.org/v1/pays"},
+    }
+    tested = await space.client.post(_ref(space, "/api/rest/tester"), json=shown)
+    assert (tested.status_code, tested.json()["error"]) == (400, "import_api_path_outside")
+    saved = await space.client.put(_ref(space, "/api/rest"), json=shown)
+    assert (saved.status_code, saved.json()["error"]) == (400, "import_api_path_outside")
     assert net.connects == []
 
 
@@ -1030,11 +1160,19 @@ async def test_reglage_des_adresses_internes_reserve_aux_reglages(
 async def test_route_tester_api_interne_appelee_une_fois_listee(
     app: FastAPI, space: ApiSpace, net: Net, api: FakeApi
 ) -> None:
-    """Le réglage est lu à chaque appel : refusée avant, l'API interne est appelée dès
-    qu'elle est listée, à l'adresse vérifiée ; la liste vidée, la règle stricte revient."""
+    """Le réglage est lu à chaque appel : refusée avant, l'API interne (l'adresse de base
+    d'une connexion de l'espace) est appelée dès qu'elle est listée, à l'adresse vérifiée ;
+    la liste vidée, la règle stricte revient."""
     net.table["api.interne.exemple"] = [[INTERNAL]]
     net.routed.add(INTERNAL)
-    shown = {"request": {"method": "GET", "url": api.url("/pays", "api.interne.exemple")}}
+    await add_api_connection(
+        app,
+        space.space_id,
+        slug="api-interne",
+        base_url=api.url("", "api.interne.exemple"),
+        value=TOKEN,
+    )
+    shown = {"connection": "api-interne", "request": {"method": "GET", "path": "/pays"}}
     url = _ref(space, "/api/rest/tester")
     before = await space.client.post(url, json=shown)
     assert _is_forbidden(before, "api.interne.exemple"), before.text
@@ -1046,7 +1184,43 @@ async def test_route_tester_api_interne_appelee_une_fois_listee(
     tested = await space.client.post(url, json=shown)
     assert tested.status_code == 200, tested.text
     assert net.connects == [(INTERNAL, api.port)]
+    assert api.received[-1]["headers"]["authorization"] == f"Bearer {TOKEN}"
     await space.client.put("/api/import-api-hosts", json={"hosts": []})
     after = await space.client.post(url, json=shown)
     assert _is_forbidden(after, "api.interne.exemple"), after.text
     assert net.connects == [(INTERNAL, api.port)]
+
+
+async def test_route_connexion_d_api_interne_creee_une_fois_listee(
+    space: ApiSpace, net: Net, api: FakeApi
+) -> None:
+    """Le test d'une connexion d'API à sa création passe par la même garde et le même
+    réglage : refusée tant que son adresse de base interne n'est pas listée, rien n'est
+    enregistré ; listée, la connexion est testée à l'adresse vérifiée puis enregistrée."""
+    net.table["api.interne.exemple"] = [[INTERNAL]]
+    net.routed.add(INTERNAL)
+    apis = f"/api/spaces/{space.space_id}/connections/apis"
+    body = {
+        "label": "API interne",
+        "slug": "api-interne",
+        "base_url": api.url("", "api.interne.exemple"),
+        "auth_mode": "bearer",
+        "secret": TOKEN,
+    }
+    refused = await space.client.post(apis, json=body)
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"error": FORBIDDEN, "error_args": {"host": "api.interne.exemple"}},
+    )
+    assert net.connects == [] and api.received == []
+    listed = (await space.client.get(f"/api/spaces/{space.space_id}/connections")).json()
+    assert "api-interne" not in [a["slug"] for a in listed["apis"]]
+    admitted = await space.client.put(
+        "/api/import-api-hosts", json={"hosts": ["api.interne.exemple"]}
+    )
+    assert admitted.status_code == 200, admitted.text
+    created = await space.client.post(apis, json=body)
+    assert created.status_code == 201, created.text
+    assert TOKEN not in created.text
+    assert net.connects == [(INTERNAL, api.port)]
+    assert api.received[-1]["headers"]["authorization"] == f"Bearer {TOKEN}"

@@ -256,7 +256,7 @@ async def _reconnect_flow(
     if (
         connection is None
         or connection.engine != ENGINE
-        or not ownership.can_manage(connection.owner_id, who)
+        or not ownership.can_see(connection.owner_id, who)
     ):
         raise SalesforceFlowError(NOT_FOUND)
     if connection_mode(connection) != MODE_USER:

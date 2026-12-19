@@ -20,7 +20,13 @@ from ossie_studio.drafts.validation import run_rules
 from ossie_studio.imports.declaration import ImportDeclaration
 from ossie_studio.referentiels.errors import Problem, ReferentielError
 from ossie_studio.referentiels.indexed import file_facts as referentiel_file_facts
-from ossie_studio.referentiels.model import SEPARATOR, check_model, dump_model, load_model
+from ossie_studio.referentiels.model import (
+    SEPARATOR,
+    check_model,
+    check_model_to_write,
+    dump_model,
+    load_model,
+)
 from ossie_studio.referentiels.repo import (
     MODEL_FILE,
     delete_referentiel,
@@ -247,6 +253,9 @@ def test_reference_vers_une_definition_dit_quoi() -> None:
         Problem("contrats[]", "property_ref_unsupported", "#/$defs/Contrat"),
         Problem("vide", "property_type_unsupported", ""),
     ]
+    # Les définitions elles-mêmes (`$defs`) sont hors de la liste blanche de la racine
+    # (faille H5) : refusées à l'enregistrement du modèle, à part.
+    assert check_model_to_write(model)[2:] == [Problem("", "property_keyword_unsupported", "$defs")]
 
 
 # --- Critère 5 : mêmes octets ---------------------------------------------------------------------

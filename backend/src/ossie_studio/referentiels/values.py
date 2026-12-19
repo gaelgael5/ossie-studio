@@ -15,7 +15,6 @@ objet, ordre des éléments d'un tableau conservé ; même contenu, mêmes octet
 
 from __future__ import annotations
 
-import copy
 import json
 from collections.abc import Iterable
 from datetime import date, datetime
@@ -26,6 +25,7 @@ from jsonschema.exceptions import ValidationError
 
 from ossie_studio.referentiels.errors import Problem, ReferentielError
 from ossie_studio.referentiels.model import SEPARATOR, model_key, model_label
+from ossie_studio.schema_guard import guarded_validator, validation_schema
 
 # Formats vérifiés sans dépendance de plus (celui de jsonschema ignore
 # `date-time` quand rfc3339-validator est absent).
@@ -64,7 +64,10 @@ def _closed(schema: Any) -> Any:
 
 
 def _validator(model: dict[str, Any]) -> Draft202012Validator:
-    return Draft202012Validator(_closed(copy.deepcopy(model)), format_checker=_FORMATS)
+    """Le modèle réduit à sa liste blanche (une copie, faille H5) AVANT d'être fermé : un
+    objet dont `additionalProperties` est un schéma, refusé à l'enregistrement, reste
+    fermé."""
+    return guarded_validator(_closed(validation_schema(model)), format_checker=_FORMATS)
 
 
 def _shown(value: object) -> str:

@@ -35,7 +35,7 @@ const KEY = {
   revoked_at: null, revoked_by: null, last_used_at: null,
 }
 const SECRET = {
-  slug: 'jeton-boutique', label: 'Jeton boutique', category: 'api_token', shared: false, used_by: 1,
+  slug: 'jeton-boutique', label: 'Jeton boutique', category: 'api_token', used_by: 1,
 }
 const AGENT_PROFILE = {
   id: 'ap1', name: 'Lecteur', slug: 'lecteur', description: '', primitives: [], all_read: true, effective: [],
@@ -50,13 +50,13 @@ const CONNECTOR = {
 const FORGE = {
   id: 'c1', label: 'Forge Acme', slug: 'forge-acme', forge: 'github', url: 'https://forge.example.com',
   identity: 'lea', last_status: 'valid', last_error_code: null, last_checked_at: null,
-  secret_slug: 's', secret_label: 'S', secret_used_by_others: 0, used_by_spaces: 0, used_by_sources: 0,
-  owner: 'me', shared: false, can_manage: true,
+  secret_slug: 's', secret_label: 'S', secret_used_by_others: 0,
+  owner: 'me',
 }
 const DATABASE = {
   id: 'd1', label: 'Base Globex', slug: 'base-globex', engine: 'postgresql', target: 'db.example.com/stock',
   identity: 'lea', server_version: '16', last_status: 'valid', last_error_code: null, last_checked_at: null,
-  secret_slug: 's', secret_label: 'S', secret_used_by_others: 0, owner: 'me', shared: false, can_manage: true,
+  secret_slug: 's', secret_label: 'S', secret_used_by_others: 0, owner: 'me',
 }
 
 /** Les réponses GET de chaque écran ; tout le reste répond `{}`. */
@@ -81,11 +81,12 @@ function routes(path: string): unknown {
   return {}
 }
 
-function show(page: ReactElement, capabilities: string[]) {
+function show(page: ReactElement, capabilities: string[], isAdmin = false) {
   stubSessionFetch(
     'fetch',
     (path) => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(routes(path))) }),
     capabilities,
+    isAdmin,
   )
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -235,14 +236,30 @@ describe('écrans d’administration : lecture seule', () => {
     noButton('+ Ajouter une correspondance')
   })
 
-  it('Connecteurs OIDC : `oidc:write` montre les gestes', async () => {
+  it('Connecteurs OIDC : `oidc:write` sans être administrateur gère les correspondances, pas le connecteur', async () => {
+    // Déclarer un connecteur, ses domaines, sa phrase et ses revendications décide qui se
+    // connecte et où part le secret : réservé à l'administrateur, et dit à l'écran.
     await i18n.changeLanguage('fr')
     show(<ConnectorsPage />, ['oidc:read', 'oidc:write', 'profiles:read'])
-    expect(await screen.findByRole('button', { name: '+ Nouveau connecteur' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '+ Ajouter une correspondance' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '+ Ajouter une correspondance' })).toBeInTheDocument()
+    // Retirer une correspondance, retirer le connecteur.
+    expect(screen.getAllByRole('button', { name: 'Supprimer' })).toHaveLength(2)
+    noButton('+ Nouveau connecteur')
+    noButton('Enregistrer')
+    expect(screen.getByText(/est réservé à un administrateur/)).toBeInTheDocument()
+    expect(screen.getAllByText('Réservé à un administrateur.')).toHaveLength(3)
+    expect(screen.getByLabelText("Domaines d'email attendus")).toHaveAttribute('readonly')
   })
 
-  it('Connexions : `connections:read` seul voit forges et bases, sans ajouter, tester, partager ni supprimer', async () => {
+  it('Connecteurs OIDC : l’administrateur déclare et règle le connecteur', async () => {
+    await i18n.changeLanguage('fr')
+    show(<ConnectorsPage />, ['oidc:read', 'oidc:write', 'profiles:read'], true)
+    expect(await screen.findByRole('button', { name: '+ Nouveau connecteur' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Enregistrer' })).toHaveLength(3)
+    expect(screen.queryByText('Réservé à un administrateur.')).toBeNull()
+  })
+
+  it('Connexions : `connections:read` seul voit forges et bases, sans ajouter, tester ni supprimer', async () => {
     await i18n.changeLanguage('fr')
     show(<ForgesPage />, ['connections:read'])
     await loaded('Forge Acme')
@@ -250,7 +267,6 @@ describe('écrans d’administration : lecture seule', () => {
     noButton('+ Ajouter une forge')
     noButton('+ Ajouter une base')
     noButton('Tester')
-    noButton('Partager')
     noButton('Supprimer')
   })
 

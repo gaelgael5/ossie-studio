@@ -140,6 +140,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_oauth.py",
         "test_login*.py",
         "test_users.py",
+        "test_account_deletion.py",
         "test_teams.py",
         "test_space*.py",
         "test_signup_*.py",
@@ -176,6 +177,9 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_health.py",
         "test_migrate.py",
         "test_migration_slug_accents.py",
+        "test_migration_space_repo.py",
+        "test_migration_secret_no_sharing.py",
+        "test_migration_companion_journal_kept.py",
         "test_slugs*.py",
         "test_blocks.py",
         "test_db_passes.py",
@@ -220,6 +224,9 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "property_display.py": ("domaines",),
     _SRC + "property_help.py": ("domaines",),
     _SRC + "schema_extend.py": ("domaines",),
+    # Garde des JSON Schema écrits par les personnes (faille H5) : modèles des référentiels,
+    # propriétés des types de la cartographie, modèle des définitions.
+    _SRC + "schema_guard.py": ("referentiels", "cartographie", "domaines"),
     _SRC + "referentiels/": ("referentiels",),
     _SRC + "contrats/": ("contrats",),
     # Schéma officiel d'OpenAPI 3.1, lu par le test du contrat reconstruit (a3be8bb0).

@@ -13,7 +13,7 @@ const GITLAB = { forge: 'gitlab', default_url: 'https://gitlab.com', url_require
 const EXISTING: Connection = {
   id: 'c1', label: 'GitLab interne', slug: 'gitlab-interne', forge: 'gitlab', url: 'https://gitlab.example',
   identity: 'gael', last_status: 'ok', last_error_code: null, last_checked_at: null, secret_slug: 'gl-reserve',
-  secret_label: 'Jeton GitLab', secret_used_by_others: 0, used_by_spaces: 0, used_by_sources: 0,
+  secret_label: 'Jeton GitLab', secret_used_by_others: 0,
 }
 
 function setup(editing?: Connection) {
@@ -24,7 +24,7 @@ function setup(editing?: Connection) {
       const method = init?.method ?? 'GET'
       calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined })
       const body = path.startsWith('/api/me/secrets/choices')
-        ? { secrets: [{ slug: 'gl-commun', label: 'Jeton commun', category: 'gitlab', updated_at: '', mine: false, shared: true }] }
+        ? { secrets: [{ slug: 'gl-appli', label: 'Jeton de l’application', category: 'gitlab', updated_at: '', mine: false }] }
         : EXISTING
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -42,7 +42,7 @@ afterEach(() => vi.unstubAllGlobals())
 describe('ForgePopup — les secrets au choix (ticket 8b109524)', () => {
   it('propose les secrets que la personne peut choisir, les siens compris (connexions par personne, 08/12/2026)', async () => {
     const calls = setup()
-    expect(await screen.findByRole('option', { name: 'Jeton commun (gl-commun)' })).toBeInTheDocument()
+    expect(await screen.findByRole('option', { name: 'Jeton de l’application (gl-appli)' })).toBeInTheDocument()
     expect(screen.getAllByRole('option')).toHaveLength(2)
     expect(calls.map((c) => c.path)).toEqual(['/api/me/secrets/choices?usage=person&category=gitlab'])
   })
@@ -50,7 +50,7 @@ describe('ForgePopup — les secrets au choix (ticket 8b109524)', () => {
   it('en modification, le secret en place qui n’est pas au choix reste montré et gardé', async () => {
     const calls = setup(EXISTING)
     const user = userEvent.setup()
-    await screen.findByRole('option', { name: 'Jeton commun (gl-commun)' })
+    await screen.findByRole('option', { name: 'Jeton de l’application (gl-appli)' })
     expect(screen.getByLabelText("Jeton d'accès personnel")).toHaveValue('gl-reserve')
     expect(screen.getByRole('option', { name: 'gl-reserve' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Vérifier et enregistrer' }))

@@ -9,6 +9,9 @@ créé.
 
 from __future__ import annotations
 
+import base64
+import binascii
+
 from cryptography.hazmat.primitives import serialization
 
 from ossie_studio.databases.base import DbEngineError
@@ -31,3 +34,17 @@ def open_private_key(pem: bytes, passphrase: str) -> str:
         encryption_algorithm=serialization.NoEncryption(),
     )
     return opened.decode()
+
+
+def keyfile_secret_value(value: str, key_file: str, passphrase: str) -> str:
+    """La valeur à stocker pour un secret « keyfile » : la clé privée ouverte quand un
+    fichier (en base64) est fourni, sinon la valeur saisie telle quelle (mot de passe ou
+    jeton d'accès programmatique, dc22b381 ; le moteur choisit la méthode d'après la forme
+    du secret). Fichier illisible ou phrase de passe fausse : DbEngineError('db_key_rejected')."""
+    if not key_file:
+        return value
+    try:
+        pem = base64.b64decode(key_file, validate=True)
+    except (binascii.Error, ValueError):
+        raise DbEngineError("db_key_rejected") from None
+    return open_private_key(pem, passphrase)

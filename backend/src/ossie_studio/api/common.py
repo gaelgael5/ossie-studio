@@ -130,16 +130,10 @@ AdminUser = Annotated[User, Depends(require_admin)]
 
 SecretsRead = Annotated[User, Depends(require_capability("secrets:read"))]
 SecretsWrite = Annotated[User, Depends(require_capability("secrets:write"))]
+# Ses connexions personnelles. Le formulaire d'une source ne les lit plus : il propose les
+# connexions de l'espace (ticket d6c0e8f2, `api/space_connections.py`), que `sources:declare`
+# sur l'espace suffit à lister.
 ConnectionsRead = Annotated[User, Depends(require_capability("connections:read"))]
-# Lister ses connexions (et celles qu'on lui partage), leurs dépôts et leurs branches pour
-# déclarer une source Git, ou les schémas d'une base pour une source de base (décision de
-# Gael du 11/12/2026, ticket 69d74222 : « les sources sont individuelles ») : qui tient
-# `sources:declare`, même par une équipe rattachée à un seul espace, le peut sans
-# `connections:read` global. En lecture seule ; la visibilité par personne reste celle de
-# la route (jamais les connexions des autres).
-ConnectionsReadForSources = Annotated[
-    User, Depends(require_capability_anywhere("connections:read", "sources:declare"))
-]
 ConnectionsWrite = Annotated[User, Depends(require_capability("connections:write"))]
 OidcRead = Annotated[User, Depends(require_capability("oidc:read"))]
 OidcWrite = Annotated[User, Depends(require_capability("oidc:write"))]

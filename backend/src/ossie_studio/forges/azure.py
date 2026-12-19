@@ -25,6 +25,7 @@ from ossie_studio.forges.base import (
     pr_error,
     repo_path,
 )
+from ossie_studio.forges.repository_name import checked_repository, repository_name_valid
 
 _API_VERSION = "7.0"
 # connectionData (identité du jeton) n'existe qu'en préversion : sans le
@@ -70,11 +71,30 @@ def _is_conflict(error: ForgeError) -> bool:
     return isinstance(error, _MergeConflict)
 
 
+def _segment(part: str) -> str:
+    """Un projet ou un dépôt dans une adresse : encodé en entier (ticket ad34d808 ; un
+    nom Azure peut porter des espaces ou un « % »)."""
+    return quote(part, safe="")
+
+
 def _repo_api(url: str, repo: str) -> str:
+    """L'adresse d'un dépôt dans l'API : le dépôt de l'espace (pull requests), tiré de
+    l'adresse réglée par un administrateur (`repo_name`), et la tête d'une branche
+    surveillée, dont le nom a été contrôlé avant (`branch_watch.service.resolve_target`)."""
     project, _, name = repo.partition("/")
     if not project or not name:
         raise ForgeError("connection_url_unreachable")
     return f"{url.rstrip('/')}/{quote(project)}/_apis/git/repositories/{quote(name)}"
+
+
+def _cited_repo_api(url: str, repo: str) -> str:
+    """L'adresse d'un dépôt cité par une source Git (branches du formulaire, branche
+    suivie) : le nom contrôlé (ticket ad34d808), le projet et le dépôt encodés chacun en
+    entier."""
+    project, _, name = checked_repository(repo).partition("/")
+    if not project or not name:
+        raise ForgeError("connection_url_unreachable")
+    return f"{url.rstrip('/')}/{_segment(project)}/_apis/git/repositories/{_segment(name)}"
 
 
 def _azure_pr(data: dict[str, Any], url: str, repo: str) -> PullRequest:
@@ -179,16 +199,12 @@ class AzureDevOpsStrategy:
     async def list_branches(
         self, client: httpx.AsyncClient, url: str, token: str, repo: str
     ) -> list[str]:
-        org = url.rstrip("/")
-        # full_name d'un dépôt Azure = "projet/depot".
-        project, _, repo_name = repo.partition("/")
-        if not project or not repo_name:
-            raise ForgeError("connection_url_unreachable")
+        # full_name d'un dépôt Azure = "projet/depot" (`_cited_repo_api` le contrôle).
         # Ticket 35a8631e : même lecture que la liste des dépôts.
         response = await _send(
             client,
             "GET",
-            f"{org}/{project}/_apis/git/repositories/{repo_name}/refs",
+            f"{_cited_repo_api(url, repo)}/refs",
             token,
             params={"filter": "heads"},
         )
@@ -208,11 +224,11 @@ class AzureDevOpsStrategy:
     ) -> str | None:
         # Simple confort d'affichage (présélection) : toute erreur → None.
         project, _, repo_name = repo.partition("/")
-        if not project or not repo_name:
+        if not project or not repo_name or not repository_name_valid(repo):
             return None
         try:
             response = await client.get(
-                f"{url.rstrip('/')}/{project}/_apis/git/repositories/{repo_name}",
+                _cited_repo_api(url, repo),
                 headers=_headers(token),
                 params={"api-version": _API_VERSION},
             )
@@ -239,8 +255,8 @@ class AzureDevOpsStrategy:
 
     def git_clone_url(self, base_url: str, repo: str) -> str:
         # full_name d'un dépôt Azure = "projet/depot" → .../projet/_git/depot
-        project, _, name = repo.partition("/")
-        return f"{base_url.rstrip('/')}/{project}/_git/{name or project}"
+        project, _, name = checked_repository(repo).partition("/")
+        return f"{base_url.rstrip('/')}/{_segment(project)}/_git/{_segment(name or project)}"
 
     def repo_name(self, base_url: str, repo_url: str) -> str:
         # L'adresse d'un dépôt Azure est « <organisation>/<projet>/_git/<dépôt> » (ou

@@ -6,7 +6,7 @@ compatibles ») utiliseront pour parler à un modèle : un protocole (`anthropic
 personnelles permises, les modèles autorisés pour la clé commune, et deux réglages
 pour une passerelle (l'en-tête d'identité, le lien vers sa console).
 
-La clé commune est un secret **sans propriétaire et non partagé**, de la catégorie
+La clé commune est un secret **de l'application** (sans propriétaire), de la catégorie
 `KEY_CATEGORY` : le serveur le crée avec la connexion, en remplace la valeur quand
 l'administrateur en saisit une autre, et le supprime avec la connexion. Aucune personne
 ne le choisit ; aucune route ne rend sa valeur. Ce module ne lit jamais la valeur : il ne

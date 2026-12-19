@@ -36,9 +36,8 @@ from typing import Any
 
 from ossie_studio.referentiels.errors import Problem, ReferentielError
 from ossie_studio.referentiels.model import (
-    ITEMS,
     SEPARATOR,
-    check_model,
+    check_model_to_write,
     constrained_fields,
     model_key,
     model_label,
@@ -49,6 +48,7 @@ from ossie_studio.referentiels.repo import (
     read_referentiel,
 )
 from ossie_studio.referentiels.values import field_path, key_label, key_of, label_of
+from ossie_studio.schema_guard import ITEMS
 
 ABSENT_NEW = "value_referentiel_unknown"
 ABSENT_KEPT = "value_referentiel_absent"
@@ -207,8 +207,9 @@ def model_problems(root: Path, name: str, model: Any) -> list[Problem]:
     """Les problèmes de forme du modèle, puis — s'il n'en a pas — ceux des référentiels
     qu'il vise. Pour l'aperçu et l'enregistrement d'un modèle seulement : une valeur se
     vérifie contre un modèle déjà enregistré, et un modèle venu de Git qui vise un
-    référentiel absent est signalé, sans bloquer la saisie des valeurs (critère 8)."""
-    return check_model(model) or check_targets(root, name, model)
+    référentiel absent est signalé, sans bloquer la saisie des valeurs (critère 8). De même
+    pour les mots-clés refusés depuis la faille H5 (`check_model_to_write`)."""
+    return check_model_to_write(model) or check_targets(root, name, model)
 
 
 def validate_model_targets(root: Path, name: str, model: Any) -> None:

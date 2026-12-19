@@ -2,13 +2,20 @@
 
 Gael : « En dessous apparaît un JSON de requêtage permettant de faire un appel. » La
 requête reprend la forme du modèle de requête d'urban-http (`HttpRequestModel` :
-méthode, URL, paramètres `query`, en-têtes `headers` en paires `[nom, valeur]`, corps,
+méthode, paramètres `query`, en-têtes `headers` en paires `[nom, valeur]`, corps,
 `options`) ; elle est écrite telle quelle dans la déclaration de l'import (`request`).
+
+Depuis le ticket 06e4a2f2 (epic 20eafba0), elle ne porte plus d'adresse complète mais un
+**chemin** (`path`), ajouté à l'adresse de base de la connexion d'API de l'espace que cite
+la déclaration (`connection`) : le secret ne part qu'à l'adresse de la connexion
+(`api_target`). L'adresse appelée (`url`) n'est posée qu'au moment de l'appel
+(`api_target.bind`). Une requête qui porte encore `url` est de l'ancien format : la
+déclaration la refuse avant de la lire (`declaration.legacy_keys`).
 
 ```json
 {
   "method": "GET",
-  "url": "https://api.exemple.fr/v1/pays",
+  "path": "/pays",
   "query": [["limit", "20"]],
   "headers": [["Accept", "application/json"]],
   "body": null,
@@ -24,14 +31,14 @@ méthode, URL, paramètres `query`, en-têtes `headers` en paires `[nom, valeur]
 - `options` : seulement `timeout_ms` (délai de l'appel). Les autres options d'urban-http
   sont refusées : certaines lisent des fichiers du serveur (certificat, netrc, cookies)
   ou détournent l'appel (proxy, résolution, socket Unix) ;
-- l'en-tête `Authorization` est refusé : l'authentification vient du **secret** choisi
-  à côté (sa référence seulement est écrite), jamais d'une valeur en clair dans la
-  requête.
+- l'en-tête `Authorization` est refusé : l'authentification vient du **secret** de la
+  connexion, jamais d'une valeur en clair dans la requête.
 
 Ce module ne fait aucun appel ; il ne dépend ni de la déclaration ni d'urban-http, pour
-que la déclaration puisse le valider sans cycle d'imports. Ses vérifications de l'adresse,
-des en-têtes et du délai (`check_url`, `check_headers`, `check_timeout`) servent aussi à
-la requête d'un import « GraphQL » (`graphql_request`, ticket 28032759).
+que la déclaration puisse le valider sans cycle d'imports. Ses vérifications des en-têtes
+et du délai (`check_headers`, `check_timeout`) servent aussi à la requête d'un import
+« GraphQL » (`graphql_request`, ticket 28032759) ; `check_url` sert à l'adresse du jeton
+OAuth2 (`api_auth`).
 """
 
 from __future__ import annotations
@@ -39,14 +46,16 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
+
+from ossie_studio.imports.api_target import check_path, is_http_url
+from ossie_studio.imports.errors import RestRequestError as RestRequestError
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 DEFAULT_TIMEOUT_MS = 30_000
 MAX_TIMEOUT_MS = 120_000
-_KEYS = ("method", "url", "query", "headers", "body", "options")
+_KEYS = ("method", "path", "query", "headers", "body", "options")
 _OPTIONS = ("timeout_ms",)
-# L'authentification passe par le secret choisi, jamais par un en-tête écrit en clair.
+# L'authentification passe par le secret de la connexion, jamais par un en-tête en clair.
 AUTH_HEADERS = ("authorization", "proxy-authorization")
 # Nom d'en-tête HTTP (RFC 9110, « token »).
 _HEADER_NAME = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
@@ -58,27 +67,19 @@ INVALID = "import_rest_request_invalid"
 AUTHORIZATION_HEADER = "import_rest_authorization_header"
 
 
-class RestRequestError(Exception):
-    """La requête JSON ne convient pas : `code` stable, `field` le champ en cause,
-    `detail` d'autres paramètres du message (ligne et colonne d'une erreur de syntaxe
-    GraphQL, par exemple)."""
-
-    def __init__(self, code: str, field: str = "", **detail: object) -> None:
-        super().__init__(f"{code}: {field}" if field else code)
-        self.code = code
-        self.field = field
-        self.detail = detail
-
-
 @dataclass(frozen=True)
 class RestRequest:
     method: str
-    url: str
+    # Le chemin écrit dans la déclaration, sous l'adresse de base de la connexion.
+    path: str
     query: tuple[tuple[str, str], ...] = ()
     headers: tuple[tuple[str, str], ...] = ()
     # None : pas de corps ; un texte : envoyé tel quel ; autre : envoyé en JSON.
     body: Any = None
     timeout_ms: int = DEFAULT_TIMEOUT_MS
+    # L'adresse appelée : posée au moment de l'appel (`api_target.bind`), vide avant ; une
+    # page suivante (`api_pages`) la remplace par l'adresse qu'elle a vérifiée.
+    url: str = ""
 
 
 def _invalid(field: str, code: str = INVALID) -> RestRequestError:
@@ -107,22 +108,6 @@ def _pairs(value: Any, field: str, code: str = INVALID) -> tuple[tuple[str, str]
             raise _invalid(f"{field}[{rank}]", code)
         out.append((pair[0], _scalar(pair[1], f"{field}[{rank}]", code)))
     return tuple(out)
-
-
-def is_http_url(url: str) -> bool:
-    try:
-        parts = urlsplit(url)
-        parts.port  # noqa: B018 — sa lecture refuse un port illisible ou hors bornes
-    except ValueError:
-        return False
-    return (
-        parts.scheme in ("http", "https")
-        and bool(parts.hostname)
-        # Ni identifiant ni mot de passe dans l'adresse (ticket 5172f09c) : elle est
-        # écrite en clair dans la déclaration ; l'authentification vient du secret choisi.
-        and parts.username is None
-        and parts.password is None
-    )
 
 
 def is_header_name(name: str) -> bool:
@@ -173,7 +158,8 @@ def check_timeout(options: Any, code: str = INVALID) -> int:
 
 def parse_request(data: Any) -> RestRequest:
     """Lit et vérifie la requête JSON ; RestRequestError sinon (« import_rest_request_invalid »
-    avec le champ en cause, « import_rest_authorization_header »)."""
+    avec le champ en cause, « import_rest_authorization_header », les refus du chemin
+    d'`api_target.check_path`)."""
     if not isinstance(data, dict):
         raise _invalid("")
     unknown = sorted(str(k) for k in data if k not in _KEYS)
@@ -182,7 +168,7 @@ def parse_request(data: Any) -> RestRequest:
     method = data.get("method", "GET")
     if not isinstance(method, str) or method.upper() not in METHODS:
         raise _invalid("method")
-    url = check_url(data.get("url"))
+    path = check_path(data.get("path"))
     query = _pairs(data.get("query"), "query")
     if any(not name for name, _ in query):
         raise _invalid("query")
@@ -190,7 +176,7 @@ def parse_request(data: Any) -> RestRequest:
     timeout = check_timeout(data.get("options"))
     return RestRequest(
         method=method.upper(),
-        url=url,
+        path=path,
         query=query,
         headers=headers,
         body=data.get("body"),
@@ -200,7 +186,7 @@ def parse_request(data: Any) -> RestRequest:
 
 def request_document(
     method: str,
-    url: str,
+    path: str,
     query: tuple[tuple[str, str], ...] | list[tuple[str, str]] = (),
     headers: tuple[tuple[str, str], ...] | list[tuple[str, str]] = (),
     body: Any = None,
@@ -210,7 +196,7 @@ def request_document(
     mêmes clés, dans le même ordre ; le corps seulement s'il y en a un."""
     out: dict[str, Any] = {
         "method": method,
-        "url": url,
+        "path": path,
         "query": [[n, v] for n, v in query],
         "headers": [[n, v] for n, v in headers],
     }
@@ -223,7 +209,7 @@ def request_document(
 def document_of(request: RestRequest) -> dict[str, Any]:
     return request_document(
         request.method,
-        request.url,
+        request.path,
         request.query,
         request.headers,
         request.body,

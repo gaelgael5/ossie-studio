@@ -21,7 +21,7 @@ function draft(over: Partial<PaginationDraft> = {}): PaginationDraft {
 
 const REQUEST: RestRequest = {
   method: 'GET',
-  url: 'https://api.exemple.fr/v1/pays',
+  path: '/v1/pays',
   query: [['limit', '20']],
   headers: [],
   body: undefined,
@@ -179,17 +179,26 @@ describe('firstPageRequest : la requête de la première page, comme le serveur'
       ['limit', '2'],
       ['page', '0'],
     ])
-    expect(out.url).toBe(REQUEST.url)
+    expect(out.path).toBe(REQUEST.path)
   })
 
-  it('décalage : 0 ; un paramètre écrit dans l’adresse en est retiré', () => {
+  it('décalage : 0 ; un paramètre déjà écrit est remplacé à sa place, une seule fois', () => {
+    // Le chemin ne porte jamais de paramètres (ticket 06e4a2f2) : ils sont tous dans query.
     const out = firstPageRequest(
-      { ...REQUEST, url: 'https://api.exemple.fr/v1/pays?offset=40&tri=nom', query: [] },
+      {
+        ...REQUEST,
+        query: [
+          ['offset', '40'],
+          ['tri', 'nom'],
+          ['offset', '80'],
+        ],
+      },
       { mode: 'offset', items: '', param: 'offset', size_param: 'limit', size: 50 },
     )
-    expect(out.url).toBe('https://api.exemple.fr/v1/pays?tri=nom')
+    expect(out.path).toBe('/v1/pays')
     expect(out.query).toEqual([
       ['offset', '0'],
+      ['tri', 'nom'],
       ['limit', '50'],
     ])
   })

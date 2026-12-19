@@ -8,7 +8,7 @@ import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 import { ForgePopup, forgeName } from '../components/ForgePopup'
-import { OwnerBadge, ShareButton, canManage } from '../components/ConnectionOwnership'
+import { OwnerBadge } from '../components/ConnectionOwnership'
 import { ConnectionStatus } from '../components/ConnectionStatus'
 import { BusyButton } from '../components/BusyButton'
 import { DatabasesSection } from './DatabasesSection'
@@ -37,12 +37,6 @@ function ConnectionPanel({ connection }: { connection: Connection }) {
         })}
       </p>
       <p className="muted">{t('connectionUsageHint')}</p>
-      <p>
-        {t('usedByCount', {
-          sources: connection.used_by_sources,
-          spaces: connection.used_by_spaces,
-        })}
-      </p>
       {!valid ? (
         <p className="text-danger">{t('panelError')}</p>
       ) : (
@@ -75,8 +69,8 @@ function ConnectionPanel({ connection }: { connection: Connection }) {
 export function ForgesPage() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
-  // Écrire une connexion exige `connections:write` (toutes les routes) ET, côté serveur, d'en être
-  // le propriétaire (`can_manage`) : l'écran montre les gestes seulement quand les deux sont vrais.
+  // Écrire une connexion exige `connections:write` (toutes les routes). Le serveur ne liste que
+  // les connexions de la personne (ou de l'application pour l'administrateur) : qui la voit la gère.
   const canWrite = useGlobalCan()('connections:write')
   const [messages, setMessages] = useState<string[]>([])
   const [menuOpen, setMenuOpen] = useState(false)
@@ -137,8 +131,8 @@ export function ForgesPage() {
     setMenuOpen(false)
     setSelected(c.id)
     // La fiche reste consultable (dépôts lisibles) ; le formulaire de modification seulement
-    // pour qui peut écrire cette connexion.
-    setEditing(canWrite && canManage(c) ? c : null)
+    // pour qui peut écrire les connexions.
+    setEditing(canWrite ? c : null)
   }
   const editingSpec = editing ? forgeSpecs.find((f) => f.forge === editing.forge) : undefined
 
@@ -251,8 +245,7 @@ export function ForgesPage() {
                     </td>
                     <td>{formatDate(c.last_checked_at)}</td>
                     <td onClick={(e) => e.stopPropagation()}>
-                      {canManage(c) ? (
-                      canWrite ? (
+                      {canWrite ? (
                       <div className="actions">
                         <BusyButton
                           type="button"
@@ -263,7 +256,6 @@ export function ForgesPage() {
                         >
                           {t('test')}
                         </BusyButton>
-                        <ShareButton connection={c} share={api.setConnectionShared} onDone={invalidate} onError={onError} />
 
                         {deleting === c.id ? (
                           <div className="stack stack-tight">
@@ -313,10 +305,7 @@ export function ForgesPage() {
                           </button>
                         )}
                       </div>
-                      ) : null
-                      ) : (
-                        <span className="muted small">{t('connectionNotMine')}</span>
-                      )}
+                      ) : null}
                     </td>
                   </tr>
                 ))}

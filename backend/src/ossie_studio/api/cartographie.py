@@ -54,6 +54,7 @@ from ossie_studio.cartographie.model import (
     properties_schema,
     relation_style,
     seen_as_object,
+    type_keyword_problems,
     type_path,
 )
 from ossie_studio.cartographie.object_links import allowed_payload
@@ -386,7 +387,7 @@ async def preview_type(_: CartographieRead, body: TypeBody) -> dict[str, object]
     """Le fichier que créerait l'ajout de ce type (chemin et contenu exacts) ;
     rien n'est lu ni écrit. Un slug déjà pris est refusé à l'ajout."""
     ctype = _candidate(body)
-    problems = check_type(ctype, catalog())
+    problems = check_type(ctype, catalog()) + type_keyword_problems(ctype)
     return {
         "path": type_path(ctype.slug),
         "yaml": dump_type(ctype),

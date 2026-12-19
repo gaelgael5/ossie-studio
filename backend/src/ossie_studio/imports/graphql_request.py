@@ -1,7 +1,8 @@
 """La requête d'un import « GraphQL » (ticket 28032759, epic « Imports par API »).
 
-Reprend la requête d'un import « API REST » (`rest_request`) : même adresse, mêmes
-en-têtes, même délai, mêmes refus. Ce qui change : pas de méthode ni de corps libres,
+Reprend la requête d'un import « API REST » (`rest_request`) : même chemin sous l'adresse
+de base de la connexion d'API (ticket 06e4a2f2, `api_target`), mêmes en-têtes, même
+délai, mêmes refus. Ce qui change : pas de méthode ni de corps libres,
 mais la requête GraphQL et ses variables, envoyées en `POST` avec le corps
 `{"query": …, "variables": …}` (la forme qu'urban-http construit lui-même pour une
 requête GraphQL d'une collection Postman). Elle est écrite telle quelle dans la
@@ -9,7 +10,7 @@ déclaration de l'import (`request`).
 
 ```json
 {
-  "url": "https://api.exemple.fr/graphql",
+  "path": "/graphql",
   "query": "query {\\n  pays {\\n    code\\n    nom\\n  }\\n}",
   "variables": {},
   "headers": [["Accept", "application/json"]],
@@ -38,27 +39,32 @@ from typing import Any
 from graphql import GraphQLSyntaxError, OperationDefinitionNode, parse
 from graphql.language import DocumentNode
 
+from ossie_studio.imports.api_target import check_path
 from ossie_studio.imports.rest_request import (
     DEFAULT_TIMEOUT_MS,
     RestRequestError,
     check_headers,
     check_timeout,
-    check_url,
 )
 
 INVALID = "import_graphql_request_invalid"
-_KEYS = ("url", "query", "variables", "headers", "options")
-# Une requête GraphQL tient en quelques Ko ; au-delà, c'est une erreur.
+_KEYS = ("path", "query", "variables", "headers", "options")
+# Une requête GraphQL tient en quelques Ko ; au-delà, c'est une erreur. Borne posée avant
+# toute analyse : avec graphql-core 3.2.12 et plus (ticket 3fa6c8bf), la validation d'une
+# requête de cette taille, même piégée, dure environ une seconde au pire.
 MAX_QUERY = 100_000
 
 
 @dataclass(frozen=True)
 class GraphQLRequest:
-    url: str
+    # Le chemin écrit dans la déclaration, sous l'adresse de base de la connexion.
+    path: str
     query: str
     variables: dict[str, Any] = field(default_factory=dict)
     headers: tuple[tuple[str, str], ...] = ()
     timeout_ms: int = DEFAULT_TIMEOUT_MS
+    # L'adresse appelée, posée au moment de l'appel (`api_target.bind`) ; vide avant.
+    url: str = ""
 
 
 def _invalid(field_name: str) -> RestRequestError:
@@ -102,7 +108,7 @@ def parse_graphql_request(data: Any) -> GraphQLRequest:
     unknown = sorted(str(k) for k in data if k not in _KEYS)
     if unknown:
         raise _invalid(unknown[0])
-    url = check_url(data.get("url"), INVALID)
+    path = check_path(data.get("path"))
     query = data.get("query")
     if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY:
         raise _invalid("query")
@@ -113,7 +119,7 @@ def parse_graphql_request(data: Any) -> GraphQLRequest:
     if not isinstance(variables, dict):
         raise _invalid("variables")
     return GraphQLRequest(
-        url=url,
+        path=path,
         query=query,
         variables=variables,
         headers=check_headers(data.get("headers"), INVALID),
@@ -122,7 +128,7 @@ def parse_graphql_request(data: Any) -> GraphQLRequest:
 
 
 def request_document(
-    url: str,
+    path: str,
     query: str,
     variables: dict[str, Any] | None = None,
     headers: tuple[tuple[str, str], ...] | list[tuple[str, str]] = (),
@@ -131,7 +137,7 @@ def request_document(
     """La requête telle qu'on l'écrit (déclaration) : toujours les mêmes clés, dans le
     même ordre."""
     return {
-        "url": url,
+        "path": path,
         "query": query,
         "variables": dict(variables or {}),
         "headers": [[n, v] for n, v in headers],
@@ -141,5 +147,5 @@ def request_document(
 
 def document_of(request: GraphQLRequest) -> dict[str, Any]:
     return request_document(
-        request.url, request.query, request.variables, request.headers, request.timeout_ms
+        request.path, request.query, request.variables, request.headers, request.timeout_ms
     )

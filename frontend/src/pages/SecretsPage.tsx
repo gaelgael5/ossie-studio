@@ -11,9 +11,10 @@ import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 
-// Deux écrans, les mêmes gestes (ticket 8b109524) : les secrets sans propriétaire, que
-// l'administrateur gère et peut partager avec tout le monde (`admin`), et « Mes secrets »,
-// ceux de la personne connectée (`mine`). Seule l'adresse de l'API change.
+// Deux écrans, les mêmes gestes (ticket 8b109524) : les secrets de l'application, que
+// l'administrateur des secrets gère (`admin`), et « Mes secrets », ceux de la personne
+// connectée (`mine`). Seule l'adresse de l'API change. Aucun secret ne se partage (ticket
+// b8e6820c).
 type Scope = 'admin' | 'mine'
 
 /** `used_by` : le nombre d'objets de l'application qui désignent le secret (administrateur). */
@@ -87,12 +88,6 @@ function SecretRow({
     onSuccess: invalidate,
     onError,
   })
-  // Partagé : toute personne connectée peut choisir le secret, sans jamais voir sa valeur.
-  const share = useMutation({
-    mutationFn: (shared: boolean) => api.setSecretShared(secret.slug, shared),
-    onSuccess: invalidate,
-    onError,
-  })
   const replaceValue = useMutation({
     mutationFn: () => source.replaceValue(secret.slug, newValue, pair ? newUser : undefined),
     onSuccess: () => {
@@ -140,52 +135,7 @@ function SecretRow({
         )}
       </td>
       <td>{categoryName}</td>
-      {scope === 'admin' ? (
-        <>
-          <td>{t('usedByValue', { count: secret.used_by ?? 0 })}</td>
-          <td>
-            <label className="check" title={t('secretSharedHint')}>
-              <input
-                type="checkbox"
-                checked={secret.shared}
-                disabled={share.isPending || !canWrite}
-                onChange={(e) => share.mutate(e.target.checked)}
-              />
-              {t('secretSharedWithAll')}
-            </label>
-            {/* Décision de Gael (ticket 1491e6ba) : un secret d'import au partage jamais
-                réglé ne sert plus les imports des autres personnes ; marqué ici pour que
-                l'administrateur le règle (partager, ou partager puis retirer). */}
-            {secret.sharing_unsettled ? (
-              <span className="badge badge-warn" title={t('secretSharingUnsettledHint')}>
-                {t('secretSharingUnsettled')}
-              </span>
-            ) : null}
-            {/* Les imports publiés qui attendent ce réglage, avant tout refus (ticket
-                666d7d9a) : nommés dans les espaces visibles, comptés ailleurs. */}
-            {secret.cited_by?.length || secret.cited_elsewhere ? (
-              <div className="muted">
-                {t('secretCitedBy')}
-                <ul>
-                  {(secret.cited_by ?? []).map((c) => (
-                    <li key={`${c.space}/${c.branch}/${c.target}/${c.owner}/${c.import}`}>
-                      {t(c.target === 'referentiel' ? 'secretCitedByReferentiel' : 'secretCitedByCarto', {
-                        space: c.space,
-                        branch: c.branch,
-                        owner: c.owner,
-                        label: c.label,
-                      })}
-                    </li>
-                  ))}
-                  {secret.cited_elsewhere ? (
-                    <li>{t('secretCitedElsewhere', { count: secret.cited_elsewhere })}</li>
-                  ) : null}
-                </ul>
-              </div>
-            ) : null}
-          </td>
-        </>
-      ) : null}
+      {scope === 'admin' ? <td>{t('usedByValue', { count: secret.used_by ?? 0 })}</td> : null}
       <td>
         {canWrite ? (
         <>
@@ -397,12 +347,7 @@ function SecretsScreen({ scope }: { scope: Scope }) {
                   <th>{t('colSlug')}</th>
                   <th>{t('colLabel')}</th>
                   <th>{t('colCategory')}</th>
-                  {mine ? null : (
-                    <>
-                      <th>{t('colUsedBy')}</th>
-                      <th>{t('colShared')}</th>
-                    </>
-                  )}
+                  {mine ? null : <th>{t('colUsedBy')}</th>}
                   <th>{t('colActions')}</th>
                 </tr>
               </thead>

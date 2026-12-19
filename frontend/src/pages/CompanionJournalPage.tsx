@@ -133,7 +133,15 @@ export function CompanionJournalPage() {
                       onClick={() => setOpened(opened === turn.turn_id ? null : turn.turn_id)}
                     >
                       <td className="nowrap">{when(turn.started_at)}</td>
-                      <td>{turn.email}</td>
+                      <td>
+                        {turn.email}
+                        {turn.account_deleted ? (
+                          <>
+                            {' '}
+                            <span className="badge badge-muted">{t('companionJournalAccountDeleted')}</span>
+                          </>
+                        ) : null}
+                      </td>
                       <td className="companion-journal-message">{turn.message}</td>
                       <td>{turn.tool_calls}</td>
                       <td className={turn.errors > 0 ? 'text-danger' : ''}>{turn.errors}</td>

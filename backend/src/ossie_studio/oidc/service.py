@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 
 import asyncpg
 import structlog
 
+from ossie_studio.auth.service import db_get_user_by_id
 from ossie_studio.models import ROLE_USER, OidcConnector
 from ossie_studio.oidc.claims import VerifiedClaims
+from ossie_studio.oidc.forms import email_domain
 from ossie_studio.oidc.linking import LinkDecision, LinkOutcome, decide_link
+from ossie_studio.profiles.service import is_admin
 from ossie_studio.signup.arrival import Arrival, db_join_arrival_team, db_resolve_arrival
 from ossie_studio.users.emails import db_find_users_by_email, stored_email
 from ossie_studio.users.service import db_touch_login, search_key
@@ -159,12 +163,21 @@ async def db_find_user_ids_by_email(conn: asyncpg.Connection, email: str) -> lis
 
 
 async def resolve_federated_login(
-    conn: asyncpg.Connection, issuer: str, claims: VerifiedClaims, *, after_conflict: bool = False
+    conn: asyncpg.Connection,
+    issuer: str,
+    claims: VerifiedClaims,
+    *,
+    email_domains: Collection[str] = (),
+    after_conflict: bool = False,
 ) -> LinkDecision:
     """Rattache une identité fédérée à un compte et applique l'effet de bord.
 
     Pour LINKED_EXISTING et CREATED_NEW, `user_id` pointe le compte connecté,
     le couple (issuer, sub) étant désormais épinglé.
+
+    `email_domains` : les domaines d'email que le connecteur déclare (« Connexion par
+    domaine »), ceux sur lesquels ce fournisseur fait autorité. Seul un domaine déclaré
+    permet au pont email d'atteindre un compte administrateur (`_bridge_to_admin_refused`).
     """
     pinned_user_id = await db_get_identity_user_id(conn, issuer, claims.subject)
     matched = (
@@ -181,6 +194,9 @@ async def resolve_federated_login(
 
     if decision.outcome is LinkOutcome.LINKED_EXISTING and pinned_user_id is None:
         assert decision.user_id is not None
+        if await _bridge_to_admin_refused(conn, decision.user_id, claims, email_domains):
+            log.warning("oidc_admin_bridge_refused", issuer=issuer, user_id=str(decision.user_id))
+            return LinkDecision(LinkOutcome.REFUSED_ADMIN_BRIDGE)
         await _db_pin_identity(conn, decision.user_id, issuer, claims.subject)
     elif decision.outcome is LinkOutcome.CREATED_NEW:
         assert claims.email is not None
@@ -205,13 +221,36 @@ async def resolve_federated_login(
             if after_conflict:
                 raise
             log.info("oidc_provision_conflict_retried", issuer=issuer)
-            return await resolve_federated_login(conn, issuer, claims, after_conflict=True)
+            return await resolve_federated_login(
+                conn, issuer, claims, email_domains=email_domains, after_conflict=True
+            )
         await db_touch_login(conn, new_id)
         return LinkDecision(LinkOutcome.CREATED_NEW, new_id)
     if decision.outcome is LinkOutcome.LINKED_EXISTING and decision.user_id is not None:
         await db_touch_login(conn, decision.user_id)
         await _db_refresh_display_name(conn, decision.user_id, claims)
     return decision
+
+
+async def _bridge_to_admin_refused(
+    conn: asyncpg.Connection,
+    user_id: uuid.UUID,
+    claims: VerifiedClaims,
+    email_domains: Collection[str],
+) -> bool:
+    """Le pont email doit-il renoncer à ce compte ?
+
+    Le pont fait confiance au fournisseur sur l'adresse « vérifiée » qu'il affirme. Pour un
+    compte administrateur (profil personnel ou d'équipe), cette confiance donnerait
+    l'installation entière à quiconque contrôle un fournisseur déclaré, ou y fait affirmer
+    une adresse : elle n'est accordée que si le connecteur déclare le domaine de l'adresse
+    (« Connexion par domaine »), réglage que seul un administrateur pose. Sans lui, le compte
+    administrateur se connecte par son mot de passe. Les comptes ordinaires gardent le pont
+    tel quel. Une identité déjà épinglée (issuer, sub) ne passe pas par ici."""
+    if email_domain(claims.email or "") in email_domains:
+        return False
+    user = await db_get_user_by_id(conn, user_id)
+    return user is not None and await is_admin(conn, user)
 
 
 async def _db_refresh_display_name(

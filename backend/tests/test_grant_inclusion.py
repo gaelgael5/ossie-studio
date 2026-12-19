@@ -17,6 +17,7 @@ from httpx import AsyncClient, Response
 
 from ossie_studio.users.service import search_key
 from tests.conftest import bootstrap_admin, create_plain_user, login
+from tests.space_connection_helpers import insert_space
 
 _PASSWORD = "mot-de-passe-inclusion"
 _MANAGER = ["users:read", "users:write", "profiles:read", "profiles:write", "spaces:read"]
@@ -89,12 +90,11 @@ async def _space(app: FastAPI) -> uuid.UUID:
                 "last_status) VALUES ('GH', 'gh-inclusion', 'github', 'https://github.com', "
                 "'gh-inclusion', 'moi', 'valid') RETURNING id"
             )
-        value = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ($1, $2, $3, 'valid') RETURNING id",
-            f"espace-{uuid.uuid4().hex[:8]}",
-            connection_id,
-            f"https://github.com/o/{uuid.uuid4().hex[:8]}",
+        value = await insert_space(
+            conn,
+            name=f"espace-{uuid.uuid4().hex[:8]}",
+            like=connection_id,
+            repo_url=f"https://github.com/o/{uuid.uuid4().hex[:8]}",
         )
     assert isinstance(value, uuid.UUID)
     return value

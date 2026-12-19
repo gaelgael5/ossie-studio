@@ -23,9 +23,11 @@ le réglage est lu par `pagination`.
   l'appel dans `page_error`, ses paramètres à côté) ; un curseur qui revient à la même
   valeur (`import_api_pagination_loop`) ; un chemin des éléments absent ou qui ne
   désigne pas un tableau ; la réponse cumulée trop lourde (`import_api_total_too_large`) ;
-- **Sécurité** (règles du format REST) : le secret part à chaque page, et seulement vers
-  la même origine (schéma, hôte, port) que la requête écrite : une adresse `rel="next"`
-  qui va ailleurs est refusée **avant** tout appel (`import_api_next_foreign`). Les
+- **Sécurité** (règles du format REST) : la requête part à l'adresse de base de la
+  connexion d'API suivie de son chemin (`bind`, ticket 06e4a2f2) ; le secret part à
+  chaque page, et seulement sous cette adresse de base (même schéma, hôte, port, et
+  chemin sous celui de la base, `api_target.inside`) : une adresse `rel="next"` qui en
+  sort est refusée **avant** tout appel (`import_api_next_foreign`). Les
   limites de taille et de délai valent par page (`rest`) ; une limite de taille totale
   s'ajoute (`MAX_TOTAL_BYTES`). Un curseur ou une adresse suivante qui contiendrait le
   jeton n'est montré que masqué (`***`) ; il repart tel quel vers le même hôte ;
@@ -45,6 +47,8 @@ from urban_http import AuthSpec, ExecuteResult, HttpRequestModel
 
 from ossie_studio.imports import graphql_api, rest
 from ossie_studio.imports.api_send import execute
+from ossie_studio.imports.api_target import inside, join
+from ossie_studio.imports.errors import RestRequestError
 from ossie_studio.imports.graphql_request import GraphQLRequest, operation_of, parse_document
 from ossie_studio.imports.pagination import (
     CURSOR,
@@ -215,10 +219,20 @@ def first_request(request: RestRequest, p: Pagination) -> RestRequest:
     return request
 
 
+def bind[R: (RestRequest, GraphQLRequest)](request: R, base: str) -> R:
+    """La requête prête à partir : son adresse est l'adresse de base de la connexion d'API
+    suivie de son chemin (`api_target.join`, ticket 06e4a2f2). Un chemin qui en sortirait :
+    RestError `import_api_path_outside` (422), aucun appel ne part."""
+    try:
+        url = join(base, request.path)
+    except RestRequestError as exc:
+        raise RestError(exc.code, 422, field=exc.field) from None
+    return replace(request, url=url)
+
+
 def origin_of(url: str) -> tuple[str, str, int | None]:
-    """L'origine d'une adresse (schéma, hôte, port), sous une forme comparable : là où part
-    le secret. Sert à la page suivante (`_rest_step`) et à la requête affichée d'un import
-    (`import_routes._same_destination`, ticket 1491e6ba)."""
+    """L'origine d'une adresse (schéma, hôte, port), sous une forme comparable : nommée par
+    le refus d'une page suivante qui sort de l'adresse de base (`_rest_step`)."""
     parts = urlsplit(url)
     default = {"http": 80, "https": 443}.get(parts.scheme)
     return parts.scheme, (parts.hostname or "").lower(), parts.port or default
@@ -237,11 +251,11 @@ def _scalar_cursor(value: Any, path: str, number: int) -> str | None:
     return str(value)
 
 
-def _rest_step(p: Pagination, origin: str) -> Step[RestRequest]:
-    """Comment un mode REST trouve la page suivante. `origin` : l'adresse de la requête
-    écrite, seule origine où le secret peut partir. Ce qui est montré est masqué avec les
-    formes du secret de la page lue (`page.sent.forms`), jeton OAuth2 obtenu compris
-    (ticket 9f2bbf44)."""
+def _rest_step(p: Pagination, base: str) -> Step[RestRequest]:
+    """Comment un mode REST trouve la page suivante. `base` : l'adresse de base de la
+    connexion, seule adresse sous laquelle le secret peut partir. Ce qui est montré est
+    masqué avec les formes du secret de la page lue (`page.sent.forms`), jeton OAuth2
+    obtenu compris (ticket 9f2bbf44)."""
 
     def step(request: RestRequest, page: Page, number: int, read: int) -> _Next[RestRequest] | None:
         forms = page.sent.forms
@@ -265,8 +279,8 @@ def _rest_step(p: Pagination, origin: str) -> Step[RestRequest]:
             if target is None:
                 return None
             shown = scrub_text(target, forms)
-            if origin_of(target) != origin_of(origin):
-                # Le secret partirait ailleurs : refusé, aucun appel vers cette adresse.
+            if not inside(target, base):
+                # Le secret partirait hors de la connexion : refusé, aucun appel.
                 scheme, host, port = origin_of(target)
                 raise RestError(
                     "import_api_next_foreign",
@@ -289,14 +303,16 @@ def rest_pages(
     auth: AuthSpec | None,
     p: Pagination,
     *,
+    base: str,
     only_first: bool = False,
     run: Run = execute,
 ) -> Collected:
-    """Les pages d'un import « API REST » (une seule sans pagination)."""
+    """Les pages d'un import « API REST » (une seule sans pagination), sous l'adresse de
+    base `base` de sa connexion."""
     head, data, pages, duration, nxt = _collect(
-        first_request(request, p),
+        first_request(bind(request, base), p),
         lambda req: rest.fetch_page(req, auth, run=run),
-        _rest_step(p, full_url(request)),
+        _rest_step(p, base),
         p,
         only_first=only_first,
     )
@@ -343,6 +359,7 @@ def graphql_pages(
     auth: AuthSpec | None,
     p: Pagination,
     *,
+    base: str,
     only_first: bool = False,
     run: Run = execute,
 ) -> Collected:
@@ -356,7 +373,7 @@ def graphql_pages(
     if p.paged and not _declares(request, p.variable):
         raise RestError("import_api_relay_variable", 422, variable=p.variable)
     head, data, pages, duration, nxt = _collect(
-        request,
+        bind(request, base),
         lambda req: graphql_api.fetch_page(req, auth, run=run),
         _relay_step(p),
         p,
@@ -372,10 +389,12 @@ def fetch_pages(
     auth: AuthSpec | None,
     p: Pagination,
     *,
+    base: str,
     only_first: bool = False,
     run: Run = execute,
 ) -> Collected:
-    """Tester (`only_first`), l'essai et l'import, quel que soit le format."""
+    """Tester (`only_first`), l'essai et l'import, quel que soit le format : la requête
+    part sous l'adresse de base `base` de la connexion d'API citée par l'import."""
     if isinstance(request, GraphQLRequest):
-        return graphql_pages(request, auth, p, only_first=only_first, run=run)
-    return rest_pages(request, auth, p, only_first=only_first, run=run)
+        return graphql_pages(request, auth, p, base=base, only_first=only_first, run=run)
+    return rest_pages(request, auth, p, base=base, only_first=only_first, run=run)

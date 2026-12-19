@@ -19,8 +19,11 @@ const ORG = {
   connection: { slug: 'acme', label: 'Acme', kind: 'db', engine: 'salesforce' },
   parameters: { quota_reserve_percent: 25, record_type_values: false }, triage_count: 0, classification: [],
 }
+// Les connexions de l'espace de la source (ticket d6c0e8f2).
 const CONNECTIONS = {
-  connections: [
+  can_manage: false,
+  forges: [],
+  databases: [
     { id: 'c1', slug: 'pg', label: 'Entrepôt', engine: 'postgres' },
     { id: 'c2', slug: 'acme', label: 'Acme', engine: 'salesforce' },
   ],
@@ -56,7 +59,7 @@ beforeEach(() => {
 describe('SourcesPage — source org Salesforce (8ee7db0e)', () => {
   it('déclare une org : connexion Salesforce seulement, réglages par défaut hors du manifeste', async () => {
     vi.spyOn(api, 'listSources').mockResolvedValue({ sources: [] } as never)
-    vi.spyOn(api, 'listDbConnections').mockResolvedValue(CONNECTIONS as never)
+    vi.spyOn(api, 'listSpaceConnections').mockResolvedValue(CONNECTIONS as never)
     vi.spyOn(api, 'getCurationRules').mockResolvedValue({ rules: [] } as never)
     const declare = vi.spyOn(api, 'declareSource').mockResolvedValue(ORG as never)
     renderPage()
@@ -89,7 +92,7 @@ describe('SourcesPage — source org Salesforce (8ee7db0e)', () => {
 
   it('refuse une réserve hors de 0 à 100', async () => {
     vi.spyOn(api, 'listSources').mockResolvedValue({ sources: [] } as never)
-    vi.spyOn(api, 'listDbConnections').mockResolvedValue(CONNECTIONS as never)
+    vi.spyOn(api, 'listSpaceConnections').mockResolvedValue(CONNECTIONS as never)
     vi.spyOn(api, 'getCurationRules').mockResolvedValue({ rules: [] } as never)
     renderPage()
     await userEvent.click(await screen.findByRole('button', { name: /Déclarer une source/ }))
@@ -113,7 +116,7 @@ describe('SourcesPage — source org Salesforce (8ee7db0e)', () => {
   it('modifie une org : réglages repris, enregistrés, puis collecte', async () => {
     vi.spyOn(api, 'listSources').mockResolvedValue({ sources: [ORG] } as never)
     vi.spyOn(api, 'listSchemes').mockResolvedValue({ schemes: [] } as never)
-    vi.spyOn(api, 'listDbConnections').mockResolvedValue(CONNECTIONS as never)
+    vi.spyOn(api, 'listSpaceConnections').mockResolvedValue(CONNECTIONS as never)
     vi.spyOn(api, 'getCurationRules').mockResolvedValue({ rules: [] } as never)
     const update = vi.spyOn(api, 'updateSource').mockResolvedValue(ORG as never)
     const collect = vi.spyOn(api, 'collectSource').mockResolvedValue({} as never)

@@ -1,8 +1,12 @@
 """Page « Serveur de mail (Listmonk) » (epic « Inscription », ticket 97b00ec2) : lire et
 modifier le réglage, tester la connexion, synchroniser les modèles, les consulter (liste
-et aperçu), envoyer un mail de test. Lecture : `settings:read` ; tout le reste :
-`settings:write`. Chaque changement du réglage est une ligne du journal d'audit, sans
-secret (le slug seulement)."""
+et aperçu), envoyer un mail de test. Lecture : `settings:read`. Enregistrer et tester le
+serveur : administrateur seulement. Les mails de réinitialisation portent un jeton :
+qui choisit le serveur les reçoit (un compte de réglages y mettait le sien, et prenait le
+compte de l'administrateur sans un clic) ; et le test part vers l'adresse saisie, une
+sonde du réseau interne. Synchroniser les modèles et envoyer un mail de test, qui se
+servent du serveur enregistré : `settings:write`. Chaque changement du réglage est une
+ligne du journal d'audit, sans secret (le slug seulement)."""
 
 from __future__ import annotations
 
@@ -14,7 +18,7 @@ import httpx
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from ossie_studio.api.common import SettingsRead, SettingsWrite
+from ossie_studio.api.common import AdminUser, SettingsRead, SettingsWrite
 from ossie_studio.audit.service import UPDATED, audited
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
@@ -87,7 +91,7 @@ async def get_server(conn: ConnDep, user: SettingsRead) -> dict[str, Any]:
 
 
 @router.put("/server")
-async def save_server(conn: ConnDep, user: SettingsWrite, body: ServerBody) -> dict[str, Any]:
+async def save_server(conn: ConnDep, user: AdminUser, body: ServerBody) -> dict[str, Any]:
     server = MailServer(
         enabled=body.enabled,
         url=service.normalized_url(body.url),
@@ -108,7 +112,7 @@ async def save_server(conn: ConnDep, user: SettingsWrite, body: ServerBody) -> d
 
 @router.post("/server/test")
 async def test_server(
-    conn: ConnDep, crypto: CryptoDep, http: HttpDep, user: SettingsWrite, body: ServerBody
+    conn: ConnDep, crypto: CryptoDep, http: HttpDep, user: AdminUser, body: ServerBody
 ) -> dict[str, Any]:
     """Teste le réglage SAISI (pas forcément enregistré) : on éprouve avant d'enregistrer.
     Le secret saisi part vers l'adresse saisie : l'appelant doit avoir le droit de le

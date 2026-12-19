@@ -12,6 +12,7 @@ import yaml
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from tests.space_connection_helpers import insert_space
 from tests.space_fixture import (
     ApiSpace,
     Rebased,
@@ -49,12 +50,7 @@ async def test_deux_espaces_gouvernances_independantes(
         connection_id = await conn.fetchval("SELECT id FROM connections LIMIT 1")
         (gov.space.tmp / "autre").mkdir()
         other_url = seed_bare(gov.space.tmp / "autre")
-        other_id = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ('autre', $1, $2, 'valid') RETURNING id",
-            connection_id,
-            other_url,
-        )
+        other_id = await insert_space(conn, name="autre", like=connection_id, repo_url=other_url)
     base = await client.post(
         f"/api/spaces/{other_id}/branches/base", json={"new_ref": "work/principale"}
     )

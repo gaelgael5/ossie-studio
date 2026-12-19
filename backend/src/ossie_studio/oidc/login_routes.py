@@ -162,9 +162,13 @@ async def oidc_callback(
         except (TokenExchangeError, IdTokenInvalidError):
             return _login_redirect("oidc_token_rejected")
 
-    decision = await resolve_federated_login(conn, connector.issuer, claims)
+    decision = await resolve_federated_login(
+        conn, connector.issuer, claims, email_domains=connector.email_domains
+    )
     if decision.outcome is LinkOutcome.AMBIGUOUS_EMAIL:
         return _login_redirect("oidc_email_ambiguous")
+    if decision.outcome is LinkOutcome.REFUSED_ADMIN_BRIDGE:
+        return _login_redirect("oidc_admin_link_refused")
     if decision.outcome is LinkOutcome.REFUSED_UNVERIFIED:
         return _login_redirect("oidc_email_unverified")
     if decision.outcome is LinkOutcome.REFUSED_ARRIVAL:

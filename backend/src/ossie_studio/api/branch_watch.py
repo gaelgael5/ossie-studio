@@ -44,17 +44,19 @@ from ossie_studio.branch_watch.store import (
     db_align_known,
     db_get_watch,
     db_save_settings,
-    same_address,
 )
-from ossie_studio.connections.service import db_get_connection, db_get_connection_by_slug
+from ossie_studio.connections.space_connections import (
+    db_space_connection_by_slug,
+    db_space_repo_connection,
+)
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir, get_http_client_factory
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
-from ossie_studio.models import User
+from ossie_studio.models import Connection, User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources import source_actions as actions
-from ossie_studio.sources.connection_use import check_connection_use
+from ossie_studio.sources.connection_use import forge_for_source
 from ossie_studio.sources.manifest import GIT_TYPE, SourceManifest
 from ossie_studio.spaces.branch_service import db_get_base, db_get_branch
 from ossie_studio.spaces.service import db_get_space
@@ -82,8 +84,7 @@ class WatchBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool = False
     interval_minutes: int = 240
-    # GitLab : le slug du secret « Jeton de flux GitLab » ; jamais sa valeur.
-    feed_secret_slug: str | None = None
+    # Pas de jeton de flux : c'est celui de la connexion d'espace lue (ticket fd8c350e).
 
 
 async def _can(conn: ConnDep, user: User, space_id: uuid.UUID, capability: str) -> bool:
@@ -100,11 +101,8 @@ async def _git_manifest(
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
-    *,
-    watched_by: User | None = None,
 ) -> SourceManifest:
-    """Le manifeste de la source Git, dans la vue de la personne. `watched_by` : la
-    personne qui en règle la surveillance."""
+    """Le manifeste de la source Git, dans la vue de la personne."""
     branch = await db_get_branch(conn, branch_id)
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
@@ -114,34 +112,16 @@ async def _git_manifest(
         )
         if manifest.type != GIT_TYPE:
             raise ApiError("invalid_request", status_code=400, fields=["not_git_source"])
-        if watched_by is not None:
-            # Ticket 3bd09538 : le flux enregistré fait interroger la forge par le
-            # travailleur avec la connexion du manifeste — même garde que la collecte,
-            # sinon un manifeste de brouillon ferait suivre le dépôt privé d'un autre.
-            space, username, token = await space_credentials(conn, crypto, space_id)
-            await check_connection_use(
-                conn, watched_by, workdir, space, branch.git_ref, username, token, manifest
-            )
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     return manifest
 
 
-def _saved_feed_secret(current: BranchWatch | None, target_url: str | None) -> str | None:
-    """Le jeton de flux en place, accepté tel quel au réenregistrement : seulement si la
-    connexion visée a l'adresse à laquelle il a été confié (barre finale près). Ticket
-    ef4ca39b, même règle que 381fa462 : vers une autre adresse, le jeton en place doit
-    pouvoir être choisi par la personne, sinon la vérification suivante l'enverrait chez
-    l'opérateur de l'autre connexion. Ticket e88b2f7b : comparé à l'adresse retenue au
-    réglage (`feed_url`), la même connexion pouvant avoir changé d'adresse."""
-    if current is None or not current.feed_secret_slug or target_url is None:
-        return None
-    return current.feed_secret_slug if same_address(current.feed_url, target_url) else None
-
-
-async def _forge_of(conn: ConnDep, connection_slug: str) -> str | None:
-    connection = await db_get_connection_by_slug(conn, connection_slug)
-    return connection.forge if connection else None
+async def _connection_of(
+    conn: ConnDep, space_id: uuid.UUID, connection_slug: str
+) -> Connection | None:
+    """La connexion citée, si c'est une connexion de l'espace (affichage)."""
+    return await db_space_connection_by_slug(conn, space_id, connection_slug)
 
 
 @router.get(_SOURCE)
@@ -156,12 +136,10 @@ async def get_source_watch(
 ) -> dict[str, object]:
     manifest = await _git_manifest(conn, crypto, workdir, space_id, branch_id, slug)
     watch = await db_get_watch(conn, space_id, KIND_SOURCE, slug)
-    return await watch_payload(
-        conn,
+    return watch_payload(
         watch,
-        forge=await _forge_of(conn, manifest.connection),
+        connection=await _connection_of(conn, space_id, manifest.connection),
         can_edit=await _can(conn, user, space_id, "sources:declare"),
-        user=user,
     )
 
 
@@ -176,21 +154,14 @@ async def save_source_watch(
     slug: str,
     body: WatchBody,
 ) -> dict[str, object]:
-    manifest = await _git_manifest(
-        conn, crypto, workdir, space_id, branch_id, slug, watched_by=user
-    )
-    target = await db_get_connection_by_slug(conn, manifest.connection)
-    forge = target.forge if target else None
-    target_url = target.url if target else None
+    manifest = await _git_manifest(conn, crypto, workdir, space_id, branch_id, slug)
+    # Ticket d6c0e8f2 : le flux enregistré fait interroger la forge par le travailleur
+    # avec la connexion du manifeste — même garde que la collecte : une connexion de
+    # l'espace de la source, sinon refus nommé.
+    target = await forge_for_source(conn, space_id, manifest)
     current = await db_get_watch(conn, space_id, KIND_SOURCE, slug)
-    feed_secret = await validate_settings(
-        conn,
-        user,
-        enabled=body.enabled,
-        interval_minutes=body.interval_minutes,
-        feed_secret_slug=body.feed_secret_slug,
-        saved_feed_secret_slug=_saved_feed_secret(current, target_url),
-        forge=forge,
+    validate_settings(
+        enabled=body.enabled, interval_minutes=body.interval_minutes, connection=target
     )
     watch = await db_save_settings(
         conn,
@@ -200,9 +171,6 @@ async def save_source_watch(
         label=manifest.label,
         enabled=body.enabled,
         interval_minutes=body.interval_minutes,
-        feed_secret_slug=feed_secret,
-        # Ticket e88b2f7b : l'adresse à laquelle le jeton est confié par ce réglage.
-        feed_url=target_url,
         connection_slug=manifest.connection,
         repository=str(manifest.parameters.get("repository", "")),
         branch=str(manifest.parameters.get("branch", "")),
@@ -213,7 +181,7 @@ async def save_source_watch(
             now=utcnow(),
         ),
     )
-    return await watch_payload(conn, watch, forge=forge, can_edit=True, user=user)
+    return watch_payload(watch, connection=target, can_edit=True)
 
 
 async def _check_one(
@@ -249,36 +217,34 @@ async def check_source_watch(
     watch = await _check_one(
         conn, crypto, http_factory, known, await db_get_watch(conn, space_id, KIND_SOURCE, slug)
     )
-    return await watch_payload(
-        conn, watch, forge=await _forge_of(conn, watch.connection_slug), can_edit=True, user=user
+    return watch_payload(
+        watch, connection=await _connection_of(conn, space_id, watch.connection_slug), can_edit=True
     )
 
 
 # --- Espace (sa branche de base) --------------------------------------------------------
 
 
-async def _space_forge(conn: ConnDep, space_id: uuid.UUID) -> str | None:
+async def _space_connection(conn: ConnDep, space_id: uuid.UUID) -> Connection | None:
+    """La connexion de dépôt de l'espace (une connexion de l'espace, ticket fd8c350e)."""
     space = await db_get_space(conn, space_id)
     if space is None:
         raise ApiError("space_not_found", status_code=404)
-    connection = await db_get_connection(conn, space.connection_id)
-    return connection.forge if connection else None
+    return await db_space_repo_connection(conn, space)
 
 
 @router.get(_SPACE)
 async def get_space_watch(
     conn: ConnDep, user: SpacesRead, known: KnownDep, space_id: uuid.UUID
 ) -> dict[str, object]:
-    forge = await _space_forge(conn, space_id)
+    connection = await _space_connection(conn, space_id)
     watch = await db_get_watch(conn, space_id, KIND_SPACE)
     if watch is not None and await known.refresh(conn, watch):
         watch = await db_get_watch(conn, space_id, KIND_SPACE)
-    return await watch_payload(
-        conn,
+    return watch_payload(
         watch,
-        forge=forge,
+        connection=connection,
         can_edit=await _can(conn, user, space_id, "spaces:branch"),
-        user=user,
     )
 
 
@@ -295,18 +261,9 @@ async def save_space_watch(
         raise ApiError(
             "invalid_request", status_code=400, fields=["watch_no_base_branch"]
         ) from None
-    forge = connection.forge
     current = await db_get_watch(conn, space_id, KIND_SPACE)
-    feed_secret = await validate_settings(
-        conn,
-        user,
-        enabled=body.enabled,
-        interval_minutes=body.interval_minutes,
-        feed_secret_slug=body.feed_secret_slug,
-        # Ticket e88b2f7b : la connexion de l'espace a pu changer d'adresse (ou l'espace
-        # de connexion) depuis le réglage ; même règle que pour une source.
-        saved_feed_secret_slug=_saved_feed_secret(current, connection.url),
-        forge=forge,
+    validate_settings(
+        enabled=body.enabled, interval_minutes=body.interval_minutes, connection=connection
     )
     watch = await db_save_settings(
         conn,
@@ -316,8 +273,6 @@ async def save_space_watch(
         label=space.name,
         enabled=body.enabled,
         interval_minutes=body.interval_minutes,
-        feed_secret_slug=feed_secret,
-        feed_url=connection.url,
         # Relue sur l'espace à chaque vérification ; gardée ici pour l'affichage.
         connection_slug=connection.slug,
         repository=repository,
@@ -329,7 +284,7 @@ async def save_space_watch(
             now=utcnow(),
         ),
     )
-    return await watch_payload(conn, watch, forge=forge, can_edit=True, user=user)
+    return watch_payload(watch, connection=connection, can_edit=True)
 
 
 @router.post(f"{_SPACE}/check")
@@ -341,11 +296,11 @@ async def check_space_watch(
     known: KnownDep,
     space_id: uuid.UUID,
 ) -> dict[str, object]:
-    forge = await _space_forge(conn, space_id)
+    connection = await _space_connection(conn, space_id)
     watch = await _check_one(
         conn, crypto, http_factory, known, await db_get_watch(conn, space_id, KIND_SPACE)
     )
-    return await watch_payload(conn, watch, forge=forge, can_edit=True, user=user)
+    return watch_payload(watch, connection=connection, can_edit=True)
 
 
 @router.post(f"{_SPACE}/update")
@@ -359,7 +314,7 @@ async def update_space_from_base(
     """Mettre l'espace à jour sur sa base : la copie de la branche de base rejoint la
     forge, geste volontaire (la surveillance ne le fait jamais seule). Le signalement
     tombe."""
-    forge = await _space_forge(conn, space_id)
+    connection = await _space_connection(conn, space_id)
     base = await db_get_base(conn, space_id)
     if base is None:
         raise ApiError("invalid_request", status_code=400, fields=["watch_no_base_branch"])
@@ -379,7 +334,7 @@ async def update_space_from_base(
     if watch is not None and head:
         await db_align_known(conn, watch.id, head)
         watch = await db_get_watch(conn, space_id, KIND_SPACE)
-    return await watch_payload(conn, watch, forge=forge, can_edit=True, user=user)
+    return watch_payload(watch, connection=connection, can_edit=True)
 
 
 # --- Indicateur global --------------------------------------------------------------------

@@ -234,7 +234,6 @@ test('forges : une connexion se réédite, slug figé, valeurs reprises', async 
             id: 'c1', label: 'gitlab gael', slug: 'gitlab-gael', forge: 'gitlab', url: 'https://gitlab.com',
             identity: 'gael', last_status: 'error', last_error_code: 'connection_token_invalid',
             last_checked_at: null, secret_slug: 'gl-old', secret_label: 'Ancien', secret_used_by_others: 0,
-            used_by_spaces: 0, used_by_sources: 0,
           },
         ],
       },
@@ -763,6 +762,8 @@ test('connecteurs OIDC : bloc des correspondances rôle → profil', async () =>
         authenticated: true,
         user: { email: 'gael@example.org', role: 'admin' },
         capabilities: ADMIN_CAPS,
+        // Déclarer un connecteur est réservé à l'administrateur.
+        is_admin: true,
       },
     },
     '/api/oidc/connectors': {
@@ -1279,9 +1280,9 @@ test('« Mes secrets » : dans le menu de l’utilisateur, ouvert sans aucune ca
     },
     '/api/me/secrets': {
       body: {
-        secrets: [{ slug: 'jeton-ana', label: 'Mon jeton', category: 'api_token', updated_at: '', shared: false }],
-        categories: { api_token: 'Jeton d’API (Bearer)' },
-        category_inputs: { api_token: 'masked' },
+        secrets: [{ slug: 'jeton-ana', label: 'Mon jeton', category: 'mcp_token', updated_at: '' }],
+        categories: { mcp_token: 'Jeton d’un serveur MCP (Bearer)' },
+        category_inputs: { mcp_token: 'masked' },
       },
     },
   })

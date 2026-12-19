@@ -33,7 +33,7 @@ from ossie_studio.spaces.railmap import (
     VersionAt,
     build_railmap,
 )
-from ossie_studio.tree_guard import crosses_link_to, remove_tree
+from ossie_studio.tree_guard import crosses_link_to, names_git_dir, remove_tree
 
 log = structlog.get_logger(__name__)
 
@@ -204,10 +204,15 @@ def write_objects(
     # publication ne part jamais amputée d'un objet. Refusé ici, alors que la vue du
     # brouillon ignore l'objet (`views._apply`) : rien n'est encore publié, et le refus
     # nommé dit à la personne que son brouillon porte un chemin impubliable.
+    # Règle de sécurité (faille C1 du 17/12/2026) : un objet sous un dossier `.git`
+    # poserait un dépôt imbriqué, dont git exécute la configuration au `git status` qui
+    # suit. Le brouillon le refuse déjà (`validate_draft_path`) ; refusé ici aussi pour un
+    # brouillon enregistré avant cette règle.
     linked = [
         obj.path
         for obj in objects
-        if crosses_link_to(root, root / obj.path, itself=obj.content is not None)
+        if names_git_dir(obj.path)
+        or crosses_link_to(root, root / obj.path, itself=obj.content is not None)
         or crosses_link_entry(obj.path, links, itself=obj.content is not None)
     ]
     if linked:

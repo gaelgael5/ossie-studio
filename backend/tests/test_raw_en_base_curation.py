@@ -43,6 +43,7 @@ from ossie_studio.sources.service import declare_source
 from ossie_studio.sources.tri import SQL_SCHEMA_KEY, compile_rules
 from tests.draft_helpers import DraftCollector
 from tests.raw_helpers import store_raw
+from tests.space_connection_helpers import insert_space
 from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space
 from tests.test_collect_service import (  # noqa: F401
     _base_branch,
@@ -408,10 +409,5 @@ async def _space(app: FastAPI) -> uuid.UUID:
             "VALUES ($1, $1, 'github', 'https://g', $1, 'i', 'valid') RETURNING id",
             slug,
         )
-        space_id: uuid.UUID = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ($1, $2, 'file:///x', 'valid') RETURNING id",
-            slug,
-            connection_id,
-        )
+        space_id = await insert_space(conn, name=slug, like=connection_id, repo_url="file:///x")
     return space_id

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -77,6 +77,7 @@ from ossie_studio.mcp_surface.document_type_base import (
     Document,
     DocumentError,
     Item,
+    ListComplement,
     Listed,
     ListFilter,
     ListQuery,
@@ -111,6 +112,12 @@ from ossie_studio.roundtrip import dump_yaml
 from ossie_studio.sources import source_actions
 from ossie_studio.sources.asset_files import extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
+from ossie_studio.sources.connection_use import (
+    SpaceConnectionIndex,
+    connection_problem,
+    connection_shown,
+    db_space_connection_index,
+)
 from ossie_studio.sources.curation import (
     CurationObject,
     read_tri_rules_raw,
@@ -1184,6 +1191,29 @@ def _sources_list(provider: _Provider, query: ListQuery) -> list[Item]:
             )
         )
     return out
+
+
+def sources_connection_problem(index: SpaceConnectionIndex, items: list[Item]) -> list[Item]:
+    """Chaque source lisible avec `connection_problem` (ticket 1744d1c0) : la même règle et
+    le même champ que la liste des sources de l'écran, calculés sur les connexions de
+    l'espace lues une fois (`SOURCES_COMPLEMENT`). `connection` reste le slug cité."""
+    return [
+        replace(
+            item,
+            summary={
+                **item.summary,
+                "connection_problem": connection_problem(
+                    connection_shown(index, item.summary["type"], item.summary["connection"])
+                ),
+            },
+        )
+        if item.summary.get("ok")
+        else item
+        for item in items
+    ]
+
+
+SOURCES_COMPLEMENT = ListComplement(db_space_connection_index, sources_connection_problem)
 
 
 # --- Schémas raw et d'assets, en lecture seule (ticket 56f3784a) --------------------------

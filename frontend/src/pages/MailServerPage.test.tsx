@@ -67,6 +67,8 @@ function setup(
   saved: Record<string, unknown> = {},
   // Gestes refusés par le serveur, « MÉTHODE chemin » ; la liste peut changer en cours de test.
   failing: string[] = [],
+  // Enregistrer et tester le serveur : administrateur seulement.
+  admin = true,
 ) {
   const calls: { path: string; method: string; body?: unknown }[] = []
   const server = () => ({ ...SERVER, ...saved })
@@ -81,7 +83,7 @@ function setup(
         return Promise.resolve({ ok: false, status: 400, text: () => Promise.resolve(JSON.stringify(refused)) })
       }
       let body: unknown = {}
-      if (path === '/api/session') body = { user: { email: 'a@b.c', capabilities }, capabilities }
+      if (path === '/api/session') body = { user: { email: 'a@b.c', capabilities }, capabilities, is_admin: admin }
       else if (path === '/api/mail/server') body = method === 'PUT' ? { ...server(), ...JSON.parse(String(init!.body)) } : server()
       else if (path === '/api/mail/server/test') body = { ok: true }
       else if (path === '/api/mail/templates/sync') {
@@ -314,7 +316,7 @@ describe('Serveur de mail — consulter les modèles de messages', () => {
   })
 
   it('avec le seul droit de lecture, les modèles se consultent et rien ne se modifie', async () => {
-    const calls = setup(['settings:read'])
+    const calls = setup(['settings:read'], {}, [], false)
     const user = userEvent.setup()
     await choose(user, 'test/fr')
     expect(await screen.findByTitle('Aperçu du mail')).toBeInTheDocument()
@@ -326,5 +328,22 @@ describe('Serveur de mail — consulter les modèles de messages', () => {
     expect(within(panel).queryByRole('textbox')).not.toBeInTheDocument()
     expect(within(panel).queryByRole('button')).not.toBeInTheDocument()
     expect(calls.every((c) => c.method === 'GET')).toBe(true)
+  })
+})
+
+// Les mails de réinitialisation, avec leur jeton, partent par le serveur enregistré : un
+// compte de réglages qui y mettait le sien prenait le compte de l'administrateur.
+describe('Serveur de mail — enregistrer et tester réservés à l’administrateur', () => {
+  it('avec settings:write sans être administrateur : la connexion se lit, la page dit pourquoi, modèles et mail de test restent', async () => {
+    const calls = setup(['settings:read', 'settings:write', 'secrets:write'], { enabled: true, url: 'https://listmonk.exemple.fr', secret_slug: 'listmonk' }, [], false)
+    expect(await screen.findByLabelText('Adresse de Listmonk')).toBeDisabled()
+    expect(screen.getByLabelText('Identifiant d’API')).toBeDisabled()
+    expect(screen.getByText(/Seul un administrateur enregistre et teste le serveur de mail/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Tester la connexion' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Nouveau secret' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Synchroniser les modèles' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Envoyer un mail de test' })).toBeInTheDocument()
+    expect(calls.some((c) => c.path === '/api/mail/server' && c.method === 'PUT')).toBe(false)
   })
 })

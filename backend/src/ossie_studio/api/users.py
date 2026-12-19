@@ -1,23 +1,39 @@
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
 import asyncpg
 import structlog
-from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, ConfigDict, Field
 
-from ossie_studio.api.common import UsersRead, UsersWrite
-from ossie_studio.audit.service import UPDATED, audited
+from ossie_studio.api.common import AdminUser, UsersRead, UsersWrite
+from ossie_studio.audit.service import DELETED, UPDATED, audited
+from ossie_studio.auth.service import db_get_user_by_id
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import db_get_profile
+from ossie_studio.spaces.user_rights import LastSpaceAdminError
 from ossie_studio.teams.service import (
     TeamNotFoundError,
     db_add_user_team,
     db_remove_user_team,
     db_teams_for_users,
+)
+from ossie_studio.users.departure import (
+    DRAFT,
+    PUBLICATION,
+    SHELF,
+    Departure,
+    Outcome,
+    SecretInUseError,
+    SuccessorConflictError,
+    SuccessorRequiredError,
+    WorkItem,
+    db_delete_account,
+    db_departure,
 )
 from ossie_studio.users.grants import (
     resolve_profile_grant_refusal,
@@ -296,3 +312,170 @@ async def remove_team(
         author=user.email,
     )
     return {"ok": True, "removed": removed}
+
+
+# --- Supprimer un compte (ticket 5f912462) ------------------------------------------------
+# Décision de Gael, 19/12/2026 : réservé à l'administrateur de l'instance (`AdminUser`), pas
+# à `users:write`. Un successeur reprend le travail non publié ; les connexions et secrets
+# personnels partent avec la personne (`users/departure.py`).
+
+
+class AbandonItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["draft", "shelf", "publication"]
+    branch_id: uuid.UUID
+
+
+class DeletionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    successor_id: str = ""
+    # Les travaux de la personne que l'administrateur abandonne, un par conflit avec le
+    # successeur : rien n'est perdu sans ce choix explicite.
+    abandon: list[AbandonItem] = Field(default_factory=list, max_length=500)
+
+
+def _person(user: User) -> dict[str, str]:
+    return {"id": str(user.id), "email": user.email, "display_name": user.display_name}
+
+
+async def _departing(conn: ConnDep, actor: User, user_id: uuid.UUID) -> User:
+    if user_id == actor.id:
+        # La personne qui supprime reste : l'instance garde toujours un administrateur.
+        raise ApiError("account_delete_self", status_code=409)
+    target = await db_get_user_by_id(conn, user_id)
+    if target is None:
+        raise ApiError("user_not_found", status_code=404)
+    return target
+
+
+async def _successor(conn: ConnDep, user_id: uuid.UUID, raw: str) -> User | None:
+    if not raw.strip():
+        return None
+    successor_id = _parse_uuid(raw)
+    successor = None if successor_id is None else await db_get_user_by_id(conn, successor_id)
+    if successor is None or successor.id == user_id:
+        raise ApiError("account_successor_invalid", status_code=400)
+    return successor
+
+
+def _place(item: WorkItem) -> dict[str, str]:
+    return {
+        "kind": item.kind,
+        "space_id": str(item.space_id),
+        "space_name": item.space_name,
+        "branch_id": str(item.branch_id),
+        "branch_label": item.branch_label,
+    }
+
+
+def _departure_payload(
+    target: User, successor: User | None, report: Departure
+) -> dict[str, object]:
+    conflicts = {item.key for item in report.conflicts}
+    return {
+        "user": _person(target),
+        "successor": _person(successor) if successor is not None else None,
+        "successor_required": report.successor_required,
+        "work": [_place(item) | {"conflict": item.key in conflicts} for item in report.work],
+        "reviews": [_place(item) for item in report.reviews],
+        "last_admin_spaces": [
+            {"id": str(space_id), "name": name} for space_id, name in report.last_admin_spaces
+        ],
+        "connections": [{"kind": kind, "label": label} for kind, label in report.connections],
+        "secrets": [{"slug": slug, "label": label} for slug, label in report.secrets],
+        "successor_hidden_spaces": [
+            {"id": str(space_id), "name": name} for space_id, name in report.successor_hidden_spaces
+        ],
+    }
+
+
+@router.get("/{user_id}/departure")
+async def departure_report(
+    conn: ConnDep, user: AdminUser, user_id: uuid.UUID, successor_id: str = ""
+) -> dict[str, object]:
+    """Ce que la personne laisse, montré avant de confirmer la suppression : son travail
+    non publié et les conflits avec le successeur choisi, ses relectures en cours, les
+    espaces dont elle est la dernière administratrice, ses connexions et secrets."""
+    target = await _departing(conn, user, user_id)
+    successor = await _successor(conn, user_id, successor_id)
+    return _departure_payload(target, successor, await db_departure(conn, user_id, successor))
+
+
+_KIND_LABELS = {DRAFT: "brouillon", SHELF: "mise de côté", PUBLICATION: "publication en attente"}
+
+
+def _audit_line(item: WorkItem) -> str:
+    return f"{_KIND_LABELS.get(item.kind, item.kind)} · {item.space_name} / {item.branch_label}"
+
+
+def _outcome_detail(outcome: Outcome) -> dict[str, object]:
+    """Le détail de la ligne d'audit : ce qui a été repris, abandonné ou arrêté. Les
+    publications retirées gardent leur branche personnelle et leur PR, restées sur la
+    forge."""
+    return {
+        "transferred": [_audit_line(item) for item in outcome.transferred],
+        "abandoned": [_audit_line(item) for item in outcome.abandoned],
+        "withdrawn_publications": [
+            f"{w.item.space_name} / {w.item.branch_label} : {w.personal_branch}"
+            + (f" ({w.pr_url})" if w.pr_url else "")
+            for w in outcome.withdrawn
+        ],
+        "reviews_stopped": [f"{item.space_name} / {item.branch_label}" for item in outcome.reviews],
+        "connections_removed": outcome.connections,
+        "personal_vault_entries_removed": outcome.secrets,
+    }
+
+
+async def _space_names(conn: ConnDep, space_ids: list[uuid.UUID]) -> str:
+    names = await conn.fetchval(
+        "SELECT coalesce(string_agg(name, ', ' ORDER BY name), '') FROM git_spaces "
+        "WHERE id = ANY($1::uuid[])",
+        space_ids,
+    )
+    return str(names)
+
+
+@router.post("/{user_id}/deletion")
+async def delete_account(
+    conn: ConnDep, request: Request, user: AdminUser, user_id: uuid.UUID, body: DeletionBody
+) -> dict[str, bool]:
+    target = await _departing(conn, user, user_id)
+    successor = await _successor(conn, user_id, body.successor_id)
+    abandon: set[tuple[str, uuid.UUID]] = {(item.kind, item.branch_id) for item in body.abandon}
+    detail: dict[str, object] = {"successor": successor.email if successor else None}
+    try:
+        async with audited(conn, user, DELETED, "user", user_id, target.email, detail) as entry:
+            outcome = await db_delete_account(conn, user_id, successor, abandon)
+            entry.detail.update(_outcome_detail(outcome))
+    except LastSpaceAdminError as exc:
+        raise ApiError(
+            "account_last_space_admin",
+            status_code=409,
+            spaces=await _space_names(conn, exc.space_ids),
+        ) from None
+    except SuccessorRequiredError:
+        raise ApiError("account_successor_required", status_code=409) from None
+    except SuccessorConflictError as exc:
+        raise ApiError(
+            "account_successor_conflict", status_code=409, count=len(exc.conflicts)
+        ) from None
+    except SecretInUseError:
+        raise ApiError("account_secret_in_use", status_code=409) from None
+    except asyncpg.UniqueViolationError:
+        # Le successeur a écrit sur une branche reprise entre le bilan et la reprise : le
+        # bilan est à refaire.
+        raise ApiError("account_successor_conflict", status_code=409, count=1) from None
+    # Après la validation : plus rien ne doit agir au nom de la personne. Sa session web et
+    # ses jetons tombent avec le compte (relus à chaque requête) ; ses conversations avec un
+    # compagnon, tenues en mémoire, sont fermées ici, et ses vues sur disque effacées.
+    await request.app.state.companion_sessions.close_user(user_id)
+    await request.app.state.draft_views.discard_user(user_id)
+    log.info(
+        "account_deletion",
+        user_id=str(user_id),
+        successor=str(successor.id) if successor else None,
+        transferred=len(outcome.transferred),
+        abandoned=len(outcome.abandoned),
+        author=user.email,
+    )
+    return {"ok": True}

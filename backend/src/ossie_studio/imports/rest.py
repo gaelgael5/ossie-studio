@@ -217,8 +217,12 @@ def _has(headers: list[tuple[str, str]], name: str) -> bool:
 
 
 def full_url(request: RestRequest) -> str:
-    """L'adresse appelée : les paramètres `query` ajoutés à l'URL."""
+    """L'adresse appelée : les paramètres `query` ajoutés à l'URL. La requête doit avoir été
+    liée à l'adresse de base de sa connexion (`api_pages.bind`) : une requête sans adresse
+    ne part pas (ticket 06e4a2f2)."""
     url = request.url
+    if not url:
+        raise RuntimeError("requête d'import non liée à l'adresse de sa connexion")
     if request.query:
         url += ("&" if urlsplit(url).query else "?") + urlencode(list(request.query))
     return url
@@ -499,16 +503,27 @@ def _document(rel: str, raw: bytes) -> dict[str, Any]:
         raise RestError("contract_version_malformed", 422, detail=exc.code) from None
 
 
-def _request_of(model: HttpRequestModel) -> dict[str, Any]:
-    """La requête préremplie : l'URL sans ses paramètres, rangés à part ; le corps JSON
-    lu comme valeur. Une URL de serveur relative (`/api/v1`) reste relative : l'écran
-    demande de la compléter."""
-    url = model.url
+def _operation_url(model: HttpRequestModel) -> str:
+    """L'adresse d'une opération du contrat, sans ses paramètres : celle du serveur du
+    contrat suivie du chemin de l'opération. Une URL de serveur relative (`/api/v1`) reste
+    relative."""
+    url = str(model.url)
     if url.startswith("http:///"):  # `parse_curl` ajoute « http:// » sans schéma
+        url = url[len("http://") :]
+    return urlunsplit(urlsplit(url)._replace(query="", fragment=""))
+
+
+def _request_of(model: HttpRequestModel) -> dict[str, Any]:
+    """La requête préremplie : le **chemin** de l'adresse de l'opération (ticket
+    06e4a2f2 : l'adresse de base vient de la connexion d'API choisie ; l'écran retire le
+    chemin de base de la connexion quand l'adresse du contrat est sous elle, `url` de
+    l'opération), les paramètres rangés à part ; le corps JSON lu comme valeur."""
+    url = model.url
+    if url.startswith("http:///"):
         url = url[len("http://") :]
     parts = urlsplit(url)
     query = parse_qsl(parts.query, keep_blank_values=True)
-    base = urlunsplit(parts._replace(query=""))
+    base = parts.path or ""
     body: Any = None
     if model.body is not None and model.body.text is not None:
         body = model.body.text
@@ -556,6 +571,9 @@ def contract_operations(root: Path, contract: Contract) -> list[dict[str, Any]]:
                 "path": op.path,
                 "summary": op.summary or "",
                 "operation_id": op.operation_id or "",
+                # L'adresse complète que décrit le contrat : l'écran en tire le chemin sous
+                # l'adresse de base de la connexion choisie.
+                "url": _operation_url(parsed.requests[0]),
                 "request": _request_of(parsed.requests[0]),
             }
         )

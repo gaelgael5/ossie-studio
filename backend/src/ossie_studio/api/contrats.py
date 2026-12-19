@@ -1167,7 +1167,7 @@ async def _method_code(
     """La méthode `method` de chaque contrat reconstruit qui l'a, avec ses liens."""
     sources = {o.source for o in origins.values() if o.source}
     manifests = await _source_manifests(conn, crypto, workdir, space_id, branch_id, user, sources)
-    linkers = {s: await source_forge_linker(conn, text) for s, text in manifests.items()}
+    linkers = {s: await source_forge_linker(conn, space_id, text) for s, text in manifests.items()}
     out: dict[str, dict[str, Any]] = {}
     for key, origin in origins.items():
         known = origin if origin.source in manifests else replace(origin, source="")
@@ -1582,7 +1582,7 @@ async def _code_origin_payload(
     manifest = manifests.get(origin.source)
     if manifest is None:
         origin = replace(origin, source="")
-    return origin.payload(await source_forge_linker(conn, manifest))
+    return origin.payload(await source_forge_linker(conn, space_id, manifest))
 
 
 @router.get("/{key}/versions/{name}")

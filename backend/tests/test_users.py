@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.users.service import search_key
 from tests.conftest import bootstrap_admin, create_plain_user, login
+from tests.space_connection_helpers import insert_space
 
 
 @pytest.fixture
@@ -194,12 +195,11 @@ async def _attach_team_to_space(app: FastAPI, team_id: uuid.UUID, profile_id: uu
                 "last_status) VALUES ('GH', 'gh-users', 'github', 'https://github.com', "
                 "'gh-users', 'moi', 'valid') RETURNING id"
             )
-        space_id = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ($1, $2, $3, 'valid') RETURNING id",
-            f"espace-{uuid.uuid4().hex[:8]}",
-            connection_id,
-            f"https://github.com/o/{uuid.uuid4().hex[:8]}",
+        space_id = await insert_space(
+            conn,
+            name=f"espace-{uuid.uuid4().hex[:8]}",
+            like=connection_id,
+            repo_url=f"https://github.com/o/{uuid.uuid4().hex[:8]}",
         )
         await conn.execute(
             "INSERT INTO space_team_profiles (space_id, team_id, profile_id) VALUES ($1, $2, $3)",

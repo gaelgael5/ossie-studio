@@ -9,6 +9,7 @@ import structlog
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.forges.base import ForgeIdentity
 from ossie_studio.models import Connection
+from ossie_studio.secretstore.service import db_get_secret, decrypt_secret
 from ossie_studio.slugs import slugify
 
 log = structlog.get_logger(__name__)
@@ -26,32 +27,51 @@ class ConnectionNotFoundError(Exception):
     pass
 
 
+# Les lectures de ce module ne voient pas les connexions d'espace (ticket bafcd5de) : elles
+# servent les connexions personnelles et de l'application, et tout ce qui les cite par slug
+# (sources, surveillance, explorateur). Une connexion d'espace ne se lit que par
+# `connections/space_connections.py`, dans son espace : hors de lui, elle n'existe pas.
+
+
 async def db_list_connections(conn: asyncpg.Connection) -> list[Connection]:
-    rows = await conn.fetch("SELECT * FROM connections ORDER BY label")
+    rows = await conn.fetch("SELECT * FROM connections WHERE space_id IS NULL ORDER BY label")
     return [Connection.from_row(row) for row in rows]
 
 
 async def db_get_connection(
     conn: asyncpg.Connection, connection_id: uuid.UUID
 ) -> Connection | None:
-    row = await conn.fetchrow("SELECT * FROM connections WHERE id = $1", connection_id)
+    row = await conn.fetchrow(
+        "SELECT * FROM connections WHERE id = $1 AND space_id IS NULL", connection_id
+    )
     return Connection.from_row(row) if row is not None else None
 
 
 async def db_get_connection_by_slug(conn: asyncpg.Connection, slug: str) -> Connection | None:
-    row = await conn.fetchrow("SELECT * FROM connections WHERE slug = $1", slug)
+    row = await conn.fetchrow(
+        "SELECT * FROM connections WHERE slug = $1 AND space_id IS NULL", slug
+    )
     return Connection.from_row(row) if row is not None else None
 
 
 async def db_connection_slug_exists(conn: asyncpg.Connection, slug: str) -> bool:
-    return bool(await conn.fetchval("SELECT 1 FROM connections WHERE slug = $1", slug))
+    return bool(
+        await conn.fetchval("SELECT 1 FROM connections WHERE slug = $1 AND space_id IS NULL", slug)
+    )
 
 
-async def _free_connection_slug(conn: asyncpg.Connection, base: str) -> str:
-    """Rend un slug libre, en suffixant d'un compteur au besoin."""
+async def _free_connection_slug(
+    conn: asyncpg.Connection, base: str, space_id: uuid.UUID | None = None
+) -> str:
+    """Rend un slug libre, en suffixant d'un compteur au besoin : parmi les connexions de
+    l'espace `space_id`, ou parmi celles qui ne sont à aucun espace."""
     slug = base
     counter = 2
-    while await conn.fetchval("SELECT 1 FROM connections WHERE slug = $1", slug):
+    while await conn.fetchval(
+        "SELECT 1 FROM connections WHERE slug = $1 AND space_id IS NOT DISTINCT FROM $2",
+        slug,
+        space_id,
+    ):
         slug = f"{base}-{counter}"
         counter += 1
     return slug
@@ -67,21 +87,27 @@ async def db_create_connection(
     identity: ForgeIdentity,
     slug: str = "",
     owner_id: uuid.UUID | None = None,
+    space_id: uuid.UUID | None = None,
+    connection_id: uuid.UUID | None = None,
 ) -> Connection:
     """Enregistre la connexion, qui désigne un secret existant par son slug (de
     la catégorie de la forge). La valeur du jeton n'est jamais touchée ici : elle
     vit dans la table des secrets. Doublon (forge, url, identité) → rien n'est
-    écrit. La clé étrangère garantit que le secret existe."""
+    écrit. La clé étrangère garantit que le secret existe. `space_id` : connexion
+    d'espace (`connections/space_connections.py`), sans propriétaire. `connection_id` :
+    l'identifiant déjà promis à l'espace qui la cite comme connexion de dépôt (ticket
+    fd8c350e) ; tiré par la base sinon."""
     # Slug saisi : pris tel quel (déjà validé et vérifié libre par l'appelant ;
     # une course est rattrapée par l'index unique). Absent : déduit du libellé
     # et rendu libre par suffixe — compatibilité des appels sans slug.
     if not slug:
-        slug = await _free_connection_slug(conn, slugify(label, fallback="connexion"))
+        slug = await _free_connection_slug(conn, slugify(label, fallback="connexion"), space_id)
     try:
         row = await conn.fetchrow(
-            "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, "
-            "last_status, last_checked_at, owner_id) "
-            "VALUES ($1, $2, $3, $4, $5, $6, 'valid', $7, $8) RETURNING *",
+            "INSERT INTO connections (id, label, slug, forge, url, secret_slug, identity, "
+            "last_status, last_checked_at, owner_id, space_id) "
+            "VALUES (COALESCE($10, gen_random_uuid()), $1, $2, $3, $4, $5, $6, 'valid', $7, "
+            "$8, $9) RETURNING *",
             label,
             slug,
             forge,
@@ -90,9 +116,11 @@ async def db_create_connection(
             identity.username,
             datetime.now(UTC),
             owner_id,
+            space_id,
+            connection_id,
         )
     except asyncpg.UniqueViolationError as exc:
-        if exc.constraint_name == "uq_connection_slug":
+        if exc.constraint_name in ("uq_connection_slug", "uq_space_connection_slug"):
             raise ConnectionSlugTakenError from exc
         raise ConnectionDuplicateError from exc
     log.info("connection_created", forge=forge, identity=identity.username)
@@ -166,9 +194,9 @@ async def db_delete_connection(conn: asyncpg.Connection, connection_id: uuid.UUI
 async def resolve_connection_token(
     conn: asyncpg.Connection, crypto: CryptoService, connection: Connection
 ) -> SecretValue:
-    row = await conn.fetchrow(
-        "SELECT value_encrypted FROM secrets WHERE slug = $1", connection.secret_slug
-    )
-    if row is None:
+    """Le jeton de la connexion, pour l'envoyer à sa forge. Toutes les voies vers la forge
+    passent ici (listes, sonde et copies des espaces, sources, passes de validation)."""
+    secret = await db_get_secret(conn, connection.secret_slug)
+    if secret is None:
         raise ConnectionNotFoundError
-    return crypto.decrypt(row["value_encrypted"])
+    return decrypt_secret(crypto, secret)

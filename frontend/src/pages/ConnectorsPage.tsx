@@ -4,12 +4,21 @@ import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { OidcConnectorItem, ProfileItem } from '../apiClient'
 import { errorMessages } from '../errors'
-import { useGlobalCan } from '../hooks'
+import { useGlobalCan, useSession } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { CopyButton } from '../components/CopyButton'
+
+// Qui règle quoi (le serveur reste juge, `api/oidc.py`). Un connecteur décide qui peut se
+// connecter et où part le secret du client : le déclarer, ses domaines, sa phrase de connexion
+// et ses revendications des rôles et de l'équipe sont réservés à l'administrateur. `oidc:write`
+// garde les correspondances de rôle (dans ses propres droits), leur ordre, et le retrait d'un
+// connecteur. En lecture seule, les valeurs restent visibles, sans champ ni bouton qui écrive.
+function useIsAdmin(): boolean {
+  return useSession().data?.is_admin === true
+}
 
 function ConnectorMappings({
   connector,
@@ -25,9 +34,8 @@ function ConnectorMappings({
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
-  // Toutes les routes d'écriture des connecteurs exigent `oidc:write` ; en lecture seule les
-  // valeurs restent visibles, sans champ à modifier ni bouton qui écrive.
   const canWrite = useGlobalCan()('oidc:write')
+  const isAdmin = useIsAdmin()
   const [claim, setClaim] = useState(connector.roles_claim)
   const [roleValue, setRoleValue] = useState('')
   const [profileId, setProfileId] = useState('')
@@ -83,15 +91,16 @@ function ConnectorMappings({
               id={`claim-${connector.id}`}
               className="input"
               value={claim}
-              readOnly={!canWrite}
+              readOnly={!isAdmin}
               onChange={(e) => setClaim(e.target.value)}
             />
-            {canWrite ? (
+            {isAdmin ? (
               <button type="submit" className="btn" disabled={saveClaim.isPending}>
                 {t('save')}
               </button>
             ) : null}
           </div>
+          {canWrite && !isAdmin ? <span className="field-hint">{t('connectorAdminOnlyField')}</span> : null}
         </div>
       </form>
 
@@ -210,9 +219,8 @@ function ConnectorLoginRouting({
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
-  // Toutes les routes d'écriture des connecteurs exigent `oidc:write` ; en lecture seule les
-  // valeurs restent visibles, sans champ à modifier ni bouton qui écrive.
   const canWrite = useGlobalCan()('oidc:write')
+  const isAdmin = useIsAdmin()
   const [domains, setDomains] = useState(showDomains(connector.email_domains))
   const [prompt, setPrompt] = useState(connector.login_prompt)
   const [saved, setSaved] = useState(false)
@@ -233,6 +241,7 @@ function ConnectorLoginRouting({
     <section className="panel stack">
       <h3 className="panel-title">{`${t('loginRoutingTitle')} — ${connector.label}`}</h3>
       <p className="muted measure">{t('loginRoutingHint')}</p>
+      <p className="muted measure">{t('loginRoutingAdminBridgeHint')}</p>
       <form
         className="stack measure"
         onSubmit={(e) => {
@@ -249,7 +258,7 @@ function ConnectorLoginRouting({
             className="input"
             placeholder="@example.com"
             value={domains}
-            readOnly={!canWrite}
+            readOnly={!isAdmin}
             onChange={(e) => setDomains(e.target.value)}
           />
           <span className="field-hint">{t('emailDomainsHint')}</span>
@@ -264,15 +273,17 @@ function ConnectorLoginRouting({
             placeholder={t('loginWith', { label: connector.label })}
             maxLength={120}
             value={prompt}
-            readOnly={!canWrite}
+            readOnly={!isAdmin}
             onChange={(e) => setPrompt(e.target.value)}
           />
         </div>
         <div className="row">
-          {canWrite ? (
+          {isAdmin ? (
             <button type="submit" className="btn" disabled={save.isPending}>
               {t('save')}
             </button>
+          ) : canWrite ? (
+            <span className="field-hint">{t('connectorAdminOnlyField')}</span>
           ) : null}
           {saved ? <span className="text-ok small">{t('loginRoutingSaved')}</span> : null}
         </div>
@@ -291,9 +302,8 @@ function ConnectorTeam({
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
-  // Toutes les routes d'écriture des connecteurs exigent `oidc:write` ; en lecture seule les
-  // valeurs restent visibles, sans champ à modifier ni bouton qui écrive.
   const canWrite = useGlobalCan()('oidc:write')
+  const isAdmin = useIsAdmin()
   const [claim, setClaim] = useState(connector.team_claim)
 
   const saveClaim = useMutation({
@@ -327,15 +337,16 @@ function ConnectorTeam({
               id={`team-claim-${connector.id}`}
               className="input"
               value={claim}
-              readOnly={!canWrite}
+              readOnly={!isAdmin}
               onChange={(e) => setClaim(e.target.value)}
             />
-            {canWrite ? (
+            {isAdmin ? (
               <button type="submit" className="btn" disabled={saveClaim.isPending}>
                 {t('save')}
               </button>
             ) : null}
           </div>
+          {canWrite && !isAdmin ? <span className="field-hint">{t('connectorAdminOnlyField')}</span> : null}
         </div>
       </form>
       <p className="row">
@@ -355,9 +366,8 @@ function ConnectorTeam({
 export function ConnectorsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  // Toutes les routes d'écriture des connecteurs exigent `oidc:write` ; en lecture seule les
-  // valeurs restent visibles, sans champ à modifier ni bouton qui écrive.
   const canWrite = useGlobalCan()('oidc:write')
+  const isAdmin = useIsAdmin()
   const [messages, setMessages] = useState<string[]>([])
   const [creating, setCreating] = useState(false)
   const openCreate = () => {
@@ -470,7 +480,7 @@ export function ConnectorsPage() {
         title={t('connectorsTitle')}
         subtitle={t('connectorsIntro')}
         actions={
-          canWrite ? (
+          isAdmin ? (
             <CreateButton open={creating} onOpen={openCreate}>
               {t('newConnectorButton')}
             </CreateButton>
@@ -478,7 +488,8 @@ export function ConnectorsPage() {
         }
       />
       <ErrorList messages={messages} />
-      {creating && canWrite ? (
+      {canWrite && !isAdmin ? <p className="muted measure">{t('connectorsAdminOnlyHint')}</p> : null}
+      {creating && isAdmin ? (
         <div className="page-section">
           <CreatePanel title={t('addConnector')} onCancel={closeCreate}>
             <form

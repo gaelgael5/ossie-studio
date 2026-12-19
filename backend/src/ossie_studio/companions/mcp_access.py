@@ -1,10 +1,11 @@
 """L'accès d'une personne à un MCP supplémentaire (ticket e1c4c9ae).
 
 L'accès est un **secret que la personne peut utiliser** : le sien (un jeton qu'elle a
-saisi, ou la connexion OAuth que le serveur a obtenue pour elle), ou un jeton partagé
-par l'administrateur. Il est relu et revérifié **à chaque utilisation**, pour la
-personne qui agit (`secretstore/access.py`) : secret supprimé ou partage retiré, l'accès
-est « absent » dès l'utilisation suivante.
+saisi, ou la connexion OAuth que le serveur a obtenue pour elle) ou, pour
+l'administrateur de l'instance, un jeton de l'application. Il est relu et revérifié **à
+chaque utilisation**, pour la personne qui agit (`secretstore/access.py`) : secret
+supprimé, ou droit d'administrateur perdu, l'accès est « absent » dès l'utilisation
+suivante.
 
 Garde-fous :
 
@@ -46,7 +47,7 @@ log = structlog.get_logger(__name__)
 # État de l'accès, tel que la page le montre.
 OPEN = "open"  # serveur ouvert : aucun accès à brancher
 NONE = "none"  # aucun accès branché
-MISSING = "missing"  # le secret branché n'est plus utilisable (supprimé, partage retiré)
+MISSING = "missing"  # le secret branché n'est plus utilisable (supprimé, plus permis)
 UNCHECKED = "unchecked"  # branché, pas encore vérifié
 OK = "ok"
 REFUSED = "refused"
@@ -161,8 +162,8 @@ async def resolve_access(
         return Access(OPEN if server.open_access else NONE)
     secret = await db_usable_secret(conn, actor, secret_slug)
     if secret is None or secret.category not in ACCESS_CATEGORIES:
-        # Inconnu, d'un autre, partage retiré, ou d'une catégorie qui ne part pas vers
-        # un MCP : la même réponse, qui ne dit rien du secret.
+        # Inconnu, d'un autre, ou d'une catégorie qui ne part pas vers un MCP : la même
+        # réponse, qui ne dit rien du secret.
         return Access(MISSING)
     try:
         token = crypto.decrypt(secret.value_encrypted)

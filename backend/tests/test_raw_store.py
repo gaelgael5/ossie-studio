@@ -30,6 +30,7 @@ from ossie_studio.sources.raw_store import (
     db_store_collection,
     diff_raw,
 )
+from tests.space_connection_helpers import insert_space
 
 
 async def _space(conn: asyncpg.Connection) -> uuid.UUID:
@@ -44,12 +45,7 @@ async def _space(conn: asyncpg.Connection) -> uuid.UUID:
         "VALUES ($1, $1, 'github', 'https://g', $1, 'i', 'valid') RETURNING id",
         slug,
     )
-    space_id: uuid.UUID = await conn.fetchval(
-        "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-        "VALUES ($1, $2, 'file:///x', 'valid') RETURNING id",
-        slug,
-        connection_id,
-    )
+    space_id = await insert_space(conn, name=slug, like=connection_id, repo_url="file:///x")
     return space_id
 
 
