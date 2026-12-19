@@ -2717,6 +2717,32 @@ export const en = {
     next: 'Next',
     usersTotal: '{{count}} user(s)',
     noUsers: 'No user.',
+    userDelete: 'Delete',
+    userDeleteAria: 'Delete the account of {{name}}',
+    accountDeleteTitle: 'Delete the account of {{name}}',
+    accountDeleteIntro: 'The account is deleted, not disabled. Its session, its tokens and its companion conversations stop. What the person did stays in the audit log.',
+    accountDeleteLoading: 'Reading what the person leaves…',
+    accountDeleteLastAdmin: 'Last administrator of these spaces: name another one before deleting the account.',
+    accountDeleteWork: 'Unpublished work, taken over by the successor',
+    accountDeleteNoWork: 'No unpublished work: no successor is needed.',
+    accountDeleteKind_draft: 'Draft',
+    accountDeleteKind_shelf: 'Set-aside changes',
+    accountDeleteKind_publication: 'Pending publication',
+    accountDeletePlace: '{{kind}} · {{space}} / {{branch}}',
+    accountDeleteSuccessor: 'Successor',
+    accountDeleteSuccessorSearch: 'Search for a successor',
+    accountDeleteSuccessorNone: '— Choose —',
+    accountDeleteSuccessorHint: 'They take over the person’s drafts, set-aside changes and pending publications.',
+    accountDeleteConflict: 'Abandon: the successor already has one on this branch',
+    accountDeleteConflictHint: 'Nothing is abandoned without your choice. An abandoned publication leaves the queue; its personal branch and its PR stay on the forge, and the log keeps their address.',
+    accountDeleteHidden: 'The successor cannot see these spaces yet; they will see the work taken over once given access: {{spaces}}.',
+    accountDeleteReviews: 'Reviews in progress stopped ({{count}}): the publication goes back to the queue.',
+    accountDeleteConnections: 'Personal connections deleted',
+    accountDeleteConnectionKind_forge: 'Forge',
+    accountDeleteConnectionKind_database: 'Database',
+    accountDeleteSecrets: 'Personal secrets deleted',
+    accountDeleteConfirm: 'Delete the account',
+    accountDeleteBusy: 'Deleting…',
     viewUsers: 'View users',
 
     profilesTitle: 'Profiles',
@@ -9941,6 +9967,18 @@ export const en = {
         'Not possible: this would remove the Administrator profile from the last active administrator.',
       space_last_admin:
         'Not possible: this is the last administrator of the space. Name another one first.',
+      account_delete_self:
+        'You cannot delete your own account.',
+      account_successor_invalid:
+        'Invalid successor: choose someone other than the person leaving.',
+      account_successor_required:
+        'This person leaves unpublished work: choose a successor to take it over.',
+      account_successor_conflict:
+        'The successor already has work of the same kind on {{count}} branch(es): abandon the leaving person’s work, or choose another successor. Reload the summary if it changed.',
+      account_secret_in_use:
+        'A personal secret of this person is still used by an application setting: replace it first.',
+      account_last_space_admin:
+        'This person is the last administrator of: {{spaces}}. Name another one first.',
       profile_in_signup_config: 'This profile is applied by {{count}} sign-up configuration(s): change them first (Settings > Sign-ups).',
       profile_in_mapping:
         'Profile targeted by {{count}} OIDC mapping(s): remove them first.',

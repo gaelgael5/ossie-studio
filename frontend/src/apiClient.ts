@@ -255,6 +255,42 @@ export interface SpacePersonalRight {
   right: string
 }
 
+/** Un travail de la personne sur une branche (ticket 5f912462) ; `review` : une relecture
+ * en cours, arrêtée à la suppression du compte. */
+export interface DepartureItem {
+  kind: 'draft' | 'shelf' | 'publication' | 'review'
+  space_id: string
+  space_name: string
+  branch_id: string
+  branch_label: string
+  /** Le successeur a déjà un travail du même genre sur la branche. */
+  conflict?: boolean
+}
+
+export interface DeparturePerson {
+  id: string
+  email: string
+  display_name: string
+}
+
+/** Ce que laisse une personne dont on supprime le compte, montré avant de confirmer. */
+export interface UserDeparture {
+  user: DeparturePerson
+  successor: DeparturePerson | null
+  successor_required: boolean
+  work: DepartureItem[]
+  reviews: DepartureItem[]
+  last_admin_spaces: { id: string; name: string }[]
+  connections: { kind: 'forge' | 'database'; label: string }[]
+  secrets: { slug: string; label: string }[]
+  successor_hidden_spaces: { id: string; name: string }[]
+}
+
+export interface AccountDeletion {
+  successor_id: string
+  abandon: { kind: DepartureItem['kind']; branch_id: string }[]
+}
+
 export interface PersonalCredential {
   id: string
   connection_id: string
@@ -10016,6 +10052,12 @@ export const api = {
     }),
   removeUserPin: (userId: string) =>
     apiFetch(`/api/users/${userId}/pin`, { method: 'DELETE' }),
+  userDeparture: (userId: string, successorId: string) =>
+    apiFetch<UserDeparture>(
+      `/api/users/${userId}/departure?${new URLSearchParams({ successor_id: successorId }).toString()}`,
+    ),
+  deleteUserAccount: (userId: string, body: AccountDeletion) =>
+    apiFetch<{ ok: boolean }>(`/api/users/${userId}/deletion`, { method: 'POST', body: JSON.stringify(body) }),
   createConnector: (body: {
     label: string
     slug: string

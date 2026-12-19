@@ -187,6 +187,16 @@ class DraftViewManager:
         shutil.rmtree(view, ignore_errors=True)
         self._stamp_file(view).unlink(missing_ok=True)
 
+    async def discard_user(self, user_id: uuid.UUID) -> int:
+        """Supprime toutes les vues d'une personne (compte supprimé, ticket 5f912462) : sans
+        attendre leur purge, elles portaient son brouillon. Rend leur nombre."""
+        removed = 0
+        for view in self._workdir.root.glob(f"*/*{VIEWS_SUFFIX}/{user_id}"):
+            async with self._lock(str(view)):
+                await self._remove(view)
+            removed += 1
+        return removed
+
     async def purge_idle(self, max_idle_seconds: int = DEFAULT_MAX_IDLE_SECONDS) -> int:
         """Supprime les vues inutilisées depuis `max_idle_seconds` ; rend leur nombre."""
         root = self._workdir.root

@@ -2723,6 +2723,32 @@ export const fr = {
     next: 'Suivant',
     usersTotal: '{{count}} utilisateur(s)',
     noUsers: 'Aucun utilisateur.',
+    userDelete: 'Supprimer',
+    userDeleteAria: 'Supprimer le compte de {{name}}',
+    accountDeleteTitle: 'Supprimer le compte de {{name}}',
+    accountDeleteIntro: 'Le compte est supprimé, pas désactivé. Sa session, ses jetons et ses conversations avec un compagnon s’arrêtent. Ce que la personne a fait reste au journal d’audit.',
+    accountDeleteLoading: 'Lecture de ce que la personne laisse…',
+    accountDeleteLastAdmin: 'Dernier administrateur de ces espaces : nommez-en un autre avant de supprimer le compte.',
+    accountDeleteWork: 'Travail non publié, repris par le successeur',
+    accountDeleteNoWork: 'Aucun travail non publié : un successeur n’est pas nécessaire.',
+    accountDeleteKind_draft: 'Brouillon',
+    accountDeleteKind_shelf: 'Mise de côté',
+    accountDeleteKind_publication: 'Publication en attente',
+    accountDeletePlace: '{{kind}} · {{space}} / {{branch}}',
+    accountDeleteSuccessor: 'Successeur',
+    accountDeleteSuccessorSearch: 'Chercher un successeur',
+    accountDeleteSuccessorNone: '— Choisir —',
+    accountDeleteSuccessorHint: 'Il reprend les brouillons, mises de côté et publications en attente de la personne.',
+    accountDeleteConflict: 'Abandonner : le successeur en a déjà un sur cette branche',
+    accountDeleteConflictHint: 'Rien n’est abandonné sans votre choix. Une publication abandonnée sort de la file ; sa branche personnelle et sa PR restent sur la forge, et le journal garde leur adresse.',
+    accountDeleteHidden: 'Le successeur ne voit pas encore ces espaces ; il verra le travail repris quand on lui en donnera l’accès : {{spaces}}.',
+    accountDeleteReviews: 'Relectures en cours arrêtées ({{count}}) : la publication revient dans la file.',
+    accountDeleteConnections: 'Connexions personnelles supprimées',
+    accountDeleteConnectionKind_forge: 'Forge',
+    accountDeleteConnectionKind_database: 'Base',
+    accountDeleteSecrets: 'Secrets personnels supprimés',
+    accountDeleteConfirm: 'Supprimer le compte',
+    accountDeleteBusy: 'Suppression…',
     viewUsers: 'Voir les utilisateurs',
 
     profilesTitle: 'Profils',
@@ -9967,6 +9993,18 @@ export const fr = {
         'Impossible : ce serait retirer le profil Administrateur au dernier administrateur actif.',
       space_last_admin:
         'Impossible : c’est le dernier administrateur de l’espace. Nommez-en un autre d’abord.',
+      account_delete_self:
+        'Vous ne pouvez pas supprimer votre propre compte.',
+      account_successor_invalid:
+        'Successeur invalide : choisissez une autre personne que celle qui part.',
+      account_successor_required:
+        'Cette personne laisse du travail non publié : choisissez un successeur pour le reprendre.',
+      account_successor_conflict:
+        'Le successeur a déjà un travail du même genre sur {{count}} branche(s) : abandonnez celui de la personne qui part, ou choisissez un autre successeur. Rechargez le bilan s’il a changé.',
+      account_secret_in_use:
+        'Un secret personnel de cette personne est encore utilisé par un réglage de l’application : remplacez-le d’abord.',
+      account_last_space_admin:
+        'Cette personne est le dernier administrateur de : {{spaces}}. Nommez-en un autre d’abord.',
       profile_in_signup_config: 'Ce profil est appliqué par {{count}} configuration(s) d’inscription : changez-les d’abord (Réglages > Inscriptions).',
       profile_in_mapping:
         'Profil visé par {{count}} correspondance(s) OIDC : retirez-les d’abord.',

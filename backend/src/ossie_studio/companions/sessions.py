@@ -362,6 +362,13 @@ class CompanionSessions:
             live = self._live.pop((user_id, cid))
             await self._close(live, user_id, cid, reason="withdrawn")
 
+    async def close_user(self, user_id: uuid.UUID) -> None:
+        """Ferme toutes les sessions d'une personne dont le compte est supprimé (ticket
+        5f912462) : un tour en cours ne doit plus rien écrire en son nom."""
+        for uid, companion_id in [k for k in self._live if k[0] == user_id]:
+            live = self._live.pop((uid, companion_id))
+            await self._close(live, uid, companion_id, reason="account_deleted")
+
     async def close_idle(self) -> None:
         await self._retry_revocations()
         limit = time.monotonic() - IDLE_SECONDS
