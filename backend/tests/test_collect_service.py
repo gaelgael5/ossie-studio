@@ -26,6 +26,8 @@ from ossie_studio.parsers.conventions import load_schema
 from ossie_studio.parsers.csharp import CSharpParser
 from ossie_studio.parsers.demo import DemoJsonSchemaParser, _key_from_path
 from ossie_studio.sources.collect import (
+    FILE_TOO_LARGE,
+    MAX_ANALYSED_FILE_BYTES,
     PLUGIN_CRASHED,
     RAW_REMOVED,
     SOURCE_CHANGED,
@@ -245,6 +247,70 @@ async def test_markdown_copie_les_documents_et_exclut_node_modules(
     assert (raw / "docs-index.yaml").is_file()
     # node_modules est exclu du scan par défaut.
     assert not (raw / "docs" / "node_modules").exists()
+
+
+# --- Borne d'un fichier analysé (ticket e4b892f0, H6) -----------------------------------
+
+_BIG = "x" * (MAX_ANALYSED_FILE_BYTES + 1)
+
+
+async def test_un_fichier_de_plus_de_5_mo_est_en_erreur_nommee_et_la_collecte_continue(
+    setup: tuple[SourceCollector, GitSpace, Path, Path],
+) -> None:
+    """Décision de Gael (19/12/2026) : au-delà de 5 Mo, un fichier n'est remis à aucun
+    parseur ni à aucune étape ; il est en erreur nommée, les autres sont collectés. Un
+    fichier que rien ne lit reste ignoré ; Markdown garde son propre réglage."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    gros = json.dumps({"title": "Gros", "type": "object", "description": _BIG})
+    src, _ = _make_bare_with(
+        tmp_path,
+        "src",
+        {
+            "a.schema.json": _schema("A"),
+            "gros.schema.json": gros,
+            "Acme/Acme.csproj": f"<Project><!-- {_BIG} --></Project>",
+            "assets/photo.png": _BIG,
+            "LISEZMOI.md": f"# Titre\n\n{_BIG}",
+        },
+    )
+    report = await _collect(collector, space, src)
+    errors = {e.source: e for e in report.errors}
+    assert errors["gros.schema.json"].cause == FILE_TOO_LARGE
+    assert errors["gros.schema.json"].detail == "5121 KB > 5120 KB"
+    assert errors["Acme/Acme.csproj"].cause == FILE_TOO_LARGE
+    assert errors["LISEZMOI.md"].cause == "too_large"  # le réglage du parseur Markdown
+    assert "assets/photo.png" not in errors
+    statuts = {f.path: (f.statut, f.message) for f in report.files}
+    assert statuts["gros.schema.json"] == ("erreur", f"{FILE_TOO_LARGE}\n5121 KB > 5120 KB")
+    assert statuts["assets/photo.png"][0] == STATUT_IGNORE
+    raw = _raw(tmp_path, space)
+    assert (raw / "a.schema.yaml").is_file()
+    assert not (raw / "gros.schema.yaml").exists()
+
+
+async def test_rechercher_les_contrats_ne_lit_pas_un_fichier_de_plus_de_5_mo(
+    setup: tuple[SourceCollector, GitSpace, Path, Path],
+) -> None:
+    """« Rechercher les contrats » montre ce que la collecte prendrait : un contrat
+    au-delà de la borne n'est pas analysé."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    small = "type Query { livre: String }\n"
+    src, _ = _make_bare_with(
+        tmp_path,
+        "src",
+        {"api/petit.graphql": small, "api/gros.graphql": f"# {_BIG}\n{small}"},
+    )
+    found = await collector.find_contracts(
+        space=space,
+        source_slug="api",
+        source_clone_url=src,
+        source_branch="main",
+        source_username="x",
+        source_token=None,
+    )
+    assert [c.path for c in found] == ["api/petit.graphql"]
 
 
 async def test_collecte_idempotente(
@@ -1456,7 +1522,13 @@ async def test_fichier_graphql_mal_forme_n_empeche_pas_la_collecte_du_csharp(
             "__schema": {
                 "queryType": {"name": "Query"},
                 "types": [
-                    {"kind": "OBJECT", "name": "Query", "fields": [{"name": "user", "args": [], "type": {"kind": "OBJECT", "name": "User"}}]},  # noqa: E501
+                    {
+                        "kind": "OBJECT",
+                        "name": "Query",
+                        "fields": [
+                            {"name": "user", "args": [], "type": {"kind": "OBJECT", "name": "User"}}
+                        ],
+                    },  # noqa: E501
                     {"kind": "OBJECT", "name": "User", "fields": ["id", "name"]},
                     {"kind": "SCALAR", "name": "ID"},
                 ],

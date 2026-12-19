@@ -9010,6 +9010,7 @@ export const fr = {
     collectCauseUnknown: 'Erreur « {{cause}} ».',
     collectCause: {
       too_large: 'Document trop volumineux : il n’a pas été copié.',
+      file_too_large: 'Fichier trop volumineux (plus de 5 Mo) : il n’a pas été analysé.',
       unreadable: 'Fichier illisible (encodage ou contenu invalide).',
       syntax: 'Le parseur n’a pas pu lire ce fichier (syntaxe invalide).',
       parser_crashed: 'Le parseur a rencontré une erreur inattendue en lisant ce fichier.',
@@ -9076,6 +9077,7 @@ export const fr = {
     },
     collectCauseHelp: {
       too_large: 'Augmentez « Taille maximale d’un document » dans les paramètres du parseur Markdown, ou excluez ce fichier.',
+      file_too_large: 'Pour protéger le serveur, un fichier de plus de 5 Mo n’est lu par aucun parseur ; s’il avait des objets, ils sont retirés. Excluez-le de la source, ou découpez-le.',
       unreadable: 'Le fichier doit être du texte UTF-8. Ré-enregistrez-le en UTF-8, ou excluez-le de la source.',
       syntax: 'Corrigez la syntaxe à l’endroit indiqué, ou excluez ce fichier de la source.',
       parser_crashed: 'Défaut du parseur (l’erreur est indiquée ci-dessus) : signalez-le avec le nom du fichier. Les autres fichiers sont lus ; l’objet de celui-ci garde son dernier schéma.',

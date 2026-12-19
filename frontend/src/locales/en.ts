@@ -8988,6 +8988,7 @@ export const en = {
     collectCauseUnknown: 'Error “{{cause}}”.',
     collectCause: {
       too_large: 'Document too large: it was not copied.',
+      file_too_large: 'File too large (over 5 MB): it was not analysed.',
       unreadable: 'Unreadable file (invalid encoding or content).',
       syntax: 'The parser could not read this file (invalid syntax).',
       parser_crashed: 'The parser hit an unexpected error while reading this file.',
@@ -9054,6 +9055,7 @@ export const en = {
     },
     collectCauseHelp: {
       too_large: 'Raise “Maximum document size” in the Markdown parser settings, or exclude this file.',
+      file_too_large: 'To protect the server, a file over 5 MB is read by no parser; any objects it had are removed. Exclude it from the source, or split it.',
       unreadable: 'The file must be UTF-8 text. Save it as UTF-8, or exclude it from the source.',
       syntax: 'Fix the syntax at the indicated place, or exclude this file from the source.',
       parser_crashed: 'Parser defect (the error is shown above): report it with the file name. The other files are read; this file’s object keeps its last schema.',
