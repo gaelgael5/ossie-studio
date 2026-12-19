@@ -2252,6 +2252,11 @@ export const en = {
     contratFilesMetadataTargetNone: '— Choose an object —',
     contratFilesMetadataTargetEmpty: 'No object to choose',
     contratFilesMetadataMissing: 'not found',
+    // Target page: the contract columns that reference it (ticket 682eb892).
+    contratReferencingColumns: 'Contract columns',
+    contratReferencingColumnWhere: 'version {{version}} · file {{file}} · column {{column}}',
+    contratReferencingColumnsCount_one: 'Contract column:',
+    contratReferencingColumnsCount_other: 'Contract columns:',
     contratFilesColumnNumber: 'No.',
     contratFilesColumnName: 'Name',
     contratFilesColumnType: 'Type',

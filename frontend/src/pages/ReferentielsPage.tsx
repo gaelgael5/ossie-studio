@@ -41,6 +41,7 @@ import {
 import { IconButton, IconLink } from '../components/IconButton'
 import { WikiHelp } from '../components/WikiHelp'
 import { useSpaceCapabilities } from '../spaceCapabilities'
+import { ReferencingColumnsSection } from '../contrats/ReferencingColumns'
 
 // Référentiels (epic dc0bba30, ticket 829a86a7). Gael : « La partie modélisation
 // doit pouvoir gérer un objet JSON avec plusieurs propriétés » ; l'éditeur du modèle
@@ -414,6 +415,10 @@ function ReferentielView({
           />
         </DisplayIcons>
       ) : null}
+      {/* Sous les valeurs, les colonnes de contrats qui référencent le référentiel entier
+          (ticket 682eb892) ; absente sans colonne. Pas dans le paramétrage : on y règle le
+          référentiel, on ne le consulte pas. */}
+      {data && !settings ? <ReferencingColumnsSection spaceId={spaceId} branchId={branchId} kind="referentiel" targetRef={name} /> : null}
       {data && settings && opened.has('model') ? (
         <div hidden={tab !== 'model'}>
           <ModelTab

@@ -47,6 +47,7 @@ import type { CultureControls } from './ModelCultures'
 import type { LegendControls } from './ModelLegend'
 import type { NoteColorControls } from './NoteColor'
 import { ManagedCulturesProvider, managedOrNull, useManagedCultures } from '../definitions/managedCultures'
+import { ReferencingColumnsSection } from '../contrats/ReferencingColumns'
 
 // Page d'un modèle de la cartographie (on y arrive par « Ouvrir », ticket 5a05c7bb) :
 // le diagramme occupe la page (ticket f5421cc7). Ossie lit le modèle et le passe
@@ -775,6 +776,10 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 cultures={cultureControls}
                 legend={legendControls}
                 noteColors={noteColorControls}
+                // La page d'un modèle n'est que son dessin : les colonnes de contrats qui le
+                // référencent (ticket 682eb892) vont sous son résumé, dans la grille de droite,
+                // là où le modèle se décrit quand rien n'est sélectionné.
+                modelExtra={<ReferencingColumnsSection spaceId={spaceId} branchId={branchId} kind="modele" targetRef={slug} />}
               />
             </aside>
           }

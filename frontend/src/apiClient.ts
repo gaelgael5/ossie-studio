@@ -5547,6 +5547,17 @@ export interface ContratReferenceChoice {
   type?: string
 }
 
+/** Une colonne de contrat qui référence une cible (ticket 682eb892) : la page de la cible la
+ * liste. `target` : la désignation visée (utile pour les datasets d'un domaine, demandés d'un coup). */
+export interface ContratReferencingColumn {
+  contract: string
+  contract_name: string
+  version: string
+  file: string
+  column: string
+  target: string
+}
+
 /** Ce qu'une référence peut viser, limité à ce que la personne peut lire. */
 export interface ContratReferenceChoices {
   kinds: string[]
@@ -8976,6 +8987,16 @@ export const api = {
   /** Ce qu'une référence posée sur une colonne peut viser (ticket f48544d8). */
   getContratReferenceChoices: (spaceId: string, branchId: string) =>
     apiFetch<ContratReferenceChoices>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/-/cibles-de-reference`),
+  /** Les colonnes de contrats qui référencent une cible (ticket 682eb892) : `ref` sa désignation, ou
+   *  `domain` pour tous les datasets d'un domaine. */
+  getContratReferencingColumns: (spaceId: string, branchId: string, kind: string, target: { ref?: string; domain?: string }) =>
+    apiFetch<{ columns: ContratReferencingColumn[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/-/colonnes-referencantes?${new URLSearchParams({
+        cible: kind,
+        ...(target.ref ? { ref: target.ref } : {}),
+        ...(target.domain ? { domaine: target.domain } : {}),
+      }).toString()}`,
+    ),
   /** Ajoute plusieurs colonnes à la fin du fichier, en une écriture : toutes ou aucune (coller depuis un tableur). */
   addContratFilesColumns: (
     spaceId: string,

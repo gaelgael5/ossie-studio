@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { UPDATE, cartoKind, useKindRights } from '../kindRights'
@@ -136,6 +137,7 @@ export function ModelInspector({
   cultures,
   legend,
   noteColors,
+  modelExtra,
 }: {
   spaceId: string
   branchId: string
@@ -163,6 +165,9 @@ export function ModelInspector({
   legend?: LegendControls
   /** La couleur de fond des notes (ticket b7963f48) ; absente : pas de ligne à montrer. */
   noteColors?: NoteColorControls
+  /** Sous le résumé du modèle (rien de sélectionné) : ce qui le référence, comme les colonnes
+   *  de contrats (ticket 682eb892). */
+  modelExtra?: ReactNode
 }) {
   const { t } = useTranslation()
   const can = useKindRights(spaceId)
@@ -192,7 +197,13 @@ export function ModelInspector({
     return <NoteColorInspector key={selection.viewElementId} noteId={selection.viewElementId} controls={noteColors} />
   }
   const object = selection?.cle && (selection.kind === 'node' || selection.kind === 'connection')
-  if (!object) return <ModelSummary model={model} cultures={cultures} />
+  if (!object)
+    return (
+      <>
+        <ModelSummary model={model} cultures={cultures} />
+        {modelExtra}
+      </>
+    )
   // Les libellés par culture sont ceux du modèle, pas de l'objet : ils suivent le droit de
   // modifier le modèle, même sur un objet verrouillé ou une relation pas encore écrite.
   const labels = cultures && selection.cle ? <ObjectCultureLabels key={selection.cle} objectKey={selection.cle} controls={cultures} /> : null

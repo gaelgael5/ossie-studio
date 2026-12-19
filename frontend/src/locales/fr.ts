@@ -2259,6 +2259,11 @@ export const fr = {
     contratFilesMetadataTargetNone: '— Choisir un objet —',
     contratFilesMetadataTargetEmpty: 'Aucun objet à choisir',
     contratFilesMetadataMissing: 'introuvable',
+    // Page d'une cible : les colonnes de contrats qui la référencent (ticket 682eb892).
+    contratReferencingColumns: 'Colonnes de contrats',
+    contratReferencingColumnWhere: 'version {{version}} · fichier {{file}} · colonne {{column}}',
+    contratReferencingColumnsCount_one: 'Colonne de contrat :',
+    contratReferencingColumnsCount_other: 'Colonnes de contrats :',
     contratFilesColumnNumber: 'N°',
     contratFilesColumnName: 'Nom',
     contratFilesColumnType: 'Type',

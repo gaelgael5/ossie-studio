@@ -22,7 +22,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.common import ContratsRead, ContratsWrite
@@ -30,6 +30,8 @@ from ossie_studio.api.contrats import _error, _read, _require, _write, now_utc
 from ossie_studio.api.contrats import router as contrats_router
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.contrats.column_metadata import (
+    TARGET_DATASET,
+    TARGET_KINDS,
     ColumnMetadata,
     Metadata,
     checked_items,
@@ -79,6 +81,7 @@ from ossie_studio.contrats.format import (
     manifest_path,
 )
 from ossie_studio.contrats.metadata_targets import reference_choices
+from ossie_studio.contrats.metadata_usages import referencing_columns
 from ossie_studio.contrats.raw import RawContracts
 from ossie_studio.deps import ConnDep
 from ossie_studio.models import User
@@ -445,6 +448,39 @@ async def get_reference_choices(
         conn, crypto, workdir, space_id, branch_id, user,
         lambda root, _raw: reference_choices(root, capabilities),
     )  # fmt: skip
+
+
+@router.get("/-/colonnes-referencantes")
+async def get_referencing_columns(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    cible: str = Query(pattern=f"^({'|'.join(TARGET_KINDS)})$"),
+    ref: str = Query(default="", max_length=_TEXT),
+    domaine: str = Query(default="", max_length=_TEXT),
+) -> dict[str, object]:
+    """Les colonnes de contrats qui référencent une cible (ticket 682eb892) : la page de la
+    cible les liste, avec de quoi ouvrir chaque contrat. `ref` : la désignation exacte de la
+    cible ; pour les datasets, `domaine` les demande tous d'un coup (la page d'un domaine
+    montre chacun de ses datasets : une lecture par page, pas une par dataset).
+
+    `contrats:read` suffit et décide de tout : sans lui, 403, et l'écran ne demande rien.
+    Seuls les fichiers de métadonnées sont lus (`contrats.metadata_usages`)."""
+    prefix = f"{domaine}/" if cible == TARGET_DATASET and domaine else ""
+    if not (ref or prefix):
+        return {"columns": []}
+
+    def wanted(target: str) -> bool:
+        return target == ref if ref else target.startswith(prefix)
+
+    found = await _read(
+        conn, crypto, workdir, space_id, branch_id, user,
+        lambda root, _raw: referencing_columns(root, cible, wanted),
+    )  # fmt: skip
+    return {"columns": [c.payload() for c in found]}
 
 
 @router.get("/{key}/versions/{name}/specification")
