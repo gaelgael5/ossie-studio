@@ -21,7 +21,7 @@ from ossie_studio.cartographie.process import new_process_xml
 from ossie_studio.doc_index.extract import INDEXER_VERSION, index_file
 from ossie_studio.global_search.catalog import forget_catalogs
 from tests.conftest import create_plain_user, login
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.space_fixture import ApiSpace, draft_write, forge_edit, make_api_space
 from tests.test_kind_rights_cartographie import READ, SRV, _profile, _team_member
 from tests.test_kind_rights_cartographie import _as as _team_client
 
@@ -460,3 +460,34 @@ async def test_les_definitions_suivent_leur_droit_et_la_branche(
         ]
     finally:
         await reader.aclose()
+
+
+async def test_la_description_du_brouillon_n_est_cherchee_que_dans_le_brouillon(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket feb1dd99 : la description d'un modèle est cherchée dans la vue de la personne.
+    Écrite dans le brouillon de l'administrateur, elle le trouve chez lui ; une autre
+    personne, qui lit la vue publiée, ne le trouve pas par elle tant qu'elle n'est pas
+    publiée. Sans le droit de lire la cartographie, le modèle n'apparaît jamais."""
+    assert (await _search(space.client, space, "facturation"))["total"] == 0
+    model = yaml.safe_load(FILES["cartographie/modeles/vue-commandes.modele.yaml"] or "")
+    model["description"] = "Le circuit de facturation des commandes."
+    await draft_write(app, space, "cartographie/modeles/vue-commandes.modele.yaml", model)
+    found = await _search(space.client, space, "facturation")
+    assert _names(found, "cartographie") == ["Vue des commandes"]
+    assert found["best"]["match"] == "content"
+    reader = await _as(app, "ines@example.org", ["spaces:read", "cartographie:read"])
+    try:
+        assert (await _search(reader, space, "facturation"))["total"] == 0
+        assert _names(await _search(reader, space, "vue des commandes"), "cartographie") == [
+            "Vue des commandes"
+        ]
+    finally:
+        await reader.aclose()
+    outsider = await _as(app, "omar@example.org", ["spaces:read", "documentation:read"])
+    try:
+        found = await _search(outsider, space, "facturation")
+        assert [s["key"] for s in found["sections"]] == ["documentation"]
+        assert found["total"] == 0
+    finally:
+        await outsider.aclose()

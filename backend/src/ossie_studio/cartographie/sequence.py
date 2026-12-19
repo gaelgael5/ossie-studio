@@ -584,8 +584,9 @@ def sequence_keys(files: RepoFiles) -> list[str]:
 
 def sequence_summary(mermaid: str, annex_text: str | None) -> dict[str, Any]:
     """Ce que la liste des séquences montre d'un couple de fichiers : lisible ou non, et
-    pour une séquence lisible son nom, l'objet qu'elle détaille et ce qui est relié à la
-    cartographie."""
+    pour une séquence lisible son nom, sa description, l'objet qu'elle détaille et ce qui est
+    relié à la cartographie. La description n'est pas montrée par la liste : elle devient le
+    texte que la recherche globale cherche (ticket feb1dd99)."""
     try:
         sequence = parse_sequence(mermaid, annex_text)
     except CartographieError:
@@ -593,6 +594,7 @@ def sequence_summary(mermaid: str, annex_text: str | None) -> dict[str, Any]:
     return {
         "readable": True,
         "name": sequence.name,
+        "description": sequence.description,
         "detail_of": sequence.detail_of,
         "participants_linked": sequence.participants_linked,
         "messages_linked": sequence.messages_linked,
