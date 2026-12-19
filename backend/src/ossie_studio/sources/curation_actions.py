@@ -55,6 +55,7 @@ from ossie_studio.sources.curation import (
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
     MANIFEST_FILENAME,
+    asset_to_rewrite,
     plain_asset_file,
     safe_assets_path,
     source_rel_dir,
@@ -173,15 +174,17 @@ def _result(
     )
 
 
-def _touched_files(assets: Path, path: str, inner: Callable[[Path], None], root: Path) -> list[str]:
+def _touched_files(root: Path, slug: str, path: str, inner: Callable[[Path], None]) -> list[str]:
     """Applique `inner` et rend, parmi l'asset et son `.extend.yaml` (ticket
     7a284e55), les fichiers dont le contenu a changé : un enrichissement ne
     touche d'ordinaire que le `.extend.yaml`, et les chemins annoncés (journal,
-    réponse MCP) doivent être exacts."""
+    réponse MCP) doivent être exacts. Un fichier atteint par un lien n'est jamais
+    lu : il compte comme absent (ticket 2850728e)."""
     names = [path, extend_name(path)]
 
     def snapshot() -> list[bytes | None]:
-        return [(assets / n).read_bytes() if (assets / n).is_file() else None for n in names]
+        files = [plain_asset_file(root, slug, n) for n in names]
+        return [f.read_bytes() if f is not None else None for f in files]
 
     before = snapshot()
     inner(root)
@@ -270,7 +273,7 @@ async def remove(target: CurationTarget, slug: str, path: str) -> WriteResult:
     touched: list[str] = []
 
     def write(root: Path) -> None:
-        touched[:] = _touched_files(safe_assets_path(root, slug), path, inner, root)
+        touched[:] = _touched_files(root, slug, path, inner)
 
     followed = Followed()
     revision = await target.write(
@@ -296,7 +299,7 @@ async def enrich(
             _check_fields(_properties(root, slug, path), list(field_values))
         values = _keep_certification(root, slug, path, object_values)
         inner = enrich_asset_fn(slug, path, values, field_values)
-        touched[:] = _touched_files(safe_assets_path(root, slug), path, inner, root)
+        touched[:] = _touched_files(root, slug, path, inner)
 
     followed = Followed()
     revision = await target.write(
@@ -317,8 +320,8 @@ def _keep_certification(
     l'asset tel quel, jamais perdu."""
     if object_values is None or "tags" not in object_values:
         return object_values
-    asset_file = safe_assets_path(root, slug) / path
-    if not asset_file.is_file():
+    asset_file = plain_asset_file(root, slug, path)
+    if asset_file is None:
         return object_values
     cert_tags = _cert_tags(root)
     current = load_asset(asset_file).get("x-tags")
@@ -352,8 +355,8 @@ async def certify(
     touched: list[str] = []
 
     def change(root: Path) -> None:
-        asset_file = safe_assets_path(root, slug) / path
-        if not asset_file.is_file():
+        asset_file = asset_to_rewrite(root, slug, path)
+        if asset_file is None:
             raise AssetNotRetainedError(path)
         certs = read_certs(root)
         chosen = None
@@ -380,7 +383,7 @@ async def certify(
         write_asset(asset_file, asset)
 
     def write(root: Path) -> None:
-        touched[:] = _touched_files(safe_assets_path(root, slug), path, change, root)
+        touched[:] = _touched_files(root, slug, path, change)
 
     followed = Followed()
     intent = f"curation {slug} : certifier {path} ({certification or 'aucun niveau'})"
@@ -441,7 +444,7 @@ async def classify(
         if target.strict:
             _check_fields(_properties(root, slug, path), list(field_values))
         inner = classify_asset_fn(slug, path, obj, per_field)
-        touched[:] = _touched_files(safe_assets_path(root, slug), path, inner, root)
+        touched[:] = _touched_files(root, slug, path, inner)
 
     followed = Followed()
     revision = await target.write(

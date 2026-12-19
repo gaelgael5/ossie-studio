@@ -116,3 +116,14 @@ def plain_asset_file(workdir: Path, slug: str, path: str) -> Path | None:
         return None
     file = directory / path
     return file if is_plain_file(workdir, file) else None
+
+
+def asset_to_rewrite(workdir: Path, slug: str, path: str) -> Path | None:
+    """Le fichier `assets/<path>` qu'un écrivain va lire puis réécrire (enrichir, classer,
+    certifier, lier). Un chemin qui passe par un lien (le fichier ou un dossier parent)
+    lève `LinkedPathError` **avant** toute lecture (ticket 2850728e : `is_file()` suivait le
+    lien, et l'asset visé était lu jusqu'au refus de l'écriture) ; None si l'asset n'existe
+    pas."""
+    safe_assets_path(workdir, slug)
+    file = plain_path(workdir, workdir / SOURCES_DIR / slug / ASSETS_DIR / path)
+    return file if file.is_file() else None

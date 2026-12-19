@@ -42,6 +42,7 @@ from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.manifest import ManifestError, dump_manifest, parse_manifest
 from ossie_studio.sources.paths import (
     MANIFEST_FILENAME,
+    asset_to_rewrite,
     plain_asset_file,
     plain_assets_dir,
     safe_assets_path,
@@ -439,8 +440,8 @@ def enrich_asset_fn(
     rien."""
 
     def write(workdir: Path) -> None:
-        asset_file = safe_assets_path(workdir, slug) / path
-        if not asset_file.is_file():
+        asset_file = asset_to_rewrite(workdir, slug, path)
+        if asset_file is None:
             raise AssetNotRetainedError(path)
         asset = load_asset(asset_file)
         if object_values is not None:
@@ -489,8 +490,8 @@ def classify_asset_fn(
     contre les schémas. Lève AssetNotRetainedError si l'asset n'existe pas."""
 
     def write(workdir: Path) -> None:
-        asset_file = safe_assets_path(workdir, slug) / path
-        if not asset_file.is_file():
+        asset_file = asset_to_rewrite(workdir, slug, path)
+        if asset_file is None:
             raise AssetNotRetainedError(path)
         asset = load_asset(asset_file)
         if object_values is not None:
@@ -759,8 +760,8 @@ def apply_review_fn(
             set(decisions.apply_fields) | set(decisions.take_fields) | set(decisions.remove_fields)
         )
         for path in sorted(edited):
-            asset_file = assets_dir / path
-            if not asset_file.is_file():
+            asset_file = asset_to_rewrite(workdir, slug, path)
+            if asset_file is None:
                 continue
             asset = load_asset(asset_file)
             raw = raws.get(path) or {}
