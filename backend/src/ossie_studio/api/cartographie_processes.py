@@ -46,6 +46,7 @@ from ossie_studio.cartographie.process import (
     referenced_objects,
     resolve_reference,
     save_process,
+    stored_tags,
     with_description,
     with_detail,
     with_process_name,
@@ -569,7 +570,10 @@ async def save_process_route(
         content = _checked(body.content)
         if body.description is not None:
             content = with_description(content, body.description)
-        save_process(root, key, content, create=False)
+        # Ticket 7658c23f : les tags ne viennent jamais de l'éditeur. Un dessin ouvert avant
+        # un tag posé dans « Propriétés » le retirerait (ou remettrait un tag retiré) ; ceux
+        # du fichier restent, seule la route des tags les change.
+        save_process(root, key, content, create=False, tags=stored_tags(root, key))
 
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,

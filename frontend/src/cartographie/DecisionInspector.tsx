@@ -7,6 +7,7 @@ import { PropertySheet } from '../propertyGrid/PropertySheet'
 import type { Schema } from '../propertyGrid/controls'
 import { sheetUiSchema } from '../propertyGrid/uischema'
 import type { RefObject } from 'react'
+import { DiagramTagsSection } from './DiagramTagsSection'
 import { changed, choice, text, useWriter } from './decisionWriter'
 import type { GridCommit, Values } from './decisionWriter'
 import type { DmnElement, DmnElementProperties, DmnModelProperties, DmnSelectedElement } from './urbanDmn'
@@ -52,6 +53,9 @@ interface Props {
   /** Reçoit l'écriture de la saisie retenue, que la page appelle avant d'enregistrer
    *  (ticket a4ca4e9f). */
   commitRef?: RefObject<GridCommit | null>
+  /** Le droit de modifier la décision : poser ou retirer ses tags, même sans éditeur ouvert
+   *  en écriture (ticket 7658c23f). */
+  canTag?: boolean
 }
 
 export function DecisionInspector({ selection, revision, ...props }: Props) {
@@ -80,7 +84,7 @@ function readElement(element: DmnElement, elementId: string): DmnElementProperti
   }
 }
 
-function ModelGrid({ element, readOnly, commitRef }: Omit<Props, 'selection'>) {
+function ModelGrid({ element, readOnly, commitRef, spaceId, branchId, decisionKey, canTag }: Omit<Props, 'selection'>) {
   const { t } = useTranslation()
   const { error, reset, draft, later, now } = useWriter(commitRef)
   let model: DmnModelProperties | null = null
@@ -132,6 +136,10 @@ function ModelGrid({ element, readOnly, commitRef }: Omit<Props, 'selection'>) {
           if (Object.keys(chosen).length > 0) now(() => element?.setModelProperties(chosen))
         }}
       />
+      {/* Ticket 7658c23f : les tags de la décision, avec ses propriétés de modèle (urban-dmn n'a
+          pas de fenêtre « Propriétés » : c'est cette grille). Enregistrés tout de suite, par
+          leur route ; jamais écrits dans le modèle ouvert. */}
+      <DiagramTagsSection spaceId={spaceId} branchId={branchId} diagram={{ kind: 'decisions', key: decisionKey }} readOnly={!canTag} />
     </section>
   )
 }

@@ -30,6 +30,11 @@ Content — the DMN XML, **as text**:
 - **Description** of the decision: the standard `description`, first child of `definitions`
   (plain text, shown on the decision screen and on the card of the object it details). Keep it
   when rewriting the file; leave it out only to remove it.
+- **Tags** of the decision: governed tags from the Governance vocabulary, in a
+  `<urban:tags><urban:tag>finance</urban:tag></urban:tags>` container inside the
+  `extensionElements` of `definitions`, next to its reference. A tag outside the vocabulary is
+  refused (`diagram_tag_unknown`), except one already on the decision. Without the container the
+  stored tags are kept; an empty `<urban:tags/>` removes them all.
 - Refusals name the element in cause: `decision_not_dmn`, `decision_unreadable`,
   `decision_no_diagram`, `decision_reference_unknown`, `decision_detail_not_dmn`,
   `decision_input_data_not_allowed`, `decision_knowledge_source_not_allowed`,

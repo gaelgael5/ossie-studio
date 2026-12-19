@@ -7252,6 +7252,9 @@ async function restoreUpload(file: File): Promise<{ id: string }> {
   return body as { id: string }
 }
 
+/** Les genres de diagramme qui portent des tags gouvernés (segment de leur route). */
+export type CartoTaggedKind = 'modeles' | 'sequences' | 'processus' | 'decisions'
+
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
   getAbout: () => apiFetch<AboutInfo>('/api/about'),
@@ -8432,20 +8435,14 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/tags`,
       { method: 'PUT', body: JSON.stringify({ tags }) },
     ),
-  // Tags gouvernés d'un modèle ArchiMate et d'une séquence (ticket ee5256c9), mêmes formes
-  // que ceux d'un objet ; enregistrés tout de suite, hors du dessin.
-  getCartoModelTags: (spaceId: string, branchId: string, slug: string) =>
-    apiFetch<CartoObjectTags>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/tags`),
-  saveCartoModelTags: (spaceId: string, branchId: string, slug: string, tags: string[]) =>
+  // Tags gouvernés d'un diagramme, mêmes formes que ceux d'un objet ; enregistrés tout de
+  // suite, hors du dessin : modèle ArchiMate et séquence (ticket ee5256c9), processus BPMN et
+  // décision DMN (ticket 7658c23f). `kind` : le segment de la route du genre de diagramme.
+  getCartoDiagramTags: (spaceId: string, branchId: string, kind: CartoTaggedKind, id: string) =>
+    apiFetch<CartoObjectTags>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/${kind}/${encodeURIComponent(id)}/tags`),
+  saveCartoDiagramTags: (spaceId: string, branchId: string, kind: CartoTaggedKind, id: string, tags: string[]) =>
     apiFetch<CartoObjectTags & { revision: string | null }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/tags`,
-      { method: 'PUT', body: JSON.stringify({ tags }) },
-    ),
-  getCartoSequenceTags: (spaceId: string, branchId: string, key: string) =>
-    apiFetch<CartoObjectTags>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/tags`),
-  saveCartoSequenceTags: (spaceId: string, branchId: string, key: string, tags: string[]) =>
-    apiFetch<CartoObjectTags & { revision: string | null }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/tags`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/${kind}/${encodeURIComponent(id)}/tags`,
       { method: 'PUT', body: JSON.stringify({ tags }) },
     ),
   // Ticket 0318d40d : liens d'un objet vers un contrat, un dataset ou une page de

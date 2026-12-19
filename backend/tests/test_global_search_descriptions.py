@@ -11,6 +11,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from ossie_studio.cartographie import decision as carto_decision
+from ossie_studio.cartographie import process as carto_process
 from ossie_studio.doc_index.extract import index_file
 from ossie_studio.doc_index.search import IndexedDoc, Snapshot
 from ossie_studio.drafts.store import git_blob_sha
@@ -61,6 +63,28 @@ FILES: dict[str, str] = {
     f"{SEQUENCES}/seq-retour.mmd": (
         "sequenceDiagram\n  participant L as Lecteur\n  participant B as Boutique\n"
         "  L->>B: Rendre un livre\n"
+    ),
+    # Processus et décisions (fin du ticket feb1dd99, ticket 7658c23f) : description et tags
+    # gardés dans la synthèse de l'index (INDEXER_VERSION 39).
+    "cartographie/processus/prc-caisse.bpmn": carto_process.with_tags(
+        carto_process.with_description(
+            carto_process.new_process_xml("PRC-CAISSE", "Encaissement"),
+            "Le libraire édite la facturation du panier.",
+        ),
+        ("finance",),
+    ),
+    "cartographie/processus/prc-rayon.bpmn": carto_process.new_process_xml(
+        "PRC-RAYON", "Facturation des rayons"
+    ),
+    "cartographie/decisions/dmn-remise.dmn": carto_decision.with_tags(
+        carto_decision.with_description(
+            carto_decision.new_decision_xml("DMN-REMISE", "Remise fidélité"),
+            "Calcule la remise portée sur la facturation du lecteur fidèle.",
+        ),
+        ("finance",),
+    ),
+    "cartographie/decisions/dmn-stock.dmn": carto_decision.new_decision_xml(
+        "DMN-STOCK", "Seuil de stock"
     ),
     "cartographie/types/livre.schema.yaml": "title: Livre\ntype: object\n",
     "cartographie/objets/livre/liv-roman.yaml": (
@@ -148,3 +172,37 @@ def test_un_diagramme_est_trouve_par_ses_tags() -> None:
     assert _found(lists.sequences_indexed, "finance") == [("Passage en caisse", "content")]
     items = lists.sequences_indexed(_snapshot(FILES), ListQuery({}, {}))
     assert all("tags" not in i.summary for i in items)
+
+
+def test_un_processus_est_trouve_par_sa_description_et_ses_tags() -> None:
+    """Fin du ticket feb1dd99 et ticket 7658c23f : la synthèse que l'index garde du fichier
+    BPMN porte sa description et ses tags ; trouvé par son nom, un processus passe avant."""
+    assert _found(lists.processes_indexed, "facturation") == [
+        ("Facturation des rayons", "name"),
+        ("Encaissement", "content"),
+    ]
+    assert _found(lists.processes_indexed, "finance") == [("Encaissement", "content")]
+    assert _found(lists.processes_indexed, "facturation & !finance") == [
+        ("Facturation des rayons", "name")
+    ]
+    items = lists.processes_indexed(_snapshot(FILES), ListQuery({}, {}))
+    # La liste rend les mêmes champs qu'avant : description et tags ne sont que cherchés.
+    assert all("description" not in i.summary and "tags" not in i.summary for i in items)
+    assert {i.name: i.text for i in items}["Facturation des rayons"] == ""
+
+
+def test_une_decision_est_trouvee_par_sa_description_et_ses_tags() -> None:
+    assert _found(lists.decisions_indexed, "facturation") == [("Remise fidélité", "content")]
+    assert _found(lists.decisions_indexed, "finance") == [("Remise fidélité", "content")]
+    assert _found(lists.decisions_indexed, "stock") == [("Seuil de stock", "name")]
+    items = lists.decisions_indexed(_snapshot(FILES), ListQuery({}, {}))
+    assert all("description" not in i.summary and "tags" not in i.summary for i in items)
+
+
+def test_une_synthese_d_avant_la_version_38_est_trouvee_par_son_nom() -> None:
+    """Tant que l'index n'est pas refait, la synthèse n'a ni description ni tags : aucune
+    erreur, le texte cherché est vide et le processus reste trouvé par son nom."""
+    summary = carto_process.process_summary(FILES["cartographie/processus/prc-caisse.bpmn"])
+    old = {k: v for k, v in summary.items() if k not in ("description", "tags")}
+    assert lists._searched(old) == ""
+    assert lists._searched(summary) == "Le libraire édite la facturation du panier. finance"

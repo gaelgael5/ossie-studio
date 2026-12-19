@@ -35,6 +35,7 @@ import { refreshCanvasSize } from './urbanBpmn'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 import { WikiHelp, wikiUrl } from '../components/WikiHelp'
 import { DiagramPropertiesDialog, useDiagramDescription } from './DiagramProperties'
+import { DiagramTagsSection } from './DiagramTagsSection'
 
 // Page d'un processus BPMN de la cartographie (on y arrive par « Ouvrir », par l'import
 // ou par la fiche d'un processus métier ; ticket 7e061c3e) : l'éditeur urban-bpmn y
@@ -422,7 +423,10 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
             setEditingProperties(false)
           }}
           onClose={() => setEditingProperties(false)}
-        />
+        >
+          {/* Ticket 7658c23f : enregistrés tout de suite, même sans éditeur ouvert. */}
+          <DiagramTagsSection spaceId={spaceId} branchId={branchId} diagram={{ kind: 'processus', key: processKey }} readOnly={!canWrite} />
+        </DiagramPropertiesDialog>
       ) : null}
       {exporting ? (
         <DiagramExportDialog

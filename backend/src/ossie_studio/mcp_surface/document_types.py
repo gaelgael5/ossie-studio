@@ -923,7 +923,11 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         name="processus",
         validation=(_CARTO, _REFERENCES),
         description=(
-            "A BPMN 2.0 process (XML, diagram included) detailing a business process of the map."
+            "A BPMN 2.0 process (XML, diagram included) detailing a business process of the map. "
+            # Les tags (ticket 7658c23f) : dits ici pour que l'agent sache qu'il peut les écrire.
+            "Optional governed tags (Governance vocabulary): <urban:tags><urban:tag>…</urban:tag>"
+            "</urban:tags> in the extensionElements of the first bpmn:process; omitted on "
+            "write, the stored ones are kept; an empty <urban:tags/> removes them."
         ),
         label="processus BPMN",
         identity=(
@@ -948,7 +952,11 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         validation=(_CARTO, _REFERENCES),
         description=(
             "A DMN decision (XML, DMNDI diagram included) detailing an object of the map whose "
-            "type is detailed in DMN."
+            "type is detailed in DMN. "
+            # Les tags (ticket 7658c23f), comme pour un processus.
+            "Optional governed tags (Governance vocabulary): <urban:tags><urban:tag>…</urban:tag>"
+            "</urban:tags> in the extensionElements of dmn:definitions; omitted on write, the "
+            "stored ones are kept; an empty <urban:tags/> removes them."
         ),
         label="décision DMN",
         identity=(IdentityField("key", "Key of the DMN decision.", f"{_KEY}, e.g. 'DMN-REMISE'"),),

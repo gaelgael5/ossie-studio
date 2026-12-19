@@ -42,6 +42,7 @@ from ossie_studio.cartographie.decision import (
     referenced_objects,
     resolve_reference,
     save_decision,
+    stored_tags,
     with_decision_name,
     with_description,
     with_detail,
@@ -524,7 +525,10 @@ async def save_decision_route(
         content = _checked(body.content)
         if body.description is not None:
             content = with_description(content, body.description)
-        save_decision(root, key, content, create=False)
+        # Ticket 7658c23f : les tags ne viennent jamais de l'éditeur. Un dessin ouvert avant
+        # un tag posé dans « Propriétés » le retirerait (ou remettrait un tag retiré) ; ceux
+        # du fichier restent, seule la route des tags les change.
+        save_decision(root, key, content, create=False, tags=stored_tags(root, key))
 
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,

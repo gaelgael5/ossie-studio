@@ -26,7 +26,8 @@ import yaml
 
 from ossie_studio.cartographie import diagram as carto_diagram
 from ossie_studio.cartographie import model_cultures, model_legend
-from ossie_studio.cartographie.decision import delete_decision, save_decision
+from ossie_studio.cartographie.decision import delete_decision, parse_decision, save_decision
+from ossie_studio.cartographie.decision import stored_tags as stored_decision_tags
 from ossie_studio.cartographie.diagram_tags import checked_tags
 from ossie_studio.cartographie.domains import unplace
 from ossie_studio.cartographie.errors import CartographieError
@@ -53,6 +54,7 @@ from ossie_studio.cartographie.process import (
     resolve_reference,
     save_process,
 )
+from ossie_studio.cartographie.process import stored_tags as stored_process_tags
 from ossie_studio.cartographie.process_tools import is_linked
 from ossie_studio.cartographie.referentiel_links import read_extend_data
 from ossie_studio.cartographie.sequence import (
@@ -583,7 +585,11 @@ class ProcessStore:
                 '<urban:reference cle="…" type="…"/> dans les extensionElements du '
                 "bpmn:process (voir describe_standard bpmn).",
             )
-        save_process(root, location.identity["key"], content, create=create)
+        key = location.identity["key"]
+        tags = _checked_xml_tags(
+            root, process.tags, () if create else stored_process_tags(root, key)
+        )
+        save_process(root, key, content, create=create, tags=tags)
         return _soft_warnings(root, process, process.attached())
 
     def delete(self, root: Path, location: Location) -> None:
@@ -607,7 +613,12 @@ class DecisionStore:
                 "Le contenu d'une décision DMN est le XML, en texte.",
                 received=type(content).__name__,
             )
-        save_decision(root, location.identity["key"], content, create=create)
+        key = location.identity["key"]
+        given = parse_decision(content).tags
+        current = () if create else stored_decision_tags(root, key)
+        save_decision(
+            root, key, content, create=create, tags=_checked_xml_tags(root, given, current)
+        )
         return []
 
     def delete(self, root: Path, location: Location) -> None:
@@ -713,6 +724,18 @@ def _checked_sequence_tags(
         except (CartographieError, UnicodeDecodeError):
             current = ()  # annexe illisible : aucun tag à garder, l'agent la réécrit
     return with_tags(annex, checked_tags(file_vocabulary(root), wanted, current))
+
+
+def _checked_xml_tags(
+    root: Path, given: tuple[str, ...] | None, current: tuple[str, ...]
+) -> tuple[str, ...] | None:
+    """Les tags qu'un agent donne dans le XML d'un processus ou d'une décision (conteneur
+    `urban:tags`), contrôlés comme à l'écran (ticket 7658c23f) : vocabulaire de la
+    Gouvernance, ou tag déjà posé ; refus nommé avant toute écriture. Sans conteneur :
+    None, l'écriture garde ceux du fichier ; conteneur vide : tous retirés."""
+    if given is None:
+        return None
+    return checked_tags(file_vocabulary(root), given, current)
 
 
 def _soft_warnings(root: Path, process: Process, attached: list[Any]) -> list[str]:

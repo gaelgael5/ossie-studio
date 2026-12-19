@@ -22,6 +22,11 @@ Content — the BPMN 2.0 XML, **as text**:
 - **Description** of the process: the standard `bpmn:documentation`, first child of the first
   `bpmn:process` (plain text, shown on the process screen and on the card of the object it
   details). Keep it when rewriting the file; leave it out only to remove it.
+- **Tags** of the process: governed tags from the Governance vocabulary, in a
+  `<urban:tags><urban:tag>finance</urban:tag></urban:tags>` container inside the
+  `bpmn:extensionElements` of the first `bpmn:process`, next to its reference. A tag outside the
+  vocabulary is refused (`diagram_tag_unknown`), except one already on the process. Without the
+  container the stored tags are kept; an empty `<urban:tags/>` removes them all.
 - Modify a process with `patch_document` and XPath (`describe_standard xpath`).
 
 ```yaml example

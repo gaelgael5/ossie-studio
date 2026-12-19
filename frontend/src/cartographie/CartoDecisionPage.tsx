@@ -486,6 +486,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                     branchId={branchId}
                     decisionKey={decisionKey}
                     commitRef={gridCommit}
+                    canTag={canWrite}
                     onAttached={(tool) => {
                       touch()
                       warnIfMissing(tool)

@@ -6,7 +6,8 @@ import '../i18n'
 import { DiagramTagsSection } from './DiagramTagsSection'
 import type { TaggedDiagram } from './DiagramTagsSection'
 
-// Section « Tags » d'un modèle ArchiMate et d'une séquence (ticket ee5256c9) : le composant de
+// Section « Tags » d'un modèle ArchiMate et d'une séquence (ticket ee5256c9), d'un processus et
+// d'une décision (ticket 7658c23f) : le composant de
 // la fiche d'un objet, sur la route du diagramme ; refus nommé montré ; lecture seule.
 
 const BASE = '/api/spaces/s1/branches/b1/cartographie'
@@ -63,6 +64,19 @@ describe('DiagramTagsSection', () => {
     await user.click(screen.getByRole('button', { name: 'Ajouter le tag' }))
     await screen.findByText(/Le tag « finance » n’est pas dans le vocabulaire de la Gouvernance/)
     await waitFor(() => expect(sent).toEqual([['finance']]))
+  })
+
+  it.each([
+    ['processus', 'PRC-PANIER'],
+    ['decisions', 'DMN-LIVRAISON'],
+] as const)('un diagramme %s passe par sa route (ticket 7658c23f)', async (kind, key) => {
+    const sent = setup({ kind, key }, `${BASE}/${kind}/${key}/tags`)
+    const user = userEvent.setup()
+    await screen.findByText('Aucun tag posé sur ce diagramme.')
+    await user.selectOptions(screen.getByLabelText('Tag à ajouter'), 'catalogue')
+    await user.click(screen.getByRole('button', { name: 'Ajouter le tag' }))
+    await screen.findByRole('button', { name: 'Retirer le tag catalogue' })
+    expect(sent).toEqual([['catalogue']])
   })
 
   it('lecture seule : ni ajout ni précision', async () => {
