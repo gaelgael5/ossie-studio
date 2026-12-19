@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ossie_studio.api.cartographie import cartographie_target
 from ossie_studio.api.common import CartographieWrite, DefinitionsRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
+from ossie_studio.definitions.columns import definition_columns
 from ossie_studio.definitions.model import ModelError, model_detail, save_model
 from ossie_studio.definitions.values import MODEL_PATH
 from ossie_studio.deps import ConnDep
@@ -82,6 +83,26 @@ async def get_definitions_model(
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     return {**detail, "state": await _state(conn, workdir, branch_id)}
+
+
+@router.get("/colonnes")
+async def get_definition_columns(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: DefinitionsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """Colonnes et filtres de la liste du glossaire (ticket ab5251cb) : les propriétés du
+    modèle et, par définition, ses valeurs ; même forme que `objets-colonnes` de la
+    cartographie, dont l'écran reprend les fenêtres. Lue à part de la liste : la liste et
+    sa recherche restent celles d'avant le ticket."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        return await target.read(definition_columns)
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
 
 
 @router.put("")

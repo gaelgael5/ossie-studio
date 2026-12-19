@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FoldedProperties } from '../cartographie/FoldedProperties'
 import { ObjectDefinitionsSection } from './DefinitionObjects'
 import { DefinitionPage } from './DefinitionPage'
@@ -95,6 +95,8 @@ interface Options {
   usages?: Record<string, unknown>
   /** Valeurs de domaine absentes de la cartographie (ticket 16148981). */
   unknownDomains?: string[]
+  /** Colonnes de la liste (ticket ab5251cb) ; absent : aucune propriété ajoutée. */
+  columns?: Record<string, unknown>
 }
 
 // Objets de la cartographie (ticket 8b25f7c6).
@@ -159,6 +161,8 @@ function setup(options: Options = {}) {
           const req = JSON.parse(String(init?.body)) as { key: string; term: string; text: string }
           body = { ...summary(req.key, req.term), text: req.text, objects: [], datasets: [], fields: [], state: 'created' }
         }
+      } else if (path === `${BASE}/-/modele/colonnes`) {
+        body = options.columns ?? { properties: [], values: {} }
       } else if (path === `${BASE}/apercu` && method === 'POST') {
         // Ce que le serveur calcule pendant la saisie (tickets 071aa423 et 85b7abe2) : l'écran
         // n'a aucune règle, le faux serveur répond selon la culture et la case.
@@ -964,5 +968,87 @@ describe('Définitions — le terme dans d’autres cultures (ticket 85b7abe2)',
     setup({ at: '/definitions/client-actif', capabilities: ['definitions:read'], detail: { ...ACTIF_DETAIL, cultures: [DE] } })
     expect(await screen.findByRole('region', { name: 'Culture : Allemand' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Ajouter une culture' })).not.toBeInTheDocument()
+  })
+})
+
+// Ticket ab5251cb : les propriétés ajoutées aux définitions (ticket 9e8b6b9c) en colonnes et
+// en filtres, avec les fenêtres de la liste des objets. Exemples inventés : une boutique.
+describe('Liste du glossaire — propriétés ajoutées (ticket ab5251cb)', () => {
+  const column = (name: string, title: string, extra: Record<string, unknown> = {}) => ({
+    name,
+    title,
+    kind: 'text',
+    array: false,
+    enum: null,
+    types: [],
+    schema: { type: 'string', title },
+    display: null,
+    ...extra,
+  })
+  const COLUMNS = {
+    properties: [
+      column('source_reglementaire', 'Source réglementaire'),
+      column('statut', 'Statut', { kind: 'list', enum: ['brouillon', 'valide'], schema: { type: 'string', enum: ['brouillon', 'valide'] } }),
+    ],
+    // Chiffre d'affaires n'a aucune valeur.
+    values: { 'client-actif': { source_reglementaire: 'Code de commerce', statut: 'valide' } },
+  }
+  const rowsOf = () => within(screen.getByRole('table', { name: 'Définitions' })).getAllByRole('row').slice(1)
+
+  beforeEach(() => window.localStorage.clear())
+  afterEach(() => window.localStorage.clear())
+
+  it('sans propriété ajoutée : ni Colonnes ni Filtres, les colonnes d’avant', async () => {
+    setup()
+    const table = await screen.findByRole('table', { name: 'Définitions' })
+    expect(within(table).getAllByRole('columnheader')).toHaveLength(5)
+    expect(screen.queryByRole('button', { name: 'Colonnes' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Filtres' })).not.toBeInTheDocument()
+  })
+
+  it('les deux propriétés en colonnes : cellule vide sans valeur, choix retenu', async () => {
+    setup({ columns: COLUMNS })
+    const user = userEvent.setup()
+    await screen.findByRole('table', { name: 'Définitions' })
+    await user.click(await screen.findByRole('button', { name: 'Colonnes' }))
+    await user.click(await screen.findByRole('checkbox', { name: /Source réglementaire/ }))
+    await user.click(screen.getByRole('checkbox', { name: /Statut/ }))
+    expect(screen.getByRole('columnheader', { name: /Source réglementaire/ })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: /Statut/ })).toBeInTheDocument()
+    const [ca, actif] = rowsOf()
+    expect(within(actif).getByText('Code de commerce')).toBeInTheDocument()
+    expect(within(actif).getByText('valide')).toBeInTheDocument()
+    expect(ca.querySelectorAll('td')[5].textContent).toBe('')
+    expect(ca.querySelectorAll('td')[6].textContent).toBe('')
+    expect(JSON.parse(window.localStorage.getItem('ossie.definitions.view')!).columns).toEqual(['source_reglementaire', 'statut'])
+  })
+
+  it('filtre « Statut est parmi valide » : seule la définition qui a la valeur reste', async () => {
+    setup({ columns: COLUMNS })
+    const user = userEvent.setup()
+    await screen.findByRole('table', { name: 'Définitions' })
+    await user.click(await screen.findByRole('button', { name: 'Filtres' }))
+    const editor = await screen.findByRole('group', { name: 'Filtres' })
+    await user.selectOptions(within(editor).getByRole('combobox', { name: 'Propriété' }), 'statut')
+    await user.click(within(editor).getByRole('checkbox', { name: 'valide' }))
+    await user.click(within(editor).getByRole('button', { name: 'Ajouter le filtre' }))
+    expect(screen.getByText(/Statut est parmi valide/)).toBeInTheDocument()
+    expect(rowsOf().map((r) => within(r).getByRole('link').textContent)).toEqual(['Client actif'])
+    // La recherche plein texte du serveur se combine au filtre.
+    await user.type(screen.getByRole('searchbox', { name: /Rechercher un terme/ }), 'chiffre')
+    expect(await screen.findByText('Aucune définition ne correspond.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retirer les filtres' }))
+    expect(await screen.findByRole('link', { name: "Chiffre d'affaires" })).toBeInTheDocument()
+  })
+
+  it('propriété renommée ou retirée du modèle : colonne et filtre retenus ignorés, sans erreur', async () => {
+    window.localStorage.setItem(
+      'ossie.definitions.view',
+      JSON.stringify({ columns: ['ancienne', 'statut'], filters: [{ prop: 'ancienne', op: 'notempty' }] }),
+    )
+    setup({ columns: COLUMNS })
+    await waitFor(() => expect(screen.getByRole('columnheader', { name: /Statut/ })).toBeInTheDocument())
+    expect(screen.queryByRole('columnheader', { name: /ancienne/ })).not.toBeInTheDocument()
+    expect(rowsOf()).toHaveLength(2)
   })
 })

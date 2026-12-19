@@ -1,15 +1,25 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { DefinitionProblem, DefinitionSummary } from '../apiClient'
+import type { CartoObjectColumn, DefinitionProblem, DefinitionSummary } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { useWorkspace } from '../workspace'
 import { DEFINITIONS_QUERY, NEW_DEFINITION_PATH, definitionPath } from './paths'
 import { useSpaceCapabilities } from '../spaceCapabilities'
+import { ColumnCell, ColumnsMenu, FilterChips, FilterEditor, propertyChoices } from '../cartographie/ObjectFilters'
+import { type Condition, compareColumn, prune } from '../cartographie/objectFilters'
+import {
+  type DefinitionsView,
+  filterDefinitions,
+  knownDefinitionValues,
+  readDefinitionsView,
+  useDefinitionColumns,
+  writeDefinitionsView,
+} from './definitionColumns'
 
 // Section « Définitions » (epic « Définitions d'entreprise » b4ec4298, ticket 2b3be079).
 // Gael : « ajouter une section pour gérer les définitions d'entreprise ». Le glossaire
@@ -17,6 +27,11 @@ import { useSpaceCapabilities } from '../spaceCapabilities'
 // recherche porte sur le terme, les synonymes et le texte, sans casse ni accents (faite
 // par le serveur, la même règle que l'unicité) ; filtre par domaine. Conventions des
 // listes : « + Nouvelle définition » en haut à droite, une ligne cliquable ouvre la fiche.
+//
+// Ticket ab5251cb : les propriétés ajoutées aux définitions (modèle des Réglages, ticket
+// 9e8b6b9c) en colonnes et en filtres, avec les fenêtres « Colonnes » et « Filtres » de la
+// liste des objets de la cartographie. Sans propriété ajoutée, ni l'une ni l'autre ne
+// s'affiche : la liste est celle d'avant le ticket.
 
 export { DEFINITIONS_QUERY }
 
@@ -51,7 +66,34 @@ function DefinitionsScreen({ spaceId, branchId }: { spaceId: string; branchId: s
     placeholderData: (previous) => previous,
   })
   const data = list.data
-  const definitions = data?.definitions ?? []
+  const extra = useDefinitionColumns(spaceId, branchId)
+  const properties = useMemo(() => extra.data?.properties ?? [], [extra.data])
+  const values = useMemo(() => extra.data?.values ?? {}, [extra.data])
+  const [saved, setSaved] = useState<DefinitionsView>(readDefinitionsView)
+  const remember = (next: Partial<DefinitionsView>) => {
+    const view = { ...saved, ...next }
+    setSaved(view)
+    writeDefinitionsView(view)
+  }
+  // Une propriété renommée ou retirée du modèle fait tomber sa colonne et son filtre, sans
+  // erreur (critère du ticket) ; tant que le modèle n'est pas lu, rien n'est appliqué.
+  const known = useMemo(() => new Set(properties.map((p) => p.name)), [properties])
+  const columns = extra.data
+    ? prune(saved.columns, known)
+        .map((name) => properties.find((p) => p.name === name))
+        .filter((p): p is CartoObjectColumn => p !== undefined)
+    : []
+  const filters = extra.data ? prune(saved.filters, known) : []
+  const setFilters = (next: Condition[]) => remember({ filters: next })
+  const all = useMemo(() => propertyChoices(properties), [properties])
+  // Tri sur une colonne ajoutée, comme dans la liste des objets ; sans tri choisi, l'ordre
+  // du serveur (par terme) reste.
+  const [columnSort, setColumnSort] = useState<{ prop: string; dir: 1 | -1 } | null>(null)
+  const filtered = filterDefinitions(data?.definitions ?? [], filters, values)
+  const definitions =
+    columnSort && known.has(columnSort.prop)
+      ? [...filtered].sort((a, b) => compareColumn(values[a.key]?.[columnSort.prop], values[b.key]?.[columnSort.prop], columnSort.dir))
+      : filtered
   return (
     <main>
       <div className="row page-head">
@@ -114,10 +156,30 @@ function DefinitionsScreen({ spaceId, branchId }: { spaceId: string; branchId: s
                   </option>
                 ))}
               </select>
+              {properties.length > 0 ? (
+                <>
+                  <FilterEditor all={all} suggest={(prop) => knownDefinitionValues(prop, values)} onAdd={(c) => setFilters([...filters, c])} />
+                  <ColumnsMenu
+                    properties={properties}
+                    columns={columns.map((c) => c.name)}
+                    onChange={(next) => remember({ columns: next })}
+                  />
+                </>
+              ) : null}
               <span className="carto-object-count">{t('definitionsCount', { count: data.total })}</span>
             </div>
+            <FilterChips conditions={filters} all={all} onRemove={(i) => setFilters(filters.filter((_, j) => j !== i))} />
           </div>
-          {definitions.length === 0 ? <p className="empty-note">{t('definitionsNone')}</p> : null}
+          {definitions.length === 0 ? (
+            <div className="empty-note">
+              {t('definitionsNone')}
+              {filters.length > 0 ? (
+                <button type="button" className="btn btn-sm" onClick={() => setFilters([])}>
+                  {t('cartoFiltersClear')}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           {definitions.length > 0 ? (
             <div className="table-wrap">
               <table className="table" aria-label={t('definitionsTitle')}>
@@ -128,11 +190,33 @@ function DefinitionsScreen({ spaceId, branchId }: { spaceId: string; branchId: s
                     <th>{t('definitionDomain')}</th>
                     <th>{t('definitionText')}</th>
                     <th>{t('definitionOwner')}</th>
+                    {columns.map((c) => (
+                      <th key={c.name} aria-sort={columnSort?.prop === c.name ? (columnSort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+                        <button
+                          type="button"
+                          className="btn-link"
+                          onClick={() =>
+                            setColumnSort((cur) =>
+                              cur?.prop === c.name ? { prop: c.name, dir: cur.dir === 1 ? -1 : 1 } : { prop: c.name, dir: 1 },
+                            )
+                          }
+                        >
+                          {c.title}
+                          {columnSort?.prop === c.name ? (columnSort.dir === 1 ? ' ▲' : ' ▼') : ''}
+                        </button>
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
                   {definitions.map((d) => (
-                    <DefinitionRow key={d.key} definition={d} onOpen={() => navigate(definitionPath(d.key))} />
+                    <DefinitionRow
+                      key={d.key}
+                      definition={d}
+                      columns={columns}
+                      values={values[d.key]}
+                      onOpen={() => navigate(definitionPath(d.key))}
+                    />
                   ))}
                 </tbody>
               </table>
@@ -144,7 +228,17 @@ function DefinitionsScreen({ spaceId, branchId }: { spaceId: string; branchId: s
   )
 }
 
-function DefinitionRow({ definition, onOpen }: { definition: DefinitionSummary; onOpen: () => void }) {
+function DefinitionRow({
+  definition,
+  columns,
+  values,
+  onOpen,
+}: {
+  definition: DefinitionSummary
+  columns: CartoObjectColumn[]
+  values: Record<string, unknown> | undefined
+  onOpen: () => void
+}) {
   const { t } = useTranslation()
   return (
     // Toute la ligne ouvre la fiche (convention des listes) ; le lien reste pour le
@@ -179,6 +273,12 @@ function DefinitionRow({ definition, onOpen }: { definition: DefinitionSummary; 
       </td>
       <td className="muted small">{definition.excerpt}</td>
       <td>{definition.owner}</td>
+      {/* Sans valeur : une cellule vide, comme dans la liste des objets. */}
+      {columns.map((c) => (
+        <td key={c.name}>
+          <ColumnCell column={c} value={values?.[c.name]} />
+        </td>
+      ))}
     </tr>
   )
 }

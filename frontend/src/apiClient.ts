@@ -9208,6 +9208,12 @@ export const api = {
     apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`, {
       method: 'DELETE',
     }),
+  /** Colonnes et filtres de la liste du glossaire (ticket ab5251cb) : les propriétés du
+   *  modèle des définitions et, par clé de définition, ses valeurs non vides. */
+  getDefinitionColumns: (spaceId: string, branchId: string) =>
+    apiFetch<Pick<CartoObjectColumns, 'properties' | 'values'>>(
+      `/api/spaces/${spaceId}/branches/${branchId}/definitions/-/modele/colonnes`,
+    ),
   /** Le modèle des définitions (ticket 9e8b6b9c), dans la vue de la personne. */
   getDefinitionModel: (spaceId: string, branchId: string) =>
     apiFetch<DefinitionModel>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/-/modele`),
