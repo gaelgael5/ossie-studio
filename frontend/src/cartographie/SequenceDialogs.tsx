@@ -11,7 +11,7 @@ import { slugify } from '../slug'
 import type { DetailedChoice } from './DecisionDialogs'
 import { Check, Dialog, DetailPicker } from './DialogParts'
 import type { DetailChoice } from './DialogParts'
-import { RawSequencePicker, rawDiagramLabel, rawDiagramPath } from './RawSequencePicker'
+import { RawSequencePicker, proposedSequenceName, rawDiagramLabel, rawDiagramPath } from './RawSequencePicker'
 import { SequenceAttachHelp } from './SequenceAttachHelp'
 import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
 import { loadUrbanSequence, sequenceErrorOf } from './urbanSequence'
@@ -246,7 +246,10 @@ const MODE_LABELS: Record<ImportMode, string> = {
 export interface RawSequenceRef {
   source: string
   path: string
+  /** Ce qui désigne le diagramme dans la fenêtre (son titre, sinon son fichier). */
   label: string
+  /** Le nom proposé pour la séquence (`proposedSequenceName`). */
+  name: string
   where: string
 }
 
@@ -453,14 +456,20 @@ export function ImportSequenceDialog({
       text: detail.text,
       plantuml: detail.format === 'plantuml',
       filename: d.path,
-      proposedName: d.label,
+      proposedName: d.name,
       origin: { source: d.source, path: d.path },
       where: d.where,
     })
   }
   const pick = (d: IndexedRawDiagram) => {
     setPicking(false)
-    return loadRaw({ source: d.source, path: d.path, label: rawDiagramLabel(d), where: `${d.source} / ${rawDiagramPath(d)}` })
+    return loadRaw({
+      source: d.source,
+      path: d.path,
+      label: rawDiagramLabel(d),
+      name: proposedSequenceName(d),
+      where: `${d.source} / ${rawDiagramPath(d)}`,
+    })
   }
   // Le diagramme à exposer se charge une fois, à l'ouverture.
   useEffect(() => {
@@ -613,14 +622,6 @@ export function ImportSequenceDialog({
       ) : null}
       {checked?.valid ? (
         <>
-          <KeyField
-            value={key}
-            onChange={(v) => {
-              typed.current.key = true
-              setKey(v)
-            }}
-            taken={taken}
-          />
           <div className="field">
             <label className="field-label" htmlFor="carto-sequence-name">
               {t('cartoName')}
@@ -636,6 +637,14 @@ export function ImportSequenceDialog({
             />
             <span className="field-hint">{t(nameHint)}</span>
           </div>
+          <KeyField
+            value={key}
+            onChange={(v) => {
+              typed.current.key = true
+              setKey(v)
+            }}
+            taken={taken}
+          />
           <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoDecisionDetailHintImport')} />
         </>
       ) : null}

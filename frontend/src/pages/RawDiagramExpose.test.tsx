@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import { RawDiagramPage } from './RawDiagramPage'
 import { chooseDetail } from '../cartographie/detailPickerTesting'
+import { proposedSequenceName } from '../cartographie/RawSequencePicker'
 
 // « Exposer dans la carto » (Gael, 19/12/2026) : depuis l'écran d'un diagramme de séquence
 // collecté, choisir un domaine, puis poser le nom, la clé et l'objet détaillé ; la séquence
@@ -52,7 +53,7 @@ function SequenceScreen() {
   return <h1>{`Séquence ${key}`}</h1>
 }
 
-function setup(options: { capabilities?: string[]; sequences?: unknown[] } = {}) {
+function setup(options: { capabilities?: string[]; sequences?: unknown[]; diagram?: Record<string, unknown> } = {}) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['sources:read', 'cartographie:read', 'cartographie:write']
   vi.stubGlobal(
@@ -62,11 +63,15 @@ function setup(options: { capabilities?: string[]; sequences?: unknown[] } = {})
       calls.push({ method, path, body: init?.body as string | undefined })
       let body: unknown = {}
       if (path === '/api/session') body = { authenticated: true, capabilities }
-      else if (path.startsWith(`${BASE}/raw-explorer/app/diagram`)) body = DIAGRAM
+      else if (path.startsWith(`${BASE}/raw-explorer/app/diagram`)) body = options.diagram ?? DIAGRAM
       else if (path === `${CARTO}/objets`) body = { readonly: false, objects: OBJECTS }
       else if (path === `${CARTO}/sequences` && method === 'GET') body = { sequences: options.sequences ?? [] }
       else if (path === `${CARTO}/domaines`) body = { domains: DOMAINS, problems: [] }
-      else if (path === `${CARTO}/sequences/verifier`) body = { valid: true, error: null, name: 'Passage de commande', suggested_key: 'SEQ-PASSAGE-DE-COMMANDE' }
+      else if (path === `${CARTO}/sequences/verifier`) {
+        // Comme le serveur : le nom proposé, et la clé qui en découle.
+        const name = (JSON.parse(String(init?.body)) as { name?: string }).name ?? ''
+        body = { valid: true, error: null, name, suggested_key: `SEQ-${name.toUpperCase().replace(/[^A-Z0-9]+/g, '-')}` }
+      }
       else if (path === `${CARTO}/sequences/importer`) {
         const req = JSON.parse(String(init?.body)) as { key: string; name: string }
         body = { key: req.key, name: req.name, revision: 'draft:1' }
@@ -120,6 +125,23 @@ describe('Exposer une séquence collectée dans la carto', () => {
     expect(JSON.parse(String(placed?.body))).toEqual({ type: 'sequence', id: 'SEQ-PASSAGE-DE-COMMANDE', domain: 'ventes' })
   })
 
+  it('sans titre : le nom proposé est le fichier sans extension, tirets changés en espaces ; la clé est sous le nom', async () => {
+    const calls = setup({ diagram: { ...DIAGRAM, title: '', origin: 'docs/admin-ouvrir-caisse.mmd' } })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Exposer dans la carto' }))
+    await user.click(await screen.findByRole('option', { name: /Ventes/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Exposer dans la carto' })
+    // Le fichier reste montré tel quel ; c'est le nom proposé qui change.
+    expect(within(dialog).getByText('admin-ouvrir-caisse.mmd')).toBeInTheDocument()
+    await waitFor(() => expect(within(dialog).getByLabelText('Nom')).toHaveValue('admin ouvrir caisse'))
+    expect(within(dialog).getByLabelText('Clé')).toHaveValue('SEQ-ADMIN-OUVRIR-CAISSE')
+    const checked = calls.find((c) => c.path === `${CARTO}/sequences/verifier`)
+    expect(JSON.parse(String(checked?.body)).name).toBe('admin ouvrir caisse')
+    const name = within(dialog).getByLabelText('Nom')
+    const key = within(dialog).getByLabelText('Clé')
+    expect(name.compareDocumentPosition(key) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('un diagramme déjà exposé montre sa séquence et ne propose plus le bouton', async () => {
     setup({ sequences: [{ key: 'SEQ-COMMANDE', name: 'Commande', origin: { source: 'app', path: COPY } }] })
     const badge = await screen.findByRole('link', { name: 'Exposé · SEQ-COMMANDE' })
@@ -132,5 +154,13 @@ describe('Exposer une séquence collectée dans la carto', () => {
     await screen.findByRole('heading', { name: 'Passage de commande' })
     await waitFor(() => expect(calls.some((c) => c.path === `${CARTO}/sequences`)).toBe(true))
     expect(screen.queryByRole('button', { name: 'Exposer dans la carto' })).not.toBeInTheDocument()
+  })
+
+  it('nom proposé : le titre, sinon le fichier sans extension ni tirets, avec son rang', () => {
+    expect(proposedSequenceName({ title: 'Commande', origin: 'docs/a-b.puml', block: 1 })).toBe('Commande')
+    expect(proposedSequenceName({ title: '', origin: 'docs/admin--ouvrir-caisse.puml', block: 1 })).toBe('admin ouvrir caisse')
+    expect(proposedSequenceName({ title: '', origin: 'docs/flux-commande.puml', block: 2 })).toBe('flux commande #2')
+    expect(proposedSequenceName({ title: '', origin: 'docs/archi.md', block: 1 })).toBe('archi #1')
+    expect(proposedSequenceName({ title: '', origin: 'docs/sans_extension', block: 1 })).toBe('sans_extension')
   })
 })
