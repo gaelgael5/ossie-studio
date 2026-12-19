@@ -24,7 +24,6 @@ function row(over: Record<string, unknown> = {}) {
     secret_label: 'Mot de passe',
     secret_used_by_others: 0,
     owner: 'me',
-    can_manage: true,
     ...over,
   }
 }

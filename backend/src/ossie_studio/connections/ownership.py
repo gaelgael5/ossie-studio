@@ -46,17 +46,11 @@ def can_see(owner_id: uuid.UUID | None, who: Viewer) -> bool:
     return owner_id == who.user_id or (owner_id is None and who.admin)
 
 
-def can_manage(owner_id: uuid.UUID | None, who: Viewer) -> bool:
-    return can_see(owner_id, who)
-
-
 def kind(owner_id: uuid.UUID | None, who: Viewer) -> dict[str, object]:
-    """Ce que l'écran montre de la propriété d'une connexion qu'il liste (une connexion
-    vue est à la personne, ou à l'application pour un administrateur)."""
-    return {
-        "owner": "me" if owner_id == who.user_id else "application",
-        "can_manage": can_manage(owner_id, who),
-    }
+    """Ce que l'écran montre de la propriété d'une connexion qu'il liste. Une connexion
+    vue est à la personne, ou à l'application pour un administrateur : qui la voit la
+    gère (`can_see`)."""
+    return {"owner": "me" if owner_id == who.user_id else "application"}
 
 
 async def db_connection_secret(

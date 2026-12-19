@@ -98,16 +98,14 @@ def _payload(c: DbConnection) -> dict[str, object]:
 
 
 async def _visible(
-    conn: ConnDep, user: User, connection_id: uuid.UUID, *, manage: bool = False
+    conn: ConnDep, user: User, connection_id: uuid.UUID
 ) -> tuple[DbConnection, ownership.Viewer]:
     """La connexion, si `user` la voit (connexions par personne, 08/12/2026) ; inconnue
-    sinon. `manage` : il doit aussi pouvoir la gérer (voir `connections/ownership.py`)."""
+    sinon. Qui la voit la gère (voir `connections/ownership.py`)."""
     found = await db_get_db_connection(conn, connection_id)
     who = await ownership.viewer(conn, user)
     if found is None or not ownership.can_see(found.owner_id, who):
         raise ApiError("db_connection_not_found", status_code=404)
-    if manage and not ownership.can_manage(found.owner_id, who):
-        raise ApiError("forbidden", status_code=403)
     return found, who
 
 
@@ -262,7 +260,7 @@ async def database_schemas(
 async def test_db_connection(
     conn: ConnDep, crypto: CryptoDep, user: ConnectionsWrite, connection_id: uuid.UUID
 ) -> dict[str, object]:
-    connection, _who = await _visible(conn, user, connection_id, manage=True)
+    connection, _who = await _visible(conn, user, connection_id)
     await check_saved_db_connection(conn, crypto, connection)
     updated = await db_get_db_connection(conn, connection_id)
     assert updated is not None
@@ -275,7 +273,7 @@ async def delete_db_connection(
 ) -> None:
     # Aucune source ne la cite : une source ne cite qu'une connexion de son espace
     # (ticket d6c0e8f2). Le refus d'une connexion citée vaut pour les connexions d'espace.
-    current, _who = await _visible(conn, user, connection_id, manage=True)
+    current, _who = await _visible(conn, user, connection_id)
     secret_outcome = "kept"  # noqa: S105  (état journalisé, pas un secret)
     async with audited(
         conn, user, DELETED, "db_connection", connection_id, current.label if current else ""

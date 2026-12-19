@@ -615,8 +615,7 @@ export const fr = {
     scope_azure_devops_write: 'Code en lecture et écriture',
     connectedAs: 'Connecté en tant que {{identity}} · secret {{slug}} (catégorie {{category}})',
     connectionUsageHint:
-      'La connexion sert à rattacher des espaces Git. Une source cite une connexion de son espace, jamais une connexion personnelle. L’écriture est éprouvée au rattachement d’un espace, pas ici.',
-    usedByCount: 'Utilisée par : {{spaces}} espace(s) Git',
+      'La connexion sert à créer des espaces Git : elle est alors copiée dans l’espace, qui la garde même si vous la supprimez ici. Une source cite une connexion de son espace, jamais une connexion personnelle. L’écriture est éprouvée à la création d’un espace, pas ici.',
     dbUsedBySources: 'Utilisée par : {{sources}} source(s)',
     panelError: 'Cette connexion est en erreur : la liste des dépôts n’est pas disponible.',
     repositoriesReadable: 'Dépôts lisibles : {{count}}',
@@ -687,7 +686,6 @@ export const fr = {
     keyfilePasswordHelp: 'Sans fichier de clé, la connexion se fait avec ce mot de passe ou ce jeton (PAT). La paire de clés reste la méthode recommandée : Snowflake retire peu à peu le mot de passe seul.',
     connectionOwner_me: 'à moi',
     connectionOwner_application: 'application',
-    connectionNotMine: 'Partagée par une autre personne',
     noConnections: 'Aucune connexion déclarée.',
     deleteConnectionConfirm: 'Supprimer cette connexion ? Son jeton (secret) est aussi supprimé.',
 

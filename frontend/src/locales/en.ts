@@ -613,8 +613,7 @@ export const en = {
     scope_azure_devops_write: 'Code read and write',
     connectedAs: 'Connected as {{identity}} · secret {{slug}} ({{category}} category)',
     connectionUsageHint:
-      'The connection attaches Git spaces. A source uses a connection of its space, never a personal connection. Write access is proven when attaching a space, not here.',
-    usedByCount: 'Used by: {{spaces}} Git space(s)',
+      'The connection is used to create Git spaces: it is then copied into the space, which keeps it even if you delete it here. A source uses a connection of its space, never a personal connection. Write access is proven when a space is created, not here.',
     dbUsedBySources: 'Used by: {{sources}} source(s)',
     panelError: 'This connection is in error: the repository list is unavailable.',
     repositoriesReadable: 'Readable repositories: {{count}}',
@@ -685,7 +684,6 @@ export const en = {
     keyfilePasswordHelp: 'Without a key file, the connection uses this password or token (PAT). Key-pair remains the recommended method: Snowflake is phasing out password-only sign-in.',
     connectionOwner_me: 'mine',
     connectionOwner_application: 'application',
-    connectionNotMine: 'Shared by someone else',
     noConnections: 'No connection declared.',
     deleteConnectionConfirm: 'Delete this connection? Its token (secret) is deleted too.',
 

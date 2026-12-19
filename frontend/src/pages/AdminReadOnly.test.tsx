@@ -50,13 +50,13 @@ const CONNECTOR = {
 const FORGE = {
   id: 'c1', label: 'Forge Acme', slug: 'forge-acme', forge: 'github', url: 'https://forge.example.com',
   identity: 'lea', last_status: 'valid', last_error_code: null, last_checked_at: null,
-  secret_slug: 's', secret_label: 'S', secret_used_by_others: 0, used_by_spaces: 0,
-  owner: 'me', can_manage: true,
+  secret_slug: 's', secret_label: 'S', secret_used_by_others: 0,
+  owner: 'me',
 }
 const DATABASE = {
   id: 'd1', label: 'Base Globex', slug: 'base-globex', engine: 'postgresql', target: 'db.example.com/stock',
   identity: 'lea', server_version: '16', last_status: 'valid', last_error_code: null, last_checked_at: null,
-  secret_slug: 's', secret_label: 'S', secret_used_by_others: 0, owner: 'me', can_manage: true,
+  secret_slug: 's', secret_label: 'S', secret_used_by_others: 0, owner: 'me',
 }
 
 /** Les réponses GET de chaque écran ; tout le reste répond `{}`. */

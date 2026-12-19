@@ -568,12 +568,10 @@ export interface Connection {
   /** La case « supprimer aussi le secret » aura un effet : secret de l'appelant, ou sans
    * propriétaire avec `secrets:write` (ticket 0c59c37d). */
   secret_deletable?: boolean
-  used_by_spaces: number
   /** Connexions par personne (08/12/2026) : à moi, ou à l'application (sans propriétaire).
    * Une connexion personnelle ne se partage pas (ticket d6c0e8f2) : ce qui se partage, ce
-   * sont les connexions d'un espace. */
+   * sont les connexions d'un espace. Qui la voit la gère. */
   owner?: ConnectionOwner
-  can_manage?: boolean
 }
 
 export type ConnectionOwner = 'me' | 'application'
@@ -607,9 +605,9 @@ export interface DbConnectionItem {
   /** Salesforce : mode (`client_credentials` | `user`), org et version d'API. Vide pour
    * les autres moteurs. */
   details?: Record<string, string>
-  /** Connexions par personne (08/12/2026) : à moi, ou à l'application (sans propriétaire). */
+  /** Connexions par personne (08/12/2026) : à moi, ou à l'application (sans propriétaire).
+   * Qui la voit la gère. */
   owner?: ConnectionOwner
-  can_manage?: boolean
 }
 
 export interface DbEngineField {

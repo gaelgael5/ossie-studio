@@ -17,7 +17,9 @@ from typing import Any
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.databases.salesforce import MODE_USER
 from tests.conftest import db_fetchval
+from tests.salesforce_org import CLIENT_ID, DOMAIN
 from tests.space_connection_helpers import insert_space
 from tests.test_db_connections import PG_PARAMS, PG_PASSWORD
 from tests.test_secret_owner import Join, _recording_github, admin, join  # noqa: F401 — fixtures partagées
@@ -62,7 +64,9 @@ async def test_une_connexion_est_a_qui_la_cree_et_ne_se_partage_pas(
 
     mine = await _listed(ana)
     assert list(mine) == ["PG d'Ana"]
-    assert (mine["PG d'Ana"]["owner"], mine["PG d'Ana"]["can_manage"]) == ("me", True)
+    assert mine["PG d'Ana"]["owner"] == "me"
+    # Qui voit une connexion personnelle la gère : la liste ne porte plus `can_manage`.
+    assert "can_manage" not in mine["PG d'Ana"]
     # Ni Bob, ni l'administrateur ne voient la connexion d'Ana.
     assert list(await _listed(bob)) == ["PG de Bob"]
     assert await _listed(admin) == {}
@@ -91,7 +95,8 @@ async def test_connexion_sans_proprietaire_reservee_aux_administrateurs(
         await conn.execute("UPDATE db_connections SET owner_id = NULL")
     assert await _listed(ana) == {}
     seen = (await _listed(admin))["Reprise"]
-    assert (seen["owner"], seen["can_manage"]) == ("application", True)
+    assert seen["owner"] == "application"
+    assert "can_manage" not in seen
     assert (await admin.post(f"/api/db-connections/{connection_id}/test")).status_code == 200
 
 
@@ -233,7 +238,9 @@ async def test_supprimer_sa_connexion_ne_coupe_pas_les_espaces_crees_avec(
                 conn, name=name, like=connection_id, repo_url=f"https://github.com/o/{name.lower()}"
             )
     listed = (await ana.get("/api/connections")).json()["connections"]
-    assert [c["used_by_spaces"] for c in listed] == [0]
+    # La connexion d'Ana ne sert aucun espace : la liste n'a plus de compteur d'espaces.
+    assert [c["id"] for c in listed] == [connection_id]
+    assert "used_by_spaces" not in listed[0]
 
     removed = await ana.delete(f"/api/connections/{connection_id}?delete_secret=true")
     assert removed.status_code == 204, removed.text
@@ -249,3 +256,34 @@ async def test_supprimer_sa_connexion_ne_coupe_pas_les_espaces_crees_avec(
         )
     assert [(r["name"], r["own"]) for r in rows] == [("Fusions", True), ("Ventes", True)]
     assert kept == 2
+
+
+async def test_reconnecter_salesforce_reserve_au_proprietaire(
+    app: FastAPI,
+    join: Join,  # noqa: F811
+) -> None:
+    """« Se reconnecter » à Salesforce ouvre un parcours sur la connexion d'une personne :
+    seule elle peut le faire. Une autre personne qui a les mêmes droits reçoit la réponse
+    d'une connexion inconnue, et aucun parcours n'est ouvert pour elle."""
+    ana = await join("ana@example.org", CAPS)
+    bob = await join("bob@example.org", CAPS)
+    secret = await ana.post(
+        "/api/me/secrets",
+        json={"slug": "sf-ana", "label": "Secret", "category": "salesforce", "value": "x"},
+    )
+    assert secret.status_code == 201, secret.text
+    connection_id = await db_fetchval(
+        app,
+        "INSERT INTO db_connections (label, slug, engine, target, params, secret_slug, identity, "
+        "server_version, last_status, owner_id) VALUES ('Org Acme', 'org-acme', 'salesforce', "
+        "'acme.my.salesforce.com', $1, 'sf-ana', 'ana', '61.0', 'valid', "
+        "(SELECT id FROM users WHERE email = 'ana@example.org')) RETURNING id",
+        {"domain": DOMAIN, "client_id": CLIENT_ID, "mode": MODE_USER},
+    )
+    start = "/api/db-connections/salesforce/oauth/start"
+    refused = await bob.post(start, json={"reconnect": str(connection_id)})
+    assert (refused.status_code, refused.json()["error"]) == (404, "db_connection_not_found")
+    assert await db_fetchval(app, "SELECT count(*) FROM salesforce_oauth_flows") == 0
+    allowed = await ana.post(start, json={"reconnect": str(connection_id)})
+    assert allowed.status_code == 200, allowed.text
+    assert await db_fetchval(app, "SELECT count(*) FROM salesforce_oauth_flows") == 1

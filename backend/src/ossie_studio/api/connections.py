@@ -48,7 +48,6 @@ from ossie_studio.secretstore.access import (
 from ossie_studio.secretstore.service import db_get_secret, resolve_secret_value
 from ossie_studio.secretstore.usages import db_count_secret_usages
 from ossie_studio.slugs import is_valid_slug
-from ossie_studio.spaces.service import db_spaces_using_connection
 
 log = structlog.get_logger(__name__)
 
@@ -93,17 +92,15 @@ def _payload(c: Connection) -> dict[str, object]:
 
 
 async def _visible(
-    conn: ConnDep, user: User, connection_id: uuid.UUID, *, manage: bool = False
+    conn: ConnDep, user: User, connection_id: uuid.UUID
 ) -> tuple[Connection, ownership.Viewer]:
     """La connexion, si `user` la voit (connexions par personne, 08/12/2026) ; inconnue
-    sinon. `manage` : il doit aussi pouvoir la gérer (propriétaire, ou administrateur pour
-    une connexion de l'application) ; une connexion partagée se voit sans se gérer."""
+    sinon. Qui la voit la gère : son propriétaire, ou l'administrateur pour une connexion
+    de l'application."""
     found = await db_get_connection(conn, connection_id)
     who = await ownership.viewer(conn, user)
     if found is None or not ownership.can_see(found.owner_id, who):
         raise ApiError("connection_not_found", status_code=404)
-    if manage and not ownership.can_manage(found.owner_id, who):
-        raise ApiError("forbidden", status_code=403)
     return found, who
 
 
@@ -115,7 +112,6 @@ async def _row(
 ) -> dict[str, object]:
     secret = await db_get_secret(conn, c.secret_slug)
     others = await db_count_secret_usages(conn, c.secret_slug, exclude=("connections", c.id))
-    spaces = await db_spaces_using_connection(conn, c.id)
     return {
         **_payload(c),
         "secret_slug": c.secret_slug,
@@ -124,9 +120,6 @@ async def _row(
         # La case « supprimer aussi le secret » n'est proposée que si elle aura un
         # effet (ticket 0c59c37d) : la suppression répond 204 quelle que soit l'issue.
         "secret_deletable": secret is not None and can_remove_with_object(secret, actor),
-        # « Utilisée par » : les espaces Git. Aucune source ne la cite : une source ne
-        # cite qu'une connexion de son espace (ticket d6c0e8f2).
-        "used_by_spaces": len(spaces),
         **ownership.kind(c.owner_id, who),
     }
 
@@ -301,7 +294,7 @@ async def update_connection(
     connection_id: uuid.UUID,
     body: ConnectionUpdate,
 ) -> dict[str, object]:
-    current, _who = await _visible(conn, user, connection_id, manage=True)
+    current, _who = await _visible(conn, user, connection_id)
     # Mêmes règles qu'à la création ; la forge (figée) vient de la connexion.
     errors = validate_connection(body.label, current.forge, body.url, body.secret_slug)
     if errors:
@@ -320,7 +313,7 @@ async def update_connection(
     token = (await resolve_secret_value(conn, crypto, secret.slug)).reveal()
 
     # Vérification AVANT d'écrire : une modification refusée par la forge laisse
-    # la connexion telle qu'elle était (les espaces qui s'en servent continuent).
+    # la connexion telle qu'elle était.
     async with http_client_factory() as client:
         try:
             identity = await get_strategy(current.forge).verify(client, url, token)
@@ -354,7 +347,7 @@ async def test_connection(
     http_client_factory: HttpFactoryDep,
     connection_id: uuid.UUID,
 ) -> dict[str, object]:
-    connection, _who = await _visible(conn, user, connection_id, manage=True)
+    connection, _who = await _visible(conn, user, connection_id)
     await check_saved_connection(conn, crypto, http_client_factory, connection)
     updated = await db_get_connection(conn, connection_id)
     assert updated is not None
@@ -365,7 +358,7 @@ async def test_connection(
 async def delete_connection(
     conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, delete_secret: bool = False
 ) -> None:
-    await _visible(conn, user, connection_id, manage=True)
+    await _visible(conn, user, connection_id)
     # Aucun espace Git n'utilise une connexion d'ici : la connexion du dépôt d'un espace
     # appartient à l'espace (ticket fd8c350e, imposé par une clé étrangère). Sa suppression
     # est refusée par la section « Connexions de l'espace ».

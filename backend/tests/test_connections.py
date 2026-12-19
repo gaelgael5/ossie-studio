@@ -384,11 +384,12 @@ async def test_adresse_qui_n_est_pas_une_forge_refus_nomme_a_la_creation_et_au_t
     assert (body["last_status"], body["last_error_code"]) == ("error", "connection_url_unreachable")
 
 
-async def test_payload_utilisee_par(admin_client: AsyncClient) -> None:
+async def test_payload_sans_compteur_d_usage(admin_client: AsyncClient) -> None:
     await _create(admin_client)
     c = (await admin_client.get("/api/connections")).json()["connections"][0]
-    assert c["used_by_spaces"] == 0
-    # Une source ne cite qu'une connexion de son espace (ticket d6c0e8f2) : pas de compteur.
+    # Une connexion personnelle ne sert ni de dépôt à un espace (ticket fd8c350e) ni à
+    # une source (ticket d6c0e8f2) : aucun compteur « utilisée par ».
+    assert "used_by_spaces" not in c
     assert "used_by_sources" not in c
 
 

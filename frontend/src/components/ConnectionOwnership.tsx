@@ -7,12 +7,6 @@ import type { ConnectionOwner } from '../apiClient'
 
 interface Owned {
   owner?: ConnectionOwner
-  can_manage?: boolean
-}
-
-/** Gère-t-on cette connexion ? Une réponse d'avant la règle (sans le champ) : oui. */
-export function canManage(c: Owned): boolean {
-  return c.can_manage !== false
 }
 
 export function OwnerBadge({ connection }: { connection: Owned }) {
