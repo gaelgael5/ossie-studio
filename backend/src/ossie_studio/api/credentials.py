@@ -15,7 +15,6 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.common import CurrentUser
-from ossie_studio.connections.service import db_get_connection
 from ossie_studio.credentials.service import (
     STATUS_REFUSED,
     STATUS_VALID,
@@ -78,10 +77,16 @@ async def _readable_space(conn: ConnDep, user: User, space_id: uuid.UUID) -> Git
 
 
 async def _connection(conn: ConnDep, connection_id: uuid.UUID) -> Connection:
-    connection = await db_get_connection(conn, connection_id)
-    if connection is None:
+    """La connexion de dépôt d'un espace que cite un identifiant personnel : une connexion
+    d'espace depuis le ticket fd8c350e (l'identifiant suit la connexion de dépôt)."""
+    row = await conn.fetchrow(
+        "SELECT c.* FROM connections c JOIN git_spaces s "
+        "ON s.connection_id = c.id AND s.id = c.space_id WHERE c.id = $1",
+        connection_id,
+    )
+    if row is None:
         raise ApiError("credential_not_found", status_code=404)
-    return connection
+    return Connection.from_row(row)
 
 
 @router.get("")

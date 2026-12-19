@@ -14,9 +14,9 @@ const SETTINGS = {
   reset_enabled: false,
   link_minutes: 60,
   public_url: '',
-  public_url_configured: '',
+  public_url_configured: 'http://192.0.2.20:8083',
   public_url_effective: 'http://192.0.2.20:8083',
-  public_url_source: 'relevee',
+  public_url_source: 'config',
   profiles: [{ id: 'p1', name: 'Lecteur' }],
   offered: { signup: false, reset: false, suspended: null },
 }
@@ -61,7 +61,7 @@ describe('Inscriptions', () => {
     const minutes = screen.getByLabelText('Durée de validité des liens (minutes)')
     await user.clear(minutes)
     await user.type(minutes, '30')
-    expect(screen.getByText(/relevée chez l’administrateur : http:\/\/192\.0\.2\.20:8083/)).toBeInTheDocument()
+    expect(screen.getByText(/http:\/\/192\.0\.2\.20:8083 \(configuration du serveur\)/)).toBeInTheDocument()
     // L'adresse publique se règle sur la page Paramètres : ici, lecture et lien seulement.
     expect(screen.queryByLabelText('Adresse publique de l’application')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'La régler dans Réglages › Paramètres' })).toHaveAttribute('href', '/reglages?section=parametres')
@@ -79,5 +79,20 @@ describe('Inscriptions', () => {
     setup({ ...SETTINGS, signup_enabled: true, profile_id: 'p1', offered: { signup: false, reset: false, suspended: 'mail' } })
     expect(await screen.findByText(/suspendues : le serveur de mail est désactivé/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Serveur de mail' })).toHaveAttribute('href', '/reglages?section=serveur-mail')
+  })
+
+  it('suspendues faute d’adresse publique : la page le dit et renvoie aux Paramètres, sans rien relever', async () => {
+    setup({
+      ...SETTINGS,
+      reset_enabled: true,
+      public_url_configured: '',
+      public_url_effective: '',
+      public_url_source: 'none',
+      offered: { signup: false, reset: false, suspended: 'url' },
+    })
+    expect(await screen.findByText(/Un administrateur la règle dans les Paramètres/)).toBeInTheDocument()
+    expect(screen.queryByText(/Rechargez cette page/)).not.toBeInTheDocument()
+    const links = screen.getAllByRole('link', { name: 'La régler dans Réglages › Paramètres' })
+    expect(links.every((link) => link.getAttribute('href') === '/reglages?section=parametres')).toBe(true)
   })
 })

@@ -1,266 +1,178 @@
-import { useId, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useId } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
-import { globalCapabilities } from '../spaceCapabilities'
-import type { ImportRestTest, ReferentielImportDetail } from '../apiClient'
+import type { ApiAuthMode, ImportRestTest, ReferentielImportDetail } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { CopyButton } from '../components/CopyButton'
 import { ErrorList } from '../components/ErrorList'
-import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
-import { useSession } from '../hooks'
+import { authDraftOf } from './apiAuth'
 import type { AuthDraft, AuthField, AuthProblem } from './apiAuth'
 import type { RestAuth } from './restRequest'
 
 // Ce que les formats d'API de l'onglet Imports partagent : « API REST » (ticket cca4fc61)
-// et « GraphQL » (ticket 28032759). Le secret se choisit (ou se crée sur place, comme sur
-// les autres écrans) ; l'écran n'en connaît que la référence, le curl l'écrit `***`.
-// L'import est fait au nom de la personne (ticket 8b109524) : elle y choisit ses secrets, les
-// secrets partagés et, si elle administre les secrets, les secrets sans propriétaire ; « + »
-// crée un secret à elle (un secret sans propriétaire pour qui administre les secrets).
-// « Tester » demande l'appel au SERVEUR (jamais depuis le navigateur). Clé d'API et client
-// OAuth2 (ticket 9f2bbf44) : leurs réglages non secrets se font sous le secret
-// (`ApiAuthFields`) et vont dans la déclaration ; le jeton OAuth2 est demandé par le
-// serveur, jamais par le navigateur.
+// et « GraphQL » (ticket 28032759). Depuis le ticket 06e4a2f2 (epic « Connexions
+// d'espace »), l'import cite une **connexion d'API de l'espace** : son adresse de base,
+// son authentification et son secret ; l'import n'y ajoute qu'un chemin. Qui déclare des
+// sources dans l'espace (`sources:declare`) ou l'administre choisit la connexion ; les
+// autres lancent l'import avec celle enregistrée. Le secret ne se voit jamais, le curl
+// l'écrit `***`. « Tester » demande l'appel au SERVEUR (jamais depuis le navigateur), qui
+// relit la connexion dans l'espace de l'import à chaque appel.
 
-const SECRETS_QUERY = ['secrets', 'choices', 'import-rest']
-const USER_TOKEN = 'user_token'
+// Les capacités qui permettent de lister et de choisir les connexions de l'espace.
+const CHOOSE = ['sources:declare', 'spaces:admin']
 
-/** Les secrets utilisables (catégories que l'appel sait porter : Bearer, Basic, clé d'API,
- * client OAuth2), celui choisi, l'authentification qu'il porte (pour le curl et les
- * réglages), et s'il a disparu ou n'est pas accessible à la personne. */
-export function useApiSecret(detail: ReferentielImportDetail, secret: string) {
-  const usable = detail.secret_categories ?? {}
-  const secrets = useQuery({ queryKey: SECRETS_QUERY, queryFn: () => api.listSecretChoices(), retry: false })
-  const choices = (secrets.data?.secrets ?? []).filter((s) => s.category in usable)
-  const chosen = choices.find((s) => s.slug === secret)
-  /** L'authentification que porte un secret (`category` : celle d'un secret tout juste créé,
-   * pas encore dans la liste). */
-  const kindOf = (slug: string, category?: string): RestAuth => {
-    if (!slug) return null
-    const found = category ?? choices.find((s) => s.slug === slug)?.category ?? (slug === detail.secret ? detail.secret_category : null)
-    return found && usable[found] ? usable[found] : 'other'
-  }
-  const auth = kindOf(secret)
-  // Partage jamais réglé (décision de Gael, ticket 1491e6ba) : bloquant comme un secret
-  // disparu, mais dit à part, avec ce qu'il faut faire.
-  const unshared = secret !== '' && secret === detail.secret && detail.secret_unshared === true
-  const missing = (secret !== '' && secret === detail.secret && detail.secret_missing === true) || unshared
-  const [creating, setCreating] = useState(false)
+/** L'authentification que porte un mode de connexion, pour le curl. */
+export function modeAuth(mode: ApiAuthMode | string | null | undefined): RestAuth {
+  if (!mode || mode === 'none') return null
+  if (mode === 'bearer' || mode === 'basic' || mode === 'apikey' || mode === 'oauth2') return mode
+  return 'other'
+}
+
+interface ShownConnection {
+  slug: string
+  label: string
+  base_url: string
+  auth_mode: string
+  auth: Record<string, unknown>
+}
+
+/** Les connexions d'API de l'espace que la personne peut choisir, celle choisie (relue dans
+ * la liste, ou celle enregistrée telle que la fiche de l'import la décrit pour qui ne peut
+ * pas lister), son adresse de base et son authentification (pour le curl), et si elle
+ * manque dans l'espace. */
+export function useApiConnection(spaceId: string, detail: ReferentielImportDetail, connection: string) {
+  const me = useQuery({ queryKey: ['space-me', spaceId], queryFn: () => api.mySpaceCapabilities(spaceId) })
+  const canChoose = (me.data?.capabilities ?? []).some((c) => CHOOSE.includes(c))
+  const list = useQuery({
+    queryKey: ['space-connections', spaceId],
+    queryFn: () => api.listSpaceConnections(spaceId),
+    enabled: canChoose,
+    retry: false,
+  })
+  const choices = list.data?.apis ?? []
+  const listed = choices.find((c) => c.slug === connection)
+  const saved: ShownConnection | null =
+    connection !== '' && connection === detail.connection && !detail.connection_missing && detail.connection_base_url
+      ? {
+          slug: connection,
+          label: detail.connection_label ?? connection,
+          base_url: detail.connection_base_url,
+          auth_mode: detail.connection_auth_mode ?? 'none',
+          auth: detail.connection_auth ?? {},
+        }
+      : null
+  const chosen: ShownConnection | null = listed ?? saved
+  const missing =
+    connection !== '' &&
+    (connection === detail.connection ? detail.connection_missing === true : list.isSuccess && listed === undefined)
   return {
-    usable,
-    categories: secrets.data?.categories ?? {},
-    inputs: secrets.data?.category_inputs ?? {},
+    connection,
+    canChoose,
     choices,
+    listed: list.isSuccess,
     chosen,
-    auth,
-    kindOf,
     missing,
-    unshared,
-    secret,
-    creating,
-    setCreating,
+    base: chosen?.base_url ?? '',
+    auth: modeAuth(chosen?.auth_mode),
+    settings: authDraftOf(chosen?.auth),
   }
 }
 
-export type ApiSecret = ReturnType<typeof useApiSecret>
+export type ApiConnectionState = ReturnType<typeof useApiConnection>
 
-/** La liste des secrets, et « + » qui ouvre la création sur place. */
-export function ApiSecretSelect({
+/** La liste des connexions d'API de l'espace ; sans le droit de choisir, celle enregistrée
+ * seulement. Sous elle : l'adresse de base où part l'appel. */
+export function ApiConnectionSelect({
   state,
   readOnly,
   onChange,
 }: {
-  state: ApiSecret
+  state: ApiConnectionState
   readOnly: boolean
-  onChange: (secret: string) => void
+  onChange: (connection: string) => void
 }) {
   const { t } = useTranslation()
   const id = useId()
-  /** À qui est le secret proposé : à la personne, ou partagé par l'administrateur. */
-  const named = (s: ApiSecret['choices'][number]) => {
-    const name = `${s.label} (${s.slug})`
-    if (s.mine) return t('secretChoiceMine', { name })
-    return s.shared ? t('secretChoiceShared', { name }) : name
-  }
+  const inList = state.choices.some((c) => c.slug === state.connection)
   return (
     <div className="field">
-      <label className="field-label" htmlFor={`${id}-secret`}>
-        {t('refImportRestSecret')}
+      <label className="field-label" htmlFor={`${id}-connection`}>
+        {t('refImportApiConnection')}
       </label>
-      <div className="field-inline">
-        <select
-          id={`${id}-secret`}
-          className="select"
-          value={state.secret}
-          disabled={readOnly}
-          onChange={(e) => onChange(e.target.value)}
-        >
-          <option value="">{t('refImportRestSecretNone')}</option>
-          {state.choices.map((s) => (
-            <option key={s.slug} value={s.slug}>
-              {named(s)}
-            </option>
-          ))}
-          {state.secret && !state.chosen ? (
-            // Le secret désigné, hors de la liste : supprimé, ou pas accessible à la personne.
-            <option value={state.secret}>
-              {state.missing ? t('refImportRestSecretGone', { secret: state.secret }) : state.secret}
-            </option>
-          ) : null}
-        </select>
-        {!readOnly ? (
-          <button
-            type="button"
-            className="btn"
-            aria-label={t('newSecretTitle')}
-            title={t('newSecretTitle')}
-            onClick={() => state.setCreating((v) => !v)}
-          >
-            +
-          </button>
+      <select
+        id={`${id}-connection`}
+        className="select"
+        value={state.connection}
+        disabled={readOnly || !state.canChoose}
+        aria-describedby={`${id}-connection-hint`}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="">{t('refImportApiConnectionNone')}</option>
+        {state.choices.map((c) => (
+          <option key={c.slug} value={c.slug}>
+            {`${c.label} (${c.slug})`}
+          </option>
+        ))}
+        {state.connection && !inList ? (
+          // La connexion désignée, hors de la liste : absente de l'espace, ou la personne ne
+          // peut pas lister ses connexions.
+          <option value={state.connection}>
+            {state.missing
+              ? t('refImportApiConnectionGone', { connection: state.connection })
+              : `${state.chosen?.label ?? state.connection} (${state.connection})`}
+          </option>
         ) : null}
-      </div>
-      <span className="field-hint">{t('refImportRestSecretHint')}</span>
+      </select>
+      {state.chosen ? (
+        <span className="field-hint mono raw-break">{t('refImportApiConnectionBase', { url: state.chosen.base_url })}</span>
+      ) : null}
+      <span id={`${id}-connection-hint`} className="field-hint">
+        {state.canChoose
+          ? state.listed && state.choices.length === 0
+            ? t('refImportApiConnectionEmpty')
+            : t('refImportApiConnectionHint')
+          : t('refImportApiConnectionHintFixed')}
+      </span>
     </div>
   )
 }
 
-/** Les libellés des champs d'un secret selon ce qu'il porte : identifiant et mot de passe
- * (Basic), identifiant et secret du client (OAuth2), clé d'API, jeton. */
-function secretLabels(auth: RestAuth): { user: string; value: string } {
-  if (auth === 'oauth2') return { user: 'refImportRestSecretClientId', value: 'refImportRestSecretClientSecret' }
-  if (auth === 'basic') return { user: 'refImportRestSecretUser', value: 'refImportRestSecretPassword' }
-  if (auth === 'apikey') return { user: '', value: 'refImportRestSecretKey' }
-  return { user: '', value: 'refImportRestSecretToken' }
-}
-
-/** Sous la ligne contrat / secret : l'alerte du secret disparu, et la création d'un
- * secret sur place, puis sa sélection (`onChange` reçoit aussi sa catégorie : le secret
- * n'est pas encore dans la liste). */
-export function ApiSecretPanel({
-  state,
-  onChange,
-}: {
-  state: ApiSecret
-  onChange: (secret: string, category: string) => void
-}) {
+/** Sous la ligne contrat / connexion : la connexion absente de l'espace, et l'ancien
+ * format (secret, adresse complète ou réglages d'authentification dans la déclaration),
+ * refusé tant que l'import n'est pas enregistré avec une connexion. */
+export function ApiConnectionNotice({ state, detail }: { state: ApiConnectionState; detail: ReferentielImportDetail }) {
   const { t } = useTranslation()
-  const queryClient = useQueryClient()
-  const id = useId()
-  const session = useSession()
-  // Qui administre les secrets crée, comme avant, un secret sans propriétaire ; les autres
-  // créent un secret à eux (« Mes secrets »).
-  const admin = globalCapabilities(session.data).includes('secrets:write')
-  const pair = useLabelSlug()
-  const [kind, setKind] = useState('api_token')
-  const [username, setUsername] = useState('')
-  const [value, setValue] = useState('')
-  const auth = state.usable[kind] ?? null
-  // Deux champs (identifiant en clair, secret masqué) que le serveur range ensemble.
-  const twoFields = state.inputs[kind] === USER_TOKEN || auth === 'basic' || auth === 'oauth2'
-  const labels = secretLabels(auth)
-  const create = useMutation({
-    mutationFn: () =>
-      (admin ? api.createSecret : api.createMySecret)({
-        slug: pair.finalSlug,
-        label: pair.label.trim(),
-        category: kind,
-        value,
-        ...(twoFields ? { username: username.trim() } : {}),
-      }),
-    onSuccess: async (created) => {
-      onChange(created.slug, kind)
-      state.setCreating(false)
-      pair.reset()
-      setUsername('')
-      setValue('')
-      await queryClient.invalidateQueries({ queryKey: ['secrets'] })
-    },
-  })
+  const legacy = detail.legacy ?? []
   return (
     <>
-      {state.missing ? (
+      {legacy.length > 0 ? (
         <p className="text-warn" role="alert">
-          {state.unshared
-            ? t('refImportRestSecretUnshared', { secret: state.secret })
-            : t('refImportRestSecretMissing', { secret: state.secret })}
+          {t('refImportApiLegacy', { keys: legacy.join(', ') })}
         </p>
       ) : null}
-      {state.creating ? (
-        <fieldset className="fieldset">
-          <legend>{t('newSecretTitle')}</legend>
-          <ErrorList messages={create.error ? errorMessages(t, create.error) : []} />
-          <LabelSlugFields idPrefix={`${id}-ns`} state={pair} labelText={t('colLabel')} slugText={t('slugLabel')} />
-          <div className="field">
-            <label className="field-label" htmlFor={`${id}-ns-kind`}>
-              {t('refImportRestSecretKind')}
-            </label>
-            <select id={`${id}-ns-kind`} className="select" value={kind} onChange={(e) => setKind(e.target.value)}>
-              {Object.keys(state.usable).map((cat) => (
-                <option key={cat} value={cat}>
-                  {t(`refImportRestSecretKind_${cat}`, { defaultValue: state.categories[cat] ?? cat })}
-                </option>
-              ))}
-            </select>
-          </div>
-          {twoFields ? (
-            <div className="field">
-              <label className="field-label" htmlFor={`${id}-ns-user`}>
-                {t(labels.user || 'refImportRestSecretUser')}
-              </label>
-              <input
-                id={`${id}-ns-user`}
-                className="input"
-                autoComplete="off"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-              />
-            </div>
-          ) : null}
-          <div className="field">
-            <label className="field-label" htmlFor={`${id}-ns-value`}>
-              {t(labels.value)}
-            </label>
-            <input
-              id={`${id}-ns-value`}
-              className="input"
-              type="password"
-              autoComplete="new-password"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-            />
-          </div>
-          <div>
-            <BusyButton
-              type="button"
-              className="btn"
-              busy={create.isPending}
-              busyText={t('refSaveBusy')}
-              disabled={!pair.label.trim() || !pair.finalSlug || !value || (twoFields && !username.trim())}
-              onClick={() => create.mutate()}
-            >
-              {t('createAndSelect')}
-            </BusyButton>
-          </div>
-        </fieldset>
+      {state.missing ? (
+        <p className="text-warn" role="alert">
+          {t('refImportApiConnectionMissing', { connection: state.connection })}
+        </p>
       ) : null}
     </>
   )
 }
 
 /** La ligne de commentaire au-dessus du curl d'un client OAuth2 (ticket 9f2bbf44) : le jeton
- * envoyé en Bearer est obtenu par le serveur auprès de l'adresse du jeton. */
+ * envoyé en Bearer est obtenu par le serveur auprès de l'adresse du jeton de la connexion. */
 export function authNote(t: TFunction, auth: RestAuth, settings: AuthDraft): string {
   if (auth !== 'oauth2') return ''
   return `# ${t('refImportApiAuthOauthNote', { url: settings.token_url.trim() || '?' })}`
 }
 
 /** Les réglages non secrets d'une clé d'API (nom, emplacement) ou d'un client OAuth2
- * (adresse du jeton, portée, audience, envoi de l'identifiant), sous le secret choisi ;
- * rien pour les autres secrets. Ils vont dans la déclaration de l'import. */
+ * (adresse du jeton, portée, audience, envoi de l'identifiant) ; rien pour les autres
+ * modes. Ils sont ceux de la connexion d'API de l'espace (ticket 06e4a2f2), et se
+ * règlent dans son formulaire (`SpaceConnectionsSection`). */
 export function ApiAuthFields({
   auth,
   draft,
@@ -363,9 +275,9 @@ export function ApiAuthFields({
   )
 }
 
-/** L'équivalent curl, en lecture seule, avec « Copier » ; `curl` vide : la requête est à
- * corriger. */
-export function CurlBlock({ curl }: { curl: string }) {
+/** L'équivalent curl, en lecture seule, avec « Copier » ; `curl` vide : `empty` dit
+ * pourquoi (requête à corriger, connexion à choisir). */
+export function CurlBlock({ curl, empty }: { curl: string; empty?: string }) {
   const { t } = useTranslation()
   const id = useId()
   return (
@@ -381,7 +293,7 @@ export function CurlBlock({ curl }: { curl: string }) {
           {curl}
         </pre>
       ) : (
-        <p className="muted small">{t('refImportRestCurlNone')}</p>
+        <p className="muted small">{empty ?? t('refImportRestCurlNone')}</p>
       )}
     </div>
   )

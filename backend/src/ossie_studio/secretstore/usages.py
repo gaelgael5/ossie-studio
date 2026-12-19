@@ -41,9 +41,9 @@ SECRET_USAGES: tuple[SecretUsage, ...] = (
     SecretUsage("mail_server", "secret_slug", "mail_server", "url"),
     # Réglage d'un compagnon (ticket b4ebfb45), libellé par son identifiant au catalogue.
     SecretUsage("companion_settings", "secret_slug", "companion", "companion_id"),
-    # Jeton de flux GitLab d'un flux surveillé (ticket ccb505f1), libellé par sa source
-    # ou son espace.
-    SecretUsage("branch_watches", "feed_secret_slug", "branch_watch", "label"),
+    # Jeton de flux GitLab d'une connexion d'espace (ticket fd8c350e) : son second secret,
+    # créé et supprimé avec elle par le serveur, lu par la surveillance des branches.
+    SecretUsage("connections", "feed_secret_slug", "connection", "label"),
     # Secret de l'application OAuth d'un MCP supplémentaire (ticket e1c4c9ae).
     SecretUsage("companion_mcp_servers", "oauth_secret_slug", "companion_mcp", "label"),
     # Accès global d'un MCP supplémentaire (ticket 21ea221f) : créé par le serveur pour ce
@@ -125,7 +125,8 @@ async def db_delete_secret_if_unused(
             return "in_use"
         try:
             result: str = await conn.execute(
-                "DELETE FROM secrets WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $2",
+                "DELETE FROM secrets WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $2 "
+                "AND space_id IS NULL",
                 slug,
                 owner_id,
             )

@@ -23,16 +23,18 @@ APP = "https://studio.exemple.fr"
 @pytest.fixture
 async def ready(client: AsyncClient, app: FastAPI) -> FakeListmonk:
     """Serveur de mail branché, inscriptions acceptées pour exemple.fr, mot de passe
-    oublié proposé ; l'administrateur a enregistré depuis https://studio.exemple.fr."""
+    oublié proposé ; l'administrateur a réglé l'adresse publique https://studio.exemple.fr
+    (les liens des mails ne viennent jamais d'un en-tête de la requête)."""
     await bootstrap_admin(client)
     fake = FakeListmonk()
     await configure(client, fake, app)
+    public = await client.put("/api/public-url", json={"public_url": APP})
+    assert public.status_code == 200, public.text
     profile = await db_fetchval(
         app, "INSERT INTO profiles (name) VALUES ('Lecteur inscrit') RETURNING id::text"
     )
     saved = await client.put(
         "/api/signup/settings",
-        headers={"Origin": APP},
         json={
             "signup_enabled": True,
             "profile_id": profile,
@@ -364,11 +366,17 @@ async def test_adresse_publique_de_la_page_prioritaire_et_sans_redemarrage(
     )
     link = str(ready.last_to("url@exemple.fr")["data"]["lien"])
     assert link.startswith("https://ossie.exemple.org/inscription/confirmer?jeton=")
-    # Vidée : la configuration reprend (ici vide), puis l'adresse relevée.
+    # Vidée : la configuration reprend ; ici vide, plus aucune adresse, et plus rien n'est
+    # proposé (jamais d'adresse relevée dans un en-tête de la requête).
     await login_admin(client)
     cleared = await client.put("/api/public-url", json={"public_url": ""})
-    assert cleared.json()["public_url_source"] == "relevee"
+    assert cleared.json()["public_url_source"] == "none"
+    assert cleared.json()["public_url_effective"] == ""
     assert app.state.settings.public_base_url == public_url.configured(app) == ""
+    assert (await client.get("/api/auth/signup-options")).json() == {
+        "inscription": False,
+        "mot_de_passe_oublie": False,
+    }
 
 
 # --- Une adresse désigne le même compte quelle que soit la casse (ticket 75931cee) ---------
@@ -436,9 +444,7 @@ async def test_confirmation_refusee_par_la_base_quand_l_adresse_est_prise_a_la_c
     assert taken == 1
 
 
-async def _token_row(
-    app: FastAPI, name: str, expires: timedelta, used: timedelta | None
-) -> None:
+async def _token_row(app: FastAPI, name: str, expires: timedelta, used: timedelta | None) -> None:
     """Une ligne d'`account_tokens` ; `expires`, `used` : décalages depuis maintenant."""
     async with app.state.pool.acquire() as conn:
         await conn.execute(

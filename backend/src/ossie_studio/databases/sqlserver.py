@@ -18,6 +18,7 @@ from ossie_studio.databases.base import (
     DbIdentity,
     DbTable,
     checked_port,
+    host_port_destination,
     timeout_seconds,
 )
 from ossie_studio.databases.catalog_build import fk_groups, grouped_keys
@@ -168,6 +169,9 @@ def _connect(params: dict[str, str], secret_value: str) -> Any:
 class SqlServerEngine(DatabaseEngine):
     """SQL Server via ODBC (pyodbc). Connexion en lecture seule, lecture du
     catalogue uniquement. Non éprouvable dans cet environnement (pilote absent)."""
+
+    def secret_destination(self, params: dict[str, str]) -> str | None:
+        return host_port_destination(params, _DEFAULT_PORT)
 
     async def verify(self, params: dict[str, str], secret_value: str) -> DbIdentity:
         def _work() -> DbIdentity:

@@ -792,8 +792,8 @@ async def set_activation(
 async def choose_access(
     server_id: uuid.UUID, body: AccessBody, conn: ConnDep, crypto: CryptoDep, user: CurrentUser
 ) -> dict[str, Any]:
-    """Branche un secret que la personne peut utiliser — le sien, ou un jeton partagé par
-    l'administrateur — puis le vérifie auprès du serveur."""
+    """Branche un secret que la personne peut utiliser — le sien ou, pour l'administrateur
+    de l'instance, un jeton de l'application — puis le vérifie auprès du serveur."""
     activation = await _individual_entry(conn, user, server_id)
     secret = await db_usable_secret(conn, await secret_actor(conn, user), body.secret_slug.strip())
     if secret is None or secret.category != TOKEN_CATEGORY:

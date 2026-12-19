@@ -51,6 +51,7 @@ async def test_un_tour_complet_est_trace_et_survit_a_nouvelle_conversation(
         "bonjour",
         0,
     )
+    assert first["account_deleted"] is False
     assert (latest["message"], latest["tool_calls"], latest["errors"]) == (
         "call list_spaces {}",
         1,

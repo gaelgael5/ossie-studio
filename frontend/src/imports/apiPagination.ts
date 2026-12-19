@@ -193,26 +193,16 @@ export function samePagination(a: Record<string, unknown> | null | undefined, b:
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 }
 
-/** Le paramètre `name` à `value` dans les paramètres : à sa place s'il y est, ajouté sinon ;
- * retiré de l'adresse s'il y était écrit (comme `api_pages._with_param`). */
+/** Le paramètre `name` à `value` dans les paramètres : à sa place s'il y est, ajouté sinon
+ * (comme `api_pages._with_param`). Le chemin n'a jamais de paramètres (ticket 06e4a2f2). */
 function withParam(request: RestRequest, name: string, value: string): RestRequest {
-  let url = request.url
-  try {
-    const parsed = new URL(url)
-    if (parsed.searchParams.has(name)) {
-      parsed.searchParams.delete(name)
-      url = parsed.toString()
-    }
-  } catch {
-    // Adresse illisible : laissée telle quelle (le serveur la refuserait de toute façon).
-  }
   const query: RestRequest['query'] = []
   for (const [n, v] of request.query) {
     if (n !== name) query.push([n, v])
     else if (!query.some(([q]) => q === name)) query.push([n, value])
   }
   if (!query.some(([q]) => q === name)) query.push([name, value])
-  return { ...request, url, query }
+  return { ...request, query }
 }
 
 /** La requête de la première page, comme le serveur l'envoie (`api_pages.first_request`) :

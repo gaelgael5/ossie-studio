@@ -14,7 +14,8 @@ le profil Administrateur : sans cela, `profiles:write` était un droit d'adminis
 
 Décision de Gael du 11 décembre 2026 (ticket fe7a46f9) : la même règle vaut pour les deux
 autres chemins qui donnent des profils, une correspondance de rôle OIDC (`oidc:write`) et
-l'équipe ou le profil d'une configuration d'inscription (`settings:write`).
+l'équipe ou le profil d'une configuration d'inscription (`settings:write`) ; puis au
+« Profil attribué » des inscriptions, donné lui aussi à chaque compte inscrit.
 
 Ce module rend le **code de refus** (ou None) ; la route décide du statut HTTP.
 """
@@ -152,12 +153,12 @@ async def resolve_given_profile_refusal(
     conn: asyncpg.Connection, author: User, profile: Profile
 ) -> str | None:
     """Pourquoi `author` ne peut pas faire donner `profile` comme profil personnel par une
-    correspondance de rôle OIDC ou une configuration d'inscription, ou None (ticket
-    fe7a46f9). Ces routes ont leur propre droit (`oidc:write`, `settings:write`) : pas de
-    droit fort ici, seulement la règle d'inclusion. Un non-administrateur ne donne jamais
-    le profil Administrateur, et chaque capacité donnée doit être l'une des siennes,
-    globales ; le réglage par genre compte par sa capacité de repli
-    (`team_grant_footprint`), comme pour les profils et les équipes."""
+    correspondance de rôle OIDC, une configuration d'inscription ou le « Profil attribué »
+    des inscriptions, ou None (ticket fe7a46f9). Ces routes ont leur propre droit
+    (`oidc:write`, `settings:write`) : pas de droit fort ici, seulement la règle
+    d'inclusion. Un non-administrateur ne donne jamais le profil Administrateur, et chaque
+    capacité donnée doit être l'une des siennes, globales ; le réglage par genre compte par
+    sa capacité de repli (`team_grant_footprint`), comme pour les profils et les équipes."""
     if await is_admin(conn, author):
         return None
     if profile.is_admin:

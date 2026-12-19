@@ -1,5 +1,11 @@
-"""Les sources publiées qui citent une connexion (ticket 7d7afcd3) : le compteur de
-« Forges et connexions », et le refus de supprimer une connexion citée.
+"""Les sources publiées qui citent une connexion d'espace (ticket 7d7afcd3) : le compteur
+de la section « Connexions de l'espace », et le refus de supprimer une connexion citée.
+Les imports par API publiés qui citent une connexion d'API de l'espace suivent la même
+règle (ticket 06e4a2f2, `imports/connection_citations.py`, `refuse_if_cited_by_imports`).
+
+Une source ne cite qu'une connexion de son espace (ticket d6c0e8f2) : le compte se fait
+dans l'espace de la connexion, et un même slug dans un autre espace, ou porté par une
+connexion personnelle, est une autre connexion.
 
 Une source cite sa connexion par son slug, dans son manifeste, rangé dans le dépôt de
 l'espace. Aucune table ne relie les deux, et il n'en faut pas : Git est la source de
@@ -16,7 +22,7 @@ Ce que cela veut dire :
 
 - seules les sources **publiées** comptent. Le brouillon d'une personne est un travail
   en cours, que les autres ne voient pas : il ne bloque pas la suppression de la
-  connexion d'un autre, et sa source dira `connection_invalid` à son auteur ;
+  connexion d'un autre, et sa source dira `source_connection_not_in_space` à son auteur ;
 - une source publiée sur plusieurs branches d'un espace est **une** source ;
 - l'index est un cache de Git, tenu à jour par les passes de validation et les lectures :
   une branche jamais indexée, ou un manifeste poussé dans le dépôt et pas encore relu,
@@ -31,8 +37,9 @@ from dataclasses import dataclass
 import asyncpg
 
 from ossie_studio.errors import ApiError
+from ossie_studio.imports.connection_citations import db_citing_imports
 from ossie_studio.models import User
-from ossie_studio.profiles.service import load_capabilities, load_capabilities_by_space
+from ossie_studio.profiles.service import load_capabilities
 
 FORGES = "connections"
 DATABASES = "db_connections"
@@ -75,28 +82,35 @@ class CitingSource:
         return f"{self.space} / {self.source} ({', '.join(self.branches)})"
 
 
-async def db_citing_counts(conn: asyncpg.Connection, table: str) -> dict[str, int]:
-    """Slug de connexion → nombre de sources publiées qui la citent, pour toutes les
-    connexions de `table` d'un coup (la liste de la page)."""
+async def db_citing_counts(
+    conn: asyncpg.Connection, table: str, space_id: uuid.UUID
+) -> dict[str, int]:
+    """Slug de connexion → nombre de sources publiées de l'espace qui la citent, pour
+    toutes les connexions de `table` de l'espace d'un coup (la liste de la section)."""
     assert table in (FORGES, DATABASES)
     rows = await conn.fetch(
         f"SELECT connection, count(*) AS sources FROM "  # noqa: S608 — requête fixe
-        f"(SELECT DISTINCT space_id, source, connection FROM ({_PUBLISHED}) m) d "
+        f"(SELECT DISTINCT space_id, source, connection FROM ({_PUBLISHED}) m "
+        "WHERE space_id = $2) d "
         "GROUP BY connection",
         table == FORGES,
+        space_id,
     )
     return {row["connection"]: int(row["sources"]) for row in rows}
 
 
-async def db_citing_sources(conn: asyncpg.Connection, table: str, slug: str) -> list[CitingSource]:
-    """Les sources publiées qui citent la connexion `slug` de `table`, par espace."""
+async def db_citing_sources(
+    conn: asyncpg.Connection, table: str, slug: str, space_id: uuid.UUID
+) -> list[CitingSource]:
+    """Les sources publiées de l'espace qui citent sa connexion `slug` de `table`."""
     assert table in (FORGES, DATABASES)
     rows = await conn.fetch(
         f"SELECT space_id, space, source, array_agg(branch ORDER BY branch) AS branches "  # noqa: S608
-        f"FROM ({_PUBLISHED}) m WHERE connection = $2 "
+        f"FROM ({_PUBLISHED}) m WHERE connection = $2 AND space_id = $3 "
         "GROUP BY space_id, space, source ORDER BY space, source, space_id",
         table == FORGES,
         slug,
+        space_id,
     )
     return [
         CitingSource(row["space_id"], row["space"], row["source"], tuple(row["branches"]))
@@ -104,24 +118,44 @@ async def db_citing_sources(conn: asyncpg.Connection, table: str, slug: str) -> 
     ]
 
 
-async def refuse_if_cited(conn: asyncpg.Connection, user: User, table: str, slug: str) -> None:
-    """Refuse (409 `connection_used_by_sources`) la suppression d'une connexion que des
-    sources publiées citent : elles ne se collecteraient plus, sans que personne soit
-    prévenu — et son slug, redevenu libre, les ferait pointer sans bruit vers la
-    connexion créée ensuite sous ce nom.
+async def refuse_if_cited(
+    conn: asyncpg.Connection, user: User, table: str, slug: str, space_id: uuid.UUID
+) -> None:
+    """Refuse (409 `connection_used_by_sources`) la suppression d'une connexion de l'espace
+    que des sources publiées de cet espace citent : elles ne se collecteraient plus, sans
+    que personne soit prévenu — et son slug, redevenu libre, les ferait pointer sans bruit
+    vers la connexion créée ensuite sous ce nom.
 
-    Le refus nomme les premières sources, sauf celles des espaces où `user` ne lit pas
-    les sources : le propriétaire d'une connexion n'a pas forcément accès aux espaces
-    qui la citent, il n'en reçoit alors que le nombre."""
-    citing = await db_citing_sources(conn, table, slug)
+    Le refus nomme les premières sources si `user` lit les sources de l'espace ; un
+    administrateur de l'espace qui ne les lit pas n'en reçoit que le nombre."""
+    citing = await db_citing_sources(conn, table, slug, space_id)
     if not citing:
         return
-    everywhere = _READ_SOURCES in await load_capabilities(conn, user)
-    by_space = {} if everywhere else await load_capabilities_by_space(conn, user.id)
-    readable = [c for c in citing if everywhere or _READ_SOURCES in by_space.get(c.space_id, set())]
+    readable = _READ_SOURCES in await load_capabilities(conn, user, space_id)
+    named = citing[:NAMED_SOURCES] if readable else []
     raise ApiError(
         "connection_used_by_sources",
         status_code=409,
         count=len(citing),
-        sources=", ".join(c.named() for c in readable[:NAMED_SOURCES]),
+        sources=", ".join(c.named() for c in named),
+    )
+
+
+async def refuse_if_cited_by_imports(
+    conn: asyncpg.Connection, space_id: uuid.UUID, slug: str
+) -> None:
+    """Refuse (409 `connection_used_by_imports`) la suppression d'une connexion d'API de
+    l'espace que des imports publiés de cet espace citent (ticket 06e4a2f2) : ils ne
+    s'exécuteraient plus, et son slug, redevenu libre, les ferait appeler sans bruit la
+    connexion créée ensuite sous ce nom. Le refus donne leur nombre et nomme les premiers
+    (référentiel ou type, libellé, branches) : seul un administrateur de l'espace
+    supprime une connexion, et il lit l'espace."""
+    citing = await db_citing_imports(conn, space_id, slug)
+    if not citing:
+        return
+    raise ApiError(
+        "connection_used_by_imports",
+        status_code=409,
+        count=len(citing),
+        imports=", ".join(c.named() for c in citing[:NAMED_SOURCES]),
     )

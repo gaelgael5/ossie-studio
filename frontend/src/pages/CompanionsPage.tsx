@@ -307,7 +307,9 @@ function OAuthAppFields({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const canCreateSecret = globalCapabilities(useSession().data).includes('secrets:write')
+  // Le secret créé ici est sans propriétaire : seul l'administrateur de l'instance peut le
+  // choisir ensuite (faille H11), « + » n'est donc proposé qu'à lui.
+  const canCreateSecret = useSession().data?.is_admin === true
   const [showNewSecret, setShowNewSecret] = useState(false)
   const ns = useLabelSlug()
   const [nsValue, setNsValue] = useState('')

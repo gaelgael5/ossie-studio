@@ -1,29 +1,28 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
-import type { ImportRestTest, ReferentielImportDetail } from '../apiClient'
+import type { ImportContractOperation, ImportRestTest, ReferentielImportDetail } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { ImportContractPicker } from './ImportContractDialog'
-import { ApiAuthFields, ApiSecretPanel, ApiSecretSelect, ApiTestRow, CurlBlock, authNote, useApiSecret } from './ApiSourceParts'
-import { authForKind, checkAuth } from './apiAuth'
-import type { AuthDraft } from './apiAuth'
+import { ApiConnectionNotice, ApiConnectionSelect, ApiTestRow, CurlBlock, authNote, useApiConnection } from './ApiSourceParts'
 import { ApiPaginationFields, paginationNote, withPaginationNote } from './ApiPagination'
 import { checkPagination, firstPageRequest, paginationDocument } from './apiPagination'
 import type { PaginationDraft } from './apiPagination'
+import { legacyPathFor, pathUnder } from './apiTarget'
 import { restCurl } from './restRequest'
 import type { RestParse } from './restRequest'
 
 // Zone « API REST » de l'onglet Imports (ticket cca4fc61, epic « Imports par API »).
 // Gael : « le fichier d'exemple est remplacé par une liste de sélection dans laquelle on
-// peut choisir un contrat […] À côté du choix du contrat, on choisit le secret […] En
-// dessous apparaît un JSON de requêtage […] l'équivalent d'appel REST, un curl. »
-// « Tester » demande l'appel au SERVEUR (jamais depuis le navigateur) ; sa réponse
-// remplit l'aperçu. Secret, curl et « Tester » : `ApiSourceParts`, partagés avec le
-// format « GraphQL » (ticket 28032759) ; réglage de pagination : `ApiPagination`
-// (ticket 1d19915c), le curl est alors celui de la première page. Clé d'API et client
-// OAuth2 (ticket 9f2bbf44) : leurs réglages non secrets sous le secret (`ApiAuthFields`).
+// peut choisir un contrat […] En dessous apparaît un JSON de requêtage […] l'équivalent
+// d'appel REST, un curl. » « Tester » demande l'appel au SERVEUR (jamais depuis le
+// navigateur) ; sa réponse remplit l'aperçu. Connexion, curl et « Tester » :
+// `ApiSourceParts`, partagés avec le format « GraphQL » (ticket 28032759) ; réglage de
+// pagination : `ApiPagination` (ticket 1d19915c), le curl est alors celui de la première
+// page. Depuis le ticket 06e4a2f2, l'import cite une connexion d'API de l'espace (adresse
+// de base, authentification, secret) et sa requête n'en porte que le chemin (`path`).
 
 /** Ce que l'écran tient en attente jusqu'à « Enregistrer ». */
 export interface RestDraft {
@@ -31,11 +30,20 @@ export interface RestDraft {
   operation: string
   /** La requête JSON telle que tapée (peut être mal formée). */
   text: string
-  secret: string
+  /** Le slug de la connexion d'API de l'espace ; vide : aucune. */
+  connection: string
   /** Le réglage de pagination (ticket 1d19915c). */
   pagination: PaginationDraft
-  /** Les réglages non secrets de l'authentification (ticket 9f2bbf44). */
-  auth: AuthDraft
+}
+
+/** La requête préremplie depuis une opération du contrat : son chemin rapporté à
+ * l'adresse de base de la connexion quand l'adresse du contrat est sous elle ; sinon le
+ * chemin du contrat tel quel, et `outside` le signale (à corriger à la main). */
+function prefill(op: ImportContractOperation, base: string): { request: Record<string, unknown>; outside: boolean } {
+  if (!op.url || !base) return { request: op.request, outside: false }
+  const path = pathUnder(op.url, base)
+  if (path === null) return { request: op.request, outside: /^https?:\/\//i.test(op.url) }
+  return { request: { ...op.request, path }, outside: false }
 }
 
 export function RestSource({
@@ -66,7 +74,9 @@ export function RestSource({
 }) {
   const { t } = useTranslation()
   const id = useId()
-  const secret = useApiSecret(detail, draft.secret)
+  const connection = useApiConnection(spaceId, detail, draft.connection)
+  // L'adresse du contrat n'est pas sous celle de la connexion : le chemin est à revoir.
+  const [outsideUrl, setOutsideUrl] = useState('')
   const operations = useQuery({
     queryKey: ['importContractOperations', spaceId, branchId, draft.contract],
     queryFn: () => api.listImportContractOperations(spaceId, branchId, draft.contract),
@@ -74,6 +84,19 @@ export function RestSource({
     retry: false,
   })
   const ops = operations.data?.operations ?? []
+  // Ancien format (adresse complète, ticket 06e4a2f2) : le chemin proposé suit la connexion
+  // choisie, tant qu'il n'a pas été changé à la main.
+  const legacyUrl = typeof detail.request?.url === 'string' ? detail.request.url : ''
+  const chooseConnection = (slug: string) => {
+    const base = connection.choices.find((c) => c.slug === slug)?.base_url ?? ''
+    const before = legacyUrl ? legacyPathFor(legacyUrl, connection.base) : null
+    const after = legacyUrl ? legacyPathFor(legacyUrl, base) : null
+    const text =
+      parsed.ok && before !== null && after !== null && parsed.request.path === before
+        ? JSON.stringify({ ...parsed.data, path: after }, null, 2)
+        : draft.text
+    onDraft({ ...draft, connection: slug, text })
+  }
   const problem = parsed.ok
     ? null
     : parsed.problem.code === 'json_syntax'
@@ -83,16 +106,16 @@ export function RestSource({
         : t(`errors.${parsed.problem.code}`, { field: parsed.problem.field })
   const paginationProblems = checkPagination(draft.pagination, 'rest')
   const paging = paginationProblems.length === 0 ? paginationDocument(draft.pagination) : null
-  const authProblems = checkAuth(draft.auth, secret.auth)
-  const curl = parsed.ok
-    ? withPaginationNote(
-        withPaginationNote(restCurl(firstPageRequest(parsed.request, paging), secret.auth, draft.auth), paginationNote(t, paging)),
-        authNote(t, secret.auth, draft.auth),
-      )
-    : ''
-  // Choisir un autre secret : seuls les réglages de sa catégorie restent.
-  const choose = (slug: string, category?: string) =>
-    onDraft({ ...draft, secret: slug, auth: authForKind(draft.auth, secret.kindOf(slug, category)) })
+  const curl =
+    parsed.ok && connection.base
+      ? withPaginationNote(
+          withPaginationNote(
+            restCurl(firstPageRequest(parsed.request, paging), connection.base, connection.auth, connection.settings),
+            paginationNote(t, paging),
+          ),
+          authNote(t, connection.auth, connection.settings),
+        )
+      : ''
   return (
     <section className="stack import-rest" aria-label={t('refImportRestTitle')}>
       <div className="form-grid">
@@ -104,16 +127,9 @@ export function RestSource({
           readOnly={readOnly}
           onChange={(key) => onDraft({ ...draft, contract: key, operation: key === draft.contract ? draft.operation : '' })}
         />
-        <ApiSecretSelect state={secret} readOnly={readOnly} onChange={(slug) => choose(slug)} />
+        <ApiConnectionSelect state={connection} readOnly={readOnly} onChange={chooseConnection} />
       </div>
-      <ApiSecretPanel state={secret} onChange={choose} />
-      <ApiAuthFields
-        auth={secret.auth}
-        draft={draft.auth}
-        readOnly={readOnly}
-        problems={authProblems}
-        onChange={(auth) => onDraft({ ...draft, auth })}
-      />
+      <ApiConnectionNotice state={connection} detail={detail} />
       {draft.contract ? (
         <div className="field">
           <label className="field-label" htmlFor={`${id}-operation`}>
@@ -126,8 +142,11 @@ export function RestSource({
             disabled={readOnly || operations.isLoading}
             onChange={(e) => {
               const op = ops.find((o) => o.id === e.target.value)
-              // Choisir une opération préremplit la requête (paramètres d'exemple du contrat).
-              onDraft({ ...draft, operation: e.target.value, text: op ? JSON.stringify(op.request, null, 2) : draft.text })
+              // Choisir une opération préremplit la requête (paramètres d'exemple du contrat),
+              // son chemin rapporté à l'adresse de base de la connexion.
+              const filled = op ? prefill(op, connection.base) : null
+              setOutsideUrl(filled?.outside && op?.url ? op.url : '')
+              onDraft({ ...draft, operation: e.target.value, text: filled ? JSON.stringify(filled.request, null, 2) : draft.text })
             }}
           >
             <option value="">{t('refImportRestOperationNone')}</option>
@@ -141,6 +160,11 @@ export function RestSource({
             ) : null}
           </select>
           <span className="field-hint">{t('refImportRestOperationHint')}</span>
+          {outsideUrl ? (
+            <span className="field-hint text-warn" role="status">
+              {t('refImportApiPrefillOutside', { url: outsideUrl, base: connection.base })}
+            </span>
+          ) : null}
           <ErrorList messages={operations.error ? errorMessages(t, operations.error) : []} />
         </div>
       ) : null}
@@ -175,11 +199,11 @@ export function RestSource({
         problems={paginationProblems}
         onChange={(pagination) => onDraft({ ...draft, pagination })}
       />
-      <CurlBlock curl={curl} />
+      <CurlBlock curl={curl} empty={parsed.ok && !connection.base ? t('refImportApiCurlNoConnection') : undefined} />
       <ApiTestRow
         onTest={onTest}
         testing={testing}
-        disabled={!parsed.ok || secret.missing || paginationProblems.length > 0 || authProblems.length > 0}
+        disabled={!parsed.ok || draft.connection === '' || connection.missing || paginationProblems.length > 0}
         tested={tested}
         testError={testError}
       />

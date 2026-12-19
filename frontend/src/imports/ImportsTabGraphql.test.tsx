@@ -8,9 +8,11 @@ import { referentielImports } from '../apiClient'
 import { UnsavedProvider, useSaveDirty } from '../referentiels/unsaved'
 
 // Format « GraphQL » de l'onglet Imports (ticket 28032759, epic « Imports par API ») :
-// contrat GraphQL et champ de Query, adresse, requête et variables vérifiées par rapport
-// au contrat, équivalent curl, « Tester » vers l'aperçu. L'appel part du serveur : ici,
-// aucun appel ne vise l'API elle-même, seulement nos routes.
+// contrat GraphQL et champ de Query, connexion d'API de l'espace et chemin (ticket
+// 06e4a2f2), requête et variables vérifiées par rapport au contrat, équivalent curl,
+// « Tester » vers l'aperçu. L'appel part du serveur : ici, aucun appel ne vise l'API
+// elle-même, seulement nos routes. Rien de ce qui part ne porte de secret, de réglage
+// d'authentification ni d'adresse complète.
 
 function TopSave() {
   const all = useSaveDirty(['import'])
@@ -36,7 +38,59 @@ const BASE = '/api/spaces/s1/branches/b1/referentiels/pays/imports'
 const ONE = `${BASE}/pays-gql`
 const CONTRACTS = '/api/spaces/s1/branches/b1/contrats-imports'
 const QUERY = 'query {\n  pays {\n    code\n    nom\n  }\n}\n'
-const REQUEST = { url: 'https://api.exemple.fr/graphql', query: QUERY, variables: {}, options: { timeout_ms: 30000 } }
+const REQUEST = { path: '/graphql', query: QUERY, variables: {}, options: { timeout_ms: 30000 } }
+// Les connexions d'API de l'espace (ticket 06e4a2f2) : l'adresse de base, le mode et ses
+// réglages non secrets ; le secret ne se relit jamais.
+const CONNECTION = {
+  has_secret: true,
+  last_status: 'valid',
+  last_error_code: null,
+  last_checked_at: null,
+  used_by_imports: 0,
+}
+const APIS = [
+  { ...CONNECTION, id: 'c1', label: 'API pays', slug: 'api-pays', base_url: 'https://api.example.org', auth_mode: 'bearer', auth: {} },
+  {
+    ...CONNECTION,
+    id: 'c2',
+    label: 'Client pays',
+    slug: 'client-pays',
+    base_url: 'https://api.example.org',
+    auth_mode: 'oauth2',
+    auth: { token_url: 'https://auth.example.org/oauth/token', scope: 'pays:lire', client_auth: 'basic' },
+  },
+  {
+    ...CONNECTION,
+    id: 'c3',
+    label: 'Clé pays',
+    slug: 'cle-pays',
+    base_url: 'https://api.example.org/v2',
+    auth_mode: 'apikey',
+    auth: { name: 'api_key', location: 'query' },
+  },
+  { ...CONNECTION, id: 'c4', label: 'Racine', slug: 'api-racine', base_url: 'https://api.example.org/graphql', auth_mode: 'bearer', auth: {} },
+]
+/** Ce que la fiche de l'import dit de la connexion citée (relue dans l'espace). */
+function connectionOf(slug: string): Record<string, unknown> {
+  const found = APIS.find((c) => c.slug === slug)
+  if (!found)
+    return {
+      connection: slug,
+      connection_missing: slug !== '',
+      connection_label: null,
+      connection_base_url: null,
+      connection_auth_mode: null,
+      connection_auth: null,
+    }
+  return {
+    connection: slug,
+    connection_missing: false,
+    connection_label: found.label,
+    connection_base_url: found.base_url,
+    connection_auth_mode: found.auth_mode,
+    connection_auth: found.auth,
+  }
+}
 const UN_PAYS = 'query($code: String!) {\n  unPays(code: $code) {\n    code\n    nom\n  }\n}\n'
 const DETAIL = {
   slug: 'pays-gql',
@@ -55,10 +109,8 @@ const DETAIL = {
   paths: [],
   operation: 'pays',
   request: REQUEST,
-  secret: 'jeton-pays',
-  secret_missing: false,
-  secret_category: 'api_token',
-  secret_categories: { api_token: 'bearer', api_basic: 'basic', api_key: 'apikey', api_oauth2_client: 'oauth2' },
+  ...connectionOf('api-pays'),
+  legacy: [],
 }
 // Ce que « Tester » rend : le contenu de `data` (champ unique `pays` déballé).
 const RESPONSE = '[\n  {"code": "FR", "nom": "France"},\n  {"code": "DE", "nom": "Allemagne"}\n]'
@@ -69,7 +121,7 @@ const TESTED = {
   content_type: 'application/json',
   content: RESPONSE,
   count: 2,
-  target: 'POST https://api.exemple.fr/graphql',
+  target: 'POST https://api.example.org/graphql',
 }
 const PREVIEW = {
   columns: ['code', 'nom'],
@@ -94,7 +146,7 @@ const DONE = {
   kept: 0,
   kept_in_use: 0,
   deletion: 'keep',
-  file: 'POST https://api.exemple.fr/graphql',
+  file: 'POST https://api.example.org/graphql',
   revision: 'draft:3',
   run_id: 7,
   last_import: '2026-12-03T10:00:00+00:00',
@@ -128,6 +180,8 @@ function setup(
     detail?: Record<string, unknown>
     tester?: { status: number; body: unknown }
     run?: { status: number; body: unknown }
+    /** Les capacités de la personne sur l'espace ; par défaut, elle y déclare des sources. */
+    capabilities?: string[]
   } = {},
 ) {
   let detail: Record<string, unknown> = { ...DETAIL, ...options.detail }
@@ -139,18 +193,9 @@ function setup(
       calls.push({ method, path, body: init?.body })
       let body: unknown = {}
       let status = 200
-      if (path === '/api/session') body = { capabilities: ['secrets:read', 'secrets:write'] }
-      else if (path === '/api/me/secrets/choices?usage=person')
-        body = {
-          secrets: [
-            { slug: 'jeton-pays', label: 'Jeton pays', category: 'api_token', updated_at: '', used_by: 0 },
-            { slug: 'forge', label: 'Forge', category: 'github', updated_at: '', used_by: 0 },
-            { slug: 'cle-pays', label: 'Clé pays', category: 'api_key', updated_at: '', used_by: 0 },
-            { slug: 'client-pays', label: 'Client pays', category: 'api_oauth2_client', updated_at: '', used_by: 0 },
-          ],
-          categories: { api_token: 'Jeton d’API (Bearer)', api_basic: 'Identifiant et mot de passe d’API (Basic)', github: 'GitHub' },
-          category_inputs: { api_token: 'masked', api_basic: 'user_token', github: 'masked' },
-        }
+      if (path === '/api/session') body = { capabilities: [], is_admin: false }
+      else if (path === '/api/spaces/s1/me') body = { capabilities: options.capabilities ?? ['sources:declare'] }
+      else if (path === '/api/spaces/s1/connections') body = { can_manage: false, forges: [], databases: [], apis: APIS }
       else if (path === CONTRACTS)
         body = {
           contracts: [
@@ -175,7 +220,10 @@ function setup(
         status = options.tester?.status ?? 200
         body = options.tester?.body ?? TESTED
       } else if (path === `${ONE}/graphql`) {
-        detail = { ...detail, ...JSON.parse(String(init?.body)) }
+        // Le serveur réécrit la déclaration au nouveau format : connexion et chemin seuls.
+        const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
+        const rest = Object.fromEntries(Object.entries(detail).filter(([key]) => key !== 'secret' && key !== 'auth'))
+        detail = { ...rest, ...sent, ...connectionOf(String(sent.connection ?? '')), legacy: [] }
         body = detail
       } else if (path === `${ONE}/apercu`) body = PREVIEW
       else if (path === `${ONE}/exemple`) {
@@ -210,10 +258,24 @@ afterEach(() => vi.unstubAllGlobals())
 
 const queryBox = () => screen.getByRole('textbox', { name: 'Requête GraphQL' }) as HTMLTextAreaElement
 const variablesBox = () => screen.getByRole('textbox', { name: 'Variables (JSON)' }) as HTMLTextAreaElement
-const urlBox = () => screen.getByRole('textbox', { name: 'Adresse du point d’accès' }) as HTMLInputElement
+const pathBox = () => screen.getByRole('textbox', { name: 'Chemin du point d’accès' }) as HTMLInputElement
+const connectionSelect = () => screen.getByRole('combobox', { name: 'Connexion d’API' }) as HTMLSelectElement
 const curlBlock = () => screen.getByLabelText('Équivalent curl')
 const setQuery = (text: string) => fireEvent.change(queryBox(), { target: { value: text } })
 const sentBody = (call: Call) => JSON.parse(String(call.body)) as Record<string, unknown>
+const OUTSIDE = 'Le chemin sort de l’adresse de base de la connexion (autre hôte, adresse complète ou « .. ») : refusé, aucun appel n’est parti.'
+
+/** Les appels vers l'import qui portent un secret, des réglages d'authentification ou une
+ * adresse complète (ticket 06e4a2f2 : la connexion seule les porte) ; vide attendu. */
+function leaks(calls: Call[]): string[] {
+  return calls
+    .filter((c) => c.path.startsWith(ONE) && c.body)
+    .filter((c) => {
+      const text = c.body instanceof FormData ? String(c.body.get('rest') ?? '') : String(c.body)
+      return /"(secret|auth|url)"\s*:/.test(text)
+    })
+    .map((c) => `${c.method} ${c.path}`)
+}
 
 describe('Imports — format « GraphQL » (ticket 28032759)', () => {
   it('« GraphQL » se choisit à la création d’un import', async () => {
@@ -228,27 +290,31 @@ describe('Imports — format « GraphQL » (ticket 28032759)', () => {
     expect(sentBody(calls.find((c) => c.method === 'POST' && c.path === BASE)!).format).toBe('graphql')
   })
 
-  it('contrat (GraphQL seulement), secret, adresse, requête, variables ; curl POST, le secret en ***', async () => {
+  it('contrat (GraphQL seulement), connexion de l’espace, chemin, requête, variables ; curl POST, le secret en ***', async () => {
     setup()
     expect(await screen.findByRole('tab', { name: '1. GraphQL' })).toBeInTheDocument()
     const contract = await screen.findByRole('combobox', { name: 'Contrat' })
     await waitFor(() => expect(within(contract).getByRole('option', { name: 'Graphe pays (CTR-GQL)' })).toBeInTheDocument())
     expect(within(contract).queryByRole('option', { name: /CTR-PAYS/ })).toBeNull()
     expect(contract).toHaveValue('CTR-GQL')
-    const secret = screen.getByRole('combobox', { name: 'Secret' })
-    await waitFor(() => expect(within(secret).getByRole('option', { name: 'Jeton pays (jeton-pays)' })).toBeInTheDocument())
-    expect(within(secret).queryByRole('option', { name: /forge/ })).toBeNull()
-    expect(urlBox()).toHaveValue('https://api.exemple.fr/graphql')
+    // Plus de secret à choisir : une connexion d'API de l'espace.
+    expect(screen.queryByRole('combobox', { name: 'Secret' })).toBeNull()
+    await waitFor(() => expect(within(connectionSelect()).getByRole('option', { name: 'Clé pays (cle-pays)' })).toBeInTheDocument())
+    expect(connectionSelect()).toHaveValue('api-pays')
+    expect(connectionSelect()).toBeEnabled()
+    expect(screen.getByText('Adresse de base : https://api.example.org')).toBeInTheDocument()
+    expect(pathBox()).toHaveValue('/graphql')
+    expect(screen.getByText('Sous https://api.example.org, commençant par / ; vide : cette adresse même.')).toBeInTheDocument()
     expect(queryBox()).toHaveValue(QUERY)
     expect(JSON.parse(variablesBox().value)).toEqual({})
-    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.exemple.fr/graphql'")
+    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.example.org/graphql'")
     expect(curlBlock()).toHaveTextContent("-H 'Authorization: Bearer ***'")
     expect(curlBlock()).toHaveTextContent('"query":')
     // La requête enregistrée est vérifiée par rapport au contrat, sans appel.
     expect(await screen.findByText('Requête conforme au contrat.')).toBeInTheDocument()
   })
 
-  it('choisir un champ de Query préremplit requête et variables ; l’adresse reste, le curl suit', async () => {
+  it('choisir un champ de Query préremplit requête et variables ; le chemin reste, le curl suit', async () => {
     setup()
     const user = userEvent.setup()
     const field = await screen.findByRole('combobox', { name: 'Champ de Query' })
@@ -257,12 +323,12 @@ describe('Imports — format « GraphQL » (ticket 28032759)', () => {
     await user.selectOptions(field, 'unPays')
     expect(queryBox()).toHaveValue(UN_PAYS)
     expect(JSON.parse(variablesBox().value)).toEqual({ code: 'exemple' })
-    expect(urlBox()).toHaveValue('https://api.exemple.fr/graphql')
+    expect(pathBox()).toHaveValue('/graphql')
     expect(curlBlock()).toHaveTextContent('unPays(code: $code)')
     expect(curlBlock()).toHaveTextContent('"variables":{"code":"exemple"}')
-    // Changer l'adresse change le curl aussitôt.
-    fireEvent.change(urlBox(), { target: { value: 'https://autre.exemple.fr/graphql' } })
-    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://autre.exemple.fr/graphql'")
+    // Changer le chemin change le curl aussitôt, toujours sous l'adresse de la connexion.
+    fireEvent.change(pathBox(), { target: { value: '/v2/graphql' } })
+    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.example.org/v2/graphql'")
   })
 
   it('requête invalide par rapport au contrat : erreurs sous la requête, rien ne part avant correction', async () => {
@@ -273,7 +339,11 @@ describe('Imports — format « GraphQL » (ticket 28032759)', () => {
     expect(await screen.findByText("Ligne 4, colonne 5 : Cannot query field 'inconnu' on type 'Pays'.")).toBeInTheDocument()
     expect(queryBox()).toHaveAttribute('aria-invalid', 'true')
     const check = calls.filter((c) => c.path === `${ONE}/graphql/verification`).pop()!
-    expect(sentBody(check)).toMatchObject({ contract: 'CTR-GQL', secret: 'jeton-pays', request: { query: expect.stringContaining('inconnu') } })
+    expect(sentBody(check)).toMatchObject({
+      contract: 'CTR-GQL',
+      connection: 'api-pays',
+      request: { path: '/graphql', query: expect.stringContaining('inconnu') },
+    })
     expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
     // Elle s'enregistre (le contrat peut changer), mais ni essai ni import.
     expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeEnabled()
@@ -299,7 +369,7 @@ describe('Imports — format « GraphQL » (ticket 28032759)', () => {
     fireEvent.change(variablesBox(), { target: { value: '{"code":' } })
     expect(variablesBox()).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByText(/JSON mal formé/)).toBeInTheDocument()
-    expect(screen.getByText('Corrigez la requête JSON pour voir l’équivalent curl.')).toBeInTheDocument()
+    expect(screen.getByText('Corrigez le chemin, la requête ou les variables pour voir l’équivalent curl.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
     expect(calls.some((c) => c.path.endsWith('/graphql/tester'))).toBe(false)
@@ -314,11 +384,11 @@ describe('Imports — format « GraphQL » (ticket 28032759)', () => {
     expect(await screen.findByText(/Statut 200 OK · 42 ms · 2 éléments/)).toBeInTheDocument()
     const tester = calls.find((c) => c.path === `${ONE}/graphql/tester`)!
     expect(tester.method).toBe('POST')
-    // La requête affichée et la RÉFÉRENCE du secret, jamais une valeur.
+    // La requête affichée et la connexion de l'espace (son slug), jamais un secret.
     expect(sentBody(tester)).toEqual({
       contract: 'CTR-GQL',
       operation: 'pays',
-      secret: 'jeton-pays',
+      connection: 'api-pays',
       request: { ...REQUEST, variables: { limite: 2 } },
     })
     await waitFor(() => expect(calls.some((c) => c.path === `${ONE}/apercu` && String(c.body).includes('"example"'))).toBe(true))
@@ -328,9 +398,13 @@ describe('Imports — format « GraphQL » (ticket 28032759)', () => {
     expect(await screen.findByText('Allemagne')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${ONE}/graphql`)).toBe(true))
-    expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql`)!).request).toMatchObject({ variables: { limite: 2 } })
+    expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql`)!)).toMatchObject({
+      connection: 'api-pays',
+      request: { path: '/graphql', variables: { limite: 2 } },
+    })
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${ONE}/exemple`)).toBe(true))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled())
+    expect(leaks(calls)).toEqual([])
   })
 
   it('réponse avec `errors` : erreurs affichées, l’aperçu garde son contenu, rien n’est importé', async () => {
@@ -376,7 +450,153 @@ describe('Imports — format « GraphQL » (ticket 28032759)', () => {
     await waitFor(() => expect(calls.some((c) => c.path === `${ONE}/import`)).toBe(true))
     const form = calls.find((c) => c.path === `${ONE}/import`)!.body as FormData
     expect(form.get('file')).toBeNull()
-    expect(JSON.parse(String(form.get('rest')))).toMatchObject({ secret: 'jeton-pays', request: { variables: { limite: 50 } } })
+    expect(JSON.parse(String(form.get('rest')))).toMatchObject({
+      connection: 'api-pays',
+      request: { path: '/graphql', variables: { limite: 50 } },
+    })
+    expect(leaks(calls)).toEqual([])
+  })
+
+  it('chemin vide : l’adresse de base de la connexion même', async () => {
+    const calls = setup({ detail: { ...connectionOf('api-racine'), request: { ...REQUEST, path: '' } } })
+    const user = userEvent.setup()
+    await screen.findByText('Requête conforme au contrat.')
+    expect(pathBox()).toHaveValue('')
+    expect(screen.getByText('Sous https://api.example.org/graphql, commençant par / ; vide : cette adresse même.')).toBeInTheDocument()
+    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.example.org/graphql'")
+    expect(curlBlock()).not.toHaveTextContent('/graphql/graphql')
+    await user.click(screen.getByRole('button', { name: 'Tester' }))
+    await waitFor(() => expect(calls.some((c) => c.path === `${ONE}/graphql/tester`)).toBe(true))
+    expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql/tester`)!)).toMatchObject({
+      connection: 'api-racine',
+      request: { path: '' },
+    })
+    expect(leaks(calls)).toEqual([])
+  })
+
+  it.each(['//autre.example.org/graphql', 'https://autre.example.org/graphql', '/../graphql', '/%2e%2e/graphql'])(
+    'chemin « %s » hors de l’adresse de base : refusé sous le champ, rien ne part',
+    async (path) => {
+      const calls = setup()
+      const user = userEvent.setup()
+      await screen.findByText('Requête conforme au contrat.')
+      fireEvent.change(pathBox(), { target: { value: path } })
+      expect(screen.getByText(OUTSIDE)).toBeInTheDocument()
+      expect(pathBox()).toHaveAttribute('aria-invalid', 'true')
+      expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
+      // Aucun curl vers une autre destination.
+      expect(screen.queryByLabelText('Équivalent curl')).toBeNull()
+      expect(screen.getByText('Corrigez le chemin, la requête ou les variables pour voir l’équivalent curl.')).toBeInTheDocument()
+      await user.click(screen.getByRole('tab', { name: /Template JSLT/ }))
+      expect(screen.getByRole('button', { name: 'Importer depuis l’API' })).toBeDisabled()
+      await user.click(screen.getByRole('button', { name: 'Ctrl+F5' }))
+      expect(
+        calls.some(
+          (c) =>
+            c.path.endsWith('/graphql/tester') ||
+            c.path.endsWith('/essai') ||
+            c.path.endsWith('/import') ||
+            (c.method === 'PUT' && c.path === `${ONE}/graphql`),
+        ),
+      ).toBe(false)
+      // Le chemin refusé n'est même pas soumis à la vérification par rapport au contrat.
+      expect(calls.filter((c) => c.path === `${ONE}/graphql/verification`).every((c) => !String(c.body).includes(path))).toBe(
+        true,
+      )
+    },
+  )
+
+  it('sans connexion : le curl attend, « Tester », l’essai et l’import aussi ; choisir une connexion débloque', async () => {
+    const calls = setup({ detail: connectionOf('') })
+    const user = userEvent.setup()
+    await screen.findByText('Requête conforme au contrat.')
+    expect(connectionSelect()).toHaveValue('')
+    expect(screen.queryByText(/^Adresse de base :/)).toBeNull()
+    expect(screen.getByText('Choisissez une connexion d’API pour voir l’équivalent curl.')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Équivalent curl')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
+    await user.click(screen.getByRole('tab', { name: /Template JSLT/ }))
+    expect(screen.getByRole('button', { name: 'Importer depuis l’API' })).toBeDisabled()
+    expect(screen.getByText('Aucune connexion d’API choisie (onglet de l’appel) : ni essai ni import.')).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: '1. GraphQL' }))
+    await waitFor(() => expect(within(connectionSelect()).getByRole('option', { name: 'API pays (api-pays)' })).toBeInTheDocument())
+    await user.selectOptions(connectionSelect(), 'api-pays')
+    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.example.org/graphql'")
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tester' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Tester' }))
+    await waitFor(() => expect(calls.some((c) => c.path === `${ONE}/graphql/tester`)).toBe(true))
+    expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql/tester`)!).connection).toBe('api-pays')
+  })
+
+  it('connexion absente de l’espace : averti, rien ne part', async () => {
+    const calls = setup({ detail: connectionOf('api-disparue') })
+    await screen.findByText('Requête conforme au contrat.')
+    expect(
+      screen.getByText(
+        'La connexion « api-disparue » n’est pas une connexion d’API de cet espace : ni l’essai ni l’import ne partent. Choisissez une connexion de l’espace.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(connectionSelect()).getByRole('option', { name: 'api-disparue (absente de l’espace)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
+    expect(calls.some((c) => c.path.endsWith('/graphql/tester'))).toBe(false)
+  })
+
+  it('sans droit de déclarer : la connexion enregistrée sert, sans pouvoir en choisir une autre', async () => {
+    const calls = setup({ capabilities: ['imports:run'] })
+    await screen.findByText('Requête conforme au contrat.')
+    expect(connectionSelect()).toHaveValue('api-pays')
+    expect(connectionSelect()).toBeDisabled()
+    expect(within(connectionSelect()).getByRole('option', { name: 'API pays (api-pays)' })).toBeInTheDocument()
+    expect(within(connectionSelect()).queryByRole('option', { name: /cle-pays/ })).toBeNull()
+    expect(
+      screen.getByText(
+        'La connexion enregistrée sert à l’appel. Seuls ceux qui déclarent des sources dans l’espace ou l’administrent en choisissent une autre.',
+      ),
+    ).toBeInTheDocument()
+    // Le curl vient de la fiche de l'import : adresse de base et mode de la connexion.
+    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.example.org/graphql'")
+    expect(curlBlock()).toHaveTextContent("-H 'Authorization: Bearer ***'")
+    expect(screen.getByRole('button', { name: 'Tester' })).toBeEnabled()
+    // Les connexions de l'espace ne sont pas demandées.
+    expect(calls.some((c) => c.path === '/api/spaces/s1/connections')).toBe(false)
+  })
+
+  it('ancien format (secret et adresse complète) : averti, chemin proposé, rien n’est converti sans « Enregistrer »', async () => {
+    const legacy = {
+      ...connectionOf(''),
+      secret: 'jeton-pays',
+      legacy: ['secret', 'request.url'],
+      request: { url: 'https://api.example.org/v1/graphql', query: QUERY, variables: {}, options: { timeout_ms: 30000 } },
+    }
+    const calls = setup({ detail: legacy })
+    const user = userEvent.setup()
+    expect(
+      await screen.findByText(
+        'Cet import est à l’ancien format (secret, request.url dans la déclaration) : il est refusé tant qu’il n’est pas enregistré avec une connexion d’API de l’espace. Le chemin de l’ancienne adresse est proposé ci-dessous ; choisissez la connexion, vérifiez le chemin, puis enregistrez.',
+      ),
+    ).toBeInTheDocument()
+    // Le chemin de l'ancienne adresse est proposé, la connexion reste à choisir.
+    expect(pathBox()).toHaveValue('/v1/graphql')
+    expect(connectionSelect()).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
+    expect(calls.some((c) => c.method === 'PUT' && c.path === `${ONE}/graphql`)).toBe(false)
+    await waitFor(() => expect(within(connectionSelect()).getByRole('option', { name: 'API pays (api-pays)' })).toBeInTheDocument())
+    await user.selectOptions(connectionSelect(), 'api-pays')
+    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.example.org/v1/graphql'")
+    expect(calls.some((c) => c.method === 'PUT' && c.path === `${ONE}/graphql`)).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${ONE}/graphql`)).toBe(true))
+    expect(sentBody(calls.find((c) => c.method === 'PUT' && c.path === `${ONE}/graphql`)!)).toEqual({
+      contract: 'CTR-GQL',
+      operation: 'pays',
+      connection: 'api-pays',
+      request: { path: '/v1/graphql', query: QUERY, variables: {}, options: { timeout_ms: 30000 } },
+    })
+    // Relue, la déclaration est au nouveau format : plus d'avertissement.
+    await waitFor(() => expect(screen.queryByText(/Cet import est à l’ancien format/)).toBeNull())
+    expect(pathBox()).toHaveValue('/v1/graphql')
+    expect(leaks(calls)).toEqual([])
   })
 })
 
@@ -405,7 +625,7 @@ describe('Imports par API — pagination GraphQL Relay (ticket 1d19915c)', () =>
     expect(curlBlock()).toHaveTextContent(
       '# Pagination : connexion Relay, « pays.pageInfo.endCursor » passé dans $after ; le serveur lit les pages suivantes (100 au plus).',
     )
-    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.exemple.fr/graphql'")
+    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.example.org/graphql'")
     await user.click(screen.getByRole('button', { name: 'Tester' }))
     expect(
       await screen.findByText('Page suivante trouvée : Y3Vyc2V1cjI=. L’essai et l’import liront toutes les pages.'),
@@ -451,42 +671,43 @@ describe('Imports par API — pagination GraphQL Relay (ticket 1d19915c)', () =>
   })
 })
 
-// Clé d'API et client OAuth2 (ticket 9f2bbf44) : mêmes réglages non secrets qu'en REST,
-// envoyés à « Tester », à l'import et à l'enregistrement, jamais à la vérification.
+// Clé d'API et client OAuth2 (ticket 9f2bbf44) : depuis le ticket 06e4a2f2, leurs réglages
+// non secrets appartiennent à la connexion d'API de l'espace ; l'import ne les porte plus,
+// l'écran les lit pour le curl.
 describe('Imports par API — clé d’API et client OAuth2 en GraphQL (ticket 9f2bbf44)', () => {
-  it('client OAuth2 enregistré : réglages relus, curl Bearer et sa ligne ; changer de secret pour une clé d’API en paramètre', async () => {
-    const auth = { token_url: 'https://auth.exemple.fr/oauth/token', scope: 'pays:lire', client_auth: 'basic' }
-    const calls = setup({ detail: { secret: 'client-pays', secret_category: 'api_oauth2_client', auth } })
+  it('connexion OAuth2 : curl Bearer et sa ligne ; choisir une clé d’API en paramètre : l’enregistrement n’envoie que la connexion', async () => {
+    const calls = setup({ detail: connectionOf('client-pays') })
     const user = userEvent.setup()
     await screen.findByText('Requête conforme au contrat.')
-    const oauth = screen.getByRole('group', { name: 'Client OAuth2 : obtention du jeton' })
-    expect(within(oauth).getByLabelText('Adresse du jeton')).toHaveValue('https://auth.exemple.fr/oauth/token')
-    expect(within(oauth).getByLabelText('Portée (scope)')).toHaveValue('pays:lire')
-    expect(within(oauth).getByLabelText('Envoi de l’identifiant du client')).toHaveValue('basic')
+    // Les réglages se règlent dans la connexion, pas dans l'import.
+    expect(screen.queryByRole('group', { name: 'Client OAuth2 : obtention du jeton' })).toBeNull()
+    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.example.org/graphql'")
     expect(curlBlock()).toHaveTextContent("-H 'Authorization: Bearer ***'")
     expect(curlBlock()).toHaveTextContent(
-      '# Le jeton Bearer est obtenu par le serveur auprès de https://auth.exemple.fr/oauth/token (client credentials).',
+      '# Le jeton Bearer est obtenu par le serveur auprès de https://auth.example.org/oauth/token (client credentials).',
     )
     expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
-    await user.type(within(oauth).getByLabelText('Audience'), 'https://api.exemple.fr')
+
+    // Une clé d'API en paramètre, sous une autre adresse de base.
+    await waitFor(() => expect(within(connectionSelect()).getByRole('option', { name: 'Clé pays (cle-pays)' })).toBeInTheDocument())
+    await user.selectOptions(connectionSelect(), 'cle-pays')
+    expect(screen.queryByRole('group', { name: 'Clé d’API : où l’envoyer' })).toBeNull()
+    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.example.org/v2/graphql?api_key=***'")
+    expect(curlBlock()).not.toHaveTextContent('Authorization')
+    expect(curlBlock()).not.toHaveTextContent('auth.example.org')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tester' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: 'Tester' }))
     await waitFor(() => expect(calls.some((c) => c.path === `${ONE}/graphql/tester`)).toBe(true))
-    const shown = { ...auth, audience: 'https://api.exemple.fr' }
-    expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql/tester`)!).auth).toEqual(shown)
-    expect(calls.filter((c) => c.path === `${ONE}/graphql/verification`).every((c) => !('auth' in sentBody(c)))).toBe(true)
+    expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql/tester`)!).connection).toBe('cle-pays')
     await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${ONE}/graphql`)).toBe(true))
-    expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql`)!).auth).toEqual(shown)
-
-    // Une clé d'API : les réglages du client OAuth2 ne la suivent pas ; son nom est exigé.
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Secret' }), 'cle-pays')
-    expect(screen.queryByRole('group', { name: 'Client OAuth2 : obtention du jeton' })).toBeNull()
-    const key = screen.getByRole('group', { name: 'Clé d’API : où l’envoyer' })
-    expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
-    await user.selectOptions(within(key).getByLabelText('Emplacement'), 'query')
-    await user.type(within(key).getByLabelText('Nom du paramètre'), 'api_key')
-    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.exemple.fr/graphql?api_key=***'")
-    expect(curlBlock()).not.toHaveTextContent('Authorization')
-    expect(curlBlock()).not.toHaveTextContent('auth.exemple.fr')
+    // La requête enregistrée est inchangée : seule la connexion change.
+    expect(sentBody(calls.find((c) => c.method === 'PUT' && c.path === `${ONE}/graphql`)!)).toEqual({
+      contract: 'CTR-GQL',
+      operation: 'pays',
+      connection: 'cle-pays',
+      request: REQUEST,
+    })
+    expect(leaks(calls)).toEqual([])
   })
 })

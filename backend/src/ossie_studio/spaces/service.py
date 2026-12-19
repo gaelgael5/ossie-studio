@@ -56,6 +56,15 @@ async def db_get_space(conn: asyncpg.Connection, space_id: uuid.UUID) -> GitSpac
     return GitSpace.from_row(row) if row is not None else None
 
 
+async def db_repo_connection_labels(conn: asyncpg.Connection) -> dict[uuid.UUID, str]:
+    """Le libellé de la connexion de dépôt de chaque espace (la liste des espaces)."""
+    rows = await conn.fetch(
+        "SELECT s.id, c.label FROM git_spaces s JOIN connections c "
+        "ON c.id = s.connection_id AND c.space_id = s.id"
+    )
+    return {row["id"]: str(row["label"]) for row in rows}
+
+
 async def db_spaces_using_connection(
     conn: asyncpg.Connection, connection_id: uuid.UUID
 ) -> list[GitSpace]:
@@ -73,8 +82,14 @@ async def db_create_space(
     repo_url: str,
     probe_status: str,
     slug: str,
+    forge: str,
+    connection_url: str,
 ) -> GitSpace:
     """Enregistre l'espace — appelé seulement APRÈS les cinq droits éprouvés.
+
+    `connection_id` : l'identifiant de sa connexion de dépôt, une connexion de l'espace que
+    l'appelant crée dans la même transaction (la base ne vérifie le lien qu'à la fin de
+    celle-ci, migration 0143) ; `forge` et `connection_url` sont les siens.
 
     Nom déjà pris → refus ; même dépôt déjà rattaché → refus nommant l'espace.
     """
@@ -85,7 +100,7 @@ async def db_create_space(
     # d'index : une migration est réservée à Gael (latitude du ticket).
     async with conn.transaction():
         await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", _SPACE_REPO_LOCK)
-        existing = await db_space_on_same_repo(conn, connection_id, repo_url)
+        existing = await db_space_on_same_repo(conn, forge, connection_url, repo_url)
         if existing is not None:
             raise SpaceRepoTakenError(existing)
         try:
@@ -109,12 +124,12 @@ async def db_create_space(
 
 
 async def db_space_on_same_repo(
-    conn: asyncpg.Connection, connection_id: uuid.UUID, repo_url: str
+    conn: asyncpg.Connection, forge: str, connection_url: str, repo_url: str
 ) -> str | None:
     """Le nom d'un espace déjà rattaché au même dépôt : même adresse à la lettre, ou
-    même identité de dépôt (`repo_identity`), chacune lue sous sa propre connexion."""
-    chosen = await conn.fetchrow("SELECT url, forge FROM connections WHERE id = $1", connection_id)
-    wanted = repo_identity(repo_url, chosen["url"], chosen["forge"]) if chosen else None
+    même identité de dépôt (`repo_identity`), chacune lue sous sa propre connexion.
+    `forge` et `connection_url` : ceux de la connexion par laquelle on veut le rattacher."""
+    wanted = repo_identity(repo_url, connection_url, forge)
     rows = await conn.fetch(
         "SELECT s.name, s.repo_url, c.url, c.forge FROM git_spaces s "
         "JOIN connections c ON c.id = s.connection_id ORDER BY s.name"

@@ -15,6 +15,7 @@ from ossie_studio.api import branches as branches_api
 from ossie_studio.drafts.workdir import DraftWorkdir
 from tests.conftest import bootstrap_admin, create_plain_user, login, wire_fake_idp
 from tests.fake_forge import GOOD_TOKEN, fake_github_app
+from tests.space_connection_helpers import insert_space
 
 
 def _seed_bare(tmp_path: Path) -> str:
@@ -61,13 +62,7 @@ async def space(client: AsyncClient, app: FastAPI, tmp_path: Path) -> tuple[Asyn
     connection_id = (await client.get("/api/connections")).json()["connections"][0]["id"]
     url = _seed_bare(tmp_path / "git")
     async with app.state.pool.acquire() as conn:
-        space_id = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ($1, $2, $3, 'valid') RETURNING id",
-            "modele",
-            uuid.UUID(connection_id),
-            url,
-        )
+        space_id = await insert_space(conn, name="modele", like=connection_id, repo_url=url)
     return client, str(space_id), url
 
 

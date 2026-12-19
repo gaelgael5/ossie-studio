@@ -38,7 +38,8 @@ import structlog
 from ossie_studio.app_settings.service import VALIDATION_INTERVAL_MINUTES, value_of
 from ossie_studio.audit.service import UPDATED, AuditEntry, record
 from ossie_studio.config import Settings
-from ossie_studio.connections.service import db_get_connection, resolve_connection_token
+from ossie_studio.connections.service import resolve_connection_token
+from ossie_studio.connections.space_connections import db_space_repo_connection
 from ossie_studio.contrats.raw import db_raw_contracts, raw_scope
 from ossie_studio.crypto import CryptoService
 from ossie_studio.doc_index import queue, store
@@ -220,7 +221,7 @@ class Validation:
             branch = await db_get_branch(conn, key.branch_id)
             if space is None or branch is None or branch.space_id != key.space_id:
                 raise LookupError("espace ou branche introuvable")
-            connection = await db_get_connection(conn, space.connection_id)
+            connection = await db_space_repo_connection(conn, space)
             if connection is None:
                 raise LookupError("connexion de l'espace introuvable")
             token = (await resolve_connection_token(conn, self.crypto, connection)).reveal()

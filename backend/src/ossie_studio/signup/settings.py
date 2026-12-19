@@ -8,6 +8,10 @@ Règles :
   ne partirait jamais.
 - Serveur désactivé ensuite, ou profil attribué supprimé : la fonction cesse d'être
   proposée (`offered`), le réglage reste enregistré et revient avec eux.
+- Les liens des mails ne mènent qu'à l'adresse publique réglée (page Paramètres, par un
+  administrateur, sinon PUBLIC_BASE_URL) : sans elle, rien n'est proposé. Elle n'est
+  jamais relevée dans un en-tête de la requête (`Origin`, `Referer`, `Host`), qu'un
+  compte de réglages fixait à son gré pour détourner les liens et leurs jetons.
 - La page de connexion ne reçoit que deux booléens, jamais les domaines des
   configurations d'inscription (ils renseigneraient un attaquant).
 """
@@ -38,8 +42,10 @@ class SignupSettings:
     profile_id: uuid.UUID | None = None
     reset_enabled: bool = False
     link_minutes: int = DEFAULT_MINUTES
-    # L'adresse de l'application vue par l'administrateur (liens des mails).
-    app_url: str = ""
+    # « L'adresse de l'application vue par l'administrateur » (`app_url`, relevée dans
+    # l'en-tête `Origin` ou `Referer`) n'est plus ici : un compte de réglages y mettait la
+    # sienne, et les liens des mails partaient chez lui. La colonne reste en base,
+    # inutilisée.
     # L'adresse publique (ticket 8d42cd94) ; vide : la configuration. Rangée dans cette
     # table, mais réglée sur la page Réglages > Paramètres depuis le 03/12/2026 (Gael) :
     # l'enregistrement des Inscriptions n'y touche plus (`db_save`), seul
@@ -50,7 +56,7 @@ class SignupSettings:
 async def db_get(conn: asyncpg.Connection) -> SignupSettings:
     row = await conn.fetchrow(
         "SELECT signup_enabled, profile_id, reset_enabled, link_minutes, "
-        "app_url, public_url FROM signup_settings WHERE id = 1"
+        "public_url FROM signup_settings WHERE id = 1"
     )
     if row is None:
         return SignupSettings()
@@ -59,7 +65,6 @@ async def db_get(conn: asyncpg.Connection) -> SignupSettings:
         profile_id=row["profile_id"],
         reset_enabled=row["reset_enabled"],
         link_minutes=row["link_minutes"],
-        app_url=row["app_url"],
         public_url=row["public_url"],
     )
 
@@ -109,24 +114,20 @@ async def check(
     return errors
 
 
-async def db_save(
-    conn: asyncpg.Connection, settings: SignupSettings, user_id: uuid.UUID, app_url: str
-) -> None:
-    """`app_url` : l'adresse de l'application vue par l'administrateur qui enregistre,
-    pour les liens envoyés par mail quand `public_base_url` n'est pas configurée."""
+async def db_save(conn: asyncpg.Connection, settings: SignupSettings, user_id: uuid.UUID) -> None:
+    """Les réglages de la page Inscriptions ; l'adresse publique n'en fait pas partie
+    (`db_set_public_url`)."""
     await conn.execute(
         "INSERT INTO signup_settings (id, signup_enabled, profile_id, "
-        "reset_enabled, link_minutes, updated_by, updated_at, app_url) "
-        "VALUES (1, $1, $2, $3, $4, $5, now(), $6) ON CONFLICT (id) DO UPDATE SET "
+        "reset_enabled, link_minutes, updated_by, updated_at) "
+        "VALUES (1, $1, $2, $3, $4, $5, now()) ON CONFLICT (id) DO UPDATE SET "
         "signup_enabled = $1, profile_id = $2, reset_enabled = $3, "
-        "link_minutes = $4, updated_by = $5, updated_at = now(), "
-        "app_url = COALESCE(NULLIF($6, ''), signup_settings.app_url)",
+        "link_minutes = $4, updated_by = $5, updated_at = now()",
         settings.signup_enabled,
         settings.profile_id,
         settings.reset_enabled,
         settings.link_minutes,
         user_id,
-        app_url,
     )
 
 
@@ -158,13 +159,13 @@ async def offered(
     *,
     need_url: bool = True,
 ) -> Offered:
-    """Ce qui est proposé. Sans adresse de l'application connue (`public_base_url` non
-    configurée et réglage jamais enregistré depuis le navigateur d'un administrateur),
-    les liens des mails seraient incomplets : rien n'est proposé (`suspended = "url"`).
+    """Ce qui est proposé. Sans adresse publique (`public_base_url` : celle de la page
+    Paramètres, sinon PUBLIC_BASE_URL), les liens des mails n'auraient pas d'adresse sûre :
+    rien n'est proposé (`suspended = "url"`) plutôt que de la deviner d'après la requête.
     `need_url=False` : la confirmation d'un lien déjà reçu n'en a pas besoin."""
     settings = settings or await db_get(conn)
     mail = (await db_get_server(conn)).enabled
-    has_url = bool(public_base_url.strip() or settings.app_url) or not need_url
+    has_url = bool(public_base_url.strip()) or not need_url
     wanted = settings.signup_enabled or settings.reset_enabled
     suspended = None
     if wanted and not mail:
@@ -178,12 +179,3 @@ async def offered(
         reset=settings.reset_enabled and mail and has_url,
         suspended=suspended,
     )
-
-
-async def db_heal_app_url(conn: asyncpg.Connection, app_url: str) -> None:
-    """Pose l'adresse de l'application si elle manque encore (réglage enregistré avant
-    qu'on la relève) : appelée quand un administrateur ouvre la page."""
-    if app_url:
-        await conn.execute(
-            "UPDATE signup_settings SET app_url = $1 WHERE id = 1 AND app_url = ''", app_url
-        )

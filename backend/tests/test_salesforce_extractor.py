@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.databases import salesforce
@@ -68,7 +67,6 @@ from ossie_studio.sources.salesforce_org import (
     OrgRead,
     OrgReader,
 )
-from tests.conftest import db_fetchval
 from tests.draft_helpers import DraftCollector
 from tests.salesforce_org import CLIENT_ID, CLIENT_SECRET, DOMAIN, FakeOrg, big_org, full_org
 from tests.salesforce_samples import api_field
@@ -76,7 +74,6 @@ from tests.test_collect_service import _base_branch, _stored
 from tests.test_collect_service import setup as setup  # fixture réutilisée
 from tests.test_salesforce_connections import (
     _connect_user,
-    _create_technical,
     _listed,
     _secret,
 )
@@ -1036,10 +1033,19 @@ async def test_collecteur_quota_epuise_d_emblee(
 # === De bout en bout : l'API ====================================================================
 
 
-async def _technical_connection(client: AsyncClient) -> str:
-    """Une connexion « compte technique » à l'org simulée ; rend son slug."""
-    await _secret(client)
-    r = await _create_technical(client)
+async def _technical_connection(client: AsyncClient, space_id: str) -> str:
+    """La connexion « compte technique » de l'espace à l'org simulée ; rend son slug. Une
+    source ne cite qu'une connexion de son espace (ticket d6c0e8f2)."""
+    r = await client.post(
+        f"/api/spaces/{space_id}/connections/databases",
+        json={
+            "label": "Org Acme",
+            "slug": "org-acme",
+            "engine": "salesforce",
+            "params": {"domain": DOMAIN, "client_id": CLIENT_ID, "mode": MODE_CLIENT},
+            "secret": CLIENT_SECRET,
+        },
+    )
     assert r.status_code == 201, r.text
     return str(r.json()["slug"])
 
@@ -1062,7 +1068,7 @@ async def test_api_declarer_puis_collecter_une_org(
     client, space_id, branch_id, _forge = branch
     org = plug(full_org())
     base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    connection = await _technical_connection(client)
+    connection = await _technical_connection(client, space_id)
     r = await client.post(base, json=_source_body(connection))
     assert r.status_code == 201, r.text
     assert r.json()["type"] == "salesforce"
@@ -1131,15 +1137,16 @@ async def test_api_reglages_de_la_source(
     client, space_id, branch_id, forge = branch
     org = plug(full_org(used=14990, limit=15000))
     base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    connection = await _technical_connection(client)
+    connection = await _technical_connection(client, space_id)
     # Réglages refusés.
     r = await client.post(base, json=_source_body(connection, quota_reserve_percent=150))
     assert r.status_code == 400 and "quota_reserve_percent_invalid" in r.text
     r = await client.post(base, json=_source_body(connection, objects=["Account"]))
     assert r.status_code == 400, r.text
-    # Une connexion d'un autre genre (forge) ne convient pas.
+    # Une connexion d'un autre genre (la forge de l'espace) ne convient pas : ce n'est pas
+    # une org Salesforce de l'espace.
     r = await client.post(base, json=_source_body(forge))
-    assert r.status_code == 400 and "connection_invalid" in r.text
+    assert r.status_code == 400 and "source_connection_not_in_space" in r.text
 
     # Réserve à 0 % et pas de valeurs par record type : tout est lu malgré un quota court.
     r = await client.post(
@@ -1169,43 +1176,30 @@ async def test_api_reglages_de_la_source(
     assert {f["message"] for f in scan} == {QUOTA_RESERVED}
 
 
-async def test_api_jeton_revoque_demande_de_reconnecter(
-    branch: tuple[AsyncClient, str, str, str], plug: Callable[[FakeOrg], FakeOrg], app: FastAPI
+async def test_api_une_org_en_mode_utilisateur_ne_sert_pas_a_une_source(
+    branch: tuple[AsyncClient, str, str, str], plug: Callable[[FakeOrg], FakeOrg]
 ) -> None:
+    """Une org en mode utilisateur porte l'accès d'une personne : elle reste personnelle
+    (ticket bafcd5de), et une source ne cite qu'une connexion de son espace (ticket
+    d6c0e8f2). Le jeton révoqué d'une telle connexion est couvert au niveau du collecteur
+    (`test_collecteur_jeton_revoque_rien_n_est_ecrit`)."""
     client, space_id, branch_id, _forge = branch
     org = plug(full_org())
     base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
     await _secret(client)
     connection_id = await _connect_user(client, org)
     (row,) = [c for c in await _listed(client) if c["id"] == connection_id]
+    org.requests.clear()
     r = await client.post(base, json=_source_body(str(row["slug"])))
-    assert r.status_code == 201, r.text
-    r = await client.post(f"{base}/org-acme/collect")
-    assert r.status_code == 200, r.text
-
-    # L'accès est révoqué côté Salesforce : la collecte s'arrête sans rien écrire et
-    # dit de reconnecter la connexion.
-    org.revoke()
-    org.describes["Contact"]["fields"].append(api_field("Fonction__c", "string", "Fonction"))
-    r = await client.post(f"{base}/org-acme/collect")
-    assert r.status_code == 409, r.text
-    assert r.json()["error"] == "sf_reconnect_required"
-    assert not any(token in r.text for token in org.issued)
-    status = (await client.get(f"{base}/org-acme/collect")).json()
-    assert status["state"] == "failed" and status["error"]["error"] == "sf_reconnect_required"
-    # La connexion le dit aussi, pour proposer « Se reconnecter ».
-    (row,) = [c for c in await _listed(client) if c["id"] == connection_id]
-    assert (row["last_status"], row["last_error_code"]) == ("error", TOKEN_REVOKED)
-    # Rien n'a été écrit : le schéma de Contact est celui d'avant.
-    stored = await db_fetchval(
-        app,
-        "SELECT count(*) FROM scan_files WHERE source_slug = 'org-acme' AND statut = $1",
-        STATUT_TRAITE,
+    assert (r.status_code, r.json()) == (
+        400,
+        {
+            "error": "source_connection_not_in_space",
+            "error_args": {"connection": str(row["slug"])},
+        },
     )
-    assert stored == 7
-    explorer = f"/api/spaces/{space_id}/branches/{branch_id}/raw-explorer"
-    r = await client.get(f"{explorer}/search", params={"q": "Fonction__c", "source": "org-acme"})
-    assert r.status_code == 200 and r.json()["results"] == []
+    # Rien n'a été demandé à l'org.
+    assert org.requests == []
 
 
 async def test_api_quota_epuise(
@@ -1214,7 +1208,7 @@ async def test_api_quota_epuise(
     client, space_id, branch_id, _forge = branch
     org = plug(full_org())
     base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    connection = await _technical_connection(client)
+    connection = await _technical_connection(client, space_id)
     assert (await client.post(base, json=_source_body(connection))).status_code == 201
     org.exhausted = True
     r = await client.post(f"{base}/org-acme/collect")

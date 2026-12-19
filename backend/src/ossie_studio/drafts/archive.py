@@ -69,7 +69,7 @@ from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import load_model, model_internal
 from ossie_studio.referentiels.repo import is_internal, model_path
-from ossie_studio.sources.connection_use import foreign_manifests
+from ossie_studio.sources.connection_use import manifests_outside_space
 from ossie_studio.sources.manifest import ManifestError, SourceManifest, parse_manifest
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR
 from ossie_studio.spaces.views import DraftState, ViewContext
@@ -419,7 +419,7 @@ def archived_manifests(archived: list[DraftObject]) -> dict[str, SourceManifest]
 def _refuse_connections(slugs: list[str]) -> None:
     if slugs:
         path = f"{SOURCES_DIR}/{slugs[0]}/{MANIFEST_FILENAME}"
-        raise ApiError("draft_restore_connection", status_code=403, path=path, count=len(slugs))
+        raise ApiError("draft_restore_connection", status_code=400, path=path, count=len(slugs))
 
 
 async def restore_draft_archive(
@@ -434,28 +434,16 @@ async def restore_draft_archive(
     """Restaure des objets lus par `read_draft_archive` dans le brouillon de `user`
     (`workdir` est sa vue) ; une passe de validation est demandée ensuite. Refusé en
     entier si un objet touche un domaine où la personne n'a pas le droit d'écrire, ou
-    apporte une source dont elle ne voit pas la connexion."""
+    apporte une source qui ne cite pas une connexion de l'espace."""
     user_id = workdir.user_id
     capabilities = await load_capabilities(conn, user, space_id)
     _refuse(forbidden_paths(archived, capabilities))
+    # Ticket d6c0e8f2 : le droit d'écrire le chemin (`sources:declare`) ne dit rien du
+    # contenu du manifeste. Une source ne cite qu'une connexion de son espace, comme à
+    # l'écran : une archive qui en apporte une autre (connexion personnelle, d'un autre
+    # espace, ou absente) est refusée en entier, comme pour un chemin interdit.
+    _refuse_connections(await manifests_outside_space(conn, space_id, archived_manifests(archived)))
     access = await branch_access(conn, crypto, space_id, branch_id)
-    # Ticket 3bd09538 : le droit d'écrire le chemin (`sources:declare`) ne dit rien du
-    # contenu du manifeste. Sans ce contrôle, une archive fabriquée déclare une source
-    # avec la connexion privée d'un autre et le dépôt de son choix, que la publication
-    # rendrait ensuite collectable. Refus en entier, comme pour un chemin interdit.
-    _refuse_connections(
-        await foreign_manifests(
-            conn,
-            user,
-            workdir,
-            space_id,
-            access.slug,
-            access.repo_url,
-            access.read_username,
-            access.read_token,
-            archived_manifests(archived),
-        )
-    )
 
     async def plan(
         ctx: ViewContext, before: DraftState, _tx: asyncpg.Connection

@@ -89,6 +89,38 @@ describe('SpaceRightsSection', () => {
     expect(JSON.parse(post?.body ?? '{}')).toEqual({ email: 'bob@x.org', right: 'spaces:delete' })
   })
 
+  // Ticket 3e06da82 : un espace garde toujours un administrateur nommé.
+  it('désactive le retrait du dernier administrateur, et le dit', async () => {
+    const ana = { user_id: 'u2', email: 'ana@x.org', display_name: '', rights: ['spaces:admin', 'spaces:delete'] }
+    mockApi({
+      'GET /api/spaces/s1/me': ADMIN_ME,
+      'GET /api/spaces/s1/rights': { status: 200, body: { rights: [ana, BOB] } },
+    })
+    renderSection()
+    const last = await screen.findByRole('button', { name: 'Retirer « Administrer l’espace » à ana@x.org' })
+    expect(last).toBeDisabled()
+    expect(last).toHaveAttribute('title', i18n.t('spaceRightsLastAdmin'))
+    expect(screen.getByText(i18n.t('spaceRightsLastAdmin'), { selector: 'p' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retirer « Supprimer l’espace » à ana@x.org' })).toBeEnabled()
+  })
+
+  it('laisse retirer un administrateur quand il en reste un autre, et affiche le refus du serveur', async () => {
+    const ana = { user_id: 'u2', email: 'ana@x.org', display_name: '', rights: ['spaces:admin'] }
+    const cid = { user_id: 'u3', email: 'cid@x.org', display_name: '', rights: ['spaces:admin'] }
+    mockApi({
+      'GET /api/spaces/s1/me': ADMIN_ME,
+      'GET /api/spaces/s1/rights': { status: 200, body: { rights: [ana, cid] } },
+      // Un autre administrateur vient d'être retiré ailleurs : le serveur refuse.
+      'DELETE /api/spaces/s1/rights/u2/spaces:admin': { status: 409, body: { error: 'space_last_admin' } },
+    })
+    renderSection()
+    const button = await screen.findByRole('button', { name: 'Retirer « Administrer l’espace » à ana@x.org' })
+    expect(button).toBeEnabled()
+    expect(screen.queryByText(i18n.t('spaceRightsLastAdmin'), { selector: 'p' })).toBeNull()
+    await userEvent.click(button)
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('errors.space_last_admin'))
+  })
+
   it('dit qu’aucun compte ne porte cette adresse', async () => {
     mockApi({
       'GET /api/spaces/s1/me': ADMIN_ME,

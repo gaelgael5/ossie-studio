@@ -3,10 +3,14 @@
 Propriétaire (ticket 8b109524) : un secret appartient à une personne (`owner_id`) ou à
 personne (`owner_id` nul : secret de l'administrateur). Le slug reste **unique dans toute
 la table** : les objets qui désignent un secret le font par son slug seul. Les écritures
-(`db_replace_secret_value`, `db_update_secret_label`, `db_delete_secret`,
-`db_set_secret_shared`) prennent le propriétaire attendu : le secret d'un autre répond
+(`db_replace_secret_value`, `db_update_secret_label`, `db_delete_secret`) prennent le
+propriétaire attendu : le secret d'un autre répond
 comme un slug inconnu, sans rien révéler. Qui peut choisir ou utiliser un secret :
 `secretstore/access.py`.
+
+Le secret d'une connexion d'espace (`space_id`, ticket bafcd5de) n'est pas dans le coffre :
+les lectures et écritures du coffre l'ignorent, comme un slug inconnu. Seul
+`connections/space_connections.py` le crée, le remplace et le supprime, avec sa connexion.
 """
 
 from __future__ import annotations
@@ -41,7 +45,7 @@ async def db_list_secrets(
     """Les secrets d'une personne, ou — `owner_id` nul — les secrets sans propriétaire
     (ceux de l'administrateur). `category` vide : toutes les catégories."""
     rows = await conn.fetch(
-        "SELECT * FROM secrets WHERE owner_id IS NOT DISTINCT FROM $1 "
+        "SELECT * FROM secrets WHERE owner_id IS NOT DISTINCT FROM $1 AND space_id IS NULL "
         "AND ($2 = '' OR category = $2) ORDER BY slug",
         owner_id,
         category,
@@ -63,7 +67,8 @@ async def db_get_owned_secret(
     """Le secret de ce slug s'il appartient à `owner_id` (nul : s'il est sans
     propriétaire) ; None sinon, comme pour un slug inconnu."""
     row = await conn.fetchrow(
-        "SELECT * FROM secrets WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $2",
+        "SELECT * FROM secrets WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $2 "
+        "AND space_id IS NULL",
         slug,
         owner_id,
     )
@@ -78,7 +83,7 @@ async def db_create_secret(
     value_encrypted: bytes,
     owner_id: uuid.UUID | None = None,
 ) -> Secret:
-    """Insère le secret (`owner_id` nul : secret de l'administrateur, non partagé) ;
+    """Insère le secret (`owner_id` nul : secret de l'application) ;
     l'unicité du slug, dans toute la table, est tranchée par la base."""
     try:
         row = await conn.fetchrow(
@@ -103,7 +108,7 @@ async def db_replace_secret_value(
 ) -> Secret:
     row = await conn.fetchrow(
         "UPDATE secrets SET value_encrypted = $2, updated_at = now() "
-        "WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $3 RETURNING *",
+        "WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $3 AND space_id IS NULL RETURNING *",
         slug,
         value_encrypted,
         owner_id,
@@ -118,24 +123,10 @@ async def db_update_secret_label(
 ) -> Secret:
     row = await conn.fetchrow(
         "UPDATE secrets SET label = $2, updated_at = now() "
-        "WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $3 RETURNING *",
+        "WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $3 AND space_id IS NULL RETURNING *",
         slug,
         label,
         owner_id,
-    )
-    if row is None:
-        raise SecretNotFoundError(slug)
-    return Secret.from_row(row)
-
-
-async def db_set_secret_shared(conn: asyncpg.Connection, slug: str, shared: bool) -> Secret:
-    """Partage, ou retire le partage, d'un secret **sans propriétaire** (le secret d'une
-    personne ne se partage pas : il répond comme un slug inconnu)."""
-    row = await conn.fetchrow(
-        "UPDATE secrets SET shared = $2, updated_at = now() "
-        "WHERE slug = $1 AND owner_id IS NULL RETURNING *",
-        slug,
-        shared,
     )
     if row is None:
         raise SecretNotFoundError(slug)
@@ -147,7 +138,8 @@ async def db_delete_secret(
 ) -> bool:
     """Supprime le secret ; False si aucun secret de ce propriétaire ne porte ce slug."""
     result: str = await conn.execute(
-        "DELETE FROM secrets WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $2",
+        "DELETE FROM secrets WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $2 "
+        "AND space_id IS NULL",
         slug,
         owner_id,
     )
@@ -157,7 +149,7 @@ async def db_delete_secret(
 async def resolve_secret_value(
     conn: asyncpg.Connection, crypto: CryptoService, slug: str
 ) -> SecretValue:
-    """Rend la valeur d'un secret, sous le type opaque, pour usage serveur.
+    """Rend la valeur d'un secret, sous le type opaque.
 
     Slug inconnu → erreur explicite, jamais une valeur vide. Le déchiffrement
     qui échoue est journalisé sans la moindre donnée chiffrée ni claire.

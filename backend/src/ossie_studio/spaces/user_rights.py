@@ -2,15 +2,79 @@
 Gael, ticket 19a24032 ; table `space_user_rights`, migration 0097).
 
 La lecture qui décide d'un accès est dans `profiles/service.load_capabilities` ; ce
-module porte les écritures et les listes que montrent l'écran et la liste des espaces."""
+module porte les écritures et les listes que montrent l'écran et la liste des espaces.
+
+**Un espace garde toujours un administrateur nommé** (ticket 3e06da82, Gael le
+18/12/2026 : « à la fin on ne pas supprimer le dernier ni lui retirer ses droits si c est
+le dernier »). L'administrateur global ne compte pas : il gère tous les espaces de toute
+façon, et la règle garde à chaque espace une personne nommée pour gérer ses connexions.
+Les espaces qui n'ont déjà aucun administrateur nommé (créés avant la migration 0097)
+restent tels quels."""
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 
 import asyncpg
 
-from ossie_studio.authz.catalog import SPACE_PERSONAL_RIGHTS
+from ossie_studio.authz.catalog import SPACE_ADMIN, SPACE_PERSONAL_RIGHTS
+
+
+class LastSpaceAdminError(Exception):
+    """Retirer ce droit (ou supprimer ce compte) laisserait ces espaces sans administrateur
+    nommé."""
+
+    def __init__(self, space_ids: list[uuid.UUID]) -> None:
+        super().__init__(f"dernier administrateur de {len(space_ids)} espace(s)")
+        self.space_ids = space_ids
+
+
+async def _lock_space_admins(conn: asyncpg.Connection, space_ids: Iterable[uuid.UUID]) -> None:
+    """Verrou de transaction sur la liste des administrateurs de chaque espace, pris dans
+    un ordre fixe pour que deux appels sur les mêmes espaces ne s'interbloquent pas. Un
+    verrou consultatif plutôt que `FOR UPDATE` sur l'espace : il ne gêne aucune autre
+    écriture sur `git_spaces`."""
+    for space_id in sorted(set(space_ids)):
+        await conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", f"space_admins:{space_id}"
+        )
+
+
+async def db_ensure_not_last_space_admin(
+    conn: asyncpg.Connection, user_id: uuid.UUID, space_ids: Iterable[uuid.UUID] | None = None
+) -> None:
+    """Refuse (`LastSpaceAdminError`) si `user_id` est le seul administrateur nommé d'un de
+    ces espaces ; sans liste, de tous les espaces qu'il administre (suppression d'un
+    compte).
+
+    À appeler **dans une transaction, avant l'écriture** : le verrou tient jusqu'à la fin
+    de la transaction. Deux retraits simultanés (deux administrateurs qui se retirent l'un
+    l'autre) s'attendent donc, et le second relit l'état laissé par le premier — en
+    lecture validée, chaque requête prise après le verrou voit ce que le premier a validé."""
+    if space_ids is None:
+        space_ids = await conn.fetchval(
+            "SELECT coalesce(array_agg(space_id), '{}') FROM space_user_rights "
+            "WHERE user_id = $1 AND right_key = $2",
+            user_id,
+            SPACE_ADMIN,
+        )
+    wanted = sorted(set(space_ids or []))
+    if not wanted:
+        return
+    await _lock_space_admins(conn, wanted)
+    alone = await conn.fetchval(
+        "SELECT coalesce(array_agg(r.space_id ORDER BY r.space_id), '{}') "
+        "FROM space_user_rights r "
+        "WHERE r.user_id = $1 AND r.right_key = $2 AND r.space_id = ANY($3::uuid[]) "
+        "AND NOT EXISTS (SELECT 1 FROM space_user_rights o WHERE o.space_id = r.space_id "
+        "AND o.right_key = $2 AND o.user_id <> $1)",
+        user_id,
+        SPACE_ADMIN,
+        wanted,
+    )
+    if alone:
+        raise LastSpaceAdminError(list(alone))
 
 
 async def db_grant_space_right(
@@ -47,6 +111,11 @@ async def db_grant_creator_rights(
 async def db_revoke_space_right(
     conn: asyncpg.Connection, space_id: uuid.UUID, user_id: uuid.UUID, right: str
 ) -> bool:
+    """Retire le droit ; False s'il n'était pas tenu. Retirer `spaces:admin` au dernier
+    administrateur nommé de l'espace lève `LastSpaceAdminError`, sans rien écrire. À
+    appeler dans une transaction (verrou de `db_ensure_not_last_space_admin`)."""
+    if right == SPACE_ADMIN:
+        await db_ensure_not_last_space_admin(conn, user_id, [space_id])
     result: str = await conn.execute(
         "DELETE FROM space_user_rights WHERE space_id = $1 AND user_id = $2 AND right_key = $3",
         space_id,

@@ -17,6 +17,8 @@ from pathlib import PurePosixPath
 import asyncpg
 import structlog
 
+from ossie_studio.tree_guard import names_git_dir
+
 log = structlog.get_logger(__name__)
 
 # Au-delà, un objet n'est pas stocké : refus nommé plutôt qu'une base qui enfle.
@@ -27,7 +29,7 @@ COMMIT_MESSAGE_MAX = 5000
 
 
 class DraftPathError(Exception):
-    """Chemin hors du dépôt (absolu, `..`, `.git/`)."""
+    """Chemin hors du dépôt (absolu, `..`) ou qui passe par un dossier `.git`."""
 
 
 class DraftObjectTooLargeError(Exception):
@@ -87,11 +89,13 @@ class Draft:
 
 
 def validate_draft_path(path: str) -> str:
-    """Un chemin relatif au dépôt, sans remontée ni `.git` ; sinon DraftPathError."""
+    """Un chemin relatif au dépôt, sans remontée ni dossier `.git` à aucun niveau ;
+    sinon DraftPathError. Un `.git` plus bas que la racine est un dépôt imbriqué, que git
+    examine et dont il exécute la configuration à la publication (`names_git_dir`)."""
     if not path or path.startswith("/") or "\\" in path or "//" in path:
         raise DraftPathError(path)
     parts = PurePosixPath(path).parts
-    if any(part in ("..", ".", "") for part in parts) or parts[0] == ".git":
+    if any(part in ("..", ".", "") for part in parts) or names_git_dir(path):
         raise DraftPathError(path)
     return path
 

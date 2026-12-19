@@ -16,6 +16,10 @@ class LinkOutcome(Enum):
     REFUSED_UNVERIFIED = "refused_unverified"  # email absent, ou non vérifié et non accueilli
     # Aucune configuration d'inscription ne couvre ce nouvel arrivant (ticket 572f1c2e).
     REFUSED_ARRIVAL = "refused_arrival"
+    # Le pont email désigne un compte administrateur, et le connecteur ne fait pas autorité
+    # sur le domaine de l'adresse : jamais de rattachement automatique (voir
+    # `oidc.service.resolve_federated_login`).
+    REFUSED_ADMIN_BRIDGE = "refused_admin_bridge"
 
 
 @dataclass(frozen=True)

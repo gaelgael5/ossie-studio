@@ -161,6 +161,7 @@ from ossie_studio.api.snapshots import public_router as snapshots_public_router
 from ossie_studio.api.snapshots import router as api_snapshots_router
 from ossie_studio.api.sources import router as api_sources_router
 from ossie_studio.api.sources import source_error_handler
+from ossie_studio.api.space_connections import router as api_space_connections_router
 from ossie_studio.api.space_plugins import router as api_space_plugins_router
 from ossie_studio.api.space_teams import router as api_space_teams_router
 from ossie_studio.api.space_user_rights import router as api_space_user_rights_router
@@ -212,7 +213,6 @@ from ossie_studio.errors import (
 )
 from ossie_studio.governance import rules as _governance_rules  # noqa: F401 — enregistre les règles
 from ossie_studio.health import resolve_health, resolve_viewer_is_admin
-from ossie_studio.imports.rest import SECRET_AUTH
 from ossie_studio.json_guard import NonFiniteJsonGuard
 from ossie_studio.logging import setup_logging
 from ossie_studio.mcp_surface.caller import CallerResolver
@@ -222,7 +222,6 @@ from ossie_studio.oauth.routes import OAuthEndpoints
 from ossie_studio.oauth.service import db_purge_oauth, resolve_oauth_token
 from ossie_studio.oidc.login_routes import router as oidc_login_router
 from ossie_studio.read_timing import ReadTimingLabelMiddleware
-from ossie_studio.secretstore.access import db_report_unsettled_secrets
 from ossie_studio.signup import public_url
 from ossie_studio.signup.configs import db_report_admin_signup_teams
 from ossie_studio.signup.service import db_purge_account_tokens
@@ -376,10 +375,6 @@ async def _start_runtime(app: FastAPI, *, fresh: bool) -> None:
         # Équipes d'inscription déjà administratrices (ticket ffdb14e7) : la route
         # refuse désormais ce cas ; ceux qui précèdent la règle sont signalés ici.
         await db_report_admin_signup_teams(conn)
-        # Secrets d'import au partage jamais réglé (décision de Gael, ticket 1491e6ba) :
-        # la tolérance est retirée, les imports qui les citent sont refusés aux autres
-        # personnes tant que l'administrateur n'a pas réglé leur partage.
-        await db_report_unsettled_secrets(conn, tuple(SECRET_AUTH))
     # Espaces de travail temporaires (enabler 7111d6f7) : verrou PostgreSQL par branche
     # de base ; ce qu'un arrêt brutal a laissé est supprimé au démarrage.
     app.state.worktrees = TempWorkspaces(
@@ -664,6 +659,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_teams_router)
     app.include_router(api_space_teams_router)
     app.include_router(api_space_user_rights_router)
+    app.include_router(api_space_connections_router)
     app.include_router(api_kind_rights_router)
     app.include_router(api_credentials_router)
     app.include_router(api_drafts_router)

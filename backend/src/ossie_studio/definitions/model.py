@@ -42,7 +42,7 @@ from ossie_studio.definitions.values import (
     read_model,
     value_problems,
 )
-from ossie_studio.referentiels.model import check_property, dump_model
+from ossie_studio.referentiels.model import check_property, dump_model, property_keyword_problems
 from ossie_studio.referentiels.repo import settings_after
 from ossie_studio.schema_extend import (
     ExtendUnreadable,
@@ -142,6 +142,21 @@ def shape_problems(model: Mapping[str, Any]) -> list[tuple[str, dict[str, object
     if unknown:
         out.append((INVALID, {"keys": ["required"], "properties": unknown}))
     return out
+
+
+def keyword_problems(model: Mapping[str, Any]) -> list[tuple[str, dict[str, object]]]:
+    """Les problèmes des mots-clés des propriétés (faille H5 : hors liste blanche, `$ref`,
+    motif hors RE2, valeur hors du méta-schéma), dans l'ordre (code, arguments). Sans effet
+    à la validation des définitions, ils ne refusent que l'enregistrement du modèle ; la
+    publication les signale sans bloquer."""
+    raw_props = model.get("properties", {})
+    if not isinstance(raw_props, dict):
+        return []
+    return [
+        (PROPERTY_INVALID, {"property": p.path, "detail": p.code})
+        for name, schema in raw_props.items()
+        for p in property_keyword_problems(schema, str(name))
+    ]
 
 
 def _usage(glossary: Glossary, names: list[str]) -> dict[str, list[Definition]]:
@@ -251,7 +266,7 @@ def save_model(
     propriété envoyés par l'écran ; None garde ceux du fichier (qui suivent renommages
     et retraits). Les valeurs d'une propriété renommée suivent, dans le même commit ;
     celles d'une propriété retirée partent avec elle si `drop_removed`."""
-    problems = shape_problems(model)
+    problems = shape_problems(model) + keyword_problems(model)
     if problems:
         code, args = problems[0]
         refused = ModelError(code)

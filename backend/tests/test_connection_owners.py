@@ -1,24 +1,26 @@
-"""Connexions par personne (Gael, 08/12/2026 : « quand f.uliani se connecte il voit mes
+"""Connexions par personne (Gael, 08/12/2026 : « quand [un collègue] se connecte il voit mes
 secrets et mes connexions, et moi je vois sa connexion Snowflake »).
 
 - une connexion est à qui la crée : lui seul la voit, la teste, la supprime ;
-- partagée, elle se voit et se choisit, sans se gérer ;
+- elle ne se partage plus (ticket d6c0e8f2) : une source ne cite qu'une connexion de son
+  espace, et ce qu'une équipe partage est une connexion de l'espace ;
 - un administrateur ne voit pas la connexion personnelle d'un autre ;
 - une connexion sans propriétaire (reprise) est réservée aux administrateurs ;
-- une connexion qu'on ne voit pas ne se choisit pas pour une source ;
 - la reprise donne à chaque connexion le créateur noté au journal d'audit.
 """
 
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.databases.salesforce import MODE_USER
 from tests.conftest import db_fetchval
+from tests.salesforce_org import CLIENT_ID, DOMAIN
+from tests.space_connection_helpers import insert_space
 from tests.test_db_connections import PG_PARAMS, PG_PASSWORD
 from tests.test_secret_owner import Join, _recording_github, admin, join  # noqa: F401 — fixtures partagées
 
@@ -50,7 +52,7 @@ async def _listed(http: AsyncClient) -> dict[str, Any]:
     return {c["label"]: c for c in answer.json()["connections"]}
 
 
-async def test_une_connexion_est_a_qui_la_cree_et_se_partage(
+async def test_une_connexion_est_a_qui_la_cree_et_ne_se_partage_pas(
     admin: AsyncClient,  # noqa: F811
     app: FastAPI,
     join: Join,  # noqa: F811
@@ -62,7 +64,9 @@ async def test_une_connexion_est_a_qui_la_cree_et_se_partage(
 
     mine = await _listed(ana)
     assert list(mine) == ["PG d'Ana"]
-    assert (mine["PG d'Ana"]["owner"], mine["PG d'Ana"]["can_manage"]) == ("me", True)
+    assert mine["PG d'Ana"]["owner"] == "me"
+    # Qui voit une connexion personnelle la gère : la liste ne porte plus `can_manage`.
+    assert "can_manage" not in mine["PG d'Ana"]
     # Ni Bob, ni l'administrateur ne voient la connexion d'Ana.
     assert list(await _listed(bob)) == ["PG de Bob"]
     assert await _listed(admin) == {}
@@ -71,19 +75,13 @@ async def test_une_connexion_est_a_qui_la_cree_et_se_partage(
         refused = await attempt
         assert (refused.status_code, refused.json()["error"]) == (404, "db_connection_not_found")
 
-    # Partagée : Bob la voit et la lit, sans la gérer.
-    shared = await ana.put(f"{url}/shared", json={"shared": True})
-    assert shared.status_code == 200, shared.text
-    seen = (await _listed(bob))["PG d'Ana"]
-    assert (seen["owner"], seen["shared"], seen["can_manage"]) == ("other", True, False)
-    assert (await bob.get(f"{url}/schemas")).status_code == 200
-    for attempt in (
-        bob.post(f"{url}/test"),
-        bob.delete(url),
-        bob.put(f"{url}/shared", json={"shared": False}),
-    ):
-        assert (await attempt).status_code == 403
+    # Plus de partage : la route n'existe plus, la liste ne porte plus la case.
+    assert (await ana.put(f"{url}/shared", json={"shared": True})).status_code == 404
+    assert "shared" not in mine["PG d'Ana"]
+    assert list(await _listed(bob)) == ["PG de Bob"]
+    # Ana, elle, la teste et explore sa base comme avant.
     assert (await ana.post(f"{url}/test")).status_code == 200
+    assert (await ana.get(f"{url}/schemas")).status_code == 200
 
 
 async def test_connexion_sans_proprietaire_reservee_aux_administrateurs(
@@ -97,7 +95,8 @@ async def test_connexion_sans_proprietaire_reservee_aux_administrateurs(
         await conn.execute("UPDATE db_connections SET owner_id = NULL")
     assert await _listed(ana) == {}
     seen = (await _listed(admin))["Reprise"]
-    assert (seen["owner"], seen["can_manage"]) == ("application", True)
+    assert seen["owner"] == "application"
+    assert "can_manage" not in seen
     assert (await admin.post(f"/api/db-connections/{connection_id}/test")).status_code == 200
 
 
@@ -109,12 +108,13 @@ async def test_la_reprise_donne_le_createur_du_journal(
     ana = await join("ana@example.org", CAPS)
     connection_id = await _personal_pg(ana, "pg-ana", "PG d'Ana")
     async with app.state.pool.acquire() as conn:
-        # L'état d'avant : ni propriétaire, ni partage ; puis la migration.
+        # L'état d'avant : pas de propriétaire ; puis la migration (qui ajoute aussi la
+        # colonne de partage, retirée depuis par la migration 0142).
         await conn.execute(
             "DROP INDEX uq_db_connection; DROP INDEX uq_connection_forge_url_identity; "
-            "ALTER TABLE db_connections DROP COLUMN owner_id, DROP COLUMN shared, "
+            "ALTER TABLE db_connections DROP COLUMN owner_id, "
             "ADD CONSTRAINT uq_db_connection UNIQUE (engine, target, identity); "
-            "ALTER TABLE connections DROP COLUMN owner_id, DROP COLUMN shared, "
+            "ALTER TABLE connections DROP COLUMN owner_id, "
             "ADD CONSTRAINT uq_connection_forge_url_identity UNIQUE (forge, url, identity)"
         )
         await conn.execute(MIGRATION)
@@ -206,15 +206,14 @@ async def test_supprimer_aussi_le_secret_ne_touche_jamais_le_secret_d_un_autre(
     assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'pg-ana'") == 1
 
 
-async def test_refus_de_supprimer_une_connexion_d_espaces_ne_nomme_que_les_espaces_visibles(
+async def test_supprimer_sa_connexion_ne_coupe_pas_les_espaces_crees_avec(
     admin: AsyncClient,  # noqa: F811
     app: FastAPI,
     join: Join,  # noqa: F811
 ) -> None:
-    """Ticket c0e44166 : la connexion d'Ana sert à deux espaces Git créés par un
-    administrateur. Le refus les compte ; il nomme l'espace qu'Ana voit (équipe rattachée
-    avec `spaces:read`), jamais celui où elle n'a aucun droit. L'administrateur, lui, les
-    voit tous ; la connexion reste."""
+    """Ticket fd8c350e : deux espaces ont été créés avec la connexion d'Ana. Chacun en a
+    reçu une copie, qui lui appartient : la connexion d'Ana ne sert donc aucun espace, sa
+    suppression passe, et chaque espace garde sa connexion de dépôt et son jeton."""
     _recording_github(app)
     ana = await join("ana@example.org", CAPS)
     secret = await ana.post(
@@ -235,44 +234,56 @@ async def test_refus_de_supprimer_une_connexion_d_espaces_ne_nomme_que_les_espac
     connection_id = created.json()["id"]
     async with app.state.pool.acquire() as conn:
         for name in ("Fusions", "Ventes"):
-            await conn.execute(
-                "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-                "VALUES ($1, $2, $3, 'valid')",
-                name,
-                uuid.UUID(connection_id),
-                f"https://github.com/o/{name.lower()}",
+            await insert_space(
+                conn, name=name, like=connection_id, repo_url=f"https://github.com/o/{name.lower()}"
             )
-        team_id = await conn.fetchval(
-            "INSERT INTO teams (name, slug, origin) VALUES ('t', 't', 'manual') RETURNING id"
-        )
-        await conn.execute(
-            "INSERT INTO user_teams (user_id, team_id, origin) "
-            "SELECT id, $1, 'manual' FROM users WHERE email = 'ana@example.org'",
-            team_id,
-        )
-        reader = await conn.fetchval(
-            "INSERT INTO profiles (name, capabilities) VALUES ('lecteur', '{spaces:read}') "
-            "RETURNING id"
-        )
-        await conn.execute(
-            "INSERT INTO space_team_profiles (space_id, team_id, profile_id) "
-            "SELECT id, $1, $2 FROM git_spaces WHERE name = 'Ventes'",
-            team_id,
-            reader,
-        )
+    listed = (await ana.get("/api/connections")).json()["connections"]
+    # La connexion d'Ana ne sert aucun espace : la liste n'a plus de compteur d'espaces.
+    assert [c["id"] for c in listed] == [connection_id]
+    assert "used_by_spaces" not in listed[0]
 
-    refused = await ana.delete(f"/api/connections/{connection_id}")
-    assert refused.status_code == 409, refused.text
-    assert refused.json()["error"] == "connection_in_use"
-    assert refused.json()["error_args"] == {"count": 2, "spaces": "Ventes"}
-    assert "Fusions" not in refused.text
-
-    # Aucun espace visible : seulement le nombre.
+    removed = await ana.delete(f"/api/connections/{connection_id}?delete_secret=true")
+    assert removed.status_code == 204, removed.text
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'gh-ana'") == 0
     async with app.state.pool.acquire() as conn:
-        await conn.execute("DELETE FROM space_team_profiles")
-    refused = await ana.delete(f"/api/connections/{connection_id}")
-    assert refused.status_code == 409
-    assert refused.json()["error_args"] == {"count": 2, "spaces": ""}
+        rows = await conn.fetch(
+            "SELECT s.name, c.space_id = s.id AS own, c.secret_slug "
+            "FROM git_spaces s JOIN connections c ON c.id = s.connection_id ORDER BY s.name"
+        )
+        kept = await conn.fetchval(
+            "SELECT count(*) FROM secrets WHERE slug = ANY($1::text[]) AND space_id IS NOT NULL",
+            [r["secret_slug"] for r in rows],
+        )
+    assert [(r["name"], r["own"]) for r in rows] == [("Fusions", True), ("Ventes", True)]
+    assert kept == 2
 
-    # Ni Ana ni personne ne la supprime tant qu'un espace l'utilise.
-    assert await db_fetchval(app, "SELECT count(*) FROM connections") == 1
+
+async def test_reconnecter_salesforce_reserve_au_proprietaire(
+    app: FastAPI,
+    join: Join,  # noqa: F811
+) -> None:
+    """« Se reconnecter » à Salesforce ouvre un parcours sur la connexion d'une personne :
+    seule elle peut le faire. Une autre personne qui a les mêmes droits reçoit la réponse
+    d'une connexion inconnue, et aucun parcours n'est ouvert pour elle."""
+    ana = await join("ana@example.org", CAPS)
+    bob = await join("bob@example.org", CAPS)
+    secret = await ana.post(
+        "/api/me/secrets",
+        json={"slug": "sf-ana", "label": "Secret", "category": "salesforce", "value": "x"},
+    )
+    assert secret.status_code == 201, secret.text
+    connection_id = await db_fetchval(
+        app,
+        "INSERT INTO db_connections (label, slug, engine, target, params, secret_slug, identity, "
+        "server_version, last_status, owner_id) VALUES ('Org Acme', 'org-acme', 'salesforce', "
+        "'acme.my.salesforce.com', $1, 'sf-ana', 'ana', '61.0', 'valid', "
+        "(SELECT id FROM users WHERE email = 'ana@example.org')) RETURNING id",
+        {"domain": DOMAIN, "client_id": CLIENT_ID, "mode": MODE_USER},
+    )
+    start = "/api/db-connections/salesforce/oauth/start"
+    refused = await bob.post(start, json={"reconnect": str(connection_id)})
+    assert (refused.status_code, refused.json()["error"]) == (404, "db_connection_not_found")
+    assert await db_fetchval(app, "SELECT count(*) FROM salesforce_oauth_flows") == 0
+    allowed = await ana.post(start, json={"reconnect": str(connection_id)})
+    assert allowed.status_code == 200, allowed.text
+    assert await db_fetchval(app, "SELECT count(*) FROM salesforce_oauth_flows") == 1

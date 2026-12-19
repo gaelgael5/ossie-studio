@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
 import type { TFunction } from 'i18next'
-import { api } from '../apiClient'
+import { api, FORGE_DEFAULT_URL } from '../apiClient'
 import { useGlobalCan } from '../hooks'
 import { ApiRequestError, errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
@@ -13,6 +13,13 @@ import { BusyButton } from '../components/BusyButton'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader } from '../components/PageHeader'
 import { WatchBadge } from '../components/BranchWatch'
+import { forgeName } from '../components/ForgePopup'
+
+/** L'accès au dépôt choisi à la création (ticket fd8c350e) : une connexion personnelle,
+ * copiée dans l'espace, ou un jeton saisi, rangé dans l'espace. Dans les deux cas la
+ * connexion du dépôt appartient à l'espace, pas à la personne qui le crée. */
+type RepoAccess = 'copy' | 'token'
+const FORGES = Object.keys(FORGE_DEFAULT_URL)
 
 /** Un droit en échec mis en phrases : à la création (erreur `space_probe_failed`) comme à
  * l'épreuve d'un espace existant (réponse 200 `ok: false`, ticket 153d3873). */
@@ -47,6 +54,10 @@ export function SpacesPage() {
   const pair = useLabelSlug()
   const [connectionId, setConnectionId] = useState('')
   const [repoUrl, setRepoUrl] = useState('')
+  const [access, setAccess] = useState<RepoAccess | ''>('')
+  const [forge, setForge] = useState(FORGES[0])
+  const [forgeUrl, setForgeUrl] = useState(FORGE_DEFAULT_URL[FORGES[0]])
+  const [token, setToken] = useState('')
   const [creating, setCreating] = useState(false)
   const openCreate = () => {
     setMessages([])
@@ -56,19 +67,32 @@ export function SpacesPage() {
     setCreating(false)
     pair.reset()
     setRepoUrl('')
+    setToken('')
   }
 
   const spaces = useQuery({ queryKey: ['spaces'], queryFn: api.listSpaces })
-  const connections = useQuery({ queryKey: ['connections'], queryFn: api.listConnections })
+  // Les connexions de la personne, lues pour le formulaire seulement : sans elles (aucune,
+  // ou pas le droit de les lire), le dépôt s'ouvre avec un jeton saisi.
+  const connections = useQuery({
+    queryKey: ['connections'],
+    queryFn: api.listConnections,
+    enabled: creating && canCreate,
+    retry: false,
+  })
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['spaces'] })
   const conns = connections.data?.connections ?? []
   const selected = connectionId || conns[0]?.id || ''
+  const mode: RepoAccess = access || (conns.length > 0 ? 'copy' : 'token')
 
   const create = useMutation({
     // Envoie la connexion AFFICHÉE (la première par défaut), pas seulement celle
     // choisie à la main : sinon, sans toucher la liste, l'id partait vide.
     mutationFn: () =>
-      api.createSpace({ name: pair.label, slug: pair.finalSlug, connection_id: selected, repo_url: repoUrl }),
+      api.createSpace(
+        mode === 'copy'
+          ? { name: pair.label, slug: pair.finalSlug, connection_id: selected, repo_url: repoUrl }
+          : { name: pair.label, slug: pair.finalSlug, forge, url: forgeUrl, token, repo_url: repoUrl },
+      ),
     onSuccess: async () => {
       closeCreate()
       await invalidate()
@@ -99,7 +123,6 @@ export function SpacesPage() {
 
   const formatDate = (iso: string | null) =>
     iso ? new Intl.DateTimeFormat(i18n.resolvedLanguage).format(new Date(iso)) : '—'
-  const connLabel = (id: string) => conns.find((c) => c.id === id)?.label ?? id
 
   return (
     <main>
@@ -129,27 +152,113 @@ export function SpacesPage() {
               }}
             >
               <LabelSlugFields idPrefix="space" state={pair} labelText={t('spaceNameLabel')} slugText={t('slugLabel')} />
-              <div className="field">
-                <label className="field-label" htmlFor="connection">
-                  {t('connectionSelectLabel')}
+              <fieldset className="field">
+                <legend className="field-label">{t('spaceAccessLabel')}</legend>
+                <label className="row small">
+                  <input
+                    type="radio"
+                    name="space-access"
+                    checked={mode === 'copy'}
+                    disabled={conns.length === 0}
+                    onChange={() => {
+                      setAccess('copy')
+                      setRepoUrl('')
+                    }}
+                  />
+                  {t('spaceAccessCopy')}
                 </label>
-                <select
-                  id="connection"
-                  className="select"
-                  value={selected}
-                  onChange={(e) => {
-                    setConnectionId(e.target.value)
-                    setRepoUrl('') // un dépôt se choisit dans la liste de SA connexion
-                  }}
-                >
-                  {conns.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <RepoPicker connectionId={selected} value={repoUrl} onChange={setRepoUrl} />
+                <label className="row small">
+                  <input
+                    type="radio"
+                    name="space-access"
+                    checked={mode === 'token'}
+                    onChange={() => {
+                      setAccess('token')
+                      setRepoUrl('')
+                    }}
+                  />
+                  {t('spaceAccessToken')}
+                </label>
+                <span className="field-hint">{t('spaceAccessHint')}</span>
+              </fieldset>
+              {mode === 'copy' ? (
+                <>
+                  <div className="field">
+                    <label className="field-label" htmlFor="connection">
+                      {t('connectionSelectLabel')}
+                    </label>
+                    <select
+                      id="connection"
+                      className="select"
+                      value={selected}
+                      onChange={(e) => {
+                        setConnectionId(e.target.value)
+                        setRepoUrl('') // un dépôt se choisit dans la liste de SA connexion
+                      }}
+                    >
+                      {conns.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <RepoPicker connectionId={selected} value={repoUrl} onChange={setRepoUrl} />
+                </>
+              ) : (
+                <>
+                  <div className="field">
+                    <label className="field-label" htmlFor="space-forge">
+                      {t('spaceAccessForge')}
+                    </label>
+                    <select
+                      id="space-forge"
+                      className="select"
+                      value={forge}
+                      onChange={(e) => {
+                        setForge(e.target.value)
+                        setForgeUrl(FORGE_DEFAULT_URL[e.target.value] ?? '')
+                      }}
+                    >
+                      {FORGES.map((f) => (
+                        <option key={f} value={f}>
+                          {forgeName(t, f)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="space-forge-url">
+                      {t('urlLabel')}
+                    </label>
+                    <input
+                      id="space-forge-url"
+                      className="input"
+                      value={forgeUrl}
+                      onChange={(e) => setForgeUrl(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="space-token">
+                      {t('tokenLabel')}
+                    </label>
+                    <input
+                      id="space-token"
+                      className="input"
+                      type="password"
+                      autoComplete="new-password"
+                      value={token}
+                      onChange={(e) => setToken(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="repo">
+                      {t('repoUrlLabel')}
+                    </label>
+                    <input id="repo" className="input" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} />
+                  </div>
+                </>
+              )}
               <div>
                 <BusyButton type="submit" className="btn btn-primary" busy={create.isPending} busyText={t('probeRunning')}>
                   {t('createSpace')}
@@ -191,7 +300,7 @@ export function SpacesPage() {
                       <span className="link-like">{s.name}</span>
                       <div className="mono muted small">{s.slug}</div>
                     </td>
-                    <td>{connLabel(s.connection_id)}</td>
+                    <td>{s.connection_label ?? '—'}</td>
                     <td>
                       <code>{s.repo_url}</code>
                     </td>

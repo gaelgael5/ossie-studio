@@ -45,10 +45,10 @@ from ossie_studio.definitions.domain import DOMAIN_UNKNOWN, resolve_domain
 from ossie_studio.definitions.format import read_definitions
 from ossie_studio.definitions.links import DataReader, missing_objects
 from ossie_studio.definitions.managed_cultures import CULTURES_PATH, read_managed_cultures
-from ossie_studio.definitions.model import UNREADABLE, shape_problems
+from ossie_studio.definitions.model import UNREADABLE, keyword_problems, shape_problems
 from ossie_studio.definitions.properties import definition_exists, extend_file, property_refs
 from ossie_studio.definitions.values import MODEL_PATH, ModelUnreadable, read_model
-from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, ParseableRule, _digest
+from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, Level, ParseableRule, _digest
 
 RULE = "definitions"
 OBJECT_MISSING = "definition_object_missing"
@@ -147,12 +147,19 @@ class DefinitionRule:
             return [Finding("error", MODEL_PATH, self.name, UNREADABLE, args, _digest(file))]
         if model is None:
             return []
+        # Faille H5 : les mots-clés refusés depuis, sans effet à la validation des
+        # définitions, ne refusent que le prochain enregistrement du modèle ; signalés ici
+        # sans bloquer la publication.
+        found: list[tuple[Level, tuple[str, dict[str, object]]]] = [
+            ("error", problem) for problem in shape_problems(model)
+        ]
+        found += [("warning", problem) for problem in keyword_problems(model)]
         return [
-            Finding("error", MODEL_PATH, self.name, code,
+            Finding(level, MODEL_PATH, self.name, code,
                     {k: ", ".join(map(str, v)) if isinstance(v, list) else str(v)
                      for k, v in args.items()},
                     _digest(file))
-            for code, args in shape_problems(model)
+            for level, (code, args) in found
         ]  # fmt: skip
 
 

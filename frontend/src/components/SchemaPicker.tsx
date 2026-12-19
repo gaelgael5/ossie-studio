@@ -16,12 +16,15 @@ import { BusyButton } from './BusyButton'
 // de double authentification à chaque fois. Seul le bouton « Rafraîchir » lit
 // la base, plus une lecture unique à l'ouverture d'une source déjà déclarée.
 export function SchemaPicker({
+  spaceId,
   connectionId,
   database,
   value,
   onChange,
   autoLoad = false,
 }: {
+  /** L'espace de la source : la connexion est une connexion de cet espace (ticket d6c0e8f2). */
+  spaceId: string
   connectionId: string
   database: string
   value: string[]
@@ -45,8 +48,8 @@ export function SchemaPicker({
   }, [autoLoad, ready, database])
 
   const schemas = useQuery({
-    queryKey: ['db-schemas', connectionId, request?.db, request?.n],
-    queryFn: () => api.listDbSchemas(connectionId, request!.db),
+    queryKey: ['space-db-schemas', spaceId, connectionId, request?.db, request?.n],
+    queryFn: () => api.listSpaceDbSchemas(spaceId, connectionId, request!.db),
     enabled: !!connectionId && !!request,
     retry: false,
     staleTime: Infinity,

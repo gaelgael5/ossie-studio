@@ -60,6 +60,7 @@ from tests.conftest import (
     make_settings,
 )
 from tests.databases import create_database, drop_database, dsn_of
+from tests.space_connection_helpers import insert_space
 from tests.test_snapshots_units import png
 
 RESTORE = "/api/admin/restore"
@@ -137,11 +138,11 @@ async def _fill_a(settings: Settings, *, admin: bool = True) -> InstanceA:
             "last_status) VALUES ('Forge', 'forge', 'github', 'https://forge.example.com', "
             "'forge-librairie', 'librairie', 'valid') RETURNING id"
         )
-        space = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ('Librairie', $1, 'https://forge.example.com/acme/librairie', 'valid') "
-            "RETURNING id",
-            connection,
+        space = await insert_space(
+            conn,
+            name="Librairie",
+            like=connection,
+            repo_url="https://forge.example.com/acme/librairie",
         )
         branch = await conn.fetchval(
             "INSERT INTO space_branches (space_id, label, slug, kind, git_ref) "

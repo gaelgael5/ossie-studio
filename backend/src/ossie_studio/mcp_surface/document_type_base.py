@@ -5,6 +5,7 @@ que rend la liste d'un type de document (`list_documents`, ticket 2113e7bc)."""
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -168,6 +169,19 @@ class ListQuery:
 
     identity: Mapping[str, Any]
     filters: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class ListComplement:
+    """Ce qu'une liste ajoute à ses éléments depuis la base (ticket 1744d1c0 : la source qui
+    cite une connexion hors de son espace). `load` lit la base **une fois** par appel de
+    list_documents, avant la liste, pour l'espace listé ; `apply` complète ensuite les
+    éléments en mémoire, sans requête, par la liste des fichiers comme par celle de
+    l'index, en vue publiée comme en brouillon. Ce n'est pas une règle de validation : rien
+    ne bloque la publication."""
+
+    load: Callable[[asyncpg.Connection, uuid.UUID], Awaitable[Any]]
+    apply: Callable[[Any, list[Item]], list[Item]]
 
 
 Lister = Callable[[Path, ListQuery], list[Item]]

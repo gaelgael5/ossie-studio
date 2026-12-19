@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ossie_studio.referentiels.errors import Problem
-from ossie_studio.referentiels.model import SEPARATOR, check_model, model_key
+from ossie_studio.referentiels.model import SEPARATOR, check_model_to_write, model_key
 from ossie_studio.referentiels.values import check_values, key_label
 from ossie_studio.schema_extend import property_renames
 
@@ -232,7 +232,7 @@ def preview(model: Any, values: list[Any], before: Mapping[str, Any] | None = No
     """Ce que deviendraient les valeurs avec ce modèle. `before` : le modèle actuel
     du référentiel, pour reconnaître les propriétés renommées comme le fera
     l'enregistrement (`adapt_values`)."""
-    model_problems = check_model(model)
+    model_problems = check_model_to_write(model)
     if model_problems:
         return ModelPreview(model_problems, len(values), 0, {})
     assert isinstance(model, dict)

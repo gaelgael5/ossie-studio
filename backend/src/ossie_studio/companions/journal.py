@@ -15,6 +15,11 @@ hors tour (moteur qui rappelle après coup) reçoit son propre tour.
 Lu par les administrateurs seulement (décision de Gael) ; purgé au-delà de la durée
 réglée (`companion_journal_days`), à chaque nouveau tour.
 
+Il survit à la suppression du compte (ticket 5f912462, Gael : « Garder le journal ») :
+chaque ligne fige l'adresse de la personne (`user_label`), affichée quand le compte
+n'existe plus. Elle reste vide si le compte n'existait déjà plus à l'écriture (un appel
+d'outil qui arrive après la suppression).
+
 Un tour refusé ou interrompu a toujours sa ligne « réponse » (ticket bcdd77c6) : pool
 épuisé au moment de l'écrire, elle est gardée (`defer`) et rangée au passage suivant
 (`catch_up` : message suivant, maintenance, arrêt du serveur).
@@ -111,8 +116,9 @@ async def start_turn(
     turn_id = uuid.uuid4()
     await conn.execute(
         "INSERT INTO companion_journal "
-        "(turn_id, user_id, companion_id, kind, content, context, attachments, prompt) "
-        "VALUES ($1, $2, $3, 'user', $4, $5::jsonb, $6::jsonb, $7)",
+        "(turn_id, user_id, companion_id, kind, content, context, attachments, prompt, "
+        "user_label) VALUES ($1, $2, $3, 'user', $4, $5::jsonb, $6::jsonb, $7, "
+        "COALESCE((SELECT email FROM users WHERE id = $2), ''))",
         turn_id,
         user_id,
         companion_id,
@@ -139,8 +145,9 @@ async def record_tool(
     turn_id = current_turn(state, user_id, companion_id) or uuid.uuid4()
     await conn.execute(
         "INSERT INTO companion_journal "
-        "(turn_id, user_id, companion_id, kind, tool, arguments, result, outcome, duration_ms) "
-        "VALUES ($1, $2, $3, 'tool', $4, $5::jsonb, $6, $7, $8)",
+        "(turn_id, user_id, companion_id, kind, tool, arguments, result, outcome, duration_ms, "
+        "user_label) VALUES ($1, $2, $3, 'tool', $4, $5::jsonb, $6, $7, $8, "
+        "COALESCE((SELECT email FROM users WHERE id = $2), ''))",
         turn_id,
         user_id,
         companion_id,
@@ -168,8 +175,9 @@ class TurnEnd:
 async def end_turn(conn: asyncpg.Connection, end: TurnEnd) -> None:
     await conn.execute(
         "INSERT INTO companion_journal "
-        "(turn_id, user_id, companion_id, kind, content, tools, error, duration_ms) "
-        "VALUES ($1, $2, $3, 'assistant', $4, $5::jsonb, $6, $7)",
+        "(turn_id, user_id, companion_id, kind, content, tools, error, duration_ms, user_label) "
+        "VALUES ($1, $2, $3, 'assistant', $4, $5::jsonb, $6, $7, "
+        "COALESCE((SELECT email FROM users WHERE id = $2), ''))",
         end.turn_id,
         end.user_id,
         end.companion_id,
@@ -263,7 +271,7 @@ def _where(f: TurnFilter) -> tuple[str, list[Any]]:
 
     # Saisies cherchées littéralement (ticket f1d77c93) : `_` et `%` ne sont pas des jokers.
     if f.email:
-        add("u.email ILIKE $? ESCAPE '\\'", like_contains(f.email))
+        add("COALESCE(u.email, t.user_label) ILIKE $? ESCAPE '\\'", like_contains(f.email))
     if f.companion_id:
         add("t.companion_id = $?", f.companion_id)
     if f.since is not None:
@@ -288,6 +296,7 @@ _TURNS_SQL = """
 WITH t AS (
     SELECT turn_id,
            min(user_id::text)::uuid AS user_id,
+           max(user_label) AS user_label,
            min(companion_id) AS companion_id,
            min(created_at) AS started_at,
            max(content) FILTER (WHERE kind = 'user') AS message,
@@ -299,8 +308,8 @@ WITH t AS (
     FROM companion_journal
     GROUP BY turn_id
 )
-SELECT t.*, u.email
-FROM t JOIN users u ON u.id = t.user_id
+SELECT t.*, COALESCE(u.email, t.user_label) AS email, u.id IS NULL AS account_deleted
+FROM t LEFT JOIN users u ON u.id = t.user_id
 """
 
 
@@ -322,6 +331,7 @@ async def list_turns(
         {
             "turn_id": str(r["turn_id"]),
             "email": r["email"],
+            "account_deleted": r["account_deleted"],
             "companion_id": r["companion_id"],
             "started_at": r["started_at"].isoformat(),
             "message": (r["message"] or "")[:300],
@@ -368,7 +378,8 @@ def _event(r: asyncpg.Record) -> dict[str, Any]:
 
 async def get_turn(conn: asyncpg.Connection, turn_id: uuid.UUID) -> dict[str, Any] | None:
     rows = await conn.fetch(
-        "SELECT j.*, u.email FROM companion_journal j JOIN users u ON u.id = j.user_id "
+        "SELECT j.*, COALESCE(u.email, j.user_label) AS email, u.id IS NULL AS account_deleted "
+        "FROM companion_journal j LEFT JOIN users u ON u.id = j.user_id "
         "WHERE j.turn_id = $1 ORDER BY j.id",
         turn_id,
     )
@@ -377,6 +388,7 @@ async def get_turn(conn: asyncpg.Connection, turn_id: uuid.UUID) -> dict[str, An
     return {
         "turn_id": str(turn_id),
         "email": rows[0]["email"],
+        "account_deleted": rows[0]["account_deleted"],
         "companion_id": rows[0]["companion_id"],
         "events": [_event(r) for r in rows],
     }

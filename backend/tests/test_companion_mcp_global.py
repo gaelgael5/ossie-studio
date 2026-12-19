@@ -612,12 +612,15 @@ async def test_le_jeton_global_ne_se_choisit_jamais_comme_acces_individuel(
     assert await db_fetchval(app, "SELECT category FROM secrets WHERE slug = $1", slug) == (
         "mcp_global_token"
     )
-    # Même partagé par erreur depuis la page des secrets.
-    await admin.put(f"/api/secrets/{slug}/shared", json={"shared": True})
+    # Pas même par l'administrateur de l'instance : sa catégorie ne se choisit pas ici.
     user_id, ana = await _person_ready(app, "ana@example.org")
-    chosen = await ana.put(f"{MINE}/servers/{sid}/access", json={"secret_slug": slug})
-    assert (chosen.status_code, chosen.json()["error"]) == (400, "companion_mcp_secret_unavailable")
-    assert slug not in json.dumps((await ana.get(MINE)).json()["secrets"])
+    for http in (admin, ana):
+        chosen = await http.put(f"{MINE}/servers/{sid}/access", json={"secret_slug": slug})
+        assert (chosen.status_code, chosen.json()["error"]) == (
+            400,
+            "companion_mcp_secret_unavailable",
+        )
+        assert slug not in json.dumps((await http.get(MINE)).json()["secrets"])
     # Une ligne forcée en base ne le fait pas partir avec les outils de l'individuel.
     async with app.state.pool.acquire() as conn:
         await conn.execute(
