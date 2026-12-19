@@ -38,6 +38,7 @@ from ossie_studio.cartographie.model import (
     CARTO_DIR,
     DETAILS_KEY,
     RELATIONS_KEY,
+    SEQUENCE_ICON_KEY,
     SOURCE_OWNER_BASES,
     SOURCE_OWNER_KEY,
     STYLE_KEY,
@@ -59,6 +60,7 @@ from ossie_studio.cartographie.object_links import allowed_payload
 from ossie_studio.cartographie.referentiel_links import extend_path
 from ossie_studio.cartographie.renames import follow_type_renames
 from ossie_studio.cartographie.rules import involved_relations
+from ossie_studio.cartographie.sequence_icons import type_icon
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import (
     Cartographie,
@@ -455,6 +457,8 @@ _TYPE_KEYS = {
     AS_OBJECT_KEY,
     # « Associable aux sources » d'un composant ou service applicatif (ticket de0043eb).
     SOURCE_OWNER_KEY,
+    # L'icône des objets du type dans les séquences (enabler 45ff9e2d), choisie sur la fiche.
+    SEQUENCE_ICON_KEY,
     "type",
     "properties",
     "required",
@@ -504,6 +508,9 @@ def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
         # booléen est refusée par `check_type`.
         as_object=schema.get(AS_OBJECT_KEY),
         source_owner=schema.get(SOURCE_OWNER_KEY),
+        # Comme le style : une clé absente retire l'icône ; une valeur mal formée est
+        # refusée par `check_type`.
+        sequence_icon=schema.get(SEQUENCE_ICON_KEY),
     )
 
 
@@ -560,6 +567,8 @@ def _detail(
         # propose sur ce type (composant ou service applicatif seulement, Gael 17/12/2026).
         "source_owner": is_source_owner(ctype),
         "source_owner_allowed": ctype.archimate in SOURCE_OWNER_BASES,
+        # L'icône des objets du type dans les séquences (enabler 45ff9e2d) ; null : aucune.
+        "sequence_icon": type_icon(ctype),
         # Les standards de détail effectifs (tickets 2b16e67b et 2e089666) : `bpmn`, `dmn`,
         # `sequence`, plusieurs ou aucun.
         "details": list(space.details_of(slug)),

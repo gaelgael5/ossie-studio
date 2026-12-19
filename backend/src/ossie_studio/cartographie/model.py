@@ -89,6 +89,22 @@ AS_OBJECT_KEY = "x-as-object"
 # applicatif ». Booléen du schéma du type, comme `x-as-object` : décoché, la clé est absente.
 SOURCE_OWNER_KEY = "x-source-owner"
 SOURCE_OWNER_BASES = ("ApplicationComponent", "ApplicationService")
+# L'icône des objets du type quand ils sont participants d'une séquence (enabler 45ff9e2d, epic
+# 35d47731) : le nom d'une icône du catalogue (`sequence_icons.py`), proposée quand on lie un
+# participant à un objet du type. Rangée sur le type (Gael, 18/12/2026 : « Sur le type, ok ») :
+# un seul propriétaire, et renommer ou supprimer le type emporte l'association. Sans icône, la
+# clé est absente (le fichier garde ses octets).
+SEQUENCE_ICON_KEY = "x-sequence-icon"
+# Un nom d'icône est un slug : il devient un nom de fichier et une valeur de l'annexe.
+ICON_NAME_MAX = 64
+_ICON_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def is_valid_icon_name(name: object) -> bool:
+    """Un nom d'icône de séquence : minuscules, chiffres et tirets, 64 caractères au plus."""
+    return isinstance(name, str) and len(name) <= ICON_NAME_MAX and bool(_ICON_NAME.fullmatch(name))
+
+
 BPMN, DMN, SEQUENCE = "bpmn", "dmn", "sequence"
 DETAIL_STANDARDS = (BPMN, DMN, SEQUENCE)
 BUSINESS_PROCESS = "BusinessProcess"
@@ -263,6 +279,9 @@ class CartoType:
     as_object: Any = None
     # `x-source-owner` tel qu'écrit (ticket de0043eb), même règle que `as_object`.
     source_owner: Any = None
+    # `x-sequence-icon` tel qu'écrit (enabler 45ff9e2d) : None, clé absente ; une valeur mal
+    # formée écrite à la main est gardée pour être signalée (`sequence_icon_problems`).
+    sequence_icon: Any = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {"title": self.title}
@@ -284,6 +303,8 @@ class CartoType:
             doc[AS_OBJECT_KEY] = self.as_object
         if self.source_owner is not None and self.source_owner is not False:
             doc[SOURCE_OWNER_KEY] = self.source_owner
+        if self.sequence_icon is not None and self.sequence_icon != "":
+            doc[SEQUENCE_ICON_KEY] = self.sequence_icon
         doc["type"] = "object"
         if self.properties:
             doc["properties"] = self.properties
@@ -372,6 +393,7 @@ def parse_type(slug: str, text: str) -> CartoType:
         style=data.get(STYLE_KEY),
         as_object=data.get(AS_OBJECT_KEY),
         source_owner=data.get(SOURCE_OWNER_KEY),
+        sequence_icon=data.get(SEQUENCE_ICON_KEY),
     )
 
 
@@ -463,6 +485,22 @@ def source_owner_problems(ctype: CartoType) -> list[Problem]:
     return []
 
 
+def sequence_icon_problems(ctype: CartoType) -> list[Problem]:
+    """Le problème de `x-sequence-icon` (enabler 45ff9e2d) : une valeur qui n'est pas un nom
+    d'icône. Signalé, jamais effacé. Une icône absente du catalogue se contrôle avec lui, à
+    la publication (ticket b5d89076) : un type ne connaît pas les icônes de l'espace."""
+    if ctype.sequence_icon is None or is_valid_icon_name(ctype.sequence_icon):
+        return []
+    return [
+        Problem(
+            type_path(ctype.slug),
+            "type_sequence_icon_invalid",
+            str(ctype.sequence_icon),
+            field=SEQUENCE_ICON_KEY,
+        )
+    ]
+
+
 def is_source_owner(ctype: CartoType | None) -> bool:
     """Vrai pour un type coché « associable aux sources » dont l'élément ArchiMate le permet ;
     toute autre valeur est ignorée (le type n'est pas associable), et signalée par
@@ -523,6 +561,7 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
     problems.extend(style_problems(ctype, base))
     problems.extend(as_object_problems(ctype, base))
     problems.extend(source_owner_problems(ctype))
+    problems.extend(sequence_icon_problems(ctype))
     return problems
 
 
