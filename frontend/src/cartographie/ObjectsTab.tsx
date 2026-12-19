@@ -10,7 +10,7 @@ import { ArchimateIcon } from './ArchimateIcon'
 import { shortDate } from './dates'
 import { RelateDialog } from './RelateDialog'
 import { ColumnCell, ColumnsMenu, DisplayIcons, FilterChips, FilterEditor, choices, useObjectColumns } from './ObjectFilters'
-import { type Condition, asCondition, compareColumn, filterObjects, prune, rawValue } from './objectFilters'
+import { type Condition, asCondition, compareColumn, filterObjects, knownValues, prune, rawValue } from './objectFilters'
 import { ImportedBadge } from './ImportedBadge'
 import { ObjectTagBadges } from './ObjectTagsSection'
 import { ficheTargetOf, useFicheGuard } from './ficheAccess'
@@ -416,7 +416,7 @@ export function ObjectsTab({
               </button>
             ))}
           </div>
-          <FilterEditor all={allChoices} objects={pool} values={values} onAdd={(c) => setFilters([...filters, c])} />
+          <FilterEditor all={allChoices} suggest={(prop) => knownValues(prop, pool, values)} onAdd={(c) => setFilters([...filters, c])} />
           {display === 'list' ? (
             <ColumnsMenu
               properties={extra.data ? offered : undefined}

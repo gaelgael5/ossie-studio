@@ -41,6 +41,35 @@ The order of each list is kept as written. Deleting the object deletes its links
 
 The pages of a contract, a dataset and a Documentation page list the objects that cite them.
 
+## Listing the links (list_documents)
+
+`list_documents(document_type: carto_liens)` lists the objects that carry links, in the published
+view or with `view: draft` (a links file of the draft is marked `unpublished`). Identity fields
+filter as usual (`identity: {type: flux}`). Each document gives the object's identity, its name,
+the path of its links file and the content of the three sections (`contrats`, `datasets`,
+`documentation`, empty lists when absent): no need to read each document. A relationship also
+gives its `source` and `target`, as `list_documents(carto_objet)` does. An object without
+links is not listed.
+
+Filters (`filters`), combined with AND:
+
+- `source` / `cible`: an object as `type/KEY` (or its key alone, when a single type has it),
+  the same form as for `carto_objet`: the links of the relationships (flows, compositions...)
+  that start from it / end on it. "Which contracts cover the flows entering this application"
+  is one call: `filters: {cible: 'application/APP-CAISSE'}`. An unknown object gives an empty
+  list.
+- `contrat`: the key of a contract: the objects and relationships linked to it (reverse path).
+- `resume: 'true'`: each document gives `counts` (`contrats`, `datasets`, `documentation`)
+  instead of the lists, and objects **without** links are listed too, with zero counts — the
+  number of contracts per flow without fetching everything.
+
+Since the server side of an API owns its contract, the contracts owned by the target of a
+flow are found with `list_documents(contrat, filters: {proprietaire: ...})`.
+
+A links file that cannot be tied to an object (unreadable YAML, no such object, misplaced) is
+left out of the list and named in `warnings` (`path`, `code`, `message`); an empty space gives
+an empty list.
+
 ```yaml example
 document_type: carto_liens
 identity: {type: flux, key: FLX-COMMANDE}

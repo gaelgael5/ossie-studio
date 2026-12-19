@@ -30,8 +30,9 @@ type Choice = { cle: string; nom: string; type: string }
 // aussi « role/DUPONT » et rendait le premier des deux à l'éditeur.
 const choiceId = (c: { cle: string; type: string }) => `${c.type}/${c.cle}`
 
-/** L'objet déjà rattaché, présélectionné. L'éditeur BPMN ne donne que sa clé : présente
- *  dans plusieurs types, rien n'est présélectionné plutôt qu'un objet au hasard. */
+/** L'objet déjà rattaché, présélectionné. L'éditeur BPMN donne `type/CLÉ` depuis
+ *  urban-bpmn 0.5.0 (ticket 0ca0822e) ; l'éditeur DMN ne donne encore que la clé :
+ *  présente dans plusieurs types, rien n'est présélectionné plutôt qu'un objet au hasard. */
 function initialChoice(choices: Choice[], current?: { cle: string; type?: string }): string {
   if (!current) return ''
   // Un type absent de la liste (objet retypé, fichier venu d'un autre espace) ne désigne

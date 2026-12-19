@@ -695,6 +695,8 @@ export interface SourceItem {
   /** Le propriétaire en place a disparu (`unknown`) ou n'est plus d'un type associable
    * (`type_not_allowed`) : signalé, jamais retiré. Absent sans lecture de la cartographie. */
   owner_problem?: 'unknown' | 'type_not_allowed' | null
+  /** Domaine des contrats exposés depuis la source (slug), présélectionné à l'exposition ; null : aucun. */
+  contract_domain?: string | null
 }
 
 /** Règle de nommage des contrats d'une source : gabarit à variables et mots retirés. */
@@ -824,6 +826,8 @@ export interface SourceInput {
   contract_naming?: ContractNamingSection
   /** Propriétaire (`type/CLÉ`) ; absent à la modification : gardé ; vide : retiré. */
   owner?: string
+  /** Domaine des contrats exposés (slug) ; absent à la modification : gardé ; vide : retiré. */
+  contract_domain?: string
 }
 
 export interface CollectJobStatus {
@@ -2537,6 +2541,8 @@ export interface CartoTypeDetail {
   source_owner?: boolean
   /** La case « Associable aux sources » se propose sur ce type : composant ou service applicatif seulement. */
   source_owner_allowed?: boolean
+  /** Icône des objets du type dans les séquences (`x-sequence-icon`, enabler 45ff9e2d) ; null : aucune. */
+  sequence_icon?: string | null
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   /** Les documents de détail rattachés à ses objets, tous standards (ticket 2e089666). */
@@ -5543,6 +5549,17 @@ export interface ContratReferenceChoice {
   type?: string
 }
 
+/** Une colonne de contrat qui référence une cible (ticket 682eb892) : la page de la cible la
+ * liste. `target` : la désignation visée (utile pour les datasets d'un domaine, demandés d'un coup). */
+export interface ContratReferencingColumn {
+  contract: string
+  contract_name: string
+  version: string
+  file: string
+  column: string
+  target: string
+}
+
 /** Ce qu'une référence peut viser, limité à ce que la personne peut lire. */
 export interface ContratReferenceChoices {
   kinds: string[]
@@ -5984,6 +6001,8 @@ export interface ExposureNaming {
   /** Propriétaire de la source s'il désigne encore un objet associable (ticket 83d5fc46) ;
    * vide sinon. Prérempli pour un nouveau contrat, posé sur un contrat existant sans propriétaire. */
   source_owner?: string
+  /** Domaine des contrats de la source (slug), présélectionné pour un nouveau contrat ; vide : aucun. */
+  source_domain?: string
 }
 
 /** Un contrat exposé depuis une source dont le propriétaire change (ticket a7e882d1). */
@@ -6320,6 +6339,32 @@ export interface DmnSettingsAnswer {
   /** Types réglés dont plus aucun type de l'espace ne dépend. */
   absents: string[]
   problems: CartoProblem[]
+  revision?: string | null
+}
+
+/** Une icône du catalogue des séquences (feature 2299a04a) : jeu de base d'Ossie ou SVG de l'espace. */
+export interface SequenceIcon {
+  name: string
+  origin: 'ossie' | 'espace'
+  /** Icône de l'espace qui porte le nom d'une icône d'Ossie : elle la remplace. */
+  overrides: boolean
+  /** Chemin du fichier dans le dépôt ; null pour une icône d'Ossie. */
+  path: string | null
+  svg: string
+  /** Les types de la cartographie qui proposent cette icône (`x-sequence-icon`). */
+  types: string[]
+  /** État dans le brouillon : `created`, `modified`, ou null. */
+  state: 'created' | 'modified' | null
+}
+
+export interface SequenceIconsAnswer {
+  path: string
+  max_bytes: number
+  icons: SequenceIcon[]
+  /** Fichiers du dossier des icônes que rien ne reconnaît : signalés, jamais supprimés. */
+  problems: CartoProblem[]
+  /** Après un retrait : l'icône d'Ossie de même nom revient. */
+  restored?: boolean
   revision?: string | null
 }
 
@@ -8430,6 +8475,9 @@ export const api = {
       objets?: { ref: string; name: string; documentation: string; properties: Record<string, unknown> }[]
       /** Retirer d'abord les éléments disparus de la cartographie (ticket c152f66b). */
       retirer_disparus?: boolean
+      /** Les clés provisoires de `nouvellesRelations`, à remplacer par celle de la règle
+       *  d'identifiant de leur type (ticket 51f4a51c). */
+      cles_provisoires?: string[]
     },
   ) =>
     apiFetch<CartoModelSummary & { revision: string | null; created_relations: string[] }>(
@@ -8512,6 +8560,23 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  getSequenceIcons: (spaceId: string, branchId: string) =>
+    apiFetch<SequenceIconsAnswer>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/icones-sequences`),
+  addSequenceIcon: (spaceId: string, branchId: string, name: string, svg: string) =>
+    apiFetch<SequenceIconsAnswer>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/icones-sequences`, {
+      method: 'POST',
+      body: JSON.stringify({ name, svg }),
+    }),
+  replaceSequenceIcon: (spaceId: string, branchId: string, name: string, svg: string) =>
+    apiFetch<SequenceIconsAnswer>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/icones-sequences/${encodeURIComponent(name)}`,
+      { method: 'PUT', body: JSON.stringify({ svg }) },
+    ),
+  removeSequenceIcon: (spaceId: string, branchId: string, name: string) =>
+    apiFetch<SequenceIconsAnswer>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/icones-sequences/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+    ),
   getCartoDecisionToolbox: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ detail_of: string | null; groupes: CartoDmnToolGroup[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/outils`,
@@ -8970,6 +9035,16 @@ export const api = {
   /** Ce qu'une référence posée sur une colonne peut viser (ticket f48544d8). */
   getContratReferenceChoices: (spaceId: string, branchId: string) =>
     apiFetch<ContratReferenceChoices>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/-/cibles-de-reference`),
+  /** Les colonnes de contrats qui référencent une cible (ticket 682eb892) : `ref` sa désignation, ou
+   *  `domain` pour tous les datasets d'un domaine. */
+  getContratReferencingColumns: (spaceId: string, branchId: string, kind: string, target: { ref?: string; domain?: string }) =>
+    apiFetch<{ columns: ContratReferencingColumn[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/-/colonnes-referencantes?${new URLSearchParams({
+        cible: kind,
+        ...(target.ref ? { ref: target.ref } : {}),
+        ...(target.domain ? { domaine: target.domain } : {}),
+      }).toString()}`,
+    ),
   /** Ajoute plusieurs colonnes à la fin du fichier, en une écriture : toutes ou aucune (coller depuis un tableur). */
   addContratFilesColumns: (
     spaceId: string,
@@ -9181,6 +9256,12 @@ export const api = {
     apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`, {
       method: 'DELETE',
     }),
+  /** Colonnes et filtres de la liste du glossaire (ticket ab5251cb) : les propriétés du
+   *  modèle des définitions et, par clé de définition, ses valeurs non vides. */
+  getDefinitionColumns: (spaceId: string, branchId: string) =>
+    apiFetch<Pick<CartoObjectColumns, 'properties' | 'values'>>(
+      `/api/spaces/${spaceId}/branches/${branchId}/definitions/-/modele/colonnes`,
+    ),
   /** Le modèle des définitions (ticket 9e8b6b9c), dans la vue de la personne. */
   getDefinitionModel: (spaceId: string, branchId: string) =>
     apiFetch<DefinitionModel>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/-/modele`),

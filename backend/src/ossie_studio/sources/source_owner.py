@@ -29,14 +29,35 @@ OWNER_UNKNOWN = "unknown"
 OWNER_TYPE_NOT_ALLOWED = "type_not_allowed"
 
 
+def _current_manifest(root: Path, slug: str) -> SourceManifest | None:
+    """Le manifeste actuel de la source ; None sans manifeste lisible (déclaration)."""
+    path = safe_source_path(root, slug) / MANIFEST_FILENAME
+    try:
+        return parse_manifest(path.read_text(encoding="utf-8")) if path.is_file() else None
+    except (ManifestError, OSError, UnicodeDecodeError):
+        return None
+
+
 def _current_owner(root: Path, slug: str) -> str:
     """Le propriétaire écrit dans le manifeste actuel de la source ; vide sans manifeste
     lisible (déclaration)."""
-    path = safe_source_path(root, slug) / MANIFEST_FILENAME
-    try:
-        return parse_manifest(path.read_text(encoding="utf-8")).owner if path.is_file() else ""
-    except (ManifestError, OSError, UnicodeDecodeError):
+    manifest = _current_manifest(root, slug)
+    return manifest.owner if manifest is not None else ""
+
+
+def source_contract_domain(root: Path, source: str) -> str:
+    """Le domaine des contrats exposés depuis la source (Gael, 19/12/2026) : celui du
+    manifeste, vide sans domaine ou sans source lisible. Un défaut seulement : la fenêtre
+    d'exposition le présélectionne s'il est parmi les domaines connus, l'agent le prend
+    quand il ne nomme pas de domaine. Un domaine sans contrat ni fichier n'est pas refusé :
+    l'exposition le crée, comme un domaine saisi."""
+    if not is_valid_source_slug(source):
         return ""
+    try:
+        manifest = _current_manifest(root, source)
+    except (ValueError, OSError):  # chemin hors de `sources/` ou lien : aucun domaine
+        return ""
+    return manifest.contract_domain if manifest is not None else ""
 
 
 def check_source_owner(root: Path, manifest: SourceManifest, *, reads_cartographie: bool) -> None:

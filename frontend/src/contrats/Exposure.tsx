@@ -330,12 +330,18 @@ function ExposeContractDialog({
     setInitialized(true)
     // Le nom arrivé après l'ouverture remplace le nom de repli, sauf s'il a déjà été retouché.
     if (byRule && name === fallback.name) setName(byRule.name)
+    // Le domaine de la source (Gael, 19/12/2026 : « s'il est renseigné dans l'exposition tu
+    // le remplis par défaut »), s'il est parmi les domaines connus ; un contrat reconnu garde
+    // la main, puisqu'il reste dans son domaine.
+    const sourceDomain = naming.data?.source_domain ?? ''
+    const startDomain = domains.some((d) => d.slug === sourceDomain) ? sourceDomain : domainChoice
     const found = byRule
       ? (byRule.existing ?? undefined)
       : namesakes.length === 1
         ? namesakes[0]
-        : namesakeIn(domainChoice)
+        : namesakeIn(startDomain)
     if (found) preselect(found)
+    else if (startDomain !== domainChoice) setPickedDomain(startDomain)
   }
   const effectiveMode = sameFormat.length === 0 ? 'new' : mode
   // Filtre de la liste des contrats existants (Gael, 17/12/2026 : « un filtre avec mot clef

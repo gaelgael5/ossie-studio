@@ -87,15 +87,21 @@ const CONNECT = {
   },
 }
 
-function setup(locked: string[] = [], kindRights: unknown = {}) {
+function setup(locked: string[] = [], kindRights: unknown = {}, keyRule = false, puts: string[] = []) {
   const calls: string[] = []
   vi.stubGlobal(
     'fetch',
-    vi.fn((path: string) => {
+    vi.fn((path: string, init?: RequestInit) => {
       calls.push(path)
       let body: unknown = {}
       const p = path.split('?')[0]
-      if (path === '/api/session') body = { authenticated: true, capabilities: ['cartographie:read', 'cartographie:write'] }
+      if (init?.method === 'PUT') {
+        puts.push(String(init.body))
+        body = { ...SUMMARY, revision: 'draft:2', created_relations: ['FLX-00001'] }
+      } else if (keyRule && p === `${BASE}/types/flux`) body = { identifiant: { actif: true, formule: 'f' } }
+      else if (keyRule && p === `${BASE}/types/flux/identifiant/apercu`) {
+        body = { key: 'FLX-00000', key_valid: true, preview_number: '00000', error: null }
+      } else if (path === '/api/session') body = { authenticated: true, capabilities: ['cartographie:read', 'cartographie:write'] }
       else if (path === '/api/spaces/s1/kind-rights') body = kindRights
       else if (p === `${BASE}/modeles/flux`) body = SUMMARY
       else if (p === `${BASE}/modeles/flux/hydrate`) body = HYDRATED
@@ -287,6 +293,42 @@ describe('Diagramme d’un modèle avec urban-archimate 0.2.0', () => {
     await within(dialog).findByRole('radio', { name: /Flux/ })
     await user.click(within(dialog).getByRole('button', { name: 'Tracer le lien' }))
     expect(await answer).toEqual({ generique: { type: 'flux', archimate: 'Flow' } })
+  })
+
+  it('relier avec un type à règle d’identifiant : clé verrouillée, clé provisoire nommée au serveur à l’enregistrement (51f4a51c)', async () => {
+    const puts: string[] = []
+    const calls = setup([], {}, true, puts)
+    const diagram = await element()
+    const { answer } = await connect(diagram)
+    const dialog = screen.getByRole('dialog', { name: 'Relier' })
+    const user = userEvent.setup()
+    expect(await within(dialog).findByRole('radio', { name: /Flux/ })).toBeChecked()
+    // Comme dans la fiche : la clé ne se saisit pas, l'aperçu montre le numéro fictif.
+    const key = within(dialog).getByLabelText(/Clé/)
+    await waitFor(() => expect(key).toHaveAttribute('readonly'))
+    await waitFor(() => expect(key).toHaveValue('FLX-00000'))
+    expect(within(dialog).getByText(/Calculée par la règle du type/)).toBeInTheDocument()
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Créer la relation' })).toBeEnabled())
+    await user.click(within(dialog).getByRole('button', { name: 'Créer la relation' }))
+    const result = await answer
+    // Une clé provisoire pour le composant (son contrat en exige une), tirée du nom.
+    const data = result?.relations?.[0].data as { cle: string; type: string; source: string; cible: string }
+    expect(data).toMatchObject({ cle: 'TRANSMET-A-CAISSE', type: 'flux' })
+    // Rien n'est tiré à l'ouverture : seul l'aperçu est demandé, jamais une écriture.
+    expect(calls.some((c) => c.includes('/identifiant/apercu'))).toBe(true)
+    expect(puts).toEqual([])
+    // À l'enregistrement, la clé provisoire est nommée à part, sans toucher au contrat.
+    diagram.save = () => ({
+      modele: { id: 'MOD-FLUX', elements: [], relationships: ['TRANSMET-A-CAISSE'], vues: [] },
+      graphique: {},
+      nouvellesRelations: [data, { cle: 'REL-SAISIE', type: 'flux', source: 'APP-MAGASIN', cible: 'APP-CAISSE' }],
+    })
+    act(() => {
+      diagram.dispatchEvent(new CustomEvent('changed', { detail: { scope: 'model' } }))
+    })
+    await user.click(await screen.findByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(JSON.parse(puts[0]).cles_provisoires).toEqual(['TRANSMET-A-CAISSE'])
   })
 
   it('relier puis annuler : rien n’est posé (b7e31e48)', async () => {

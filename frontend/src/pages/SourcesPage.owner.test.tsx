@@ -134,3 +134,26 @@ describe('SourcesPage — propriétaire de la source (83d5fc46)', () => {
     expect(within(dialog).getByRole('button', { name: 'Retirer le propriétaire' })).toBeInTheDocument()
   })
 })
+
+// Gael, 19/12/2026 : le domaine des contrats de la source, choisi parmi ceux de l'espace
+// Contrats, écrit dans le manifeste ; l'exposition le présélectionne (ExposureDomain.test.tsx).
+describe('SourcesPage — domaine des contrats de la source', () => {
+  it('choisi dans la liste, montré dans le manifeste, enregistré', async () => {
+    caps = ['sources:read', 'sources:declare', 'contrats:read']
+    vi.spyOn(api, 'listContrats').mockResolvedValue({
+      contracts: [],
+      problems: [],
+      formats: [],
+      domains: [{ slug: 'ventes', label: 'Ventes', contracts: 0 }],
+    } as never)
+    const update = setup(GIT)
+    const dialog = await openEdit()
+    const field = within(dialog).getByRole('combobox', { name: 'Domaine des contrats' })
+    await within(dialog).findByRole('option', { name: 'Ventes' })
+    await userEvent.selectOptions(field, 'ventes')
+    expect(within(dialog).getByText(/contract_domain: ventes/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][3].contract_domain).toBe('ventes')
+  })
+})

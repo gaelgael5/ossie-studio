@@ -839,6 +839,16 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         read_capability="cartographie:read",
         locator=_carto_liens,
         store=stores.CartoLinksStore(),
+        # La liste (ticket 7f7d3740) : sans elle, `list_documents` tombait en erreur serveur.
+        lister=lists.carto_links,
+        list_tally=lists.links_tally,
+        # Par les bouts d'une relation et par contrat (ticket 2c2e642c).
+        list_filters=(
+            lists.LINKS_SOURCE,
+            lists.LINKS_CIBLE,
+            lists.LINKS_CONTRAT,
+            lists.LINKS_RESUME,
+        ),
         # Lier, c'est modifier ce que montre l'objet : le droit « modifier » sur son type,
         # quel que soit le geste sur le fichier des liens.
         kind_of=_carto_objet_kind,
@@ -1449,7 +1459,11 @@ DOCUMENT_TYPES = (
         # documents rédigés ; un contrat déposé n'est pas collecté dans raw.
         index_lister=contrat_documents.contrats_indexed,
         index_facts=f"{CONTRATS_DIR}/",
-        list_filters=(contrat_documents.FORMAT,),
+        list_filters=(
+            contrat_documents.FORMAT,
+            contrat_documents.PROPRIETAIRE,
+            contrat_documents.SANS_PROPRIETAIRE,
+        ),
     ),
     DocumentType(
         name="contrat_version",

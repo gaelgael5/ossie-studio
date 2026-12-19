@@ -46,6 +46,10 @@ Content — the manifest as stored:
   the source gives it this owner: a new contract by default, an existing one only if it has none;
   changing it later leaves the exposed contracts as they are, unless `update_source` is called
   with `update_contracts_owner: true` (contracts that had the previous owner or none follow);
+- `contract_domain` (optional): the slug of a domain of the Contracts space. Exposing a
+  contract of the source creates a new contract in this domain by default (the screen
+  preselects it, `expose_contract` takes it when no `domain` is given); an existing contract
+  stays in its domain;
 - `triage` (optional): the sorting rules (document type `regles_tri`).
 
 A manifest that Ossie cannot read is still listed, with `ok: false` and the reason in `error`

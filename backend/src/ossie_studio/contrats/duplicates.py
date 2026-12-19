@@ -25,17 +25,23 @@ touchent forment une ligne (une association proposée). C'est une présomption :
 décoche ce qui n'en est pas, puis la comparaison montre le détail avant d'associer.
 
 Pour ne pas comparer chaque contrat à tous les autres, seuls se comparent ceux qui ont déjà
-un mot du nom, une méthode ou un contenu en commun ; une méthode que portent beaucoup de
-contrats (`GET /health`) ne rapproche personne.
+un mot du nom, une méthode ou un contenu en commun.
+
+Une méthode **générique** — portée par plus de `GENERIC_LIMIT` contrats de l'espace, tous
+domaines confondus, comme les méthodes de santé qu'un socle commun ajoute à chaque service
+(`GET /api/health/version`…) — ne compte pas : elle est retirée des méthodes de chacun
+avant la comparaison (Gael, 19/12/2026 : « encore des faux matching », des contrats de
+santé de services différents rapprochés à 100 % de méthodes communes). Un contrat qui n'a
+que des méthodes génériques n'est plus comparé que par son contenu et son nom.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ossie_studio.definitions.format import fold
@@ -47,8 +53,12 @@ NAME = "name"
 METHODS_THRESHOLD = 0.6
 NAME_THRESHOLD = 0.75
 NAME_METHODS_FLOOR = 0.3
-# Une méthode ou un mot du nom porté par plus de contrats ne sert pas à les rapprocher.
+# Un mot du nom porté par plus de contrats ne sert pas à les rapprocher.
 COMMON_LIMIT = 40
+# Une méthode portée par plus de contrats de l'espace est générique (socle commun) : elle ne
+# rapproche personne. Assez haut pour qu'un même contrat vu sous plusieurs vues (direct,
+# passerelle, ancien module…) garde ses méthodes propres, qui ne dépassent pas ce compte.
+GENERIC_LIMIT = 5
 # Au plus autant de lignes : au-delà, la personne affine d'abord.
 MAX_GROUPS = 200
 
@@ -207,12 +217,33 @@ def _linked(items: Sequence[Candidate], pairs: list[Pair]) -> list[Group]:
     return [Group(sorted(members[r]), ps) for r, ps in linked.items()]
 
 
-def find_duplicates(candidates: Iterable[Candidate]) -> list[Group]:
+def _without_generic(items: list[Candidate]) -> list[Candidate]:
+    """Les candidats sans leurs méthodes génériques (`GENERIC_LIMIT`), comptées sur tout
+    l'espace : la recherche limitée à un domaine les voit quand même comme génériques. Un
+    contrat qui n'en garde aucune n'a plus de méthodes à comparer (None)."""
+    held = Counter(m for c in items for m in c.methods or ())
+    generic = {m for m, n in held.items() if n > GENERIC_LIMIT}
+    if not generic:
+        return items
+    out = []
+    for c in items:
+        if c.methods is None or not c.methods & generic:
+            out.append(c)
+            continue
+        own = c.methods - generic
+        out.append(replace(c, methods=own or None))
+    return out
+
+
+def find_duplicates(candidates: Iterable[Candidate], *, domain: str | None = None) -> list[Group]:
     """Les lignes d'association proposées : les contrats qui se ressemblent deux à deux,
-    réunis de proche en proche, par format et domaine ; les plus sûres d'abord."""
+    réunis de proche en proche, par format et domaine ; les plus sûres d'abord. `domain` :
+    seulement les lignes de ce domaine — les autres candidats servent à reconnaître les
+    méthodes génériques."""
     by_bucket: dict[tuple[str, str], list[Candidate]] = defaultdict(list)
-    for c in candidates:
-        by_bucket[(c.format, c.domain)].append(c)
+    for c in _without_generic(list(candidates)):
+        if domain is None or c.domain == domain:
+            by_bucket[(c.format, c.domain)].append(c)
     groups: list[Group] = []
     for items in by_bucket.values():
         items.sort(key=lambda c: c.key)

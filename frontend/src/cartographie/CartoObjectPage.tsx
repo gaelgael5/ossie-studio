@@ -73,6 +73,7 @@ import { ImportedLine } from './ImportedBadge'
 import { OBJECT_LINKS_KEY, ObjectLinksSection } from './ObjectLinks'
 import { ObjectTagsSection } from './ObjectTagsSection'
 import { OwnedContractsSection, useOwnedContracts } from './ObjectContracts'
+import { ReferencingColumnsPanel, useReferencingColumns } from '../contrats/ReferencingColumns'
 import { ObjectLockButton, lockHint } from './ObjectLock'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
@@ -316,6 +317,8 @@ function ObjectEditor({
     setSearchParams(next, { replace: true, state: location.state })
   }
   const ownedContracts = useOwnedContracts(spaceId, branchId, detail?.ref ?? null)
+  // Les colonnes de contrats qui référencent l'objet (ticket 682eb892), dans l'onglet « Références ».
+  const referencingColumns = useReferencingColumns(spaceId, branchId, 'objet', { ref: detail?.ref })
   // Créé depuis un thème (ticket 628de858) : l'objet est rangé à sa place habituelle, puis
   // ajouté au thème, où l'on revient. Abandonner ne laisse ni objet ni référence.
   const themeSlug = isNew ? searchParams.get(THEME_PARAM) : null
@@ -880,8 +883,8 @@ function ObjectEditor({
           ) : null
         // Onglet « Références » (Gael, 15/12/2026) : séquences, modèles, processus, décisions
         // — rangés auparavant dans la colonne de droite — et les contrats dont l'objet est le
-        // propriétaire. Les sections de détail suivent `x-details` du type, une par standard
-        // accepté (tickets 2b16e67b et 2e089666) ; les autres paraissent s'il y a des documents.
+        // propriétaire, puis les colonnes de contrats qui le référencent (ticket 682eb892). Les
+        // sections de détail suivent `x-details` du type, une par standard accepté (tickets 2b16e67b et 2e089666) ; les autres paraissent s'il y a des documents.
         const referenceSections = detail
           ? [
               acceptsDetail(detail, 'sequence') ? (
@@ -898,6 +901,7 @@ function ObjectEditor({
                 <DmnDetailSection key="dmn" spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
               ) : null,
               ownedContracts.length > 0 ? <OwnedContractsSection key="contracts" contracts={ownedContracts} /> : null,
+              referencingColumns.length > 0 ? <ReferencingColumnsPanel key="columns" columns={referencingColumns} /> : null,
             ].filter((section) => section !== null)
           : []
         const referenceCount = detail
@@ -906,7 +910,8 @@ function ObjectEditor({
             (detail.models?.length ?? 0) +
             (detail.processes?.length ?? 0) +
             (detail.decisions?.length ?? 0) +
-            ownedContracts.length
+            ownedContracts.length +
+            referencingColumns.length
           : 0
         // Une création n'a encore aucune référence : les propriétés seules, sans onglets.
         const sheetBlock = isNew ? (

@@ -4021,6 +4021,52 @@ td.cell-error {
   width: 100%;
   height: 100%;
 }
+/* Icônes des séquences (feature 2299a04a) : dessinées en `currentColor`, elles suivent la
+   couleur du texte, donc le thème (critère 7). */
+.sequence-icon-preview {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--text);
+}
+.sequence-icon-preview svg {
+  width: 100%;
+  height: 100%;
+}
+.sequence-icon-preview-lg {
+  width: 28px;
+  height: 28px;
+}
+.sequence-icon-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sequence-icon-choice {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 84px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  position: relative;
+}
+.sequence-icon-choice:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.sequence-icon-choice.active {
+  border-color: var(--primary);
+}
+.sequence-icon-choice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
 .archimate-icon-lg {
   width: 26px;
   height: 26px;
@@ -10058,6 +10104,18 @@ a.theme-row-label:hover {
 .contrats-tree-domain {
   font-size: 1rem;
   margin: 0;
+}
+
+/* Contrats répartis par propriétaire, et vue en liste (Gael, 19/12/2026). */
+.contrats-owner-group {
+  font-size: 0.95rem;
+  margin: 8px 0 0;
+}
+.contrats-table td {
+  vertical-align: middle;
+}
+.contrats-table .badge {
+  margin-left: 6px;
 }
 
 /* Vignettes de l'espace Contrats (Gael, 07/12/2026). `position: relative` borne le lien de

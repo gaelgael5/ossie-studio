@@ -28,7 +28,7 @@ from typing import Any
 
 import yaml
 
-from ossie_studio.cartographie.model import is_valid_key
+from ossie_studio.cartographie.model import is_valid_key, split_ref
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.contrats.domains import ensure_domain_file
 from ossie_studio.contrats.format import (
@@ -105,6 +105,20 @@ MESSAGES_CONTENT_SUFFIX = f".{MESSAGES_NATURE}.yaml"
 FORMAT: ListFilter = ListFilter(
     "format",
     "Format of the contract: 'openapi', 'graphql', 'wsdl', 'avro', 'fichiers' or 'messages'.",
+)
+# Ticket 67f86d80 : retrouver les contrats d'une application sans les lire un par un. Règle
+# de Gael (18/12/2026) : le côté serveur d'une API est le propriétaire du contrat.
+PROPRIETAIRE: ListFilter = ListFilter(
+    "proprietaire",
+    "The owner of the contract (the server side of the API), as 'type/KEY' of a map object, "
+    "e.g. 'application/APP-CAISSE': the contracts it owns. Same form and case as the "
+    "'source' / 'cible' filters of carto_objet, but the type is required. An unknown object "
+    "gives an empty list. Not with 'sans_proprietaire'.",
+)
+SANS_PROPRIETAIRE: ListFilter = ListFilter(
+    "sans_proprietaire",
+    "'true': only the contracts that have no owner. Not with 'proprietaire'.",
+    choices=("true",),
 )
 
 
@@ -312,14 +326,12 @@ _MESSAGES = {
         "Canal sans destination : {d} (`envelope.topic`, obligatoire en kafka et en mqtt)."
     ),
     "contract_messages_envelope_field_unused": (
-        "Champ d'enveloppe d'une autre technologie : {d}. Le retirer, ou changer de "
-        "technologie."
+        "Champ d'enveloppe d'une autre technologie : {d}. Le retirer, ou changer de technologie."
     ),
     "contract_messages_name_missing": "Nom manquant : {d} (`name`).",
     "contract_messages_duplicate": "« {d} » apparaît deux fois : un nom est unique.",
     "contract_messages_topic_invalid": (
-        "Sujet MQTT invalide : {d}. `+` occupe un niveau entier ; `#` est seul, au dernier "
-        "niveau."
+        "Sujet MQTT invalide : {d}. `+` occupe un niveau entier ; `#` est seul, au dernier niveau."
     ),
     "contract_messages_exchange_type_unknown": (
         "Type d'exchange inconnu : {d} (direct, topic, fanout ou headers)."
@@ -888,6 +900,40 @@ def _latest_files_text(provider: _Contrats, contract: Contract) -> str:
     return provider.files_text(contract_path(contract, last.content)) if last.content else ""
 
 
+def _owner_wanted(query: ListQuery) -> str | None:
+    """Le propriétaire que demandent les filtres (ticket 67f86d80) : sa référence, « » pour
+    les contrats sans propriétaire, None sans filtre. Comparé tel quel au propriétaire rangé,
+    comme `source` / `cible` comparent la référence d'un objet : même casse. La forme
+    complète est exigée, comme à l'écriture (`resolve_owner`) : une clé seule ne désigne pas
+    le propriétaire rangé. Un objet inexistant n'est pas cherché dans la cartographie :
+    aucun contrat ne le porte, la liste est vide."""
+    value = query.filters.get(PROPRIETAIRE.name)
+    without = query.filters.get(SANS_PROPRIETAIRE.name) is not None
+    if value is None:
+        return "" if without else None
+    where = f"$.filters.{PROPRIETAIRE.name}"
+    if without:
+        raise DocumentError(
+            "list_filter_invalid",
+            where,
+            f"« {PROPRIETAIRE.name} » et « {SANS_PROPRIETAIRE.name} » s'excluent : en "
+            "donner un seul.",
+            received=[PROPRIETAIRE.name, SANS_PROPRIETAIRE.name],
+            expected=[PROPRIETAIRE.name],
+        )
+    type_slug, key = split_ref(value.strip())
+    if not type_slug or not key:
+        raise DocumentError(
+            "list_filter_invalid",
+            where,
+            f"« {value} » ne désigne pas un objet de la cartographie : le propriétaire se "
+            "donne sous la forme « type/CLÉ », par exemple « application/APP-CAISSE ».",
+            received=value,
+            expected="type/KEY",
+        )
+    return value.strip()
+
+
 def _contrats(provider: _Contrats, query: ListQuery) -> list[Item]:
     """Les contrats de l'espace : clé, nom, format, versions et documents. La recherche
     porte sur le nom, les sujets des documents et le texte des documents rédigés ; pour un
@@ -895,14 +941,19 @@ def _contrats(provider: _Contrats, query: ListQuery) -> list[Item]:
     listes et valeurs)."""
     wanted = _given(query, "key")
     fmt = query.filters.get("format")
+    owned = _owner_wanted(query)
     out = []
     for key, contract in sorted(provider.contracts().items()):
         if (wanted and key != wanted) or (fmt and contract.format != fmt):
+            continue
+        if owned is not None and contract.owner != owned:
             continue
         path = manifest_path(contract.domain, key)
         summary = {
             "domaine": contract.domain,
             "format": contract.format,
+            # Ticket 67f86d80 : l'agent voit le propriétaire sans relire chaque contrat.
+            "proprietaire": contract.owner or None,
             "versions": [v.ref for v in contract.versions],
             "documents": [d.key for d in contract.documents],
             "schemas": [s.key for s in contract.schemas],

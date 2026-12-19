@@ -9,6 +9,7 @@ import { IconButton } from '../components/IconButton'
 import type { FieldProblems } from '../referentiels/ValuePanel'
 import { asciiLower } from '../slug'
 import { FoldedProperties, missingRequired } from './FoldedProperties'
+import { GeneratedKeyField, useKeyRuleActive } from './GeneratedKey'
 import type { Props } from './FoldedProperties'
 import { keyFromName } from './RelateDialog'
 import type { AllowedRelationType, ConnectResult } from './urbanArchimate'
@@ -27,6 +28,12 @@ import { CREATE, cartoKind, gestureState, useKindRights, useKindRightsReady } fr
 // lien dessiné seulement, interne au diagramme, rendu au composant dans `generique`. Ses
 // droits sont ceux du modèle, pas ceux de la cartographie : sans droit de créer une relation
 // dans la cartographie, la maquette reste possible à qui peut écrire le modèle.
+// Identifiants générés (ticket 51f4a51c, décision 4 de Gael du 11/12/2026 : « les relations
+// dessinées dans un diagramme ArchiMate suivent la règle d'identifiant du type ») : pour un
+// type à règle active, la clé ne se saisit pas, comme dans « Relier » de la fiche. Le contrat
+// du composant exige pourtant une clé dès maintenant : une clé provisoire lui est donnée, et
+// signalée à la page (`provisional`), qui la nomme au serveur ; la vraie est calculée à
+// l'enregistrement du modèle. Rien n'est tiré à l'ouverture : l'aperçu montre un numéro fictif.
 
 const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
 
@@ -43,7 +50,9 @@ interface DialogProps {
   pending: ReadonlySet<string>
   /** Le droit d'écrire le modèle (le `canWrite` de la page) : seul requis par la maquette. */
   canWriteModel: boolean
-  onResolve: (result: ConnectResult | null) => void
+  /** `provisional` : la clé donnée à une nouvelle relation d'un type à règle active, à
+   *  remplacer par celle de la règle à l'enregistrement (ticket 51f4a51c). */
+  onResolve: (result: ConnectResult | null, provisional?: { key: string; type: string }) => void
 }
 
 type NewKind = 'carto' | 'maquette'
@@ -144,6 +153,16 @@ export function ConnectDialog({
     }
     return keys
   }, [choices, choice, pending])
+  // Ticket 51f4a51c : la règle d'identifiant du type choisi, lue comme dans la fiche.
+  const ruleActive = useKeyRuleActive(spaceId, branchId, choice?.slug)
+  const generated = ruleActive === true
+  // Toutes les clés connues, quel que soit le type : la clé provisoire est remplacée partout
+  // où le modèle la cite, elle ne doit donc désigner aucune autre relation.
+  const allTaken = useMemo(() => {
+    const keys = new Set([...pending, ...placed])
+    for (const list of Object.values(choices?.cles ?? {})) list.forEach((k) => keys.add(k))
+    return keys
+  }, [choices, pending, placed])
   // Clé et nom proposés tant que la personne ne les a pas saisis.
 
   const verb = choice ? (byName.get(choice.archimate)?.verbs?.out ?? choice.title) : ''
@@ -156,7 +175,7 @@ export function ConnectDialog({
     (e) => !needle || asciiLower(`${e.nom} ${e.cle} ${e.type_title}`).includes(needle),
   )
   const toShow = (choices?.existantes ?? []).filter((e) => checked.has(e.cle) && !placed.has(e.cle))
-  const keyError = !shownKey
+  const keyError = generated || !shownKey
     ? null
     : !KEY_FORMAT.test(shownKey)
       ? t('cartoKeyFormat')
@@ -166,7 +185,13 @@ export function ConnectDialog({
   const schema = choice?.object_schema ?? null
   const missing = missingRequired(schema, properties)
   const ready = Boolean(
-    choices && choice && !gesture(choice).disabled && shownKey && !keyError && shownName.trim() && missing.length === 0,
+    choices &&
+      choice &&
+      !gesture(choice).disabled &&
+      ruleActive !== undefined &&
+      (generated || (shownKey && !keyError)) &&
+      shownName.trim() &&
+      missing.length === 0,
   )
   // Gael, 06/12/2026 (ticket fb3e6ee5) : le verrou ne fige pas l'objet dans le diagramme,
   // mais créer une relation qui touche un objet verrouillé est grisé, avec la raison au
@@ -187,15 +212,21 @@ export function ConnectDialog({
   }
   const create = () => {
     if (!choices || !choice || !ready || createGesture.disabled) return
+    // La clé provisoire suit le nom, libre parmi toutes les clés connues : si la règle était
+    // coupée avant l'enregistrement, le serveur la garderait comme une clé saisie.
+    const cle = generated ? keyFromName(shownName, allTaken) || 'RELATION' : shownKey
     const data: Record<string, unknown> = {
-      cle: shownKey,
+      cle,
       type: choice.slug,
       nom: shownName.trim(),
       source: choices.source.cle,
       cible: choices.cible.cle,
     }
     if (Object.keys(properties).length > 0) data.proprietes = properties
-    onResolve({ relations: [{ data }], ...typesFor(choices, [choice.slug], choice) })
+    onResolve(
+      { relations: [{ data }], ...typesFor(choices, [choice.slug], choice) },
+      generated ? { key: cle, type: choice.slug } : undefined,
+    )
   }
   const draw = () => {
     if (!shownMock || mockGesture.disabled) return
@@ -402,18 +433,30 @@ export function ConnectDialog({
                   </div>
                   <div className="field">
                     <label className="field-label" htmlFor="carto-connect-key">
-                      {t('cartoKey')} <span className="text-danger">*</span>
+                      {t('cartoKey')} {generated ? '🔒' : <span className="text-danger">*</span>}
                     </label>
-                    <input
-                      id="carto-connect-key"
-                      className="input mono"
-                      value={shownKey}
-                      onChange={(e) => {
-                        setKey(e.target.value.toUpperCase())
-                        setKeyTouched(true)
-                      }}
-                    />
-                    {keyError ? <span className="field-error">{keyError}</span> : null}
+                    {generated && choice ? (
+                      <GeneratedKeyField
+                        id="carto-connect-key"
+                        spaceId={spaceId}
+                        branchId={branchId}
+                        typeSlug={choice.slug}
+                        draft={{ name: shownName.trim(), properties, source, target }}
+                      />
+                    ) : (
+                      <>
+                        <input
+                          id="carto-connect-key"
+                          className="input mono"
+                          value={shownKey}
+                          onChange={(e) => {
+                            setKey(e.target.value.toUpperCase())
+                            setKeyTouched(true)
+                          }}
+                        />
+                        {keyError ? <span className="field-error">{keyError}</span> : null}
+                      </>
+                    )}
                   </div>
                   {schema ? (
                     <FoldedProperties

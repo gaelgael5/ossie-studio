@@ -115,6 +115,9 @@ class SourceBody(BaseModel):
     contract_naming: dict[str, Any] | None = None
     # Propriétaire (ticket 83d5fc46) : « type/CLÉ » d'un objet de la cartographie ; vide : aucun.
     owner: str = ""
+    # Domaine par défaut des contrats exposés (slug d'un domaine de l'espace Contrats) ;
+    # vide : aucun.
+    contract_domain: str = ""
 
 
 class SourceUpdateBody(BaseModel):
@@ -127,6 +130,8 @@ class SourceUpdateBody(BaseModel):
     contract_naming: dict[str, Any] | None = None
     # Même règle pour le propriétaire (ticket 83d5fc46) : absent, gardé ; vide, retiré.
     owner: str | None = None
+    # Même règle pour le domaine des contrats exposés : absent, gardé ; vide, retiré.
+    contract_domain: str | None = None
 
 
 class NamingPreviewBody(BaseModel):
@@ -316,6 +321,7 @@ async def declare_branch_source(
         parameters=body.parameters,
         contract_naming=body.contract_naming,
         owner=body.owner,
+        contract_domain=body.contract_domain,
         user=user,
     )
     reads_cartographie = "cartographie:read" in await load_capabilities(conn, user, space_id)
@@ -366,6 +372,9 @@ async def update_branch_source(
             existing.contract_naming if body.contract_naming is None else body.contract_naming
         ),
         owner=existing.owner if body.owner is None else body.owner,
+        contract_domain=(
+            existing.contract_domain if body.contract_domain is None else body.contract_domain
+        ),
         user=user,
         existing=existing,
     )

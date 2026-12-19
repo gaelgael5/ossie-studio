@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
-import type { CartoObjectColumn, CartoObjectSummary, CartoTypeSummary } from '../apiClient'
+import type { CartoObjectColumn, CartoTypeSummary } from '../apiClient'
 import { DisplayIcons, DisplayValue, type DisplaySettings } from '../propertyGrid/display'
 import type { Schema } from '../propertyGrid/controls'
 import {
@@ -13,7 +13,6 @@ import {
   type Condition,
   type Kind,
   type Op,
-  knownValues,
   needsValue,
   opsFor,
 } from './objectFilters'
@@ -46,13 +45,19 @@ export function choices(t: TFunction, properties: CartoObjectColumn[], types: Ca
     { name: BASE_NAME, title: t('cartoName'), kind: 'text' },
     { name: BASE_KEY, title: t('cartoKey'), kind: 'text' },
     { name: BASE_TYPE, title: t('cartoObjectType'), kind: 'list', options: types.map((ty) => ({ value: ty.slug, label: ty.title })) },
-    ...properties.map((p) => ({
-      name: p.name,
-      title: p.title,
-      kind: p.kind,
-      options: p.enum ? p.enum.map((v) => ({ value: String(v), label: String(v) })) : undefined,
-    })),
+    ...propertyChoices(properties),
   ]
+}
+
+/** Les propriétés ajoutées seules, sans Nom, Clé ni Type : la liste du glossaire
+ *  (ticket ab5251cb) a déjà sa recherche et son filtre par domaine. */
+export function propertyChoices(properties: CartoObjectColumn[]): Choice[] {
+  return properties.map((p) => ({
+    name: p.name,
+    title: p.title,
+    kind: p.kind,
+    options: p.enum ? p.enum.map((v) => ({ value: String(v), label: String(v) })) : undefined,
+  }))
 }
 
 export function describe(t: TFunction, c: Condition, all: Choice[]): string {
@@ -77,7 +82,8 @@ export function ColumnsMenu({
 }: {
   properties: CartoObjectColumn[] | undefined
   columns: string[]
-  typeTitles: Map<string, string>
+  /** Absent : pas de types à nommer (liste du glossaire, ticket ab5251cb). */
+  typeTitles?: Map<string, string>
   onChange: (columns: string[]) => void
 }) {
   const { t } = useTranslation()
@@ -98,7 +104,8 @@ export function ColumnsMenu({
                 checked={columns.includes(p.name)}
                 onChange={(e) => onChange(e.target.checked ? [...columns, p.name] : columns.filter((c) => c !== p.name))}
               />
-              {p.title} <span className="muted">({p.types.map((ty) => typeTitles.get(ty) ?? ty).join(', ')})</span>
+              {p.title}{' '}
+              {p.types.length > 0 ? <span className="muted">({p.types.map((ty) => typeTitles?.get(ty) ?? ty).join(', ')})</span> : null}
             </label>
           ))}
         </div>
@@ -109,13 +116,14 @@ export function ColumnsMenu({
 
 export function FilterEditor({
   all,
-  objects,
-  values,
+  suggest,
   onAdd,
 }: {
   all: Choice[] | undefined
-  objects: CartoObjectSummary[]
-  values: Record<string, Record<string, unknown>>
+  /** Les valeurs déjà présentes d'une propriété, proposées à la saisie. Une fonction
+   *  plutôt que la liste des objets : la liste du glossaire (ticket ab5251cb) la reprend
+   *  avec ses définitions. */
+  suggest: (prop: string) => string[]
   onAdd: (c: Condition) => void
 }) {
   const { t } = useTranslation()
@@ -127,7 +135,7 @@ export function FilterEditor({
   const [picked, setPicked] = useState<string[]>([])
   const choice = all?.find((c) => c.name === prop)
   const ops = choice ? opsFor(choice.kind) : []
-  const options = choice?.options ?? (choice ? knownValues(prop, objects, values).map((v) => ({ value: v, label: v })) : [])
+  const options = choice?.options ?? (choice ? suggest(prop).map((v) => ({ value: v, label: v })) : [])
   const pickProp = (name: string) => {
     setProp(name)
     const next = all?.find((c) => c.name === name)

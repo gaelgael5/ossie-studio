@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoCitingObject, DefinitionSummary, DomainDataset, DomainDetail, DomainField, DomainSummary } from '../apiClient'
+import type { CartoCitingObject, ContratReferencingColumn, DefinitionSummary, DomainDataset, DomainDetail, DomainField, DomainSummary } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -25,6 +25,7 @@ import { IconButton } from '../components/IconButton'
 import { CitingDefinitions, useDatasetDefinitions } from '../definitions/DefinitionData'
 import { CitingCartoObjects, useDomainCitingObjects } from '../cartographie/ObjectLinks'
 import { refreshAfterDraftWrite } from '../draftRefresh'
+import { ReferencingColumnsInline, useReferencingColumns } from '../contrats/ReferencingColumns'
 
 // Domaines (tickets docflow a7baaaa3 et 36d35a88). Gael, 23/11/2026 : un
 // domaine = un modèle sémantique Ossie ; on y regroupe des assets retenus, un
@@ -362,6 +363,7 @@ function DatasetRows({
   links,
   definitionsOf,
   objectsOf,
+  columnsOf,
 }: {
   datasets: DomainDataset[]
   /** « Modifier » sur Dataset (renommer un dérivé compris, ticket 6aee9bd6). */
@@ -381,6 +383,8 @@ function DatasetRows({
   definitionsOf: (name: string) => DefinitionSummary[]
   /** Les objets de la cartographie liés à un dataset (ticket 0318d40d, avec `cartographie:read`). */
   objectsOf: (name: string) => CartoCitingObject[]
+  /** Les colonnes de contrats qui référencent un dataset (ticket 682eb892, avec `contrats:read`). */
+  columnsOf: (name: string) => ContratReferencingColumn[]
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState<Set<string>>(new Set())
@@ -463,6 +467,7 @@ function DatasetRows({
           {d.description ? <p className="muted small">{d.description}</p> : null}
           <CitingDefinitions definitions={definitionsOf(d.name)} />
           <CitingCartoObjects objects={objectsOf(d.name)} />
+          <ReferencingColumnsInline columns={columnsOf(d.name)} />
           <DatasetTags dataset={d} />
           {confirming === d.name ? (
             <div className="banner row" role="alertdialog" aria-label={t('domainRemoveDataset', { name: d.name })}>
@@ -727,6 +732,10 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
   // Les définitions qui citent les datasets du domaine (ticket 68678a0d).
   const definitionsOf = useDatasetDefinitions(spaceId, branchId, name)
   const objectsOf = useDomainCitingObjects(spaceId, branchId, name)
+  // Les colonnes de contrats qui visent les datasets du domaine (ticket 682eb892) : lues d'un
+  // coup pour tout le domaine, puis rangées par dataset (`domaine/dataset`).
+  const referencingColumns = useReferencingColumns(spaceId, branchId, 'dataset', { domain: name })
+  const columnsOf = (dataset: string) => referencingColumns.filter((c) => c.target === `${name}/${dataset}`)
   const refresh = () =>
     Promise.all(
       ['domain', 'domains', 'draft', 'draftChanges'].map((key) =>
@@ -865,14 +874,14 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
             {consultable.length > 0 ? (
               <section className="panel stack stack-tight">
                 <h3>{t('domainConsultableTitle', { count: consultable.length })}</h3>
-                <DatasetRows datasets={consultable} canWrite={datasetRights.update} canDelete={datasetRights.delete} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} objectsOf={objectsOf} />
+                <DatasetRows datasets={consultable} canWrite={datasetRights.update} canDelete={datasetRights.delete} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} objectsOf={objectsOf} columnsOf={columnsOf} />
               </section>
             ) : null}
             {virtual.length > 0 ? (
               <section className="panel stack stack-tight">
                 <h3>{t('domainVirtualTitle', { count: virtual.length })}</h3>
                 <p className="muted small">{t('domainVirtualHint')}</p>
-                <DatasetRows datasets={virtual} canWrite={datasetRights.update} canDelete={datasetRights.delete} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} objectsOf={objectsOf} />
+                <DatasetRows datasets={virtual} canWrite={datasetRights.update} canDelete={datasetRights.delete} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} objectsOf={objectsOf} columnsOf={columnsOf} />
               </section>
             ) : null}
             <DomainLinks spaceId={spaceId} branchId={branchId} domain={domain} canWrite={canWrite} />

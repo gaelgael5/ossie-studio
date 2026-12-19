@@ -79,6 +79,12 @@ _OWNER_HELP = (
     "gives it this owner. Choosing one requires reading the cartography."
 )
 
+# Gael, 19/12/2026 : « associer un domaine […] dans l'exposition tu le remplis par défaut ».
+_DOMAIN_HELP = (
+    "Optional contract domain of the source: slug of a domain of the Contracts space. "
+    "Exposing a contract of the source (expose_contract) without a domain creates it there."
+)
+
 
 class DeclareSourceArgs(BranchArgs):
     slug: str = Field(description="Slug of the new source (lowercase, digits, single hyphens).")
@@ -91,6 +97,7 @@ class DeclareSourceArgs(BranchArgs):
     )
     contract_naming: dict[str, Any] | None = Field(default=None, description=_NAMING_HELP)
     owner: str = Field(default="", description=_OWNER_HELP)
+    contract_domain: str = Field(default="", description=_DOMAIN_HELP)
 
 
 class UpdateSourceArgs(SourceWriteArgs):
@@ -104,6 +111,9 @@ class UpdateSourceArgs(SourceWriteArgs):
     )
     owner: str | None = Field(
         default=None, description=f"{_OWNER_HELP} Omitted: kept; empty: removed."
+    )
+    contract_domain: str | None = Field(
+        default=None, description=f"{_DOMAIN_HELP} Omitted: kept; empty: removed."
     )
     # Ticket a7e882d1 : l'écran propose de reporter le nouveau propriétaire sur les contrats
     # exposés depuis la source. L'agent peut le demander, jamais par défaut : il ne voit pas la
@@ -172,6 +182,7 @@ async def declare_source_primitive(
             parameters=args.parameters,
             contract_naming=args.contract_naming,
             owner=args.owner,
+            contract_domain=args.contract_domain,
             user=user,
         )
         # La règle de l'écran (décision de Gael, ticket e59f8a26) : une source déjà
@@ -231,6 +242,9 @@ async def update_source_primitive(ctx: PrimitiveContext, args: UpdateSourceArgs)
                 existing.contract_naming if args.contract_naming is None else args.contract_naming
             ),
             owner=existing.owner if args.owner is None else args.owner,
+            contract_domain=(
+                existing.contract_domain if args.contract_domain is None else args.contract_domain
+            ),
             user=user,
             existing=existing,
         )

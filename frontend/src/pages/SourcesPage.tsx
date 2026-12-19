@@ -508,6 +508,49 @@ function ManifestPreview({ manifest }: { manifest: Record<string, unknown> }) {
   )
 }
 
+/** Le domaine des contrats exposés depuis la source (Gael, 19/12/2026 : « ajoute un paramètre
+ * dans la configuration pour associer un domaine ») : un des domaines de l'espace Contrats,
+ * présélectionné par la fenêtre d'exposition. Choisi dans la liste plutôt que saisi : un
+ * domaine se crée dans l'espace Contrats, pas depuis une source. Une valeur qui n'y est plus
+ * (domaine vidé de ses contrats) reste montrée, pour ne pas l'effacer sans le dire. */
+function ContractDomainField({
+  spaceId,
+  branchId,
+  value,
+  onChange,
+}: {
+  spaceId: string
+  branchId: string
+  value: string
+  onChange: (next: string) => void
+}) {
+  const { t } = useTranslation()
+  const readable = useSpaceCapabilities(spaceId).can('contrats:read')
+  const contracts = useQuery({
+    queryKey: ['contrats', spaceId, branchId],
+    queryFn: () => api.listContrats(spaceId, branchId),
+    enabled: readable,
+  })
+  const domains = contracts.data?.domains ?? []
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor="g-contract-domain">
+        {t('sourceContractDomain')}
+      </label>
+      <select id="g-contract-domain" className="input" value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{t('sourceContractDomainNone')}</option>
+        {value && !domains.some((d) => d.slug === value) ? <option value={value}>{value}</option> : null}
+        {domains.map((d) => (
+          <option key={d.slug} value={d.slug}>
+            {d.label}
+          </option>
+        ))}
+      </select>
+      <span className="field-hint">{t('sourceContractDomainHint')}</span>
+    </div>
+  )
+}
+
 function GitSourceModal({
   spaceId,
   branchId,
@@ -556,6 +599,8 @@ function GitSourceModal({
   const namingShown = namingInManifest(naming)
   // Propriétaire de la source (ticket 83d5fc46) : « type/CLÉ », vide sans propriétaire.
   const [owner, setOwner] = useState(source?.owner ?? '')
+  // Domaine des contrats exposés (Gael, 19/12/2026) : présélectionné à l'exposition ; vide : aucun.
+  const [contractDomain, setContractDomain] = useState(source?.contract_domain ?? '')
   // Propriétaire changé (posé, remplacé ou retiré, ticket a7e882d1) : avant d'écrire, la
   // fenêtre propose de reporter le nouveau sur les contrats exposés depuis la source. Seulement
   // à la modification : une source qu'on déclare n'a encore exposé aucun contrat.
@@ -648,6 +693,7 @@ function GitSourceModal({
     ...(namingShown ? { contract_naming: namingShown } : {}),
     // Omise sans propriétaire, comme le manifeste écrit (critère 1 du ticket 83d5fc46).
     ...(owner ? { owner } : {}),
+    ...(contractDomain ? { contract_domain: contractDomain } : {}),
   }
 
   const collectAfter = useRef(false)
@@ -661,6 +707,7 @@ function GitSourceModal({
         parameters,
         ...(namingShown ? { contract_naming: namingShown } : {}),
         ...(owner ? { owner } : {}),
+        ...(contractDomain ? { contract_domain: contractDomain } : {}),
       }
       return editMode
         ? api
@@ -672,6 +719,7 @@ function GitSourceModal({
               contract_naming: namingRule,
               // Toujours envoyé aussi : vide, il retire le propriétaire.
               owner,
+              contract_domain: contractDomain,
             })
             .then(async (saved) => {
               await tri.persist()
@@ -946,6 +994,7 @@ function GitSourceModal({
             label={t('contratOwner')}
             hint={t('sourceOwnerHint')}
           />
+          <ContractDomainField spaceId={spaceId} branchId={branchId} value={contractDomain} onChange={setContractDomain} />
           {/* Critère 5 : sans le droit de modifier les contrats, la source s'enregistre seule. */}
           {ownerChanged && !canWriteContracts ? (
             <p className="muted" role="status">

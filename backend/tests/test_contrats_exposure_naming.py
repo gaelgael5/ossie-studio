@@ -108,6 +108,7 @@ async def test_ecran_nom_et_cle_de_la_regle_puis_contrat_reconnu_par_la_cle(
         "by_rule": True,
         "existing": None,
         "source_owner": "",
+        "source_domain": "",
     }
     # Le contrat est créé sous la clé de la règle, avec un nom retouché à la main.
     created = await space.client.post(
@@ -132,6 +133,7 @@ async def test_ecran_source_sans_regle(space: ApiSpace) -> None:
     # Contrat absent du catalogue : rien à proposer, la fenêtre garde sa proposition.
     assert await _proposal(space, "boutique", "api/absent.yaml") == {
         "name": "", "key": "", "by_rule": False, "existing": None, "source_owner": "",
+        "source_domain": "",
     }  # fmt: skip
 
 
