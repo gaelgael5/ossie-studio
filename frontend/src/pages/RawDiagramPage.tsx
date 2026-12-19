@@ -13,6 +13,7 @@ import { MermaidDiagram } from '../components/MermaidDiagram'
 import { PlantUmlDiagram } from '../components/PlantUmlDiagram'
 import type { PlantUmlInclude } from '../plantuml/types'
 import { ExposeSequenceInCarto } from '../cartographie/ExposeSequence'
+import { proposedSequenceName } from '../cartographie/RawSequencePicker'
 
 // Vue d'un diagramme collecté dans l'explorateur raw (ticket docflow ee2949c2) : le
 // rendu, et le texte source dans un onglet. Mermaid se rend dans le navigateur (la
@@ -179,6 +180,7 @@ export function RawDiagramPage({
                 source: slug,
                 path,
                 label: data.title || diagramName(data),
+                name: proposedSequenceName(data),
                 where: `${slug} / ${data.block > 1 ? `${data.origin} #${data.block}` : data.origin}`,
               }}
             />

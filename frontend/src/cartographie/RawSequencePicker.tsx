@@ -24,6 +24,18 @@ export function rawDiagramLabel(d: Pick<IndexedRawDiagram, 'title' | 'origin' | 
   return d.title || diagramName(d)
 }
 
+/** Le nom proposé pour la séquence importée d'un diagramme de raw (Gael, 19/12/2026) : son
+ *  titre, sinon le nom de son fichier sans extension, les tirets changés en espaces
+ *  (`admin-ouvrir-caisse.puml` → `admin ouvrir caisse`), avec son rang quand le fichier en
+ *  porte plusieurs. */
+export function proposedSequenceName(d: Pick<IndexedRawDiagram, 'title' | 'origin' | 'block'>): string {
+  if (d.title) return d.title
+  const file = d.origin.split('/').pop() ?? d.origin
+  const base = file.replace(/\.[^.]+$/, '') || file
+  const name = base.replace(/-+/g, ' ').replace(/\s+/g, ' ').trim() || base
+  return d.block > 1 || /\.(md|markdown)$/i.test(file) ? `${name} #${d.block}` : name
+}
+
 /** Le chemin montré d'un diagramme : son fichier d'origine dans le dépôt, avec son rang
  *  quand le fichier en porte plusieurs (`docs/flux.puml #2`). */
 export function rawDiagramPath(d: Pick<IndexedRawDiagram, 'origin' | 'block'>): string {
