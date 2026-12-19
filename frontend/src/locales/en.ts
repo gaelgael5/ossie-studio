@@ -1346,6 +1346,7 @@ export const en = {
       forge_permission_denied: 'the token is not allowed to read this repository',
       forge_repo_not_found: 'repository not found (deleted, renamed or hidden from this token)',
       forge_branch_not_found: 'branch not found (deleted or renamed)',
+      forge_repository_invalid: 'repository name refused (it would leave the repository path)',
       connection_url_unreachable: 'forge unreachable',
       connection_azure_org_not_found: 'Azure DevOps organization not found',
       watch_feed_token_missing: 'the space connection has no GitLab feed token',
@@ -2940,6 +2941,8 @@ export const en = {
       agent_profile_required: 'Choose an agent profile.',
       connection_invalid: 'Connection missing or of another kind.',
       repository_required: 'The repository is required.',
+      repository_invalid:
+        'Repository name refused: a path such as “owner/repository” is expected, without “..”, an empty segment, a leading “/”, “?”, “#”, “:”, “\\” or a space at the start or end.',
       branch_required: 'The tracked branch is required.',
       branch_not_found: 'That branch does not exist in the source repository.',
       directories_invalid: 'Directories must be a list of strings.',
@@ -9846,6 +9849,8 @@ export const en = {
       forge_refused: 'The forge refuses the operation: {{reason}}',
       forge_merge_refused: 'The forge refuses the merge: {{reason}}',
       forge_branch_not_found: 'This branch cannot be found on the forge.',
+      forge_repository_invalid:
+        'Repository name refused: a path such as “owner/repository” is expected, without “..”, an empty segment, a leading “/”, “?”, “#”, “:”, “\\” or a space at the start or end.',
       connection_duplicate: 'An identical connection already exists (same forge, URL and identity).',
       connection_slug_taken: 'The slug “{{slug}}” is already used by another connection.',
       space_slug_taken: 'The slug “{{slug}}” is already used by another space.',

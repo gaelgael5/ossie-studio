@@ -37,6 +37,7 @@ from ossie_studio.crypto import CryptoService, DecryptionFailedError
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import ForgeError, commits_behind
 from ossie_studio.forges.registry import feed_secret_category, get_strategy, is_known_forge
+from ossie_studio.forges.repository_name import REPOSITORY_INVALID, repository_name_valid
 from ossie_studio.models import Connection, User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.secretstore.service import SecretNotFoundError, resolve_secret_value
@@ -170,6 +171,10 @@ async def resolve_target(conn: asyncpg.Connection, watch: BranchWatch) -> Target
         repository, branch = watch.repository, watch.branch
         if not repository or not branch:
             raise TargetError("watch_target_missing")
+        # Le dépôt d'une source, sous la règle du manifeste (ticket ad34d808) : un nom qui
+        # sortirait du chemin du dépôt n'est jamais envoyé à la forge.
+        if not repository_name_valid(repository):
+            raise TargetError(REPOSITORY_INVALID)
     if not is_known_forge(connection.forge):
         raise TargetError("watch_connection_missing")
     if needs_feed_token(connection):

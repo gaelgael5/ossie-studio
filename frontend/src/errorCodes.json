@@ -51,6 +51,7 @@
   "forge_refused",
   "forge_merge_refused",
   "forge_branch_not_found",
+  "forge_repository_invalid",
   "connection_duplicate",
   "connection_slug_taken",
   "space_slug_taken",

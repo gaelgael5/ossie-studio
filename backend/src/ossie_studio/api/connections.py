@@ -38,6 +38,7 @@ from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import ForgeError
 from ossie_studio.forges.registry import get_strategy
+from ossie_studio.forges.repository_name import REPOSITORY_INVALID, repository_name_valid
 from ossie_studio.models import Connection, User
 from ossie_studio.secretstore.access import (
     SecretActor,
@@ -167,6 +168,9 @@ async def forge_repositories(
             # `reason` toujours présent (vide ici) : le message de `forge_permission_denied`
             # l'insère, absent l'écran montrerait « {{reason}} » (ticket 35a8631e).
             raise ApiError(exc.code, status_code=400, reason=exc.reason) from None
+    # Un nom que la règle des sources refuse (ticket ad34d808) ne pourrait pas être cité :
+    # il n'est pas proposé, et ne fait pas échouer toute la liste.
+    citable = [r for r in repos if repository_name_valid(r.full_name)]
     return {
         # clone_url : l'adresse à rattacher à un espace (calculée par la forge),
         # url : la page web du dépôt.
@@ -176,9 +180,9 @@ async def forge_repositories(
                 "url": r.url,
                 "clone_url": strategy.git_clone_url(connection.url, r.full_name),
             }
-            for r in repos
+            for r in citable
         ],
-        "total": len(repos),
+        "total": len(citable),
     }
 
 
@@ -208,14 +212,18 @@ async def forge_branches(
     branche à présélectionner."""
     if not repo.strip():
         raise ApiError("invalid_request", status_code=400, fields=["repo_required"])
+    # Le nom tel que saisi, sous la règle du manifeste (ticket ad34d808) : refusé ici
+    # avant même de lire le jeton, et jamais envoyé à la forge.
+    if not repository_name_valid(repo):
+        raise ApiError(REPOSITORY_INVALID, status_code=400)
     token = (await resolve_connection_token(conn, crypto, connection)).reveal()
     strategy = get_strategy(connection.forge)
     async with http_client_factory() as client:
         try:
-            branches = await strategy.list_branches(client, connection.url, token, repo.strip())
+            branches = await strategy.list_branches(client, connection.url, token, repo)
         except ForgeError as exc:
             raise ApiError(exc.code, status_code=400, reason=exc.reason) from None
-        declared = await strategy.default_branch(client, connection.url, token, repo.strip())
+        declared = await strategy.default_branch(client, connection.url, token, repo)
     return {"branches": branches, "default": pick_default_branch(branches, declared)}
 
 

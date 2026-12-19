@@ -65,6 +65,8 @@ ERROR_CODES: tuple[str, ...] = (
     "forge_refused",
     "forge_merge_refused",
     "forge_branch_not_found",
+    # Ticket ad34d808 : nom de dépôt qui sortirait du chemin du dépôt (`..`, `?`…).
+    "forge_repository_invalid",
     "connection_duplicate",
     "connection_slug_taken",
     "space_slug_taken",

@@ -1348,6 +1348,7 @@ export const fr = {
       forge_permission_denied: 'le jeton n’a pas le droit de lire ce dépôt',
       forge_repo_not_found: 'dépôt introuvable (supprimé, renommé ou invisible pour ce jeton)',
       forge_branch_not_found: 'branche introuvable (supprimée ou renommée)',
+      forge_repository_invalid: 'nom de dépôt refusé (il sortirait du chemin du dépôt)',
       connection_url_unreachable: 'forge injoignable',
       connection_azure_org_not_found: 'organisation Azure DevOps introuvable',
       watch_feed_token_missing: 'la connexion de l’espace n’a pas de jeton de flux GitLab',
@@ -2946,6 +2947,8 @@ export const fr = {
       agent_profile_required: 'Choisissez un profil agent.',
       connection_invalid: 'Connexion inexistante ou d’un autre genre.',
       repository_required: 'Le dépôt est obligatoire.',
+      repository_invalid:
+        'Nom de dépôt refusé : un chemin comme « propriétaire/dépôt » est attendu, sans « .. », segment vide, « / » au début, « ? », « # », « : », « \\ » ni espace au début ou à la fin.',
       branch_required: 'La branche suivie est obligatoire.',
       branch_not_found: 'Cette branche n’existe pas dans le dépôt source.',
       directories_invalid: 'Les répertoires doivent être une liste de chaînes.',
@@ -9871,6 +9874,8 @@ export const fr = {
       forge_refused: 'La forge refuse l’opération : {{reason}}',
       forge_merge_refused: 'La forge refuse la fusion : {{reason}}',
       forge_branch_not_found: 'Cette branche est introuvable sur la forge.',
+      forge_repository_invalid:
+        'Nom de dépôt refusé : un chemin comme « propriétaire/dépôt » est attendu, sans « .. », segment vide, « / » au début, « ? », « # », « : », « \\ » ni espace au début ou à la fin.',
       connection_duplicate: 'Une connexion identique existe déjà (même forge, URL et identité).',
       connection_slug_taken: 'Le slug « {{slug}} » désigne déjà une autre connexion.',
       space_slug_taken: 'Le slug « {{slug}} » désigne déjà un autre espace.',

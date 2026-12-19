@@ -27,6 +27,11 @@ from ossie_studio.forges.base import (
     pr_error,
     repo_path,
 )
+from ossie_studio.forges.repository_name import (
+    checked_repository,
+    repository_name_valid,
+    repository_path,
+)
 from ossie_studio.logging import protect_http_logs
 
 _PER_PAGE = 100
@@ -79,8 +84,20 @@ async def _send(
         raise ForgeError("connection_url_unreachable") from exc
 
 
+def _project(repo: str) -> str:
+    """L'identifiant du projet de l'espace dans l'API (pull requests, droit d'écriture) :
+    son chemin, tiré de l'adresse du dépôt réglée par un administrateur, encodé en entier."""
+    return quote(repo, safe="")
+
+
+def _cited_project(repo: str) -> str:
+    """Un projet cité par une source Git (branches du formulaire, branche suivie) : son
+    chemin contrôlé (ticket ad34d808), puis encodé en entier."""
+    return quote(checked_repository(repo), safe="")
+
+
 def _mrs(url: str, repo: str) -> str:
-    return f"{_api(url)}/projects/{quote(repo, safe='')}/merge_requests"
+    return f"{_api(url)}/projects/{_project(repo)}/merge_requests"
 
 
 class GitLabStrategy:
@@ -133,7 +150,7 @@ class GitLabStrategy:
     async def list_branches(
         self, client: httpx.AsyncClient, url: str, token: str, repo: str
     ) -> list[str]:
-        encoded = quote(repo, safe="")
+        encoded = _cited_project(repo)
         names: list[str] = []
         page = 1
         while True:
@@ -159,9 +176,11 @@ class GitLabStrategy:
         self, client: httpx.AsyncClient, url: str, token: str, repo: str
     ) -> str | None:
         # Simple confort d'affichage (présélection) : toute erreur → None.
+        if not repository_name_valid(repo):
+            return None  # nom refusé : aucun appel (ticket ad34d808)
         try:
             response = await client.get(
-                f"{_api(url)}/projects/{quote(repo, safe='')}", headers=_headers(token)
+                f"{_api(url)}/projects/{_cited_project(repo)}", headers=_headers(token)
             )
         except httpx.HTTPError:
             return None
@@ -179,7 +198,7 @@ class GitLabStrategy:
         identity = await self.verify(client, url, token)
         try:
             response = await client.get(
-                f"{_api(url)}/projects/{quote(repo, safe='')}", headers=_headers(token)
+                f"{_api(url)}/projects/{_project(repo)}", headers=_headers(token)
             )
         except httpx.HTTPError as exc:
             raise ForgeError("connection_url_unreachable") from exc
@@ -203,7 +222,7 @@ class GitLabStrategy:
         return "oauth2"
 
     def git_clone_url(self, base_url: str, repo: str) -> str:
-        return f"{base_url.rstrip('/')}/{repo}.git"
+        return f"{base_url.rstrip('/')}/{repository_path(repo)}.git"
 
     def repo_name(self, base_url: str, repo_url: str) -> str:
         return repo_path(base_url, repo_url)
@@ -320,8 +339,7 @@ class GitLabStrategy:
         response = await _send(
             client,
             "DELETE",
-            f"{_api(url)}/projects/{quote(repo, safe='')}/repository/branches/"
-            f"{quote(branch, safe='')}",
+            f"{_api(url)}/projects/{_project(repo)}/repository/branches/{quote(branch, safe='')}",
             token,
         )
         if response.status_code >= 400:
