@@ -271,37 +271,19 @@ function TypeEditor({
   const savedHidden = useMemo(() => detail.hidden ?? [], [detail.hidden])
   const [hidden, setHidden] = useState<string[]>(savedHidden)
   const [shownHidden, setShownHidden] = useState(savedHidden)
-  if (JSON.stringify(shownHidden) !== JSON.stringify(savedHidden)) {
-    setShownHidden(savedHidden)
-    setHidden(savedHidden)
-  }
   // Réglages par propriété du fichier d'extension (contrôle, ticket 2cdb871a) : même
   // règle, enregistrés avec le type. La catégorie y figure aussi mais se règle par `cats`.
   const savedSettings = useMemo(() => detail.proprietes ?? {}, [detail.proprietes])
   const [settings, setSettings] = useState<Record<string, PropertySettings>>(savedSettings)
   const [shownSettings, setShownSettings] = useState(savedSettings)
-  if (JSON.stringify(shownSettings) !== JSON.stringify(savedSettings)) {
-    setShownSettings(savedSettings)
-    setSettings(savedSettings)
-  }
   // Identifiant généré (ticket 7734ac1c) : même règle, enregistré avec le type.
   const savedKeyRule = useMemo(() => detail.identifiant ?? NO_KEY_RULE, [detail.identifiant])
   const [keyRule, setKeyRule] = useState(savedKeyRule)
   const [shownKeyRule, setShownKeyRule] = useState(savedKeyRule)
-  if (!sameKeyRule(shownKeyRule, savedKeyRule)) {
-    setShownKeyRule(savedKeyRule)
-    setKeyRule(savedKeyRule)
-  }
   // Règles par couple de la page Relations (ticket 692dcd89) : même règle.
   const savedRelationComputed = useMemo(() => detail.relation_computed ?? [], [detail.relation_computed])
   const [relationComputed, setRelationComputed] = useState<CartoRelationComputed[]>(savedRelationComputed)
   const [shownRelationComputed, setShownRelationComputed] = useState(savedRelationComputed)
-  if (
-    JSON.stringify(shownRelationComputed) !== JSON.stringify(savedRelationComputed)
-  ) {
-    setShownRelationComputed(savedRelationComputed)
-    setRelationComputed(savedRelationComputed)
-  }
   // Ticket c945c778 : le document en cours, moins les écarts que « Corriger » vient de
   // retirer du fichier, et le YAML que la correction a rendu. Relu, ce YAML ne remplace
   // pas le texte : les modifications non enregistrées sont gardées.
@@ -333,37 +315,62 @@ function TypeEditor({
       keptEdits = true
     }
   }
-  if (
+  // Les propriétés masquées, les réglages par propriété, l'identifiant généré et les
+  // règles par couple suivent la même règle que le texte : une modification en cours de
+  // l'un d'eux est gardée quand le type est relu après une écriture faite ailleurs.
+  const sidesEdited =
+    JSON.stringify(hidden) !== JSON.stringify(shownHidden) ||
+    JSON.stringify(settings) !== JSON.stringify(shownSettings) ||
+    !sameKeyRule(keyRule, shownKeyRule) ||
+    JSON.stringify(relationComputed) !== JSON.stringify(shownRelationComputed)
+  const sidesReloaded =
+    JSON.stringify(shownHidden) !== JSON.stringify(savedHidden) ||
+    JSON.stringify(shownSettings) !== JSON.stringify(savedSettings) ||
+    !sameKeyRule(shownKeyRule, savedKeyRule) ||
+    JSON.stringify(shownRelationComputed) !== JSON.stringify(savedRelationComputed)
+  const coreReloaded =
     !keptEdits &&
     (shown !== detail.yaml ||
       !sameCategories(shownCats, detail.categories) ||
       !sameConstraints(shownConstraints, savedConstraints) ||
       !sameComputed(shownComputed, savedComputed))
-  ) {
+  if (coreReloaded || sidesReloaded) {
+    // Après « Corriger » (`keptEdits`), le texte, les catégories, les contraintes et les
+    // champs calculés ont déjà suivi leur propre chemin : seuls les autres réglages restent.
     const editing =
-      text !== shown ||
-      !sameCategories(cats, shownCats) ||
-      !sameConstraints(constraints, shownConstraints) ||
-      !sameComputed(computed, shownComputed)
-    if (editing && !ownSave) {
-      // Les modifications restent ; la version relue devient la référence, pour que la
-      // relecture suivante ne se compare pas à l'ancienne.
-      setShownComputed(savedComputed)
-      setShown(detail.yaml)
-      setShownCats(detail.categories)
-      setShownConstraints(savedConstraints)
-      setChangedElsewhere(true)
-    } else {
-      setShownComputed(savedComputed)
-      setComputed(savedComputed)
-      setShown(detail.yaml)
-      setText(detail.yaml)
-      setShownCats(detail.categories)
-      setCats(detail.categories)
-      setShownConstraints(savedConstraints)
-      setConstraints(savedConstraints)
-      setChangedElsewhere(false)
+      sidesEdited ||
+      (!keptEdits &&
+        (text !== shown ||
+          !sameCategories(cats, shownCats) ||
+          !sameConstraints(constraints, shownConstraints) ||
+          !sameComputed(computed, shownComputed)))
+    const keep = editing && !ownSave
+    // La version relue devient la référence, pour que la relecture suivante ne se
+    // compare pas à l'ancienne.
+    setShownHidden(savedHidden)
+    setShownSettings(savedSettings)
+    setShownKeyRule(savedKeyRule)
+    setShownRelationComputed(savedRelationComputed)
+    if (!keep) {
+      setHidden(savedHidden)
+      setSettings(savedSettings)
+      setKeyRule(savedKeyRule)
+      setRelationComputed(savedRelationComputed)
     }
+    if (!keptEdits) {
+      setShownComputed(savedComputed)
+      setShown(detail.yaml)
+      setShownCats(detail.categories)
+      setShownConstraints(savedConstraints)
+      if (!keep) {
+        setComputed(savedComputed)
+        setText(detail.yaml)
+        setCats(detail.categories)
+        setConstraints(savedConstraints)
+      }
+    }
+    // Un « Corriger » vient de l'écran lui-même : pas de message.
+    if (!keptEdits) setChangedElsewhere(keep)
   }
   // `?onglet=imports` ouvre l'onglet Imports (lien « Importé par » d'une fiche, ticket 3a6ab906).
   const [params] = useSearchParams()

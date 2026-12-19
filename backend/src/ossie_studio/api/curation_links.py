@@ -29,7 +29,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.profiles.kind_guard import require_kind
 from ossie_studio.sources.asset_files import load_asset, write_asset
 from ossie_studio.sources.curation import AssetNotRetainedError
-from ossie_studio.sources.paths import safe_assets_path
+from ossie_studio.sources.paths import asset_to_rewrite
 from ossie_studio.sources.referentiel_links import (
     LinkRefusedError,
     link_group,
@@ -77,8 +77,8 @@ async def _write(
     touched: list[str] = []
 
     def write(root: Path) -> None:
-        asset_file = safe_assets_path(root, slug) / path
-        if not asset_file.is_file():
+        asset_file = asset_to_rewrite(root, slug, path)
+        if asset_file is None:
             raise AssetNotRetainedError(path)
         asset = load_asset(asset_file)
         touched[:] = change(root, asset)
