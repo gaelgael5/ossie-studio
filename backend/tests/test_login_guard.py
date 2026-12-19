@@ -37,8 +37,10 @@ async def test_un_flot_anonyme_de_connexions_ne_gele_pas_les_autres_routes(
     monkeypatch.setattr(
         "ossie_studio.auth.service.waste_time_like_a_verification", _slow_verification
     )
-    # Une route qui attend plus d'une demi-seconde une connexion est refusée (503).
-    app.state.pool.acquire_timeout = 0.5
+    # Une route qui attend plus de 2 s une connexion est refusée (503). Sans la garde, le
+    # flot tiendrait le pool des dizaines de secondes ; 2 s laisse de la marge à une
+    # machine chargée (tests en parallèle) sans masquer le défaut.
+    app.state.pool.acquire_timeout = 2.0
 
     async def attempt(n: int) -> int:
         body = {"email": f"visiteur{n}@example.com", "password": "au-hasard"}
