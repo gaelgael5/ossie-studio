@@ -148,6 +148,7 @@ async def build_manifest(
     triage: list[dict[str, Any]] | None = None,
     contract_naming: dict[str, Any] | None = None,
     owner: str = "",
+    contract_domain: str = "",
 ) -> tuple[SourceManifest, dict[str, object] | None]:
     if not is_valid_source_slug(slug):
         raise SourceError("invalid_request", 400, fields=["slug_invalid"])
@@ -165,6 +166,7 @@ async def build_manifest(
                 "triage": triage or [],
                 **({"contract_naming": contract_naming} if contract_naming is not None else {}),
                 **({"owner": owner} if owner else {}),
+                **({"contract_domain": contract_domain} if contract_domain else {}),
             }
         )
     except ManifestError as exc:
@@ -240,6 +242,7 @@ async def prepare_manifest(
     triage: list[dict[str, Any]] | None = None,
     contract_naming: dict[str, Any] | None = None,
     owner: str = "",
+    contract_domain: str = "",
     user: User | None = None,
     existing: SourceManifest | None = None,
 ) -> tuple[SourceManifest, dict[str, object] | None]:
@@ -269,7 +272,7 @@ async def prepare_manifest(
     # cartographie de la vue (`source_owner.check_source_owner`).
     manifest, connection_info = await build_manifest(
         conn, slug, label, source_type, connection, parameters, triage, contract_naming,
-        owner.strip(),
+        owner.strip(), contract_domain.strip(),
     )  # fmt: skip
     # Avant la sonde de branche ci-dessous, qui interroge la forge avec ce jeton : un
     # refus placé après elle laisserait sonder les dépôts et les branches qu'il voit.
@@ -356,6 +359,8 @@ def entry_payload(entry: SourceEntry, connection: dict[str, object] | None) -> d
         # Propriétaire (ticket 83d5fc46) : « type/CLÉ » d'un objet de la cartographie ; None :
         # aucun. Ce qui ne va plus avec lui est ajouté par la liste (`owner_problem`).
         "owner": manifest.owner or None,
+        # Domaine des contrats exposés depuis la source (slug) ; None : aucun.
+        "contract_domain": manifest.contract_domain or None,
     }
 
 

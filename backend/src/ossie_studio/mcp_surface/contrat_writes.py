@@ -57,7 +57,11 @@ from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.source_writes import _changed, _snapshot
 from ossie_studio.mcp_surface.writes import open_for_write
 from ossie_studio.profiles.service import load_capabilities
-from ossie_studio.sources.source_owner import owner_for_existing_contract, owner_for_new_contract
+from ossie_studio.sources.source_owner import (
+    owner_for_existing_contract,
+    owner_for_new_contract,
+    source_contract_domain,
+)
 from ossie_studio.spaces.workdir import WorkdirError
 
 # Même borne que la version d'un contrat déposée à l'écran (`api/contrats.py`).
@@ -273,7 +277,8 @@ class ExposeContractArgs(BranchArgs):
     domain: str = Field(
         default="",
         description=(
-            "Domain (label or slug) of a contract to create; required then. Ignored when the "
+            "Domain (label or slug) of a contract to create. Empty: the source's contract "
+            "domain (update_source), required when the source has none. Ignored when the "
             "contract exists: it stays in its domain."
         ),
     )
@@ -324,7 +329,10 @@ def _create_for_exposure(
     fmt = raw_contract_format(root, raw, source, path)
     if fmt is None:
         raise ContractError("contract_version_raw_missing", path)
-    domain = domain_slug(args.domain)
+    # Sans domaine nommé, celui de la source (Gael, 19/12/2026), comme la fenêtre le
+    # présélectionne ; sans l'un ni l'autre, refusé : le domaine est obligatoire.
+    given = args.domain.strip() or source_contract_domain(root, source)
+    domain = domain_slug(given)
     if not domain:
         raise ContractError("contract_domain_invalid", args.domain)
     created = Contract(key=key, name=name, format=fmt, domain=domain, owner=owner)
@@ -332,7 +340,7 @@ def _create_for_exposure(
     problems = save_contract(root, created, create=True)
     if problems:
         raise ContractError(problems[0].code, problems[0].detail)
-    ensure_domain_file(root, domain, args.domain)
+    ensure_domain_file(root, domain, given)
     return created
 
 

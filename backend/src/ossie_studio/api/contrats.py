@@ -135,6 +135,7 @@ from ossie_studio.sources.explorer_service import ensure_index
 from ossie_studio.sources.source_owner import (
     owner_for_existing_contract,
     owner_for_new_contract,
+    source_contract_domain,
     valid_source_owner,
 )
 from ossie_studio.spaces.branch_service import db_get_branch
@@ -843,23 +844,27 @@ async def propose_exposure_naming(
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
 
-    def read(root: Path, _raw: RawContracts) -> tuple[dict[str, str] | None, str]:
+    def read(root: Path, _raw: RawContracts) -> tuple[dict[str, str] | None, str, str]:
         # Le propriétaire de la source (ticket 83d5fc46), seulement s'il désigne encore un
         # objet associable : la fenêtre le préremplit (nouveau contrat) ou l'annonce
-        # (contrat existant sans propriétaire). Lu dans la même lecture de la vue.
+        # (contrat existant sans propriétaire). Lu dans la même lecture de la vue, comme
+        # le domaine de la source, que la fenêtre présélectionne (Gael, 19/12/2026).
         owner = valid_source_owner(root, source)
+        domain = source_contract_domain(root, source)
         found = recognized_by_key(root, naming.format, naming.proposal) if naming else None
         if found is None:
-            return None, owner
-        return {"key": found.key, "name": found.name, "domain": found.domain}, owner
+            return None, owner, domain
+        return {"key": found.key, "name": found.name, "domain": found.domain}, owner, domain
 
-    existing, source_owner = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+    existing, source_owner, source_domain = await _read(
+        conn, crypto, workdir, space_id, branch_id, user, read
+    )
     if naming is None:
         # Hors du catalogue de la vue (source hors de la vue, contrat disparu) : pas de
         # règle à appliquer, la fenêtre garde sa proposition.
         return {
             "name": "", "key": "", "by_rule": False, "existing": None,
-            "source_owner": source_owner,
+            "source_owner": source_owner, "source_domain": source_domain,
         }  # fmt: skip
     proposal = naming.proposal
     return {
@@ -868,6 +873,7 @@ async def propose_exposure_naming(
         "by_rule": proposal.by_rule,
         "existing": existing,
         "source_owner": source_owner,
+        "source_domain": source_domain,
     }
 
 

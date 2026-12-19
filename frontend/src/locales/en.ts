@@ -3143,6 +3143,7 @@ export const en = {
       salesforce_org_not_salesforce: 'Salesforce org “{{org}}”: this source is not a Salesforce org.',
       salesforce_org_invalid: 'Salesforce org: a source slug is expected.',
       owner_invalid: 'Source owner: the “type/KEY” reference of a cartography object is expected.',
+      contract_domain_invalid: 'Contract domain: the slug of a domain of the Contracts space is expected.',
       value_int: 'The value must be an integer.',
       database_required: 'The database is required.',
       schemas_invalid: 'Schemas must be a list of strings.',
@@ -8735,6 +8736,10 @@ export const en = {
     namingPresetMissingShort: 'naming preset missing',
     sourceOwnerProblemShort_unknown: 'owner not found',
     sourceOwnerProblemShort_type_not_allowed: 'owner of a type not linkable to sources',
+    sourceContractDomain: 'Contract domain',
+    sourceContractDomainNone: 'None: chosen at each exposure',
+    sourceContractDomainHint:
+      'Optional. Exposing a contract of this source preselects this domain for a new contract; an existing contract stays in its own.',
     sourceOwnerHint:
       'Optional. Exposing a contract of this source proposes it as the contract owner (a new contract, or an existing contract without one).',
     sourceOwnerContractsTitle: 'Contracts exposed from this source',

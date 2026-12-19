@@ -5,6 +5,7 @@ from typing import Any
 
 import yaml
 
+from ossie_studio.slugs import slugify
 from ossie_studio.sources.contract_naming import normalized_naming, validate_naming
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.tri import validate_tri_rules
@@ -59,6 +60,7 @@ _TOP_KEYS = {
     "parameters",
     "contract_naming",
     "owner",
+    "contract_domain",
     "triage",
 }
 
@@ -104,6 +106,11 @@ class SourceManifest:
     # Contrôlé à l'écriture (`sources/source_owner.py`) ; un objet disparu ou devenu non
     # associable ensuite est signalé par la liste des sources, jamais effacé d'ici.
     owner: str = ""
+    # Domaine des contrats exposés depuis la source (Gael, 19/12/2026 : « s'il est renseigné
+    # dans l'exposition tu le remplis par défaut ») : le slug d'un domaine de l'espace
+    # Contrats ; vide : aucun, la fenêtre d'exposition fait choisir. Un défaut seulement :
+    # un contrat existant reste dans son domaine, et la personne peut en choisir un autre.
+    contract_domain: str = ""
 
     def to_mapping(self) -> dict[str, Any]:
         mapping: dict[str, Any] = {
@@ -118,6 +125,8 @@ class SourceManifest:
             mapping["contract_naming"] = self.contract_naming
         if self.owner:  # omise sans propriétaire : un manifeste sans lui reste inchangé
             mapping["owner"] = self.owner
+        if self.contract_domain:  # omis sans domaine, comme le propriétaire
+            mapping["contract_domain"] = self.contract_domain
         if self.triage:  # omise quand vide : un manifeste sans règle reste inchangé
             mapping["triage"] = self.triage
         return mapping
@@ -173,6 +182,11 @@ def _validate(data: dict[str, Any]) -> list[str]:
     # seul ne les connaît pas, et un objet disparu ne doit pas rendre la source illisible.
     if "owner" in data and not isinstance(data["owner"], str):
         errors.append("owner_invalid")
+    domain = data.get("contract_domain")
+    if domain is not None and (
+        not isinstance(domain, str) or domain != slugify(domain, fallback="")
+    ):
+        errors.append("contract_domain_invalid")
     errors += validate_tri_rules(data.get("triage"))
     return errors
 
@@ -263,6 +277,7 @@ def manifest_from_mapping(data: dict[str, Any]) -> SourceManifest:
         triage=list(data.get("triage") or []),
         contract_naming=normalized_naming(data.get("contract_naming")),
         owner=str(data.get("owner") or "").strip(),
+        contract_domain=str(data.get("contract_domain") or ""),
     )
 
 

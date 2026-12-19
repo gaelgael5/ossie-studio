@@ -3150,6 +3150,7 @@ export const fr = {
       salesforce_org_not_salesforce: 'Org Salesforce « {{org}} » : cette source n’est pas une org Salesforce.',
       salesforce_org_invalid: 'Org Salesforce : le slug d’une source est attendu.',
       owner_invalid: 'Propriétaire de la source : la référence « type/CLÉ » d’un objet de la cartographie est attendue.',
+      contract_domain_invalid: 'Domaine des contrats : le slug d’un domaine de l’espace Contrats est attendu.',
       value_int: 'La valeur doit être un entier.',
       database_required: 'La base est obligatoire.',
       schemas_invalid: 'Les schémas doivent être une liste de chaînes.',
@@ -8754,6 +8755,10 @@ export const fr = {
     namingPresetMissingShort: 'préréglage de nommage absent',
     sourceOwnerProblemShort_unknown: 'propriétaire introuvable',
     sourceOwnerProblemShort_type_not_allowed: 'propriétaire d’un type non associable',
+    sourceContractDomain: 'Domaine des contrats',
+    sourceContractDomainNone: 'Aucun : choisi à chaque exposition',
+    sourceContractDomainHint:
+      'Facultatif. Exposer un contrat de cette source présélectionne ce domaine pour un nouveau contrat ; un contrat existant reste dans le sien.',
     sourceOwnerHint:
       'Facultatif. Exposer un contrat de cette source le propose comme propriétaire du contrat (un nouveau contrat, ou un contrat existant qui n’en a pas).',
     sourceOwnerContractsTitle: 'Contrats exposés depuis cette source',

@@ -695,6 +695,8 @@ export interface SourceItem {
   /** Le propriétaire en place a disparu (`unknown`) ou n'est plus d'un type associable
    * (`type_not_allowed`) : signalé, jamais retiré. Absent sans lecture de la cartographie. */
   owner_problem?: 'unknown' | 'type_not_allowed' | null
+  /** Domaine des contrats exposés depuis la source (slug), présélectionné à l'exposition ; null : aucun. */
+  contract_domain?: string | null
 }
 
 /** Règle de nommage des contrats d'une source : gabarit à variables et mots retirés. */
@@ -824,6 +826,8 @@ export interface SourceInput {
   contract_naming?: ContractNamingSection
   /** Propriétaire (`type/CLÉ`) ; absent à la modification : gardé ; vide : retiré. */
   owner?: string
+  /** Domaine des contrats exposés (slug) ; absent à la modification : gardé ; vide : retiré. */
+  contract_domain?: string
 }
 
 export interface CollectJobStatus {
@@ -5984,6 +5988,8 @@ export interface ExposureNaming {
   /** Propriétaire de la source s'il désigne encore un objet associable (ticket 83d5fc46) ;
    * vide sinon. Prérempli pour un nouveau contrat, posé sur un contrat existant sans propriétaire. */
   source_owner?: string
+  /** Domaine des contrats de la source (slug), présélectionné pour un nouveau contrat ; vide : aucun. */
+  source_domain?: string
 }
 
 /** Un contrat exposé depuis une source dont le propriétaire change (ticket a7e882d1). */
