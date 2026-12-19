@@ -27,7 +27,7 @@ from typing import Any
 import structlog
 from tree_sitter import Node
 
-from ossie_studio.parsers import linear_re
+from ossie_studio import linear_re
 from ossie_studio.parsers.application import dump_functions
 from ossie_studio.parsers.base import (
     CIBLE_RAW,
@@ -350,10 +350,10 @@ _XML_REF = re.compile(
 )
 # RE2, en temps linéaire : ces motifs reviennent en arrière sur un commentaire
 # piégé (faille H6, ticket e4b892f0, voir `linear_re`).
-_XML_LINK = linear_re.compile(r"<see\s+href\s*=\s*\"[^\"]*\"\s*>(.*?)</see>", re.DOTALL)
+_XML_LINK = linear_re.compile(r"<see\s+href\s*=\s*\"[^\"]*\"\s*>(.*?)</see>", dot_all=True)
 _XML_TAG = linear_re.compile(r"</?[A-Za-z][^>]*>")
-_SUMMARY = linear_re.compile(r"<summary>(.*?)</summary>", re.DOTALL)
-_PARAM = linear_re.compile(r'<param\s+name\s*=\s*"([^"]+)"\s*>(.*?)</param>', re.DOTALL)
+_SUMMARY = linear_re.compile(r"<summary>(.*?)</summary>", dot_all=True)
+_PARAM = linear_re.compile(r'<param\s+name\s*=\s*"([^"]+)"\s*>(.*?)</param>', dot_all=True)
 _XML_ENTITIES = {"&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'", "&amp;": "&"}
 
 

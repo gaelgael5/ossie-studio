@@ -39,7 +39,8 @@ import urban_class
 import urban_sequence
 import yaml
 
-from ossie_studio.parsers import linear_re, yaml_shape
+from ossie_studio import linear_re
+from ossie_studio.parsers import yaml_shape
 from ossie_studio.parsers.diagrams import (
     CAUSE_SYNTAX,
     CAUSE_UNCLOSED,
@@ -106,8 +107,8 @@ _HEADERS = {
 }
 # RE2, en temps linéaire : ce motif revient en arrière sur une ligne piégée (faille H6,
 # ticket e4b892f0, voir `linear_re`).
-_TITLE = linear_re.compile(r"^\s*title\s*:?\s+(?P<title>\S.*?)\s*$", re.IGNORECASE)
-_HEADER_TITLE = linear_re.compile(r"\btitle\s+(?P<title>\S.*?)\s*$", re.IGNORECASE)
+_TITLE = linear_re.compile(r"^\s*title\s*:?\s+(?P<title>\S.*?)\s*$", ignore_case=True)
+_HEADER_TITLE = linear_re.compile(r"\btitle\s+(?P<title>\S.*?)\s*$", ignore_case=True)
 
 # Flowchart : un nœud et son libellé (`A[Libellé]`, `B(…)`, `C{…}`, `D((…))`…), les
 # liens entre identifiants.

@@ -28,7 +28,7 @@ import re
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field, replace
 
-from ossie_studio.parsers import linear_re
+from ossie_studio import linear_re
 from ossie_studio.parsers.base import (
     STATUT_ERREUR,
     STATUT_TRAITE,
@@ -64,9 +64,9 @@ _END = re.compile(r"^\s*@end([a-z0-9]+)\b", re.IGNORECASE)
 # RE2, en temps linéaire : ce motif revient en arrière sur une ligne piégée (faille H6,
 # ticket e4b892f0, voir `linear_re`).
 _INCLUDE = linear_re.compile(
-    r"^\s*!(?:include(?:_many|_once|url|sub)?|import)\s+(?P<target>.+?)\s*$", re.IGNORECASE
+    r"^\s*!(?:include(?:_many|_once|url|sub)?|import)\s+(?P<target>.+?)\s*$", ignore_case=True
 )
-_TITLE = linear_re.compile(r"^\s*title\s*:?\s+(?P<title>\S.*?)\s*$", re.IGNORECASE)
+_TITLE = linear_re.compile(r"^\s*title\s*:?\s+(?P<title>\S.*?)\s*$", ignore_case=True)
 _TITLE_OPEN = re.compile(r"^\s*title\s*$", re.IGNORECASE)
 _TITLE_CLOSE = re.compile(r"^\s*end\s*title\s*$", re.IGNORECASE)
 
@@ -91,7 +91,7 @@ _START_KINDS = {
 
 _SEQUENCE_KEYWORDS = "participant|actor|boundary|control|entity|database|collections|queue"
 _DECLARATION = linear_re.compile(
-    rf"^\s*(?P<kw>{_SEQUENCE_KEYWORDS})\s+(?P<rest>.+?)\s*$", re.IGNORECASE
+    rf"^\s*(?P<kw>{_SEQUENCE_KEYWORDS})\s+(?P<rest>.+?)\s*$", ignore_case=True
 )
 _NAME = r'"[^"]+"|\[[^\]]+\]|[^\s"\[{<#]+'
 _AS = re.compile(rf"^(?P<left>{_NAME})(?:\s+as\s+(?P<right>{_NAME}))?", re.IGNORECASE)
@@ -292,7 +292,9 @@ def _declared(kind: str, lines: list[str]) -> list[str]:
     keywords = _DECLARED.get(kind)
     names: list[str] = []
     if keywords:
-        pattern = linear_re.compile(rf"^(?:{keywords})\s+(?P<rest>.+?)\s*\{{?\s*$", re.IGNORECASE)
+        pattern = linear_re.compile(
+            rf"^(?:{keywords})\s+(?P<rest>.+?)\s*\{{?\s*$", ignore_case=True
+        )
         for line in lines:
             found = pattern.match(line)
             if found is not None:
@@ -394,7 +396,7 @@ MAX_INCLUDE_DEPTH = 20
 # ticket e4b892f0, voir `linear_re`).
 _LOCAL_INCLUDE = linear_re.compile(
     r"^\s*!(?:include|include_many|include_once|includesub)\s+(?P<target>.+?)\s*$",
-    re.IGNORECASE,
+    ignore_case=True,
 )
 _URL = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 _DRIVE = re.compile(r"^[a-z]:[\\/]", re.IGNORECASE)

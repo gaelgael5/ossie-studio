@@ -20,7 +20,7 @@ from typing import Any
 
 import yaml
 
-from ossie_studio.parsers import linear_re
+from ossie_studio import linear_re
 from ossie_studio.parsers.base import (
     CIBLE_RAW,
     STATUT_ERREUR,
@@ -50,9 +50,9 @@ PARAM_MAX_KB = "taille_max_ko"
 # Titres et blocs de code : motifs qui reviennent en arrière sur un fichier piégé (espaces
 # au milieu d'un long titre, « ``` » répété sans fermeture). RE2, en temps linéaire
 # (faille H6, ticket e4b892f0).
-_H1 = linear_re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
-_HEADING = linear_re.compile(r"^#{2,6}\s+(.+?)\s*$", re.MULTILINE)
-_FENCE = linear_re.compile(r"```.*?\n(.*?)```", re.DOTALL)
+_H1 = linear_re.compile(r"^#\s+(.+?)\s*$", multi_line=True)
+_HEADING = linear_re.compile(r"^#{2,6}\s+(.+?)\s*$", multi_line=True)
+_FENCE = linear_re.compile(r"```.*?\n(.*?)```", dot_all=True)
 _INLINE_CODE = re.compile(r"`([^`\n]+)`")
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{2,}")
 _PASCAL = re.compile(r"\b([A-Z][a-zA-Z0-9]*[a-z][a-zA-Z0-9]*)\b")

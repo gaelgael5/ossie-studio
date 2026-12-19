@@ -30,7 +30,7 @@ import tomllib
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from ossie_studio.parsers import linear_re
+from ossie_studio import linear_re
 from ossie_studio.parsers.base import OutputAction
 from ossie_studio.sources.csharp_modules import ModuleStep
 from ossie_studio.sources.project_modules import (
@@ -62,7 +62,7 @@ _REQUIREMENT = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 _PYTHON = re.compile(r"(\d+\.\d+)")
 # RE2, en temps linéaire : ce motif revient en arrière sur `install_requires=[` répété
 # sans fermeture (faille H6, ticket e4b892f0, voir `linear_re`).
-_INSTALL_REQUIRES = linear_re.compile(r"install_requires\s*=\s*\[(.*?)\]", re.DOTALL)
+_INSTALL_REQUIRES = linear_re.compile(r"install_requires\s*=\s*\[(.*?)\]", dot_all=True)
 
 
 def canonical(name: str) -> str:
