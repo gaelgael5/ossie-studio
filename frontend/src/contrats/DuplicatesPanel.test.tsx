@@ -19,7 +19,14 @@ const FOUND: ContratDuplicates = {
         { a: 'CTR-CATALOGUE', b: 'CTR-LIVRES', reasons: ['methods'], methods_share: 0.75 },
       ],
     },
-    { contracts: [item('CTR-AUTEURS', 'Auteurs'), item('CTR-AUTEURS-V2', 'Auteurs v2')], pairs: [{ a: 'CTR-AUTEURS', b: 'CTR-AUTEURS-V2', reasons: ['name'] }] },
+    {
+      contracts: [
+        { ...item('CTR-AUTEURS', 'Auteurs'), owner: 'application/APP-BOUTIQUE' },
+        { ...item('CTR-AUTEURS-V2', 'Auteurs v2'), owner: 'application/APP-STOCK' },
+      ],
+      owners_differ: true,
+      pairs: [{ a: 'CTR-AUTEURS', b: 'CTR-AUTEURS-V2', reasons: ['name'] }],
+    },
   ],
 }
 
@@ -59,6 +66,15 @@ describe('doublons présumés des contrats', () => {
     expect(onCompare).toHaveBeenCalledWith(['CTR-LIVRES', 'CTR-LIVRES-GW'])
     await user.click(within(row).getByRole('checkbox', { name: /Livres passerelle/ }))
     expect(within(row).getByRole('button', { name: 'Associer (1)' })).toBeDisabled()
+  })
+
+  it('les propriétaires de chaque contrat, et une alerte quand ils diffèrent', async () => {
+    setup()
+    const rows = await screen.findAllByRole('group', { name: /^Association proposée/ })
+    expect(within(rows[0]).getAllByText('Sans propriétaire')).toHaveLength(3)
+    expect(within(rows[0]).queryByText(/Propriétaires différents/)).toBeNull()
+    expect(within(rows[1]).getByText('Propriétaire : application/APP-BOUTIQUE')).toBeInTheDocument()
+    expect(within(rows[1]).getByText(/Propriétaires différents/)).toBeInTheDocument()
   })
 
   it('aucun doublon : le dit', async () => {

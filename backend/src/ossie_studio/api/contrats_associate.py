@@ -326,6 +326,8 @@ async def find_duplicates_route(
             "groups": [
                 {
                     "contracts": [_shown_contract(shown[k]) for k in g.keys],
+                    # Des propriétaires différents dans une même ligne : permis, mais voyant.
+                    "owners_differ": len({shown[k].contract.owner for k in g.keys}) > 1,
                     "pairs": [p.payload() for p in g.pairs],
                 }
                 for g in groups

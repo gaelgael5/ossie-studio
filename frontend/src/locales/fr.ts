@@ -1874,6 +1874,8 @@ export const fr = {
     contratDuplicatesSearching: 'Recherche des doublons…',
     contratDuplicatesNone: 'Aucun doublon présumé : aucun contrat ne ressemble assez à un autre de même format.',
     contratDuplicatesNoVersion: 'aucune version',
+    contratDuplicatesNoOwner: 'Sans propriétaire',
+    contratDuplicatesOwnersDiffer: 'Propriétaires différents : vérifiez que c’est bien le même contrat. Celui du contrat gardé restera.',
     contratDuplicatesRow: 'Association proposée : {{names}}',
     contratDuplicatesPair: '{{a}} et {{b}} : {{reasons}}',
     contratDuplicatesReason: {

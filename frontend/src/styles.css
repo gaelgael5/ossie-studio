@@ -11684,3 +11684,13 @@ html.work-stretched body {
   flex-direction: column;
   gap: 2px;
 }
+
+/* Le propriétaire d'un contrat d'une ligne de doublons ; en couleur d'alerte quand la ligne
+   en mêle plusieurs (Gael, 19/12/2026 : « il faut vraiment que ce soit voyant »). */
+.contrats-duplicate-owner {
+  color: var(--muted);
+}
+.contrats-duplicate-owner.differ {
+  color: var(--warn);
+  font-weight: 600;
+}

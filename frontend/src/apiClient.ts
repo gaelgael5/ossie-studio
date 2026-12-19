@@ -10565,7 +10565,7 @@ export interface ContratDuplicateItem {
   format: ContratFormat
   domain: string
   domain_label: string
-  /** Le propriétaire (`type/CLÉ`) ; vide : aucun. Une ligne ne mêle jamais deux propriétaires. */
+  /** Le propriétaire (`type/CLÉ`) ; vide : aucun. */
   owner?: string
   latest_version: string | null
 }
@@ -10573,6 +10573,8 @@ export interface ContratDuplicateItem {
 /** Une ligne : des contrats qui se ressemblent deux à deux, et pourquoi. */
 export interface ContratDuplicateGroup {
   contracts: ContratDuplicateItem[]
+  /** Des propriétaires différents dans la ligne : permis, mais montré. */
+  owners_differ?: boolean
   pairs: { a: string; b: string; reasons: ('same_content' | 'methods' | 'name')[]; methods_share?: number }[]
 }
 

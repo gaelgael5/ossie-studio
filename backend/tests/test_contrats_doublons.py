@@ -62,11 +62,12 @@ async def test_route_rend_les_lignes(app: FastAPI, space: ApiSpace) -> None:  # 
     assert [c["key"] for c in group["contracts"]] == ["CTR-LIVRES", "CTR-LIVRES-GW"]
     assert group["contracts"][0]["latest_version"] == "v1"
     assert group["pairs"][0]["reasons"][0] == SAME_CONTENT
+    assert group["owners_differ"] is False
 
 
-def test_jamais_entre_deux_domaines_ni_deux_proprietaires() -> None:
-    """Gael, 19/12/2026 : le même contenu dans deux domaines, ou chez deux propriétaires,
-    n'est pas un doublon à associer."""
+def test_jamais_entre_deux_domaines_mais_entre_deux_proprietaires() -> None:
+    """Gael, 19/12/2026 : le même contenu dans deux domaines n'est pas un doublon à associer ;
+    chez deux propriétaires, si (une application séparée en deux modules)."""
     same = M({"GET /livres", "GET /auteurs"})
 
     def contract(key: str, domain: str, owner: str = "") -> Candidate:
@@ -82,4 +83,4 @@ def test_jamais_entre_deux_domaines_ni_deux_proprietaires() -> None:
             contract("CTR-F", "ventes"),
         ]
     )
-    assert sorted(g.keys for g in found) == [["CTR-A", "CTR-B"], ["CTR-E", "CTR-F"]]
+    assert [g.keys for g in found] == [["CTR-A", "CTR-B", "CTR-C", "CTR-E", "CTR-F"]]
