@@ -688,12 +688,16 @@ def cites(sequence: Sequence, space: Cartographie, wanted: str) -> bool:
     )
 
 
-def sequences_citing_described(root: Path, ref: str) -> list[tuple[str, str, str]]:
+def sequences_citing_described(
+    root: Path, ref: str, space: Cartographie | None = None
+) -> list[tuple[str, str, str]]:
     """Les séquences (clé, nom, description) qui citent un objet (`type/CLÉ`) : parmi les
     objets liés au diagramme (`diagram.references`) ou par le lien (`reference`, ou
     l'ancienne clé) d'un participant ou d'un message ; distinctes de celles qui le
-    détaillent. Une séquence illisible est ignorée."""
-    space = read_cartographie(root)
+    détaillent. Une séquence illisible est ignorée.
+    `space` : la cartographie déjà lue par l'appelant (la fiche d'un objet la lit une fois
+    pour toutes ses recherches) ; relue ici sinon."""
+    space = space if space is not None else read_cartographie(root)
     wanted = space.resolve(ref) or ref
     out = []
     for key in list_sequences(root):
@@ -712,11 +716,15 @@ def sequences_citing(root: Path, ref: str) -> list[tuple[str, str]]:
     return [(key, name) for key, name, _description in sequences_citing_described(root, ref)]
 
 
-def sequences_detailing_described(root: Path, ref: str) -> list[tuple[str, str]]:
+def sequences_detailing_described(
+    root: Path, ref: str, space: Cartographie | None = None
+) -> list[tuple[str, str]]:
     """Les séquences (clé, description) qui détaillent un objet (`type/CLÉ`). La
     description vient de la lecture qui trouve le rattachement : aucune lecture de plus
-    pour la fiche (ticket 000d3a27)."""
-    space = read_cartographie(root)
+    pour la fiche (ticket 000d3a27).
+    `space` : la cartographie déjà lue par l'appelant (la fiche d'un objet la lit une fois
+    pour toutes ses recherches) ; relue ici sinon."""
+    space = space if space is not None else read_cartographie(root)
     wanted = space.resolve(ref) or ref
     out = []
     for key in list_sequences(root):
