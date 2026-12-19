@@ -608,17 +608,17 @@ function Preview({
         </p>
       ))}
       <div className="gs-pv-actions">
-        <button type="button" className="btn btn-primary" disabled={!url || blocked} onClick={() => onOpen(false)}>
+        <button type="button" className="btn btn-sm btn-primary" disabled={!url || blocked} onClick={() => onOpen(false)}>
           {t('gsOpen')}
           <kbd className="gs-kbd gs-kbd-on-primary">{'↵'}</kbd>
         </button>
         {/* Le geste Ctrl/⌘ ↵ du pied de la fenêtre, en bouton (Gael, 18/12/2026). */}
-        <button type="button" className="btn" disabled={!url || blocked} onClick={() => onOpen(true)}>
+        <button type="button" className="btn btn-sm" disabled={!url || blocked} onClick={() => onOpen(true)}>
           {t('gsOpenNewTab')}
           <kbd className="gs-kbd">{newTabKeys}</kbd>
         </button>
         {url ? (
-          <button type="button" className="btn" onClick={() => onCopy(url)}>
+          <button type="button" className="btn btn-sm gs-pv-copy" onClick={() => onCopy(url)}>
             {copied ? t('gsCopied') : t('gsCopyLink')}
           </button>
         ) : null}
