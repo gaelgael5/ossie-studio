@@ -5164,6 +5164,16 @@ export const fr = {
     cartoDomainChipChange: 'Changer de domaine',
     cartoNewSequenceTitle: 'Nouvelle séquence',
     cartoImportSequenceTitle: 'Importer un fichier Mermaid ou PlantUML',
+    // « Exposer dans la carto » depuis l'écran d'un diagramme de séquence collecté.
+    cartoExposeButton: 'Exposer dans la carto',
+    cartoExposeSequenceTitle: 'Exposer dans la carto',
+    cartoExposeAndOpen: 'Exposer et ouvrir',
+    cartoExposeDomainTitle: 'Choisir un domaine de la cartographie',
+    cartoExposeDomainHint: 'La séquence sera rangée dans le domaine choisi. Vous poserez ensuite son nom, sa clé et l’objet qu’elle détaille.',
+    cartoExposeDomainSearch: 'Rechercher un domaine',
+    cartoExposeDomainNoMatch: 'Aucun domaine ne correspond.',
+    cartoExposeNoDomain: 'La cartographie n’a encore aucun domaine.',
+    cartoExposeOpenSequences: 'Créer un domaine dans l’écran Séquences',
     // Import d'une séquence depuis raw (ticket 4ddec033).
     cartoImportSequenceTitleRaw: 'Importer un diagramme Mermaid ou PlantUML',
     cartoImportFrom: 'Importer depuis',
