@@ -5044,6 +5044,9 @@ export interface GlobalSearchResult {
   url: string | null
   match: 'name' | 'identity' | 'content'
   viewable?: boolean
+  /** Le propriétaire d'un contrat ou d'une source : sa référence « type/CLÉ » ; son nom et le
+   * titre de son type pour qui lit la cartographie. */
+  owner?: { ref: string; name?: string; type_title?: string }
 }
 
 export interface GlobalSearchSection {
@@ -8129,6 +8132,12 @@ export const api = {
     ),
   getCartoObjectColumns: (spaceId: string, branchId: string) =>
     apiFetch<CartoObjectColumns>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets-colonnes`),
+  // Les objets trouvés dans leur texte intégral (documentation, propriétés « indexées »,
+  // Gael 18/12/2026) : leurs références, que la liste ajoute à ce qu'elle trouve par nom.
+  searchCartoObjectContent: (spaceId: string, branchId: string, q: string) =>
+    apiFetch<{ refs: string[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/contenu?q=${encodeURIComponent(q)}`,
+    ),
   listCartoObjects: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; objects: CartoObjectSummary[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets`,
@@ -8693,6 +8702,9 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/associer`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
+  // Les doublons présumés, en lignes d'association (Gael, 18/12/2026).
+  contratDuplicates: (spaceId: string, branchId: string) =>
+    apiFetch<ContratDuplicates>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/associer/doublons`),
   contratAssociationDifference: (spaceId: string, branchId: string, step: ContratAssociateStep) => {
     const query = new URLSearchParams({
       genre: step.kind,
@@ -10544,4 +10556,24 @@ export const companionKeysApi = {
       `${COMPANION_KEYS_MINE}/${encodeURIComponent(connectionId)}/models`,
       { method: 'POST', body: JSON.stringify(key ? { key } : {}) },
     ),
+}
+
+/** Un contrat d'une ligne de doublons présumés. */
+export interface ContratDuplicateItem {
+  key: string
+  name: string
+  format: ContratFormat
+  domain: string
+  domain_label: string
+  latest_version: string | null
+}
+
+/** Une ligne : des contrats qui se ressemblent deux à deux, et pourquoi. */
+export interface ContratDuplicateGroup {
+  contracts: ContratDuplicateItem[]
+  pairs: { a: string; b: string; reasons: ('same_content' | 'methods' | 'name')[]; methods_share?: number }[]
+}
+
+export interface ContratDuplicates {
+  groups: ContratDuplicateGroup[]
 }

@@ -83,11 +83,24 @@ const MANAGED: Record<string, string[]> = {
 }
 const COMMON = ['type', 'title', 'description']
 
+/** « Indexée » (Gael, 18/12/2026) : la propriété est cherchée en texte intégral par la
+ *  recherche globale et la liste des objets (`summary.is_indexed` côté serveur). Sans le
+ *  mot-clé, une propriété sur plusieurs lignes l'est, les autres non ; il ne s'écrit que
+ *  pour s'écarter de cette règle. Un booléen ou un objet n'a pas de texte à chercher. */
+export const INDEXED = 'x-indexed'
+export const INDEXABLE_TYPES = ['string', 'integer', 'number', 'array']
+
+/** La propriété (son schéma) est-elle cherchée en texte intégral ? */
+export function indexedOf(schema: Schema): boolean {
+  const flag = schema[INDEXED]
+  return typeof flag === 'boolean' ? flag : schema['x-multiline'] === true
+}
+
 /** Les réglages que l'Inspecteur montre, dans l'ordre (ticket cfb09a1b) : ceux que
  *  l'éditeur de gauche ne gère pas, et l'aide (`description`, ticket 77e13556), qu'il
  *  écrit à la même clé que l'éditeur visuel et le YAML. La catégorie, montrée en tête,
  *  a son propre champ. Nom, type, caractère requis et contraintes se règlent à gauche. */
-export const INSPECTOR_KEYS = ['title', 'description', 'default', 'x-multiline', 'display', 'control']
+export const INSPECTOR_KEYS = ['title', 'description', 'default', 'x-multiline', INDEXED, 'display', 'control']
 
 /** Le préfixe d'un réglage non géré (lecture seule) : `extra:<mot-clé>`. */
 export const EXTRA = 'extra:'
@@ -124,9 +137,10 @@ export function settingsOf(name: string, schema: Schema, required: boolean, cate
     out.properties = props && typeof props === 'object' ? Object.keys(props).length : 0
   }
   if (category) out.category = category
+  if (INDEXABLE_TYPES.includes(type)) out[INDEXED] = indexedOf(schema)
   out.control = controlOf(schema)
   for (const [key, value] of Object.entries(schema)) {
-    if (COMMON.includes(key) || managed.includes(key) || key.includes('.')) continue
+    if (COMMON.includes(key) || managed.includes(key) || key === INDEXED || key.includes('.')) continue
     out[`${EXTRA}${key}`] = value
   }
   return out
@@ -157,6 +171,11 @@ export function propertySchemaOf(current: Schema, next: Settings): Schema {
     else out[key] = next[key]
   }
   if (out['x-multiline'] === false) delete out['x-multiline']
+  // « Indexée » : écrit seulement quand la personne l'a changée, et retiré quand il dit
+  // la même chose que la règle (une propriété multiligne l'est d'office). Laissée telle
+  // quelle, la case suit donc « Plusieurs lignes ».
+  if (typeof next[INDEXED] === 'boolean' && next[INDEXED] !== indexedOf(current)) out[INDEXED] = next[INDEXED]
+  if (!INDEXABLE_TYPES.includes(type) || out[INDEXED] === (out['x-multiline'] === true)) delete out[INDEXED]
   // « Affichage » (ticket 95fec2d9) : l'icône pose `format: svg-path`, le texte le retire.
   if (type === 'string' && next.display === 'svg-path') out.format = 'svg-path'
   else if (type === 'string' && next.display === 'text' && out.format === 'svg-path') delete out.format

@@ -20,7 +20,7 @@ publiée). D'autres contenus s'ajouteront plus tard.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import quote
@@ -279,6 +279,20 @@ class Catalog:
     parents: dict[tuple[str, str], str]
     carto: Snapshot
     internal_referentiels: frozenset[str]
+    # Le nom de chaque objet de la cartographie par sa référence « type/CLÉ » : le
+    # propriétaire d'un contrat ou d'une source est nommé sur son résultat.
+    objects: Mapping[str, str] = field(default_factory=dict)
+
+    def owner(self, ref: str) -> dict[str, str]:
+        """Le propriétaire « type/CLÉ » d'un résultat : sa référence, et, si l'objet est
+        connu, son nom et le titre de son type (comme la fiche : « Application — Caisse »)."""
+        out = {"ref": ref}
+        name = self.objects.get(ref)
+        if name is not None:
+            type_slug = ref.split("/", 1)[0]
+            out["name"] = name
+            out["type_title"] = self.parents.get(("carto_type", type_slug), type_slug)
+        return out
 
     def context(self, document_type: str, identity: Mapping[str, Any]) -> str:
         """Le nom de ce qui contient le document (son identité s'il n'est pas trouvé)."""
@@ -333,7 +347,10 @@ async def build_catalog(conn: asyncpg.Connection, key: ViewKey) -> Catalog:
         for item in items.get(name, [])
     }
     hidden = frozenset(internal.internal_names_indexed(referentiels.files))
-    catalog = Catalog({}, items, parents, carto, hidden)
+    objects = {
+        identity_text(item.identity): shown_name(item) for item in items.get("carto_objet", [])
+    }
+    catalog = Catalog({}, items, parents, carto, hidden, objects)
     for section, doc_type in section_types():
         catalog.entries[doc_type.name] = [
             catalog.entry(section, doc_type.name, item) for item in items.get(doc_type.name, [])

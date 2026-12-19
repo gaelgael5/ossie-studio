@@ -1,0 +1,218 @@
+"""Chercher les doublons présumés parmi les contrats, pour les associer (Gael, 18/12/2026 :
+« ajoute un bouton qui permet de rechercher des doublons de contrat qu'on aurait envie
+d'associer […] tu les ranges par association par lignes »). Suite de l'epic 041b09e0
+« Associer des contrats : le même contrat vu sous plusieurs vues, réuni en un seul ».
+
+Seuls des contrats **de même format** s'associent : ils seuls se comparent. Comme la
+comparaison (`compare.py`), on lit la **dernière version** de chacun. Trois indices, du plus
+sûr au plus lâche :
+
+- `same_content` : la dernière version a exactement le même contenu ;
+- `methods` : les méthodes (verbe et chemin, opération…) sont en bonne partie les mêmes —
+  au moins `METHODS_THRESHOLD` des méthodes des deux réunies (Jaccard) ;
+- `name` : le nom dit la même chose, une fois retirés les mots qui ne distinguent rien
+  (« contrat », « api », le format, un numéro de version : « OPENAPI CATALOGUE » et
+  « CTR CATALOGUE v2 » se ressemblent) — au moins `NAME_THRESHOLD` des mots en commun.
+
+Deux contrats qui se ressemblent par un indice forment une paire ; les paires qui se
+touchent forment une ligne (une association proposée). C'est une présomption : la personne
+décoche ce qui n'en est pas, puis la comparaison montre le détail avant d'associer.
+
+Pour ne pas comparer chaque contrat à tous les autres, seuls se comparent ceux qui ont déjà
+un mot du nom, une méthode ou un contenu en commun ; une méthode que portent beaucoup de
+contrats (`GET /health`) ne rapproche personne.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from ossie_studio.definitions.format import fold
+
+SAME_CONTENT = "same_content"
+METHODS = "methods"
+NAME = "name"
+
+METHODS_THRESHOLD = 0.6
+NAME_THRESHOLD = 0.75
+# Une méthode ou un mot du nom porté par plus de contrats ne sert pas à les rapprocher.
+COMMON_LIMIT = 40
+# Au plus autant de lignes : au-delà, la personne affine d'abord.
+MAX_GROUPS = 200
+
+# Les mots d'un nom qui ne distinguent pas un contrat d'un autre.
+_NOISE = frozenset(
+    {
+        "ctr",
+        "contrat",
+        "contrats",
+        "contract",
+        "contracts",
+        "api",
+        "apis",
+        "openapi",
+        "swagger",
+        "wsdl",
+        "soap",
+        "graphql",
+        "asyncapi",
+        "avro",
+        "proto",
+        "grpc",
+        "spec",
+        "full",
+        "version",
+    }
+)
+_VERSION = re.compile(r"^v?\d+(?:[._]\d+)*$")
+
+
+def name_words(name: str) -> frozenset[str]:
+    """Les mots qui distinguent un nom : sans casse ni accents, sans les mots sans portée
+    (`_NOISE`) ni les numéros de version."""
+    words = re.split(r"[^0-9a-z]+", fold(name))
+    return frozenset(w for w in words if w and w not in _NOISE and not _VERSION.match(w))
+
+
+def content_digest(data: bytes | None) -> str | None:
+    return hashlib.sha256(data).hexdigest() if data else None
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """Un contrat tel que la recherche le lit : sa clé, son nom, son format, les clés de
+    ses méthodes (None : non lues, format non comparable ou version illisible), l'empreinte
+    de sa dernière version (None : aucune)."""
+
+    key: str
+    name: str
+    format: str
+    methods: frozenset[str] | None = None
+    digest: str | None = None
+
+    @property
+    def words(self) -> frozenset[str]:
+        return name_words(self.name)
+
+
+@dataclass
+class Pair:
+    a: str
+    b: str
+    reasons: list[str] = field(default_factory=list)
+    methods_share: float | None = None
+    name_share: float | None = None
+
+    @property
+    def strength(self) -> float:
+        """Pour ranger : un même contenu d'abord, puis la part des méthodes, puis le nom."""
+        if SAME_CONTENT in self.reasons:
+            return 3.0
+        if METHODS in self.reasons:
+            return 1.0 + (self.methods_share or 0.0)
+        return self.name_share or 0.0
+
+    def payload(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"a": self.a, "b": self.b, "reasons": self.reasons}
+        if self.methods_share is not None:
+            out["methods_share"] = round(self.methods_share, 2)
+        return out
+
+
+def _jaccard(a: frozenset[str], b: frozenset[str]) -> float:
+    union = len(a | b)
+    return len(a & b) / union if union else 0.0
+
+
+def _neighbours(items: Sequence[Candidate]) -> set[tuple[int, int]]:
+    """Les couples qui partagent déjà un mot du nom, une méthode ou un contenu."""
+    index: dict[tuple[str, str], list[int]] = defaultdict(list)
+    for i, c in enumerate(items):
+        for w in c.words:
+            index[("w", w)].append(i)
+        for m in c.methods or ():
+            index[("m", m)].append(i)
+        if c.digest:
+            index[("d", c.digest)].append(i)
+    out: set[tuple[int, int]] = set()
+    for (kind, _), holders in index.items():
+        if kind != "d" and len(holders) > COMMON_LIMIT:
+            continue
+        for x, i in enumerate(holders):
+            for j in holders[x + 1 :]:
+                out.add((i, j))
+    return out
+
+
+def _pair(a: Candidate, b: Candidate) -> Pair | None:
+    pair = Pair(a.key, b.key)
+    if a.digest and a.digest == b.digest:
+        pair.reasons.append(SAME_CONTENT)
+    if a.methods and b.methods:
+        share = _jaccard(a.methods, b.methods)
+        if share >= METHODS_THRESHOLD:
+            pair.reasons.append(METHODS)
+            pair.methods_share = share
+    wa, wb = a.words, b.words
+    if wa and wb:
+        share = _jaccard(wa, wb)
+        if share >= NAME_THRESHOLD:
+            pair.reasons.append(NAME)
+            pair.name_share = share
+    return pair if pair.reasons else None
+
+
+@dataclass
+class Group:
+    keys: list[str]
+    pairs: list[Pair]
+
+    @property
+    def strength(self) -> float:
+        return max(p.strength for p in self.pairs)
+
+
+def _root(parent: dict[str, str], key: str) -> str:
+    while parent[key] != key:
+        parent[key] = parent[parent[key]]
+        key = parent[key]
+    return key
+
+
+def _linked(items: Sequence[Candidate], pairs: list[Pair]) -> list[Group]:
+    """Les paires qui se touchent, réunies en lignes (une union de proche en proche)."""
+    parent = {c.key: c.key for c in items}
+    for p in pairs:
+        parent[_root(parent, p.a)] = _root(parent, p.b)
+    members: dict[str, list[str]] = defaultdict(list)
+    for c in items:
+        members[_root(parent, c.key)].append(c.key)
+    linked: dict[str, list[Pair]] = defaultdict(list)
+    for p in pairs:
+        linked[_root(parent, p.a)].append(p)
+    return [Group(sorted(members[r]), ps) for r, ps in linked.items()]
+
+
+def find_duplicates(candidates: Iterable[Candidate]) -> list[Group]:
+    """Les lignes d'association proposées : les contrats qui se ressemblent deux à deux,
+    réunis de proche en proche, format par format ; les plus sûres d'abord."""
+    by_format: dict[str, list[Candidate]] = defaultdict(list)
+    for c in candidates:
+        by_format[c.format].append(c)
+    groups: list[Group] = []
+    for items in by_format.values():
+        items.sort(key=lambda c: c.key)
+        pairs = [
+            p
+            for i, j in sorted(_neighbours(items))
+            for p in [_pair(items[i], items[j])]
+            if p is not None
+        ]
+        groups += _linked(items, pairs)
+    groups.sort(key=lambda g: (-g.strength, g.keys))
+    return groups[:MAX_GROUPS]

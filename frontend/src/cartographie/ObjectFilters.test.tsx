@@ -78,11 +78,15 @@ const TYPES: CartoTypeSummary[] = [
 ]
 const CATALOG = { archimate: '', layers: [], base: [], types: [] } as unknown as CartoCatalog
 
-function setup(properties: unknown[] = [REFERENT, TAGS]) {
+function setup(properties: unknown[] = [REFERENT, TAGS], contentRefs: string[] = []) {
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string) => {
-      const body = path.endsWith('/objets-colonnes') ? { properties, values: VALUES, icons: {} } : {}
+      const body = path.endsWith('/objets-colonnes')
+        ? { properties, values: VALUES, icons: {} }
+        : path.includes('/objets/contenu?')
+          ? { refs: contentRefs }
+          : {}
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -153,5 +157,18 @@ describe('colonnes et filtres : l’écran', () => {
     setup()
     await waitFor(() => expect(rows()).toHaveLength(5))
     expect(screen.queryByRole('columnheader', { name: /disparue/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('recherche dans le texte intégral (Gael, 18/12/2026)', () => {
+  it('un objet trouvé par le serveur dans son contenu s’ajoute à ceux trouvés par leur nom', async () => {
+    setup([REFERENT, TAGS], ['processus/PRC-B'])
+    const user = userEvent.setup()
+    await user.type(screen.getByRole('searchbox'), 'APP-A')
+    await waitFor(() => expect(screen.getByRole('link', { name: 'PRC-B' })).toBeInTheDocument())
+    expect(screen.getByRole('link', { name: 'APP-A' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'APP-B' })).not.toBeInTheDocument()
+    const calls = (fetch as unknown as { mock: { calls: string[][] } }).mock.calls.map((c) => c[0])
+    expect(calls).toContain('/api/spaces/s1/branches/b1/cartographie/objets/contenu?q=APP-A')
   })
 })

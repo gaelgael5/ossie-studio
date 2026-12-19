@@ -449,7 +449,8 @@ export function GlobalSearchDialog({
               sectionLabel={sectionLabel}
               copied={copied}
               blocked={targetOf(current).blocked}
-              onOpen={() => open(current, false)}
+              newTabKeys={newTabLabel(mac)}
+              onOpen={(newTab) => open(current, newTab)}
               onCopy={(url) => void copy(url)}
             />
           ) : null}
@@ -486,7 +487,10 @@ function RowContent({ row, query, typeLabel }: { row: Row; query: string; typeLa
   if (row.kind === 'more') return <>{t('gsMore', { count: row.count, section: row.label })}</>
   if (row.kind === 'result') {
     const r = row.result
-    const meta = [typeLabel(r.document_type), r.context].filter(Boolean).join(' · ')
+    // Le propriétaire (un contrat, une source) : par son nom seul sur la ligne, la place est
+    // courte ; le panneau de droite le donne avec le titre de son type.
+    const owner = r.owner ? t('gsOwner', { owner: r.owner.name ?? r.owner.ref }) : ''
+    const meta = [typeLabel(r.document_type), r.context, owner].filter(Boolean).join(' · ')
     return (
       <>
         <KindIcon kind={KIND_OF[r.document_type] ?? 'doc'} />
@@ -527,6 +531,7 @@ function Preview({
   sectionLabel,
   copied,
   blocked,
+  newTabKeys,
   onOpen,
   onCopy,
 }: {
@@ -535,7 +540,8 @@ function Preview({
   sectionLabel: (key: string) => string
   copied: boolean
   blocked: boolean
-  onOpen: () => void
+  newTabKeys: string
+  onOpen: (newTab: boolean) => void
   onCopy: (url: string) => void
 }) {
   const { t } = useTranslation()
@@ -547,6 +553,7 @@ function Preview({
   let name: string
   let trail: string
   let detail: string | null = null
+  let owner: string | null = null
   let url: string | null
   let notes: string[] = []
   if (row.kind === 'result') {
@@ -556,6 +563,12 @@ function Preview({
     name = r.name
     trail = [sectionLabel(r.section), r.context].filter(Boolean).join(' › ')
     detail = r.path
+    // « Application — Caisse », comme la fiche du contrat ; la référence seule pour qui ne
+    // lit pas la cartographie.
+    if (r.owner) {
+      const label = r.owner.name ? [r.owner.type_title, r.owner.name].filter(Boolean).join(' — ') : r.owner.ref
+      owner = t('gsOwner', { owner: label })
+    }
     url = r.url
     notes = [
       r.match === 'identity' ? t('gsMatchIdentity') : '',
@@ -588,15 +601,21 @@ function Preview({
       </div>
       {trail ? <div className="gs-pv-trail">{trail}</div> : null}
       {detail ? <div className="gs-pv-path">{detail}</div> : null}
+      {owner ? <div className="gs-pv-owner">{owner}</div> : null}
       {notes.map((note) => (
         <p key={note} className="gs-pv-note">
           {note}
         </p>
       ))}
       <div className="gs-pv-actions">
-        <button type="button" className="btn btn-primary" disabled={!url || blocked} onClick={onOpen}>
+        <button type="button" className="btn btn-primary" disabled={!url || blocked} onClick={() => onOpen(false)}>
           {t('gsOpen')}
           <kbd className="gs-kbd gs-kbd-on-primary">{'↵'}</kbd>
+        </button>
+        {/* Le geste Ctrl/⌘ ↵ du pied de la fenêtre, en bouton (Gael, 18/12/2026). */}
+        <button type="button" className="btn" disabled={!url || blocked} onClick={() => onOpen(true)}>
+          {t('gsOpenNewTab')}
+          <kbd className="gs-kbd">{newTabKeys}</kbd>
         </button>
         {url ? (
           <button type="button" className="btn" onClick={() => onCopy(url)}>

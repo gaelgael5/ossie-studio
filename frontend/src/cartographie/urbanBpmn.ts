@@ -74,8 +74,8 @@ export interface BpmnElement extends HTMLElement, StandardExport {
  * d'avoir posé sa boîte à outils : tant que rien ne la lui fait relire, `select` amène
  * l'objet 200 px trop à droite — hors de la zone visible quand il est au bord.
  * `canvas.resized()` est l'appel prévu par diagram-js ; à retirer quand le composant le
- * fera lui-même. */
-function refreshCanvasSize(element: BpmnElement): void {
+ * fera lui-même. Servi aussi au plein écran de travail de la page d'un processus. */
+export function refreshCanvasSize(element: BpmnElement): void {
   try {
     const canvas = element.editor?.getDiagram()?.get('canvas') as { resized?: () => void } | undefined
     canvas?.resized?.()

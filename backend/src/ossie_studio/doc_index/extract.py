@@ -93,7 +93,12 @@ from ossie_studio.cartographie.model import (
     relation_style,
     seen_as_object,
 )
-from ossie_studio.cartographie.summary import excerpt, shown_properties
+from ossie_studio.cartographie.summary import (
+    excerpt,
+    indexed_properties,
+    searchable_texts,
+    shown_properties,
+)
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
 # 18 : `x-details` d'un type gardé en liste (ticket 2e089666) ; diagrammes PlantUML et
@@ -124,7 +129,10 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # (réindexation acceptée par Gael, 16/12/2026).
 # 36 : type « associable aux sources » (`x-source-owner`), donné par la liste des types au
 # choix du propriétaire d'un contrat (ticket de0043eb).
-INDEXER_VERSION = 36
+# 37 : texte intégral des objets (documentation et valeurs des propriétés, `texts`) et
+# propriétés cherchées de chaque type (`indexed`), pour la recherche globale et la liste des
+# objets (Gael, 18/12/2026, réindexation acceptée).
+INDEXER_VERSION = 37
 
 ANY_TYPE = "*"
 
@@ -233,6 +241,7 @@ def _carto_type(m: re.Match[str], data: bytes) -> IndexedFile:
             style=relation_style(ctype, catalog().get(ctype.archimate)),
             as_object=seen_as_object(ctype, catalog().get(ctype.archimate)),
             source_owner=is_source_owner(ctype),
+            indexed=indexed_properties(ctype.properties),
         )
     document = IndexedDocument(
         "carto_type", {"slug": slug}, _text(doc.get("title")) or slug, fields
@@ -312,6 +321,8 @@ def _carto_objet(m: re.Match[str], data: bytes) -> IndexedFile:
             "properties": shown_properties(obj.properties),
             # Badges et filtre par tag de la liste (ticket 77a27410).
             "tags": list(obj.tags or ()),
+            # Texte intégral (version 37) : le type choisit à la recherche ce qui compte.
+            "texts": searchable_texts(obj.documentation, obj.properties),
         }
     document = IndexedDocument(
         "carto_objet", {"type": type_slug, "key": key}, _text(doc.get("nom")) or key, fields

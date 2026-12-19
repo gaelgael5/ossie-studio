@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { UPDATE, cartoKind, useKindRights } from '../kindRights'
-import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { CartoEnd, CartoLinkChoices, CartoObjectDetail } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -20,6 +19,7 @@ import { ElementLegendMarks } from './ModelLegend'
 import type { LegendControls } from './ModelLegend'
 import { NoteColorInspector } from './NoteColor'
 import type { NoteColorControls } from './NoteColor'
+import { OpenSplitLink } from '../components/OpenSplitLink'
 
 // L'inspecteur du diagramme d'un modèle (epic « Property grid », ticket 5468fbed) : à
 // droite du diagramme, l'objet de cartographie de l'élément ou de la relation
@@ -564,9 +564,7 @@ function ObjectSheets({
           <span className="pg-head-key">{detail.key}</span>
         </h3>
         <p className="pg-head-doc">{detail.type_title || detail.type}</p>
-        <Link to={cartoObjectPath(detail.ref)} className="link-strong small">
-          {t('pgOpenSheet')}
-        </Link>
+        <OpenSplitLink to={cartoObjectPath(detail.ref)} label={t('pgOpenSheet')} />
       </div>
       {lockNote ? (
         <p className="info-note" role="status">

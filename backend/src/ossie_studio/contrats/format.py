@@ -621,9 +621,7 @@ def dump_contract(contract: Contract) -> str:
 
 def source_exists(root: Path, source: str) -> bool:
     """La source est dans la vue : son manifeste, travail humain, reste dans le dépôt."""
-    return is_valid_source_slug(source) and is_plain_file(
-        root, root / source_manifest_path(source)
-    )
+    return is_valid_source_slug(source) and is_plain_file(root, root / source_manifest_path(source))
 
 
 def source_known(root: Path, raw: RawContracts | None, source: str) -> bool:
@@ -808,6 +806,12 @@ def converted_deposit(fmt: str, filename: str, raw: bytes) -> Received:
                 str(PurePosixPath(filename).with_suffix(".yaml")), as_yaml, original, filename
             )
     return Received(filename, content, original, filename)
+
+
+def json_text_as_yaml(text: str) -> str | None:
+    """Un texte JSON en YAML, par la même conversion que le dépôt ; None s'il ne se lit pas."""
+    converted = _json_as_yaml(text.encode("utf-8"))
+    return converted.decode("utf-8") if converted is not None else None
 
 
 def _json_as_yaml(content: bytes) -> bytes | None:

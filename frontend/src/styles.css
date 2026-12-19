@@ -4020,6 +4020,29 @@ td.cell-error {
   align-items: center;
   gap: 6px;
 }
+.carto-relation-types {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  border: 0;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.carto-relation-types legend {
+  float: left;
+  margin-right: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.carto-relation-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
 .carto-filter-label {
   font-family: var(--mono);
   font-size: 0.72rem;
@@ -11399,9 +11422,16 @@ a.theme-row-label:hover {
   overflow-wrap: anywhere;
   margin-bottom: 10px;
 }
+.gs-pv-owner {
+  font-size: 0.84rem;
+  margin-bottom: 6px;
+}
 .gs-pv-note {
   font-size: 0.84rem;
   margin: 6px 0 0;
+}
+.gs-pv-actions {
+  flex-wrap: wrap;
 }
 .gs-pv-actions {
   display: flex;
@@ -11490,7 +11520,8 @@ a.theme-row-label:hover {
   background: var(--bg);
 }
 .carto-model-page-stretched > .breadcrumb,
-.carto-model-page-stretched .carto-model-head {
+.carto-model-page-stretched .carto-model-head,
+.carto-model-page-stretched .carto-work-head {
   display: none;
 }
 .carto-model-page-stretched .page-head {
@@ -11572,4 +11603,60 @@ html.work-stretched body {
 .carto-note-current {
   gap: 6px;
   font-size: 13px;
+}
+
+/* Le bouton double « Ouvrir la fiche » (OpenSplitLink, Gael 18/12/2026) : à gauche le même
+   onglet, à droite un nouvel onglet, collés comme un seul bouton. */
+.open-split {
+  display: inline-flex;
+  align-items: stretch;
+  vertical-align: middle;
+}
+.open-split .open-split-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.open-split .open-split-tab {
+  display: inline-flex;
+  align-items: center;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  margin-left: -1px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+/* Doublons présumés des contrats (Gael, 18/12/2026) : une ligne par association proposée. */
+.contrats-duplicates-title {
+  margin: 0;
+  font-size: 1.1rem;
+}
+.contrats-duplicate-row {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+.contrats-duplicate-items,
+.contrats-duplicate-reasons {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+.contrats-duplicate-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+}
+.contrats-duplicate-name {
+  font-weight: 600;
+}
+.contrats-duplicate-reasons {
+  color: var(--muted);
+  flex-direction: column;
+  gap: 2px;
 }

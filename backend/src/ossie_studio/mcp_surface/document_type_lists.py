@@ -370,8 +370,15 @@ def carto_objects_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
         if obj.is_relation:
             summary["source"] = space.end(obj.source)
             summary["target"] = space.end(obj.target)
+        # Le texte intégral (documentation, propriétés cochées « indexée ») : la recherche
+        # globale trouve l'objet par son contenu.
         return Item(
-            {"type": obj.type, "key": obj.key}, obj.name, obj.path, summary, version=obj.blob
+            {"type": obj.type, "key": obj.key},
+            obj.name,
+            obj.path,
+            summary,
+            text=space.text_of(obj),
+            version=obj.blob,
         )
 
     graph = _Graph(space.resolve, space.users, lambda ref: space.objects[ref], space.objects.values)
@@ -1051,6 +1058,9 @@ def _sources_list(provider: _Provider, query: ListQuery) -> list[Item]:
                 "connection": manifest.connection,
                 "parameters": manifest.parameters,
             }
+            # Le propriétaire « type/CLÉ » : la recherche globale le nomme sur le résultat.
+            if manifest.owner:
+                summary["owner"] = manifest.owner
             name, text = manifest.label or entry.slug, f"{manifest.type} {manifest.connection}"
         path = f"{directory}/{MANIFEST_FILENAME}"
         out.append(

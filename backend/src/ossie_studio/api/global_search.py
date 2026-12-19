@@ -15,6 +15,7 @@ l'écran, dans le contexte de l'espace). Comme les listes de l'écran :
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
@@ -58,7 +59,13 @@ QUERY_MAX = 200
 SECTION_PATTERN = f"^({'|'.join(SECTION_KEYS)})$"
 
 
-def _result(found: Found) -> dict[str, Any]:
+# Le nom du propriétaire vient de la cartographie : sans le droit de la lire, seule la
+# référence « type/CLÉ » est rendue, celle que le contrat ou la source porte déjà (la fiche
+# du contrat fait de même).
+CARTO_READ = "cartographie:read"
+
+
+def _result(found: Found, catalog: Catalog, names_owner: bool) -> dict[str, Any]:
     entry = found.entry
     item = entry.item
     out: dict[str, Any] = {
@@ -73,6 +80,9 @@ def _result(found: Found) -> dict[str, Any]:
     }
     if item.summary.get("viewable") is False:
         out["viewable"] = False
+    owner = item.summary.get("owner")
+    if isinstance(owner, str) and owner:
+        out["owner"] = catalog.owner(owner) if names_owner else {"ref": owner}
     return out
 
 
@@ -91,7 +101,16 @@ async def _entries(
         rights = await load_kind_rights(conn, user, space_id)
         items = doc_type.list_view(catalog.carto, None, catalog.items[document_type], rights)
         section = entries[0].section
-        entries = [catalog.entry(section, document_type, item) for item in items]
+        # Un objet que la personne ne peut pas voir reste trouvé par son nom, jamais par son
+        # contenu (sa documentation n'a pas à en dire plus que la liste).
+        entries = [
+            catalog.entry(
+                section,
+                document_type,
+                replace(item, text="") if item.summary.get("viewable") is False else item,
+            )
+            for item in items
+        ]
     if INTERNAL_READ not in caps:
         entries = without_internal(entries, catalog.internal_referentiels)
     return entries
@@ -136,6 +155,11 @@ async def global_search(
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     catalog = await catalog_for(conn, view)
+    names_owner = CARTO_READ in caps
+
+    def result(found: Found) -> dict[str, Any]:
+        return _result(found, catalog, names_owner)
+
     sections = []
     best: Found | None = None
     total = 0
@@ -150,10 +174,10 @@ async def global_search(
         listed = hits[:limit] if section in (None, s.key) else []
         if listed and (best is None or listed[0].rank < best.rank):
             best = listed[0]
-        sections.append({"key": s.key, "total": len(hits), "results": [_result(f) for f in listed]})
+        sections.append({"key": s.key, "total": len(hits), "results": [result(f) for f in listed]})
     return {
         "query": q,
         "total": total,
-        "best": _result(best) if best is not None else None,
+        "best": result(best) if best is not None else None,
         "sections": sections,
     }

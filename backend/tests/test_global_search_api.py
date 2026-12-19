@@ -73,6 +73,11 @@ FILES: dict[str, str | None] = {
         "source: serveur/SRV-1\ncible: serveur/SRV-2\n"
     ),
     "cartographie/regles/standard.rules.yaml": "lang: fr\n",
+    # Un contrat de flux, dont la caisse est propriétaire.
+    "contrats/ventes.ctr-tickets.contrat.yaml": (
+        "cle: CTR-TICKETS\nnom: Tickets de caisse\nformat: openapi\n"
+        "proprietaire: application/APP-CAISSE\n"
+    ),
     "cartographie/modeles/vue-commandes.graphique.yaml": "vues: {}\n",
     "cartographie/modeles/vue-commandes.modele.yaml": (
         "id: MOD-COMMANDES\nnom: Vue des commandes\n"
@@ -353,6 +358,27 @@ async def test_objet_ferme_trouve_mais_marque(app: FastAPI, space: ApiSpace) -> 
     assert results["Stock principal"]["viewable"] is False
     assert results["Stock principal"]["context"] == "Serveur"
     assert "viewable" not in results["Lecture du stock"]
+
+
+async def test_nomme_le_proprietaire(app: FastAPI, space: ApiSpace) -> None:
+    """Un résultat qui a un propriétaire (un contrat de flux) le porte : sa référence, son
+    nom et le titre de son type. Sans le droit de lire la cartographie, la référence seule,
+    celle que le contrat porte déjà."""
+    found = await _search(space.client, space, "tickets")
+    [result] = [r for s in found["sections"] for r in s["results"]]
+    assert result["owner"] == {
+        "ref": "application/APP-CAISSE",
+        "name": "Caisse",
+        "type_title": "Application",
+    }
+    assert found["best"]["owner"]["name"] == "Caisse"
+    assert "owner" not in (await _search(space.client, space, "stock"))["best"]
+    reader = await _as(app, "lea@example.org", ["spaces:read", "contrats:read"])
+    try:
+        alone = await _search(reader, space, "tickets")
+        assert alone["best"]["owner"] == {"ref": "application/APP-CAISSE"}
+    finally:
+        await reader.aclose()
 
 
 # --- Les définitions du glossaire -----------------------------------------------------------

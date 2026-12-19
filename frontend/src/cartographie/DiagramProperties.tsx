@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconButton } from '../components/IconButton'
+import { htmlToMarkdown, looksLikeHtml, pasteMarkdown } from '../components/htmlToMarkdown'
 
 // La description d'un processus BPMN ou d'une séquence (ticket 000d3a27 ; Gael, 16/12/2026 :
 // « il faut que chaque diagramme puisse avoir sa description »). Rangée dans une fenêtre
@@ -82,8 +83,19 @@ export function DiagramPropertiesDialog({
             readOnly={readOnly}
             placeholder={readOnly ? undefined : t('cartoDiagramDescriptionPlaceholder')}
             onChange={(e) => setValue(e.target.value)}
+            // Une mise en page HTML collée devient du Markdown (Gael, 18/12/2026).
+            onPaste={(e) => pasteMarkdown(e, setValue)}
           />
         </div>
+        {/* Une description déjà collée avec ses balises (avant la conversion au collage) : la
+            convertir d'un geste, jamais en silence. */}
+        {!readOnly && looksLikeHtml(value) ? (
+          <div className="row">
+            <button type="button" className="btn btn-sm" onClick={() => setValue(htmlToMarkdown(value, { keepLines: true }))}>
+              {t('markdownConvertHtml')}
+            </button>
+          </div>
+        ) : null}
         {readOnly ? null : <span className="field-hint">{t('cartoModelPropertiesHint')}</span>}
         <div className="row modal-foot">
           {readOnly ? (

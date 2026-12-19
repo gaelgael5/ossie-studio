@@ -18,10 +18,10 @@ import asyncio
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import asyncpg
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import WorkdirDep, space_credentials
@@ -105,10 +105,12 @@ from ossie_studio.cartographie.visibility import (
     space_lookup,
     visible_items,
 )
+from ossie_studio.definitions.format import fold
 from ossie_studio.deps import ConnDep
 from ossie_studio.doc_index import search
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.errors import ApiError
+from ossie_studio.global_search.boolean_query import parse
 from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.property_conditions import conditions_payload, record_of
 from ossie_studio.spaces.branch_service import db_get_branch
@@ -531,6 +533,56 @@ async def list_objects(
     rights = await load_kind_rights(conn, user, space_id)
     shown = visible_items(items, CartoVisibility(rights, items_lookup(items)))
     return {"readonly": False, "objects": [_with_state(i, states) for i in shown]}
+
+
+# La recherche dans le contenu, bornée comme celle de la recherche globale.
+CONTENT_QUERY_MAX = 200
+
+
+@router.get("/contenu")
+async def search_object_content(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    q: Annotated[str, Query(max_length=CONTENT_QUERY_MAX)] = "",
+) -> dict[str, object]:
+    """Les objets dont le texte intégral (documentation, propriétés que leur type fait
+    chercher : `summary.is_indexed`) répond à `q`, sans casse ni accents, opérateurs de la
+    recherche globale compris (Gael, 18/12/2026). La liste des objets, qui cherche elle-même
+    dans les noms et les clés, y ajoute ceux-ci : seules les références sont rendues, pas le
+    texte, qui ferait de la liste un transfert de toute la cartographie.
+
+    Un objet que la personne ne peut pas voir n'est jamais trouvé par son contenu : son
+    nom reste dans la liste, sa documentation ne doit rien en dire."""
+    query = parse(fold(q))
+    if query is None or not query.positive_words():
+        return {"refs": []}
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        space = await indexed_load(conn, await target.indexed_view())
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    found = [o for o in space.objects.values() if query.holds(fold(space.text_of(o)))]
+    rows = [
+        {
+            "ref": o.ref,
+            "type": o.type,
+            "is_relation": o.is_relation,
+            "source": space.resolve(o.source) or o.source,
+            "target": space.resolve(o.target) or o.target,
+        }
+        for o in space.objects.values()
+    ]
+    rights = await load_kind_rights(conn, user, space_id)
+    viewable = {
+        str(r["ref"])
+        for r in visible_items(rows, CartoVisibility(rights, items_lookup(rows)))
+        if r["viewable"]
+    }
+    return {"refs": sorted(o.ref for o in found if o.ref in viewable)}
 
 
 async def _imported(
