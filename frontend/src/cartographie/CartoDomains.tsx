@@ -109,6 +109,9 @@ interface DomainGroupsProps<T> {
   /** L'ordre de l'onglet (le tri des modèles, le nom ailleurs). */
   compare: (a: T, b: T) => number
   renderCard: (item: T) => ReactNode
+  /** Montrer une liste d'éléments autrement qu'en grille de vignettes (les séquences
+   *  regroupées par objet rattaché) ; absent : la grille. */
+  renderItems?: ((items: T[]) => ReactNode) | null
   /** La vignette « + Nouveau … » de l'onglet ; null sans le droit de créer. */
   addCard: ReactNode
   /** Ranger ce genre (créer dans un domaine en dépend). */
@@ -151,6 +154,24 @@ export function DomainGroups<T>(props: DomainGroupsProps<T>) {
   const filtering = needle !== '' || othersFiltering
   const sorted = (xs: T[]) => [...xs].sort(compare)
   const cards = (xs: T[]) => xs.map((item) => <Fragment key={keyOf(item)}>{renderCard(item)}</Fragment>)
+  // La liste des éléments, suivie des vignettes en plus (« + Nouveau … », « + Nouveau domaine »).
+  const listed = (xs: T[], ...extra: ReactNode[]) => {
+    const more = extra.filter((x) => x !== null && x !== undefined)
+    if (!props.renderItems) {
+      return (
+        <div className={gridClassName}>
+          {cards(xs)}
+          {more}
+        </div>
+      )
+    }
+    return (
+      <>
+        {xs.length > 0 ? props.renderItems(xs) : null}
+        {more.length > 0 ? <div className={gridClassName}>{more}</div> : null}
+      </>
+    )
+  }
   const newDomainCard = canManage ? (
     <button type="button" className="carto-card carto-card-add" onClick={() => setDialog('new')}>
       {t('cartoDomainNew')}
@@ -219,10 +240,7 @@ export function DomainGroups<T>(props: DomainGroupsProps<T>) {
         {filters}
         {filtering && inside.length > 0 && shown.length === 0 ? <p className="empty-note">{noneText}</p> : null}
         {inside.length === 0 && !add && current ? <p className="empty-note">{t('cartoDomainEmpty')}</p> : null}
-        <div className={gridClassName}>
-          {cards(shown)}
-          {add}
-        </div>
+        {listed(shown, add)}
         {dialogs}
         {dialog === 'edit' && current ? (
           <EditDomainDialog spaceId={spaceId} branchId={branchId} domain={current} onClose={() => setDialog(null)} />
@@ -252,11 +270,7 @@ export function DomainGroups<T>(props: DomainGroupsProps<T>) {
         {filters}
         {items.length > 0 && shown.length === 0 ? <p className="empty-note">{noneText}</p> : null}
         {items.length === 0 && !addCard ? <p className="empty-note">{emptyText}</p> : null}
-        <div className={gridClassName}>
-          {cards(shown)}
-          {addCard}
-          {newDomainCard}
-        </div>
+        {listed(shown, addCard, newDomainCard)}
         {dialogs}
       </>
     )
@@ -310,7 +324,7 @@ export function DomainGroups<T>(props: DomainGroupsProps<T>) {
                   <Link to={domainTabPath(tabPath, n.slug)}>{n.label}</Link>
                   <span className="muted small"> · {countText(n.items.length)}</span>
                 </h2>
-                {n.items.length > 0 ? <div className={gridClassName}>{cards(n.items)}</div> : null}
+                {n.items.length > 0 ? listed(n.items) : null}
               </section>
             ))}
           </div>

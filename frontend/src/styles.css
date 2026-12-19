@@ -11722,3 +11722,25 @@ html.work-stretched body {
   color: var(--warn);
   font-weight: 600;
 }
+
+/* Séquences regroupées par objet rattaché (Gael, 19/12/2026) : l'objet cible d'une relation
+   se range sous l'objet source, en retrait. */
+.carto-object-groups {
+  gap: 0.75rem;
+}
+.carto-object-group > .carto-object-group-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  padding: 0.35rem 0;
+  font-weight: 600;
+}
+.carto-object-group-label {
+  font-size: 1.05rem;
+}
+.carto-object-group-body {
+  margin-left: 0.6rem;
+  padding-left: 0.9rem;
+  border-left: 2px solid var(--border);
+}
