@@ -12,6 +12,7 @@ import { PlantUmlSequenceDiagram } from '../components/PlantUmlSequenceDiagram'
 import { MermaidDiagram } from '../components/MermaidDiagram'
 import { PlantUmlDiagram } from '../components/PlantUmlDiagram'
 import type { PlantUmlInclude } from '../plantuml/types'
+import { ExposeSequenceInCarto } from '../cartographie/ExposeSequence'
 
 // Vue d'un diagramme collecté dans l'explorateur raw (ticket docflow ee2949c2) : le
 // rendu, et le texte source dans un onglet. Mermaid se rend dans le navigateur (la
@@ -168,6 +169,20 @@ export function RawDiagramPage({
               </div>
             </div>
           </header>
+          {/* « Exposer dans la carto » (Gael, 19/12/2026) : une séquence collectée devient
+              une séquence de la cartographie, rangée dans un domaine ; badges « Exposé ». */}
+          {data.kind === 'sequence' ? (
+            <ExposeSequenceInCarto
+              spaceId={spaceId}
+              branchId={branchId}
+              diagram={{
+                source: slug,
+                path,
+                label: data.title || diagramName(data),
+                where: `${slug} / ${data.block > 1 ? `${data.origin} #${data.block}` : data.origin}`,
+              }}
+            />
+          ) : null}
           {data.error ? (
             // Mal formé : la cause, comme au compte rendu de la collecte ; le texte
             // reste lisible dans l'onglet « Texte source ».
