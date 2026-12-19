@@ -291,8 +291,12 @@ async def find_duplicates_route(
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
+    domaine: str = "",
 ) -> dict[str, object]:
-    """Les doublons présumés, rangés en lignes d'association (`contrats/duplicates.py`,
+    """`domaine` : seulement les contrats de ce domaine (la page d'un domaine, Gael
+    19/12/2026) ; vide : tous les domaines, chacun cherché à part.
+
+    Les doublons présumés, rangés en lignes d'association (`contrats/duplicates.py`,
     Gael 18/12/2026) : la dernière version de chaque contrat est lue, ses méthodes et son
     empreinte comparées à celles des contrats de même format. Lecture seule ; montrée à qui
     peut associer, comme le plan."""
@@ -300,6 +304,8 @@ async def find_duplicates_route(
     def read(root: Path, raw: RawContracts) -> tuple[RawContracts, list[_Read]]:
         out: list[_Read] = []
         for contract in load_contracts(root).values():
+            if domaine and contract.domain != domaine:
+                continue
             version = contract.versions[-1] if contract.versions else None
             rel = version_content_path(root, raw, contract, version) if version else None
             data = read_content(root, raw, rel) if rel else None

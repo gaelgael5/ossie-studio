@@ -22,18 +22,21 @@ export const DUPLICATES_QUERY = 'contrats-doublons'
 export function DuplicatesPanel({
   spaceId,
   branchId,
+  domain,
   onClose,
   onCompare,
 }: {
   spaceId: string
   branchId: string
+  /** Le domaine ouvert : la recherche s'y limite ; absent (racine) : tous les domaines. */
+  domain?: string
   onClose: () => void
   onCompare: (keys: string[]) => void
 }) {
   const { t } = useTranslation()
   const found = useQuery({
-    queryKey: [DUPLICATES_QUERY, spaceId, branchId],
-    queryFn: () => api.contratDuplicates(spaceId, branchId),
+    queryKey: [DUPLICATES_QUERY, spaceId, branchId, domain ?? ''],
+    queryFn: () => api.contratDuplicates(spaceId, branchId, domain),
   })
   const groups = found.data?.groups ?? []
   // Le propriétaire de chaque contrat, nommé (Gael, 19/12/2026 : « il faut être capable de

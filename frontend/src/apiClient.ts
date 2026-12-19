@@ -8703,8 +8703,11 @@ export const api = {
       { method: 'POST', body: JSON.stringify(body) },
     ),
   // Les doublons présumés, en lignes d'association (Gael, 18/12/2026).
-  contratDuplicates: (spaceId: string, branchId: string) =>
-    apiFetch<ContratDuplicates>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/associer/doublons`),
+  // `domain` : seulement ce domaine (la page d'un domaine) ; absent : tous.
+  contratDuplicates: (spaceId: string, branchId: string, domain?: string) =>
+    apiFetch<ContratDuplicates>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/associer/doublons${domain ? `?domaine=${encodeURIComponent(domain)}` : ''}`,
+    ),
   contratAssociationDifference: (spaceId: string, branchId: string, step: ContratAssociateStep) => {
     const query = new URLSearchParams({
       genre: step.kind,
