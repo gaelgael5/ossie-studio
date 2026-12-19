@@ -5084,6 +5084,7 @@ export const fr = {
     cartoProcessSaveFirst: 'Enregistrez d’abord le dessin.',
     cartoBpmnLinked: 'Liés au processus',
     cartoBpmnOthers: 'Autres objets de l’espace',
+    cartoBpmnOthersNoneLinked: 'Rien n’est relié à « {{name}} » dans la cartographie (affecté, accédé, qui le sert) — objets de l’espace',
     cartoBpmnSpace: 'Objets de l’espace',
     cartoBpmnMissing_Assignment: '{{source}} n’est pas affecté à {{target}}',
     cartoBpmnMissing_Access: '{{source}} n’accède pas à {{target}}',

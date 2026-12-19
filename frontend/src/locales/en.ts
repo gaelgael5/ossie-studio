@@ -5070,6 +5070,7 @@ export const en = {
     cartoProcessSaveFirst: 'Save the drawing first.',
     cartoBpmnLinked: 'Linked to the process',
     cartoBpmnOthers: 'Other objects of the space',
+    cartoBpmnOthersNoneLinked: 'Nothing is linked to “{{name}}” in the map (assigned, accessed, serving it) — objects of the space',
     cartoBpmnSpace: 'Objects of the space',
     cartoBpmnMissing_Assignment: '{{source}} is not assigned to {{target}}',
     cartoBpmnMissing_Access: '{{source}} does not access {{target}}',

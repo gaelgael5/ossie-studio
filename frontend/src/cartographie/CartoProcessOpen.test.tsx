@@ -112,6 +112,7 @@ type Call = { method: string; path: string; body?: string }
 
 function setup(
   options: {
+    noneLinked?: boolean
     capabilities?: string[]
     detail?: boolean
     saveRefused?: boolean
@@ -159,7 +160,7 @@ function setup(
         body = {
           detail_of: 'PRC-PRISE-COMMANDE',
           groupes: [
-            { id: 'lies', libelle: '', outils: [{ cle: 'ROL-VENDEUR', libelle: 'Vendeur', icone: ICON }] },
+            ...(options.noneLinked ? [] : [{ id: 'lies', libelle: '', outils: [{ cle: 'ROL-VENDEUR', libelle: 'Vendeur', icone: ICON }] }]),
             { id: 'autres', libelle: '', outils: [{ cle: 'ACT-CLIENT', libelle: 'Client', icone: ICON }] },
           ],
         }
@@ -222,6 +223,16 @@ describe('Cartographie — ouvrir et enregistrer un processus (ticket 48335b93)'
       ['autres', 'Autres objets de l’espace'],
     ])
     expect(groups[0].outils[0]).toEqual({ cle: 'ROL-VENDEUR', libelle: 'Vendeur', icone: ICON })
+  })
+
+  it('rien n’est relié au processus métier : le titre des autres objets le dit (Gael, 19/12/2026)', async () => {
+    setup({ noneLinked: true })
+    const element = await editor()
+    await screen.findByRole('link', { name: 'Prise de commande' })
+    const groups = await element.delegates.toolbox!({})
+    expect(groups.map((g) => g.libelle)).toEqual([
+      'Rien n’est relié à « Prise de commande » dans la cartographie (affecté, accédé, qui le sert) — objets de l’espace',
+    ])
   })
 
   it('poser un rôle affecté : un couloir, sans avertissement (critère 1)', async () => {
