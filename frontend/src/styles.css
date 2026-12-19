@@ -10106,6 +10106,18 @@ a.theme-row-label:hover {
   margin: 0;
 }
 
+/* Contrats répartis par propriétaire, et vue en liste (Gael, 19/12/2026). */
+.contrats-owner-group {
+  font-size: 0.95rem;
+  margin: 8px 0 0;
+}
+.contrats-table td {
+  vertical-align: middle;
+}
+.contrats-table .badge {
+  margin-left: 6px;
+}
+
 /* Vignettes de l'espace Contrats (Gael, 07/12/2026). `position: relative` borne le lien de
    couverture (.carto-card-cover, en absolu) à la vignette. */
 .contrats-card {

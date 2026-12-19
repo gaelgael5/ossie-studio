@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -17,6 +17,7 @@ import { ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
 import { DomainLinksSection } from './DomainLinksSection'
 import { CompareContractsDialog } from './CompareContractsDialog'
 import { DuplicatesPanel } from './DuplicatesPanel'
+import { groupByOwner, useContratsLayout } from './contratsLayout'
 import { matchesBooleanQuery, parseBooleanQuery } from '../search/booleanQuery'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 
@@ -207,6 +208,9 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
       {t('contratDuplicatesButton')}
     </button>
   ) : null
+  // Vignettes ou liste, réparties ou non par propriétaire (Gael, 19/12/2026).
+  const [layout, setLayout] = useContratsLayout()
+  const showsContracts = current !== null || filtering
   const byKey = new Map(contracts.map((c) => [c.key, c]))
   // Un contrat coché puis supprimé ou disparu de la liste ne compte plus.
   const selected = list.isSuccess ? stored.filter((k) => byKey.has(k)) : stored
@@ -348,6 +352,26 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
               </button>
             ))}
           </div>
+          {showsContracts ? (
+            <div className="carto-filter-group" role="group" aria-label={t('contratsLayout')}>
+              <button
+                type="button"
+                className={`curation-chip${layout.view === 'list' ? ' active' : ''}`}
+                aria-pressed={layout.view === 'list'}
+                onClick={() => setLayout({ view: layout.view === 'list' ? 'cards' : 'list' })}
+              >
+                {t('contratsListView')}
+              </button>
+              <button
+                type="button"
+                className={`curation-chip${layout.byOwner ? ' active' : ''}`}
+                aria-pressed={layout.byOwner}
+                onClick={() => setLayout({ byOwner: !layout.byOwner })}
+              >
+                {t('contratsByOwner')}
+              </button>
+            </div>
+          ) : null}
           <span className="carto-object-count">
             {current
               ? t('contratsCount', { count: contracts.filter((c) => c.domain === current.slug).length })
@@ -358,18 +382,25 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
       {current ? (
         <>
           {filtering && inDomain.length === 0 ? <p className="empty-note">{t('contratsNone')}</p> : null}
-          <div className="carto-grid">
-            {inDomain.map((c) => (
-              <ContratCard key={c.key} contract={c} owners={owners} spaceId={spaceId} branchId={branchId} editable={editable} selection={selection(c)} />
-            ))}
-            {editable ? (
-              <div className="carto-card carto-card-add">
-                <button type="button" className="carto-add-link" onClick={() => setCreating(true)}>
-                  {t('contratNew')}
-                </button>
-              </div>
-            ) : null}
-          </div>
+          <ContratItems
+            items={inDomain}
+            view={layout.view}
+            byOwner={layout.byOwner}
+            owners={owners}
+            spaceId={spaceId}
+            branchId={branchId}
+            editable={editable}
+            selection={selection}
+            addCard={
+              editable ? (
+                <div className="carto-card carto-card-add">
+                  <button type="button" className="carto-add-link" onClick={() => setCreating(true)}>
+                    {t('contratNew')}
+                  </button>
+                </div>
+              ) : null
+            }
+          />
         </>
       ) : filtering ? (
         tree.length === 0 ? (
@@ -383,11 +414,16 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
                   <span className="muted small"> · {t('contratsCount', { count: items.length })}</span>
                 </h2>
                 {items.length > 0 ? (
-                  <div className="carto-grid">
-                    {items.map((c) => (
-                      <ContratCard key={c.key} contract={c} owners={owners} spaceId={spaceId} branchId={branchId} editable={editable} selection={selection(c)} />
-                    ))}
-                  </div>
+                  <ContratItems
+                    items={items}
+                    view={layout.view}
+                    byOwner={layout.byOwner}
+                    owners={owners}
+                    spaceId={spaceId}
+                    branchId={branchId}
+                    editable={editable}
+                    selection={selection}
+                  />
                 ) : null}
               </section>
             ))}
@@ -490,6 +526,148 @@ function CreateDomainDialog({ spaceId, branchId, onClose }: { spaceId: string; b
           </BusyButton>
         </div>
       </form>
+    </div>
+  )
+}
+
+/** Les contrats d'un domaine (ou d'un domaine de l'arborescence filtrée) : en vignettes ou en
+ * liste, répartis ou non par propriétaire (Gael, 19/12/2026). `addCard` : la vignette
+ * « + Nouveau contrat », en fin de grille seulement — en liste ou répartie, le bouton du haut
+ * de page suffit, et une vignette au milieu d'un groupe ne dirait pas pour quel propriétaire. */
+function ContratItems({
+  items,
+  view,
+  byOwner,
+  owners,
+  spaceId,
+  branchId,
+  editable,
+  selection,
+  addCard,
+}: {
+  items: ContratSummary[]
+  view: 'cards' | 'list'
+  byOwner: boolean
+  owners: Map<string, CartoObjectSummary>
+  spaceId: string
+  branchId: string
+  editable: boolean
+  selection: (c: ContratSummary) => CardSelection | undefined
+  addCard?: ReactNode
+}) {
+  const { t } = useTranslation()
+  const render = (list: ContratSummary[], withAdd: boolean) =>
+    view === 'list' ? (
+      <ContratTable items={list} owners={owners} spaceId={spaceId} branchId={branchId} editable={editable} selection={selection} />
+    ) : (
+      <div className="carto-grid">
+        {list.map((c) => (
+          <ContratCard key={c.key} contract={c} owners={owners} spaceId={spaceId} branchId={branchId} editable={editable} selection={selection(c)} />
+        ))}
+        {withAdd ? addCard : null}
+      </div>
+    )
+  if (!byOwner) return render(items, true)
+  const groups = groupByOwner(items, (ref) => ownerLabel(ref, owners.get(ref)))
+  return (
+    <div className="stack">
+      {groups.map((g) => (
+        <section key={g.owner || '-'} className="stack stack-tight" aria-label={g.owner ? g.label : t('contratsNoOwnerGroup')}>
+          <h3 className="contrats-owner-group">
+            {g.owner ? g.label : t('contratsNoOwnerGroup')}
+            <span className="muted small"> · {t('contratsCount', { count: g.items.length })}</span>
+          </h3>
+          {render(g.items, false)}
+        </section>
+      ))}
+    </div>
+  )
+}
+
+/** La vue en liste : une ligne par contrat, cliquable ; la coche et le menu « … » comme sur la
+ * vignette, sans ouvrir le contrat. */
+function ContratTable({
+  items,
+  owners,
+  spaceId,
+  branchId,
+  editable,
+  selection,
+}: {
+  items: ContratSummary[]
+  owners: Map<string, CartoObjectSummary>
+  spaceId: string
+  branchId: string
+  editable: boolean
+  selection: (c: ContratSummary) => CardSelection | undefined
+}) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const selectable = items.some((c) => selection(c) !== undefined)
+  return (
+    <div className="table-wrap">
+      <table className="table contrats-table">
+        <thead>
+          <tr>
+            {selectable ? <th aria-label={t('contratCompareButtonHint')} /> : null}
+            <th>{t('contratName')}</th>
+            <th>{t('contratKey')}</th>
+            <th>{t('contratFormat')}</th>
+            <th>{t('contratsColVersion')}</th>
+            <th>{t('contratOwner')}</th>
+            <th>{t('contratsColVersions')}</th>
+            <th aria-label={t('contratsColActions')} />
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((c) => {
+            const pick = selection(c)
+            const off = pick?.otherFormat ? t('contratCompareOtherFormat', { format: t(`contratFormatLabel.${pick.otherFormat}`) }) : null
+            const counts = [
+              c.versions_deposited ? t('contratVersionsDeposited', { count: c.versions_deposited }) : null,
+              c.versions_raw ? t('contratVersionsRaw', { count: c.versions_raw }) : null,
+              c.versions_written ? t('contratVersionsWritten', { count: c.versions_written }) : null,
+            ].filter((x): x is string => x !== null)
+            return (
+              <tr key={c.key} className={`row-clickable${pick?.checked ? ' selected' : ''}`} onClick={() => navigate(contratPath(c.key))}>
+                {selectable ? (
+                  <td onClick={(e) => e.stopPropagation()} title={off ?? undefined}>
+                    {pick ? (
+                      <input
+                        type="checkbox"
+                        aria-label={t('contratCompareSelect', { name: c.name })}
+                        checked={pick.checked}
+                        disabled={off !== null && !pick.checked}
+                        onChange={pick.onToggle}
+                      />
+                    ) : null}
+                  </td>
+                ) : null}
+                <td>
+                  <Link to={contratPath(c.key)} onClick={(e) => e.stopPropagation()}>
+                    {c.name}
+                  </Link>
+                  {c.state === 'created' ? <span className="badge carto-badge-new"> {t('cartoNew')}</span> : null}
+                  {c.state === 'modified' ? <span className="badge badge-warn"> {t('cartoUnpublished')}</span> : null}
+                </td>
+                <td className="mono small">{c.key}</td>
+                <td>{t(`contratFormatLabel.${c.format}`)}</td>
+                <td className="mono small">{c.latest_version ?? ''}</td>
+                <td className="small">{c.owner ? ownerLabel(c.owner, owners.get(c.owner)) : <span className="muted">—</span>}</td>
+                <td className="small">
+                  {counts.length > 0 ? counts.join(' · ') : <span className="muted">{t('contratNoVersion')}</span>}
+                  {c.versions_signaled > 0 ? (
+                    <span className="carto-prop-chip carto-chip-warn"> {t('contratVersionsSignaled', { count: c.versions_signaled })}</span>
+                  ) : null}
+                </td>
+                <td onClick={(e) => e.stopPropagation()}>
+                  <ContratCardMenu contract={c} spaceId={spaceId} branchId={branchId} editable={editable} />
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
     </div>
   )
 }

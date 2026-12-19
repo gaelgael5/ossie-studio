@@ -259,6 +259,27 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     expect(within(commandes).getByLabelText('Dernière version : v2')).toHaveTextContent('v2')
   })
 
+  // Gael, 19/12/2026 : « une vue en liste activable par un bouton et un bouton répartir par owner ».
+  it('vue en liste et répartition par propriétaire, retenues', async () => {
+    window.localStorage.removeItem('ossie.contrats.layout')
+    setup({ at: '/contrats/domaines/ventes' })
+    await screen.findByRole('link', { name: 'API Commandes' })
+    await userEvent.click(screen.getByRole('button', { name: 'Liste' }))
+    const table = screen.getByRole('table')
+    expect(within(table).getByRole('link', { name: 'API Commandes' })).toBeInTheDocument()
+    expect(within(table).getByText('CTR-SOAP')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Par propriétaire' }))
+    const owned = screen.getByRole('region', { name: /LIBRAIRIE/ })
+    expect(within(owned).getByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
+    const none = screen.getByRole('region', { name: 'Sans propriétaire' })
+    expect(within(none).getByRole('link', { name: 'API Commandes' })).toBeInTheDocument()
+    // Le groupe sans propriétaire vient en dernier.
+    const regions = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))
+    expect(regions.at(-1)).toBe('Sans propriétaire')
+    expect(JSON.parse(window.localStorage.getItem('ossie.contrats.layout') ?? '{}')).toEqual({ view: 'list', byOwner: true })
+    window.localStorage.removeItem('ossie.contrats.layout')
+  })
+
   it('filtre par format et par recherche (dans un domaine)', async () => {
     setup({ at: '/contrats/domaines/ventes' })
     await screen.findByRole('link', { name: 'API Commandes' })
