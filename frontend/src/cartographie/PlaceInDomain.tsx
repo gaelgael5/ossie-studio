@@ -11,7 +11,7 @@ import { DialogFoot, DialogForm } from '../documentation/dialogs'
 import { errorMessages } from '../errors'
 import { UPDATE, diagramKind, useKindRights } from '../kindRights'
 import { asciiLower } from '../slug'
-import { NewDomainFields, domainTabPath, useCartoDomains, useDomainsRefresh } from './CartoDomains'
+import { NO_DOMAIN, NewDomainFields, domainTabPath, useCartoDomains, useDomainsRefresh } from './CartoDomains'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 
 // Ranger un modèle, une séquence, un processus BPMN ou une décision DMN dans un domaine
@@ -269,10 +269,15 @@ export function useMemberDomain(spaceId: string, branchId: string, member: Domai
 }
 
 /** Le retour d'une page vers son onglet (Gael, 18/12/2026 : le retour d'un modèle rangé
- * dans un domaine menait à la racine des modèles) : le domaine ouvert, sinon la racine. */
+ * dans un domaine menait à la racine des modèles) : le domaine où l'élément est rangé. Hors
+ * domaine, « Sans domaine », où il se trouve (Gael, 19/12/2026) ; la racine seulement tant
+ * que rien n'est lu, ou quand l'espace n'a aucun domaine (l'onglet n'a alors pas de groupes). */
 export function useDomainBackPath(spaceId: string, branchId: string, member: DomainMember, tabPath: string): string {
   const slug = useMemberDomain(spaceId, branchId, member)
-  return slug ? domainTabPath(tabPath, slug) : tabPath
+  const domains = useCartoDomains(spaceId, branchId)
+  if (slug) return domainTabPath(tabPath, slug)
+  if (slug === null && (domains.data?.domains?.length ?? 0) > 0) return domainTabPath(tabPath, NO_DOMAIN)
+  return tabPath
 }
 
 export function DomainChip({
