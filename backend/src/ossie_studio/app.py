@@ -176,6 +176,7 @@ from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
 from ossie_studio.auth.login_guard import LoginGuard
 from ossie_studio.backup.restore_job import RestoreGuard, RestoreState, Runtime, purge_stale
 from ossie_studio.backup.restore_job import recover as recover_restore
+from ossie_studio.body_limit import BodySizeLimit
 from ossie_studio.branch_watch.scheduler import BranchWatcher
 from ossie_studio.branch_watch.service import KnownCommits
 from ossie_studio.caches import clear_process_caches
@@ -714,6 +715,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(NonFiniteJsonGuard)
     # Étiquette des mesures de lecture (ticket b1063fe5) : gabarit de la route HTTP.
     app.add_middleware(ReadTimingLabelMiddleware)
+    # Taille maximale du corps (faille H7) : devant la garde JSON, qui lit tout le corps
+    # en mémoire, et avant toute session ; refus 413 sans dépendre de nginx.
+    app.add_middleware(BodySizeLimit)
     # Restauration d'une sauvegarde (ticket 2f779193) : le plus à l'extérieur, pour que
     # rien n'entre pendant qu'elle remplace la base et les volumes, ni la surface MCP ni
     # les pages publiques.

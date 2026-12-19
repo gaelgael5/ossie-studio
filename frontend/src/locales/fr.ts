@@ -10210,6 +10210,7 @@ export const fr = {
       unauthenticated: 'Vous devez être connecté.',
       not_found: 'Introuvable.',
       invalid_request: 'Requête invalide.',
+      request_too_large: 'Requête trop volumineuse : le serveur l’a refusée avant de la lire.',
       // Refus de forme du serveur qui nomme le champ en cause (ticket c8d91e9d).
       invalid_request_fields: 'Requête invalide : valeur refusée pour « {{fields}} ».',
       invalid_credentials: 'Email ou mot de passe incorrect.',

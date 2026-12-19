@@ -3,6 +3,7 @@
   "unauthenticated",
   "not_found",
   "invalid_request",
+  "request_too_large",
   "invalid_credentials",
   "login_busy",
   "login_throttled",
