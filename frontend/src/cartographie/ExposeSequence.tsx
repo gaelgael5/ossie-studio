@@ -23,6 +23,7 @@ import { SEQUENCES_TAB_PATH, cartoSequencePath } from './SequencesTab'
 // avec ce diagramme : nom, clé et objet détaillé. Aucun chemin nouveau côté serveur :
 // l'import note l'origine (source, chemin de la copie) dans l'annexe, et c'est elle qui
 // donne les badges « Exposé · <clé> » de l'écran du diagramme, comme pour un contrat.
+// Le domaine est obligatoire (Gael, 19/12/2026) : pas de choix « Sans domaine ».
 //
 // Droits, comme « + Nouveau » dans un domaine de l'écran Séquences : créer une séquence
 // et la ranger (modifier ce genre de diagramme, `cartographie:write`), sur une branche
