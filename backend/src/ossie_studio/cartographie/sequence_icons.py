@@ -50,7 +50,14 @@ from defusedxml import DefusedXmlException  # type: ignore[import-untyped]
 from defusedxml import ElementTree as SafeET
 
 from ossie_studio.cartographie.errors import CartographieError, Problem
-from ossie_studio.cartographie.model import CARTO_DIR, CartoType, is_valid_icon_name
+from ossie_studio.cartographie.model import (
+    CARTO_DIR,
+    TYPE_SUFFIX,
+    TYPES_DIR,
+    CartoType,
+    is_valid_icon_name,
+    parse_type,
+)
 from ossie_studio.cartographie.sequence import SEQUENCES_DIR, annex_path, parse_annex
 from ossie_studio.cartographie.space import read_cartographie, save_type
 from ossie_studio.roundtrip import write_yaml
@@ -305,6 +312,21 @@ def type_icons(types: dict[str, CartoType]) -> dict[str, str]:
     """Slug du type → icône, pour les types qui en portent une : ce que l'éditeur d'une
     séquence propose quand on lie un participant à un objet."""
     return {slug: icon for slug, ctype in sorted(types.items()) if (icon := type_icon(ctype))}
+
+
+def read_type_icons(root: Path) -> dict[str, str]:
+    """`type_icons`, en ne lisant que les fichiers des types (feature 2299a04a) : l'écran du
+    catalogue montre quels types emploient chaque icône sans relire toute la cartographie.
+    Un type illisible est signalé par la liste des types ; il est ignoré ici."""
+    folder = root / TYPES_DIR
+    types: dict[str, CartoType] = {}
+    for file in sorted(folder.glob(f"*{TYPE_SUFFIX}")) if folder.is_dir() else []:
+        slug = file.name[: -len(TYPE_SUFFIX)]
+        try:
+            types[slug] = parse_type(slug, plain_path(root, file).read_text(encoding="utf-8"))
+        except (CartographieError, UnicodeDecodeError, OSError):
+            continue
+    return type_icons(types)
 
 
 def set_type_icon(root: Path, slug: str, name: str | None) -> CartoType:

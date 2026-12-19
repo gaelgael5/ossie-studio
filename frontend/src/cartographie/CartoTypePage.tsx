@@ -40,6 +40,8 @@ import { TYPE_TRIGRAM_FIELD as TYPE_TRIGRAM_KEY, TypeTrigramField, typeTrigramBl
 import { RelationStyleField, STYLE_KEY, validStyle } from './RelationStyleField'
 import { RelationAsObjectField, AS_OBJECT_KEY } from './RelationAsObjectField'
 import { SourceOwnerField, SOURCE_OWNER_KEY } from './SourceOwnerField'
+import { SequenceIconField } from './SequenceIconField'
+import { SEQUENCE_ICON_KEY, useSequenceIcons } from './sequenceIcons'
 import type { CartoRelationStyle } from '../apiClient'
 import { ObjectOriginBack } from './ObjectOriginBack'
 import { ProblemSummary } from './ProblemSummary'
@@ -68,7 +70,7 @@ const ARCHIMATE = 'x-archimate'
 // `x-as-object` : « vu comme un objet » d'un type de relation (ticket 09a64d56), coché dans le Résumé.
 // `x-source-owner` : « associable aux sources » d'un composant ou service applicatif (ticket de0043eb).
 // `x-style` : le style du trait d'un type de relation (ticket 19e6b7fe), réglé dans le Résumé.
-const TYPE_KEYS = new Set(['$schema', 'title', 'description', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details', TYPE_TRIGRAM_KEY, STYLE_KEY, AS_OBJECT_KEY, SOURCE_OWNER_KEY])
+const TYPE_KEYS = new Set(['$schema', 'title', 'description', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details', TYPE_TRIGRAM_KEY, STYLE_KEY, AS_OBJECT_KEY, SOURCE_OWNER_KEY, SEQUENCE_ICON_KEY])
 type Tab = 'summary' | 'properties' | 'relations' | 'imports' | 'producers'
 
 // La page d'aide du wiki de chaque onglet (ticket ba275df4).
@@ -538,6 +540,18 @@ function TypeEditor({
     else delete next[SOURCE_OWNER_KEY]
     setText(modelText(next))
   }
+  // « Icône dans les séquences » (`x-sequence-icon`, feature 2299a04a) : même mécanique ;
+  // « Aucune » retire la clé. Le catalogue se lit avec « Cartographie : lire », comme la fiche.
+  const sequenceIcons = useSequenceIcons(spaceId, branchId, info?.kind !== 'relation')
+  const savedIcon = parsed.ok ? parsed.model[SEQUENCE_ICON_KEY] : detail.sequence_icon
+  const sequenceIcon = typeof savedIcon === 'string' ? savedIcon : ''
+  const setSequenceIcon = (name: string) => {
+    if (!parsed.ok) return
+    const next: RefModel = { ...parsed.model }
+    if (name) next[SEQUENCE_ICON_KEY] = name
+    else delete next[SEQUENCE_ICON_KEY]
+    setText(modelText(next))
+  }
   /** « Annuler », ou « Recharger » après une écriture faite ailleurs : la version enregistrée. */
   const discard = () => {
     setText(detail.yaml)
@@ -929,6 +943,15 @@ function TypeEditor({
               id="carto-type-source-owner"
               checked={sourceOwner}
               onChange={setSourceOwner}
+              readOnly={readOnly || !parsed.ok}
+            />
+          ) : null}
+          {info?.kind !== 'relation' && sequenceIcons.data?.icons ? (
+            // Les objets d'un type sont les participants d'une séquence ; pas un type de relation.
+            <SequenceIconField
+              value={sequenceIcon}
+              icons={sequenceIcons.data.icons}
+              onChange={setSequenceIcon}
               readOnly={readOnly || !parsed.ok}
             />
           ) : null}

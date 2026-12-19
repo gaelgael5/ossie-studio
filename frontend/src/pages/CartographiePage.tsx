@@ -27,6 +27,7 @@ import type { DomainTarget } from '../cartographie/CartoDomains'
 import { usePlaceInDomain } from '../cartographie/PlaceInDomain'
 import { WikiHelp } from '../components/WikiHelp'
 import { DMN_SETTINGS_PATH } from '../cartographie/DmnSettingsPage'
+import { SEQUENCE_ICONS_PATH } from '../cartographie/sequenceIcons'
 import type { WikiTopic } from '../components/WikiHelp'
 import {
   CREATE,
@@ -266,6 +267,13 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
         {canWrite && tab === 'decisions' ? (
           <Link to={DMN_SETTINGS_PATH} className="btn">
             {t('dmnSettingsLink')}
+          </Link>
+        ) : null}
+        {/* Catalogue d'icônes des séquences (feature 2299a04a) : lisible par tous ceux qui
+            voient les séquences ; l'écran masque l'écriture sans « Cartographie : modifier ». */}
+        {tab === 'sequences' ? (
+          <Link to={SEQUENCE_ICONS_PATH} className="btn">
+            {t('sequenceIconsLink')}
           </Link>
         ) : null}
         {canCreateObject && objectsTab ? (

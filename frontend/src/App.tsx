@@ -38,6 +38,7 @@ import { CartoObjectPage } from './cartographie/CartoObjectPage'
 import { CartoModelPage } from './cartographie/CartoModelPage'
 import { CartoDecisionPage } from './cartographie/CartoDecisionPage'
 import { DmnSettingsPage } from './cartographie/DmnSettingsPage'
+import { SequenceIconsPage } from './cartographie/SequenceIconsPage'
 import { CartoSequencePage } from './cartographie/CartoSequencePage'
 import { ContratPage } from './contrats/ContratPage'
 import { ContratsPage } from './contrats/ContratsPage'
@@ -222,6 +223,9 @@ function AppRoutes() {
         <Route path="/cartographie/decisions/:key" element={gate('cartographie:read', <CartoDecisionPage />)} />
         {/* Ticket 78636c31 : réservé à qui modifie la cartographie (l'API refuse les autres). */}
         <Route path="/cartographie/personnalisation-dmn" element={gate('cartographie:write', <DmnSettingsPage />)} />
+        {/* Catalogue d'icônes des séquences (feature 2299a04a) : se consulte avec « lire » ; écrire
+            demande « modifier », contrôlé par l'écran et par l'API. */}
+        <Route path="/cartographie/icones-sequences" element={gate('cartographie:read', <SequenceIconsPage />)} />
         {/* Page « Liaisons » : relations permises et existantes entre les types (ticket 12fd37ad). */}
         <Route path="/cartographie/liaisons" element={gate('cartographie:read', <CartoLiaisonsPage />)} />
         {/* Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e). */}

@@ -2541,6 +2541,8 @@ export interface CartoTypeDetail {
   source_owner?: boolean
   /** La case « Associable aux sources » se propose sur ce type : composant ou service applicatif seulement. */
   source_owner_allowed?: boolean
+  /** Icône des objets du type dans les séquences (`x-sequence-icon`, enabler 45ff9e2d) ; null : aucune. */
+  sequence_icon?: string | null
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   /** Les documents de détail rattachés à ses objets, tous standards (ticket 2e089666). */
@@ -6340,6 +6342,32 @@ export interface DmnSettingsAnswer {
   revision?: string | null
 }
 
+/** Une icône du catalogue des séquences (feature 2299a04a) : jeu de base d'Ossie ou SVG de l'espace. */
+export interface SequenceIcon {
+  name: string
+  origin: 'ossie' | 'espace'
+  /** Icône de l'espace qui porte le nom d'une icône d'Ossie : elle la remplace. */
+  overrides: boolean
+  /** Chemin du fichier dans le dépôt ; null pour une icône d'Ossie. */
+  path: string | null
+  svg: string
+  /** Les types de la cartographie qui proposent cette icône (`x-sequence-icon`). */
+  types: string[]
+  /** État dans le brouillon : `created`, `modified`, ou null. */
+  state: 'created' | 'modified' | null
+}
+
+export interface SequenceIconsAnswer {
+  path: string
+  max_bytes: number
+  icons: SequenceIcon[]
+  /** Fichiers du dossier des icônes que rien ne reconnaît : signalés, jamais supprimés. */
+  problems: CartoProblem[]
+  /** Après un retrait : l'icône d'Ossie de même nom revient. */
+  restored?: boolean
+  revision?: string | null
+}
+
 export interface CartoDmnToolGroup {
   id: 'lies' | 'autres' | 'objets'
   outils: CartoDmnTool[]
@@ -8532,6 +8560,23 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  getSequenceIcons: (spaceId: string, branchId: string) =>
+    apiFetch<SequenceIconsAnswer>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/icones-sequences`),
+  addSequenceIcon: (spaceId: string, branchId: string, name: string, svg: string) =>
+    apiFetch<SequenceIconsAnswer>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/icones-sequences`, {
+      method: 'POST',
+      body: JSON.stringify({ name, svg }),
+    }),
+  replaceSequenceIcon: (spaceId: string, branchId: string, name: string, svg: string) =>
+    apiFetch<SequenceIconsAnswer>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/icones-sequences/${encodeURIComponent(name)}`,
+      { method: 'PUT', body: JSON.stringify({ svg }) },
+    ),
+  removeSequenceIcon: (spaceId: string, branchId: string, name: string) =>
+    apiFetch<SequenceIconsAnswer>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/icones-sequences/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+    ),
   getCartoDecisionToolbox: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ detail_of: string | null; groupes: CartoDmnToolGroup[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/outils`,

@@ -80,6 +80,16 @@ const CATALOG = {
     { name: 'Flow', kind: 'relation', layer: 'relationship', label: 'Flux', definition: 'Déf.', icon: ICON, attributes: [], relations: [] },
   ],
 }
+const SEQUENCE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>'
+const SEQUENCE_ICONS = {
+  path: 'cartographie/sequences/icones',
+  max_bytes: 51200,
+  problems: [],
+  icons: [
+    { name: 'personne', origin: 'ossie', overrides: false, path: null, svg: SEQUENCE_ICON, types: [], state: null },
+    { name: 'serveur-acme', origin: 'espace', overrides: false, path: 'cartographie/sequences/icones/serveur-acme.svg', svg: SEQUENCE_ICON, types: [], state: null },
+  ],
+}
 const CANAL = { type: 'string', enum: ['site', 'magasin'], description: 'Canal de la vente' }
 function documentOf(properties: Record<string, unknown> = {}, title = 'Processus de vente') {
   const doc: Record<string, unknown> = { title, 'x-archimate': 'BusinessProcess', type: 'object' }
@@ -251,6 +261,8 @@ function setup(
         body = { name: 'canaux', title: 'Canaux', model: { title: 'Canaux', type: 'object', 'x-key': ['code'], required: ['code'], properties: { code: { type: 'string' } } } }
       else if (path === BASE.replace('/cartographie', '/referentiels/canaux/valeurs') && method === 'PUT') body = { values: [], count: 1, revision: 'draft:7' }
       else if (path === `${BASE}/types`) body = { readonly: false, types: [] }
+      // Catalogue d'icônes des séquences (feature 2299a04a).
+      else if (path === `${BASE}/icones-sequences`) body = SEQUENCE_ICONS
       else if (path === `${BASE}/types/processus-de-vente/imports`) body = { imports: [] }
       else if (path === `${BASE}/objets`)
         body = {
@@ -1875,6 +1887,46 @@ describe('Type de relation vu comme un objet (ticket 09a64d56)', () => {
     }
     setup({ detail })
     expect(await screen.findByText(/vu comme un objet \(x-as-object\) : un booléen est attendu, reçu oui/)).toBeInTheDocument()
+  })
+})
+
+// Feature 2299a04a : « Icône dans les séquences », `x-sequence-icon` du schéma du type, choisie
+// parmi les aperçus du catalogue et enregistrée avec le reste du type.
+describe('Icône d’un type dans les séquences (feature 2299a04a)', () => {
+  function withIcon(icon?: string) {
+    const base = detailOf()
+    const document: Record<string, unknown> = { ...base.document }
+    if (icon) document['x-sequence-icon'] = icon
+    return { ...base, sequence_icon: icon ?? null, document, yaml: stringify(document) }
+  }
+
+  it('associer l’icône de l’espace « serveur-acme », puis « Aucune » retire la clé (critère 5)', async () => {
+    const calls = setup({ detail: withIcon() })
+    const user = userEvent.setup()
+    const field = await screen.findByRole('radiogroup', { name: 'Icône dans les séquences' })
+    expect(within(field).getByRole('radio', { name: 'Aucune' })).toBeChecked()
+    await user.click(within(field).getByRole('radio', { name: 'serveur-acme' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)).toEqual({ ...withIcon().document, 'x-sequence-icon': 'serveur-acme' })
+  })
+
+  it('relit l’icône du type ; « Aucune » la retire du schéma envoyé', async () => {
+    const calls = setup({ detail: withIcon('serveur-acme') })
+    const user = userEvent.setup()
+    const field = await screen.findByRole('radiogroup', { name: 'Icône dans les séquences' })
+    expect(within(field).getByRole('radio', { name: 'serveur-acme' })).toBeChecked()
+    await user.click(within(field).getByRole('radio', { name: 'Aucune' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)).not.toHaveProperty('x-sequence-icon')
+  })
+
+  it('sans le droit de modifier les types : le champ se montre sans pouvoir être modifié (critère 6)', async () => {
+    setup({ detail: withIcon('personne'), capabilities: ['cartographie:read'] })
+    const field = await screen.findByRole('radiogroup', { name: 'Icône dans les séquences' })
+    expect(within(field).getByRole('radio', { name: 'personne' })).toBeChecked()
+    for (const radio of within(field).getAllByRole('radio')) expect(radio).toBeDisabled()
   })
 })
 
