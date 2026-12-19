@@ -839,6 +839,9 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         read_capability="cartographie:read",
         locator=_carto_liens,
         store=stores.CartoLinksStore(),
+        # La liste (ticket 7f7d3740) : sans elle, `list_documents` tombait en erreur serveur.
+        lister=lists.carto_links,
+        list_tally=lists.links_tally,
         # Lier, c'est modifier ce que montre l'objet : le droit « modifier » sur son type,
         # quel que soit le geste sur le fichier des liens.
         kind_of=_carto_objet_kind,

@@ -776,7 +776,9 @@ CATALOG: tuple[Primitive, ...] = (
         capability="spaces:read",
         description=(
             "List the documents of one document type (list_document_types): map types, objects and "
-            "relationships, models, BPMN processes, DMN decisions, sequence diagrams, reference "
+            "relationships, links of map objects (carto_liens: each with its contrats, datasets "
+            "and documentation; a links file that cannot be read is left out and named in "
+            "'warnings'), models, BPMN processes, DMN decisions, sequence diagrams, reference "
             "lists, governance, "
             "rules, "
             "domains and datasets, raw and asset schemas, documents of the Documentation "

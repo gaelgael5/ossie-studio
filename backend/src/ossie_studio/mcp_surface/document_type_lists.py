@@ -42,6 +42,7 @@ from ossie_studio.cartographie.indexed import (
 )
 from ossie_studio.cartographie.indexed import TEXT_FACT as CARTO_TEXT_FACT
 from ossie_studio.cartographie.model import object_path, object_ref, split_ref, type_path
+from ossie_studio.cartographie.object_links import KINDS, SECTIONS, links_path
 from ossie_studio.cartographie.process import process_keys, process_path, process_summary
 from ossie_studio.cartographie.sequence import (
     annex_path,
@@ -49,7 +50,7 @@ from ossie_studio.cartographie.sequence import (
     sequence_path,
     sequence_summary,
 )
-from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.cartographie.space import Cartographie, read_cartographie, read_links_index
 from ossie_studio.cartographie.walk import Link, around
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.doc_index.store import ViewKey
@@ -398,6 +399,58 @@ def carto_objects_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
             out.append(item)
     out.sort(key=lambda i: (i.name.casefold(), i.identity["key"]))
     return out
+
+
+# --- Liens d'un objet de la cartographie (ticket 7f7d3740) ---------------------------------
+#
+# Le type `carto_liens` n'avait aucune liste : `list_documents` tombait sur l'`assert` de
+# `document_reads` (« Internal server error » côté agent). Les annexes ne sont pas dans
+# l'index des documents (`cartographie/indexed.py` ne garde que types et objets) : la liste
+# lit les fichiers, comme la fiche de l'objet, par `read_links_index`.
+
+# Un fichier de liens qu'on ne peut pas rattacher à un objet est écarté de la liste, avec un
+# avertissement dans la réponse : un fichier cassé ne doit pas faire tomber toute la liste
+# (critère du ticket 7f7d3740), ni passer sous silence.
+_LINKS_SKIPPED = {
+    "object_links_unreadable": "Fichier de liens illisible, écarté de la liste ({detail}).",
+    "object_links_orphan": (
+        "Fichier de liens sans objet ({detail} n'existe pas dans la cartographie), écarté de "
+        "la liste."
+    ),
+    "object_links_misplaced": (
+        "Fichier rangé hors de cartographie/liens/<type>/<clé>.yaml, écarté de la liste."
+    ),
+}
+
+
+def carto_links(root: Path, query: ListQuery) -> list[Item]:
+    """Les liens de chaque objet qui en a : son annexe, ou les contrats d'un flux restés à
+    l'ancienne place (`with_legacy_contracts`) — les liens effectifs, ceux que montre sa
+    fiche. Chaque élément porte le contenu des trois sections : l'agent n'a pas à relire
+    chaque document pour savoir ce qu'il lie."""
+    space = read_cartographie(root)
+    index = read_links_index(root, space)
+    out = []
+    for ref, links in index.links.items():
+        obj = space.objects[ref][1]
+        summary: dict[str, Any] = {
+            SECTIONS[kind]: [dict(i) for i in links.of(kind)] for kind in KINDS
+        }
+        path = links_path(obj.type, obj.key)
+        out.append(Item({"type": obj.type, "key": obj.key}, obj.name, path, summary))
+    out.sort(key=lambda i: (i.identity["type"], i.identity["key"]))
+    warnings = [
+        {"path": p.path, "code": p.code, "message": _LINKS_SKIPPED[p.code].format(detail=p.detail)}
+        for p in index.problems
+        if p.code in _LINKS_SKIPPED
+    ]
+    return Listed(out, {"warnings": warnings} if warnings else {})
+
+
+def links_tally(_query: ListQuery, _items: list[Item], facts: Mapping[str, Any]) -> dict[str, Any]:
+    """Les fichiers de liens écartés de la liste (`carto_links`) ; rien s'il n'y en a pas."""
+    warnings = facts.get("warnings")
+    return {"warnings": warnings} if warnings else {}
 
 
 # --- Voisins d'un objet de la cartographie (ticket 59ccd341) -------------------------------
