@@ -70,7 +70,7 @@ import { useCompanionSelection } from '../companion/CompanionProvider'
 import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
 import { THEMES_QUERY, THEME_PARAM, themePath } from '../themes/paths'
 import { ImportedLine } from './ImportedBadge'
-import { ObjectLinksSection } from './ObjectLinks'
+import { OBJECT_LINKS_KEY, ObjectLinksSection } from './ObjectLinks'
 import { ObjectTagsSection } from './ObjectTagsSection'
 import { OwnedContractsSection, useOwnedContracts } from './ObjectContracts'
 import { ObjectLockButton, lockHint } from './ObjectLock'
@@ -159,6 +159,16 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
     // Un refus de droit ne change pas en réessayant : le toast part sans les secondes
     // d'attente des nouvelles tentatives par défaut.
     retry: (count, error) => !isFicheForbidden(error) && count < 3,
+  })
+  // Les liens (contrats, datasets, documentation) partent avec la fiche, pas après elle :
+  // la section ne s'affiche qu'une fois la fiche lue, et sa requête attendait jusque-là
+  // (Gael, 19/12/2026 : « le contrat arrive assez longtemps après »). Même clé que la
+  // section, qui trouve la réponse déjà là ; un refus reste celui de la fiche.
+  useQuery({
+    queryKey: [OBJECT_LINKS_KEY, spaceId, branchId, objectRef],
+    queryFn: () => api.getCartoObjectLinks(spaceId, branchId, objectRef),
+    enabled: !isNew,
+    retry: false,
   })
   const forbidden = isFicheForbidden(detail.error)
   useRefusedFicheExit(forbidden, objectRef)
