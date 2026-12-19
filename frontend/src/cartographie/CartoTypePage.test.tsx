@@ -2043,6 +2043,24 @@ describe('écriture faite ailleurs pendant une modification (ticket 042e28a1)', 
     expect(screen.queryByText(/Ce type a été modifié ailleurs/)).not.toBeInTheDocument()
   })
 
+  it('identifiant généré modifié : la relecture le garde, avec le même message (reste de la Réalisation)', async () => {
+    const DEFAULT_PRV = 'upper(slugify(concat([get(type(), "trigram"), "-", padleft(sequence("prv"), 5, "0")])))'
+    const base = detailOf()
+    const document = { ...base.document, 'x-trigram': 'PRV' }
+    const served = { current: { ...base, trigram: 'PRV', document, yaml: stringify(document) } as ReturnType<typeof detailOf> }
+    setup({ served })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox', { name: 'Calculer la clé des nouveaux objets par une règle' }))
+    expect(await screen.findByRole('textbox', { name: 'Formule de la clé' })).toHaveValue(DEFAULT_PRV)
+    // Ailleurs, une autre règle est enregistrée sur le type.
+    served.current = { ...served.current, identifiant: { actif: true, formule: '"AUTRE"' } } as ReturnType<typeof detailOf>
+    await act(() => queryClient.invalidateQueries({ queryKey: ['carto-type'] }))
+    expect(await screen.findByText(/Ce type a été modifié ailleurs/)).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Formule de la clé' })).toHaveValue(DEFAULT_PRV)
+    await user.click(screen.getByRole('button', { name: 'Recharger' }))
+    expect(screen.getByRole('textbox', { name: 'Formule de la clé' })).toHaveValue('"AUTRE"')
+  })
+
   it('après un enregistrement de l’écran : la relecture remplace le texte, sans message (critère 3)', async () => {
     const calls = setup({ putResult: elsewhere })
     const user = userEvent.setup()
