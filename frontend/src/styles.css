@@ -9205,6 +9205,9 @@ body.split-dragging {
 .raw-diagram-facts dd {
   margin: 0;
 }
+.raw-diagram-source-actions {
+  justify-content: flex-end;
+}
 .raw-diagram-names {
   display: flex;
   flex-wrap: wrap;
