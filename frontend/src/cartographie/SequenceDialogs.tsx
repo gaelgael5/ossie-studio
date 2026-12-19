@@ -241,6 +241,15 @@ const MODE_LABELS: Record<ImportMode, string> = {
   raw: 'cartoImportFromRaw',
 }
 
+/** Un diagramme de séquence collecté, désigné pour l'import : sa source, le chemin de sa
+ *  copie sous `raw/diagrams/`, le nom proposé et l'endroit montré. */
+export interface RawSequenceRef {
+  source: string
+  path: string
+  label: string
+  where: string
+}
+
 /** Le refus d'une vérification, dit avec le message de l'erreur du même code. */
 function checkError(t: (key: string, options?: Record<string, unknown>) => string, error: CartoSequenceCheck['error']): string {
   if (!error) return ''
@@ -255,6 +264,7 @@ export function ImportSequenceDialog({
   fromRaw = false,
   onClose,
   domain = null,
+  exposing = null,
 }: {
   spaceId: string
   branchId: string
@@ -265,12 +275,15 @@ export function ImportSequenceDialog({
   onClose: () => void
   /** Ouverte depuis un domaine (ticket c3980ec3) : la séquence importée y est rangée. */
   domain?: DomainTarget | null
+  /** « Exposer dans la carto » depuis l'écran d'un diagramme collecté : ce diagramme-là,
+   *  chargé d'emblée, sans autre choix de provenance. */
+  exposing?: RawSequenceRef | null
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
   const placeCreated = usePlaceCreated(spaceId, branchId)
-  const [mode, setMode] = useState<ImportMode>('file')
+  const [mode, setMode] = useState<ImportMode>(exposing ? 'raw' : 'file')
   // La fenêtre de sélection d'un diagramme de raw est ouverte (à la place de celle-ci).
   const [picking, setPicking] = useState(false)
   const [file, setFile] = useState<Chosen | null>(null)
@@ -337,7 +350,7 @@ export function ImportSequenceDialog({
   })
   // Le diagramme de raw choisi : son texte intégral, lu dans la copie collectée.
   const rawText = useMutation({
-    mutationFn: (d: IndexedRawDiagram) => api.getRawDiagram(spaceId, branchId, d.source, d.path),
+    mutationFn: (d: { source: string; path: string }) => api.getRawDiagram(spaceId, branchId, d.source, d.path),
   })
   const clear = () => {
     generation.current += 1
@@ -426,8 +439,7 @@ export function ImportSequenceDialog({
     const text = await chosen.text()
     await load({ name: chosen.name, size: chosen.size, text, plantuml: isPlantUml(chosen.name, text), filename: chosen.name })
   }
-  const pick = async (d: IndexedRawDiagram) => {
-    setPicking(false)
+  const loadRaw = async (d: RawSequenceRef) => {
     clear()
     let detail: { text: string; format: string }
     try {
@@ -435,18 +447,26 @@ export function ImportSequenceDialog({
     } catch {
       return // l'erreur est dite dans la fenêtre
     }
-    const label = rawDiagramLabel(d)
     await load({
-      name: label,
+      name: d.label,
       size: new Blob([detail.text]).size,
       text: detail.text,
       plantuml: detail.format === 'plantuml',
       filename: d.path,
-      proposedName: label,
+      proposedName: d.label,
       origin: { source: d.source, path: d.path },
-      where: `${d.source} / ${rawDiagramPath(d)}`,
+      where: d.where,
     })
   }
+  const pick = (d: IndexedRawDiagram) => {
+    setPicking(false)
+    return loadRaw({ source: d.source, path: d.path, label: rawDiagramLabel(d), where: `${d.source} / ${rawDiagramPath(d)}` })
+  }
+  // Le diagramme à exposer se charge une fois, à l'ouverture.
+  useEffect(() => {
+    if (exposing) void loadRaw(exposing)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const switchMode = (next: ImportMode) => {
     if (next !== mode) {
       clear()
@@ -477,22 +497,28 @@ export function ImportSequenceDialog({
       ? 'cartoImportNameHintRaw'
       : 'cartoImportNameHint'
   return (
-    <Dialog title={t(fromRaw ? 'cartoImportSequenceTitleRaw' : 'cartoImportSequenceTitle')} onClose={onClose}>
+    <Dialog
+      title={t(exposing ? 'cartoExposeSequenceTitle' : fromRaw ? 'cartoImportSequenceTitleRaw' : 'cartoImportSequenceTitle')}
+      onClose={onClose}
+    >
       <ErrorList messages={[rawText.error, check.error, importing.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
-      {/* « Coller » n'a besoin d'aucun autre droit : le choix est toujours offert. */}
-      <div className="carto-filter-group" role="group" aria-label={t('cartoImportFrom')}>
-        {(fromRaw ? (['file', 'paste', 'raw'] as const) : (['file', 'paste'] as const)).map((value) => (
-          <button
-            key={value}
-            type="button"
-            className={`curation-chip${mode === value ? ' active' : ''}`}
-            aria-pressed={mode === value}
-            onClick={() => switchMode(value)}
-          >
-            {t(MODE_LABELS[value])}
-          </button>
-        ))}
-      </div>
+      {/* « Coller » n'a besoin d'aucun autre droit : le choix est toujours offert. Pour
+          exposer un diagramme collecté, la provenance est fixée : pas de choix. */}
+      {exposing ? null : (
+        <div className="carto-filter-group" role="group" aria-label={t('cartoImportFrom')}>
+          {(fromRaw ? (['file', 'paste', 'raw'] as const) : (['file', 'paste'] as const)).map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={`curation-chip${mode === value ? ' active' : ''}`}
+              aria-pressed={mode === value}
+              onClick={() => switchMode(value)}
+            >
+              {t(MODE_LABELS[value])}
+            </button>
+          ))}
+        </div>
+      )}
       {mode === 'paste' ? (
         <SequencePaste
           text={pasted}
@@ -501,6 +527,18 @@ export function ImportSequenceDialog({
           format={pasteFormat}
           onFormat={(format) => setOverride({ detected: detectedAs, format })}
         />
+      ) : exposing ? (
+        <div className="carto-dropzone carto-raw-chosen">
+          <span className="carto-file-badge mono">{file?.plantuml ? '.puml' : '.mmd'}</span>
+          {rawText.isPending ? (
+            <span className="muted">{t('loading')}</span>
+          ) : (
+            <span className="stack-tight">
+              <strong>{exposing.label}</strong>
+              <span className="muted small mono">{exposing.where}</span>
+            </span>
+          )}
+        </div>
       ) : raw ? (
         <button type="button" className="carto-dropzone carto-raw-chosen" onClick={() => setPicking(true)}>
           <span className="carto-file-badge mono">{file?.plantuml ? '.puml' : '.mmd'}</span>
@@ -618,7 +656,7 @@ export function ImportSequenceDialog({
           disabled={!importable}
           onClick={() => importing.mutate()}
         >
-          {t('cartoImportAndOpen')}
+          {t(exposing ? 'cartoExposeAndOpen' : 'cartoImportAndOpen')}
         </BusyButton>
       </div>
     </Dialog>

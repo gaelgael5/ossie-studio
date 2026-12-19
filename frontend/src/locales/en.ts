@@ -5151,6 +5151,16 @@ export const en = {
     cartoDomainChipChange: 'Change the domain',
     cartoNewSequenceTitle: 'New sequence',
     cartoImportSequenceTitle: 'Import a Mermaid or PlantUML file',
+    // "Expose in the map" from the screen of a collected sequence diagram.
+    cartoExposeButton: 'Expose in the map',
+    cartoExposeSequenceTitle: 'Expose in the map',
+    cartoExposeAndOpen: 'Expose and open',
+    cartoExposeDomainTitle: 'Choose a map domain',
+    cartoExposeDomainHint: 'The sequence will be put in the chosen domain. You will then set its name, its key and the object it details.',
+    cartoExposeDomainSearch: 'Search a domain',
+    cartoExposeDomainNoMatch: 'No domain matches.',
+    cartoExposeNoDomain: 'The map has no domain yet.',
+    cartoExposeOpenSequences: 'Create a domain in the Sequences screen',
     // Import a sequence from raw (ticket 4ddec033).
     cartoImportSequenceTitleRaw: 'Import a Mermaid or PlantUML diagram',
     cartoImportFrom: 'Import from',
