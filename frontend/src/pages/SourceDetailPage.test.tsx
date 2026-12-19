@@ -62,6 +62,24 @@ describe('SourceDetailPage — retour à la liste', () => {
 })
 
 describe('SourceDetailPage — bouton Collecter', () => {
+  // Ticket 7fb154f5 : le motif se lit dès l'ouverture, sans avoir à cliquer sur « Collecter ».
+  it('une connexion hors de l’espace : motif affiché d’emblée, « Collecter » grisé', async () => {
+    const body = JSON.stringify({
+      sources: [
+        {
+          slug: 'copie', label: 'Copie', type: 'postgres', ok: true,
+          connection: { slug: 'ventes', kind: 'missing' }, parameters: { database: 'DB' },
+        },
+      ],
+    })
+    renderAt('/sources/copie', body)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'La connexion « ventes » n’est pas une connexion de cet espace.',
+    )
+    const button = await screen.findByRole('button', { name: 'Collecter' })
+    await vi.waitFor(() => expect(button).toBeDisabled())
+  })
+
   it('une source Snowflake se collecte : le bouton est actif (917102e5)', async () => {
     const body = JSON.stringify({
       sources: [

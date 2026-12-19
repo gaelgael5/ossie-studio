@@ -116,6 +116,39 @@ describe('SourcesPage — connexion qui n’est pas de l’espace (d6c0e8f2)', (
     expect(await screen.findByText('« crm-db » n’est pas une connexion de l’espace')).toBeInTheDocument()
   })
 
+  // Ticket 7fb154f5 (vérification d'intention, scénario 2) : la ligne gardait « Valide » et
+  // « Collecter » alors que le serveur refuse la collecte.
+  it('la source est en erreur : ni « Valide » ni « Collecter », « Modifier » et « Supprimer » gardés', async () => {
+    const out = { ...SF, slug: 'copie', label: 'Copie', connection: { slug: 'crm-db', kind: 'missing' } }
+    common(out)
+    vi.spyOn(api, 'listSources').mockResolvedValue({ sources: [out, SF] } as never)
+    spaceConnections([], [{ id: 'c1', slug: 'sf', label: 'SF', engine: 'snowflake' }])
+    renderPage()
+    const row = (await screen.findByText('Copie')).closest('tr') as HTMLElement
+    const motif = within(row).getByText('« crm-db » n’est pas une connexion de l’espace')
+    expect(motif).toHaveClass('text-danger')
+    expect(within(row).queryByText('Valide')).not.toBeInTheDocument()
+    expect(within(row).queryByRole('link', { name: 'Collecter' })).not.toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Modifier' })).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Supprimer' })).toBeInTheDocument()
+    // La source dont la connexion est de l'espace ne change pas (critère 5).
+    const ok = screen.getByText('Datavault').closest('tr') as HTMLElement
+    expect(within(ok).getByText('Valide')).toBeInTheDocument()
+    expect(within(ok).getByRole('link', { name: 'Collecter' })).toHaveAttribute('href', '/sources/dv')
+  })
+
+  it('en lecture seule : le même état en erreur, sans aucun bouton', async () => {
+    vi.spyOn(api, 'mySpaceCapabilities').mockResolvedValue({ capabilities: ['sources:read'] })
+    common({ ...SF, connection: { slug: 'crm-db', kind: 'missing' } })
+    spaceConnections([], [])
+    renderPage()
+    const row = (await screen.findByText('Datavault')).closest('tr') as HTMLElement
+    expect(within(row).getByText('« crm-db » n’est pas une connexion de l’espace')).toHaveClass('text-danger')
+    expect(within(row).queryByText('Valide')).not.toBeInTheDocument()
+    expect(within(row).queryByRole('link', { name: 'Collecter' })).toBeNull()
+    expect(within(row).queryByRole('button')).toBeNull()
+  })
+
   it('base SQL : message, « Enregistrer » inactif tant qu’une base de l’espace n’est pas choisie', async () => {
     common({ ...SF, connection: { slug: 'crm-db', kind: 'missing' } })
     // L'espace a une base du même moteur, et une autre d'un autre moteur, non proposée.

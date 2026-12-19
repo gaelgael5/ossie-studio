@@ -26,7 +26,7 @@ import { IconButton } from '../components/IconButton'
 import { WatchBadge } from '../components/BranchWatch'
 import { OutsideSpaceNote, connectionOutsideSpace } from '../components/OutsideSpaceConnection'
 import { refreshAfterDraftWrite } from '../draftRefresh'
-import { SOURCE_TYPES } from '../sourceTypes'
+import { SOURCE_TYPES, connectionOutOfSpace } from '../sourceTypes'
 
 // Choix « liste propre à cette source » d'une source d'avant les profils de parsing.
 const OWN_PARSERS = '__own__'
@@ -304,10 +304,8 @@ export function SourcesPage() {
                         {source.ok ? (
                           <>
                             {source.type}
-                            <div className="muted small">
-                              {source.connection?.kind === 'missing'
-                                ? t('sourceConnectionNotInSpace', { slug: source.connection.slug })
-                                : source.connection?.label}
+                            <div className={connectionOutOfSpace(source) ? 'muted small mono' : 'muted small'}>
+                              {connectionOutOfSpace(source) ? source.connection?.slug : source.connection?.label}
                             </div>
                           </>
                         ) : (
@@ -316,7 +314,13 @@ export function SourcesPage() {
                       </td>
                       <td className="muted">{source.ok ? whatIsRead(source, t) : ''}</td>
                       <td>
-                        {source.ok ? (
+                        {/* Ticket 7fb154f5 : une connexion hors de l'espace rend la source
+                            impossible à collecter ; elle n'est pas « Valide ». */}
+                        {connectionOutOfSpace(source) ? (
+                          <span className="text-danger">
+                            {t('sourceConnectionNotInSpace', { slug: source.connection?.slug })}
+                          </span>
+                        ) : source.ok ? (
                           <div className="row">
                             <span className="pill text-ok">
                               {t('sourceValid')}
@@ -333,7 +337,7 @@ export function SourcesPage() {
                       </td>
                       <td>
                         <div className="row">
-                          {canCollect && source.ok && SOURCE_TYPES.includes(source.type ?? '') ? (
+                          {canCollect && source.ok && !connectionOutOfSpace(source) && SOURCE_TYPES.includes(source.type ?? '') ? (
                             <Link to={`/sources/${source.slug}`} className="btn btn-sm btn-primary">
                               {t('collect')}
                             </Link>
