@@ -106,3 +106,31 @@ async def test_route_limitee_au_domaine(app: FastAPI, space: ApiSpace) -> None: 
     url = f"{space.base}/contrats/associer/doublons"
     assert len((await space.client.get(url, params={"domaine": "ventes"})).json()["groups"]) == 1
     assert (await space.client.get(url, params={"domaine": "stock"})).json()["groups"] == []
+
+
+def test_une_methode_generique_ne_rapproche_personne() -> None:
+    """Gael, 19/12/2026 : les méthodes de santé qu'un socle commun ajoute à chaque service
+    rapprochaient des contrats de services différents à 100 %. Portées par plus de
+    `GENERIC_LIMIT` contrats de l'espace (tous domaines), elles ne comptent plus ; les
+    méthodes propres d'un même contrat vu sous deux vues le rapprochent toujours."""
+    health = {"GET /sante/version", "GET /sante/ping"}
+    services = ["Paniers", "Factures", "Livraisons", "Clients", "Avis", "Stocks"]
+    many = [
+        Candidate(f"CTR-{i}", f"{n} sante", "openapi", M(health), domain="ventes")
+        for i, n in enumerate(services)
+    ]
+    # Une vue directe et une vue passerelle du même contrat : méthodes propres + santé.
+    many += [
+        Candidate(
+            "CTR-P1", "Direct paniers", "openapi", M(health | {"GET /paniers"}), domain="ventes"
+        ),
+        Candidate(
+            "CTR-P2", "Passerelle paniers", "openapi", M(health | {"GET /paniers"}), domain="ventes"
+        ),
+    ]
+    found = find_duplicates(many)
+    assert [g.keys for g in found] == [["CTR-P1", "CTR-P2"]]
+    assert found[0].pairs[0].reasons == [METHODS]
+    # Limitée à un domaine, la recherche voit encore la santé comme générique.
+    assert [g.keys for g in find_duplicates(many, domain="ventes")] == [["CTR-P1", "CTR-P2"]]
+    assert find_duplicates(many, domain="achats") == []

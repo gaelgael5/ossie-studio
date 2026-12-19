@@ -293,8 +293,9 @@ async def find_duplicates_route(
     branch_id: uuid.UUID,
     domaine: str = "",
 ) -> dict[str, object]:
-    """`domaine` : seulement les contrats de ce domaine (la page d'un domaine, Gael
-    19/12/2026) ; vide : tous les domaines, chacun cherché à part.
+    """`domaine` : seulement les lignes de ce domaine (la page d'un domaine, Gael
+    19/12/2026) ; vide : tous les domaines, chacun cherché à part. Les contrats des autres
+    domaines sont lus quand même : ils disent quelles méthodes sont génériques.
 
     Les doublons présumés, rangés en lignes d'association (`contrats/duplicates.py`,
     Gael 18/12/2026) : la dernière version de chaque contrat est lue, ses méthodes et son
@@ -304,8 +305,6 @@ async def find_duplicates_route(
     def read(root: Path, raw: RawContracts) -> tuple[RawContracts, list[_Read]]:
         out: list[_Read] = []
         for contract in load_contracts(root).values():
-            if domaine and contract.domain != domaine:
-                continue
             version = contract.versions[-1] if contract.versions else None
             rel = version_content_path(root, raw, contract, version) if version else None
             data = read_content(root, raw, rel) if rel else None
@@ -326,7 +325,7 @@ async def find_duplicates_route(
 
     def compute() -> dict[str, Any]:
         candidates = [_candidate(f, loaded) for f in found]
-        groups = find_duplicates(candidates)
+        groups = find_duplicates(candidates, domain=domaine or None)
         shown = {f.contract.key: f for f in found}
         return {
             "groups": [
