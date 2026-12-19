@@ -11,10 +11,14 @@ function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>
 }
 
-function stub(body: unknown) {
+/** `body` : la liste de l'onglet ; `domains` : les domaines de l'espace. */
+function stub(body: unknown, domains: unknown[] = [{ slug: 'ventes', label: 'Ventes' }]) {
   vi.stubGlobal(
     'fetch',
-    vi.fn(() => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })),
+    vi.fn((url: string) => {
+      const answer = url.endsWith('/cartographie/domaines') ? { domains, problems: [] } : body
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(answer)) })
+    }),
   )
 }
 
@@ -27,11 +31,19 @@ describe('retour vers le domaine', () => {
     await waitFor(() => expect(ranged.result.current).toBe('/cartographie/sequences?domaine=ventes'))
   })
 
-  it('hors domaine, ou tant que la liste n’est pas lue : la racine de l’onglet', async () => {
-    stub({ models: [{ slug: 'vue-ventes', domain: null }] })
+  it('hors domaine : « Sans domaine », où l’élément se trouve (Gael, 19/12/2026)', async () => {
+    stub({ sequences: [{ key: 'SEQ-RETOUR', domain: null }] })
+    const loose = renderHook(() => useDomainBackPath('s1', 'b1', { type: 'sequence', id: 'SEQ-RETOUR' }, '/cartographie/sequences'), { wrapper })
+    // Tant que rien n'est lu : la racine.
+    expect(loose.result.current).toBe('/cartographie/sequences')
+    await waitFor(() => expect(loose.result.current).toBe('/cartographie/sequences?domaine=-'))
+  })
+
+  it('un espace sans aucun domaine : la racine de l’onglet', async () => {
+    stub({ models: [{ slug: 'vue-ventes', domain: null }] }, [])
     const root = renderHook(() => useDomainBackPath('s1', 'b1', { type: 'carto_modele', id: 'vue-ventes' }, '/cartographie/modeles'), { wrapper })
     expect(root.result.current).toBe('/cartographie/modeles')
-    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled())
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2))
     expect(root.result.current).toBe('/cartographie/modeles')
   })
 })
