@@ -12,6 +12,8 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+import urban_class
+import urban_sequence
 
 from ossie_studio.parsers import yaml_shape
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
@@ -96,6 +98,50 @@ def test_plantuml_piege(line: str) -> None:
     ids=["titre", "titre-d-en-tete", "texte-de-lien", "espaces-sans-fleche"],
 )
 def test_mermaid_piege(text: str) -> None:
+    _fast(lambda: read_mermaid("docs/a.mmd", text))
+
+
+# Séquences, classes et entités : lues par `urban_sequence.parse` et `urban_class.parse`,
+# en temps linéaire depuis urban-sequence 2.2.2 et urban-class 1.1.2. Avec une version
+# plus ancienne, une seule de ces lignes bloque la suite de tests : le test attend la
+# montée de version (garde à retirer avec la montée, dans `pyproject.toml`).
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in text.split("."))
+
+
+LINEAR_LIBRARIES = _version(urban_sequence.__version__) >= (2, 2, 2) and _version(
+    urban_class.__version__
+) >= (1, 1, 2)
+
+
+@pytest.mark.skipif(
+    not LINEAR_LIBRARIES,
+    reason="urban-sequence 2.2.2 et urban-class 1.1.2 pas encore publiés ni montés",
+)
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"sequenceDiagram\n  A -> {SPACES}B\n",
+        f"sequenceDiagram\n  participant A{SPACES}B\n",
+        f"sequenceDiagram\n  note over {SPACES}A\n",
+        f"classDiagram\n  A{'.' * 120_000}!\n",
+        f"classDiagram\n  class A{SPACES}x\n",
+        f"classDiagram\n  <<{SPACES}\n",
+        f"erDiagram\n  A[{SPACES}\n",
+        f"erDiagram\n  A {{\n    string id{' PK' * 40_000}!\n  }}\n",
+    ],
+    ids=[
+        "sequence-message",
+        "sequence-participant",
+        "sequence-note",
+        "classes-relation-en-points",
+        "classes-declaration",
+        "classes-annotation",
+        "entites-crochet-ouvert",
+        "entites-attribut-a-cles",
+    ],
+)
+def test_mermaid_sequence_et_classes_pieges(text: str) -> None:
     _fast(lambda: read_mermaid("docs/a.mmd", text))
 
 
