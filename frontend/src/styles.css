@@ -11435,13 +11435,37 @@ a.theme-row-label:hover {
 }
 .gs-pv-actions {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   margin-top: 16px;
   align-items: center;
 }
+/* Les boutons de l'aperçu : petits, de même hauteur, le raccourci séparé du libellé par
+   l'écart du bouton (il collait au texte de « Nouvel onglet »). */
 .gs-pv-actions .btn {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.gs-pv-actions .gs-kbd {
+  margin: 0;
+  font-size: 0.66rem;
+  line-height: 1.4;
+  border-bottom-width: 1px;
+}
+.gs-pv-actions .btn:not(.btn-primary) .gs-kbd {
+  background: transparent;
+}
+/* Copier le lien : une action secondaire, sans cadre, pour ne pas faire trois boutons égaux. */
+.gs-pv-actions .gs-pv-copy {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.gs-pv-actions .gs-pv-copy:hover {
+  color: var(--text);
+  background: var(--panel);
 }
 .gs-foot {
   display: flex;
@@ -11659,4 +11683,14 @@ html.work-stretched body {
   color: var(--muted);
   flex-direction: column;
   gap: 2px;
+}
+
+/* Le propriétaire d'un contrat d'une ligne de doublons ; en couleur d'alerte quand la ligne
+   en mêle plusieurs (Gael, 19/12/2026 : « il faut vraiment que ce soit voyant »). */
+.contrats-duplicate-owner {
+  color: var(--muted);
+}
+.contrats-duplicate-owner.differ {
+  color: var(--warn);
+  font-weight: 600;
 }

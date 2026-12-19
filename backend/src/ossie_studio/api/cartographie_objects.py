@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -89,6 +90,7 @@ from ossie_studio.cartographie.type_lock_rules import (
     BY_END,
     BY_OBJECT,
     BY_TYPE,
+    ObjectLock,
     locked_ends,
     object_lock,
     refuse_creation,
@@ -624,20 +626,13 @@ async def get_object(
         # inconnu garde son 404, rendu plus bas).
         if ref in space.objects:
             visibility.require(ref)
-        models = await target.read(lambda root: models_retaining_described(root, ref))
-        processes = await target.read(lambda root: processes_detailing_described(root, ref))
-        decisions = await target.read(lambda root: decisions_detailing_described(root, ref))
-        sequences = await target.read(lambda root: sequences_detailing_described(root, ref))
-        citing = await target.read(lambda root: sequences_citing_described(root, ref))
-        imported = await target.read(lambda root: imported_by_on_disk(root, type_slug, key))
-        lock = await target.read(lambda root: object_lock(root, type_slug, key))
         found = space.objects.get(ref)
-        # Le fichier tel qu'il est stocké (ticket 7dc220a4 : l'onglet Résumé d'un type
-        # affiche « pour le moment l'objet yaml »), pas une resérialisation.
-        text = (
-            await target.read(lambda root: _stored_text(root, found[0]))
-            if found is not None
-            else None
+        # Une seule lecture de la branche pour tout ce que la fiche cherche autour de
+        # l'objet : chaque lecture ouvre la vue du brouillon (git rev-parse, brouillon relu
+        # en base), et les diagrammes relisaient chacun la cartographie. Mesuré sur test1 le
+        # 19/12/2026 : neuf lectures et quatre relectures faisaient 1,5 s de la fiche.
+        around = await target.read(
+            lambda root: _around(root, ref, type_slug, key, found[0] if found else None)
         )
     except CartographieError as exc:
         # Ticket fdcd642c : le verrou relit le fichier d'extension du type hors du chargeur
@@ -650,19 +645,59 @@ async def get_object(
     states = await draft_states(conn, workdir, branch_id)
     # Dans un fil : la fiche évalue les conditions d'affichage dans un processus
     # d'évaluation qu'elle attend (ticket f285aac7) ; la boucle du serveur continue.
+    lock = around.lock
     detail = await asyncio.to_thread(
-        _detail, space, ref, dates, states, models, processes, decisions, sequences, citing
+        _detail,
+        space,
+        ref,
+        dates,
+        states,
+        around.models,
+        around.processes,
+        around.decisions,
+        around.sequences,
+        around.citing,
     )
     return {
         **mark_detail(detail, visibility),
-        "yaml": text,
-        "imported_by": imported,
+        "yaml": around.text,
+        "imported_by": around.imported,
         # Objet verrouillé (ticket 77515264 : importé, par son type ; ticket fb3e6ee5 : par
         # sa fiche, ou par une extrémité pour une relation) : la fiche est en lecture.
         "locked": lock.locked,
         # Ce qui le verrouille, pour le message au survol des boutons désactivés.
         "lock": {**lock.payload(), "by": lock.by},
     }
+
+
+@dataclass(frozen=True)
+class _Around:
+    """Ce que la fiche d'un objet lit autour de lui, en une lecture de la branche."""
+
+    models: list[tuple[str, str, str]]
+    processes: list[tuple[str, str]]
+    decisions: list[tuple[str, str]]
+    sequences: list[tuple[str, str]]
+    citing: list[tuple[str, str, str]]
+    imported: list[dict[str, Any]]
+    lock: ObjectLock
+    text: str | None
+
+
+def _around(root: Path, ref: str, type_slug: str, key: str, path: str | None) -> _Around:
+    carto = read_cartographie(root)
+    return _Around(
+        models=models_retaining_described(root, ref),
+        processes=processes_detailing_described(root, ref, carto),
+        decisions=decisions_detailing_described(root, ref, carto),
+        sequences=sequences_detailing_described(root, ref, carto),
+        citing=sequences_citing_described(root, ref, carto),
+        imported=imported_by_on_disk(root, type_slug, key),
+        lock=object_lock(root, type_slug, key),
+        # Le fichier tel qu'il est stocké (ticket 7dc220a4 : l'onglet Résumé d'un type
+        # affiche « pour le moment l'objet yaml »), pas une resérialisation.
+        text=_stored_text(root, path) if path is not None else None,
+    )
 
 
 def _stored_text(root: Path, path: str) -> str | None:

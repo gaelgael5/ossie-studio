@@ -313,6 +313,7 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
         <DuplicatesPanel
           spaceId={spaceId}
           branchId={branchId}
+          domain={current?.slug}
           onClose={() => setDuplicates(false)}
           onCompare={(keys) => {
             setSelected(keys)

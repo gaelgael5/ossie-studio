@@ -9,6 +9,7 @@ import type {
 import { errorMessages } from "../errors";
 import { ErrorList } from "../components/ErrorList";
 import { CodeMerge } from "../components/CodeMerge";
+import { ownerLabel, useCartoObjectIndex } from "./ContractOwnerSection";
 
 // Étape 2 de « Associer… » (ticket 551113b9, epic 041b09e0) : la personne choisit le contrat
 // gardé et la vue de chaque version reprise ; le serveur calcule le plan (`contrats/associate.py`,
@@ -67,6 +68,10 @@ export function AssociateStep({
     placeholderData: keepPreviousData,
   });
   const data = plan.data;
+  // Le propriétaire de chaque contrat dans le choix du gardé (Gael, 19/12/2026) : deux
+  // propriétaires peuvent désigner le même contrat, encore faut-il les voir.
+  const owners = useCartoObjectIndex(spaceId, branchId).index;
+  const ownerName = (ref: string) => ownerLabel(ref, owners.get(ref));
   // Préremplie quand le format n'a qu'une vue possible (ticket) : une version sans vue la reçoit ;
   // « aucune » reste au choix. Une seule fois, et de nouveau quand le gardé change.
   useEffect(() => {
@@ -110,7 +115,7 @@ export function AssociateStep({
               data && [data.kept, ...data.absorbed].find((c) => c.key === key);
             return (
               <option key={key} value={key}>
-                {head ? `${head.name} (${key})` : key}
+                {head ? `${head.name} (${key})${head.owner ? ` — ${t("contratOwnerChip", { owner: ownerName(head.owner) })}` : ""}` : key}
               </option>
             );
           })}

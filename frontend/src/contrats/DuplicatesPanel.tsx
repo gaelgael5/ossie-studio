@@ -5,6 +5,7 @@ import { api } from '../apiClient'
 import type { ContratDuplicateGroup } from '../apiClient'
 import { ErrorList } from '../components/ErrorList'
 import { errorMessages } from '../errors'
+import { ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
 
 // « Rechercher les doublons » (Gael, 18/12/2026 : « Quand on appuie sur le bouton tu cherches
 // les doublons présumés. puis à la place des contrats tu affiches les candidats […] tu les
@@ -21,20 +22,27 @@ export const DUPLICATES_QUERY = 'contrats-doublons'
 export function DuplicatesPanel({
   spaceId,
   branchId,
+  domain,
   onClose,
   onCompare,
 }: {
   spaceId: string
   branchId: string
+  /** Le domaine ouvert : la recherche s'y limite ; absent (racine) : tous les domaines. */
+  domain?: string
   onClose: () => void
   onCompare: (keys: string[]) => void
 }) {
   const { t } = useTranslation()
   const found = useQuery({
-    queryKey: [DUPLICATES_QUERY, spaceId, branchId],
-    queryFn: () => api.contratDuplicates(spaceId, branchId),
+    queryKey: [DUPLICATES_QUERY, spaceId, branchId, domain ?? ''],
+    queryFn: () => api.contratDuplicates(spaceId, branchId, domain),
   })
   const groups = found.data?.groups ?? []
+  // Le propriétaire de chaque contrat, nommé (Gael, 19/12/2026 : « il faut être capable de
+  // voir les owner dans la liste ») ; une ligne peut en mêler deux, et le dit.
+  const owners = useCartoObjectIndex(spaceId, branchId).index
+  const ownerName = (ref: string | undefined) => (ref ? ownerLabel(ref, owners.get(ref)) : '')
   return (
     <section className="panel stack contrats-duplicates" aria-label={t('contratDuplicatesTitle')}>
       <div className="row">
@@ -53,13 +61,21 @@ export function DuplicatesPanel({
       ) : null}
       {found.isSuccess && groups.length === 0 ? <p className="empty-note">{t('contratDuplicatesNone')}</p> : null}
       {groups.map((group) => (
-        <DuplicateRow key={group.contracts.map((c) => c.key).join('|')} group={group} onCompare={onCompare} />
+        <DuplicateRow key={group.contracts.map((c) => c.key).join('|')} group={group} ownerName={ownerName} onCompare={onCompare} />
       ))}
     </section>
   )
 }
 
-function DuplicateRow({ group, onCompare }: { group: ContratDuplicateGroup; onCompare: (keys: string[]) => void }) {
+function DuplicateRow({
+  group,
+  ownerName,
+  onCompare,
+}: {
+  group: ContratDuplicateGroup
+  ownerName: (ref: string | undefined) => string
+  onCompare: (keys: string[]) => void
+}) {
   const { t } = useTranslation()
   const [checked, setChecked] = useState(() => new Set(group.contracts.map((c) => c.key)))
   const keys = group.contracts.map((c) => c.key).filter((k) => checked.has(k))
@@ -83,10 +99,14 @@ function DuplicateRow({ group, onCompare }: { group: ContratDuplicateGroup; onCo
               <span className="muted small">
                 {[c.domain_label || c.domain, c.latest_version ?? t('contratDuplicatesNoVersion')].filter(Boolean).join(' · ')}
               </span>
+              <span className={`contrats-duplicate-owner small${group.owners_differ ? ' differ' : ''}`}>
+                {c.owner ? t('contratOwnerChip', { owner: ownerName(c.owner) }) : t('contratDuplicatesNoOwner')}
+              </span>
             </label>
           </li>
         ))}
       </ul>
+      {group.owners_differ ? <p className="carto-model-warn small">{t('contratDuplicatesOwnersDiffer')}</p> : null}
       <ul className="contrats-duplicate-reasons small">
         {group.pairs.map((p) => (
           <li key={`${p.a}|${p.b}`}>

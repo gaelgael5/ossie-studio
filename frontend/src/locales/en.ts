@@ -1870,6 +1870,8 @@ export const en = {
     contratDuplicatesSearching: 'Looking for duplicates…',
     contratDuplicatesNone: 'No presumed duplicate: no contract looks enough like another of the same format.',
     contratDuplicatesNoVersion: 'no version',
+    contratDuplicatesNoOwner: 'No owner',
+    contratDuplicatesOwnersDiffer: 'Different owners: check that this is really the same contract. The kept contract’s owner will stay.',
     contratDuplicatesRow: 'Proposed link: {{names}}',
     contratDuplicatesPair: '{{a}} and {{b}}: {{reasons}}',
     contratDuplicatesReason: {

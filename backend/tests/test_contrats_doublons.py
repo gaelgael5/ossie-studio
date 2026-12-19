@@ -62,3 +62,47 @@ async def test_route_rend_les_lignes(app: FastAPI, space: ApiSpace) -> None:  # 
     assert [c["key"] for c in group["contracts"]] == ["CTR-LIVRES", "CTR-LIVRES-GW"]
     assert group["contracts"][0]["latest_version"] == "v1"
     assert group["pairs"][0]["reasons"][0] == SAME_CONTENT
+    assert group["owners_differ"] is False
+
+
+def test_jamais_entre_deux_domaines_mais_entre_deux_proprietaires() -> None:
+    """Gael, 19/12/2026 : le même contenu dans deux domaines n'est pas un doublon à associer ;
+    chez deux propriétaires, si (une application séparée en deux modules)."""
+    same = M({"GET /livres", "GET /auteurs"})
+
+    def contract(key: str, domain: str, owner: str = "") -> Candidate:
+        return Candidate(key, "Catalogue", "openapi", same, "d1", domain=domain, owner=owner)
+
+    found = find_duplicates(
+        [
+            contract("CTR-A", "ventes", "application/APP-BOUTIQUE"),
+            contract("CTR-B", "ventes", "application/APP-BOUTIQUE"),
+            contract("CTR-C", "ventes", "application/APP-STOCK"),
+            contract("CTR-D", "stock", "application/APP-BOUTIQUE"),
+            contract("CTR-E", "ventes"),
+            contract("CTR-F", "ventes"),
+        ]
+    )
+    assert [g.keys for g in found] == [["CTR-A", "CTR-B", "CTR-C", "CTR-E", "CTR-F"]]
+
+
+def test_un_nom_proche_sans_methode_commune_ne_suffit_pas() -> None:
+    """Gael, 19/12/2026 : « Suivi » et « Suivi API » sans aucune méthode commune remontaient
+    par le seul nom. Les méthodes lisibles décident ; illisibles, le nom suffit encore."""
+    found = find_duplicates(
+        [
+            Candidate("CTR-A", "Suivi", "openapi", M({"GET /suivi/{id}"})),
+            Candidate("CTR-B", "Suivi API", "openapi", M({"GET /Suivi/Dernier", "POST /x"})),
+            Candidate("CTR-C", "Stock", "wsdl"),
+            Candidate("CTR-D", "Stock API", "wsdl"),
+        ]
+    )
+    assert [g.keys for g in found] == [["CTR-C", "CTR-D"]]
+
+
+async def test_route_limitee_au_domaine(app: FastAPI, space: ApiSpace) -> None:  # noqa: F811
+    await _create(space, "CTR-LIVRES", content=_V1)
+    await _create(space, "CTR-LIVRES-GW", content=_V1)
+    url = f"{space.base}/contrats/associer/doublons"
+    assert len((await space.client.get(url, params={"domaine": "ventes"})).json()["groups"]) == 1
+    assert (await space.client.get(url, params={"domaine": "stock"})).json()["groups"] == []

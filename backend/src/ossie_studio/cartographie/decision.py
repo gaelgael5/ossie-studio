@@ -446,11 +446,15 @@ def referenced_objects(decision: Decision, space: Cartographie) -> list[dict[str
     return [entry for key, entry in out.items() if key not in ambiguous]
 
 
-def decisions_detailing_described(root: Path, ref: str) -> list[tuple[str, str]]:
+def decisions_detailing_described(
+    root: Path, ref: str, space: Cartographie | None = None
+) -> list[tuple[str, str]]:
     """Les décisions DMN (clé, description) qui détaillent un objet (`type/CLÉ`). La
     description vient de la lecture qui trouve le rattachement : aucune lecture de plus
-    pour la fiche (ticket 000d3a27)."""
-    space = read_cartographie(root)
+    pour la fiche (ticket 000d3a27).
+    `space` : la cartographie déjà lue par l'appelant (la fiche d'un objet la lit une fois
+    pour toutes ses recherches) ; relue ici sinon."""
+    space = space if space is not None else read_cartographie(root)
     wanted = space.resolve(ref) or ref
     out = []
     for decision_key in list_decisions(root):
