@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import WorkdirDep
 from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
+from ossie_studio.api.cartographie_domains import create_in_domain, placing_domain
 from ossie_studio.api.cartographie_objects import carto_history, dates_payload
 from ossie_studio.api.common import CartographieAccess, CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
@@ -76,6 +77,7 @@ class ProcessBody(BaseModel):
     key: str = ""
     name: str = ""
     detail_of: str | None = None  # clé du processus métier détaillé (facultatif)
+    domain: str | None = None  # le domaine où le ranger, dans la même écriture (facultatif)
 
 
 class ImportBody(ProcessBody):
@@ -327,9 +329,13 @@ async def create_process(
     if not name:
         raise api_error(CartographieError("process_name_missing"))
     detail = (body.detail_of or "").strip() or None
+    domain = await placing_domain(conn, user, space_id, PROCESS_REF, body.domain)
 
     def write(root: Path) -> None:
-        save_process(root, key, new_process_xml(key, name, *_detail(root, detail)), create=True)
+        text = new_process_xml(key, name, *_detail(root, detail))
+        create_in_domain(
+            root, PROCESS_REF, key, domain, lambda: save_process(root, key, text, create=True)
+        )
 
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
@@ -355,6 +361,7 @@ async def import_process(
     await require_kind(conn, user, space_id, diagram_kind(BPMN), CREATE)
     key, name = body.key.strip(), body.name.strip()
     detail = (body.detail_of or "").strip() or None
+    domain = await placing_domain(conn, user, space_id, PROCESS_REF, body.domain)
 
     def write(root: Path) -> None:
         text = _checked(body.content)
@@ -363,7 +370,9 @@ async def import_process(
             text = with_process_name(text, name)
         if detail:
             text = with_detail(text, *_detail(root, detail))
-        save_process(root, key, text, create=True)
+        create_in_domain(
+            root, PROCESS_REF, key, domain, lambda: save_process(root, key, text, create=True)
+        )
 
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,

@@ -195,6 +195,13 @@ function setup(options: Options = {}) {
         domains.push(created)
         return json(201, { ...created, path: `cartographie/domaines/${created.slug}.yaml`, counts: {}, revision: 'draft:1' })
       }
+      // Créer dans un domaine : le serveur crée et range dans la même écriture, ou refuse
+      // tout (Gael, 19/12/2026).
+      const created = (type: Kind, id: string, make: () => unknown) => {
+        if (req.domain && options.refusePlace) return json(403, { error: 'forbidden' })
+        if (req.domain) members.set(`${type}:${id}`, req.domain)
+        return json(201, { ...(make() as object), revision: 'draft:4' })
+      }
       if (path === `${BASE}/domaines/-/rattachement` && method === 'PUT') {
         if (options.refusePlace) return json(403, { error: 'forbidden' })
         const k = `${req.type}:${req.id}`
@@ -222,15 +229,19 @@ function setup(options: Options = {}) {
         return json(200, { readonly: false, models: models.map(withDomain('carto_modele', (m) => m.slug)), rules: ['standard'] })
       }
       if (path === `${BASE}/modeles` && method === 'POST') {
-        const created = model(String(req.slug), String(req.label))
-        models.push(created)
-        return json(201, { ...created, revision: 'draft:4' })
+        return created('carto_modele', String(req.slug), () => {
+          const made = model(String(req.slug), String(req.label))
+          models.push(made)
+          return made
+        })
       }
       if (path === `${BASE}/sequences` && method === 'GET') return json(200, { sequences: sequences.map(withDomain('sequence', (s) => s.key)) })
       if (path === `${BASE}/sequences` && method === 'POST') {
-        const created = sequence(String(req.key), String(req.name), false)
-        sequences.push(created)
-        return json(201, { ...created, revision: 'draft:4' })
+        return created('sequence', String(req.key), () => {
+          const made = sequence(String(req.key), String(req.name), false)
+          sequences.push(made)
+          return made
+        })
       }
       if (path === `${BASE}/processus` && method === 'GET') {
         return json(200, { readonly: false, processes: processes.map(withDomain('processus', (p) => p.key)) })
@@ -251,15 +262,19 @@ function setup(options: Options = {}) {
         })
       }
       if ((path === `${BASE}/processus` || path === `${BASE}/processus/importer`) && method === 'POST') {
-        const created = process(String(req.key), String(req.name), [])
-        processes.push(created)
-        return json(201, { ...created, revision: 'draft:4' })
+        return created('processus', String(req.key), () => {
+          const made = process(String(req.key), String(req.name), [])
+          processes.push(made)
+          return made
+        })
       }
       if (path === `${BASE}/decisions` && method === 'GET') return json(200, { decisions: decisions.map(withDomain('decision', (d) => d.key)) })
       if (path === `${BASE}/decisions` && method === 'POST') {
-        const created = decision(String(req.key), String(req.name), false)
-        decisions.push(created)
-        return json(201, { ...created, revision: 'draft:4' })
+        return created('decision', String(req.key), () => {
+          const made = decision(String(req.key), String(req.name), false)
+          decisions.push(made)
+          return made
+        })
       }
       return json(200, {})
     }),
@@ -313,6 +328,15 @@ function queryCard(name: string): HTMLElement | null {
   return links.length > 0 ? (links[0].closest('article') as HTMLElement) : null
 }
 
+/** Les créations demandées dans un domaine : `{ id, domain }` (la clé, ou le slug d'un modèle). */
+function createdIn(calls: Call[]) {
+  return calls
+    .filter((c) => c.method === 'POST' && c.body && !c.path.endsWith('/verifier') && !c.path.endsWith('/domaines'))
+    .map((c) => JSON.parse(c.body!) as Record<string, string>)
+    .filter((b) => b.domain)
+    .map((b) => ({ id: b.key ?? b.slug, domain: b.domain }))
+}
+
 function placements(calls: Call[]) {
   return calls.filter((c) => c.method === 'PUT' && c.path === `${BASE}/domaines/-/rattachement`).map((c) => JSON.parse(c.body!))
 }
@@ -350,11 +374,9 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     await user.type(within(dialog).getByLabelText('Libellé'), 'Réassort')
     await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/cartographie/modeles/reassort'))
-    const created = calls.findIndex((c) => c.method === 'POST' && c.path === `${BASE}/modeles`)
-    const placed = calls.findIndex((c) => c.method === 'PUT' && c.path === `${BASE}/domaines/-/rattachement`)
-    expect(created).toBeGreaterThanOrEqual(0)
-    expect(placed).toBeGreaterThan(created)
-    expect(placements(calls)).toEqual([{ type: 'carto_modele', id: 'reassort', domain: 'ventes' }])
+    // Une seule requête crée et range (Gael, 19/12/2026) : plus d'appel de rangement à part.
+    expect(createdIn(calls)).toEqual([{ id: 'reassort', domain: 'ventes' }])
+    expect(placements(calls)).toEqual([])
   })
 
   it('le bouton du haut, dans un domaine ouvert, crée aussi dans ce domaine', async () => {
@@ -365,7 +387,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     const dialog = screen.getByRole('dialog', { name: 'Nouveau modèle' })
     await user.type(within(dialog).getByLabelText('Libellé'), 'Relances')
     await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
-    await waitFor(() => expect(placements(calls)).toEqual([{ type: 'carto_modele', id: 'relances', domain: 'alertes' }]))
+    await waitFor(() => expect(createdIn(calls)).toEqual([{ id: 'relances', domain: 'alertes' }]))
   })
 
   it('filtre à la racine : l’arbre domaine › modèles, seuls les domaines concernés (critère 3)', async () => {
@@ -417,7 +439,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     await within(dialog).findByText('XML BPMN 2.0 valide')
     await user.click(within(dialog).getByRole('button', { name: 'Importer et ouvrir' }))
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/cartographie/processus/PRC-PANIER-EXPRESS'))
-    expect(placements(calls)).toEqual([{ type: 'processus', id: 'PRC-PANIER-EXPRESS', domain: 'ventes' }])
+    expect(createdIn(calls)).toEqual([{ id: 'PRC-PANIER-EXPRESS', domain: 'ventes' }])
   })
 
   it('le tri n’est pas un filtre : la racine reste en vignettes de domaines', async () => {
@@ -461,7 +483,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle séquence' })
     await user.type(within(dialog).getByLabelText('Nom'), 'Retour')
     await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
-    await waitFor(() => expect(placements(calls)).toEqual([{ type: 'sequence', id: 'SEQ-RETOUR', domain: 'ventes' }]))
+    await waitFor(() => expect(createdIn(calls)).toEqual([{ id: 'SEQ-RETOUR', domain: 'ventes' }]))
   })
 
   it('Processus : vignettes de domaines, arbre avec le filtre de participant, création dans le domaine (critère 4)', async () => {
@@ -483,7 +505,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     const dialog = screen.getByRole('dialog', { name: 'Nouveau processus' })
     await user.type(within(dialog).getByLabelText('Nom'), 'Rappel')
     await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
-    await waitFor(() => expect(placements(calls)).toEqual([{ type: 'processus', id: 'PRC-RAPPEL', domain: 'alertes' }]))
+    await waitFor(() => expect(createdIn(calls)).toEqual([{ id: 'PRC-RAPPEL', domain: 'alertes' }]))
   })
 
   it('Décisions : vignettes de domaines, arbre avec le filtre de rattachement, création dans le domaine (critère 4)', async () => {
@@ -503,7 +525,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle décision' })
     await user.type(within(dialog).getByLabelText('Nom'), 'Franchise')
     await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
-    await waitFor(() => expect(placements(calls)).toEqual([{ type: 'decision', id: 'DMN-FRANCHISE', domain: 'ventes' }]))
+    await waitFor(() => expect(createdIn(calls)).toEqual([{ id: 'DMN-FRANCHISE', domain: 'ventes' }]))
   })
 
   it('aucun domaine : les modèles directement, comme avant, plus « + Nouveau domaine » (critère 5)', async () => {
@@ -591,16 +613,17 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     expect(screen.getByRole('button', { name: '+ Nouveau modèle' })).toBeInTheDocument()
   })
 
-  it('rangement refusé après la création : le modèle s’ouvre quand même, un message dit pourquoi', async () => {
-    start({ at: '/cartographie/modeles?domaine=ventes', refusePlace: true })
+  it('rangement refusé : rien n’est créé, la fenêtre reste ouverte et dit pourquoi', async () => {
+    const calls = start({ at: '/cartographie/modeles?domaine=ventes', refusePlace: true })
     const user = userEvent.setup()
     await screen.findByRole('link', { name: 'Écosystème boutique' })
     await user.click(screen.getByRole('button', { name: /^\+ Nouveau modèle Un nom/ }))
     const dialog = screen.getByRole('dialog', { name: 'Nouveau modèle' })
     await user.type(within(dialog).getByLabelText('Libellé'), 'Réassort')
     await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
-    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/cartographie/modeles/reassort'))
-    expect(await screen.findByText(/« Réassort » est créé, mais n’a pas pu être rangé dans « Ventes »/)).toBeInTheDocument()
+    expect(await within(dialog).findByText('Accès refusé.')).toBeInTheDocument()
+    expect(screen.getByTestId('where')).toHaveTextContent('/cartographie/modeles?domaine=ventes')
+    expect(placements(calls)).toEqual([])
   })
 })
 

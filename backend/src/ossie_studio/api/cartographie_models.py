@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import WorkdirDep
 from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
+from ossie_studio.api.cartographie_domains import create_in_domain, placing_domain
 from ossie_studio.api.cartographie_objects import carto_history, dates_payload, relation_choices
 from ossie_studio.api.common import CartographieAccess, CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
@@ -87,6 +88,7 @@ class ModelBody(BaseModel):
     rules: str = STANDARD_RULES  # slug du fichier de règles
     view: str = ""  # nom de la première vue
     viewpoint: str = ""  # son point de vue ArchiMate (vide : aucun)
+    domain: str | None = None  # le domaine où le ranger, dans la même écriture (facultatif)
 
 
 class ObjectChangeBody(BaseModel):
@@ -290,8 +292,13 @@ async def create_model(
         views=[_first_view(body.view.strip() or FIRST_VIEW, body.viewpoint.strip())],
     )
 
+    domain = await placing_domain(conn, user, space_id, CARTO_MODEL, body.domain)
+
     def write(root: Path) -> dict[str, Any]:
-        save_diagram(root, slug, diagram, Graphic(), create=True)
+        create_in_domain(
+            root, CARTO_MODEL, slug, domain,
+            lambda: save_diagram(root, slug, diagram, Graphic(), create=True),
+        )  # fmt: skip
         space = read_cartographie(root)
         return _summary(read_diagram(root, slug, space), space)
 
