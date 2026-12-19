@@ -51,6 +51,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cache
@@ -64,6 +65,7 @@ from jsonschema import Draft202012Validator
 from ossie_studio.cartographie import model_cultures, model_legend
 from ossie_studio.cartographie.catalog import ArchimateType, Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
+from ossie_studio.cartographie.key_generation import active_rule
 from ossie_studio.cartographie.model import (
     CARTO_DIR,
     LOCKED_KEY,
@@ -1754,6 +1756,7 @@ def save_drawing(
     prune: bool = False,
     refuse_relation: Callable[[Path, CartoObject], None] | None = None,
     refuse_object: Callable[[Path, CartoObject], None] | None = None,
+    provisional: Iterable[str] = (),
 ) -> tuple[list[str], list[Problem]]:
     """Enregistre ce que rend le composant : les nouvelles relations tracées (chacune
     créée comme tout objet : clé unique, schéma du type, relation permise), puis le
@@ -1776,7 +1779,11 @@ def save_drawing(
     Il vit dans `type_lock_rules`, qui lit la provenance des imports, laquelle importe ce
     module : l'importer ici ferait un cycle d'imports. `refuse_object` : le même refus pour
     un objet de `changes` (bug 8e3d90ce), passé de la même façon. Sans eux (appelant qui
-    n'est pas l'écran), aucun verrou n'est contrôlé."""
+    n'est pas l'écran), aucun verrou n'est contrôlé.
+
+    `provisional` (ticket 51f4a51c) : les clés des nouvelles relations que l'écran a
+    posées faute de mieux, le type ayant une règle d'identifiant active. Voir
+    `_provisional_key` ; la clé calculée remplace la provisoire dans le modèle."""
     cat = cat or catalog()
     path = diagram_path(slug)
     if not is_valid_slug(slug) or not (root / path).is_file():
@@ -1792,6 +1799,12 @@ def save_drawing(
     by_path = {p: o for p, o in space.objects.values()}
     refs = {by_path[d].key: by_path[d].ref for d in diagram_from(modele).documents if d in by_path}
     created: list[CartoObject] = []
+    asked = set(provisional)
+    # Combien de nouvelles relations portent chaque clé : une clé provisoire portée aussi par
+    # une autre nouvelle relation (clé choisie) serait renommée chez elle aussi.
+    drawn = Counter(str(d.get("cle") or "") for d in new_relations if isinstance(d, dict))
+    # Clé provisoire -> clé calculée (ticket 51f4a51c), appliqué d'un coup au modèle.
+    renamed: dict[str, str] = {}
     for index, data in enumerate(new_relations):
         relation = _new_relation(data, index)
         relation = replace(
@@ -1799,23 +1812,33 @@ def save_drawing(
             source=refs.get(relation.source or "", relation.source),
             target=refs.get(relation.target or "", relation.target),
         )
+        temporary = relation.key if _provisional_key(space, relation, asked) else None
         try:
             # Gael, 06/12/2026 (ticket fb3e6ee5) : le verrou ne fige pas l'objet dans un
             # diagramme (le poser, le déplacer, le retirer d'une vue restent libres), mais
             # une relation créée vers un objet verrouillé est refusée, comme sur la fiche.
             if refuse_relation is not None:
                 refuse_relation(root, relation)
+            if temporary is not None:
+                _refuse_provisional(space, temporary, renamed, drawn)
+                # Sans clé : `save_object` la fait calculer par la règle du type, comme une
+                # création depuis la fiche (même contrôle d'unicité, mêmes refus).
+                relation = replace(relation, key="")
             relation = save_object(root, relation, create=True, cat=cat)
         except CartographieError as exc:
             raise CartographieError(
                 "model_relation_refused",
                 status=exc.status,
                 problems=exc.problems,
-                key=relation.key,
+                key=temporary or relation.key,
                 reason=exc.code,
+                name=relation.name,
+                **_rule_refusal(exc),
             ) from None
+        if temporary is not None:
+            renamed[temporary] = relation.key
         created.append(relation)
-    diagram = diagram_from(modele)
+    diagram = _with_keys(diagram_from(modele), renamed, {r.key: r.type for r in created})
     for relation in created:
         document = object_path(relation.type, relation.key)
         if document not in diagram.documents:
@@ -1840,6 +1863,91 @@ def save_drawing(
             ) from None
         raise
     return [relation.key for relation in created], warnings
+
+
+def _provisional_key(space: Cartographie, relation: CartoObject, asked: set[str]) -> bool:
+    """Ticket 51f4a51c (décision 4 de Gael, 11/12/2026 : « les relations dessinées dans un
+    diagramme ArchiMate suivent la règle d'identifiant du type »). Le contrat du composant
+    exige une `cle` pour chaque nouvelle relation, bien avant l'enregistrement : l'écran en
+    pose une provisoire et la nomme à part (`cles_provisoires`), sans toucher au contrat.
+
+    Une liste à part plutôt qu'une forme de clé réservée : toute clé reste une clé
+    possible, et un appelant qui envoie une clé choisie, sans la dire provisoire, la garde
+    (décision 1 de Gael). Provisoire mais type sans règle active (règle coupée entre le
+    dessin et l'enregistrement) : la clé reçue est gardée, comme une clé saisie."""
+    return (
+        bool(relation.key)
+        and relation.key in asked
+        and active_rule(space, relation.type) is not None
+    )
+
+
+def _refuse_provisional(
+    space: Cartographie, key: str, renamed: dict[str, str], drawn: Mapping[str, int]
+) -> None:
+    """Une clé provisoire est remplacée partout où le modèle la cite (`_with_keys`) : elle
+    ne doit donc citer rien d'autre. Déjà la clé d'un objet de la cartographie (le modèle
+    peut citer une relation existante par cette clé), ou celle d'une autre nouvelle relation
+    du même envoi : refusée, plutôt que de renommer par erreur une autre citation."""
+    existing = any(o.key == key for _p, o in space.objects.values())
+    if existing or key in renamed or drawn.get(key, 0) > 1:
+        raise CartographieError("object_key_taken", status=409, key=key)
+
+
+def _rule_refusal(exc: CartographieError) -> dict[str, object]:
+    """Les précisions d'un refus de la règle d'identifiant (ticket 51f4a51c), pour que
+    l'écran dise pourquoi la clé n'a pas pu être calculée, comme la fiche. `key` y est la
+    clé obtenue par la règle : rendue en `rule_key`, `key` restant celle de la relation."""
+    if not exc.code.startswith("key_rule_"):
+        return {}
+    out = {
+        k: exc.detail[k]
+        for k in ("type", "rule_code", "detail", "message", "attempts")
+        if k in exc.detail
+    }
+    if "key" in exc.detail:
+        out["rule_key"] = exc.detail["key"]
+    return out
+
+
+def _with_keys(diagram: Diagram, renamed: Mapping[str, str], types: Mapping[str, str]) -> Diagram:
+    """Le modèle où chaque clé provisoire est remplacée par la clé calculée (ticket
+    51f4a51c) : la liste des relations, la connexion de chaque vue (toutes les vues : une
+    relation peut figurer sur plusieurs), les libellés par culture, et un document qui
+    citerait le fichier provisoire. Le graphique n'est pas touché : il range les connexions
+    par leur identifiant de vue, jamais par la clé de la relation.
+
+    Remplacement simultané (une citation lue une seule fois dans `renamed`) et non clé par
+    clé : la clé calculée d'une relation peut être la clé provisoire d'une autre du même
+    envoi ; renommer l'une après l'autre les inverserait."""
+    if not renamed:
+        return diagram
+
+    def key(value: str) -> str:
+        return renamed.get(value, value)
+
+    paths = {
+        object_path(types[new], old): object_path(types[new], new) for old, new in renamed.items()
+    }
+    return replace(
+        diagram,
+        documents=[paths.get(d, d) for d in diagram.documents],
+        relationships=[key(k) for k in diagram.relationships],
+        views=[
+            replace(
+                view,
+                connections=[
+                    replace(c, relationship=key(c.relationship)) if c.relationship else c
+                    for c in view.connections
+                ],
+            )
+            for view in diagram.views
+        ],
+        culture_labels={
+            culture: {key(k): text for k, text in by_key.items()}
+            for culture, by_key in diagram.culture_labels.items()
+        },
+    )
 
 
 def _new_relation(data: Any, index: int) -> CartoObject:

@@ -63,6 +63,7 @@ export function translateError(t: TFunction, body: ApiErrorBody): string {
     ...body.error_args,
     ...ruleReason(t, body),
     ...kindRefusal(t, body),
+    ...relationRuleRefusal(t, body),
     defaultValue: t('errors.generic', { code: body.error }),
   })
 }
@@ -92,6 +93,18 @@ function ruleReason(t: TFunction, body: ApiErrorBody): { reason?: string } {
       defaultValue: typeof args.message === 'string' ? args.message : args.rule_code,
     }),
   }
+}
+
+/** Une nouvelle relation d'un diagramme dont la règle d'identifiant du type n'a pas donné de
+ * clé (ticket 51f4a51c) : la raison d'origine (`reason`, un refus `key_rule_*`) traduite comme
+ * à la création depuis la fiche, la clé obtenue par la règle étant `rule_key`. La personne n'a
+ * jamais vu la clé provisoire : la relation est nommée par son nom. */
+function relationRuleRefusal(t: TFunction, body: ApiErrorBody): { because?: string; context?: string } {
+  const args = body.error_args
+  const reason = args?.reason
+  if (body.error !== 'carto_model_relation_refused' || typeof reason !== 'string' || !reason.startsWith('key_rule_')) return {}
+  const because = translateError(t, { error: `carto_${reason}`, error_args: { ...args, key: args?.rule_key } })
+  return { because, context: 'key_rule' }
 }
 
 /**

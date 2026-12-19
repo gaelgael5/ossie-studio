@@ -8447,6 +8447,9 @@ export const api = {
       objets?: { ref: string; name: string; documentation: string; properties: Record<string, unknown> }[]
       /** Retirer d'abord les éléments disparus de la cartographie (ticket c152f66b). */
       retirer_disparus?: boolean
+      /** Les clés provisoires de `nouvellesRelations`, à remplacer par celle de la règle
+       *  d'identifiant de leur type (ticket 51f4a51c). */
+      cles_provisoires?: string[]
     },
   ) =>
     apiFetch<CartoModelSummary & { revision: string | null; created_relations: string[] }>(

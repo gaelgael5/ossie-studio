@@ -16,7 +16,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query
+import asyncpg
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import WorkdirDep
@@ -57,6 +58,8 @@ from ossie_studio.cartographie.diagram import (
 from ossie_studio.cartographie.domains import unplace, with_domains
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates
+from ossie_studio.cartographie.key_counters import loop_counters
+from ossie_studio.cartographie.key_generation import generation_scope
 from ossie_studio.cartographie.model import CARTO_DIR, CartoObject
 from ossie_studio.cartographie.rights import require_drawing_rights
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
@@ -123,6 +126,10 @@ class DrawingBody(BaseModel):
     objets: list[ObjectChangeBody] = []
     # « Retirer les éléments disparus » (ticket c152f66b) : retirés avant l'écriture.
     retirer_disparus: bool = False
+    # Ticket 51f4a51c : les clés de `nouvellesRelations` que l'écran a posées en attendant
+    # celle de la règle d'identifiant du type (le contrat du composant exige une clé). À
+    # part, pour ne pas changer le contrat d'urban-archimate.
+    cles_provisoires: list[str] = Field(default_factory=list, max_length=10_000)
 
 
 def _rules_name(path: str) -> str:
@@ -361,6 +368,7 @@ def _refuse_locked_object(root: Path, obj: CartoObject) -> None:
 
 @router.put("/{slug}")
 async def save_model(
+    request: Request,
     conn: ConnDep,
     crypto: CryptoDep,
     user: CartographieAccess,
@@ -402,6 +410,7 @@ async def save_model(
             prune=body.retirer_disparus,
             refuse_relation=_refuse_locked_relation,
             refuse_object=_refuse_locked_object,
+            provisional=body.cles_provisoires,
         )
         space = read_cartographie(root)
         return {
@@ -410,10 +419,15 @@ async def save_model(
             "warnings": [problem_payload(p) for p in warnings],
         }
 
+    # Ticket 51f4a51c : une nouvelle relation d'un type à règle active reçoit la clé de la
+    # règle, comme depuis la fiche (`create_object`) : les compteurs de `sequence` et ce que
+    # `object()` peut lire avec les droits de la personne, pour l'écriture qui suit (un fil).
+    pool: asyncpg.Pool = request.app.state.pool
     try:
         # Ticket ccbb8cdc : les objets modifiés depuis le diagramme passent par leurs
         # champs calculés (processus isolé) ; l'attente se fait dans un fil.
-        item, revision = await target.write(f"enregistre le modèle {slug}", write, offload=True)
+        with generation_scope(loop_counters(pool, space_id), rights):
+            item, revision = await target.write(f"enregistre le modèle {slug}", write, offload=True)
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:
@@ -437,6 +451,7 @@ async def delete_model(
     fichier de règles."""
     await require_kind(conn, user, space_id, diagram_kind(ARCHIMATE), DELETE)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+
     def remove(root: Path) -> None:
         # Même écriture : le domaine ne garde pas un modèle supprimé.
         delete_diagram(root, slug)

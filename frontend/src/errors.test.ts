@@ -10,6 +10,29 @@ test('traduit un code connu avec ses paramètres', async () => {
   expect(message).not.toContain('secret_slug_taken')
 })
 
+test('relation d’un diagramme refusée par la règle d’identifiant : nommée, avec la raison de la règle (51f4a51c)', async () => {
+  await i18n.changeLanguage('fr')
+  const taken = translateError(i18n.t, {
+    error: 'carto_model_relation_refused',
+    error_args: { key: 'LIT-FACTURE', reason: 'key_rule_key_taken', name: 'Lit la facture', rule_key: 'ACC-001', attempts: 2 },
+  })
+  expect(taken).toContain('« Lit la facture »')
+  expect(taken).toContain('Identifiant déjà pris')
+  expect(taken).toContain('ACC-001')
+  expect(taken).not.toContain('LIT-FACTURE')
+  const failed = translateError(i18n.t, {
+    error: 'carto_model_relation_refused',
+    error_args: { key: 'K', reason: 'key_rule_failed', name: 'Lit', rule_code: 'inconnu', message: 'propriété absente : trigram' },
+  })
+  expect(failed).toContain('propriété absente : trigram')
+  // Une autre raison garde le message d'avant, qui nomme la clé.
+  const other = translateError(i18n.t, {
+    error: 'carto_model_relation_refused',
+    error_args: { key: 'REL-X', reason: 'object_key_taken' },
+  })
+  expect(other).toContain('« REL-X »')
+})
+
 test('un code inconnu retombe sur un message générique montrant le code', async () => {
   await i18n.changeLanguage('fr')
   const message = translateError(i18n.t, { error: 'code_inexistant' })

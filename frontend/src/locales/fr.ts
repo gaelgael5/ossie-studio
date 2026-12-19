@@ -9900,6 +9900,7 @@ export const fr = {
       carto_model_name_missing: 'Donnez un libellé au modèle.',
       carto_model_invalid: 'Ce modèle n’est pas cohérent ; rien n’a été écrit.',
       carto_model_relation_refused: 'La nouvelle relation « {{key}} » est refusée : rien n’a été écrit.',
+      carto_model_relation_refused_key_rule: 'La clé de la nouvelle relation « {{name}} » n’a pas pu être donnée par la règle de son type, le modèle n’est pas enregistré. {{because}}',
       carto_model_object_refused: 'L’objet « {{key}} » modifié dans l’inspecteur est refusé : rien n’a été écrit.',
       worktree_busy: 'Une autre opération est en cours sur cette branche : réessayez dans un instant.',
       backup_in_progress: 'Une sauvegarde est déjà en cours : réessayez quand elle sera terminée.',

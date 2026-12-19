@@ -9875,6 +9875,7 @@ export const en = {
       carto_model_name_missing: 'Give the model a label.',
       carto_model_invalid: 'This model is not consistent; nothing was written.',
       carto_model_relation_refused: 'The new relationship “{{key}}” is refused: nothing was written.',
+      carto_model_relation_refused_key_rule: 'The key of the new relationship “{{name}}” could not be given by its type’s rule; the model is not saved. {{because}}',
       carto_model_object_refused: 'The object “{{key}}” changed in the inspector is refused: nothing was written.',
       worktree_busy: 'Another operation is running on this branch: try again in a moment.',
       backup_in_progress: 'A backup is already running: try again once it has finished.',

@@ -145,6 +145,11 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     target: string
     resolve: (result: ConnectResult | null) => void
   } | null>(null)
+  // Ticket 51f4a51c : les clés provisoires des nouvelles relations d'un type à règle
+  // d'identifiant active (clé → type), données au composant faute de mieux ; le serveur les
+  // remplace à l'enregistrement par la clé de la règle. Gardées jusqu'à un enregistrement
+  // réussi : un refus laisse le dessin tel quel, prêt à être renvoyé.
+  const provisional = useRef<Map<string, string>>(new Map())
   // Le « + » des onglets en cours : la fenêtre « Nouvelle vue » rend sa réponse au composant.
   const [addingView, setAddingView] = useState<{ resolve: (view: ArchimateNewView | null) => void } | null>(null)
   // « Rattacher à un objet » d'un élément générique en cours (ticket 4a43e2d2) : la fenêtre
@@ -343,11 +348,18 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       const { graphique, nouvellesRelations } = saved
       const modele = withIdentity(saved.modele, identity)
       const objets = [...edits].map(([ref, edit]) => ({ ref, ...edit }))
+      // Seules les relations encore dessinées, avec le type de leur geste : une relation
+      // annulée puis retracée sous la même clé à la main n'est pas dite provisoire.
+      const cles_provisoires = nouvellesRelations
+        .map((r) => r as { cle?: string; type?: string })
+        .filter((r) => r.cle && provisional.current.get(r.cle) === r.type)
+        .map((r) => r.cle as string)
       return api.saveCartoModel(spaceId, branchId, slug, {
         modele,
         graphique,
         nouvellesRelations,
         objets,
+        ...(cles_provisoires.length > 0 ? { cles_provisoires } : {}),
         ...(retirer ? { retirer_disparus: true } : {}),
       })
     },
@@ -363,6 +375,8 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     onError: () => setAwaitingReload(false),
     onSuccess: async (_saved, _retirer, { sent, sentIdentity, before }) => {
       setDirty(false)
+      // Les relations sont écrites sous leur clé définitive : le modèle relu les porte.
+      provisional.current.clear()
       // Seules les saisies parties, et inchangées depuis, sont effacées : l'inspecteur reste
       // utilisable pendant l'aller-retour, et tout vider perdait ce qu'on y avait saisi
       // entre-temps (ticket 8ec42b4f). Une saisie invalide encore en attente bloque toujours.
@@ -824,7 +838,8 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           placed={new Set(placedIn(currentView.current))}
           pending={new Set(pendingKeys(element.current))}
           canWriteModel={canWrite}
-          onResolve={(result) => {
+          onResolve={(result, generated) => {
+            if (generated) provisional.current.set(generated.key, generated.type)
             // Les relations reprises sont désormais connues du modèle : leur type aussi.
             for (const r of result?.relations ?? []) {
               const data = r.data as { cle?: string; type?: string }
