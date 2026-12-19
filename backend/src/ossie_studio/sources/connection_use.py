@@ -21,12 +21,16 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 import asyncpg
 
 from ossie_studio.connections.space_connections import (
+    db_list_space_connections,
+    db_list_space_db_connections,
     db_space_connection_by_slug,
     db_space_db_connection_by_slug,
+    serves_space,
 )
 from ossie_studio.models import Connection, DbConnection
 from ossie_studio.sources.manifest import GIT_TYPE, SourceManifest
@@ -47,6 +51,14 @@ def not_in_space(connection: str) -> SourceError:
     return SourceError(NOT_IN_SPACE, 400, connection=connection)
 
 
+def usable_database(found: DbConnection, space_id: uuid.UUID, engine: str) -> bool:
+    """La règle d'une source de base ou Salesforce : la connexion sert dans l'espace de la
+    source (`serves_space`) et a le moteur de la source. Commune à la garde d'usage
+    (`space_database`) et aux listes (`SpaceConnectionIndex`) ; pour une forge, la règle
+    est `serves_space` seule."""
+    return serves_space(found, space_id) and found.engine == engine
+
+
 async def space_forge(conn: asyncpg.Connection, space_id: uuid.UUID, slug: str) -> Connection:
     """La forge `slug` de l'espace `space_id`, ou le refus `NOT_IN_SPACE`."""
     forge = await db_space_connection_by_slug(conn, space_id, slug)
@@ -62,9 +74,82 @@ async def space_database(
     `engine`, ou le refus `NOT_IN_SPACE`. Un autre moteur est refusé de même : la source
     ne peut pas s'en servir."""
     db = await db_space_db_connection_by_slug(conn, space_id, slug)
-    if db is None or db.engine != engine:
+    if db is None or not usable_database(db, space_id, engine):
         raise not_in_space(slug)
     return db
+
+
+@dataclass(frozen=True)
+class SpaceConnectionIndex:
+    """Les connexions d'un espace, lues une fois pour toute une liste de sources
+    (ticket 1744d1c0) : la liste des sources de l'écran et celle de l'agent
+    (`list_documents`, type `source`) disent avec elles, sans une requête par source,
+    quelle source cite une connexion qui n'est pas de l'espace. Même règle que la garde
+    d'usage (`serves_space`, `usable_database`) ; la garde, elle, relit la base à chaque
+    usage."""
+
+    space_id: uuid.UUID
+    forges: Mapping[str, Connection]
+    databases: Mapping[str, DbConnection]
+
+    def forge(self, slug: str) -> Connection | None:
+        found = self.forges.get(slug)
+        return found if found is not None and serves_space(found, self.space_id) else None
+
+    def database(self, slug: str, engine: str) -> DbConnection | None:
+        found = self.databases.get(slug)
+        return (
+            found if found is not None and usable_database(found, self.space_id, engine) else None
+        )
+
+    def cited(self, source_type: str, slug: str) -> Connection | DbConnection | None:
+        """La connexion que peut citer une source de ce type sous ce slug : une forge de
+        l'espace pour Git, une base ou une org Salesforce de l'espace du même moteur pour
+        les autres ; None sinon (connexion personnelle, d'un autre espace, d'un autre
+        moteur, ou inconnue)."""
+        if source_type == GIT_TYPE:
+            return self.forge(slug)
+        return self.database(slug, source_type)
+
+
+async def db_space_connection_index(
+    conn: asyncpg.Connection, space_id: uuid.UUID
+) -> SpaceConnectionIndex:
+    """Les forges et les bases de l'espace `space_id`, en deux requêtes quel que soit le
+    nombre de sources à résoudre."""
+    forges = await db_list_space_connections(conn, space_id)
+    databases = await db_list_space_db_connections(conn, space_id)
+    return SpaceConnectionIndex(
+        space_id,
+        {c.slug: c for c in forges},
+        {d.slug: d for d in databases},
+    )
+
+
+def connection_payload(found: Connection | DbConnection) -> dict[str, object]:
+    """De quoi afficher la connexion d'une source. Jamais de valeur secrète."""
+    if isinstance(found, Connection):
+        return {"slug": found.slug, "label": found.label, "kind": "forge", "forge": found.forge}
+    return {"slug": found.slug, "label": found.label, "kind": "db", "engine": found.engine}
+
+
+def connection_shown(
+    index: SpaceConnectionIndex, source_type: str, connection: str
+) -> dict[str, object] | None:
+    """De quoi afficher, dans une liste, la connexion que cite une source ; None si ce n'est
+    pas une connexion de l'espace du bon genre (`connection_problem` le dit alors)."""
+    found = index.cited(source_type, connection)
+    return connection_payload(found) if found is not None else None
+
+
+def connection_problem(shown: dict[str, object] | None) -> str | None:
+    """Ce qui ne va pas avec la connexion d'une source lisible (ticket 1744d1c0) :
+    `NOT_IN_SPACE` quand `connection_shown` ne la trouve pas, sinon None. Le même champ,
+    calculé de la même façon, dans la liste des sources de l'écran (`entry_payload`) et
+    dans celle de l'agent (`list_documents`, type `source`). Ce n'est pas une erreur de
+    lecture : `ok` reste vrai ; la source est seulement inutilisable tant qu'elle ne cite
+    pas une connexion de l'espace (la collecte la refuse avec ce même code)."""
+    return None if shown is not None else NOT_IN_SPACE
 
 
 async def forge_for_source(
@@ -90,14 +175,11 @@ async def manifests_outside_space(
     répertoire → manifeste : une sauvegarde restaurée), les slugs de ceux qui citent une
     connexion qui n'est pas une connexion de l'espace `space_id` du bon genre (connexion
     personnelle, d'un autre espace, ou absente). Ils seraient refusés à l'usage : la
-    restauration les refuse d'emblée, avec la même règle que l'écran."""
-    outside: list[str] = []
-    for slug, manifest in sorted(brought.items()):
-        try:
-            if manifest.type == GIT_TYPE:
-                await forge_for_source(conn, space_id, manifest)
-            else:
-                await database_for_source(conn, space_id, manifest)
-        except SourceError:
-            outside.append(slug)
-    return outside
+    restauration les refuse d'emblée, avec la même règle que l'écran et en une lecture
+    des connexions de l'espace."""
+    index = await db_space_connection_index(conn, space_id)
+    return [
+        slug
+        for slug, manifest in sorted(brought.items())
+        if index.cited(manifest.type, manifest.connection) is None
+    ]

@@ -40,7 +40,11 @@ from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.repo_files import DiskFiles
 from ossie_studio.sources import source_actions as actions
 from ossie_studio.sources.collect import CollectionError, SourceCollector
-from ossie_studio.sources.connection_use import forge_for_source
+from ossie_studio.sources.connection_use import (
+    connection_shown,
+    db_space_connection_index,
+    forge_for_source,
+)
 from ossie_studio.sources.contract_catalog import db_contract_catalog
 from ossie_studio.sources.contract_naming import (
     NamingRule,
@@ -209,12 +213,13 @@ async def list_branch_sources(
     # Les parseurs en vigueur, profil de parsing résolu (Gael, 08/12/2026) : l'écran
     # n'a pas à connaître les profils pour savoir si un parseur tourne sur la source.
     profiles = {p.slug: p for p in await db_list_profiles(conn)}
+    # Les connexions de l'espace, lues une fois pour toute la liste (ticket 1744d1c0) :
+    # même règle que l'agent pour dire quelle source cite une connexion hors de l'espace.
+    connections = await db_space_connection_index(conn, space_id)
     sources: list[dict[str, object]] = []
     for entry in entries:
         connection = (
-            await actions.connection_display(
-                conn, space_id, entry.manifest.type, entry.manifest.connection
-            )
+            connection_shown(connections, entry.manifest.type, entry.manifest.connection)
             if entry.manifest is not None
             else None
         )

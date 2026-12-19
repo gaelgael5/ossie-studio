@@ -53,5 +53,11 @@ Reading:
 
 - `list_documents(document_type: source)`: each source with `label`, `type`, `connection`,
   `parameters`, `ok` (and `error`), and `unpublished_changes` (files of the user's draft not
-  yet published under the source, with `view: draft`). Filter: `filters: {type: snowflake}`;
+  yet published under the source, with `view: draft`). Filter: `filters: {type: snowflake}`.
+  A readable source also has `connection_problem`, the same signal as the Sources screen:
+  `source_connection_not_in_space` when `connection` is not a connection of this space for the
+  type of the source (a personal connection, another space's, a database of another engine,
+  or a name no connection has), `null` otherwise. The manifest stays readable (`ok: true`), but
+  the source cannot be collected nor searched until `update_source` gives it a connection of
+  the space (`collect_source` refuses it with the same code);
 - `read_document(document_type: source, identity: {source})`: the manifest, its path and its version.

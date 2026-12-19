@@ -56,6 +56,8 @@ from ossie_studio.sources.collect import (
 )
 from ossie_studio.sources.collected_settings import settings_differences
 from ossie_studio.sources.connection_use import (
+    connection_payload,
+    connection_problem,
     database_for_source,
     forge_for_source,
     space_database,
@@ -107,27 +109,14 @@ async def resolve_connection(
 ) -> dict[str, object]:
     """Vérifie que la connexion (désignée par son slug) est une connexion de l'espace
     `space_id` du bon genre pour le type de source (ticket d6c0e8f2), et rend de quoi
-    l'afficher. Jamais de valeur secrète."""
+    l'afficher."""
     slug = connection.strip()
     if not slug:
         raise SourceError("invalid_request", 400, fields=["connection_required"])
     if source_type == GIT_TYPE:
-        forge = await space_forge(conn, space_id, slug)
-        return {"slug": forge.slug, "label": forge.label, "kind": "forge", "forge": forge.forge}
+        return connection_payload(await space_forge(conn, space_id, slug))
     # Type base ou org Salesforce : connexion de base de l'espace, du même moteur.
-    db = await space_database(conn, space_id, slug, source_type)
-    return {"slug": db.slug, "label": db.label, "kind": "db", "engine": db.engine}
-
-
-async def connection_display(
-    conn: asyncpg.Connection, space_id: uuid.UUID, source_type: str, connection: str
-) -> dict[str, object] | None:
-    """De quoi afficher la connexion d'une source ; None si ce n'est pas une connexion de
-    l'espace (la liste la montre alors comme « hors de l'espace »)."""
-    try:
-        return await resolve_connection(conn, space_id, source_type, connection)
-    except SourceError:
-        return None
+    return connection_payload(await space_database(conn, space_id, slug, source_type))
 
 
 async def build_manifest(
@@ -319,6 +308,7 @@ def entry_payload(entry: SourceEntry, connection: dict[str, object] | None) -> d
         "label": manifest.label,
         "type": manifest.type,
         "connection": shown,
+        "connection_problem": connection_problem(connection),
         "parameters": manifest.parameters,
         # Nombre de règles de tri : la liste des sources les montre, comme les
         # répertoires exclus (elles se règlent dans la configuration de la source).

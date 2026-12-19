@@ -20,7 +20,7 @@ import json
 import uuid
 import zipfile
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -37,9 +37,10 @@ from ossie_studio.connections import service as connection_service
 from ossie_studio.databases.base import DbTable
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.forges.registry import get_strategy
+from ossie_studio.mcp_surface import document_reads
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.secretstore import service as secret_service
-from ossie_studio.sources import source_actions
+from ossie_studio.sources import connection_use, source_actions
 from ossie_studio.sources.manifest import dump_manifest, manifest_from_mapping
 from tests.conftest import db_fetchval
 from tests.fake_forge import GOOD_TOKEN
@@ -268,14 +269,14 @@ def _git(slug: str, connection: str, *, label: str = "Dépôt", **params: object
     )
 
 
-def _pg(slug: str, connection: str) -> str:
+def _pg(slug: str, connection: str, engine: str = "postgres") -> str:
     return dump_manifest(
         manifest_from_mapping(
             {
                 "version": 2,
                 "slug": slug,
                 "label": "Base",
-                "type": "postgres",
+                "type": engine,
                 "connection": connection,
                 "parameters": PG_SOURCE_PARAMS,
             }
@@ -631,3 +632,143 @@ async def test_l_agent_ne_cite_qu_une_connexion_de_l_espace(stage: Stage) -> Non
         {"error": "source_connection_not_in_space", "connection": "forge-b"},
     )
     assert stage.forge.cloned == []
+
+
+# --- La liste de l'agent le dit comme l'écran (ticket 1744d1c0) ----------------------------
+
+NOT_IN_SPACE = "source_connection_not_in_space"
+
+
+async def _agent_sources(stage: Stage, token: str, **args: Any) -> dict[str, Any]:
+    ok, listed = await _tool(stage, token, "list_documents", document_type="source", **args)
+    assert ok, listed
+    return {d["identity"]["source"]: d for d in listed["documents"]}
+
+
+def _files_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`list_documents` passe par la liste des fichiers du type « source », pas par l'index."""
+    real = document_reads.resolve_document_type
+
+    def files_only(name: str) -> Any:
+        found = real(name)
+        return replace(found, index_lister=None) if found.name == "source" else found
+
+    monkeypatch.setattr(document_reads, "resolve_document_type", files_only)
+
+
+async def _published_sources(stage: Stage) -> dict[str, str | None]:
+    """Les sources publiées de la scène, et le problème de connexion attendu pour chacune."""
+    await add_space_database(
+        stage.app,
+        stage.space.space_id,
+        slug="pg-espace",
+        engine="postgres",
+        params=PG_PARAMS,
+        secret=PG_PASSWORD,
+    )
+    expected = {
+        "depot": ("forge-a", None),  # forge de l'espace
+        "base": ("pg-espace", None),  # base de l'espace, même moteur
+        "vol": ("forge-b", NOT_IN_SPACE),  # forge d'un autre espace
+        "perso": ("alice-gh", NOT_IN_SPACE),  # connexion personnelle
+        "inconnue": ("nulle-part", NOT_IN_SPACE),  # aucune connexion de ce nom
+        "moteur": ("pg-espace", NOT_IN_SPACE),  # base de l'espace, autre moteur
+    }
+    for slug, (connection, _problem) in expected.items():
+        if slug in ("base", "moteur"):
+            engine = "postgres" if slug == "base" else "sqlserver"
+            stage.publish(slug, _pg(slug, connection, engine))
+        else:
+            stage.publish(slug, _git(slug, connection))
+    stage.publish("casse", "slug: casse\nlabel: [\n")
+    return {slug: problem for slug, (_connection, problem) in expected.items()}
+
+
+async def test_la_liste_de_l_agent_signale_une_connexion_hors_de_l_espace_comme_l_ecran(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critères 1, 2, 3 et 6 : même champ, même valeur que l'écran, par l'index comme par
+    les fichiers ; `ok` reste vrai et `connection` reste le slug cité ; une source
+    illisible n'a pas de champ ; la collecte reste refusée."""
+    expected = await _published_sources(stage)
+    token = await _agent(stage, ALICE)
+    screen = await stage.listed(stage.alice)
+    by_index = await _agent_sources(stage, token)
+    _files_only(monkeypatch)
+    by_files = await _agent_sources(stage, token)
+    for listed in (by_index, by_files):
+        assert {s: d["connection_problem"] for s, d in listed.items() if d["ok"]} == expected
+        assert all(isinstance(d["connection"], str) for d in listed.values() if d["ok"])
+        assert listed["perso"]["connection"] == "alice-gh"
+        assert listed["casse"]["ok"] is False and "connection_problem" not in listed["casse"]
+    assert {s: d["connection_problem"] for s, d in screen.items() if d["ok"]} == expected
+    for slug, problem in expected.items():
+        assert (screen[slug]["connection"]["kind"] == "missing") == (problem is not None), slug
+    # Signalée, pas réparée : la collecte reste refusée, sans rien lire.
+    assert await _tool(stage, token, "collect_source", source="vol") == (
+        False,
+        {"error": NOT_IN_SPACE, "connection": "forge-b"},
+    )
+    assert stage.secrets_read == [] and stage.forge.cloned == []
+    kinds = (await call_tool(stage.app, token, "list_document_types", {})).structured_content
+    source = next(k for k in kinds["document_types"] if k["document_type"] == "source")
+    assert "connection_problem" in source["description"]
+
+
+async def test_la_liste_lit_les_connexions_une_fois_sans_requete_par_source(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 4 : une lecture des connexions de l'espace par liste, quel que soit le
+    nombre de sources ; aucune recherche d'une connexion par son slug."""
+    expected = await _published_sources(stage)
+    token = await _agent(stage, ALICE)
+    reads: list[str] = []
+
+    def counted(name: str) -> Any:
+        real = getattr(connection_use, name)
+
+        async def spy(conn: asyncpg.Connection, space_id: uuid.UUID) -> Any:
+            reads.append(name)
+            return await real(conn, space_id)
+
+        return spy
+
+    async def per_source(*_args: Any) -> Any:
+        raise AssertionError("une requête par source")
+
+    for name in ("db_list_space_connections", "db_list_space_db_connections"):
+        monkeypatch.setattr(connection_use, name, counted(name))
+    for name in ("db_space_connection_by_slug", "db_space_db_connection_by_slug"):
+        monkeypatch.setattr(connection_use, name, per_source)
+    both = ["db_list_space_connections", "db_list_space_db_connections"]
+    listed = await _agent_sources(stage, token)
+    assert reads == both
+    assert {s: d["connection_problem"] for s, d in listed.items() if d["ok"]} == expected
+    reads.clear()
+    screen = await stage.listed(stage.alice)
+    assert reads == both
+    assert {s: d["connection_problem"] for s, d in screen.items() if d["ok"]} == expected
+
+
+async def test_le_brouillon_est_signale_de_meme(stage: Stage) -> None:
+    """Critère 5 : une source du brouillon de la personne (nouvelle ou modifiée) est
+    signalée de même dans sa vue « draft » ; la vue publiée n'en dit rien."""
+    stage.publish("depot", _git("depot", "forge-a"))
+    await stage.draft(
+        ALICE,
+        {
+            "sources/depot/manifest.yaml": _git("depot", "alice-gh"),
+            "sources/nouvelle/manifest.yaml": _git("nouvelle", "forge-b"),
+            "sources/propre/manifest.yaml": _git("propre", "forge-a"),
+        },
+    )
+    token = await _agent(stage, ALICE)
+    draft = await _agent_sources(stage, token, view="draft")
+    assert {s: d["connection_problem"] for s, d in draft.items()} == {
+        "depot": NOT_IN_SPACE,
+        "nouvelle": NOT_IN_SPACE,
+        "propre": None,
+    }
+    assert draft["nouvelle"]["unpublished"] is True
+    published = await _agent_sources(stage, token)
+    assert {s: d["connection_problem"] for s, d in published.items()} == {"depot": None}
