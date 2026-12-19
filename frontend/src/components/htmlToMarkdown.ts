@@ -138,7 +138,7 @@ export function markdownFromClipboard(data: Pick<DataTransfer, 'getData'>): stri
   return null
 }
 
-/** Le collage dans un `<textarea>` Markdown : remplace la sélection par le Markdown converti
+/** Le collage dans une zone de texte Markdown (textarea) : remplace la sélection par le Markdown converti
  * et rend la nouvelle valeur ; ne fait rien (collage ordinaire) sans HTML à convertir. */
 export function pasteMarkdown(
   event: { clipboardData: Pick<DataTransfer, 'getData'>; currentTarget: HTMLTextAreaElement; preventDefault: () => void },
