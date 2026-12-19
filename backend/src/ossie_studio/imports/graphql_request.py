@@ -49,7 +49,9 @@ from ossie_studio.imports.rest_request import (
 
 INVALID = "import_graphql_request_invalid"
 _KEYS = ("path", "query", "variables", "headers", "options")
-# Une requête GraphQL tient en quelques Ko ; au-delà, c'est une erreur.
+# Une requête GraphQL tient en quelques Ko ; au-delà, c'est une erreur. Borne posée avant
+# toute analyse : avec graphql-core 3.2.12 et plus (ticket 3fa6c8bf), la validation d'une
+# requête de cette taille, même piégée, dure environ une seconde au pire.
 MAX_QUERY = 100_000
 
 

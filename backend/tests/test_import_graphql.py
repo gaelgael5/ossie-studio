@@ -15,8 +15,10 @@ GraphQL, comme dans `test_import_rest.py`, dont on reprend les outils.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -266,11 +268,13 @@ def test_requete_lue_et_rangee() -> None:
             {},
         ),
         # La syntaxe : ligne, colonne et message de l'analyseur.
+        # La fin du texte est à la ligne 3, colonne 1 (après le dernier saut de ligne) :
+        # place exacte depuis graphql-core 3.2.12 (ticket 3fa6c8bf), 2:9 avant.
         (
             {"query": "query {\n  pays {\n"},
             "import_graphql_syntax",
             "query",
-            {"line": 2, "column": 9},
+            {"line": 3, "column": 1},
         ),
         # Une seule opération, et une lecture : ni mutation, ni abonnement.
         (
@@ -998,3 +1002,46 @@ async def test_lecture_seule_teste_la_requete_graphql_enregistree_renvoyee_telle
         refused = await ana.post(tester, json=moved)
         assert (refused.status_code, refused.json()) == (403, _write_required()), moved
     assert len(graphql_api.received) == calls
+
+
+async def test_une_requete_piegee_ne_gele_pas_le_serveur(
+    space: ApiSpace, graphql_api: FakeApi
+) -> None:
+    """Ticket 3fa6c8bf (H9) : un même champ répété 8 000 fois faisait valider la requête en
+    temps quadratique par graphql-core 3.2.6, dans la boucle d'événements (54 s mesurées,
+    tout le serveur gelé). Avec graphql-core 3.2.12 et plus, la validation s'arrête sur
+    son budget (« Validation aborted. ») : la requête est refusée vite, hors de la boucle,
+    et une autre requête est servie pendant ce temps."""
+    assert tuple(int(p) for p in graphql.__version__.split(".")[:3]) >= (3, 2, 12)
+    request = await _declare(space, _ref(space), graphql_api, "/graphql", "pays", PAYS_TEMPLATE)
+    trap = "query {\n  pays {\n" + " code" * 8000 + "\n  }\n}\n"
+    body = {
+        "contract": "CTR-GQL",
+        "operation": "pays",
+        "connection": API,
+        "request": {**request, "query": trap},
+    }
+    gaps: list[float] = []
+    done = asyncio.Event()
+
+    async def ticker() -> None:
+        # La boucle d'événements reste libre : un battement toutes les 20 ms.
+        last = time.monotonic()
+        while not done.is_set():
+            await asyncio.sleep(0.02)
+            now = time.monotonic()
+            gaps.append(now - last)
+            last = now
+
+    beat = asyncio.create_task(ticker())
+    started = time.monotonic()
+    checked = await space.client.post(_ref(space, "/gql/graphql/verification"), json=body)
+    elapsed = time.monotonic() - started
+    done.set()
+    await beat
+    assert checked.status_code == 200, checked.text
+    assert checked.json()["checked"] is True
+    assert [e["message"] for e in checked.json()["errors"]] == ["Validation aborted."]
+    # Marges larges pour une machine chargée : 54 s avant la correction.
+    assert elapsed < 10, elapsed
+    assert max(gaps) < 2, max(gaps)

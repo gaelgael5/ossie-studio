@@ -216,6 +216,14 @@ _SDL_KINDS: dict[type, str] = {
 
 
 TOO_DEEP = "imbrication trop profonde"
+# Depuis graphql-core 3.2.12 (ticket 3fa6c8bf), l'analyseur ne lève plus RecursionError
+# sur un texte très imbriqué : il rend une erreur de syntaxe qui le dit, en anglais. Même
+# refus qu'avant, dans les mêmes mots.
+_NESTED_TOO_DEEPLY = "nested too deeply"
+
+
+def _syntax_detail(exc: GraphQLSyntaxError) -> str:
+    return TOO_DEEP if _NESTED_TOO_DEEPLY in exc.message else exc.message
 
 
 def read_sdl(text: str) -> GraphQLSchema:
@@ -224,7 +232,7 @@ def read_sdl(text: str) -> GraphQLSchema:
     try:
         document = parse(text, no_location=True)
     except GraphQLSyntaxError as exc:
-        raise ParserError("syntax", exc.message) from None
+        raise ParserError("syntax", _syntax_detail(exc)) from None
     except RecursionError:
         # graphql-core lit le SDL récursivement : un fichier très imbriqué épuise la pile.
         # Refus de syntaxe qui le dit, comme `yaml_too_deep`, plutôt que `parser_crashed`
@@ -371,7 +379,7 @@ def executable_schema(path: str, raw: bytes) -> graphql.GraphQLSchema:
             return graphql.build_client_schema(result)
         return graphql.build_ast_schema(parse(text))
     except GraphQLSyntaxError as exc:
-        raise ParserError("syntax", exc.message) from None
+        raise ParserError("syntax", _syntax_detail(exc)) from None
     except RecursionError:
         raise ParserError("syntax", TOO_DEEP) from None  # même refus que `read_sdl`
     except ValueError as exc:

@@ -693,7 +693,11 @@ async def _rest_fetch(
     n'est rendu (donc rien n'est importé)."""
     try:
         if isinstance(settings.request, GraphQLRequest) and settings.schema is not None:
-            check_request(settings.schema, settings.request, settings.contract)
+            # Hors de la boucle (ticket 3fa6c8bf) : la validation d'une requête envoyée par
+            # une personne ne gèle jamais le serveur.
+            await asyncio.to_thread(
+                check_request, settings.schema, settings.request, settings.contract
+            )
     except RestError as exc:
         raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None
     if not settings.connection:
@@ -1688,7 +1692,9 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             or not isinstance(settings.request, GraphQLRequest)
         ):
             return {"checked": False, "errors": []}
-        return {"checked": True, "errors": request_errors(settings.schema, settings.request)}
+        # Hors de la boucle (ticket 3fa6c8bf), comme avant chaque appel.
+        errors = await asyncio.to_thread(request_errors, settings.schema, settings.request)
+        return {"checked": True, "errors": errors}
 
     @router.post("/{slug}/essai")
     async def try_template(

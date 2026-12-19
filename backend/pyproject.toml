@@ -44,7 +44,9 @@ dependencies = [
     "urban-class==1.1.1",  # diagrammes de classes et entité-relation, epic dfd37035
     "openpyxl==3.1.5",
     "lxml>=5.3",  # schéma BPMN 2.0 (XSD) et XPath sur un fichier gardé tel quel
-    "graphql-core==3.2.6",  # lecture des contrats GraphQL (SDL et introspection), ticket e98c93a1
+    # lecture des contrats GraphQL (SDL et introspection), ticket e98c93a1 ; 3.2.12 et plus
+    # pour CVE-2026-75507 et CVE-2026-75508 (ticket 3fa6c8bf)
+    "graphql-core==3.2.14",
     # Compagnon GitHub Copilot (epic Compagnons, ticket d990a3d2). Le paquet `github-copilot-sdk`
     # nommé au cadrage se déclare obsolète au profit de celui-ci (même éditeur, API 2.x).
     "microsoft-copilot-sdk==2.0.5",
