@@ -194,6 +194,7 @@ function setup(
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  window.localStorage.removeItem('ossie.carto.sequences.grouping')
 })
 
 function card(name: string): HTMLElement {
@@ -258,6 +259,31 @@ describe('Cartographie — écran Séquences', () => {
     expect(screen.getByRole('link', { name: 'Paiement' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Toutes' }))
     await user.type(screen.getByRole('searchbox', { name: 'Rechercher une séquence…' }), 'commande')
+    expect(screen.getByRole('link', { name: 'Passage de commande' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Paiement' })).not.toBeInTheDocument()
+  })
+
+  it('« Regrouper : Par objet rattaché » : l’objet cible d’une relation sous sa source, par libellé ; le filtre cherche aussi dans la source', async () => {
+    const shop = { ...OBJECTS[0], key: 'APP-BOUTIQUE', ref: 'application/APP-BOUTIQUE', type: 'application', name: 'Boutique en ligne', type_title: 'Application' }
+    const serves = { ...OBJECTS[0], key: 'R-1', ref: 'relation/R-1', type: 'relation', name: '', is_relation: true, source: shop.ref, target: 'interaction/INT-COMMANDE' }
+    setup({ objects: [...OBJECTS, shop, serves] })
+    await screen.findByRole('link', { name: 'Passage de commande' })
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Regrouper' }), 'object')
+    const top = await screen.findByRole('link', { name: 'Boutique en ligne' })
+    const shopGroup = top.closest('details') as HTMLElement
+    // La boutique contient « Commande en ligne », qui porte la séquence.
+    const inner = within(shopGroup).getByText('Commande en ligne', { selector: '.carto-object-group-label' }).closest('details') as HTMLElement
+    expect(inner.parentElement?.closest('details')).toBe(shopGroup)
+    expect(within(inner).getByRole('link', { name: 'Passage de commande' })).toBeInTheDocument()
+    // Une séquence sans objet : « Non rattachées ».
+    const loose = screen.getByText('Non rattachées', { selector: '.carto-object-group-label' }).closest('details') as HTMLElement
+    expect(within(loose).getByRole('link', { name: 'Paiement' })).toBeInTheDocument()
+    // Le choix est gardé.
+    expect(window.localStorage.getItem('ossie.carto.sequences.grouping')).toBe('object')
+
+    // Chercher le nom de l'objet source trouve la séquence de l'objet qu'il contient.
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher une séquence…' }), 'boutique')
     expect(screen.getByRole('link', { name: 'Passage de commande' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Paiement' })).not.toBeInTheDocument()
   })

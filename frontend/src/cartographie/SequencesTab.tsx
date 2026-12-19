@@ -1,9 +1,10 @@
-import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Fragment, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoSequenceSummary, CartoTypeSummary, ThemeReference } from '../apiClient'
+import type { CartoObjectSummary, CartoSequenceSummary, CartoTypeSummary, ThemeReference } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -15,6 +16,8 @@ import { DiagramExportDialog } from './DiagramExport'
 import { AttachableTypes, useTypesAccepting } from './detailStandards'
 import { DomainGroups } from './CartoDomains'
 import type { DomainMember } from './PlaceInDomain'
+import { ancestorsOf, groupByObject, relationSources } from './objectGroups'
+import type { ObjectGroup } from './objectGroups'
 
 // Écran Séquences de la Cartographie (epic « Cartographie — diagrammes de séquence »),
 // repris de l'écran Décisions : les diagrammes de séquence en vignettes, avec l'aperçu de
@@ -34,6 +37,19 @@ export function cartoSequencePath(key: string): string {
 export const SEQUENCE_INVALIDATED = ['carto-sequences', 'carto-sequence', 'carto-object', 'draft', 'draftChanges']
 
 type Attachment = 'all' | 'attached' | 'unattached'
+
+// Regrouper la liste par objet rattaché (Gael, 19/12/2026) ; le choix est gardé d'une visite
+// à l'autre, sur ce navigateur.
+type SequenceGrouping = 'none' | 'object'
+const GROUPING_KEY = 'ossie.carto.sequences.grouping'
+
+function storedGrouping(): SequenceGrouping {
+  try {
+    return window.localStorage.getItem(GROUPING_KEY) === 'object' ? 'object' : 'none'
+  } catch {
+    return 'none'
+  }
+}
 
 export function SequencesTab({
   spaceId,
@@ -71,6 +87,41 @@ export function SequencesTab({
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
   const [attachment, setAttachment] = useState<Attachment>('all')
+  const [grouping, setGroupingState] = useState<SequenceGrouping>(storedGrouping)
+  const setGrouping = (value: SequenceGrouping) => {
+    setGroupingState(value)
+    try {
+      window.localStorage.setItem(GROUPING_KEY, value)
+    } catch {
+      // Stockage indisponible : le choix vaut pour la visite.
+    }
+  }
+  // Les objets et relations de la carto (même cache que la liste des objets) : le regroupement
+  // suit les relations, et le filtre cherche aussi dans les objets qui contiennent l'objet
+  // rattaché.
+  const objects = useQuery({
+    queryKey: ['carto-objects', spaceId, branchId],
+    queryFn: () => api.listCartoObjects(spaceId, branchId),
+  })
+  const objectList = useMemo(() => objects.data?.objects ?? [], [objects.data])
+  const containersText = useMemo(() => {
+    const sources = relationSources(objectList)
+    const byRef = new Map(objectList.map((o) => [o.ref, o]))
+    const cache = new Map<string, string>()
+    return (ref: string) => {
+      let text = cache.get(ref)
+      if (text === undefined) {
+        text = ancestorsOf(ref, sources)
+          .map((r) => {
+            const o = byRef.get(r)
+            return o ? `${o.name} ${o.key}` : r
+          })
+          .join(' ')
+        cache.set(ref, text)
+      }
+      return text
+    }
+  }, [objectList])
   const [exporting, setExporting] = useState<CartoSequenceSummary | null>(null)
   const remove = useMutation({
     mutationFn: (key: string) => api.deleteCartoSequence(spaceId, branchId, key),
@@ -84,6 +135,18 @@ export function SequencesTab({
   })
   // Les types auxquels une séquence se rattache (ticket 2e089666) : en tête et sur chaque vignette.
   const accepting = useTypesAccepting(spaceId, branchId, 'sequence')
+  const card = (s: CartoSequenceSummary) => (
+    <SequenceCard
+      sequence={s}
+      accepting={accepting}
+      deleting={remove.isPending && remove.variables === s.key}
+      onDelete={canDelete ? () => remove.mutate(s.key) : null}
+      onTheme={onTheme ? () => onTheme({ type: 'sequence', id: s.key }, s.name) : null}
+      onPlace={onPlace ? () => onPlace({ type: 'sequence', id: s.key }, s.name, s.domain ?? null) : null}
+      onAttach={canUpdate ? () => onAttach(s) : null}
+      onExport={() => setExporting(s)}
+    />
+  )
   const needle = asciiLower(search.trim())
   const filters = (
       <div className="panel carto-filters carto-object-filters">
@@ -109,6 +172,13 @@ export function SequencesTab({
               </button>
             ))}
           </div>
+          <label className="carto-filter-group">
+            <span className="carto-filter-label">{t('cartoGrouping')}</span>
+            <select className="select" value={grouping} onChange={(e) => setGrouping(e.target.value as SequenceGrouping)}>
+              <option value="none">{t('cartoGrouping_none')}</option>
+              <option value="object">{t('cartoGrouping_object')}</option>
+            </select>
+          </label>
           <span className="carto-object-count">{t('cartoSequencesCount', { count: sequences.length })}</span>
         </div>
       </div>
@@ -137,22 +207,21 @@ export function SequencesTab({
         keyOf={(s) => s.key}
         domainOf={(s) => s.domain}
         needle={needle}
-        matchText={(s) => !needle || asciiLower(`${s.name} ${s.key} ${s.detail_of?.name ?? ''}`).includes(needle)}
+        matchText={(s) =>
+          !needle ||
+          asciiLower(
+            `${s.name} ${s.key} ${s.detail_of?.name ?? ''} ${s.detail_of?.key ?? ''} ${s.detail_of ? containersText(s.detail_of.ref) : ''}`,
+          ).includes(needle)
+        }
         othersFiltering={attachment !== 'all'}
         matchOthers={(s) => attachment === 'all' || (attachment === 'attached') === (s.detail_of !== null)}
-        compare={(a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key)}
-        renderCard={(s) => (
-          <SequenceCard
-            sequence={s}
-            accepting={accepting}
-            deleting={remove.isPending && remove.variables === s.key}
-            onDelete={canDelete ? () => remove.mutate(s.key) : null}
-            onTheme={onTheme ? () => onTheme({ type: 'sequence', id: s.key }, s.name) : null}
-            onPlace={onPlace ? () => onPlace({ type: 'sequence', id: s.key }, s.name, s.domain ?? null) : null}
-            onAttach={canUpdate ? () => onAttach(s) : null}
-            onExport={() => setExporting(s)}
-          />
-        )}
+        compare={compareSequences}
+        renderCard={card}
+        renderItems={
+          grouping === 'object'
+            ? (items) => <SequencesByObject items={items} objects={objectList} compare={compareSequences} card={card} />
+            : null
+        }
         addCard={
           editable ? (
             <div className="carto-card carto-card-add carto-model-add">
@@ -174,6 +243,63 @@ export function SequencesTab({
         filters={filters}
       />
     </>
+  )
+}
+
+function compareSequences(a: CartoSequenceSummary, b: CartoSequenceSummary): number {
+  return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key)
+}
+
+/** Les séquences regroupées par objet rattaché, l'objet cible d'une relation sous sa source. */
+function SequencesByObject({
+  items,
+  objects,
+  compare,
+  card,
+}: {
+  items: CartoSequenceSummary[]
+  objects: readonly CartoObjectSummary[]
+  compare: (a: CartoSequenceSummary, b: CartoSequenceSummary) => number
+  card: (s: CartoSequenceSummary) => ReactNode
+}) {
+  const { t } = useTranslation()
+  const { groups, loose } = groupByObject(items, (s) => s.detail_of?.ref ?? null, objects, compare)
+  const grid = (xs: CartoSequenceSummary[]) =>
+    xs.length > 0 ? (
+      <div className="carto-grid carto-model-grid">
+        {xs.map((s) => (
+          <Fragment key={s.key}>{card(s)}</Fragment>
+        ))}
+      </div>
+    ) : null
+  const group = (g: ObjectGroup<CartoSequenceSummary>, path: string): ReactNode => (
+    <details key={path} className="carto-object-group" open>
+      <summary className="carto-object-group-head">
+        <Link to={cartoObjectPath(g.ref)} className="carto-object-group-label">
+          {g.label}
+        </Link>
+        {g.typeTitle ? <span className="pill">{g.typeTitle}</span> : null}
+        <span className="muted small">{t('cartoSequencesCount', { count: g.count })}</span>
+      </summary>
+      <div className="carto-object-group-body stack stack-tight">
+        {grid(g.items)}
+        {g.children.map((c) => group(c, `${path}>${c.ref}`))}
+      </div>
+    </details>
+  )
+  return (
+    <div className="stack carto-object-groups">
+      {groups.map((g) => group(g, g.ref))}
+      {loose.length > 0 ? (
+        <details className="carto-object-group" open>
+          <summary className="carto-object-group-head">
+            <span className="carto-object-group-label">{t('cartoGroupingUnattached')}</span>
+            <span className="muted small">{t('cartoSequencesCount', { count: loose.length })}</span>
+          </summary>
+          <div className="carto-object-group-body">{grid(loose)}</div>
+        </details>
+      ) : null}
+    </div>
   )
 }
 
