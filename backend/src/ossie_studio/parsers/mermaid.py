@@ -39,6 +39,7 @@ import urban_class
 import urban_sequence
 import yaml
 
+from ossie_studio.parsers import linear_re, yaml_shape
 from ossie_studio.parsers.diagrams import (
     CAUSE_SYNTAX,
     CAUSE_UNCLOSED,
@@ -103,8 +104,10 @@ _HEADERS = {
     "treemap-beta": "treemap",
     "zenuml": "zenuml",
 }
-_TITLE = re.compile(r"^\s*title\s*:?\s+(?P<title>\S.*?)\s*$", re.IGNORECASE)
-_HEADER_TITLE = re.compile(r"\btitle\s+(?P<title>\S.*?)\s*$", re.IGNORECASE)
+# RE2, en temps linéaire : ce motif revient en arrière sur une ligne piégée (faille H6,
+# ticket e4b892f0, voir `linear_re`).
+_TITLE = linear_re.compile(r"^\s*title\s*:?\s+(?P<title>\S.*?)\s*$", re.IGNORECASE)
+_HEADER_TITLE = linear_re.compile(r"\btitle\s+(?P<title>\S.*?)\s*$", re.IGNORECASE)
 
 # Flowchart : un nœud et son libellé (`A[Libellé]`, `B(…)`, `C{…}`, `D((…))`…), les
 # liens entre identifiants.
@@ -112,7 +115,12 @@ _FLOW_SHAPE_OPEN = r"\(\(\(|\[\[|\[\(|\(\[|\(\(|\[/|\[\\|\{\{|\[|\(|\{|>"
 _FLOW_NODE = re.compile(
     rf'(?<![\w-])(?P<id>[A-Za-z0-9_][\w-]*)\s*(?:{_FLOW_SHAPE_OPEN})\s*(?P<label>"[^"]*"|[^\]\)\}}|"]+)'
 )
-_FLOW_LINK = re.compile(r"\s*(?:<|x|o)?(?:-{2,}|={2,}|-\.+-?|~{3,})(?:>|x|o)?\s*(?:\|[^|]*\|)?\s*")
+# Pas d'espaces en tête : chaque position d'une longue suite d'espaces sans flèche y
+# commençait un essai (temps quadratique, faille H6) ; les morceaux sont nettoyés ensuite.
+_FLOW_LINK = re.compile(r"(?:<|x|o)?(?:-{2,}|={2,}|-\.+-?|~{3,})(?:>|x|o)?\s*(?:\|[^|]*\|)?\s*")
+# Le texte d'un lien (`A -- oui --> B`). RE2 : un texte fait d'espaces sans flèche de fin
+# faisait revenir `re` en arrière (faille H6).
+_LINK_TEXT = linear_re.compile(r"(--|==|-\.)\s+[^-=.>|]+?\s+(-->|==>|\.->)")
 _FLOW_KEYWORDS = {
     "subgraph", "end", "style", "classdef", "class", "click", "linkstyle", "direction",
     "flowchart", "graph", "accTitle", "accDescr",
@@ -285,9 +293,13 @@ def _front_matter(lines: list[str]) -> tuple[dict[str, Any], int]:
     for number in range(first + 1, len(lines)):
         if lines[number].strip() == "---":
             try:
-                data = yaml.safe_load("\n".join(lines[first + 1 : number]))
+                data = yaml_shape.safe_load("\n".join(lines[first + 1 : number]))
             except yaml.YAMLError:
                 data = None
+            except yaml_shape.YamlShapeError as exc:
+                # Faille H6 (ticket e4b892f0) : une « bombe » d'ancres ou de fusions `<<`
+                # met le fichier en erreur, avant que ses valeurs soient construites.
+                raise _Syntax(f"line {first + 1}: front matter: {exc.detail}") from None
             return (data if isinstance(data, dict) else {}), number + 1
     raise _Syntax(f"line {first + 1}: '---' block never closed")
 
@@ -362,7 +374,7 @@ def _flowchart(body: list[tuple[int, str]]) -> tuple[str, ...]:
             continue
         # Classes de style (`A:::chaud`) et texte des liens (`A -- oui --> B`) retirés.
         text = re.sub(r":::[\w-]+", "", text)
-        text = re.sub(r"(--|==|-\.)\s+[^-=.>|]+?\s+(-->|==>|\.->)", r" \2 ", text)
+        text = _LINK_TEXT.sub(r" \2 ", text)
         for found in _FLOW_NODE.finditer(text):
             node = found["id"]
             if node not in labels:

@@ -26,6 +26,8 @@ from typing import Any
 
 import yaml
 
+from ossie_studio.parsers.yaml_shape import YamlShapeError, checked_loader
+
 # Suffixe d'un fichier de schéma (raw comme asset) ; `$id` et `$ref` le portent.
 SCHEMA_SUFFIX = ".schema.yaml"
 
@@ -80,6 +82,11 @@ _SchemaLoader.yaml_implicit_resolvers = {
 }
 
 
+# Forme contrôlée avant construction (`yaml_shape`) : un schéma est souvent un fichier
+# collecté, donc écrit par n'importe qui.
+_CheckedSchemaLoader = checked_loader(_SchemaLoader)
+
+
 class SchemaReadError(ValueError):
     """Contenu de schéma illisible (YAML invalide)."""
 
@@ -94,8 +101,9 @@ def check_json_types(value: Any) -> None:
 
     Ticket f19d34e8 : ces documents passaient la lecture, puis leurs faits étaient
     refusés par `json.dumps` au rangement en base, sans nommer le fichier. Contrôle
-    après chargement plutôt que sur le graphe des nœuds (`openapi.check_shape`) : il
-    suffit ici et couvre aussi les balises. Pile explicite, jamais de récursion ; un
+    après chargement plutôt que sur le graphe des nœuds (`yaml_shape.check_shape`, qui
+    borne déjà la forme dépliée dans `load_schema`) : il suffit ici et couvre aussi les
+    balises. Pile explicite, jamais de récursion ; un
     nœud partagé par une ancre ordinaire n'est visité qu'une fois."""
     stack: list[tuple[Any, bool]] = [(value, False)]
     on_path: set[int] = set()
@@ -128,9 +136,13 @@ def load_schema(text: str | bytes) -> Any:
     Lève SchemaReadError si le texte est illisible. Le résultat n'est pas
     forcément un objet : à l'appelant de vérifier."""
     try:
-        return yaml.load(text, Loader=_SchemaLoader)  # noqa: S506 — chargeur sûr
+        return yaml.load(text, Loader=_CheckedSchemaLoader)  # noqa: S506 — chargeur sûr
     except yaml.YAMLError as exc:
         raise SchemaReadError(str(exc)) from None
+    except YamlShapeError as exc:
+        # Faille H6 (ticket e4b892f0) : un fichier collecté dont les ancres se déplient
+        # hors de proportion (bombe par fusion `<<`) est refusé avant construction.
+        raise SchemaReadError(exc.detail) from None
 
 
 # Vocabulaire JSON Schema 2020-12 (mots-clefs standard). Toute autre clef doit

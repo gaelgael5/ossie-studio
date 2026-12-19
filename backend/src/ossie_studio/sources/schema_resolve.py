@@ -50,6 +50,7 @@ from typing import Any
 
 import yaml
 
+from ossie_studio.parsers import linear_re
 from ossie_studio.parsers.application import is_extend_name, key_of
 from ossie_studio.parsers.base import OutputAction
 from ossie_studio.parsers.conventions import (
@@ -86,12 +87,14 @@ def is_schema_path(path: str) -> bool:
 # entités externes.
 _PROJECT_REF = re.compile(r"<ProjectReference\s+Include\s*=\s*\"([^\"]+)\"", re.IGNORECASE)
 _PROJECT_ROOT = re.compile(r"<Project\b", re.IGNORECASE)
-_PROJECT_SDK = re.compile(r"<Project\b[^>]*?\bSdk\s*=\s*\"([^\"]+)\"", re.IGNORECASE)
+# Ces deux motifs reviennent en arrière sur un `.csproj` piégé (`<Project` répété sans
+# `>`, espaces entre deux mots d'un élément) : RE2, en temps linéaire (faille H6).
+_PROJECT_SDK = linear_re.compile(r"<Project\b[^>]*?\bSdk\s*=\s*\"([^\"]+)\"", re.IGNORECASE)
 _PACKAGE_REF = re.compile(r"<PackageReference\s+Include\s*=\s*\"([^\"]+)\"", re.IGNORECASE)
 
 
-def _element(name: str) -> re.Pattern[str]:
-    return re.compile(rf"<{name}>\s*([^<]*?)\s*</{name}>", re.IGNORECASE)
+def _element(name: str) -> Any:
+    return linear_re.compile(rf"<{name}>\s*([^<]*?)\s*</{name}>", re.IGNORECASE)
 
 
 _OUTPUT_TYPE = _element("OutputType")
