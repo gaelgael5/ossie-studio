@@ -8129,6 +8129,7 @@ export const fr = {
       plantumlWarnings_one: 'La conversion a laissé de côté {{count}} construction, absente du dessin :',
       plantumlWarnings_other: 'La conversion a laissé de côté {{count}} constructions, absentes du dessin :',
       plantumlWarning: 'ligne {{line}} : {{message}}',
+      copySource: 'Copier le texte source',
       tabSource: 'Texte source',
       from: 'copie de {{source}}',
       kindLabel: 'Genre',

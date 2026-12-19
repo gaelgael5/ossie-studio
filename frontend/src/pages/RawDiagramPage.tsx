@@ -7,6 +7,7 @@ import { errorMessages } from '../errors'
 import { ClassDiagram } from '../components/ClassDiagram'
 import { ErrorList } from '../components/ErrorList'
 import { CodeViewer } from '../components/CodeViewer'
+import { CopyButton } from '../components/CopyButton'
 import { PlantUmlClassDiagram } from '../components/PlantUmlClassDiagram'
 import { PlantUmlSequenceDiagram } from '../components/PlantUmlSequenceDiagram'
 import { MermaidDiagram } from '../components/MermaidDiagram'
@@ -71,6 +72,19 @@ export const DIAGRAM_GLYPHS: Record<RawDiagramItem['format'], string> = { plantu
 export function diagramName(d: Pick<RawDiagramItem, 'origin' | 'block'>): string {
   const name = d.origin.split('/').pop() ?? d.origin
   return d.block > 1 || /\.(md|markdown)$/i.test(name) ? `${name} #${d.block}` : name
+}
+
+/** Le texte source du diagramme, avec « Copier » au-dessus (Gael, 19/12/2026). */
+function SourceText({ text, label }: { text: string; label: string }) {
+  const { t } = useTranslation()
+  return (
+    <div className="stack-tight">
+      <div className="row raw-diagram-source-actions">
+        <CopyButton text={text} button label={t('rawDiagram.copySource')} />
+      </div>
+      <CodeViewer value={text} label={label} maxHeight={760} language="plaintext" />
+    </div>
+  )
 }
 
 function DiagramFacts({ data }: { data: RawDiagramDetail }) {
@@ -217,7 +231,7 @@ export function RawDiagramPage({
             </button>
           </div>
           {tab === 'source' ? (
-            <CodeViewer value={data.text} label={data.title || path} maxHeight={760} language="plaintext" />
+            <SourceText text={data.text} label={data.title || path} />
           ) : data.format === 'mermaid' && CLASS_KINDS.has(data.kind) && !data.error ? (
             <ClassDiagram
               mermaid={withoutFrontMatter(data.text)}
@@ -232,7 +246,7 @@ export function RawDiagramPage({
               <p className="muted" role="note">
                 {t('rawDiagram.zenumlUnsupported')}
               </p>
-              <CodeViewer value={data.text} label={data.title || path} maxHeight={760} language="plaintext" />
+              <SourceText text={data.text} label={data.title || path} />
             </>
           ) : data.format === 'mermaid' ? (
             <MermaidDiagram source={data.text} />
