@@ -3417,6 +3417,29 @@ td.cell-error {
 }
 .field-error {
   display: block;
+  color: var(--danger-fg);
+  font-size: 0.78rem;
+}
+/* Un champ en erreur se voit (Gael, 19/12/2026) : bordure rouge sur le champ marqué
+   `aria-invalid`, et sur tout champ dont le bloc `.field` montre un `.field-error` (les
+   écrans qui ne posent pas encore `aria-invalid` en profitent sans changement). */
+.input[aria-invalid='true'],
+.textarea[aria-invalid='true'],
+.select[aria-invalid='true'],
+.field:has(> .field-error) > .input,
+.field:has(> .field-error) > .textarea,
+.field:has(> .field-error) > .select {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+}
+.input[aria-invalid='true']:focus,
+.textarea[aria-invalid='true']:focus,
+.select[aria-invalid='true']:focus,
+.field:has(> .field-error) > .input:focus,
+.field:has(> .field-error) > .textarea:focus,
+.field:has(> .field-error) > .select:focus {
+  outline: 2px solid var(--danger);
+  outline-offset: -1px;
 }
 .badge-danger {
   background: var(--danger-bg);

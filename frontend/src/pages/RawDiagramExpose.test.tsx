@@ -142,6 +142,21 @@ describe('Exposer une séquence collectée dans la carto', () => {
     expect(name.compareDocumentPosition(key) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('une clé refusée met le champ en évidence et bloque l’import', async () => {
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Exposer dans la carto' }))
+    await user.click(await screen.findByRole('option', { name: /Ventes/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Exposer dans la carto' })
+    const key = await within(dialog).findByLabelText('Clé')
+    await waitFor(() => expect(key).toHaveValue('SEQ-PASSAGE-DE-COMMANDE'))
+    expect(key).toHaveAttribute('aria-invalid', 'false')
+    await user.type(key, '.PUML')
+    expect(key).toHaveAttribute('aria-invalid', 'true')
+    expect(key).toHaveAccessibleDescription(/Majuscules, chiffres et tirets simples/)
+    expect(within(dialog).getByRole('button', { name: 'Exposer et ouvrir' })).toBeDisabled()
+  })
+
   it('un diagramme déjà exposé montre sa séquence et ne propose plus le bouton', async () => {
     setup({ sequences: [{ key: 'SEQ-COMMANDE', name: 'Commande', origin: { source: 'app', path: COPY } }] })
     const badge = await screen.findByRole('link', { name: 'Exposé · SEQ-COMMANDE' })
