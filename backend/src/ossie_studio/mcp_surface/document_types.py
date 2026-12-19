@@ -863,7 +863,11 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         name="carto_modele",
         # `carto` : les contrôles du modèle dans la publication (ticket 8b97e443).
         validation=(_READABLE, _CARTO, _REFERENCES),
-        description="A model of the map: the objects it keeps and its views.",
+        # Les tags (ticket ee5256c9) : dits ici pour que l'agent sache qu'il peut les écrire.
+        description=(
+            "A model of the map: the objects it keeps and its views. Optional `tags`: governed "
+            "tags from the Governance vocabulary; omitted on write, the stored ones are kept."
+        ),
         label="modèle de cartographie",
         identity=(IdentityField("slug", "Slug of the model.", _SLUG),),
         standard="carto-modele",
@@ -968,8 +972,9 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         validation=(_CARTO,),
         description=(
             "A sequence diagram: pure Mermaid (sequenceDiagram) and its annex (description, "
-            "links to the map), detailing an object of the map whose type is detailed by "
-            "sequences."
+            "governed `tags`, links to the map), detailing an object of the map whose type is "
+            "detailed by sequences. Tags come from the Governance vocabulary; omitted from the "
+            "annex on write, the stored ones are kept."
         ),
         label="diagramme de séquence",
         identity=(

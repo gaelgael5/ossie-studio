@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
-import type { CartoRef } from '../apiClient'
+import type { CartoObjectTags, CartoRef } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -30,19 +30,58 @@ export function ObjectTagsSection({
   lockedHint?: string | null
 }) {
   const { t } = useTranslation()
+  return (
+    <GovernedTagsSection
+      queryKey={[OBJECT_TAGS_KEY, spaceId, branchId, objectRef]}
+      load={() => api.getCartoObjectTags(spaceId, branchId, objectRef)}
+      save={(tags) => api.saveCartoObjectTags(spaceId, branchId, objectRef, tags)}
+      // La liste des objets (badges, filtre), la fiche (état « non publié ») et le brouillon.
+      invalidate={['carto-objects', 'carto-object', 'draft', 'draftChanges']}
+      readOnly={readOnly}
+      lockedHint={lockedHint}
+      emptyText={t('cartoObjectTagsNone')}
+    />
+  )
+}
+
+/** La section « Tags » elle-même, partagée par la fiche d'un objet et les propriétés d'un
+ *  diagramme (ticket ee5256c9 : « même composant et même comportement »). Ce qu'elle lit et
+ *  écrit lui est donné ; les tags s'enregistrent tout de suite, par leur propre route. */
+export function GovernedTagsSection({
+  queryKey,
+  load,
+  save: saveTags,
+  invalidate,
+  readOnly,
+  lockedHint = null,
+  emptyText,
+  className = 'panel carto-section stack stack-tight',
+  hint,
+}: {
+  queryKey: readonly unknown[]
+  load: () => Promise<CartoObjectTags>
+  save: (tags: string[]) => Promise<CartoObjectTags>
+  /** Les lectures à refaire après un enregistrement (premier élément de leur clé). */
+  invalidate: string[]
+  /** Pas le droit d'écrire : ni retrait ni ajout affichés. */
+  readOnly: boolean
+  /** Retrait et ajout visibles mais désactivés, la raison au survol. */
+  lockedHint?: string | null
+  emptyText: string
+  className?: string
+  /** Une précision sous la section, quand on peut écrire. */
+  hint?: string
+}) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState('')
-  const key = [OBJECT_TAGS_KEY, spaceId, branchId, objectRef]
-  const current = useQuery({ queryKey: key, queryFn: () => api.getCartoObjectTags(spaceId, branchId, objectRef) })
+  const current = useQuery({ queryKey, queryFn: load })
   const save = useMutation({
-    mutationFn: (tags: string[]) => api.saveCartoObjectTags(spaceId, branchId, objectRef, tags),
+    mutationFn: saveTags,
     onSuccess: async (saved) => {
       setAdding('')
-      queryClient.setQueryData(key, saved)
-      // La liste des objets (badges, filtre), la fiche (état « non publié ») et le brouillon.
-      await Promise.all(
-        ['carto-objects', 'carto-object', 'draft', 'draftChanges'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })),
-      )
+      queryClient.setQueryData(queryKey, saved)
+      await Promise.all(invalidate.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
     },
   })
   const tags = current.data?.tags ?? []
@@ -55,11 +94,11 @@ export function ObjectTagsSection({
   ]
 
   return (
-    <section className="panel carto-section stack stack-tight" aria-label={t('cartoObjectTags')}>
+    <section className={className} aria-label={t('cartoObjectTags')}>
       <h2 className="panel-label">{t('cartoObjectTags')}</h2>
       <ErrorList messages={errors} />
       {current.isPending ? <span className="spinner" aria-label={t('loading')} /> : null}
-      {current.data && tags.length === 0 ? <p className="muted">{t('cartoObjectTagsNone')}</p> : null}
+      {current.data && tags.length === 0 ? <p className="muted">{emptyText}</p> : null}
       {tags.length > 0 ? (
         <ul className="list-plain row" aria-label={t('cartoObjectTagsPlaced')}>
           {tags.map((x) => (
@@ -118,6 +157,7 @@ export function ObjectTagsSection({
           <p className="muted small">{vocabulary.length === 0 ? t('contratTagVocabularyEmpty') : t('contratTagAllPlaced')}</p>
         )
       ) : null}
+      {hint && !readOnly ? <span className="field-hint">{hint}</span> : null}
     </section>
   )
 }

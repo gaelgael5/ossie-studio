@@ -182,6 +182,7 @@ def test_sans_annexe_et_non_rattachee(root: Path) -> None:
         "readable": True,
         "name": "",
         "description": "",
+        "tags": [],
         "detail_of": None,
         "participants_linked": 0,
         "messages_linked": 0,

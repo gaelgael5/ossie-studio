@@ -8432,6 +8432,22 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/tags`,
       { method: 'PUT', body: JSON.stringify({ tags }) },
     ),
+  // Tags gouvernés d'un modèle ArchiMate et d'une séquence (ticket ee5256c9), mêmes formes
+  // que ceux d'un objet ; enregistrés tout de suite, hors du dessin.
+  getCartoModelTags: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<CartoObjectTags>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/tags`),
+  saveCartoModelTags: (spaceId: string, branchId: string, slug: string, tags: string[]) =>
+    apiFetch<CartoObjectTags & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/tags`,
+      { method: 'PUT', body: JSON.stringify({ tags }) },
+    ),
+  getCartoSequenceTags: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<CartoObjectTags>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/tags`),
+  saveCartoSequenceTags: (spaceId: string, branchId: string, key: string, tags: string[]) =>
+    apiFetch<CartoObjectTags & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/tags`,
+      { method: 'PUT', body: JSON.stringify({ tags }) },
+    ),
   // Ticket 0318d40d : liens d'un objet vers un contrat, un dataset ou une page de
   // documentation, rangés hors de son fichier (permis sur un objet verrouillé).
   getCartoObjectLinks: (spaceId: string, branchId: string, ref: CartoRef) =>

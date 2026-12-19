@@ -187,6 +187,10 @@ def _validators() -> dict[str, Draft202012Validator]:
     path = {"type": "string", "minLength": 1}
     properties = {k: v for k, v in hydrated["properties"].items() if k != "types"}
     properties.update(regles=path, graphique=path, documents={"type": "array", "items": path})
+    # Les tags gouvernés du modèle (ticket ee5256c9) : une clé d'Ossie, pas du composant, qui
+    # ne la reçoit jamais (`hydrate` ne la transmet pas) ; déclarée ici, dans la forme du
+    # modèle stocké, comme `regles` et `graphique`, sans nouvelle version du paquet.
+    properties.update(tags={"type": "array", "items": {"type": "string"}})
     model = {
         "type": "object",
         "properties": properties,
@@ -426,6 +430,10 @@ class Diagram:
     culture_labels: dict[str, dict[str, str]] = field(default_factory=dict)
     # La légende du modèle, telle qu'écrite (ticket 87a8eec1, `model_legend`) ; None : aucune.
     legend: dict[str, Any] | None = None
+    # Les tags gouvernés (ticket ee5256c9, `diagram_tags`). None : l'écriture ne les donne pas
+    # (dessin rendu par le composant, agent qui ne les connaît pas) et `save_diagram` garde
+    # ceux du fichier ; une liste vide les retire.
+    tags: tuple[str, ...] | None = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {"id": self.id}
@@ -433,6 +441,8 @@ class Diagram:
             doc["nom"] = self.name
         if self.description:
             doc["description"] = self.description
+        if self.tags:  # fichier neuf : après la description ; aucun : la clé disparaît
+            doc["tags"] = list(self.tags)
         doc["regles"] = self.rules
         doc["graphique"] = self.graphic
         for key, values in (
@@ -498,6 +508,7 @@ def diagram_from(data: dict[str, Any]) -> Diagram:
         shown_culture=shown,
         culture_labels=labels,
         legend=model_legend.parse(data),
+        tags=tuple(data["tags"]) if "tags" in data else None,
     )
 
 
@@ -1125,6 +1136,8 @@ def save_diagram(
     # Ticket cde9907e : aucun libellé orphelin n'est écrit, quel que soit l'appelant ; ni,
     # ticket 87a8eec1, aucun marquage de légende orphelin.
     diagram = model_legend.cleaned(model_cultures.cleaned(diagram))
+    if diagram.tags is None and exists:
+        diagram = replace(diagram, tags=_stored_tags(root / path))
     problems = _shape("model", path, diagram.document())
     problems += _shape("graphic", diagram.graphic, graphic.document())
     missing_rules = not (root / diagram.rules).is_file()
@@ -1152,6 +1165,17 @@ def save_diagram(
         Graphic.document,
     )
     return sorted(set(warnings))
+
+
+def _stored_tags(file: Path) -> tuple[str, ...] | None:
+    """Les tags du modèle tel qu'écrit. Ticket ee5256c9 : une écriture qui ne les donne pas
+    (dessin enregistré depuis urban-archimate, qui ne connaît pas la clé ; import ; agent) ne
+    les efface pas ; seule la route des tags les change. Fichier illisible : aucun à garder,
+    le réécrire est justement ce que l'écriture fait."""
+    try:
+        return parse_diagram(file.read_text(encoding="utf-8")).tags
+    except (CartographieError, UnicodeDecodeError, OSError):
+        return None
 
 
 def _write_if_changed[T](

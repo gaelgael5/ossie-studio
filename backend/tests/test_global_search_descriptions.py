@@ -28,6 +28,7 @@ FILES: dict[str, str] = {
     f"{MODELS}/vue-ensemble.modele.yaml": (
         "id: MOD-ENSEMBLE\nnom: Vue d'ensemble\n"
         "description: Le circuit de facturation des commandes de livres.\n"
+        "tags:\n- finance\n"
         "regles: cartographie/regles/standard.rules.yaml\n"
         "graphique: cartographie/modeles/vue-ensemble.graphique.yaml\n"
         "documents: []\nelements: []\nrelationships: []\nvues: []\n"
@@ -55,6 +56,7 @@ FILES: dict[str, str] = {
     f"{SEQUENCES}/seq-caisse.extend.yaml": (
         "version: 1\nnom: Passage en caisse\n"
         "description: Le lecteur règle son panier et reçoit sa facturation par courriel.\n"
+        "tags:\n- finance\n"
     ),
     f"{SEQUENCES}/seq-retour.mmd": (
         "sequenceDiagram\n  participant L as Lecteur\n  participant B as Boutique\n"
@@ -137,3 +139,12 @@ def test_les_operateurs_s_appliquent_au_texte_ajoute() -> None:
         ("Vue d'ensemble", "content")
     ]
     assert _found(lists.carto_models_indexed, "facturation & !circuit") == [("Facturation", "name")]
+
+
+def test_un_diagramme_est_trouve_par_ses_tags() -> None:
+    """Ticket ee5256c9 : les tags d'un modèle et d'une séquence rejoignent la description dans
+    le texte cherché, sans réindexation (l'index garde le texte entier des deux fichiers)."""
+    assert _found(lists.carto_models_indexed, "finance") == [("Vue d'ensemble", "content")]
+    assert _found(lists.sequences_indexed, "finance") == [("Passage en caisse", "content")]
+    items = lists.sequences_indexed(_snapshot(FILES), ListQuery({}, {}))
+    assert all("tags" not in i.summary for i in items)

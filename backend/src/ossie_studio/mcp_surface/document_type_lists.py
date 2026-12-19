@@ -841,13 +841,15 @@ def _carto_models(provider: _Carto, query: ListQuery) -> list[Item]:
         name = diagram.name or diagram.id
         # La description est cherchée par la recherche globale (ticket feb1dd99), après le
         # nom : elle vient du texte du modèle que l'index garde déjà, sans relire le dépôt.
+        # Les tags aussi (ticket ee5256c9) : un modèle tagué « finance » se trouve en tapant
+        # « finance », sans réindexation (l'index garde le texte entier du modèle).
         out.append(
             Item(
                 {"slug": slug},
                 name,
                 read.path,
                 summary,
-                text=diagram.description or "",
+                text=" ".join([diagram.description or "", *(diagram.tags or ())]).strip(),
                 related=related,
                 version=version,
             )
@@ -1021,9 +1023,11 @@ def _sequences(provider: _Carto, query: ListQuery) -> list[Item]:
                 continue
         # Le nom va dans l'élément (la clé à défaut) : la synthèse ne le remplace pas.
         name = summary.pop("name", None) or key
-        # La description devient le texte cherché par la recherche globale (ticket feb1dd99) ;
-        # retirée de la synthèse pour que la liste rende les mêmes champs qu'avant.
-        text = summary.pop("description", None) or ""
+        # La description devient le texte cherché par la recherche globale (ticket feb1dd99),
+        # avec les tags (ticket ee5256c9) ; retirées de la synthèse pour que la liste rende
+        # les mêmes champs qu'avant.
+        description = summary.pop("description", None) or ""
+        text = " ".join([description, *(summary.pop("tags", None) or ())]).strip()
         path, related = sequence_path(key), (annex_path(key),)
         out.append(
             Item({"key": key}, name, path, summary, text=text, version=version, related=related)

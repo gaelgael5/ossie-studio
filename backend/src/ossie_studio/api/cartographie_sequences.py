@@ -45,6 +45,7 @@ from ossie_studio.cartographie.sequence import (
     NAME_KEY,
     ORIGIN_KEY,
     SEQUENCES_DIR,
+    TAGS_KEY,
     SequenceRead,
     annex_path,
     delete_sequence,
@@ -597,6 +598,10 @@ async def save_sequence_route(
             for kept in (NAME_KEY, DESCRIPTION_KEY, DETAIL_KEY, ORIGIN_KEY):
                 if kept not in extend and kept in current:
                     extend = {**extend, kept: current[kept]}
+            # Ticket ee5256c9 : les tags ne viennent jamais de l'éditeur. Une annexe ouverte
+            # avant un tag posé dans « Propriétés » le retirerait ; sans la clé, `save_sequence`
+            # garde ceux du fichier.
+            extend = {k: v for k, v in extend.items() if k != TAGS_KEY}
         if body.description is not None:
             extend = with_description(
                 extend if extend is not None else read_annex(root, key), body.description
