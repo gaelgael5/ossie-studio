@@ -38,13 +38,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from jsonschema import Draft202012Validator
-
 from ossie_studio.cartographie.catalog import ArchimateType, Catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
-from ossie_studio.referentiels.model import check_property, dump_model
+from ossie_studio.referentiels.model import check_property, dump_model, property_keyword_problems
 from ossie_studio.schema_extend import property_renames as schema_property_renames
+from ossie_studio.schema_guard import guarded_validator
 from ossie_studio.slugs import is_valid_slug
 
 CARTO_DIR = "cartographie"
@@ -565,6 +564,19 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
     return problems
 
 
+def type_keyword_problems(ctype: CartoType) -> list[Problem]:
+    """Les problèmes des mots-clés des propriétés ajoutées (faille H5 : hors liste blanche,
+    `$ref`, motif hors RE2, valeur hors du méta-schéma). Sans effet à la validation des
+    objets, ils ne refusent que l'écriture du type ; la publication les signale sans
+    bloquer. `check_type` n'en dit rien : la lecture de l'espace ne s'en soucie pas."""
+    where = type_path(ctype.slug)
+    return [
+        Problem(where, p.code, p.detail, field=p.path)
+        for name, schema in ctype.properties.items()
+        for p in property_keyword_problems(schema, str(name))
+    ]
+
+
 # Relation Flux → contrats (ticket 38b57b11, epic « Contrats ») : une liste de
 # { contrat, operation facultative } — ou { contrat, fichier facultatif } pour un contrat
 # de fichiers (ticket 9d0054a7). Gael : « c'est un array » ; « le contrat + commande
@@ -799,7 +811,9 @@ def check_object(
         Problem(path, "property_invalid", f"{value} is not a finite number", field=where)
         for where, value in not_finite.items()
     )
-    validator = Draft202012Validator(properties_schema(ctype, base))
+    # Sans récupération de référence, `pattern` par RE2, mots-clés hors liste sans effet
+    # (faille H5) : le type vient du brouillon, donc de Git.
+    validator = guarded_validator(properties_schema(ctype, base))
     for error in sorted(validator.iter_errors(properties), key=lambda e: list(e.absolute_path)):
         where = "/".join(str(p) for p in error.absolute_path)
         if error.validator == "additionalProperties":

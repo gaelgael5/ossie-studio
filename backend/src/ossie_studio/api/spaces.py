@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Annotated
 
+import httpx
 import structlog
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
@@ -15,6 +18,7 @@ from ossie_studio.api.common import (
     SpacesDelete,
     SpacesRead,
 )
+from ossie_studio.api.space_connections import verify_forge
 from ossie_studio.audit.service import CREATED, DELETED, audited
 from ossie_studio.authz.catalog import SPACE_PERSONAL_RIGHTS, SPACE_SCOPED
 from ossie_studio.branch_watch.service import KnownCommits, badge_payload
@@ -25,19 +29,30 @@ from ossie_studio.branch_watch.store import (
     db_list_watches,
 )
 from ossie_studio.connections import ownership
-from ossie_studio.connections.service import db_get_connection, resolve_connection_token
-from ossie_studio.crypto import CryptoService
+from ossie_studio.connections.service import (
+    db_create_connection,
+    db_get_connection,
+    resolve_connection_token,
+)
+from ossie_studio.connections.space_connections import (
+    db_count_space_connections,
+    db_create_space_secret,
+    db_space_repo_connection,
+)
+from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.deps import (
     ConnDep,
     GitProbe,
     get_crypto,
     get_current_user,
     get_git_probe,
+    get_http_client_factory,
     get_workdir_manager,
 )
 from ossie_studio.errors import ApiError
+from ossie_studio.forges.base import ForgeIdentity
 from ossie_studio.forges.registry import get_strategy
-from ossie_studio.models import GitSpace, SpaceBranch
+from ossie_studio.models import GitSpace, SpaceBranch, User
 from ossie_studio.profiles.service import is_admin, load_capabilities
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
 from ossie_studio.sources.download import SourceDownloader
@@ -45,6 +60,7 @@ from ossie_studio.spaces.branch_service import db_get_viewed_branch, db_list_bra
 from ossie_studio.spaces.forms import (
     is_repo_under_connection,
     normalize_repo_url,
+    validate_repo_access,
     validate_space,
 )
 from ossie_studio.spaces.git_probe import ProbeResult
@@ -56,6 +72,7 @@ from ossie_studio.spaces.service import (
     db_create_space,
     db_delete_space,
     db_get_space,
+    db_repo_connection_labels,
     db_space_on_same_repo,
     db_update_space_probe,
     list_visible_spaces,
@@ -69,6 +86,7 @@ router = APIRouter(prefix="/api/spaces")
 
 CryptoDep = Annotated[CryptoService, Depends(get_crypto)]
 GitProbeDep = Annotated[GitProbe, Depends(get_git_probe)]
+HttpFactoryDep = Annotated[Callable[[], httpx.AsyncClient], Depends(get_http_client_factory)]
 WorkdirDep = Annotated[WorkdirManager, Depends(get_workdir_manager)]
 # Fenêtre maximale d'un appel au diagramme (bornée côté serveur de toute façon).
 _RAILMAP_MAX = 5000
@@ -80,16 +98,38 @@ class SpaceCreate(BaseModel):
     # Optionnel : l'écran le déduit du nom et le laisse corriger ; absent, le
     # serveur le déduit lui-même.
     slug: str = ""
-    connection_id: str = ""
     repo_url: str = ""
+    # L'accès au dépôt (ticket fd8c350e), dont Ossie fait la connexion de l'espace : soit
+    # une connexion personnelle de la personne (copiée ; elle reste telle quelle)…
+    connection_id: str = ""
+    # … soit une forge, son adresse et un jeton saisis.
+    forge: str = ""
+    url: str = ""
+    token: str = ""
 
 
-def _payload(space: GitSpace) -> dict[str, object]:
+@dataclass(frozen=True)
+class _RepoAccess:
+    """Ce dont Ossie fait la connexion de dépôt du nouvel espace. `token` : jamais
+    journalisé, jamais rendu."""
+
+    forge: str
+    url: str
+    label: str
+    slug: str
+    identity: str | None
+    token: str
+    mode: str
+
+
+def _payload(space: GitSpace, connection_label: str | None = None) -> dict[str, object]:
     return {
         "id": str(space.id),
         "name": space.name,
         "slug": space.slug,
         "connection_id": str(space.connection_id),
+        # Le libellé de sa connexion de dépôt, une connexion de l'espace (ticket fd8c350e).
+        "connection_label": connection_label,
         "repo_url": space.repo_url,
         "last_probe_status": space.last_probe_status,
         "last_probe_at": space.last_probe_at.isoformat() if space.last_probe_at else None,
@@ -119,31 +159,52 @@ def _probe_detail(result: ProbeResult) -> dict[str, object]:
     }
 
 
-async def _run_probe(
-    conn: ConnDep,
-    crypto: CryptoService,
-    git_probe: GitProbe,
-    connection_id: uuid.UUID,
-    repo_url: str,
-) -> ProbeResult:
-    connection = await db_get_connection(conn, connection_id)
-    if connection is None:
-        raise ApiError("invalid_request", status_code=400, fields=["connection_required"])
-    # Règle de sécurité (ticket d1a2c1c4) : contrôlé ici, avant de déchiffrer le jeton,
-    # pour la création comme pour une nouvelle épreuve d'un espace déjà enregistré —
-    # la sonde remettrait le jeton à l'hôte de `repo_url`. Champ dédié, avec l'adresse de
-    # la connexion pour le message (décision de Gael du 11/12/2026, ticket e096c6c5) :
-    # `repo_url_invalid` disait « doit être une URL http(s) » d'une adresse en https.
-    if not is_repo_under_connection(repo_url, connection.url):
+def _require_repo_under(repo_url: str, connection_url: str) -> None:
+    """Règle de sécurité (ticket d1a2c1c4) : contrôlée avant de déchiffrer ou d'envoyer un
+    jeton, pour la création comme pour une nouvelle épreuve d'un espace déjà enregistré —
+    la sonde remettrait le jeton à l'hôte de `repo_url`. Champ dédié, avec l'adresse de la
+    connexion pour le message (décision de Gael du 11/12/2026, ticket e096c6c5) :
+    `repo_url_invalid` disait « doit être une URL http(s) » d'une adresse en https."""
+    if not is_repo_under_connection(repo_url, connection_url):
         raise ApiError(
             "invalid_request",
             status_code=400,
             fields=["repo_url_outside_connection"],
-            connection_url=connection.url,
+            connection_url=connection_url,
         )
-    token = (await resolve_connection_token(conn, crypto, connection)).reveal()
-    username = get_strategy(connection.forge).git_username()
+
+
+async def _probe(git_probe: GitProbe, forge: str, repo_url: str, token: str) -> ProbeResult:
+    username = get_strategy(forge).git_username()
     return await git_probe(repo_url, username=username, token=token)
+
+
+async def _repo_access(
+    conn: ConnDep,
+    crypto: CryptoService,
+    user: User,
+    body: SpaceCreate,
+    repo_url: str,
+) -> _RepoAccess:
+    """L'accès au dépôt choisi à la création (ticket fd8c350e), règle d'hôte vérifiée
+    AVANT de déchiffrer ou d'envoyer le jeton (ticket d1a2c1c4)."""
+    if body.connection_id.strip():
+        # Seule une connexion que la personne voit se choisit (connexions par personne,
+        # 08/12/2026) ; une autre répond comme une connexion absente.
+        chosen = await db_get_connection(conn, uuid.UUID(body.connection_id.strip()))
+        who = await ownership.viewer(conn, user)
+        if chosen is None or not ownership.can_see(chosen.owner_id, who):
+            raise ApiError("invalid_request", status_code=400, fields=["connection_required"])
+        _require_repo_under(repo_url, chosen.url)
+        token = (await resolve_connection_token(conn, crypto, chosen)).reveal()
+        return _RepoAccess(
+            chosen.forge, chosen.url, chosen.label, chosen.slug, chosen.identity, token, "copy"
+        )
+    url = body.url.strip().rstrip("/")
+    _require_repo_under(repo_url, url)
+    return _RepoAccess(
+        body.forge.strip(), url, body.name.strip(), "", None, body.token.strip(), "token"
+    )
 
 
 @router.get("")
@@ -164,10 +225,11 @@ async def list_spaces(request: Request, conn: ConnDep, user: CurrentUser) -> dic
         if watch.outdated and await known.refresh(conn, watch):
             watch = await db_get_watch(conn, watch.space_id, KIND_SPACE) or watch
         watches[watch.space_id] = watch
+    labels = await db_repo_connection_labels(conn)
     return {
         "spaces": [
             {
-                **_payload(s),
+                **_payload(s, labels.get(s.id)),
                 "watch": badge_payload(watches.get(s.id)),
                 "my_rights": sorted(SPACE_PERSONAL_RIGHTS if admin else personal.get(s.id, set())),
             }
@@ -196,9 +258,16 @@ async def create_space(
     crypto: CryptoDep,
     user: SpacesCreate,
     git_probe: GitProbeDep,
+    http_client_factory: HttpFactoryDep,
     body: SpaceCreate,
 ) -> dict[str, object]:
-    errors = validate_space(body.name, body.connection_id, body.repo_url)
+    """Crée l'espace et sa connexion de dépôt (ticket fd8c350e) : une connexion de
+    l'espace, faite d'une connexion personnelle de la personne (copiée, l'originale reste
+    telle quelle) ou d'un jeton saisi. Elle appartient à l'espace, pas à son créateur : le
+    départ de celui-ci ne coupe pas l'accès. `spaces:create` suffit ; le créateur en est
+    administrateur (ticket 19a24032), il gère donc ensuite cette connexion."""
+    errors = validate_space(body.name, body.repo_url)
+    errors += validate_repo_access(body.connection_id, body.forge, body.url, body.token)
     slug = body.slug.strip()
     if slug and not is_valid_slug(slug):
         errors.append("space_slug_invalid")
@@ -212,23 +281,24 @@ async def create_space(
         slug = await free_slug(conn, "git_spaces", slugify(body.name, fallback="espace"))
     elif await conn.fetchval("SELECT 1 FROM git_spaces WHERE slug = $1", slug):
         raise ApiError("space_slug_taken", status_code=409, slug=slug)
-    connection_id = uuid.UUID(body.connection_id)
-    # Seule une connexion que la personne voit se choisit (connexions par personne,
-    # 08/12/2026) ; une autre répond comme une connexion absente.
-    chosen = await db_get_connection(conn, connection_id)
-    who = await ownership.viewer(conn, user)
-    if chosen is None or not ownership.can_see(chosen.owner_id, chosen.shared, who):
-        raise ApiError("invalid_request", status_code=400, fields=["connection_required"])
     repo_url = normalize_repo_url(body.repo_url)
+    access = await _repo_access(conn, crypto, user, body, repo_url)
     # Ticket 921333b4 : la sonde ci-dessous ÉCRIT sur la forge (branche et commit
     # d'essai) ; un dépôt déjà rattaché est refusé avant elle, par une simple lecture.
     # Le contrôle sous verrou de `db_create_space` (2636e3cf) reste : lui seul tient
     # contre deux créations simultanées.
-    taken = await db_space_on_same_repo(conn, connection_id, repo_url)
+    taken = await db_space_on_same_repo(conn, access.forge, access.url, repo_url)
     if taken is not None:
         raise ApiError("space_repo_taken", status_code=409, space=taken)
+    # Un jeton saisi : l'identité que la forge lui donne, à l'adresse de la connexion seule.
+    identity = (
+        access.identity
+        or (
+            await verify_forge(http_client_factory, access.forge, access.url, access.token)
+        ).username
+    )
 
-    result = await _run_probe(conn, crypto, git_probe, connection_id, repo_url)
+    result = await _probe(git_probe, access.forge, repo_url, access.token)
     if not result.ok:
         # Rien n'est enregistré ; le refus nomme le droit et sa cause.
         raise ApiError(
@@ -242,10 +312,12 @@ async def create_space(
         )
     try:
         # Décision de Gael, ticket 19a24032 : le créateur administre l'espace et peut le
-        # supprimer dès la création ; l'espace, ces droits et la ligne d'audit s'écrivent
-        # dans une même transaction (jamais d'espace sans administrateur, ni de trace sans
-        # acte). La sonde, qui écrit sur la forge, reste avant et hors de la transaction.
+        # supprimer dès la création ; l'espace, sa connexion de dépôt, ces droits et la
+        # ligne d'audit s'écrivent dans une même transaction (jamais d'espace sans
+        # administrateur ni sans connexion, ni de trace sans acte). La sonde, qui écrit
+        # sur la forge, reste avant et hors de la transaction.
         async with audited(conn, user, CREATED, "space") as entry:
+            connection_id = uuid.uuid4()
             space = await db_create_space(
                 conn,
                 name=body.name.strip(),
@@ -253,17 +325,37 @@ async def create_space(
                 repo_url=repo_url,
                 probe_status="valid",
                 slug=slug,
+                forge=access.forge,
+                connection_url=access.url,
+            )
+            secret_slug = await db_create_space_secret(
+                conn,
+                space.id,
+                category=access.forge,
+                label=access.label,
+                value_encrypted=crypto.encrypt(SecretValue(access.token)),
+            )
+            repo = await db_create_connection(
+                conn,
+                label=access.label,
+                forge=access.forge,
+                url=access.url,
+                secret_slug=secret_slug,
+                identity=ForgeIdentity(identity),
+                slug=access.slug,
+                space_id=space.id,
+                connection_id=connection_id,
             )
             await db_grant_creator_rights(conn, space.id, user.id)
             entry.target(space.id, space.name)
-            entry.detail = _audit_detail(space)
+            entry.detail = {**_audit_detail(space), "access": access.mode}
     except SpaceSlugTakenError:
         raise ApiError("space_slug_taken", status_code=409, slug=slug) from None
     except SpaceNameTakenError:
         raise ApiError("space_name_taken", status_code=409) from None
     except SpaceRepoTakenError as exc:
         raise ApiError("space_repo_taken", status_code=409, space=exc.existing_name) from None
-    return {**_payload(space), "probe": _probe_detail(result)}
+    return {**_payload(space, repo.label), "probe": _probe_detail(result)}
 
 
 @router.post("/{space_id}/probe")
@@ -276,7 +368,13 @@ async def reprobe_space(
     space = await db_get_space(conn, space_id)
     if space is None:
         raise ApiError("space_not_found", status_code=404)
-    result = await _run_probe(conn, crypto, git_probe, space.connection_id, space.repo_url)
+    # Ticket fd8c350e : la connexion de dépôt de l'espace, garde comprise, avant son jeton.
+    connection = await db_space_repo_connection(conn, space)
+    if connection is None:
+        raise ApiError("space_not_found", status_code=404)
+    _require_repo_under(space.repo_url, connection.url)
+    token = (await resolve_connection_token(conn, crypto, connection)).reveal()
+    result = await _probe(git_probe, connection.forge, space.repo_url, token)
     await db_update_space_probe(conn, space_id, "valid" if result.ok else "error")
     detail = _probe_detail(result)
     if not result.ok:
@@ -297,10 +395,13 @@ async def delete_space(
     async with audited(conn, user, DELETED, "space", space_id) as entry:
         # Relu dans la transaction : un espace supprimé entre-temps rend 404 sans ligne.
         space = await db_get_space(conn, space_id)
+        # Ses connexions et leurs secrets partent avec lui (migration 0141, ticket
+        # bafcd5de) : le journal en garde le nombre.
+        connections = await db_count_space_connections(conn, space_id)
         if space is None or not await db_delete_space(conn, space_id):
             raise ApiError("space_not_found", status_code=404)
         entry.target(space.id, space.name)
-        entry.detail = _audit_detail(space)
+        entry.detail = {**_audit_detail(space), "connections": connections}
     # Une fois la suppression validée seulement (ticket d26bd25a) : ses copies locales
     # quittent les volumes (clones et vues, code descendu des sources). Un retrait qui
     # échoue est journalisé sans faire échouer la suppression ; aucun lien n'est suivi.

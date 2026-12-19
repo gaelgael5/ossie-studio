@@ -1,10 +1,10 @@
-// Les réglages NON secrets de l'authentification d'un import par API (ticket 9f2bbf44,
-// epic « Imports par API ») : nom et emplacement d'une clé d'API ; adresse du jeton,
-// portée, audience et envoi de l'identifiant d'un client OAuth2. Ils sont écrits dans la
-// déclaration de l'import (`auth`), à côté de la RÉFÉRENCE du secret ; la valeur de la
-// clé, l'identifiant et le secret du client restent dans le magasin de secrets. Le
-// document reprend la forme qu'écrit le serveur (`backend/src/ossie_studio/imports/
-// api_auth.py`, `auth_document`), pour comparer ce qui est affiché à ce qui est enregistré.
+// Les réglages NON secrets de l'authentification d'une API (ticket 9f2bbf44, epic
+// « Imports par API ») : nom et emplacement d'une clé d'API ; adresse du jeton, portée,
+// audience et envoi de l'identifiant d'un client OAuth2. Depuis le ticket 06e4a2f2, ils
+// appartiennent à la connexion d'API de l'espace (`auth`), à côté de son secret ; un
+// import n'en porte plus. La valeur de la clé, l'identifiant et le secret du client
+// restent dans le magasin de secrets. Le document reprend la forme qu'écrit le serveur
+// (`backend/src/ossie_studio/imports/api_auth.py`, `auth_document`).
 
 import { isHttpUrl } from './restRequest'
 import type { RestAuth } from './restRequest'

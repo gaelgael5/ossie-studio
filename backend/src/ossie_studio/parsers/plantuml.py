@@ -28,6 +28,7 @@ import re
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field, replace
 
+from ossie_studio import linear_re
 from ossie_studio.parsers.base import (
     STATUT_ERREUR,
     STATUT_TRAITE,
@@ -60,10 +61,12 @@ _GLOBS = ("**/*.puml", "**/*.plantuml", "**/*.pu", "**/*.iuml", "**/*.txt")
 
 _START = re.compile(r"^\s*@start([a-z0-9]+)\b", re.IGNORECASE)
 _END = re.compile(r"^\s*@end([a-z0-9]+)\b", re.IGNORECASE)
-_INCLUDE = re.compile(
-    r"^\s*!(?:include(?:_many|_once|url|sub)?|import)\s+(?P<target>.+?)\s*$", re.IGNORECASE
+# RE2, en temps linéaire : ce motif revient en arrière sur une ligne piégée (faille H6,
+# ticket e4b892f0, voir `linear_re`).
+_INCLUDE = linear_re.compile(
+    r"^\s*!(?:include(?:_many|_once|url|sub)?|import)\s+(?P<target>.+?)\s*$", ignore_case=True
 )
-_TITLE = re.compile(r"^\s*title\s*:?\s+(?P<title>\S.*?)\s*$", re.IGNORECASE)
+_TITLE = linear_re.compile(r"^\s*title\s*:?\s+(?P<title>\S.*?)\s*$", ignore_case=True)
 _TITLE_OPEN = re.compile(r"^\s*title\s*$", re.IGNORECASE)
 _TITLE_CLOSE = re.compile(r"^\s*end\s*title\s*$", re.IGNORECASE)
 
@@ -87,13 +90,19 @@ _START_KINDS = {
 }
 
 _SEQUENCE_KEYWORDS = "participant|actor|boundary|control|entity|database|collections|queue"
-_DECLARATION = re.compile(rf"^\s*(?P<kw>{_SEQUENCE_KEYWORDS})\s+(?P<rest>.+?)\s*$", re.IGNORECASE)
+_DECLARATION = linear_re.compile(
+    rf"^\s*(?P<kw>{_SEQUENCE_KEYWORDS})\s+(?P<rest>.+?)\s*$", ignore_case=True
+)
 _NAME = r'"[^"]+"|\[[^\]]+\]|[^\s"\[{<#]+'
 _AS = re.compile(rf"^(?P<left>{_NAME})(?:\s+as\s+(?P<right>{_NAME}))?", re.IGNORECASE)
-_MESSAGE = re.compile(
-    r'^\s*(?P<a>"[^"]+"|[\w.@$]+)\s*'
+# RE2 (faille H6) : `[-.]+` puis `[-.]*`, et les espaces de part et d'autre, revenaient
+# en arrière sur une ligne faite de tirets ou d'espaces. `\w` de RE2 est ASCII : les
+# noms gardent leurs lettres accentuées par `\p{L}\p{N}_`.
+_WORD = r"\p{L}\p{N}_"
+_MESSAGE = linear_re.compile(
+    rf'^\s*(?P<a>"[^"]+"|[{_WORD}.@$]+)\s*'
     r"(?P<arrow>[<ox/\\]*[-.]+(?:\[[^\]]*\])?[-.]*[>ox/\\]*)\s*"
-    r'(?P<b>"[^"]+"|[\w.@$]+)\s*(?:[+\-*!]{0,2})\s*(?::.*)?$'
+    rf'(?P<b>"[^"]+"|[{_WORD}.@$]+)\s*(?:[+\-*!]{{0,2}})\s*(?::.*)?$'
 )
 
 # Lignes décisives du genre d'un `@startuml`, dans l'ordre où on les essaie sur chaque
@@ -164,7 +173,9 @@ _DECLARED: dict[str, str] = {
 }
 _BRACKETED = re.compile(r"\[([^\]\[*]+)\]")
 _PARENS = re.compile(r"(?<![\w)])\(([^()*]+)\)")
-_STATE_ARROW = re.compile(r"^\s*(?P<a>[\w.]+|\[\*\])\s*-+[^>]*>\s*(?P<b>[\w.]+|\[\*\])")
+_STATE_ARROW = linear_re.compile(
+    rf"^\s*(?P<a>[{_WORD}.]+|\[\*\])\s*-+[^>]*>\s*(?P<b>[{_WORD}.]+|\[\*\])"
+)
 _C4_LABEL = re.compile(r'^\w+\(\s*(?P<alias>[\w.]+)\s*,\s*"(?P<label>[^"]*)"')
 
 
@@ -281,7 +292,9 @@ def _declared(kind: str, lines: list[str]) -> list[str]:
     keywords = _DECLARED.get(kind)
     names: list[str] = []
     if keywords:
-        pattern = re.compile(rf"^(?:{keywords})\s+(?P<rest>.+?)\s*\{{?\s*$", re.IGNORECASE)
+        pattern = linear_re.compile(
+            rf"^(?:{keywords})\s+(?P<rest>.+?)\s*\{{?\s*$", ignore_case=True
+        )
         for line in lines:
             found = pattern.match(line)
             if found is not None:
@@ -379,9 +392,11 @@ MAX_INCLUDE_DEPTH = 20
 
 # `!includeurl` vise toujours une URL, `!import` une archive : ni l'un ni l'autre n'est un
 # fichier de la source à copier. Ils restent dans `_INCLUDE` (avertissement).
-_LOCAL_INCLUDE = re.compile(
+# RE2, en temps linéaire : ce motif revient en arrière sur une ligne piégée (faille H6,
+# ticket e4b892f0, voir `linear_re`).
+_LOCAL_INCLUDE = linear_re.compile(
     r"^\s*!(?:include|include_many|include_once|includesub)\s+(?P<target>.+?)\s*$",
-    re.IGNORECASE,
+    ignore_case=True,
 )
 _URL = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 _DRIVE = re.compile(r"^[a-z]:[\\/]", re.IGNORECASE)

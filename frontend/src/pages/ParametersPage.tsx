@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api } from '../apiClient'
+import { ADMIN_ONLY, api } from '../apiClient'
 import { globalCapabilities } from '../spaceCapabilities'
 import type { AppSetting } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -12,14 +12,18 @@ import { useSession } from '../hooks'
 // Page « Paramètres » (Réglages, ticket ae8fc4b6) : les paramètres généraux de
 // l'application. Chacun a une valeur par défaut dans la configuration du serveur ;
 // une valeur posée ici prime, sans redémarrage. Lecture : settings:read ;
-// modification : settings:write.
+// modification : settings:write, sauf l'adresse publique (administrateur seulement).
 
 const KB = 1024
 
 export function ParametersPage() {
   const { t } = useTranslation()
   const session = useSession()
-  const canWrite = globalCapabilities(session.data).includes('settings:write')
+  const capabilities = globalCapabilities(session.data)
+  const canWrite = capabilities.includes('settings:write')
+  // L'adresse publique mène les liens des mails, jetons compris : un compte de réglages
+  // qui y mettait la sienne prenait le compte de l'administrateur (le serveur refuse).
+  const isAdmin = capabilities.includes(ADMIN_ONLY)
   const [messages, setMessages] = useState<string[]>([])
   const [notice, setNotice] = useState('')
   const settings = useQuery({ queryKey: ['app-settings'], queryFn: api.listSettings })
@@ -51,7 +55,7 @@ export function ParametersPage() {
               }}
             />
             <PublicUrlRow
-              canWrite={canWrite}
+              canWrite={isAdmin}
               onSaved={(msg) => {
                 setMessages([])
                 setNotice(msg)
@@ -221,7 +225,8 @@ function SettingRow({
  * OIDC, surface MCP. Réglée ici depuis le 03/12/2026 (Gael : « bouge ce paramètre dans
  * le menu Réglages / Paramètres ») ; elle était sur la page Inscriptions. Un texte, pas
  * un entier : sa propre route (`/api/public-url`). Vide : la configuration du serveur
- * (PUBLIC_BASE_URL) décide ; effet immédiat, sans redémarrage.
+ * (PUBLIC_BASE_URL) décide ; effet immédiat, sans redémarrage. Modifiable par un
+ * administrateur seulement (`canWrite`) : les liens des mails, avec leur jeton, y mènent.
  */
 function PublicUrlRow({
   canWrite,
@@ -264,6 +269,7 @@ function PublicUrlRow({
               : t('signupPublicUrlUsed_none')}
           </div>
         ) : null}
+        {!canWrite ? <div className="muted small">{t('parametersPublicUrlAdminOnly')}</div> : null}
       </td>
       <td>
         <input

@@ -26,6 +26,9 @@ REWORDED: Mapping[str, frozenset[str]] = {
     "0040_oidc_login_routing.sql": frozenset(
         {"fd00c8589574edcc6e89f793acc0c1ee03e62152a191c3093aba7a377e200183"}
     ),
+    "0092_connection_owners.sql": frozenset(
+        {"a89ffa7d42f3d99255330d754bf0b6b0a92308b1d3f85de913f118f85e127529"}
+    ),
 }
 
 

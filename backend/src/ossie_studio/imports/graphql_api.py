@@ -64,6 +64,7 @@ def to_rest(request: GraphQLRequest) -> RestRequest:
         headers.append(("Accept", "application/json"))
     return RestRequest(
         method="POST",
+        path=request.path,
         url=request.url,
         headers=tuple(headers),
         body={"query": request.query, "variables": request.variables},

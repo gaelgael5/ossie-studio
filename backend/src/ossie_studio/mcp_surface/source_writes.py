@@ -175,6 +175,7 @@ async def declare_source_primitive(
             ctx.conn,
             ctx.state.crypto,
             ctx.state.http_client_factory,
+            space_id=bv.space.id,
             slug=args.slug.strip(),
             label=args.label,
             source_type=args.type,
@@ -183,7 +184,6 @@ async def declare_source_primitive(
             contract_naming=args.contract_naming,
             owner=args.owner,
             contract_domain=args.contract_domain,
-            user=user,
         )
         # La règle de l'écran (décision de Gael, ticket e59f8a26) : une source déjà
         # collectée dans l'espace ne se déclare pas sous le même nom avec d'autres réglages.
@@ -231,6 +231,7 @@ async def update_source_primitive(ctx: PrimitiveContext, args: UpdateSourceArgs)
             ctx.conn,
             ctx.state.crypto,
             ctx.state.http_client_factory,
+            space_id=bv.space.id,
             slug=args.source,
             label=args.label,
             source_type=existing.type,
@@ -245,8 +246,6 @@ async def update_source_primitive(ctx: PrimitiveContext, args: UpdateSourceArgs)
             contract_domain=(
                 existing.contract_domain if args.contract_domain is None else args.contract_domain
             ),
-            user=user,
-            existing=existing,
         )
         await update_source(
             bv.workdir,

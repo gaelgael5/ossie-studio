@@ -469,10 +469,16 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
         if ctx.user is not None and list_view is not None
         else None
     )
+    # Ce que la liste ajoute depuis la base (ticket 1744d1c0), lu une fois pour tout
+    # l'appel, quel que soit le chemin de la liste et le nombre d'éléments.
+    complement = doc_type.list_complement
+    loaded = await complement.load(ctx.conn, bv.space.id) if complement is not None else None
 
     def page_of(
         items: list[Item], root: Path | None, hidden: set[str], facts: Mapping[str, Any]
     ) -> dict[str, Any]:
+        if complement is not None:
+            items = complement.apply(loaded, items)
         matching = [
             i
             for i in items

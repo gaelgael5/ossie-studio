@@ -8,7 +8,7 @@ import { stubSessionFetch } from '../sessionStub'
 
 const LIST = {
   secrets: [
-    { slug: 'gh-ci', label: 'Jeton CI', category: 'github', updated_at: '2026-01-01T00:00:00Z', used_by: 0, shared: false },
+    { slug: 'gh-ci', label: 'Jeton CI', category: 'github', updated_at: '2026-01-01T00:00:00Z', used_by: 0 },
   ],
   categories: { github: 'GitHub' },
   category_inputs: { github: 'masked' },
@@ -125,105 +125,34 @@ describe('SecretsPage — client OAuth2 (ticket 9f2bbf44)', () => {
   })
 })
 
-// Propriétaire et partage des secrets (ticket 8b109524).
-describe('SecretsPage — partage par l’administrateur (ticket 8b109524)', () => {
-  it('la case « Partagé avec tous » partage le secret, puis retire le partage', async () => {
-    let shared = false
-    const sent: { path: string; body: unknown }[] = []
-    stubSessionFetch(
-      'fetch',
-      vi.fn((path: string, init?: RequestInit) => {
-        if (init?.method === 'PUT') {
-          const body = JSON.parse(String(init.body))
-          sent.push({ path, body })
-          shared = body.shared
-        }
-        const list = { ...LIST, secrets: [{ ...LIST.secrets[0], shared }] }
-        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(list)) })
-      }),
-    )
-    const user = userEvent.setup()
-    renderPage()
-    expect(await screen.findByRole('columnheader', { name: 'Partage' })).toBeInTheDocument()
-    const box = screen.getByRole('checkbox', { name: 'Partagé avec tous' })
-    expect(box).not.toBeChecked()
-    await user.click(box)
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Partagé avec tous' })).toBeChecked())
-    await user.click(screen.getByRole('checkbox', { name: 'Partagé avec tous' }))
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Partagé avec tous' })).not.toBeChecked())
-    expect(sent).toEqual([
-      { path: '/api/secrets/gh-ci/shared', body: { shared: true } },
-      { path: '/api/secrets/gh-ci/shared', body: { shared: false } },
-    ])
-  })
-})
-
-describe('SecretsPage — partage jamais réglé (décision de Gael, ticket 1491e6ba)', () => {
-  it('marque le secret d’import dont le partage n’a jamais été réglé, pas les autres', async () => {
+// Aucun secret ne se partage (ticket b8e6820c) : la page de l'administrateur n'a plus ni
+// case de partage, ni cibles, ni liste des imports qui citent un secret.
+describe('SecretsPage — secrets de l’application, sans partage (ticket b8e6820c)', () => {
+  it('l’administrateur voit « Utilisé par », sans case de partage ni cibles', async () => {
     stubSessionFetch(
       'fetch',
       vi.fn(() => {
-        const list = {
-          ...LIST,
-          secrets: [
-            { ...LIST.secrets[0], slug: 'ancien', label: 'Ancien jeton', category: 'api_token', sharing_unsettled: true },
-            { ...LIST.secrets[0], sharing_unsettled: false },
-          ],
-        }
+        const list = { ...LIST, secrets: [{ ...LIST.secrets[0], used_by: 2 }] }
         return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(list)) })
       }),
+      undefined,
+      true,
     )
     renderPage()
-    const marks = await screen.findAllByText('Partage à régler')
-    expect(marks).toHaveLength(1)
-    const row = marks[0]!.closest('tr')!
-    expect(within(row).getByText('ancien')).toBeInTheDocument()
-    expect(marks[0]).toHaveAttribute('title', expect.stringContaining('imports par API'))
-  })
-})
-
-describe('SecretsPage — imports qui citent un secret au partage jamais réglé (ticket 666d7d9a)', () => {
-  it('nomme les imports publiés des espaces visibles et compte les autres', async () => {
-    stubSessionFetch(
-      'fetch',
-      vi.fn(() => {
-        const list = {
-          ...LIST,
-          secrets: [
-            {
-              ...LIST.secrets[0],
-              slug: 'ancien',
-              category: 'api_token',
-              sharing_unsettled: true,
-              cited_by: [
-                { space: 'Données', branch: 'work/principale', target: 'referentiel', owner: 'pays', import: 'api', label: 'Depuis l’API' },
-                { space: 'Données', branch: 'work/principale', target: 'cartographie', owner: 'application', import: 'apps', label: 'Applications' },
-              ],
-              cited_elsewhere: 2,
-            },
-            { ...LIST.secrets[0], sharing_unsettled: false },
-          ],
-        }
-        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(list)) })
-      }),
-    )
-    renderPage()
-    const row = (await screen.findByText('Partage à régler')).closest('tr')!
-    expect(within(row).getByText('Imports publiés qui le citent :')).toBeInTheDocument()
-    expect(within(row).getByText('Données / work/principale — référentiel « pays », import « Depuis l’API »')).toBeInTheDocument()
-    expect(
-      within(row).getByText('Données / work/principale — type « application » de la cartographie, import « Applications »'),
-    ).toBeInTheDocument()
-    expect(within(row).getByText('2 imports dans des espaces que vous ne voyez pas')).toBeInTheDocument()
-    expect(screen.getAllByText('Imports publiés qui le citent :')).toHaveLength(1)
+    const row = (await screen.findByText('gh-ci')).closest('tr')!
+    expect(screen.getByRole('columnheader', { name: 'Utilisé par' })).toBeInTheDocument()
+    expect(within(row).getByText('2 objet(s)')).toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: 'Partage' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: /Cibles/ })).not.toBeInTheDocument()
   })
 })
 
 describe('MySecretsPage — « Mes secrets » (ticket 8b109524)', () => {
   const MINE = {
-    secrets: [{ slug: 'jeton-ana', label: 'Mon jeton', category: 'api_token', updated_at: '', shared: false }],
-    categories: { api_token: 'Jeton d’API (Bearer)', api_key: 'Clé d’API (en-tête ou paramètre)' },
-    category_inputs: { api_token: 'masked', api_key: 'masked' },
+    secrets: [{ slug: 'jeton-ana', label: 'Mon jeton', category: 'mcp_token', updated_at: '' }],
+    categories: { mcp_token: 'Jeton d’un serveur MCP (Bearer)', github: 'GitHub' },
+    category_inputs: { mcp_token: 'masked', github: 'masked' },
   }
 
   function mockMine(secrets = MINE.secrets) {
@@ -240,7 +169,7 @@ describe('MySecretsPage — « Mes secrets » (ticket 8b109524)', () => {
     return calls
   }
 
-  it('la personne voit ses secrets, sans « Utilisé par » ni partage, par sa propre API', async () => {
+  it('la personne voit ses secrets, sans « Utilisé par », par sa propre API', async () => {
     const calls = mockMine()
     renderPage(<MySecretsPage />)
     expect(await screen.findByRole('heading', { name: 'Mes secrets' })).toBeInTheDocument()
@@ -258,10 +187,11 @@ describe('MySecretsPage — « Mes secrets » (ticket 8b109524)', () => {
     const user = userEvent.setup()
     renderPage(<MySecretsPage />)
     await user.click(await screen.findByRole('button', { name: /Nouveau secret/ }))
-    // Seules les catégories qu'une personne peut posséder sont proposées (celles de l'API).
+    // Seules les catégories qu'une personne peut posséder sont proposées : celles que le
+    // serveur donne (ici un jeton de MCP et un jeton de forge ; plus aucune catégorie d'API).
     expect(within(screen.getByLabelText('Catégorie')).getAllByRole('option').map((o) => o.textContent)).toEqual([
-      'Jeton d’API (Bearer)',
-      'Clé d’API (en-tête ou paramètre)',
+      'Jeton d’un serveur MCP (Bearer)',
+      'GitHub',
     ])
     await user.type(screen.getByLabelText('Libellé', { selector: '#secret-label' }), 'Jeton régions')
     await user.type(screen.getByLabelText('Valeur'), 'tres-secret-123')
@@ -269,7 +199,7 @@ describe('MySecretsPage — « Mes secrets » (ticket 8b109524)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     expect(calls.find((c) => c.method === 'POST')).toMatchObject({
       path: '/api/me/secrets',
-      body: { slug: 'jeton-regions', label: 'Jeton régions', category: 'api_token', value: 'tres-secret-123' },
+      body: { slug: 'jeton-regions', label: 'Jeton régions', category: 'mcp_token', value: 'tres-secret-123' },
     })
 
     await user.type(screen.getByLabelText('Nouvelle valeur'), 'autre-valeur')

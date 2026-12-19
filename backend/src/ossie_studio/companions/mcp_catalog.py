@@ -79,9 +79,9 @@ INDIVIDUAL = "individual"
 GLOBAL = "global"
 MODES = (INDIVIDUAL, GLOBAL)
 # Le jeton de l'accès global, saisi par l'administrateur. Catégorie à part, VOLONTAIREMENT
-# hors de `ACCESS_CATEGORIES` : partagé par erreur depuis la page des secrets, il ne
-# pourrait pas être choisi comme accès individuel, et partir avec les outils de
-# l'individuel au lieu de ceux du global.
+# hors de `ACCESS_CATEGORIES` : il ne peut pas être choisi comme accès individuel, même
+# par l'administrateur, et partir avec les outils de l'individuel au lieu de ceux du
+# global.
 GLOBAL_TOKEN_CATEGORY = "mcp_global_token"  # noqa: S105 — nom d'une catégorie
 
 _SERVERS = (

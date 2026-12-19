@@ -24,10 +24,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jsonschema import Draft202012Validator
-
 from ossie_studio.cartographie.model import is_empty, non_finite_numbers
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
+from ossie_studio.schema_guard import guarded_validator
 from ossie_studio.tree_guard import is_plain_file, read_plain_text
 
 MODEL_DIR = "definitions/_modele"
@@ -128,7 +127,9 @@ def value_problems(
         ValueProblem(PROPERTY_INVALID, where, f"{value} is not a finite number")
         for where, value in not_finite.items()
     ]
-    validator = Draft202012Validator(values_schema(model))
+    # Sans récupération de référence, `pattern` par RE2, mots-clés hors liste sans effet
+    # (faille H5) : le modèle vient du brouillon, donc de Git.
+    validator = guarded_validator(values_schema(model))
     for error in sorted(validator.iter_errors(present), key=lambda e: list(e.absolute_path)):
         where = "/".join(str(p) for p in error.absolute_path)
         if error.validator == "additionalProperties":

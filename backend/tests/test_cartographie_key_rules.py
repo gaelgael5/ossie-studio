@@ -37,6 +37,7 @@ from ossie_studio.cartographie.key_rules import (
 )
 from ossie_studio.cartographie.model import CartoObject, CartoType
 from ossie_studio.cartographie.space import Cartographie
+from tests.space_connection_helpers import insert_space
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 # La règle par défaut (trigramme du type, numéro sur 5 chiffres) et celle des flux entre
@@ -271,11 +272,11 @@ async def test_tirages_simultanes_valeurs_differentes(app: FastAPI, space: ApiSp
 async def test_compteurs_propres_a_un_espace(app: FastAPI, space: ApiSpace) -> None:
     space_id = uuid.UUID(space.space_id)
     async with app.state.pool.acquire() as conn:
-        other = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "SELECT 'autre', connection_id, repo_url || '-autre', 'valid' FROM git_spaces "
-            "WHERE id = $1 RETURNING id",
-            space_id,
+        row = await conn.fetchrow(
+            "SELECT connection_id, repo_url FROM git_spaces WHERE id = $1", space_id
+        )
+        other = await insert_space(
+            conn, name="autre", like=row["connection_id"], repo_url=row["repo_url"] + "-autre"
         )
     assert await _draw(app, space_id, "flx") == 1
     assert await _draw(app, other, "flx") == 1

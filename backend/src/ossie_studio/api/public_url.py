@@ -6,7 +6,9 @@ OIDC et à la surface MCP : un paramètre général, pas un réglage des inscrip
 Elle reste rangée dans `signup_settings.public_url` (pas de migration). Elle n'entre pas
 dans la table des paramètres entiers (`app_settings`) : c'est un texte, avec sa propre
 validation et un effet immédiat sur la configuration en mémoire (`signup/public_url.py`).
-Lecture : `settings:read` ; modification : `settings:write`, journalisée.
+Lecture : `settings:read` ; modification : administrateur seulement, journalisée. Les
+liens des mails de réinitialisation mènent à cette adresse avec leur jeton : un compte de
+réglages qui y mettait la sienne recevait le jeton de l'administrateur au premier clic.
 """
 
 from __future__ import annotations
@@ -16,8 +18,8 @@ from typing import Any
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from ossie_studio.api.common import SettingsRead, SettingsWrite
-from ossie_studio.api.signup_settings import _app_url, _public_base, public_url_state
+from ossie_studio.api.common import AdminUser, SettingsRead
+from ossie_studio.api.signup_settings import _public_base, public_url_state
 from ossie_studio.audit.service import UPDATED, audited
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
@@ -41,15 +43,12 @@ async def _state(request: Request, conn: Any) -> dict[str, str]:
 
 @router.get("/public-url")
 async def get_public_url(request: Request, conn: ConnDep, _user: SettingsRead) -> dict[str, str]:
-    # Réglage enregistré avant qu'on relève l'adresse de l'application : l'administrateur
-    # qui ouvre la page la fournit (repli des liens des mails).
-    await service.db_heal_app_url(conn, _app_url(request))
     return await _state(request, conn)
 
 
 @router.put("/public-url")
 async def save_public_url(
-    request: Request, conn: ConnDep, user: SettingsWrite, body: PublicUrlBody
+    request: Request, conn: ConnDep, user: AdminUser, body: PublicUrlBody
 ) -> dict[str, str]:
     value = public_url.normalized(body.public_url)
     if value and not public_url.is_valid(value):

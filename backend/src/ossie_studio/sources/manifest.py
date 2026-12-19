@@ -5,6 +5,7 @@ from typing import Any
 
 import yaml
 
+from ossie_studio.forges.repository_name import repository_name_valid
 from ossie_studio.slugs import slugify
 from ossie_studio.sources.contract_naming import normalized_naming, validate_naming
 from ossie_studio.sources.paths import is_valid_source_slug
@@ -194,8 +195,13 @@ def _validate(data: dict[str, Any]) -> list[str]:
 def _validate_git_params(params: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     errors += [f"unknown_key:parameters.{k}" for k in sorted(set(params) - _GIT_KEYS, key=str)]
-    if not isinstance(params.get("repository"), str) or not str(params.get("repository")).strip():
+    repository = params.get("repository")
+    if not isinstance(repository, str) or not repository.strip():
         errors.append("repository_required")
+    elif not repository_name_valid(repository):
+        # Un nom qui sortirait du chemin du dépôt (ticket ad34d808) : la source est en
+        # erreur, ni collectée ni surveillée, sans aucun appel à la forge.
+        errors.append("repository_invalid")
     if not isinstance(params.get("branch"), str) or not str(params.get("branch")).strip():
         errors.append("branch_required")
     if "directories" in params and _str_list(params["directories"]) is None:

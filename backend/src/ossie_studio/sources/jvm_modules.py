@@ -38,6 +38,7 @@ from xml.etree.ElementTree import Element, ParseError
 
 from defusedxml import ElementTree as DefusedET  # type: ignore[import-untyped]
 
+from ossie_studio import linear_re
 from ossie_studio.parsers.base import OutputAction
 from ossie_studio.sources.csharp_modules import ModuleStep
 from ossie_studio.sources.project_modules import (
@@ -90,10 +91,15 @@ def _decode(raw: bytes) -> str | None:
         return None
 
 
+# RE2, en temps linéaire : ce motif revient en arrière sur `/*` répété sans
+# fermeture (faille H6, ticket e4b892f0, voir `linear_re`).
+_BLOCK_COMMENT = linear_re.compile(r"/\*.*?\*/", dot_all=True)
+
+
 def _strip_comments(text: str) -> str:
     """Retire les commentaires `//` et `/* */` d'un script Gradle (sans toucher
     aux URL entre guillemets, assez pour les motifs lus ici)."""
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    text = _BLOCK_COMMENT.sub("", text)
     return re.sub(r"(?m)(^|\s)//.*$", r"\1", text)
 
 

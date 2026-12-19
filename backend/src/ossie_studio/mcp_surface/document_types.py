@@ -99,6 +99,7 @@ from ossie_studio.mcp_surface.document_type_base import (
     IndexLister,
     IndexSnapshot,
     Item,
+    ListComplement,
     Lister,
     ListFilter,
     ListTally,
@@ -233,6 +234,9 @@ class DocumentType:
     # base. `read_document` et `list_documents` passent alors par ce module, qui tient
     # les gardes propres à un contenu tiers (liens, `.git`, exclusions, binaires).
     reads_source_code: bool = False
+    # Ce que la liste ajoute depuis la base, lu une fois par appel (ticket 1744d1c0) ;
+    # None : la liste ne lit que les fichiers ou l'index.
+    list_complement: ListComplement | None = None
 
     def kind_action(self, action: str) -> str:
         return (self.kind_actions or {}).get(action, action)
@@ -1401,7 +1405,11 @@ DOCUMENT_TYPES = (
             "A data source declared in the space: its manifest (label, type, connection name, "
             "parameters, relation profiles, sorting rules). Read-only: produced by "
             "declare_source, update_source and delete_source; the sorting rules are the "
-            "document type 'regles_tri'."
+            "document type 'regles_tri'. In list_documents, a readable source also carries "
+            "'connection_problem': 'source_connection_not_in_space' when its connection is "
+            "not a connection of this space for its type (a personal connection, another "
+            "space's, another engine's, or unknown): the source cannot be collected until "
+            "update_source gives it a connection of the space; null otherwise."
         ),
         label="source",
         identity=(_SOURCE_FIELD,),
@@ -1415,6 +1423,8 @@ DOCUMENT_TYPES = (
         index_lister=lists.sources_indexed,
         index_facts=f"{SOURCES_DIR}/",
         list_filters=(lists.SOURCE_TYPE,),
+        # La connexion hors de l'espace, signalée comme à l'écran (ticket 1744d1c0).
+        list_complement=lists.SOURCES_COMPLEMENT,
         writable=False,
         produced_by=_SOURCE_ACTIONS,
     ),

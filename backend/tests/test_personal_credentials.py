@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -13,6 +12,7 @@ from httpx import ASGITransport, AsyncClient
 
 from tests.conftest import bootstrap_admin, create_plain_user, login, wire_fake_idp
 from tests.fake_forge import GITHUB_LOGIN, GOOD_TOKEN, READONLY_TOKEN, fake_github_app
+from tests.space_connection_helpers import insert_space
 
 PASSWORD = "motdepasse-solide"
 
@@ -54,12 +54,11 @@ async def setup(client: AsyncClient, app: FastAPI) -> dict[str, str]:
         spaces = []
         for name in ("e1", "e2"):
             spaces.append(
-                await conn.fetchval(
-                    "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-                    "VALUES ($1, $2, $3, 'valid') RETURNING id",
-                    name,
-                    uuid.UUID(connection_id),
-                    f"https://github.com/octocat/{name}.git",
+                await insert_space(
+                    conn,
+                    name=name,
+                    like=connection_id,
+                    repo_url=f"https://github.com/octocat/{name}.git",
                 )
             )
     return {"connection_id": connection_id, "e1": str(spaces[0]), "e2": str(spaces[1])}
@@ -84,11 +83,13 @@ async def test_creation_au_premier_besoin_sans_doublon(app: FastAPI, setup: dict
         assert await conn.fetchval("SELECT count(*) FROM personal_credentials") == 1
 
 
-async def test_meme_connexion_meme_identifiant_pour_deux_espaces(
-    app: FastAPI, setup: dict[str, str]
-) -> None:
+async def test_un_identifiant_par_espace(app: FastAPI, setup: dict[str, str]) -> None:
+    """Ticket fd8c350e : chaque espace a sa propre connexion de dépôt, copiée de la même
+    connexion ; l'identifiant personnel est propre à chacune (même forge, même adresse)."""
     async with _as(app, "alice@x.org") as client:
-        assert (await _mine(client, setup["e1"]))["id"] == (await _mine(client, setup["e2"]))["id"]
+        first, second = await _mine(client, setup["e1"]), await _mine(client, setup["e2"])
+    assert first["id"] != second["id"]
+    assert (first["forge"], first["url"]) == (second["forge"], second["url"])
 
 
 async def test_tester_valide_avec_droit_ecriture(app: FastAPI, setup: dict[str, str]) -> None:

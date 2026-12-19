@@ -446,28 +446,16 @@ export const en = {
     delete: 'Delete',
     save: 'Save',
     noSecrets: 'No secret stored.',
-    // Secret owner and sharing (ticket 8b109524)
-    colShared: 'Sharing',
-    secretSharedWithAll: 'Shared with everyone',
-    secretSharingUnsettled: 'Sharing to set',
-    secretSharingUnsettledHint:
-      'Sharing never set: API imports that use this secret are refused to people who do not administer secrets. Share it, or share then unshare it to keep it for yourself.',
-    secretCitedBy: 'Published imports that use it:',
-    secretCitedByReferentiel: '{{space}} / {{branch}} — reference data “{{owner}}”, import “{{label}}”',
-    secretCitedByCarto: '{{space}} / {{branch}} — cartography type “{{owner}}”, import “{{label}}”',
-    secretCitedElsewhere_one: '{{count}} import in a space you cannot see',
-    secretCitedElsewhere_other: '{{count}} imports in spaces you cannot see',
-    secretSharedHint:
-      'Shared: any signed-in person can choose this secret, without ever seeing its value. Only you can change it.',
     navMySecrets: 'My secrets',
     mySecretsTitle: 'My secrets',
     mySecretsIntro:
-      'Your secrets are yours alone: only you can see and choose them, for example in an API import. Their value is never shown: it is encrypted at rest and used server-side only.',
+      'Your secrets are yours alone: only you can see and choose them, for example for your access to an MCP server or for one of your connections. Their value is never shown: it is encrypted at rest and used server-side only.',
     noMySecrets: 'You have no secret yet.',
-    secretChoiceMine: '{{name}} — mine',
-    secretChoiceShared: '{{name}} — shared',
 
     connectorsTitle: 'OIDC connectors',
+    connectorsAdminOnlyHint:
+      'Declaring a connector, its email domains, its sign-in phrase and its roles and team claims is reserved to an administrator: these settings decide who can sign in and where the client secret goes. You manage role mappings, within your own rights, and can remove a connector.',
+    connectorAdminOnlyField: 'Reserved to an administrator.',
     connectorsIntro:
       'Each connector becomes a button on the sign-in screen. The client_secret is encrypted and never shown again.',
     colIssuer: 'Issuer',
@@ -629,8 +617,7 @@ export const en = {
     scope_azure_devops_write: 'Code read and write',
     connectedAs: 'Connected as {{identity}} · secret {{slug}} ({{category}} category)',
     connectionUsageHint:
-      'The connection reads sources and attaches Git spaces. Write access is proven when attaching a space, not here.',
-    usedByCount: 'Used by: {{sources}} source(s) · {{spaces}} Git space(s)',
+      'The connection is used to create Git spaces: it is then copied into the space, which keeps it even if you delete it here. A source uses a connection of its space, never a personal connection. Write access is proven when a space is created, not here.',
     dbUsedBySources: 'Used by: {{sources}} source(s)',
     panelError: 'This connection is in error: the repository list is unavailable.',
     repositoriesReadable: 'Readable repositories: {{count}}',
@@ -700,15 +687,7 @@ export const en = {
     keyfilePasswordLabel: 'Or password / programmatic access token',
     keyfilePasswordHelp: 'Without a key file, the connection uses this password or token (PAT). Key-pair remains the recommended method: Snowflake is phasing out password-only sign-in.',
     connectionOwner_me: 'mine',
-    connectionOwner_me_shared: 'mine · shared',
     connectionOwner_application: 'application',
-    connectionOwner_application_shared: 'application · shared',
-    connectionOwnerOther: 'shared with me',
-    connectionShare: 'Share',
-    connectionUnshare: 'Stop sharing',
-    connectionShareHint: 'People who read connections will see it and can choose it for a space or a source, without changing it.',
-    connectionUnshareHint: 'Only you will see it again. Spaces and sources already using it keep working.',
-    connectionNotMine: 'Shared by someone else',
     noConnections: 'No connection declared.',
     deleteConnectionConfirm: 'Delete this connection? Its token (secret) is deleted too.',
 
@@ -722,6 +701,12 @@ export const en = {
     addSpace: 'Create a space',
     spaceNameLabel: 'Space name',
     connectionSelectLabel: 'Connection',
+    spaceAccessLabel: 'Repository access',
+    spaceAccessCopy: 'One of my connections',
+    spaceAccessToken: 'Enter a token',
+    spaceAccessHint:
+      'The repository connection belongs to the space, not to you: Ossie copies your connection (it stays yours, unchanged) or stores the entered token in the space. The space administrators manage it afterwards.',
+    spaceAccessForge: 'Forge',
     repoUrlLabel: 'Repository URL',
     repoPickLabel: 'Repository',
     repoLoading: 'Loading the connection’s repositories…',
@@ -1056,6 +1041,12 @@ export const en = {
     validation_import_encoding_unknown: 'import {{import}}: unknown encoding ({{detail}})',
     validation_import_deletion_unknown: 'import {{import}}: unknown deletion strategy ({{detail}})',
     validation_import_template_missing: 'import {{import}}: JSLT template missing (.jslt file)',
+    validation_import_api_legacy_format:
+      'import {{import}}: old format ({{detail}} in the declaration), to save with an API connection of the space',
+    validation_import_api_connection_required: 'import {{import}}: no API connection',
+    validation_import_api_connection_invalid: 'import {{import}}: badly named API connection ({{detail}})',
+    validation_import_api_path_outside: 'import {{import}}: the path leaves the connection base address',
+    validation_import_api_path_invalid: 'import {{import}}: request path refused',
     validation_template_syntax: 'import {{import}}: badly written JSLT template, line {{line}} ({{detail}})',
     validation_template_unknown_function: 'import {{import}}: unknown JSLT function, line {{line}} ({{detail}})',
     validation_template_unsupported: 'import {{import}}: unsupported JSLT construct ({{detail}})',
@@ -1318,11 +1309,11 @@ export const en = {
     watchEnabled: 'Monitor the branch',
     watchInterval: 'Check interval (minutes)',
     watchIntervalHint: 'At least {{minimum}} minutes; {{default}} by default (4 hours).',
-    watchFeedSecret: 'GitLab feed token',
-    watchFeedSecretHint:
-      'GitLab: the check reads the Atom feed of the branch commits with a secret of category “GitLab feed token”.',
-    watchFeedSecretNone: '— choose a feed token —',
-    watchFeedSecretEmpty: 'No “GitLab feed token” secret: create one in the secrets.',
+    watchFeedToken: 'GitLab feed token',
+    watchFeedTokenReady: 'Set on the connection “{{connection}}”.',
+    watchFeedTokenMissing: 'The connection “{{connection}}” has no feed token: monitoring cannot read GitLab.',
+    watchFeedTokenHint:
+      'GitLab: the check reads the Atom feed of the branch commits with the feed token of the space connection. A space administrator sets it in the space connections.',
     watchSave: 'Save',
     watchSaving: 'Saving…',
     watchSaved: 'Monitoring saved.',
@@ -1359,10 +1350,12 @@ export const en = {
       forge_permission_denied: 'the token is not allowed to read this repository',
       forge_repo_not_found: 'repository not found (deleted, renamed or hidden from this token)',
       forge_branch_not_found: 'branch not found (deleted or renamed)',
+      forge_repository_invalid: 'repository name refused (it would leave the repository path)',
       connection_url_unreachable: 'forge unreachable',
       connection_azure_org_not_found: 'Azure DevOps organization not found',
-      watch_feed_token_missing: 'no GitLab feed token chosen',
+      watch_feed_token_missing: 'the space connection has no GitLab feed token',
       watch_connection_missing: 'forge connection not found',
+      watch_connection_not_in_space: 'the source does not use a connection of its space',
       watch_target_missing: 'repository or branch not set',
       watch_secret_missing: 'secret not found or unreadable',
       watch_check_failed: 'unexpected response from the forge',
@@ -2835,6 +2828,8 @@ export const en = {
     loginRoutingTitle: 'Sign-in by domain',
     loginRoutingHint:
       'People whose email belongs to these domains are sent straight to this provider as soon as they have typed their address. A connector with a domain never appears in the list of providers on the sign-in screen; without a domain, it does, with this phrase on its button.',
+    loginRoutingAdminBridgeHint:
+      'An administrator account is linked by its email address only to a connector that declares the domain of that address; otherwise, it signs in with its password.',
     emailDomainsLabel: 'Expected email domains',
     emailDomainsHint: 'One or more, comma-separated (e.g. @example.com). A domain can belong to one connector only.',
     loginPromptLabel: 'Phrase on the sign-in screen',
@@ -2891,10 +2886,62 @@ export const en = {
     spaceTeamAttach: 'Attach',
     spaceTeamDetach: 'Remove',
     // Administering a space and the right to delete it, per person (ticket 19a24032).
+    spaceConnectionsTitle: 'Space connections',
+    spaceConnectionsIntroManage:
+      'The forges and databases that sources of this space can cite. They only serve in this space. Their secret is entered here and is never shown again.',
+    spaceConnectionsIntroUse:
+      'The forges and databases you can cite in sources of this space. Only its administrators change them.',
+    spaceConnectionsForges: 'Forges',
+    spaceConnectionsDatabases: 'Databases',
+    spaceConnectionsNoForge: 'No forge in this space.',
+    spaceConnectionsNoDatabase: 'No database in this space.',
+    spaceConnectionsAddForge: 'Add a {{forge}} forge',
+    spaceConnectionsAddDatabase: 'Add a {{engine}} database',
+    spaceConnectionsApis: 'APIs',
+    spaceConnectionsNoApi: 'No API connection in this space.',
+    spaceConnectionsAddApi: 'Add an API connection',
+    spaceApiNew: 'New API connection',
+    spaceApiBaseUrl: 'Base address',
+    spaceApiBaseUrlHint:
+      'http or https, without parameters. Imports add a path to it; the secret is only sent to this address (and, for OAuth2, to the token address).',
+    spaceApiAuthMode: 'Authentication',
+    spaceApiMode_none: 'None',
+    spaceApiMode_bearer: 'Token (Bearer)',
+    spaceApiMode_basic: 'Username and password (Basic)',
+    spaceApiMode_apikey: 'API key',
+    spaceApiMode_oauth2: 'OAuth2 client (client credentials)',
+    spaceApiIdentifier: 'Username',
+    spaceApiClientId: 'Client identifier',
+    spaceApiSecret_bearer: 'Token',
+    spaceApiSecret_basic: 'Password',
+    spaceApiSecret_apikey: 'API key',
+    spaceApiSecret_oauth2: 'Client secret',
+    spaceApiIdentifierKeep: 'The identifier is entered with the secret: leave both empty to keep the current ones.',
+    spaceApiUsedByImports_one: 'Cited by {{count}} published import',
+    spaceApiUsedByImports_other: 'Cited by {{count}} published imports',
+    spaceConnectionEdit: 'Edit',
+    spaceConnectionTestNamed: 'Test the connection {{label}}',
+    spaceConnectionDeleteNamed: 'Delete the connection {{label}}',
+    spaceConnectionDeleteConfirm: 'Delete “{{label}}”? Its secret is deleted with it.',
+    spaceConnectionSecretKeep:
+      'Leave empty to keep the current secret. It must be entered again if the address changes.',
+    spaceConnectionVerifying: 'Checking…',
+    // Space repository connection and GitLab feed token (ticket fd8c350e)
+    spaceConnectionRepoBadge: 'Space repository',
+    spaceConnectionRepoNote:
+      'This connection serves the space repository: it cannot be deleted, and its address stays on the repository forge.',
+    spaceConnectionFeedTokenSet: 'GitLab feed token set',
+    spaceConnectionFeedTokenNone: 'No GitLab feed token: branch monitoring cannot read this forge',
+    spaceConnectionFeedToken: 'GitLab feed token (optional)',
+    spaceConnectionFeedTokenHint:
+      'For branch monitoring: GitLab reads the Atom feed of commits with this token, in this space only. Changing host without entering it again removes it.',
+    spaceConnectionFeedTokenKeep: 'Leave empty to keep the current feed token.',
+    spaceConnectionFeedTokenRemove: 'Remove the feed token',
     spaceRightsTitle: 'Administrators of the space',
     spaceRightsIntro:
       'Rights granted per person on this space: administering it (granting or removing these rights) and deleting it, along with everyone’s drafts. Deleting also requires seeing the space. The creator of the space receives them on creation; the global administrator holds them on every space.',
     spaceRightsEmpty: 'No right granted on this space.',
+    spaceRightsLastAdmin: 'Last administrator of the space: name another one before removing them.',
     spaceRightsColPerson: 'Person',
     spaceRightsColRights: 'Rights',
     spaceRightsEmail: 'Email of the person',
@@ -2946,6 +2993,32 @@ export const en = {
     next: 'Next',
     usersTotal: '{{count}} user(s)',
     noUsers: 'No user.',
+    userDelete: 'Delete',
+    userDeleteAria: 'Delete the account of {{name}}',
+    accountDeleteTitle: 'Delete the account of {{name}}',
+    accountDeleteIntro: 'The account is deleted, not disabled. Its session, its tokens and its companion conversations stop. What the person did stays in the audit log, and their companion exchanges stay in the companion journal.',
+    accountDeleteLoading: 'Reading what the person leaves…',
+    accountDeleteLastAdmin: 'Last administrator of these spaces: name another one before deleting the account.',
+    accountDeleteWork: 'Unpublished work, taken over by the successor',
+    accountDeleteNoWork: 'No unpublished work: no successor is needed.',
+    accountDeleteKind_draft: 'Draft',
+    accountDeleteKind_shelf: 'Set-aside changes',
+    accountDeleteKind_publication: 'Pending publication',
+    accountDeletePlace: '{{kind}} · {{space}} / {{branch}}',
+    accountDeleteSuccessor: 'Successor',
+    accountDeleteSuccessorSearch: 'Search for a successor',
+    accountDeleteSuccessorNone: '— Choose —',
+    accountDeleteSuccessorHint: 'They take over the person’s drafts, set-aside changes and pending publications.',
+    accountDeleteConflict: 'Abandon: the successor already has one on this branch',
+    accountDeleteConflictHint: 'Nothing is abandoned without your choice. An abandoned publication leaves the queue; its personal branch and its PR stay on the forge, and the log keeps their address.',
+    accountDeleteHidden: 'The successor cannot see these spaces yet; they will see the work taken over once given access: {{spaces}}.',
+    accountDeleteReviews: 'Reviews in progress stopped ({{count}}): the publication goes back to the queue.',
+    accountDeleteConnections: 'Personal connections deleted',
+    accountDeleteConnectionKind_forge: 'Forge',
+    accountDeleteConnectionKind_database: 'Database',
+    accountDeleteSecrets: 'Personal secrets deleted',
+    accountDeleteConfirm: 'Delete the account',
+    accountDeleteBusy: 'Deleting…',
     viewUsers: 'View users',
 
     profilesTitle: 'Profiles',
@@ -3074,15 +3147,19 @@ export const en = {
       forge_unreachable: 'forge unreachable',
       git_failed: 'git error',
     },
-
-      // Branch monitoring (ticket ccb505f1)
+    fields: {
+      // Branch monitoring (tickets ccb505f1 and fd8c350e)
       watch_interval_invalid: 'The check interval is too long (one week at most).',
-      watch_feed_secret_required: 'Choose a GitLab feed token to monitor a GitLab branch.',
-      watch_feed_secret_invalid: 'The chosen feed token cannot be found or is not of category “GitLab feed token”.',
+      watch_feed_token_required:
+        'The space connection has no GitLab feed token: a space administrator must set it in the space connections.',
       watch_not_configured: 'Monitoring is not set up yet: save it first.',
       watch_no_base_branch: 'The space has no base branch to monitor.',
       not_git_source: 'Monitoring only applies to Git sources.',
-    fields: {
+      // Space repository connection (ticket fd8c350e)
+      space_access_twice: 'Choose one of your connections OR enter a token, not both.',
+      space_repo_outside_connection:
+        'This connection serves the space repository ({{repo_url}}): its address must stay on the repository forge.',
+      feed_secret_not_for_forge: 'Only a GitLab connection has a feed token.',
       companion_message_empty: 'The message is empty.',
       companion_message_too_long: 'The message exceeds the 20,000-character limit.',
       companion_attachments_too_large: 'The attached files exceed the maximum size of {{max_kb}} KB (set in Settings › Parameters).',
@@ -3138,9 +3215,9 @@ export const en = {
       primitive_unknown: 'Unknown primitive.',
       agent_profile_required: 'Choose an agent profile.',
       connection_invalid: 'Connection missing or of another kind.',
-      connection_target_locked:
-        'This source uses a connection that is not yours and is not shared: it only reads the published target (repository and branch, or database and schemas), which only the owner of the connection can change.',
       repository_required: 'The repository is required.',
+      repository_invalid:
+        'Repository name refused: a path such as “owner/repository” is expected, without “..”, an empty segment, a leading “/”, “?”, “#”, “:”, “\\” or a space at the start or end.',
       branch_required: 'The tracked branch is required.',
       branch_not_found: 'That branch does not exist in the source repository.',
       directories_invalid: 'Directories must be a list of strings.',
@@ -3179,6 +3256,21 @@ export const en = {
       slug_required: 'The slug is required.',
       slug_invalid: 'The slug must contain lowercase letters, digits, hyphens and underscores.',
       connection_slug_invalid: 'The slug may only contain lowercase letters, digits and single hyphens.',
+      engine_invalid: 'This database engine does not exist.',
+      secret_required: 'The secret is required.',
+      secret_required_new_address: 'The address changes: enter the secret again.',
+      api_base_url_invalid: 'Base address refused: http or https, without credentials, parameters or fragment.',
+      api_auth_mode_invalid: 'Unknown authentication mode.',
+      api_key_name_required: 'The API key name is required.',
+      api_key_name_invalid: 'API key name refused.',
+      api_token_url_required: 'The token address is required for an OAuth2 client.',
+      api_token_url_invalid: 'Token address refused: http or https.',
+      api_auth_settings_invalid: 'Authentication setting refused.',
+      api_identifier_required: 'The identifier is required with this mode.',
+      api_identifier_invalid: 'The identifier cannot contain “:”.',
+      sf_user_mode_not_in_space:
+        'A Salesforce user connection carries one person’s access: it stays a personal connection, not a space connection.',
+      key_file_required: 'Choose a private key file or enter a password.',
       branch_slug_invalid: 'The slug may only contain lowercase letters, digits and single hyphens.',
       base_ref_required: 'Pick an existing branch or enter the name of a new one.',
       branch_name_invalid: 'Invalid branch name (no space, “..”, ~ ^ : ? * [ \\).',
@@ -3346,6 +3438,7 @@ export const en = {
     companionJournalColErrors: "Errors",
     companionJournalColDuration: "Duration",
     companionJournalNoAnswer: "no answer",
+    companionJournalAccountDeleted: "account deleted",
     companionJournalUser: "Message",
     companionJournalContext: "Context",
     companionJournalPrompt: "Received by the companion",
@@ -3438,21 +3531,21 @@ export const en = {
     signupMinutes: 'Link validity (minutes)',
     signupMinutesHint: 'For the sign-up confirmation and the password reset: from 10 to 1,440 minutes (one day).',
     signupPublicUrl: 'Public address of the application',
-    signupPublicUrlHint: 'Used by the emailed links (confirmation, reset) and the OIDC callback URL. Empty: the server configuration (PUBLIC_BASE_URL) decides.',
+    signupPublicUrlHint: 'Used by the emailed links (confirmation, reset) and the OIDC callback URL. Empty: the server configuration (PUBLIC_BASE_URL) decides; with no address at all, sign-up and forgotten password are not offered.',
     signupPublicUrlUsed_page: 'Address used: {{url}} (set in the Parameters).',
     signupPublicUrlWhere: 'Set it in Settings › Parameters',
     signupPublicUrlUsed_config: 'Address used: {{url}} (server configuration).',
-    signupPublicUrlUsed_relevee: 'Address used: recorded from the administrator: {{url}}.',
     signupPublicUrlUsed_none: 'No known address: the emailed links cannot be built.',
     signupSaved: 'Setting saved.',
     signupSuspended_mail: 'Sign-ups are accepted but suspended: the mail server is disabled.',
     signupSuspended_profile: 'Sign-ups are accepted but suspended: the assigned profile no longer exists. Choose another one.',
-    signupSuspended_url: 'Sign-ups and forgotten password are suspended: the application address, needed for the emailed links, is unknown. Reload this page to record it.',
+    signupSuspended_url: 'Sign-ups and forgotten password are suspended: the public address of the application, needed for the emailed links, is not set. An administrator sets it in the Parameters.',
     mailTitle: 'Mail server',
     mailIntro: 'Ossie sends its emails (sign-up, forgotten password) through a Listmonk server. This setting says where to reach it, with which credential and under which sender.',
     mailConnection: 'Listmonk connection',
     mailEnabled: 'Enabled',
     mailEnabledHint: 'Disabled, Ossie sends no email, and neither sign-up nor forgotten password is offered.',
+    mailServerAdminOnly: 'Only an administrator saves and tests the mail server: password reset emails, with their token, are sent through it.',
     mailUrl: 'Listmonk address',
     mailSecret: 'API credential',
     mailSecretNone: '— choose a Listmonk secret —',
@@ -3849,13 +3942,13 @@ export const en = {
       open: 'This server asks for no personal access.',
       unchecked: 'Your access has not been checked with the server yet; it will be when your next session opens.',
       none: 'Plug in your access: sign in, enter a token, or choose a secret.',
-      missing: 'The plugged-in secret can no longer be used (deleted, emptied, or no longer shared): plug in another one.',
+      missing: 'The plugged-in secret can no longer be used (deleted, emptied, or restricted to the instance administrator): plug in another one.',
       refused: 'The server refused your access: sign in again, or check and replace your token.',
       expired: 'Your access has expired: sign in again, or replace your token.',
       unreachable: 'The server did not answer the last check. Try again later.',
     },
     companionMcpAccessMine: 'Plugged-in secret: {{label}} (yours).',
-    companionMcpAccessShared: 'Plugged-in secret: {{label}} (shared by an administrator).',
+    companionMcpAccessAdminOnly: 'Plugged-in secret: {{label}} (reserved for the administrator).',
     companionMcpAccessCheck: 'Check my access',
     companionMcpAccessRemove: 'Unplug',
     companionMcpToken: 'Access token',
@@ -3865,7 +3958,7 @@ export const en = {
     companionMcpSecret: 'Or use an existing secret',
     companionMcpSecretNone: '— choose —',
     companionMcpSecretMine: '{{label}} (mine)',
-    companionMcpSecretShared: '{{label}} (shared)',
+    companionMcpSecretAdminOnly: '{{label}} (reserved for the administrator)',
     companionMcpSecretUse: 'Use this secret',
     companionMcpOAuth: 'Sign-in with the MCP server’s publisher (OAuth)',
     companionMcpOAuthConnect: 'Sign in',
@@ -6250,6 +6343,10 @@ export const en = {
     // Modèles et processus dans la publication (ticket 8b97e443).
     cartoProblem_model_unreadable: 'model unreadable',
     cartoProblem_property_ref_unsupported: 'reference to a definition ({{detail}}) not supported: describe the object directly',
+    cartoProblem_property_ref_external: 'external reference ({{detail}}) refused: a type never fetches a schema from elsewhere; describe the property directly',
+    cartoProblem_property_keyword_unsupported: 'keyword “{{detail}}” not supported: only the editor settings, annotations (examples, $comment, deprecated, readOnly, writeOnly), a fixed value (const) and x-… extensions are accepted',
+    cartoProblem_property_pattern_invalid: 'pattern “{{detail}}” refused: the RE2 engine cannot evaluate it (backreference, lookahead, lookbehind)',
+    cartoProblem_property_keyword_invalid: 'value of keyword “{{detail}}” is malformed: it does not follow JSON Schema 2020-12 (for instance a bound written as text, or a multiple of zero)',
     cartoProblem_model_invalid: 'model does not follow its format ({{detail}})',
     cartoProblem_rules_unreadable: 'rules file unreadable',
     cartoProblem_rules_invalid: 'rules file does not follow its format ({{detail}})',
@@ -6418,6 +6515,12 @@ export const en = {
     refModelProblem_property_type_unsupported: 'type “{{detail}}” not supported: text, integer, number, boolean, object or list',
     refModelProblem_property_type_missing: 'no type: choose text, integer, number, boolean, object or list',
     refModelProblem_property_ref_unsupported: 'references ({{detail}}) and definitions are not supported in a reference list: describe the object directly here (Object type, with its fields)',
+    // Flaw H5: a reference to an address or a file, a keyword outside the allow list, a
+    // pattern that RE2 cannot evaluate in linear time.
+    refModelProblem_property_ref_external: 'external reference ({{detail}}) refused: a model never fetches a schema from an address or a file; describe the field directly here',
+    refModelProblem_property_keyword_unsupported: 'keyword “{{detail}}” not supported: only the editor settings (title, description, default value, allowed values, format, lengths, pattern, bounds, list items, object fields), annotations (examples, $comment, deprecated, readOnly, writeOnly), a fixed value (const) and x-… extensions are accepted',
+    refModelProblem_property_pattern_invalid: 'pattern “{{detail}}” refused: it must be text that the RE2 engine can evaluate (no backreference, lookahead or lookbehind)',
+    refModelProblem_property_keyword_invalid: 'value of keyword “{{detail}}” is malformed: it does not follow JSON Schema 2020-12 (for instance a bound written as text, or a multiple of zero)',
     refModelProblem_required_invalid: 'malformed list of required fields',
     refModelProblem_required_unknown: 'declared required but missing from the properties',
     refModelProblem_tags_invalid: 'invalid tags: each non-empty, no surrounding spaces, at most 40 characters',
@@ -6530,31 +6633,31 @@ export const en = {
     refImportFormatRest: 'REST API',
     refImportSub_rest: 'REST API',
     refImportRestTitle: 'REST API call',
-    refImportRestSecret: 'Secret',
-    refImportRestSecretNone: '— No secret —',
-    refImportRestSecretHint:
-      'Token (Bearer), username and password (Basic), API key or OAuth2 client. Only its reference is saved; the call is made by the server.',
-    refImportRestSecretGone: '{{secret}} (unavailable)',
-    refImportRestSecretMissing:
-      'The secret “{{secret}}” no longer exists or is not available to you: neither the trial nor the import will run. Choose another secret, or ask the administrator to share it.',
-    refImportRestSecretUnshared:
-      'The sharing of the secret “{{secret}}” has never been set: neither the trial nor the import will run for you. Ask the secrets administrator to set its sharing (Secrets page), or choose another secret.',
-    refImportRestSecretKind: 'Secret type',
-    refImportRestSecretKind_api_token: 'API token (Bearer)',
-    refImportRestSecretKind_api_basic: 'Username and password (Basic)',
-    refImportRestSecretUser: 'Username',
-    refImportRestSecretPassword: 'Password',
-    refImportRestSecretToken: 'Token',
-    refImportRestSecretKind_api_key: 'API key (header or parameter)',
-    refImportRestSecretKind_api_oauth2_client: 'OAuth2 client (client credentials)',
-    refImportRestSecretKey: 'API key',
-    refImportRestSecretClientId: 'Client ID',
-    refImportRestSecretClientSecret: 'Client secret',
+    refImportApiConnection: 'API connection',
+    refImportApiConnectionNone: '— Choose a connection —',
+    refImportApiConnectionGone: '{{connection}} (not in this space)',
+    refImportApiConnectionBase: 'Base address: {{url}}',
+    refImportApiConnectionHint:
+      'An API connection of this space: its base address, authentication and secret. The call always leaves from the server.',
+    refImportApiConnectionHintFixed:
+      'The saved connection is used for the call. Only people who declare sources in the space, or administer it, choose another one.',
+    refImportApiConnectionEmpty:
+      'This space has no API connection yet: a space administrator creates one (space page, Space connections).',
+    refImportApiConnectionMissing:
+      '“{{connection}}” is not an API connection of this space: no trial or import. Choose a connection of the space.',
+    refImportApiLegacy:
+      'This import uses the old format ({{keys}} in the declaration): it is refused until saved with an API connection of the space. The path of the old address is proposed below; choose the connection, check the path, then save.',
+    refImportApiPrefillOutside:
+      'The contract address ({{url}}) is not under the connection base address ({{base}}): check the request path.',
+    refImportApiCurlNoConnection: 'Choose an API connection to see the curl equivalent.',
+    refImportApiConnectionBlocked: 'No API connection chosen (call tab): no trial or import.',
+    refImportApiConnectionMissingBlocked:
+      'The import connection is not an API connection of this space (call tab): no trial or import.',
     // Non-secret authentication settings (ticket 9f2bbf44)
     refImportApiAuthKeyTitle: 'API key: where to send it',
     refImportApiAuthOauthTitle: 'OAuth2 client: getting the token',
     refImportApiAuthHint:
-      'These settings are written in the import declaration; the key, the client ID and the client secret stay in the secret store.',
+      'These settings belong to the connection; the key, the client identifier and the client secret are entered with it and never read back.',
     refImportApiAuthHeaderName: 'Header name',
     refImportApiAuthParamName: 'Parameter name',
     refImportApiAuthNameHint: 'For example X-API-Key (header) or api_key (parameter).',
@@ -6572,15 +6675,14 @@ export const en = {
     refImportApiAuthClientAuth_basic: 'Authorization header (Basic)',
     refImportApiAuthClientAuth_body: 'In the request body',
     refImportApiAuthOauthNote: 'The Bearer token is obtained by the server from {{url}} (client credentials).',
-    refImportApiAuthProblem_required: '{{field}}: required for this secret.',
+    refImportApiAuthProblem_required: '{{field}}: required for this mode.',
     refImportApiAuthProblem_invalid: '{{field}}: value refused.',
-    refImportApiAuthBlocked: 'The secret settings need fixing (call tab): no trial or import.',
     refImportRestOperation: 'Contract operation',
     refImportRestOperationNone: '— Choose an operation —',
     refImportRestOperationHint: 'Choosing an operation prefills the request with the contract’s example parameters.',
     refImportRestRequest: 'JSON request',
     refImportRestRequestHint:
-      'Keys: method, url (http or https), query and headers as [name, value] pairs, body, options.timeout_ms (at most 120000). No Authorization header: authentication comes from the secret.',
+      'Keys: method, path (under the connection base address, starting with /), query and headers as [name, value] pairs, body, options.timeout_ms (120000 at most). No full address and no Authorization header: the address and the authentication come from the connection.',
     refImportRestJsonSyntax: 'Malformed JSON: {{detail}}',
     refImportRestNotObject: 'The request must be a JSON object.',
     refImportRestCurl: 'curl equivalent',
@@ -6601,10 +6703,12 @@ export const en = {
     refImportGraphqlField: 'Query field',
     refImportGraphqlFieldNone: '— Choose a field —',
     refImportGraphqlFieldHint:
-      'Choosing a root field of Query fills in the query and its variables (example values); the address stays.',
-    refImportGraphqlUrl: 'Endpoint address',
-    refImportGraphqlUrlHint: 'http or https. A GraphQL contract does not carry the API address; the call is made by the server.',
-    refImportGraphqlUrlInvalid: 'The address must start with http:// or https://.',
+      'Choosing a Query root field prefills the query and its variables (example values); the path stays.',
+    refImportGraphqlPath: 'Endpoint path',
+    refImportGraphqlPathHint:
+      'Under the connection base address, starting with /; empty: the base address itself. A GraphQL contract does not carry the API address.',
+    refImportGraphqlPathHintBase: 'Under {{url}}, starting with /; empty: this address itself.',
+    refImportGraphqlCurlNone: 'Fix the path, the query or the variables to see the curl equivalent.',
     refImportGraphqlQuery: 'GraphQL query',
     refImportGraphqlQueryHint:
       'A single operation, of type query (an import only reads). It is checked against the contract before any call.',
@@ -7403,6 +7507,7 @@ export const en = {
     parametersAppTitleReset: 'Back to the default name',
     parametersPublicUrlSave: 'Save the public address',
     parametersPublicUrlReset: 'Back to the configured address',
+    parametersPublicUrlAdminOnly: 'Only an administrator can change it: the emailed links, with their token, lead to this address.',
     parametersImportApiHosts: 'Internal addresses for API imports',
     parametersImportApiHostsHint:
       '“REST API” and “GraphQL” imports only call public addresses. An API on a private network is called if its host name, IP address or range (10.20.0.0/16) is listed here, one entry per line. Empty: public addresses only.',
@@ -7480,6 +7585,8 @@ export const en = {
       carto_process: 'BPMN process',
       space: 'Space',
       space_right: 'Right on a space',
+      space_connection: 'Forge connection of a space',
+      space_db_connection: 'Database connection of a space',
       space_team: 'Team attached to a space',
       contract_public_link: 'Contract public link',
       diagram_snapshot: 'Diagram snapshot',
@@ -8631,7 +8738,7 @@ export const en = {
     wholeRepo: 'whole repository',
     sourceValid: 'Valid',
     sourceInError: 'Invalid manifest.',
-    connectionMissing: 'Connection not found',
+    sourceConnectionNotInSpace: '“{{slug}}” is not a connection of the space',
     noSources: 'No source declared on this branch.',
     noSpaceYet: 'No space. First create a Git space under “Spaces”.',
     noBranchYet: 'No working branch in this space.',
@@ -8810,15 +8917,13 @@ export const en = {
     exposeOwnerSet: 'Owner set: {{owner}} (the source’s, the contract has none).',
     declare: 'Declare',
     chooseConnection: 'Choose a connection…',
-    keptConnectionOther: '{{label}} — someone else’s connection, not shared',
-    keptConnectionMissing: '“{{slug}}” — Connection not found',
-    keptConnectionHint:
-      'The source keeps this connection. What it reads (repository and branch, or database and schemas) does not change: only the connection’s owner can change it.',
+    sourceConnectionOutsideSpace:
+      'This source uses the connection “{{slug}}”, which is not a connection of this space: it is no longer collected. Choose a connection of the space.',
     chooseRepo: 'Choose a repository…',
     chooseBranch: 'Choose a branch…',
-    noForgeConnections: 'No forge connection — add one under Settings › Forges.',
-    noDbConnections: 'No database connection — add one under Settings › Forges.',
-    noSalesforceConnections: 'No Salesforce connection — add one under Settings › Forges.',
+    noForgeConnections: 'No forge in this space — a space administrator adds them on the space’s page.',
+    noDbConnections: 'No database in this space — a space administrator adds them on the space’s page.',
+    noSalesforceConnections: 'No Salesforce org in this space — a space administrator adds them on the space’s page.',
     salesforceAllObjects: 'all objects of the org',
     salesforceSourceScope:
       'All objects of the org are collected (custom, standard, technical): their structure only, never a record. Sorting happens afterwards, in curation.',
@@ -9432,17 +9537,14 @@ export const en = {
       import_contract_format_unknown: 'Unknown format “{{detail}}” (OpenAPI or GraphQL).',
       import_rest_request_invalid: 'Invalid JSON request: the “{{field}}” field is not valid.',
       import_rest_request_missing: 'No request: choose an operation or write the JSON request.',
-      import_rest_authorization_header: 'The “{{field}}” header is refused: authentication comes from the chosen secret.',
+      import_rest_authorization_header:
+        'The “{{field}}” header is refused: authentication comes from the API connection.',
       import_rest_format_required: 'This import is not in the “REST API” format.',
       import_rest_contract_not_openapi: 'The contract “{{key}}” is not an OpenAPI contract.',
-      import_rest_secret_missing:
-        'The secret “{{secret}}” no longer exists or is not available to you: no call was made, nothing was imported.',
-      import_rest_secret_unshared:
-        'The sharing of the secret “{{secret}}” has never been set: it no longer serves the imports of people who do not administer secrets. Ask the secrets administrator to set its sharing (Secrets page); no call was made, nothing was imported.',
       import_api_call_write_required:
         'Testing a modified request requires the right to edit this import: save it, or ask for that right. The saved request can still be tested with the read right.',
       import_rest_secret_unsupported:
-        'The secret “{{secret}}” (category {{category}}) cannot authenticate an API call: choose an API token (Bearer), a username and password (Basic), an API key or an OAuth2 client.',
+        'The API connection secret (category {{category}}) cannot authenticate a call: a space administrator fixes it; no call was made.',
       import_rest_status:
         'The API answered {{http_status}} {{reason}} ({{duration_ms}} ms): nothing was imported. Start of the response: {{excerpt}}',
       import_rest_not_json:
@@ -9475,6 +9577,26 @@ export const en = {
         'The query does not declare the “${{variable}}” variable that receives the cursor: no call was made.',
       import_api_next_foreign:
         'The next page (after page {{page}}) leads elsewhere ({{scheme}}, host {{host}}, port {{port}}): refused, the secret is not sent there; nothing was imported.',
+      import_api_legacy_format:
+        'Import “{{slug}}” uses the old format ({{keys}} in the declaration): it is refused, nothing is converted without you. Choose an API connection of the space in the call tab and save the request.',
+      import_api_connection_required: 'No API connection chosen: choose a connection of the space; no call was made.',
+      import_api_connection_invalid: '“{{connection}}” is not a connection slug.',
+      import_api_connection_not_in_space:
+        '“{{connection}}” is not an API connection of this space: no call was made. An import only cites a connection of its space.',
+      import_api_connection_secret_missing:
+        'The secret of API connection “{{connection}}” cannot be found: a space administrator enters it again; no call was made.',
+      import_api_connection_choice_forbidden:
+        'Choosing the connection of an import requires declaring sources in the space, or administering it.',
+      import_api_path_outside:
+        'The path leaves the connection base address (another host, a full address or “..”): refused, no call was made.',
+      import_api_path_invalid:
+        'Path refused: it starts with /, without parameters (?), fragment (#) or control character; parameters go in query.',
+      api_connection_not_found: 'API connection not found.',
+      api_connection_auth_refused:
+        'The API refuses the authentication (status {{http_status}}): nothing is saved. Check the secret and the mode.',
+      api_connection_secret_missing: 'The secret of this connection cannot be found: enter it again.',
+      connection_used_by_imports:
+        'Deletion refused: {{count}} published import(s) cite this connection and would no longer run. Change their connection first, or delete them. {{imports}}',
       import_api_pagination_loop:
         'The cursor “{{value}}” came back twice in a row (page {{page}}): pagination is going round in circles, nothing was imported.',
       import_api_too_many_pages:
@@ -9484,7 +9606,7 @@ export const en = {
       import_api_page_failed: 'Page {{page}}: $t(errors.{{page_error}})',
       import_api_auth_invalid: 'Invalid authentication setting: the field “{{field}}” is not valid.',
       import_api_auth_incomplete:
-        'The secret “{{secret}}” (category {{category}}) needs the setting “{{field}}” in the declaration: no call was made, nothing is imported.',
+        'The API connection “{{connection}}” (category {{category}}) lacks the “{{field}}” setting: a space administrator fixes it; no call was made, nothing is imported.',
       import_api_oauth2_token_http_error:
         'The OAuth2 token endpoint ({{host}}) refused the client (status {{http_status}}, error “{{error}}”): no API call was made, nothing is imported.',
       import_api_oauth2_token_invalid_response:
@@ -9749,7 +9871,7 @@ export const en = {
       draft_archive_invalid: 'This file is not a valid draft backup: unreadable zip, brouillon.json missing or incomplete, or an announced file missing.',
       draft_archive_too_large: 'Backup too large to restore (100 MB at most, 256 MB uncompressed).',
       draft_restore_forbidden: 'Restore refused, nothing was restored: the backup touches files you are not allowed to change ({{count}} in all, including “{{path}}”).',
-      draft_restore_connection: 'Restore refused, nothing was restored: the backup brings sources whose connection you cannot see ({{count}} in all, including “{{path}}”). Such a source can only be restored with its published target (repository and branch, or database and schemas).',
+      draft_restore_connection: 'Restore refused, nothing was restored: the backup brings sources that do not use a connection of this space ({{count}} in all, including “{{path}}”). A source only uses a connection of its space.',
       merge_unresolved: 'Choose a value for every conflict before validating.',
       impact_not_found: 'This impact no longer exists.',
       validation_busy: 'The validation of your draft is waiting for its turn ({{position}} before it): try again in a moment.',
@@ -10060,9 +10182,12 @@ export const en = {
       unauthenticated: 'You must be signed in.',
       not_found: 'Not found.',
       invalid_request: 'Invalid request.',
+      request_too_large: 'Request too large: the server refused it before reading it.',
       // Refus de forme du serveur qui nomme le champ en cause (ticket c8d91e9d).
       invalid_request_fields: 'Invalid request: value refused for “{{fields}}”.',
       invalid_credentials: 'Wrong email or password.',
+      login_busy: 'Too many sign-ins in progress: try again in a moment.',
+      login_throttled: 'Too many attempts for this address: try again in {{seconds}} seconds.',
       admin_already_exists: 'An administrator already exists.',
       secret_slug_taken: 'The slug “{{slug}}” is already taken.',
       secret_not_found: 'Secret not found.',
@@ -10101,6 +10226,7 @@ export const en = {
       oidc_signup_refused: 'Login refused: no sign-up configuration accepts your address. Ask an administrator for access.',
       oidc_flow_invalid: 'Login flow invalid or expired.',
       oidc_client_secret_unreadable: 'Sign-in with this identity provider is misconfigured: its client secret cannot be read. Tell an administrator.',
+      oidc_admin_link_refused: 'Sign-in refused: this account is not linked to this identity provider by its email address. Sign in with your password; an administrator can declare the address’s domain on the connector (“Sign-in by domain”).',
       connection_token_invalid: 'Invalid or expired token.',
       connection_token_scope_insufficient: 'The token is recognised but lacks the required scopes (GitLab: read_api or api to read, api or write_repository for a space).',
       credential_not_found: 'Credential not found.',
@@ -10114,6 +10240,8 @@ export const en = {
       forge_refused: 'The forge refuses the operation: {{reason}}',
       forge_merge_refused: 'The forge refuses the merge: {{reason}}',
       forge_branch_not_found: 'This branch cannot be found on the forge.',
+      forge_repository_invalid:
+        'Repository name refused: a path such as “owner/repository” is expected, without “..”, an empty segment, a leading “/”, “?”, “#”, “:”, “\\” or a space at the start or end.',
       connection_duplicate: 'An identical connection already exists (same forge, URL and identity).',
       connection_slug_taken: 'The slug “{{slug}}” is already used by another connection.',
       space_slug_taken: 'The slug “{{slug}}” is already used by another space.',
@@ -10125,6 +10253,8 @@ export const en = {
       connection_in_use: 'Deletion refused: {{count}} Git space(s) use this connection. {{spaces}}',
       connection_used_by_sources:
         'Deletion refused: {{count}} published source(s) use this connection and could no longer be collected. Change their connection first, or delete them. {{sources}}',
+      source_connection_not_in_space:
+        'The connection “{{connection}}” is not a connection of this space. A source only uses a connection of its space: choose one in the source’s settings.',
       connection_secret_invalid: 'The chosen secret is missing or not of the forge’s category.',
       db_connection_duplicate: 'An identical connection already exists (same engine, target and identity).',
       db_connection_slug_taken: 'The slug “{{slug}}” is already used by another database connection.',
@@ -10232,6 +10362,20 @@ export const en = {
       user_not_found: 'User not found.',
       admin_lockout:
         'Not possible: this would remove the Administrator profile from the last active administrator.',
+      space_last_admin:
+        'Not possible: this is the last administrator of the space. Name another one first.',
+      account_delete_self:
+        'You cannot delete your own account.',
+      account_successor_invalid:
+        'Invalid successor: choose someone other than the person leaving.',
+      account_successor_required:
+        'This person leaves unpublished work: choose a successor to take it over.',
+      account_successor_conflict:
+        'The successor already has work of the same kind on {{count}} branch(es): abandon the leaving person’s work, or choose another successor. Reload the summary if it changed.',
+      account_secret_in_use:
+        'A personal secret of this person is still used by an application setting: replace it first.',
+      account_last_space_admin:
+        'This person is the last administrator of: {{spaces}}. Name another one first.',
       profile_in_signup_config: 'This profile is applied by {{count}} sign-up configuration(s): change them first (Settings > Sign-ups).',
       profile_in_mapping:
         'Profile targeted by {{count}} OIDC mapping(s): remove them first.',
@@ -10242,7 +10386,7 @@ export const en = {
       team_oidc_rename_refused: 'This team is designated by the directory (OIDC claim): its name cannot change, otherwise its members would lose their rights at their next sign-in.',
       team_in_signup_config: 'This team is targeted by {{count}} sign-up configuration(s): remove it from them first (Settings > Sign-ups), otherwise the sign-up rule would change.',
       grant_needs_profiles_write: 'Granting rights also requires the right to manage profiles: adding someone to a team that carries a profile (or a space attachment), or assigning the Administrator profile.',
-      grant_exceeds_own_rights: 'You can only assign, to a person, a team, a team attached to a space, a role mapping or a sign-up configuration, a profile whose capabilities you all hold yourself (on that space for an attachment). The Administrator profile is reserved to administrators.',
+      grant_exceeds_own_rights: 'You can only assign, to a person, a team, a team attached to a space, a role mapping, a sign-up configuration or as the assigned profile of sign-ups, a profile whose capabilities you all hold yourself (on that space for an attachment). The Administrator profile is reserved to administrators.',
       profile_exceeds_own_rights: 'You can only add to a profile capabilities, or per-type rights, that you hold yourself. Ask an administrator to add the others.',
       team_profile_admin_in_signup_config: 'This team is targeted by {{count}} sign-up configuration(s): it cannot receive the Administrator profile, a sign-up never makes an administrator.',
     },

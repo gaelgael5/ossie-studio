@@ -23,6 +23,7 @@ from ossie_studio.forges.base import (
     pr_error,
     repo_path,
 )
+from ossie_studio.forges.repository_name import repository_name_valid, repository_path
 
 _PER_PAGE = 100
 _GITHUB_COM = "https://github.com"
@@ -37,6 +38,20 @@ def _api_base(url: str) -> str:
     if normalized in (_GITHUB_COM, "https://www.github.com"):
         return "https://api.github.com"
     return f"{normalized}/api/v3"
+
+
+def _repo_api(url: str, repo: str) -> str:
+    """L'adresse d'un dépôt dans l'API, son nom tel quel : le dépôt de l'espace (pull
+    requests, droit d'écriture), tiré de l'adresse réglée par un administrateur
+    (`repo_name`), et la tête d'une branche surveillée, dont le nom a été contrôlé avant
+    (`branch_watch.service.resolve_target`)."""
+    return f"{_api_base(url)}/repos/{repo}"
+
+
+def _cited_repo_api(url: str, repo: str) -> str:
+    """L'adresse d'un dépôt cité par une source Git (branches du formulaire, branche
+    suivie) : le nom contrôlé puis encodé (ticket ad34d808)."""
+    return f"{_api_base(url)}/repos/{repository_path(repo)}"
 
 
 def _headers(token: str) -> dict[str, str]:
@@ -133,7 +148,7 @@ class GitHubStrategy:
             response = await _send(
                 client,
                 "GET",
-                f"{_api_base(url)}/repos/{repo}/branches",
+                f"{_cited_repo_api(url, repo)}/branches",
                 token,
                 params={"per_page": _PER_PAGE, "page": page},
             )
@@ -151,8 +166,10 @@ class GitHubStrategy:
         self, client: httpx.AsyncClient, url: str, token: str, repo: str
     ) -> str | None:
         # Simple confort d'affichage (présélection) : toute erreur → None.
+        if not repository_name_valid(repo):
+            return None  # nom refusé : aucun appel (ticket ad34d808)
         try:
-            response = await client.get(f"{_api_base(url)}/repos/{repo}", headers=_headers(token))
+            response = await client.get(_cited_repo_api(url, repo), headers=_headers(token))
         except httpx.HTTPError:
             return None
         if response.status_code >= 400:
@@ -168,7 +185,7 @@ class GitHubStrategy:
     ) -> WriteCheck:
         identity = await self.verify(client, url, token)
         try:
-            response = await client.get(f"{_api_base(url)}/repos/{repo}", headers=_headers(token))
+            response = await client.get(_repo_api(url, repo), headers=_headers(token))
         except httpx.HTTPError as exc:
             raise ForgeError("connection_url_unreachable") from exc
         if response.status_code == 404:
@@ -189,7 +206,7 @@ class GitHubStrategy:
         return "x-access-token"
 
     def git_clone_url(self, base_url: str, repo: str) -> str:
-        return f"{base_url.rstrip('/')}/{repo}.git"
+        return f"{base_url.rstrip('/')}/{repository_path(repo)}.git"
 
     def repo_name(self, base_url: str, repo_url: str) -> str:
         return repo_path(base_url, repo_url)
@@ -214,7 +231,7 @@ class GitHubStrategy:
         response = await _send(
             client,
             "POST",
-            f"{_api_base(url)}/repos/{repo}/pulls",
+            f"{_repo_api(url, repo)}/pulls",
             token,
             json={"title": title, "head": source, "base": target, "body": description},
         )
@@ -225,7 +242,7 @@ class GitHubStrategy:
     async def get_pull_request(
         self, client: httpx.AsyncClient, url: str, token: str, repo: str, pr_id: str
     ) -> PullRequest:
-        response = await _send(client, "GET", f"{_api_base(url)}/repos/{repo}/pulls/{pr_id}", token)
+        response = await _send(client, "GET", f"{_repo_api(url, repo)}/pulls/{pr_id}", token)
         if response.status_code >= 400:
             raise pr_error(response, token)
         return _pull_request(response.json())
@@ -239,7 +256,7 @@ class GitHubStrategy:
             response = await _send(
                 client,
                 "GET",
-                f"{_api_base(url)}/repos/{repo}/pulls",
+                f"{_repo_api(url, repo)}/pulls",
                 token,
                 params={
                     "state": "open",
@@ -272,7 +289,7 @@ class GitHubStrategy:
             posted = await _send(
                 client,
                 "POST",
-                f"{_api_base(url)}/repos/{repo}/issues/{pr_id}/comments",
+                f"{_repo_api(url, repo)}/issues/{pr_id}/comments",
                 token,
                 json={"body": comment},
             )
@@ -281,7 +298,7 @@ class GitHubStrategy:
         response = await _send(
             client,
             "PATCH",
-            f"{_api_base(url)}/repos/{repo}/pulls/{pr_id}",
+            f"{_repo_api(url, repo)}/pulls/{pr_id}",
             token,
             json={"state": "closed"},
         )
@@ -302,7 +319,7 @@ class GitHubStrategy:
         if message:
             body["commit_title"] = message
         response = await _send(
-            client, "PUT", f"{_api_base(url)}/repos/{repo}/pulls/{pr_id}/merge", token, json=body
+            client, "PUT", f"{_repo_api(url, repo)}/pulls/{pr_id}/merge", token, json=body
         )
         if response.status_code >= 400:
             raise pr_error(response, token, refused="forge_merge_refused")
@@ -314,7 +331,7 @@ class GitHubStrategy:
         response = await _send(
             client,
             "DELETE",
-            f"{_api_base(url)}/repos/{repo}/git/refs/heads/{quote(branch, safe='/')}",
+            f"{_repo_api(url, repo)}/git/refs/heads/{quote(branch, safe='/')}",
             token,
         )
         if response.status_code >= 400:
@@ -340,7 +357,7 @@ class GitHubStrategy:
         response = await _send(
             client,
             "GET",
-            f"{_api_base(url)}/repos/{repo}/commits",
+            f"{_repo_api(url, repo)}/commits",
             token,
             params={"sha": branch, "per_page": _WATCH_WINDOW},
         )
@@ -371,7 +388,7 @@ class GitHubStrategy:
     async def _missing(
         self, client: httpx.AsyncClient, url: str, token: str, repo: str
     ) -> ForgeError:
-        response = await _send(client, "GET", f"{_api_base(url)}/repos/{repo}", token)
+        response = await _send(client, "GET", _repo_api(url, repo), token)
         if response.status_code == 404:
             # GitHub cache un dépôt privé sans droit de lecture derrière un 404.
             return ForgeError("forge_repo_not_found")

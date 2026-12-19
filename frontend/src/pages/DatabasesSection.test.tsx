@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -6,8 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DatabasesSection } from './DatabasesSection'
 import { stubSessionFetch } from '../sessionStub'
 
-// Ticket 7d7afcd3 — une connexion de base dit combien de sources publiées la citent, et
-// le refus de la supprimer s'affiche avec le nombre et les sources nommées.
+// Connexions de base personnelles : ce que la liste montre et propose.
 
 function row(over: Record<string, unknown> = {}) {
   return {
@@ -24,10 +23,7 @@ function row(over: Record<string, unknown> = {}) {
     secret_slug: 'pg',
     secret_label: 'Mot de passe',
     secret_used_by_others: 0,
-    used_by_sources: 3,
     owner: 'me',
-    shared: false,
-    can_manage: true,
     ...over,
   }
 }
@@ -63,32 +59,24 @@ function setup(rows: unknown[], refusal?: { error: string; error_args: Record<st
 
 afterEach(() => vi.unstubAllGlobals())
 
-describe('DatabasesSection — sources qui citent une connexion', () => {
-  it('affiche le nombre de sources publiées de chaque connexion', async () => {
-    setup([row(), row({ id: 'pg-2', label: 'PG libre', slug: 'pg-libre', used_by_sources: 0 })])
-    const used = within((await screen.findByText('PG ventes')).closest('tr') as HTMLElement)
-    expect(used.getByText('Utilisée par : 3 source(s)')).toBeInTheDocument()
-    const free = within(screen.getByText('PG libre').closest('tr') as HTMLElement)
-    expect(free.getByText('Utilisée par : 0 source(s)')).toBeInTheDocument()
+// Ticket d6c0e8f2 : une source ne cite qu'une connexion de son espace. Une connexion
+// personnelle n'est citée par aucune source et ne se partage pas : ni compteur de sources,
+// ni bouton « Partager » ; sa suppression n'est pas refusée pour des sources.
+describe('DatabasesSection — connexion personnelle (d6c0e8f2)', () => {
+  it('ni compteur de sources ni partage ; « Tester » reste', async () => {
+    setup([row()])
+    const line = within((await screen.findByText('PG ventes')).closest('tr') as HTMLElement)
+    expect(line.queryByText(/Utilisée par/)).not.toBeInTheDocument()
+    expect(line.queryByRole('button', { name: /partager/i })).not.toBeInTheDocument()
+    expect(line.getByRole('button', { name: 'Tester' })).toBeInTheDocument()
   })
 
-  it('affiche le refus de supprimer une connexion citée, avec les sources nommées', async () => {
-    const deleted = setup([row()], {
-      error: 'connection_used_by_sources',
-      error_args: { count: 3, sources: 'Ventes / erp (principale), Ventes / crm (principale)' },
-    })
+  it('se supprime sans refus lié aux sources', async () => {
+    const deleted = setup([row()])
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Supprimer' }))
     await user.click(screen.getByRole('button', { name: 'Confirmer la suppression' }))
-    expect(
-      await screen.findByText(
-        'Suppression refusée : 3 source(s) publiée(s) citent cette connexion et ne se collecteraient plus. ' +
-          'Changez d’abord leur connexion, ou supprimez-les. Ventes / erp (principale), Ventes / crm (principale)',
-      ),
-    ).toBeInTheDocument()
-    expect(deleted).toEqual(['/api/db-connections/pg-1?delete_secret=false'])
-    // La connexion est toujours là : rien n'a été supprimé.
-    expect(screen.getByText('PG ventes')).toBeInTheDocument()
+    await waitFor(() => expect(deleted).toEqual(['/api/db-connections/pg-1?delete_secret=false']))
   })
 })
 

@@ -6,22 +6,23 @@ import type { ImportGraphqlCheck, ImportRestTest, ReferentielImportDetail } from
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { ImportContractPicker } from './ImportContractDialog'
-import { ApiAuthFields, ApiSecretPanel, ApiSecretSelect, ApiTestRow, CurlBlock, authNote, useApiSecret } from './ApiSourceParts'
-import { EMPTY_AUTH, authForKind, checkAuth } from './apiAuth'
+import { ApiConnectionNotice, ApiConnectionSelect, ApiTestRow, CurlBlock, authNote, useApiConnection } from './ApiSourceParts'
 import { ApiPaginationFields, paginationNote, withPaginationNote } from './ApiPagination'
 import { NO_PAGINATION, checkPagination, paginationDocument } from './apiPagination'
+import { legacyPathFor } from './apiTarget'
 import { graphqlCurl } from './graphqlRequest'
 import type { GraphqlDraft, GraphqlField, GraphqlParse } from './graphqlRequest'
 
 // Zone « GraphQL » de l'onglet Imports (ticket 28032759, epic « Imports par API »).
 // Gael : « Une fois qu'on a fait ça on implémente également pour faire un appel
 // GraphQL. » Reprend la zone « API REST » (`RestSource`) : contrat (GraphQL : SDL ou
-// introspection), secret, curl et « Tester » partagés (`ApiSourceParts`). Le contrat
+// introspection), connexion d'API de l'espace, curl et « Tester » partagés
+// (`ApiSourceParts`) ; l'import n'ajoute que le chemin du point d'accès (ticket
+// 06e4a2f2). Le contrat
 // choisi propose ses champs racine de `Query`, qui préremplissent la requête ; la
 // requête et ses variables sont vérifiées par rapport au contrat par le serveur, avant
 // tout appel (`check`) : les erreurs s'affichent sous la requête et « Tester » attend.
 // Pagination (ticket 1d19915c) : connexion Relay (`ApiPagination`, partagé avec REST).
-// Clé d'API et client OAuth2 (ticket 9f2bbf44) : mêmes réglages que REST (`ApiAuthFields`).
 
 export function GraphqlSource({
   spaceId,
@@ -59,7 +60,7 @@ export function GraphqlSource({
 }) {
   const { t } = useTranslation()
   const id = useId()
-  const secret = useApiSecret(detail, draft.secret)
+  const connection = useApiConnection(spaceId, detail, draft.connection)
   const fields = useQuery({
     queryKey: ['importContractOperations', spaceId, branchId, draft.contract],
     queryFn: () => api.listImportContractOperations(spaceId, branchId, draft.contract),
@@ -72,7 +73,7 @@ export function GraphqlSource({
     if (parsed.ok) return null
     const found = parsed.problems.find((p) => p.field === field && p.code !== 'required')
     if (!found) return null
-    if (found.code === 'url') return t('refImportGraphqlUrlInvalid')
+    if (found.code === 'import_api_path_outside' || found.code === 'import_api_path_invalid') return t(`errors.${found.code}`)
     if (found.code === 'json_syntax') return t('refImportRestJsonSyntax', { detail: found.detail })
     return t('refImportGraphqlVariablesNotObject')
   }
@@ -85,18 +86,27 @@ export function GraphqlSource({
   const pagination = draft.pagination ?? NO_PAGINATION
   const paginationProblems = checkPagination(pagination, 'graphql')
   const paging = paginationProblems.length === 0 ? paginationDocument(pagination) : null
-  const auth = draft.auth ?? EMPTY_AUTH
-  const authProblems = checkAuth(auth, secret.auth)
-  const curl = parsed.ok
-    ? withPaginationNote(
-        withPaginationNote(graphqlCurl(parsed.request, secret.auth, auth), paginationNote(t, paging)),
-        authNote(t, secret.auth, auth),
-      )
-    : ''
-  // Choisir un autre secret : seuls les réglages de sa catégorie restent.
-  const choose = (slug: string, category?: string) =>
-    onDraft({ ...draft, secret: slug, auth: authForKind(auth, secret.kindOf(slug, category)) })
-  const urlProblem = problem('url')
+  const curl =
+    parsed.ok && connection.base
+      ? withPaginationNote(
+          withPaginationNote(
+            graphqlCurl(parsed.request, connection.base, connection.auth, connection.settings),
+            paginationNote(t, paging),
+          ),
+          authNote(t, connection.auth, connection.settings),
+        )
+      : ''
+  const pathProblem = problem('path')
+  // Ancien format (adresse complète, ticket 06e4a2f2) : le chemin proposé suit la connexion
+  // choisie, tant qu'il n'a pas été changé à la main.
+  const legacyUrl = typeof detail.request?.url === 'string' ? detail.request.url : ''
+  const chooseConnection = (slug: string) => {
+    const base = connection.choices.find((c) => c.slug === slug)?.base_url ?? ''
+    const before = legacyUrl ? legacyPathFor(legacyUrl, connection.base) : null
+    const after = legacyUrl ? legacyPathFor(legacyUrl, base) : null
+    const path = before !== null && after !== null && draft.path.trim() === before ? after : draft.path
+    onDraft({ ...draft, connection: slug, path })
+  }
   const variablesProblem = problem('variables')
   return (
     <section className="stack import-rest" aria-label={t('refImportGraphqlTitle')}>
@@ -109,16 +119,9 @@ export function GraphqlSource({
           readOnly={readOnly}
           onChange={(key) => onDraft({ ...draft, contract: key, operation: key === draft.contract ? draft.operation : '' })}
         />
-        <ApiSecretSelect state={secret} readOnly={readOnly} onChange={(slug) => choose(slug)} />
+        <ApiConnectionSelect state={connection} readOnly={readOnly} onChange={chooseConnection} />
       </div>
-      <ApiSecretPanel state={secret} onChange={choose} />
-      <ApiAuthFields
-        auth={secret.auth}
-        draft={auth}
-        readOnly={readOnly}
-        problems={authProblems}
-        onChange={(next) => onDraft({ ...draft, auth: next })}
-      />
+      <ApiConnectionNotice state={connection} detail={detail} />
       {draft.contract ? (
         <div className="field">
           <label className="field-label" htmlFor={`${id}-field`}>
@@ -131,7 +134,7 @@ export function GraphqlSource({
             disabled={readOnly || fields.isLoading}
             onChange={(e) => {
               const op = ops.find((o) => o.id === e.target.value)
-              // Choisir un champ préremplit la requête et ses variables ; l'adresse reste.
+              // Choisir un champ préremplit la requête et ses variables ; le chemin reste.
               onDraft({
                 ...draft,
                 operation: e.target.value,
@@ -159,24 +162,28 @@ export function GraphqlSource({
         </div>
       ) : null}
       <div className="field">
-        <label className="field-label" htmlFor={`${id}-url`}>
-          {t('refImportGraphqlUrl')}
+        <label className="field-label" htmlFor={`${id}-path`}>
+          {t('refImportGraphqlPath')}
         </label>
         <input
-          id={`${id}-url`}
+          id={`${id}-path`}
           className="input mono"
-          value={draft.url}
+          value={draft.path}
           readOnly={readOnly}
-          placeholder="https://api.exemple.fr/graphql"
-          aria-invalid={urlProblem !== null}
-          onChange={(e) => onDraft({ ...draft, url: e.target.value })}
+          placeholder="/graphql"
+          aria-invalid={pathProblem !== null}
+          onChange={(e) => onDraft({ ...draft, path: e.target.value })}
         />
-        {urlProblem !== null ? (
+        {pathProblem !== null ? (
           <span className="field-error text-danger" role="alert">
-            {urlProblem}
+            {pathProblem}
           </span>
         ) : null}
-        <span className="field-hint">{t('refImportGraphqlUrlHint')}</span>
+        <span className="field-hint">
+          {connection.base
+            ? t('refImportGraphqlPathHintBase', { url: connection.base })
+            : t('refImportGraphqlPathHint')}
+        </span>
       </div>
       <div className="field">
         <label className="field-label" htmlFor={`${id}-query`}>
@@ -235,11 +242,16 @@ export function GraphqlSource({
         problems={paginationProblems}
         onChange={(pagination) => onDraft({ ...draft, pagination })}
       />
-      <CurlBlock curl={curl} />
+      <CurlBlock
+        curl={curl}
+        empty={parsed.ok ? t('refImportApiCurlNoConnection') : t('refImportGraphqlCurlNone')}
+      />
       <ApiTestRow
         onTest={onTest}
         testing={testing}
-        disabled={!parsed.ok || blocked || secret.missing || paginationProblems.length > 0 || authProblems.length > 0}
+        disabled={
+          !parsed.ok || blocked || draft.connection === '' || connection.missing || paginationProblems.length > 0
+        }
         tested={tested}
         testError={testError}
       />

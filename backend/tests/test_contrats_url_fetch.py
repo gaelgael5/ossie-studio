@@ -4,13 +4,16 @@ résolveur et transport sont des doublures."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from collections.abc import AsyncIterator, Callable
 
 import httpx
 import pytest
 
 from ossie_studio.contrats.url_contract import (
+    MAX_PAGE_SCAN,
     UrlChoice,
     UrlContract,
     guess_filename,
@@ -290,6 +293,58 @@ async def test_swagger_ui_candidat_mal_forme_ignore() -> None:
     assert [c.name for c in found.candidates] == ["v1", "v2"]
 
 
+# --- Page piégée : temps linéaire, hors de la boucle (ticket 046c2bf1, H10) --------------
+
+# Pages d'environ 240 Ko construites pour chacune des expressions qui cherchent l'adresse
+# du contrat : avec le module `re`, la première gelait tout le serveur 52 s.
+_TRAPS = [
+    pytest.param(b"<html>swagger-ui " + b"urls:[" * 40_000, id="urls"),
+    pytest.param(b"<html>" + b"<redoc " * 34_000, id="redoc"),
+    pytest.param(b"<html>swagger-ui " + b"<script " * 30_000, id="initializer"),
+    pytest.param(b"<html>swagger-ui " + b"{url: 'x" * 30_000, id="url"),
+]
+
+
+@pytest.mark.parametrize("page", _TRAPS)
+async def test_page_piegee_lue_en_temps_lineaire_sans_geler_la_boucle(page: bytes) -> None:
+    fetcher = fake_fetcher({"https://pieges.example.org/": ("text/html", page)})
+    gaps: list[float] = []
+    done = asyncio.Event()
+
+    async def ticker() -> None:
+        last = time.monotonic()
+        while not done.is_set():
+            await asyncio.sleep(0.02)
+            now = time.monotonic()
+            gaps.append(now - last)
+            last = now
+
+    beat = asyncio.create_task(ticker())
+    started = time.monotonic()
+    with pytest.raises(UrlFetchError) as error:
+        await read_contract_url("https://pieges.example.org/", 5_000_000, fetcher=fetcher)  # type: ignore[arg-type]
+    elapsed = time.monotonic() - started
+    done.set()
+    await beat
+    # Rien à lire dans la page : refus nommé, comme une page Swagger UI vide.
+    assert error.value.code in {"contract_url_swagger_empty", "contract_url_status"}
+    # Marges larges pour une machine chargée : 52 s avant la correction.
+    assert elapsed < 5, elapsed
+    assert not gaps or max(gaps) < 2, max(gaps)
+
+
+async def test_seule_la_tete_d_une_tres_grosse_page_est_parcourue() -> None:
+    """Une configuration de Swagger UI est en tête de page : au-delà de la borne, le texte
+    n'est pas lu (l'adresse placée après n'est pas trouvée)."""
+    head = b"<html><div id='swagger-ui'></div>"
+    late = b"<script>SwaggerUIBundle({url: '/tard/openapi.json'})</script></html>"
+    page = head + b" " * MAX_PAGE_SCAN + late
+    fetcher = fake_fetcher({"https://api.example.org/docs/": ("text/html", page)})
+    with pytest.raises(UrlFetchError) as error:
+        await read_contract_url("https://api.example.org/docs/", 5_000_000, fetcher=fetcher)  # type: ignore[arg-type]
+    assert error.value.code == "contract_url_swagger_empty"
+
+
 # --- URL mal formée : refus nommé, jamais une exception (ticket d0290bb2) ---------------
 
 _MALFORMED = [
@@ -359,8 +414,10 @@ def test_masked_url_retire_l_identifiant(url: str, shown: str) -> None:
         ("https://h.test/a?secret=s&password=p", "https://h.test/a?secret=***&password=***"),
         # Variantes reconnues par la fin du nom (Azure APIM, AWS présigné, OAuth).
         ("https://h.test/a?subscription-key=k", "https://h.test/a?subscription-key=***"),
-        ("https://h.test/a?X-Amz-Security-Token=t&X-Amz-Signature=s",
-         "https://h.test/a?X-Amz-Security-Token=***&X-Amz-Signature=***"),
+        (
+            "https://h.test/a?X-Amz-Security-Token=t&X-Amz-Signature=s",
+            "https://h.test/a?X-Amz-Security-Token=***&X-Amz-Signature=***",
+        ),
         ("https://h.test/a?client_secret=s", "https://h.test/a?client_secret=***"),
         # Jeton dans le fragment (retour OAuth implicite).
         ("https://h.test/a#access_token=t&state=x", "https://h.test/a#access_token=***&state=x"),

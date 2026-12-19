@@ -18,6 +18,7 @@ from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.document_types import DOCUMENT_TYPES
 from ossie_studio.mcp_surface.page_links import ROUTES, document_path, page_document
 from tests.mcp_helpers import call_tool
+from tests.space_connection_helpers import insert_space
 from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_companions import FakeRuntime, _accept, _events, _ready
 
@@ -167,11 +168,14 @@ async def test_la_page_regardee_ne_revele_pas_un_espace_invisible(
     async with app.state.pool.acquire() as conn:
         paul_id = await conn.fetchval("SELECT id FROM users WHERE email = 'paul@example.org'")
         lecture = await conn.fetchval("SELECT id FROM agent_profiles WHERE slug = 'lecture'")
-        other = await conn.fetchval(
-            "INSERT INTO git_spaces (name, slug, connection_id, repo_url, last_probe_status) "
-            "SELECT 'autre', 'autre', connection_id, 'https://github.com/o/a', 'valid' "
-            "FROM git_spaces WHERE id = $1 RETURNING id",
-            uuid.UUID(space.space_id),
+        other = await insert_space(
+            conn,
+            name="autre",
+            slug="autre",
+            like=await conn.fetchval(
+                "SELECT connection_id FROM git_spaces WHERE id = $1", uuid.UUID(space.space_id)
+            ),
+            repo_url="https://github.com/o/a",
         )
         team = await conn.fetchval(
             "INSERT INTO teams (name, slug, origin) VALUES ('t', 't', 'manual') RETURNING id"

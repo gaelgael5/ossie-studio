@@ -9,6 +9,7 @@ import { PageHeader } from '../components/PageHeader'
 import { BranchHistory } from '../components/BranchHistory'
 import { useSession } from '../hooks'
 import { SpaceTeamsSection } from './SpaceTeamsSection'
+import { SpaceConnectionsSection } from './SpaceConnectionsSection'
 import { SpaceRightsSection } from './SpaceRightsSection'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { BaseBranchPicker } from '../components/BaseBranchPicker'
@@ -515,7 +516,14 @@ export function SpaceDetailPage() {
       ) : null}
       {/* Ticket 19a24032 : hors du bloc des branches, pour qu'un espace tout juste créé,
           sans branche encore, laisse déjà son créateur nommer d'autres administrateurs. */}
-      {tab === 'branches' || !(data && data.branches.length > 0) ? <SpaceRightsSection spaceId={spaceId} /> : null}
+      {tab === 'branches' || !(data && data.branches.length > 0) ? (
+        <>
+          {/* Ticket bafcd5de : les connexions de l'espace, hors du bloc des branches pour la
+              même raison (un espace sans branche reçoit déjà ses connexions). */}
+          <SpaceConnectionsSection spaceId={spaceId} />
+          <SpaceRightsSection spaceId={spaceId} />
+        </>
+      ) : null}
 
     </main>
   )

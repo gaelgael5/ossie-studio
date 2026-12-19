@@ -255,6 +255,42 @@ export interface SpacePersonalRight {
   right: string
 }
 
+/** Un travail de la personne sur une branche (ticket 5f912462) ; `review` : une relecture
+ * en cours, arrêtée à la suppression du compte. */
+export interface DepartureItem {
+  kind: 'draft' | 'shelf' | 'publication' | 'review'
+  space_id: string
+  space_name: string
+  branch_id: string
+  branch_label: string
+  /** Le successeur a déjà un travail du même genre sur la branche. */
+  conflict?: boolean
+}
+
+export interface DeparturePerson {
+  id: string
+  email: string
+  display_name: string
+}
+
+/** Ce que laisse une personne dont on supprime le compte, montré avant de confirmer. */
+export interface UserDeparture {
+  user: DeparturePerson
+  successor: DeparturePerson | null
+  successor_required: boolean
+  work: DepartureItem[]
+  reviews: DepartureItem[]
+  last_admin_spaces: { id: string; name: string }[]
+  connections: { kind: 'forge' | 'database'; label: string }[]
+  secrets: { slug: string; label: string }[]
+  successor_hidden_spaces: { id: string; name: string }[]
+}
+
+export interface AccountDeletion {
+  successor_id: string
+  abandon: { kind: DepartureItem['kind']; branch_id: string }[]
+}
+
 export interface PersonalCredential {
   id: string
   connection_id: string
@@ -568,22 +604,21 @@ export interface Connection {
   /** La case « supprimer aussi le secret » aura un effet : secret de l'appelant, ou sans
    * propriétaire avec `secrets:write` (ticket 0c59c37d). */
   secret_deletable?: boolean
-  used_by_spaces: number
-  used_by_sources: number
-  /** Connexions par personne (08/12/2026) : à moi, à l'application (sans propriétaire), ou
-   * à une autre personne (alors partagée) ; seul qui la gère la modifie. */
+  /** Connexions par personne (08/12/2026) : à moi, ou à l'application (sans propriétaire).
+   * Une connexion personnelle ne se partage pas (ticket d6c0e8f2) : ce qui se partage, ce
+   * sont les connexions d'un espace. Qui la voit la gère. */
   owner?: ConnectionOwner
-  shared?: boolean
-  can_manage?: boolean
 }
 
-export type ConnectionOwner = 'me' | 'application' | 'other'
+export type ConnectionOwner = 'me' | 'application'
 
 export interface ForgeSpec {
   forge: string
   default_url: string
   url_required: boolean
   secret_category: string
+  /** GitLab : un jeton de flux, second secret d'une connexion d'espace (ticket fd8c350e). */
+  needs_feed_token?: boolean
 }
 
 export interface DbConnectionItem {
@@ -603,17 +638,12 @@ export interface DbConnectionItem {
   /** La case « supprimer aussi le secret » aura un effet : secret de l'appelant, ou sans
    * propriétaire avec `secrets:write` (ticket 0c59c37d). */
   secret_deletable?: boolean
-  /** Sources publiées qui citent la connexion, tous espaces confondus (ticket 7d7afcd3).
-   * Absent d'une réponse d'avant ce compteur. */
-  used_by_sources?: number
   /** Salesforce : mode (`client_credentials` | `user`), org et version d'API. Vide pour
    * les autres moteurs. */
   details?: Record<string, string>
-  /** Connexions par personne (08/12/2026) : à moi, à l'application (sans propriétaire), ou
-   * à une autre personne (alors partagée) ; seul qui la gère la modifie. */
+  /** Connexions par personne (08/12/2026) : à moi, ou à l'application (sans propriétaire).
+   * Qui la voit la gère. */
   owner?: ConnectionOwner
-  shared?: boolean
-  can_manage?: boolean
 }
 
 export interface DbEngineField {
@@ -632,6 +662,98 @@ export interface DbEngineSpec {
   fields: DbEngineField[]
 }
 
+/** Connexion de forge d'un espace (ticket bafcd5de) : elle appartient à l'espace et ne
+ * sert que dans lui. Jamais rien de son secret. */
+export interface SpaceForgeConnection {
+  id: string
+  label: string
+  slug: string
+  forge: string
+  url: string
+  identity: string
+  last_status: string
+  last_error_code: string | null
+  last_checked_at: string | null
+  /** Sources publiées de l'espace qui la citent. */
+  used_by_sources: number
+  /** La connexion du dépôt de l'espace (ticket fd8c350e) : ni supprimable, ni déplaçable
+   * hors de la forge du dépôt. */
+  is_repo: boolean
+  /** GitLab : la surveillance lit le flux Atom avec un jeton de flux, second secret de la
+   * connexion, posé par qui gère les connexions de l'espace. */
+  needs_feed_token: boolean
+  has_feed_token: boolean
+}
+
+/** Connexion de base d'un espace (ticket bafcd5de). `params` : les paramètres en clair,
+ * pour le formulaire de modification, rendus à qui gère les connexions de l'espace
+ * seulement (vide sinon). */
+export interface SpaceDbConnection {
+  id: string
+  label: string
+  slug: string
+  engine: string
+  target: string
+  identity: string
+  server_version: string
+  last_status: string
+  last_error_code: string | null
+  last_checked_at: string | null
+  details: Record<string, string>
+  params: Record<string, string>
+  used_by_sources: number
+}
+
+/** Le mode d'authentification d'une connexion d'API (ticket 06e4a2f2). */
+export type ApiAuthMode = 'none' | 'bearer' | 'basic' | 'apikey' | 'oauth2'
+
+/** Connexion d'API d'un espace (ticket 06e4a2f2) : l'adresse de base, l'authentification
+ * et le secret que citent les imports par API de l'espace. `auth` : les réglages non
+ * secrets du mode (nom et emplacement d'une clé d'API ; adresse du jeton, portée, audience
+ * et envoi de l'identifiant d'un client OAuth2) ; le secret ne se relit jamais. */
+export interface SpaceApiConnection {
+  id: string
+  label: string
+  slug: string
+  base_url: string
+  auth_mode: ApiAuthMode
+  auth: Record<string, unknown>
+  has_secret: boolean
+  last_status: string
+  last_error_code: string | null
+  last_checked_at: string | null
+  /** Imports publiés de l'espace qui la citent. */
+  used_by_imports: number
+}
+
+/** Ce qui se saisit d'une connexion d'API : `identifier` (Basic : l'identifiant ; OAuth2 :
+ * l'identifiant du client) et `secret` (jeton, mot de passe, clé, secret du client). À la
+ * modification, un secret vide garde l'actuel. */
+export interface SpaceApiInput {
+  label: string
+  base_url: string
+  auth_mode: ApiAuthMode
+  auth: Record<string, unknown> | null
+  identifier: string
+  secret: string
+}
+
+export interface SpaceConnections {
+  /** La personne gère les connexions de l'espace (`spaces:admin` sur lui). */
+  can_manage: boolean
+  forges: SpaceForgeConnection[]
+  databases: SpaceDbConnection[]
+  apis: SpaceApiConnection[]
+}
+
+/** Le secret saisi en valeur : vide à la modification, l'actuel est gardé. `key_file`
+ * (base64) et `passphrase` : moteurs à fichier de clé privée (Snowflake). */
+export interface SpaceSecretInput {
+  secret: string
+  key_file?: string
+  passphrase?: string
+}
+
 export const FORGE_DEFAULT_URL: Record<string, string> = {
   github: 'https://github.com',
   gitlab: 'https://gitlab.com',
@@ -643,6 +765,8 @@ export interface GitSpace {
   name: string
   slug: string
   connection_id: string
+  /** Le libellé de sa connexion de dépôt, une connexion de l'espace (ticket fd8c350e). */
+  connection_label: string | null
   repo_url: string
   last_probe_status: string | null
   last_probe_at: string | null
@@ -780,11 +904,13 @@ export interface BranchWatch {
   interval_minutes: number
   min_interval_minutes: number
   default_interval_minutes: number
-  /** GitLab : la vérification lit le flux Atom avec un « Jeton de flux GitLab ». */
+  /** GitLab : la vérification lit le flux Atom avec le jeton de flux de la connexion
+   * d'espace lue (ticket fd8c350e) ; le flux n'en choisit aucun. */
   needs_feed_token: boolean
-  feed_secret_slug: string | null
-  /** Les jetons de flux proposés (slug et libellé, jamais de valeur) ; vide sans droit. */
-  feed_secrets: { slug: string; label: string }[]
+  /** Ce jeton est posé sur la connexion (jamais sa valeur). */
+  feed_token_ready: boolean
+  /** Le libellé de la connexion d'espace lue ; null si elle est introuvable. */
+  connection_label: string | null
   repository: string
   branch: string
   status: 'never_checked' | 'ok' | 'error'
@@ -801,7 +927,6 @@ export interface BranchWatch {
 export interface BranchWatchInput {
   enabled: boolean
   interval_minutes: number
-  feed_secret_slug: string | null
 }
 
 /** Un flux à mettre à jour, pour l'indicateur global de l'en-tête. */
@@ -3693,7 +3818,9 @@ export interface CompanionAvailable {
 /** Un tour du journal des échanges avec le compagnon (08/12/2026), en résumé. */
 export interface CompanionJournalTurn {
   turn_id: string
+  // L'adresse figée au journal quand le compte a été supprimé depuis (ticket 5f912462).
   email: string
+  account_deleted: boolean
   companion_id: string
   started_at: string
   message: string
@@ -4360,18 +4487,19 @@ export interface SignupSettings {
   public_url: string
   public_url_configured: string
   public_url_effective: string
-  public_url_source: 'page' | 'config' | 'relevee' | 'none'
+  public_url_source: 'page' | 'config' | 'none'
   profiles: { id: string; name: string; space_writes?: string[] }[]
   offered: { signup: boolean; reset: boolean; suspended: 'mail' | 'profile' | 'url' | null }
 }
 
 /** L'adresse publique de l'application (page Paramètres) : celle réglée, celle de la
- * configuration (PUBLIC_BASE_URL), celle qui sert aux liens et d'où elle vient. */
+ * configuration (PUBLIC_BASE_URL), celle qui sert aux liens et d'où elle vient. Jamais
+ * relevée dans un en-tête de requête : sans les deux premières, aucune (`none`). */
 export interface PublicUrlState {
   public_url: string
   public_url_configured: string
   public_url_effective: string
-  public_url_source: 'page' | 'config' | 'relevee' | 'none'
+  public_url_source: 'page' | 'config' | 'none'
 }
 
 export interface SignupSettingsBody {
@@ -6487,26 +6615,28 @@ export interface ReferentielImportDetail extends ReferentielImportSummary {
   paths: string[]
   template_problems?: TemplateProblem[]
   /** Format « API REST » (ticket cca4fc61) : l'opération choisie dans le contrat, la
-   * requête JSON (forme d'urban-http) et la RÉFÉRENCE du secret (son slug, jamais sa
-   * valeur). Format « GraphQL » (ticket 28032759) : le champ racine de `Query` choisi,
-   * la requête (adresse, requête GraphQL, variables) et la référence du secret. */
+   * requête JSON (forme d'urban-http, avec son chemin) et la connexion d'API de l'espace
+   * qu'elle cite (ticket 06e4a2f2 : son slug ; l'adresse de base, l'authentification et le
+   * secret sont ceux de la connexion). Format « GraphQL » (ticket 28032759) : le champ
+   * racine de `Query` choisi, la requête (chemin, requête GraphQL, variables). */
   operation?: string
   request?: Record<string, unknown> | null
-  secret?: string
-  /** Le secret désigné n'existe plus : ni essai ni import ne partent. */
-  secret_missing?: boolean
-  /** Le secret désigné existe mais son partage n'a jamais été réglé : il ne sert plus la
-   * personne (décision de Gael, ticket 1491e6ba) ; à faire régler par l'administrateur. */
-  secret_unshared?: boolean
-  secret_category?: string | null
-  /** Catégories de secrets utilisables, et l'authentification que chacune porte (clé
-   * d'API et client OAuth2 : ticket 9f2bbf44). */
-  secret_categories?: Record<string, 'bearer' | 'basic' | 'apikey' | 'oauth2'>
+  connection?: string
+  /** La connexion citée n'est pas (ou plus) une connexion d'API de l'espace : ni essai ni
+   * import ne partent. */
+  connection_missing?: boolean
+  connection_label?: string | null
+  connection_base_url?: string | null
+  /** Son mode d'authentification et ses réglages non secrets (nom d'une clé d'API, adresse
+   * du jeton OAuth2), pour le curl ; jamais rien de son secret. */
+  connection_auth_mode?: ApiAuthMode | null
+  connection_auth?: Record<string, unknown> | null
+  /** Ancien format (secret, réglages d'authentification, adresse complète dans la
+   * déclaration) : ce qu'il porte encore. Refusé tant que l'import n'est pas enregistré
+   * avec une connexion. */
+  legacy?: string[]
   /** Le réglage de pagination (ticket 1d19915c) ; null ou absent : « Aucune ». */
   pagination?: Record<string, unknown> | null
-  /** Les réglages NON secrets de l'authentification (ticket 9f2bbf44) : nom et emplacement
-   * d'une clé d'API, adresse du jeton OAuth2… ; null ou absent : aucun. */
-  auth?: Record<string, unknown> | null
 }
 
 /** Un format d'API tel que l'écran le montre : « API REST » (ticket cca4fc61) ou
@@ -6514,12 +6644,11 @@ export interface ReferentielImportDetail extends ReferentielImportSummary {
 export interface ImportRest {
   contract: string
   operation: string
+  /** Le slug de la connexion d'API de l'espace (ticket 06e4a2f2). */
+  connection: string
   request: Record<string, unknown> | null
-  secret: string
   /** Le réglage de pagination affiché (ticket 1d19915c) ; absent : « Aucune ». */
   pagination?: Record<string, unknown>
-  /** Les réglages non secrets de l'authentification affichés (ticket 9f2bbf44). */
-  auth?: Record<string, unknown> | null
 }
 
 /** « Tester » : la réponse de l'appel fait par le serveur, secret masqué. */
@@ -6550,6 +6679,9 @@ export interface ImportContractOperation {
   /** GraphQL : le nom du champ racine et son type (`[Pays!]!`). */
   name?: string
   type?: string
+  /** OpenAPI : l'adresse complète que décrit le contrat (ticket 06e4a2f2) ; l'écran en
+   * tire le chemin sous l'adresse de base de la connexion choisie. */
+  url?: string
   request: Record<string, unknown>
 }
 
@@ -6894,32 +7026,13 @@ function documentationIdPath(id: string): string {
   return id.split('/').map(encodeURIComponent).join('/')
 }
 
-/** Un secret tel que l'API le rend : jamais sa valeur. `shared` : partagé avec tout le monde
- * par l'administrateur (ticket 8b109524). */
+/** Un secret tel que l'API le rend : jamais sa valeur. Celui d'une personne, ou celui de
+ * l'application (sans propriétaire) ; aucun ne se partage (ticket b8e6820c). */
 export type SecretRow = {
   slug: string
   label: string
   category: string
   updated_at: string
-  shared: boolean
-  /** Secret d'import dont le partage n'a jamais été réglé (décision de Gael, ticket
-   * 1491e6ba) : la page Secrets le marque pour que l'administrateur le règle. */
-  sharing_unsettled?: boolean
-  /** Pour un secret au partage jamais réglé (ticket 666d7d9a) : les imports publiés qui le
-   * citent, dans les espaces que la personne voit ; les autres sont seulement comptés. */
-  cited_by?: SecretCitingImport[]
-  cited_elsewhere?: number
-}
-
-/** Un import publié qui cite un secret : où, sa cible (référentiel ou type de la
- * cartographie), ce qui le porte, son slug et son libellé (ticket 666d7d9a). */
-export type SecretCitingImport = {
-  space: string
-  branch: string
-  target: 'referentiel' | 'cartographie'
-  owner: string
-  import: string
-  label: string
 }
 
 type SecretCatalog = {
@@ -7377,12 +7490,6 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ label }),
     }),
-  /** Partage un secret avec tout le monde, ou retire ce partage (ticket 8b109524). */
-  setSecretShared: (slug: string, shared: boolean) =>
-    apiFetch<SecretRow>(`/api/secrets/${encodeURIComponent(slug)}/shared`, {
-      method: 'PUT',
-      body: JSON.stringify({ shared }),
-    }),
   deleteSecret: (slug: string) =>
     apiFetch(`/api/secrets/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
   // « Mes secrets » (ticket 8b109524) : ceux de la personne connectée, sans capacité.
@@ -7429,16 +7536,10 @@ export const api = {
     params: Record<string, string>
     secret_slug: string
   }) => apiFetch<DbConnectionItem>('/api/db-connections', { method: 'POST', body: JSON.stringify(body) }),
-  listDbSchemas: (id: string, database: string) =>
-    apiFetch<{ schemas: { name: string; tables: number }[] }>(
-      `/api/db-connections/${id}/schemas?database=${encodeURIComponent(database)}`,
-    ),
   testDbConnection: (id: string) =>
     apiFetch<DbConnectionItem>(`/api/db-connections/${id}/test`, { method: 'POST' }),
   deleteDbConnection: (id: string, deleteSecret = false) =>
     apiFetch(`/api/db-connections/${id}?delete_secret=${deleteSecret}`, { method: 'DELETE' }),
-  setDbConnectionShared: (id: string, shared: boolean) =>
-    apiFetch<DbConnectionItem>(`/api/db-connections/${id}/shared`, { method: 'PUT', body: JSON.stringify({ shared }) }),
   /** Salesforce (ticket 8f6ce237) : l'adresse de retour OAuth à déclarer dans l'External
    * Client App, et les portées demandées. */
   salesforceSetup: () =>
@@ -7473,8 +7574,6 @@ export const api = {
     apiFetch<Connection>(`/api/connections/${id}/test`, { method: 'POST' }),
   deleteConnection: (id: string, deleteSecret = false) =>
     apiFetch(`/api/connections/${id}?delete_secret=${deleteSecret}`, { method: 'DELETE' }),
-  setConnectionShared: (id: string, shared: boolean) =>
-    apiFetch<Connection>(`/api/connections/${id}/shared`, { method: 'PUT', body: JSON.stringify({ shared }) }),
 
   listSpaces: () => apiFetch<{ spaces: GitSpace[] }>('/api/spaces'),
   mySpaceCapabilities: (spaceId: string) =>
@@ -7508,6 +7607,82 @@ export const api = {
     }),
   revokeSpaceRight: (spaceId: string, userId: string, right: string) =>
     apiFetch(`/api/spaces/${spaceId}/rights/${userId}/${right}`, { method: 'DELETE' }),
+  // Connexions de l'espace (ticket bafcd5de) : gérées par qui administre l'espace,
+  // vues et testées par qui y déclare des sources. Le secret s'écrit, jamais ne se relit.
+  listSpaceConnections: (spaceId: string) => apiFetch<SpaceConnections>(`/api/spaces/${spaceId}/connections`),
+  /** Ce que lit une connexion de l'espace, pour le formulaire d'une source (ticket d6c0e8f2). */
+  listSpaceForgeRepositories: (spaceId: string, id: string) =>
+    apiFetch<{ repositories: { full_name: string; url: string; clone_url: string }[]; total: number }>(
+      `/api/spaces/${spaceId}/connections/forges/${id}/repositories`,
+    ),
+  listSpaceForgeBranches: (spaceId: string, id: string, repo: string) =>
+    apiFetch<{ branches: string[]; default: string }>(
+      `/api/spaces/${spaceId}/connections/forges/${id}/branches?repo=${encodeURIComponent(repo)}`,
+    ),
+  listSpaceDbSchemas: (spaceId: string, id: string, database: string) =>
+    apiFetch<{ schemas: { name: string; tables: number }[] }>(
+      `/api/spaces/${spaceId}/connections/databases/${id}/schemas?database=${encodeURIComponent(database)}`,
+    ),
+  listSpaceConnectionKinds: (spaceId: string) =>
+    apiFetch<{ forges: ForgeSpec[]; engines: DbEngineSpec[] }>(`/api/spaces/${spaceId}/connections/kinds`),
+  createSpaceForge: (
+    spaceId: string,
+    body: { label: string; slug: string; forge: string; url: string; secret: string; feed_secret?: string },
+  ) =>
+    apiFetch<SpaceForgeConnection>(`/api/spaces/${spaceId}/connections/forges`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateSpaceForge: (
+    spaceId: string,
+    id: string,
+    body: { label: string; url: string; secret: string; feed_secret?: string; remove_feed_secret?: boolean },
+  ) =>
+    apiFetch<SpaceForgeConnection>(`/api/spaces/${spaceId}/connections/forges/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  testSpaceForge: (spaceId: string, id: string) =>
+    apiFetch<SpaceForgeConnection>(`/api/spaces/${spaceId}/connections/forges/${id}/test`, { method: 'POST' }),
+  deleteSpaceForge: (spaceId: string, id: string) =>
+    apiFetch(`/api/spaces/${spaceId}/connections/forges/${id}`, { method: 'DELETE' }),
+  createSpaceDatabase: (
+    spaceId: string,
+    body: { label: string; slug: string; engine: string; params: Record<string, string> } & SpaceSecretInput,
+  ) =>
+    apiFetch<SpaceDbConnection>(`/api/spaces/${spaceId}/connections/databases`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateSpaceDatabase: (
+    spaceId: string,
+    id: string,
+    body: { label: string; params: Record<string, string> } & SpaceSecretInput,
+  ) =>
+    apiFetch<SpaceDbConnection>(`/api/spaces/${spaceId}/connections/databases/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  testSpaceDatabase: (spaceId: string, id: string) =>
+    apiFetch<SpaceDbConnection>(`/api/spaces/${spaceId}/connections/databases/${id}/test`, { method: 'POST' }),
+  deleteSpaceDatabase: (spaceId: string, id: string) =>
+    apiFetch(`/api/spaces/${spaceId}/connections/databases/${id}`, { method: 'DELETE' }),
+  // Connexions d'API de l'espace (ticket 06e4a2f2) : éprouvées par le serveur avant d'être
+  // enregistrées ; la suppression est refusée tant qu'un import publié les cite.
+  createSpaceApi: (spaceId: string, body: SpaceApiInput & { slug: string }) =>
+    apiFetch<SpaceApiConnection>(`/api/spaces/${spaceId}/connections/apis`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateSpaceApi: (spaceId: string, id: string, body: SpaceApiInput) =>
+    apiFetch<SpaceApiConnection>(`/api/spaces/${spaceId}/connections/apis/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  testSpaceApi: (spaceId: string, id: string) =>
+    apiFetch<SpaceApiConnection>(`/api/spaces/${spaceId}/connections/apis/${id}/test`, { method: 'POST' }),
+  deleteSpaceApi: (spaceId: string, id: string) =>
+    apiFetch(`/api/spaces/${spaceId}/connections/apis/${id}`, { method: 'DELETE' }),
   listBranches: (spaceId: string) =>
     apiFetch<{
       branches: { id: string; label: string; slug: string; kind: string; git_ref: string }[]
@@ -7534,10 +7709,6 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ branch_id: branchId }),
     }),
-  listConnectionBranches: (id: string, repo: string) =>
-    apiFetch<{ branches: string[]; default: string }>(
-      `/api/connections/${id}/branches?repo=${encodeURIComponent(repo)}`,
-    ),
   listSources: (spaceId: string, branchId: string) =>
     apiFetch<{ sources: SourceItem[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources`,
@@ -9801,7 +9972,13 @@ export const api = {
       `/api/companion-journal${journalQuery(f, { limit: '50', offset: String(offset) })}`,
     ),
   getCompanionJournalTurn: (turnId: string) =>
-    apiFetch<{ turn_id: string; email: string; companion_id: string; events: CompanionJournalEvent[] }>(
+    apiFetch<{
+      turn_id: string
+      email: string
+      account_deleted: boolean
+      companion_id: string
+      events: CompanionJournalEvent[]
+    }>(
       `/api/companion-journal/${encodeURIComponent(turnId)}`,
     ),
   exportCompanionJournal: (f: CompanionJournalFilter) =>
@@ -10015,7 +10192,17 @@ export const api = {
   resetMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'DELETE' }),
   getCommit: (spaceId: string, sha: string, branchId?: string | null) =>
     apiFetch<CommitDetails>(`/api/spaces/${spaceId}/commits/${encodeURIComponent(sha)}${branchParam('?', branchId)}`),
-  createSpace: (body: { name: string; slug: string; connection_id: string; repo_url: string }) =>
+  /** L'accès au dépôt (ticket fd8c350e) : une connexion personnelle (`connection_id`, copiée
+   * dans l'espace) OU un jeton saisi (`forge`, `url`, `token`). */
+  createSpace: (body: {
+    name: string
+    slug: string
+    repo_url: string
+    connection_id?: string
+    forge?: string
+    url?: string
+    token?: string
+  }) =>
     apiFetch<GitSpace & { probe: unknown }>('/api/spaces', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -10307,6 +10494,12 @@ export const api = {
     }),
   removeUserPin: (userId: string) =>
     apiFetch(`/api/users/${userId}/pin`, { method: 'DELETE' }),
+  userDeparture: (userId: string, successorId: string) =>
+    apiFetch<UserDeparture>(
+      `/api/users/${userId}/departure?${new URLSearchParams({ successor_id: successorId }).toString()}`,
+    ),
+  deleteUserAccount: (userId: string, body: AccountDeletion) =>
+    apiFetch<{ ok: boolean }>(`/api/users/${userId}/deletion`, { method: 'POST', body: JSON.stringify(body) }),
   createConnector: (body: {
     label: string
     slug: string

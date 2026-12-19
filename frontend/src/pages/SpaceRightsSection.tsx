@@ -56,6 +56,9 @@ export function SpaceRightsSection({ spaceId }: { spaceId: string }) {
 
   if (!canAdminister) return null
   const rows = rights.data?.rights ?? []
+  // Un espace garde toujours un administrateur nommé (ticket 3e06da82) : le retrait du
+  // dernier est désactivé ici, et le serveur le refuse de toute façon (`space_last_admin`).
+  const lastAdmin = rows.filter((row) => row.rights.includes('spaces:admin')).length === 1
   return (
     <section className="page-section">
       <div className="section-head">
@@ -81,29 +84,34 @@ export function SpaceRightsSection({ spaceId }: { spaceId: string }) {
                   </td>
                   <td>
                     <div className="actions">
-                      {row.rights.map((held) => (
-                        <span key={held} className="pill">
-                          {t(rightKey(held))}{' '}
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            aria-label={t('spaceRightRevokeNamed', { right: t(rightKey(held)), who: row.email })}
-                            disabled={revoke.isPending}
-                            onClick={() => {
-                              setMessages([])
-                              revoke.mutate({ userId: row.user_id, right: held })
-                            }}
-                          >
-                            {t('spaceTeamDetach')}
-                          </button>
-                        </span>
-                      ))}
+                      {row.rights.map((held) => {
+                        const locked = lastAdmin && held === 'spaces:admin'
+                        return (
+                          <span key={held} className="pill">
+                            {t(rightKey(held))}{' '}
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              aria-label={t('spaceRightRevokeNamed', { right: t(rightKey(held)), who: row.email })}
+                              title={locked ? t('spaceRightsLastAdmin') : undefined}
+                              disabled={revoke.isPending || locked}
+                              onClick={() => {
+                                setMessages([])
+                                revoke.mutate({ userId: row.user_id, right: held })
+                              }}
+                            >
+                              {t('spaceTeamDetach')}
+                            </button>
+                          </span>
+                        )
+                      })}
                     </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {lastAdmin ? <p className="muted small">{t('spaceRightsLastAdmin')}</p> : null}
         </div>
       ) : (
         <div className="empty-note">{t('spaceRightsEmpty')}</div>

@@ -1,5 +1,9 @@
 """Espace Git de test prêt à l'emploi par l'API : administrateur connecté,
-connexion GitHub (fausse forge), dépôt nu local, branche de base créée."""
+connexion GitHub (fausse forge), dépôt nu local, branche de base créée.
+
+Sa connexion de dépôt est une connexion de l'espace (ticket fd8c350e), copie de la
+connexion GitHub à son slug « github » : c'est aussi la forge que citent les sources des
+tests, une source ne citant qu'une connexion de son espace (ticket d6c0e8f2)."""
 
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ from ossie_studio.crypto import SecretValue
 from ossie_studio.drafts.workdir import DraftWorkdir
 from tests.conftest import bootstrap_admin, wire_fake_idp
 from tests.fake_forge import GOOD_TOKEN, fake_github_app
+from tests.space_connection_helpers import insert_space
 
 
 @dataclass
@@ -111,13 +116,11 @@ async def make_api_space(client: AsyncClient, app: FastAPI, tmp: Path) -> ApiSpa
     connection = (await client.get("/api/connections")).json()["connections"][0]
     (tmp / "git").mkdir(exist_ok=True)
     url = seed_bare(tmp / "git")
+    # La connexion du dépôt de l'espace est une connexion de l'espace (ticket fd8c350e),
+    # copie de la connexion globale à son slug : c'est aussi la forge que citent les
+    # sources des tests (ticket d6c0e8f2).
     async with app.state.pool.acquire() as conn:
-        space_id = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ('modele', $1, $2, 'valid') RETURNING id",
-            uuid.UUID(connection["id"]),
-            url,
-        )
+        space_id = await insert_space(conn, name="modele", like=connection["id"], repo_url=url)
     base = await client.post(
         f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
     )

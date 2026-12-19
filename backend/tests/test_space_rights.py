@@ -13,6 +13,7 @@ from httpx import ASGITransport, AsyncClient
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
 from tests.conftest import bootstrap_admin, create_plain_user, login
+from tests.space_connection_helpers import insert_space
 
 
 async def _profile(
@@ -42,12 +43,8 @@ async def _space(app: FastAPI, name: str) -> uuid.UUID:
                 "last_status) VALUES ('GH', 'gh', 'github', 'https://github.com', 'gh-droits', "
                 "'moi', 'valid') RETURNING id"
             )
-        value = await conn.fetchval(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
-            "VALUES ($1, $2, $3, 'valid') RETURNING id",
-            name,
-            connection_id,
-            f"https://github.com/o/{name}",
+        value = await insert_space(
+            conn, name=name, like=connection_id, repo_url=f"https://github.com/o/{name}"
         )
     assert isinstance(value, uuid.UUID)
     return value

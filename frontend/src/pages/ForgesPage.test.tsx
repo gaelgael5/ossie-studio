@@ -12,12 +12,12 @@ import { stubSessionFetch } from '../sessionStub'
 const FORGE = {
   id: 'c1', label: 'GitLab interne', slug: 'gitlab-interne', forge: 'gitlab', url: 'https://gitlab.example',
   identity: 'gael', last_status: 'valid', last_error_code: null, last_checked_at: null, secret_slug: 'gl',
-  secret_label: 'Jeton GitLab', secret_used_by_others: 0, used_by_spaces: 0, used_by_sources: 0,
+  secret_label: 'Jeton GitLab', secret_used_by_others: 0,
 }
 const DB = {
   id: 'pg-1', label: 'PG ventes', slug: 'pg-ventes', engine: 'postgres', target: 'pg.example:5432/ventes',
   identity: 'ossie', server_version: '16.2', last_status: 'valid', last_error_code: null, last_checked_at: null,
-  secret_slug: 'pg', secret_label: 'Mot de passe', secret_used_by_others: 0, used_by_sources: 0,
+  secret_slug: 'pg', secret_label: 'Mot de passe', secret_used_by_others: 0,
 }
 
 type Reply = { status: number; body: string }
@@ -115,5 +115,20 @@ describe('ForgesPage : supprimer aussi le secret (ticket 0c59c37d)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Confirmer la suppression' }))
     const calls = () => vi.mocked(fetch).mock.calls.map(([path, init]) => `${init?.method ?? 'GET'} ${String(path)}`)
     await waitFor(() => expect(calls()).toContain('DELETE /api/connections/c1?delete_secret=true'))
+  })
+})
+
+// Ticket 44750f30 : une connexion personnelle ne sert ni de dépôt à un espace (ticket fd8c350e)
+// ni à une autre personne (ticket d6c0e8f2). La fiche n'a plus de compteur d'espaces, et la
+// liste plus de mention « Partagée par une autre personne ».
+describe('ForgesPage : connexion personnelle sans compteur ni mention de partage', () => {
+  it('la fiche dit qui est connecté, sans « Utilisée par », et les gestes restent', async () => {
+    await i18n.changeLanguage('fr')
+    setup({})
+    await userEvent.click(await screen.findByText('GitLab interne'))
+    expect(await screen.findByText(/Connecté en tant que gael/)).toBeInTheDocument()
+    expect(screen.queryByText(/Utilisée par/)).toBeNull()
+    expect(screen.queryByText(/Partagée par une autre personne/)).toBeNull()
+    expect((await screen.findAllByRole('button', { name: 'Supprimer' })).length).toBeGreaterThan(0)
   })
 })

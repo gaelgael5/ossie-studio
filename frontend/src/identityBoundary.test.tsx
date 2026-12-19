@@ -23,7 +23,7 @@ function sessionOf(who: Who) {
 }
 
 const ALICE_SECRETS = {
-  secrets: [{ slug: 'jeton-alice', label: 'Jeton GitHub d’Alice', category: 'github', updated_at: '2026-12-01T00:00:00Z', shared: false }],
+  secrets: [{ slug: 'jeton-alice', label: 'Jeton GitHub d’Alice', category: 'github', updated_at: '2026-12-01T00:00:00Z' }],
   categories: { github: 'GitHub' },
   category_inputs: {},
 }

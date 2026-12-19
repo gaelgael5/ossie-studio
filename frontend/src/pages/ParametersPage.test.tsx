@@ -6,10 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ParametersPage } from './ParametersPage'
 
 vi.mock('../hooks', () => ({
-  useSession: () => ({ data: { authenticated: true, capabilities: mockCaps.current } }),
+  useSession: () => ({ data: { authenticated: true, capabilities: mockCaps.current, is_admin: mockAdmin.current } }),
 }))
 
 const mockCaps: { current: string[] } = { current: ['settings:read', 'settings:write'] }
+// L'adresse publique ne se modifie que par un administrateur (le serveur refuse les autres).
+const mockAdmin: { current: boolean } = { current: false }
 
 const DEFAULT = {
   key: 'document_max_bytes',
@@ -24,9 +26,9 @@ const DEFAULT = {
 
 const PUBLIC_URL = {
   public_url: '',
-  public_url_configured: '',
+  public_url_configured: 'http://192.0.2.20:8083',
   public_url_effective: 'http://192.0.2.20:8083',
-  public_url_source: 'relevee',
+  public_url_source: 'config',
 }
 const publicUrl: { answer: unknown } = { answer: null }
 const appTitle: { title: string } = { title: '' }
@@ -74,6 +76,7 @@ afterEach(() => {
   importHosts.hosts = []
   importHosts.refusal = null
   mockCaps.current = ['settings:read', 'settings:write']
+  mockAdmin.current = false
 })
 
 describe('ParametersPage (ticket ae8fc4b6)', () => {
@@ -164,9 +167,11 @@ describe('ParametersPage — copie des journaux en base (08/12/2026)', () => {
 
 describe('ParametersPage — adresse publique (déplacée depuis Inscriptions le 03/12/2026)', () => {
   it('montre l’adresse utilisée, enregistre la saisie sur sa propre route, puis permet d’y revenir', async () => {
+    mockAdmin.current = true
     const calls = setup([{ settings: [DEFAULT] }])
     const input = await screen.findByLabelText('Adresse publique de l’application')
-    expect(await screen.findByText(/relevée chez l’administrateur : http:\/\/192\.0\.2\.20:8083/)).toBeInTheDocument()
+    expect(await screen.findByText(/http:\/\/192\.0\.2\.20:8083 \(configuration du serveur\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/Modifiable par un administrateur seulement/)).not.toBeInTheDocument()
     const save = screen.getByRole('button', { name: 'Enregistrer l’adresse publique' })
     expect(save).toBeDisabled()
     publicUrl.answer = { ...PUBLIC_URL, public_url: 'https://studio.exemple.fr', public_url_effective: 'https://studio.exemple.fr', public_url_source: 'page' }
@@ -186,6 +191,14 @@ describe('ParametersPage — adresse publique (déplacée depuis Inscriptions le
     setup([{ settings: [DEFAULT] }])
     expect(await screen.findByLabelText('Adresse publique de l’application')).toHaveAttribute('readonly')
     expect(screen.queryByRole('button', { name: 'Enregistrer l’adresse publique' })).not.toBeInTheDocument()
+  })
+
+  it('avec settings:write sans être administrateur : l’adresse se lit, la page dit pourquoi, le reste se modifie', async () => {
+    setup([{ settings: [DEFAULT] }])
+    expect(await screen.findByLabelText('Adresse publique de l’application')).toHaveAttribute('readonly')
+    expect(screen.queryByRole('button', { name: 'Enregistrer l’adresse publique' })).not.toBeInTheDocument()
+    expect(screen.getByText(/Modifiable par un administrateur seulement/)).toBeInTheDocument()
+    expect(await screen.findByLabelText('Taille maximale d’un document écrit par un agent')).not.toHaveAttribute('readonly')
   })
 
   it('change le nom de l’application, puis revient au nom par défaut', async () => {

@@ -27,6 +27,9 @@ function stub(branches: unknown[], viewed: string | null, spaceCaps: string[] = 
     let body: unknown = {}
     if (path === '/api/spaces/s1/me') body = { capabilities: spaceCaps }
     else if (path === '/api/spaces/s1/rights') body = { rights: [] }
+    // Connexions de l'espace (ticket bafcd5de), montrées avec ses administrateurs.
+    else if (path === '/api/spaces/s1/connections') body = { can_manage: true, forges: [], databases: [] }
+    else if (path === '/api/spaces/s1/connections/kinds') body = { forges: [], engines: [] }
     else if (path === '/api/session') body = { bootstrap_required: false, authenticated: true, user: { email: 'a@b.fr', role: 'admin' }, capabilities: ['spaces:read'] }
     else if (path === '/api/spaces') body = { spaces: [SPACE] }
     else if (path === '/api/spaces/s1/branches') body = { branches, viewed_branch_id: viewed }

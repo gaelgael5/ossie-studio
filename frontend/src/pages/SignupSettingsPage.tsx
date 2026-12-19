@@ -76,6 +76,7 @@ export function SignupSettingsPage() {
         <p className="carto-model-warn" role="note">
           {t(`signupSuspended_${data.offered.suspended}`)}{' '}
           {data.offered.suspended === 'mail' ? <Link to="/reglages?section=serveur-mail">{t('navMailServer')}</Link> : null}
+          {data.offered.suspended === 'url' ? <Link to="/reglages?section=parametres">{t('signupPublicUrlWhere')}</Link> : null}
         </p>
       ) : null}
       {form && data ? (

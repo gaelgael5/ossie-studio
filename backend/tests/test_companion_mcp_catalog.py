@@ -7,6 +7,7 @@ branchement sur une session est dans `test_companion_mcp_session.py`.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
@@ -717,42 +718,53 @@ async def test_jeton_refuse_puis_remplace_sans_multiplier_les_secrets(
     )
 
 
-async def _shared_secret(admin: AsyncClient, slug: str, category: str, value: str) -> None:
+async def _app_secret(admin: AsyncClient, slug: str, category: str, value: str) -> None:
     created = await admin.post(
         "/api/secrets",
-        json={"slug": slug, "label": f"Partagé {slug}", "category": category, "value": value},
+        json={"slug": slug, "label": f"Appli {slug}", "category": category, "value": value},
     )
     assert created.status_code == 201, created.text
-    shared = await admin.put(f"/api/secrets/{slug}/shared", json={"shared": True})
-    assert shared.status_code == 200, shared.text
 
 
-async def test_un_secret_partage_par_l_administrateur_sert_d_acces(
-    admin: AsyncClient, join: Join, mcp: FakeMcp
+async def test_un_secret_de_l_application_ne_sert_d_acces_qu_a_l_administrateur(
+    admin: AsyncClient, app: FastAPI, join: Join, mcp: FakeMcp
 ) -> None:
+    """Plus de partage (ticket b8e6820c) : un jeton MCP de l'application n'est proposé
+    qu'à l'administrateur de l'instance. Une personne qui l'avait choisi quand il était
+    partagé (avant la migration 0145) voit son accès « absent »."""
     sid = (await _add(admin))["id"]
-    await _shared_secret(admin, "mcp-commun", "mcp_token", GOOD_TOKEN)
-    await _shared_secret(admin, "api-commun", "api_token", "jeton-d-import")
+    await _app_secret(admin, "mcp-commun", "mcp_token", GOOD_TOKEN)
+    await _app_secret(admin, "api-commun", "api_token", "jeton-d-import")
     ana = await join("ana@example.org")
-    assert (await _mine(ana))["secrets"] == [
-        {"slug": "mcp-commun", "label": "Partagé mcp-commun", "mine": False}
+    assert (await _mine(ana))["secrets"] == []
+    for slug in ("mcp-commun", "api-commun", "inconnu"):
+        refused = await ana.put(f"{MINE}/servers/{sid}/access", json={"secret_slug": slug})
+        assert (refused.status_code, _error(refused)) == (400, "companion_mcp_secret_unavailable")
+
+    assert (await _mine(admin))["secrets"] == [
+        {"slug": "mcp-commun", "label": "Appli mcp-commun", "mine": False}
     ]
-    chosen = await ana.put(f"{MINE}/servers/{sid}/access", json={"secret_slug": "mcp-commun"})
+    chosen = await admin.put(f"{MINE}/servers/{sid}/access", json={"secret_slug": "mcp-commun"})
     assert chosen.status_code == 200, chosen.text
     access = _entry(chosen.json(), sid)["access"]
     assert (access["state"], access["secret"]) == (
         "ok",
-        {"slug": "mcp-commun", "label": "Partagé mcp-commun", "mine": False},
+        {"slug": "mcp-commun", "label": "Appli mcp-commun", "mine": False},
     )
     assert GOOD_TOKEN not in chosen.text
-    # Un secret d'une autre catégorie ne part jamais vers un MCP, même partagé ; un slug
-    # inconnu répond pareil.
+    # Un secret d'une autre catégorie ne part jamais vers un MCP ; un slug inconnu répond
+    # pareil.
     for slug in ("api-commun", "inconnu"):
-        refused = await ana.put(f"{MINE}/servers/{sid}/access", json={"secret_slug": slug})
+        refused = await admin.put(f"{MINE}/servers/{sid}/access", json={"secret_slug": slug})
         assert (refused.status_code, _error(refused)) == (400, "companion_mcp_secret_unavailable")
     assert "jeton-d-import" not in " ".join(str(seen) for seen in mcp.seen)
-    # Partage retiré : l'accès est « absent » dès la lecture suivante.
-    await admin.put("/api/secrets/mcp-commun/shared", json={"shared": False})
+
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO companion_mcp_activations (user_id, server_id, enabled, secret_slug) "
+            "SELECT id, $1, false, 'mcp-commun' FROM users WHERE email = 'ana@example.org'",
+            uuid.UUID(sid),
+        )
     assert _entry(await _mine(ana), sid)["access"]["state"] == "missing"
     assert _entry(await _mine(ana), sid)["access"]["secret"] is None
 

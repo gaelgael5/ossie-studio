@@ -162,6 +162,7 @@ from ossie_studio.cartographie.model import (
     properties_schema,
     property_renames,
     split_ref,
+    type_keyword_problems,
     type_path,
 )
 from ossie_studio.cartographie.object_links import (
@@ -1057,7 +1058,8 @@ def save_type(
             },
         )
     changed = replace(space, types={**space.types, ctype.slug: ctype})
-    type_problems = check_type(ctype, cat)
+    # Écriture du type : sa forme, et ses mots-clés (faille H5), que seule elle refuse.
+    type_problems = check_type(ctype, cat) + type_keyword_problems(ctype)
     if any(p.code == "type_trigram_frozen" for p in trigram_problems):
         # Trigramme figé (ticket 590b2342) : la forme de la valeur reçue ne compte plus, le
         # seul refus utile est « il ne change plus ».

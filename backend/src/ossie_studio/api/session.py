@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.common import user_payload
 from ossie_studio.auth.forms import parse_credentials
+from ossie_studio.auth.login_guard import LoginBusyError, LoginGuard
 from ossie_studio.auth.service import (
     BootstrapConflictError,
     db_count_users,
@@ -124,11 +125,41 @@ async def setup(request: Request, conn: ConnDep, body: Credentials) -> dict[str,
     return {"user": user_payload(user)}
 
 
+def _refuse_if_throttled(guard: LoginGuard, email: str) -> None:
+    seconds = guard.retry_after(email)
+    if seconds is not None:
+        log.warning("login_throttled", email=guard.key(email)[:320], retry_after=seconds)
+        raise ApiError("login_throttled", status_code=429, seconds=seconds)
+
+
 @router.post("/login")
-async def login(request: Request, conn: ConnDep, body: Credentials) -> dict[str, object]:
-    user = await resolve_login(conn, body.email.strip(), body.password)
+async def login(request: Request, body: Credentials) -> dict[str, object]:
+    """Connexion par mot de passe, derrière la garde du ticket c47365dc : pas de
+    connexion à la base tenue pendant le calcul argon2 (d'où l'absence de `ConnDep`),
+    calculs simultanés bornés, essais limités par adresse, chaque échec journalisé (sans
+    le mot de passe)."""
+    guard: LoginGuard = request.app.state.login_guard
+    email = body.email.strip()
+    _refuse_if_throttled(guard, email)
+    try:
+        async with guard.verifying():
+            # Revu une fois la place obtenue : les essais qui attendaient pendant les
+            # échecs précédents ne passent pas.
+            _refuse_if_throttled(guard, email)
+            user = await resolve_login(request.app.state.pool, email, body.password)
+    except LoginBusyError:
+        log.warning("login_busy")
+        raise ApiError("login_busy", status_code=429) from None
     if user is None:
+        failures = guard.record_failure(email)
+        log.warning(
+            "login_failed",
+            email=guard.key(email)[:320],
+            client=request.client.host if request.client else "",
+            failures=failures,
+        )
         raise ApiError("invalid_credentials", status_code=401)
+    guard.record_success(email)
     open_session(request, user.id)
     log.info("login_succeeded", user_id=str(user.id))
     return {"user": user_payload(user)}

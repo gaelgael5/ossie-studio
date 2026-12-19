@@ -18,6 +18,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from ossie_studio.secretstore.destinations import host_destination
+
 # Moteurs enregistrés. La valeur sert aussi de catégorie de secret. Salesforce
 # (ticket 8f6ce237) n'est pas une base SQL : il partage la page, le contrat et les
 # secrets, mais sa structure se lit par l'extracteur d'org, pas par `read_catalog`.
@@ -66,6 +68,17 @@ def checked_port(params: dict[str, str], default: int) -> int:
     if not _PORT.fullmatch(raw) or not 0 < int(raw) < 65536:
         raise DbEngineError("validation_failed")
     return int(raw)
+
+
+def host_port_destination(params: dict[str, str], default_port: int) -> str | None:
+    """`hôte:port` où part le secret d'un moteur qui se connecte à un hôte et un port
+    (`secretstore/destinations.py`) ; None si la saisie ne se lit pas (l'erreur de
+    saisie est dite par le moteur)."""
+    try:
+        port = checked_port(params, default_port)
+    except DbEngineError:
+        return None
+    return host_destination(params.get("host") or "", port)
 
 
 @dataclass(frozen=True)
@@ -186,4 +199,10 @@ class DatabaseEngine(Protocol):
 
     def form_spec(self) -> DbEngineFormSpec:
         """Décrit le formulaire d'ajout de ce moteur."""
+        ...
+
+    def secret_destination(self, params: dict[str, str]) -> str | None:
+        """Où ces paramètres envoient le secret (`secretstore/destinations.py`) :
+        `hôte:port` d'une base, origine http(s) d'un service. None si on ne peut pas le
+        dire."""
         ...

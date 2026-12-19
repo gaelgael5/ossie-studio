@@ -19,6 +19,7 @@ from ossie_studio.mcp_surface.catalog import CATALOG, PERSON_ONLY, READ_PRIMITIV
 from ossie_studio.mcp_surface.primitives import IMPLEMENTATIONS
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, create_plain_user, login
 from tests.mcp_helpers import call_tool, tool_names
+from tests.space_connection_helpers import insert_space
 
 # Primitives qui ne supposent que la lecture des espaces.
 # Les lectures qui supposent `spaces:read` (le profil « Lecture » ne donne que des lectures).
@@ -94,12 +95,8 @@ async def _space(app: FastAPI, name: str) -> uuid.UUID:
                 "last_status) VALUES ('GH', 'gh', 'github', 'https://github.com', 'gh-mcp', "
                 "'moi', 'valid') RETURNING id"
             )
-        space_id = await conn.fetchval(
-            "INSERT INTO git_spaces (name, slug, connection_id, repo_url, last_probe_status) "
-            "VALUES ($1, $1, $2, $3, 'valid') RETURNING id",
-            name,
-            connection_id,
-            f"https://github.com/o/{name}",
+        space_id = await insert_space(
+            conn, name=name, slug=name, like=connection_id, repo_url=f"https://github.com/o/{name}"
         )
         await conn.execute(
             "INSERT INTO space_branches (space_id, label, slug, kind, git_ref) "

@@ -21,6 +21,7 @@ from httpx import AsyncClient
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.catalog import BY_ID
 from tests.mcp_helpers import call_tool, mcp_client, tool_names
+from tests.space_connection_helpers import insert_space
 from tests.space_fixture import ApiSpace, draft_write, make_api_space
 
 AGENT = "agent-gouvernance"
@@ -551,11 +552,14 @@ async def test_ecriture_bornee_par_les_droits_sur_l_espace(app: FastAPI, space: 
             "VALUES ('base-ana', '{spaces:read,governance:read}') RETURNING id"
         )
         await conn.execute("UPDATE users SET profile_id = $2 WHERE id = $1", user_id, base)
-        other = await conn.fetchval(
-            "INSERT INTO git_spaces (name, slug, connection_id, repo_url, last_probe_status) "
-            "SELECT 'autre', 'autre', connection_id, 'file:///x', 'valid' FROM git_spaces "
-            "WHERE id = $1 RETURNING id",
-            uuid.UUID(space.space_id),
+        other = await insert_space(
+            conn,
+            name="autre",
+            slug="autre",
+            like=await conn.fetchval(
+                "SELECT connection_id FROM git_spaces WHERE id = $1", uuid.UUID(space.space_id)
+            ),
+            repo_url="file:///x",
         )
         team = await conn.fetchval(
             "INSERT INTO teams (name, slug, origin) VALUES ('t', 't', 'manual') RETURNING id"

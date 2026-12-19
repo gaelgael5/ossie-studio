@@ -26,6 +26,23 @@ from contextvars import ContextVar
 from pathlib import Path
 
 
+def is_git_dir_name(name: str) -> bool:
+    """Le segment `name` désigne-t-il le dossier `.git` d'un dépôt ?
+
+    Règle de sécurité (faille C1 du 17/12/2026) : un dossier `.git` sous la racine est un
+    dépôt imbriqué, et git exécute des commandes tirées de sa configuration
+    (`core.fsmonitor`…) dès qu'il l'examine, par exemple au `git status` d'une
+    publication. Aucun contenu venu d'une personne ne passe donc par un tel dossier.
+    La casse et les points ou espaces finaux sont ignorés : Windows et macOS lisent
+    `.GIT` ou `.git.` comme `.git`, et un dépôt poussé sur la forge est extrait chez eux."""
+    return name.rstrip(". ").lower() == ".git"
+
+
+def names_git_dir(path: str) -> bool:
+    """Le chemin relatif `path` (séparateur `/`) passe-t-il par un dossier `.git` ?"""
+    return any(is_git_dir_name(part) for part in path.split("/"))
+
+
 class LinkedPathError(OSError):
     """Le chemin passe par un lien symbolique, ou sort de la racine. C'est une `OSError` :
     un lecteur qui signale déjà un fichier illisible le signale de la même façon."""

@@ -21,7 +21,7 @@ import asyncpg
 import structlog
 
 from ossie_studio.api.branches import space_credentials
-from ossie_studio.connections.service import db_get_connection
+from ossie_studio.connections.space_connections import db_space_repo_connection
 from ossie_studio.credentials.service import resolve_personal_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.doc_index.queue import PUBLISH, WRITE_BATCH, request_pass
@@ -108,7 +108,7 @@ async def branch_access(
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
     space, username, token = await space_credentials(conn, crypto, space_id)
-    connection = await db_get_connection(conn, space.connection_id)
+    connection = await db_space_repo_connection(conn, space)
     if connection is None:
         raise ApiError("space_not_found", status_code=404)
     return BranchAccess(

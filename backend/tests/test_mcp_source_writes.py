@@ -310,9 +310,11 @@ async def test_memes_refus_que_l_ecran_sans_ecriture(app: FastAPI, space: ApiSpa
     cases = [
         ({"type": "fax"}, {"error": "invalid_request", "fields": ["type_unknown"]}),
         ({"slug": "Pas Un Slug"}, {"error": "invalid_request", "fields": ["slug_invalid"]}),
+        # Connexion inconnue : le même refus que l'écran, une connexion hors de l'espace
+        # (ticket d6c0e8f2).
         (
             {"connection": "inconnue"},
-            {"error": "invalid_request", "fields": ["connection_invalid"]},
+            {"error": "source_connection_not_in_space", "connection": "inconnue"},
         ),
         (
             {"parameters": {**GIT_SOURCE["parameters"], "branch": "nulle-part"}},

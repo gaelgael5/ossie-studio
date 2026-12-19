@@ -3,10 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
-import { useGlobalCan } from '../hooks'
+import type { UserItem } from '../apiClient'
+import { useGlobalCan, useSession } from '../hooks'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { AccountDeleteDialog } from '../components/AccountDeleteDialog'
 
 const PAGE = 50
 
@@ -15,6 +17,11 @@ export function UsersPage() {
   const queryClient = useQueryClient()
   // Profil, épingle et équipes d'un compte : toutes ces routes exigent `users:write`.
   const canWrite = useGlobalCan()('users:write')
+  // Supprimer un compte : l'administrateur de l'instance seul (décision de Gael, 19/12/2026,
+  // ticket 5f912462), jamais son propre compte. Le serveur le vérifie aussi.
+  const session = useSession().data
+  const canDelete = session?.is_admin === true
+  const [deleting, setDeleting] = useState<UserItem | null>(null)
   const [params] = useSearchParams()
   const [messages, setMessages] = useState<string[]>([])
   const [q, setQ] = useState('')
@@ -159,6 +166,7 @@ export function UsersPage() {
                     <th>{t('colLastLogin')}</th>
                     <th title={t('profileGlobalColumn')}>{t('colProfile')}</th>
                     <th>{t('colTeam')}</th>
+                    {canDelete ? <th>{t('colActions')}</th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -288,6 +296,23 @@ export function UsersPage() {
                           ) : null}
                         </div>
                       </td>
+                      {canDelete ? (
+                        <td>
+                          {u.email !== session?.user?.email ? (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-danger"
+                              aria-label={t('userDeleteAria', { name: u.display_name || u.email })}
+                              onClick={() => {
+                                setMessages([])
+                                setDeleting(u)
+                              }}
+                            >
+                              {t('userDelete')}
+                            </button>
+                          ) : null}
+                        </td>
+                      ) : null}
                     </tr>
                   ))}
                 </tbody>
@@ -317,6 +342,9 @@ export function UsersPage() {
           <div className="empty-note">{t('noUsers')}</div>
         )}
       </div>
+      {deleting ? (
+        <AccountDeleteDialog user={deleting} onClose={() => setDeleting(null)} onDeleted={invalidateUsers} />
+      ) : null}
     </main>
   )
 }

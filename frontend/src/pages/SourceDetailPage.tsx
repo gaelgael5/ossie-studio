@@ -16,7 +16,7 @@ import { SourceExclusions } from '../components/SourceExclusions'
 import { SourceContractsSearch } from '../components/SourceContractsSearch'
 import { SourceDiagramsSearch } from '../components/SourceDiagramsSearch'
 import { WatchBadge, WatchPanel } from '../components/BranchWatch'
-import { SOURCE_TYPES } from '../sourceTypes'
+import { SOURCE_TYPES, connectionOutOfSpace } from '../sourceTypes'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 
 
@@ -84,7 +84,10 @@ export function SourceDetailPage() {
   const source = sources.data?.sources.find((s) => s.slug === slug)
   // Types que le serveur sait collecter (sources/manifest.py : git, DB_TYPES).
   // Les bases en étaient absentes : leur bouton restait grisé (917102e5).
-  const collectable = !!source?.type && SOURCE_TYPES.includes(source.type)
+  // Ticket 7fb154f5 : une connexion hors de l'espace est dite dès l'ouverture, et
+  // « Collecter » reste grisé (le serveur la refuserait).
+  const outOfSpace = !!source && connectionOutOfSpace(source)
+  const collectable = !!source?.type && SOURCE_TYPES.includes(source.type) && !outOfSpace
   const tabList: Tab[] = ['overview', 'collectes', 'scan', 'manifeste', 'raw']
   const effectiveTab: Tab = tab ?? 'collectes'
 
@@ -201,7 +204,17 @@ export function SourceDetailPage() {
         ))}
       </div>
 
-      <ErrorList messages={[...messages, ...collect.messages]} />
+      {/* Sans doublon : une collecte déjà refusée pour la même raison (état gardé par le
+          serveur) redirait le motif affiché d'emblée. */}
+      <ErrorList
+        messages={[
+          ...new Set([
+            ...(outOfSpace ? [t('errors.source_connection_not_in_space', { connection: source?.connection?.slug })] : []),
+            ...messages,
+            ...collect.messages,
+          ]),
+        ]}
+      />
       {collect.progress && (collect.running || collect.state === 'failed' || collect.state === 'stopped') ? (
         <div className="page-section">
           <CollectChecklist

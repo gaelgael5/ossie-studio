@@ -40,19 +40,19 @@ from urban_json import FunctionRegistry
 
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE
+from ossie_studio.connections.api_connections import (
+    db_api_connection_by_slug,
+    db_connection_secret,
+)
+from ossie_studio.connections.api_connections import secret_category as api_secret_category
+from ossie_studio.connections.api_connections import settings_of as api_settings_of
 from ossie_studio.contrats.format import FORMAT_GRAPHQL, FORMAT_OPENAPI
 from ossie_studio.deps import ConnDep
 from ossie_studio.doc_index.queue import IMPORT, request_pass
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.errors import ApiError
 from ossie_studio.imports import api_send, files, internal_hosts
-from ossie_studio.imports.api_auth import (
-    NO_AUTH_SETTINGS,
-    AuthSettings,
-    auth_document,
-    parse_auth,
-)
-from ossie_studio.imports.api_pages import Collected, fetch_pages, origin_of
+from ossie_studio.imports.api_pages import Collected, bind, fetch_pages
 from ossie_studio.imports.columns import (
     compare,
     effective_mapping,
@@ -66,11 +66,13 @@ from ossie_studio.imports.declaration import (
     API_FORMATS,
     CREATED,
     GRAPHQL,
+    LEGACY_FORMAT,
     REST,
     TABULAR,
     DedupIdentifier,
     Import,
     ImportDeclaration,
+    legacy_keys,
     original_name,
     shown_example_name,
 )
@@ -113,12 +115,7 @@ from ossie_studio.imports.pagination import (
     parse_pagination,
 )
 from ossie_studio.imports.provenance import read_created, write_created
-from ossie_studio.imports.rest import (
-    SECRET_AUTH,
-    RestError,
-    auth_for,
-    shown_target,
-)
+from ossie_studio.imports.rest import RestError, auth_for, shown_target
 from ossie_studio.imports.rest_request import (
     RestRequest,
     RestRequestError,
@@ -127,12 +124,8 @@ from ossie_studio.imports.rest_request import (
 )
 from ossie_studio.imports.target import ImportTarget
 from ossie_studio.json_guard import has_non_finite_number, non_finite_problem
-from ossie_studio.secretstore.access import (
-    db_usable_secret,
-    is_sharing_unsettled,
-    secret_actor,
-)
-from ossie_studio.secretstore.service import db_get_secret
+from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.slugs import is_valid_slug
 
 log = structlog.get_logger(__name__)
 
@@ -156,21 +149,19 @@ class CreateBody(BaseModel):
 
 class RestBody(BaseModel):
     """Un format d'API tel que l'écran le montre : la clé du contrat, l'opération, la
-    requête et la **référence** du secret (son slug ; la valeur ne quitte jamais le
-    serveur). « API REST » (ticket cca4fc61) : l'opération `GET /pays`, la requête JSON
-    (forme d'urban-http, `rest_request`). « GraphQL » (ticket 28032759) : le champ racine
-    de `Query`, la requête (adresse, requête GraphQL, variables : `graphql_request`)."""
+    connexion d'API de l'espace (son slug, ticket 06e4a2f2) et la requête, avec son chemin
+    sous l'adresse de base de la connexion. « API REST » (ticket cca4fc61) : l'opération
+    `GET /pays`, la requête JSON (forme d'urban-http, `rest_request`). « GraphQL » (ticket
+    28032759) : le champ racine de `Query`, la requête (chemin, requête GraphQL,
+    variables : `graphql_request`). Ni secret ni adresse : ceux de la connexion."""
 
     model_config = ConfigDict(extra="forbid")
     contract: str = Field(default="", max_length=200)
     operation: str = Field(default="", max_length=500)
+    connection: str = Field(default="", max_length=64)
     request: dict[str, Any] | None = None
-    secret: str = Field(default="", max_length=64)
     # Le réglage de pagination (ticket 1d19915c, `pagination`) ; absent : « Aucune ».
     pagination: dict[str, Any] | None = None
-    # Les réglages non secrets de l'authentification (ticket 9f2bbf44, `api_auth`) : nom
-    # et emplacement d'une clé d'API, adresse du jeton OAuth2… ; absents : aucun.
-    auth: dict[str, Any] | None = None
 
 
 class RenameBody(BaseModel):
@@ -238,8 +229,8 @@ class TrialBody(TemplateBody):
     # c7610715) ; absents : ceux enregistrés.
     example: str | None = Field(default=None, max_length=MAX_EXAMPLE_BYTES * 4 // 3 + 8)
     reading: ReadingBody | None = None
-    # Formats d'API (« API REST », « GraphQL ») : la requête et le secret affichés (non
-    # enregistrés) ; absents : ceux de la déclaration. L'essai refait l'appel, il ne lit
+    # Formats d'API (« API REST », « GraphQL ») : la connexion et la requête affichées (non
+    # enregistrées) ; absentes : celles de la déclaration. L'essai refait l'appel, il ne lit
     # pas le fichier d'exemple.
     rest: RestBody | None = None
     # Les identifiants de dédoublonnage affichés, non enregistrés (ticket 468a71e0) ;
@@ -411,15 +402,21 @@ def _summary(imp: Import, last: LastImport | None) -> dict[str, Any]:
 
 
 # --- Formats d'API : « API REST » (ticket cca4fc61) et « GraphQL » (ticket 28032759) ---------
-# L'appel part toujours du serveur (Tester, essai, import) : le secret, désigné par son
-# slug, n'est déchiffré qu'ici, au moment de l'appel, et n'est jamais renvoyé. Les deux
-# formats partagent ces aides ; seuls la requête, le contrat attendu et l'appel diffèrent.
+# L'appel part toujours du serveur (Tester, essai, import), sous l'adresse de base de la
+# **connexion d'API de l'espace** que cite l'import (epic 20eafba0, ticket 06e4a2f2 ;
+# décision de Gael du 17/12/2026) : l'adresse appelée est l'adresse de base suivie du
+# chemin de la requête, et le secret est celui de la connexion, déchiffré ici, au moment
+# de l'appel, jamais renvoyé.
 #
-# L'import est un usage fait **au nom de la personne** qui le règle ou le lance (ticket
-# 8b109524, `secretstore/access.py`) : elle peut y choisir son propre secret, un secret
-# partagé ou, administratrice des secrets, un secret sans propriétaire ; et le secret est
-# vérifié pour elle à chaque appel. Un secret qu'elle ne peut pas utiliser (celui d'un
-# autre, un partage retiré) répond comme un secret supprimé : `import_rest_secret_missing`.
+# **Étanchéité** : à chaque appel, la connexion est relue par son slug **dans l'espace de
+# l'import** (`api_connections.db_api_connection_by_slug`), avant son secret, quel que
+# soit le chemin par lequel la déclaration est arrivée (écran, agent, restauration,
+# commit fait hors de l'application). Une connexion d'un autre espace n'y est pas : refus
+# nommé (`import_api_connection_not_in_space`), aucun appel.
+#
+# **Choisir une connexion** pour un import, c'est s'en servir : comme pour les sources,
+# il faut `sources:declare` (ou `spaces:admin`) sur l'espace (`_may_choose_connection`).
+# La connexion enregistrée se teste et s'exécute avec les droits de l'import.
 
 # Le format de contrat que chaque format d'API lit, et le refus d'un autre.
 _CONTRACT_FORMAT: dict[str, tuple[str, str]] = {
@@ -434,6 +431,9 @@ _REQUEST_MISSING: dict[str, str] = {
     REST: "import_rest_request_missing",
     GRAPHQL: "import_graphql_request_missing",
 }
+# Les capacités qui permettent de choisir une connexion de l'espace pour un import : celles
+# qui permettent de la voir et de la tester (`api/space_connections.py`).
+_CHOOSE_CONNECTION = ("sources:declare", "spaces:admin")
 
 ApiRequest = RestRequest | GraphQLRequest
 
@@ -443,40 +443,43 @@ def _rest_fields(decl: ImportDeclaration) -> dict[str, Any]:
         return {}
     return {
         "operation": decl.operation,
+        "connection": decl.connection,
         "request": decl.request,
-        "secret": decl.secret,
-        "auth": decl.auth,
         "pagination": decl.pagination,
+        # L'ancien format (secret, réglages d'authentification, adresse complète) : ce
+        # qu'il porte encore, pour que l'écran dise de choisir une connexion.
+        "legacy": legacy_keys(decl),
     }
 
 
-async def _rest_state(conn: Any, user: Any, decl: ImportDeclaration) -> dict[str, Any]:
-    """Le secret désigné existe-t-il encore **pour `user`** (il peut l'utiliser), et l'appel
-    sait-il le porter ? Les catégories utilisables, pour la liste de l'écran. Jamais la
-    valeur."""
+async def _rest_state(conn: Any, space_id: uuid.UUID, decl: ImportDeclaration) -> dict[str, Any]:
+    """La connexion citée existe-t-elle dans l'espace de l'import ? Son libellé, son
+    adresse de base, son mode d'authentification et ses réglages non secrets (nom d'une clé
+    d'API, adresse du jeton OAuth2), pour l'écran et son curl ; jamais rien de son
+    secret. Rendus aussi à qui ne peut pas lister les connexions de l'espace : ils
+    décrivent l'appel qu'il lance."""
     if decl.format not in API_FORMATS:
         return {}
     found = (
-        await db_usable_secret(conn, await secret_actor(conn, user), decl.secret)
-        if decl.secret
+        await db_api_connection_by_slug(conn, space_id, decl.connection)
+        if decl.connection
         else None
     )
-    # Décision de Gael (ticket 1491e6ba) : un secret au partage jamais réglé ne sert plus
-    # l'import d'une personne qui ne peut pas le choisir ; l'écran le dit à part (« à faire
-    # régler par l'administrateur ») plutôt que « secret introuvable ». Le slug est celui
-    # de la déclaration, déjà lu par l'écran : rien n'est révélé.
-    unshared = bool(decl.secret) and found is None and await _sharing_unsettled(conn, decl.secret)
     return {
-        "secret_missing": bool(decl.secret) and found is None and not unshared,
-        "secret_unshared": unshared,
-        "secret_category": found.category if found is not None else None,
-        "secret_categories": dict(SECRET_AUTH),
+        "connection_missing": bool(decl.connection) and found is None,
+        "connection_label": found.label if found is not None else None,
+        "connection_base_url": found.base_url if found is not None else None,
+        "connection_auth_mode": found.auth_mode if found is not None else None,
+        "connection_auth": found.auth if found is not None else None,
     }
 
 
-async def _sharing_unsettled(conn: Any, slug: str) -> bool:
-    stored = await db_get_secret(conn, slug)
-    return stored is not None and is_sharing_unsettled(stored)
+def _legacy_refusal(decl: ImportDeclaration) -> ApiError:
+    """L'ancien format est refusé, jamais converti en silence : l'écran dit de choisir une
+    connexion d'API de l'espace et d'enregistrer la requête."""
+    return ApiError(
+        LEGACY_FORMAT, status_code=409, slug=decl.slug, keys=", ".join(legacy_keys(decl))
+    )
 
 
 def _api_request(fmt: str, data: dict[str, Any] | None) -> ApiRequest:
@@ -497,15 +500,6 @@ def _api_pagination(fmt: str, data: dict[str, Any] | None) -> Pagination:
         raise ApiError(exc.code, status_code=400, field=exc.field) from None
 
 
-def _api_auth(data: dict[str, Any] | None) -> AuthSettings:
-    """Les réglages non secrets de l'authentification (ticket 9f2bbf44) ; mal formés : refus
-    nommé (400, `import_api_auth_invalid`) avec le champ en cause, aucun appel ne part."""
-    try:
-        return parse_auth(data)
-    except RestRequestError as exc:
-        raise ApiError(exc.code, status_code=400, field=exc.field) from None
-
-
 def _api_document(request: ApiRequest) -> dict[str, Any]:
     """La requête telle que la déclaration l'écrit."""
     if isinstance(request, GraphQLRequest):
@@ -513,93 +507,65 @@ def _api_document(request: ApiRequest) -> dict[str, Any]:
     return document_of(request)
 
 
+def _connection_slug(value: str) -> str:
+    """Le slug de connexion saisi ; mal formé : refus nommé (400)."""
+    slug = value.strip()
+    if slug and not is_valid_slug(slug):
+        raise ApiError("import_api_connection_invalid", status_code=400, connection=slug)
+    return slug
+
+
 @dataclass(frozen=True)
 class _RestCall:
     request: ApiRequest
-    secret: str
+    # Le slug de la connexion d'API de l'espace, relue à l'appel.
+    connection: str
     contract: str = ""
-    # Le secret est celui que la déclaration enregistrée cite déjà, vers la même destination
-    # (et non un secret affiché, pas encore enregistré) : seul ce cas reçoit le refus nommé
-    # d'un partage jamais réglé (ticket 1491e6ba) ; tout autre répond comme un secret inconnu.
-    secret_saved: bool = True
-    # L'import, pour le journal d'un refus (les imports vivent dans les fichiers des branches :
-    # c'est ainsi que les administrateurs apprennent lesquels citent un secret à régler).
+    # L'import, pour le journal d'un refus.
     import_slug: str = ""
     # GraphQL : le schéma du contrat, qui valide la requête avant l'appel (sans contrat :
     # la syntaxe seule, vérifiée à la lecture de la requête).
     schema: GraphQLSchema | None = None
     # La pagination (ticket 1d19915c) ; « Aucune » : un appel, une réponse.
     pagination: Pagination = NO_PAGINATION
-    # Les réglages non secrets de l'authentification (ticket 9f2bbf44).
-    auth: AuthSettings = NO_AUTH_SETTINGS
-
-    @property
-    def target(self) -> str:
-        """L'appel tel que le journal le nomme (méthode et adresse sans paramètres)."""
-        if isinstance(self.request, GraphQLRequest):
-            return graphql_target(self.request)
-        return shown_target(self.request)
-
-
-def _same_destination(decl: ImportDeclaration, request: ApiRequest, auth: AuthSettings) -> bool:
-    """Le secret part-il là où la déclaration enregistrée l'envoie ? Même origine (schéma,
-    hôte, port) que la requête enregistrée, et mêmes réglages d'authentification (adresse du
-    jeton, nom et emplacement de la clé…). Un autre chemin de la même origine reste permis :
-    « même origine » ou « requête entièrement identique », la question est posée à Gael
-    (ticket 1491e6ba). Sans requête enregistrée lisible : aucune destination enregistrée."""
-    if decl.request is None:
-        return False
-    try:
-        saved = _api_request(decl.format, decl.request)
-        saved_auth = _api_auth(decl.auth)
-    except ApiError:
-        return False
-    return origin_of(request.url) == origin_of(saved.url) and auth == saved_auth
 
 
 def _rest_settings(decl: ImportDeclaration, shown: RestBody | None) -> _RestCall:
-    """La requête, le secret (et ses réglages non secrets) et le contrat à utiliser : ceux
-    affichés, sinon ceux enregistrés."""
+    """La requête, la connexion et le contrat à utiliser : ceux affichés, sinon ceux
+    enregistrés. Une déclaration de l'ancien format ne s'appelle pas telle quelle (refus
+    nommé) ; la requête affichée, au nouveau format, peut être testée avant d'être
+    enregistrée."""
     if shown is not None:
-        request = _api_request(decl.format, shown.request)
-        auth = _api_auth(shown.auth)
         return _RestCall(
-            request,
-            shown.secret.strip(),
+            _api_request(decl.format, shown.request),
+            _connection_slug(shown.connection),
             shown.contract.strip(),
-            # Règle de sécurité (ticket 1491e6ba) : choisir où part un secret, c'est le
-            # choisir. Un secret que la personne ne peut pas choisir, envoyé vers une autre
-            # destination que celle enregistrée, répond comme un secret inconnu
-            # (`import_rest_secret_missing`) : ni son existence ni l'état de son partage
-            # ne sont révélés, et aucun appel ne part.
-            secret_saved=shown.secret.strip() == decl.secret
-            and _same_destination(decl, request, auth),
             pagination=_api_pagination(decl.format, shown.pagination),
-            auth=auth,
             import_slug=decl.slug,
         )
+    if legacy_keys(decl):
+        raise _legacy_refusal(decl)
     return _RestCall(
         _api_request(decl.format, decl.request),
-        decl.secret,
+        decl.connection,
         decl.contract,
         pagination=_api_pagination(decl.format, decl.pagination),
-        auth=_api_auth(decl.auth),
         import_slug=decl.slug,
     )
 
 
 def _changed_call(decl: ImportDeclaration, settings: _RestCall) -> bool:
     """La requête envoyée diffère-t-elle de la requête enregistrée ? Ce qui part : requête
-    (adresse, méthode, en-têtes, corps, variables), secret, réglages d'authentification et
-    pagination, comparés une fois lus (l'écran renvoie toujours la requête affichée : la
-    renvoyer telle quelle n'est pas la modifier). Le contrat et l'opération n'en sont pas :
-    ils ne changent rien à ce qui part. Sans requête enregistrée lisible : différente."""
+    (chemin, méthode, en-têtes, corps, variables), connexion et pagination, comparés une
+    fois lus (l'écran renvoie toujours la requête affichée : la renvoyer telle quelle n'est
+    pas la modifier). Le contrat et l'opération n'en sont pas : ils ne changent rien à ce
+    qui part. Sans requête enregistrée lisible (ancien format compris) : différente."""
     try:
         saved = _rest_settings(decl, None)
     except ApiError:
         return True
-    sent = (settings.request, settings.secret, settings.auth, settings.pagination)
-    return sent != (saved.request, saved.secret, saved.auth, saved.pagination)
+    sent = (settings.request, settings.connection, settings.pagination)
+    return sent != (saved.request, saved.connection, saved.pagination)
 
 
 async def _require_write_for_changed_call(
@@ -619,6 +585,29 @@ async def _require_write_for_changed_call(
         if exc.status_code != 403:
             raise
         raise ApiError("import_api_call_write_required", status_code=403) from None
+
+
+async def _may_choose_connection(conn: Any, user: Any, space_id: uuid.UUID) -> bool:
+    capabilities = await load_capabilities(conn, user, space_id)
+    return any(cap in capabilities for cap in _CHOOSE_CONNECTION)
+
+
+async def _require_connection_choice(
+    conn: Any,
+    user: Any,
+    space_id: uuid.UUID,
+    decl: ImportDeclaration,
+    settings: _RestCall | None,
+) -> None:
+    """Une connexion autre que celle enregistrée (ou pour une déclaration de l'ancien
+    format) se choisit avec `sources:declare` ou `spaces:admin` sur l'espace : sinon 403
+    `import_api_connection_choice_forbidden`, avant tout appel."""
+    if settings is None or not settings.connection:
+        return
+    if settings.connection == decl.connection and not legacy_keys(decl):
+        return
+    if not await _may_choose_connection(conn, user, space_id):
+        raise ApiError("import_api_connection_choice_forbidden", status_code=403)
 
 
 def _deferred(dependency: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
@@ -673,68 +662,97 @@ def _api_read(
     return read
 
 
-async def _secret_refusal(conn: Any, user: Any, settings: _RestCall) -> ApiError:
-    """Le refus d'un secret que `user` ne peut pas utiliser. Décision de Gael (ticket
-    1491e6ba) : la tolérance d'un secret au partage jamais réglé est retirée ; l'import qui
-    le cite échoue avec un refus qui dit quoi faire (faire régler le partage par
-    l'administrateur), jamais en silence, et le journal nomme l'import pour les
-    administrateurs. Seulement pour la référence enregistrée : tout autre cas répond comme
-    un secret inconnu (ticket 1491e6ba, l'existence d'un secret n'est pas révélée)."""
-    if settings.secret_saved and await _sharing_unsettled(conn, settings.secret):
-        log.warning(
-            "import_secret_sharing_unsettled",
-            secret=settings.secret,
-            import_slug=settings.import_slug,
-            target=settings.target,
-            user_id=str(user.id),
-        )
-        return ApiError("import_rest_secret_unshared", status_code=409, secret=settings.secret)
-    return ApiError("import_rest_secret_missing", status_code=409, secret=settings.secret)
+@dataclass(frozen=True)
+class _Fetched:
+    """Ce qu'un appel a rendu, et l'appel tel que le journal le nomme (méthode et adresse
+    appelée, sans paramètres)."""
+
+    collected: Collected
+    target: str
 
 
 async def _rest_fetch(
-    conn: Any, crypto: Any, user: Any, settings: _RestCall, *, only_first: bool = False
-) -> Collected:
-    """Fait l'appel (dans un fil, urllib est bloquant) avec le secret désigné, au nom de
-    `user`, qui doit pouvoir l'utiliser (ticket 8b109524) : toutes les
-    pages du réglage de pagination (ticket 1d19915c), cumulées en une réponse ; la première
-    seulement pour « Tester » (`only_first`). Avec un chemin des éléments, la réponse est
-    son tableau : lue comme un fichier JSON (`_example_of`), un enregistrement par élément.
-    GraphQL : la requête est d'abord vérifiée par
-    rapport au contrat. Requête invalide, secret supprimé depuis ou que `user` ne peut pas
-    (ou plus) utiliser : refus nommé, aucun appel ne part. Une page en erreur, la limite de
-    pages atteinte : refus nommé, rien n'est rendu (donc rien n'est importé)."""
+    conn: Any,
+    crypto: Any,
+    space_id: uuid.UUID,
+    settings: _RestCall,
+    *,
+    only_first: bool = False,
+) -> _Fetched:
+    """Fait l'appel (dans un fil, urllib est bloquant) sous l'adresse de base de la
+    connexion citée, avec son secret : toutes les pages du réglage de pagination (ticket
+    1d19915c), cumulées en une réponse ; la première seulement pour « Tester »
+    (`only_first`). Avec un chemin des éléments, la réponse est son tableau : lue comme un
+    fichier JSON (`_example_of`), un enregistrement par élément. GraphQL : la requête est
+    d'abord vérifiée par rapport au contrat.
+
+    Refus nommés, aucun appel ne part : requête invalide, aucune connexion citée, connexion
+    absente de l'espace de l'import (`import_api_connection_not_in_space` : celle d'un
+    autre espace compris), secret de la connexion disparu, chemin qui sortirait de
+    l'adresse de base. Une page en erreur, la limite de pages atteinte : refus nommé, rien
+    n'est rendu (donc rien n'est importé)."""
     try:
         if isinstance(settings.request, GraphQLRequest) and settings.schema is not None:
-            check_request(settings.schema, settings.request, settings.contract)
+            # Hors de la boucle (ticket 3fa6c8bf) : la validation d'une requête envoyée par
+            # une personne ne gèle jamais le serveur.
+            await asyncio.to_thread(
+                check_request, settings.schema, settings.request, settings.contract
+            )
     except RestError as exc:
         raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None
+    if not settings.connection:
+        raise ApiError("import_api_connection_required", status_code=409, slug=settings.import_slug)
+    # La garde d'étanchéité, à chaque appel et avant le secret.
+    found = await db_api_connection_by_slug(conn, space_id, settings.connection)
+    if found is None:
+        log.warning(
+            "import_api_connection_not_in_space",
+            connection=settings.connection,
+            import_slug=settings.import_slug,
+            space_id=str(space_id),
+        )
+        raise ApiError(
+            "import_api_connection_not_in_space",
+            status_code=409,
+            connection=settings.connection,
+        )
     auth = None
-    if settings.secret:
-        found = await db_usable_secret(conn, await secret_actor(conn, user), settings.secret)
-        if found is None:
-            raise await _secret_refusal(conn, user, settings)
+    category = api_secret_category(found.auth_mode)
+    if category is not None:
+        value = await db_connection_secret(conn, crypto, found)
+        if value is None:
+            raise ApiError(
+                "import_api_connection_secret_missing", status_code=409, connection=found.slug
+            )
         try:
-            auth = auth_for(found.category, crypto.decrypt(found.value_encrypted), settings.auth)
+            auth = auth_for(category, value, api_settings_of(found))
         except RestError as exc:
             raise ApiError(
-                exc.code, status_code=exc.status, secret=settings.secret, **exc.detail
+                exc.code, status_code=exc.status, connection=found.slug, **exc.detail
             ) from None
     # Les adresses internes admises par l'administrateur (ticket 5172f09c) : lues ici, à
     # chaque appel, et posées pour lui seul dans le fil de l'appel.
     admitted = await internal_hosts.db_admitted(conn)
     try:
-        return await asyncio.to_thread(
+        request = settings.request
+        target = (
+            graphql_target(bind(request, found.base_url))
+            if isinstance(request, GraphQLRequest)
+            else shown_target(bind(request, found.base_url))
+        )
+        collected = await asyncio.to_thread(
             api_send.admitting,
             admitted,
             fetch_pages,
             settings.request,
             auth,
             settings.pagination,
+            base=found.base_url,
             only_first=only_first,
         )
     except RestError as exc:
         raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None
+    return _Fetched(collected, target)
 
 
 def _refuse_non_finite(text: str, field: str) -> None:
@@ -747,7 +765,7 @@ def _refuse_non_finite(text: str, field: str) -> None:
 
 
 def _shown_rest(text: str | None) -> RestBody | None:
-    """La requête et le secret affichés, envoyés en JSON dans un formulaire (import,
+    """La connexion et la requête affichées, envoyées en JSON dans un formulaire (import,
     compte rendu des erreurs)."""
     if text is None:
         return None
@@ -779,8 +797,8 @@ def _dedup_shown_differs(decl: ImportDeclaration, shown: list[DedupIdentifierBod
 
 
 def _rest_shown_differs(decl: ImportDeclaration, shown: RestBody | None) -> bool:
-    """Le journal signale un import fait avec une requête, un secret ou une pagination non
-    enregistrés."""
+    """Le journal signale un import fait avec une requête, une connexion ou une pagination
+    non enregistrées."""
     if shown is None:
         return False
     request = (
@@ -791,9 +809,9 @@ def _rest_shown_differs(decl: ImportDeclaration, shown: RestBody | None) -> bool
     pagination = pagination_document(_api_pagination(decl.format, shown.pagination))
     return (
         request != decl.request
-        or shown.secret.strip() != decl.secret
+        or shown.connection.strip() != decl.connection
         or pagination != decl.pagination
-        or auth_document(_api_auth(shown.auth)) != decl.auth
+        or bool(legacy_keys(decl))
     )
 
 
@@ -985,7 +1003,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
         imp: Import = await handle.read(read_one(owner, slug))
         last = await last_of(conn, branch_id, owner)
-        state = await _rest_state(conn, user, imp.declaration)
+        state = await _rest_state(conn, space_id, imp.declaration)
         return {**detail(owner, imp, last.get(slug)), **state}
 
     async def update(
@@ -1449,23 +1467,26 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         slug: str,
         body: RestBody,
     ) -> dict[str, object]:
-        """Enregistre le contrat, l'opération, la requête, la **référence** du secret, ses
-        réglages non secrets (ticket 9f2bbf44) et le réglage de pagination d'un format
-        d'API dans la déclaration. La requête, les réglages et la pagination sont vérifiés
-        avant d'écrire (forme, et syntaxe pour GraphQL) ; la valeur du secret n'est pas
-        lue. Un secret **choisi** (autre que celui déjà enregistré) doit pouvoir l'être par
-        `user` (ticket 8b109524) : sinon refus, le même que pour un slug inconnu. De même
-        pour un secret gardé dont la destination change (ticket 1491e6ba)."""
+        """Enregistre le contrat, l'opération, la connexion d'API de l'espace (son slug,
+        ticket 06e4a2f2), la requête (avec son chemin) et le réglage de pagination d'un
+        format d'API dans la déclaration. La requête et la pagination sont vérifiées avant
+        d'écrire (forme, chemin sous l'adresse de base, et syntaxe pour GraphQL) ; la
+        connexion doit être une connexion de l'espace. Une déclaration de l'ancien format
+        est ainsi réécrite au nouveau, par ce geste explicite seulement. Choisir une autre
+        connexion que celle enregistrée exige `sources:declare` ou `spaces:admin` sur
+        l'espace."""
         owner = owner_of(request)
-        secret = body.secret.strip()
-        selectable = not secret or (
-            await db_usable_secret(conn, await secret_actor(conn, user), secret) is not None
-        )
+        connection = _connection_slug(body.connection)
         called = _api_request(fmt, body.request) if body.request is not None else None
         shown = _api_document(called) if called is not None else None
         pagination = pagination_document(_api_pagination(fmt, body.pagination))
-        auth_settings = _api_auth(body.auth)
-        auth = auth_document(auth_settings)
+        if called is not None and not connection:
+            raise ApiError("import_api_connection_required", status_code=400, slug=slug)
+        if connection and await db_api_connection_by_slug(conn, space_id, connection) is None:
+            raise ApiError(
+                "import_api_connection_not_in_space", status_code=409, connection=connection
+            )
+        may_choose = await _may_choose_connection(conn, user, space_id)
         contract = body.contract.strip()
         expected, wrong = _CONTRACT_FORMAT[fmt]
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
@@ -1474,17 +1495,9 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             imp = read_one(owner, slug)(root)
             if imp.declaration.format != fmt:
                 raise ApiError(_FORMAT_REQUIRED[fmt], status_code=400, slug=slug)
-            if not selectable and secret != imp.declaration.secret:
-                raise ApiError("import_rest_secret_missing", status_code=409, secret=secret)
-            # Ticket 1491e6ba : garder le secret en place en changeant sa destination, c'est
-            # le choisir. Sans ce refus, il suffirait d'enregistrer l'autre adresse puis
-            # d'appeler « la requête enregistrée » pour contourner `_rest_settings`.
-            if (
-                not selectable
-                and called is not None
-                and not _same_destination(imp.declaration, called, auth_settings)
-            ):
-                raise ApiError("import_rest_secret_missing", status_code=409, secret=secret)
+            chosen = connection != imp.declaration.connection or legacy_keys(imp.declaration)
+            if connection and chosen and not may_choose:
+                raise ApiError("import_api_connection_choice_forbidden", status_code=403)
             if contract:
                 found = read_contract(root, contract)
                 if found is None:
@@ -1495,10 +1508,11 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
                 imp.declaration,
                 contract=contract,
                 operation=body.operation.strip(),
+                connection=connection,
                 request=shown,
-                secret=secret,
                 pagination=pagination,
-                auth=auth,
+                # L'ancien format (secret, réglages d'authentification) est remplacé.
+                legacy={},
             )
             return files.write_import(
                 root, folder(owner), decl, imp.template, imp.example, create=False
@@ -1506,7 +1520,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
 
         what = "appel REST" if fmt == REST else "appel GraphQL"
         imp, _rev = await handle.write(f"{what} de l'import {slug} {adapter.of(owner)}", write)
-        return {**detail(owner, imp), **await _rest_state(conn, user, imp.declaration)}
+        return {**detail(owner, imp), **await _rest_state(conn, space_id, imp.declaration)}
 
     async def test_call(
         fmt: str,
@@ -1521,8 +1535,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         body: RestBody | None,
         write_check: Callable[[], Awaitable[Any]],
     ) -> dict[str, object]:
-        """« Tester » d'un format d'API : le serveur fait l'appel décrit (la requête et le
-        secret affichés, sinon ceux enregistrés) avec urban-http, et rend le statut, la
+        """« Tester » d'un format d'API : le serveur fait l'appel décrit (la connexion et la
+        requête affichées, sinon celles enregistrées) avec urban-http, et rend le statut, la
         durée et la réponse JSON (secret masqué), qui remplit l'aperçu à la place du
         fichier d'exemple. Rien n'est écrit : « Enregistrer » garde la réponse comme
         exemple. Avec une pagination (ticket 1d19915c), la **première page** seulement :
@@ -1535,7 +1549,9 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         imp, settings = await handle.read(_api_read(read_one(owner, slug), body, fmt=fmt))
         assert settings is not None  # format d'API vérifié à la lecture
         await _require_write_for_changed_call(imp.declaration, settings, write_check)
-        collected = await _rest_fetch(conn, crypto, user, settings, only_first=True)
+        await _require_connection_choice(conn, user, space_id, imp.declaration, settings)
+        fetched = await _rest_fetch(conn, crypto, space_id, settings, only_first=True)
+        collected = fetched.collected
         answer = collected.response
         records = read_example(imp.declaration, answer.content.encode("utf-8")).records
         return {
@@ -1545,7 +1561,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             "content_type": answer.content_type,
             "content": answer.content,
             "count": len(records),
-            "target": settings.target,
+            "target": fetched.target,
             "pagination": settings.pagination.mode,
             "next": collected.next,
         }
@@ -1563,9 +1579,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         body: RestBody,
     ) -> dict[str, object]:
         """Format « API REST » (ticket cca4fc61) : enregistre le contrat (clé d'un contrat
-        d'import OpenAPI), l'opération, la requête JSON et la **référence** du secret dans
-        la déclaration. La requête est vérifiée avant d'écrire ; la valeur du secret n'est
-        pas lue."""
+        d'import OpenAPI), l'opération, la connexion d'API de l'espace et la requête JSON
+        dans la déclaration. La requête est vérifiée avant d'écrire."""
         return await save_call(
             REST, request, conn, crypto, user, workdir, space_id, branch_id, slug, body
         )
@@ -1586,7 +1601,16 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         """« Tester » (ticket cca4fc61) : voir `test_call`. Statut hors 2xx, réponse non
         JSON, délai dépassé, hôte injoignable : refus nommé (statut ou cause)."""
         return await test_call(
-            REST, request, conn, crypto, user, workdir, space_id, branch_id, slug, body,
+            REST,
+            request,
+            conn,
+            crypto,
+            user,
+            workdir,
+            space_id,
+            branch_id,
+            slug,
+            body,
             write_check,
         )
 
@@ -1604,8 +1628,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
     ) -> dict[str, object]:
         """Format « GraphQL » (ticket 28032759) : enregistre le contrat (clé d'un contrat
         d'import GraphQL), le champ racine de `Query` choisi, la requête (adresse, requête
-        GraphQL lisible d'une seule opération `query`, variables) et la **référence** du
-        secret. La vérification par rapport au contrat se fait avant chaque appel."""
+        GraphQL lisible d'une seule opération `query`, variables) et la connexion d'API de
+        l'espace. La vérification par rapport au contrat se fait avant chaque appel."""
         return await save_call(
             GRAPHQL, request, conn, crypto, user, workdir, space_id, branch_id, slug, body
         )
@@ -1629,7 +1653,16 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         Réponse avec `errors` (même avec un `data` partiel) : 502 `import_graphql_errors`
         qui les liste, rien n'est importé."""
         return await test_call(
-            GRAPHQL, request, conn, crypto, user, workdir, space_id, branch_id, slug, body,
+            GRAPHQL,
+            request,
+            conn,
+            crypto,
+            user,
+            workdir,
+            space_id,
+            branch_id,
+            slug,
+            body,
             write_check,
         )
 
@@ -1659,7 +1692,9 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             or not isinstance(settings.request, GraphQLRequest)
         ):
             return {"checked": False, "errors": []}
-        return {"checked": True, "errors": request_errors(settings.schema, settings.request)}
+        # Hors de la boucle (ticket 3fa6c8bf), comme avant chaque appel.
+        errors = await asyncio.to_thread(request_errors, settings.schema, settings.request)
+        return {"checked": True, "errors": errors}
 
     @router.post("/{slug}/essai")
     async def try_template(
@@ -1694,10 +1729,11 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         deletion = body.deletion or imp.declaration.deletion
         if body.rest is not None:
             await _require_write_for_changed_call(imp.declaration, settings, write_check)
+            await _require_connection_choice(conn, user, space_id, imp.declaration, settings)
         if settings is not None:
             # Formats d'API : l'essai refait l'appel décrit (tickets cca4fc61, 28032759),
             # toutes les pages cumulées (ticket 1d19915c).
-            answer = (await _rest_fetch(conn, crypto, user, settings)).response
+            answer = (await _rest_fetch(conn, crypto, space_id, settings)).collected.response
             example = _example_of(imp, None, answer.content.encode("utf-8"))
         else:
             example = _example_of(imp, body.reading, _pending(body.example))
@@ -1737,7 +1773,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         erreur — numéro de la ligne source, message, puis la ligne source complète.
         Le template donné (essai) ou celui enregistré ; le fichier déposé (import
         refusé) ou le fichier d'exemple — pour les formats d'API, la réponse d'un
-        nouvel appel (`rest` : la requête et le secret affichés). Toutes les erreurs ;
+        nouvel appel (`rest` : la connexion et la requête affichées). Toutes les erreurs ;
         rien n'est écrit. `dedup` : les identifiants de dédoublonnage affichés (JSON,
         ticket 468a71e0). `force` : les relations forcées (ticket 976a3dc3), comme l'essai,
         sinon le CSV les compterait en erreur."""
@@ -1760,8 +1796,9 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         target, imp, settings = await handle.read(read)
         if raw is None and shown_rest is not None:
             await _require_write_for_changed_call(imp.declaration, settings, write_check)
+            await _require_connection_choice(conn, user, space_id, imp.declaration, settings)
         if raw is None and settings is not None:
-            answer = (await _rest_fetch(conn, crypto, user, settings)).response
+            answer = (await _rest_fetch(conn, crypto, space_id, settings)).collected.response
             raw = answer.content.encode("utf-8")
         example = _example_of(imp, None, raw)
         source = imp.template if template is None else template
@@ -1825,10 +1862,11 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
           sont remplacées, les modèles qui les dessinent ne sont pas touchés. Sans
           `force`, rien n'est forcé ;
         - **« API REST »** (ticket cca4fc61) : sans fichier, le serveur refait l'appel
-          décrit (`rest` : la requête et le secret affichés, JSON ; sinon ceux
-          enregistrés) et la réponse passe par le template comme un fichier. Appel en
-          échec (statut, délai, hôte injoignable, réponse non JSON) ou secret supprimé :
-          refus nommé, rien n'est importé ;
+          décrit (`rest` : la connexion et la requête affichées, JSON ; sinon celles
+          enregistrées) sous l'adresse de base de la connexion d'API de l'espace (ticket
+          06e4a2f2) et la réponse passe par le template comme un fichier. Appel en échec
+          (statut, délai, hôte injoignable, réponse non JSON), connexion absente de
+          l'espace, ancien format : refus nommé, rien n'est importé ;
         - **« GraphQL »** (ticket 28032759) : de même ; la requête est d'abord vérifiée
           par rapport au contrat, et une réponse avec `errors` n'importe rien ;
         - **pagination** (ticket 1d19915c) : toutes les pages sont lues puis cumulées en une
@@ -1882,8 +1920,10 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         strategy: str = deletion or imp.declaration.deletion
         pages: int | None = None
         if raw is None and settings is not None:
-            collected = await _rest_fetch(conn, crypto, user, settings)
-            raw, file_name = collected.response.content.encode("utf-8"), settings.target
+            await _require_connection_choice(conn, user, space_id, imp.declaration, settings)
+            fetched = await _rest_fetch(conn, crypto, space_id, settings)
+            collected = fetched.collected
+            raw, file_name = collected.response.content.encode("utf-8"), fetched.target
             if settings.pagination.paged:
                 pages = collected.pages
         elif raw is None:

@@ -157,10 +157,9 @@ async def test_creer_une_connexion_range_la_cle_sans_jamais_la_rendre(
     assert listing.json()["connections"] == [created]
     assert CLE not in listing.text
 
-    # La clé : un secret sans propriétaire, non partagé, chiffré, de sa catégorie.
+    # La clé : un secret de l'application (sans propriétaire), chiffré, de sa catégorie.
     secret = await _secret_row(app, created["id"])
     assert secret["owner_id"] is None
-    assert secret["shared"] is False
     assert secret["category"] == KEY_CATEGORY
     assert secret["label"] == "Clé commune — Claude direct"
     assert CLE.encode() not in bytes(secret["value_encrypted"])

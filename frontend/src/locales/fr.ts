@@ -447,30 +447,18 @@ export const fr = {
     delete: 'Supprimer',
     save: 'Enregistrer',
     noSecrets: 'Aucun secret enregistré.',
-    // Propriétaire et partage des secrets (ticket 8b109524)
-    colShared: 'Partage',
-    secretSharedWithAll: 'Partagé avec tous',
-    secretSharingUnsettled: 'Partage à régler',
-    secretSharingUnsettledHint:
-      'Partage jamais réglé : les imports par API qui citent ce secret sont refusés aux personnes qui n’administrent pas les secrets. Partagez-le, ou partagez puis retirez le partage pour le garder pour vous.',
-    secretCitedBy: 'Imports publiés qui le citent :',
-    secretCitedByReferentiel: '{{space}} / {{branch}} — référentiel « {{owner}} », import « {{label}} »',
-    secretCitedByCarto: '{{space}} / {{branch}} — type « {{owner}} » de la cartographie, import « {{label}} »',
-    secretCitedElsewhere_one: '{{count}} import dans un espace que vous ne voyez pas',
-    secretCitedElsewhere_other: '{{count}} imports dans des espaces que vous ne voyez pas',
-    secretSharedHint:
-      'Partagé : toute personne connectée peut choisir ce secret, sans jamais voir sa valeur. Vous seul le modifiez.',
     navMySecrets: 'Mes secrets',
     mySecretsTitle: 'Mes secrets',
     mySecretsIntro:
-      'Vos secrets ne sont qu’à vous : vous seul les voyez et les choisissez, par exemple dans un import par API. Leur valeur n’est jamais affichée : elle est chiffrée en base et utilisée côté serveur.',
+      'Vos secrets ne sont qu’à vous : vous seul les voyez et les choisissez, par exemple pour votre accès à un serveur MCP ou pour une de vos connexions. Leur valeur n’est jamais affichée : elle est chiffrée en base et utilisée côté serveur.',
     noMySecrets: 'Vous n’avez encore aucun secret.',
-    secretChoiceMine: '{{name}} — à moi',
-    secretChoiceShared: '{{name}} — partagé',
 
     connectorsTitle: 'Connecteurs OIDC',
     connectorsIntro:
       "Chaque connecteur devient un bouton sur l'écran de connexion. Le client_secret est chiffré et jamais réaffiché.",
+    connectorsAdminOnlyHint:
+      "Déclarer un connecteur, ses domaines d'email, sa phrase de connexion et ses revendications des rôles et de l'équipe est réservé à un administrateur : ces réglages décident qui peut se connecter et où part le secret du client. Vous gérez les correspondances de rôle, dans vos propres droits, et pouvez retirer un connecteur.",
+    connectorAdminOnlyField: 'Réservé à un administrateur.',
     colIssuer: 'Issuer',
     colAccounts: 'Comptes rattachés',
     addConnector: 'Ajouter un connecteur',
@@ -631,8 +619,7 @@ export const fr = {
     scope_azure_devops_write: 'Code en lecture et écriture',
     connectedAs: 'Connecté en tant que {{identity}} · secret {{slug}} (catégorie {{category}})',
     connectionUsageHint:
-      'La connexion sert à lire des sources et à rattacher des espaces Git. L’écriture est éprouvée au rattachement d’un espace, pas ici.',
-    usedByCount: 'Utilisée par : {{sources}} source(s) · {{spaces}} espace(s) Git',
+      'La connexion sert à créer des espaces Git : elle est alors copiée dans l’espace, qui la garde même si vous la supprimez ici. Une source cite une connexion de son espace, jamais une connexion personnelle. L’écriture est éprouvée à la création d’un espace, pas ici.',
     dbUsedBySources: 'Utilisée par : {{sources}} source(s)',
     panelError: 'Cette connexion est en erreur : la liste des dépôts n’est pas disponible.',
     repositoriesReadable: 'Dépôts lisibles : {{count}}',
@@ -702,15 +689,7 @@ export const fr = {
     keyfilePasswordLabel: 'Ou mot de passe / jeton d\'accès programmatique',
     keyfilePasswordHelp: 'Sans fichier de clé, la connexion se fait avec ce mot de passe ou ce jeton (PAT). La paire de clés reste la méthode recommandée : Snowflake retire peu à peu le mot de passe seul.',
     connectionOwner_me: 'à moi',
-    connectionOwner_me_shared: 'à moi · partagée',
     connectionOwner_application: 'application',
-    connectionOwner_application_shared: 'application · partagée',
-    connectionOwnerOther: 'partagée avec moi',
-    connectionShare: 'Partager',
-    connectionUnshare: 'Ne plus partager',
-    connectionShareHint: 'Les personnes qui lisent les connexions pourront la voir et la choisir pour un espace ou une source, sans la modifier.',
-    connectionUnshareHint: 'Elle redevient visible de vous seul. Les espaces et sources qui s’en servent déjà continuent de fonctionner.',
-    connectionNotMine: 'Partagée par une autre personne',
     noConnections: 'Aucune connexion déclarée.',
     deleteConnectionConfirm: 'Supprimer cette connexion ? Son jeton (secret) est aussi supprimé.',
 
@@ -724,6 +703,12 @@ export const fr = {
     addSpace: 'Créer un espace',
     spaceNameLabel: "Nom de l'espace",
     connectionSelectLabel: 'Connexion',
+    spaceAccessLabel: 'Accès au dépôt',
+    spaceAccessCopy: 'Une de mes connexions',
+    spaceAccessToken: 'Saisir un jeton',
+    spaceAccessHint:
+      'La connexion du dépôt appartient à l’espace, pas à vous : Ossie copie votre connexion (elle reste à vous, inchangée) ou range le jeton saisi dans l’espace. Les administrateurs de l’espace la gèrent ensuite.',
+    spaceAccessForge: 'Forge',
     repoUrlLabel: 'URL du dépôt',
     repoPickLabel: 'Dépôt',
     repoLoading: 'Chargement des dépôts de la connexion…',
@@ -1058,6 +1043,12 @@ export const fr = {
     validation_import_encoding_unknown: 'import {{import}} : encodage inconnu ({{detail}})',
     validation_import_deletion_unknown: 'import {{import}} : stratégie de suppression inconnue ({{detail}})',
     validation_import_template_missing: 'import {{import}} : template JSLT absent (fichier .jslt)',
+    validation_import_api_legacy_format:
+      'import {{import}} : ancien format ({{detail}} dans la déclaration), à enregistrer avec une connexion d’API de l’espace',
+    validation_import_api_connection_required: 'import {{import}} : aucune connexion d’API',
+    validation_import_api_connection_invalid: 'import {{import}} : connexion d’API mal nommée ({{detail}})',
+    validation_import_api_path_outside: 'import {{import}} : le chemin sort de l’adresse de base de la connexion',
+    validation_import_api_path_invalid: 'import {{import}} : chemin de la requête refusé',
     validation_template_syntax: 'import {{import}} : template JSLT mal écrit, ligne {{line}} ({{detail}})',
     validation_template_unknown_function: 'import {{import}} : fonction JSLT inconnue, ligne {{line}} ({{detail}})',
     validation_template_unsupported: 'import {{import}} : construction JSLT non prise en charge ({{detail}})',
@@ -1320,11 +1311,11 @@ export const fr = {
     watchEnabled: 'Surveiller la branche',
     watchInterval: 'Intervalle de vérification (minutes)',
     watchIntervalHint: 'Au moins {{minimum}} minutes ; {{default}} par défaut (4 heures).',
-    watchFeedSecret: 'Jeton de flux GitLab',
-    watchFeedSecretHint:
-      'GitLab : la vérification lit le flux Atom des commits de la branche avec un secret de catégorie « Jeton de flux GitLab ».',
-    watchFeedSecretNone: '— choisir un jeton de flux —',
-    watchFeedSecretEmpty: 'Aucun secret « Jeton de flux GitLab » : créez-en un dans les secrets.',
+    watchFeedToken: 'Jeton de flux GitLab',
+    watchFeedTokenReady: 'Posé sur la connexion « {{connection}} ».',
+    watchFeedTokenMissing: 'La connexion « {{connection}} » n’a pas de jeton de flux : la surveillance ne peut pas lire GitLab.',
+    watchFeedTokenHint:
+      'GitLab : la vérification lit le flux Atom des commits de la branche avec le jeton de flux de la connexion de l’espace. Un administrateur de l’espace le pose dans les connexions de l’espace.',
     watchSave: 'Enregistrer',
     watchSaving: 'Enregistrement…',
     watchSaved: 'Surveillance enregistrée.',
@@ -1361,10 +1352,12 @@ export const fr = {
       forge_permission_denied: 'le jeton n’a pas le droit de lire ce dépôt',
       forge_repo_not_found: 'dépôt introuvable (supprimé, renommé ou invisible pour ce jeton)',
       forge_branch_not_found: 'branche introuvable (supprimée ou renommée)',
+      forge_repository_invalid: 'nom de dépôt refusé (il sortirait du chemin du dépôt)',
       connection_url_unreachable: 'forge injoignable',
       connection_azure_org_not_found: 'organisation Azure DevOps introuvable',
-      watch_feed_token_missing: 'aucun jeton de flux GitLab choisi',
+      watch_feed_token_missing: 'la connexion de l’espace n’a pas de jeton de flux GitLab',
       watch_connection_missing: 'connexion de forge introuvable',
+      watch_connection_not_in_space: 'la source ne cite pas une connexion de son espace',
       watch_target_missing: 'dépôt ou branche non renseigné',
       watch_secret_missing: 'secret introuvable ou illisible',
       watch_check_failed: 'réponse inattendue de la forge',
@@ -2842,6 +2835,8 @@ export const fr = {
     loginRoutingTitle: 'Connexion par domaine',
     loginRoutingHint:
       "Les personnes dont l'email appartient à ces domaines sont envoyées directement vers ce fournisseur dès qu'elles ont saisi leur adresse. Un connecteur qui a un domaine n'apparaît jamais dans la liste des fournisseurs de l'écran de connexion ; sans domaine, il y figure, avec cette phrase sur son bouton.",
+    loginRoutingAdminBridgeHint:
+      "Un compte administrateur ne se rattache par son adresse email qu'à un connecteur qui déclare le domaine de cette adresse ; sinon, il se connecte avec son mot de passe.",
     emailDomainsLabel: "Domaines d'email attendus",
     emailDomainsHint: 'Un ou plusieurs, séparés par des virgules (ex. @example.com). Un domaine ne peut être rattaché qu’à un seul connecteur.',
     loginPromptLabel: 'Phrase sur l’écran de connexion',
@@ -2898,10 +2893,63 @@ export const fr = {
     spaceTeamAttach: 'Rattacher',
     spaceTeamDetach: 'Retirer',
     // Administration d'un espace et droit de le supprimer, par personne (ticket 19a24032).
+    spaceConnectionsTitle: 'Connexions de l’espace',
+    spaceConnectionsIntroManage:
+      'Les forges et les bases que les sources de cet espace peuvent citer. Elles ne servent que dans cet espace. Leur secret se saisit ici et ne se relit jamais.',
+    spaceConnectionsIntroUse:
+      'Les forges et les bases que vous pouvez citer dans les sources de cet espace. Seuls ses administrateurs les modifient.',
+    spaceConnectionsForges: 'Forges',
+    spaceConnectionsDatabases: 'Bases de données',
+    spaceConnectionsNoForge: 'Aucune forge dans cet espace.',
+    spaceConnectionsNoDatabase: 'Aucune base dans cet espace.',
+    spaceConnectionsAddForge: 'Ajouter une forge {{forge}}',
+    spaceConnectionsAddDatabase: 'Ajouter une base {{engine}}',
+    spaceConnectionsApis: 'API',
+    spaceConnectionsNoApi: 'Aucune connexion d’API dans cet espace.',
+    spaceConnectionsAddApi: 'Ajouter une connexion d’API',
+    spaceApiNew: 'Nouvelle connexion d’API',
+    spaceApiBaseUrl: 'Adresse de base',
+    spaceApiBaseUrlHint:
+      'http ou https, sans paramètres. Les imports y ajoutent un chemin ; le secret ne part qu’à cette adresse (et, en OAuth2, à l’adresse du jeton).',
+    spaceApiAuthMode: 'Authentification',
+    spaceApiMode_none: 'Aucune',
+    spaceApiMode_bearer: 'Jeton (Bearer)',
+    spaceApiMode_basic: 'Identifiant et mot de passe (Basic)',
+    spaceApiMode_apikey: 'Clé d’API',
+    spaceApiMode_oauth2: 'Client OAuth2 (client credentials)',
+    spaceApiIdentifier: 'Identifiant',
+    spaceApiClientId: 'Identifiant du client',
+    spaceApiSecret_bearer: 'Jeton',
+    spaceApiSecret_basic: 'Mot de passe',
+    spaceApiSecret_apikey: 'Clé d’API',
+    spaceApiSecret_oauth2: 'Secret du client',
+    spaceApiIdentifierKeep:
+      'L’identifiant se saisit avec le secret : laissez les deux vides pour garder ceux en place.',
+    spaceApiUsedByImports_one: 'Citée par {{count}} import publié',
+    spaceApiUsedByImports_other: 'Citée par {{count}} imports publiés',
+    spaceConnectionEdit: 'Modifier',
+    spaceConnectionTestNamed: 'Tester la connexion {{label}}',
+    spaceConnectionDeleteNamed: 'Supprimer la connexion {{label}}',
+    spaceConnectionDeleteConfirm: 'Supprimer « {{label}} » ? Son secret est supprimé avec elle.',
+    spaceConnectionSecretKeep:
+      'Laisser vide pour garder le secret actuel. Il faut le saisir de nouveau si l’adresse change.',
+    spaceConnectionVerifying: 'Vérification…',
+    // Connexion du dépôt de l'espace et jeton de flux GitLab (ticket fd8c350e)
+    spaceConnectionRepoBadge: 'Dépôt de l’espace',
+    spaceConnectionRepoNote:
+      'Cette connexion sert le dépôt de l’espace : elle ne se supprime pas, et son adresse reste celle de la forge du dépôt.',
+    spaceConnectionFeedTokenSet: 'Jeton de flux GitLab posé',
+    spaceConnectionFeedTokenNone: 'Sans jeton de flux GitLab : la surveillance de branche ne peut pas lire cette forge',
+    spaceConnectionFeedToken: 'Jeton de flux GitLab (facultatif)',
+    spaceConnectionFeedTokenHint:
+      'Pour la surveillance des branches : GitLab lit le flux Atom des commits avec ce jeton, dans cet espace seulement. Changer d’hôte sans le ressaisir le retire.',
+    spaceConnectionFeedTokenKeep: 'Laisser vide pour garder le jeton de flux actuel.',
+    spaceConnectionFeedTokenRemove: 'Retirer le jeton de flux',
     spaceRightsTitle: 'Administrateurs de l’espace',
     spaceRightsIntro:
       'Droits accordés par personne sur cet espace : l’administrer (accorder ou retirer ces droits) et le supprimer, avec les brouillons de tout le monde. Supprimer exige aussi de voir l’espace. Le créateur de l’espace les reçoit à la création ; l’administrateur général les a sur tous les espaces.',
     spaceRightsEmpty: 'Aucun droit accordé sur cet espace.',
+    spaceRightsLastAdmin: 'Dernier administrateur de l’espace : nommez-en un autre avant de le retirer.',
     spaceRightsColPerson: 'Personne',
     spaceRightsColRights: 'Droits',
     spaceRightsEmail: 'Adresse de la personne',
@@ -2953,6 +3001,32 @@ export const fr = {
     next: 'Suivant',
     usersTotal: '{{count}} utilisateur(s)',
     noUsers: 'Aucun utilisateur.',
+    userDelete: 'Supprimer',
+    userDeleteAria: 'Supprimer le compte de {{name}}',
+    accountDeleteTitle: 'Supprimer le compte de {{name}}',
+    accountDeleteIntro: 'Le compte est supprimé, pas désactivé. Sa session, ses jetons et ses conversations avec un compagnon s’arrêtent. Ce que la personne a fait reste au journal d’audit, et ses échanges avec un compagnon au journal du compagnon.',
+    accountDeleteLoading: 'Lecture de ce que la personne laisse…',
+    accountDeleteLastAdmin: 'Dernier administrateur de ces espaces : nommez-en un autre avant de supprimer le compte.',
+    accountDeleteWork: 'Travail non publié, repris par le successeur',
+    accountDeleteNoWork: 'Aucun travail non publié : un successeur n’est pas nécessaire.',
+    accountDeleteKind_draft: 'Brouillon',
+    accountDeleteKind_shelf: 'Mise de côté',
+    accountDeleteKind_publication: 'Publication en attente',
+    accountDeletePlace: '{{kind}} · {{space}} / {{branch}}',
+    accountDeleteSuccessor: 'Successeur',
+    accountDeleteSuccessorSearch: 'Chercher un successeur',
+    accountDeleteSuccessorNone: '— Choisir —',
+    accountDeleteSuccessorHint: 'Il reprend les brouillons, mises de côté et publications en attente de la personne.',
+    accountDeleteConflict: 'Abandonner : le successeur en a déjà un sur cette branche',
+    accountDeleteConflictHint: 'Rien n’est abandonné sans votre choix. Une publication abandonnée sort de la file ; sa branche personnelle et sa PR restent sur la forge, et le journal garde leur adresse.',
+    accountDeleteHidden: 'Le successeur ne voit pas encore ces espaces ; il verra le travail repris quand on lui en donnera l’accès : {{spaces}}.',
+    accountDeleteReviews: 'Relectures en cours arrêtées ({{count}}) : la publication revient dans la file.',
+    accountDeleteConnections: 'Connexions personnelles supprimées',
+    accountDeleteConnectionKind_forge: 'Forge',
+    accountDeleteConnectionKind_database: 'Base',
+    accountDeleteSecrets: 'Secrets personnels supprimés',
+    accountDeleteConfirm: 'Supprimer le compte',
+    accountDeleteBusy: 'Suppression…',
     viewUsers: 'Voir les utilisateurs',
 
     profilesTitle: 'Profils',
@@ -3081,15 +3155,19 @@ export const fr = {
       forge_unreachable: 'forge injoignable',
       git_failed: 'erreur git',
     },
-
-      // Surveillance des branches (ticket ccb505f1)
+    fields: {
+      // Surveillance des branches (tickets ccb505f1 et fd8c350e)
       watch_interval_invalid: 'L’intervalle de vérification est trop long (une semaine au plus).',
-      watch_feed_secret_required: 'Choisissez un jeton de flux GitLab pour surveiller une branche GitLab.',
-      watch_feed_secret_invalid: 'Le jeton de flux choisi est introuvable ou n’est pas de la catégorie « Jeton de flux GitLab ».',
+      watch_feed_token_required:
+        'La connexion de l’espace n’a pas de jeton de flux GitLab : un administrateur de l’espace doit le poser dans les connexions de l’espace.',
       watch_not_configured: 'La surveillance n’est pas encore réglée : enregistrez-la d’abord.',
       watch_no_base_branch: 'L’espace n’a pas de branche de base à surveiller.',
       not_git_source: 'La surveillance ne concerne que les sources Git.',
-    fields: {
+      // Connexion du dépôt de l'espace (ticket fd8c350e)
+      space_access_twice: 'Choisissez une de vos connexions OU saisissez un jeton, pas les deux.',
+      space_repo_outside_connection:
+        'Cette connexion sert le dépôt de l’espace ({{repo_url}}) : son adresse doit rester celle de la forge du dépôt.',
+      feed_secret_not_for_forge: 'Seule une connexion GitLab a un jeton de flux.',
       companion_message_empty: 'Le message est vide.',
       companion_message_too_long: 'Le message dépasse la limite de 20 000 caractères.',
       companion_attachments_too_large: 'Les fichiers joints dépassent la taille maximale de {{max_kb}} Ko (réglable dans Réglages › Paramètres).',
@@ -3145,9 +3223,9 @@ export const fr = {
       primitive_unknown: 'Primitive inconnue.',
       agent_profile_required: 'Choisissez un profil agent.',
       connection_invalid: 'Connexion inexistante ou d’un autre genre.',
-      connection_target_locked:
-        'Cette source utilise une connexion qui n’est pas la vôtre et n’est pas partagée : elle ne lit que la cible publiée (dépôt et branche, ou base et schémas), que seul le propriétaire de la connexion peut changer.',
       repository_required: 'Le dépôt est obligatoire.',
+      repository_invalid:
+        'Nom de dépôt refusé : un chemin comme « propriétaire/dépôt » est attendu, sans « .. », segment vide, « / » au début, « ? », « # », « : », « \\ » ni espace au début ou à la fin.',
       branch_required: 'La branche suivie est obligatoire.',
       branch_not_found: 'Cette branche n’existe pas dans le dépôt source.',
       directories_invalid: 'Les répertoires doivent être une liste de chaînes.',
@@ -3186,6 +3264,21 @@ export const fr = {
       slug_required: 'Le slug est obligatoire.',
       slug_invalid: 'Le slug doit contenir minuscules, chiffres, tirets et tirets bas.',
       connection_slug_invalid: 'Le slug ne contient que des minuscules, des chiffres et des tirets simples.',
+      engine_invalid: 'Ce moteur de base n’existe pas.',
+      secret_required: 'Le secret est obligatoire.',
+      secret_required_new_address: 'L’adresse change : saisissez de nouveau le secret.',
+      api_base_url_invalid: 'Adresse de base refusée : http ou https, sans identifiant, paramètres ni fragment.',
+      api_auth_mode_invalid: 'Mode d’authentification inconnu.',
+      api_key_name_required: 'Le nom de la clé d’API est obligatoire.',
+      api_key_name_invalid: 'Nom de la clé d’API refusé.',
+      api_token_url_required: 'L’adresse du jeton est obligatoire pour un client OAuth2.',
+      api_token_url_invalid: 'Adresse du jeton refusée : http ou https.',
+      api_auth_settings_invalid: 'Réglage d’authentification refusé.',
+      api_identifier_required: 'L’identifiant est obligatoire avec ce mode.',
+      api_identifier_invalid: 'L’identifiant ne peut pas contenir « : ».',
+      sf_user_mode_not_in_space:
+        'La connexion utilisateur Salesforce porte l’accès d’une personne : elle reste une connexion personnelle, pas une connexion d’espace.',
+      key_file_required: 'Choisissez un fichier de clé privée ou saisissez un mot de passe.',
       branch_slug_invalid: 'Le slug ne contient que des minuscules, des chiffres et des tirets simples.',
       base_ref_required: 'Choisissez une branche existante ou saisissez le nom d’une nouvelle branche.',
       branch_name_invalid: 'Nom de branche invalide (pas d’espace, ni « .. », ni ~ ^ : ? * [ \\).',
@@ -3354,6 +3447,7 @@ export const fr = {
     companionJournalColErrors: "Erreurs",
     companionJournalColDuration: "Durée",
     companionJournalNoAnswer: "sans réponse",
+    companionJournalAccountDeleted: "compte supprimé",
     companionJournalUser: "Message",
     companionJournalContext: "Contexte",
     companionJournalPrompt: "Reçu par le compagnon",
@@ -3446,21 +3540,21 @@ export const fr = {
     signupMinutes: 'Durée de validité des liens (minutes)',
     signupMinutesHint: 'Pour la confirmation d’inscription et la réinitialisation du mot de passe : de 10 à 1 440 minutes (une journée).',
     signupPublicUrl: 'Adresse publique de l’application',
-    signupPublicUrlHint: 'Sert aux liens des mails (confirmation, réinitialisation) et à l’URL de retour OIDC. Vide : la configuration du serveur (PUBLIC_BASE_URL) décide.',
+    signupPublicUrlHint: 'Sert aux liens des mails (confirmation, réinitialisation) et à l’URL de retour OIDC. Vide : la configuration du serveur (PUBLIC_BASE_URL) décide ; sans aucune adresse, l’inscription et le mot de passe oublié ne sont pas proposés.',
     signupPublicUrlUsed_page: 'Adresse utilisée : {{url}} (réglée dans les Paramètres).',
     signupPublicUrlWhere: 'La régler dans Réglages › Paramètres',
     signupPublicUrlUsed_config: 'Adresse utilisée : {{url}} (configuration du serveur).',
-    signupPublicUrlUsed_relevee: 'Adresse utilisée : relevée chez l’administrateur : {{url}}.',
     signupPublicUrlUsed_none: 'Aucune adresse connue : les liens des mails ne peuvent pas être construits.',
     signupSaved: 'Réglage enregistré.',
     signupSuspended_mail: 'Les inscriptions sont acceptées mais suspendues : le serveur de mail est désactivé.',
     signupSuspended_profile: 'Les inscriptions sont acceptées mais suspendues : le profil attribué n’existe plus. Choisissez-en un autre.',
-    signupSuspended_url: 'Les inscriptions et le mot de passe oublié sont suspendus : l’adresse de l’application, nécessaire aux liens des mails, n’est pas connue. Rechargez cette page pour la relever.',
+    signupSuspended_url: 'Les inscriptions et le mot de passe oublié sont suspendus : l’adresse publique de l’application, nécessaire aux liens des mails, n’est pas réglée. Un administrateur la règle dans les Paramètres.',
     mailTitle: 'Serveur de mail',
     mailIntro: 'Ossie envoie ses mails (inscription, mot de passe oublié) par un serveur Listmonk. Ce réglage dit où le joindre, avec quel identifiant et sous quel expéditeur.',
     mailConnection: 'Connexion à Listmonk',
     mailEnabled: 'Activé',
     mailEnabledHint: 'Désactivé, Ossie n’envoie aucun mail, et l’inscription comme le mot de passe oublié ne sont pas proposés.',
+    mailServerAdminOnly: 'Seul un administrateur enregistre et teste le serveur de mail : les mails de réinitialisation, avec leur jeton, partent par lui.',
     mailUrl: 'Adresse de Listmonk',
     mailSecret: 'Identifiant d’API',
     mailSecretNone: '— choisir un secret Listmonk —',
@@ -3858,13 +3952,13 @@ export const fr = {
       open: 'Ce serveur ne demande pas d’accès personnel.',
       unchecked: 'Votre accès n’a pas encore été vérifié auprès du serveur ; il le sera à l’ouverture de votre prochaine session.',
       none: 'Branchez votre accès : connectez-vous, saisissez un jeton, ou choisissez un secret.',
-      missing: 'Le secret branché n’est plus utilisable (supprimé, vidé, ou partage retiré) : branchez-en un autre.',
+      missing: 'Le secret branché n’est plus utilisable (supprimé, vidé, ou réservé à l’administrateur de l’instance) : branchez-en un autre.',
       refused: 'Le serveur a refusé votre accès : reconnectez-vous, ou vérifiez et remplacez votre jeton.',
       expired: 'Votre accès a expiré : reconnectez-vous, ou remplacez votre jeton.',
       unreachable: 'Le serveur n’a pas répondu à la dernière vérification. Réessayez plus tard.',
     },
     companionMcpAccessMine: 'Secret branché : {{label}} (à vous).',
-    companionMcpAccessShared: 'Secret branché : {{label}} (partagé par un administrateur).',
+    companionMcpAccessAdminOnly: 'Secret branché : {{label}} (réservé à l’administrateur).',
     companionMcpAccessCheck: 'Vérifier mon accès',
     companionMcpAccessRemove: 'Débrancher',
     companionMcpToken: 'Jeton d’accès',
@@ -3874,7 +3968,7 @@ export const fr = {
     companionMcpSecret: 'Ou utiliser un secret existant',
     companionMcpSecretNone: '— choisir —',
     companionMcpSecretMine: '{{label}} (à moi)',
-    companionMcpSecretShared: '{{label}} (partagé)',
+    companionMcpSecretAdminOnly: '{{label}} (réservé à l’administrateur)',
     companionMcpSecretUse: 'Utiliser ce secret',
     companionMcpOAuth: 'Connexion chez l’éditeur du MCP (OAuth)',
     companionMcpOAuthConnect: 'Se connecter',
@@ -6263,6 +6357,10 @@ export const fr = {
     // Modèles et processus dans la publication (ticket 8b97e443).
     cartoProblem_model_unreadable: 'modèle illisible',
     cartoProblem_property_ref_unsupported: 'référence vers une définition ({{detail}}) non prise en charge : décrire l’objet directement',
+    cartoProblem_property_ref_external: 'référence externe ({{detail}}) refusée : un type ne va jamais chercher un schéma ailleurs ; décrire la propriété directement',
+    cartoProblem_property_keyword_unsupported: 'mot-clé « {{detail}} » non pris en charge : seuls les réglages de l’éditeur, les annotations (examples, $comment, deprecated, readOnly, writeOnly), une valeur fixe (const) et les extensions x-… sont admis',
+    cartoProblem_property_pattern_invalid: 'motif « {{detail}} » refusé : le moteur RE2 ne sait pas l’évaluer (référence arrière, lookahead, lookbehind)',
+    cartoProblem_property_keyword_invalid: 'valeur du mot-clé « {{detail}} » mal formée : elle ne suit pas JSON Schema 2020-12 (par exemple une borne écrite en texte, ou un multiple de zéro)',
     cartoProblem_model_invalid: 'modèle non conforme à son format ({{detail}})',
     cartoProblem_rules_unreadable: 'fichier de règles illisible',
     cartoProblem_rules_invalid: 'fichier de règles non conforme à son format ({{detail}})',
@@ -6431,6 +6529,13 @@ export const fr = {
     refModelProblem_property_type_unsupported: 'type « {{detail}} » non pris en charge : texte, entier, nombre, booléen, objet ou liste',
     refModelProblem_property_type_missing: 'aucun type : choisissez texte, entier, nombre, booléen, objet ou liste',
     refModelProblem_property_ref_unsupported: 'les références ({{detail}}) et les définitions ne sont pas prises en charge dans un référentiel : décrivez l’objet directement à cet endroit (type Objet, avec ses champs)',
+    // Faille H5 : une référence vers une adresse ou un fichier, un mot-clé hors de la liste
+    // blanche, un motif que RE2 n’évalue pas en temps linéaire, la valeur mal formée d’un
+    // mot-clé admis.
+    refModelProblem_property_ref_external: 'référence externe ({{detail}}) refusée : un modèle ne va jamais chercher un schéma à une adresse ou dans un fichier ; décrivez le champ directement à cet endroit',
+    refModelProblem_property_keyword_unsupported: 'mot-clé « {{detail}} » non pris en charge : seuls les réglages de l’éditeur (titre, description, valeur par défaut, valeurs permises, format, longueurs, motif, bornes, éléments d’une liste, champs d’un objet), les annotations (examples, $comment, deprecated, readOnly, writeOnly), une valeur fixe (const) et les extensions x-… sont admis',
+    refModelProblem_property_pattern_invalid: 'motif « {{detail}} » refusé : ce doit être un texte que le moteur RE2 sait évaluer (ni référence arrière, ni lookahead, ni lookbehind)',
+    refModelProblem_property_keyword_invalid: 'valeur du mot-clé « {{detail}} » mal formée : elle ne suit pas JSON Schema 2020-12 (par exemple une borne écrite en texte, ou un multiple de zéro)',
     refModelProblem_required_invalid: 'liste des champs obligatoires mal écrite',
     refModelProblem_required_unknown: 'déclaré obligatoire mais absent des propriétés',
     refModelProblem_tags_invalid: 'tags invalides : chacun non vide, sans espace autour, 40 caractères au plus',
@@ -6543,31 +6648,31 @@ export const fr = {
     refImportFormatRest: 'API REST',
     refImportSub_rest: 'API REST',
     refImportRestTitle: 'Appel de l’API REST',
-    refImportRestSecret: 'Secret',
-    refImportRestSecretNone: '— Sans secret —',
-    refImportRestSecretHint:
-      'Jeton (Bearer), identifiant et mot de passe (Basic), clé d’API ou client OAuth2. Seule sa référence est enregistrée ; l’appel part du serveur.',
-    refImportRestSecretGone: '{{secret}} (indisponible)',
-    refImportRestSecretMissing:
-      'Le secret « {{secret}} » n’existe plus ou ne vous est pas accessible : ni l’essai ni l’import ne partent. Choisissez un autre secret, ou demandez à l’administrateur de le partager.',
-    refImportRestSecretUnshared:
-      'Le partage du secret « {{secret}} » n’a jamais été réglé : ni l’essai ni l’import ne partent pour vous. Demandez à l’administrateur des secrets de régler son partage (page Secrets), ou choisissez un autre secret.',
-    refImportRestSecretKind: 'Type de secret',
-    refImportRestSecretKind_api_token: 'Jeton d’API (Bearer)',
-    refImportRestSecretKind_api_basic: 'Identifiant et mot de passe (Basic)',
-    refImportRestSecretUser: 'Identifiant',
-    refImportRestSecretPassword: 'Mot de passe',
-    refImportRestSecretToken: 'Jeton',
-    refImportRestSecretKind_api_key: 'Clé d’API (en-tête ou paramètre)',
-    refImportRestSecretKind_api_oauth2_client: 'Client OAuth2 (client credentials)',
-    refImportRestSecretKey: 'Clé d’API',
-    refImportRestSecretClientId: 'Identifiant du client',
-    refImportRestSecretClientSecret: 'Secret du client',
+    refImportApiConnection: 'Connexion d’API',
+    refImportApiConnectionNone: '— Choisir une connexion —',
+    refImportApiConnectionGone: '{{connection}} (absente de l’espace)',
+    refImportApiConnectionBase: 'Adresse de base : {{url}}',
+    refImportApiConnectionHint:
+      'Une connexion d’API de cet espace : son adresse de base, son authentification et son secret. L’appel part toujours du serveur.',
+    refImportApiConnectionHintFixed:
+      'La connexion enregistrée sert à l’appel. Seuls ceux qui déclarent des sources dans l’espace ou l’administrent en choisissent une autre.',
+    refImportApiConnectionEmpty:
+      'Cet espace n’a pas encore de connexion d’API : un administrateur de l’espace en crée une (page de l’espace, Connexions de l’espace).',
+    refImportApiConnectionMissing:
+      'La connexion « {{connection}} » n’est pas une connexion d’API de cet espace : ni l’essai ni l’import ne partent. Choisissez une connexion de l’espace.',
+    refImportApiLegacy:
+      'Cet import est à l’ancien format ({{keys}} dans la déclaration) : il est refusé tant qu’il n’est pas enregistré avec une connexion d’API de l’espace. Le chemin de l’ancienne adresse est proposé ci-dessous ; choisissez la connexion, vérifiez le chemin, puis enregistrez.',
+    refImportApiPrefillOutside:
+      'L’adresse du contrat ({{url}}) n’est pas sous l’adresse de base de la connexion ({{base}}) : vérifiez le chemin de la requête.',
+    refImportApiCurlNoConnection: 'Choisissez une connexion d’API pour voir l’équivalent curl.',
+    refImportApiConnectionBlocked: 'Aucune connexion d’API choisie (onglet de l’appel) : ni essai ni import.',
+    refImportApiConnectionMissingBlocked:
+      'La connexion de l’import n’est pas une connexion d’API de cet espace (onglet de l’appel) : ni essai ni import.',
     // Réglages non secrets de l’authentification (ticket 9f2bbf44)
     refImportApiAuthKeyTitle: 'Clé d’API : où l’envoyer',
     refImportApiAuthOauthTitle: 'Client OAuth2 : obtention du jeton',
     refImportApiAuthHint:
-      'Ces réglages sont écrits dans la déclaration de l’import ; la clé, l’identifiant et le secret du client restent dans le magasin de secrets.',
+      'Ces réglages appartiennent à la connexion ; la clé, l’identifiant et le secret du client se saisissent avec elle et ne se relisent jamais.',
     refImportApiAuthHeaderName: 'Nom de l’en-tête',
     refImportApiAuthParamName: 'Nom du paramètre',
     refImportApiAuthNameHint: 'Par exemple X-API-Key (en-tête) ou api_key (paramètre).',
@@ -6585,15 +6690,14 @@ export const fr = {
     refImportApiAuthClientAuth_basic: 'En-tête Authorization (Basic)',
     refImportApiAuthClientAuth_body: 'Dans le corps de la demande',
     refImportApiAuthOauthNote: 'Le jeton Bearer est obtenu par le serveur auprès de {{url}} (client credentials).',
-    refImportApiAuthProblem_required: '{{field}} : obligatoire pour ce secret.',
+    refImportApiAuthProblem_required: '{{field}} : obligatoire pour ce mode.',
     refImportApiAuthProblem_invalid: '{{field}} : valeur refusée.',
-    refImportApiAuthBlocked: 'Les réglages du secret sont à corriger (onglet de l’appel) : ni essai ni import.',
     refImportRestOperation: 'Opération du contrat',
     refImportRestOperationNone: '— Choisir une opération —',
     refImportRestOperationHint: 'Choisir une opération préremplit la requête avec les paramètres d’exemple du contrat.',
     refImportRestRequest: 'Requête JSON',
     refImportRestRequestHint:
-      'Clés : method, url (http ou https), query et headers en paires [nom, valeur], body, options.timeout_ms (120000 au plus). Pas d’en-tête Authorization : l’authentification vient du secret.',
+      'Clés : method, path (chemin sous l’adresse de base de la connexion, commençant par /), query et headers en paires [nom, valeur], body, options.timeout_ms (120000 au plus). Pas d’adresse complète ni d’en-tête Authorization : l’adresse et l’authentification viennent de la connexion.',
     refImportRestJsonSyntax: 'JSON mal formé : {{detail}}',
     refImportRestNotObject: 'La requête doit être un objet JSON.',
     refImportRestCurl: 'Équivalent curl',
@@ -6614,10 +6718,12 @@ export const fr = {
     refImportGraphqlField: 'Champ de Query',
     refImportGraphqlFieldNone: '— Choisir un champ —',
     refImportGraphqlFieldHint:
-      'Choisir un champ racine de Query préremplit la requête et ses variables (valeurs d’exemple) ; l’adresse reste.',
-    refImportGraphqlUrl: 'Adresse du point d’accès',
-    refImportGraphqlUrlHint: 'http ou https. Un contrat GraphQL ne porte pas l’adresse de l’API ; l’appel part du serveur.',
-    refImportGraphqlUrlInvalid: 'L’adresse doit commencer par http:// ou https://.',
+      'Choisir un champ racine de Query préremplit la requête et ses variables (valeurs d’exemple) ; le chemin reste.',
+    refImportGraphqlPath: 'Chemin du point d’accès',
+    refImportGraphqlPathHint:
+      'Sous l’adresse de base de la connexion, commençant par / ; vide : l’adresse de base même. Un contrat GraphQL ne porte pas l’adresse de l’API.',
+    refImportGraphqlPathHintBase: 'Sous {{url}}, commençant par / ; vide : cette adresse même.',
+    refImportGraphqlCurlNone: 'Corrigez le chemin, la requête ou les variables pour voir l’équivalent curl.',
     refImportGraphqlQuery: 'Requête GraphQL',
     refImportGraphqlQueryHint:
       'Une seule opération, de type query (un import ne fait que lire). Elle est vérifiée par rapport au contrat avant tout appel.',
@@ -7418,6 +7524,7 @@ export const fr = {
     parametersAppTitleReset: 'Revenir au nom par défaut',
     parametersPublicUrlSave: 'Enregistrer l’adresse publique',
     parametersPublicUrlReset: 'Revenir à l’adresse de la configuration',
+    parametersPublicUrlAdminOnly: 'Modifiable par un administrateur seulement : les liens des mails, avec leur jeton, mènent à cette adresse.',
     parametersImportApiHosts: 'Adresses internes des imports par API',
     parametersImportApiHostsHint:
       'Les imports « API REST » et « GraphQL » n’appellent que des adresses publiques. Une API d’un réseau privé est appelée si son nom d’hôte, son adresse IP ou sa plage (10.20.0.0/16) est listé ici, une entrée par ligne. Vide : adresses publiques seulement.',
@@ -7495,6 +7602,8 @@ export const fr = {
       carto_process: 'Processus BPMN',
       space: 'Espace',
       space_right: 'Droit sur un espace',
+      space_connection: 'Connexion de forge d’un espace',
+      space_db_connection: 'Connexion de base d’un espace',
       space_team: 'Équipe rattachée à un espace',
       contract_public_link: 'Lien public de contrat',
       diagram_snapshot: 'Cliché de diagramme',
@@ -8648,7 +8757,7 @@ export const fr = {
     wholeRepo: 'tout le dépôt',
     sourceValid: 'Valide',
     sourceInError: 'Manifeste invalide.',
-    connectionMissing: 'Connexion introuvable',
+    sourceConnectionNotInSpace: '« {{slug}} » n’est pas une connexion de l’espace',
     noSources: 'Aucune source déclarée sur cette branche.',
     noSpaceYet: 'Aucun espace. Crée d’abord un espace Git dans « Espaces ».',
     noBranchYet: 'Aucune branche de travail dans cet espace.',
@@ -8829,15 +8938,13 @@ export const fr = {
     exposeOwnerSet: 'Propriétaire posé : {{owner}} (celui de la source, le contrat n’en a pas).',
     declare: 'Déclarer',
     chooseConnection: 'Choisir une connexion…',
-    keptConnectionOther: '{{label}} — connexion d’une autre personne, non partagée',
-    keptConnectionMissing: '« {{slug}} » — Connexion introuvable',
-    keptConnectionHint:
-      'La source garde cette connexion. Ce qu’elle lit (dépôt et branche, ou base et schémas) ne change pas : seul le propriétaire de la connexion peut le changer.',
+    sourceConnectionOutsideSpace:
+      'Cette source cite la connexion « {{slug}} », qui n’est pas une connexion de cet espace : elle ne se collecte plus. Choisissez une connexion de l’espace.',
     chooseRepo: 'Choisir un dépôt…',
     chooseBranch: 'Choisir une branche…',
-    noForgeConnections: 'Aucune connexion de forge — ajoutez-en une dans Réglages › Forges.',
-    noDbConnections: 'Aucune connexion de base — ajoutez-en une dans Réglages › Forges.',
-    noSalesforceConnections: 'Aucune connexion Salesforce — ajoutez-en une dans Réglages › Forges.',
+    noForgeConnections: 'Aucune forge dans cet espace — un administrateur de l’espace en ajoute dans la page de l’espace.',
+    noDbConnections: 'Aucune base dans cet espace — un administrateur de l’espace en ajoute dans la page de l’espace.',
+    noSalesforceConnections: 'Aucune org Salesforce dans cet espace — un administrateur de l’espace en ajoute dans la page de l’espace.',
     salesforceAllObjects: 'tous les objets de l’org',
     salesforceSourceScope:
       'Tous les objets de l’org sont collectés (personnalisés, standard, techniques) : leur structure seulement, jamais un enregistrement. Le tri se fait ensuite, en curation.',
@@ -9454,17 +9561,14 @@ export const fr = {
       import_contract_format_unknown: 'Format inconnu « {{detail}} » (OpenAPI ou GraphQL).',
       import_rest_request_invalid: 'Requête JSON invalide : le champ « {{field}} » ne convient pas.',
       import_rest_request_missing: 'Aucune requête : choisissez une opération ou écrivez la requête JSON.',
-      import_rest_authorization_header: 'L’en-tête « {{field}} » est refusé : l’authentification vient du secret choisi.',
+      import_rest_authorization_header:
+        'L’en-tête « {{field}} » est refusé : l’authentification vient de la connexion d’API.',
       import_rest_format_required: 'Cet import n’est pas au format « API REST ».',
       import_rest_contract_not_openapi: 'Le contrat « {{key}} » n’est pas un contrat OpenAPI.',
-      import_rest_secret_missing:
-        'Le secret « {{secret}} » n’existe plus ou ne vous est pas accessible : aucun appel n’est parti, rien n’est importé.',
-      import_rest_secret_unshared:
-        'Le partage du secret « {{secret}} » n’a jamais été réglé : il ne sert plus aux imports des personnes qui n’administrent pas les secrets. Demandez à l’administrateur des secrets de régler son partage (page Secrets) ; aucun appel n’est parti, rien n’est importé.',
       import_api_call_write_required:
         'Tester une requête modifiée demande le droit de modifier cet import : enregistrez-la, ou demandez ce droit. La requête enregistrée, elle, se teste avec le droit de lecture.',
       import_rest_secret_unsupported:
-        'Le secret « {{secret}} » (catégorie {{category}}) ne peut pas authentifier un appel d’API : choisissez un jeton d’API (Bearer), un identifiant et mot de passe (Basic), une clé d’API ou un client OAuth2.',
+        'Le secret de la connexion d’API (catégorie {{category}}) ne peut pas authentifier un appel : un administrateur de l’espace la corrige ; aucun appel n’est parti.',
       import_rest_status:
         'L’API a répondu {{http_status}} {{reason}} ({{duration_ms}} ms) : rien n’est importé. Début de la réponse : {{excerpt}}',
       import_rest_not_json:
@@ -9499,6 +9603,27 @@ export const fr = {
         'La requête ne déclare pas la variable « ${{variable}} » qui reçoit le curseur : aucun appel n’est parti.',
       import_api_next_foreign:
         'La page suivante (après la page {{page}}) mène ailleurs ({{scheme}}, hôte {{host}}, port {{port}}) : refusée, le secret n’y part pas ; rien n’est importé.',
+      import_api_legacy_format:
+        'L’import « {{slug}} » est à l’ancien format ({{keys}} dans la déclaration) : il est refusé, rien n’est converti sans vous. Choisissez une connexion d’API de l’espace dans l’onglet de l’appel et enregistrez la requête.',
+      import_api_connection_required:
+        'Aucune connexion d’API choisie : choisissez une connexion de l’espace ; aucun appel n’est parti.',
+      import_api_connection_invalid: '« {{connection}} » n’est pas un slug de connexion.',
+      import_api_connection_not_in_space:
+        'La connexion « {{connection}} » n’est pas une connexion d’API de cet espace : aucun appel n’est parti. Un import ne cite qu’une connexion de son espace.',
+      import_api_connection_secret_missing:
+        'Le secret de la connexion d’API « {{connection}} » est introuvable : un administrateur de l’espace le saisit de nouveau ; aucun appel n’est parti.',
+      import_api_connection_choice_forbidden:
+        'Choisir la connexion d’un import demande de déclarer des sources dans l’espace, ou de l’administrer.',
+      import_api_path_outside:
+        'Le chemin sort de l’adresse de base de la connexion (autre hôte, adresse complète ou « .. ») : refusé, aucun appel n’est parti.',
+      import_api_path_invalid:
+        'Chemin refusé : il commence par /, sans paramètres (?), fragment (#) ni caractère de contrôle ; les paramètres vont dans query.',
+      api_connection_not_found: 'Connexion d’API introuvable.',
+      api_connection_auth_refused:
+        'L’API refuse l’authentification (statut {{http_status}}) : rien n’est enregistré. Vérifiez le secret et le mode.',
+      api_connection_secret_missing: 'Le secret de cette connexion est introuvable : saisissez-le de nouveau.',
+      connection_used_by_imports:
+        'Suppression refusée : {{count}} import(s) publié(s) citent cette connexion et ne s’exécuteraient plus. Changez d’abord leur connexion, ou supprimez-les. {{imports}}',
       import_api_pagination_loop:
         'Le curseur « {{value}} » revient deux fois de suite (page {{page}}) : la pagination tourne en rond, rien n’est importé.',
       import_api_too_many_pages:
@@ -9508,7 +9633,7 @@ export const fr = {
       import_api_page_failed: 'Page {{page}} : $t(errors.{{page_error}})',
       import_api_auth_invalid: 'Réglage d’authentification invalide : le champ « {{field}} » ne convient pas.',
       import_api_auth_incomplete:
-        'Le secret « {{secret}} » (catégorie {{category}}) demande le réglage « {{field}} » dans la déclaration : aucun appel n’est parti, rien n’est importé.',
+        'La connexion d’API « {{connection}} » (catégorie {{category}}) n’a pas le réglage « {{field}} » : un administrateur de l’espace la corrige ; aucun appel n’est parti, rien n’est importé.',
       import_api_oauth2_token_http_error:
         'Le point d’accès du jeton OAuth2 ({{host}}) a refusé le client (statut {{http_status}}, erreur « {{error}} ») : aucun appel à l’API n’est parti, rien n’est importé.',
       import_api_oauth2_token_invalid_response:
@@ -9774,7 +9899,7 @@ export const fr = {
       draft_archive_invalid: 'Ce fichier n’est pas une sauvegarde de brouillon valide : zip illisible, brouillon.json absent ou incomplet, ou fichier annoncé manquant.',
       draft_archive_too_large: 'Sauvegarde trop volumineuse pour être restaurée (100 Mo au plus, 256 Mo une fois décompressée).',
       draft_restore_forbidden: 'Restauration refusée, rien n’a été restauré : la sauvegarde touche des fichiers que vous n’avez pas le droit de modifier ({{count}} en tout, dont « {{path}} »).',
-      draft_restore_connection: 'Restauration refusée, rien n’a été restauré : la sauvegarde apporte des sources dont vous ne voyez pas la connexion ({{count}} en tout, dont « {{path}} »). Une telle source ne se restaure qu’avec la cible déjà publiée (dépôt et branche, ou base et schémas).',
+      draft_restore_connection: 'Restauration refusée, rien n’a été restauré : la sauvegarde apporte des sources qui ne citent pas une connexion de cet espace ({{count}} en tout, dont « {{path}} »). Une source ne cite qu’une connexion de son espace.',
       merge_unresolved: 'Choisissez une valeur pour chaque conflit avant de valider.',
       impact_not_found: 'Cet impact n’existe plus.',
       validation_busy: 'La validation de votre brouillon attend son tour ({{position}} avant elle) : réessayez dans un instant.',
@@ -10085,9 +10210,12 @@ export const fr = {
       unauthenticated: 'Vous devez être connecté.',
       not_found: 'Introuvable.',
       invalid_request: 'Requête invalide.',
+      request_too_large: 'Requête trop volumineuse : le serveur l’a refusée avant de la lire.',
       // Refus de forme du serveur qui nomme le champ en cause (ticket c8d91e9d).
       invalid_request_fields: 'Requête invalide : valeur refusée pour « {{fields}} ».',
       invalid_credentials: 'Email ou mot de passe incorrect.',
+      login_busy: 'Trop de connexions en cours : réessayez dans un instant.',
+      login_throttled: 'Trop d’essais pour cette adresse : réessayez dans {{seconds}} secondes.',
       admin_already_exists: 'Un administrateur existe déjà.',
       secret_slug_taken: 'Le slug « {{slug}} » est déjà pris.',
       secret_not_found: 'Secret introuvable.',
@@ -10126,6 +10254,7 @@ export const fr = {
       oidc_signup_refused: 'Connexion refusée : aucune configuration d’inscription n’accueille votre adresse. Demandez l’accès à un administrateur.',
       oidc_flow_invalid: 'Flux de connexion invalide ou expiré.',
       oidc_client_secret_unreadable: 'La connexion par ce fournisseur d’identité est mal configurée : son secret client ne peut pas être lu. Prévenez un administrateur.',
+      oidc_admin_link_refused: 'Connexion refusée : ce compte ne se rattache pas à ce fournisseur d’identité par son adresse email. Connectez-vous avec votre mot de passe ; un administrateur peut déclarer le domaine de l’adresse sur le connecteur (« Connexion par domaine »).',
       connection_token_invalid: 'Jeton invalide ou expiré.',
       connection_token_scope_insufficient: 'Le jeton est reconnu mais n’a pas les portées nécessaires (GitLab : read_api ou api pour lire, api ou write_repository pour un espace).',
       credential_not_found: 'Identifiant introuvable.',
@@ -10139,6 +10268,8 @@ export const fr = {
       forge_refused: 'La forge refuse l’opération : {{reason}}',
       forge_merge_refused: 'La forge refuse la fusion : {{reason}}',
       forge_branch_not_found: 'Cette branche est introuvable sur la forge.',
+      forge_repository_invalid:
+        'Nom de dépôt refusé : un chemin comme « propriétaire/dépôt » est attendu, sans « .. », segment vide, « / » au début, « ? », « # », « : », « \\ » ni espace au début ou à la fin.',
       connection_duplicate: 'Une connexion identique existe déjà (même forge, URL et identité).',
       connection_slug_taken: 'Le slug « {{slug}} » désigne déjà une autre connexion.',
       space_slug_taken: 'Le slug « {{slug}} » désigne déjà un autre espace.',
@@ -10150,6 +10281,8 @@ export const fr = {
       connection_in_use: 'Suppression refusée : {{count}} espace(s) Git utilisent cette connexion. {{spaces}}',
       connection_used_by_sources:
         'Suppression refusée : {{count}} source(s) publiée(s) citent cette connexion et ne se collecteraient plus. Changez d’abord leur connexion, ou supprimez-les. {{sources}}',
+      source_connection_not_in_space:
+        'La connexion « {{connection}} » n’est pas une connexion de cet espace. Une source ne cite qu’une connexion de son espace : choisissez-en une dans la configuration de la source.',
       connection_secret_invalid: 'Le secret choisi est introuvable ou n’est pas de la catégorie de la forge.',
       db_connection_duplicate: 'Une connexion identique existe déjà (même moteur, cible et identité).',
       db_connection_slug_taken: 'Le slug « {{slug}} » désigne déjà une autre connexion de base.',
@@ -10258,6 +10391,20 @@ export const fr = {
       user_not_found: 'Utilisateur introuvable.',
       admin_lockout:
         'Impossible : ce serait retirer le profil Administrateur au dernier administrateur actif.',
+      space_last_admin:
+        'Impossible : c’est le dernier administrateur de l’espace. Nommez-en un autre d’abord.',
+      account_delete_self:
+        'Vous ne pouvez pas supprimer votre propre compte.',
+      account_successor_invalid:
+        'Successeur invalide : choisissez une autre personne que celle qui part.',
+      account_successor_required:
+        'Cette personne laisse du travail non publié : choisissez un successeur pour le reprendre.',
+      account_successor_conflict:
+        'Le successeur a déjà un travail du même genre sur {{count}} branche(s) : abandonnez celui de la personne qui part, ou choisissez un autre successeur. Rechargez le bilan s’il a changé.',
+      account_secret_in_use:
+        'Un secret personnel de cette personne est encore utilisé par un réglage de l’application : remplacez-le d’abord.',
+      account_last_space_admin:
+        'Cette personne est le dernier administrateur de : {{spaces}}. Nommez-en un autre d’abord.',
       profile_in_signup_config: 'Ce profil est appliqué par {{count}} configuration(s) d’inscription : changez-les d’abord (Réglages > Inscriptions).',
       profile_in_mapping:
         'Profil visé par {{count}} correspondance(s) OIDC : retirez-les d’abord.',
@@ -10268,7 +10415,7 @@ export const fr = {
       team_oidc_rename_refused: 'Cette équipe est désignée par l’annuaire (claim OIDC) : son nom ne peut pas changer, sinon ses membres perdraient leurs droits à leur prochaine connexion.',
       team_in_signup_config: 'Cette équipe est visée par {{count}} configuration(s) d’inscription : retirez-la d’abord (Réglages > Inscriptions), sinon l’inscription changerait de règle.',
       grant_needs_profiles_write: 'Donner des droits demande aussi le droit de gérer les profils : rattacher à une équipe qui porte un profil (ou un rattachement d’espace), ou attribuer le profil Administrateur.',
-      grant_exceeds_own_rights: 'Vous ne pouvez attribuer, à une personne, à une équipe, à une équipe rattachée à un espace, à une correspondance de rôle ou à une configuration d’inscription, qu’un profil dont vous avez vous-même toutes les capacités (sur cet espace pour un rattachement). Le profil Administrateur est réservé aux administrateurs.',
+      grant_exceeds_own_rights: 'Vous ne pouvez attribuer, à une personne, à une équipe, à une équipe rattachée à un espace, à une correspondance de rôle, à une configuration d’inscription ou comme profil attribué des inscriptions, qu’un profil dont vous avez vous-même toutes les capacités (sur cet espace pour un rattachement). Le profil Administrateur est réservé aux administrateurs.',
       profile_exceeds_own_rights: 'Vous ne pouvez ajouter à un profil que des capacités, ou des droits par type, que vous avez vous-même. Demandez à un administrateur d’ajouter les autres.',
       team_profile_admin_in_signup_config: 'Cette équipe est visée par {{count}} configuration(s) d’inscription : elle ne peut pas recevoir le profil Administrateur, une inscription ne fait jamais un administrateur.',
     },

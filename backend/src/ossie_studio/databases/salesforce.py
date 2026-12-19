@@ -46,6 +46,7 @@ from ossie_studio.databases.base import (
     DbTable,
 )
 from ossie_studio.parsers.salesforce_format import classify_family
+from ossie_studio.secretstore.destinations import http_destination
 
 log = structlog.get_logger(__name__)
 
@@ -124,6 +125,17 @@ def normalize_domain(value: str) -> str:
     ):
         raise DbEngineError(DOMAIN_INVALID)
     return f"https://{host}"
+
+
+def domain_destination(domain: str) -> str | None:
+    """Où part le secret client (et le jeton de rafraîchissement) d'une connexion à ce
+    domaine (`secretstore/destinations.py`) : l'origine de l'org. Un autre domaine
+    Salesforce est une autre org, peut-être celle d'un autre. None pour un domaine
+    invalide."""
+    try:
+        return http_destination(normalize_domain(domain))
+    except DbEngineError:
+        return None
 
 
 def _instance_url(value: object, domain: str) -> str:
@@ -510,6 +522,9 @@ class SalesforceEngine:
     décrire son formulaire. Par ce contrat ne passe que le **compte technique**,
     qui n'a besoin que du secret client ; une connexion utilisateur porte un jeton
     de rafraîchissement et passe par `salesforce_service`."""
+
+    def secret_destination(self, params: Mapping[str, object]) -> str | None:
+        return domain_destination(str(params.get("domain") or ""))
 
     async def verify(self, params: dict[str, str], secret_value: str) -> DbIdentity:
         access = SfAccess.from_params(params, client_secret=secret_value)

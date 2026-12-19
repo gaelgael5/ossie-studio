@@ -11,7 +11,15 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from ossie_studio.models import ROLE_ADMIN
-from tests.conftest import bootstrap_admin, db_fetch, db_fetchval, wire_fake_idp
+from tests.conftest import (
+    ADMIN_EMAIL,
+    ADMIN_PASSWORD,
+    bootstrap_admin,
+    db_fetch,
+    db_fetchval,
+    login,
+    wire_fake_idp,
+)
 from tests.fake_idp import FakeIdP, split_query
 
 ISSUER = "http://idp.test/realms/test"
@@ -79,8 +87,18 @@ async def test_login_complet_nouvel_arrivant_cree_un_compte(
 async def test_login_complet_admin_garde_son_role(
     flow: tuple[AsyncClient, FakeIdP, uuid.UUID], app: FastAPI
 ) -> None:
+    """Le connecteur déclare le domaine de l'adresse de l'administrateur : il fait autorité
+    sur elle, le pont email peut atteindre ce compte (sinon refusé, voir
+    `test_oidc_reglages_admin.py`)."""
     client, idp, connector_id = flow
-    idp.set_next_user(sub="sub-admin", email="gael@example.org", email_verified=True)
+    await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    routed = await client.put(
+        f"/api/oidc/connectors/{connector_id}/login-routing",
+        json={"email_domains": "example.org"},
+    )
+    assert routed.status_code == 200, routed.text
+    await client.post("/api/logout")
+    idp.set_next_user(sub="sub-admin", email=ADMIN_EMAIL, email_verified=True)
     response = await _run_login(client, idp, connector_id)
     assert response.status_code == 303
     assert response.headers["location"] == "/"
@@ -258,7 +276,7 @@ async def test_secret_client_introuvable_au_retour_ramene_a_la_connexion(
     client, idp, connector_id = flow
     callback_url = await _callback_url(client, idp, connector_id)
 
-    async def vanished(_conn: object, _crypto: object, slug: str) -> object:
+    async def vanished(_conn: object, _crypto: object, slug: str, **_: object) -> object:
         raise SecretNotFoundError(slug)
 
     monkeypatch.setattr(login_routes, "resolve_secret_value", vanished)

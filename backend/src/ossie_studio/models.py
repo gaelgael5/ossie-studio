@@ -93,11 +93,12 @@ class Secret:
     created_at: datetime
     updated_at: datetime
     # Ticket 8b109524. `owner_id` : la personne à qui appartient le secret ; None : secret
-    # sans propriétaire, réservé à l'administrateur. `shared` : partagé avec tout le monde
-    # (True), réservé à l'administrateur (False), ou jamais réglé (None : secret d'avant
-    # le ticket ; voir `secretstore/access.py`).
+    # sans propriétaire, celui de l'application, réservé à l'administrateur de l'instance
+    # (voir `secretstore/access.py`). Aucun secret ne se partage (ticket b8e6820c).
     owner_id: uuid.UUID | None = None
-    shared: bool | None = False
+    # Secret d'une connexion d'espace (ticket bafcd5de) : l'espace de sa connexion. Il
+    # n'est qu'à elle : jamais choisi, absent du coffre, supprimé avec elle.
+    space_id: uuid.UUID | None = None
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> Secret:
@@ -110,7 +111,7 @@ class Secret:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             owner_id=row["owner_id"],
-            shared=row["shared"],
+            space_id=row.get("space_id"),
         )
 
 
@@ -214,9 +215,16 @@ class Connection:
     last_error_code: str | None
     last_checked_at: datetime | None
     created_at: datetime
-    # Propriétaire (connexions par personne, 08/12/2026) ; None : l'application.
+    # Propriétaire (connexions par personne, 08/12/2026) ; None : l'application. Une
+    # connexion personnelle ne se partage pas (ticket d6c0e8f2).
     owner_id: uuid.UUID | None = None
-    shared: bool = False
+    # Connexion d'espace (ticket bafcd5de) : l'espace à qui elle appartient ; None pour une
+    # connexion personnelle ou de l'application. Elle ne sert que dans cet espace
+    # (`connections/space_connections.py`).
+    space_id: uuid.UUID | None = None
+    # Jeton de flux GitLab d'une connexion d'espace (ticket fd8c350e) : second secret de la
+    # connexion, posé par un administrateur de l'espace, lu par la surveillance des branches.
+    feed_secret_slug: str | None = None
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> Connection:
@@ -233,7 +241,8 @@ class Connection:
             last_checked_at=row["last_checked_at"],
             created_at=row["created_at"],
             owner_id=row.get("owner_id"),
-            shared=bool(row.get("shared") or False),
+            space_id=row.get("space_id"),
+            feed_secret_slug=row.get("feed_secret_slug"),
         )
 
 
@@ -255,9 +264,11 @@ class DbConnection:
     # Salesforce, connexion utilisateur (ticket 8f6ce237) : le secret, rangé par le
     # serveur, qui porte le jeton de rafraîchissement. None pour tout autre cas.
     token_secret_slug: str | None = None
-    # Propriétaire (connexions par personne, 08/12/2026) ; None : l'application.
+    # Propriétaire (connexions par personne, 08/12/2026) ; None : l'application. Une
+    # connexion personnelle ne se partage pas (ticket d6c0e8f2).
     owner_id: uuid.UUID | None = None
-    shared: bool = False
+    # Connexion d'espace (ticket bafcd5de), comme `Connection.space_id`.
+    space_id: uuid.UUID | None = None
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> DbConnection:
@@ -277,7 +288,47 @@ class DbConnection:
             created_at=row["created_at"],
             token_secret_slug=row.get("token_secret_slug"),
             owner_id=row.get("owner_id"),
-            shared=bool(row.get("shared") or False),
+            space_id=row.get("space_id"),
+        )
+
+
+@dataclass(frozen=True)
+class ApiConnection:
+    """Connexion d'API d'un espace (ticket 06e4a2f2) : l'adresse de base que les imports
+    par API de l'espace complètent d'un chemin, la façon de s'authentifier et son secret.
+    Toujours d'un espace (`connections/api_connections.py`)."""
+
+    id: uuid.UUID
+    space_id: uuid.UUID
+    label: str
+    slug: str
+    base_url: str
+    # none | bearer | basic | apikey | oauth2.
+    auth_mode: str
+    # Réglages non secrets (`imports/api_auth.py`, forme de `auth_document`).
+    auth: dict[str, object]
+    # None si et seulement si `auth_mode` vaut « none ».
+    secret_slug: str | None
+    last_status: str
+    last_error_code: str | None
+    last_checked_at: datetime | None
+    created_at: datetime
+
+    @classmethod
+    def from_row(cls, row: asyncpg.Record) -> ApiConnection:
+        return cls(
+            id=row["id"],
+            space_id=row["space_id"],
+            label=row["label"],
+            slug=row["slug"],
+            base_url=row["base_url"],
+            auth_mode=row["auth_mode"],
+            auth=dict(row["auth"] or {}),
+            secret_slug=row["secret_slug"],
+            last_status=row["last_status"],
+            last_error_code=row["last_error_code"],
+            last_checked_at=row["last_checked_at"],
+            created_at=row["created_at"],
         )
 
 
