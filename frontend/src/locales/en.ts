@@ -8112,6 +8112,7 @@ export const en = {
       plantumlWarnings_one: 'The conversion left out {{count}} construct, missing from the drawing:',
       plantumlWarnings_other: 'The conversion left out {{count}} constructs, missing from the drawing:',
       plantumlWarning: 'line {{line}}: {{message}}',
+      copySource: 'Copy the source text',
       tabSource: 'Source text',
       from: 'copy of {{source}}',
       kindLabel: 'Kind',

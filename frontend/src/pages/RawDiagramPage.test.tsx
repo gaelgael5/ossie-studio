@@ -187,6 +187,21 @@ describe('RawDiagramPage', () => {
     expect(onBack).toHaveBeenCalled()
   })
 
+  it('« Copier le texte source » copie le texte du diagramme', async () => {
+    vi.mocked(renderMermaid).mockResolvedValue('<svg></svg>')
+    const user = userEvent.setup()
+    setup(MERMAID)
+    await screen.findByRole('heading', { name: 'Commande' })
+    await user.click(screen.getByRole('tab', { name: 'Texte source' }))
+    // Après `userEvent.setup()`, qui pose son propre presse-papiers.
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    vi.stubGlobal('isSecureContext', true)
+    await user.click(screen.getByRole('button', { name: 'Copier le texte source' }))
+    expect(writeText).toHaveBeenCalledWith(SEQUENCE)
+    expect(await screen.findByRole('button', { name: /copié/ })).toBeInTheDocument()
+  })
+
   it('Mermaid mal formé : la cause est dite, le rendu montre l’erreur, le texte reste lisible', async () => {
     vi.mocked(renderMermaid).mockImplementation(() => Promise.reject(new Error('Parse error on line 3')))
     const user = userEvent.setup()
