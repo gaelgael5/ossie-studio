@@ -333,6 +333,17 @@ with its description; a rule's value, description and notes. Older versions are 
 value removed since no longer finds the contract, and a contract is listed once, whatever its
 number of versions.
 
+Each listed contract shows its owner (`proprietaire`, `null` when it has none). The **server side
+of an API is the owner of its contract**: to find the contracts of an application, filter on
+it rather than reading every contract.
+
+- `filters: {proprietaire: 'application/APP-CAISSE'}`: the contracts whose owner is that object,
+  given as `type/KEY` (the type is required; a key alone is refused with
+  `list_filter_invalid`). The reference is compared as written, like the `source` / `cible`
+  filters of `carto_objet`: same case. An object that does not exist gives an empty list.
+- `filters: {sans_proprietaire: 'true'}`: the contracts without owner. Not with `proprietaire`.
+- Both combine (AND) with `format`. In `view: draft`, an owner set in the draft counts.
+
 ## Flows
 
 A Flow relationship of the map lists the contracts it uses (`contrats`, document type

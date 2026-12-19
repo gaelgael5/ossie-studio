@@ -1452,7 +1452,11 @@ DOCUMENT_TYPES = (
         # documents rédigés ; un contrat déposé n'est pas collecté dans raw.
         index_lister=contrat_documents.contrats_indexed,
         index_facts=f"{CONTRATS_DIR}/",
-        list_filters=(contrat_documents.FORMAT,),
+        list_filters=(
+            contrat_documents.FORMAT,
+            contrat_documents.PROPRIETAIRE,
+            contrat_documents.SANS_PROPRIETAIRE,
+        ),
     ),
     DocumentType(
         name="contrat_version",
