@@ -10565,6 +10565,8 @@ export interface ContratDuplicateItem {
   format: ContratFormat
   domain: string
   domain_label: string
+  /** Le propriétaire (`type/CLÉ`) ; vide : aucun. Une ligne ne mêle jamais deux propriétaires. */
+  owner?: string
   latest_version: string | null
 }
 

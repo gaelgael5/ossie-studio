@@ -357,7 +357,15 @@ def _candidate(found: _Read, raw: RawContracts) -> Candidate:
             methods = frozenset(reading.methods)
     contract = found.contract
     name = contract.name or contract.key
-    return Candidate(contract.key, name, contract.format, methods, content_digest(data))
+    return Candidate(
+        contract.key,
+        name,
+        contract.format,
+        methods,
+        content_digest(data),
+        domain=contract.domain,
+        owner=contract.owner,
+    )
 
 
 def _shown_contract(found: _Read) -> dict[str, Any]:
@@ -368,6 +376,7 @@ def _shown_contract(found: _Read) -> dict[str, Any]:
         "format": contract.format,
         "domain": contract.domain,
         "domain_label": found.domain_label,
+        "owner": contract.owner,
         "latest_version": found.latest_version,
     }
 

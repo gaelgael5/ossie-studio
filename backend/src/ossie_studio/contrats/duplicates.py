@@ -3,7 +3,9 @@
 d'associer […] tu les ranges par association par lignes »). Suite de l'epic 041b09e0
 « Associer des contrats : le même contrat vu sous plusieurs vues, réuni en un seul ».
 
-Seuls des contrats **de même format** s'associent : ils seuls se comparent. Comme la
+Seuls des contrats **de même format, du même domaine et du même propriétaire** se
+comparent (Gael, 19/12/2026 : rapprocher deux domaines ou deux propriétaires est un bug ;
+deux contrats sans propriétaire ont le même). Comme la
 comparaison (`compare.py`), on lit la **dernière version** de chacun. Trois indices, du plus
 sûr au plus lâche :
 
@@ -94,6 +96,8 @@ class Candidate:
     format: str
     methods: frozenset[str] | None = None
     digest: str | None = None
+    domain: str = ""
+    owner: str = ""
 
     @property
     def words(self) -> frozenset[str]:
@@ -200,12 +204,13 @@ def _linked(items: Sequence[Candidate], pairs: list[Pair]) -> list[Group]:
 
 def find_duplicates(candidates: Iterable[Candidate]) -> list[Group]:
     """Les lignes d'association proposées : les contrats qui se ressemblent deux à deux,
-    réunis de proche en proche, format par format ; les plus sûres d'abord."""
-    by_format: dict[str, list[Candidate]] = defaultdict(list)
+    réunis de proche en proche, par format, domaine et propriétaire ; les plus sûres
+    d'abord."""
+    by_bucket: dict[tuple[str, str, str], list[Candidate]] = defaultdict(list)
     for c in candidates:
-        by_format[c.format].append(c)
+        by_bucket[(c.format, c.domain, c.owner)].append(c)
     groups: list[Group] = []
-    for items in by_format.values():
+    for items in by_bucket.values():
         items.sort(key=lambda c: c.key)
         pairs = [
             p
