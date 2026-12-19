@@ -6133,6 +6133,8 @@ export const en = {
     cartoGrouping: 'Group',
     cartoGrouping_none: 'Ungrouped',
     cartoGrouping_type: 'By type',
+    cartoGrouping_object: 'By attached object',
+    cartoGroupingUnattached: 'Not attached',
     cartoDisplay: 'Display',
     cartoDisplay_cards: 'Cards',
     cartoDisplay_list: 'List',

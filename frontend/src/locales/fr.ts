@@ -6146,6 +6146,8 @@ export const fr = {
     cartoGrouping: 'Regrouper',
     cartoGrouping_none: 'En vrac',
     cartoGrouping_type: 'Par type',
+    cartoGrouping_object: 'Par objet rattaché',
+    cartoGroupingUnattached: 'Non rattachées',
     cartoDisplay: 'Affichage',
     cartoDisplay_cards: 'Vignettes',
     cartoDisplay_list: 'Liste',
