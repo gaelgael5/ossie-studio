@@ -205,6 +205,14 @@ describe('Cartographie — ouvrir et enregistrer un processus (ticket 48335b93)'
     expect(screen.getByRole('link', { name: 'Prise de commande' })).toHaveAttribute('href', '/cartographie/objets/processus-metier/PRC-PRISE-COMMANDE')
   })
 
+  it('« Changer… » à côté de « détail de » ouvre le choix du processus métier (Gael, 19/12/2026)', async () => {
+    setup()
+    await editor()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Changer…' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
   it('boîte à outils : « Liés au processus » puis « Autres objets de l’espace » (critère 1)', async () => {
     setup()
     const element = await editor()

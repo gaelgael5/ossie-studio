@@ -268,6 +268,19 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
                 <span className="carto-model-warn carto-process-unattached">{t('cartoProcessUnattached')}</span>
               )
             ) : null}
+            {/* Changer le processus métier détaillé là où on le lit : le seul bouton en
+                icône de la barre passait inaperçu (Gael, 19/12/2026). */}
+            {attachable ? (
+              <button
+                type="button"
+                className="btn-link carto-process-change-detail"
+                disabled={dirty}
+                title={dirty ? t('cartoProcessSaveFirst') : undefined}
+                onClick={() => setAttaching(true)}
+              >
+                {detail ? t('cartoProcessChangeDetail') : t('cartoProcessAttach')}
+              </button>
+            ) : null}
           </div>
           <AttachableTypes standard="bpmn" types={accepting} />
         </div>
