@@ -38,6 +38,7 @@ from ossie_studio.cartographie.domains import (
     Domain,
     DomainError,
     create_domain,
+    create_placed,
     delete_domain,
     domain_path,
     place,
@@ -49,6 +50,7 @@ from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.profiles.kind_guard import require_kind
+from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.spaces.workdir import WorkdirError
 from ossie_studio.themes.format import CARTO_MODEL, DECISION, PROCESS, SEQUENCE, Reference
 
@@ -90,6 +92,38 @@ class PlaceBody(BaseModel):
 
 def _error(exc: DomainError) -> ApiError:
     return ApiError(exc.code, status_code=_STATUS.get(exc.code, 422), **exc.args_dict)
+
+
+# --- Créer un élément directement dans un domaine --------------------------------------------
+# Les routes qui créent un modèle, une séquence, un processus ou une décision acceptent le
+# domaine où le ranger : création et rangement font une seule écriture (Gael, 19/12/2026),
+# au lieu de deux appels dont le second pouvait échouer et laisser l'élément sans domaine.
+
+
+async def placing_domain(
+    conn: ConnDep, user: User, space_id: uuid.UUID, kind: str, domain: str | None
+) -> str | None:
+    """Le domaine où ranger l'élément créé (`None` : aucun), après les contrôles de la route
+    de rangement : `cartographie:write` et le droit de modifier ce genre de diagramme
+    (403 sinon)."""
+    slug = (domain or "").strip()
+    if not slug:
+        return None
+    if "cartographie:write" not in await load_capabilities(conn, user, space_id):
+        raise ApiError("forbidden", status_code=403)
+    await require_kind(conn, user, space_id, diagram_kind(_DIAGRAM_OF[kind]), UPDATE)
+    return slug
+
+
+def create_in_domain(
+    root: Path, kind: str, ident: str, slug: str | None, create: Callable[[], object]
+) -> None:
+    """`create`, puis le rangement dans `slug`, dans l'écriture en cours ; un domaine
+    inconnu est refusé (404) avant que rien ne soit écrit."""
+    try:
+        create_placed(root, Reference(kind, ident), slug, create)
+    except DomainError as exc:
+        raise _error(exc) from None
 
 
 async def _target(

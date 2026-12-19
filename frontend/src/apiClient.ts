@@ -3461,6 +3461,8 @@ export interface CartoModelBody {
   rules: string
   view: string
   viewpoint: string
+  /** Le domaine où ranger l'élément, dans la même écriture que sa création (facultatif). */
+  domain?: string | null
 }
 
 // --- Processus BPMN de la cartographie (epic « Cartographie — processus BPMN », 7e061c3e) ---
@@ -4532,6 +4534,8 @@ export interface CartoProcessBody {
   key: string
   name: string
   detail_of: string | null
+  /** Le domaine où ranger l'élément, dans la même écriture que sa création (facultatif). */
+  domain?: string | null
 }
 
 // --- Décisions DMN (epic « Cartographie — décisions DMN », ticket c5a78542) ------------------
@@ -6112,6 +6116,8 @@ export interface CartoDecisionBody {
   key: string
   name: string
   detail_of: string | null
+  /** Le domaine où ranger l'élément, dans la même écriture que sa création (facultatif). */
+  domain?: string | null
 }
 
 // --- Séquences de la cartographie (epic « Cartographie — diagrammes de séquence ») ---
@@ -6183,6 +6189,8 @@ export interface CartoSequenceBody {
   key: string
   name: string
   detail_of: string | null
+  /** Le domaine où ranger l'élément, dans la même écriture que sa création (facultatif). */
+  domain?: string | null
 }
 
 /** Un objet ou une relation cité par une séquence, nom à jour (pour l'éditeur). */

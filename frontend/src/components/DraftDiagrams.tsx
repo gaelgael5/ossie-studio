@@ -23,12 +23,14 @@ export interface DraftDiagram {
 const KEY = '[A-Za-z0-9][A-Za-z0-9_-]*'
 const NAME = '[a-z0-9]+(?:-[a-z0-9]+)*'
 
-// Le dossier, les fichiers qui font le document et son écran, par genre.
-const CARTOGRAPHIE: { dir: string; genre: DiagramGenre; suffixes: string[]; screen: string }[] = [
-  { dir: 'modeles', genre: 'modele', suffixes: ['.modele.yaml', '.graphique.yaml', '.extend.yaml'], screen: 'modeles' },
-  { dir: 'sequences', genre: 'sequence', suffixes: ['.mmd', '.extend.yaml'], screen: 'sequences' },
-  { dir: 'processus', genre: 'processus', suffixes: ['.bpmn', '.extend.yaml'], screen: 'processus' },
-  { dir: 'decisions', genre: 'decision', suffixes: ['.dmn', '.extend.yaml'], screen: 'decisions' },
+// Le dossier, les fichiers qui font le document et son écran, par genre. `keyed` : le
+// document s'ouvre par sa clé (majuscules), dont le nom de fichier est la forme en minuscules
+// (`seq-commande.mmd` ↔ `SEQ-COMMANDE`) ; un modèle s'ouvre par son slug, le nom du fichier.
+const CARTOGRAPHIE: { dir: string; genre: DiagramGenre; suffixes: string[]; screen: string; keyed: boolean }[] = [
+  { dir: 'modeles', genre: 'modele', suffixes: ['.modele.yaml', '.graphique.yaml', '.extend.yaml'], screen: 'modeles', keyed: false },
+  { dir: 'sequences', genre: 'sequence', suffixes: ['.mmd', '.extend.yaml'], screen: 'sequences', keyed: true },
+  { dir: 'processus', genre: 'processus', suffixes: ['.bpmn', '.extend.yaml'], screen: 'processus', keyed: true },
+  { dir: 'decisions', genre: 'decision', suffixes: ['.dmn', '.extend.yaml'], screen: 'decisions', keyed: true },
 ]
 const CARTO_FILE = new RegExp(`^cartographie/([a-z]+)/(${KEY})(\\..+)$`)
 // Diagrammes de classes d'un domaine (epic dfd37035) : celui du domaine entier
@@ -40,9 +42,11 @@ const CLASS_FILE = new RegExp(`^domaines/(${NAME})(?:\\.(${NAME}))?(\\.diagram)?
 export function diagramOf(path: string): DraftDiagram | null {
   const carto = CARTO_FILE.exec(path)
   if (carto) {
-    const [, dir, key, suffix] = carto
+    const [, dir, stem, suffix] = carto
     const kind = CARTOGRAPHIE.find((c) => c.dir === dir && c.suffixes.includes(suffix))
-    return kind ? { genre: kind.genre, name: key, to: `/cartographie/${kind.screen}/${encodeURIComponent(key)}` } : null
+    if (!kind) return null
+    const key = kind.keyed ? stem.toUpperCase() : stem
+    return { genre: kind.genre, name: key, to: `/cartographie/${kind.screen}/${encodeURIComponent(key)}` }
   }
   const classes = CLASS_FILE.exec(path)
   if (classes) {

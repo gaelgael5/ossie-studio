@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import WorkdirDep
 from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
+from ossie_studio.api.cartographie_domains import create_in_domain, placing_domain
 from ossie_studio.api.cartographie_objects import carto_history, dates_payload
 from ossie_studio.api.common import CartographieAccess, CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
@@ -75,6 +76,7 @@ class DecisionBody(BaseModel):
     key: str = ""
     name: str = ""
     detail_of: str | None = None  # l'objet détaillé, `type/CLÉ` ou clé (facultatif)
+    domain: str | None = None  # le domaine où le ranger, dans la même écriture (facultatif)
 
 
 class ImportBody(DecisionBody):
@@ -311,9 +313,13 @@ async def create_decision(
     if not name:
         raise api_error(CartographieError("decision_name_missing"))
     detail = (body.detail_of or "").strip() or None
+    domain = await placing_domain(conn, user, space_id, DECISION_REF, body.domain)
 
     def write(root: Path) -> None:
-        save_decision(root, key, new_decision_xml(key, name, *_detail(root, detail)), create=True)
+        text = new_decision_xml(key, name, *_detail(root, detail))
+        create_in_domain(
+            root, DECISION_REF, key, domain, lambda: save_decision(root, key, text, create=True)
+        )
 
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
@@ -338,6 +344,7 @@ async def import_decision(
     await require_kind(conn, user, space_id, diagram_kind(DMN), CREATE)
     key, name = body.key.strip(), body.name.strip()
     detail = (body.detail_of or "").strip() or None
+    domain = await placing_domain(conn, user, space_id, DECISION_REF, body.domain)
 
     def write(root: Path) -> None:
         text = _checked(body.content)
@@ -346,7 +353,9 @@ async def import_decision(
             text = with_decision_name(text, name)
         if detail:
             text = with_detail(text, *_detail(root, detail))
-        save_decision(root, key, text, create=True)
+        create_in_domain(
+            root, DECISION_REF, key, domain, lambda: save_decision(root, key, text, create=True)
+        )
 
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,

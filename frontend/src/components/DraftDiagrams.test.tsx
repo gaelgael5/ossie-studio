@@ -23,9 +23,11 @@ describe('Consulter un diagramme du brouillon (ticket 9ef5b36e)', () => {
   it('reconnaît chaque genre de diagramme, et seulement eux', () => {
     expect(diagramOf('cartographie/modeles/vue-a.modele.yaml')).toMatchObject({ genre: 'modele', name: 'vue-a', to: '/cartographie/modeles/vue-a' })
     expect(diagramOf('cartographie/modeles/vue-a.graphique.yaml')?.to).toBe('/cartographie/modeles/vue-a')
-    expect(diagramOf('cartographie/sequences/seq-b.mmd')?.to).toBe('/cartographie/sequences/seq-b')
-    expect(diagramOf('cartographie/processus/proc-c.bpmn')?.to).toBe('/cartographie/processus/proc-c')
-    expect(diagramOf('cartographie/decisions/dec-d.dmn')?.to).toBe('/cartographie/decisions/dec-d')
+    // Séquence, processus et décision s'ouvrent par leur clé, le nom du fichier en majuscules.
+    expect(diagramOf('cartographie/sequences/seq-b.mmd')).toMatchObject({ name: 'SEQ-B', to: '/cartographie/sequences/SEQ-B' })
+    expect(diagramOf('cartographie/sequences/seq-b.extend.yaml')?.to).toBe('/cartographie/sequences/SEQ-B')
+    expect(diagramOf('cartographie/processus/proc-c.bpmn')?.to).toBe('/cartographie/processus/PROC-C')
+    expect(diagramOf('cartographie/decisions/dec-d.dmn')?.to).toBe('/cartographie/decisions/DEC-D')
     expect(diagramOf('domaines/dom-e.class.yaml')?.to).toBe('/domaines/dom-e?vue=diagramme')
     expect(diagramOf('domaines/dom-e.diag-f.diagram.class.yaml')?.to).toBe('/domaines/dom-e?vue=diagramme&diagramme=diag-f')
     expect(diagramOf('domaines/dom-e.set-g.class.yaml')?.to).toBe('/domaines/dom-e?vue=diagramme&dataset=set-g')
@@ -62,9 +64,10 @@ describe('Consulter un diagramme du brouillon (ticket 9ef5b36e)', () => {
     expect(links[0]).toHaveAttribute('href', '/cartographie/modeles/vue-a?espace=s1&brouillon=1')
     expect(links[0]).toHaveAttribute('target', '_blank')
     const rows = screen.getAllByRole('listitem')
-    expect(within(rows[1]).getByText('seq-b')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('SEQ-B')).toBeInTheDocument()
+    expect(links[1]).toHaveAttribute('href', '/cartographie/sequences/SEQ-B?espace=s1&brouillon=1')
     // Un document supprimé n'a plus de contenu à consulter ; un objet n'est pas un diagramme.
-    expect(screen.queryByText('dec-d')).toBeNull()
+    expect(screen.queryByText('DEC-D')).toBeNull()
     expect(screen.queryByText('app-a')).toBeNull()
   })
 

@@ -5147,7 +5147,6 @@ export const fr = {
     cartoDomainKind_decision: 'la décision',
     cartoDomainMissing: 'Ce domaine n’existe pas (ou plus).',
     cartoDomainCreateIn: 'Il sera rangé dans le domaine « {{domain}} ».',
-    cartoDomainPlaceAfterCreateFailed: '« {{title}} » est créé, mais n’a pas pu être rangé dans « {{domain}} » : {{reason}}',
     cartoDomainPlace: 'Ranger dans un domaine…',
     cartoDomainPlaceTitle: 'Ranger « {{title}} » dans un domaine',
     cartoDomainPlaceSearch: 'Rechercher un domaine',

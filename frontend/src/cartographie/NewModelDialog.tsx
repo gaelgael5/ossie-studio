@@ -12,7 +12,7 @@ import { cartoModelPath } from './ModelsTab'
 import { IconButton } from '../components/IconButton'
 import { WikiHelp } from '../components/WikiHelp'
 import { ViewpointPicker } from './ViewpointPicker'
-import { CreatedInDomainNote, usePlaceCreated } from './CartoDomains'
+import { CreatedInDomainNote, useDomainsCountRefresh } from './CartoDomains'
 import type { DomainTarget } from './CartoDomains'
 
 // Fenêtre « Nouveau modèle » (ticket 5a05c7bb, maquette validée par Gael) : libellé et
@@ -62,11 +62,11 @@ export function NewModelDialog({ spaceId, branchId, catalog, rules, taken, onClo
         ...(rules.includes(rulesFile) ? [] : [`${RULES_DIR}/${rulesFile}.rules.yaml`]),
       ]
     : []
-  const placeCreated = usePlaceCreated(spaceId, branchId)
+  const refreshDomains = useDomainsCountRefresh()
   const create = useMutation({
     mutationFn: async () => {
-      const created = await api.createCartoModel(spaceId, branchId, { label, slug, description, rules: rulesFile, view, viewpoint })
-      await placeCreated('carto_modele', created.slug, created.name, domain)
+      const created = await api.createCartoModel(spaceId, branchId, { label, slug, description, rules: rulesFile, view, viewpoint, ...(domain ? { domain: domain.slug } : {}) })
+      if (domain) await refreshDomains()
       return created
     },
     onSuccess: async (created) => {
