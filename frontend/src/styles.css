@@ -6187,7 +6187,9 @@ body.split-dragging {
 .carto-type-objects-bar .carto-type-objects-search {
   flex: 1 1 260px;
 }
-.carto-check {
+/* La colonne des cases à cocher du tableau, seulement : sans ce préfixe, la règle écrasait
+   aussi les lignes « Vérifications » des fenêtres d'import (`li.carto-check`). */
+.carto-type-objects-list .carto-check {
   width: 32px;
   text-align: center;
 }

@@ -264,9 +264,10 @@ describe('Séquences — importer un diagramme collecté dans raw (ticket 4ddec0
     const warnings = within(dialog).getByRole('list', { name: 'Constructions PlantUML non converties' })
     expect(within(warnings).getByText('ligne 2 : skinparam ignoré')).toBeInTheDocument()
     expect(await within(dialog).findByText('Diagramme de séquence Mermaid (sequenceDiagram)')).toBeInTheDocument()
-    // Sans titre : le nom proposé est celui du fichier d'origine (et son rang).
+    // Sans titre : le nom proposé est celui du fichier d'origine sans extension, tirets
+    // changés en espaces (Gael, 19/12/2026), avec son rang.
     const checked = calls.find((c) => c.path === `${BASE}/sequences/verifier`)
-    expect(JSON.parse(String(checked?.body))).toEqual({ content: mermaid, filename: 'docs/archi/flux.puml/2.puml', name: 'flux.puml #2' })
+    expect(JSON.parse(String(checked?.body))).toEqual({ content: mermaid, filename: 'docs/archi/flux.puml/2.puml', name: 'flux #2' })
     // Rien n'est enregistré tant qu'on n'a pas importé.
     expect(calls.some((c) => c.path === `${BASE}/sequences/importer`)).toBe(false)
     await user.click(within(dialog).getByRole('button', { name: 'Importer et ouvrir' }))
