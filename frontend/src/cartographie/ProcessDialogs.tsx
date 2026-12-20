@@ -409,6 +409,58 @@ export function AttachProcessDialog({
   )
 }
 
+/** « Renommer… » au menu de la vignette (Gael, 20/12/2026) : le nom seul, la clé reste.
+ * Le serveur renomme aussi l'unique piscine qui portait le même nom. */
+export function RenameProcessDialog({
+  spaceId,
+  branchId,
+  process,
+  onClose,
+}: {
+  spaceId: string
+  branchId: string
+  process: CartoProcessSummary
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  const [name, setName] = useState(process.name)
+  const ready = name.trim() !== '' && name.trim() !== process.name
+  const rename = useMutation({
+    mutationFn: () => api.renameCartoProcess(spaceId, branchId, process.key, name.trim()),
+    onSuccess: async () => {
+      await invalidate()
+      onClose()
+    },
+  })
+  return (
+    <Dialog title={t('cartoRenameProcessTitle', { name: process.name })} onClose={onClose}>
+      <ErrorList messages={rename.error ? errorMessages(t, rename.error) : []} />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (ready) rename.mutate()
+        }}
+      >
+        <div className="field">
+          <label className="field-label" htmlFor="carto-process-rename">
+            {t('cartoName')}
+          </label>
+          <input id="carto-process-rename" className="input" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div className="row modal-foot">
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancelEdit')}
+          </button>
+          <BusyButton type="submit" className="btn btn-primary" busy={rename.isPending} busyText={t('cartoRenameBusy')} disabled={!ready}>
+            {t('cartoRenameConfirm')}
+          </BusyButton>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
 /** À l'ouverture d'un processus non rattaché (ticket 48335b93, critère 6) : le rattacher
  * d'abord à un processus métier, ou « Continuer sans » (la boîte à outils montre alors
  * tout l'espace). */

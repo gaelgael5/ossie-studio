@@ -191,6 +191,27 @@ async def test_rattacher_un_processus_importe(space: ApiSpace) -> None:
     assert content == RETOURS.replace('id="Definitions_1x2y3z"', 'id="PRC-RETOURS"')
 
 
+async def test_renommer_un_processus_garde_la_cle(space: ApiSpace) -> None:
+    await space.client.post(
+        _url(space, "/importer"), json={"key": "PRC-RETOURS", "name": "", "content": RETOURS}
+    )
+    answer = await space.client.post(
+        _url(space, "/PRC-RETOURS/renommer"), json={"name": "  Retours en magasin  "}
+    )
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["key"], answer.json()["name"]) == ("PRC-RETOURS", "Retours en magasin")
+    content = (await space.client.get(_url(space, "/PRC-RETOURS/contenu"))).json()["content"]
+    assert 'name="Retours en magasin"' in content
+
+
+async def test_renommer_refuse_un_nom_vide_ou_un_processus_absent(space: ApiSpace) -> None:
+    await space.client.post(_url(space), json={"key": "PRC-A", "name": "A"})
+    empty = await space.client.post(_url(space, "/PRC-A/renommer"), json={"name": "  "})
+    assert (empty.status_code, empty.json()["error"]) == (400, "carto_process_name_missing")
+    absent = await space.client.post(_url(space, "/PRC-ABSENT/renommer"), json={"name": "B"})
+    assert absent.status_code == 404, absent.text
+
+
 async def test_supprimer_un_processus_garde_les_objets(space: ApiSpace) -> None:
     await space.client.post(
         _url(space), json={"key": "PRC-A", "name": "A", "detail_of": "PRC-PRISE-COMMANDE"}

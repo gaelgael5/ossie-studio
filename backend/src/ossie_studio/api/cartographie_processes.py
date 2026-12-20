@@ -44,6 +44,7 @@ from ossie_studio.cartographie.process import (
     process_path,
     read_process,
     referenced_objects,
+    renamed_process,
     resolve_reference,
     save_process,
     stored_tags,
@@ -94,6 +95,11 @@ class CheckBody(BaseModel):
 class AttachBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     detail_of: str | None = None
+
+
+class RenameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = ""
 
 
 class SaveBody(BaseModel):
@@ -607,6 +613,36 @@ async def attach_process(
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
         f"rattache le processus {key}", key, write,
+    )  # fmt: skip
+
+
+@router.post("/{key}/renommer")
+async def rename_process(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieAccess,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    body: RenameBody,
+) -> dict[str, object]:
+    """Renomme le processus (menu « Renommer… » de la vignette) : seul son nom change,
+    et celui de son unique participant s'il portait le même ; la clé reste."""
+    await require_kind(conn, user, space_id, diagram_kind(BPMN), UPDATE)
+    name = body.name.strip()
+    if not name:
+        raise api_error(CartographieError("process_name_missing"))
+
+    def write(root: Path) -> None:
+        read_process(root, key)  # le processus doit exister
+        text = (root / process_path(key)).read_text(encoding="utf-8")
+        save_process(root, key, renamed_process(text, name), create=False)
+
+    return await _write(
+        conn, crypto, workdir, manager, space_id, branch_id, user,
+        f"renomme le processus {key}", key, write,
     )  # fmt: skip
 
 

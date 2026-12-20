@@ -53,6 +53,7 @@ from ossie_studio.cartographie.model import BPMN, CARTO_DIR, is_valid_key, objec
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.cartographie.xml_text import (
     URBAN_NS,
+    attribute_value,
     escape_attr,
     reference_xml,
     urban_tags_of,
@@ -477,6 +478,19 @@ def with_definitions_id(text: str, key: str) -> str:
 def with_process_name(text: str, name: str) -> str:
     """Le même texte, le nom du premier `bpmn:process` remplacé (ajouté s'il manque)."""
     return with_name(text, "process", name, "process_not_bpmn")
+
+
+def renamed_process(text: str, name: str) -> str:
+    """Le même texte, le processus renommé (menu « Renommer… » de la vignette, Gael,
+    20/12/2026). Le seul participant, s'il portait le même nom que le processus, suit :
+    c'est le libellé de la piscine, qui sinon garderait l'ancien nom. Un participant au
+    nom différent, ou plusieurs participants, ne sont pas touchés : ils nomment autre
+    chose que le processus."""
+    read = parse_process(text)
+    out = with_process_name(text, name)
+    if read.participants == 1 and attribute_value(out, "participant", "name") == read.name:
+        out = with_name(out, "participant", name, "process_not_bpmn")
+    return out
 
 
 def with_description(text: str, description: str) -> str:

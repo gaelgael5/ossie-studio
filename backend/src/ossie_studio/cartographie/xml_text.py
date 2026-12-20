@@ -22,6 +22,7 @@ reste valide sans nouvelle version des composants urban-*.
 
 from __future__ import annotations
 
+import html
 import re
 from collections.abc import Callable, Iterable
 from xml.etree.ElementTree import Element
@@ -45,6 +46,14 @@ _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
 def _attribute(tag: str, name: str) -> re.Match[str] | None:
     return next((m for m in _ATTR.finditer(tag) if m.group(1) == name), None)
+
+
+def attribute_value(text: str, element: str, name: str) -> str | None:
+    """La valeur (entités décodées) de l'attribut `name` du premier `element`, ou None
+    (élément ou attribut absent)."""
+    tag = start_tag(text, element)
+    found = _attribute(tag.group(0), name) if tag is not None else None
+    return html.unescape(found.group(3)) if found is not None else None
 
 
 def start_tag(text: str, name: str, start: int = 0) -> re.Match[str] | None:

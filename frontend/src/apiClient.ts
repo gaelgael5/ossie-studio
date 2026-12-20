@@ -8700,6 +8700,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ detail_of: detailOf }),
     }),
+  /** Renomme un processus : son nom seul (et celui de son unique piscine de même nom). */
+  renameCartoProcess: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<CartoProcessSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/renommer`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
   deleteCartoProcess: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ deleted: string; revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}`, {
       method: 'DELETE',

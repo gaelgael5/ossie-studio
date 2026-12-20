@@ -26,6 +26,7 @@ from ossie_studio.cartographie.process import (
     processes_detailing,
     read_process,
     referenced_objects,
+    renamed_process,
     save_process,
     with_definitions_id,
     with_detail,
@@ -449,3 +450,30 @@ def test_coordonnee_non_numerique_lue_comme_zero_aperçu_sain_inchange(tmp_path:
     sane = preview(parse_process(BPMN_IO), read_cartographie(tmp_path))
     assert sane["boxes"][1]["x"] == 232.0 and sane["links"][0]["points"][0] == [268.0, 300.0]
     assert parse_process(BPMN_IO.replace('x="232"', 'x="abc"')).shapes[1].x == 0.0
+
+
+# --- Renommer (menu de la vignette, Gael, 20/12/2026) -----------------------------------
+
+_POOL = """<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="PRC-X">
+  <bpmn:collaboration id="C">
+    <bpmn:participant id="P" name="Vente d&apos;un livre" processRef="Proc" />
+  </bpmn:collaboration>
+  <bpmn:process id="Proc" name="Vente d&apos;un livre" isExecutable="false" />
+</bpmn:definitions>
+"""
+
+
+def test_renommer_le_processus_et_sa_piscine_de_meme_nom() -> None:
+    out = renamed_process(_POOL, "Vente en ligne")
+    assert out.count('name="Vente en ligne"') == 2
+    assert out.replace('name="Vente en ligne"', "") == _POOL.replace(
+        'name="Vente d&apos;un livre"', ""
+    )
+
+
+def test_renommer_garde_une_piscine_au_nom_different() -> None:
+    text = _POOL.replace('name="Vente d&apos;un livre" processRef', 'name="Librairie" processRef')
+    out = renamed_process(text, "Vente en ligne")
+    assert 'participant id="P" name="Librairie"' in out
+    assert '<bpmn:process id="Proc" name="Vente en ligne"' in out
