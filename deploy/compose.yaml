@@ -28,14 +28,39 @@ services:
       timeout: 3s
       retries: 10
 
+  # Service ponctuel, à chaque déploiement : crée le compte de l'application, propriétaire de
+  # la base mais sans aucun droit de superutilisateur, et lui transfère la propriété des
+  # objets déjà créés (une instance installée avant ce compte). Rejouable sans effet de bord.
+  # Le compte POSTGRES_USER, superutilisateur, ne sert plus qu'ici et à l'administration.
+  db-roles:
+    image: postgres:16
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-ossie}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-ossie_studio}
+      OSSIE_DB_USER: ${OSSIE_DB_USER:-ossie_app}
+      OSSIE_DB_PASSWORD: ${OSSIE_DB_PASSWORD:?OSSIE_DB_PASSWORD manquant - openssl rand -hex 24}
+    configs:
+      - source: db-roles
+        target: /db-roles.sql
+    command: ["psql", "--no-psqlrc", "-v", "ON_ERROR_STOP=1", "-f", "/db-roles.sql"]
+
   backend:
     image: ghcr.io/gaelgael5/ossie-studio-backend:${OSSIE_VERSION:-latest}
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
+      db-roles:
+        condition: service_completed_successfully
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-ossie}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ossie_studio}
+      # Le compte de l'application (service db-roles), pas le superutilisateur de la base.
+      DATABASE_URL: postgresql://${OSSIE_DB_USER:-ossie_app}:${OSSIE_DB_PASSWORD}@db:5432/${POSTGRES_DB:-ossie_studio}
       WORK_VOLUME_PATH: /volumes/work
       SOURCES_VOLUME_PATH: /volumes/sources
       WORKTREES_VOLUME_PATH: /volumes/worktrees
@@ -114,9 +139,11 @@ services:
       VERTEXAI_CREDENTIALS:
       AZURE_AI_API_KEY:
     # La console (/ui) et l'API de la passerelle sont servies par le même serveur, sur le
-    # même port. Toute requête à l'API exige une clé.
+    # même port. Toute requête à l'API exige une clé. Par défaut, ouvertes à la seule machine
+    # (127.0.0.1) ; LITELLM_PORT=4000 les ouvre au réseau (README, « Passerelle LiteLLM »).
+    # Le backend n'en dépend pas : il joint la passerelle par le réseau interne litellm.
     ports:
-      - "${LITELLM_PORT:-4000}:4000"
+      - "${LITELLM_PORT:-127.0.0.1:4000}:4000"
     # litellm : le backend d'Ossie la joint. litellm-db : sa base. Ni la base ni le frontend
     # d'Ossie ne lui sont joignables.
     networks:
@@ -161,6 +188,69 @@ networks:
   # La passerelle et sa base, rien d'autre ; pas d'accès à l'extérieur.
   litellm-db:
     internal: true
+
+configs:
+  # Le script du service db-roles. Pas de signe dollar ici : Compose le lirait comme une
+  # variable. Les noms et le mot de passe viennent de l'environnement (\getenv) et passent
+  # par format(%I, %L), jamais collés tels quels dans le SQL.
+  db-roles:
+    content: |
+      \set ON_ERROR_STOP on
+      \getenv app_user OSSIE_DB_USER
+      \getenv app_password OSSIE_DB_PASSWORD
+      SELECT :'app_user' = current_user AS same_user \gset
+      \if :same_user
+        \warn 'OSSIE_DB_USER doit différer de POSTGRES_USER : le compte de l application ne peut pas être le superutilisateur.'
+        SELECT CAST('OSSIE_DB_USER identique à POSTGRES_USER' AS integer);
+      \endif
+      SELECT format('CREATE ROLE %I', :'app_user')
+       WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'app_user') \gexec
+      SELECT format('ALTER ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L',
+                    :'app_user', :'app_password') \gexec
+      SELECT format('ALTER DATABASE %I OWNER TO %I', current_database(), :'app_user') \gexec
+      -- Schémas (public appartient déjà à pg_database_owner, donc au propriétaire de la base).
+      SELECT format('ALTER SCHEMA %I OWNER TO %I', n.nspname, :'app_user')
+        FROM pg_namespace n
+       WHERE n.nspname NOT LIKE 'pg^_%' ESCAPE '^' AND n.nspname <> 'information_schema'
+         AND pg_get_userbyid(n.nspowner) NOT IN (:'app_user', 'pg_database_owner') \gexec
+      -- Tables, vues, vues matérialisées, tables étrangères : leurs index, leurs séquences
+      -- liées (IDENTITY, serial) et leurs types suivent.
+      SELECT format('ALTER %s %s OWNER TO %I',
+                    CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
+                                   WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END,
+                    c.oid::regclass, :'app_user')
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+         AND n.nspname NOT LIKE 'pg^_%' ESCAPE '^' AND n.nspname <> 'information_schema'
+         AND pg_get_userbyid(c.relowner) <> :'app_user'
+         AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
+                         AND d.objid = c.oid AND d.deptype = 'e') \gexec
+      -- Séquences indépendantes d'une table (les autres ont suivi leur table).
+      SELECT format('ALTER SEQUENCE %s OWNER TO %I', c.oid::regclass, :'app_user')
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE c.relkind = 'S'
+         AND n.nspname NOT LIKE 'pg^_%' ESCAPE '^' AND n.nspname <> 'information_schema'
+         AND pg_get_userbyid(c.relowner) <> :'app_user'
+         AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
+                         AND d.objid = c.oid AND d.deptype IN ('a', 'i', 'e')) \gexec
+      -- Fonctions et procédures (par exemple celles des déclencheurs).
+      SELECT format('ALTER ROUTINE %s OWNER TO %I', p.oid::regprocedure, :'app_user')
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname NOT LIKE 'pg^_%' ESCAPE '^' AND n.nspname <> 'information_schema'
+         AND pg_get_userbyid(p.proowner) <> :'app_user'
+         AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+                         AND d.objid = p.oid AND d.deptype = 'e') \gexec
+      -- Types créés à part : énumérations, domaines, intervalles, types composites isolés.
+      SELECT format('ALTER %s %s OWNER TO %I',
+                    CASE t.typtype WHEN 'd' THEN 'DOMAIN' ELSE 'TYPE' END,
+                    t.oid::regtype, :'app_user')
+        FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+       WHERE n.nspname NOT LIKE 'pg^_%' ESCAPE '^' AND n.nspname <> 'information_schema'
+         AND t.typtype IN ('e', 'd', 'r', 'c')
+         AND (t.typrelid = 0 OR (SELECT relkind FROM pg_class WHERE oid = t.typrelid) = 'c')
+         AND pg_get_userbyid(t.typowner) <> :'app_user'
+         AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_type'::regclass
+                         AND d.objid = t.oid AND d.deptype = 'e') \gexec
 
 volumes:
   # La base : identité, droits, configuration. À sauvegarder.

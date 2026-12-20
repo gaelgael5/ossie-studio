@@ -8,13 +8,19 @@
 # Mode d'emploi : README, « Base externe ».
 #
 # Limite connue : Compose lit les variables de chaque fichier avant de les fusionner, donc
-# POSTGRES_PASSWORD, exigé par le service `db` de compose.yaml, reste obligatoire même ici,
-# où il ne sert à rien. N'importe quelle valeur convient (install.sh en génère une).
+# POSTGRES_PASSWORD et OSSIE_DB_PASSWORD, exigés par les services `db` et `db-roles` de
+# compose.yaml, restent obligatoires même ici, où ils ne servent à rien. N'importe quelle
+# valeur convient (install.sh en génère une).
 
 services:
   # Le conteneur de base ne démarre plus : il ne démarre qu'avec le profil `base-integree`,
   # que personne n'active. Son volume `dbdata`, s'il existe déjà, est gardé tel quel.
   db:
+    profiles: [base-integree]
+
+  # Le compte de l'application se crée dans la base intégrée seulement. Une base externe
+  # fournit déjà le sien, dans DATABASE_URL, et ce compte n'est pas superutilisateur.
+  db-roles:
     profiles: [base-integree]
 
   backend:
