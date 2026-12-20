@@ -12,8 +12,6 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-import urban_class
-import urban_sequence
 
 from ossie_studio.parsers import yaml_shape
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
@@ -102,22 +100,7 @@ def test_mermaid_piege(text: str) -> None:
 
 
 # Séquences, classes et entités : lues par `urban_sequence.parse` et `urban_class.parse`,
-# en temps linéaire depuis urban-sequence 2.2.2 et urban-class 1.1.2. Avec une version
-# plus ancienne, une seule de ces lignes bloque la suite de tests : le test attend la
-# montée de version (garde à retirer avec la montée, dans `pyproject.toml`).
-def _version(text: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in text.split("."))
-
-
-LINEAR_LIBRARIES = _version(urban_sequence.__version__) >= (2, 2, 2) and _version(
-    urban_class.__version__
-) >= (1, 1, 2)
-
-
-@pytest.mark.skipif(
-    not LINEAR_LIBRARIES,
-    reason="urban-sequence 2.2.2 et urban-class 1.1.2 pas encore publiés ni montés",
-)
+# en temps linéaire depuis urban-sequence 2.2.2 et urban-class 1.1.2.
 @pytest.mark.parametrize(
     "text",
     [

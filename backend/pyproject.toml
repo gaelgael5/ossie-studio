@@ -40,8 +40,8 @@ dependencies = [
     "urban-archimate==0.18.0",
     "urban-bpmn==0.5.0",
     "urban-dmn==3.0.1",  # éditeur des décisions DMN, ticket 370d1409
-    "urban-sequence==2.2.1",  # éditeur et parseur des diagrammes de séquence
-    "urban-class==1.1.1",  # diagrammes de classes et entité-relation, epic dfd37035
+    "urban-sequence==2.2.2",  # éditeur et parseur des diagrammes de séquence
+    "urban-class==1.1.2",  # diagrammes de classes et entité-relation, epic dfd37035
     "openpyxl==3.1.5",
     "lxml>=5.3",  # schéma BPMN 2.0 (XSD) et XPath sur un fichier gardé tel quel
     # lecture des contrats GraphQL (SDL et introspection), ticket e98c93a1 ; 3.2.12 et plus
