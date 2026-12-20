@@ -39,7 +39,7 @@ dependencies = [
     "snowflake-connector-python>=3.12",
     "urban-archimate==0.18.0",
     "urban-bpmn==0.5.3",
-    "urban-dmn==3.0.1",  # éditeur des décisions DMN, ticket 370d1409
+    "urban-dmn==3.1.0",  # éditeur des décisions DMN, ticket 370d1409
     "urban-sequence==2.2.1",  # éditeur et parseur des diagrammes de séquence
     "urban-class==1.1.1",  # diagrammes de classes et entité-relation, epic dfd37035
     "openpyxl==3.1.5",
