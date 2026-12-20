@@ -10,6 +10,7 @@ adresse HTTPS, ces points d'entrée répondent 404 et le journal le signale.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from urllib.parse import parse_qsl, urlsplit
 
 import asyncpg
@@ -22,9 +23,11 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from ossie_studio.client_address import client_ip
 from ossie_studio.crypto import CryptoService
 from ossie_studio.mcp_surface.guard import MCP_PATH, public_base
 from ossie_studio.oauth.provider import CONSENT_PATH, OssieOAuthProvider
+from ossie_studio.oauth.rate_limit import OAuthRateLimiter
 from ossie_studio.oauth.service import SCOPE
 
 log = structlog.get_logger(__name__)
@@ -145,30 +148,63 @@ async def _not_available(scope: Scope, receive: Receive, send: Send) -> None:
     await JSONResponse({"error": "not_found"}, status_code=404)(scope, receive, send)
 
 
+# Jeux de routes gardés, par adresse publique. Sans `PUBLIC_BASE_URL`, l'adresse vient de
+# l'en-tête `Host` de la requête, que l'appelant choisit : la mémoire est donc bornée, les
+# adresses les moins récemment servies sont oubliées (ticket B7).
+MAX_CACHED_ROUTERS = 16
+
+
 class OAuthEndpoints:
     """Application ASGI des points d'entrée OAuth, aiguillée par la garde MCP."""
 
     paths = OAUTH_PATHS
 
-    def __init__(self, pool: asyncpg.Pool, crypto: CryptoService) -> None:
+    def __init__(
+        self,
+        pool: asyncpg.Pool,
+        crypto: CryptoService,
+        rate_limiter: OAuthRateLimiter | None = None,
+    ) -> None:
         self._pool = pool
         self._crypto = crypto
-        self._routers: dict[str, Router] = {}
+        self._routers: OrderedDict[str, Router] = OrderedDict()
+        self.rate_limiter = rate_limiter or OAuthRateLimiter()
 
     def _router_for(self, base: str) -> Router | None:
         router = self._routers.get(base)
-        if router is None:
-            provider = OssieOAuthProvider(self._pool, self._crypto, base)
-            try:
-                router = Router(routes=_routes(provider))
-            except ValueError:
-                log.warning("oauth_issuer_invalid", base=base)
-                return None
-            self._routers[base] = router
+        if router is not None:
+            self._routers.move_to_end(base)
+            return router
+        provider = OssieOAuthProvider(self._pool, self._crypto, base)
+        try:
+            router = Router(routes=_routes(provider))
+        except ValueError:
+            log.warning("oauth_issuer_invalid", base=base[:200])
+            return None
+        self._routers[base] = router
+        while len(self._routers) > MAX_CACHED_ROUTERS:
+            self._routers.popitem(last=False)
         return router
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        router = self._router_for(public_base(Request(scope)))
+        request = Request(scope)
+        client = client_ip(request)
+        # Le pré-vol CORS d'un `/register` ne compte pas : un enregistrement vaut un appel.
+        retry_after = (
+            None
+            if scope.get("method") == "OPTIONS"
+            else self.rate_limiter.hit(scope.get("path", ""), client)
+        )
+        if retry_after is not None:
+            log.warning("oauth_rate_limited", path=scope.get("path", ""), client=client)
+            response = JSONResponse(
+                {"error": "rate_limited", "error_description": "too many requests"},
+                status_code=429,
+                headers={"Retry-After": str(retry_after), "Cache-Control": "no-store"},
+            )
+            await response(scope, receive, send)
+            return
+        router = self._router_for(public_base(request))
         if router is None:
             await _not_available(scope, receive, send)
             return
