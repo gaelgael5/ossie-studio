@@ -86,3 +86,69 @@ async def test_login_autre_casse_mauvais_mot_de_passe_refuse(
     )
     assert response.status_code == 401
     assert response.json()["error"] == "invalid_credentials"
+
+
+# --- Le temps de réponse ne révèle pas les comptes OIDC (ticket B5) ------------------------
+
+
+class _CountingHasher:
+    """Enveloppe le hacheur argon2 et compte les vérifications menées jusqu'au calcul :
+    c'est lui qui fait la durée de la réponse, compter ses passages mesure ce que la
+    durée révèle, sans dépendre de la charge de la machine. Un hash illisible est rejeté
+    avant tout calcul : il ne compte pas."""
+
+    def __init__(self, real: object) -> None:
+        self._real = real
+        self.verifications = 0
+
+    def verify(self, hash_: str, password: str) -> bool:
+        from argon2.exceptions import InvalidHashError
+
+        try:
+            result: bool = self._real.verify(hash_, password)  # type: ignore[attr-defined]
+        except InvalidHashError:
+            raise
+        except Exception:
+            self.verifications += 1
+            raise
+        self.verifications += 1
+        return result
+
+    def hash(self, password: str) -> str:
+        return self._real.hash(password)  # type: ignore[attr-defined,no-any-return]
+
+
+@pytest.mark.parametrize("stored_hash", [None, "", "pas-un-hash-argon2"])
+async def test_login_compte_sans_mot_de_passe_coute_un_calcul_argon2_comme_les_autres(
+    client: AsyncClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch, stored_hash: str | None
+) -> None:
+    from ossie_studio import security
+    from ossie_studio.models import ROLE_USER
+
+    await bootstrap_admin(client)
+    await client.post("/api/logout")
+    await create_plain_user(app, "lecteur@example.org", "motdepasse-solide-1")
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3)",
+            "federe@example.org",
+            stored_hash,
+            ROLE_USER,
+        )
+    counting = _CountingHasher(security._hasher)
+    monkeypatch.setattr(security, "_hasher", counting)
+
+    costs: dict[str, int] = {}
+    for email in ("lecteur@example.org", "federe@example.org", "inconnu@example.org"):
+        before = counting.verifications
+        response = await client.post(
+            "/api/login", json={"email": email, "password": "faux-mot-de-passe"}
+        )
+        assert response.status_code == 401
+        costs[email] = counting.verifications - before
+
+    assert costs == {
+        "lecteur@example.org": 1,
+        "federe@example.org": 1,
+        "inconnu@example.org": 1,
+    }
