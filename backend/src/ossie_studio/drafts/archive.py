@@ -19,6 +19,10 @@ ordinaire du brouillon :
 - de même si elle apporte une source dont la personne ne voit pas la connexion, avec une
   autre cible que celle qui est publiée (ticket 3bd09538) : l'écran des sources ne
   l'aurait pas laissée l'écrire ;
+- de même (ticket M5) si un objet est d'un type que son profil ne lui laisse pas créer,
+  modifier ou supprimer (droits par type, `authz/kind_rights.py`), ou s'il pose un niveau
+  de certification restreint sans « Gouvernance : certifier » : les mêmes refus que
+  l'écran et l'agent, objet par objet ;
 - un objet identique à la tête du moment n'a rien à faire au brouillon (il en sort
   s'il y était), comme pour toute écriture ;
 - sinon il y entre avec sa base d'origine : une base qui a changé depuis le signale
@@ -42,14 +46,17 @@ from typing import IO, Literal, cast
 
 import asyncpg
 import structlog
+import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from ossie_studio.authz.kind_rights import ASSET, CREATE, DELETE, RULES, UPDATE, KindRights
 from ossie_studio.authz.paths import (
     REFERENTIEL_INTERNAL_WRITE,
     referentiel_name,
     write_capabilities,
 )
 from ossie_studio.crypto import CryptoService
+from ossie_studio.doc_index.extract import index_file
 from ossie_studio.doc_index.queue import WRITE_BATCH, request_pass
 from ossie_studio.doc_index.service import tree_listing
 from ossie_studio.doc_index.store import ViewKey
@@ -64,7 +71,12 @@ from ossie_studio.drafts.store import (
 )
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
+from ossie_studio.governance.repo import read_certs
+from ossie_studio.governance.tags import normalize_tag_id
+from ossie_studio.mcp_surface.document_type_base import DocumentError
+from ossie_studio.mcp_surface.document_types import get_document_type
 from ossie_studio.models import GitSpace, SpaceBranch, User
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import load_model, model_internal
@@ -416,6 +428,116 @@ def archived_manifests(archived: list[DraftObject]) -> dict[str, SourceManifest]
     return out
 
 
+def _before(root: Path, path: str) -> bytes | None:
+    """Le contenu de `path` dans la vue de la personne (tête et brouillon), None s'il n'y
+    est pas. Les chemins passant par un lien sont refusés avant (`linked_paths`)."""
+    file = root / path
+    try:
+        return file.read_bytes() if file.is_file() and not file.is_symlink() else None
+    except OSError:
+        return None
+
+
+def _gesture(before: bytes | None, after: bytes | None) -> str:
+    if after is None:
+        return DELETE
+    return UPDATE if before is not None else CREATE
+
+
+def _triage(data: bytes | None) -> object:
+    try:
+        return parse_manifest(data.decode("utf-8")).triage if data is not None else []
+    except (ManifestError, UnicodeDecodeError):
+        return None
+
+
+# Les types de document qui ne sont qu'une **partie** d'un fichier qu'un autre écran écrit
+# aussi : les règles de tri vivent dans le manifeste de la source. Réécrire le fichier ne
+# les touche pas forcément ; elles sont comparées à part (`_triage`).
+_PART_OF_FILE = frozenset({"regles_tri"})
+
+
+def _document_kinds(root: Path, path: str, data: bytes, gesture: str) -> list[tuple[str, str]]:
+    """Les (clé de genre, action) que réglerait l'écriture des documents du fichier, par le
+    registre des types de document (celui des primitives d'écriture de l'agent)."""
+    out: list[tuple[str, str]] = []
+    for doc in index_file(path, data).documents:
+        if doc.document_type in _PART_OF_FILE:
+            continue
+        try:
+            doc_type = get_document_type(doc.document_type)
+        except DocumentError:
+            continue
+        if doc_type.kind_of is not None:
+            out.append((doc_type.kind_of(root, doc.identity), doc_type.kind_action(gesture)))
+    return out
+
+
+def object_kinds(root: Path, obj: DraftObject) -> list[tuple[str, str]]:
+    """Les (clé de genre, action) qu'exige la restauration de `obj` dans la vue `root` :
+    celles des écritures ordinaires du même fichier.
+
+    - un document du registre qui a un genre (objet ou relation de la cartographie,
+      diagramme, domaine, dataset…) : son genre, avec l'action du geste (créer, modifier,
+      supprimer, selon la vue et l'archive) ;
+    - un asset retenu ou un enrichissement (fichiers de la curation sous `sources/`) : le
+      genre « asset », comme les routes de la curation ;
+    - un manifeste de source dont les règles de tri changent : « gérer les règles »."""
+    before = _before(root, obj.path)
+    gesture = _gesture(before, obj.content)
+    kinds: list[tuple[str, str]] = []
+    for data in (before, obj.content):
+        if data is not None:
+            kinds += _document_kinds(root, obj.path, data, gesture)
+    top, _, rest = obj.path.partition("/")
+    if top == SOURCES_DIR:
+        if write_capabilities(obj.path) == ("curation:write",):
+            kinds.append((ASSET, gesture))
+        if rest.endswith(f"/{MANIFEST_FILENAME}") and _triage(before) != _triage(obj.content):
+            kinds.append((ASSET, RULES))
+    return list(dict.fromkeys(kinds))
+
+
+def kind_forbidden_paths(root: Path, archived: list[DraftObject], rights: KindRights) -> list[str]:
+    """Les chemins de l'archive dont une action est refusée par les droits par type de la
+    personne (ticket M5) : `KindRights.allows`, la fonction de contrôle des routes et des
+    primitives. Sans réglage par type, le repli est la capacité : rien de plus n'est refusé
+    que par `forbidden_paths`."""
+    return [
+        o.path
+        for o in archived
+        if any(not rights.allows(kind, action) for kind, action in object_kinds(root, o))
+    ]
+
+
+def _cert_tags_of(data: bytes | None) -> set[str]:
+    if data is None:
+        return set()
+    try:
+        loaded = yaml.safe_load(data)
+    except (yaml.YAMLError, UnicodeDecodeError):
+        return set()
+    tags = loaded.get("x-tags") if isinstance(loaded, dict) else None
+    return {normalize_tag_id(str(t)) for t in tags} if isinstance(tags, list) else set()
+
+
+def restricted_certifications(root: Path, archived: list[DraftObject]) -> list[tuple[str, str]]:
+    """(chemin, niveau) pour chaque niveau de certification **restreint** que l'archive pose
+    sur un fichier qui ne le portait pas dans la vue (ticket M5) : à l'écran, poser un
+    niveau restreint demande « Gouvernance : certifier » (`curation_actions.certify`) ; le
+    retirer ou poser un niveau ouvert, non. Les niveaux sont ceux de la vue."""
+    restricted = {normalize_tag_id(c.tag): c.id for c in read_certs(root) if c.tag and c.restricted}
+    if not restricted:
+        return []
+    out: list[tuple[str, str]] = []
+    for obj in archived:
+        if obj.content is None or not obj.path.endswith((".yaml", ".yml")):
+            continue
+        added = _cert_tags_of(obj.content) - _cert_tags_of(_before(root, obj.path))
+        out += [(obj.path, restricted[t]) for t in sorted(added) if t in restricted]
+    return out
+
+
 def _refuse_connections(slugs: list[str]) -> None:
     if slugs:
         path = f"{SOURCES_DIR}/{slugs[0]}/{MANIFEST_FILENAME}"
@@ -433,11 +555,14 @@ async def restore_draft_archive(
 ) -> RestorePlan:
     """Restaure des objets lus par `read_draft_archive` dans le brouillon de `user`
     (`workdir` est sa vue) ; une passe de validation est demandée ensuite. Refusé en
-    entier si un objet touche un domaine où la personne n'a pas le droit d'écrire, ou
-    apporte une source qui ne cite pas une connexion de l'espace."""
+    entier si un objet touche un domaine où la personne n'a pas le droit d'écrire, un type
+    que son profil lui refuse, pose un niveau de certification restreint sans le droit de
+    certifier, ou apporte une source qui ne cite pas une connexion de l'espace."""
     user_id = workdir.user_id
     capabilities = await load_capabilities(conn, user, space_id)
     _refuse(forbidden_paths(archived, capabilities))
+    rights = await load_kind_rights(conn, user, space_id)
+    can_certify = "governance:certify" in capabilities
     # Ticket d6c0e8f2 : le droit d'écrire le chemin (`sources:declare`) ne dit rien du
     # contenu du manifeste. Une source ne cite qu'une connexion de son espace, comme à
     # l'écran : une archive qui en apporte une autre (connexion personnelle, d'un autre
@@ -457,6 +582,16 @@ async def restore_draft_archive(
             raise ApiError("draft_path_invalid", status_code=400)
         if REFERENTIEL_INTERNAL_WRITE not in capabilities:
             _refuse(internal_referentiel_paths(ctx.path, archived))
+        # Ticket M5 : les droits par type et la certification restreinte, objet par objet,
+        # comme les écritures ordinaires ; l'archive entière est refusée, rien n'est écrit.
+        _refuse(kind_forbidden_paths(ctx.path, archived, rights))
+        if not can_certify:
+            certified = restricted_certifications(ctx.path, archived)
+            if certified:
+                path, level = certified[0]
+                raise ApiError(
+                    "certification_restricted", status_code=403, certification=level, path=path
+                )
         heads = await tree_listing(ctx.path, ctx.env, ctx.head)
         result = plan_restore(archived, before.objects, heads)
         if not result.restored and not result.replaced:

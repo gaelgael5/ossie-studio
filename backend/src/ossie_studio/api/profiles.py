@@ -47,6 +47,7 @@ from ossie_studio.signup.configs import db_count_configs_for_profile
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
 from ossie_studio.users.grants import (
     PROFILE_EXCEEDS_OWN_RIGHTS,
+    kind_rights_added_beyond_author,
     missing_for_profile_edit,
     resolve_profile_grant_refusal,
 )
@@ -108,15 +109,20 @@ async def _refuse_if_exceeds(
     un profil aucune capacité qu'il n'a pas lui-même (403 nommé, rien n'est écrit). La
     tentative est journalisée : rien d'autre n'en garde trace."""
     missing = await missing_for_profile_edit(conn, author, caps, kinds, before)
-    if missing:
+    # Ticket B6 : un droit par type que l'auteur n'a pas (sa capacité est restreinte par le
+    # profil d'une équipe) ne s'ajoute pas non plus.
+    beyond = await kind_rights_added_beyond_author(conn, author, caps, kinds, before)
+    if missing or beyond:
         log.warning(
             "profile_grant_refused",
             reason=PROFILE_EXCEEDS_OWN_RIGHTS,
             profile=str(before.id) if before else None,
             missing=missing,
+            kind_rights=beyond,
             author=author.email,
         )
-        raise ApiError(PROFILE_EXCEEDS_OWN_RIGHTS, status_code=403, capabilities=missing)
+        extra: dict[str, object] = {"kind_rights": beyond} if beyond else {}
+        raise ApiError(PROFILE_EXCEEDS_OWN_RIGHTS, status_code=403, capabilities=missing, **extra)
 
 
 def _payload(profile: Profile, user_count: int) -> dict[str, object]:
