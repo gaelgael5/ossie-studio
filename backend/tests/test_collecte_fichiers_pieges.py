@@ -12,7 +12,6 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-import urban_class
 import urban_sequence
 
 from ossie_studio.parsers import yaml_shape
@@ -101,22 +100,16 @@ def test_mermaid_piege(text: str) -> None:
     _fast(lambda: read_mermaid("docs/a.mmd", text))
 
 
-# Séquences, classes et entités : lues par `urban_sequence.parse` et `urban_class.parse`,
-# en temps linéaire depuis urban-sequence 2.2.2 et urban-class 1.1.2. Avec une version
-# plus ancienne, une seule de ces lignes bloque la suite de tests : le test attend la
-# montée de version (garde à retirer avec la montée, dans `pyproject.toml`).
+# Séquences : lues par `urban_sequence.parse`, en temps linéaire depuis urban-sequence
+# 2.2.2. Avec une version plus ancienne, une seule de ces lignes bloque la suite de tests :
+# le test attend la montée de version (garde à retirer avec la montée, dans `pyproject.toml`).
 def _version(text: str) -> tuple[int, ...]:
     return tuple(int(part) for part in text.split("."))
 
 
-LINEAR_LIBRARIES = _version(urban_sequence.__version__) >= (2, 2, 2) and _version(
-    urban_class.__version__
-) >= (1, 1, 2)
-
-
 @pytest.mark.skipif(
-    not LINEAR_LIBRARIES,
-    reason="urban-sequence 2.2.2 et urban-class 1.1.2 pas encore publiés ni montés",
+    _version(urban_sequence.__version__) < (2, 2, 2),
+    reason="urban-sequence 2.2.2 pas encore publié ni monté",
 )
 @pytest.mark.parametrize(
     "text",
@@ -124,6 +117,18 @@ LINEAR_LIBRARIES = _version(urban_sequence.__version__) >= (2, 2, 2) and _versio
         f"sequenceDiagram\n  A -> {SPACES}B\n",
         f"sequenceDiagram\n  participant A{SPACES}B\n",
         f"sequenceDiagram\n  note over {SPACES}A\n",
+    ],
+    ids=["sequence-message", "sequence-participant", "sequence-note"],
+)
+def test_mermaid_sequence_piege(text: str) -> None:
+    _fast(lambda: read_mermaid("docs/a.mmd", text))
+
+
+# Classes et entités : lues par `urban_class.parse`, en temps linéaire depuis urban-class
+# 1.1.2 (version épinglée).
+@pytest.mark.parametrize(
+    "text",
+    [
         f"classDiagram\n  A{'.' * 120_000}!\n",
         f"classDiagram\n  class A{SPACES}x\n",
         f"classDiagram\n  <<{SPACES}\n",
@@ -131,9 +136,6 @@ LINEAR_LIBRARIES = _version(urban_sequence.__version__) >= (2, 2, 2) and _versio
         f"erDiagram\n  A {{\n    string id{' PK' * 40_000}!\n  }}\n",
     ],
     ids=[
-        "sequence-message",
-        "sequence-participant",
-        "sequence-note",
         "classes-relation-en-points",
         "classes-declaration",
         "classes-annotation",
@@ -141,7 +143,7 @@ LINEAR_LIBRARIES = _version(urban_sequence.__version__) >= (2, 2, 2) and _versio
         "entites-attribut-a-cles",
     ],
 )
-def test_mermaid_sequence_et_classes_pieges(text: str) -> None:
+def test_mermaid_classes_piege(text: str) -> None:
     _fast(lambda: read_mermaid("docs/a.mmd", text))
 
 
