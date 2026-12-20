@@ -7,7 +7,8 @@ Deux origines fusionnées, du plus récent au plus ancien :
   donnés.
 
 Lecture seule : aucune route ne modifie ni ne supprime une ligne. Capacité
-`audit:read`.
+`audit:read` ; l'historique Git d'un espace exige en plus de lire cet espace
+(`spaces:read` sur lui).
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto
 from ossie_studio.errors import ApiError
 from ossie_studio.governance.repo import GOVERNANCE_DIR
+from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.referentiels.repo import REFERENTIELS_DIR
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
@@ -100,7 +102,7 @@ async def list_audit(
     conn: ConnDep,
     crypto: CryptoDep,
     request: Request,
-    _: AuditRead,
+    user: AuditRead,
     object_type: Annotated[str, Query(alias="type")] = "",
     actor: str = "",
     since: datetime | None = None,
@@ -120,6 +122,11 @@ async def list_audit(
     if space_id is not None and branch_id is not None and object_type not in DB_TYPES:
         branch = await db_get_branch(conn, branch_id)
         if branch is None or branch.space_id != space_id:
+            raise ApiError("branch_not_found", status_code=404)
+        # L'historique Git d'un espace n'est rendu qu'à qui lit cet espace (profil de base
+        # ou équipe rattachée) ; sinon, la même réponse qu'une branche inconnue : la
+        # réponse ne dit pas qu'un espace caché existe.
+        if "spaces:read" not in await load_capabilities(conn, user, space_id):
             raise ApiError("branch_not_found", status_code=404)
         space, username, token = await space_credentials(conn, crypto, space_id)
         try:
