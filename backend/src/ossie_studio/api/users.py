@@ -36,7 +36,9 @@ from ossie_studio.users.departure import (
     db_departure,
 )
 from ossie_studio.users.grants import (
+    resolve_personal_admin_removal_refusal,
     resolve_profile_grant_refusal,
+    resolve_team_admin_removal_refusal,
     resolve_team_join_refusal,
 )
 from ossie_studio.users.service import (
@@ -209,7 +211,9 @@ async def assign_profile(
     # Décision de Gael, ticket a3d3957d : `users:write` ne suffit plus pour donner des
     # droits. Contrôlé ici, côté serveur, avant toute écriture : masquer le choix à l'écran
     # ne protégerait rien (interdit par le ticket).
-    refusal = await resolve_profile_grant_refusal(conn, user, profile)
+    refusal = await resolve_profile_grant_refusal(
+        conn, user, profile
+    ) or await resolve_personal_admin_removal_refusal(conn, user, user_id, profile)
     if refusal is not None:
         raise _refuse_grant(refusal, user, user_id, profile=str(profile_id))
     try:
@@ -292,7 +296,11 @@ async def remove_team(
 ) -> dict[str, bool]:
     # Retire un rattachement (décision humaine). Idempotent : retirer un
     # rattachement absent n'est pas une erreur. Reste ouvert à `users:write` (ticket
-    # a3d3957d, critère 5) : retirer des droits n'élève personne.
+    # a3d3957d, critère 5) : retirer des droits n'élève personne. Sauf le profil
+    # Administrateur, qu'un non-administrateur ne retire pas (ticket B6).
+    refusal = await resolve_team_admin_removal_refusal(conn, user, team_id, user_id)
+    if refusal is not None:
+        raise _refuse_grant(refusal, user, user_id, team=str(team_id))
     async with audited(
         conn,
         user,

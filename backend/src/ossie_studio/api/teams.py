@@ -23,7 +23,10 @@ from ossie_studio.teams.service import (
     db_set_team_profile,
     db_team_bound_to_claim,
 )
-from ossie_studio.users.grants import resolve_team_profile_refusal
+from ossie_studio.users.grants import (
+    resolve_team_admin_removal_refusal,
+    resolve_team_profile_refusal,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -138,6 +141,11 @@ async def delete_team(conn: ConnDep, user: UsersWrite, team_id: uuid.UUID) -> di
         # configuration l'inscription est ouverte à tous ; on refuse, comme pour un profil
         # (`profile_in_signup_config`). La cascade reste comme filet pour le SQL direct.
         raise ApiError("team_in_signup_config", status_code=409, count=configs)
+    # Ticket B6 : supprimer une équipe au profil Administrateur le retire à ses membres.
+    refusal = await resolve_team_admin_removal_refusal(conn, user, team_id)
+    if refusal is not None:
+        log.warning("team_delete_refused", reason=refusal, team_id=str(team_id), author=user.email)
+        raise ApiError(refusal, status_code=403)
     name = await conn.fetchval("SELECT name FROM teams WHERE id = $1", team_id)
     async with audited(conn, user, DELETED, "team", team_id, name or "") as entry:
         deleted = await db_delete_team(conn, team_id)
@@ -156,6 +164,12 @@ async def set_team_profile(
     # capacités à tous les membres — une équipe « Administrateur » les rendrait
     # admins. Volontairement distinct de la gestion des utilisateurs.
     profile_id: uuid.UUID | None = None
+    # Ticket B6 : ôter le profil Administrateur à une équipe le retire à ses membres ; un
+    # non-administrateur ne le fait pas (il ne peut pas non plus le donner, plus bas).
+    refusal = await resolve_team_admin_removal_refusal(conn, user, team_id)
+    if refusal is not None:
+        log.warning("team_profile_refused", reason=refusal, team_id=str(team_id), author=user.email)
+        raise ApiError(refusal, status_code=403)
     if body.profile_id is not None:
         try:
             profile_id = uuid.UUID(body.profile_id)
