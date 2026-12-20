@@ -99,6 +99,44 @@ def test_mermaid_piege(text: str) -> None:
     _fast(lambda: read_mermaid("docs/a.mmd", text))
 
 
+# Séquences : lues par `urban_sequence.parse`, en temps linéaire depuis urban-sequence
+# 2.2.2 (version épinglée).
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"sequenceDiagram\n  A -> {SPACES}B\n",
+        f"sequenceDiagram\n  participant A{SPACES}B\n",
+        f"sequenceDiagram\n  note over {SPACES}A\n",
+    ],
+    ids=["sequence-message", "sequence-participant", "sequence-note"],
+)
+def test_mermaid_sequence_piege(text: str) -> None:
+    _fast(lambda: read_mermaid("docs/a.mmd", text))
+
+
+# Classes et entités : lues par `urban_class.parse`, en temps linéaire depuis urban-class
+# 1.1.2 (version épinglée).
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"classDiagram\n  A{'.' * 120_000}!\n",
+        f"classDiagram\n  class A{SPACES}x\n",
+        f"classDiagram\n  <<{SPACES}\n",
+        f"erDiagram\n  A[{SPACES}\n",
+        f"erDiagram\n  A {{\n    string id{' PK' * 40_000}!\n  }}\n",
+    ],
+    ids=[
+        "classes-relation-en-points",
+        "classes-declaration",
+        "classes-annotation",
+        "entites-crochet-ouvert",
+        "entites-attribut-a-cles",
+    ],
+)
+def test_mermaid_classes_piege(text: str) -> None:
+    _fast(lambda: read_mermaid("docs/a.mmd", text))
+
+
 @pytest.mark.parametrize(
     "comment",
     ["<summary>" * 20_000, "<a" * 80_000, '<see href="x">' * 12_000, '<param name="x">' * 10_000],
