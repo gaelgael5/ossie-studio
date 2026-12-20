@@ -100,10 +100,12 @@ def _without_container(text: str) -> str:
     return re.sub(pattern, "", text, count=1)
 
 
-def test_cle_rattachee_a_deux_types_sans_nom_envoye(root: Path) -> None:
-    """Décision de Gael du 11/12/2026 (ticket 0527421d, voie a) : deux éléments rattachés
-    à `objet-metier/1001` et `application/1001`. Le composant apparie sur `cle` seule :
-    aucun nom n'est envoyé pour 1001 ; un rattachement ordinaire garde son nom à jour."""
+def test_cle_rattachee_a_deux_types_un_nom_par_objet(root: Path) -> None:
+    """Ticket 0527421d (critères 2 et 3), voie (a) retirée : urban-dmn 3.1.0 apparie un
+    élément à l'objet de même type ET de même clé. `objet-metier/1001` et
+    `application/1001`, rattachés dans la même décision, reçoivent chacun leur nom à
+    jour ; un objet renommé voit son nouveau nom, même quand sa clé existe dans un autre
+    type."""
     for type_slug, name in (("objet-metier", "Client"), ("application", "ERP")):
         target = root / f"cartographie/objets/{type_slug}/1001.yaml"
         target.write_text(f"cle: '1001'\ntype: {type_slug}\nnom: {name}\n", encoding="utf-8")
@@ -115,7 +117,32 @@ def test_cle_rattachee_a_deux_types_sans_nom_envoye(root: Path) -> None:
         ("1001", "objet-metier"), ("1001", "application"), ("CTR-SAISON", "contrainte")
     }  # fmt: skip
     names = referenced_objects(decision, read_cartographie(root))
-    assert names == [{"cle": "CTR-SAISON", "nom": "Saison", "type": "contrainte"}]
+    assert sorted((n["type"], n["cle"], n["nom"]) for n in names) == [
+        ("application", "1001", "ERP"), ("contrainte", "CTR-SAISON", "Saison"),
+        ("objet-metier", "1001", "Client"),
+    ]  # fmt: skip
+    target = root / "cartographie/objets/application/1001.yaml"
+    target.write_text("cle: '1001'\ntype: application\nnom: ERP central\n", encoding="utf-8")
+    renamed = referenced_objects(decision, read_cartographie(root))
+    assert {"cle": "1001", "nom": "ERP central", "type": "application"} in renamed
+
+
+def test_reference_sans_type_d_une_cle_ambigue_rien_n_est_devine(root: Path) -> None:
+    """Ticket 0527421d (critère 4) : une référence sans type dont la clé existe dans deux
+    types ne désigne aucun objet. Les deux objets de l'espace sont envoyés : le composant
+    ne complète une référence sans type que par l'objet de même clé seul de la liste,
+    il ne devine donc pas."""
+    for type_slug, name in (("objet-metier", "Client"), ("application", "ERP")):
+        target = root / f"cartographie/objets/{type_slug}/1001.yaml"
+        target.write_text(f"cle: '1001'\ntype: {type_slug}\nnom: {name}\n", encoding="utf-8")
+    text = _attach(DISH, "dayType_id", "1001", "objet-metier")
+    text = text.replace('type="objet-metier"', "", 1)
+    decision = parse_decision(text)
+    assert ("1001", "") in {(r.key, r.type) for r in decision.references}
+    names = referenced_objects(decision, read_cartographie(root))
+    assert sorted((n["type"], n["cle"], n["nom"]) for n in names) == [
+        ("application", "1001", "ERP"), ("objet-metier", "1001", "Client"),
+    ]  # fmt: skip
 
 
 @pytest.mark.parametrize(("text", "version"), [(DISH, "1.3"), (LOAN_12, "1.2"), (LOAN_15, "1.5")])
