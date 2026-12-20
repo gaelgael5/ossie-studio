@@ -10182,6 +10182,7 @@ export const fr = {
       example_csv: 'Le fichier ne se lit pas comme un CSV avec ces réglages.',
       example_json: 'Le fichier n’est pas du JSON valide.',
       example_xlsx: 'Le fichier n’est pas un classeur Excel (xlsx) lisible.',
+      example_xlsx_too_large: 'Le classeur Excel est trop volumineux une fois décompressé (trop de contenu ou de cellules) : il est refusé.',
       example_sheet_required: 'Le classeur a plusieurs feuilles : choisissez la feuille à lire ({{detail}}).',
       model_property_exists: 'Le modèle a déjà la propriété {{property}}.',
       carto_property_exists: 'Le type a déjà la propriété {{property}}.',

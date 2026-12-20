@@ -38,6 +38,7 @@ import io
 import json
 import re
 import unicodedata
+import zipfile
 from collections.abc import Callable, Hashable, Set
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
@@ -78,6 +79,17 @@ BUDGET = 100_000
 IMPORT_CHUNK = 200
 IMPORT_CHUNK_SECONDS = 60.0
 ROOT = "$"
+
+# Bornes d'un classeur xlsx lu (ticket 2efcb691, bombe xlsx). Un fichier de quelques Ko
+# peut déclarer des centaines de Mo de XML, ou une cellule en colonne XFD sur chaque
+# ligne : lu tel quel, il épuise la mémoire du serveur. Les XML de l'archive, cumulés et
+# décompressés, sont bornés avant toute ouverture (la taille du répertoire central, que
+# `zipfile` ne dépasse jamais en lecture) ; les cellules lues, comblement compris, le sont
+# pendant la lecture. Un fichier d'import fait au plus 10 Mo : un classeur ordinaire de
+# cette taille reste loin des deux bornes.
+XLSX_MAX_UNPACKED_BYTES = 100 * 1024 * 1024
+XLSX_MAX_MEMBERS = 10_000
+XLSX_MAX_CELLS = 5_000_000
 
 # Pourquoi un élément absent du fichier est gardé (ticket 6d36073b).
 KEPT_STRATEGY = "strategy_keep"
@@ -165,12 +177,30 @@ class Example:
     notes: list[Note] = field(default_factory=list)
 
 
-def sheet_names(raw: bytes) -> list[str]:
-    """Les feuilles d'un classeur xlsx ; ExampleError si le fichier ne se lit pas."""
+def _check_xlsx_archive(raw: bytes) -> None:
+    """Refuse, avant de l'ouvrir, un classeur dont l'archive décompressée dépasse les
+    bornes (ticket 2efcb691)."""
     try:
-        book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            members = archive.infolist()
+    except (zipfile.BadZipFile, OSError, ValueError, EOFError) as exc:
+        raise ExampleError("example_xlsx", str(exc)) from None
+    unpacked = sum(info.file_size for info in members)
+    if len(members) > XLSX_MAX_MEMBERS or unpacked > XLSX_MAX_UNPACKED_BYTES:
+        raise ExampleError("example_xlsx_too_large", str(XLSX_MAX_UNPACKED_BYTES))
+
+
+def _open_xlsx(raw: bytes) -> Any:
+    _check_xlsx_archive(raw)
+    try:
+        return openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
     except Exception as exc:  # zip, XML ou format invalides : tous refusés pareil
         raise ExampleError("example_xlsx", str(exc)) from None
+
+
+def sheet_names(raw: bytes) -> list[str]:
+    """Les feuilles d'un classeur xlsx ; ExampleError si le fichier ne se lit pas."""
+    book = _open_xlsx(raw)
     try:
         return list(book.sheetnames)
     finally:
@@ -265,15 +295,44 @@ def _read_xlsx(decl: ImportDeclaration, raw: bytes) -> Example:
         name = sheets[0]
     else:
         raise ExampleError("example_sheet_required", ", ".join(sheets))
-    book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    book = _open_xlsx(raw)
     try:
-        rows = [[_cell(v) for v in row] for row in book[name].iter_rows(values_only=True)]
+        rows = _sheet_rows(book[name])
+    except ExampleError:
+        raise
+    except Exception as exc:  # XML de la feuille invalide
+        raise ExampleError("example_xlsx", str(exc)) from None
     finally:
         book.close()
     # Les cellules vides en fin de ligne n'ajoutent pas de colonne.
     while rows and not any(str(c).strip() for c in rows[-1]):
         rows.pop()
+    # Chaque ligne à la largeur de la plus longue, comme une feuille Excel : une cellule
+    # au-delà de l'en-tête est lue sous un nom d'office, rien ne se perd.
+    width = max((len(row) for row in rows), default=0)
+    if len(rows) * width > XLSX_MAX_CELLS:
+        raise ExampleError("example_xlsx_too_large", str(XLSX_MAX_CELLS))
+    for row in rows:
+        row.extend([""] * (width - len(row)))
     return _rows_to_example(rows, decl.header)
+
+
+def _sheet_rows(sheet: Any) -> list[list[Any]]:
+    """Les lignes d'une feuille, cellules bornées (ticket 2efcb691).
+
+    La zone déclarée par la feuille (`<dimension>`) est ignorée : openpyxl comblerait
+    chaque ligne jusqu'à elle, et une feuille de quelques cellules qui déclare `A1:XFD1048576`
+    en produirait seize milliards. Chaque ligne lue compte au moins une cellule (une suite
+    de lignes absentes est aussi comblée), et sa largeur jusqu'à sa dernière cellule."""
+    sheet.reset_dimensions()
+    rows: list[list[Any]] = []
+    cells = 0
+    for row in sheet.iter_rows(values_only=True):
+        cells += max(len(row), 1)
+        if cells > XLSX_MAX_CELLS:
+            raise ExampleError("example_xlsx_too_large", str(XLSX_MAX_CELLS))
+        rows.append([_cell(v) for v in row])
+    return rows
 
 
 def read_example(decl: ImportDeclaration, raw: bytes) -> Example:

@@ -607,6 +607,7 @@ ERROR_CODES: tuple[str, ...] = (
     "example_csv",
     "example_json",
     "example_xlsx",
+    "example_xlsx_too_large",
     "example_sheet_required",
     "model_property_exists",
     "carto_property_exists",

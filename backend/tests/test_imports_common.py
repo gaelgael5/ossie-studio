@@ -258,6 +258,84 @@ def test_xlsx_plusieurs_feuilles_demande_laquelle() -> None:
     assert bad.value.code == "example_xlsx"
 
 
+def _rewrite_sheet(raw: bytes, edit: Any, extra: dict[str, bytes] | None = None) -> bytes:
+    """Le classeur `raw` dont le XML de la première feuille passe par `edit`."""
+    import io
+    import zipfile
+
+    out = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(raw)) as src,
+        zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst,
+    ):
+        for info in src.infolist():
+            data = src.read(info)
+            if info.filename == "xl/worksheets/sheet1.xml":
+                data = edit(data)
+            dst.writestr(info.filename, data)
+        for name, data in (extra or {}).items():
+            dst.writestr(name, data)
+    return out.getvalue()
+
+
+def test_xlsx_bombe_de_cellules_refusee() -> None:
+    """Ticket 2efcb691 : une cellule en colonne XFD sur chaque ligne d'un petit fichier
+    ferait combler des milliards de cellules ; refus nommé une fois la borne passée."""
+    import re
+
+    rows = "".join(
+        f'<row r="{n}"><c r="XFD{n}" t="inlineStr"><is><t>x</t></is></c></row>'
+        for n in range(1, 400)
+    )
+
+    def bomb(xml: bytes) -> bytes:
+        return re.sub(
+            rb"<sheetData>.*</sheetData>|<sheetData/>",
+            f"<sheetData>{rows}</sheetData>".encode(),
+            xml,
+            flags=re.S,
+        )
+
+    raw = _rewrite_sheet(_xlsx({"Feuil1": [["a"]]}), bomb)
+    assert len(raw) < 20_000
+    with pytest.raises(ExampleError) as refused:
+        read_example(ImportDeclaration("x", "X", "xlsx"), raw)
+    assert refused.value.code == "example_xlsx_too_large"
+
+
+def test_xlsx_zone_declaree_immense_ignoree() -> None:
+    """Ticket 2efcb691 : une feuille de deux lignes qui déclare `A1:XFD1048576` n'est pas
+    comblée jusque-là : elle se lit comme ses vraies cellules."""
+    import re
+
+    def huge(xml: bytes) -> bytes:
+        return re.sub(rb'<dimension ref="[^"]*"/>', b'<dimension ref="A1:XFD1048576"/>', xml)
+
+    raw = _rewrite_sheet(_xlsx({"Feuil1": [["cle", "poids"], ["A", 1]]}), huge)
+    example = read_example(ImportDeclaration("x", "X", "xlsx"), raw)
+    assert example.columns == ["cle", "poids"]
+    assert [r.data for r in example.records] == [{"cle": "A", "poids": 1}]
+
+
+def test_xlsx_archive_trop_lourde_une_fois_decompressee(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ticket 2efcb691 : la taille décompressée de l'archive est bornée avant ouverture,
+    pour la lecture des feuilles comme pour celle des lignes."""
+    from ossie_studio.imports import engine
+
+    monkeypatch.setattr(engine, "XLSX_MAX_UNPACKED_BYTES", 1024 * 1024)
+    raw = _rewrite_sheet(
+        _xlsx({"Feuil1": [["a"], ["1"]]}), lambda xml: xml, {"xl/media/vide.bin": b"\0" * 2_000_000}
+    )
+    assert len(raw) < 100_000
+    for read in (
+        engine.sheet_names,
+        lambda r: read_example(ImportDeclaration("x", "X", "xlsx"), r),
+    ):
+        with pytest.raises(ExampleError) as refused:
+            read(raw)
+        assert refused.value.code == "example_xlsx_too_large"
+
+
 def test_colonnes_comparees_aux_proprietes() -> None:
     from ossie_studio.imports.columns import compare, infer_type, property_name
 

@@ -10154,6 +10154,7 @@ export const en = {
       example_csv: 'The file cannot be read as CSV with these settings.',
       example_json: 'The file is not valid JSON.',
       example_xlsx: 'The file is not a readable Excel workbook (xlsx).',
+      example_xlsx_too_large: 'The Excel workbook is too large once unpacked (too much content or too many cells): it is refused.',
       example_sheet_required: 'The workbook has several sheets: choose the sheet to read ({{detail}}).',
       model_property_exists: 'The model already has the property {{property}}.',
       carto_property_exists: 'The type already has the property {{property}}.',
