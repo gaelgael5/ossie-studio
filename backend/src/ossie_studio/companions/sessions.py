@@ -145,6 +145,10 @@ class CompanionSessions:
             return
         async with live.lock:
             if live.fresh:
+                if replay:
+                    # Les échanges rejoués peuvent porter des données d'Ossie-studio
+                    # (ticket 8ef749fc) : la session les a donc vues.
+                    live.confirmations.saw_ossie_data()
                 prompt = replay + prompt
                 live.fresh = False
             outbox = live.confirmations.new_turn()

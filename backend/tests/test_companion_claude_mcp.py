@@ -336,6 +336,8 @@ class _Asked:
     def __init__(self, *answers: bool) -> None:
         self.events: list[ExternalConfirm] = []
         self._answers = iter(answers)
+        # Aucune donnée d'Ossie-studio lue dans ces sessions (ticket 8ef749fc).
+        self.ossie_data_seen = False
 
     async def ask(self, _request: ToolRequest, event: Any) -> bool:
         self.events.append(event)
