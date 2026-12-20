@@ -4078,6 +4078,9 @@ export type CompanionMcpStatus = 'pending' | 'validated' | 'refused'
 export interface CompanionMcpTool {
   name: string
   read_only: boolean
+  /** Le serveur a changé l'outil (description ou schéma) depuis sa validation : il n'est
+   * plus branché tant que l'administrateur ne l'a pas enregistré à nouveau. */
+  suspended?: boolean
 }
 
 /** Longueurs et nombres maximaux de saisie. */
@@ -4159,6 +4162,8 @@ export interface CompanionMcpRemoteTool {
   read_only_hint: boolean
   allowed: boolean
   read_only: boolean
+  /** Permis, mais différent de la version validée : enregistrer valide celle-ci. */
+  changed?: boolean
 }
 
 export interface CompanionMcpToolListing {

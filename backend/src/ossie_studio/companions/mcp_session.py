@@ -24,6 +24,14 @@ Tout MCP qui échoue à l'une d'elles est **ignoré**, et la session s'ouvre qua
 le résultat de la vérification (5) est noté pour que la page le signale. Une panne de
 cette lecture tout entière laisse la session s'ouvrir avec le seul MCP d'Ossie-studio.
 
+Ticket 8ef749fc (Gael, 20/12/2026) : une fois l'accès retenu, la liste des outils est lue
+ici, et chaque outil permis est comparé à la version que l'administrateur a validée
+(description et schéma d'entrée figés). Un outil changé depuis est **suspendu** (lui seul :
+les autres restent) et signalé à l'administrateur ; un outil validé avant ce ticket est
+figé sur cette première lecture. Le moteur reçoit la version validée
+(`ExternalMcp.definitions`) et ne lit jamais lui-même la liste du serveur : il ne voit donc
+que ce que l'administrateur a vu.
+
 Dans la session, le moteur ne reçoit que les outils cochés ; chaque appel est revérifié
 ici (`external_confirmer`) : serveur inconnu ou outil non coché, refusé ; outil marqué
 « lecture seule » par l'administrateur, accepté tant que la session n'a vu aucune donnée
@@ -57,9 +65,11 @@ from ossie_studio.companions.mcp_catalog import (
     Activation,
     McpServer,
     db_list_activations,
+    db_pin_tool,
     db_record_check,
+    db_suspend_tool,
 )
-from ossie_studio.companions.mcp_client import SESSION_CHECK_TIMEOUT
+from ossie_studio.companions.mcp_client import SESSION_CHECK_TIMEOUT, list_tools
 from ossie_studio.companions.mcp_global import db_record_global_check, resolve_global_access
 from ossie_studio.companions.mcp_net import McpUrlError, clean_url
 from ossie_studio.companions.mcp_oauth import checked_access, session_renewer
@@ -69,6 +79,7 @@ from ossie_studio.companions.runtime import (
     ExternalMcp,
     ExternalToolRequest,
     SessionSpec,
+    ToolDefinition,
     ToolRequest,
 )
 from ossie_studio.crypto import CryptoService
@@ -216,10 +227,63 @@ async def _settle(
     return None
 
 
-def _finish(
+async def _definitions(
+    pool: asyncpg.Pool, server: McpServer, mode: str, access: Access
+) -> tuple[ToolDefinition, ...]:
+    """Les outils permis de ce mode, dans leur version validée, que le serveur expose
+    encore à l'identique (ticket 8ef749fc). Un outil que le serveur a changé depuis sa
+    validation est suspendu et laissé de côté ; un outil validé avant la migration 0148
+    est figé sur ce que le serveur en dit maintenant. Liste illisible : aucun outil."""
+    listing = await list_tools(server.url, access.token, max_seconds=SESSION_CHECK_TIMEOUT)
+    if not listing.ok:
+        log.info(
+            "companion_mcp_skipped", server=server.session_name, mode=mode, reason="tools_unread"
+        )
+        return ()
+    live = {tool.name: tool for tool in listing.tools}
+    kept: list[ToolDefinition] = []
+    async with pool.acquire() as conn:
+        for allowed in server.tools_for(mode):
+            remote = live.get(allowed.name)
+            if allowed.suspended or remote is None:
+                continue
+            if allowed.fingerprint is None:
+                # Figé par une autre session entre-temps : peut-être sur une autre version,
+                # la session suivante comparera.
+                if not await db_pin_tool(conn, server.id, mode, remote):
+                    continue
+                log.info("companion_mcp_tool_pinned", server=server.session_name, tool=remote.name)
+                kept.append(ToolDefinition(remote.name, remote.description, remote.input_schema))
+            elif allowed.fingerprint != remote.fingerprint:
+                if await db_suspend_tool(conn, server.id, mode, allowed.name):
+                    log.warning(
+                        "companion_mcp_tool_changed",
+                        server=server.session_name,
+                        mode=mode,
+                        tool=allowed.name,
+                    )
+            else:
+                kept.append(
+                    ToolDefinition(
+                        allowed.name, allowed.description or "", dict(allowed.input_schema or {})
+                    )
+                )
+    return tuple(kept)
+
+
+async def _finish(
     pool: asyncpg.Pool, crypto: CryptoService, server: McpServer, option: _Option, access: Access
-) -> ExternalMcp:
-    external = option.external
+) -> ExternalMcp | None:
+    definitions = await _definitions(pool, server, option.mode, access)
+    if not definitions:
+        return None
+    names = frozenset(definition.name for definition in definitions)
+    external = dataclasses.replace(
+        option.external,
+        tools=names,
+        read_only=option.external.read_only & names,
+        definitions=definitions,
+    )
     if access.kind == "oauth" and access.secret is not None and access.token is not None:
         # Le jeton du moment (renouvelé s'il le fallait), et de quoi en redonner un au
         # moteur s'il échoit pendant la session — pour l'accès global, au nom du MCP et
@@ -261,16 +325,24 @@ async def load_external_mcp(
     results = await asyncio.gather(
         *(_settle(pool, crypto, server, options) for server, options in candidates)
     )
+    settled = [
+        (server, found)
+        for (server, _), found in zip(candidates, results, strict=True)
+        if found is not None
+    ]
+    # Les outils de chaque MCP retenu, comparés à leur version validée : en parallèle.
+    finished = await asyncio.gather(
+        *(_finish(pool, crypto, server, option, access) for server, (option, access) in settled)
+    )
     kept: list[ExternalMcp] = []
-    for (server, _), settled in zip(candidates, results, strict=True):
-        if settled is None:
+    for (server, (option, _)), external in zip(settled, finished, strict=True):
+        if external is None:
             continue
-        option, access = settled
         if option.mode == GLOBAL:
             # Côté Ossie, le journal note qui a utilisé l'accès global (décision 6) : dans
             # le service distant, les actions apparaissent sous le compte de cet accès.
             log.info("companion_mcp_global_used", user_id=str(user.id), server=server.session_name)
-        kept.append(_finish(pool, crypto, server, option, access))
+        kept.append(external)
     return tuple(kept)
 
 

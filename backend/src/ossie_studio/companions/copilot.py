@@ -163,8 +163,8 @@ def offered_models(found: Any) -> list[EngineModel]:
 
 
 # MCP supplémentaires de la personne (ticket e1c4c9ae) : `with_external_mcp` les ajoute
-# aux options ci-dessous — un serveur HTTP distant de plus par MCP, avec les seuls outils
-# cochés par l'administrateur — et revérifie chacun de leurs appels. Sans MCP
+# aux options ci-dessous — les seuls outils permis par l'administrateur, comme outils de
+# l'hôte dans leur version validée (ticket 8ef749fc) — et décide de chacun de leurs appels. Sans MCP
 # supplémentaire, les options sont exactement celles-ci ; `ossie` n'est jamais remplacé.
 @with_external_mcp
 def session_options(spec: SessionSpec) -> dict[str, Any]:

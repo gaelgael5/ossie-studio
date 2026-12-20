@@ -322,6 +322,34 @@ describe('MCP supplémentaires (back-office)', () => {
     expect(writes(calls).at(-1)?.body).toEqual({ tools: [{ name: 'search', read_only: true }] })
   })
 
+  it('un outil changé par le serveur depuis sa validation est signalé suspendu, et se valide à nouveau', async () => {
+    // Ticket 8ef749fc : la version validée est figée ; un outil changé est suspendu seul.
+    const { calls, fake } = setup([
+      mcp({ tools: [{ name: 'search', read_only: true, suspended: true }, { name: 'create_page', read_only: false }] }),
+    ])
+    fake.remote = [remote('search', { read_only_hint: true, changed: true }), remote('create_page')]
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Régler' }))
+    const tools = screen.getByRole('group', { name: 'Outils autorisés' })
+    const changed = within(tools).getByText(/^Suspendu : changé par le serveur/).closest('tr') as HTMLElement
+    expect(within(changed).getByText('search')).toBeInTheDocument()
+    // Enregistrer valide la version lue : il faut donc d'abord relire la liste.
+    const save = within(tools).getByRole('button', { name: 'Enregistrer les outils' })
+    expect(save).toBeDisabled()
+    await user.click(within(tools).getByRole('button', { name: 'Lire les outils du serveur' }))
+    await within(tools).findByText('Outil search')
+    expect(within(tools).getAllByText(/^Suspendu : changé par le serveur/)).toHaveLength(1)
+    expect(save).toBeEnabled()
+    await user.click(save)
+    await screen.findByText(/Outils de « Notion » enregistrés/)
+    expect(writes(calls).at(-1)?.body).toEqual({
+      tools: [
+        { name: 'search', read_only: true },
+        { name: 'create_page', read_only: false },
+      ],
+    })
+  })
+
   it('lecture des outils sans accès : le message dit de brancher son accès, que la fiche propose', async () => {
     const { fake } = setup([mcp()])
     fake.readError = 'companion_mcp_access_required'

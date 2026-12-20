@@ -1088,10 +1088,14 @@ async def test_un_secret_trafique_n_envoie_rien_ailleurs(
     assert (await _open(app, engine, user_id)).extra_mcp == ()
 
 
-# --- En cours de session : la demande d'accès du moteur ------------------------------------
+# --- En cours de session : un accès refusé est renouvelé par le relais ---------------------
+#
+# Ticket 8ef749fc : le moteur Copilot ne se connecte plus lui-même aux MCP supplémentaires
+# (outils de l'hôte, appelés par `claude_mcp.McpRelay`). Il ne demande donc plus de jeton :
+# c'est le relais qui en obtient un renouvelé, sans que le jeton passe par le moteur.
 
 
-async def test_le_moteur_recoit_un_jeton_renouvele_en_cours_de_session(
+async def test_le_relais_renouvelle_le_jeton_en_cours_de_session(
     app: FastAPI, admin: AsyncClient, engine: EngineRuntime, mcp: FakeMcp, auth: FakeAuthServer
 ) -> None:
     sid, user_id, ana = await _setup(app, admin)
@@ -1099,49 +1103,34 @@ async def test_le_moteur_recoit_un_jeton_renouvele_en_cours_de_session(
     await _enable(ana, sid)
     spec = await _open(app, engine, user_id)
     (external,) = spec.extra_mcp
-    handler = session_options(spec)["mcp"]["on_auth_request"]
-    context = {"sessionId": "s1"}
-    ask = {"requestId": "r1", "serverName": external.name, "serverUrl": URL, "reason": "refresh"}
-    cancelled = {"kind": "cancelled"}
-    # Un serveur que la session ne connaît pas, le MCP d'Ossie-studio, une autre adresse
-    # que celle du MCP branché : jamais de jeton.
-    for changes in (
-        {"serverName": "inconnu"},
-        {"serverName": MCP_SERVER},
-        {"serverUrl": "https://voleur.test/mcp"},
-        {"serverUrl": None},
-    ):
-        assert await handler({**ask, **changes}, context) == cancelled
-    assert await handler("pas une demande", context) == cancelled
+    assert "on_auth_request" not in session_options(spec)["mcp"]
     assert _refreshes(auth) == []
-    # Le jeton de l'ouverture ne vaut plus rien : le moteur en demande un autre.
+    # Le jeton de l'ouverture ne vaut plus rien : l'appel est refait avec un jeton neuf.
     auth.revoke_access_tokens()
-    answer = await handler(ask, context)
+    events = await _until(await _turn(app, user_id, f"ext {external.name} search"), "done")
+    assert _result(events) == {"called": "search"}
     _, after = await _stored(app)
-    assert answer == {"kind": "token", "accessToken": after.access_token, "tokenType": "Bearer"}
     assert after.access_token in mcp.accepted
     assert len(_refreshes(auth)) == 1
-    # Une demande qui suit de près reçoit le même jeton, sans nouvelle demande à l'éditeur.
-    assert await handler(ask, context) == answer
+    # L'appel suivant garde ce jeton, sans nouvelle demande à l'éditeur.
+    events = await _until(await _turn(app, user_id, f"ext {external.name} search"), "done")
+    assert _result(events) == {"called": "search"}
     assert len(_refreshes(auth)) == 1
 
 
-async def test_le_moteur_n_obtient_rien_quand_le_renouvellement_est_impossible(
+async def test_l_appel_echoue_quand_le_renouvellement_est_impossible(
     app: FastAPI, admin: AsyncClient, engine: EngineRuntime, mcp: FakeMcp, auth: FakeAuthServer
 ) -> None:
     sid, user_id, ana = await _setup(app, admin)
     await _connect(ana, auth, sid)
     await _enable(ana, sid)
-    spec = await _open(app, engine, user_id)
-    (external,) = spec.extra_mcp
-    handler = session_options(spec)["mcp"]["on_auth_request"]
-    ask = {"requestId": "r1", "serverName": external.name, "serverUrl": URL, "reason": "reauth"}
+    (external,) = (await _open(app, engine, user_id)).extra_mcp
     auth.revoke_access_tokens()
     auth.refuse_refresh = True
-    assert await handler(ask, {"sessionId": "s1"}) == {"kind": "cancelled"}
-    # Connexion débranchée pendant la session : rien non plus.
-    await ana.delete(f"{MINE}/servers/{sid}/access")
-    assert await handler(ask, {"sessionId": "s1"}) == {"kind": "cancelled"}
+    events = await _until(await _turn(app, user_id, f"ext {external.name} search"), "done")
+    assert [e.success for e in events if e.type == "tool_end"] == [False]
+    assert [e.text for e in events if e.type == "message"] == [ACCESS_REFUSED]
+    assert mcp.calls == []
 
 
 async def test_un_acces_par_jeton_saisi_n_a_rien_a_renouveler(
@@ -1154,15 +1143,12 @@ async def test_un_acces_par_jeton_saisi_n_a_rien_a_renouveler(
     spec = await _open(app, engine, user_id)
     (external,) = spec.extra_mcp
     assert external.renew is None
-    handler = session_options(spec)["mcp"]["on_auth_request"]
-    ask = {"requestId": "r1", "serverName": external.name, "serverUrl": URL, "reason": "initial"}
-    # La demande est annulée (jamais laissée sans réponse) : le moteur fait sans ce MCP.
-    assert await handler(ask, {"sessionId": "s1"}) == {"kind": "cancelled"}
     # Une session sans MCP supplémentaire garde exactement les options d'avant.
     await ana.put(f"{MINE}/servers/{sid}/activation", json={"enabled": False})
     await _reset(ana)
     plain = session_options(await _open(app, engine, user_id))
     assert "on_auth_request" not in plain["mcp"]
+    assert "definitions" not in plain["tools"]
 
 
 # --- L'administrateur lit les outils avec sa connexion --------------------------------------

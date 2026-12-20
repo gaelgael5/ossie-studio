@@ -77,7 +77,9 @@ from ossie_studio.companions.mcp_catalog import (
     db_list_proposals,
     db_list_servers,
     db_propose,
+    db_read_fingerprints,
     db_record_check,
+    db_record_reads,
     db_refuse,
     db_set_access,
     db_set_enabled,
@@ -269,7 +271,12 @@ async def _in_catalog(conn: asyncpg.Connection, url: str) -> None:
 
 
 def _tools_payload(server: McpServer, mode: str = INDIVIDUAL) -> list[dict[str, Any]]:
-    return [{"name": tool.name, "read_only": tool.read_only} for tool in server.tools_for(mode)]
+    # `suspended` (ticket 8ef749fc) : le serveur a changé l'outil depuis sa validation ;
+    # il n'est plus branché tant que l'administrateur ne l'a pas enregistré à nouveau.
+    return [
+        {"name": tool.name, "read_only": tool.read_only, "suspended": tool.suspended}
+        for tool in server.tools_for(mode)
+    ]
 
 
 def _server_payload(server: McpServer) -> dict[str, Any]:
@@ -637,6 +644,9 @@ async def read_tools(
         raise ApiError(code, status_code=409)
     if not listing.ok:
         raise _refuse_probe(listing)
+    # Ce que l'administrateur a sous les yeux : c'est ce qu'enregistrer figera (ticket
+    # 8ef749fc), et non ce que le serveur dirait au moment d'enregistrer.
+    await db_record_reads(conn, server_id, mode, listing.tools)
     allowed = {tool.name: tool for tool in server.tools_for(mode)}
     exposed = {tool.name for tool in listing.tools}
     return {
@@ -649,6 +659,13 @@ async def read_tools(
                 "read_only_hint": tool.read_only_hint,
                 "allowed": tool.name in allowed,
                 "read_only": tool.name in allowed and allowed[tool.name].read_only,
+                # Permis, mais changé par le serveur depuis sa validation : enregistrer
+                # valide la version affichée ici (ticket 8ef749fc).
+                "changed": tool.name in allowed
+                and (
+                    allowed[tool.name].suspended
+                    or allowed[tool.name].fingerprint not in (None, tool.fingerprint)
+                ),
             }
             for tool in listing.tools
         ],
@@ -658,6 +675,17 @@ async def read_tools(
         "ignored": listing.ignored,
         "truncated": listing.truncated,
     }
+
+
+async def _repins(conn: asyncpg.Connection, server: McpServer, mode: str) -> bool:
+    """Enregistrer la même liste changerait-il ce qui est figé (ticket 8ef749fc) ? Oui
+    pour un outil suspendu, ou dont la dernière liste lue diffère de ce qui est figé :
+    l'enregistrer à nouveau est alors la nouvelle validation."""
+    read = await db_read_fingerprints(conn, server.id, mode)
+    return any(
+        tool.suspended or (tool.name in read and read[tool.name] != tool.fingerprint)
+        for tool in server.tools_for(mode)
+    )
 
 
 @admin_router.put("/{server_id}/tools")
@@ -674,7 +702,7 @@ async def set_tools(
         raise _not_found()
     if before.status != VALIDATED:
         raise ApiError("companion_mcp_not_in_catalog", status_code=409)
-    if before.tools_for(body.mode) == tools:
+    if before.tools_for(body.mode) == tools and not await _repins(conn, before, body.mode):
         return _server_payload(before)
     detail: dict[str, Any] = {"change": "tools"}
     if body.mode == GLOBAL:

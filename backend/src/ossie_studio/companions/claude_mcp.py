@@ -11,23 +11,25 @@ par serveur ; il proposerait au modèle **tous** les outils du serveur distant, 
 interdit qu'un outil non permis soit visible du modèle. Chaque MCP supplémentaire passe
 donc par un **relais en processus** (un serveur MCP du SDK, `type: "sdk"`) :
 
-- à la connexion du moteur, le relais lit la liste du serveur distant et n'en présente que
-  les outils permis — nom, description, schéma d'entrée ; ce que le serveur dit d'un outil
-  (« lecture seule »…) n'est pas relayé, seule la case de l'administrateur compte ;
+- à la connexion du moteur, le relais présente les seuls outils permis, dans la version
+  que l'administrateur a validée (`ExternalMcp.definitions`, ticket 8ef749fc) : nom,
+  description, schéma d'entrée. Il ne relit jamais la liste du serveur distant, dont une
+  description changée après la validation n'atteint donc pas le modèle ; ce que le
+  serveur dit d'un outil (« lecture seule »…) n'est pas relayé non plus ;
 - à chaque appel, il revérifie l'outil, puis appelle le serveur distant lui-même, par le
   client sortant gardé de `mcp_net.py` (HTTPS, adresses publiques, réponses bornées) ;
 - l'accès de la personne reste dans la mémoire du serveur : ni dans un fichier de la
   session, ni dans la ligne de commande, ni dans l'environnement du moteur ;
 - un accès refusé en cours de session (jeton OAuth échu) : un jeton renouvelé est essayé
-  une fois (`ExternalMcp.renew`, comme `mcp_copilot.external_auth_handler`), sinon l'appel
+  une fois (`ExternalMcp.renew`), sinon l'appel
   échoue avec un message fixe — jamais un parcours d'autorisation lancé d'ici.
 
 La confirmation de chaque appel n'est pas faite ici : le moteur demande la permission avant
 d'appeler un outil (`claude_options.permission_handler`), et la décision revient à
 `spec.confirm`, le décideur commun (`mcp_session.external_confirmer`).
 
-`McpRelay` ne dépend pas de Claude : le moteur « OpenAI et compatibles » pourrait s'en
-servir tel quel pour ses outils de fonction.
+`McpRelay` ne dépend pas de Claude : le moteur Copilot s'en sert pour ses outils
+(`mcp_copilot.py`, ticket 8ef749fc).
 """
 
 from __future__ import annotations
@@ -46,11 +48,8 @@ from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
 from ossie_studio.companions.claude_skills import SKILLS_SERVER
 from ossie_studio.companions.mcp_catalog import RESERVED_SESSION_NAME
-from ossie_studio.companions.mcp_client import MAX_PAGES, OPERATION_TIMEOUT
 from ossie_studio.companions.mcp_net import (
     CONNECT_TIMEOUT,
-    MAX_RESPONSE_BYTES,
-    READ_TIMEOUT,
     Observation,
     host_of,
     outbound_client,
@@ -74,7 +73,7 @@ UNCERTAIN = (
     "carried out. Check with the user before calling it again."
 )
 
-# Limites d'un appel d'outil (la lecture de la liste garde celles de `mcp_client`).
+# Limites d'un appel d'outil ; le relais ne lit jamais la liste des outils (ticket 8ef749fc).
 CALL_TIMEOUT = 120.0
 CALL_READ_TIMEOUT = 110.0
 CALL_MAX_BYTES = 8 * 1024 * 1024
@@ -96,28 +95,23 @@ class McpRelay:
         self._token = server.token
         self._renewing = asyncio.Lock()
 
-    async def _client_call(self, token: SecretValue | None, tool: str | None, args: Any) -> Any:
+    async def _client_call(self, token: SecretValue | None, tool: str, args: Any) -> Any:
         """Une connexion au serveur distant le temps d'une opération : ouverte et fermée par
         la même tâche (le moteur appelle les outils depuis des tâches qui ne durent pas)."""
         observation = Observation()
         headers = {"Authorization": f"Bearer {token.reveal()}"} if token is not None else {}
-        # Lire la liste garde les limites de `mcp_client` ; un appel d'outil a les siennes,
-        # plus larges : une recherche ou une écriture peut prendre du temps et rendre plus
-        # qu'une liste d'outils.
-        listing = tool is None
-        seconds = OPERATION_TIMEOUT if listing else CALL_TIMEOUT
-        read = READ_TIMEOUT if listing else CALL_READ_TIMEOUT
-        limit = MAX_RESPONSE_BYTES if listing else CALL_MAX_BYTES
+        # Un appel d'outil a ses propres limites, plus larges que celles d'une liste
+        # d'outils : une recherche ou une écriture peut prendre du temps et rendre plus.
         try:
             async with (
-                asyncio.timeout(seconds),
-                outbound_client(observation, headers, max_bytes=limit) as http,
+                asyncio.timeout(CALL_TIMEOUT),
+                outbound_client(observation, headers, max_bytes=CALL_MAX_BYTES) as http,
             ):
-                http.timeout = httpx2.Timeout(read, connect=CONNECT_TIMEOUT)
+                http.timeout = httpx2.Timeout(CALL_READ_TIMEOUT, connect=CONNECT_TIMEOUT)
                 transport = streamable_http_client(self._server.url, http_client=http)
-                async with Client(transport, cache=None, read_timeout_seconds=read) as client:
-                    if tool is None:
-                        return await _all_tools(client)
+                async with Client(
+                    transport, cache=None, read_timeout_seconds=CALL_READ_TIMEOUT
+                ) as client:
                     return await client.call_tool(tool, args)
         except Exception as exc:
             if isinstance(exc, TimeoutError):
@@ -133,7 +127,7 @@ class McpRelay:
             )
             return observation
 
-    async def _run(self, tool: str | None, args: Any = None) -> Any:
+    async def _run(self, tool: str, args: Any = None) -> Any:
         used = self._token
         outcome = await self._client_call(used, tool, args)
         if not (isinstance(outcome, Observation) and outcome.denied):
@@ -166,15 +160,16 @@ class McpRelay:
             return token
 
     async def list_tools(self) -> list[Tool]:
-        """Les outils permis que le serveur expose, sans ses indications ; aucun s'il ne
-        répond pas (le moteur fait alors sans ce MCP, la session continue)."""
-        outcome = await self._run(None)
-        if isinstance(outcome, Observation):
-            return []
+        """Les outils permis, dans leur version validée par l'administrateur ; le serveur
+        distant n'est pas interrogé (ticket 8ef749fc)."""
         allowed = self._server.tools
         return [
-            Tool(name=tool.name, description=tool.description, input_schema=tool.input_schema)
-            for tool in outcome
+            Tool(
+                name=tool.name,
+                description=tool.description,
+                input_schema=dict(tool.input_schema) or {"type": "object"},
+            )
+            for tool in self._server.definitions
             if tool.name in allowed
         ]
 
@@ -210,18 +205,6 @@ class McpRelay:
         return McpSdkServerConfig(type="sdk", name=self._server.name, instance=server)
 
 
-async def _all_tools(client: Client) -> list[Tool]:
-    tools: list[Tool] = []
-    cursor: str | None = None
-    for _page in range(MAX_PAGES):
-        page = await client.list_tools(cursor=cursor)
-        tools.extend(page.tools)
-        cursor = page.next_cursor
-        if not cursor:
-            break
-    return tools
-
-
 def _branchable(servers: Sequence[ExternalMcp]) -> list[ExternalMcp]:
     """Les MCP à relayer : au moins un outil permis, un nom qui n'est pas réservé ; un seul
     par nom (comme `mcp_copilot.with_external_mcp`)."""
@@ -244,6 +227,4 @@ def tool_prefix(server: ExternalMcp) -> str:
 def external_prompt(servers: Sequence[ExternalMcp]) -> str:
     """Les consignes communes sur les MCP supplémentaires, avec les noms d'outils que voit
     Claude (`mcp__<serveur>__<outil>`, et non `<serveur>-<outil>` comme Copilot)."""
-    return external_instructions(
-        _branchable(servers), tool_names="'mcp__<server>__<tool>'"
-    )
+    return external_instructions(_branchable(servers), tool_names="'mcp__<server>__<tool>'")
