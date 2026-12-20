@@ -48,6 +48,10 @@ services:
       # L'adresse à laquelle les personnes ouvrent l'application : elle sert à calculer
       # l'adresse de retour de la connexion OIDC.
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      # Relais de confiance devant le backend, pour lire l'adresse réelle d'un visiteur
+      # (limites de demandes) : 1, le frontend seul ; 2, un relais HTTPS de la machine
+      # devant le frontend.
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
     volumes:
       - work:/volumes/work
       - sources:/volumes/sources

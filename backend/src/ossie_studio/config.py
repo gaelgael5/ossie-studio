@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MIN_SESSION_SECRET_LENGTH = 32
@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # calculer l'URL de retour OIDC à déclarer chez le fournisseur. Optionnelle :
     # si absente, on la déduit de la requête entrante.
     public_base_url: str = ""
+    # Relais de confiance devant le serveur (bug 8cdbfa19) : l'adresse du visiteur est lue
+    # dans `X-Forwarded-For` à cette distance de la fin (`client_address`). 1 : le nginx du
+    # front seul ; 2 : un relais HTTPS de la machine devant lui ; 0 : aucun relais.
+    trusted_proxy_hops: int = Field(default=1, ge=0, le=10)
 
     # Page « Licences » (ticket d66ecb98) : la liste des paquets Python embarqués, produite
     # au build de l'image (`python -m ossie_studio.licences`). Absente hors image : la page

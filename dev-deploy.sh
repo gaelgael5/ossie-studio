@@ -175,6 +175,11 @@ fi
 case "$(_env_get PUBLIC_BASE_URL)" in
   https://*) [ -n "$(_env_get SESSION_COOKIE_SECURE)" ] || _env_set SESSION_COOKIE_SECURE true ;;
 esac
+# Derrière HTTPS, un relais est devant le frontend : deux relais de confiance pour lire
+# l'adresse réelle d'un visiteur, sauf choix contraire déjà posé.
+case "$(_env_get PUBLIC_BASE_URL)" in
+  https://*) [ -n "$(_env_get TRUSTED_PROXY_HOPS)" ] || _env_set TRUSTED_PROXY_HOPS 2 ;;
+esac
 echo "[dev-deploy] adresse publique : $(_env_get PUBLIC_BASE_URL || true)"
 # Cible de la déclaration à l'annuaire (le jeton, lui, n'est jamais ici).
 [ -n "$(_env_get EXPOSE_PORTAL_URL)" ] || _env_set EXPOSE_PORTAL_URL "https://dev.yoops.org"
