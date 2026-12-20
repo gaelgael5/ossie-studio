@@ -4032,6 +4032,7 @@ export const en = {
     companionMcpAdminAllow: 'Allow {{name}}',
     companionMcpAdminReadOnly: '{{name}}: read-only, no confirmation',
     companionMcpAdminHint: 'Announced as read-only by the server',
+    companionMcpAdminChanged: 'Suspended: changed by the server since it was approved. Read the list, then save to approve this version',
     companionMcpAdminMissing: 'No longer exposed by the server',
     companionMcpAdminIgnored_one: '{{count}} tool with an unusable name is not offered.',
     companionMcpAdminIgnored_other: '{{count}} tools with an unusable name are not offered.',

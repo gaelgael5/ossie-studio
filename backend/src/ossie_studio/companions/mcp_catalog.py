@@ -20,6 +20,12 @@ Décisions tenues ici :
   tous (la base cascade). Les sessions ouvertes ne changent pas ; les suivantes ne le
   voient plus.
 
+Ticket 8ef749fc (Gael, 20/12/2026) : la description et le schéma d'entrée de chaque outil
+permis sont **figés** quand l'administrateur l'enregistre, d'après la liste qu'il vient de
+lire (`db_record_reads`, puis `db_set_tools`). Un outil que le serveur change ensuite est
+**suspendu** (`AllowedTool.suspended`) jusqu'à ce que l'administrateur l'enregistre à
+nouveau ; les autres outils du MCP restent branchés.
+
 Rien ici ne touche aux sessions en cours : tout est lu à l'ouverture d'une session
 (`mcp_session.py`). Aucun appel réseau non plus (`mcp_client.py`).
 """
@@ -29,14 +35,14 @@ from __future__ import annotations
 import re
 import secrets as random
 import uuid
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 import asyncpg
 
-from ossie_studio.companions.mcp_client import TOOL_NAME
+from ossie_studio.companions.mcp_client import TOOL_NAME, RemoteTool
 from ossie_studio.companions.mcp_net import url_key
 
 # Bornes de saisie, rendues à l'écran (`limits`).
@@ -89,11 +95,18 @@ _SERVERS = (
     "COALESCE(NULLIF(btrim(u.display_name), ''), u.email, '') AS proposer_label, "
     "(SELECT count(*) FROM companion_mcp_activations a "
     " WHERE a.server_id = s.id AND a.enabled) AS users, "
-    "COALESCE((SELECT jsonb_agg(jsonb_build_object('name', t.name, 'read_only', t.read_only) "
-    " ORDER BY t.name) FROM companion_mcp_allowed_tools t "
+    "COALESCE((SELECT jsonb_agg(jsonb_build_object("
+    "'name', t.name, 'read_only', t.read_only, "
+    # Ce qui en a été figé à la validation (ticket 8ef749fc), et sa suspension.
+    "'description', t.description, 'input_schema', t.input_schema, "
+    "'fingerprint', t.fingerprint, 'suspended', t.changed_at IS NOT NULL"
+    ") ORDER BY t.name) FROM companion_mcp_allowed_tools t "
     " WHERE t.server_id = s.id AND t.mode = 'individual'), '[]'::jsonb) AS tools, "
-    "COALESCE((SELECT jsonb_agg(jsonb_build_object('name', t.name, 'read_only', t.read_only) "
-    " ORDER BY t.name) FROM companion_mcp_allowed_tools t "
+    "COALESCE((SELECT jsonb_agg(jsonb_build_object("
+    "'name', t.name, 'read_only', t.read_only, "
+    "'description', t.description, 'input_schema', t.input_schema, "
+    "'fingerprint', t.fingerprint, 'suspended', t.changed_at IS NOT NULL"
+    ") ORDER BY t.name) FROM companion_mcp_allowed_tools t "
     " WHERE t.server_id = s.id AND t.mode = 'global'), '[]'::jsonb) AS global_tools, "
     "(SELECT g.category FROM secrets g WHERE g.slug = s.global_secret_slug) AS global_category "
     "FROM companion_mcp_servers s LEFT JOIN users u ON u.id = s.proposed_by "
@@ -131,8 +144,18 @@ class NotPendingError(Exception):
 
 @dataclass(frozen=True)
 class AllowedTool:
+    """Un outil permis. Deux outils sont égaux s'ils ont le même nom et la même case
+    « lecture seule » : c'est ce que l'administrateur coche ; le reste vient du serveur."""
+
     name: str
     read_only: bool
+    # Ce qui a été figé à la validation (ticket 8ef749fc) ; None : pas encore figé (outil
+    # validé avant la migration 0148, figé à la première lecture de la liste).
+    description: str | None = field(default=None, compare=False)
+    input_schema: dict[str, Any] | None = field(default=None, compare=False)
+    fingerprint: str | None = field(default=None, compare=False)
+    # Le serveur a changé l'outil depuis : il n'est plus branché.
+    suspended: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -231,7 +254,17 @@ class Activation:
 
 
 def _tools(raw: Any) -> tuple[AllowedTool, ...]:
-    return tuple(AllowedTool(str(t["name"]), bool(t["read_only"])) for t in raw or [])
+    return tuple(
+        AllowedTool(
+            str(t["name"]),
+            bool(t["read_only"]),
+            description=t.get("description"),
+            input_schema=t.get("input_schema"),
+            fingerprint=t.get("fingerprint"),
+            suspended=bool(t.get("suspended")),
+        )
+        for t in raw or []
+    )
 
 
 def clean_label(text: str) -> str:
@@ -532,15 +565,97 @@ async def db_set_tools(
             server_id,
             mode,
         )
+        # Figé d'après la dernière liste lue par un administrateur (ticket 8ef749fc) : ce
+        # qu'il a eu sous les yeux. Un outil absent de cette liste n'est pas figé ici ; il
+        # le sera à la première lecture, à l'ouverture d'une session. Enregistrer lève
+        # la suspension : c'est la nouvelle validation.
         await conn.executemany(
-            "INSERT INTO companion_mcp_allowed_tools (server_id, mode, name, read_only) "
-            "VALUES ($1, $2, $3, $4)",
+            "INSERT INTO companion_mcp_allowed_tools "
+            "(server_id, mode, name, read_only, description, input_schema, fingerprint) "
+            "SELECT $1, $2, $3, $4, r.description, r.input_schema, r.fingerprint "
+            "FROM (SELECT 1) one LEFT JOIN companion_mcp_tool_reads r "
+            "ON r.server_id = $1 AND r.mode = $2 AND r.name = $3",
             [(server_id, mode, tool.name, tool.read_only) for tool in tools],
         )
         await conn.execute(
             "UPDATE companion_mcp_servers SET updated_at = now() WHERE id = $1", server_id
         )
     return await db_get_server(conn, server_id)
+
+
+async def db_record_reads(
+    conn: asyncpg.Connection, server_id: uuid.UUID, mode: str, tools: Sequence[RemoteTool]
+) -> None:
+    """La liste qu'un administrateur vient de lire pour ce mode d'accès : c'est elle que
+    l'enregistrement des outils figera (ticket 8ef749fc). Remplace la précédente."""
+    async with conn.transaction():
+        await conn.execute(
+            "DELETE FROM companion_mcp_tool_reads WHERE server_id = $1 AND mode = $2",
+            server_id,
+            mode,
+        )
+        await conn.executemany(
+            "INSERT INTO companion_mcp_tool_reads "
+            "(server_id, mode, name, description, input_schema, fingerprint) "
+            "VALUES ($1, $2, $3, $4, $5, $6)",
+            [
+                (
+                    server_id,
+                    mode,
+                    tool.name,
+                    tool.description,
+                    tool.input_schema,
+                    tool.fingerprint,
+                )
+                for tool in tools
+            ],
+        )
+
+
+async def db_read_fingerprints(
+    conn: asyncpg.Connection, server_id: uuid.UUID, mode: str
+) -> Mapping[str, str]:
+    """Les empreintes de la dernière liste lue par un administrateur, par outil."""
+    rows = await conn.fetch(
+        "SELECT name, fingerprint FROM companion_mcp_tool_reads WHERE server_id = $1 AND mode = $2",
+        server_id,
+        mode,
+    )
+    return {row["name"]: row["fingerprint"] for row in rows}
+
+
+async def db_pin_tool(
+    conn: asyncpg.Connection, server_id: uuid.UUID, mode: str, tool: RemoteTool
+) -> bool:
+    """Fige un outil validé avant la migration 0148 sur ce que le serveur en dit
+    maintenant. Faux : il était déjà figé (une autre session l'a fait entre-temps)."""
+    result: str = await conn.execute(
+        "UPDATE companion_mcp_allowed_tools SET description = $4, input_schema = $5, "
+        "fingerprint = $6 WHERE server_id = $1 AND mode = $2 AND name = $3 "
+        "AND fingerprint IS NULL",
+        server_id,
+        mode,
+        tool.name,
+        tool.description,
+        tool.input_schema,
+        tool.fingerprint,
+    )
+    return result == "UPDATE 1"
+
+
+async def db_suspend_tool(
+    conn: asyncpg.Connection, server_id: uuid.UUID, mode: str, name: str
+) -> bool:
+    """Suspend un outil que le serveur a changé depuis sa validation. Faux : il l'était
+    déjà."""
+    result: str = await conn.execute(
+        "UPDATE companion_mcp_allowed_tools SET changed_at = now() "
+        "WHERE server_id = $1 AND mode = $2 AND name = $3 AND changed_at IS NULL",
+        server_id,
+        mode,
+        name,
+    )
+    return result == "UPDATE 1"
 
 
 async def db_delete_server(

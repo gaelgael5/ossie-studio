@@ -137,6 +137,17 @@ class SessionSkill:
 
 
 @dataclass(frozen=True)
+class ToolDefinition:
+    """Ce que le moteur voit d'un outil d'un MCP supplémentaire : la description et le
+    schéma d'entrée figés à la validation par l'administrateur (ticket 8ef749fc), jamais
+    ce que le serveur en dit au moment de la session."""
+
+    name: str
+    description: str
+    input_schema: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class ExternalMcp:
     """Un MCP distant branché sur la session en plus de celui d'Ossie-studio (ticket
     e1c4c9ae). HTTP distant seulement : il n'existe ni commande ni type de transport."""
@@ -149,7 +160,8 @@ class ExternalMcp:
     url: str
     # Les seuls outils que le compagnon peut appeler : ceux cochés par l'administrateur.
     tools: frozenset[str]
-    # Parmi eux, ceux qu'il a marqués « lecture seule » : ils partent sans confirmation.
+    # Parmi eux, ceux qu'il a marqués « lecture seule » : sans confirmation tant que la
+    # session n'a lu aucune donnée d'Ossie-studio (ticket 8ef749fc).
     # Tout autre appel est confirmé dans le volet.
     read_only: frozenset[str] = frozenset()
     # L'accès de la personne (`Authorization: Bearer`) ; None : serveur ouvert.
@@ -162,6 +174,9 @@ class ExternalMcp:
     # `tools`, `read_only` et `token` sont déjà ceux de cet accès : un moteur n'a rien à
     # choisir, il branche ce qu'il reçoit.
     access: str = "individual"
+    # Les outils tels que le moteur les présente au modèle : ceux de `tools`, avec leur
+    # version validée (ticket 8ef749fc). Un outil sans définition n'est pas présenté.
+    definitions: tuple[ToolDefinition, ...] = ()
 
 
 @dataclass(frozen=True)

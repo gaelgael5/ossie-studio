@@ -4042,6 +4042,7 @@ export const fr = {
     companionMcpAdminAllow: 'Autoriser {{name}}',
     companionMcpAdminReadOnly: '{{name}} : lecture seule, sans confirmation',
     companionMcpAdminHint: 'Annoncé en lecture seule par le serveur',
+    companionMcpAdminChanged: 'Suspendu : changé par le serveur depuis sa validation. Lisez la liste puis enregistrez pour valider cette version',
     companionMcpAdminMissing: 'N’est plus exposé par le serveur',
     companionMcpAdminIgnored_one: '{{count}} outil au nom inutilisable n’est pas proposé.',
     companionMcpAdminIgnored_other: '{{count}} outils au nom inutilisable ne sont pas proposés.',

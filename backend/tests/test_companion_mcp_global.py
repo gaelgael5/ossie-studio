@@ -45,6 +45,7 @@ from tests.test_companion_mcp_session import (
     _decide,
     _enable,
     _ext,
+    _hosted,
     _open,
     _person_ready,
     _reset,
@@ -313,7 +314,7 @@ async def test_acces_global_seul_une_personne_qui_n_a_rien_fait_lit_et_n_ecrit_p
     assert external.access == "global"
     assert external.tools == {"search"} and external.read_only == {"search"}
     assert external.token == SecretValue(GLOBAL_TOKEN)
-    assert engine.sessions[-1].options["mcp"]["servers"][name]["tools"] == ["search"]
+    assert set(_hosted(engine.sessions[-1].options)) == {f"{name}-search"}
     mcp.seen.clear()
     events = await _until(await _turn(app, user_id, f"ext {name} search"), "done")
     assert _result(events) == {"called": "search"}
@@ -324,7 +325,10 @@ async def test_acces_global_seul_une_personne_qui_n_a_rien_fait_lit_et_n_ecrit_p
     assert mcp.calls == [("search", {})]
     entry = await _entry(ana, server["id"])
     assert entry["enabled"] is True and entry["individual"] is False
-    assert entry["global"] == {"state": "ok", "tools": [{"name": "search", "read_only": True}]}
+    assert entry["global"] == {
+        "state": "ok",
+        "tools": [{"name": "search", "read_only": True, "suspended": False}],
+    }
     assert entry["uses"] == "global"
     # Jamais le jeton global, ni son secret, dans ce que la personne reçoit.
     text = json.dumps((await ana.get(MINE)).json())
@@ -592,7 +596,7 @@ async def test_une_personne_non_administratrice_ne_voit_ni_ne_modifie_l_acces_gl
     assert [r.status_code for r in attempts] == [403] * len(attempts)
     row = await _admin_row(admin, sid)
     assert row["global_access"] is True and row["global_tools"] == [
-        {"name": "search", "read_only": True}
+        {"name": "search", "read_only": True, "suspended": False}
     ]
     # Même avec `secrets:read`, le jeton global n'est rendu nulle part ; et aucune route
     # d'administration ne le rend non plus.
