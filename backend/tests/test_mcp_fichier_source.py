@@ -109,7 +109,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
         COMPANION: McpCaller(
             kind="companion", ref="p", agent_profile_id=profile, user_id=admin_id, client_id="x"
         ),
-        KEY: McpCaller(kind="key", ref="k", agent_profile_id=profile),
+        KEY: McpCaller(kind="key", ref="k", agent_profile_id=profile, issuer_id=admin_id),
         NO_SOURCES: McpCaller(
             kind="oauth", ref="n", agent_profile_id=profile, user_id=reader, client_id="claude"
         ),

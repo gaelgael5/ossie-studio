@@ -6,7 +6,8 @@ Chaque réponse porte le commit publié dont elle provient (`commit`).
 Accès :
 - par **clé d'API de service** (`Authorization: Bearer osk_…`) : son profil
   agent doit contenir la primitive MCP de la même lecture (un seul droit pour
-  l'API et le MCP) ;
+  l'API et le MCP), et la personne qui l'a émise avoir `referentiels:read` sur
+  l'espace (ticket M1) ;
 - par une **personne connectée**, avec `referentiels:read` sur l'espace.
 
 La logique de lecture est celle du service MCP : `referentiels/published.py`.
@@ -29,7 +30,7 @@ from ossie_studio.api.referentiels import INTERNAL_READ
 from ossie_studio.api_keys.service import resolve_api_key
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
-from ossie_studio.mcp_surface.authz import authorize
+from ossie_studio.mcp_surface.authz import authorize, rights_user
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.referentiels import published
 from ossie_studio.referentiels.errors import ReferentielError
@@ -64,6 +65,12 @@ def _reader(primitive: str) -> Callable[..., Awaitable[bool]]:
             if caller is None:
                 raise ApiError("unauthenticated", status_code=401)
             if not await authorize(conn, caller, primitive, space_id):
+                raise ApiError("forbidden", status_code=403)
+            # Ticket M1 : la clé ne lit pas plus que la personne qui l'a émise à l'écran.
+            issuer = await rights_user(conn, caller)
+            if issuer is None or "referentiels:read" not in await load_capabilities(
+                conn, issuer, space_id
+            ):
                 raise ApiError("forbidden", status_code=403)
             return False
         user = await require_capability("referentiels:read")(request, conn)

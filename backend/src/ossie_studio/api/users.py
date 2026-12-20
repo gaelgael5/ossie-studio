@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.common import AdminUser, UsersRead, UsersWrite
+from ossie_studio.api_keys.service import db_revoke_keys_issued_by
 from ossie_studio.audit.service import DELETED, UPDATED, audited
 from ossie_studio.auth.service import db_get_user_by_id
 from ossie_studio.auth.sessions import db_revoke_user_access
@@ -454,6 +455,9 @@ async def delete_account(
     detail: dict[str, object] = {"successor": successor.email if successor else None}
     try:
         async with audited(conn, user, DELETED, "user", user_id, target.email, detail) as entry:
+            # Décision de Gael (ticket M1) : les clés d'API émises par la personne sont
+            # révoquées avec son compte (révoquées par l'administrateur qui le supprime).
+            await db_revoke_keys_issued_by(conn, user_id, user.id)
             outcome = await db_delete_account(conn, user_id, successor, abandon)
             entry.detail.update(_outcome_detail(outcome))
     except LastSpaceAdminError as exc:
@@ -525,6 +529,9 @@ async def set_disabled(
                     user.id,
                 )
                 await db_revoke_user_access(conn, user_id)
+                # Décision de Gael (tickets M1, M2) : les clés d'API qu'il a émises ne
+                # marchent plus, et ne reviennent pas à la réactivation.
+                await db_revoke_keys_issued_by(conn, user_id, user.id)
             else:
                 await conn.execute(
                     "UPDATE users SET disabled_at = NULL, disabled_by = NULL WHERE id = $1",

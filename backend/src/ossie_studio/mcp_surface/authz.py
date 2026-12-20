@@ -29,25 +29,41 @@ async def capabilities_anywhere(conn: asyncpg.Connection, user: User) -> set[str
     return caps
 
 
+async def _active_user(conn: asyncpg.Connection, user_id: uuid.UUID | None) -> User | None:
+    """Le compte, s'il existe et n'est pas désactivé (ticket M2) : un compte désactivé ne
+    donne plus aucun droit, à personne qui agit en son nom ni à ses clés."""
+    user = await db_get_user_by_id(conn, user_id) if user_id else None
+    return user if user is not None and user.disabled_at is None else None
+
+
 async def caller_user(conn: asyncpg.Connection, caller: McpCaller) -> User | None:
-    return await db_get_user_by_id(conn, caller.user_id) if caller.user_id else None
+    """La personne pour qui l'appelant agit (connexion OAuth, compagnon) ; None pour une
+    clé d'API, qui n'agit pour personne."""
+    return await _active_user(conn, caller.user_id)
+
+
+async def rights_user(conn: asyncpg.Connection, caller: McpCaller) -> User | None:
+    """La personne dont les droits actuels bornent l'appelant : celle pour qui il agit, ou
+    celle qui a émis la clé d'API (ticket M1). None : disparue ou désactivée — l'appelant
+    n'a alors plus aucun droit."""
+    return await _active_user(conn, caller.rights_holder_id)
 
 
 async def allowed_primitives(conn: asyncpg.Connection, caller: McpCaller) -> set[str]:
     """Primitives que l'appelant peut voir et appeler.
 
-    Clé d'API : celles de son profil agent, hors primitives propres au brouillon
-    d'une personne. Connexion OAuth : celles de son profil agent dont la
-    personne a la capacité supposée, globalement ou sur au moins un espace
-    (l'appel sur un espace précis est revérifié par `authorize`). Personne
-    disparue → rien. Compagnon : comme une connexion OAuth, sans aucune
-    primitive qui publie."""
+    Connexion OAuth : celles de son profil agent dont la personne a la capacité
+    supposée, globalement ou sur au moins un espace (l'appel sur un espace précis est
+    revérifié par `authorize`). Clé d'API : de même avec les droits actuels de la
+    personne qui l'a émise (ticket M1), hors primitives propres au brouillon d'une
+    personne. Personne disparue ou désactivée → rien. Compagnon : comme une connexion
+    OAuth, sans aucune primitive qui publie."""
     primitives = await load_agent_primitives(conn, caller.agent_profile_id)
     if caller.kind == "companion":
         primitives -= PUBLISHING
     if caller.user_id is None:
-        return primitives - PERSON_ONLY
-    user = await caller_user(conn, caller)
+        primitives -= PERSON_ONLY
+    user = await rights_user(conn, caller)
     if user is None:
         return set()
     caps = await capabilities_anywhere(conn, user)
@@ -92,16 +108,16 @@ async def authorize(
 ) -> bool:
     """L'appelant peut-il exécuter cette primitive (sur cet espace) ?
 
-    Pour une connexion OAuth et une capacité déclinable par espace, la personne
-    doit l'avoir **sur l'espace visé** (profil de base + équipes rattachées),
-    comme dans l'IHM. Une clé d'API voit tous les espaces."""
+    Pour une capacité déclinable par espace, la personne (celle pour qui l'agent agit,
+    ou celle qui a émis la clé d'API) doit l'avoir **sur l'espace visé** (profil de base
+    + équipes rattachées), comme dans l'IHM."""
     if primitive_id not in await allowed_primitives(conn, caller):
         return False
     primitive = BY_ID[primitive_id]
     capability = primitive.capability
-    if caller.user_id is None or space_id is None or capability not in SPACE_SCOPED:
+    if space_id is None or capability not in SPACE_SCOPED:
         return True
-    user = await caller_user(conn, caller)
+    user = await rights_user(conn, caller)
     if user is None:
         return False
     if primitive.kind is not None:
