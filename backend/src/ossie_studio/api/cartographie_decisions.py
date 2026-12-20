@@ -40,6 +40,7 @@ from ossie_studio.cartographie.decision import (
     preview,
     read_decision,
     referenced_objects,
+    renamed_decision,
     resolve_reference,
     save_decision,
     stored_tags,
@@ -582,11 +583,9 @@ async def rename_decision(
     key: str,
     body: RenameBody,
 ) -> dict[str, object]:
-    """Renomme la décision (menu « Renommer… » de la vignette, Gael, 20/12/2026) : seul
-    le nom du `dmn:definitions`, celui que montre la vignette, change ; la clé reste.
-    La décision dessinée, créée sous le même nom, garde le sien : la demande vise le
-    libellé de la vignette ; la faire suivre, comme la piscine d'un processus, reste à
-    décider."""
+    """Renomme la décision (menu « Renommer… » de la vignette, Gael, 20/12/2026) : le nom
+    du `dmn:definitions`, que montre la vignette, et celui de la seule décision dessinée
+    si elle portait le même (`renamed_decision`) ; la clé reste."""
     await require_kind(conn, user, space_id, diagram_kind(DMN), UPDATE)
     name = body.name.strip()
     if not name:
@@ -595,7 +594,7 @@ async def rename_decision(
     def write(root: Path) -> None:
         read_decision(root, key)  # la décision doit exister
         text = (root / decision_path(key)).read_text(encoding="utf-8")
-        save_decision(root, key, with_decision_name(text, name), create=False)
+        save_decision(root, key, renamed_decision(text, name), create=False)
 
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,

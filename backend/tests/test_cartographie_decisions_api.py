@@ -179,8 +179,9 @@ async def test_renommer_une_decision_garde_la_cle(space: ApiSpace) -> None:
     assert answer.status_code == 200, answer.text
     assert (answer.json()["key"], answer.json()["name"]) == ("DMN-REMISE", "Remise en ligne")
     content = (await space.client.get(_url(space, "/DMN-REMISE/contenu"))).json()["content"]
+    # La décision dessinée, créée sous le même nom, suit (Gael, 20/12/2026).
     assert content == new_decision_xml("DMN-REMISE", "Remise").replace(
-        'id="DMN-REMISE" name="Remise"', 'id="DMN-REMISE" name="Remise en ligne"'
+        'name="Remise"', 'name="Remise en ligne"'
     )
 
 

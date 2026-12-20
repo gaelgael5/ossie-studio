@@ -61,8 +61,10 @@ from ossie_studio.cartographie.model import (
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.cartographie.xml_text import (
     URBAN_NS,
+    attribute_value,
     escape_attr,
     reference_xml,
+    start_tag,
     urban_tags_of,
     with_first_text_child,
     with_id,
@@ -623,6 +625,31 @@ def new_decision_xml(
 def with_decision_name(text: str, name: str) -> str:
     """Le même texte, le nom du `dmn:definitions` remplacé (ajouté s'il manque)."""
     return with_name(text, "definitions", name, "decision_not_dmn")
+
+
+def renamed_decision(text: str, name: str) -> str:
+    """Le même texte, la décision renommée (menu « Renommer… » de la vignette, Gael,
+    20/12/2026) : le nom du `dmn:definitions`, que montre la vignette. La seule décision
+    dessinée, si elle portait le même nom, suit (Gael, 20/12/2026 : même règle que la
+    piscine d'un processus) : une décision créée dans Ossie naît sous ce nom, et l'aperçu
+    garderait sinon l'ancien. Plusieurs décisions, ou une décision au nom différent, ne
+    sont pas touchées : elles nomment autre chose que le fichier."""
+    old = attribute_value(text, "definitions", "name")
+    out = with_decision_name(text, name)
+    if (
+        _decision_count(out) == 1
+        and old is not None
+        and attribute_value(out, "decision", "name") == old
+    ):
+        out = with_name(out, "decision", name, "decision_not_dmn")
+    return out
+
+
+def _decision_count(text: str) -> int:
+    count, start = 0, 0
+    while (tag := start_tag(text, "decision", start)) is not None:
+        count, start = count + 1, tag.end()
+    return count
 
 
 # --- Aperçu d'une vignette ------------------------------------------------------------------

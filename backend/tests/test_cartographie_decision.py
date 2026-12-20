@@ -29,6 +29,7 @@ from ossie_studio.cartographie.decision import (
     preview,
     read_decision,
     referenced_objects,
+    renamed_decision,
     save_decision,
     with_decision_name,
     with_definitions_id,
@@ -345,13 +346,31 @@ async def test_supprimer_un_objet_rattache_reste_permis(
     assert deleted.status_code in (200, 204), deleted.text
 
 
-def test_renommer_ne_change_que_le_nom_du_diagramme() -> None:
-    """« Renommer… » (Gael, 20/12/2026) : seul le nom du `dmn:definitions`, celui de la
-    vignette, change ; la décision dessinée sous le même nom garde le sien."""
+def test_renommer_le_diagramme_et_sa_decision_de_meme_nom() -> None:
+    """« Renommer… » (Gael, 20/12/2026) : le nom du `dmn:definitions`, celui de la
+    vignette, et la seule décision dessinée qui portait le même nom."""
     text = new_decision_xml("DMN-REMISE", "Remise d'un livre")
-    renamed = with_decision_name(text, "Remise en ligne")
+    renamed = renamed_decision(text, "Remise en ligne")
     assert parse_decision(renamed).name == "Remise en ligne"
-    assert renamed == text.replace(
-        'id="DMN-REMISE" name="Remise d\'un livre"', 'id="DMN-REMISE" name="Remise en ligne"'
+    assert renamed == text.replace('name="Remise d\'un livre"', 'name="Remise en ligne"')
+    assert '<decision id="Decision_1" name="Remise en ligne" />' in renamed
+
+
+def test_renommer_garde_une_decision_au_nom_different() -> None:
+    text = new_decision_xml("DMN-REMISE", "Remise").replace(
+        '<decision id="Decision_1" name="Remise"', '<decision id="Decision_1" name="Taux"'
     )
-    assert '<decision id="Decision_1" name="Remise d\'un livre" />' in renamed
+    renamed = renamed_decision(text, "Remise en ligne")
+    assert '<decision id="Decision_1" name="Taux"' in renamed
+    assert parse_decision(renamed).name == "Remise en ligne"
+
+
+def test_renommer_garde_les_decisions_quand_il_y_en_a_plusieurs() -> None:
+    text = new_decision_xml("DMN-REMISE", "Remise")
+    two = text.replace(
+        '<decision id="Decision_1" name="Remise" />',
+        '<decision id="Decision_1" name="Remise" /><decision id="Decision_2" name="Taux" />',
+    )
+    assert two != text
+    renamed = renamed_decision(two, "Remise en ligne")
+    assert '<decision id="Decision_1" name="Remise" />' in renamed
