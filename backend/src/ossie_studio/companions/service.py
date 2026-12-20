@@ -233,7 +233,8 @@ async def resolve_companion_token(
 ) -> McpCaller | None:
     """Résolveur de la surface MCP pour les jetons de compagnon.
 
-    Inconnu, révoqué, liaison disparue ou compagnon retiré du back-office : None,
+    Inconnu, révoqué, liaison disparue, compagnon retiré du back-office ou compte
+    désactivé (ticket M2) : None,
     indistinguables (fermé par défaut). Expiré ou autre audience : refus motivé."""
     if not token.startswith(MCP_TOKEN_PREFIX):
         return None
@@ -242,7 +243,8 @@ async def resolve_companion_token(
         "FROM companion_mcp_tokens t "
         "JOIN companion_links l ON l.user_id = t.user_id AND l.companion_id = t.companion_id "
         "JOIN companion_acceptances a ON a.companion_id = t.companion_id "
-        "WHERE t.token_hash = $1 AND t.revoked_at IS NULL",
+        "JOIN users u ON u.id = t.user_id "
+        "WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND u.disabled_at IS NULL",
         digest(token),
     )
     if row is None:

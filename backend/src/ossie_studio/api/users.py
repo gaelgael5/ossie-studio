@@ -137,6 +137,8 @@ def _user_payload(
         "profile_id": str(row["profile_id"]) if row["profile_id"] else None,
         "profile_name": row["profile_name"],
         "profile_pinned": row["profile_pinned"],
+        # Compte désactivé par un administrateur (ticket M2) : l'instant, sinon None.
+        "disabled_at": row["disabled_at"].isoformat() if row["disabled_at"] else None,
         # Appartenance multiple : liste d'équipes, chacune avec l'origine de son
         # rattachement (oidc | manual).
         "teams": teams,
