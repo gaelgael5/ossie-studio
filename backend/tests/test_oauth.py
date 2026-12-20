@@ -539,8 +539,9 @@ def test_quota_se_renouvelle_et_la_memoire_reste_bornee() -> None:
 
 
 async def test_jeux_de_routes_par_host_en_nombre_borne(app: FastAPI, admin: AsyncClient) -> None:
-    """Sans adresse publique configurée, l'en-tête `Host` choisit l'émetteur : un flot de
-    `Host` différents ne fait pas grossir la mémoire sans fin."""
+    """Sans adresse publique configurée, seul un hôte de boucle locale donne l'émetteur
+    (ticket 13b64da9), mais chaque port en fait un autre : un flot de ports différents ne
+    fait pas grossir la mémoire sans fin."""
     from ossie_studio.oauth.routes import MAX_CACHED_ROUTERS
 
     app.state.settings.public_base_url = ""
@@ -549,9 +550,9 @@ async def test_jeux_de_routes_par_host_en_nombre_borne(app: FastAPI, admin: Asyn
         for i in range(MAX_CACHED_ROUTERS + 10):
             response = await http.get(
                 "/.well-known/oauth-authorization-server",
-                headers={"Host": f"h{i}.example.org"},
+                headers={"Host": f"localhost:{1000 + i}"},
             )
-            assert response.json()["issuer"] == f"https://h{i}.example.org"
+            assert response.json()["issuer"].endswith(f"://localhost:{1000 + i}")
     assert 0 < len(endpoints._routers) <= MAX_CACHED_ROUTERS
 
 
