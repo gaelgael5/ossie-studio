@@ -10242,6 +10242,7 @@ export const en = {
       oidc_signup_refused: 'Login refused: no sign-up configuration accepts your address. Ask an administrator for access.',
       oidc_flow_invalid: 'Login flow invalid or expired.',
       oidc_client_secret_unreadable: 'Sign-in with this identity provider is misconfigured: its client secret cannot be read. Tell an administrator.',
+      oidc_account_disabled: 'Sign-in refused: this account has been disabled by an administrator.',
       oidc_admin_link_refused: 'Sign-in refused: this account is not linked to this identity provider by its email address. Sign in with your password; an administrator can declare the address’s domain on the connector (“Sign-in by domain”).',
       connection_token_invalid: 'Invalid or expired token.',
       connection_token_scope_insufficient: 'The token is recognised but lacks the required scopes (GitLab: read_api or api to read, api or write_repository for a space).',
@@ -10380,6 +10381,8 @@ export const en = {
         'Not possible: this would remove the Administrator profile from the last active administrator.',
       space_last_admin:
         'Not possible: this is the last administrator of the space. Name another one first.',
+      account_disable_self:
+        'You cannot disable your own account.',
       account_delete_self:
         'You cannot delete your own account.',
       account_successor_invalid:

@@ -10270,6 +10270,7 @@ export const fr = {
       oidc_signup_refused: 'Connexion refusée : aucune configuration d’inscription n’accueille votre adresse. Demandez l’accès à un administrateur.',
       oidc_flow_invalid: 'Flux de connexion invalide ou expiré.',
       oidc_client_secret_unreadable: 'La connexion par ce fournisseur d’identité est mal configurée : son secret client ne peut pas être lu. Prévenez un administrateur.',
+      oidc_account_disabled: 'Connexion refusée : ce compte a été désactivé par un administrateur.',
       oidc_admin_link_refused: 'Connexion refusée : ce compte ne se rattache pas à ce fournisseur d’identité par son adresse email. Connectez-vous avec votre mot de passe ; un administrateur peut déclarer le domaine de l’adresse sur le connecteur (« Connexion par domaine »).',
       connection_token_invalid: 'Jeton invalide ou expiré.',
       connection_token_scope_insufficient: 'Le jeton est reconnu mais n’a pas les portées nécessaires (GitLab : read_api ou api pour lire, api ou write_repository pour un espace).',
@@ -10409,6 +10410,8 @@ export const fr = {
         'Impossible : ce serait retirer le profil Administrateur au dernier administrateur actif.',
       space_last_admin:
         'Impossible : c’est le dernier administrateur de l’espace. Nommez-en un autre d’abord.',
+      account_disable_self:
+        'Vous ne pouvez pas désactiver votre propre compte.',
       account_delete_self:
         'Vous ne pouvez pas supprimer votre propre compte.',
       account_successor_invalid:

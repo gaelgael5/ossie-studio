@@ -322,3 +322,21 @@ async def test_jwks_mal_forme_au_retour_ramene_a_la_connexion(
     monkeypatch.setattr(login_routes, "log", recorder)
     await _refused_then_consumed(client, callback_url, "oidc_issuer_unreachable")
     assert [e for e, _f in recorder.events] == ["oidc_jwks_invalid"]
+
+
+async def test_login_oidc_d_un_compte_desactive_refuse(
+    flow: tuple[AsyncClient, FakeIdP, uuid.UUID], app: FastAPI
+) -> None:
+    """Ticket M2 : un compte désactivé par un administrateur ne se connecte plus, même
+    par son fournisseur d'identité."""
+    client, idp, connector_id = flow
+    idp.set_next_user(sub="sub-coupe", email="coupe@example.org", email_verified=True)
+    await _run_login(client, idp, connector_id)
+    await client.post("/api/logout")
+    await db_fetchval(
+        app, "UPDATE users SET disabled_at = now() WHERE email = 'coupe@example.org' RETURNING 1"
+    )
+    response = await _run_login(client, idp, connector_id)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login?error=oidc_account_disabled"
+    assert (await client.get("/api/session")).json()["authenticated"] is False

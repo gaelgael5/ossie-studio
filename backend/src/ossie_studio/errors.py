@@ -60,6 +60,8 @@ ERROR_CODES: tuple[str, ...] = (
     "oidc_client_secret_unreadable",
     # Pont email vers un compte administrateur sans domaine déclaré sur le connecteur.
     "oidc_admin_link_refused",
+    # Ticket M2 : compte désactivé par un administrateur.
+    "oidc_account_disabled",
     "connection_token_invalid",
     "connection_token_scope_insufficient",
     "connection_url_unreachable",
@@ -139,6 +141,7 @@ ERROR_CODES: tuple[str, ...] = (
     "admin_lockout",
     "space_last_admin",
     "account_delete_self",
+    "account_disable_self",
     "account_successor_invalid",
     "account_successor_required",
     "account_successor_conflict",

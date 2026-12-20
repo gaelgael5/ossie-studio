@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ossie_studio.api.common import AdminUser, UsersRead, UsersWrite
 from ossie_studio.audit.service import DELETED, UPDATED, audited
 from ossie_studio.auth.service import db_get_user_by_id
+from ossie_studio.auth.sessions import db_revoke_user_access
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
@@ -479,3 +480,53 @@ async def delete_account(
         author=user.email,
     )
     return {"ok": True}
+
+
+# --- Désactivation d'un compte (ticket M2) ----------------------------------------------------
+
+
+class DisabledBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    disabled: bool
+
+
+@router.put("/{user_id}/disabled")
+async def set_disabled(
+    conn: ConnDep, request: Request, user: AdminUser, user_id: uuid.UUID, body: DisabledBody
+) -> dict[str, bool]:
+    """Désactive ou réactive un compte. Désactivé, il ne se connecte plus (mot de passe,
+    OIDC), et tout ce qui agit en son nom est coupé tout de suite : sessions web,
+    connexions OAuth et leurs jetons, jetons et conversations des compagnons. Réactivé, il
+    se connecte de nouveau ; rien de ce qui a été coupé ne revient (l'agent est à
+    reconnecter). Le compte, ses données et ses droits restent : c'est la suppression qui
+    les reprend."""
+    if user_id == user.id:
+        # L'administrateur qui agit reste : l'instance garde toujours un administrateur.
+        raise ApiError("account_disable_self", status_code=409)
+    target = await db_get_user_by_id(conn, user_id)
+    if target is None:
+        raise ApiError("user_not_found", status_code=404)
+    detail = {"change": "disabled" if body.disabled else "enabled"}
+    async with audited(conn, user, UPDATED, "user", user_id, target.email, detail):
+        async with conn.transaction():
+            if body.disabled:
+                await conn.execute(
+                    "UPDATE users SET disabled_at = coalesce(disabled_at, now()), "
+                    "disabled_by = coalesce(disabled_by, $2) WHERE id = $1",
+                    user_id,
+                    user.id,
+                )
+                await db_revoke_user_access(conn, user_id)
+            else:
+                await conn.execute(
+                    "UPDATE users SET disabled_at = NULL, disabled_by = NULL WHERE id = $1",
+                    user_id,
+                )
+    if body.disabled:
+        await request.app.state.companion_sessions.close_user(user_id, reason="account_disabled")
+    log.info(
+        "account_disabled" if body.disabled else "account_enabled",
+        user_id=str(user_id),
+        author=user.email,
+    )
+    return {"disabled": body.disabled}
