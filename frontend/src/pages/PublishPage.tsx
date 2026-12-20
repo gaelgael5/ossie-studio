@@ -573,7 +573,14 @@ export function PublishPage() {
             </span>
             <ErrorList messages={comment.error ? errorMessages(t, comment.error) : []} />
           </div>
-          {reasons.length > 0 ? (
+          {/* Un brouillon vide n'est pas une erreur : rien à publier, dit sans l'encadré rouge
+              des blocages (Gael, 20/12/2026 : « un peu bizarre l'erreur pour dire qu'il n'y a
+              rien à livrer »). Les autres raisons ne comptent pas tant qu'il n'y a rien. */}
+          {reasons.includes('empty_draft') ? (
+            <p className="muted publish-nothing" role="status">
+              {t('publishNothing')}
+            </p>
+          ) : reasons.length > 0 ? (
             <div className="publish-blocked">
               <p className="publish-blocked-title">{t('publishBlocked')}</p>
               <ul className="list-plain stack stack-tight" aria-label={t('publishBlocked')}>

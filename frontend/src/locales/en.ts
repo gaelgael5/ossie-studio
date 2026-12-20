@@ -1096,6 +1096,7 @@ export const en = {
     publishComment: 'Commit comment',
     publishCommentHint: 'Kept with your draft: the companion agent can read and write it. You review it before publishing.',
     publishBlocked: 'What blocks publishing',
+    publishNothing: 'Nothing to publish: you have no changes in progress.',
     publishDraftChanged: 'Your draft changed while it was being published: check it, then publish again.',
     publishReason_publication_pending: 'You already have a pending publication: it must be merged, refused or withdrawn before you publish another one.',
     publishReason_publication_queue_one: '{{count}} publication is waiting on this branch: handle it first, in order.',

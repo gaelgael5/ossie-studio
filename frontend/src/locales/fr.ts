@@ -1098,6 +1098,7 @@ export const fr = {
     publishComment: 'Commentaire du commit',
     publishCommentHint: 'Gardé avec votre brouillon : l’agent du compagnon peut le lire et le rédiger. Vous le relisez avant de publier.',
     publishBlocked: 'Ce qui bloque la publication',
+    publishNothing: 'Rien à publier : vous n’avez aucune modification en cours.',
     publishDraftChanged: 'Votre brouillon a changé pendant la publication, vérifiez puis republiez.',
     publishReason_publication_pending: 'Vous avez déjà une publication en attente : elle doit être fusionnée, refusée ou retirée avant d’en publier une autre.',
     publishReason_publication_queue_one: '{{count}} publication attend d’être traitée sur cette branche : traitez-la d’abord, dans l’ordre.',
