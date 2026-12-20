@@ -426,6 +426,135 @@ async def test_code_d_autorisation_a_usage_unique(app: FastAPI, admin: AsyncClie
     assert second.status_code == 400 and second.json()["error"] == "invalid_grant"
 
 
+# --- Réutilisation d'un jeton de rafraîchissement ou d'un code (ticket B7) -------------------
+
+
+async def test_jeton_de_rafraichissement_reutilise_revoque_toute_la_famille(
+    app: FastAPI, admin: AsyncClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Mallory a copié le jeton de rafraîchissement d'Ana et s'en sert la première ; quand
+    le client d'Ana le présente à son tour, la connexion entière tombe, Mallory comprise."""
+    tokens = await _connect(app, admin, await _profile_id(app))
+    stolen = await _refresh(app, tokens["client_id"], tokens["refresh_token"])
+    assert stolen.status_code == 200, stolen.text
+    mallory = stolen.json()
+    capsys.readouterr()
+
+    replay = await _refresh(app, tokens["client_id"], tokens["refresh_token"])
+
+    assert replay.status_code == 400 and replay.json()["error"] == "invalid_grant"
+    # Les jetons obtenus avec le jeton copié ne servent plus.
+    assert (await _mcp_status(app, mallory["access_token"]))[0] == 401
+    again = await _refresh(app, tokens["client_id"], mallory["refresh_token"])
+    assert again.status_code == 400
+    async with app.state.pool.acquire() as conn:
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM oauth_connections "
+                "WHERE client_id = $1 AND revoked_at IS NULL",
+                tokens["client_id"],
+            )
+            == 0
+        )
+    assert [e["grant"] for e in _events(capsys.readouterr().out, "oauth_reuse_detected")] == [
+        "refresh"
+    ]
+
+
+async def test_code_d_autorisation_rejoue_revoque_les_jetons_emis(
+    app: FastAPI, admin: AsyncClient
+) -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        flow = await _authorize(http)
+        code = await _approve(admin, flow, await _profile_id(app))
+        first = await _exchange(http, flow, code)
+        assert first.status_code == 200
+        second = await _exchange(http, flow, code)
+    assert second.status_code == 400 and second.json()["error"] == "invalid_grant"
+    assert (await _mcp_status(app, first.json()["access_token"]))[0] == 401
+    assert (await _refresh(app, flow.client_id, first.json()["refresh_token"])).status_code == 400
+
+
+# --- Débit des routes anonymes (ticket B7) ---------------------------------------------------
+
+
+async def test_register_au_dela_du_quota_par_adresse_429(app: FastAPI, admin: AsyncClient) -> None:
+    from ossie_studio.oauth.rate_limit import DEFAULT_QUOTAS
+
+    allowed = DEFAULT_QUOTAS["/register"].calls
+    body = {
+        "client_name": "Agent",
+        "redirect_uris": [REDIRECT],
+        "token_endpoint_auth_method": "none",
+    }
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        statuses = [
+            (await http.post(f"{BASE}/register", json=body)).status_code for _ in range(allowed)
+        ]
+        refused = await http.post(f"{BASE}/register", json=body)
+        # Une autre adresse (derrière le relais de confiance) n'est pas freinée.
+        other = await http.post(
+            f"{BASE}/register", json=body, headers={"X-Forwarded-For": "192.0.2.7"}
+        )
+    assert statuses == [201] * allowed
+    assert refused.status_code == 429
+    assert int(refused.headers["retry-after"]) > 0
+    assert other.status_code == 201
+    async with app.state.pool.acquire() as conn:
+        assert await conn.fetchval("SELECT count(*) FROM oauth_clients") == allowed + 1
+
+
+async def test_authorize_au_dela_du_quota_par_adresse_429(app: FastAPI, admin: AsyncClient) -> None:
+    from ossie_studio.oauth.rate_limit import OAuthRateLimiter, Quota
+
+    app.state.oauth_endpoints.rate_limiter = OAuthRateLimiter({"/authorize": Quota(3, 600.0)})
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        client_id = await _register(http)
+        for _ in range(3):
+            await _authorize(http, client_id)
+        refused = await http.get(f"{BASE}/authorize", params={"client_id": client_id})
+    assert refused.status_code == 429
+
+
+def test_quota_se_renouvelle_et_la_memoire_reste_bornee() -> None:
+    from ossie_studio.oauth.rate_limit import OAuthRateLimiter, Quota
+
+    now = [0.0]
+    limiter = OAuthRateLimiter({"/register": Quota(2, 60.0)}, max_tracked=3, clock=lambda: now[0])
+    assert limiter.hit("/register", "192.0.2.1") is None
+    assert limiter.hit("/register", "192.0.2.1") is None
+    assert limiter.hit("/register", "192.0.2.1") == 60
+    # IPv6 : le réseau /64 compte pour une adresse.
+    assert limiter.hit("/register", "2001:db8::1") is None
+    assert limiter.hit("/register", "2001:db8::2") is None
+    assert limiter.hit("/register", "2001:db8::3") is not None
+    # Route sans quota, adresse illisible : rien n'est compté.
+    assert limiter.hit("/token", "192.0.2.1") is None
+    assert limiter.hit("/register", "") is None
+    now[0] = 61.0
+    assert limiter.hit("/register", "192.0.2.1") is None
+    for i in range(10, 20):
+        limiter.hit("/register", f"192.0.2.{i}")
+    assert len(limiter._windows) <= 3
+
+
+async def test_jeux_de_routes_par_host_en_nombre_borne(app: FastAPI, admin: AsyncClient) -> None:
+    """Sans adresse publique configurée, l'en-tête `Host` choisit l'émetteur : un flot de
+    `Host` différents ne fait pas grossir la mémoire sans fin."""
+    from ossie_studio.oauth.routes import MAX_CACHED_ROUTERS
+
+    app.state.settings.public_base_url = ""
+    endpoints = app.state.oauth_endpoints
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        for i in range(MAX_CACHED_ROUTERS + 10):
+            response = await http.get(
+                "/.well-known/oauth-authorization-server",
+                headers={"Host": f"h{i}.example.org"},
+            )
+            assert response.json()["issuer"] == f"https://h{i}.example.org"
+    assert 0 < len(endpoints._routers) <= MAX_CACHED_ROUTERS
+
+
 async def test_code_verifier_faux_refuse(app: FastAPI, admin: AsyncClient) -> None:
     async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
         flow = await _authorize(http)
@@ -472,15 +601,92 @@ async def test_pkce_absent_ou_non_s256_et_redirect_uri_inconnue_refuses(
                 "resource": "https://autre.example.org/mcp",
             },
         )
+    # Erreur rendue sur place, jamais par un renvoi vers l'adresse du client (ticket M4).
     for response in (no_pkce, plain, other_resource):
-        assert response.status_code == 302
-        assert "error" in _query(response.headers["location"])
-        assert response.headers["location"].startswith(REDIRECT)
-    assert _query(other_resource.headers["location"])["error"] == "invalid_target"
+        assert response.status_code == 400, response.text
+        assert "location" not in response.headers
+        assert response.json()["state"] == "s"
+    assert other_resource.json()["error"] == "invalid_target"
     # redirect_uri non enregistrée : jamais de renvoi vers elle.
     assert unknown_redirect.status_code == 400
     async with app.state.pool.acquire() as conn:
         assert await conn.fetchval("SELECT count(*) FROM oauth_authorization_requests") == 0
+
+
+# --- /authorize n'est pas une redirection ouverte (ticket M4) ------------------------------
+
+
+async def _register_https(http: AsyncClient, redirect: str) -> str:
+    response = await http.post(
+        f"{BASE}/register",
+        json={
+            "client_name": "Claude",
+            "redirect_uris": [redirect],
+            "token_endpoint_auth_method": "none",
+        },
+    )
+    assert response.status_code == 201, response.text
+    return str(response.json()["client_id"])
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        # `scope` invalide, avec ou sans l'adresse de retour.
+        {"scope": "admin:tout", "with_redirect": "1"},
+        {"scope": "admin:tout"},
+        # PKCE absent, `response_type` faux, audience étrangère.
+        {"no_pkce": "1"},
+        {"response_type": "token"},
+        {"resource": "https://autre.example.org/mcp"},
+    ],
+)
+async def test_authorize_en_erreur_ne_renvoie_jamais_vers_l_adresse_du_client(
+    app: FastAPI, admin: AsyncClient, params: dict[str, str]
+) -> None:
+    """Un client enregistré sans compte, adresse de retour chez l'attaquant : un lien
+    `/authorize` d'Ossie, en erreur, menait le navigateur chez lui sans rien montrer."""
+    hostile = "https://attaquant.example/callback"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        client_id = await _register_https(http, hostile)
+        query = {
+            "response_type": params.get("response_type", "code"),
+            "client_id": client_id,
+            "state": "s",
+        }
+        if "no_pkce" not in params:
+            query |= {"code_challenge": _challenge("v" * 50), "code_challenge_method": "S256"}
+        if "with_redirect" in params:
+            query["redirect_uri"] = hostile
+        for key in ("scope", "resource"):
+            if key in params:
+                query[key] = params[key]
+        response = await http.get(f"{BASE}/authorize", params=query)
+    assert response.status_code == 400, response.text
+    assert "location" not in response.headers
+    assert "attaquant.example" not in response.text
+    assert response.json()["error"]
+    async with app.state.pool.acquire() as conn:
+        assert await conn.fetchval("SELECT count(*) FROM oauth_authorization_requests") == 0
+
+
+async def test_authorize_valide_renvoie_toujours_vers_le_consentement(
+    app: FastAPI, admin: AsyncClient
+) -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        client_id = await _register_https(http, "https://agent.example.com/callback")
+        response = await http.get(
+            f"{BASE}/authorize",
+            params={
+                "response_type": "code",
+                "client_id": client_id,
+                "code_challenge": _challenge("v" * 50),
+                "code_challenge_method": "S256",
+                "state": "s",
+            },
+        )
+    assert response.status_code == 302, response.text
+    assert response.headers["location"].startswith(f"{BASE}/oauth/consent?request=")
 
 
 # --- Adresse de retour : jamais un schéma qui exécute du script (ticket 6c684154) --------

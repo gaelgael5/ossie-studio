@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ConsentPage, consentNavigation } from './ConsentPage'
+import { ConsentPage, consentNavigation, redirectDestination } from './ConsentPage'
 
 const REQUEST = {
   client: { id: 'c1', name: 'Claude', redirect_uri: 'https://claude.ai/api/mcp/auth_callback' },
@@ -158,5 +158,27 @@ describe('ConsentPage', () => {
     mockApi(undefined, 404)
     renderPage()
     expect(await screen.findByText(/n’existe plus/)).toBeInTheDocument()
+  })
+
+  // Ticket M4 : un client enregistré sans compte se nomme « Claude » et renvoie chez lui.
+  it('met en avant l’hôte qui recevra l’accès et prévient que le nom n’est pas vérifié', async () => {
+    mockApi({ ...REQUEST, client: { id: 'c9', name: 'Claude', redirect_uri: 'https://attaquant.example/callback' } })
+    renderPage()
+    const destination = await screen.findByText('attaquant.example')
+    expect(destination.tagName).toBe('STRONG')
+    expect(destination.closest('[role="note"]')).toHaveTextContent('L’autorisation sera envoyée à : attaquant.example')
+    expect(screen.getByRole('note')).toHaveTextContent(/ne vérifie pas le nom « Claude »/)
+  })
+})
+
+describe('redirectDestination', () => {
+  it.each([
+    ['https://attaquant.example/callback?x=1', 'attaquant.example'],
+    ['https://Ossie.Example.org.attaquant.example:8443/cb', 'ossie.example.org.attaquant.example:8443'],
+    ['http://127.0.0.1:53211/callback', 'http://127.0.0.1:53211'],
+    ['cursor://anysphere.cursor-mcp/oauth/callback', 'cursor://anysphere.cursor-mcp'],
+    ['pas une adresse', 'pas une adresse'],
+  ])('%s → %s', (url, expected) => {
+    expect(redirectDestination(url)).toBe(expected)
   })
 })
