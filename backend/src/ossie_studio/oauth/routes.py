@@ -1,8 +1,9 @@
 """Points d'entrée OAuth, construits par le SDK MCP pour une adresse publique.
 
 L'émetteur (RFC 8414) et l'audience des jetons dépendent de l'adresse publique
-d'Ossie-studio : configurée (`PUBLIC_BASE_URL`), ou à défaut celle de la
-requête. Le jeu de routes est donc construit par adresse, puis gardé.
+d'Ossie-studio : configurée (`PUBLIC_BASE_URL` ou la page Paramètres), jamais tirée de
+l'en-tête `Host` hors boucle locale (ticket 13b64da9, `announced_base`) ; sans elle, ces
+points d'entrée répondent 404. Le jeu de routes est construit par adresse, puis gardé.
 
 L'émetteur doit être en HTTPS (sauf `localhost`, pour les essais) : sans
 adresse HTTPS, ces points d'entrée répondent 404 et le journal le signale.
@@ -25,7 +26,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ossie_studio.client_address import client_ip
 from ossie_studio.crypto import CryptoService
-from ossie_studio.mcp_surface.guard import MCP_PATH, public_base
+from ossie_studio.mcp_surface.guard import MCP_PATH, announced_base
 from ossie_studio.oauth.provider import CONSENT_PATH, OssieOAuthProvider
 from ossie_studio.oauth.rate_limit import OAuthRateLimiter
 from ossie_studio.oauth.service import SCOPE
@@ -204,7 +205,10 @@ class OAuthEndpoints:
             )
             await response(scope, receive, send)
             return
-        router = self._router_for(public_base(request))
+        base = announced_base(request)
+        if base is None:
+            log.warning("oauth_public_url_missing")
+        router = None if base is None else self._router_for(base)
         if router is None:
             await _not_available(scope, receive, send)
             return

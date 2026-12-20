@@ -14,6 +14,8 @@ Inconnu, révoqué ou expiré : la même réponse, rien ne les distingue.
 
 from __future__ import annotations
 
+import ipaddress
+
 import structlog
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -46,6 +48,37 @@ def resource_url(request: Request) -> str:
     return f"{public_base(request)}{MCP_PATH}"
 
 
+def _loopback(host: str) -> bool:
+    name = host.strip("[]").rstrip(".").lower()
+    if name == "localhost" or name.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
+
+
+def announced_base(request: Request) -> str | None:
+    """Adresse que la surface MCP annonce à qui n'est pas authentifié (document de la
+    ressource protégée dans `WWW-Authenticate`, émetteur et documents OAuth) ; None s'il
+    n'y en a pas.
+
+    Ticket 13b64da9 : ces adresses sont servies à n'importe qui. Tirées de l'en-tête `Host`,
+    une requête `Host: attaquant.example` faisait annoncer l'hôte de son choix : un client
+    MCP, ou un cache placé devant, était envoyé s'authentifier chez lui. Elles viennent donc
+    de l'adresse réglée (`PUBLIC_BASE_URL` ou la page Paramètres), jamais de la requête —
+    sauf un hôte de boucle locale (`localhost`, `127.0.0.1`, `::1`), pour un essai sur le
+    poste : il ne mène qu'à la machine du client. Sans adresse réglée, la surface n'annonce
+    rien et les points d'entrée OAuth ne sont pas servis ; un jeton valide (clé d'API,
+    compagnon) reste reçu."""
+    base = (getattr(request.app.state.settings, "public_base_url", "") or "").strip()
+    if base:
+        return base.rstrip("/")
+    if _loopback(request.url.hostname or ""):
+        return str(request.base_url).rstrip("/")
+    return None
+
+
 def _bearer(scope: Scope) -> tuple[bool, str | None]:
     """(un en-tête Authorization est présent ?, jeton Bearer ou None)."""
     values = [v for k, v in scope.get("headers", []) if k.lower() == b"authorization"]
@@ -61,19 +94,21 @@ def _bearer(scope: Scope) -> tuple[bool, str | None]:
 
 
 def _unauthorized(request: Request, presented: bool, reason: str | None = None) -> JSONResponse:
-    metadata = f"{public_base(request)}{PROTECTED_RESOURCE_METADATA_PATH}"
     # RFC 6750 §3.1 : sans jeton, pas de code d'erreur ; jeton refusé →
-    # invalid_token, avec le motif quand le client peut y remédier.
-    params = [f'resource_metadata="{metadata}"']
+    # invalid_token, avec le motif quand le client peut y remédier. Le document de la
+    # ressource protégée n'est désigné que sur une adresse réglée (`announced_base`).
+    base = announced_base(request)
+    params = (
+        [] if base is None else [f'resource_metadata="{base}{PROTECTED_RESOURCE_METADATA_PATH}"']
+    )
     body: dict[str, str] = {"error": "invalid_token" if presented else "unauthenticated"}
     if presented:
         params.insert(0, 'error="invalid_token"')
     if reason is not None:
         params.insert(1, f'error_description="{reason}"')
         body["error_description"] = reason
-    return JSONResponse(
-        body, status_code=401, headers={"WWW-Authenticate": "Bearer " + ", ".join(params)}
-    )
+    challenge = "Bearer " + ", ".join(params) if params else "Bearer"
+    return JSONResponse(body, status_code=401, headers={"WWW-Authenticate": challenge})
 
 
 async def _resolve(request: Request, token: str) -> McpCaller | None:
