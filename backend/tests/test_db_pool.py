@@ -15,6 +15,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from ossie_studio.db import PoolBusyError, create_pool
 from ossie_studio.mcp_surface.caller import McpCaller
+from tests.conftest import key_issuer_id
 from tests.mcp_helpers import call_tool
 
 
@@ -139,8 +140,9 @@ async def test_pool_epuise_apres_la_garde_l_outil_mcp_rend_database_busy(
     pool = app.state.pool
     async with pool.acquire() as conn:
         profile = await conn.fetchval("SELECT id FROM agent_profiles WHERE slug = 'lecture'")
+        admin_id = await key_issuer_id(conn)
     token = "test-key-token-pool-epuise"
-    caller = McpCaller(kind="key", ref="key-1", agent_profile_id=profile)
+    caller = McpCaller(kind="key", ref="key-1", agent_profile_id=profile, issuer_id=admin_id)
 
     async def resolver(_conn: asyncpg.Connection, presented: str, _res: str) -> McpCaller | None:
         return caller if presented == token else None

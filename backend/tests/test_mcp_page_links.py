@@ -72,7 +72,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
             uuid.UUID(api_space.space_id),
         )
     callers = {
-        KEY: McpCaller(kind="key", ref="k", agent_profile_id=lecture),
+        KEY: McpCaller(kind="key", ref="k", agent_profile_id=lecture, issuer_id=admin_id),
         AGENT: McpCaller(
             kind="oauth", ref="c", agent_profile_id=lecture, user_id=admin_id, client_id="claude"
         ),

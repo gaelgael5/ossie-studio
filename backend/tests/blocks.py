@@ -150,6 +150,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_mail_server.py",
         "test_welcome.py",
         "test_api_keys.py",
+        "test_api_key_issuer_rights.py",
         "test_secret*.py",
         "test_personal_credentials.py",
         "test_bootstrap.py",

@@ -42,7 +42,7 @@ from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.models import GitSpace, SpaceBranch, User
 from ossie_studio.sources.paths import is_valid_source_slug, source_rel_dir
 from ossie_studio.spaces.branch_service import db_get_branch, db_list_branches
-from ossie_studio.spaces.service import db_list_spaces, list_visible_spaces
+from ossie_studio.spaces.service import list_visible_spaces
 from ossie_studio.spaces.workdir import WorkdirError
 
 _T = TypeVar("_T")
@@ -172,10 +172,11 @@ class ObjectArgs(SourceArgs):
 
 
 async def visible_spaces(conn: asyncpg.Connection, user: User | None) -> list[GitSpace]:
-    """Les espaces que `list_spaces` donne : tous pour une clé d'API, ceux que la
-    personne voit pour une connexion OAuth."""
+    """Les espaces que `list_spaces` donne : ceux que voit la personne dont les droits
+    bornent l'appelant (`PrimitiveContext.rights_user` : celle pour qui l'agent agit, ou
+    celle qui a émis la clé d'API, ticket M1). Sans personne : aucun."""
     if user is None:
-        return await db_list_spaces(conn)
+        return []
     return await list_visible_spaces(conn, user)
 
 

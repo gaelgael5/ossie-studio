@@ -35,10 +35,10 @@ pour un référentiel ou un type de cartographie.
 
 **Droits** : la primitive suppose `spaces:read` (elle est visible de qui lit un
 espace) ; la capacité du domaine désigné par le chemin est vérifiée ensuite sur
-l'espace visé, pour une connexion OAuth (la personne) — `sources:read`,
+l'espace visé, pour la personne derrière l'appelant — `sources:read`,
 `curation:read`, `referentiels:read`, `cartographie:read` : l'agent n'en lit
-jamais plus que la personne à l'écran. Une clé d'API n'a pas de personne : son
-profil agent, qui lui donne `read_schema`, suffit.
+jamais plus que la personne à l'écran. Pour une clé d'API, c'est la personne qui
+l'a émise, avec ses droits actuels (ticket M1).
 
 **Schéma effectif** (`resolved`, vrai par défaut) — celui dont un agent a besoin :
 - `raw` : le schéma collecté ; ses références sont déjà résolues à la collecte
@@ -301,13 +301,12 @@ def _by_document_type(
 
 
 async def _require(ctx: PrimitiveContext, args: ReadSchemaArgs, target: Target) -> None:
-    """La personne derrière une connexion OAuth doit avoir la capacité du domaine
-    sur l'espace visé ; une clé d'API n'a que son profil agent (déjà vérifié)."""
-    if ctx.user is None:
-        return
+    """La personne derrière l'appelant (celle pour qui l'agent agit, ou celle qui a émis
+    la clé d'API, ticket M1) doit avoir la capacité du domaine sur l'espace visé."""
     capability = CAPABILITY[target.kind]
     space_id = args.space_id if capability in SPACE_SCOPED else None
-    if capability not in await load_capabilities(ctx.conn, ctx.user, space_id):
+    holder = ctx.rights_user
+    if holder is None or capability not in await load_capabilities(ctx.conn, holder, space_id):
         raise PrimitiveError(
             "primitive_forbidden",
             primitive="read_schema",

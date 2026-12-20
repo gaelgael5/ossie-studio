@@ -123,6 +123,21 @@ async def db_revoke_api_key(
     return result != "UPDATE 0"
 
 
+async def db_revoke_keys_issued_by(
+    conn: asyncpg.Connection, issuer_id: uuid.UUID, revoked_by: uuid.UUID
+) -> int:
+    """Révoque les clés actives émises par une personne dont le compte est désactivé ou
+    supprimé (décisions de Gael, tickets M1 et M2) ; rend leur nombre. Réactiver le compte
+    ne les rend pas : comme ses connexions OAuth, elles sont à émettre de nouveau."""
+    rows = await conn.fetch(
+        "UPDATE api_keys SET revoked_at = now(), revoked_by = $2 "
+        "WHERE created_by = $1 AND revoked_at IS NULL RETURNING id",
+        issuer_id,
+        revoked_by,
+    )
+    return len(rows)
+
+
 async def db_purge_revoked_keys(
     conn: asyncpg.Connection, retention: timedelta = REVOKED_RETENTION
 ) -> int:
@@ -137,16 +152,19 @@ async def db_purge_revoked_keys(
 
 
 async def resolve_api_key(conn: asyncpg.Connection, token: str, _resource: str) -> McpCaller | None:
-    """Résolveur de la surface MCP : une clé active → son compte de service.
+    """Résolveur de la surface MCP : une clé active → son compte de service, borné par
+    les droits de la personne qui l'a émise (ticket M1).
 
-    Inconnue ou révoquée : None, sans rien qui les distingue. Le dernier usage
-    est tenu à jour au plus une fois par minute."""
+    Inconnue, révoquée, ou dont la personne qui l'a émise est désactivée ou disparue
+    (décisions de Gael, tickets M1 et M2) : None, sans rien qui les distingue. Le dernier
+    usage est tenu à jour au plus une fois par minute."""
     if not token.startswith(KEY_PREFIX):
         return None
     presented = key_hash(token)
     row = await conn.fetchrow(
-        "SELECT id, key_hash, agent_profile_id FROM api_keys "
-        "WHERE key_hash = $1 AND revoked_at IS NULL",
+        "SELECT k.id, k.key_hash, k.agent_profile_id, k.created_by FROM api_keys k "
+        "JOIN users u ON u.id = k.created_by "
+        "WHERE k.key_hash = $1 AND k.revoked_at IS NULL AND u.disabled_at IS NULL",
         presented,
     )
     if row is None or not hmac.compare_digest(row["key_hash"], presented):
@@ -156,4 +174,9 @@ async def resolve_api_key(conn: asyncpg.Connection, token: str, _resource: str) 
         "AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
         row["id"],
     )
-    return McpCaller(kind="key", ref=str(row["id"]), agent_profile_id=row["agent_profile_id"])
+    return McpCaller(
+        kind="key",
+        ref=str(row["id"]),
+        agent_profile_id=row["agent_profile_id"],
+        issuer_id=row["created_by"],
+    )
