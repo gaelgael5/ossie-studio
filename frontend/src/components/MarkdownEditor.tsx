@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BlockNoteSchema, createCodeBlockSpec, defaultBlockSpecs } from '@blocknote/core'
+import { BlockNoteSchema, createCodeBlockSpec, defaultBlockSpecs, markdownToHTML } from '@blocknote/core'
 import { en, fr } from '@blocknote/core/locales'
 import { useCreateBlockNote } from '@blocknote/react'
 import { BlockNoteView } from '@blocknote/mantine'
 import '@blocknote/core/fonts/inter.css'
 import '@blocknote/mantine/style.css'
 import { renderErrorMessage, renderMermaid } from './mermaidRender'
+import { isRemoteUrl, placeholdRemoteMedia, remoteLink } from './remoteMedia'
 import { type GlossaryHighlight, glossaryExtension, glossaryKey } from '../definitions/glossaryHighlight'
 import { useGlossaryHighlight } from '../definitions/useGlossary'
 
@@ -96,9 +97,81 @@ export function safeCodeLanguages<B extends AnyBlock>(blocks: B[]): B[] {
   })
 }
 
+// Une image, une vidéo ou un son distant n'est pas chargé (ticket 06cf8e16) : le bloc
+// s'affiche avec un lien vers son adresse à la place du média. Seul l'affichage change :
+// le bloc garde son adresse, et le Markdown enregistré reste `![…](…)`.
+// Une adresse locale et vide, que le rendu d'origine reçoit à la place de l'adresse
+// distante : il dessine le bloc (légende, poignées) sans rien charger.
+const NOTHING = 'data:,'
+
+type MediaRender = (this: unknown, block: { props: Record<string, unknown> }, editor: unknown) => { dom: HTMLElement }
+
+export function withoutRemoteMedia<S extends { implementation: object }>(spec: S): S {
+  const render = (spec.implementation as { render?: MediaRender }).render
+  if (!render) return spec
+  const guarded: MediaRender = function (block, editor) {
+    const url = typeof block.props.url === 'string' ? block.props.url : ''
+    if (!isRemoteUrl(url)) return render.call(this, block, editor)
+    const out = render.call(this, { ...block, props: { ...block.props, url: NOTHING } }, editor)
+    const media = out.dom.querySelector('img, video, audio')
+    const name = typeof block.props.name === 'string' ? block.props.name : ''
+    media?.replaceWith(remoteLink(document, url, name || url))
+    return out
+  }
+  return { ...spec, implementation: { ...spec.implementation, render: guarded } }
+}
+
+/** Les blocs d'un Markdown, lu sans charger aucun média distant : BlockNote lit le HTML
+ *  du Markdown dans un élément de la page, où une image partirait déjà. Les adresses
+ *  distantes y passent masquées, puis sont rendues aux blocs. */
+export function parseMarkdownBlocks<B extends AnyBlock>(editor: { tryParseHTMLToBlocks: (html: string) => B[] }, markdown: string): B[] {
+  const { html, originals } = placeholdRemoteMedia(markdownToHTML(markdown))
+  const restore = (blocks: B[]): B[] =>
+    blocks.map((block) => {
+      const url = block.props?.url
+      const original = typeof url === 'string' ? originals.get(url) : undefined
+      const props = original === undefined ? block.props : { ...block.props, url: original }
+      return { ...block, props, children: block.children ? restore(block.children as B[]) : block.children }
+    })
+  const blocks = editor.tryParseHTMLToBlocks(html)
+  return originals.size === 0 ? blocks : restore(blocks)
+}
+
+const MEDIA_BLOCKS = new Set(['image', 'video', 'audio'])
+
+function escapeAttribute(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/** Le Markdown des blocs, écrit sans charger aucun média distant : l'export de BlockNote
+ *  crée l'image ou la vidéo dans la page pour la décrire, et le navigateur la chargerait.
+ *  Les adresses distantes y passent masquées, puis sont remises dans le texte, telles que
+ *  BlockNote les écrit (brutes en Markdown, échappées dans un attribut HTML). */
+export function blocksToMarkdownSafely<B extends AnyBlock>(editor: { blocksToMarkdownLossy: (blocks: B[]) => string }, blocks: B[]): string {
+  const originals: string[] = []
+  const mask = (list: B[]): B[] =>
+    list.map((block) => {
+      const url = block.props?.url
+      const masked =
+        MEDIA_BLOCKS.has(block.type) && typeof url === 'string' && isRemoteUrl(url)
+          ? { ...block.props, url: `${NOTHING}ossie-remote-${originals.push(url) - 1}` }
+          : block.props
+      return { ...block, props: masked, children: block.children ? mask(block.children as B[]) : block.children }
+    })
+  const md = editor.blocksToMarkdownLossy(mask(blocks))
+  if (originals.length === 0) return md
+  return md.replace(/(\b(?:src|href|poster)=")?data:,ossie-remote-(\d+)(?!\d)/g, (_, attribute: string | undefined, index: string) => {
+    const url = originals[Number(index)]
+    return attribute ? attribute + escapeAttribute(url) : url
+  })
+}
+
 export const editorSchema = BlockNoteSchema.create({
   blockSpecs: {
     ...defaultBlockSpecs,
+    image: withoutRemoteMedia(defaultBlockSpecs.image),
+    video: withoutRemoteMedia(defaultBlockSpecs.video),
+    audio: withoutRemoteMedia(defaultBlockSpecs.audio),
     codeBlock: createCodeBlockSpec({
       defaultLanguage: 'text',
       supportedLanguages: CODE_LANGUAGES,
@@ -147,13 +220,13 @@ export default function MarkdownEditor({
   const loaded = useRef(false)
   const known = useRef('')
   const markdown = () => {
-    const md = editor.blocksToMarkdownLossy(editor.document)
+    const md = blocksToMarkdownSafely(editor, editor.document)
     return md.trim() === '' ? '' : md.replace(/\n+$/, '\n')
   }
 
   useEffect(() => {
     loaded.current = false
-    const blocks = safeCodeLanguages(editor.tryParseMarkdownToBlocks(initial))
+    const blocks = safeCodeLanguages(parseMarkdownBlocks(editor, initial))
     if (blocks.length > 0) editor.replaceBlocks(editor.document, blocks)
     known.current = markdown()
     loaded.current = true

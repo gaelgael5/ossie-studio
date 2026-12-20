@@ -71,6 +71,20 @@ paths:`,
     expect(await screen.findByText(/does not specify a valid version field/, {}, { timeout: 5000 })).toBeInTheDocument()
   })
 
+  // Ticket 06cf8e16 : une image distante d'une description n'est pas chargée ; un lien vers
+  // son adresse la remplace.
+  it('une image distante d’une description devient un lien', async () => {
+    const withImage = SPEC.replace(
+      '  version: "1.2"',
+      '  version: "1.2"\n  description: "Logo ![logo](https://example.org/pixel.png?doc=1) et ![local](/api/a.png)"',
+    )
+    const { container } = render(<SwaggerView spec={withImage} />)
+    await screen.findByText('API de test Swagger', {}, { timeout: 5000 })
+    const link = await screen.findByRole('link', { name: 'logo' }, { timeout: 5000 })
+    expect(link.getAttribute('href')).toBe('https://example.org/pixel.png?doc=1')
+    expect([...container.querySelectorAll('img')].map((i) => i.getAttribute('src'))).toEqual(['/api/a.png'])
+  })
+
   it('refuseRequest rejette toute requête', () => {
     expect(() => refuseRequest({ url: 'https://exemple.test/x.json' })).toThrow(/requête refusée/)
   })
