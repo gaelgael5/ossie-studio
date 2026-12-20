@@ -815,9 +815,9 @@ test('connecteurs OIDC : bloc des correspondances rôle → profil', async () =>
   // Les deux rappels (ordre ; profil fixé à la main avec le nombre de comptes).
   expect(screen.getByText(/première correspondance/)).toBeInTheDocument()
   expect(screen.getByText(/3 compte\(s\)/)).toBeInTheDocument()
-  // Bloc Équipe : mention « affichage seulement », chemin du claim, équipes du connecteur.
+  // Bloc Équipe : mention du profil porté par l'équipe, chemin du claim, équipes du connecteur.
   await screen.findByText('Équipe — IdP')
-  expect(screen.getByText('affichage seulement, ne donne aucun droit')).toBeInTheDocument()
+  expect(screen.getByText('donne le profil de l’équipe, si elle en porte un')).toBeInTheDocument()
   expect(screen.getByText('equipe-data')).toBeInTheDocument()
   // Connexion par domaine (ticket 145b1414) : domaines affichés avec « @ », phrase.
   expect(screen.getByText('Connexion par domaine — IdP')).toBeInTheDocument()

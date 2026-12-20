@@ -2824,7 +2824,7 @@ export const en = {
     removePin: 'Remove the mark',
 
     teamBlockTitle: 'Team',
-    teamDisplayOnlyBadge: 'display only, grants no rights',
+    teamDisplayOnlyBadge: 'grants the team’s profile, if it has one',
     loginRoutingTitle: 'Sign-in by domain',
     loginRoutingHint:
       'People whose email belongs to these domains are sent straight to this provider as soon as they have typed their address. A connector with a domain never appears in the list of providers on the sign-in screen; without a domain, it does, with this phrase on its button.',
@@ -2958,7 +2958,7 @@ export const en = {
     createTeamOption: '+ Create a team…',
     createTeamPrompt: 'Name of the new team',
     teamPinnedBadge: '📌 pinned by hand',
-    teamPinnedHint: 'The OIDC claim does not replace this team. Display only: no rights.',
+    teamPinnedHint: 'The OIDC claim does not replace this team.',
     teamOidcBadge: 'OIDC',
     teamFromOidcHint: 'Membership from the directory (OIDC claim).',
     teamManualBadge: 'manual',

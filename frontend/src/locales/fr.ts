@@ -2831,7 +2831,7 @@ export const fr = {
     removePin: 'Retirer la marque',
 
     teamBlockTitle: 'Équipe',
-    teamDisplayOnlyBadge: 'affichage seulement, ne donne aucun droit',
+    teamDisplayOnlyBadge: 'donne le profil de l’équipe, si elle en porte un',
     loginRoutingTitle: 'Connexion par domaine',
     loginRoutingHint:
       "Les personnes dont l'email appartient à ces domaines sont envoyées directement vers ce fournisseur dès qu'elles ont saisi leur adresse. Un connecteur qui a un domaine n'apparaît jamais dans la liste des fournisseurs de l'écran de connexion ; sans domaine, il y figure, avec cette phrase sur son bouton.",
@@ -2966,7 +2966,7 @@ export const fr = {
     createTeamOption: '+ Créer une équipe…',
     createTeamPrompt: 'Nom de la nouvelle équipe',
     teamPinnedBadge: '📌 fixée à la main',
-    teamPinnedHint: 'Le claim OIDC ne remplace pas cette équipe. Affichage seulement : aucun droit.',
+    teamPinnedHint: 'Le claim OIDC ne remplace pas cette équipe.',
     teamOidcBadge: 'OIDC',
     teamFromOidcHint: 'Rattachement venu de l’annuaire (claim OIDC).',
     teamManualBadge: 'manuel',
