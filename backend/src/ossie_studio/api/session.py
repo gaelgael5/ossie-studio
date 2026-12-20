@@ -15,6 +15,7 @@ from ossie_studio.auth.service import (
     resolve_login,
 )
 from ossie_studio.auth.sessions import open_session
+from ossie_studio.client_address import client_ip
 from ossie_studio.deps import ConnDep, bootstrap_is_done, get_current_user
 from ossie_studio.errors import ApiError
 from ossie_studio.models import OidcConnector
@@ -155,7 +156,7 @@ async def login(request: Request, body: Credentials) -> dict[str, object]:
         log.warning(
             "login_failed",
             email=guard.key(email)[:320],
-            client=request.client.host if request.client else "",
+            client=client_ip(request),
             failures=failures,
         )
         raise ApiError("invalid_credentials", status_code=401)

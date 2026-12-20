@@ -15,8 +15,9 @@ uvicorn) :
   après une connexion réussie ou `window` sans échec. L'adresse inconnue compte comme une
   connue : la réponse ne révèle pas qui a un compte.
 
-Le comptage par adresse IP du client n'est pas fait ici : il dépend de la façon de lire
-l'adresse réelle derrière le proxy (`X-Forwarded-For`), qui n'est pas réglée.
+Le comptage par adresse IP du client n'est pas fait ici. L'adresse réelle derrière les
+relais se lit avec `client_address.client_ip` (bug 8cdbfa19) ; s'en servir ici reste à
+décider (ticket c47365dc).
 """
 
 from __future__ import annotations

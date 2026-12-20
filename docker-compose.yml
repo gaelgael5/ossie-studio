@@ -41,6 +41,9 @@ services:
       # retour OIDC est déduite de la requête relayée (http, hôte interne) et
       # ne correspond pas à celle déclarée chez le fournisseur.
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      # Relais de confiance devant le backend (1 : le frontend seul ; 2 : un relais HTTPS
+      # devant lui).
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
     volumes:
       # Les deux volumes mappés : copies de travail des espaces Git, et code
       # descendu des sources. Distincts, hors de l'image et de la couche conteneur.

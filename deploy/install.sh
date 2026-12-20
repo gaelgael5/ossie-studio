@@ -197,6 +197,14 @@ case "${public_url}" in
   http://*) env_set SESSION_COOKIE_SECURE false ;;
   *) [ -n "$(env_get SESSION_COOKIE_SECURE)" ] || env_set SESSION_COOKIE_SECURE false ;;
 esac
+# L'adresse réelle d'un visiteur : en https, un relais de la machine est devant le frontend
+# (deux relais de confiance) ; sinon le frontend seul. Une valeur déjà posée est gardée.
+if [ -z "$(env_get TRUSTED_PROXY_HOPS)" ]; then
+  case "${public_url}" in
+    https://*) env_set TRUSTED_PROXY_HOPS 2 ;;
+    *) env_set TRUSTED_PROXY_HOPS 1 ;;
+  esac
+fi
 
 # La base. Une installation déjà faite garde la sienne, sauf DATABASE_URL donnée.
 previous_files="$(env_get COMPOSE_FILE)"
