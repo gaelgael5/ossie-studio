@@ -635,9 +635,9 @@ async function openPlace(user: ReturnType<typeof userEvent.setup>, name: string,
 }
 
 describe('Membres introuvables d’un domaine (bug a6cbd7bb)', () => {
-  const gone = ['carto_modele:ancien-modele', 'sequence:SEQ-ANCIENNE']
+  const gone = ['carto_modele:ancien-modele', 'sequence:SEQ-ANCIENNE', 'decision:DMN-ANCIENNE']
 
-  it('chaque onglet ne montre que les problèmes de sa sorte (piège 1)', async () => {
+  it('chaque onglet ne montre que les problèmes de sa sorte (critère 1)', async () => {
     start({ at: '/cartographie/sequences', gone })
     await screen.findByRole('link', { name: 'Ventes' })
     expect(screen.getByText(/la séquence SEQ-ANCIENNE/)).toBeInTheDocument()
@@ -647,6 +647,14 @@ describe('Membres introuvables d’un domaine (bug a6cbd7bb)', () => {
     start({ at: '/cartographie/modeles', gone })
     await screen.findByRole('link', { name: 'Ventes' })
     expect(screen.getByText(/le modèle ancien-modele/)).toBeInTheDocument()
+    expect(screen.queryByText(/SEQ-ANCIENNE/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/DMN-ANCIENNE/)).not.toBeInTheDocument()
+    cleanup()
+    vi.unstubAllGlobals()
+    start({ at: '/cartographie/decisions', gone })
+    await screen.findByRole('link', { name: 'Ventes' })
+    expect(screen.getByText(/la décision DMN-ANCIENNE/)).toBeInTheDocument()
+    expect(screen.queryByText(/ancien-modele/)).not.toBeInTheDocument()
     expect(screen.queryByText(/SEQ-ANCIENNE/)).not.toBeInTheDocument()
     cleanup()
     vi.unstubAllGlobals()
