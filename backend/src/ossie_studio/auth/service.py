@@ -91,6 +91,11 @@ async def resolve_login(pool: asyncpg.Pool, email: str, password: str) -> User |
         return None
     if not await asyncio.to_thread(verify_password, user.password_hash, password):
         return None
+    # Compte désactivé (ticket M2) : refusé après la vérification, pour que la durée ne
+    # dise rien, et avec la même réponse qu'un mot de passe faux.
+    if user.disabled_at is not None:
+        log.warning("login_refused_account_disabled", user_id=str(user.id))
+        return None
     async with pool.acquire() as conn:
         await db_touch_login(conn, user.id)
     return user

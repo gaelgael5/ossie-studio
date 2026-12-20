@@ -538,3 +538,105 @@ async def test_l_administrateur_regle_correspondances_et_inscriptions_comme_avan
         json={"configs": [{"domains": ["exemple.fr"], "team_id": str(broad_team)}]},
     )
     assert response.status_code == 200, response.text
+
+
+# --- Ticket B6 (1a84cad1) : droits par type, et retrait du profil Administrateur -------------
+
+# Le profil d'équipe du gestionnaire : la cartographie, mais le type « rayon » en lecture seule.
+_RESTRICTED_CARTO = '{"cartographie-objet:rayon": ["view"]}'
+
+
+async def _restricted_manager(app: FastAPI, client: AsyncClient) -> uuid.UUID:
+    """Un gestionnaire qui tient `cartographie:write` par une équipe dont le profil lui
+    interdit d'écrire le type « rayon »."""
+    me = await _manager(app, client)
+    carto = await _profile(app, ["cartographie:read", "cartographie:write"], _RESTRICTED_CARTO)
+    await _join(app, me, await _team(app, carto))
+    return me
+
+
+async def test_attribuer_un_profil_aux_droits_par_type_plus_larges_refuse(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    other = await _insert_member(app)
+    # Mêmes capacités que les siennes, sans la restriction sur « rayon ».
+    wider = await _profile(app, ["cartographie:read", "cartographie:write"])
+    narrower = await _profile(app, ["cartographie:read"])
+    await _restricted_manager(app, admin)
+    response = await admin.put(f"/api/users/{other}/profile", json={"profile_id": str(wider)})
+    _refused(response, "grant_exceeds_own_rights")
+    team = await _team(app)
+    response = await admin.put(f"/api/teams/{team}/profile", json={"profile_id": str(wider)})
+    _refused(response, "grant_exceeds_own_rights")
+    _refused(await admin.post(f"/api/profiles/{wider}/default"), "grant_exceeds_own_rights")
+    # Dans ses droits : permis comme avant.
+    response = await admin.put(f"/api/users/{other}/profile", json={"profile_id": str(narrower)})
+    assert response.status_code == 200, response.text
+
+
+async def test_modifier_un_profil_aux_droits_par_type_plus_larges_refuse(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    await _restricted_manager(app, admin)
+    caps = [*_MANAGER, "cartographie:read", "cartographie:write"]
+    response = await admin.post("/api/profiles", json={"name": "Plus large", "capabilities": caps})
+    _refused(response, "profile_exceeds_own_rights")
+    assert response.json()["error_args"]["kind_rights"] == [
+        "cartographie-objet:rayon=create",
+        "cartographie-objet:rayon=delete",
+        "cartographie-objet:rayon=update",
+    ]
+    # Reprendre sa propre restriction : permis.
+    body = {
+        "name": "Aussi étroit",
+        "capabilities": caps,
+        "kind_rights": {"cartographie-objet:rayon": ["view"]},
+    }
+    response = await admin.post("/api/profiles", json=body)
+    assert response.status_code == 201, response.text
+
+
+async def _admin_member(app: FastAPI) -> uuid.UUID:
+    email = f"adm-{uuid.uuid4().hex[:6]}@example.org"
+    await create_plain_user(app, email, _PASSWORD)
+    async with app.state.pool.acquire() as conn:
+        value = await conn.fetchval(
+            "UPDATE users SET profile_id = (SELECT id FROM profiles WHERE is_admin) "
+            "WHERE email = $1 RETURNING id",
+            email,
+        )
+    assert isinstance(value, uuid.UUID)
+    return value
+
+
+async def test_un_non_administrateur_ne_retire_pas_le_profil_administrateur(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    other_admin = await _admin_member(app)
+    admin_team = await _team(app, await _admin_profile(app))
+    member = await _insert_member(app)
+    await _join(app, member, admin_team)
+    narrower = await _profile(app, ["users:read"])
+    await _manager(app, admin)
+    # Il reste deux administrateurs : l'anti-verrouillage ne refuserait rien.
+    response = await admin.put(
+        f"/api/users/{other_admin}/profile", json={"profile_id": str(narrower)}
+    )
+    _refused(response, "admin_removal_needs_admin")
+    response = await admin.delete(f"/api/users/{member}/teams/{admin_team}")
+    _refused(response, "admin_removal_needs_admin")
+    response = await admin.put(f"/api/teams/{admin_team}/profile", json={"profile_id": None})
+    _refused(response, "admin_removal_needs_admin")
+    _refused(await admin.delete(f"/api/teams/{admin_team}"), "admin_removal_needs_admin")
+    async with app.state.pool.acquire() as conn:
+        assert await conn.fetchval(
+            "SELECT p.is_admin FROM users u JOIN profiles p ON p.id = u.profile_id WHERE u.id = $1",
+            other_admin,
+        )
+    assert await _teams_of(app, member) == {admin_team}
+    assert await _team_profile(app, admin_team) == await _admin_profile(app)
+    # Une équipe ordinaire se défait comme avant.
+    plain = await _team(app)
+    await _join(app, member, plain)
+    response = await admin.delete(f"/api/users/{member}/teams/{plain}")
+    assert response.status_code == 200, response.text

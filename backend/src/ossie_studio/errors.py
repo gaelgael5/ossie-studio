@@ -60,6 +60,8 @@ ERROR_CODES: tuple[str, ...] = (
     "oidc_client_secret_unreadable",
     # Pont email vers un compte administrateur sans domaine déclaré sur le connecteur.
     "oidc_admin_link_refused",
+    # Ticket M2 : compte désactivé par un administrateur.
+    "oidc_account_disabled",
     "connection_token_invalid",
     "connection_token_scope_insufficient",
     "connection_url_unreachable",
@@ -139,6 +141,7 @@ ERROR_CODES: tuple[str, ...] = (
     "admin_lockout",
     "space_last_admin",
     "account_delete_self",
+    "account_disable_self",
     "account_successor_invalid",
     "account_successor_required",
     "account_successor_conflict",
@@ -155,6 +158,7 @@ ERROR_CODES: tuple[str, ...] = (
     # Donner des droits depuis la page Utilisateurs (décision de Gael, ticket a3d3957d).
     "grant_needs_profiles_write",
     "grant_exceeds_own_rights",
+    "admin_removal_needs_admin",
     # Ajouter à un profil une capacité qu'on n'a pas (décision de Gael, ticket 2ea36fe8).
     "profile_exceeds_own_rights",
     # Profil Administrateur refusé à une équipe d'inscription (décision de Gael, ffdb14e7).
@@ -607,6 +611,7 @@ ERROR_CODES: tuple[str, ...] = (
     "example_csv",
     "example_json",
     "example_xlsx",
+    "example_xlsx_too_large",
     "example_sheet_required",
     "model_property_exists",
     "carto_property_exists",

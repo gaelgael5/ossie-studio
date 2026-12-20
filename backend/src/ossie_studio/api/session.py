@@ -14,7 +14,7 @@ from ossie_studio.auth.service import (
     resolve_bootstrap_admin,
     resolve_login,
 )
-from ossie_studio.auth.sessions import open_session
+from ossie_studio.auth.sessions import close_session, open_session
 from ossie_studio.client_address import client_ip
 from ossie_studio.deps import ConnDep, bootstrap_is_done, get_current_user
 from ossie_studio.errors import ApiError
@@ -170,8 +170,9 @@ async def login(request: Request, body: Credentials) -> dict[str, object]:
 
 
 @router.post("/logout")
-async def logout(request: Request) -> dict[str, bool]:
-    request.session.clear()
+async def logout(request: Request, conn: ConnDep) -> dict[str, bool]:
+    """Ferme la session côté serveur (ticket M2) : une copie du cookie n'est plus reconnue."""
+    await close_session(request, conn)
     return {"ok": True}
 
 

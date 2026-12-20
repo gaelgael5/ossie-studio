@@ -30,6 +30,7 @@ from urllib.parse import quote
 import asyncpg
 import structlog
 
+from ossie_studio.auth.sessions import db_revoke_user_access
 from ossie_studio.crypto import CryptoService
 from ossie_studio.mail import service as mail
 from ossie_studio.mail.service import HttpFactory, MailError
@@ -378,13 +379,15 @@ async def reset_password(conn: asyncpg.Connection, token: str, password: str) ->
     password_hash = await asyncio.to_thread(hash_password, password)
     async with conn.transaction():
         changed = await conn.execute(
-            "UPDATE users SET password_hash = $2, sessions_valid_after = now() "
-            "WHERE id = $1 AND password_hash IS NOT NULL",
+            "UPDATE users SET password_hash = $2 WHERE id = $1 AND password_hash IS NOT NULL",
             row["user_id"],
             password_hash,
         )
         if changed != "UPDATE 1":
             raise SignupError("token_invalid")
+        # Ticket M2 : un accès volé ne survit pas au changement de mot de passe — connexions
+        # OAuth, codes en cours et jetons des compagnons tombent avec les sessions.
+        await db_revoke_user_access(conn, row["user_id"])
         await conn.execute(
             "UPDATE account_tokens SET used_at = now() WHERE kind = $1 AND user_id = $2 "
             "AND used_at IS NULL",

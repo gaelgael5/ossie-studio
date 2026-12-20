@@ -7,7 +7,8 @@ hébergé : décision 7). Il reçoit ici, et seulement ici :
   `ossie-<primitive>` comme pour Copilot (les consignes parlent des outils « ossie ») ;
 - les outils **permis par l'administrateur** de chaque MCP supplémentaire de la session
   (`SessionSpec.extra_mcp`, choix global ou individuel déjà fait par `mcp_session.py`),
-  nommés `<serveur>-<outil>` comme le disent `mcp_session.external_instructions` ;
+  dans la version qu'il a validée (`ExternalMcp.definitions`, ticket 8ef749fc), nommés
+  `<serveur>-<outil>` comme le disent `mcp_session.external_instructions` ;
 - l'outil `load_skill`, qui rend le texte d'une skill de la session (décision 5,
   `openai_skills.py`).
 
@@ -174,11 +175,12 @@ async def external_tools(
     server: MCPServerStreamableHttp, external: ExternalMcp, confirm: Confirmer, outcomes: Outcomes
 ) -> list[FunctionTool]:
     tools: list[FunctionTool] = []
-    for remote in await server.list_tools():
-        name = str(remote.name)
+    # Seuls les outils cochés par l'administrateur pour l'accès retenu sont proposés, dans
+    # la version qu'il a validée (ticket 8ef749fc) : la liste du serveur n'est pas relue
+    # ici, un outil qu'il ajoute, renomme ou réécrit n'existe pas pour le modèle.
+    for remote in external.definitions:
+        name = remote.name
         public = f"{external.name}-{name}"
-        # Seuls les outils cochés par l'administrateur pour l'accès retenu sont proposés ;
-        # un outil que le serveur ajoute ou renomme n'existe pas pour le modèle.
         if name not in external.tools or len(public) > _TOOL_NAME_MAX:
             continue
 

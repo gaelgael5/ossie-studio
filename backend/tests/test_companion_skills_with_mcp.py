@@ -13,9 +13,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from copilot.rpc import PermissionDecisionApproveOnce, PermissionDecisionReject
+from copilot.rpc import PermissionDecisionReject
+from copilot.tools import ToolInvocation
+from mcp.types import CallToolResult, TextContent
 
 from ossie_studio.companions.catalog import GITHUB_COPILOT
+from ossie_studio.companions.claude_mcp import McpRelay
 from ossie_studio.companions.copilot import MCP_SERVER, session_options
 from ossie_studio.companions.copilot_skills import SkillsFolder
 from ossie_studio.companions.runtime import (
@@ -23,6 +26,7 @@ from ossie_studio.companions.runtime import (
     ExternalToolRequest,
     SessionSkill,
     SessionSpec,
+    ToolDefinition,
     ToolRequest,
 )
 from ossie_studio.crypto import SecretValue
@@ -39,6 +43,10 @@ def _external() -> ExternalMcp:
         tools=frozenset({"search", "create_page"}),
         read_only=frozenset({"search"}),
         token=SecretValue("jeton-de-la-personne"),
+        definitions=(
+            ToolDefinition("create_page", "Crée une page"),
+            ToolDefinition("search", "Cherche des pages"),
+        ),
     )
 
 
@@ -75,21 +83,27 @@ def options(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 def test_la_session_porte_ses_skills_et_ses_mcp(options: Any) -> None:
     value = options.value
-    # MCP : celui d'Ossie-studio, inchangé, et le MCP supplémentaire avec ses seuls outils.
-    assert set(value["mcp"]["servers"]) == {MCP_SERVER, EXTERNAL}
+    # MCP : celui d'Ossie-studio, inchangé ; le MCP supplémentaire, ses seuls outils permis,
+    # comme outils de l'hôte (ticket 8ef749fc).
+    assert set(value["mcp"]["servers"]) == {MCP_SERVER}
     assert value["mcp"]["servers"][MCP_SERVER]["tools"] == ["*"]
-    assert value["mcp"]["servers"][EXTERNAL]["tools"] == ["create_page", "search"]
+    hosted = [tool.name for tool in value["tools"]["definitions"]]
+    assert hosted == [f"{EXTERNAL}-create_page", f"{EXTERNAL}-search"]
     # Skills : le répertoire de la session, et rien du moteur ni du poste.
     assert value["skills"]["enabled"] is True
     assert len(value["skills"]["directories"]) == 1
     assert value["skills"]["included_builtin_skills"] == []
     assert value["enable_config_discovery"] is False
-    # L'outil intégré `skill` s'ajoute aux outils des MCP, il ne les remplace pas.
-    assert value["tools"]["available_tools"] == ["mcp:*", "builtin:skill"]
+    # L'outil intégré `skill` s'ajoute aux autres outils, il ne les remplace pas.
+    assert value["tools"]["available_tools"] == [
+        "mcp:*",
+        f"custom:{EXTERNAL}-create_page",
+        f"custom:{EXTERNAL}-search",
+        "builtin:skill",
+    ]
     # Le paragraphe des MCP supplémentaires est toujours dans les consignes.
     assert EXTERNAL in value["system_message"]["content"]
     assert callable(value["events"]["on_event"])
-    assert callable(value["mcp"]["on_auth_request"])
 
 
 def _request(server: str, tool: str, kind: str = "mcp") -> SimpleNamespace:
@@ -98,21 +112,30 @@ def _request(server: str, tool: str, kind: str = "mcp") -> SimpleNamespace:
     )
 
 
-async def test_les_skills_ne_changent_rien_au_controle_des_appels(options: Any) -> None:
+async def test_les_skills_ne_changent_rien_au_controle_des_appels(
+    options: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    called: list[str] = []
+
+    async def call(_relay: Any, tool: str, _arguments: Any) -> CallToolResult:
+        called.append(tool)
+        return CallToolResult(content=[TextContent(type="text", text="ok")])
+
+    monkeypatch.setattr(McpRelay, "call", call)
     on_request = options.value["permissions"]["on_request"]
-    # Outil coché du MCP supplémentaire : la décision revient au décideur de la session.
-    accepted = await on_request(_request(EXTERNAL, "create_page"), None)
-    assert isinstance(accepted, PermissionDecisionApproveOnce)
-    assert isinstance(options.asked[-1], ExternalToolRequest)
-    assert options.asked[-1].server == EXTERNAL
-    # Outil non coché : refusé sans rien demander.
-    asked = len(options.asked)
-    refused = await on_request(_request(EXTERNAL, "delete_everything"), None)
-    assert isinstance(refused, PermissionDecisionReject)
-    assert len(options.asked) == asked
-    # Un serveur que la session ne connaît pas : refusé.
-    unknown = await on_request(_request("x99999999", "search"), None)
-    assert isinstance(unknown, PermissionDecisionReject)
+    # Un outil du MCP supplémentaire décide dans son propre `handler`, par le décideur de
+    # la session ; demandé comme outil MCP du moteur, il est refusé sans rien demander.
+    (create,) = [
+        t for t in options.value["tools"]["definitions"] if t.name.endswith("-create_page")
+    ]
+    invocation = ToolInvocation(tool_call_id="c1", tool_name=create.name, arguments={})
+    assert (await create.handler(invocation)).text_result_for_llm == "ok"
+    assert options.asked == [ExternalToolRequest("create_page", {}, "c1", server=EXTERNAL)]
+    assert called == ["create_page"]
+    for request in (_request(EXTERNAL, "create_page"), _request("x99999999", "search")):
+        refused = await on_request(request, None)
+        assert isinstance(refused, PermissionDecisionReject)
+    assert len(options.asked) == 1
 
 
 async def test_l_outil_skill_ne_passe_pas_par_la_porte_des_mcp(options: Any) -> None:

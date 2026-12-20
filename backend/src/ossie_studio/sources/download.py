@@ -160,7 +160,16 @@ class SourceDownloader:
         workdir.parent.mkdir(parents=True, exist_ok=True)
         try:
             code, _, err = await self._remote_git(
-                ["clone", "-q", "--single-branch", "--branch", branch, repo_url, str(workdir)],
+                [
+                    "clone",
+                    "-q",
+                    "--single-branch",
+                    "--branch",
+                    branch,
+                    "--",
+                    repo_url,
+                    str(workdir),
+                ],
                 self._root,
                 env,
             )
@@ -179,7 +188,11 @@ class SourceDownloader:
         # branche dans le manifeste). La copie existante n'est pas touchée si la
         # forge refuse.
         try:
-            code, _, err = await self._remote_git(["fetch", "-q", "origin", branch], workdir, env)
+            # `--` avant le dépôt (ticket 65931471) : git lit des options après un
+            # argument ; sans lui, une branche `--upload-pack=…` serait une option.
+            code, _, err = await self._remote_git(
+                ["fetch", "-q", "--", "origin", branch], workdir, env
+            )
             if code != 0:
                 raise SourceDownloadError(_ref_error(err))
             code, _, err = await self._local_git(

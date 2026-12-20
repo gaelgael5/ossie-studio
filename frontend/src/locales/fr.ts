@@ -3227,6 +3227,7 @@ export const fr = {
       repository_invalid:
         'Nom de dépôt refusé : un chemin comme « propriétaire/dépôt » est attendu, sans « .. », segment vide, « / » au début, « ? », « # », « : », « \\ » ni espace au début ou à la fin.',
       branch_required: 'La branche suivie est obligatoire.',
+      branch_invalid: 'Nom de branche refusé : un nom de branche git est attendu (ni « - » ni « . » au début, ni espace, « .. », « : », « ~ », « ^ », « ? », « * », « [ » ou « \\ »).',
       branch_not_found: 'Cette branche n’existe pas dans le dépôt source.',
       directories_invalid: 'Les répertoires doivent être une liste de chaînes.',
       parsers_invalid: 'Les parseurs doivent être une liste de chaînes.',
@@ -4042,6 +4043,7 @@ export const fr = {
     companionMcpAdminAllow: 'Autoriser {{name}}',
     companionMcpAdminReadOnly: '{{name}} : lecture seule, sans confirmation',
     companionMcpAdminHint: 'Annoncé en lecture seule par le serveur',
+    companionMcpAdminChanged: 'Suspendu : changé par le serveur depuis sa validation. Lisez la liste puis enregistrez pour valider cette version',
     companionMcpAdminMissing: 'N’est plus exposé par le serveur',
     companionMcpAdminIgnored_one: '{{count}} outil au nom inutilisable n’est pas proposé.',
     companionMcpAdminIgnored_other: '{{count}} outils au nom inutilisable ne sont pas proposés.',
@@ -7116,6 +7118,9 @@ export const fr = {
     consentTitle: 'Connecter un agent à Ossie-studio',
     consentIntro:
       '« {{client}} » demande à agir pour vous sur Ossie-studio. Choisissez le profil agent à lui accorder : il ne pourra jamais faire plus que vous.',
+    consentDestination: 'L’autorisation sera envoyée à :',
+    consentUnverified:
+      'Ossie-studio ne vérifie pas le nom « {{client}} » : le client le choisit lui-même. N’autorisez que si vous reconnaissez l’adresse ci-dessus et que vous venez de lancer cette connexion.',
     consentRedirect: 'Retour vers : {{uri}}',
     consentProfile: 'Profil agent',
     consentGranted: 'Ce qui sera accordé',
@@ -10182,6 +10187,7 @@ export const fr = {
       example_csv: 'Le fichier ne se lit pas comme un CSV avec ces réglages.',
       example_json: 'Le fichier n’est pas du JSON valide.',
       example_xlsx: 'Le fichier n’est pas un classeur Excel (xlsx) lisible.',
+      example_xlsx_too_large: 'Le classeur Excel est trop volumineux une fois décompressé (trop de contenu ou de cellules) : il est refusé.',
       example_sheet_required: 'Le classeur a plusieurs feuilles : choisissez la feuille à lire ({{detail}}).',
       model_property_exists: 'Le modèle a déjà la propriété {{property}}.',
       carto_property_exists: 'Le type a déjà la propriété {{property}}.',
@@ -10267,6 +10273,7 @@ export const fr = {
       oidc_signup_refused: 'Connexion refusée : aucune configuration d’inscription n’accueille votre adresse. Demandez l’accès à un administrateur.',
       oidc_flow_invalid: 'Flux de connexion invalide ou expiré.',
       oidc_client_secret_unreadable: 'La connexion par ce fournisseur d’identité est mal configurée : son secret client ne peut pas être lu. Prévenez un administrateur.',
+      oidc_account_disabled: 'Connexion refusée : ce compte a été désactivé par un administrateur.',
       oidc_admin_link_refused: 'Connexion refusée : ce compte ne se rattache pas à ce fournisseur d’identité par son adresse email. Connectez-vous avec votre mot de passe ; un administrateur peut déclarer le domaine de l’adresse sur le connecteur (« Connexion par domaine »).',
       connection_token_invalid: 'Jeton invalide ou expiré.',
       connection_token_scope_insufficient: 'Le jeton est reconnu mais n’a pas les portées nécessaires (GitLab : read_api ou api pour lire, api ou write_repository pour un espace).',
@@ -10406,6 +10413,8 @@ export const fr = {
         'Impossible : ce serait retirer le profil Administrateur au dernier administrateur actif.',
       space_last_admin:
         'Impossible : c’est le dernier administrateur de l’espace. Nommez-en un autre d’abord.',
+      account_disable_self:
+        'Vous ne pouvez pas désactiver votre propre compte.',
       account_delete_self:
         'Vous ne pouvez pas supprimer votre propre compte.',
       account_successor_invalid:
@@ -10428,6 +10437,7 @@ export const fr = {
       team_oidc_rename_refused: 'Cette équipe est désignée par l’annuaire (claim OIDC) : son nom ne peut pas changer, sinon ses membres perdraient leurs droits à leur prochaine connexion.',
       team_in_signup_config: 'Cette équipe est visée par {{count}} configuration(s) d’inscription : retirez-la d’abord (Réglages > Inscriptions), sinon l’inscription changerait de règle.',
       grant_needs_profiles_write: 'Donner des droits demande aussi le droit de gérer les profils : rattacher à une équipe qui porte un profil (ou un rattachement d’espace), ou attribuer le profil Administrateur.',
+      admin_removal_needs_admin: 'Seul un administrateur peut retirer le profil Administrateur à une personne, ou à une équipe qui le porte.',
       grant_exceeds_own_rights: 'Vous ne pouvez attribuer, à une personne, à une équipe, à une équipe rattachée à un espace, à une correspondance de rôle, à une configuration d’inscription ou comme profil attribué des inscriptions, qu’un profil dont vous avez vous-même toutes les capacités (sur cet espace pour un rattachement). Le profil Administrateur est réservé aux administrateurs.',
       profile_exceeds_own_rights: 'Vous ne pouvez ajouter à un profil que des capacités, ou des droits par type, que vous avez vous-même. Demandez à un administrateur d’ajouter les autres.',
       team_profile_admin_in_signup_config: 'Cette équipe est visée par {{count}} configuration(s) d’inscription : elle ne peut pas recevoir le profil Administrateur, une inscription ne fait jamais un administrateur.',

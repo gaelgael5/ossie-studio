@@ -127,7 +127,7 @@ async def check(conn: ConnDep, body: TokenBody) -> dict[str, bool]:
 
 
 @router.post("/password/reset")
-async def reset(conn: ConnDep, body: ResetBody) -> dict[str, bool]:
+async def reset(request: Request, conn: ConnDep, body: ResetBody) -> dict[str, bool]:
     errors = parse_password(body.password)
     if errors:
         raise ApiError("invalid_request", status_code=400, fields=errors)
@@ -135,6 +135,9 @@ async def reset(conn: ConnDep, body: ResetBody) -> dict[str, bool]:
         user_id = await service.reset_password(conn, body.token, body.password)
     except SignupError as exc:
         raise _error(exc) from None
+    # Les conversations des compagnons, tenues en mémoire, agissent elles aussi pour la
+    # personne : fermées avec le reste de ses accès (ticket M2).
+    await request.app.state.companion_sessions.close_user(user_id, reason="password_reset")
     user = await db_get_user_by_id(conn, user_id)
     assert user is not None
     async with audited(

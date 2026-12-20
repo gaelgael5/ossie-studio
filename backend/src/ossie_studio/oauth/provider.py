@@ -174,11 +174,16 @@ class OssieOAuthProvider:
     ) -> OssieAuthorizationCode | None:
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
-                "SELECT * FROM oauth_codes WHERE code_hash = $1 AND client_id = $2 "
-                "AND used_at IS NULL",
+                "SELECT * FROM oauth_codes WHERE code_hash = $1 AND client_id = $2",
                 digest(authorization_code),
                 client.client_id,
             )
+            if row is not None and row["used_at"] is not None:
+                # RFC 6749 § 4.1.2 : un code présenté deux fois est refusé, et les jetons
+                # émis à partir de lui sont révoqués : l'un des deux présentateurs l'a volé
+                # (ticket B7). La connexion de la personne avec ce client porte ces jetons.
+                await self._revoke_on_reuse(conn, row["user_id"], client.client_id, "code")
+                return None
         if row is None:
             return None
         return OssieAuthorizationCode(
@@ -234,11 +239,18 @@ class OssieOAuthProvider:
             row = await conn.fetchrow(
                 "SELECT t.*, c.client_id, c.user_id FROM oauth_tokens t "
                 "JOIN oauth_connections c ON c.id = t.connection_id "
-                "WHERE t.token_hash = $1 AND t.kind = 'refresh' AND t.revoked_at IS NULL "
+                "WHERE t.token_hash = $1 AND t.kind = 'refresh' "
                 "AND c.revoked_at IS NULL AND c.client_id = $2",
                 digest(refresh_token),
                 client.client_id,
             )
+            if row is not None and row["revoked_at"] is not None:
+                # Jeton de rafraîchissement déjà échangé (la rotation l'a révoqué) et
+                # présenté de nouveau : il a été copié. Toute la famille, c'est-à-dire la
+                # connexion et ses jetons, est révoquée (OAuth 2.1, RFC 9700 § 4.14.2 ;
+                # ticket B7). La personne reconnecte l'agent.
+                await self._revoke_on_reuse(conn, row["user_id"], client.client_id, "refresh")
+                return None
         if row is None:
             return None
         return OssieRefreshToken(
@@ -275,6 +287,24 @@ class OssieOAuthProvider:
             grant="refresh_token",
         )
         return _oauth_token(issued, scopes)
+
+    async def _revoke_on_reuse(
+        self, conn: asyncpg.Connection, user_id: uuid.UUID, client_id: str, what: str
+    ) -> None:
+        connection_id = await conn.fetchval(
+            "SELECT id FROM oauth_connections "
+            "WHERE user_id = $1 AND client_id = $2 AND revoked_at IS NULL",
+            user_id,
+            client_id,
+        )
+        if connection_id is not None:
+            await db_revoke_connection(conn, connection_id, None)
+        log.warning(
+            "oauth_reuse_detected",
+            grant=what,
+            client_id=client_id,
+            connection_id=str(connection_id) if connection_id else None,
+        )
 
     # --- Jetons d'accès et révocation ---------------------------------------------------
 

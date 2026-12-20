@@ -443,7 +443,7 @@ async def test_droits_du_back_office(admin: AsyncClient, join: Join, mcp: FakeMc
     assert await _servers(admin) == [server]
     writer = await join("writer@example.org", ["companions:write"])
     assert (await _allow(writer, sid, ("search", True)))["tools"] == [
-        {"name": "search", "read_only": True}
+        {"name": "search", "read_only": True, "suspended": False}
     ]
 
 
@@ -515,6 +515,7 @@ async def test_lire_les_outils_puis_cocher(admin: AsyncClient, mcp: FakeMcp) -> 
                 "read_only_hint": False,
                 "allowed": False,
                 "read_only": False,
+                "changed": False,
             },
             {
                 "name": "delete_page",
@@ -522,6 +523,7 @@ async def test_lire_les_outils_puis_cocher(admin: AsyncClient, mcp: FakeMcp) -> 
                 "read_only_hint": False,
                 "allowed": False,
                 "read_only": False,
+                "changed": False,
             },
             {
                 "name": "search",
@@ -529,6 +531,7 @@ async def test_lire_les_outils_puis_cocher(admin: AsyncClient, mcp: FakeMcp) -> 
                 "read_only_hint": True,
                 "allowed": False,
                 "read_only": False,
+                "changed": False,
             },
         ],
         "missing": [],
@@ -541,8 +544,8 @@ async def test_lire_les_outils_puis_cocher(admin: AsyncClient, mcp: FakeMcp) -> 
 
     allowed = await _allow(admin, sid, ("search", True), ("create_page", False))
     assert allowed["tools"] == [
-        {"name": "create_page", "read_only": False},
-        {"name": "search", "read_only": True},
+        {"name": "create_page", "read_only": False, "suspended": False},
+        {"name": "search", "read_only": True, "suspended": False},
     ]
     # Un outil coché que le serveur n'expose plus : signalé, sans rien casser.
     mcp.tools = [t for t in mcp.tools if t.name != "create_page"]

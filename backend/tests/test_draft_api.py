@@ -14,6 +14,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from ossie_studio.authz.kind_rights import KindRights, ProfileGrant
 from ossie_studio.drafts import archive as archive_module
 from tests.space_fixture import ApiSpace, forge_edit, forge_symlink, make_api_space
 
@@ -486,3 +487,84 @@ async def test_commentaire_du_commit_limite_de_longueur(sp: ApiSpace) -> None:
     assert too_long.status_code == 400
     assert too_long.json()["error_args"]["fields"] == ["comment_too_long"]
     assert (await _draft(sp))["commit_message"] == "x" * 5000  # le refus n'écrit rien
+
+
+# --- Ticket M5 (f1747d09) : la restauration applique les droits par type et la certification
+
+
+def _with_object(content: bytes, path: str, data: bytes) -> bytes:
+    """L'archive avec un objet de plus, créé par le brouillon."""
+
+    def add(manifest: dict[str, Any]) -> None:
+        manifest["objects"].append({"path": path, "state": "created", "base_blob": None})
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(_edit_manifest(content, add))) as src:
+        with zipfile.ZipFile(out, "w") as dst:
+            for name in src.namelist():
+                dst.writestr(name, src.read(name))
+            dst.writestr(f"fichiers/{path}", data)
+    return out.getvalue()
+
+
+def _patch_rights(
+    monkeypatch: pytest.MonkeyPatch, caps: set[str], kinds: dict[str, tuple[str, ...]]
+) -> None:
+    async def capabilities(*_args: Any) -> set[str]:
+        return caps
+
+    async def kind_rights(*_args: Any) -> KindRights:
+        return KindRights((ProfileGrant(frozenset(caps), kinds),))
+
+    monkeypatch.setattr(archive_module, "load_capabilities", capabilities)
+    monkeypatch.setattr(archive_module, "load_kind_rights", kind_rights)
+
+
+async def test_restaurer_un_type_interdit_par_le_profil_refusee(
+    sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _declare(sp)
+    rayon = "cartographie/objets/rayon/RAY-1.yaml"
+    saved = _with_object(await _backup(sp), rayon, b"cle: RAY-1\nnom: Romans\n")
+    deleted = await sp.client.delete(f"{sp.base}/contrats/CTR-X")
+    assert deleted.status_code == 204, deleted.text
+    caps = {"spaces:read", "contrats:write", "cartographie:read", "cartographie:write"}
+    _patch_rights(monkeypatch, caps, {"cartographie-objet:rayon": ("view",)})
+    response = await _restore(sp, saved)
+    assert response.status_code == 403
+    assert response.json()["error"] == "draft_restore_forbidden"
+    assert response.json()["error_args"] == {"path": rayon, "count": 1}
+    assert (await _draft(sp))["count"] == 0  # rien n'a été restauré
+    # Dans ses droits : restaurée comme avant.
+    _patch_rights(monkeypatch, caps, {})
+    response = await _restore(sp, saved)
+    assert response.status_code == 200, response.text
+    assert sorted(response.json()["restored"]) == sorted([MANIFEST, rayon])
+
+
+async def test_restaurer_une_certification_restreinte_sans_le_droit_refusee(
+    sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    forge_edit(
+        sp,
+        {
+            "governance/certifications/or.yaml": (
+                "id: or\nname: Or\nrank: 1\ntag: certification/or\nrestricted: true\n"
+            )
+        },
+    )
+    await _declare(sp)
+    asset = "sources/boutique/assets/api/Livre.schema.yaml"
+    saved = _with_object(await _backup(sp), asset, b"type: object\nx-tags:\n  - certification/or\n")
+    deleted = await sp.client.delete(f"{sp.base}/contrats/CTR-X")
+    assert deleted.status_code == 204, deleted.text
+    caps = {"spaces:read", "contrats:write", "curation:write"}
+    _patch_rights(monkeypatch, caps, {})
+    response = await _restore(sp, saved)
+    assert response.status_code == 403
+    assert response.json()["error"] == "certification_restricted"
+    assert response.json()["error_args"]["certification"] == "or"
+    assert (await _draft(sp))["count"] == 0
+    _patch_rights(monkeypatch, {*caps, "governance:certify"}, {})
+    response = await _restore(sp, saved)
+    assert response.status_code == 200, response.text

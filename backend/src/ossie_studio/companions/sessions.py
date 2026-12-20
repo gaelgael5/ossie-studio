@@ -145,6 +145,10 @@ class CompanionSessions:
             return
         async with live.lock:
             if live.fresh:
+                if replay:
+                    # Les échanges rejoués peuvent porter des données d'Ossie-studio
+                    # (ticket 8ef749fc) : la session les a donc vues.
+                    live.confirmations.saw_ossie_data()
                 prompt = replay + prompt
                 live.fresh = False
             outbox = live.confirmations.new_turn()
@@ -362,12 +366,13 @@ class CompanionSessions:
             live = self._live.pop((user_id, cid))
             await self._close(live, user_id, cid, reason="withdrawn")
 
-    async def close_user(self, user_id: uuid.UUID) -> None:
+    async def close_user(self, user_id: uuid.UUID, reason: str = "account_deleted") -> None:
         """Ferme toutes les sessions d'une personne dont le compte est supprimé (ticket
-        5f912462) : un tour en cours ne doit plus rien écrire en son nom."""
+        5f912462), désactivé ou dont le mot de passe est réinitialisé (ticket M2) : un tour
+        en cours ne doit plus rien écrire en son nom."""
         for uid, companion_id in [k for k in self._live if k[0] == user_id]:
             live = self._live.pop((uid, companion_id))
-            await self._close(live, uid, companion_id, reason="account_deleted")
+            await self._close(live, uid, companion_id, reason=reason)
 
     async def close_idle(self) -> None:
         await self._retry_revocations()

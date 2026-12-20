@@ -19,7 +19,7 @@ export function isCopyleft(license: string): boolean {
 // une mention et un lien suffisent.
 const BASES = [
   { name: 'python:3.12-slim (Debian)', url: 'https://hub.docker.com/_/python' },
-  { name: 'nginx:1.27-alpine', url: 'https://hub.docker.com/_/nginx' },
+  { name: 'nginx:1.30-alpine', url: 'https://hub.docker.com/_/nginx' },
   { name: 'GitHub Copilot CLI', url: 'https://github.com/github/copilot-cli' },
 ]
 

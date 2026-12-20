@@ -3219,6 +3219,7 @@ export const en = {
       repository_invalid:
         'Repository name refused: a path such as “owner/repository” is expected, without “..”, an empty segment, a leading “/”, “?”, “#”, “:”, “\\” or a space at the start or end.',
       branch_required: 'The tracked branch is required.',
+      branch_invalid: 'Branch name refused: a git branch name is expected (no leading “-” or “.”, no space, “..”, “:”, “~”, “^”, “?”, “*”, “[” or “\\”).',
       branch_not_found: 'That branch does not exist in the source repository.',
       directories_invalid: 'Directories must be a list of strings.',
       parsers_invalid: 'Parsers must be a list of strings.',
@@ -4032,6 +4033,7 @@ export const en = {
     companionMcpAdminAllow: 'Allow {{name}}',
     companionMcpAdminReadOnly: '{{name}}: read-only, no confirmation',
     companionMcpAdminHint: 'Announced as read-only by the server',
+    companionMcpAdminChanged: 'Suspended: changed by the server since it was approved. Read the list, then save to approve this version',
     companionMcpAdminMissing: 'No longer exposed by the server',
     companionMcpAdminIgnored_one: '{{count}} tool with an unusable name is not offered.',
     companionMcpAdminIgnored_other: '{{count}} tools with an unusable name are not offered.',
@@ -7099,6 +7101,9 @@ export const en = {
     consentTitle: 'Connect an agent to Ossie-studio',
     consentIntro:
       '“{{client}}” asks to act on your behalf in Ossie-studio. Choose the agent profile to grant it: it can never do more than you.',
+    consentDestination: 'The authorization will be sent to:',
+    consentUnverified:
+      'Ossie-studio does not verify the name “{{client}}”: the client chooses it itself. Only allow if you recognize the address above and you just started this connection.',
     consentRedirect: 'Back to: {{uri}}',
     consentProfile: 'Agent profile',
     consentGranted: 'What will be granted',
@@ -10154,6 +10159,7 @@ export const en = {
       example_csv: 'The file cannot be read as CSV with these settings.',
       example_json: 'The file is not valid JSON.',
       example_xlsx: 'The file is not a readable Excel workbook (xlsx).',
+      example_xlsx_too_large: 'The Excel workbook is too large once unpacked (too much content or too many cells): it is refused.',
       example_sheet_required: 'The workbook has several sheets: choose the sheet to read ({{detail}}).',
       model_property_exists: 'The model already has the property {{property}}.',
       carto_property_exists: 'The type already has the property {{property}}.',
@@ -10239,6 +10245,7 @@ export const en = {
       oidc_signup_refused: 'Login refused: no sign-up configuration accepts your address. Ask an administrator for access.',
       oidc_flow_invalid: 'Login flow invalid or expired.',
       oidc_client_secret_unreadable: 'Sign-in with this identity provider is misconfigured: its client secret cannot be read. Tell an administrator.',
+      oidc_account_disabled: 'Sign-in refused: this account has been disabled by an administrator.',
       oidc_admin_link_refused: 'Sign-in refused: this account is not linked to this identity provider by its email address. Sign in with your password; an administrator can declare the address’s domain on the connector (“Sign-in by domain”).',
       connection_token_invalid: 'Invalid or expired token.',
       connection_token_scope_insufficient: 'The token is recognised but lacks the required scopes (GitLab: read_api or api to read, api or write_repository for a space).',
@@ -10377,6 +10384,8 @@ export const en = {
         'Not possible: this would remove the Administrator profile from the last active administrator.',
       space_last_admin:
         'Not possible: this is the last administrator of the space. Name another one first.',
+      account_disable_self:
+        'You cannot disable your own account.',
       account_delete_self:
         'You cannot delete your own account.',
       account_successor_invalid:
@@ -10399,6 +10408,7 @@ export const en = {
       team_oidc_rename_refused: 'This team is designated by the directory (OIDC claim): its name cannot change, otherwise its members would lose their rights at their next sign-in.',
       team_in_signup_config: 'This team is targeted by {{count}} sign-up configuration(s): remove it from them first (Settings > Sign-ups), otherwise the sign-up rule would change.',
       grant_needs_profiles_write: 'Granting rights also requires the right to manage profiles: adding someone to a team that carries a profile (or a space attachment), or assigning the Administrator profile.',
+      admin_removal_needs_admin: 'Only an administrator can remove the Administrator profile from a person, or from a team that carries it.',
       grant_exceeds_own_rights: 'You can only assign, to a person, a team, a team attached to a space, a role mapping, a sign-up configuration or as the assigned profile of sign-ups, a profile whose capabilities you all hold yourself (on that space for an attachment). The Administrator profile is reserved to administrators.',
       profile_exceeds_own_rights: 'You can only add to a profile capabilities, or per-type rights, that you hold yourself. Ask an administrator to add the others.',
       team_profile_admin_in_signup_config: 'This team is targeted by {{count}} sign-up configuration(s): it cannot receive the Administrator profile, a sign-up never makes an administrator.',
