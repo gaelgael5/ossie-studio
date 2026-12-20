@@ -8732,6 +8732,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  /** Renomme une décision : le nom du `dmn:definitions` seul, la clé reste. */
+  renameCartoDecision: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<CartoDecisionSummary & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/renommer`,
+      { method: 'POST', body: JSON.stringify({ name }) },
+    ),
   attachCartoDecision: (spaceId: string, branchId: string, key: string, detailOf: string | null) =>
     apiFetch<CartoDecisionSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/rattacher`,
@@ -8830,6 +8836,12 @@ export const api = {
       body: JSON.stringify(body),
     }),
   /** Rattache la séquence à l'objet qu'elle détaille ; null la détache. */
+  /** Renomme une séquence : le nom de son annexe seul, la clé et le Mermaid restent. */
+  renameCartoSequence: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<CartoSequenceSummary & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/renommer`,
+      { method: 'POST', body: JSON.stringify({ name }) },
+    ),
   attachCartoSequence: (spaceId: string, branchId: string, key: string, detailOf: string | null) =>
     apiFetch<CartoSequenceSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/rattacher`,

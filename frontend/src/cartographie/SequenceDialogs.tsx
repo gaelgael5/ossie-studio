@@ -9,7 +9,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { slugify } from '../slug'
 import type { DetailedChoice } from './DecisionDialogs'
-import { Check, Dialog, DetailPicker } from './DialogParts'
+import { Check, Dialog, DetailPicker, RenameDialog } from './DialogParts'
 import type { DetailChoice } from './DialogParts'
 import { RawSequencePicker, proposedSequenceName, rawDiagramLabel, rawDiagramPath } from './RawSequencePicker'
 import { SequenceAttachHelp } from './SequenceAttachHelp'
@@ -736,5 +736,31 @@ export function AttachSequenceDialog({
         </BusyButton>
       </div>
     </Dialog>
+  )
+}
+
+/** « Renommer… » au menu de la vignette (Gael, 20/12/2026) : le nom de l'annexe seul ;
+ * la clé et le Mermaid restent. */
+export function RenameSequenceDialog({
+  spaceId,
+  branchId,
+  sequence,
+  onClose,
+}: {
+  spaceId: string
+  branchId: string
+  sequence: CartoSequenceSummary
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  return (
+    <RenameDialog
+      title={t('cartoRenameSequenceTitle', { name: sequence.name })}
+      name={sequence.name}
+      rename={(name) => api.renameCartoSequence(spaceId, branchId, sequence.key, name)}
+      onDone={invalidate}
+      onClose={onClose}
+    />
   )
 }

@@ -5028,6 +5028,8 @@ export const en = {
     cartoDeleteProcess: 'Delete the process',
     cartoRenameMenu: 'Rename…',
     cartoRenameProcessTitle: 'Rename “{{name}}”',
+    cartoRenameDecisionTitle: 'Rename “{{name}}”',
+    cartoRenameSequenceTitle: 'Rename “{{name}}”',
     cartoRenameConfirm: 'Rename',
     cartoRenameBusy: 'Renaming…',
     cartoProcessKeyTaken: 'A process already has this key.',

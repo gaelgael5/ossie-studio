@@ -153,6 +153,9 @@ function setup(
         const req = JSON.parse(String(init?.body)) as { key: string; name: string; content?: string }
         written[req.key] = { ...sequence(req.key, req.name), state: 'created', dates: null, problems: [], content: req.content ?? 'sequenceDiagram\n', annex: null }
         body = { ...written[req.key], revision: 'draft:1' }
+      } else if (path.endsWith('/renommer')) {
+        const key = decodeURIComponent(path.split('/').slice(-2)[0])
+        body = { ...DETAILS[key], ...(JSON.parse(String(init?.body)) as { name: string }), revision: 'draft:2' }
       } else if (path.endsWith('/rattacher')) {
         const key = decodeURIComponent(path.split('/').slice(-2)[0])
         body = { ...DETAILS[key], revision: 'draft:2' }
@@ -413,6 +416,24 @@ describe('Cartographie — écran Séquences', () => {
     expect(within(dialog).queryByLabelText('Clé')).not.toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Importer et ouvrir' })).toBeDisabled()
     expect(calls.some((c) => c.path === `${BASE}/sequences/importer`)).toBe(false)
+  })
+
+  it('renommer depuis le menu « … » de la vignette : le nom seul part (Gael, 20/12/2026)', async () => {
+    const calls = setup()
+    await screen.findByRole('link', { name: 'Paiement' })
+    const user = userEvent.setup()
+    await user.click(within(card('Paiement')).getByRole('button', { name: 'Actions de la séquence' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Renommer…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Renommer « Paiement »' })
+    const confirm = within(dialog).getByRole('button', { name: 'Renommer' })
+    expect(confirm).toBeDisabled() // même nom : rien à faire
+    await user.clear(within(dialog).getByLabelText('Nom'))
+    expect(confirm).toBeDisabled() // nom vide
+    await user.type(within(dialog).getByLabelText('Nom'), 'Paiement en ligne{Enter}')
+    const path = `${BASE}/sequences/SEQ-PAIEMENT/renommer`
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === path)).toBe(true))
+    expect(JSON.parse(String(calls.find((c) => c.path === path)?.body))).toEqual({ name: 'Paiement en ligne' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it('supprimer depuis la vignette, après confirmation', async () => {

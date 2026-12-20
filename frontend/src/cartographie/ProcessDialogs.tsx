@@ -8,7 +8,7 @@ import { errorMessages } from '../errors'
 import { slugify } from '../slug'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { Check, Dialog, DetailPicker } from './DialogParts'
+import { Check, Dialog, DetailPicker, RenameDialog } from './DialogParts'
 import type { DetailChoice } from './DialogParts'
 import { ProcessPreview } from './ProcessPreview'
 import { cartoProcessPath } from './ProcessesTab'
@@ -424,40 +424,14 @@ export function RenameProcessDialog({
 }) {
   const { t } = useTranslation()
   const invalidate = useInvalidate()
-  const [name, setName] = useState(process.name)
-  const ready = name.trim() !== '' && name.trim() !== process.name
-  const rename = useMutation({
-    mutationFn: () => api.renameCartoProcess(spaceId, branchId, process.key, name.trim()),
-    onSuccess: async () => {
-      await invalidate()
-      onClose()
-    },
-  })
   return (
-    <Dialog title={t('cartoRenameProcessTitle', { name: process.name })} onClose={onClose}>
-      <ErrorList messages={rename.error ? errorMessages(t, rename.error) : []} />
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (ready) rename.mutate()
-        }}
-      >
-        <div className="field">
-          <label className="field-label" htmlFor="carto-process-rename">
-            {t('cartoName')}
-          </label>
-          <input id="carto-process-rename" className="input" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
-        </div>
-        <div className="row modal-foot">
-          <button type="button" className="btn" onClick={onClose}>
-            {t('cancelEdit')}
-          </button>
-          <BusyButton type="submit" className="btn btn-primary" busy={rename.isPending} busyText={t('cartoRenameBusy')} disabled={!ready}>
-            {t('cartoRenameConfirm')}
-          </BusyButton>
-        </div>
-      </form>
-    </Dialog>
+    <RenameDialog
+      title={t('cartoRenameProcessTitle', { name: process.name })}
+      name={process.name}
+      rename={(name) => api.renameCartoProcess(spaceId, branchId, process.key, name)}
+      onDone={invalidate}
+      onClose={onClose}
+    />
   )
 }
 

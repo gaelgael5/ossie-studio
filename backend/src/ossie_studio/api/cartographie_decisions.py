@@ -95,6 +95,11 @@ class AttachBody(BaseModel):
     detail_of: str | None = None
 
 
+class RenameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = ""
+
+
 class SaveBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = ""  # le XML DMN rendu par le composant
@@ -562,6 +567,39 @@ async def attach_decision(
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
         f"rattache la décision {key}", key, write,
+    )  # fmt: skip
+
+
+@router.post("/{key}/renommer")
+async def rename_decision(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieAccess,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    body: RenameBody,
+) -> dict[str, object]:
+    """Renomme la décision (menu « Renommer… » de la vignette, Gael, 20/12/2026) : seul
+    le nom du `dmn:definitions`, celui que montre la vignette, change ; la clé reste.
+    La décision dessinée, créée sous le même nom, garde le sien : la demande vise le
+    libellé de la vignette ; la faire suivre, comme la piscine d'un processus, reste à
+    décider."""
+    await require_kind(conn, user, space_id, diagram_kind(DMN), UPDATE)
+    name = body.name.strip()
+    if not name:
+        raise api_error(CartographieError("decision_name_missing"))
+
+    def write(root: Path) -> None:
+        read_decision(root, key)  # la décision doit exister
+        text = (root / decision_path(key)).read_text(encoding="utf-8")
+        save_decision(root, key, with_decision_name(text, name), create=False)
+
+    return await _write(
+        conn, crypto, workdir, manager, space_id, branch_id, user,
+        f"renomme la décision {key}", key, write,
     )  # fmt: skip
 
 

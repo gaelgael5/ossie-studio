@@ -133,6 +133,9 @@ function setup(options: { capabilities?: string[]; at?: string; check?: Record<s
       else if (path === `${BASE}/decisions/importer` || (path === `${BASE}/decisions` && method === 'POST')) {
         const req = JSON.parse(String(init?.body)) as { key: string; name: string }
         body = { ...decision(req.key, req.name), state: 'created', revision: 'draft:1' }
+      } else if (path.endsWith('/renommer')) {
+        const req = JSON.parse(String(init?.body)) as { name: string }
+        body = { ...DECISIONS[1], name: req.name, revision: 'draft:2' }
       } else if (path.startsWith(`${BASE}/decisions/`)) body = { ...DECISIONS[1], problems: [], content: '<definitions/>' }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -238,6 +241,25 @@ describe('Cartographie — écran Décisions (ticket c5a78542)', () => {
       name: 'Éligibilité au crédit',
       detail_of: 'decision/DEC-REMISE',
     })
+  })
+
+  it('renommer depuis le menu « … » de la vignette : le nom seul part (Gael, 20/12/2026)', async () => {
+    const calls = setup()
+    await screen.findByRole('link', { name: 'Remise client' })
+    const user = userEvent.setup()
+    await user.click(within(card('Remise client')).getByRole('button', { name: 'Actions de la décision' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Renommer…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Renommer « Remise client »' })
+    const confirm = within(dialog).getByRole('button', { name: 'Renommer' })
+    expect(confirm).toBeDisabled() // même nom : rien à faire
+    await user.clear(within(dialog).getByLabelText('Nom'))
+    expect(confirm).toBeDisabled() // nom vide
+    await user.type(within(dialog).getByLabelText('Nom'), '  Remise en ligne ')
+    await user.click(confirm)
+    const path = `${BASE}/decisions/DMN-REMISE/renommer`
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === path)).toBe(true))
+    expect(JSON.parse(String(calls.find((c) => c.path === path)?.body))).toEqual({ name: 'Remise en ligne' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it('sans le droit de modifier : vignettes visibles, ni création, ni import, ni rattachement (critère 5)', async () => {

@@ -1,4 +1,9 @@
+import { useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { errorMessages } from '../errors'
+import { BusyButton } from '../components/BusyButton'
+import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { Combobox } from '../components/Combobox'
 import type { ComboOption } from '../components/Combobox'
@@ -18,6 +23,61 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
         {children}
       </div>
     </div>
+  )
+}
+
+/** « Renommer… » au menu d'une vignette de diagramme (processus, décision, séquence ;
+ * Gael, 20/12/2026) : le nom seul, la clé reste. Le bouton reste grisé tant que le nom est
+ * vide ou inchangé ; Entrée valide. `rename` reçoit le nom sans ses espaces de bord. */
+export function RenameDialog({
+  title,
+  name: current,
+  rename,
+  onDone,
+  onClose,
+}: {
+  title: string
+  name: string
+  rename: (name: string) => Promise<unknown>
+  /** Après l'écriture : rafraîchir les listes (la fenêtre se ferme ensuite). */
+  onDone: () => Promise<unknown>
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const [name, setName] = useState(current)
+  const ready = name.trim() !== '' && name.trim() !== current
+  const write = useMutation({
+    mutationFn: () => rename(name.trim()),
+    onSuccess: async () => {
+      await onDone()
+      onClose()
+    },
+  })
+  return (
+    <Dialog title={title} onClose={onClose}>
+      <ErrorList messages={write.error ? errorMessages(t, write.error) : []} />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (ready) write.mutate()
+        }}
+      >
+        <div className="field">
+          <label className="field-label" htmlFor="carto-diagram-rename">
+            {t('cartoName')}
+          </label>
+          <input id="carto-diagram-rename" className="input" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div className="row modal-foot">
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancelEdit')}
+          </button>
+          <BusyButton type="submit" className="btn btn-primary" busy={write.isPending} busyText={t('cartoRenameBusy')} disabled={!ready}>
+            {t('cartoRenameConfirm')}
+          </BusyButton>
+        </div>
+      </form>
+    </Dialog>
   )
 }
 

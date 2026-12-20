@@ -24,6 +24,7 @@ from httpx import AsyncClient
 from ossie_studio.cartographie.decision import (
     decision_path,
     decisions_detailing,
+    new_decision_xml,
     parse_decision,
     preview,
     read_decision,
@@ -342,3 +343,15 @@ async def test_supprimer_un_objet_rattache_reste_permis(
     forge_edit(space, files)
     deleted = await space.client.delete(f"{space.base}/cartographie/objets/objet-metier/OBJ-CLIENT")
     assert deleted.status_code in (200, 204), deleted.text
+
+
+def test_renommer_ne_change_que_le_nom_du_diagramme() -> None:
+    """« Renommer… » (Gael, 20/12/2026) : seul le nom du `dmn:definitions`, celui de la
+    vignette, change ; la décision dessinée sous le même nom garde le sien."""
+    text = new_decision_xml("DMN-REMISE", "Remise d'un livre")
+    renamed = with_decision_name(text, "Remise en ligne")
+    assert parse_decision(renamed).name == "Remise en ligne"
+    assert renamed == text.replace(
+        'id="DMN-REMISE" name="Remise d\'un livre"', 'id="DMN-REMISE" name="Remise en ligne"'
+    )
+    assert '<decision id="Decision_1" name="Remise d\'un livre" />' in renamed
