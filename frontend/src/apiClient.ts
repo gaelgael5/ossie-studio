@@ -236,6 +236,8 @@ export interface UserItem {
   profile_id: string | null
   profile_name: string | null
   profile_pinned: boolean
+  // Compte désactivé par un administrateur (ticket M2) : l'instant, sinon null.
+  disabled_at?: string | null
   teams: UserTeam[]
   space_rights: SpaceRight[]
   // Droits tenus en personne sur un espace, hors équipe (ticket b698df8e).
@@ -10534,6 +10536,11 @@ export const api = {
     apiFetch<UserDeparture>(
       `/api/users/${userId}/departure?${new URLSearchParams({ successor_id: successorId }).toString()}`,
     ),
+  setUserDisabled: (userId: string, disabled: boolean) =>
+    apiFetch<{ disabled: boolean }>(`/api/users/${userId}/disabled`, {
+      method: 'PUT',
+      body: JSON.stringify({ disabled }),
+    }),
   deleteUserAccount: (userId: string, body: AccountDeletion) =>
     apiFetch<{ ok: boolean }>(`/api/users/${userId}/deletion`, { method: 'POST', body: JSON.stringify(body) }),
   createConnector: (body: {

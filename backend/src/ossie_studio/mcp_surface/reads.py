@@ -87,9 +87,9 @@ def curation_target(bv: BranchView) -> CurationTarget:
 
 
 async def list_spaces(ctx: PrimitiveContext, _args: ViewParam) -> dict[str, Any]:
-    # Clé d'API : tous les espaces. Connexion OAuth : ceux que la personne voit. Les
-    # mêmes que ceux que `space` désigne (branch.find_space).
-    spaces = await visible_spaces(ctx.conn, ctx.user)
+    # Ceux que voit la personne pour qui l'agent agit, ou qui a émis la clé d'API (ticket
+    # M1). Les mêmes que ceux que `space` désigne (branch.find_space).
+    spaces = await visible_spaces(ctx.conn, ctx.rights_user)
     out: list[dict[str, Any]] = []
     for space in spaces:
         branches = await db_list_branches(ctx.conn, space.id)

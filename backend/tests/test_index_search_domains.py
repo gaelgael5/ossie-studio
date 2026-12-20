@@ -24,6 +24,7 @@ from ossie_studio.domains.documents import (
 )
 from ossie_studio.mcp_surface import document_reads, document_type_domains
 from ossie_studio.mcp_surface.caller import McpCaller
+from tests.conftest import key_issuer_id
 from tests.mcp_helpers import call_tool
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
@@ -72,7 +73,8 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     forge_edit(api_space, files)
     async with app.state.pool.acquire() as conn:
         lecture = await conn.fetchval("SELECT id FROM agent_profiles WHERE slug = 'lecture'")
-    caller = McpCaller(kind="key", ref="k", agent_profile_id=lecture)
+        admin_id = await key_issuer_id(conn)
+    caller = McpCaller(kind="key", ref="k", agent_profile_id=lecture, issuer_id=admin_id)
 
     async def resolver(_conn: asyncpg.Connection, token: str, _res: str) -> McpCaller | None:
         return caller if token == KEY else None

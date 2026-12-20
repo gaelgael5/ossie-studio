@@ -71,7 +71,7 @@ async def db_search_users(
     # multiple dans user_teams), au lieu de l'ancienne équipe unique.
     rows = await conn.fetch(
         "SELECT u.id, u.email, u.display_name, (u.password_hash IS NULL) AS is_oidc, "
-        "u.last_login_at, u.profile_id, u.profile_pinned, "
+        "u.last_login_at, u.profile_id, u.profile_pinned, u.disabled_at, "
         "p.name AS profile_name, p.is_admin AS profile_is_admin "
         "FROM users u LEFT JOIN profiles p ON p.id = u.profile_id "
         "WHERE (NOT $1 OR u.search_key LIKE $2 ESCAPE '\\') "

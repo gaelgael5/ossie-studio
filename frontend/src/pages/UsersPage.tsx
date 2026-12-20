@@ -43,6 +43,14 @@ export function UsersPage() {
     onSuccess: invalidateUsers,
     onError: onMutationError,
   })
+  // Désactiver / réactiver un compte (ticket M2) : l'administrateur de l'instance seul,
+  // jamais son propre compte, comme la suppression. Le serveur le vérifie aussi.
+  const setDisabled = useMutation({
+    mutationFn: ({ userId, disabled }: { userId: string; disabled: boolean }) =>
+      api.setUserDisabled(userId, disabled),
+    onSuccess: invalidateUsers,
+    onError: onMutationError,
+  })
   const removePin = useMutation({
     mutationFn: (userId: string) => api.removeUserPin(userId),
     onSuccess: invalidateUsers,
@@ -175,6 +183,14 @@ export function UsersPage() {
                       <td>
                         {u.display_name ? `${u.display_name} — ` : ''}
                         {u.email}
+                        {u.disabled_at ? (
+                          <>
+                            {' '}
+                            <span className="pill" title={t('userDisabledHint', { date: formatDate(u.disabled_at) })}>
+                              {t('userDisabledBadge')}
+                            </span>
+                          </>
+                        ) : null}
                       </td>
                       <td>{u.is_oidc ? t('accountOidc') : t('accountLocal')}</td>
                       <td>{formatDate(u.last_login_at)}</td>
@@ -299,17 +315,48 @@ export function UsersPage() {
                       {canDelete ? (
                         <td>
                           {u.email !== session?.user?.email ? (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-danger"
-                              aria-label={t('userDeleteAria', { name: u.display_name || u.email })}
-                              onClick={() => {
-                                setMessages([])
-                                setDeleting(u)
-                              }}
-                            >
-                              {t('userDelete')}
-                            </button>
+                            <div className="row">
+                              {u.disabled_at ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  aria-label={t('userEnableAria', { name: u.display_name || u.email })}
+                                  disabled={setDisabled.isPending}
+                                  onClick={() => {
+                                    setMessages([])
+                                    setDisabled.mutate({ userId: u.id, disabled: false })
+                                  }}
+                                >
+                                  {t('userEnable')}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  aria-label={t('userDisableAria', { name: u.display_name || u.email })}
+                                  disabled={setDisabled.isPending}
+                                  onClick={() => {
+                                    setMessages([])
+                                    if (window.confirm(t('userDisableConfirm', { name: u.display_name || u.email }))) {
+                                      setDisabled.mutate({ userId: u.id, disabled: true })
+                                    }
+                                  }}
+                                >
+                                  {t('userDisable')}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger"
+                                aria-label={t('userDeleteAria', { name: u.display_name || u.email })}
+                                onClick={() => {
+                                  setMessages([])
+                                  setDeleting(u)
+                                }}
+                              >
+                                {t('userDelete')}
+                              </button>
+                            </div>
                           ) : null}
                         </td>
                       ) : null}

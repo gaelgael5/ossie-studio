@@ -101,7 +101,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
                 user_id=admin_id,
                 client_id="claude",
             ),
-            KEY: McpCaller(kind="key", ref="k", agent_profile_id=profile),
+            KEY: McpCaller(kind="key", ref="k", agent_profile_id=profile, issuer_id=admin_id),
         },
     )
     return api_space

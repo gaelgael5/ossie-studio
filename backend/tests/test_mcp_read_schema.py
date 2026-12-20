@@ -19,6 +19,7 @@ from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.catalog import BY_ID
 from ossie_studio.mcp_surface.core import PrimitiveError
 from ossie_studio.mcp_surface.schemas import _read_file, classify
+from tests.conftest import key_issuer_id
 from tests.linked_assets import LEAK_PATH, LINK_FORMS, PLAIN_PATH, has_plain, linked_assets
 from tests.mcp_helpers import call_tool, tool_names
 from tests.raw_helpers import forge_and_collect
@@ -69,9 +70,12 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     )
     async with app.state.pool.acquire() as conn:
         lecture = await conn.fetchval("SELECT id FROM agent_profiles WHERE slug = 'lecture'")
+        admin_id = await key_issuer_id(conn)
 
     async def resolver(_conn: asyncpg.Connection, token: str, _res: str) -> McpCaller | None:
-        return McpCaller(kind="key", ref="k", agent_profile_id=lecture) if token == KEY else None
+        if token != KEY:
+            return None
+        return McpCaller(kind="key", ref="k", agent_profile_id=lecture, issuer_id=admin_id)
 
     app.state.mcp_resolvers.append(resolver)
     return api_space
@@ -188,9 +192,10 @@ async def test_par_genre_les_refus(app: FastAPI, space: ApiSpace) -> None:
     assert absent["error"] == "schema_not_found"
 
 
-EVOL_MODEL_TEXT = MODEL_TEXT.replace(
-    "required: [code]", "required: [code, continent]"
-) + "  continent: {type: string}\n"
+EVOL_MODEL_TEXT = (
+    MODEL_TEXT.replace("required: [code]", "required: [code, continent]")
+    + "  continent: {type: string}\n"
+)
 
 
 async def _child_branch(space: ApiSpace, ref: str, edits: dict[str, str | None]) -> None:
@@ -241,9 +246,7 @@ async def test_referentiel_lu_sur_la_branche_donnee(app: FastAPI, space: ApiSpac
     absent = await _refusal(app, KEY, _ids(space, branch="work/sans-pays", path=MODEL_PATH))
     assert absent["error"] == "schema_not_found"
     # Le brouillon exige une personne, sur une autre branche aussi (critère 3).
-    draft = await _refusal(
-        app, KEY, _ids(space, branch="work/evol", path=MODEL_PATH, view="draft")
-    )
+    draft = await _refusal(app, KEY, _ids(space, branch="work/evol", path=MODEL_PATH, view="draft"))
     assert draft["error"] == "draft_requires_person"
 
 

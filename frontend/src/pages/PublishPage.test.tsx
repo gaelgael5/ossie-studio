@@ -227,6 +227,14 @@ describe('PublishPage', () => {
     expect(screen.getByRole('button', { name: 'Publier' })).toBeDisabled()
   })
 
+  it('brouillon vide : une note neutre, pas l’encadré des blocages (Gael, 20/12/2026)', async () => {
+    mockApi({ ok: false, reasons: ['empty_draft', 'validation_errors'], conflicts: [] })
+    renderPage()
+    expect(await screen.findByText('Rien à publier : vous n’avez aucune modification en cours.')).toBeInTheDocument()
+    expect(screen.queryByText('Ce qui bloque la publication')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Publier' })).toBeDisabled()
+  })
+
   it('source en attente de publication : la raison nomme chaque source et dit d’attendre (ticket 15183a72)', async () => {
     mockApi({ ok: false, reasons: ['source_pending_publication'], conflicts: [], pending_sources: ['crm', 'erp'] })
     renderPage()

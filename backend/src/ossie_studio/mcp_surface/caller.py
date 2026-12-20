@@ -3,8 +3,10 @@
 La garde d'authentification (`guard.py`) le résout à partir du jeton présenté,
 puis le pose dans une variable de contexte lue par les primitives. Deux sortes :
 
-- **clé d'API** (`key`) : compte de service, personne derrière ; droits = le
-  profil agent de la clé ;
+- **clé d'API** (`key`) : compte de service, sans personne pour qui il agit (ni
+  brouillon ni écriture) ; droits = le profil agent de la clé, borné par les droits
+  actuels de la personne qui l'a émise (décision de Gael, ticket M1 : une clé ne lit
+  jamais plus que son émetteur à l'écran) ;
 - **connexion OAuth** (`oauth`) : un client agit pour une personne ; droits =
   le profil agent choisi, borné par les capacités de cette personne ;
 - **compagnon** (`companion`) : un agent IA hébergé par Ossie-studio converse
@@ -38,6 +40,15 @@ class McpCaller:
     # client (le compagnon : son identifiant au catalogue).
     user_id: uuid.UUID | None = None
     client_id: str | None = None
+    # Clé d'API : la personne qui l'a émise. Ses droits, relus à chaque appel, bornent
+    # ceux de la clé ; elle n'agit pas pour autant en son nom (`user_id` reste vide).
+    issuer_id: uuid.UUID | None = None
+
+    @property
+    def rights_holder_id(self) -> uuid.UUID | None:
+        """La personne dont les droits bornent l'appelant : celle pour qui il agit,
+        sinon celle qui a émis la clé."""
+        return self.user_id or self.issuer_id
 
     def log_fields(self) -> dict[str, str | None]:
         return {
