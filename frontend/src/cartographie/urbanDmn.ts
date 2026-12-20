@@ -77,6 +77,10 @@ export interface DmnSelectedElement {
  * nom seulement. */
 export interface DmnSearchCandidate {
   cle: string
+  /** L'identifiant de l'élément (3.1.0) : `type/CLÉ` pour une référence typée, la clé seule
+   *  pour une référence sans type, l'identifiant DMN pour un élément non rattaché. Deux
+   *  objets de même clé et de types différents ont le même `cle` et des `id` différents. */
+  id: string
   libelle: string
   trouve: boolean
   /** Vrai quand l'élément porte une référence : `cle` est alors la clé d'un objet de la
@@ -223,12 +227,13 @@ export interface DmnElement extends HTMLElement, StandardExport {
    *  le libellé contient le texte, casse et accents ignorés ; ni annotations ni liens. `cle` :
    *  la clé de l'objet de la cartographie pour un élément rattaché, sinon l'identifiant DMN de
    *  l'élément. Un texte vide les liste tous, aucun modèle ouvert : liste vide. */
-  search: (texte: string) => Promise<{ cle: string; libelle: string }[]>
-  /** Sélectionne dans le schéma toutes les formes de l'objet de cette clé, ou, si aucune ne
+  search: (texte: string) => Promise<{ cle: string; id: string; libelle: string }[]>
+  /** Sélectionne dans le schéma toutes les formes de l'objet de cet identifiant `type/CLÉ`
+   *  (3.1.0 : l'`id` de `search`), ou de tous les objets d'une clé seule, ou, si aucune ne
    *  la porte, celles de l'élément dont c'est l'identifiant DMN (3.0.0), et les amène à
    *  l'écran ; revient d'abord au schéma si une table est affichée. Émet
    *  `urban-dmn-selection`. `false` : aucun élément dessiné ne correspond. */
-  select: (cle: string) => boolean
+  select: (idOuCle: string) => boolean
 }
 
 /** Le nom à jour de l'objet d'une référence, parmi les objets référencés rendus par le
@@ -254,8 +259,10 @@ export function dmnLinkedSearch(
   related?: RelatedNames,
 ): LinkedSearch<DmnSearchCandidate> {
   return linkedSearch(
-    ({ cle, libelle, trouve, rattache, objet }) => ({
-      key: cle,
+    ({ cle, id, libelle, trouve, rattache, objet }) => ({
+      // L'identifiant `type/CLÉ` (3.1.0, ticket cfd71bdf) : c'est lui que `search` rend, que le
+      // délégué renvoie et que `select` reçoit ; deux objets de même clé restent distincts.
+      key: id,
       found: trouve,
       label: libelle,
       // Le type avec la clé (ticket cfd71bdf) : une clé n'est unique que dans son type.
@@ -270,7 +277,7 @@ export function dmnLinkedSearch(
 /** Recherche, sélection et cadrage d'une décision, dans la forme commune aux diagrammes. */
 export function dmnNavigator(element: DmnElement, linked?: LinkedSearch<DmnSearchCandidate>): DiagramNavigator {
   return {
-    search: async (text) => (await element.search(text)).map((m) => diagramMatch(m.cle, m.libelle, text, linked)),
+    search: async (text) => (await element.search(text)).map((m) => diagramMatch(m.id, m.libelle, text, linked)),
     select: (id) => element.select(id),
     fit: () => void accepted(() => element.fit()),
   }

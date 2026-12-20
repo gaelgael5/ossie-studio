@@ -666,8 +666,23 @@ describe('Cartographie — noms des objets rattachés de même clé (ticket cfd7
     setup()
     const element = await editor()
     const search = element.delegates.search as Search
-    const candidate = { cle: 'CRM', libelle: 'Donnée client', trouve: false, rattache: true, objet: { cle: 'CRM', type: 'objet-metier', nom: 'ancien nom' } }
-    expect(await search('fiche', [candidate])).toEqual(['CRM'])
+    const candidate = { cle: 'CRM', id: 'objet-metier/CRM', libelle: 'Donnée client', trouve: false, rattache: true, objet: { cle: 'CRM', type: 'objet-metier', nom: 'ancien nom' } }
+    expect(await search('fiche', [candidate])).toEqual(['objet-metier/CRM'])
+  })
+
+  // urban-dmn 3.1.0 : deux éléments rattachés à des objets de même clé et de types différents
+  // sont deux candidats, d'identifiants `type/CLÉ` distincts. La recherche garde celui dont
+  // l'objet porte le nom cherché, et pas l'autre : la clé seule les garderait tous les deux.
+  it('la recherche distingue deux objets de même clé par leur identifiant type/CLÉ (critère 3)', async () => {
+    references = CRM
+    setup()
+    const element = await editor()
+    const search = element.delegates.search as Search
+    const candidates = [
+      { cle: 'CRM', id: 'application/CRM', libelle: 'Logiciel', trouve: false, rattache: true, objet: { cle: 'CRM', type: 'application' } },
+      { cle: 'CRM', id: 'objet-metier/CRM', libelle: 'Donnée', trouve: false, rattache: true, objet: { cle: 'CRM', type: 'objet-metier' } },
+    ]
+    expect(await search('fiche', candidates)).toEqual(['objet-metier/CRM'])
   })
 })
 

@@ -1844,7 +1844,7 @@ requires-dist = [
     { name = "urban-archimate", specifier = "==0.18.0" },
     { name = "urban-bpmn", specifier = "==0.5.3" },
     { name = "urban-class", specifier = "==1.1.1" },
-    { name = "urban-dmn", specifier = "==3.0.1" },
+    { name = "urban-dmn", specifier = "==3.1.0" },
     { name = "urban-http", specifier = "==0.2.0" },
     { name = "urban-json", specifier = "==0.9.0" },
     { name = "urban-json-editor", specifier = "==0.4.0" },
@@ -2901,14 +2901,14 @@ wheels = [
 
 [[package]]
 name = "urban-dmn"
-version = "3.0.1"
+version = "3.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/64/3d/7624441a8ff142a75894e2b628303f8e2ad943625bec36a340967666f67a/urban_dmn-3.0.1.tar.gz", hash = "sha256:7b8dd717acd1f70b5565dc6eaafceaf342411c4a3519c2387298ebf46aead7ea", size = 590485, upload-time = "2026-12-07T07:07:19.289Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3a/f7/98c310cd37a340a9b52ad73d3f9e87356de686d0f31584d8c0ed096193be/urban_dmn-3.1.0.tar.gz", hash = "sha256:4002938663ca8a1c844f5ffd3dd275a4873b639bc26c4d5ef52d2d848bf627b9", size = 593778, upload-time = "2026-12-20T07:32:56.46Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b8/fa/5b61bed96a8d407b51e10aafce733676fd699cb714b2122b45b6a6d36d78/urban_dmn-3.0.1-py3-none-any.whl", hash = "sha256:333aba58715bbb2f86c26a8b85ad1db24abc5eb7af8ca78ef41fa3e581ff2384", size = 606735, upload-time = "2026-12-07T07:07:17.611Z" },
+    { url = "https://files.pythonhosted.org/packages/a0/cc/0a614d8e673b9b9483e2c75259682bc3fecce3e3c89b247028b0affdef4b/urban_dmn-3.1.0-py3-none-any.whl", hash = "sha256:f66fdaad430c7a23e93de286709285c9ba05dcf4d2aaf8593712f311f0eca870", size = 610157, upload-time = "2026-12-20T07:32:54.968Z" },
 ]
 
 [[package]]
