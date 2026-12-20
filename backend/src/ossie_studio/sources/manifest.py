@@ -10,6 +10,7 @@ from ossie_studio.slugs import slugify
 from ossie_studio.sources.contract_naming import normalized_naming, validate_naming
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.tri import validate_tri_rules
+from ossie_studio.spaces.branch_service import is_valid_git_ref
 
 # Version du format de manifeste. Une évolution incompatible l'incrémente ;
 # chaque version sait se relire. Le champ `version` du fichier fait foi.
@@ -202,8 +203,14 @@ def _validate_git_params(params: dict[str, Any]) -> list[str]:
         # Un nom qui sortirait du chemin du dépôt (ticket ad34d808) : la source est en
         # erreur, ni collectée ni surveillée, sans aucun appel à la forge.
         errors.append("repository_invalid")
-    if not isinstance(params.get("branch"), str) or not str(params.get("branch")).strip():
+    branch = params.get("branch")
+    if not isinstance(branch, str) or not branch.strip():
         errors.append("branch_required")
+    elif not is_valid_git_ref(branch):
+        # Ticket 65931471 : le nom est passé à git ; un nom qui commence par `-` y serait
+        # lu comme une option. Refusé à la déclaration comme à la lecture d'un manifeste
+        # poussé hors d'Ossie : la source est en erreur, ni collectée ni surveillée.
+        errors.append("branch_invalid")
     if "directories" in params and _str_list(params["directories"]) is None:
         errors.append("directories_invalid")
     # Une source Git doit choisir au moins un parseur (socle des parseurs) : par son

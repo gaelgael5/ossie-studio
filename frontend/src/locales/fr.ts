@@ -3227,6 +3227,7 @@ export const fr = {
       repository_invalid:
         'Nom de dépôt refusé : un chemin comme « propriétaire/dépôt » est attendu, sans « .. », segment vide, « / » au début, « ? », « # », « : », « \\ » ni espace au début ou à la fin.',
       branch_required: 'La branche suivie est obligatoire.',
+      branch_invalid: 'Nom de branche refusé : un nom de branche git est attendu (ni « - » ni « . » au début, ni espace, « .. », « : », « ~ », « ^ », « ? », « * », « [ » ou « \\ »).',
       branch_not_found: 'Cette branche n’existe pas dans le dépôt source.',
       directories_invalid: 'Les répertoires doivent être une liste de chaînes.',
       parsers_invalid: 'Les parseurs doivent être une liste de chaînes.',

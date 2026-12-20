@@ -3219,6 +3219,7 @@ export const en = {
       repository_invalid:
         'Repository name refused: a path such as “owner/repository” is expected, without “..”, an empty segment, a leading “/”, “?”, “#”, “:”, “\\” or a space at the start or end.',
       branch_required: 'The tracked branch is required.',
+      branch_invalid: 'Branch name refused: a git branch name is expected (no leading “-” or “.”, no space, “..”, “:”, “~”, “^”, “?”, “*”, “[” or “\\”).',
       branch_not_found: 'That branch does not exist in the source repository.',
       directories_invalid: 'Directories must be a list of strings.',
       parsers_invalid: 'Parsers must be a list of strings.',
