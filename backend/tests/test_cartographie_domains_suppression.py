@@ -31,6 +31,7 @@ from tests.test_cartographie_domains import (
     SEQ,
     VENTES,
     _create,
+    _domains_of_lists,
     _draft,
     _place,
     _url,
@@ -149,3 +150,36 @@ def test_suppression_par_les_outils_mcp_retire_du_domaine(tmp_path: Path) -> Non
         found = read_domains(tmp_path).domains[0]
         assert Reference(element["type"], element["id"]) not in found.members
     assert read_domains(tmp_path).domains[0].members == ()
+
+
+_GONE = (
+    "libelle: Ventes\nmembres:\n- type: sequence\n  id: SEQ-DISPARUE\n"
+    "- type: sequence\n  id: SEQ-COMMANDE\n"
+)
+
+
+async def test_lire_ne_retire_jamais_un_membre_introuvable(space: ApiSpace) -> None:
+    """Piège 1 : un membre introuvable peut exister dans une autre branche ou un autre
+    brouillon. Lire les domaines et les quatre listes le signale, sans rien écrire."""
+    forge_edit(space, {**ELEMENTS, VENTES: _GONE})
+    for _ in range(2):
+        listed = (await space.client.get(_url(space))).json()
+        assert [p["code"] for p in listed["problems"]] == ["carto_domain_member_missing"]
+        await _domains_of_lists(space)
+    assert await _draft(space) == {}
+    assert listed["domains"][0]["counts"]["sequence"] == 2
+
+
+async def test_retirer_un_membre_introuvable_par_la_route_de_rattachement(
+    space: ApiSpace,
+) -> None:
+    """« Retirer du domaine » : la route de rattachement avec `domain` nul retire le membre
+    introuvable, et lui seul ; le problème disparaît."""
+    forge_edit(space, {**ELEMENTS, VENTES: _GONE})
+    removed = await _place(space, {"type": "sequence", "id": "SEQ-DISPARUE"}, None)
+    assert removed.status_code == 200, removed.text
+    assert await _draft(space) == {VENTES: "modified"}
+    listed = (await space.client.get(_url(space))).json()
+    assert listed["problems"] == []
+    assert listed["domains"][0]["counts"]["sequence"] == 1
+    assert (await _domains_of_lists(space))["sequence:SEQ-COMMANDE"] == "ventes"
