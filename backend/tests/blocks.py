@@ -194,6 +194,8 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_backup*.py",
         # Restauration d'une sauvegarde (ticket 2f779193).
         "test_restore.py",
+        # Scripts de déploiement (droits de `.env`, ticket a9c53845).
+        "test_dev_deploy*.py",
     ),
 }
 

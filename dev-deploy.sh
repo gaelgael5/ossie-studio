@@ -134,7 +134,12 @@ fi
 
 # --- 3. État idempotent : volumes hôte ----------------------------------------
 step 3 "volumes hôte"
-touch "${ENV_FILE}"
+# `.env` porte les secrets de l'instance (mot de passe de la base, secret de
+# session, clef maîtresse) : lisible par son propriétaire seul. Créé sous umask
+# 077, puis remis en 600 à chaque passage si ses droits ont été élargis
+# (`sed -i` garde ensuite ces droits).
+( umask 077 && touch "${ENV_FILE}" )
+chmod 600 "${ENV_FILE}"
 sed -i 's/\r$//' "${ENV_FILE}"
 _env_get() { grep -E "^$1=" "${ENV_FILE}" | tail -1 | cut -d= -f2- || true; }
 _env_set() {
