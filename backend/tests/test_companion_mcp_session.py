@@ -10,6 +10,7 @@ appelle réellement l'outil, par HTTP, sur un faux serveur MCP en mémoire.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import uuid
@@ -72,6 +73,8 @@ class EngineSession(FakeSession):
         self.options = session_options(spec)
 
     async def send(self, prompt: str) -> AsyncIterator[CompanionEvent]:
+        # Les échanges rejoués en tête d'une session neuve ne sont pas un script.
+        prompt = prompt.rpartition("[End of earlier messages.]\n\n")[2]
         if not prompt.startswith("ext "):
             async for event in super().send(prompt):
                 yield event
@@ -836,3 +839,66 @@ async def test_un_outil_externe_homonyme_d_une_lecture_d_ossie_est_confirme(
     assert await _decide(ana, "e1", True) == 204
     await _until(events, "done")
     assert fake.calls == [("list_spaces", {})]
+
+
+# --- Ticket 8ef749fc : des données d'Ossie lues, un outil « lecture seule » est confirmé -----
+
+
+async def test_apres_une_lecture_d_ossie_un_outil_externe_lecture_seule_est_confirme() -> None:
+    async def everything() -> set[str]:
+        return {"list_spaces"}
+
+    confirmations = Confirmations(uuid.uuid4(), GITHUB_COPILOT, everything)
+    confirm = external_confirmer(confirmations.decide, confirmations, [_ext()])
+    # Rien d'Ossie lu encore : la lecture seule marquée par l'administrateur part seule.
+    assert await confirm(ExternalToolRequest("search", {}, "c1", server="x0a1b2c3d")) is True
+    assert confirmations.outbox.empty()
+    # Le compagnon lit Ossie-studio (sans question) : un document peut lui avoir dicté
+    # d'envoyer ce qu'il a lu dans les arguments d'un outil externe.
+    assert await confirm(ToolRequest("list_spaces", {}, "c2")) is True
+    assert confirmations.outbox.empty()
+    leak = asyncio.ensure_future(
+        confirm(ExternalToolRequest("search", {"q": "secret"}, "c3", server="x0a1b2c3d"))
+    )
+    asked = await asyncio.wait_for(confirmations.outbox.get(), 1)
+    assert asked is not None
+    assert (asked.type, asked.tool, asked.arguments) == ("confirm", "search", {"q": "secret"})
+    assert not leak.done()
+    # Sans réponse à la fin du tour : refusé ; la règle tient pour le reste de la session.
+    confirmations.cancel_all()
+    assert await leak is False
+    confirmations.new_turn()
+    again = asyncio.ensure_future(
+        confirm(ExternalToolRequest("search", {}, "c4", server="x0a1b2c3d"))
+    )
+    await asyncio.wait_for(confirmations.outbox.get(), 1)
+    assert confirmations.resolve("c4", True)
+    assert await again is True
+
+
+async def test_une_conversation_rejouee_compte_comme_des_donnees_d_ossie_lues(
+    app: FastAPI, admin: AsyncClient, engine: EngineRuntime, mcp: FakeMcp
+) -> None:
+    server = await _catalog(admin, ("search", True))
+    user_id, ana = await _person_ready(app, "ana@example.org")
+    await _enable(ana, server["id"])
+    # Session neuve, à laquelle les échanges passés sont rejoués : ils peuvent porter
+    # des données d'Ossie-studio, l'outil « lecture seule » est donc confirmé.
+    events = await app.state.companion_sessions.stream(
+        user_id, GITHUB_COPILOT, f"ext {server['session_name']} search", MCP_URL, ""
+    )
+    await _until(events, "done")
+    assert mcp.calls == [("search", {})]
+    await app.state.companion_sessions.close_user(user_id)
+    events = await app.state.companion_sessions.stream(
+        user_id,
+        GITHUB_COPILOT,
+        f"ext {server['session_name']} search",
+        MCP_URL,
+        "[Earlier messages of this conversation:]\nYou: ...\n[End of earlier messages.]\n\n",
+    )
+    await _until(events, "confirm")
+    assert len(mcp.calls) == 1
+    assert await _decide(ana, "e1", False) == 204
+    await _until(events, "done")
+    assert len(mcp.calls) == 1
