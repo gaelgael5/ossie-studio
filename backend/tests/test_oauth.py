@@ -472,15 +472,92 @@ async def test_pkce_absent_ou_non_s256_et_redirect_uri_inconnue_refuses(
                 "resource": "https://autre.example.org/mcp",
             },
         )
+    # Erreur rendue sur place, jamais par un renvoi vers l'adresse du client (ticket M4).
     for response in (no_pkce, plain, other_resource):
-        assert response.status_code == 302
-        assert "error" in _query(response.headers["location"])
-        assert response.headers["location"].startswith(REDIRECT)
-    assert _query(other_resource.headers["location"])["error"] == "invalid_target"
+        assert response.status_code == 400, response.text
+        assert "location" not in response.headers
+        assert response.json()["state"] == "s"
+    assert other_resource.json()["error"] == "invalid_target"
     # redirect_uri non enregistrée : jamais de renvoi vers elle.
     assert unknown_redirect.status_code == 400
     async with app.state.pool.acquire() as conn:
         assert await conn.fetchval("SELECT count(*) FROM oauth_authorization_requests") == 0
+
+
+# --- /authorize n'est pas une redirection ouverte (ticket M4) ------------------------------
+
+
+async def _register_https(http: AsyncClient, redirect: str) -> str:
+    response = await http.post(
+        f"{BASE}/register",
+        json={
+            "client_name": "Claude",
+            "redirect_uris": [redirect],
+            "token_endpoint_auth_method": "none",
+        },
+    )
+    assert response.status_code == 201, response.text
+    return str(response.json()["client_id"])
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        # `scope` invalide, avec ou sans l'adresse de retour.
+        {"scope": "admin:tout", "with_redirect": "1"},
+        {"scope": "admin:tout"},
+        # PKCE absent, `response_type` faux, audience étrangère.
+        {"no_pkce": "1"},
+        {"response_type": "token"},
+        {"resource": "https://autre.example.org/mcp"},
+    ],
+)
+async def test_authorize_en_erreur_ne_renvoie_jamais_vers_l_adresse_du_client(
+    app: FastAPI, admin: AsyncClient, params: dict[str, str]
+) -> None:
+    """Un client enregistré sans compte, adresse de retour chez l'attaquant : un lien
+    `/authorize` d'Ossie, en erreur, menait le navigateur chez lui sans rien montrer."""
+    hostile = "https://attaquant.example/callback"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        client_id = await _register_https(http, hostile)
+        query = {
+            "response_type": params.get("response_type", "code"),
+            "client_id": client_id,
+            "state": "s",
+        }
+        if "no_pkce" not in params:
+            query |= {"code_challenge": _challenge("v" * 50), "code_challenge_method": "S256"}
+        if "with_redirect" in params:
+            query["redirect_uri"] = hostile
+        for key in ("scope", "resource"):
+            if key in params:
+                query[key] = params[key]
+        response = await http.get(f"{BASE}/authorize", params=query)
+    assert response.status_code == 400, response.text
+    assert "location" not in response.headers
+    assert "attaquant.example" not in response.text
+    assert response.json()["error"]
+    async with app.state.pool.acquire() as conn:
+        assert await conn.fetchval("SELECT count(*) FROM oauth_authorization_requests") == 0
+
+
+async def test_authorize_valide_renvoie_toujours_vers_le_consentement(
+    app: FastAPI, admin: AsyncClient
+) -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        client_id = await _register_https(http, "https://agent.example.com/callback")
+        response = await http.get(
+            f"{BASE}/authorize",
+            params={
+                "response_type": "code",
+                "client_id": client_id,
+                "code_challenge": _challenge("v" * 50),
+                "code_challenge_method": "S256",
+                "state": "s",
+            },
+        )
+    assert response.status_code == 302, response.text
+    assert response.headers["location"].startswith(f"{BASE}/oauth/consent?request=")
 
 
 # --- Adresse de retour : jamais un schéma qui exécute du script (ticket 6c684154) --------

@@ -10,6 +10,8 @@ adresse HTTPS, ces points d'entrée répondent 404 et le journal le signale.
 
 from __future__ import annotations
 
+from urllib.parse import parse_qsl, urlsplit
+
 import asyncpg
 import structlog
 from mcp.server.auth.routes import create_auth_routes, create_protected_resource_routes
@@ -18,11 +20,11 @@ from pydantic import AnyHttpUrl, ConfigDict, TypeAdapter
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
-from starlette.types import Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ossie_studio.crypto import CryptoService
 from ossie_studio.mcp_surface.guard import MCP_PATH, public_base
-from ossie_studio.oauth.provider import OssieOAuthProvider
+from ossie_studio.oauth.provider import CONSENT_PATH, OssieOAuthProvider
 from ossie_studio.oauth.service import SCOPE
 
 log = structlog.get_logger(__name__)
@@ -46,9 +48,67 @@ OAUTH_PATHS = frozenset(
 _URL = TypeAdapter(AnyHttpUrl, config=ConfigDict(url_preserve_empty_path=True))
 
 
+# Champs d'une réponse d'erreur OAuth (RFC 6749 § 4.1.2.1), repris de l'adresse de retour.
+_ERROR_FIELDS = ("error", "error_description", "error_uri", "state")
+
+
+class _AuthorizeWithoutForeignRedirect:
+    """`/authorize` ne renvoie le navigateur que vers l'écran de consentement d'Ossie.
+
+    Le SDK renvoie une erreur (`scope` invalide, PKCE absent…) vers l'adresse de retour du
+    client, comme le permet la RFC 6749. Or le client s'enregistre sans compte, avec
+    l'adresse de son choix : un lien `/authorize` au nom d'Ossie menait alors chez
+    n'importe qui, sans que la personne ait rien vu (ticket M4). La RFC 9700 § 4.11.2 ne
+    permet le renvoi automatique que vers une adresse de confiance ; aucune adresse
+    enregistrée anonymement ne l'est. L'erreur est donc rendue ici, en 400, sans renvoi.
+    Seul l'écran de consentement, où la personne voit à qui part l'accès, renvoie au client.
+
+    Une classe et non une fonction : Starlette prendrait une fonction pour un point
+    d'entrée qui reçoit une `Request`.
+    """
+
+    _REDIRECTS = frozenset({301, 302, 303, 307, 308})
+
+    def __init__(self, app: ASGIApp, consent_url: str) -> None:
+        self._app = app
+        self._consent_url = consent_url
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        replaced = False
+
+        async def send_or_replace(message: Message) -> None:
+            nonlocal replaced
+            if replaced:
+                return  # corps de la redirection écartée
+            if message["type"] == "http.response.start" and message["status"] in self._REDIRECTS:
+                location = _location(message)
+                if not location.startswith(self._consent_url):
+                    replaced = True
+                    await _error_page(location)(scope, receive, send)
+                    return
+            await send(message)
+
+        await self._app(scope, receive, send_or_replace)
+
+
+def _location(message: Message) -> str:
+    for name, value in message.get("headers", []):
+        if name.lower() == b"location":
+            return str(value.decode("latin-1"))
+    return ""
+
+
+def _error_page(location: str) -> JSONResponse:
+    query = dict(parse_qsl(urlsplit(location).query))
+    body = {k: query[k] for k in _ERROR_FIELDS if k in query}
+    body.setdefault("error", "invalid_request")
+    log.warning("oauth_authorize_error_not_redirected", error=body["error"][:64])
+    return JSONResponse(body, status_code=400, headers={"Cache-Control": "no-store"})
+
+
 def _routes(provider: OssieOAuthProvider) -> list[Route]:
     issuer = _URL.validate_python(provider.base_url)
-    routes = create_auth_routes(
+    sdk_routes = create_auth_routes(
         provider,
         issuer_url=issuer,
         client_registration_options=ClientRegistrationOptions(
@@ -56,6 +116,17 @@ def _routes(provider: OssieOAuthProvider) -> list[Route]:
         ),
         revocation_options=RevocationOptions(enabled=True),
     )
+    consent_url = f"{provider.base_url}{CONSENT_PATH}?"
+    routes = [
+        Route(
+            r.path,
+            _AuthorizeWithoutForeignRedirect(r.app, consent_url),
+            methods=sorted(r.methods or ()),
+        )
+        if r.path == "/authorize"
+        else r
+        for r in sdk_routes
+    ]
     metadata = create_protected_resource_routes(
         resource_url=_URL.validate_python(provider.resource),
         authorization_servers=[issuer],

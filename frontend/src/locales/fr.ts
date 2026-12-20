@@ -7116,6 +7116,9 @@ export const fr = {
     consentTitle: 'Connecter un agent à Ossie-studio',
     consentIntro:
       '« {{client}} » demande à agir pour vous sur Ossie-studio. Choisissez le profil agent à lui accorder : il ne pourra jamais faire plus que vous.',
+    consentDestination: 'L’autorisation sera envoyée à :',
+    consentUnverified:
+      'Ossie-studio ne vérifie pas le nom « {{client}} » : le client le choisit lui-même. N’autorisez que si vous reconnaissez l’adresse ci-dessus et que vous venez de lancer cette connexion.',
     consentRedirect: 'Retour vers : {{uri}}',
     consentProfile: 'Profil agent',
     consentGranted: 'Ce qui sera accordé',
