@@ -169,9 +169,11 @@ fi
 chmod 600 "${ENV_FILE}"
 
 step "Secrets (fichier ${ENV_FILE})"
-# POSTGRES_PASSWORD est exigé par compose.yaml même avec une base externe
-# (compose.base-externe.yaml, « Limite connue ») : il est créé dans tous les cas.
+# POSTGRES_PASSWORD et OSSIE_DB_PASSWORD sont exigés par compose.yaml même avec une base
+# externe (compose.base-externe.yaml, « Limite connue ») : ils sont créés dans tous les cas.
 ensure_secret POSTGRES_PASSWORD 24
+# Le compte de l'application dans la base intégrée, sans droit de superutilisateur.
+ensure_secret OSSIE_DB_PASSWORD 24
 ensure_secret SESSION_SECRET 32
 ensure_secret SECRETS_MASTER_KEY 32
 
