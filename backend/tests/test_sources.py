@@ -117,6 +117,37 @@ def test_manifest_valide_et_rejets() -> None:
     assert "branch_required" in exc2.value.fields
 
 
+@pytest.mark.parametrize(
+    "branch", ["--upload-pack=touch x", "-b", ".cache", "a..b", "a:b", "main lock", "x.lock"]
+)
+def test_manifest_branche_invalide_refusee(branch: str) -> None:
+    """Ticket 65931471 : un nom de branche que git lirait comme une option, ou qui n'est
+    pas un nom de branche git, est refusé à la déclaration comme dans un manifeste poussé
+    hors d'Ossie."""
+    from ossie_studio.sources.manifest import parse_manifest
+
+    params = {"repository": "org/api", "branch": branch, "parsers": ["markdown"]}
+    with pytest.raises(ManifestError) as refused:
+        manifest_from_mapping(
+            {"version": 2, "slug": "c", "label": "l", "type": "git", "connection": "c1",
+             "parameters": params}
+        )  # fmt: skip
+    assert "branch_invalid" in refused.value.fields
+    pushed = (
+        "version: 2\nslug: c\nlabel: l\ntype: git\nconnection: c1\nparameters:\n"
+        f"  repository: org/api\n  branch: '{branch}'\n  parsers: [markdown]\n"
+    )
+    with pytest.raises(ManifestError) as read:
+        parse_manifest(pushed)
+    assert "branch_invalid" in read.value.fields
+    for valid in ("main", "feature/acme-42", "release-1.2"):
+        params["branch"] = valid
+        manifest_from_mapping(
+            {"version": 2, "slug": "c", "label": "l", "type": "git", "connection": "c1",
+             "parameters": params}
+        )  # fmt: skip
+
+
 def test_manifest_roundtrip_yaml() -> None:
     from ossie_studio.sources.manifest import dump_manifest
 

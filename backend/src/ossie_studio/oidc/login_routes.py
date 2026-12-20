@@ -174,13 +174,21 @@ async def oidc_callback(
     if decision.outcome is LinkOutcome.REFUSED_ARRIVAL:
         return _login_redirect("oidc_signup_refused")
     assert decision.user_id is not None
+    # Compte désactivé par un administrateur (ticket M2) : l'identité est reconnue, la
+    # connexion refusée, rien n'est mis à jour.
+    if await conn.fetchval(
+        "SELECT disabled_at IS NOT NULL FROM users WHERE id = $1", decision.user_id
+    ):
+        log.warning("oidc_login_refused_account_disabled", user_id=str(decision.user_id))
+        return _login_redirect("oidc_account_disabled")
     # Le profil suit les rôles du jeton (sauf profil fixé à la main) à chaque
     # connexion, y compris la première ; sans rôle correspondant, le profil par défaut
     # (ticket 577667cd). Les capacités restent celles du profil en base.
     roles = roles_from_claims(claims.raw, connector.roles_claim)
     await apply_role_mapping(conn, connector.id, roles, decision.user_id)
-    # L'équipe suit le claim d'appartenance (sauf équipe fixée à la main). Elle
-    # sert à l'affichage seulement : elle ne change aucun droit.
+    # L'équipe suit le claim d'appartenance (sauf équipe fixée à la main). Une équipe
+    # peut porter un profil : le claim d'équipe change donc des droits, et seul
+    # l'administrateur le règle (`set_team_claim`).
     await apply_team_mapping(conn, connector.id, connector.team_claim, claims.raw, decision.user_id)
     open_session(request, decision.user_id)
     log.info("oidc_login_succeeded", outcome=decision.outcome.value, issuer=connector.issuer)

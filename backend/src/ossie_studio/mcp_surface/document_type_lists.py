@@ -839,7 +839,21 @@ def _carto_models(provider: _Carto, query: ListQuery) -> list[Item]:
             "problems": problems,
         }
         name = diagram.name or diagram.id
-        out.append(Item({"slug": slug}, name, read.path, summary, related=related, version=version))
+        # La description est cherchée par la recherche globale (ticket feb1dd99), après le
+        # nom : elle vient du texte du modèle que l'index garde déjà, sans relire le dépôt.
+        # Les tags aussi (ticket ee5256c9) : un modèle tagué « finance » se trouve en tapant
+        # « finance », sans réindexation (l'index garde le texte entier du modèle).
+        out.append(
+            Item(
+                {"slug": slug},
+                name,
+                read.path,
+                summary,
+                text=" ".join([diagram.description or "", *(diagram.tags or ())]).strip(),
+                related=related,
+                version=version,
+            )
+        )
     return out
 
 
@@ -894,6 +908,19 @@ def _carto_rules(provider: _Carto, query: ListQuery) -> list[Item]:
     ]
 
 
+def _searched(found: dict[str, Any]) -> str:
+    """Le texte que la recherche globale cherche d'un processus ou d'une décision, après son
+    nom : sa description (ticket feb1dd99) et ses tags (ticket 7658c23f), tirés de la
+    synthèse que l'index garde (INDEXER_VERSION 38). Une synthèse d'avant (index pas encore
+    refait, ou copie de travail) sans ces champs : texte vide, trouvé par son nom comme
+    avant."""
+    description = found.get("description")
+    tags = found.get("tags")
+    parts = [description if isinstance(description, str) else ""]
+    parts += [t for t in tags if isinstance(t, str)] if isinstance(tags, list) else []
+    return " ".join(parts).strip()
+
+
 def _processes(provider: _Carto, query: ListQuery) -> list[Item]:
     wanted = _given(query, "detail_of")
     out = []
@@ -913,7 +940,8 @@ def _processes(provider: _Carto, query: ListQuery) -> list[Item]:
             "has_diagram": found.get("has_diagram"),
             "elements": found.get("elements"),
         }
-        out.append(Item({"key": key}, found.get("name") or key, path, summary, version=version))
+        name = found.get("name") or key
+        out.append(Item({"key": key}, name, path, summary, text=_searched(found), version=version))
     return out
 
 
@@ -939,7 +967,8 @@ def _decisions(provider: _Carto, query: ListQuery) -> list[Item]:
             "decisions": found.get("decisions"),
             "inputs": found.get("inputs"),
         }
-        out.append(Item({"key": key}, found.get("name") or key, path, summary, version=version))
+        name = found.get("name") or key
+        out.append(Item({"key": key}, name, path, summary, text=_searched(found), version=version))
     return out
 
 
@@ -1009,8 +1038,15 @@ def _sequences(provider: _Carto, query: ListQuery) -> list[Item]:
                 continue
         # Le nom va dans l'élément (la clé à défaut) : la synthèse ne le remplace pas.
         name = summary.pop("name", None) or key
+        # La description devient le texte cherché par la recherche globale (ticket feb1dd99),
+        # avec les tags (ticket ee5256c9) ; retirées de la synthèse pour que la liste rende
+        # les mêmes champs qu'avant.
+        description = summary.pop("description", None) or ""
+        text = " ".join([description, *(summary.pop("tags", None) or ())]).strip()
         path, related = sequence_path(key), (annex_path(key),)
-        out.append(Item({"key": key}, name, path, summary, version=version, related=related))
+        out.append(
+            Item({"key": key}, name, path, summary, text=text, version=version, related=related)
+        )
     return out
 
 

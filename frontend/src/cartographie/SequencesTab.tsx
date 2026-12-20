@@ -15,6 +15,7 @@ import { SequencePreview } from './SequencePreview'
 import { DiagramExportDialog } from './DiagramExport'
 import { AttachableTypes, useTypesAccepting } from './detailStandards'
 import { DomainGroups } from './CartoDomains'
+import { RenameSequenceDialog } from './SequenceDialogs'
 import type { DomainMember } from './PlaceInDomain'
 import { ancestorsOf, groupByObject, relationSources } from './objectGroups'
 import type { ObjectGroup } from './objectGroups'
@@ -123,6 +124,7 @@ export function SequencesTab({
     }
   }, [objectList])
   const [exporting, setExporting] = useState<CartoSequenceSummary | null>(null)
+  const [renaming, setRenaming] = useState<CartoSequenceSummary | null>(null)
   const remove = useMutation({
     mutationFn: (key: string) => api.deleteCartoSequence(spaceId, branchId, key),
     onSuccess: async () => {
@@ -144,6 +146,7 @@ export function SequencesTab({
       onTheme={onTheme ? () => onTheme({ type: 'sequence', id: s.key }, s.name) : null}
       onPlace={onPlace ? () => onPlace({ type: 'sequence', id: s.key }, s.name, s.domain ?? null) : null}
       onAttach={canUpdate ? () => onAttach(s) : null}
+      onRename={canUpdate ? () => setRenaming(s) : null}
       onExport={() => setExporting(s)}
     />
   )
@@ -196,6 +199,9 @@ export function SequencesTab({
           name={exporting.name}
           onClose={() => setExporting(null)}
         />
+      ) : null}
+      {renaming ? (
+        <RenameSequenceDialog spaceId={spaceId} branchId={branchId} sequence={renaming} onClose={() => setRenaming(null)} />
       ) : null}
       <DomainGroups
         memberType="sequence"
@@ -311,6 +317,7 @@ function SequenceCard({
   onTheme,
   onPlace,
   onAttach,
+  onRename,
   onExport,
 }: {
   sequence: CartoSequenceSummary
@@ -321,6 +328,8 @@ function SequenceCard({
   /** « Ranger dans un domaine… » (ticket 6de133fd) ; absent sans le droit. */
   onPlace: (() => void) | null
   onAttach: (() => void) | null
+  /** « Renommer… » (Gael, 20/12/2026) ; absent sans le droit de modifier. */
+  onRename: (() => void) | null
   /** « Exporter… » (ticket d4cf683f) : toujours au menu, l'export n'écrit rien. */
   onExport: () => void
 }) {
@@ -405,6 +414,19 @@ function SequenceCard({
                 >
                   {t('exportMenu')}
                 </button>
+                {onRename ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setMenu('closed')
+                      onRename()
+                    }}
+                  >
+                    {t('cartoRenameMenu')}
+                  </button>
+                ) : null}
                 {onTheme ? (
                   <button
                     type="button"

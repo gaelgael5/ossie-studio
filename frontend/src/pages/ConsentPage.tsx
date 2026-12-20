@@ -49,6 +49,20 @@ function isAllowedRedirect(url: string): boolean {
   return NATIVE_APP_REDIRECTS.get(parsed.protocol)?.has(parsed.hostname.toLowerCase()) ?? false
 }
 
+/**
+ * Où part l'autorisation, réduit à ce que la personne doit reconnaître : l'hôte (avec son
+ * port) pour une adresse web, le schéma et l'autorité pour une application native. Le
+ * chemin, que l'attaquant choisit librement, n'aide pas à juger (ticket M4).
+ */
+export function redirectDestination(url: string): string {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' ? parsed.host : `${parsed.protocol}//${parsed.host}`
+  } catch {
+    return url
+  }
+}
+
 export function ConsentPage() {
   const { t } = useTranslation()
   const [params] = useSearchParams()
@@ -110,6 +124,15 @@ export function ConsentPage() {
       <PageHeader title={t('consentTitle')} subtitle={t('consentIntro', { client: data.client.name || data.client.id })} />
       <ErrorList messages={messages} />
       <section className="panel stack" aria-label={t('consentTitle')}>
+        {/* Ticket M4 : le nom du client est choisi par quiconque s'enregistre (`/register` est
+            anonyme) ; seule l'adresse de retour dit qui recevra l'accès. Elle passe donc devant,
+            en clair, avec l'avertissement que le nom n'est pas vérifié. */}
+        <div className="warn-note stack-tight" role="note">
+          <p>
+            {t('consentDestination')} <strong className="consent-destination">{redirectDestination(data.client.redirect_uri)}</strong>
+          </p>
+          <p className="small">{t('consentUnverified', { client: data.client.name || data.client.id })}</p>
+        </div>
         <p className="small muted">{t('consentRedirect', { uri: data.client.redirect_uri })}</p>
         {profiles.length === 0 ? (
           <p className="info-note">{t('consentNoProfile')}</p>

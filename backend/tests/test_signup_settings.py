@@ -220,3 +220,31 @@ async def test_profil_attribue_par_l_administrateur_garde_tel_quel_n_empeche_pas
     assert left.status_code == 200, left.text
     _refused(await admin_client.put("/api/signup/settings", json=body), "grant_exceeds_own_rights")
     assert await db_fetchval(app, "SELECT profile_id::text FROM signup_settings") == str(included)
+
+
+async def test_rouvrir_les_inscriptions_avec_un_profil_plus_large_que_le_sien_est_refuse(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket H2, décision de Gael du 20/12/2026 : un administrateur a fixé un profil large
+    puis fermé les inscriptions. Un compte qui n'a que `settings:write` ne peut pas les
+    rouvrir avec ce profil, qu'il ne pourrait pas donner : ce serait faire naître des
+    comptes plus puissants que lui. Il peut toujours enregistrer le reste de la page,
+    inscriptions fermées, ou les rouvrir avec un profil qu'il peut donner."""
+    await configure(admin_client, FakeListmonk(), app)
+    await admin_client.put("/api/public-url", json={"public_url": "https://studio.example.org"})
+    wider = await _given_profile(app, ["users:write"])
+    included = await _given_profile(app, ["users:read"])
+    closed = {"profile_id": str(wider), "signup_enabled": False, "link_minutes": 30}
+    by_admin = await admin_client.put("/api/signup/settings", json=closed)
+    assert by_admin.status_code == 200, by_admin.text
+    await _manager(app, admin_client, _SIGNUP_MANAGER)
+    kept = await admin_client.put("/api/signup/settings", json={**closed, "link_minutes": 45})
+    assert kept.status_code == 200, kept.text
+    _refused(
+        await admin_client.put("/api/signup/settings", json={**closed, "signup_enabled": True}),
+        "grant_exceeds_own_rights",
+    )
+    assert await db_fetchval(app, "SELECT signup_enabled FROM signup_settings") is False
+    reopened = {"profile_id": str(included), "signup_enabled": True}
+    accepted = await admin_client.put("/api/signup/settings", json=reopened)
+    assert accepted.status_code == 200, accepted.text

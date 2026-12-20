@@ -134,7 +134,12 @@ fi
 
 # --- 3. État idempotent : volumes hôte ----------------------------------------
 step 3 "volumes hôte"
-touch "${ENV_FILE}"
+# `.env` porte les secrets de l'instance (mot de passe de la base, secret de
+# session, clef maîtresse) : lisible par son propriétaire seul. Créé sous umask
+# 077, puis remis en 600 à chaque passage si ses droits ont été élargis
+# (`sed -i` garde ensuite ces droits).
+( umask 077 && touch "${ENV_FILE}" )
+chmod 600 "${ENV_FILE}"
 sed -i 's/\r$//' "${ENV_FILE}"
 _env_get() { grep -E "^$1=" "${ENV_FILE}" | tail -1 | cut -d= -f2- || true; }
 _env_set() {
@@ -174,6 +179,11 @@ if [ -n "${PUBLIC_BASE_URL:-}" ]; then
 fi
 case "$(_env_get PUBLIC_BASE_URL)" in
   https://*) [ -n "$(_env_get SESSION_COOKIE_SECURE)" ] || _env_set SESSION_COOKIE_SECURE true ;;
+esac
+# Derrière HTTPS, un relais est devant le frontend : deux relais de confiance pour lire
+# l'adresse réelle d'un visiteur, sauf choix contraire déjà posé.
+case "$(_env_get PUBLIC_BASE_URL)" in
+  https://*) [ -n "$(_env_get TRUSTED_PROXY_HOPS)" ] || _env_set TRUSTED_PROXY_HOPS 2 ;;
 esac
 echo "[dev-deploy] adresse publique : $(_env_get PUBLIC_BASE_URL || true)"
 # Cible de la déclaration à l'annuaire (le jeton, lui, n'est jamais ici).

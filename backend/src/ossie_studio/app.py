@@ -36,6 +36,9 @@ from ossie_studio.api.cartographie import (
 )
 from ossie_studio.api.cartographie import router as api_cartographie_router
 from ossie_studio.api.cartographie_decisions import router as api_cartographie_decisions_router
+from ossie_studio.api.cartographie_diagram_tags import (
+    router as api_cartographie_diagram_tags_router,
+)
 from ossie_studio.api.cartographie_dmn_settings import (
     router as api_cartographie_dmn_settings_router,
 )
@@ -174,6 +177,7 @@ from ossie_studio.api.users import router as api_users_router
 from ossie_studio.api.welcome import router as api_welcome_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
 from ossie_studio.auth.login_guard import LoginGuard
+from ossie_studio.auth.sessions import SESSION_MAX_AGE, db_purge_revoked_sessions
 from ossie_studio.backup.restore_job import RestoreGuard, RestoreState, Runtime, purge_stale
 from ossie_studio.backup.restore_job import recover as recover_restore
 from ossie_studio.body_limit import BodySizeLimit
@@ -282,6 +286,14 @@ async def _purge_once(app: FastAPI) -> None:
             log.info("doc_index_contents_purged", count=purged)
     except Exception:
         log.warning("doc_index_purge_failed", exc_info=True)
+    # Sessions fermées par « Se déconnecter » dont le cookie a de toute façon expiré (M2).
+    try:
+        async with app.state.pool.acquire() as conn:
+            purged = await db_purge_revoked_sessions(conn)
+        if purged:
+            log.info("revoked_sessions_purged", count=purged)
+    except Exception:
+        log.warning("revoked_sessions_purge_failed", exc_info=True)
     # Liens d'inscription et de réinitialisation utilisés ou expirés (ticket 2cfe1aa6) :
     # seul le nombre est journalisé, jamais une adresse.
     try:
@@ -533,6 +545,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         secret_key=settings.session_secret.get_secret_value(),
         same_site="lax",
         https_only=settings.session_cookie_secure,
+        max_age=int(SESSION_MAX_AGE.total_seconds()),
     )
     # API JSON consommée par le frontend React.
     app.include_router(api_session_router)
@@ -562,6 +575,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_objects_router)
     app.include_router(api_cartographie_key_rules_router)
     app.include_router(api_cartographie_object_tags_router)
+    app.include_router(api_cartographie_diagram_tags_router)
     app.include_router(api_cartographie_object_related_router)
     app.include_router(api_cartographie_object_lock_router)
     app.include_router(api_cartographie_object_links_router)

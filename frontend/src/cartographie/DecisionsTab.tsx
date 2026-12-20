@@ -14,6 +14,7 @@ import { DiagramExportDialog } from './DiagramExport'
 import { cartoObjectPath } from './ObjectsTab'
 import { AttachableTypes, useTypesAccepting } from './detailStandards'
 import { DomainGroups } from './CartoDomains'
+import { RenameDecisionDialog } from './DecisionDialogs'
 import type { DomainMember } from './PlaceInDomain'
 
 // Écran Décisions de la Cartographie (epic « Cartographie — décisions DMN », ticket
@@ -68,6 +69,7 @@ export function DecisionsTab({
   const [search, setSearch] = useState('')
   const [attachment, setAttachment] = useState<Attachment>('all')
   const [exporting, setExporting] = useState<CartoDecisionSummary | null>(null)
+  const [renaming, setRenaming] = useState<CartoDecisionSummary | null>(null)
   const remove = useMutation({
     mutationFn: (key: string) => api.deleteCartoDecision(spaceId, branchId, key),
     onSuccess: async () => {
@@ -123,6 +125,9 @@ export function DecisionsTab({
           onClose={() => setExporting(null)}
         />
       ) : null}
+      {renaming ? (
+        <RenameDecisionDialog spaceId={spaceId} branchId={branchId} decision={renaming} onClose={() => setRenaming(null)} />
+      ) : null}
       <DomainGroups
         memberType="decision"
         spaceId={spaceId}
@@ -146,6 +151,7 @@ export function DecisionsTab({
             onTheme={onTheme ? () => onTheme({ type: 'decision', id: d.key }, d.name) : null}
             onPlace={onPlace ? () => onPlace({ type: 'decision', id: d.key }, d.name, d.domain ?? null) : null}
             onAttach={canUpdate ? () => onAttach(d) : null}
+            onRename={canUpdate ? () => setRenaming(d) : null}
             onExport={() => setExporting(d)}
           />
         )}
@@ -181,6 +187,7 @@ function DecisionCard({
   onTheme,
   onPlace,
   onAttach,
+  onRename,
   onExport,
 }: {
   decision: CartoDecisionSummary
@@ -191,6 +198,8 @@ function DecisionCard({
   /** « Ranger dans un domaine… » (ticket 6de133fd) ; absent sans le droit. */
   onPlace: (() => void) | null
   onAttach: (() => void) | null
+  /** « Renommer… » (Gael, 20/12/2026) ; absent sans le droit de modifier. */
+  onRename: (() => void) | null
   /** « Exporter… » (ticket 13c856d1 ; Gael, 05/12/2026) : toujours au menu, comme pour les
    * modèles, les séquences et les processus — l'export n'écrit rien. */
   onExport: () => void
@@ -278,6 +287,19 @@ function DecisionCard({
                 >
                   {t('exportMenu')}
                 </button>
+                {onRename ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setMenu('closed')
+                      onRename()
+                    }}
+                  >
+                    {t('cartoRenameMenu')}
+                  </button>
+                ) : null}
                 {onTheme ? (
                   <button
                     type="button"

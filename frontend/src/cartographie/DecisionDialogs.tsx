@@ -11,7 +11,7 @@ import { IconButton } from '../components/IconButton'
 import { slugify } from '../slug'
 import { DecisionPreview } from './DecisionPreview'
 import { cartoDecisionPath } from './DecisionsTab'
-import { Check, Dialog, DetailPicker } from './DialogParts'
+import { Check, Dialog, DetailPicker, RenameDialog } from './DialogParts'
 import type { DetailChoice } from './DialogParts'
 import { CreatedInDomainNote, useDomainsCountRefresh } from './CartoDomains'
 import type { DomainTarget } from './CartoDomains'
@@ -444,5 +444,31 @@ export function AttachDecisionPrompt({
         </button>
       </div>
     </section>
+  )
+}
+
+/** « Renommer… » au menu de la vignette (Gael, 20/12/2026) : le nom du diagramme seul,
+ * celui que montre la vignette ; la clé reste. */
+export function RenameDecisionDialog({
+  spaceId,
+  branchId,
+  decision,
+  onClose,
+}: {
+  spaceId: string
+  branchId: string
+  decision: CartoDecisionSummary
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  return (
+    <RenameDialog
+      title={t('cartoRenameDecisionTitle', { name: decision.name })}
+      name={decision.name}
+      rename={(name) => api.renameCartoDecision(spaceId, branchId, decision.key, name)}
+      onDone={invalidate}
+      onClose={onClose}
+    />
   )
 }

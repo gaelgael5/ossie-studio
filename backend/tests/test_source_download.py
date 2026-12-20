@@ -176,6 +176,22 @@ async def test_branche_inexistante_refuse(downloader: SourceDownloader, tmp_path
     assert exc.value.code == "branch_not_found"
 
 
+@pytest.mark.parametrize("first", [False, True], ids=["mise_a_jour", "clone"])
+async def test_branche_jamais_lue_comme_une_option(
+    downloader: SourceDownloader, tmp_path: Path, first: bool
+) -> None:
+    """Ticket 65931471 : une branche `--upload-pack=…` (manifeste poussé hors d'Ossie)
+    n'est pas une option de git, au clone comme à la mise à jour : rien n'est exécuté."""
+    url, _ = _make_repo(tmp_path)
+    space = uuid.uuid4()
+    if not first:
+        await downloader.download(space, "api", url, "main", "x", None)
+    witness = tmp_path / "PWNED"
+    with pytest.raises(SourceDownloadError):
+        await downloader.download(space, "api", url, f"--upload-pack=touch {witness}", "x", None)
+    assert not witness.exists()
+
+
 async def test_copie_corrompue_reclone(downloader: SourceDownloader, tmp_path: Path) -> None:
     url, work = _make_repo(tmp_path)
     space = uuid.uuid4()

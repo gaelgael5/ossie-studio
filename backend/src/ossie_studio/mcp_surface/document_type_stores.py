@@ -26,9 +26,12 @@ import yaml
 
 from ossie_studio.cartographie import diagram as carto_diagram
 from ossie_studio.cartographie import model_cultures, model_legend
-from ossie_studio.cartographie.decision import delete_decision, save_decision
+from ossie_studio.cartographie.decision import delete_decision, parse_decision, save_decision
+from ossie_studio.cartographie.decision import stored_tags as stored_decision_tags
+from ossie_studio.cartographie.diagram_tags import checked_tags
 from ossie_studio.cartographie.domains import unplace
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.governed_tags import file_vocabulary
 from ossie_studio.cartographie.key_generation import active_rule
 from ossie_studio.cartographie.key_rule_setting import (
     ACTIVE_KEY,
@@ -51,17 +54,22 @@ from ossie_studio.cartographie.process import (
     resolve_reference,
     save_process,
 )
+from ossie_studio.cartographie.process import stored_tags as stored_process_tags
 from ossie_studio.cartographie.process_tools import is_linked
 from ossie_studio.cartographie.referentiel_links import read_extend_data
 from ossie_studio.cartographie.sequence import (
+    TAGS_KEY,
     annex_path,
+    annex_tags,
     delete_sequence,
     has_legacy_links,
     parse_annex,
+    read_annex,
     save_sequence,
     sequence_of,
     sequence_path,
     with_references,
+    with_tags,
 )
 from ossie_studio.cartographie.space import (
     Cartographie,
@@ -487,6 +495,14 @@ class CartoModelStore:
                 # Repli volontaire : un fichier illisible n'a pas de culture à garder, et
                 # le réécrire est justement ce que l'agent tente de faire.
                 pass
+        if diagram.tags is not None:
+            # Ticket ee5256c9 : l'agent qui donne les tags suit les règles de l'écran
+            # (vocabulaire de la Gouvernance, refus nommé avant toute écriture). Sans la clé,
+            # `save_diagram` garde ceux du fichier.
+            stored_tags = _stored_model_tags(model_file) if not create else ()
+            diagram = dataclass_replace(
+                diagram, tags=checked_tags(file_vocabulary(root), diagram.tags, stored_tags)
+            )
         graphic_file = root / carto_diagram.graphic_path(slug)
         graphic = (
             carto_diagram.parse_graphic(graphic_file.read_text(encoding="utf-8"))
@@ -499,6 +515,14 @@ class CartoModelStore:
     def delete(self, root: Path, location: Location) -> None:
         carto_diagram.delete_diagram(root, location.identity["slug"])
         unplace(root, CARTO_MODEL, location.identity["slug"])
+
+
+def _stored_model_tags(model_file: Path) -> tuple[str, ...]:
+    """Les tags du modèle tel qu'écrit ; aucun si le fichier manque ou est illisible."""
+    try:
+        return carto_diagram.parse_diagram(model_file.read_text(encoding="utf-8")).tags or ()
+    except (CartographieError, UnicodeDecodeError, OSError):
+        return ()
 
 
 class CartoGraphicStore:
@@ -561,7 +585,11 @@ class ProcessStore:
                 '<urban:reference cle="…" type="…"/> dans les extensionElements du '
                 "bpmn:process (voir describe_standard bpmn).",
             )
-        save_process(root, location.identity["key"], content, create=create)
+        key = location.identity["key"]
+        tags = _checked_xml_tags(
+            root, process.tags, () if create else stored_process_tags(root, key)
+        )
+        save_process(root, key, content, create=create, tags=tags)
         return _soft_warnings(root, process, process.attached())
 
     def delete(self, root: Path, location: Location) -> None:
@@ -585,7 +613,12 @@ class DecisionStore:
                 "Le contenu d'une décision DMN est le XML, en texte.",
                 received=type(content).__name__,
             )
-        save_decision(root, location.identity["key"], content, create=create)
+        key = location.identity["key"]
+        given = parse_decision(content).tags
+        current = () if create else stored_decision_tags(root, key)
+        save_decision(
+            root, key, content, create=create, tags=_checked_xml_tags(root, given, current)
+        )
         return []
 
     def delete(self, root: Path, location: Location) -> None:
@@ -653,11 +686,14 @@ class SequenceStore:
                 received=type(content).__name__,
             )
         extend = content.get("extend")
+        annex = dict(extend) if extend is not None else None
+        if annex is not None and TAGS_KEY in annex:
+            annex = _checked_sequence_tags(root, location.identity["key"], annex, create)
         save_sequence(
             root,
             location.identity["key"],
             str(content["mermaid"]),
-            dict(extend) if extend is not None else None,
+            annex,
             create=create,
         )
         return []
@@ -665,6 +701,41 @@ class SequenceStore:
     def delete(self, root: Path, location: Location) -> None:
         delete_sequence(root, location.identity["key"])
         unplace(root, SEQUENCE, location.identity["key"])
+
+
+def _checked_sequence_tags(
+    root: Path, key: str, annex: dict[str, Any], create: bool
+) -> dict[str, Any]:
+    """L'annexe avec les tags que l'agent donne, contrôlés comme à l'écran (ticket ee5256c9) :
+    vocabulaire de la Gouvernance, ou tag déjà posé ; refus nommé avant toute écriture."""
+    wanted = annex[TAGS_KEY]
+    if not isinstance(wanted, list) or not all(isinstance(t, str) for t in wanted):
+        raise DocumentError(
+            "write_content_invalid",
+            f"$.extend.{TAGS_KEY}",
+            "« tags » est une liste de tags du vocabulaire de la Gouvernance.",
+            expected={"type": "array", "items": {"type": "string"}},
+            received=wanted,
+        )
+    current: tuple[str, ...] = ()
+    if not create:
+        try:
+            current = annex_tags(read_annex(root, key))
+        except (CartographieError, UnicodeDecodeError):
+            current = ()  # annexe illisible : aucun tag à garder, l'agent la réécrit
+    return with_tags(annex, checked_tags(file_vocabulary(root), wanted, current))
+
+
+def _checked_xml_tags(
+    root: Path, given: tuple[str, ...] | None, current: tuple[str, ...]
+) -> tuple[str, ...] | None:
+    """Les tags qu'un agent donne dans le XML d'un processus ou d'une décision (conteneur
+    `urban:tags`), contrôlés comme à l'écran (ticket 7658c23f) : vocabulaire de la
+    Gouvernance, ou tag déjà posé ; refus nommé avant toute écriture. Sans conteneur :
+    None, l'écriture garde ceux du fichier ; conteneur vide : tous retirés."""
+    if given is None:
+        return None
+    return checked_tags(file_vocabulary(root), given, current)
 
 
 def _soft_warnings(root: Path, process: Process, attached: list[Any]) -> list[str]:

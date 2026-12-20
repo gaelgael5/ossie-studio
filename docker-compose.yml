@@ -8,7 +8,8 @@ services:
     volumes:
       - dbdata:/var/lib/postgresql/data
     ports:
-      - "${POSTGRES_DEV_PORT:-5432}:5432"
+      # Machine seule : la base n'est pas publiée au-delà.
+      - "127.0.0.1:${POSTGRES_DEV_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ossie}"]
       interval: 5s
@@ -41,6 +42,9 @@ services:
       # retour OIDC est déduite de la requête relayée (http, hôte interne) et
       # ne correspond pas à celle déclarée chez le fournisseur.
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      # Relais de confiance devant le backend (1 : le frontend seul ; 2 : un relais HTTPS
+      # devant lui).
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
     volumes:
       # Les deux volumes mappés : copies de travail des espaces Git, et code
       # descendu des sources. Distincts, hors de l'image et de la couche conteneur.
@@ -51,7 +55,8 @@ services:
       # Clichés exposés : un cliché perdu ne se reconstruit pas, son lien rend 404.
       - ${DATA_ROOT:-./data}/snapshots:/volumes/snapshots
     ports:
-      - "${BACKEND_DEV_PORT:-8000}:8000"
+      # Machine seule : de l'extérieur, on passe par le frontend.
+      - "127.0.0.1:${BACKEND_DEV_PORT:-8000}:8000"
 
   frontend:
     build: ./frontend

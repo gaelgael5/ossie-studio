@@ -40,12 +40,28 @@ def _message(error: dict[str, Any]) -> str:
     return text
 
 
+# Premier caractère qui fait lire une cellule comme une formule par un tableur
+# (ticket a76b22ef) : `=`, `+`, `-`, `@`, tabulation, retour chariot.
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _text(value: str) -> str:
+    """Une cellule écrite comme du texte : précédée d'une apostrophe quand un tableur la
+    lirait comme une formule. Les valeurs viennent du fichier ou de l'API importés,
+    choisies par n'importe qui : `=HYPERLINK(...)` ne doit pas s'exécuter à l'ouverture."""
+    return "'" + value if value.startswith(_FORMULA_START) else value
+
+
 def _cell(value: Any) -> str:
     if value is None:
         return ""
     if isinstance(value, (dict, list)):
         return json.dumps(value, ensure_ascii=False)
     return str(value)
+
+
+def _row(cells: list[str]) -> list[str]:
+    return [_text(cell) for cell in cells]
 
 
 def errors_csv(done: Transformed, example: Example) -> str:
@@ -61,15 +77,15 @@ def errors_csv(done: Transformed, example: Example) -> str:
     by_where = {record.where: record.data for record in example.records}
     out = io.StringIO()
     writer = csv.writer(out, delimiter=";", lineterminator="\r\n")
-    writer.writerow(["ligne", "message", *columns])
+    writer.writerow(_row(["ligne", "message", *columns]))
     # Template illisible : rien n'a été évalué, une ligne par problème.
     for problem in done.template_problems:
         payload = problem.payload()
         where = f"template ligne {payload['line']}" if payload.get("line") else "template"
-        writer.writerow([where, str(payload.get("message") or payload.get("code") or "")])
+        writer.writerow(_row([where, str(payload.get("message") or payload.get("code") or "")]))
     for error in sorted(done.errors, key=lambda e: _line(str(e.get("where") or ""))):
         where = str(error.get("where") or "")
         data = by_where.get(where)
         cells = [_cell(data.get(c)) for c in columns] if isinstance(data, dict) else []
-        writer.writerow([_line(where)[1], _message(error), *cells])
+        writer.writerow(_row([_line(where)[1], _message(error), *cells]))
     return BOM + out.getvalue()

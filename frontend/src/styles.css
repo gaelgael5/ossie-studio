@@ -5246,9 +5246,6 @@ urban-archimate {
 .carto-model-body .carto-attachable {
   margin: 0;
 }
-.carto-attachable-label {
-  color: var(--muted);
-}
 .carto-detail-standards {
   display: flex;
   flex-direction: column;
@@ -10031,6 +10028,11 @@ a.theme-row-label:hover {
   border: 1px solid var(--warn-border);
   border-radius: var(--radius-sm);
   padding: 8px 10px;
+}
+/* Écran de consentement OAuth : l'hôte qui recevra l'accès, en évidence (ticket M4). */
+.consent-destination {
+  font-size: 1.15em;
+  overflow-wrap: anywhere;
 }
 
 /* Parseurs d'une source sur deux colonnes (Gael, 07/12/2026) ; une seule sur écran étroit. */

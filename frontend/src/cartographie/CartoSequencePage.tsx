@@ -41,6 +41,7 @@ import { SequenceToolbox } from './SequenceToolbox'
 import { SequenceAutonumber } from './SequenceAutonumber'
 import { DiagramExportDialog } from './DiagramExport'
 import { DiagramPropertiesDialog, useDiagramDescription } from './DiagramProperties'
+import { DiagramTagsSection } from './DiagramTagsSection'
 import { ExposeButton } from '../snapshots/ExposeButton'
 import { cartoSequenceContentQuery, sequenceOpening, sequenceServerReferences } from './diagramQueries'
 import { useEditorContent, useEditorDirty } from './editorContent'
@@ -683,7 +684,9 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
             setEditingProperties(false)
           }}
           onClose={() => setEditingProperties(false)}
-        />
+        >
+          <DiagramTagsSection spaceId={spaceId} branchId={branchId} diagram={{ kind: 'sequences', key: sequenceKey }} readOnly={!canWrite} />
+        </DiagramPropertiesDialog>
       ) : null}
       {exporting ? (
         <DiagramExportDialog

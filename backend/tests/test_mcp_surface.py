@@ -27,7 +27,9 @@ SPACES_READ = {p.id for p in CATALOG if p.capability == "spaces:read" and p.acce
 
 KEY_TOKEN = "test-key-token-0123456789"
 OAUTH_TOKEN = "test-oauth-token-0123456789"
-METADATA = "http://test/.well-known/oauth-protected-resource/mcp"
+# Sans adresse publique réglée, seule la boucle locale est annoncée (ticket 13b64da9).
+LOCAL = "http://localhost"
+METADATA = f"{LOCAL}/.well-known/oauth-protected-resource/mcp"
 
 
 # --- Outillage -----------------------------------------------------------------
@@ -190,7 +192,9 @@ async def test_profil_lecture_livre_avec_toutes_les_lectures(app: FastAPI) -> No
 
 async def test_sans_authentification_401_avec_www_authenticate(client: AsyncClient) -> None:
     for path in ("/mcp", "/mcp/"):
-        response = await client.post(path, json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        response = await client.post(
+            f"{LOCAL}{path}", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}
+        )
         assert response.status_code == 401
         assert response.headers["www-authenticate"] == f'Bearer resource_metadata="{METADATA}"'
 
@@ -201,7 +205,7 @@ async def test_jeton_inconnu_401_invalid_token(client: AsyncClient) -> None:
         {"Authorization": "Basic Zm9vOmJhcg=="},
         {"Authorization": "Bearer "},
     ):
-        response = await client.post("/mcp", headers=headers, json={})
+        response = await client.post(f"{LOCAL}/mcp", headers=headers, json={})
         assert response.status_code == 401
         assert response.headers["www-authenticate"] == (
             f'Bearer error="invalid_token", resource_metadata="{METADATA}"'
@@ -231,11 +235,42 @@ async def test_adresse_publique_configuree_dans_l_en_tete(
     app: FastAPI, client: AsyncClient
 ) -> None:
     app.state.settings.public_base_url = "https://ossie.example.org/"
-    response = await client.post("/mcp", json={})
+    # L'en-tête `Host` n'y change rien (ticket 13b64da9).
+    response = await client.post("/mcp", json={}, headers={"Host": "attaquant.example"})
     assert response.headers["www-authenticate"] == (
         'Bearer resource_metadata="https://ossie.example.org/.well-known/'
         'oauth-protected-resource/mcp"'
     )
+
+
+_OAUTH_DOCUMENTS = (
+    "/.well-known/oauth-protected-resource/mcp",
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-authorization-server",
+)
+
+
+async def test_sans_adresse_reglee_aucune_adresse_tiree_de_l_en_tete_host(
+    app: FastAPI, client: AsyncClient
+) -> None:
+    """Ticket 13b64da9 : sans `PUBLIC_BASE_URL` ni adresse des Paramètres, une requête
+    `Host: attaquant.example` n'obtient aucune adresse vers cet hôte — ni dans
+    `WWW-Authenticate`, ni dans les documents OAuth, qui ne sont pas servis."""
+    app.state.settings.public_base_url = ""
+    forged = {"Host": "attaquant.example"}
+    for headers in (forged, {**forged, "Authorization": "Bearer inconnu"}):
+        response = await client.post("/mcp", json={}, headers=headers)
+        assert response.status_code == 401
+        assert "attaquant" not in response.headers["www-authenticate"]
+        assert "resource_metadata" not in response.headers["www-authenticate"]
+    for path in _OAUTH_DOCUMENTS:
+        document = await client.get(path, headers=forged)
+        assert document.status_code == 404, (path, document.text)
+        assert "attaquant" not in document.text
+    # Un essai sur le poste (boucle locale) garde ses adresses.
+    local = await client.get(f"{LOCAL}/.well-known/oauth-protected-resource/mcp")
+    assert local.status_code == 200
+    assert local.json()["resource"] == f"{LOCAL}/mcp"
 
 
 # --- Lister et appeler ---------------------------------------------------------------

@@ -658,6 +658,8 @@ type ToolRow = {
   readOnly: boolean
   /** Coché, mais le serveur ne l'expose plus. */
   missing: boolean
+  /** Coché, mais changé par le serveur depuis sa validation : suspendu. */
+  changed: boolean
 }
 
 function storedTools(server: CompanionMcpServer, mode: CompanionMcpAccessMode) {
@@ -672,6 +674,7 @@ function storedRows(server: CompanionMcpServer, mode: CompanionMcpAccessMode): T
     allowed: true,
     readOnly: tool.read_only,
     missing: false,
+    changed: tool.suspended ?? false,
   }))
 }
 
@@ -687,6 +690,7 @@ function mergeRows(current: ToolRow[], listing: CompanionMcpToolListing): ToolRo
       allowed: row ? row.allowed : tool.allowed,
       readOnly: row ? row.readOnly : tool.read_only,
       missing: false,
+      changed: tool.changed ?? false,
     }
   })
   const names = new Set(exposed.map((row) => row.name))
@@ -729,7 +733,11 @@ function ToolsEditor({
       ),
   })
   const stored = new Map(storedTools(server, mode).map((tool) => [tool.name, tool.read_only]))
-  const dirty = chosen.length !== stored.size || chosen.some((tool) => stored.get(tool.name) !== tool.read_only)
+  // Un outil suspendu se valide à nouveau en enregistrant, une fois la liste relue : c'est
+  // la version lue qui est figée.
+  const revalidate = listing !== null && rows.some((row) => row.allowed && row.changed)
+  const dirty =
+    revalidate || chosen.length !== stored.size || chosen.some((tool) => stored.get(tool.name) !== tool.read_only)
   const change = (name: string, patch: Partial<ToolRow>) => {
     save.reset()
     setRows((current) => current.map((row) => (row.name === name ? { ...row, ...patch } : row)))
@@ -789,6 +797,9 @@ function ToolsEditor({
                   <td>
                     <code>{row.name}</code>{' '}
                     {row.missing ? <span className="badge badge-warn">{t('companionMcpAdminMissing')}</span> : null}
+                    {row.changed && !row.missing ? (
+                      <span className="badge badge-danger">{t('companionMcpAdminChanged')}</span>
+                    ) : null}
                     {row.hint ? <span className="badge badge-muted">{t('companionMcpAdminHint')}</span> : null}
                     {row.description ? <div className="muted small">{row.description}</div> : null}
                   </td>

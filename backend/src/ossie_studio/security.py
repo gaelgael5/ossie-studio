@@ -16,12 +16,20 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password_hash: str | None, password: str) -> bool:
-    # Un compte sans hash (provisionné par OIDC) ne peut pas se connecter en local.
-    if password_hash is None:
+    """Vérifie un mot de passe, en un temps qui ne dépend pas du compte (ticket B5).
+
+    Un compte sans hash (provisionné par OIDC) ou au hash illisible ne peut pas se
+    connecter en local ; il paie quand même un calcul argon2 entier, sans quoi la durée
+    de la réponse dirait quelles adresses se connectent par OIDC."""
+    if not password_hash:
+        waste_time_like_a_verification()
         return False
     try:
         return _hasher.verify(password_hash, password)
-    except (VerifyMismatchError, InvalidHashError):
+    except VerifyMismatchError:
+        return False
+    except InvalidHashError:
+        waste_time_like_a_verification()
         return False
 
 

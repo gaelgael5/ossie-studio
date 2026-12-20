@@ -33,6 +33,8 @@ class User:
     # Révocation des sessions (ticket cdd479c6) : une session ouverte avant n'est plus
     # reconnue.
     sessions_valid_after: datetime | None = None
+    # Compte désactivé par un administrateur (ticket M2) : plus aucune connexion.
+    disabled_at: datetime | None = None
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> User:
@@ -50,6 +52,7 @@ class User:
             sessions_valid_after=(
                 row["sessions_valid_after"] if "sessions_valid_after" in row else None
             ),
+            disabled_at=row["disabled_at"] if "disabled_at" in row else None,
         )
 
 

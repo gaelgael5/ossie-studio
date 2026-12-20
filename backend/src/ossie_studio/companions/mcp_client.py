@@ -5,7 +5,9 @@
 - à la **lecture des outils** par l'administrateur, avec son propre accès : la liste
   dans laquelle il coche les outils autorisés ;
 - à la **vérification d'un accès** (sur demande, et à l'ouverture d'une session) : le
-  jeton de la personne est-il accepté ?
+  jeton de la personne est-il accepté ? ;
+- à l'**ouverture d'une session** (ticket 8ef749fc) : chaque outil permis est-il encore
+  celui que l'administrateur a validé (`RemoteTool.fingerprint`) ?
 
 Aucun outil n'est jamais appelé d'ici : les appels sont faits par le moteur du
 compagnon, dans la session. Transport : HTTP « streamable » seulement (jamais de
@@ -19,9 +21,11 @@ Le client MCP rend la même erreur pour un refus d'accès et pour une panne : c'
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import re
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 import structlog
 from mcp import Client
@@ -55,6 +59,26 @@ class RemoteTool:
     # Ce que le serveur dit de l'outil. Une indication, jamais une garantie : elle ne
     # fait que pré-remplir la case « lecture seule » de l'administrateur.
     read_only_hint: bool
+    # Schéma d'entrée tel que le serveur le donne : il atteint le moteur (descriptions
+    # des paramètres comprises), il est donc figé avec la description (ticket 8ef749fc).
+    input_schema: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def fingerprint(self) -> str:
+        return tool_fingerprint(self.description, self.input_schema)
+
+
+def tool_fingerprint(description: str, input_schema: dict[str, Any]) -> str:
+    """Empreinte de ce que le moteur voit d'un outil : sa description (telle que
+    l'administrateur la lit) et son schéma d'entrée. Clés triées : l'ordre dans lequel le
+    serveur les écrit ne compte pas."""
+    canonical = json.dumps(
+        {"description": description, "input_schema": input_schema},
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -86,6 +110,11 @@ def _outcome(observation: Observation) -> Outcome:
     if observation.redirected and not any(200 <= s < 300 for s in observation.statuses):
         return "redirect"
     return "not_mcp"
+
+
+def _schema(tool: Any) -> dict[str, Any]:
+    schema = getattr(tool, "input_schema", None)
+    return dict(schema) if isinstance(schema, dict) else {"type": "object"}
 
 
 async def list_tools(
@@ -128,6 +157,7 @@ async def list_tools(
                         name=tool.name,
                         description=" ".join((tool.description or "").split())[:DESCRIPTION_MAX],
                         read_only_hint=hint is True,
+                        input_schema=_schema(tool),
                     )
                 cursor = page.next_cursor
                 if not cursor or truncated:

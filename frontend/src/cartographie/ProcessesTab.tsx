@@ -14,6 +14,7 @@ import { ProcessPreview } from './ProcessPreview'
 import { DiagramExportDialog } from './DiagramExport'
 import { AttachableTypes, useTypesAccepting } from './detailStandards'
 import { DomainGroups } from './CartoDomains'
+import { RenameProcessDialog } from './ProcessDialogs'
 import type { DomainMember } from './PlaceInDomain'
 
 // Écran Processus de la Cartographie, ouvert par le menu « Cartographie ▾ » (epic
@@ -69,6 +70,7 @@ export function ProcessesTab({
   const [attachment, setAttachment] = useState<Attachment>('all')
   const [pool, setPool] = useState('')
   const [exporting, setExporting] = useState<CartoProcessSummary | null>(null)
+  const [renaming, setRenaming] = useState<CartoProcessSummary | null>(null)
   const remove = useMutation({
     mutationFn: (key: string) => api.deleteCartoProcess(spaceId, branchId, key),
     onSuccess: async () => {
@@ -136,6 +138,9 @@ export function ProcessesTab({
           onClose={() => setExporting(null)}
         />
       ) : null}
+      {renaming ? (
+        <RenameProcessDialog spaceId={spaceId} branchId={branchId} process={renaming} onClose={() => setRenaming(null)} />
+      ) : null}
       <DomainGroups
         memberType="processus"
         spaceId={spaceId}
@@ -161,6 +166,7 @@ export function ProcessesTab({
             onTheme={onTheme ? () => onTheme({ type: 'processus', id: p.key }, p.name) : null}
             onPlace={onPlace ? () => onPlace({ type: 'processus', id: p.key }, p.name, p.domain ?? null) : null}
             onAttach={canUpdate ? () => onAttach(p) : null}
+            onRename={canUpdate ? () => setRenaming(p) : null}
             onExport={() => setExporting(p)}
           />
         )}
@@ -196,6 +202,7 @@ function ProcessCard({
   onTheme,
   onPlace,
   onAttach,
+  onRename,
   onExport,
 }: {
   process: CartoProcessSummary
@@ -206,6 +213,8 @@ function ProcessCard({
   /** « Ranger dans un domaine… » (ticket 6de133fd) ; absent sans le droit. */
   onPlace: (() => void) | null
   onAttach: (() => void) | null
+  /** « Renommer… » (Gael, 20/12/2026) ; absent sans le droit de modifier. */
+  onRename: (() => void) | null
   /** « Exporter… » (ticket 9a7e6794) : toujours au menu, l'export n'écrit rien. */
   onExport: () => void
 }) {
@@ -287,6 +296,19 @@ function ProcessCard({
                 >
                   {t('exportMenu')}
                 </button>
+                {onRename ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setMenu('closed')
+                      onRename()
+                    }}
+                  >
+                    {t('cartoRenameMenu')}
+                  </button>
+                ) : null}
                 {onTheme ? (
                   <button
                     type="button"

@@ -21,6 +21,11 @@ Le XML garde le nom de chaque élément rattaché (lisible dans un autre outil) 
 est l'objet Ossie : la liste des objets référencés, noms à jour, est passée au composant
 à l'ouverture, qui les applique (`references`, contrat d'urban-bpmn).
 
+**Tags gouvernés** (ticket 7658c23f) : `<urban:tags><urban:tag>…</urban:tag></urban:tags>`
+dans les `extensionElements` du premier `bpmn:process`, à côté de sa référence (forme et
+raisons dans `xml_text`). Posés par la route des tags (`diagram_tags`) ou l'agent ; toute
+autre écriture garde ceux du fichier (`save_process`).
+
 Contrôles à la lecture (avec l'identifiant en cause) : XML illisible ou qui n'est pas du
 BPMN 2.0 ; dessin absent ; `id` du document différent de la clé ; référence vers une clé
 inexistante ; objet détaillé dont le type ne se détaille pas en BPMN (`x-details: bpmn`) ;
@@ -48,12 +53,15 @@ from ossie_studio.cartographie.model import BPMN, CARTO_DIR, is_valid_key, objec
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.cartographie.xml_text import (
     URBAN_NS,
+    attribute_value,
     escape_attr,
     reference_xml,
+    urban_tags_of,
     with_first_text_child,
     with_id,
     with_name,
     with_reference,
+    with_urban_tags,
 )
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.tree_guard import plain_path
@@ -150,6 +158,9 @@ class Process:
     # La `bpmn:documentation` du premier `bpmn:process` (ticket 000d3a27) : la forme du
     # standard, lue et écrite aussi par les autres outils BPMN.
     description: str = ""
+    # Les tags gouvernés (ticket 7658c23f), rangés dans les `extensionElements` du premier
+    # `bpmn:process` (`xml_text.with_urban_tags`). None : le fichier n'en donne pas.
+    tags: tuple[str, ...] | None = None
     participants: int = 0
     lanes: int = 0
     elements: int = 0
@@ -215,6 +226,15 @@ def _documentation(root: Element) -> str:
     return "".join(doc.itertext()).strip() if doc is not None else ""
 
 
+def _tags(root: Element) -> tuple[str, ...] | None:
+    """Les tags du premier `process` (voir `xml_text.urban_tags_of`)."""
+    first = next((c for c in root if _local(c.tag) == (BPMN_NS, "process")), None)
+    if first is None:
+        return None
+    extension = next((c for c in first if _local(c.tag) == (BPMN_NS, "extensionElements")), None)
+    return urban_tags_of(extension)
+
+
 def _number(value: str | None) -> float:
     try:
         number = float(value) if value is not None else 0.0
@@ -265,6 +285,7 @@ def parse_process(text: str) -> Process:
             process.references.append(Reference(element_id, kind, name, found[0], found[1]))
     process.name = first_process_name or collaboration_name
     process.description = _documentation(root)
+    process.tags = _tags(root)
     for diagram_element in root.iter():
         ns, local = _local(diagram_element.tag)
         if ns != BPMNDI_NS or local not in ("BPMNShape", "BPMNEdge"):
@@ -363,6 +384,11 @@ def process_summary(text: str) -> dict[str, Any]:
         "detail_of": process.detail_of,
         "has_diagram": process.has_diagram,
         "elements": process.elements,
+        # La description (ticket feb1dd99) et les tags (ticket 7658c23f) : le texte que la
+        # recherche globale cherche, gardés par l'index (INDEXER_VERSION 38) pour ne pas
+        # relire le fichier à chaque recherche. La liste ne les montre pas.
+        "description": process.description,
+        "tags": list(process.tags or ()),
     }
 
 
@@ -454,6 +480,19 @@ def with_process_name(text: str, name: str) -> str:
     return with_name(text, "process", name, "process_not_bpmn")
 
 
+def renamed_process(text: str, name: str) -> str:
+    """Le même texte, le processus renommé (menu « Renommer… » de la vignette, Gael,
+    20/12/2026). Le seul participant, s'il portait le même nom que le processus, suit :
+    c'est le libellé de la piscine, qui sinon garderait l'ancien nom. Un participant au
+    nom différent, ou plusieurs participants, ne sont pas touchés : ils nomment autre
+    chose que le processus."""
+    read = parse_process(text)
+    out = with_process_name(text, name)
+    if read.participants == 1 and attribute_value(out, "participant", "name") == read.name:
+        out = with_name(out, "participant", name, "process_not_bpmn")
+    return out
+
+
 def with_description(text: str, description: str) -> str:
     """Le même texte, la description du processus (`bpmn:documentation` du premier
     `bpmn:process`) portée à `description` ; vide : retirée. Un texte qui la porte déjà
@@ -472,6 +511,26 @@ def with_detail(text: str, key: str | None, type_slug: str = "") -> str:
     return with_reference(
         text, "process", key, type_slug, missing="process_not_bpmn", leading=("documentation",)
     )
+
+
+def with_tags(text: str, tags: tuple[str, ...]) -> str:
+    """Le même texte, les tags du premier `bpmn:process` portés à `tags` (aucun : retirés,
+    sans laisser de conteneur vide). Un texte qui les porte déjà revient tel quel : un
+    fichier sans tag n'est jamais réécrit pour rien (ticket 7658c23f)."""
+    if parse_process(text).tags == (tags or None):
+        return text
+    return with_urban_tags(
+        text, "process", tags, missing="process_not_bpmn", leading=("documentation",)
+    )
+
+
+def stored_tags(root: Path, key: str) -> tuple[str, ...]:
+    """Les tags du processus tel qu'écrit ; aucun si le fichier manque ou est illisible
+    (le réécrire est justement ce que l'écriture fait)."""
+    try:
+        return parse_process((root / process_path(key)).read_text(encoding="utf-8")).tags or ()
+    except (CartographieError, UnicodeDecodeError, OSError):
+        return ()
 
 
 def new_process_xml(
@@ -538,14 +597,26 @@ def check_bpmn_schema(text: str) -> None:
 
 
 def save_process(
-    root: Path, key: str, text: str, *, create: bool, cat: Catalog | None = None
+    root: Path,
+    key: str,
+    text: str,
+    *,
+    create: bool,
+    cat: Catalog | None = None,
+    tags: tuple[str, ...] | None = None,
 ) -> list[Problem]:
     """Écrit un processus (création, import ou enregistrement du composant) : le texte
     tel quel, l'`id` du document aligné sur la clé. Refus nommés (rien n'est écrit) :
     clé invalide, processus déjà présent ou absent, XML illisible ou pas du BPMN, non
     conforme au schéma BPMN 2.0, dessin absent, référence vers une clé inexistante ou
     d'un mauvais type. Rend les autres
-    signalements (aucun aujourd'hui)."""
+    signalements (aucun aujourd'hui).
+
+    Tags (ticket 7658c23f) : `tags` donnés (l'agent, contrôlés avant) sont écrits ; sinon
+    un texte qui n'en porte pas garde ceux du fichier. Avant sa 0.5.1, urban-bpmn retirait
+    `urban:tags` à l'ouverture ; depuis, il rend les tags tels qu'ils étaient à l'ouverture,
+    et un tag retiré entre-temps par la fenêtre Propriétés reviendrait : les routes de
+    l'éditeur passent donc toujours les tags du fichier."""
     cat = cat or catalog()
     if not is_valid_key(key):
         raise CartographieError("process_key_invalid", key=key)
@@ -555,7 +626,11 @@ def save_process(
         raise CartographieError("process_exists", status=409, key=key)
     if not create and not exists:
         raise CartographieError("process_not_found", status=404, key=key)
-    parse_process(text)  # illisible ou pas du BPMN : refusé avec le message de l'analyseur
+    parsed = parse_process(text)  # illisible ou pas du BPMN : refusé avec son message
+    if tags is not None:
+        text = with_tags(text, tags)
+    elif parsed.tags is None and exists and (kept := stored_tags(root, key)):
+        text = with_tags(text, kept)
     text = with_definitions_id(_split_reference_keys(text), key)
     process = parse_process(text)
     check_bpmn_schema(text)

@@ -2,122 +2,98 @@
 
 `with_external_mcp` enveloppe `copilot.session_options` : les options d'une session sans
 MCP supplémentaire sont exactement celles d'avant, et le MCP d'Ossie-studio (`ossie`)
-n'est jamais remplacé ni modifié. Pour chaque MCP supplémentaire de la session
-(`SessionSpec.extra_mcp`, déjà filtré par `mcp_session.py`) :
+n'est jamais remplacé ni modifié.
 
-- un serveur **HTTP distant** de plus dans `mcp.servers`, sous son nom de session, avec
-  l'accès de la personne en en-tête et, comme liste d'outils, **les seuls outils
-  cochés** par l'administrateur (jamais « * ») ;
-- le contrôle des permissions revérifie chaque appel : outil non coché, refusé, même si
-  le moteur ou le serveur le présente ; sinon la décision revient à `spec.confirm`
-  (lecture seule marquée par l'administrateur : oui ; le reste : confirmation dans le
-  volet). Tout ce qui ne vient pas d'un MCP supplémentaire connu de la session repart
-  vers le contrôle d'origine, qui ne laisse passer que les outils d'Ossie-studio.
+Ticket 8ef749fc (Gael, 20/12/2026) : le moteur ne se connecte plus lui-même aux MCP
+supplémentaires. Déclarés comme serveurs HTTP distants, il en lisait la liste d'outils, et
+donc une description que le serveur pouvait changer après la validation de
+l'administrateur. Chaque outil permis est désormais un **outil de l'hôte** (`custom`),
+comme pour Claude (`claude_mcp.McpRelay`) :
 
-- quand un de ces MCP refuse l'accès en cours de session, le moteur demande un jeton à
-  son hôte (`mcp.on_auth_request`) : un jeton renouvelé pour une connexion OAuth, une
-  annulation sinon (`external_auth_handler`).
+- nommé `<serveur>-<outil>`, comme avant, avec la description et le schéma d'entrée
+  validés par l'administrateur (`ExternalMcp.definitions`), jamais relus chez le serveur ;
+- à chaque appel, la décision revient d'abord à `spec.confirm` (lecture seule marquée par
+  l'administrateur, et aucune donnée d'Ossie-studio lue : oui ; le reste : confirmation
+  dans le volet) ; un refus ne touche jamais le serveur ;
+- puis le relais appelle le serveur distant lui-même, par le client sortant gardé de
+  `mcp_net.py`, avec l'accès de la personne, renouvelé une fois s'il est refusé en cours
+  de session (connexion OAuth). L'accès ne passe jamais par le moteur.
 
-L'indication « lecture seule » que le serveur donne d'un outil (`request.read_only`)
-n'est pas lue : elle n'est pas fiable.
+Le contrôle des permissions du moteur n'a donc rien de plus à laisser passer : il ne
+connaît toujours que les outils d'Ossie-studio. L'indication « lecture seule » que le
+serveur donne d'un outil n'est pas lue : elle n'est pas fiable.
 """
 
 from __future__ import annotations
 
 import functools
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable
 from typing import Any
 
-import structlog
-from copilot.rpc import PermissionDecisionApproveOnce, PermissionDecisionReject
+from copilot import Tool, ToolSet
+from copilot.tools import ToolInvocation, ToolResult
 
-from ossie_studio.companions.mcp_net import url_key
+from ossie_studio.companions.claude_mcp import McpRelay
 from ossie_studio.companions.mcp_session import external_instructions
 from ossie_studio.companions.runtime import (
     Confirmer,
     ExternalMcp,
     ExternalToolRequest,
     SessionSpec,
+    ToolDefinition,
 )
 
-log = structlog.get_logger(__name__)
-
 OptionsBuilder = Callable[[SessionSpec], dict[str, Any]]
-PermissionHandler = Callable[[Any, Any], Awaitable[Any]]
-AuthHandler = Callable[[Any, Any], Awaitable[dict[str, Any]]]
+
+REFUSED = "The user refused this call."
 
 
-def server_config(server: ExternalMcp) -> dict[str, Any]:
-    """Déclaration du serveur pour le moteur : HTTP distant, outils cochés seulement."""
-    config: dict[str, Any] = {
-        "type": "http",
-        "url": server.url,
-        "tools": sorted(server.tools),
-    }
-    if server.token is not None:
-        config["headers"] = {"Authorization": f"Bearer {server.token.reveal()}"}
-    return config
+def _text(result: Any) -> str:
+    return "\n".join(
+        item.text if getattr(item, "type", "") == "text" else item.model_dump_json()
+        for item in result.content
+    )
 
 
-def external_permission_handler(
-    base: PermissionHandler, confirm: Confirmer, servers: Mapping[str, ExternalMcp]
-) -> PermissionHandler:
-    async def on_request(request: Any, invocation: Any) -> Any:
-        name = getattr(request, "server_name", None)
-        server = servers.get(name) if isinstance(name, str) else None
-        if getattr(request, "kind", None) != "mcp" or server is None:
-            return await base(request, invocation)
-        tool = str(request.tool_name).removeprefix(f"{server.name}-")
-        if tool not in server.tools:
-            return PermissionDecisionReject(
-                feedback="This tool is not allowed by the Ossie-studio administrator."
-            )
-        ask = ExternalToolRequest(
-            tool,
-            dict(request.args or {}),
-            str(request.tool_call_id or f"{server.name}-{tool}"),
-            server=server.name,
+def external_tool(
+    server: ExternalMcp, definition: ToolDefinition, relay: McpRelay, confirm: Confirmer
+) -> Tool:
+    """Un outil permis d'un MCP supplémentaire, tel que le moteur le voit et l'appelle."""
+    public = f"{server.name}-{definition.name}"
+
+    async def handler(invocation: ToolInvocation) -> ToolResult:
+        arguments = invocation.arguments if isinstance(invocation.arguments, dict) else {}
+        call_id = str(invocation.tool_call_id or public)
+        request = ExternalToolRequest(definition.name, dict(arguments), call_id, server=server.name)
+        # La décision précède tout appel : un refus ne touche jamais le serveur.
+        if not await confirm(request):
+            return ToolResult(text_result_for_llm=REFUSED, result_type="rejected")
+        result = await relay.call(definition.name, dict(arguments))
+        return ToolResult(
+            text_result_for_llm=_text(result),
+            result_type="failure" if result.is_error else "success",
         )
-        if await confirm(ask):
-            return PermissionDecisionApproveOnce()
-        return PermissionDecisionReject(feedback="The user refused this call.")
 
-    return on_request
+    return Tool(
+        name=public,
+        description=definition.description,
+        handler=handler,
+        parameters=dict(definition.input_schema) or {"type": "object", "properties": {}},
+        # Le contrôle est fait dans `handler`, par le décideur de la session.
+        skip_permission=True,
+    )
 
 
-def external_auth_handler(servers: Mapping[str, ExternalMcp]) -> AuthHandler:
-    """Réponse au moteur quand un MCP lui refuse l'accès en cours de session et qu'il
-    demande un jeton à son hôte (`mcp.on_auth_request` du SDK).
-
-    Pour un MCP supplémentaire branché par OAuth, on redonne un jeton **renouvelé** (le
-    jeton de renouvellement gardé côté serveur) ; jamais de parcours interactif d'ici.
-    Dans tous les autres cas — serveur inconnu de la session, accès par jeton saisi,
-    adresse qui n'est pas celle du MCP branché, renouvellement impossible — la demande
-    est annulée : le moteur fait sans ce MCP, la session continue."""
-
-    async def on_auth_request(request: Any, _context: Any) -> dict[str, Any]:
-        cancelled: dict[str, Any] = {"kind": "cancelled"}
-        if not isinstance(request, Mapping):
-            return cancelled
-        name, url = request.get("serverName"), request.get("serverUrl")
-        server = servers.get(name) if isinstance(name, str) else None
-        if server is None or server.renew is None or not isinstance(url, str):
-            return cancelled
-        if url_key(url) != url_key(server.url):
-            # Le jeton d'une personne ne part que vers le MCP pour lequel il a été
-            # obtenu.
-            log.warning("companion_mcp_auth_request_refused", server=server.name)
-            return cancelled
-        try:
-            token = await server.renew()
-        except Exception as exc:
-            log.warning("companion_mcp_auth_renew_failed", server=name, error=type(exc).__name__)
-            return cancelled
-        if token is None:
-            return cancelled
-        return {"kind": "token", "accessToken": token.reveal(), "tokenType": "Bearer"}
-
-    return on_auth_request
+def external_tools(servers: list[ExternalMcp], confirm: Confirmer) -> list[Tool]:
+    tools: list[Tool] = []
+    for server in servers:
+        relay = McpRelay(server)
+        tools.extend(
+            external_tool(server, definition, relay, confirm)
+            for definition in server.definitions
+            if definition.name in server.tools
+        )
+    return tools
 
 
 def with_external_mcp(build: OptionsBuilder) -> OptionsBuilder:
@@ -130,23 +106,20 @@ def with_external_mcp(build: OptionsBuilder) -> OptionsBuilder:
         added: dict[str, ExternalMcp] = {}
         for server in spec.extra_mcp:
             # Un nom déjà pris — celui du MCP d'Ossie-studio en premier lieu — n'est
-            # jamais remplacé ; un MCP sans outil coché n'est pas branché.
-            if server.name in declared or server.name in added or not server.tools:
+            # jamais repris ; un MCP sans outil permis n'est pas branché.
+            if server.name in declared or server.name in added or not server.definitions:
                 continue
             added[server.name] = server
         if not added:
             return options
-        for name, server in added.items():
-            declared[name] = server_config(server)
-        # Un MCP qui refuse l'accès en cours de session : jeton renouvelé pour une
-        # connexion OAuth, demande annulée sinon (jamais laissée sans réponse).
-        options["mcp"].setdefault("on_auth_request", external_auth_handler(added))
-        permissions = options["permissions"]
-        options["permissions"] = {
-            **permissions,
-            "on_request": external_permission_handler(
-                permissions["on_request"], spec.confirm, added
-            ),
+        tools = external_tools(list(added.values()), spec.confirm)
+        available = ToolSet()
+        for tool in tools:
+            available.add_custom(tool.name)
+        options["tools"] = {
+            **options["tools"],
+            "definitions": [*(options["tools"].get("definitions") or []), *tools],
+            "available_tools": [*options["tools"]["available_tools"], *available],
         }
         message = options["system_message"]
         options["system_message"] = {

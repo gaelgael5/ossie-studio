@@ -149,6 +149,23 @@ async def test_creer_rattacher_detacher(space: ApiSpace) -> None:
     assert (exists.status_code, exists.json()["error"]) == (409, "carto_sequence_exists")
 
 
+async def test_renommer_une_sequence_garde_la_cle_et_le_mermaid(space: ApiSpace) -> None:
+    await space.client.post(_url(space), json={"key": "SEQ-NEUVE", "name": "Neuve"})
+    before = (await space.client.get(_url(space, "/SEQ-NEUVE/contenu"))).json()
+    answer = await space.client.post(
+        _url(space, "/SEQ-NEUVE/renommer"), json={"name": "  Commande en ligne  "}
+    )
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["key"], answer.json()["name"]) == ("SEQ-NEUVE", "Commande en ligne")
+    after = (await space.client.get(_url(space, "/SEQ-NEUVE/contenu"))).json()
+    assert after["mermaid"] == before["mermaid"]
+    assert after["extend"] == {**before["extend"], "nom": "Commande en ligne"}
+    empty = await space.client.post(_url(space, "/SEQ-NEUVE/renommer"), json={"name": " "})
+    assert (empty.status_code, empty.json()["error"]) == (400, "carto_sequence_name_missing")
+    absent = await space.client.post(_url(space, "/SEQ-ABSENTE/renommer"), json={"name": "B"})
+    assert absent.status_code == 404, absent.text
+
+
 async def test_une_sequence_detaille_un_objet_verrouille(space: ApiSpace) -> None:
     """Gael (13/12/2026) : « un diagramme de séquence peut très bien être rattaché à un objet
     qui est verrouillé ; le verrouillage de l'objet ne sert qu'à empêcher de modifier l'objet,
@@ -247,6 +264,8 @@ async def test_droits(app: FastAPI, space: ApiSpace) -> None:
         importing = await ana.post(_url(space, "/importer"), json={"key": "SEQ-B", "content": ""})
         assert importing.status_code == 403
         assert (await ana.post(_url(space, "/SEQ-A/rattacher"), json={})).status_code == 403
+        renaming = await ana.post(_url(space, "/SEQ-A/renommer"), json={"name": "B"})
+        assert renaming.status_code == 403
         saving = await ana.put(_url(space, "/SEQ-A"), json={"mermaid": MERMAID})
         assert saving.status_code == 403
         assert (await ana.delete(_url(space, "/SEQ-A"))).status_code == 403

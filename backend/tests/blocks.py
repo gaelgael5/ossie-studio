@@ -141,6 +141,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_oidc_*.py",
         "test_oauth.py",
         "test_login*.py",
+        "test_session_revocation.py",
         "test_users.py",
         "test_account_deletion.py",
         "test_teams.py",
@@ -194,6 +195,8 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_backup*.py",
         # Restauration d'une sauvegarde (ticket 2f779193).
         "test_restore.py",
+        # Scripts de déploiement (droits de `.env`, ticket a9c53845).
+        "test_dev_deploy*.py",
     ),
 }
 

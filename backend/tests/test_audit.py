@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from pathlib import Path
 
 import asyncpg
 import pytest
@@ -27,6 +28,7 @@ from ossie_studio.audit.service import (
 from ossie_studio.models import User
 from ossie_studio.spaces.workdir import PathCommit
 from tests.conftest import bootstrap_admin, create_plain_user, db_fetchval, login
+from tests.space_fixture import make_api_space
 
 SECRET_VALUE = "valeur-ultra-confidentielle-42"
 
@@ -261,3 +263,48 @@ async def test_filtre_auteur_litteral_sans_jokers(app: FastAPI) -> None:
         assert await actors("C:\\temp") == ["C:\\temp\\x <y>"]
         assert await actors("x\\") == []  # barre finale : aucune erreur SQL
         assert len(await actors("")) == 4
+
+
+# --- Ticket M7 (b29a5965) : l'historique Git d'un espace exige de le lire -----------------------
+
+
+async def _auditor(app: FastAPI, email: str, capabilities: str) -> None:
+    await create_plain_user(app, email, "mot-de-passe-auditeur")
+    async with app.state.pool.acquire() as conn:
+        profile = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ($1, $2) RETURNING id",
+            f"auditeur-{uuid.uuid4().hex[:6]}",
+            capabilities.split(","),
+        )
+        await conn.execute("UPDATE users SET profile_id = $2 WHERE email = $1", email, profile)
+
+
+async def test_historique_git_refuse_sans_lecture_de_l_espace(
+    app: FastAPI, client: AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    space = await make_api_space(client, app, tmp_path)
+    read: list[str] = []
+    real_log = app.state.workdir_manager.path_log
+
+    async def spying_log(*args: object, **kwargs: object) -> object:
+        read.append(str(args[5]))
+        return await real_log(*args, **kwargs)
+
+    monkeypatch.setattr(app.state.workdir_manager, "path_log", spying_log)
+    params = {"space_id": space.space_id, "branch_id": space.branch_id}
+    await _auditor(app, "auditrice@example.org", "audit:read")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ana:
+        await login(ana, "auditrice@example.org", "mot-de-passe-auditeur")
+        hidden = await ana.get("/api/audit", params=params)
+        assert hidden.status_code == 404
+        assert hidden.json()["error"] == "branch_not_found"
+        assert read == []
+        # Sans espace regardé, le journal en base reste rendu.
+        assert (await ana.get("/api/audit")).status_code == 200
+
+    await _auditor(app, "lectrice@example.org", "audit:read,spaces:read")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as bea:
+        await login(bea, "lectrice@example.org", "mot-de-passe-auditeur")
+        seen = await bea.get("/api/audit", params=params)
+        assert seen.status_code == 200, seen.text
+        assert read

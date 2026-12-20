@@ -11,6 +11,12 @@ Le moteur demande, avant chaque appel d'outil, si l'appel peut partir :
 - **écriture permise** : une demande part dans le flux du tour en cours ; l'appel
   attend la réponse de la personne. Si le tour se termine sans réponse (navigateur
   rechargé ou fermé), la demande est **annulée**, jamais acceptée par défaut.
+
+Ticket 8ef749fc : la session retient qu'elle a vu des données d'Ossie-studio
+(`ossie_data_seen`) dès qu'un outil d'Ossie part, ou qu'une conversation passée lui est
+rejouée. Dès lors, un document lu peut avoir glissé des consignes au moteur : tout appel à
+un MCP supplémentaire est confirmé, même un outil « lecture seule », car ses arguments
+peuvent emporter ces données chez un tiers (`mcp_session.external_confirmer`).
 """
 
 from __future__ import annotations
@@ -36,8 +42,14 @@ class Confirmations:
         self._companion_id = companion_id
         self._allowed = allowed
         self._pending: dict[str, asyncio.Future[bool]] = {}
+        # Vrai pour le reste de la session dès que des données d'Ossie-studio ont pu
+        # entrer dans le contexte du moteur ; jamais remis à faux.
+        self.ossie_data_seen = False
         # File du tour en cours : les demandes s'y glissent entre les fragments du moteur.
         self.outbox: asyncio.Queue[CompanionEvent | None] = asyncio.Queue()
+
+    def saw_ossie_data(self) -> None:
+        self.ossie_data_seen = True
 
     def new_turn(self) -> asyncio.Queue[CompanionEvent | None]:
         self.outbox = asyncio.Queue()
@@ -52,6 +64,9 @@ class Confirmations:
         primitive = BY_ID.get(request.tool)
         if primitive is None:
             return False
+        # Marqué avant même la décision : un appel refusé ensuite (par la personne ou par
+        # `authz`) ne rend rien, mais il ne coûte rien d'être prudent.
+        self.saw_ossie_data()
         if primitive.access == "read" or request.tool not in await self._allowed():
             return True
         return await self.ask(

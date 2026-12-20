@@ -142,9 +142,12 @@ class IndexedObject:
     texts: tuple[tuple[str, str], ...] = ()
 
     def searchable_text(self, indexed: Iterable[str]) -> str:
-        """Le texte intégral cherché : la documentation, et les propriétés `indexed` du type."""
+        """Le texte intégral cherché : la documentation, les propriétés `indexed` du type et
+        les tags. Les tags (ticket feb1dd99) : un objet tagué « finance » se trouve en tapant
+        « finance » ; l'index les garde déjà pour les badges, rien n'est à réindexer."""
         wanted = {DOCUMENTATION, *indexed}
-        return " ".join(text for name, text in self.texts if name in wanted)
+        texts = [text for name, text in self.texts if name in wanted]
+        return " ".join([*texts, *self.tags])
 
     @property
     def ref(self) -> str:

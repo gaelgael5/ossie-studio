@@ -45,6 +45,7 @@ from ossie_studio.cartographie.sequence import (
     NAME_KEY,
     ORIGIN_KEY,
     SEQUENCES_DIR,
+    TAGS_KEY,
     SequenceRead,
     annex_path,
     delete_sequence,
@@ -62,6 +63,7 @@ from ossie_studio.cartographie.sequence import (
     sequence_path,
     with_description,
     with_detail,
+    with_name,
     with_references,
 )
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
@@ -113,6 +115,11 @@ class CheckBody(BaseModel):
 class AttachBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     detail_of: str | None = None
+
+
+class RenameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = ""
 
 
 class SaveBody(BaseModel):
@@ -597,6 +604,10 @@ async def save_sequence_route(
             for kept in (NAME_KEY, DESCRIPTION_KEY, DETAIL_KEY, ORIGIN_KEY):
                 if kept not in extend and kept in current:
                     extend = {**extend, kept: current[kept]}
+            # Ticket ee5256c9 : les tags ne viennent jamais de l'éditeur. Une annexe ouverte
+            # avant un tag posé dans « Propriétés » le retirerait ; sans la clé, `save_sequence`
+            # garde ceux du fichier.
+            extend = {k: v for k, v in extend.items() if k != TAGS_KEY}
         if body.description is not None:
             extend = with_description(
                 extend if extend is not None else read_annex(root, key), body.description
@@ -636,6 +647,37 @@ async def attach_sequence(
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
         f"rattache la séquence {key}", key, write,
+    )  # fmt: skip
+
+
+@router.post("/{key}/renommer")
+async def rename_sequence(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieAccess,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    body: RenameBody,
+) -> dict[str, object]:
+    """Renomme la séquence (menu « Renommer… » de la vignette, Gael, 20/12/2026) : seule
+    la ligne `nom` de l'annexe change ; le Mermaid n'est pas touché, la clé reste."""
+    await require_kind(conn, user, space_id, diagram_kind(SEQUENCE), UPDATE)
+    name = body.name.strip()
+    if not name:
+        raise api_error(CartographieError("sequence_name_missing"))
+
+    def write(root: Path) -> None:
+        read_sequence(root, key)  # la séquence doit exister
+        mermaid = (root / sequence_path(key)).read_text(encoding="utf-8")
+        annex = with_name(read_annex(root, key), name)
+        save_sequence(root, key, mermaid, annex, create=False)
+
+    return await _write(
+        conn, crypto, workdir, manager, space_id, branch_id, user,
+        f"renomme la séquence {key}", key, write,
     )  # fmt: skip
 
 
