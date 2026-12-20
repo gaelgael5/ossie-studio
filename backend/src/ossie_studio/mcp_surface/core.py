@@ -31,6 +31,9 @@ class PrimitiveContext:
     # Connexion OAuth : la personne pour qui l'agent agit. Clé d'API : None.
     user: User | None
     state: State
+    # La personne dont les droits actuels bornent les lectures : `user`, ou pour une clé
+    # d'API la personne qui l'a émise (ticket M1). None : aucun droit.
+    rights_user: User | None = None
 
 
 class NoArgs(BaseModel):

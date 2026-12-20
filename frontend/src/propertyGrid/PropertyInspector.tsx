@@ -1,7 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { createAjv } from '@jsonforms/core'
 import { PropertySheet } from './PropertySheet'
 import { type Control, type Schema, controlOf, controlTypeOf } from './controls'
 import { type Section, sheetUiSchema } from './uischema'
@@ -26,6 +25,7 @@ import {
   extraKeyword,
   propertySchemaOf,
 } from '../cartographie/propertySettings'
+import { createSchemaValidator } from './schemaValidator'
 
 // L'Inspecteur de propriété commun (ticket 2795a926, epic « Property grid - Socle des
 // affichages de propriété ») : le même panneau partout où l'on édite un schéma — l'écran
@@ -323,18 +323,17 @@ export function rawSettings(next: Settings, base: Settings): Settings {
   return out
 }
 
-const ajv = createAjv({ allErrors: true })
+// Sans code évalué : la politique de contenu de l'écran l'interdit (schemaValidator.ts).
+const ajv = createSchemaValidator()
 ajv.addFormat('textarea', true)
 ajv.addFormat('svg-path', true)
 
-/** Une validation ponctuelle : le schéma compilé ne reste pas dans le cache d'AJV. */
+/** Une validation ponctuelle (rien n'est gardé en cache). */
 function fits(schema: Schema, value: unknown): boolean {
   try {
     return ajv.validate(schema, value) === true
   } catch {
     return false
-  } finally {
-    ajv.removeSchema(schema)
   }
 }
 

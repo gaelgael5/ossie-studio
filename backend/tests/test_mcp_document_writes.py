@@ -90,7 +90,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
         )
         await conn.execute("UPDATE users SET profile_id = $2 WHERE id = $1", lea_id, carto_only)
     callers = {
-        KEY: McpCaller(kind="key", ref="k", agent_profile_id=profile),
+        KEY: McpCaller(kind="key", ref="k", agent_profile_id=profile, issuer_id=admin_id),
         AGENT: McpCaller(
             kind="oauth", ref="c", agent_profile_id=profile, user_id=admin_id, client_id="claude"
         ),

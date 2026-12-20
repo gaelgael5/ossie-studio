@@ -40,7 +40,12 @@ from ossie_studio.companions import journal
 from ossie_studio.contrats.raw import db_raw_scope
 from ossie_studio.db import PoolBusyError
 from ossie_studio.errors import DATABASE_BUSY, ApiError
-from ossie_studio.mcp_surface.authz import allowed_primitives, authorize, caller_user
+from ossie_studio.mcp_surface.authz import (
+    allowed_primitives,
+    authorize,
+    caller_user,
+    rights_user,
+)
 from ossie_studio.mcp_surface.branch import (
     BranchArgs,
     Target,
@@ -248,7 +253,11 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
                 fields = sorted({".".join(str(p) for p in err["loc"]) for err in exc.errors()})
                 return _primitive_refusal(name, "invalid_arguments", {"fields": fields})
             ctx = PrimitiveContext(
-                conn=conn, caller=caller, user=await caller_user(conn, caller), state=app.state
+                conn=conn,
+                caller=caller,
+                user=await caller_user(conn, caller),
+                state=app.state,
+                rights_user=await rights_user(conn, caller),
             )
             space_id: uuid.UUID | None = None
             pending: frozenset[str] = frozenset()
@@ -261,7 +270,7 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
                 if isinstance(args, BranchArgs):
                     # L'espace, puis les droits sur lui, puis sa branche : les branches
                     # d'un espace interdit ne sont jamais citées dans un refus.
-                    space = await find_space(conn, ctx.user, args.space)
+                    space = await find_space(conn, ctx.rights_user, args.space)
                     if not await authorize(conn, caller, name, space.id):
                         return _refusal("primitive_forbidden", primitive=name, space=space.slug)
                     branch = await find_branch(conn, space, args.branch)

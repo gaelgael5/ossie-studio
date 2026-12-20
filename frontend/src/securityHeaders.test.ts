@@ -57,11 +57,17 @@ describe('en-têtes de sécurité de l’écran (nginx.conf)', () => {
     expect(h.get('strict-transport-security')).toMatch(/^max-age=\d{7,}$/)
   })
 
-  it('la politique en rapport seulement ne laisse charger que des ressources d’Ossie', () => {
-    const policy = directives(headers().get('content-security-policy-report-only') ?? '')
+  it('la politique de contenu est appliquée, pas seulement rapportée (Gael, 20/12/2026)', () => {
+    const h = headers()
+    expect(h.has('content-security-policy-report-only')).toBe(false)
+    expect(h.has('content-security-policy')).toBe(true)
+  })
+
+  it('la politique appliquée ne laisse charger que des ressources d’Ossie', () => {
+    const policy = directives(headers().get('content-security-policy') ?? '')
     expect(policy.get('default-src')).toEqual(["'self'"])
     // Images et médias distants : le navigateur du lecteur n'appelle pas un hôte tiers
-    // (ticket 06cf8e16), une fois la politique appliquée.
+    // (ticket 06cf8e16).
     expect(policy.get('img-src')).toEqual(["'self'", 'data:', 'blob:'])
     expect(policy.get('media-src')).toEqual(["'self'", 'data:', 'blob:'])
     expect(policy.get('connect-src')).toEqual(["'self'"])
@@ -71,6 +77,8 @@ describe('en-têtes de sécurité de l’écran (nginx.conf)', () => {
     for (const values of policy.values()) {
       for (const value of values) expect(value).toMatch(/^('self'|'none'|'unsafe-inline'|'wasm-unsafe-eval'|data:|blob:)$/)
     }
-    expect(policy.get('script-src')).not.toContain("'unsafe-inline'")
+    expect(policy.get('script-src')).toEqual(["'self'", "'wasm-unsafe-eval'"])
+    expect(policy.get('base-uri')).toEqual(["'self'"])
+    expect(policy.get('form-action')).toEqual(["'self'"])
   })
 })

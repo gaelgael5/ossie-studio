@@ -288,15 +288,17 @@ async def resolve_oauth_token(
     """Résolveur de la surface MCP : un jeton d'accès valide → l'agent qui agit
     pour la personne, avec le profil agent de la connexion.
 
-    Inconnu, révoqué, ou connexion révoquée : None (indistinguables). Expiré ou
-    émis pour une autre audience : refus motivé (le client sait quoi faire)."""
+    Inconnu, révoqué, connexion révoquée ou compte désactivé (ticket M2) : None
+    (indistinguables). Expiré ou émis pour une autre audience : refus motivé (le
+    client sait quoi faire)."""
     if not token.startswith(ACCESS_PREFIX):
         return None
     row = await conn.fetchrow(
         "SELECT c.id, c.user_id, c.client_id, c.agent_profile_id, t.resource, t.expires_at "
         "FROM oauth_tokens t JOIN oauth_connections c ON c.id = t.connection_id "
+        "JOIN users u ON u.id = c.user_id "
         "WHERE t.token_hash = $1 AND t.kind = 'access' "
-        "AND t.revoked_at IS NULL AND c.revoked_at IS NULL",
+        "AND t.revoked_at IS NULL AND c.revoked_at IS NULL AND u.disabled_at IS NULL",
         digest(token),
     )
     if row is None:

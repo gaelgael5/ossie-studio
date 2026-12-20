@@ -27,8 +27,7 @@ la seule valeur demandée, jamais tout `valeurs.json`.
   d'une vue de module, travail humain du brouillon.
 - **Droits** : les deux primitives supposent `spaces:read` ; pour une connexion OAuth, la
   capacité de lecture du type de document (celle de l'écran) est vérifiée sur l'espace visé.
-  Une clé d'API n'a pas de personne : son profil agent, qui lui donne
-  `read_document`, suffit (comme `read_schema`).
+  Une clé d'API de même, avec les droits actuels de la personne qui l'a émise (ticket M1).
 """
 
 from __future__ import annotations
@@ -131,13 +130,13 @@ def resolve_document_type(name: str) -> DocumentType:
 async def require_read(
     ctx: PrimitiveContext, space_id: Any, doc_type: DocumentType, primitive: str
 ) -> None:
-    """La personne derrière une connexion OAuth doit pouvoir lire ce type de document à l'écran,
-    sur l'espace visé ; une clé d'API n'a que son profil agent (déjà vérifié)."""
-    if ctx.user is None:
-        return
+    """La personne derrière l'appelant doit pouvoir lire ce type de document à l'écran, sur
+    l'espace visé : celle pour qui l'agent agit, ou celle qui a émis la clé d'API (ticket
+    M1 : une clé ne lit jamais plus que son émetteur). Sans elle : refusé."""
     capability = doc_type.read_capability
     scope = space_id if capability in SPACE_SCOPED else None
-    if capability not in await load_capabilities(ctx.conn, ctx.user, scope):
+    holder = ctx.rights_user
+    if holder is None or capability not in await load_capabilities(ctx.conn, holder, scope):
         raise PrimitiveError(
             "primitive_forbidden",
             primitive=primitive,
@@ -245,12 +244,12 @@ async def read_document(ctx: PrimitiveContext, args: ReadDocumentArgs) -> dict[s
         identity = await _complete_identity(ctx, bv, doc_type, identity)
     # Droit « voir » par type (ticket 18ccd1a9) : la capacité de lecture ne suffit pas, un
     # profil peut fermer la fiche d'un type à l'écran, et l'agent qui agit pour la personne
-    # la lisait quand même ici. Relu à chaque appel, comme à l'écran. Une clé d'API n'agit
-    # pour personne : aucun droit par type ne s'applique à elle.
+    # la lisait quand même ici. Relu à chaque appel, comme à l'écran. Une clé d'API est
+    # bornée de même par les droits de la personne qui l'a émise (ticket M1).
     view_refusal = doc_type.view_refusal
     rights = (
-        await load_kind_rights(ctx.conn, ctx.user, args.space_id)
-        if ctx.user is not None and view_refusal is not None
+        await load_kind_rights(ctx.conn, ctx.rights_user, args.space_id)
+        if ctx.rights_user is not None and view_refusal is not None
         else None
     )
 
@@ -461,12 +460,12 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
     # Lus dans l'index quand la liste en vient, dans les fichiers sinon.
     guard = internal.guarded(doc_type.name) and not internal.agents_may_see_internal(ctx.caller)
     # Droit « voir » par type (décision de Gael du 11/12/2026, ticket 8200bc31) : la liste
-    # que l'écran montre à la personne, relue à chaque appel. Une clé d'API n'agit pour
-    # personne : sa liste est inchangée.
+    # que l'écran montre à la personne, relue à chaque appel. Une clé d'API : celle que
+    # l'écran montre à la personne qui l'a émise (ticket M1).
     list_view = doc_type.list_view
     rights = (
-        await load_kind_rights(ctx.conn, ctx.user, args.space_id)
-        if ctx.user is not None and list_view is not None
+        await load_kind_rights(ctx.conn, ctx.rights_user, args.space_id)
+        if ctx.rights_user is not None and list_view is not None
         else None
     )
     # Ce que la liste ajoute depuis la base (ticket 1744d1c0), lu une fois pour tout

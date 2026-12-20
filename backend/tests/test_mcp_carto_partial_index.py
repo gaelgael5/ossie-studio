@@ -106,7 +106,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
         lecture = await conn.fetchval("SELECT id FROM agent_profiles WHERE slug = 'lecture'")
         admin_id = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
     callers = {
-        KEY: McpCaller(kind="key", ref="k", agent_profile_id=lecture),
+        KEY: McpCaller(kind="key", ref="k", agent_profile_id=lecture, issuer_id=admin_id),
         AGENT: McpCaller(
             kind="oauth", ref="c", agent_profile_id=lecture, user_id=admin_id, client_id="claude"
         ),

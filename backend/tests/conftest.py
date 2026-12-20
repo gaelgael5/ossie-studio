@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
@@ -191,6 +192,21 @@ async def create_plain_user(app: FastAPI, email: str, password: str) -> None:
             hash_password(password),
             ROLE_USER,
         )
+
+
+async def key_issuer_id(conn: asyncpg.Connection) -> uuid.UUID:
+    """La personne qui a émis une clé d'API de test : l'administrateur d'amorçage, créé
+    directement en base s'il n'existe pas. Une clé est bornée par les droits de la
+    personne qui l'a émise (ticket M1) : un administrateur les a tous."""
+    found = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
+    if found is None:
+        found = await conn.fetchval(
+            "INSERT INTO users (email, password_hash, role, is_bootstrap, profile_id) "
+            "VALUES ('emetteur@example.org', '', 'admin', true, "
+            "(SELECT id FROM profiles WHERE is_admin)) RETURNING id"
+        )
+    assert isinstance(found, uuid.UUID)
+    return found
 
 
 async def login(client: AsyncClient, email: str, password: str) -> None:

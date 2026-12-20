@@ -19,6 +19,7 @@ from ossie_studio.cartographie.visibility import CartoVisibility
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface import document_types
 from ossie_studio.mcp_surface.caller import McpCaller
+from tests.conftest import key_issuer_id
 from tests.mcp_helpers import call_tool
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_kind_rights_cartographie import READ, SRV, _as, _profile, _team_member
@@ -156,6 +157,7 @@ async def _agents(app: FastAPI, **people: str) -> None:
             token: await conn.fetchval("SELECT id FROM users WHERE email = $1", email)
             for token, email in people.items()
         }
+        admin_id = await key_issuer_id(conn)
     callers = {
         token: McpCaller(
             kind="oauth", ref=token, agent_profile_id=profile, user_id=user_id, client_id="claude"
@@ -170,7 +172,7 @@ async def _agents(app: FastAPI, **people: str) -> None:
             user_id=user_id,
             client_id="github-copilot",
         )
-    callers[API_KEY] = McpCaller(kind="key", ref="k", agent_profile_id=profile)
+    callers[API_KEY] = McpCaller(kind="key", ref="k", agent_profile_id=profile, issuer_id=admin_id)
 
     async def resolver(_conn: asyncpg.Connection, token: str, _res: str) -> McpCaller | None:
         return callers.get(token)

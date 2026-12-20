@@ -1,16 +1,16 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import type { FocusEvent, KeyboardEvent, ReactNode } from 'react'
+import type { ComponentProps, FocusEvent, KeyboardEvent, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import {
   and,
   composePaths,
-  createAjv,
   isControl,
   rankWith,
   schemaMatches,
   uiTypeIs,
 } from '@jsonforms/core'
+import { createSchemaValidator } from './schemaValidator'
 import type {
   ControlProps,
   GroupLayout,
@@ -218,11 +218,17 @@ function relaxed(schema: Schema): Schema {
   return rest
 }
 
-function sheetAjv() {
-  const ajv = createAjv({ allErrors: true })
+/** Le validateur tel que JSON Forms le reçoit. */
+type FormsAjv = NonNullable<ComponentProps<typeof JsonForms>['ajv']>
+
+/** Le validateur de la fiche : sans code évalué, la politique de contenu de l'écran
+ *  l'interdit (voir schemaValidator.ts). JSON Forms n'en appelle que `compile` et
+ *  `validate`. */
+function sheetAjv(): FormsAjv {
+  const ajv = createSchemaValidator()
   // Formats propres aux schémas d'Ossie Studio : acceptés tels quels.
   for (const name of ['color', 'hex-color', 'textarea', 'markdown', 'multiline', 'svg-path']) ajv.addFormat(name, true)
-  return ajv
+  return ajv as unknown as FormsAjv
 }
 
 /** La valeur en lecture : tiret atténué si vide (en formulaire : « Non renseigné », ou

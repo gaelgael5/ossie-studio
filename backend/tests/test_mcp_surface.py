@@ -17,7 +17,14 @@ from ossie_studio.authz.catalog import ALL_CAPABILITIES
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.catalog import CATALOG, PERSON_ONLY, READ_PRIMITIVES
 from ossie_studio.mcp_surface.primitives import IMPLEMENTATIONS
-from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, create_plain_user, login
+from tests.conftest import (
+    ADMIN_EMAIL,
+    ADMIN_PASSWORD,
+    bootstrap_admin,
+    create_plain_user,
+    key_issuer_id,
+    login,
+)
 from tests.mcp_helpers import call_tool, tool_names
 from tests.space_connection_helpers import insert_space
 
@@ -66,8 +73,11 @@ def _wire(app: FastAPI, token: str, caller: McpCaller) -> None:
     app.state.mcp_resolvers.append(resolver)
 
 
-def _key(profile_id: uuid.UUID) -> McpCaller:
-    return McpCaller(kind="key", ref="key-1", agent_profile_id=profile_id)
+async def _key(app: FastAPI, profile_id: uuid.UUID) -> McpCaller:
+    """Une clé d'API émise par un administrateur : son profil agent seul la borne."""
+    async with app.state.pool.acquire() as conn:
+        issuer = await key_issuer_id(conn)
+    return McpCaller(kind="key", ref="key-1", agent_profile_id=profile_id, issuer_id=issuer)
 
 
 def _oauth(profile_id: uuid.UUID, user_id: uuid.UUID) -> McpCaller:
@@ -182,7 +192,7 @@ async def test_profil_lecture_livre_avec_toutes_les_lectures(app: FastAPI) -> No
         row = await conn.fetchrow("SELECT * FROM agent_profiles WHERE slug = 'lecture'")
     assert row is not None
     assert row["all_read"] and row["is_builtin"]
-    _wire(app, KEY_TOKEN, _key(row["id"]))
+    _wire(app, KEY_TOKEN, await _key(app, row["id"]))
     # Une clé n'a pas de personne : les primitives du brouillon ne lui sont pas proposées.
     assert set(await _tool_names(app, KEY_TOKEN)) == READ_PRIMITIVES - PERSON_ONLY
 
@@ -213,13 +223,13 @@ async def test_jeton_inconnu_401_invalid_token(client: AsyncClient) -> None:
 
 
 async def test_jeton_dans_l_url_jamais_lu(app: FastAPI, client: AsyncClient) -> None:
-    _wire(app, KEY_TOKEN, _key(await _lecture_profile(app)))
+    _wire(app, KEY_TOKEN, await _key(app, await _lecture_profile(app)))
     response = await client.post(f"/mcp?access_token={KEY_TOKEN}", json={})
     assert response.status_code == 401
 
 
 async def test_deux_en_tetes_authorization_refuses(app: FastAPI) -> None:
-    _wire(app, KEY_TOKEN, _key(await _lecture_profile(app)))
+    _wire(app, KEY_TOKEN, await _key(app, await _lecture_profile(app)))
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=app), base_url="http://test"
     ) as http:
@@ -278,7 +288,7 @@ async def test_sans_adresse_reglee_aucune_adresse_tiree_de_l_en_tete_host(
 
 async def test_cle_liste_les_outils_et_appelle_list_spaces(app: FastAPI) -> None:
     space_id = await _space(app, "ventes")
-    _wire(app, KEY_TOKEN, _key(await _lecture_profile(app)))
+    _wire(app, KEY_TOKEN, await _key(app, await _lecture_profile(app)))
 
     assert "list_spaces" in await _tool_names(app, KEY_TOKEN)
     result = await _call(app, KEY_TOKEN, "list_spaces")
@@ -291,14 +301,14 @@ async def test_cle_liste_les_outils_et_appelle_list_spaces(app: FastAPI) -> None
 
 
 async def test_appelant_sans_primitive_voit_une_liste_vide(app: FastAPI) -> None:
-    _wire(app, KEY_TOKEN, _key(await _agent_profile(app, "Vide", [])))
+    _wire(app, KEY_TOKEN, await _key(app, await _agent_profile(app, "Vide", [])))
     assert await _tool_names(app, KEY_TOKEN) == []
     assert _refusal(await _call(app, KEY_TOKEN, "list_spaces")) == "primitive_forbidden"
 
 
 async def test_primitive_retiree_disparait_et_son_appel_est_refuse(app: FastAPI) -> None:
     profile_id = await _agent_profile(app, "Repérage", ["list_spaces"])
-    _wire(app, KEY_TOKEN, _key(profile_id))
+    _wire(app, KEY_TOKEN, await _key(app, profile_id))
     assert await _tool_names(app, KEY_TOKEN) == ["list_spaces"]
 
     async with app.state.pool.acquire() as conn:
@@ -310,12 +320,12 @@ async def test_primitive_retiree_disparait_et_son_appel_est_refuse(app: FastAPI)
 
 async def test_primitive_inconnue_du_catalogue_ignoree(app: FastAPI) -> None:
     profile_id = await _agent_profile(app, "Ancien", ["primitive_disparue", "list_spaces"])
-    _wire(app, KEY_TOKEN, _key(profile_id))
+    _wire(app, KEY_TOKEN, await _key(app, profile_id))
     assert await _tool_names(app, KEY_TOKEN) == ["list_spaces"]
 
 
 async def test_arguments_inattendus_refuses(app: FastAPI) -> None:
-    _wire(app, KEY_TOKEN, _key(await _lecture_profile(app)))
+    _wire(app, KEY_TOKEN, await _key(app, await _lecture_profile(app)))
     result = await _call(app, KEY_TOKEN, "list_spaces", {"intrus": 1})
     assert _refusal(result) == "invalid_arguments"
 
@@ -374,7 +384,7 @@ async def test_oauth_ne_voit_que_les_espaces_de_la_personne(app: FastAPI) -> Non
 async def test_primitives_du_brouillon_pour_une_personne_seulement(app: FastAPI) -> None:
     lecture = await _lecture_profile(app)
     user_id = await _person(app, "ana@example.org", ["spaces:read"])
-    _wire(app, KEY_TOKEN, _key(lecture))
+    _wire(app, KEY_TOKEN, await _key(app, lecture))
     _wire(app, OAUTH_TOKEN, _oauth(lecture, user_id))
     # Lectures propres à une personne : son brouillon (et sa préparation à la
     # publication), la collecte qu'elle a lancée, et la page qu'elle regarde (08/12/2026).
@@ -431,7 +441,7 @@ async def test_nombre_non_fini_refuse_par_la_surface_mcp_en_erreur_json_rpc(
     """Décision de Gael (ticket c2fd0ee1) : la surface MCP lit son JSON par
     `pydantic_core.from_json`, qui accepte `NaN` ; elle suit la règle de l'API, au format
     de son protocole (erreur JSON-RPC « Parse error », 400)."""
-    _wire(app, KEY_TOKEN, _key(await _lecture_profile(app)))
+    _wire(app, KEY_TOKEN, await _key(app, await _lecture_profile(app)))
     body = (
         b'{"jsonrpc": "2.0", "id": 1, "method": "tools/call",'
         b' "params": {"name": "list_spaces", "arguments": {"limit": Infinity}}}'
@@ -462,7 +472,7 @@ async def test_nombre_non_fini_refuse_par_une_route_de_l_api(client: AsyncClient
 
 async def test_jeton_mcp_n_ouvre_aucune_route_de_l_ihm(app: FastAPI, client: AsyncClient) -> None:
     await bootstrap_admin(client)
-    _wire(app, KEY_TOKEN, _key(await _lecture_profile(app)))
+    _wire(app, KEY_TOKEN, await _key(app, await _lecture_profile(app)))
     async with AsyncClient(
         transport=client._transport, base_url="http://test"
     ) as fresh:  # aucun cookie
@@ -481,7 +491,7 @@ def _events(out: str, event: str) -> list[dict[str, Any]]:
 async def test_chaque_appel_journalise_sans_le_jeton(
     app: FastAPI, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _wire(app, KEY_TOKEN, _key(await _lecture_profile(app)))
+    _wire(app, KEY_TOKEN, await _key(app, await _lecture_profile(app)))
     capsys.readouterr()
     await _call(app, KEY_TOKEN, "list_spaces")
     out = capsys.readouterr().out
@@ -498,7 +508,7 @@ async def test_chaque_appel_journalise_sans_le_jeton(
 async def test_refus_et_401_journalises_sans_le_jeton(
     app: FastAPI, client: AsyncClient, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _wire(app, KEY_TOKEN, _key(await _agent_profile(app, "Vide", [])))
+    _wire(app, KEY_TOKEN, await _key(app, await _agent_profile(app, "Vide", [])))
     capsys.readouterr()
     await _call(app, KEY_TOKEN, "list_spaces")
     await client.post("/mcp", headers={"Authorization": "Bearer jeton-secret-refuse"}, json={})

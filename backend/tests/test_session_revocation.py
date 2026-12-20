@@ -26,7 +26,7 @@ from ossie_studio.oauth.service import (
     resolve_oauth_token,
 )
 from ossie_studio.signup import service as signup_service
-from tests.conftest import bootstrap_admin, create_plain_user, db_fetchval, login
+from tests.conftest import ADMIN_EMAIL, bootstrap_admin, create_plain_user, db_fetchval, login
 
 RESOURCE = "https://ossie.example.org/mcp"
 EMAIL = "ana@example.org"
@@ -214,3 +214,24 @@ async def test_desactiver_reserve_aux_administrateurs_et_jamais_soi_meme(
         forbidden = await ana.put(f"/api/users/{admin_id}/disabled", json={"disabled": True})
         assert forbidden.status_code == 403
     assert await db_fetchval(app, "SELECT count(*) FROM users WHERE disabled_at IS NOT NULL") == 0
+
+
+async def test_jetons_refuses_si_le_compte_est_desactive_sans_revocation(
+    app: FastAPI, client: AsyncClient, ana_id: uuid.UUID
+) -> None:
+    """Seconde barrière (décision de Gael, 20/12/2026) : la reconnaissance d'un jeton OAuth
+    ou du compagnon relit l'état du compte, même si sa révocation n'a pas eu lieu."""
+    access = await _grant(app, ana_id)
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE users SET disabled_at = now() WHERE id = $1", ana_id)
+    assert await _still_works(app, access) == (False, False)
+
+
+async def test_liste_des_utilisateurs_montre_le_compte_desactive(
+    client: AsyncClient, ana_id: uuid.UUID
+) -> None:
+    """L'écran d'administration montre l'état, pour proposer « Réactiver »."""
+    await client.put(f"/api/users/{ana_id}/disabled", json={"disabled": True})
+    users = {u["email"]: u for u in (await client.get("/api/users")).json()["users"]}
+    assert users[EMAIL]["disabled_at"] is not None
+    assert users[ADMIN_EMAIL]["disabled_at"] is None

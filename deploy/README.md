@@ -10,6 +10,7 @@ quand l'agent Komodo (Periphery) tourne lui-même dans un conteneur.
 | `frontend` | `ghcr.io/gaelgael5/ossie-studio-frontend` | port `OSSIE_PORT` de la machine (8080 par défaut) |
 | `backend` | `ghcr.io/gaelgael5/ossie-studio-backend` | depuis la stack seulement |
 | `db` | `postgres:16` | depuis la stack seulement |
+| `db-roles` | `postgres:16` | service ponctuel : prépare le compte de l'application, puis s'arrête |
 
 Facultatifs : `litellm` et `litellm-db`, la passerelle LiteLLM, qui ne démarrent que si on
 l'active ([Passerelle LiteLLM](#passerelle-litellm-facultative)). Le service `db` peut
@@ -24,12 +25,13 @@ la machine (reverse proxy).
 
 ## Variables
 
-La liste commentée est dans [`stack.env.example`](stack.env.example). Quatre sont
+La liste commentée est dans [`stack.env.example`](stack.env.example). Cinq sont
 obligatoires, la stack refuse de démarrer sans elles :
 
 | Variable | Valeur |
 |---|---|
-| `POSTGRES_PASSWORD` | `openssl rand -hex 24` |
+| `POSTGRES_PASSWORD` | `openssl rand -hex 24` — le superutilisateur de la base |
+| `OSSIE_DB_PASSWORD` | `openssl rand -hex 24`, une autre valeur — le compte de l'application ([Compte de la base](#compte-de-la-base)) |
 | `SESSION_SECRET` | `openssl rand -hex 32` |
 | `SECRETS_MASTER_KEY` | `openssl rand -hex 32` — à conserver : sans elle, les secrets enregistrés dans l'application ne se relisent plus |
 | `SESSION_COOKIE_SECURE` | `true` si l'application est ouverte en HTTPS, `false` en HTTP simple |
@@ -37,7 +39,8 @@ obligatoires, la stack refuse de démarrer sans elles :
 Facultatives : `PUBLIC_BASE_URL` (l'adresse à laquelle les personnes ouvrent
 l'application ; nécessaire à la connexion OIDC et aux liens des mails d'inscription et de
 mot de passe oublié, sauf si un administrateur la règle dans Réglages › Paramètres),
-`OSSIE_PORT`, `OSSIE_VERSION`
+`OSSIE_PORT`, `OSSIE_VERSION`, `OSSIE_DB_USER` (`ossie_app` par défaut ; le nom du
+compte de l'application, différent de `POSTGRES_USER`),
 (`latest` par défaut ; `sha-<commit>` ou `1.2.3` pour figer une version),
 `TRUSTED_PROXY_HOPS` (le nombre de relais de confiance devant le backend : `1` si les
 personnes ouvrent directement le frontend, `2` si le relais HTTPS de la machine est devant
@@ -125,7 +128,7 @@ Créer une stack et renseigner :
 | File Paths | `compose.yaml` |
 | Environment | les variables ci-dessus |
 
-Puis déployer. Les trois secrets gagnent à être des variables secrètes de Komodo,
+Puis déployer. Les quatre secrets gagnent à être des variables secrètes de Komodo,
 appelées par `[[NOM]]` : leur valeur n'apparaît alors ni dans la stack ni dans les
 journaux. La même stack, en définition TOML (synchronisation de
 ressources) :
@@ -143,6 +146,7 @@ file_paths = ["compose.yaml"]
 poll_for_updates = true
 environment = """
 POSTGRES_PASSWORD = [[OSSIE_POSTGRES_PASSWORD]]
+OSSIE_DB_PASSWORD = [[OSSIE_DB_PASSWORD]]
 SESSION_SECRET = [[OSSIE_SESSION_SECRET]]
 SECRETS_MASTER_KEY = [[OSSIE_SECRETS_MASTER_KEY]]
 SESSION_COOKIE_SECURE = true
@@ -179,6 +183,33 @@ redéployer à la main (`poll_for_updates` prévient qu'une image plus récente 
 
 Le backend applique les migrations de la base à son démarrage, et n'est déclaré
 sain (`/api/health`) que si le schéma est à jour et les volumes inscriptibles.
+
+## Compte de la base
+
+L'application ne se connecte pas avec le superutilisateur de la base (`POSTGRES_USER`,
+`ossie` par défaut). À chaque déploiement, le service ponctuel `db-roles` :
+
+1. crée le compte `OSSIE_DB_USER` (`ossie_app` par défaut) s'il n'existe pas, et lui donne
+   le mot de passe `OSSIE_DB_PASSWORD` ;
+2. lui retire tout droit particulier (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
+   NOBYPASSRLS`) ;
+3. lui donne la base, et la propriété des schémas, tables, vues, séquences, fonctions et
+   types déjà créés.
+
+Puis il s'arrête (état « exited », code 0) ; le backend ne démarre qu'après lui. Le
+rejouer ne change rien. Le compte est propriétaire de la base : il crée et met à jour le
+schéma (migrations), mais ne peut ni lire les autres bases du serveur, ni créer de compte,
+ni exécuter de programme sur la machine. `POSTGRES_PASSWORD` ne sert plus qu'à
+`db-roles` et à l'administration (`pg_dump`, restauration).
+
+**Instance déjà installée** : ajouter `OSSIE_DB_PASSWORD` aux variables de la stack
+(Komodo : une nouvelle variable secrète, `openssl rand -hex 24`), puis redéployer. Le kit
+d'installation l'ajoute tout seul au `.env` quand on le relance. Au redéploiement,
+`db-roles` transfère les objets existants au nouveau compte ; les données ne bougent pas.
+Changer `OSSIE_DB_PASSWORD` plus tard : redéployer suffit, `db-roles` remet le mot de passe.
+
+Avec une [base externe](#base-externe-facultative), `db-roles` ne démarre pas : le compte
+de `DATABASE_URL` est celui que fournit le serveur, et il n'a pas à être superutilisateur.
 
 ## Sauvegarder
 
@@ -277,8 +308,8 @@ Dans la définition TOML de la stack : `file_paths = ["compose.yaml",
 
 Deux limites :
 
-- `POSTGRES_PASSWORD` reste exigé par `compose.yaml`, même sans base intégrée. N'importe
-  quelle valeur convient ; le kit en tire une.
+- `POSTGRES_PASSWORD` et `OSSIE_DB_PASSWORD` restent exigés par `compose.yaml`, même sans
+  base intégrée. N'importe quelle valeur convient ; le kit en tire une.
 - Changer de base ne recopie pas les données. Pour passer de la base intégrée à une base
   externe : `pg_dump` de l'ancienne, restauration dans la nouvelle, puis changement de
   mode. Le volume `dbdata` est gardé.
@@ -293,16 +324,21 @@ elle.
 
 | Service | Image | Joignable |
 |---|---|---|
-| `litellm` | `ghcr.io/berriai/litellm`, version figée | par le backend d'Ossie à `http://litellm:4000` ; console et API sur le port `LITELLM_PORT` de la machine (4000 par défaut) |
+| `litellm` | `ghcr.io/berriai/litellm`, version figée | par le backend d'Ossie à `http://litellm:4000` ; console et API sur le port `LITELLM_PORT` de la machine (`127.0.0.1:4000` par défaut : la machine seule) |
 | `litellm-db` | `postgres:16` | par `litellm` seulement |
 
 La base de la passerelle est sur un réseau à part, où il n'y a qu'elle et LiteLLM : le
 backend d'Ossie ne la joint pas, et LiteLLM ne joint ni la base ni le frontend d'Ossie.
 
 La console (`/ui`) et l'API de la passerelle sont servies par le même serveur : publier la
-console publie aussi l'API. Chaque requête à l'API exige une clé. Pour n'ouvrir le port
-qu'à la machine : `LITELLM_PORT=127.0.0.1:4000`, puis un tunnel SSH ou le relais HTTPS de
-la machine (nécessaire de toute façon pour le SSO).
+console publie aussi l'API. Chaque requête à l'API exige une clé. Par défaut, le port
+n'est ouvert qu'à la machine (`127.0.0.1:4000`) : on atteint la console par un tunnel SSH
+(`ssh -L 4000:127.0.0.1:4000 machine`) ou par le relais HTTPS de la machine (nécessaire de
+toute façon pour le SSO). Pour l'ouvrir au réseau, par exemple chez un hébergeur du nuage
+dont le pare-feu filtre les adresses : `LITELLM_PORT=4000` (ou `0.0.0.0:4000`).
+
+Le backend d'Ossie n'est pas concerné : il joint la passerelle par le réseau interne de la
+stack, à `http://litellm:4000`, quel que soit `LITELLM_PORT`.
 
 ### Activer la passerelle
 
@@ -315,7 +351,8 @@ Ajouter aux variables de la stack :
 | `LITELLM_SALT_KEY` | `echo "sk-$(openssl rand -hex 32)"`, une autre valeur — chiffre les identifiants des plateformes rangés dans sa base. **Ne jamais la changer après le premier démarrage** : les identifiants déjà enregistrés deviendraient illisibles |
 | `LITELLM_POSTGRES_PASSWORD` | `openssl rand -hex 24` |
 
-Facultative : `LITELLM_PORT` (4000 par défaut).
+Facultative : `LITELLM_PORT` (`127.0.0.1:4000` par défaut ; `4000` pour ouvrir la console
+au réseau).
 
 Ces trois secrets ne sont obligatoires qu'avec `COMPOSE_PROFILES=litellm` ; s'il en manque
 un, la stack refuse de démarrer et dit lequel et comment le produire. Activer par
@@ -355,7 +392,8 @@ les conteneurs déjà lancés continuent. Dans Komodo, Destroy puis Deploy ; san
 
 ### Première connexion à la console
 
-Ouvrir `http://<machine>:<LITELLM_PORT>/ui`. Identifiant `admin`, mot de passe : la valeur
+Ouvrir `http://127.0.0.1:4000/ui` depuis la machine (ou par le tunnel SSH), ou
+`http://<machine>:<LITELLM_PORT>/ui` si le port est ouvert au réseau. Identifiant `admin`, mot de passe : la valeur
 de `LITELLM_MASTER_KEY`.
 
 Cet identifiant est partagé : tous ceux qui le connaissent sont administrateurs, sous le

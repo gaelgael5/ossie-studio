@@ -85,7 +85,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
         AGENT: McpCaller(
             kind="oauth", ref="c", agent_profile_id=profile, user_id=admin_id, client_id="claude"
         ),
-        KEY: McpCaller(kind="key", ref="k", agent_profile_id=profile),
+        KEY: McpCaller(kind="key", ref="k", agent_profile_id=profile, issuer_id=admin_id),
     }
 
     async def resolver(_conn: asyncpg.Connection, token: str, _res: str) -> McpCaller | None:
