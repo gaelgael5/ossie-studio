@@ -179,8 +179,9 @@ async def oidc_callback(
     # (ticket 577667cd). Les capacités restent celles du profil en base.
     roles = roles_from_claims(claims.raw, connector.roles_claim)
     await apply_role_mapping(conn, connector.id, roles, decision.user_id)
-    # L'équipe suit le claim d'appartenance (sauf équipe fixée à la main). Elle
-    # sert à l'affichage seulement : elle ne change aucun droit.
+    # L'équipe suit le claim d'appartenance (sauf équipe fixée à la main). Une équipe
+    # peut porter un profil : le claim d'équipe change donc des droits, et seul
+    # l'administrateur le règle (`set_team_claim`).
     await apply_team_mapping(conn, connector.id, connector.team_claim, claims.raw, decision.user_id)
     open_session(request, decision.user_id)
     log.info("oidc_login_succeeded", outcome=decision.outcome.value, issuer=connector.issuer)

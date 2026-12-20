@@ -2831,7 +2831,7 @@ export const fr = {
     removePin: 'Retirer la marque',
 
     teamBlockTitle: 'Équipe',
-    teamDisplayOnlyBadge: 'affichage seulement, ne donne aucun droit',
+    teamDisplayOnlyBadge: 'donne le profil de l’équipe, si elle en porte un',
     loginRoutingTitle: 'Connexion par domaine',
     loginRoutingHint:
       "Les personnes dont l'email appartient à ces domaines sont envoyées directement vers ce fournisseur dès qu'elles ont saisi leur adresse. Un connecteur qui a un domaine n'apparaît jamais dans la liste des fournisseurs de l'écran de connexion ; sans domaine, il y figure, avec cette phrase sur son bouton.",
@@ -2966,7 +2966,7 @@ export const fr = {
     createTeamOption: '+ Créer une équipe…',
     createTeamPrompt: 'Nom de la nouvelle équipe',
     teamPinnedBadge: '📌 fixée à la main',
-    teamPinnedHint: 'Le claim OIDC ne remplace pas cette équipe. Affichage seulement : aucun droit.',
+    teamPinnedHint: 'Le claim OIDC ne remplace pas cette équipe.',
     teamOidcBadge: 'OIDC',
     teamFromOidcHint: 'Rattachement venu de l’annuaire (claim OIDC).',
     teamManualBadge: 'manuel',
@@ -9019,6 +9019,7 @@ export const fr = {
     collectCauseUnknown: 'Erreur « {{cause}} ».',
     collectCause: {
       too_large: 'Document trop volumineux : il n’a pas été copié.',
+      file_too_large: 'Fichier trop volumineux (plus de 5 Mo) : il n’a pas été analysé.',
       unreadable: 'Fichier illisible (encodage ou contenu invalide).',
       syntax: 'Le parseur n’a pas pu lire ce fichier (syntaxe invalide).',
       parser_crashed: 'Le parseur a rencontré une erreur inattendue en lisant ce fichier.',
@@ -9085,6 +9086,7 @@ export const fr = {
     },
     collectCauseHelp: {
       too_large: 'Augmentez « Taille maximale d’un document » dans les paramètres du parseur Markdown, ou excluez ce fichier.',
+      file_too_large: 'Pour protéger le serveur, un fichier de plus de 5 Mo n’est lu par aucun parseur ; s’il avait des objets, ils sont retirés. Excluez-le de la source, ou découpez-le.',
       unreadable: 'Le fichier doit être du texte UTF-8. Ré-enregistrez-le en UTF-8, ou excluez-le de la source.',
       syntax: 'Corrigez la syntaxe à l’endroit indiqué, ou excluez ce fichier de la source.',
       parser_crashed: 'Défaut du parseur (l’erreur est indiquée ci-dessus) : signalez-le avec le nom du fichier. Les autres fichiers sont lus ; l’objet de celui-ci garde son dernier schéma.',
@@ -10226,7 +10228,7 @@ export const fr = {
       invalid_request_fields: 'Requête invalide : valeur refusée pour « {{fields}} ».',
       invalid_credentials: 'Email ou mot de passe incorrect.',
       login_busy: 'Trop de connexions en cours : réessayez dans un instant.',
-      login_throttled: 'Trop d’essais pour cette adresse : réessayez dans {{seconds}} secondes.',
+      login_throttled: 'Trop d’essais de connexion : réessayez dans {{seconds}} secondes.',
       admin_already_exists: 'Un administrateur existe déjà.',
       secret_slug_taken: 'Le slug « {{slug}} » est déjà pris.',
       secret_not_found: 'Secret introuvable.',

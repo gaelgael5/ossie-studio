@@ -2824,7 +2824,7 @@ export const en = {
     removePin: 'Remove the mark',
 
     teamBlockTitle: 'Team',
-    teamDisplayOnlyBadge: 'display only, grants no rights',
+    teamDisplayOnlyBadge: 'grants the team’s profile, if it has one',
     loginRoutingTitle: 'Sign-in by domain',
     loginRoutingHint:
       'People whose email belongs to these domains are sent straight to this provider as soon as they have typed their address. A connector with a domain never appears in the list of providers on the sign-in screen; without a domain, it does, with this phrase on its button.',
@@ -2958,7 +2958,7 @@ export const en = {
     createTeamOption: '+ Create a team…',
     createTeamPrompt: 'Name of the new team',
     teamPinnedBadge: '📌 pinned by hand',
-    teamPinnedHint: 'The OIDC claim does not replace this team. Display only: no rights.',
+    teamPinnedHint: 'The OIDC claim does not replace this team.',
     teamOidcBadge: 'OIDC',
     teamFromOidcHint: 'Membership from the directory (OIDC claim).',
     teamManualBadge: 'manual',
@@ -8997,6 +8997,7 @@ export const en = {
     collectCauseUnknown: 'Error “{{cause}}”.',
     collectCause: {
       too_large: 'Document too large: it was not copied.',
+      file_too_large: 'File too large (over 5 MB): it was not analysed.',
       unreadable: 'Unreadable file (invalid encoding or content).',
       syntax: 'The parser could not read this file (invalid syntax).',
       parser_crashed: 'The parser hit an unexpected error while reading this file.',
@@ -9063,6 +9064,7 @@ export const en = {
     },
     collectCauseHelp: {
       too_large: 'Raise “Maximum document size” in the Markdown parser settings, or exclude this file.',
+      file_too_large: 'To protect the server, a file over 5 MB is read by no parser; any objects it had are removed. Exclude it from the source, or split it.',
       unreadable: 'The file must be UTF-8 text. Save it as UTF-8, or exclude it from the source.',
       syntax: 'Fix the syntax at the indicated place, or exclude this file from the source.',
       parser_crashed: 'Parser defect (the error is shown above): report it with the file name. The other files are read; this file’s object keeps its last schema.',
@@ -10198,7 +10200,7 @@ export const en = {
       invalid_request_fields: 'Invalid request: value refused for “{{fields}}”.',
       invalid_credentials: 'Wrong email or password.',
       login_busy: 'Too many sign-ins in progress: try again in a moment.',
-      login_throttled: 'Too many attempts for this address: try again in {{seconds}} seconds.',
+      login_throttled: 'Too many sign-in attempts: try again in {{seconds}} seconds.',
       admin_already_exists: 'An administrator already exists.',
       secret_slug_taken: 'The slug “{{slug}}” is already taken.',
       secret_not_found: 'Secret not found.',

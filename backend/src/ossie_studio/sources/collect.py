@@ -40,6 +40,7 @@ from ossie_studio.parsers.base import (
 )
 from ossie_studio.parsers.diagrams import FoundDiagram
 from ossie_studio.parsers.graphql import inspect_contract as inspect_graphql
+from ossie_studio.parsers.markdown import PARAM_MAX_KB
 from ossie_studio.parsers.openapi import FoundContract, inspect_contract
 from ossie_studio.parsers.registry import (
     code_plugins,
@@ -60,9 +61,14 @@ from ossie_studio.sources.collect_core import (
 from ossie_studio.sources.contract_links import sync_contract_links
 from ossie_studio.sources.csharp_modules import ModuleStep, csharp_module_actions
 from ossie_studio.sources.download import SourceDownloader, SourceDownloadError
-from ossie_studio.sources.jvm_modules import jvm_module_actions, read_jvm_projects
+from ossie_studio.sources.jvm_modules import (
+    GRADLE_BUILDS,
+    POM,
+    jvm_module_actions,
+    read_jvm_projects,
+)
 from ossie_studio.sources.module_functions import sync_module_functions
-from ossie_studio.sources.npm_modules import npm_module_actions, read_npm_projects
+from ossie_studio.sources.npm_modules import PACKAGE, npm_module_actions, read_npm_projects
 from ossie_studio.sources.org_links import (
     NOTE_SOURCE,
     LinkCount,
@@ -76,7 +82,11 @@ from ossie_studio.sources.org_links import (
 )
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR
 from ossie_studio.sources.progress import CollectProgress
-from ossie_studio.sources.python_modules import python_module_actions, read_python_projects
+from ossie_studio.sources.python_modules import (
+    PROJECT_FILES,
+    python_module_actions,
+    read_python_projects,
+)
 from ossie_studio.sources.raw_index import db_refresh_raw_facts
 from ossie_studio.sources.raw_store import (
     CollectionInfo,
@@ -115,6 +125,15 @@ RAW_REMOVED = "raw_removed"
 # Un fichier du code descendu, listé, a disparu avant sa lecture (ticket 96ac63ca) :
 # l'inventaire serait tronqué et ses objets retirés du raw comme s'il avait quitté le dépôt.
 SOURCE_CHANGED = "source_changed"
+# Borne d'un fichier de dépôt analysé (ticket e4b892f0, epic sécurité 2008f734 ; décision
+# de Gael du 19/12/2026) : un fichier poussé dans un dépôt collecté est un contenu tiers.
+# Au-delà de 5 Mo, il n'est remis à aucun parseur ni à aucune étape : il est mis en erreur
+# nommée et la collecte continue. Un parseur qui a son propre réglage de taille (Markdown,
+# `taille_max_ko`) garde le sien.
+MAX_ANALYSED_FILE_BYTES = 5 * 1024 * 1024
+FILE_TOO_LARGE = "file_too_large"
+# Fichiers de projet lus par les étapes des modules, en plus des motifs des parseurs.
+_PROJECT_FILE_NAMES = frozenset((*GRADLE_BUILDS, POM, PACKAGE, *PROJECT_FILES))
 
 
 async def _guarded_step[T](
@@ -231,6 +250,45 @@ class CollectReport:
 
 # Dossiers exclus du scan par défaut (surchargeables dans le manifeste).
 DEFAULT_EXCLUSIONS = ("node_modules", "vendor", ".git")
+
+
+def _own_size_setting(plugin: Plugin) -> bool:
+    """Le parseur borne-t-il lui-même la taille de ses fichiers (`taille_max_ko`) ?"""
+    return any(param.slug == PARAM_MAX_KB for param in plugin.parameters())
+
+
+def _analysed(files: dict[str, bytes], max_bytes: int | None) -> dict[str, bytes]:
+    """Les fichiers sous la borne (`MAX_ANALYSED_FILE_BYTES`), tous sans borne."""
+    if max_bytes is None:
+        return files
+    return {path: data for path, data in files.items() if len(data) <= max_bytes}
+
+
+def _too_large_errors(
+    files: dict[str, bytes], analysed: dict[str, bytes], plugins: list[Plugin], max_bytes: int
+) -> list[PluginError]:
+    """Une erreur nommée par fichier écarté qu'un parseur ou une étape aurait lu ; un
+    fichier que rien ne lit (une image, une archive) reste simplement ignoré. Un fichier
+    d'un parseur qui a son propre réglage de taille (un `.md`) est signalé par lui : les
+    autres parseurs qui le lisent (les diagrammes Mermaid d'un `.md`) le sautent sans
+    seconde erreur."""
+    own = [plugin for plugin in plugins if _own_size_setting(plugin)]
+    bounded = [plugin for plugin in plugins if not _own_size_setting(plugin)]
+    errors = []
+    for path, data in sorted(files.items()):
+        if path in analysed or any(matches_globs(plugin.globs(), path) for plugin in own):
+            continue
+        name = path.rsplit("/", 1)[-1]
+        if not (
+            name in _PROJECT_FILE_NAMES
+            or name.lower().endswith(".csproj")
+            or any(matches_globs(plugin.globs(), path) for plugin in bounded)
+        ):
+            continue
+        size_kb = (len(data) + 1023) // 1024
+        detail = f"{size_kb} KB > {max_bytes // 1024} KB"
+        errors.append(PluginError(source=path, cause=FILE_TOO_LARGE, detail=detail))
+    return errors
 
 
 def normalize_exclusion(entry: str) -> str:
@@ -503,9 +561,14 @@ class SourceCollector:
         had_collection: bool = False,
         retired: list[Plugin] | None = None,
         fresh: bool = False,
+        max_file_bytes: int | None = None,
     ) -> CollectReport:
         progress = progress or CollectProgress()
         progress.scanned = len(source_files)
+        # Fichiers remis aux parseurs et aux étapes : ceux d'un dépôt passent sous la
+        # borne (`max_file_bytes`, ticket e4b892f0) ; une source construite par Ossie
+        # (SQL, Salesforce) n'en a pas.
+        analysed = _analysed(source_files, max_file_bytes)
         # 1. État raw de la source en base (index et sorties des plugins) : celui de sa
         # dernière collecte dans l'espace, accès lecture seule pour les plugins.
         # `fresh` (décision de Gael du 11/12/2026, ticket 1cd69f74) : le dépôt de la source
@@ -526,7 +589,14 @@ class SourceCollector:
         # traite les siens en un seul lot : classes partielles, références).
         agg = _Aggregate()
         batches = [
-            (plugin, {p: d for p, d in source_files.items() if matches_globs(plugin.globs(), p)})
+            (
+                plugin,
+                {
+                    p: d
+                    for p, d in (source_files if _own_size_setting(plugin) else analysed).items()
+                    if matches_globs(plugin.globs(), p)
+                },
+            )
             for plugin in plugins
         ]
         progress.enter("process")
@@ -584,6 +654,13 @@ class SourceCollector:
                 # scan_files n'a qu'une colonne de message : le code d'abord, la
                 # précision sur la ligne suivante (l'interface sépare les deux).
                 messages[err.source] = f"{err.cause}\n{err.detail}" if err.detail else err.cause
+        if max_file_bytes is not None:
+            # Fichiers écartés par la borne : jamais remis, ils sont nommés ici. Un fichier
+            # qui avait des objets les perd, comme un fichier retiré du dépôt.
+            for err in _too_large_errors(source_files, analysed, plugins, max_file_bytes):
+                agg.errors.append(err)
+                statuts[err.source] = STATUT_ERREUR
+                messages[err.source] = f"{err.cause}\n{err.detail}"
 
         # 3 bis. Parseurs retirés du choix de la source (ticket 752b7d0e) : plus lancés,
         # ce qu'ils avaient écrit (objets, index) restait dans le raw, l'état partant du
@@ -635,7 +712,7 @@ class SourceCollector:
         # Illisible : ni les modules C# ni la résolution ne tournent sans elle (une carte
         # vide retirerait les modules et changerait la résolution des homonymes).
         projects: ProjectMap | None = await _guarded_step(
-            agg, "csharp-projects", None, read_project_map, source_files, **where
+            agg, "csharp-projects", None, read_project_map, analysed, **where
         )
         # Un module de langage n'est produit que si le parseur de ce langage est
         # choisi pour la source ; retiré du choix, ses modules partent (l'étape
@@ -676,7 +753,7 @@ class SourceCollector:
                 actions,
                 raw_files,
                 previous,
-                source_files,
+                analysed,
                 parser in selected,
                 **where,
             )
@@ -708,7 +785,7 @@ class SourceCollector:
                 raw_files,
                 writes,
                 deletes,
-                source_files,
+                analysed,
                 projects,
                 **where,
             )
@@ -995,6 +1072,7 @@ class SourceCollector:
                 conn=conn,
                 had_collection=had_collection,
                 fresh=fresh,
+                max_file_bytes=MAX_ANALYSED_FILE_BYTES,
             )
             # Inscrite : la marque ne vaut plus. Une collecte en échec la garde, la suivante
             # repart encore de rien.
@@ -1029,13 +1107,15 @@ class SourceCollector:
         except SourceDownloadError as exc:
             raise CollectionError(exc.code) from None
         source_dir = self._downloader.source_path(space.id, source_slug)
-        return await asyncio.to_thread(
+        files = await asyncio.to_thread(
             _read_source_files,
             source_dir,
             directories=directories,
             exclusions=exclusions,
             patterns=patterns,
         )
+        # Ce que la collecte prendrait : un fichier au-delà de la borne n'est pas analysé.
+        return _analysed(files, MAX_ANALYSED_FILE_BYTES)
 
     async def find_contracts(
         self,

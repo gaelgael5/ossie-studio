@@ -115,7 +115,8 @@ async def save_settings(
     errors = await service.check(conn, wanted, current)
     if errors:
         raise ApiError("invalid_request", status_code=400, fields=errors)
-    refusal = await _beyond_own_rights(conn, user, wanted.profile_id, current.profile_id)
+    reopening = wanted.signup_enabled and not current.signup_enabled
+    refusal = await _beyond_own_rights(conn, user, wanted.profile_id, current.profile_id, reopening)
     if refusal is not None:
         raise ApiError(refusal, status_code=403)
     detail = {
@@ -133,16 +134,22 @@ async def save_settings(
 
 
 async def _beyond_own_rights(
-    conn: Any, user: User, chosen: uuid.UUID | None, previous: uuid.UUID | None
+    conn: Any,
+    user: User,
+    chosen: uuid.UUID | None,
+    previous: uuid.UUID | None,
+    reopening: bool = False,
 ) -> str | None:
     """Le « Profil attribué » est donné à chaque compte inscrit : la même règle que les
     configurations d'inscription (`api/signup_configs.py`, ticket fe7a46f9) s'applique.
     Sans elle, qui n'a que `settings:write` choisissait un profil plus large que le sien,
     puis s'inscrivait sous une autre adresse pour l'obtenir. Seul un profil **nouveau ou
     changé** est vérifié : celui qu'un administrateur a fixé, laissé tel quel, ne donne
-    rien de plus et n'empêche pas de corriger le reste de la page. L'administrateur n'est
-    pas concerné (`resolve_given_profile_refusal`)."""
-    if chosen is None or chosen == previous:
+    rien de plus et n'empêche pas de corriger le reste de la page. Sauf pour **rouvrir**
+    les inscriptions (`reopening`) : c'est alors l'auteur qui fait naître des comptes avec
+    ce profil, et il doit pouvoir le donner (ticket H2, décision de Gael du 20/12/2026).
+    L'administrateur n'est pas concerné (`resolve_given_profile_refusal`)."""
+    if chosen is None or (chosen == previous and not reopening):
         return None
     profile = await db_get_profile(conn, chosen)
     if profile is None:
