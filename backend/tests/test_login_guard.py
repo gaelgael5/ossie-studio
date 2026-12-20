@@ -1,6 +1,6 @@
 """Garde de la connexion par mot de passe (ticket c47365dc) : un flot anonyme sur
-`/api/login` ne gèle plus l'application, les essais répétés sur une adresse sont
-freinés, et chaque échec est journalisé."""
+`/api/login` ne gèle plus l'application, les essais répétés sur un compte ou depuis une
+adresse IP sont freinés, et chaque échec est journalisé."""
 
 from __future__ import annotations
 
@@ -121,7 +121,86 @@ def test_la_memoire_des_echecs_est_bornee() -> None:
     guard = LoginGuard(max_tracked=50)
     for n in range(500):
         guard.record_failure(f"v{n}@example.com")
-    assert len(guard._failures) == 50
+    assert len(guard._accounts.entries) == 50
+    for n in range(500):
+        guard.record_failure("a@example.com", f"192.0.2.{n % 256}")
+    assert len(guard._addresses.entries) <= 50
+
+
+def _from(address: str) -> dict[str, str]:
+    """La requête telle que la transmet le relais de confiance (un seul par défaut)."""
+    return {"x-forwarded-for": address}
+
+
+async def test_une_meme_adresse_ip_qui_essaie_beaucoup_de_comptes_est_freinee(
+    client: AsyncClient, app: FastAPI
+) -> None:
+    """Attaque : une même source essaie un mot de passe courant sur beaucoup de comptes,
+    jamais assez sur un seul pour être freinée par compte. Avant, rien ne l'arrêtait."""
+    await bootstrap_admin(client)
+    await client.post("/api/logout")
+    await create_plain_user(app, "lecteur@example.com", "autre-mot-de-passe")
+    now = [1000.0]
+    app.state.login_guard = LoginGuard(
+        free_failures=3, ip_free_failures=5, base_delay=60.0, clock=lambda: now[0]
+    )
+    attacker, other = _from("192.0.2.10"), _from("192.0.2.20")
+    for n in range(5):
+        body = {"email": f"visiteur{n}@example.com", "password": "au-hasard"}
+        assert (await client.post("/api/login", json=body, headers=attacker)).status_code == 401
+    # Même un compte jamais essayé, avec son bon mot de passe, attend depuis cette adresse.
+    right = {"email": "lecteur@example.com", "password": "autre-mot-de-passe"}
+    throttled = await client.post("/api/login", json=right, headers=attacker)
+    assert throttled.status_code == 429, throttled.text
+    assert throttled.json()["error"] == "login_throttled"
+    assert throttled.json()["error_args"]["seconds"] == 60
+    # Une autre adresse n'est pas concernée.
+    assert (await client.post("/api/login", json=right, headers=other)).status_code == 200
+    await client.post("/api/logout")
+    now[0] += 61
+    assert (await client.post("/api/login", json=right, headers=attacker)).status_code == 200
+    await client.post("/api/logout")
+
+
+async def test_se_connecter_a_son_compte_n_efface_pas_le_compteur_de_l_adresse_ip(
+    client: AsyncClient, app: FastAPI
+) -> None:
+    """Sinon, l'attaquant intercalerait une connexion à son propre compte entre ses
+    essais sur ceux des autres."""
+    await bootstrap_admin(client)
+    await client.post("/api/logout")
+    await create_plain_user(app, "lecteur@example.com", "autre-mot-de-passe")
+    app.state.login_guard = LoginGuard(free_failures=3, ip_free_failures=4, base_delay=60.0)
+    attacker = _from("192.0.2.10")
+    own = {"email": "lecteur@example.com", "password": "autre-mot-de-passe"}
+    for n in range(4):
+        body = {"email": f"visiteur{n}@example.com", "password": "au-hasard"}
+        assert (await client.post("/api/login", json=body, headers=attacker)).status_code == 401
+        if n < 3:
+            assert (await client.post("/api/login", json=own, headers=attacker)).status_code == 200
+            await client.post("/api/logout")
+    assert (await client.post("/api/login", json=own, headers=attacker)).status_code == 429
+
+
+def test_une_adresse_ipv6_compte_pour_son_reseau_64() -> None:
+    guard = LoginGuard(free_failures=100, ip_free_failures=2, base_delay=10.0)
+    guard.record_failure("a@example.com", "2001:db8:1:2::1")
+    guard.record_failure("b@example.com", "2001:db8:1:2:ffff::9")
+    assert guard.retry_after("c@example.com", "2001:db8:1:2::42") == 10
+    assert guard.retry_after("c@example.com", "2001:db8:1:3::42") is None
+    # Une adresse inconnue (pas d'adresse de connexion) n'est pas comptée.
+    guard.record_failure("d@example.com", "")
+    assert guard.retry_after("d@example.com", "") is None
+
+
+def test_par_defaut_vingt_echecs_depuis_une_adresse_ip() -> None:
+    now = [0.0]
+    guard = LoginGuard(clock=lambda: now[0])
+    for n in range(19):
+        guard.record_failure(f"v{n}@example.com", "192.0.2.10")
+    assert guard.retry_after("autre@example.com", "192.0.2.10") is None
+    guard.record_failure("v19@example.com", "192.0.2.10")
+    assert guard.retry_after("autre@example.com", "192.0.2.10") == 60
 
 
 class _Journal:

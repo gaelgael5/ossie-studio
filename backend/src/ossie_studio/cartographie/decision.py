@@ -25,6 +25,12 @@ Décision et modèle de connaissance (BKM) se rattachent depuis le ticket 99d615
 knowledge model ») ; ils restaient avant internes au fichier. Le service de décision et
 l'annotation le restent : aucun rattachement.
 
+**Tags gouvernés** (ticket 7658c23f) : `<urban:tags><urban:tag>…</urban:tag></urban:tags>`
+dans les `extensionElements` du `dmn:definitions`, à côté de la référence à l'objet
+détaillé (forme et raisons dans `xml_text`). Posés par la route des tags
+(`diagram_tags`) ou l'agent ; toute autre écriture garde ceux du fichier
+(`save_decision`).
+
 Contrôles à la lecture (avec l'élément en cause) : XML illisible (entités refusées) ou
 qui n'est pas du DMN ; dessin absent ; `id` du document différent de la clé ; référence
 vers une clé inexistante ; objet détaillé dont le type ne porte pas `x-details: dmn` ;
@@ -55,12 +61,16 @@ from ossie_studio.cartographie.model import (
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.cartographie.xml_text import (
     URBAN_NS,
+    attribute_value,
     escape_attr,
     reference_xml,
+    start_tag,
+    urban_tags_of,
     with_first_text_child,
     with_id,
     with_name,
     with_reference,
+    with_urban_tags,
 )
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.tree_guard import plain_path
@@ -204,6 +214,9 @@ class Decision:
     # lue et écrite aussi par les autres outils DMN (urban-dmn la montre dans les
     # propriétés du modèle).
     description: str = ""
+    # Les tags gouvernés (ticket 7658c23f), rangés dans les `extensionElements` du
+    # `dmn:definitions` (`xml_text.with_urban_tags`). None : le fichier n'en donne pas.
+    tags: tuple[str, ...] | None = None
 
     @property
     def has_diagram(self) -> bool:
@@ -267,6 +280,8 @@ def parse_decision(text: str) -> Decision:
     described = next((c for c in root if _local(c.tag) == (model_ns, "description")), None)
     if described is not None:
         decision.description = "".join(described.itertext()).strip()
+    extension = next((c for c in root if _local(c.tag) == (model_ns, "extensionElements")), None)
+    decision.tags = urban_tags_of(extension)
     names: dict[str, tuple[str, str]] = {}  # id -> (nature, nom)
     for element in root.iter():
         ns, name = _local(element.tag)
@@ -403,6 +418,11 @@ def decision_summary(text: str) -> dict[str, Any]:
         "has_diagram": decision.has_diagram,
         "unattached_inputs": decision.unattached_inputs,
         **decision.counts,
+        # La description (ticket feb1dd99) et les tags (ticket 7658c23f) : le texte que la
+        # recherche globale cherche, gardés par l'index (INDEXER_VERSION 38) pour ne pas
+        # relire le fichier à chaque recherche. La liste ne les montre pas.
+        "description": decision.description,
+        "tags": list(decision.tags or ()),
     }
 
 
@@ -426,24 +446,28 @@ def read_decision(root: Path, key: str, space: Cartographie | None = None) -> De
 
 def referenced_objects(decision: Decision, space: Cartographie) -> list[dict[str, Any]]:
     """Les objets que la décision référence, **noms à jour** : ce que reçoit le
-    composant à l'ouverture (`references`) pour remettre les noms des éléments."""
+    composant à l'ouverture (`references`) pour remettre les noms des éléments.
+
+    Une entrée par objet, désigné par son type et sa clé : urban-dmn 3.1.0 apparie un
+    élément à l'objet de même type ET de même clé, comme urban-bpmn (ticket 0527421d).
+    La voie (a) de ce ticket, qui taisait une clé rattachée à deux types, est retirée."""
     out: dict[str, dict[str, Any]] = {}
-    # Décision de Gael du 11/12/2026 (ticket 0527421d, voie a) : le composant apparie les
-    # noms sur `cle` seule. Une clé que la décision rattache à des objets de deux types
-    # (`acteur/1001` et `application/1001`) n'est pas envoyée : un nom non rafraîchi vaut
-    # mieux que le nom d'un autre objet, enregistré ensuite dans le fichier. À retirer
-    # quand le composant appariera sur `cle` et `type` (tickets 87f04f0e et 6d0963f2).
-    ambiguous: set[str] = set()
     for ref in decision.references:
         found = space.find(resolve_reference(space, ref))
-        if found is None:
+        if found is not None:
+            objects = [found[1]]
+        elif not ref.type:
+            # Une référence sans type (fichier ancien) dont la clé existe dans plusieurs
+            # types ne désigne rien. Le composant complète une telle référence par l'objet
+            # de `references` de même clé quand il est seul : sans les autres, il
+            # prendrait celui qu'un autre élément rattache par son type. On les envoie
+            # tous, pour qu'il ne devine pas.
+            objects = [space.objects[r][1] for r in space.keys_of(ref.key)]
+        else:
             continue
-        known = out.setdefault(
-            ref.key, {"cle": ref.key, "nom": found[1].name, "type": found[1].type}
-        )
-        if known["type"] != found[1].type:
-            ambiguous.add(ref.key)
-    return [entry for key, entry in out.items() if key not in ambiguous]
+        for obj in objects:
+            out.setdefault(obj.ref, {"cle": obj.key, "nom": obj.name, "type": obj.type})
+    return list(out.values())
 
 
 def decisions_detailing_described(
@@ -492,6 +516,26 @@ def with_description(text: str, description: str) -> str:
     return with_first_text_child(text, "definitions", "description", value, "decision_not_dmn")
 
 
+def with_tags(text: str, tags: tuple[str, ...]) -> str:
+    """Le même texte, les tags du `dmn:definitions` portés à `tags` (aucun : retirés, sans
+    laisser de conteneur vide). Un texte qui les porte déjà revient tel quel (ticket
+    7658c23f)."""
+    if parse_decision(text).tags == (tags or None):
+        return text
+    return with_urban_tags(
+        text, "definitions", tags, missing="decision_not_dmn", leading=("description",)
+    )
+
+
+def stored_tags(root: Path, key: str) -> tuple[str, ...]:
+    """Les tags de la décision telle qu'écrite ; aucun si le fichier manque ou est
+    illisible."""
+    try:
+        return parse_decision((root / decision_path(key)).read_text(encoding="utf-8")).tags or ()
+    except (CartographieError, UnicodeDecodeError, OSError):
+        return ()
+
+
 def with_detail(text: str, key: str | None, type_slug: str = "") -> str:
     """Le même texte, le `dmn:definitions` rattaché à l'objet détaillé `key` (None :
     rattachement retiré). Seule la référence change ; le conteneur créé suit la
@@ -501,12 +545,19 @@ def with_detail(text: str, key: str | None, type_slug: str = "") -> str:
     )
 
 
-def save_decision(root: Path, key: str, text: str, *, create: bool) -> list[Problem]:
+def save_decision(
+    root: Path, key: str, text: str, *, create: bool, tags: tuple[str, ...] | None = None
+) -> list[Problem]:
     """Écrit une décision (création, import ou enregistrement de l'éditeur) : le texte
     tel quel, l'`id` du document aligné sur la clé. Refus nommés (rien n'est écrit) :
     clé invalide, décision déjà présente ou absente, XML illisible ou pas du DMN, dessin
     absent, référence vers une clé inexistante ou vers une relation. Un objet que le
-    réglage DMN n'admet plus n'est qu'un avertissement (`WARNING_CODES`), relu ensuite."""
+    réglage DMN n'admet plus n'est qu'un avertissement (`WARNING_CODES`), relu ensuite.
+
+    Tags (ticket 7658c23f) : `tags` donnés (l'agent, contrôlés avant) sont écrits ; sinon
+    un texte qui n'en porte pas garde ceux du fichier. La route de l'éditeur retire ceux
+    qu'il rend (`cartographie_decisions`) : urban-dmn garde les extensions telles qu'à
+    l'ouverture, et rendrait des tags changés depuis dans « Propriétés »."""
     if not is_valid_key(key):
         raise CartographieError("decision_key_invalid", key=key)
     path = decision_path(key)
@@ -515,7 +566,11 @@ def save_decision(root: Path, key: str, text: str, *, create: bool) -> list[Prob
         raise CartographieError("decision_exists", status=409, key=key)
     if not create and not exists:
         raise CartographieError("decision_not_found", status=404, key=key)
-    parse_decision(text)  # illisible ou pas du DMN : refusé avec le message de l'analyseur
+    parsed = parse_decision(text)  # illisible ou pas du DMN : refusé avec son message
+    if tags is not None:
+        text = with_tags(text, tags)
+    elif parsed.tags is None and exists and (kept := stored_tags(root, key)):
+        text = with_tags(text, kept)
     text = with_definitions_id(text, key)
     problems = check_decision(parse_decision(text), path, key, read_cartographie(root))
     blocking = [p for p in problems if p.code not in WARNING_CODES]
@@ -570,6 +625,31 @@ def new_decision_xml(
 def with_decision_name(text: str, name: str) -> str:
     """Le même texte, le nom du `dmn:definitions` remplacé (ajouté s'il manque)."""
     return with_name(text, "definitions", name, "decision_not_dmn")
+
+
+def renamed_decision(text: str, name: str) -> str:
+    """Le même texte, la décision renommée (menu « Renommer… » de la vignette, Gael,
+    20/12/2026) : le nom du `dmn:definitions`, que montre la vignette. La seule décision
+    dessinée, si elle portait le même nom, suit (Gael, 20/12/2026 : même règle que la
+    piscine d'un processus) : une décision créée dans Ossie naît sous ce nom, et l'aperçu
+    garderait sinon l'ancien. Plusieurs décisions, ou une décision au nom différent, ne
+    sont pas touchées : elles nomment autre chose que le fichier."""
+    old = attribute_value(text, "definitions", "name")
+    out = with_decision_name(text, name)
+    if (
+        _decision_count(out) == 1
+        and old is not None
+        and attribute_value(out, "decision", "name") == old
+    ):
+        out = with_name(out, "decision", name, "decision_not_dmn")
+    return out
+
+
+def _decision_count(text: str) -> int:
+    count, start = 0, 0
+    while (tag := start_tag(text, "decision", start)) is not None:
+        count, start = count + 1, tag.end()
+    return count
 
 
 # --- Aperçu d'une vignette ------------------------------------------------------------------

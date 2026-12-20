@@ -40,8 +40,10 @@ from ossie_studio.cartographie.decision import (
     preview,
     read_decision,
     referenced_objects,
+    renamed_decision,
     resolve_reference,
     save_decision,
+    stored_tags,
     with_decision_name,
     with_description,
     with_detail,
@@ -92,6 +94,11 @@ class CheckBody(BaseModel):
 class AttachBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     detail_of: str | None = None
+
+
+class RenameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = ""
 
 
 class SaveBody(BaseModel):
@@ -524,7 +531,10 @@ async def save_decision_route(
         content = _checked(body.content)
         if body.description is not None:
             content = with_description(content, body.description)
-        save_decision(root, key, content, create=False)
+        # Ticket 7658c23f : les tags ne viennent jamais de l'éditeur. Un dessin ouvert avant
+        # un tag posé dans « Propriétés » le retirerait (ou remettrait un tag retiré) ; ceux
+        # du fichier restent, seule la route des tags les change.
+        save_decision(root, key, content, create=False, tags=stored_tags(root, key))
 
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
@@ -558,6 +568,37 @@ async def attach_decision(
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
         f"rattache la décision {key}", key, write,
+    )  # fmt: skip
+
+
+@router.post("/{key}/renommer")
+async def rename_decision(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieAccess,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    body: RenameBody,
+) -> dict[str, object]:
+    """Renomme la décision (menu « Renommer… » de la vignette, Gael, 20/12/2026) : le nom
+    du `dmn:definitions`, que montre la vignette, et celui de la seule décision dessinée
+    si elle portait le même (`renamed_decision`) ; la clé reste."""
+    await require_kind(conn, user, space_id, diagram_kind(DMN), UPDATE)
+    name = body.name.strip()
+    if not name:
+        raise api_error(CartographieError("decision_name_missing"))
+
+    def write(root: Path) -> None:
+        read_decision(root, key)  # la décision doit exister
+        text = (root / decision_path(key)).read_text(encoding="utf-8")
+        save_decision(root, key, renamed_decision(text, name), create=False)
+
+    return await _write(
+        conn, crypto, workdir, manager, space_id, branch_id, user,
+        f"renomme la décision {key}", key, write,
     )  # fmt: skip
 
 

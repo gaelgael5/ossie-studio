@@ -15,6 +15,7 @@ from ossie_studio.audit.service import CREATED, UPDATED, audited
 from ossie_studio.auth.forms import parse_credentials, parse_email, parse_password
 from ossie_studio.auth.service import db_get_user_by_id
 from ossie_studio.auth.sessions import open_session
+from ossie_studio.client_address import client_ip
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.errors import ApiError
@@ -52,16 +53,9 @@ class ResetBody(BaseModel):
     password: str = Field(default="", max_length=200)
 
 
-def _ip(request: Request) -> str:
-    """L'adresse du visiteur : la première de X-Forwarded-For (posée par le proxy du
-    frontend), sinon celle de la connexion. Sert seulement à limiter les demandes."""
-    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    return forwarded or (request.client.host if request.client else "")
-
-
 def _ctx(request: Request, conn: Any, crypto: CryptoService, http: Any) -> Context:
     settings = request.app.state.settings
-    return Context(conn, crypto, http, getattr(settings, "public_base_url", ""), _ip(request))
+    return Context(conn, crypto, http, getattr(settings, "public_base_url", ""), client_ip(request))
 
 
 def _error(exc: SignupError) -> ApiError:

@@ -136,7 +136,11 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # pour compter les imports qui la citent et refuser sa suppression (ticket 06e4a2f2). Le
 # secret cité (`import_secret`, version 32) n'est plus extrait : les secrets ne se
 # partagent plus (ticket b8e6820c), et la même réindexation l'efface.
-INDEXER_VERSION = 38
+# 39 : description et tags gouvernés des processus BPMN et des décisions DMN, dans la
+# synthèse gardée de chaque fichier (`process_summary`, `decision_summary`), pour que la
+# recherche globale les cherche sans relire les fichiers (tickets feb1dd99 et 7658c23f ;
+# Gael, 19/12/2026, réindexation acceptée, faite à la livraison).
+INDEXER_VERSION = 39
 
 ANY_TYPE = "*"
 

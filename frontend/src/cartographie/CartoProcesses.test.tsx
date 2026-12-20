@@ -282,6 +282,23 @@ describe('Cartographie — écran Processus (ticket 7e061c3e)', () => {
     expect(JSON.parse(String(attach?.body))).toEqual({ detail_of: 'processus-metier/PRC-RETOURS-METIER' })
   })
 
+  it('renommer depuis le menu « … » de la vignette : le nom seul part (Gael, 20/12/2026)', async () => {
+    const calls = setup()
+    await screen.findByRole('link', { name: 'Traitement des retours' })
+    const user = userEvent.setup()
+    await user.click(within(card('Traitement des retours')).getByRole('button', { name: 'Actions du processus' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Renommer…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Renommer « Traitement des retours »' })
+    const confirm = within(dialog).getByRole('button', { name: 'Renommer' })
+    expect(confirm).toBeDisabled() // même nom : rien à faire
+    await user.clear(within(dialog).getByLabelText('Nom'))
+    await user.type(within(dialog).getByLabelText('Nom'), 'Retours en magasin')
+    await user.click(confirm)
+    const path = `${BASE}/processus/PRC-RETOURS/renommer`
+    await waitFor(() => expect(calls.some((c) => c.path === path)).toBe(true))
+    expect(JSON.parse(String(calls.find((c) => c.path === path)?.body))).toEqual({ name: 'Retours en magasin' })
+  })
+
   it('sans le droit de modifier : vignettes visibles, ni création ni import (critère 5)', async () => {
     setup({ capabilities: ['cartographie:read'] })
     await screen.findByRole('link', { name: 'Prise de commande — détail' })

@@ -13,12 +13,16 @@ Décisions :
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.governed_tags import (
+    file_vocabulary,
+    resolve_tags,
+    tags_payload,
+)
 from ossie_studio.cartographie.model import (
     CartoObject,
     is_valid_key,
@@ -27,42 +31,9 @@ from ossie_studio.cartographie.model import (
     parse_object,
 )
 from ossie_studio.cartographie.type_lock_rules import refuse_locked
-from ossie_studio.governance.repo import read_tags
-from ossie_studio.governance.tags import is_valid_tag_id, normalize_tag_id
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.roundtrip import write_document
 from ossie_studio.slugs import is_valid_slug
-
-
-def file_vocabulary(root: Path) -> list[str]:
-    """Les tags du vocabulaire de la Gouvernance, dans la vue, triés."""
-    return sorted(normalize_tag_id(t.id) for t in read_tags(root))
-
-
-def resolve_tags(known: Iterable[str], wanted: Iterable[str]) -> tuple[str, ...]:
-    """Les tags à ranger : normalisés, sans doublon, dans l'ordre saisi. Lève
-    CartographieError `object_tag_invalid` ou `object_tag_unknown` (valeur citée)."""
-    vocabulary = set(known)
-    kept: list[str] = []
-    for value in wanted:
-        tag = normalize_tag_id(value)
-        if not is_valid_tag_id(tag):
-            raise CartographieError("object_tag_invalid", tag=value.strip())
-        if tag not in vocabulary:
-            raise CartographieError("object_tag_unknown", tag=tag)
-        if tag not in kept:
-            kept.append(tag)
-    return tuple(kept)
-
-
-def tags_payload(vocabulary: list[str], tags: Iterable[str]) -> dict[str, Any]:
-    """Les tags posés, chacun avec `known` (faux s'il a quitté le vocabulaire), et le
-    vocabulaire pour en ajouter."""
-    known = set(vocabulary)
-    return {
-        "tags": [{"tag": tag, "known": normalize_tag_id(tag) in known} for tag in tags],
-        "vocabulary": vocabulary,
-    }
 
 
 def file_read_object(root: Path, type_slug: str, key: str) -> CartoObject:

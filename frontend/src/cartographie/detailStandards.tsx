@@ -1,23 +1,20 @@
-import { Fragment } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { OriginLink } from '../navigation/origin'
 import { api } from '../apiClient'
 import type { CartoDetailStandard, CartoTypeSummary } from '../apiClient'
 
 // Diagrammes associables (ticket 2e089666, epic « Cartographie — types et objets ») : un
 // type accepte une liste de standards de détail (`x-details` : BPMN, DMN, séquence). Ce
-// module dit qui accepte quoi, pour les fenêtres « Rattacher », la fiche d'un objet et
-// l'en-tête « Se rattache à : » des écrans Processus, Décisions et Séquences.
+// module dit qui accepte quoi, pour les fenêtres « Rattacher », la fiche d'un objet et la
+// note « aucun type n'accepte… » des écrans Processus, Décisions et Séquences.
 
 /** Les standards dans l'ordre de la liste fermée du serveur. */
 export const DETAIL_STANDARDS: CartoDetailStandard[] = ['bpmn', 'dmn', 'sequence']
 
-/** L'adresse de la liste des types et de l'écran d'un type (comme `cartoTypePath` de
- * l'écran Cartographie, sans en dépendre : cet écran importe les onglets). */
+/** L'adresse de la liste des types (comme l'écran Cartographie, sans en dépendre : cet
+ * écran importe les onglets). */
 const TYPES_LIST_PATH = '/cartographie/types'
-const typePath = (slug: string) => `${TYPES_LIST_PATH}/${encodeURIComponent(slug)}`
 
 /** L'objet (ou le type) accepte-t-il ce standard de détail ? */
 export function acceptsDetail(item: { details?: CartoDetailStandard[] }, standard: CartoDetailStandard): boolean {
@@ -55,9 +52,11 @@ export function useTypesAccepting(spaceId: string, branchId: string, standard: C
   return Array.isArray(listed) ? typesAccepting(listed, standard) : undefined
 }
 
-/** « Se rattache à : Interaction applicative, Interaction métier », chaque type menant à
- * son écran ; sans type, « Aucun type n'accepte les diagrammes de séquence » et le lien
- * vers la liste des types. `compact` : la ligne d'une vignette (sans lien vers la liste). */
+/** Seulement quand aucun type n'accepte ce genre de diagramme : « Aucun type n'accepte les
+ * diagrammes de séquence » et le lien vers la liste des types. La ligne « Se rattache à :
+ * Interaction applicative, … » a été retirée de l'en-tête et des vignettes (Gael,
+ * 19/12/2026 : « ça ne sert à rien ») ; le rattachement se voit dans « détail de ».
+ * `compact` : la ligne d'une vignette (sans lien vers la liste). */
 export function AttachableTypes({
   standard,
   types,
@@ -68,34 +67,18 @@ export function AttachableTypes({
   compact?: boolean
 }) {
   const { t } = useTranslation()
-  if (types === undefined) return null
-  if (types.length === 0) {
-    return (
-      <p className={`carto-attachable${compact ? ' muted small' : ''}`} role="note">
-        {t(`cartoAttachesToNone_${standard}`)}
-        {compact ? null : (
-          <>
-            {' '}
-            <Link to={TYPES_LIST_PATH} className="carto-over-cover">
-              {t('cartoAttachesToTypes')}
-            </Link>
-          </>
-        )}
-      </p>
-    )
-  }
+  if (types === undefined || types.length > 0) return null
   return (
-    <p className={`carto-attachable${compact ? ' muted small' : ''}`}>
-      <span className="carto-attachable-label">{t('cartoAttachesTo')}</span>{' '}
-      {types.map((ty, i) => (
-        <Fragment key={ty.slug}>
-          {i > 0 ? ', ' : null}
-          {/* La page du type ramène à l'écran d'où l'on vient (bug b2a1ef3b). */}
-          <OriginLink to={typePath(ty.slug)} className="carto-over-cover">
-            {ty.title}
-          </OriginLink>
-        </Fragment>
-      ))}
+    <p className={`carto-attachable${compact ? ' muted small' : ''}`} role="note">
+      {t(`cartoAttachesToNone_${standard}`)}
+      {compact ? null : (
+        <>
+          {' '}
+          <Link to={TYPES_LIST_PATH} className="carto-over-cover">
+            {t('cartoAttachesToTypes')}
+          </Link>
+        </>
+      )}
     </p>
   )
 }

@@ -487,6 +487,8 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_object_in_model",
     "carto_object_tag_invalid",
     "carto_object_tag_unknown",
+    "carto_diagram_tag_invalid",
+    "carto_diagram_tag_unknown",
     "contract_owner_invalid",
     "contract_owner_unknown",
     "contract_owner_type_not_allowed",

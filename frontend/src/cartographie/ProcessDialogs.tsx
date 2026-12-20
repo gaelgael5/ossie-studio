@@ -8,7 +8,7 @@ import { errorMessages } from '../errors'
 import { slugify } from '../slug'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { Check, Dialog, DetailPicker } from './DialogParts'
+import { Check, Dialog, DetailPicker, RenameDialog } from './DialogParts'
 import type { DetailChoice } from './DialogParts'
 import { ProcessPreview } from './ProcessPreview'
 import { cartoProcessPath } from './ProcessesTab'
@@ -406,6 +406,32 @@ export function AttachProcessDialog({
         </BusyButton>
       </div>
     </Dialog>
+  )
+}
+
+/** « Renommer… » au menu de la vignette (Gael, 20/12/2026) : le nom seul, la clé reste.
+ * Le serveur renomme aussi l'unique piscine qui portait le même nom. */
+export function RenameProcessDialog({
+  spaceId,
+  branchId,
+  process,
+  onClose,
+}: {
+  spaceId: string
+  branchId: string
+  process: CartoProcessSummary
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  return (
+    <RenameDialog
+      title={t('cartoRenameProcessTitle', { name: process.name })}
+      name={process.name}
+      rename={(name) => api.renameCartoProcess(spaceId, branchId, process.key, name)}
+      onDone={invalidate}
+      onClose={onClose}
+    />
   )
 }
 

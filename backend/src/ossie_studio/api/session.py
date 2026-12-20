@@ -15,6 +15,7 @@ from ossie_studio.auth.service import (
     resolve_login,
 )
 from ossie_studio.auth.sessions import open_session
+from ossie_studio.client_address import client_ip
 from ossie_studio.deps import ConnDep, bootstrap_is_done, get_current_user
 from ossie_studio.errors import ApiError
 from ossie_studio.models import OidcConnector
@@ -125,10 +126,12 @@ async def setup(request: Request, conn: ConnDep, body: Credentials) -> dict[str,
     return {"user": user_payload(user)}
 
 
-def _refuse_if_throttled(guard: LoginGuard, email: str) -> None:
-    seconds = guard.retry_after(email)
+def _refuse_if_throttled(guard: LoginGuard, email: str, client: str) -> None:
+    seconds = guard.retry_after(email, client)
     if seconds is not None:
-        log.warning("login_throttled", email=guard.key(email)[:320], retry_after=seconds)
+        log.warning(
+            "login_throttled", email=guard.key(email)[:320], client=client, retry_after=seconds
+        )
         raise ApiError("login_throttled", status_code=429, seconds=seconds)
 
 
@@ -136,26 +139,27 @@ def _refuse_if_throttled(guard: LoginGuard, email: str) -> None:
 async def login(request: Request, body: Credentials) -> dict[str, object]:
     """Connexion par mot de passe, derrière la garde du ticket c47365dc : pas de
     connexion à la base tenue pendant le calcul argon2 (d'où l'absence de `ConnDep`),
-    calculs simultanés bornés, essais limités par adresse, chaque échec journalisé (sans
-    le mot de passe)."""
+    calculs simultanés bornés, essais limités par compte et par adresse IP du client,
+    chaque échec journalisé (sans le mot de passe)."""
     guard: LoginGuard = request.app.state.login_guard
     email = body.email.strip()
-    _refuse_if_throttled(guard, email)
+    client = client_ip(request)
+    _refuse_if_throttled(guard, email, client)
     try:
         async with guard.verifying():
             # Revu une fois la place obtenue : les essais qui attendaient pendant les
             # échecs précédents ne passent pas.
-            _refuse_if_throttled(guard, email)
+            _refuse_if_throttled(guard, email, client)
             user = await resolve_login(request.app.state.pool, email, body.password)
     except LoginBusyError:
         log.warning("login_busy")
         raise ApiError("login_busy", status_code=429) from None
     if user is None:
-        failures = guard.record_failure(email)
+        failures = guard.record_failure(email, client)
         log.warning(
             "login_failed",
             email=guard.key(email)[:320],
-            client=request.client.host if request.client else "",
+            client=client,
             failures=failures,
         )
         raise ApiError("invalid_credentials", status_code=401)

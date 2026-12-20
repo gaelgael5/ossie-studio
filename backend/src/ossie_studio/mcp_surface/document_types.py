@@ -863,7 +863,11 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         name="carto_modele",
         # `carto` : les contrôles du modèle dans la publication (ticket 8b97e443).
         validation=(_READABLE, _CARTO, _REFERENCES),
-        description="A model of the map: the objects it keeps and its views.",
+        # Les tags (ticket ee5256c9) : dits ici pour que l'agent sache qu'il peut les écrire.
+        description=(
+            "A model of the map: the objects it keeps and its views. Optional `tags`: governed "
+            "tags from the Governance vocabulary; omitted on write, the stored ones are kept."
+        ),
         label="modèle de cartographie",
         identity=(IdentityField("slug", "Slug of the model.", _SLUG),),
         standard="carto-modele",
@@ -919,7 +923,11 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         name="processus",
         validation=(_CARTO, _REFERENCES),
         description=(
-            "A BPMN 2.0 process (XML, diagram included) detailing a business process of the map."
+            "A BPMN 2.0 process (XML, diagram included) detailing a business process of the map. "
+            # Les tags (ticket 7658c23f) : dits ici pour que l'agent sache qu'il peut les écrire.
+            "Optional governed tags (Governance vocabulary): <urban:tags><urban:tag>…</urban:tag>"
+            "</urban:tags> in the extensionElements of the first bpmn:process; omitted on "
+            "write, the stored ones are kept; an empty <urban:tags/> removes them."
         ),
         label="processus BPMN",
         identity=(
@@ -944,7 +952,11 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         validation=(_CARTO, _REFERENCES),
         description=(
             "A DMN decision (XML, DMNDI diagram included) detailing an object of the map whose "
-            "type is detailed in DMN."
+            "type is detailed in DMN. "
+            # Les tags (ticket 7658c23f), comme pour un processus.
+            "Optional governed tags (Governance vocabulary): <urban:tags><urban:tag>…</urban:tag>"
+            "</urban:tags> in the extensionElements of dmn:definitions; omitted on write, the "
+            "stored ones are kept; an empty <urban:tags/> removes them."
         ),
         label="décision DMN",
         identity=(IdentityField("key", "Key of the DMN decision.", f"{_KEY}, e.g. 'DMN-REMISE'"),),
@@ -968,8 +980,9 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         validation=(_CARTO,),
         description=(
             "A sequence diagram: pure Mermaid (sequenceDiagram) and its annex (description, "
-            "links to the map), detailing an object of the map whose type is detailed by "
-            "sequences."
+            "governed `tags`, links to the map), detailing an object of the map whose type is "
+            "detailed by sequences. Tags come from the Governance vocabulary; omitted from the "
+            "annex on write, the stored ones are kept."
         ),
         label="diagramme de séquence",
         identity=(

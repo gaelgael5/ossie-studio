@@ -90,6 +90,10 @@ DETAIL_KEY = "detaille"
 # l'hôte que le composant garde sans la lire. Gael, 16/12/2026 : « il faut que chaque
 # diagramme puisse avoir sa description ».
 DESCRIPTION_KEY = "description"
+# Les tags gouvernés de la séquence (ticket ee5256c9), à côté de la description : une clé de
+# l'hôte, comme elle, que le composant urban-sequence accepte sans la lire. Seule la route
+# des tags les change (`diagram_tags`) ; toute autre écriture les garde (`save_sequence`).
+TAGS_KEY = "tags"
 # L'origine d'une séquence importée depuis raw (ticket 4ddec033) : la source et le chemin
 # de la copie sous `raw/diagrams/`. À titre d'information : rien ne suit le diagramme.
 ORIGIN_KEY = "origine"
@@ -279,6 +283,11 @@ class Sequence:
         return _text(diagram.get(DESCRIPTION_KEY)) if isinstance(diagram, dict) else ""
 
     @property
+    def tags(self) -> tuple[str, ...]:
+        """Les tags posés (clé `tags` de l'annexe, ticket ee5256c9), tels qu'écrits."""
+        return annex_tags(self.annex)
+
+    @property
     def detail_of(self) -> str | None:
         """L'objet détaillé, tel qu'écrit dans l'annexe (None : non rattachée)."""
         return _text(self.annex.get(DETAIL_KEY)) or None
@@ -354,6 +363,15 @@ def annex_sequence(annex: dict[str, Any]) -> Sequence:
 
 def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
+
+
+def annex_tags(annex: dict[str, Any]) -> tuple[str, ...]:
+    """Les tags d'une annexe ; une valeur qui n'est pas une liste de textes (écrite à la
+    main) est lue comme aucun tag, sans rendre la séquence illisible."""
+    value = annex.get(TAGS_KEY)
+    if not isinstance(value, list):
+        return ()
+    return tuple(text for text in (_text(v) for v in value) if text)
 
 
 def parse_annex(text: str | None) -> dict[str, Any]:
@@ -584,8 +602,10 @@ def sequence_keys(files: RepoFiles) -> list[str]:
 
 def sequence_summary(mermaid: str, annex_text: str | None) -> dict[str, Any]:
     """Ce que la liste des séquences montre d'un couple de fichiers : lisible ou non, et
-    pour une séquence lisible son nom, l'objet qu'elle détaille et ce qui est relié à la
-    cartographie."""
+    pour une séquence lisible son nom, sa description, l'objet qu'elle détaille et ce qui est
+    relié à la cartographie. La description n'est pas montrée par la liste : elle devient le
+    texte que la recherche globale cherche (ticket feb1dd99), comme ses tags (ticket
+    ee5256c9)."""
     try:
         sequence = parse_sequence(mermaid, annex_text)
     except CartographieError:
@@ -593,6 +613,8 @@ def sequence_summary(mermaid: str, annex_text: str | None) -> dict[str, Any]:
     return {
         "readable": True,
         "name": sequence.name,
+        "description": sequence.description,
+        "tags": list(sequence.tags),
         "detail_of": sequence.detail_of,
         "participants_linked": sequence.participants_linked,
         "messages_linked": sequence.messages_linked,
@@ -863,7 +885,11 @@ def save_sequence(
 def _with_current_pointers(annex: dict[str, Any], annex_file: Path) -> dict[str, Any]:
     """Les pointeurs des clichés exposés (`cliches`, ticket f67dbc4b) ne s'écrivent que par
     les clichés : ceux de l'annexe actuelle restent, quoi que rende l'éditeur ou un agent
-    (un cliché pris pendant l'édition n'est pas perdu à l'enregistrement)."""
+    (un cliché pris pendant l'édition n'est pas perdu à l'enregistrement).
+
+    Les tags (ticket ee5256c9) : une annexe qui ne les donne pas (éditeur, import, agent qui
+    ne les connaît pas) garde ceux de l'annexe actuelle ; seule la route des tags les change.
+    Une annexe qui les donne les écrit (agent : contrôlés avant, `diagram_tags`)."""
     kept = {k: v for k, v in annex.items() if k != POINTERS_KEY}
     current: dict[str, Any] = {}
     try:
@@ -873,7 +899,30 @@ def _with_current_pointers(annex: dict[str, Any], annex_file: Path) -> dict[str,
         current = {}
     if POINTERS_KEY in current:
         kept[POINTERS_KEY] = current[POINTERS_KEY]
+    if TAGS_KEY not in kept and TAGS_KEY in current:
+        kept = with_tags(kept, annex_tags(current))
+    elif TAGS_KEY in kept and not kept[TAGS_KEY]:
+        del kept[TAGS_KEY]  # aucun tag : la clé disparaît
     return kept
+
+
+def with_tags(annex: dict[str, Any], tags: tuple[str, ...]) -> dict[str, Any]:
+    """La même annexe avec ces tags, rangés à côté de la description (sinon du nom, sinon à
+    la fin) ; aucun tag : la clé `tags` est retirée (ticket ee5256c9). L'ordre ne vaut que
+    pour une annexe neuve : réécrite en aller-retour, une annexe existante reçoit la clé à
+    sa fin, sans que ses autres lignes bougent."""
+    out = {k: v for k, v in annex.items() if k != TAGS_KEY}
+    if not tags:
+        return out
+    after = next((k for k in (DESCRIPTION_KEY, NAME_KEY) if k in out), None)
+    if after is None:
+        return {**out, TAGS_KEY: list(tags)}
+    placed: dict[str, Any] = {}
+    for k, v in out.items():
+        placed[k] = v
+        if k == after:
+            placed[TAGS_KEY] = list(tags)
+    return placed
 
 
 def _kept_problems(root: Path, key: str, space: Cartographie) -> set[tuple[str, str, str]]:

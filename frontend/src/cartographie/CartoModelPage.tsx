@@ -37,6 +37,7 @@ import type { ExposeControls } from '../snapshots/ExposeButton'
 import { VanishedBanner, forEditor, isMoved, vanishedOf, vanishedOfError } from './VanishedItems'
 import { DiagramExportDialog } from './DiagramExport'
 import { ModelPropertiesDialog } from './ModelPropertiesDialog'
+import { DiagramTagsSection } from './DiagramTagsSection'
 import { AddViewDialog } from './AddViewDialog'
 import type { ModelIdentity } from './ModelPropertiesDialog'
 import { ExposeButton } from '../snapshots/ExposeButton'
@@ -630,7 +631,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               setEditingProperties(false)
             }}
             onClose={() => setEditingProperties(false)}
-          />
+          >
+            <DiagramTagsSection spaceId={spaceId} branchId={branchId} diagram={{ kind: 'modeles', slug }} readOnly={!canWrite} />
+          </ModelPropertiesDialog>
         </ManagedCulturesProvider>
       ) : null}
       {exporting ? (

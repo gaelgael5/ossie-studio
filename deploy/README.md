@@ -38,7 +38,12 @@ Facultatives : `PUBLIC_BASE_URL` (l'adresse à laquelle les personnes ouvrent
 l'application ; nécessaire à la connexion OIDC et aux liens des mails d'inscription et de
 mot de passe oublié, sauf si un administrateur la règle dans Réglages › Paramètres),
 `OSSIE_PORT`, `OSSIE_VERSION`
-(`latest` par défaut ; `sha-<commit>` ou `1.2.3` pour figer une version).
+(`latest` par défaut ; `sha-<commit>` ou `1.2.3` pour figer une version),
+`TRUSTED_PROXY_HOPS` (le nombre de relais de confiance devant le backend : `1` si les
+personnes ouvrent directement le frontend, `2` si le relais HTTPS de la machine est devant
+lui ; sert à lire l'adresse réelle d'un visiteur pour limiter les demandes d'inscription et
+de mot de passe oublié. Trop petit, l'adresse peut être forgée ; trop grand, tous les
+visiteurs partagent la même limite).
 
 La passerelle LiteLLM a ses propres variables, obligatoires seulement quand on l'active :
 voir [Activer la passerelle](#activer-la-passerelle).

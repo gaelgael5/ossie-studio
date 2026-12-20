@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconButton } from '../components/IconButton'
 import { htmlToMarkdown, looksLikeHtml, pasteMarkdown } from '../components/htmlToMarkdown'
@@ -45,12 +46,15 @@ export function DiagramPropertiesDialog({
   readOnly,
   onApply,
   onClose,
+  children,
 }: {
   title: string
   description: string
   readOnly: boolean
   onApply: (description: string) => void
   onClose: () => void
+  /** Ce qui s'enregistre à part, tout de suite (les tags, ticket ee5256c9). */
+  children?: ReactNode
 }) {
   const { t } = useTranslation()
   const [value, setValue] = useState(description)
@@ -96,6 +100,7 @@ export function DiagramPropertiesDialog({
             </button>
           </div>
         ) : null}
+        {children}
         {readOnly ? null : <span className="field-hint">{t('cartoModelPropertiesHint')}</span>}
         <div className="row modal-foot">
           {readOnly ? (

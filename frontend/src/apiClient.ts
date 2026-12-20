@@ -7252,6 +7252,9 @@ async function restoreUpload(file: File): Promise<{ id: string }> {
   return body as { id: string }
 }
 
+/** Les genres de diagramme qui portent des tags gouvernés (segment de leur route). */
+export type CartoTaggedKind = 'modeles' | 'sequences' | 'processus' | 'decisions'
+
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
   getAbout: () => apiFetch<AboutInfo>('/api/about'),
@@ -8432,6 +8435,16 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/tags`,
       { method: 'PUT', body: JSON.stringify({ tags }) },
     ),
+  // Tags gouvernés d'un diagramme, mêmes formes que ceux d'un objet ; enregistrés tout de
+  // suite, hors du dessin : modèle ArchiMate et séquence (ticket ee5256c9), processus BPMN et
+  // décision DMN (ticket 7658c23f). `kind` : le segment de la route du genre de diagramme.
+  getCartoDiagramTags: (spaceId: string, branchId: string, kind: CartoTaggedKind, id: string) =>
+    apiFetch<CartoObjectTags>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/${kind}/${encodeURIComponent(id)}/tags`),
+  saveCartoDiagramTags: (spaceId: string, branchId: string, kind: CartoTaggedKind, id: string, tags: string[]) =>
+    apiFetch<CartoObjectTags & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/${kind}/${encodeURIComponent(id)}/tags`,
+      { method: 'PUT', body: JSON.stringify({ tags }) },
+    ),
   // Ticket 0318d40d : liens d'un objet vers un contrat, un dataset ou une page de
   // documentation, rangés hors de son fichier (permis sur un objet verrouillé).
   getCartoObjectLinks: (spaceId: string, branchId: string, ref: CartoRef) =>
@@ -8687,6 +8700,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ detail_of: detailOf }),
     }),
+  /** Renomme un processus : son nom seul (et celui de son unique piscine de même nom). */
+  renameCartoProcess: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<CartoProcessSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/renommer`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
   deleteCartoProcess: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ deleted: string; revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}`, {
       method: 'DELETE',
@@ -8713,6 +8732,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  /** Renomme une décision : le nom du `dmn:definitions` seul, la clé reste. */
+  renameCartoDecision: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<CartoDecisionSummary & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/renommer`,
+      { method: 'POST', body: JSON.stringify({ name }) },
+    ),
   attachCartoDecision: (spaceId: string, branchId: string, key: string, detailOf: string | null) =>
     apiFetch<CartoDecisionSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/rattacher`,
@@ -8811,6 +8836,12 @@ export const api = {
       body: JSON.stringify(body),
     }),
   /** Rattache la séquence à l'objet qu'elle détaille ; null la détache. */
+  /** Renomme une séquence : le nom de son annexe seul, la clé et le Mermaid restent. */
+  renameCartoSequence: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<CartoSequenceSummary & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/renommer`,
+      { method: 'POST', body: JSON.stringify({ name }) },
+    ),
   attachCartoSequence: (spaceId: string, branchId: string, key: string, detailOf: string | null) =>
     apiFetch<CartoSequenceSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/rattacher`,

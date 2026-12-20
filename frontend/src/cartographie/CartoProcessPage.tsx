@@ -35,6 +35,7 @@ import { refreshCanvasSize } from './urbanBpmn'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 import { WikiHelp, wikiUrl } from '../components/WikiHelp'
 import { DiagramPropertiesDialog, useDiagramDescription } from './DiagramProperties'
+import { DiagramTagsSection } from './DiagramTagsSection'
 
 // Page d'un processus BPMN de la cartographie (on y arrive par « Ouvrir », par l'import
 // ou par la fiche d'un processus métier ; ticket 7e061c3e) : l'éditeur urban-bpmn y
@@ -145,7 +146,15 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
     () => ({
       toolbox: async () => {
         const answer = await api.getCartoProcessToolbox(spaceId, branchId, processKey)
-        return answer.groupes.map((g) => (GROUP_LABELS[g.id] ? { ...g, libelle: t(GROUP_LABELS[g.id]) } : g))
+        // Rattaché, mais rien n'est relié au processus métier : le groupe « Liés au
+        // processus » ne vient pas (le composant tait un groupe vide) et l'on croyait que
+        // rien n'était trouvé (Gael, 19/12/2026). Le titre des autres objets le dit.
+        const detailName = process.data?.detail_of?.name ?? process.data?.detail_of?.key
+        const noneLinked = Boolean(detailName) && !answer.groupes.some((g) => g.id === 'lies')
+        return answer.groupes.map((g) => {
+          if (g.id === 'autres' && noneLinked) return { ...g, libelle: t('cartoBpmnOthersNoneLinked', { name: detailName }) }
+          return GROUP_LABELS[g.id] ? { ...g, libelle: t(GROUP_LABELS[g.id]) } : g
+        })
       },
       drop: async (cle) => {
         const dropped = await api.dropCartoProcessObject(spaceId, branchId, processKey, cle, collaboration.current)
@@ -266,6 +275,19 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
               ) : (
                 <span className="carto-model-warn carto-process-unattached">{t('cartoProcessUnattached')}</span>
               )
+            ) : null}
+            {/* Changer le processus métier détaillé là où on le lit : le seul bouton en
+                icône de la barre passait inaperçu (Gael, 19/12/2026). */}
+            {attachable ? (
+              <button
+                type="button"
+                className="btn-link carto-process-change-detail"
+                disabled={dirty}
+                title={dirty ? t('cartoProcessSaveFirst') : undefined}
+                onClick={() => setAttaching(true)}
+              >
+                {detail ? t('cartoProcessChangeDetail') : t('cartoProcessAttach')}
+              </button>
             ) : null}
           </div>
           <AttachableTypes standard="bpmn" types={accepting} />
@@ -422,7 +444,10 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
             setEditingProperties(false)
           }}
           onClose={() => setEditingProperties(false)}
-        />
+        >
+          {/* Ticket 7658c23f : enregistrés tout de suite, même sans éditeur ouvert. */}
+          <DiagramTagsSection spaceId={spaceId} branchId={branchId} diagram={{ kind: 'processus', key: processKey }} readOnly={!canWrite} />
+        </DiagramPropertiesDialog>
       ) : null}
       {exporting ? (
         <DiagramExportDialog

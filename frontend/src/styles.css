@@ -5246,9 +5246,6 @@ urban-archimate {
 .carto-model-body .carto-attachable {
   margin: 0;
 }
-.carto-attachable-label {
-  color: var(--muted);
-}
 .carto-detail-standards {
   display: flex;
   flex-direction: column;

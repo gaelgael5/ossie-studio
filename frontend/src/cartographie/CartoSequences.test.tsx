@@ -153,6 +153,9 @@ function setup(
         const req = JSON.parse(String(init?.body)) as { key: string; name: string; content?: string }
         written[req.key] = { ...sequence(req.key, req.name), state: 'created', dates: null, problems: [], content: req.content ?? 'sequenceDiagram\n', annex: null }
         body = { ...written[req.key], revision: 'draft:1' }
+      } else if (path.endsWith('/renommer')) {
+        const key = decodeURIComponent(path.split('/').slice(-2)[0])
+        body = { ...DETAILS[key], ...(JSON.parse(String(init?.body)) as { name: string }), revision: 'draft:2' }
       } else if (path.endsWith('/rattacher')) {
         const key = decodeURIComponent(path.split('/').slice(-2)[0])
         body = { ...DETAILS[key], revision: 'draft:2' }
@@ -415,6 +418,24 @@ describe('Cartographie — écran Séquences', () => {
     expect(calls.some((c) => c.path === `${BASE}/sequences/importer`)).toBe(false)
   })
 
+  it('renommer depuis le menu « … » de la vignette : le nom seul part (Gael, 20/12/2026)', async () => {
+    const calls = setup()
+    await screen.findByRole('link', { name: 'Paiement' })
+    const user = userEvent.setup()
+    await user.click(within(card('Paiement')).getByRole('button', { name: 'Actions de la séquence' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Renommer…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Renommer « Paiement »' })
+    const confirm = within(dialog).getByRole('button', { name: 'Renommer' })
+    expect(confirm).toBeDisabled() // même nom : rien à faire
+    await user.clear(within(dialog).getByLabelText('Nom'))
+    expect(confirm).toBeDisabled() // nom vide
+    await user.type(within(dialog).getByLabelText('Nom'), 'Paiement en ligne{Enter}')
+    const path = `${BASE}/sequences/SEQ-PAIEMENT/renommer`
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === path)).toBe(true))
+    expect(JSON.parse(String(calls.find((c) => c.path === path)?.body))).toEqual({ name: 'Paiement en ligne' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
   it('supprimer depuis la vignette, après confirmation', async () => {
     const calls = setup()
     await screen.findByRole('link', { name: 'Paiement' })
@@ -481,31 +502,12 @@ describe('Cartographie — séquences : les types qui les acceptent (ticket 2e08
     ['interaction-applicative', 'Interaction applicative', 'ApplicationInteraction', ['sequence']],
     ['acteur', 'Acteur métier', 'BusinessActor', []],
   ].map(([slug, title, archimate, details]) => ({ slug, title, archimate, details, path: 'p', properties: 0, objects: 0, state: null }))
-  /** La ligne « Se rattache à : » de l'en-tête (hors vignettes). */
-  const header = () =>
-    screen
-      .getAllByText('Se rattache à :')
-      .map((label) => label.closest('p') as HTMLElement)
-      .find((line) => !line.closest('article')) as HTMLElement
-
-  it('en tête de l’écran : « Se rattache à : Interaction applicative, Interaction métier », chacun vers son type (critère 5)', async () => {
+  it('la ligne « Se rattache à : » n’est plus affichée, ni en tête ni sur les vignettes (Gael, 19/12/2026)', async () => {
     setup({ types: TYPES })
     await screen.findByRole('link', { name: 'Passage de commande' })
-    const line = await waitFor(() => header())
-    expect(line).toHaveTextContent('Se rattache à : Interaction applicative, Interaction métier')
-    // Avec l'écran d'où l'on part, pour y revenir (bug b2a1ef3b).
-    expect(within(line).getByRole('link', { name: 'Interaction applicative' })).toHaveAttribute(
-      'href',
-      expect.stringMatching(/^\/cartographie\/types\/interaction-applicative\?retour=%2Fcartographie%2Fsequences/),
-    )
-    expect(within(line).getByRole('link', { name: 'Interaction métier' })).toHaveAttribute(
-      'href',
-      expect.stringMatching(/^\/cartographie\/types\/interaction-metier\?retour=/),
-    )
-    // Sur chaque vignette aussi, avec l'objet rattaché s'il l'est.
-    const commande = card('Passage de commande')
-    expect(within(commande).getByText('Se rattache à :').closest('p')).toHaveTextContent('Interaction applicative, Interaction métier')
-    expect(within(commande).getByRole('link', { name: 'Commande en ligne' })).toBeInTheDocument()
+    // L'objet rattaché reste visible sur la vignette.
+    expect(within(card('Passage de commande')).getByRole('link', { name: 'Commande en ligne' })).toBeInTheDocument()
+    expect(screen.queryByText(/Se rattache à/)).not.toBeInTheDocument()
   })
 
   it('aucun type n’accepte les séquences : le dire, avec un lien vers la liste des types', async () => {
@@ -516,11 +518,10 @@ describe('Cartographie — séquences : les types qui les acceptent (ticket 2e08
     expect(within(line).getByRole('link', { name: 'Voir les types' })).toHaveAttribute('href', '/cartographie/types')
   })
 
-  it('sur la page d’une séquence : « Se rattache à : » en tête', async () => {
+  it('sur la page d’une séquence : pas de ligne « Se rattache à : »', async () => {
     setup({ at: '/cartographie/sequences/SEQ-COMMANDE', types: TYPES })
     await screen.findByRole('heading', { level: 1, name: 'Passage de commande' })
-    const line = await waitFor(() => header())
-    expect(line).toHaveTextContent('Se rattache à : Interaction applicative, Interaction métier')
+    expect(screen.queryByText(/Se rattache à/)).not.toBeInTheDocument()
   })
 })
 

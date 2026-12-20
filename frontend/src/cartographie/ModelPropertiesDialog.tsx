@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconButton } from '../components/IconButton'
 import { ModelCulturesField, removedLabels } from './ModelCultures'
@@ -40,6 +41,7 @@ export function ModelPropertiesDialog({
   onClose,
   cultures,
   legend,
+  children,
 }: {
   initial: ModelIdentity
   readOnly: boolean
@@ -50,6 +52,8 @@ export function ModelPropertiesDialog({
   onClose: () => void
   cultures?: ModelCulturesInput
   legend?: ModelLegendInput
+  /** Ce qui s'enregistre à part, tout de suite (les tags, ticket ee5256c9). */
+  children?: ReactNode
 }) {
   const { t, i18n } = useTranslation()
   const [name, setName] = useState(initial.name)
@@ -133,6 +137,7 @@ export function ModelPropertiesDialog({
         </div>
         {cultures ? <ModelCulturesField value={codes} readOnly={readOnly} onChange={setCodes} /> : null}
         {legend ? <ModelLegendField value={items} initial={legend.initial} readOnly={readOnly} onChange={setItems} /> : null}
+        {children}
         {refused ? (
           <p className="field-error" role="alert">
             {t('cartoModelPropertiesRefused', { message: refused })}

@@ -181,6 +181,8 @@ def test_sans_annexe_et_non_rattachee(root: Path) -> None:
     assert sequence_summary(CONTRACT, None) == {
         "readable": True,
         "name": "",
+        "description": "",
+        "tags": [],
         "detail_of": None,
         "participants_linked": 0,
         "messages_linked": 0,
@@ -576,7 +578,12 @@ def test_sequences_citant_avec_description(root: Path) -> None:
         "diagram:\n  description: Le parcours d'achat.\n  references:\n"
         "    - {cle: APP-ERP, type: application}\n",
     )
-    _put(root, "SEQ-B", CONTRACT, "diagram:\n  references:\n    - {cle: APP-ERP, type: application}\n")
+    _put(
+        root,
+        "SEQ-B",
+        CONTRACT,
+        "diagram:\n  references:\n    - {cle: APP-ERP, type: application}\n",
+    )
     _put(root, "SEQ-C", CONTRACT, "diagram: [\n")
     assert sequences_citing_described(root, "application/APP-ERP") == [
         ("SEQ-A", "SEQ-A", "Le parcours d'achat."),

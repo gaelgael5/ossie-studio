@@ -99,14 +99,26 @@ def test_mermaid_piege(text: str) -> None:
     _fast(lambda: read_mermaid("docs/a.mmd", text))
 
 
-# Séquences, classes et entités : lues par `urban_sequence.parse` et `urban_class.parse`,
-# en temps linéaire depuis urban-sequence 2.2.2 et urban-class 1.1.2.
+# Séquences : lues par `urban_sequence.parse`, en temps linéaire depuis urban-sequence
+# 2.2.2 (version épinglée).
 @pytest.mark.parametrize(
     "text",
     [
         f"sequenceDiagram\n  A -> {SPACES}B\n",
         f"sequenceDiagram\n  participant A{SPACES}B\n",
         f"sequenceDiagram\n  note over {SPACES}A\n",
+    ],
+    ids=["sequence-message", "sequence-participant", "sequence-note"],
+)
+def test_mermaid_sequence_piege(text: str) -> None:
+    _fast(lambda: read_mermaid("docs/a.mmd", text))
+
+
+# Classes et entités : lues par `urban_class.parse`, en temps linéaire depuis urban-class
+# 1.1.2 (version épinglée).
+@pytest.mark.parametrize(
+    "text",
+    [
         f"classDiagram\n  A{'.' * 120_000}!\n",
         f"classDiagram\n  class A{SPACES}x\n",
         f"classDiagram\n  <<{SPACES}\n",
@@ -114,9 +126,6 @@ def test_mermaid_piege(text: str) -> None:
         f"erDiagram\n  A {{\n    string id{' PK' * 40_000}!\n  }}\n",
     ],
     ids=[
-        "sequence-message",
-        "sequence-participant",
-        "sequence-note",
         "classes-relation-en-points",
         "classes-declaration",
         "classes-annotation",
@@ -124,7 +133,7 @@ def test_mermaid_piege(text: str) -> None:
         "entites-attribut-a-cles",
     ],
 )
-def test_mermaid_sequence_et_classes_pieges(text: str) -> None:
+def test_mermaid_classes_piege(text: str) -> None:
     _fast(lambda: read_mermaid("docs/a.mmd", text))
 
 
