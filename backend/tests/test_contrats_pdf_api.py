@@ -150,7 +150,8 @@ async def test_lecteur_du_contrat_seulement(app: FastAPI, space: ApiSpace) -> No
 
 
 # --- Critère 8 : un format sans rendu est refusé, une version inconnue introuvable ------------
-# (Depuis Avro, ticket c25b606e, plus aucun format n'est sans rendu : le test en retire un.)
+# (Le test retire le rendu d'Avro, pour rester juste quel que soit `WITHOUT_PDF` ; le format
+# `messages`, déclaré sans PDF, a son propre test dans test_contrats_messages_api, ticket bd6228f5.)
 
 
 async def test_contrat_d_api_et_version_inconnue(

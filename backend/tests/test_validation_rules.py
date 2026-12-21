@@ -27,18 +27,21 @@ DOCUMENT = "cartographie/objets/document/doc-01.yaml"
 # --- Déclarations et niveaux ----------------------------------------------------------------
 
 
-# Raw n'est plus validé (ticket 1e5b3664) : il vit en base, hors de l'index.
-RAW_TYPES = {"schema_raw", "extension_raw", "point_entree"}
+# Les genres qui ne vivent pas dans l'espace publié n'ont rien à valider avant publication :
+# - raw n'est plus validé (ticket 1e5b3664) : il vit en base, hors de l'index ;
+# - un fichier du code d'une source (`fichier_source`, ticket 4a4d7d86) se lit dans le clone
+#   de la source, en lecture seule, et n'est jamais publié (ticket bd6228f5).
+NOT_PUBLISHED = {"schema_raw", "extension_raw", "point_entree", "fichier_source"}
 
 
 def test_chaque_type_declare_ses_regles() -> None:
     declared = {t.name: {d.rule: d.level for d in t.validation} for t in DOCUMENT_TYPES}
-    assert all(d for n, d in declared.items() if n not in RAW_TYPES), [
-        n for n, d in declared.items() if not d and n not in RAW_TYPES
+    assert all(d for n, d in declared.items() if n not in NOT_PUBLISHED), [
+        n for n, d in declared.items() if not d and n not in NOT_PUBLISHED
     ]
     assert declared["dataset"]["dataset_description"] == "error"
     assert declared["carto_objet"]["references"] == "error"
-    assert all(declared[n] == {} for n in RAW_TYPES)
+    assert all(declared[n] == {} for n in NOT_PUBLISHED)
     assert declared["schema_asset"]["orphan_asset"] == "warning"
     # Une fiche produite (epic bc81f597) n'est jamais bloquante : la publication la réécrit.
     assert declared["carto_fiche"] == {"parseable": "warning"}

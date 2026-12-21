@@ -49,8 +49,8 @@ class PageRoute:
 
 # Les types sans page propre mènent à la page qui les montre : la fiche du contrat pour
 # ses versions et documents, celle du thème pour ses documents, l'explorateur raw de la
-# source pour les objets bruts. Un type absent (graphique, règles de cartographie) n'a
-# pas d'adresse : refus nommé.
+# source pour les objets bruts. Un type absent (graphique, règles de cartographie, fichier
+# du code d'une source) n'a pas d'adresse : refus nommé.
 ROUTES: tuple[PageRoute, ...] = (
     PageRoute("carto_type", "/cartographie/types/{slug}"),
     PageRoute("carto_objet", "/cartographie/objets/{type}/{key}"),
