@@ -11,6 +11,7 @@ import { useConditions } from '../propertyGrid/conditions'
 import type { Schema } from '../propertyGrid/controls'
 import { type HistorySource, PropertyHistoryButton } from './ValueHistory'
 import { PropertyDefinitionLink, definitionOf } from '../definitions/PropertyDefinition'
+import { RemarkDot } from '../remarks/RemarkDot'
 
 // Les propriétés d'un objet de cartographie tirées du schéma de son type (ticket
 // 6f71bcba) : les obligatoires, les attributs ArchiMate et les renseignées sont
@@ -61,6 +62,7 @@ export function FoldedProperties({
   base,
   conditions,
   history,
+  remarkPath,
 }: {
   schema: Props
   values: Props
@@ -91,6 +93,10 @@ export function FoldedProperties({
   /** L'objet enregistré dont chaque ligne montre l'historique (horloge, ticket
    *  81d9e8be) ; absent (création) : pas d'horloge. */
   history?: HistorySource
+  /** Où ces propriétés sont rangées dans le fichier de l'objet (`proprietes`) : les
+   *  propriétés commentées portent la pastille de leurs remarques (epic « Remarques »,
+   *  ticket 2) ; absent : aucune pastille. */
+  remarkPath?: string
 }) {
   const { t } = useTranslation()
   // Conditions d'affichage (ticket b808461a) : réévaluées en direct pendant la saisie ;
@@ -167,6 +173,7 @@ export function FoldedProperties({
           visibility={visibility}
           rowAction={history ? rowAction : undefined}
           nameAddon={referring ? nameAddon : undefined}
+          remarkPath={remarkPath}
         />
         </DisplayIcons>
       ) : null}
@@ -176,6 +183,7 @@ export function FoldedProperties({
           {folded.map((p) => (
             <span key={p} className="pill">
               {p}
+              {remarkPath !== undefined ? <RemarkDot path={remarkPath ? `${remarkPath}.${p}` : p} label={p} subtree /> : null}
             </span>
           ))}
           {!readOnly ? (

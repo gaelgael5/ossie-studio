@@ -11952,3 +11952,62 @@ html.work-stretched body {
   font: inherit;
   padding: 0 4px;
 }
+/* Marqueurs des remarques (epic « Remarques », ticket 2) : le badge de la fiche, dans la
+   couleur primaire comme une remarque publique, et la pastille ronde d'une propriété
+   commentée, à côté de son nom. Un clic ouvre l'onglet « Remarques ». */
+.remark-badge {
+  background: var(--primary);
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+}
+.remark-badge:hover,
+.remark-badge:focus-visible {
+  filter: brightness(1.1);
+}
+.remark-badge-icon {
+  width: 14px;
+  height: 14px;
+}
+.remark-dot {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  margin-left: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  font-family: inherit;
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.remark-dot:hover,
+.remark-dot:focus-visible {
+  filter: brightness(1.15);
+  outline-offset: 1px;
+}
+.remark-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.remarks-filter {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  background: var(--chip-bg);
+  font-size: 0.85rem;
+}

@@ -9,7 +9,8 @@ import { useCompanion } from '../companion/CompanionProvider'
 import type { TFunction } from 'i18next'
 import { errorMessages } from '../errors'
 import { formatDateTime } from '../format'
-import { type RemarkTarget, useRemarks } from './RemarksProvider'
+import { targets } from './marks'
+import { type RemarkTarget, remarksKey, useRemarks } from './RemarksProvider'
 
 // Onglet « Remarques » du volet droit (epic « Remarques », ticket 1) : les remarques de
 // l'objet regardé que la personne voit, la création d'une remarque sur l'objet ou une de
@@ -45,9 +46,7 @@ export function RemarkIcon({ className = 'topnav-companion-icon' }: { className?
   )
 }
 
-export function remarksKey(spaceId: string, path: string) {
-  return ['remarks', spaceId, path] as const
-}
+export { remarksKey }
 
 export function RemarksPanel() {
   const { t } = useTranslation()
@@ -75,7 +74,13 @@ export function RemarksPanel() {
         </button>
       </header>
       {target ? (
-        <TargetRemarks key={`${target.spaceId}|${target.branchId}|${target.path}`} target={target} />
+        <TargetRemarks
+          // Un clic sur une pastille (ticket 2) ramène à la liste, filtrée.
+          key={`${target.spaceId}|${target.branchId}|${target.path}|${remarks?.filter.request ?? 0}`}
+          target={target}
+          property={remarks?.filter.property ?? null}
+          onClearFilter={() => remarks?.setFilter(null)}
+        />
       ) : (
         <p className="remarks-note">{t('remarksNoTarget')}</p>
       )}
@@ -83,7 +88,16 @@ export function RemarksPanel() {
   )
 }
 
-function TargetRemarks({ target }: { target: RemarkTarget }) {
+function TargetRemarks({
+  target,
+  property,
+  onClearFilter,
+}: {
+  target: RemarkTarget
+  /** Le filtre posé par la pastille d'une propriété (ticket 2) ; null : toutes. */
+  property: string | null
+  onClearFilter: () => void
+}) {
   const { t } = useTranslation()
   const [view, setView] = useState<View>({ kind: 'list' })
   const published = useQuery({
@@ -94,14 +108,14 @@ function TargetRemarks({ target }: { target: RemarkTarget }) {
     queryKey: remarksKey(target.spaceId, target.path),
     queryFn: () => api.listRemarks(target.spaceId, target.path),
   })
-  const propertyLabel = (path: string | null) =>
-    path ? (target.properties.find((p) => p.path === path)?.label ?? path) : null
+  const propertyLabel = (path: string | null) => (path ? labelOf(target, path) : null)
 
   if (view.kind === 'new' && published.data?.published) {
     return (
       <NewRemark
         target={target}
         defaults={published.data.recipients}
+        property={property !== null && target.properties.some((p) => p.path === property) ? property : ''}
         onCancel={() => setView({ kind: 'list' })}
         onCreated={(id) => setView({ kind: 'thread', id })}
       />
@@ -110,7 +124,8 @@ function TargetRemarks({ target }: { target: RemarkTarget }) {
   if (view.kind === 'thread') {
     return <RemarkThread target={target} id={view.id} propertyLabel={propertyLabel} onBack={() => setView({ kind: 'list' })} />
   }
-  const items = list.data?.remarks ?? []
+  const all = list.data?.remarks ?? []
+  const items = property === null ? all : all.filter((r) => targets(r, property, true))
   return (
     <div className="remarks-body">
       <div className="remarks-actions">
@@ -120,11 +135,19 @@ function TargetRemarks({ target }: { target: RemarkTarget }) {
           </button>
         ) : null}
       </div>
+      {property !== null ? (
+        <p className="remarks-filter" role="status">
+          <span>{t('remarksFilteredOn', { property: propertyLabel(property) })}</span>
+          <button type="button" className="btn btn-sm" onClick={onClearFilter}>
+            {t('remarksShowAll')}
+          </button>
+        </p>
+      ) : null}
       {published.data && !published.data.published ? <p className="remarks-note">{t('remarksUnpublished')}</p> : null}
       <ErrorList messages={[...failures(t, published.error), ...failures(t, list.error)]} />
       {list.isLoading ? <p className="muted small remarks-note">{t('loading')}</p> : null}
-      {list.isSuccess && items.length === 0 && published.data?.published ? (
-        <p className="muted small remarks-note">{t('remarksEmpty')}</p>
+      {list.isSuccess && items.length === 0 && (published.data?.published || property !== null) ? (
+        <p className="muted small remarks-note">{t(property !== null ? 'remarksEmptyFiltered' : 'remarksEmpty')}</p>
       ) : null}
       <ul className="remarks-list">
         {items.map((remark) => (
@@ -141,6 +164,17 @@ function TargetRemarks({ target }: { target: RemarkTarget }) {
       </ul>
     </div>
   )
+}
+
+/** Le nom d'une propriété visée : celui de la cible ; pour une propriété imbriquée, celui
+ * de la propriété qui la contient suivi du reste du chemin (« Adresse › ville », ticket 2). */
+function labelOf(target: RemarkTarget, path: string): string {
+  const exact = target.properties.find((p) => p.path === path)
+  if (exact) return exact.label
+  const parent = target.properties
+    .filter((p) => path.startsWith(`${p.path}.`))
+    .sort((a, b) => b.path.length - a.path.length)[0]
+  return parent ? [parent.label, ...path.slice(parent.path.length + 1).split('.')].join(' › ') : path
 }
 
 function RemarkHead({ remark, propertyLabel }: { remark: RemarkSummary; propertyLabel: string | null }) {
@@ -164,17 +198,20 @@ function RemarkHead({ remark, propertyLabel }: { remark: RemarkSummary; property
 function NewRemark({
   target,
   defaults,
+  property: initialProperty,
   onCancel,
   onCreated,
 }: {
   target: RemarkTarget
   defaults: RemarkPerson[]
+  /** La propriété proposée : celle du filtre de l'onglet ; '' : l'objet entier. */
+  property: string
   onCancel: () => void
   onCreated: (id: string) => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [property, setProperty] = useState('')
+  const [property, setProperty] = useState(initialProperty)
   const [visibility, setVisibility] = useState<'public' | 'private'>('public')
   const [recipients, setRecipients] = useState<RemarkPerson[]>(defaults)
   const [search, setSearch] = useState('')

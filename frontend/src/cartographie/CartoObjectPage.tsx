@@ -68,6 +68,8 @@ import { AddToThemesEntry, useCanEditThemes } from '../themes/AddToThemesDialog'
 import { useThemesRefresh } from '../themes/dialogs'
 import { useCompanionSelection } from '../companion/CompanionProvider'
 import { type RemarkProperty, useRemarkTarget } from '../remarks/RemarksProvider'
+import { RemarksBadge } from '../remarks/RemarksBadge'
+import { RemarkDot } from '../remarks/RemarkDot'
 import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
 import { THEMES_QUERY, THEME_PARAM, themePath } from '../themes/paths'
 import { ImportedLine } from './ImportedBadge'
@@ -606,6 +608,8 @@ function ObjectEditor({
                 {detail?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
                 {detail?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
                 <ImportedLine imports={detail?.imported_by} />
+                {/* Les remarques ouvertes de l'objet (epic « Remarques », ticket 2). */}
+                {!isNew ? <RemarksBadge path={detail?.path} /> : null}
                 {detail?.locked ? (
                   <span className="badge badge-muted" title={lockHint(t, detail) ?? undefined}>
                     🔒 {t('cartoObjectLockedBadge')}
@@ -724,9 +728,12 @@ function ObjectEditor({
             <h2 className="carto-detail-title">{t('cartoIdentity')}</h2>
             {/* Le nom d'abord : la clé s'en déduit (ticket 62a8c315). */}
             <div className="field">
-              <label className="field-label" htmlFor="carto-object-name">
-                {t('cartoName')} <span className="text-danger">*</span>
-              </label>
+              <div className="remark-label-row">
+                <label className="field-label" htmlFor="carto-object-name">
+                  {t('cartoName')} <span className="text-danger">*</span>
+                </label>
+                {!isNew ? <RemarkDot path="nom" label={t('cartoName')} /> : null}
+              </div>
               <input
                 id="carto-object-name"
                 className="input"
@@ -812,7 +819,10 @@ function ObjectEditor({
             ) : null}
             <div className="field">
               <div className="row carto-doc-head">
-                <span className="field-label">{t('cartoDocumentation')}</span>
+                <span className="remark-label-row">
+                  <span className="field-label">{t('cartoDocumentation')}</span>
+                  {!isNew ? <RemarkDot path="documentation" label={t('cartoDocumentation')} /> : null}
+                </span>
                 {!isNew && documentation !== detail.documentation ? (
                   <span className="carto-changed">{t('cartoDocChanged')}</span>
                 ) : null}
@@ -1313,6 +1323,7 @@ function PropertiesSection({
           base={base}
           conditions={conditions}
           history={history}
+          remarkPath="proprietes"
           locked={computed ? [...computed] : undefined}
           marks={computed ? new Map([...computed].map((p) => [p, t('pgComputedBadge')])) : undefined}
           label={t('cartoPropertiesOf', { type: typeTitle || '—' })}
