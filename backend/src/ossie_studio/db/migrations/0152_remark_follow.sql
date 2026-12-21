@@ -1,4 +1,5 @@
--- Remarques, ticket 5 : suivre l'objet (déplacement, renommage, suppression publiés).
+-- Remarques, ticket 5 : suivre l'objet (déplacement, renommage, suppression publiés), et
+-- ticket 6 : nommer une remarque purgée.
 --
 -- `remarks.orphaned_at` : la remarque est **orpheline** depuis cette date : son chemin
 -- (ou sa propriété) ne mène plus à rien dans le contenu publié de la branche de base de
@@ -14,3 +15,12 @@ ALTER TABLE remark_messages DROP CONSTRAINT remark_messages_kind_check;
 ALTER TABLE remark_messages
     ADD CONSTRAINT remark_messages_kind_check
         CHECK (kind IN ('message', 'resolved', 'reopened', 'object_deleted', 'property_deleted'));
+
+-- La trace d'une remarque purgée (ticket 3) : son identifiant, son espace et la date,
+-- rien de son contenu ni de ses personnes. Elle sert à répondre « remarque purgée »
+-- plutôt que « introuvable » à qui en garde l'identifiant (primitive MCP `read_remark`).
+CREATE TABLE remark_purges (
+    remark_id uuid PRIMARY KEY,
+    space_id  uuid NOT NULL REFERENCES git_spaces (id) ON DELETE CASCADE,
+    purged_at timestamptz NOT NULL DEFAULT now()
+);
