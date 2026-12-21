@@ -283,6 +283,7 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "app_settings/": ("comptes-droits",),
     _SRC + "remarks/": ("comptes-droits",),
     _SRC + "api/remarks.py": ("comptes-droits",),
+    _SRC + "api/remark_inbox.py": ("comptes-droits",),
     _SRC + "drafts/": ("publication-brouillon",),
     _SRC + "forges/": ("publication-brouillon",),
     _SRC + "branch_watch/": ("publication-brouillon",),

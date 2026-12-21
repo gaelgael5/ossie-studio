@@ -13,6 +13,8 @@ import { ForgotPasswordPage, ResetPasswordPage, SignupConfirmPage, SignupPage } 
 import { HomePage } from './pages/HomePage'
 import { WelcomeGate } from './pages/WelcomePage'
 import { MySecretsPage, SecretsPage } from './pages/SecretsPage'
+import { MyRemarksPage } from './remarks/MyRemarksPage'
+import { MY_REMARKS_PATH } from './remarks/inbox'
 import { CompanionsPage } from './pages/CompanionsPage'
 import { ForgesPage } from './pages/ForgesPage'
 import { SpacesPage } from './pages/SpacesPage'
@@ -315,6 +317,8 @@ function AppRoutes() {
             </RequireLogin>
           }
         />
+        {/* « Mes remarques » (epic « Remarques », ticket 4) : les remarques où l'on est tagué. */}
+        <Route path={MY_REMARKS_PATH} element={gate('remarks:use', <MyRemarksPage />)} />
         {/* « Mes secrets » (ticket 8b109524) : page personnelle, sans capacité. */}
         <Route
           path="/mes-secrets"

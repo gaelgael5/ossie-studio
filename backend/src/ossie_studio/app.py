@@ -149,6 +149,7 @@ from ossie_studio.api.referentiel_imports import router as api_referentiel_impor
 from ossie_studio.api.referentiels import router as api_referentiels_router
 from ossie_studio.api.referentiels_read import router as api_referentiels_read_router
 from ossie_studio.api.relation_profiles import router as api_relation_profiles_router
+from ossie_studio.api.remark_inbox import router as api_remark_inbox_router
 from ossie_studio.api.remarks import router as api_remarks_router
 from ossie_studio.api.restore import router as api_restore_router
 from ossie_studio.api.reviews import router as api_reviews_router
@@ -628,6 +629,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_themes_router)
     # Remarques sur les objets publiés (epic « Remarques », ticket 1).
     app.include_router(api_remarks_router)
+    # « Mes remarques » et l'enveloppe du menu utilisateur (epic « Remarques », ticket 4).
+    app.include_router(api_remark_inbox_router)
     app.include_router(api_global_search_router)
     app.include_router(api_referentiel_imports_router)
     app.include_router(api_cartographie_imports_router)
