@@ -12025,3 +12025,54 @@ html.work-stretched body {
   background: var(--chip-bg);
   font-size: 0.85rem;
 }
+
+/* « Mes remarques » et l'enveloppe du menu utilisateur (epic « Remarques », ticket 4). */
+.topnav-envelope {
+  display: inline-flex;
+  vertical-align: -3px;
+  margin-left: 6px;
+  color: var(--warn-fg);
+}
+.topnav-envelope svg {
+  width: 16px;
+  height: 16px;
+}
+.my-remarks {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+}
+.my-remarks-list {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  align-items: flex-start;
+}
+.my-remarks-list > .panel {
+  align-self: stretch;
+}
+.my-remarks-thread {
+  flex: 0 0 380px;
+  max-width: 45%;
+  padding: 0.75rem;
+}
+.my-remark-text {
+  max-width: 48ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.my-remark-unread td:first-child {
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.my-remark-unread td:first-child a,
+.my-remark-unread td:first-child > span {
+  font-weight: 700;
+}
+.my-remark-unread-badge {
+  margin-left: 4px;
+  background: var(--primary);
+  color: #fff;
+}

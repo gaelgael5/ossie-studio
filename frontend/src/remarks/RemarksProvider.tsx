@@ -1,5 +1,6 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useInRouterContext, useLocation, useNavigate } from 'react-router'
 import { api, type RemarkSummary } from '../apiClient'
 import { useCompanion, useDockTab } from '../companion/CompanionProvider'
 import { useSpaceCapabilities } from '../spaceCapabilities'
@@ -46,6 +47,16 @@ export interface RemarksFilter {
   request: number
 }
 
+/** Le paramètre d'adresse qui ouvre une remarque dans l'onglet (lien de « Mes remarques »,
+ * ticket 4 ; `REMARK_PARAM` du serveur). L'espace vient avec `?espace=`. */
+export const REMARK_PARAM = 'remarque'
+
+/** Une remarque demandée par l'adresse, à ouvrir dès que la fiche de son espace l'affiche. */
+export interface LinkedRemark {
+  spaceId: string | null
+  id: string
+}
+
 interface RemarksState {
   /** Le droit « Remarques » dans l'espace regardé. */
   available: boolean
@@ -57,6 +68,9 @@ interface RemarksState {
   setFilter: (property: string | null) => void
   /** Ouvre l'onglet « Remarques », filtré sur une propriété ou sur aucune. */
   show: (property: string | null) => void
+  /** La remarque à ouvrir (lien de « Mes remarques ») ; `takeLinked` la consomme. */
+  linked: LinkedRemark | null
+  takeLinked: (spaceId: string) => string | null
 }
 
 const Ctx = createContext<RemarksState | null>(null)
@@ -103,11 +117,47 @@ export function RemarksProvider({ children }: { children: ReactNode }) {
         : null,
     [open, show],
   )
+  const [linked, setLinked] = useState<LinkedRemark | null>(null)
+  const takeLinked = useCallback(
+    (spaceId: string) => {
+      if (!linked || (linked.spaceId && linked.spaceId !== spaceId)) return null
+      setLinked(null)
+      return linked.id
+    },
+    [linked],
+  )
+  // Hors d'un routeur (test d'un écran seul), pas d'adresse à lire.
+  const inRouter = useInRouterContext()
   return (
-    <Ctx.Provider value={{ available, target, setTarget, open, filter, setFilter, show }}>
+    <Ctx.Provider value={{ available, target, setTarget, open, filter, setFilter, show, linked, takeLinked }}>
+      {inRouter ? <LinkedRemarkFromAddress onLinked={setLinked} /> : null}
       <RemarkMarksContext.Provider value={marks}>{children}</RemarkMarksContext.Provider>
     </Ctx.Provider>
   )
+}
+
+/** `?remarque=<id>` (avec `?espace=<id>`) : l'onglet « Remarques » s'ouvre, et la remarque
+ * s'y ouvre quand la fiche de cet espace se déclare cible (`takeLinked`). Le paramètre est
+ * retiré de l'adresse, comme `?espace=`. */
+function LinkedRemarkFromAddress({ onLinked }: { onLinked: (linked: LinkedRemark) => void }) {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const showTab = useCompanion()?.showTab
+  const params = new URLSearchParams(location.search)
+  const asked = params.get(REMARK_PARAM)
+  const askedSpace = params.get('espace')
+  useEffect(() => {
+    if (!asked) return
+    onLinked({ spaceId: askedSpace, id: asked })
+    showTab?.('remarks')
+    const rest = new URLSearchParams(location.search)
+    rest.delete(REMARK_PARAM)
+    const query = rest.toString()
+    navigate({ pathname: location.pathname, search: query ? `?${query}` : '' }, { replace: true })
+    // `showTab` change à chaque rendu du fournisseur du volet : seule l'adresse compte.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked, askedSpace, location.pathname, location.search, navigate, onLinked])
+  return null
 }
 
 export function useRemarks(): RemarksState | null {

@@ -12,8 +12,10 @@ import { Brand, useAppTitle } from './Brand'
 import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
-import { RemarksProvider } from '../remarks/RemarksProvider'
+import { REMARKS_CAPABILITY, RemarksProvider } from '../remarks/RemarksProvider'
 import { RemarksToggle } from '../remarks/RemarksToggle'
+import { RemarksEnvelope } from '../remarks/RemarksEnvelope'
+import { MY_REMARKS_PATH, useUnreadRemarks } from '../remarks/inbox'
 import { COMPANION_PERSONALIZATION_PATH } from '../companion/personalization/paths'
 import { ABOUT_NAV, SETTINGS_NAV, SETTINGS_PATH, type NavItem } from './settingsNav'
 import { MAIN_NAV, isGroup } from './mainNav'
@@ -188,6 +190,10 @@ function AppNav({
   const branchDraft = useBranchDraft()
   const companion = useCompanion()
   const userRef = useRef<HTMLDivElement>(null)
+  // Remarques où l'on est tagué (epic « Remarques », ticket 4) : sans le droit sur aucun
+  // espace, ni enveloppe ni menu.
+  const canRemarks = can(REMARKS_CAPABILITY)
+  const unreadRemarks = useUnreadRemarks(canRemarks)
 
   // Fermer le menu de l'utilisateur au changement de route.
   useEffect(() => {
@@ -273,6 +279,7 @@ function AppNav({
             onClick={() => setUserOpen((v) => !v)}
           >
             {userEmail}
+            <RemarksEnvelope count={unreadRemarks} />
             {branchDraft.count > 0 ? (
               <span className="topnav-badge" aria-label={t('draftToPublish', { count: branchDraft.count })}>
                 {branchDraft.count}
@@ -293,6 +300,21 @@ function AppNav({
                   </Link>
                   <hr className="menu-sep" />
                 </>
+              ) : null}
+              {canRemarks ? (
+                <Link
+                  to={MY_REMARKS_PATH}
+                  role="menuitem"
+                  className={unreadRemarks > 0 ? 'menuitem-strong' : undefined}
+                  onClick={() => setUserOpen(false)}
+                >
+                  {t('navMyRemarks')}
+                  {unreadRemarks > 0 ? (
+                    <span className="topnav-badge" aria-label={t('remarksUnreadBadge', { count: unreadRemarks })}>
+                      {unreadRemarks}
+                    </span>
+                  ) : null}
+                </Link>
               ) : null}
               <Link to="/agent-connections" role="menuitem" onClick={() => setUserOpen(false)}>
                 {t('navAgentConnections')}

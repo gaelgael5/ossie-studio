@@ -9,6 +9,7 @@ import { useCompanion } from '../companion/CompanionProvider'
 import type { TFunction } from 'i18next'
 import { errorMessages } from '../errors'
 import { formatDateTime } from '../format'
+import { useMarkRead } from './inbox'
 import { targets } from './marks'
 import { type RemarkTarget, remarksKey, useRemarks } from './RemarksProvider'
 
@@ -104,6 +105,14 @@ function TargetRemarks({
 }) {
   const { t } = useTranslation()
   const [view, setView] = useState<View>({ kind: 'list' })
+  // Une remarque demandée par l'adresse (lien de « Mes remarques », ticket 4) s'ouvre ici.
+  const remarksState = useRemarks()
+  const linked = remarksState?.linked ?? null
+  const takeLinked = remarksState?.takeLinked
+  useEffect(() => {
+    const id = linked && takeLinked ? takeLinked(target.spaceId) : null
+    if (id) setView({ kind: 'thread', id })
+  }, [linked, takeLinked, target.spaceId])
   const published = useQuery({
     queryKey: ['remark-target', target.spaceId, target.branchId, target.path],
     queryFn: () => api.remarkTarget(target.spaceId, target.branchId, target.path),
@@ -368,16 +377,19 @@ function NewRemark({
   )
 }
 
-function RemarkThread({
+export function RemarkThread({
   target,
   id,
   propertyLabel,
   onBack,
+  backLabel,
 }: {
   target: RemarkTarget
   id: string
   propertyLabel: (path: string | null) => string | null
   onBack: () => void
+  /** Le libellé du bouton de retour ; par défaut, le retour à la liste de l'onglet. */
+  backLabel?: string
 }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
@@ -407,12 +419,13 @@ function RemarkThread({
   useEffect(() => {
     setText('')
   }, [id])
+  useMarkRead(target.spaceId, id, remark.dataUpdatedAt)
   const data = remark.data
   return (
     <div className="remarks-body">
       <div className="remarks-actions">
         <button type="button" className="btn btn-sm" onClick={onBack}>
-          {t('remarksBack')}
+          {backLabel ?? t('remarksBack')}
         </button>
       </div>
       <ErrorList messages={failures(t, remark.error)} />

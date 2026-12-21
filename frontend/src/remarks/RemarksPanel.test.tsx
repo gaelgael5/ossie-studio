@@ -188,7 +188,7 @@ describe('Onglet Remarques', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Votre réponse' }), { target: { value: 'Oui' } })
     fireEvent.click(send)
     await waitFor(() => expect(within(screen.getByRole('list', { name: 'Conversation' })).getAllByRole('listitem')).toHaveLength(2))
-    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: 'Oui' })
+    expect(calls.find((c) => c.method === 'POST' && c.url.endsWith('/messages'))?.body).toEqual({ text: 'Oui' })
     fireEvent.click(screen.getByRole('button', { name: '← Toutes les remarques' }))
     expect(await screen.findByText('1 réponse')).toBeInTheDocument()
   })

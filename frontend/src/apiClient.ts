@@ -7311,6 +7311,27 @@ export interface RemarkDetail extends RemarkSummary {
   can_resolve: boolean
 }
 
+/** Une remarque où l'on est tagué, dans « Mes remarques » (ticket 4 de l'epic). */
+export interface MyRemark {
+  id: string
+  space: { id: string; name: string }
+  path: string
+  property_path: string | null
+  visibility: 'public' | 'private'
+  author: { id: string | null; label: string }
+  created_at: string
+  last_activity_at: string
+  resolved_at: string | null
+  /** Ouverte, résolue (ticket 3), orpheline (ticket 5 : l'objet n'est plus trouvé). */
+  state: 'open' | 'resolved' | 'orphan'
+  /** Un message d'un autre est arrivé depuis la dernière ouverture. */
+  unread: boolean
+  message_count: number
+  text: string
+  /** L'objet visé et l'adresse de sa fiche ; null s'il n'est plus trouvé. */
+  object: { name: string; url: string } | null
+}
+
 export interface RemarkInput {
   branch_id: string
   path: string
@@ -7666,6 +7687,10 @@ export const api = {
     apiFetch<RemarkDetail>(`/api/spaces/${spaceId}/remarks/${remarkId}/${resolved ? 'resolve' : 'reopen'}`, {
       method: 'POST',
     }),
+  markRemarkRead: (spaceId: string, remarkId: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/remarks/${remarkId}/read`, { method: 'POST' }),
+  myRemarks: () => apiFetch<{ remarks: MyRemark[]; unread: number }>('/api/me/remarks'),
+  myUnreadRemarks: () => apiFetch<{ count: number }>('/api/me/remarks/unread'),
   replyToRemark: (spaceId: string, remarkId: string, text: string) =>
     apiFetch<RemarkMessage>(`/api/spaces/${spaceId}/remarks/${remarkId}/messages`, {
       method: 'POST',

@@ -118,7 +118,7 @@ describe('Remarques : résoudre, rouvrir', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Ouverte/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Résoudre' }))
     expect(await screen.findByRole('button', { name: 'Rouvrir' })).toBeInTheDocument()
-    expect(calls.find((c) => c.method === 'POST')?.url).toBe('/api/spaces/s1/remarks/r1/resolve')
+    expect(calls.find((c) => c.method === 'POST' && !c.url.endsWith('/read'))?.url).toBe('/api/spaces/s1/remarks/r1/resolve')
     const thread = screen.getByRole('list', { name: 'Conversation' })
     expect(within(thread).getAllByRole('listitem')).toHaveLength(2)
     expect(within(thread).getByText(/^Résolue par Ana le /)).toBeInTheDocument()
