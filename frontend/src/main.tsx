@@ -29,12 +29,21 @@ onAutoMerged(() => {
 // Routeur de données (et non BrowserRouter) : il permet d'intercepter une sortie
 // d'écran avec des modifications non enregistrées (useBlocker, bug 5a6b0213).
 // Les routes restent déclarées dans App (<Routes>), sous une route attrape-tout.
-const router = createBrowserRouter([{ path: '*', element: <App /> }])
+// Drapeaux `future` : comportements de react-router 7 adoptés avant la montée.
+const router = createBrowserRouter([{ path: '*', element: <App /> }], {
+  future: {
+    v7_relativeSplatPath: true,
+    v7_fetcherPersist: true,
+    v7_normalizeFormMethod: true,
+    v7_partialHydration: true,
+    v7_skipActionErrorRevalidation: true,
+  },
+})
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <RouterProvider router={router} future={{ v7_startTransition: true }} />
     </QueryClientProvider>
   </StrictMode>,
 )
