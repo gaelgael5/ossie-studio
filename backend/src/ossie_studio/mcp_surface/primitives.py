@@ -15,6 +15,7 @@ from ossie_studio.mcp_surface import (
     page_links,
     reads,
     references,
+    remark_tools,
     schemas,
     source_writes,
     write_guide,
@@ -85,6 +86,10 @@ IMPLEMENTATIONS: Mapping[str, Implementation] = {
     "enrich_asset": Implementation(writes.EnrichArgs, writes.enrich_asset),
     "refresh_assets": Implementation(writes.RefreshArgs, writes.refresh_assets),
     "apply_review": Implementation(writes.ApplyReviewArgs, writes.apply_review),
+    # Remarques : lire et répondre pour le compte de la personne (epic « Remarques », ticket 6)
+    "list_remarks": Implementation(remark_tools.ListRemarksArgs, remark_tools.list_remarks),
+    "read_remark": Implementation(remark_tools.RemarkArgs, remark_tools.read_remark),
+    "reply_remark": Implementation(remark_tools.ReplyRemarkArgs, remark_tools.reply_remark),
     # Sources (option 1 : réutilise l'écran des sources tel quel, ticket 1920df67)
     "declare_source": Implementation(
         source_writes.DeclareSourceArgs, source_writes.declare_source_primitive

@@ -7275,6 +7275,8 @@ export interface RemarkMessage {
   author: { id: string | null; label: string }
   /** Écrit par un agent pour le compte de l'auteur (ticket 6 de l'epic). */
   by_agent: boolean
+  /** Le nom de cet agent ; null pour un message écrit par la personne elle-même. */
+  agent_label: string | null
   body: string
   created_at: string
 }

@@ -354,7 +354,11 @@ function RemarkThread({
               <li key={m.id} className="remark-message">
                 <div className="remark-message-head">
                   <strong>{m.author.label}</strong>
-                  {m.by_agent ? <span className="badge">{t('remarksByAgent')}</span> : null}
+                  {m.by_agent ? (
+                    <span className="badge">
+                      {m.agent_label ? t('remarksByNamedAgent', { agent: m.agent_label }) : t('remarksByAgent')}
+                    </span>
+                  ) : null}
                   <time className="muted small" dateTime={m.created_at}>
                     {formatDateTime(m.created_at, i18n.language) ?? m.created_at}
                   </time>
