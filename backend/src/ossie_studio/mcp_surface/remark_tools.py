@@ -11,6 +11,8 @@ par les mêmes règles que l'écran (`remarks/policy.py`) :
   référentiel interne (`internal_referentiels.agents_may_see_internal`) ;
 - voir une remarque : publique, ou privée dont la personne est l'auteur ou une destinataire
   (`VISIBLE_SQL`). Une remarque invisible répond `remark_not_found`, comme une inconnue.
+  Une remarque purgée (ticket 3) répond `remark_purged`, d'après sa trace, à qui prend
+  part sur son espace ; à tout autre, `remark_not_found`.
 
 Répondre écrit pour une personne : une clé d'API, qui n'agit pour personne, ne le peut pas
 (`person_only` au catalogue, et `remark_reply_requires_person` ici). Le message est marqué
@@ -42,6 +44,7 @@ from ossie_studio.remarks.service import (
     db_add_message,
     db_find_remarks,
     db_get_remark,
+    db_purged_remark_space,
     db_remark_space,
     db_remark_summaries,
 )
@@ -68,7 +71,10 @@ class ListRemarksArgs(ViewParam):
     )
     state: str = Field(
         default="open",
-        description="'open' (the default), 'resolved' or 'all'.",
+        description=(
+            "'open' (the default: neither resolved nor orphan), 'resolved', 'orphan' (its "
+            "object or property is no longer found in the published content) or 'all'."
+        ),
     )
     tagged: bool = Field(
         default=False, description="Only the remarks where the user is a recipient (tagged)."
@@ -161,8 +167,22 @@ async def _visible_remark(
     Une remarque visible sur un espace où la personne n'a plus le droit « Remarques » :
     `remarks_forbidden`."""
     not_found = PrimitiveError("remark_not_found", remark=str(remark_id))
+    spaces = await visible_spaces(ctx.conn, user)
     space_id = await db_remark_space(ctx.conn, remark_id)
-    space = next((s for s in await visible_spaces(ctx.conn, user) if s.id == space_id), None)
+    if space_id is None:
+        # Purgée : sa trace ne garde que son espace. « Purgée » n'est dit qu'à qui prend
+        # part sur cet espace ; la trace n'en dit pas plus (ni auteur, ni visibilité).
+        purged_in = await db_purged_remark_space(ctx.conn, remark_id)
+        purged_space = next((s for s in spaces if s.id == purged_in), None)
+        if purged_space is not None and await _taking_part(ctx.conn, user, [purged_space]):
+            raise PrimitiveError(
+                "remark_purged",
+                remark=str(remark_id),
+                space=purged_space.slug,
+                hint="The remark was resolved, then deleted after the retention delay.",
+            )
+        raise not_found
+    space = next((s for s in spaces if s.id == space_id), None)
     if space is None:
         raise not_found
     remark = await db_get_remark(ctx.conn, space.id, remark_id, user.id)

@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, type RemarkPerson, type RemarkSummary } from '../apiClient'
+import { api, type RemarkMessage, type RemarkPerson, type RemarkSummary } from '../apiClient'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { SafeMarkdown } from '../components/SafeMarkdown'
@@ -226,6 +226,11 @@ function RemarkHead({ remark, propertyLabel }: { remark: RemarkSummary; property
         {t(remark.visibility === 'private' ? 'remarksPrivate' : 'remarksPublic')}
       </span>
       {remark.resolved_at ? <span className="badge remark-resolved">{t('remarksResolvedBadge')}</span> : null}
+      {!remark.resolved_at && remark.orphaned_at ? (
+        <span className="badge remark-orphan" title={t('remarksOrphanHint')}>
+          {t('remarkStateOrphan')}
+        </span>
+      ) : null}
       {propertyLabel ? (
         <span className="badge remark-property" title={t('remarksPropertyHint')}>
           {t('remarksOnProperty', { property: propertyLabel })}
@@ -377,6 +382,14 @@ function NewRemark({
   )
 }
 
+// Le texte d'un message système de la conversation, selon ce qu'il dit.
+const SYSTEM_MESSAGE: Record<Exclude<RemarkMessage['kind'], 'message'>, string> = {
+  resolved: 'remarksResolvedBy',
+  reopened: 'remarksReopenedBy',
+  object_deleted: 'remarksObjectDeleted',
+  property_deleted: 'remarksPropertyDeleted',
+}
+
 export function RemarkThread({
   target,
   id,
@@ -456,7 +469,7 @@ export function RemarkThread({
               m.kind !== 'message' ? (
                 <li key={m.id} className="remark-message remark-message-system">
                   <time className="muted small" dateTime={m.created_at}>
-                    {t(m.kind === 'resolved' ? 'remarksResolvedBy' : 'remarksReopenedBy', {
+                    {t(SYSTEM_MESSAGE[m.kind], {
                       name: m.author.label,
                       date: formatDateTime(m.created_at, i18n.language) ?? m.created_at,
                     })}

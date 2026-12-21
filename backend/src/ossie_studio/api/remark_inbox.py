@@ -33,9 +33,8 @@ from ossie_studio.remarks.inbox import (
     db_tagged_remarks,
     db_tagged_unread,
     object_link,
-    remark_state,
 )
-from ossie_studio.remarks.policy import REMARKS, SPACE_READ
+from ossie_studio.remarks.policy import REMARKS, SPACE_READ, remark_state
 from ossie_studio.remarks.reading import SpaceReading
 from ossie_studio.remarks.service import db_get_remark
 

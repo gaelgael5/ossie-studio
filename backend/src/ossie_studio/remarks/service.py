@@ -13,7 +13,16 @@ from typing import Any
 import asyncpg
 
 from ossie_studio.models import User
-from ossie_studio.remarks.policy import REOPENED, RESOLVED, VISIBLE_SQL, RemarkParties
+from ossie_studio.remarks.policy import (
+    REOPENED,
+    RESOLVED,
+    STATE_OPEN,
+    STATE_ORPHAN,
+    STATE_RESOLVED,
+    VISIBLE_SQL,
+    RemarkParties,
+    remark_state,
+)
 
 
 def person_label(user: User) -> str:
@@ -163,6 +172,10 @@ def _summary(row: asyncpg.Record, recipients: list[dict[str, Any]]) -> dict[str,
         "created_at": _iso(row["created_at"]),
         "last_activity_at": _iso(row["last_activity_at"]),
         "resolved_at": _iso(row["resolved_at"]),
+        # Ticket 5 : orpheline depuis cette date (l'objet n'est plus trouvé dans le contenu
+        # publié) ; `state` : `open`, `resolved` ou `orphan` (`remark_state`).
+        "orphaned_at": _iso(row["orphaned_at"]),
+        "state": remark_state(row),
         # Qui a résolu : None si la remarque est ouverte, ou si le compte a disparu.
         "resolved_by": (
             {
@@ -265,13 +278,29 @@ async def db_set_resolved(
 async def db_purge_resolved_remarks(conn: asyncpg.Connection, days: int) -> int:
     """Supprime définitivement les remarques résolues depuis plus de `days` jours,
     conversation et destinataires compris (cascade). Une remarque ouverte n'est jamais
-    touchée ; relancer la purge ne fait rien de plus. Rend le nombre supprimé."""
+    touchée ; relancer la purge ne fait rien de plus. Rend le nombre supprimé.
+
+    Chaque remarque purgée laisse une trace (`remark_purges` : identifiant, espace, date,
+    rien de son contenu), pour qu'une lecture par identifiant dise « purgée » plutôt
+    qu'« introuvable » (ticket 6)."""
     result: str = await conn.execute(
-        "DELETE FROM remarks WHERE resolved_at IS NOT NULL "
-        "AND resolved_at < now() - make_interval(days => $1)",
+        "WITH purged AS (DELETE FROM remarks WHERE resolved_at IS NOT NULL "
+        "AND resolved_at < now() - make_interval(days => $1) RETURNING id, space_id) "
+        "INSERT INTO remark_purges (remark_id, space_id) SELECT id, space_id FROM purged "
+        "ON CONFLICT DO NOTHING",
         days,
     )
     return int(result.split()[-1])
+
+
+async def db_purged_remark_space(
+    conn: asyncpg.Connection, remark_id: uuid.UUID
+) -> uuid.UUID | None:
+    """L'espace d'une remarque purgée, d'après sa trace ; None si elle n'a pas été purgée."""
+    space_id: uuid.UUID | None = await conn.fetchval(
+        "SELECT space_id FROM remark_purges WHERE remark_id = $1", remark_id
+    )
+    return space_id
 
 
 async def db_users_by_email(conn: asyncpg.Connection, emails: list[str]) -> list[asyncpg.Record]:
@@ -299,11 +328,13 @@ async def db_users_by_id(
     return list(rows)
 
 
-# L'état d'une remarque, tel que les lectures le filtrent (primitive MCP `list_remarks`).
-# `all` : toutes. L'état « orpheline » (ticket 5) s'ajoutera ici.
+# L'état d'une remarque, tel que les lectures le filtrent (primitive MCP `list_remarks`),
+# même règle que `remark_state` : résolue d'abord, puis orpheline (ticket 5), sinon
+# ouverte. `all` : toutes.
 STATE_SQL: dict[str, str] = {
-    "open": "r.resolved_at IS NULL",
-    "resolved": "r.resolved_at IS NOT NULL",
+    STATE_OPEN: "(r.resolved_at IS NULL AND r.orphaned_at IS NULL)",
+    STATE_RESOLVED: "r.resolved_at IS NOT NULL",
+    STATE_ORPHAN: "(r.resolved_at IS NULL AND r.orphaned_at IS NOT NULL)",
     "all": "TRUE",
 }
 

@@ -19,7 +19,9 @@ from ossie_studio.mcp_surface.catalog import BY_ID, CATALOG
 from tests.mcp_helpers import call_tool, tool_names
 from tests.space_fixture import ApiSpace
 from tests.test_mcp_surface import _space as _other_space
+from ossie_studio.remarks.service import db_purge_resolved_remarks
 from tests.test_remarks import OBJ, OTHER, _as, _create, _ids, _person, _root, remarks_space
+from tests.test_remarks_inbox import UNREAD
 
 REMARK_PRIMITIVES = ["list_remarks", "read_remark", "reply_remark"]
 
@@ -189,6 +191,17 @@ async def test_filtres_chemin_tagge_et_etat(app: FastAPI, space: ApiSpace) -> No
     assert [r["id"] for r in resolved["remarks"]] == [ids["other"]]
     every = _ok(await call_tool(app, bob, "list_remarks", {"state": "all", "limit": 2}))
     assert len(every["remarks"]) == 2 and every["truncated"] is True
+    # Ticket 5 : une remarque orpheline n'est plus « ouverte », elle se filtre à part.
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE remarks SET orphaned_at = now() WHERE id = $1", uuid.UUID(ids["bob"])
+        )
+    orphans = _ok(await call_tool(app, bob, "list_remarks", {"state": "orphan"}))
+    assert [(r["id"], r["state"]) for r in orphans["remarks"]] == [(ids["bob"], "orphan")]
+    assert orphans["remarks"][0]["orphaned_at"] is not None
+    still_open = _ok(await call_tool(app, bob, "list_remarks", {}))
+    assert ids["bob"] not in {r["id"] for r in still_open["remarks"]}
+    assert {r["state"] for r in still_open["remarks"]} == {"open"}
     wrong = _refused(await call_tool(app, bob, "list_remarks", {"state": "orpheline"}))
     assert wrong["error"] == "remark_state_unknown"
     assert wrong["aide"] == {"primitive": "describe_standard", "standard": "remarks"}
@@ -336,3 +349,54 @@ async def test_agent_label_pose_si_et_seulement_si_ecrit_par_un_agent(
                 by_agent,
                 None if by_agent else "Agent",
             )
+
+
+async def test_critere_4_reponse_d_agent_non_lue_pour_les_autres_destinataires(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """La règle du ticket 4 vaut pour un message d'agent : il rend la remarque non lue pour
+    les autres destinataires, pas pour la personne pour qui l'agent a écrit."""
+    bob_id, cyd_id = await _ids(app, "bob@example.org", "cyd@example.org")
+    async with _as(app, "ana@example.org") as ana:
+        _s, remark = await _create(ana, space, recipients=[bob_id, cyd_id])
+    for email in ("bob@example.org", "cyd@example.org"):
+        async with _as(app, email) as person:
+            assert (await person.post(f"{_root(space)}/{remark['id']}/read")).status_code == 204
+            assert (await person.get(UNREAD)).json()["count"] == 0
+    bob = await _agent(app, "bob@example.org")
+    _ok(await call_tool(app, bob, "reply_remark", {"remark": remark["id"], "text": "Corrigé"}))
+    async with _as(app, "cyd@example.org") as cyd:
+        assert (await cyd.get(UNREAD)).json()["count"] == 1
+    async with _as(app, "bob@example.org") as person:
+        assert (await person.get(UNREAD)).json()["count"] == 0
+
+
+async def test_critere_5_remarque_purgee_nommee(app: FastAPI, space: ApiSpace) -> None:
+    """Une remarque purgée (résolue, puis supprimée après le délai) répond `remark_purged`
+    à qui prend part sur son espace ; sa trace ne garde rien de son contenu."""
+    ids = await _remarks(app, space)
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE remarks SET resolved_at = now() - interval '40 days' WHERE id = $1",
+            uuid.UUID(ids["private"]),
+        )
+        assert await db_purge_resolved_remarks(conn, 30) == 1
+        trace = await conn.fetchrow(
+            "SELECT * FROM remark_purges WHERE remark_id = $1", uuid.UUID(ids["private"])
+        )
+    assert trace is not None and set(dict(trace)) == {"remark_id", "space_id", "purged_at"}
+    slug = await _slug(app, space)
+    bob = await _agent(app, "bob@example.org")
+    for primitive, args in (
+        ("read_remark", {"remark": ids["private"]}),
+        ("reply_remark", {"remark": ids["private"], "text": "Encore là ?"}),
+    ):
+        purged = _refused(await call_tool(app, bob, primitive, args))
+        assert (purged["error"], purged["remark"], purged["space"]) == (
+            "remark_purged",
+            ids["private"],
+            slug,
+        )
+    # Un identifiant inconnu : introuvable, comme avant.
+    unknown = _refused(await call_tool(app, bob, "read_remark", {"remark": str(uuid.uuid4())}))
+    assert unknown["error"] == "remark_not_found"

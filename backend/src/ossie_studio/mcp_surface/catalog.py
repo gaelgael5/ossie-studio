@@ -455,9 +455,9 @@ CATALOG: tuple[Primitive, ...] = (
         description=(
             "List the remarks (comments people pin on published objects, as in a slide "
             "review) that the user can see, most recently active first: by space, by object "
-            "path, by state ('open' by default, 'resolved', 'all'), or only those where the "
-            "user is tagged. Not the Curation review: that is get_review. Read one with "
-            "read_remark; the rules: describe_standard 'remarks'."
+            "path, by state ('open' by default, 'resolved', 'orphan', 'all'), or only those "
+            "where the user is tagged. Not the Curation review: that is get_review. Read one "
+            "with read_remark; the rules: describe_standard 'remarks'."
         ),
         idempotent=True,
     ),

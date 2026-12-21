@@ -7278,8 +7278,10 @@ export interface RemarkMessage {
   /** Le nom de cet agent ; null pour un message écrit par la personne elle-même. */
   agent_label: string | null
   /** `message` : un message écrit ; `resolved` / `reopened` : message système (la remarque
-   * résolue ou rouverte par `author`, à `created_at`), sans texte. */
-  kind: 'message' | 'resolved' | 'reopened'
+   * résolue ou rouverte par `author`, à `created_at`), sans texte ; `object_deleted` /
+   * `property_deleted` (ticket 5) : résolue parce qu'une publication a supprimé l'objet ou
+   * la propriété visée, sans auteur. */
+  kind: 'message' | 'resolved' | 'reopened' | 'object_deleted' | 'property_deleted'
   body: string
   created_at: string
 }
@@ -7297,8 +7299,11 @@ export interface RemarkSummary {
   last_activity_at: string
   /** Posé par « Résoudre » (ticket 3 de l'epic) ; null : ouverte. */
   resolved_at: string | null
-  /** Qui l'a résolue ; null : ouverte, ou compte disparu. */
+  /** Qui l'a résolue ; null : ouverte, compte disparu, ou résolue par une publication. */
   resolved_by: { id: string; label: string } | null
+  /** Orpheline depuis cette date (ticket 5) : l'objet ou la propriété visés ne sont plus
+   * trouvés dans le contenu publié ; null : trouvés. */
+  orphaned_at: string | null
   recipients: RemarkPerson[]
   message_count: number
   /** Le texte de la remarque (son premier message). */

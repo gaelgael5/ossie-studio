@@ -4206,6 +4206,9 @@ export const fr = {
     remarksResolvedSection_other: '{{count}} remarques résolues',
     remarksResolvedBy: 'Résolue par {{name}} le {{date}}',
     remarksReopenedBy: 'Rouverte par {{name}} le {{date}}',
+    remarksObjectDeleted: 'Résolue le {{date}} : l’objet a été supprimé par une publication',
+    remarksPropertyDeleted: 'Résolue le {{date}} : la propriété visée a été supprimée par une publication',
+    remarksOrphanHint: 'L’objet ou la propriété visés ne sont plus trouvés dans le contenu publié (fichier retiré ou renommé hors d’Ossie-studio). La remarque reste consultable.',
     remarksResolvedPurge: 'Une remarque résolue est supprimée définitivement, conversation comprise, après le délai réglé par l’administration.',
     // « Mes remarques » et l'enveloppe du menu utilisateur (epic « Remarques », ticket 4).
     navMyRemarks: 'Mes remarques',

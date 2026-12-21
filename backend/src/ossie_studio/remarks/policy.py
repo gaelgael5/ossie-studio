@@ -16,8 +16,11 @@ Les autres règles viennent des décisions de Gael (epic, 14 et 20/12/2026).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import Any
+
+import asyncpg
 
 from ossie_studio.authz.paths import read_capabilities
 from ossie_studio.spaces.workdir import PathAuthors
@@ -34,6 +37,25 @@ VISIBILITIES = (PUBLIC, PRIVATE)
 # Les messages système de la conversation (ticket 3) : la remarque résolue, rouverte.
 RESOLVED = "resolved"
 REOPENED = "reopened"
+# Ticket 5 : résolue parce que la publication a supprimé l'objet, ou la propriété visée.
+OBJECT_DELETED = "object_deleted"
+PROPERTY_DELETED = "property_deleted"
+
+# L'état d'une remarque, tel que l'écran et les primitives le montrent.
+STATE_OPEN = "open"
+STATE_RESOLVED = "resolved"
+STATE_ORPHAN = "orphan"
+
+
+def remark_state(row: asyncpg.Record | Mapping[str, Any]) -> str:
+    """Ouverte, résolue (ticket 3), ou orpheline (ticket 5 : son chemin ne mène plus à
+    rien dans le contenu publié, `orphaned_at`). Une remarque résolue l'est d'abord, même
+    orpheline. Même règle que `STATE_SQL` (`remarks/service.py`) dans les lectures."""
+    if row["resolved_at"] is not None:
+        return STATE_RESOLVED
+    if row.get("orphaned_at") is not None:
+        return STATE_ORPHAN
+    return STATE_OPEN
 
 
 def may_take_part(capabilities: Iterable[str], path: str) -> bool:

@@ -31,6 +31,7 @@ function remark(patch: Partial<RemarkDetail> = {}): RemarkDetail {
     created_at: '2026-12-21T10:00:00+00:00',
     last_activity_at: '2026-12-21T10:00:00+00:00',
     resolved_at: null,
+    orphaned_at: null,
     resolved_by: null,
     can_resolve: true,
     recipients: [],
