@@ -7,8 +7,11 @@ Pour ajouter un autre format : écrire son module, qui rend le contenu d'une ver
 (`ContentReader` ; un format d'API n'écrit que le rendu de son fichier, voir `api.py`), et
 l'inscrire dans `RENDERERS`. Rien d'autre ne change, ni le mécanisme commun, ni le rendu
 des autres formats. Un format absent de `RENDERERS` n'a ni PDF (« contract_pdf_unsupported »)
-ni lien public (« contract_share_unsupported ») : depuis Avro (ticket c25b606e), tous les
-formats en ont un ; ce refus reste pour un format à venir."""
+ni lien public (« contract_share_unsupported »).
+
+Chaque format a l'un ou l'autre : un rendu dans `RENDERERS`, ou sa place dans `WITHOUT_PDF`
+avec la raison. Un test vérifie que les deux couvrent exactement `FORMATS` : un format ajouté
+sans décision le fait échouer."""
 
 from __future__ import annotations
 
@@ -16,6 +19,7 @@ from ossie_studio.contrats.format import (
     FORMAT_AVRO,
     FORMAT_FILES,
     FORMAT_GRAPHQL,
+    FORMAT_MESSAGES,
     FORMAT_OPENAPI,
     FORMAT_WSDL,
     Contract,
@@ -43,6 +47,11 @@ RENDERERS: dict[str, ContentReader] = {
     FORMAT_AVRO: avro_pdf_reader,
 }
 
+# Les formats qui n'ont pas de PDF, voulu ainsi :
+# - `messages` (contrat MOM) : le PDF est hors du ticket qui a créé le format (49e90b62),
+#   reporté à une demande de Gael ; il aura son propre ticket, et ira alors dans `RENDERERS`.
+WITHOUT_PDF: frozenset[str] = frozenset({FORMAT_MESSAGES})
+
 
 def pdf_renderer(contract: Contract) -> ContentReader | None:
     """Le rendu du contenu pour le format du contrat ; None : ce format n'a pas de PDF."""
@@ -51,6 +60,7 @@ def pdf_renderer(contract: Contract) -> ContentReader | None:
 
 __all__ = [
     "RENDERERS",
+    "WITHOUT_PDF",
     "ContentReader",
     "PdfContent",
     "PdfDocument",
