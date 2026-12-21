@@ -5710,10 +5710,13 @@ urban-dmn {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-/* Les constructions PlantUML non converties, dans la fenêtre d'import. */
+/* Les constructions PlantUML non converties, dans la fenêtre d'import. Un message peut
+   citer un mot sans espace de n'importe quelle longueur : il revient à la ligne au lieu
+   d'élargir la fenêtre (ticket B11). */
 .carto-import-warnings {
   margin: 0;
   padding-left: 18px;
+  overflow-wrap: anywhere;
 }
 /* Raccord du composant urban-sequence (son contrat : variables --urban-sequence-*). */
 urban-sequence {
@@ -9246,10 +9249,13 @@ body.split-dragging {
   overflow-wrap: anywhere;
 }
 /* Avertissements de la conversion PlantUML d'un diagramme de classes (ticket bdc64705) ou
-   d'une séquence (Gael, 13/12/2026). */
+   d'une séquence (Gael, 13/12/2026), ou du moteur PlantUML. Un message peut citer un mot
+   sans espace de n'importe quelle longueur (ligne non reconnue, chemin d'un include) : il
+   revient à la ligne au lieu d'élargir la page (ticket B11). */
 .raw-diagram-warnings {
   margin: 4px 0 0;
   padding-left: 20px;
+  overflow-wrap: anywhere;
 }
 .raw-diagram-render {
   padding: 8px;
