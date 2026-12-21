@@ -11917,6 +11917,20 @@ html.work-stretched body {
   border-radius: var(--radius);
   background: var(--panel);
 }
+/* Ticket 3 : résolution et réouverture, inscrites dans la conversation sans cadre. */
+.remark-message.remark-message-system {
+  padding: 2px 10px;
+  border: 0;
+  background: none;
+  font-style: italic;
+  text-align: center;
+}
+.remark-resolved {
+  background: var(--muted);
+}
+.remarks-resolved > summary {
+  cursor: pointer;
+}
 .remarks-form {
   display: flex;
   flex-direction: column;

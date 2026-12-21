@@ -13,7 +13,7 @@ from typing import Any
 import asyncpg
 
 from ossie_studio.models import User
-from ossie_studio.remarks.policy import VISIBLE_SQL
+from ossie_studio.remarks.policy import REOPENED, RESOLVED, VISIBLE_SQL, RemarkParties
 
 
 def person_label(user: User) -> str:
@@ -105,6 +105,9 @@ def _message_payload(row: asyncpg.Record) -> dict[str, Any]:
         "by_agent": row["by_agent"],
         # L'agent qui a écrit pour le compte de l'auteur ; None : l'auteur lui-même.
         "agent_label": row["agent_label"],
+        # `message` : un message écrit ; `resolved` / `reopened` : un message système (la
+        # remarque résolue ou rouverte par `author`), sans texte.
+        "kind": row["kind"],
         "body": row["body"],
         "created_at": _iso(row["created_at"]),
     }
@@ -112,9 +115,12 @@ def _message_payload(row: asyncpg.Record) -> dict[str, Any]:
 
 _SUMMARY_SQL = (
     "SELECT r.*, "
-    "(SELECT count(*) FROM remark_messages m WHERE m.remark_id = r.id) AS message_count, "
-    "(SELECT m.body FROM remark_messages m WHERE m.remark_id = r.id "
-    " ORDER BY m.created_at, m.id LIMIT 1) AS text "
+    "(SELECT count(*) FROM remark_messages m WHERE m.remark_id = r.id "
+    " AND m.kind = 'message') AS message_count, "
+    "(SELECT m.body FROM remark_messages m WHERE m.remark_id = r.id AND m.kind = 'message' "
+    " ORDER BY m.created_at, m.id LIMIT 1) AS text, "
+    "(SELECT u.display_name FROM users u WHERE u.id = r.resolved_by) AS resolved_by_name, "
+    "(SELECT u.email FROM users u WHERE u.id = r.resolved_by) AS resolved_by_email "
     "FROM remarks r "
 )
 
@@ -157,6 +163,15 @@ def _summary(row: asyncpg.Record, recipients: list[dict[str, Any]]) -> dict[str,
         "created_at": _iso(row["created_at"]),
         "last_activity_at": _iso(row["last_activity_at"]),
         "resolved_at": _iso(row["resolved_at"]),
+        # Qui a résolu : None si la remarque est ouverte, ou si le compte a disparu.
+        "resolved_by": (
+            {
+                "id": str(row["resolved_by"]),
+                "label": (row["resolved_by_name"] or "").strip() or row["resolved_by_email"],
+            }
+            if row["resolved_by"] is not None
+            else None
+        ),
         "recipients": recipients,
         "message_count": row["message_count"],
         "text": row["text"],
@@ -199,6 +214,64 @@ async def db_get_remark(
         **_summary(row, recipients.get(remark_id, [])),
         "messages": [_message_payload(m) for m in messages],
     }
+
+
+async def db_parties(conn: asyncpg.Connection, remark_id: uuid.UUID) -> RemarkParties:
+    """L'auteur et les destinataires de la remarque, pour `may_resolve`."""
+    author_id = await conn.fetchval("SELECT author_id FROM remarks WHERE id = $1", remark_id)
+    recipients = await conn.fetch(
+        "SELECT user_id FROM remark_recipients WHERE remark_id = $1", remark_id
+    )
+    return RemarkParties(author_id, frozenset(row["user_id"] for row in recipients))
+
+
+async def db_set_resolved(
+    conn: asyncpg.Connection, remark_id: uuid.UUID, user: User, resolved: bool
+) -> bool:
+    """Résout (`resolved`) ou rouvre la remarque, et l'inscrit dans la conversation par un
+    message système. Rend False, sans rien écrire, si la remarque est déjà dans cet état
+    (deux clics, deux onglets). Re-résoudre une remarque rouverte prend la date du jour :
+    le délai de purge repart de la dernière résolution."""
+    async with conn.transaction():
+        if resolved:
+            changed = await conn.fetchval(
+                "UPDATE remarks SET resolved_at = now(), resolved_by = $2 "
+                "WHERE id = $1 AND resolved_at IS NULL RETURNING id",
+                remark_id,
+                user.id,
+            )
+        else:
+            changed = await conn.fetchval(
+                "UPDATE remarks SET resolved_at = NULL, resolved_by = NULL "
+                "WHERE id = $1 AND resolved_at IS NOT NULL RETURNING id",
+                remark_id,
+            )
+        if changed is None:
+            return False
+        created_at = await conn.fetchval(
+            "INSERT INTO remark_messages (remark_id, author_id, author_label, kind, body) "
+            "VALUES ($1, $2, $3, $4, '') RETURNING created_at",
+            remark_id,
+            user.id,
+            person_label(user),
+            RESOLVED if resolved else REOPENED,
+        )
+        await conn.execute(
+            "UPDATE remarks SET last_activity_at = $2 WHERE id = $1", remark_id, created_at
+        )
+    return True
+
+
+async def db_purge_resolved_remarks(conn: asyncpg.Connection, days: int) -> int:
+    """Supprime définitivement les remarques résolues depuis plus de `days` jours,
+    conversation et destinataires compris (cascade). Une remarque ouverte n'est jamais
+    touchée ; relancer la purge ne fait rien de plus. Rend le nombre supprimé."""
+    result: str = await conn.execute(
+        "DELETE FROM remarks WHERE resolved_at IS NOT NULL "
+        "AND resolved_at < now() - make_interval(days => $1)",
+        days,
+    )
+    return int(result.split()[-1])
 
 
 async def db_users_by_email(conn: asyncpg.Connection, emails: list[str]) -> list[asyncpg.Record]:

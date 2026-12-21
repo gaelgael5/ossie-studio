@@ -37,6 +37,8 @@ function remark(patch: Partial<RemarkDetail> = {}): RemarkDetail {
     created_at: '2026-12-21T10:00:00+00:00',
     last_activity_at: '2026-12-21T10:00:00+00:00',
     resolved_at: null,
+    resolved_by: null,
+    can_resolve: true,
     recipients: [BOB],
     message_count: 1,
     text: 'Le bon éditeur ?',
@@ -46,6 +48,7 @@ function remark(patch: Partial<RemarkDetail> = {}): RemarkDetail {
         author: { id: 'u-ana', label: 'Ana' },
         by_agent: false,
         agent_label: null,
+        kind: 'message',
         body: 'Le bon éditeur ?',
         created_at: '2026-12-21T10:00:00+00:00',
       },
@@ -82,7 +85,7 @@ function setup({
         return reply(created, 201)
       }
       if (url === '/api/spaces/s1/remarks/r1/messages') {
-        const message = { id: 'm2', author: { id: 'u-bob', label: 'Bob' }, by_agent: false, agent_label: null, body: 'Oui', created_at: '2026-12-21T11:00:00+00:00' }
+        const message = { id: 'm2', author: { id: 'u-bob', label: 'Bob' }, by_agent: false, agent_label: null, kind: 'message' as const, body: 'Oui', created_at: '2026-12-21T11:00:00+00:00' }
         stored = [remark({ message_count: 2, messages: [...remark().messages, message] })]
         return reply(message, 201)
       }
@@ -193,7 +196,7 @@ describe('Onglet Remarques', () => {
   it('une réponse d’agent porte le nom de l’agent, distincte d’un message humain (ticket 6, critère 2)', async () => {
     setup({
       replies: [
-        { id: 'm2', author: { id: 'u-bob', label: 'Bob' }, by_agent: true, agent_label: 'Claude', body: 'Corrigé', created_at: '2026-12-21T11:00:00+00:00' },
+        { id: 'm2', author: { id: 'u-bob', label: 'Bob' }, by_agent: true, agent_label: 'Claude', kind: 'message', body: 'Corrigé', created_at: '2026-12-21T11:00:00+00:00' },
       ],
     })
     fireEvent.click(await screen.findByRole('button', { name: /Le bon éditeur/ }))

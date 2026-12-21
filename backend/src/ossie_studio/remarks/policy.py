@@ -31,6 +31,10 @@ PUBLIC = "public"
 PRIVATE = "private"
 VISIBILITIES = (PUBLIC, PRIVATE)
 
+# Les messages système de la conversation (ticket 3) : la remarque résolue, rouverte.
+RESOLVED = "resolved"
+REOPENED = "reopened"
+
 
 def may_take_part(capabilities: Iterable[str], path: str) -> bool:
     """La personne peut-elle lire, poser et recevoir des remarques sur `path` ? Il lui
@@ -83,5 +87,6 @@ class RemarkParties:
 
 def may_resolve(remark: RemarkParties, user_id: uuid.UUID) -> bool:
     """Décision 2 : résout (et rouvre) l'auteur de la remarque ou une personne taguée.
-    Pour le ticket 3 ; aucune route ne s'en sert encore."""
+    Un autre participant qui voit une remarque publique la lit et y répond, sans la
+    résoudre. Il faut en plus prendre part (`may_take_part`), vérifié par l'API."""
     return user_id == remark.author_id or user_id in remark.recipients

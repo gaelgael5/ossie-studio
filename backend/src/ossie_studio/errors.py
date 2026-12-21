@@ -1114,6 +1114,8 @@ ERROR_CODES: tuple[str, ...] = (
     "remark_text_empty",
     "remark_object_unpublished",
     "remark_recipient_invalid",
+    # Ticket 3 : résoudre ou rouvrir, réservé à l'auteur et aux personnes taguées.
+    "remark_resolve_forbidden",
 )
 
 # Le code ci-dessus, nommé pour ceux qui le rendent hors des routes (garde MCP).
