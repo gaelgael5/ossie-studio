@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { api } from '../apiClient'
 import type {
   CartoCitingObject,
@@ -31,10 +31,17 @@ export const OBJECT_LINKS_KEY = 'carto-object-links'
 
 type Kind = 'contrat' | 'dataset' | 'documentation'
 
+/** Un lien de contrat sans la marque « cassé » que la lecture lui ajoute. */
+function withoutBroken(link: CartoObjectLinks['contrats'][number]): CartoContractLink {
+  const copy: Partial<typeof link> = { ...link }
+  delete copy.broken
+  return copy as CartoContractLink
+}
+
 function body(links: CartoObjectLinks): CartoObjectLinksBody {
   // Ce qui part au serveur : les entrées telles qu'écrites, sans ce que la lecture ajoute.
   return {
-    contrats: links.contrats.map(({ broken: _b, ...rest }) => rest),
+    contrats: links.contrats.map(withoutBroken),
     datasets: links.datasets.map(({ domaine, dataset }) => ({ domaine, dataset })),
     documentation: links.documentation.map(({ document }) => ({ document })),
   }
@@ -107,7 +114,7 @@ export function ObjectLinksSection({
           <h3 className="carto-detail-title">{t('cartoObjectLinksContracts')}</h3>
           {notAllowed('contrat')}
           <FlowContractsEditor
-            value={links.contrats.map(({ broken: _b, ...rest }) => rest)}
+            value={links.contrats.map(withoutBroken)}
             editable={editable}
             onChange={(next) => write({ contrats: (next ?? []) as CartoContractLink[] })}
           />
