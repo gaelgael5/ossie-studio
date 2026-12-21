@@ -991,5 +991,6 @@
   "remark_path_invalid",
   "remark_text_empty",
   "remark_object_unpublished",
-  "remark_recipient_invalid"
+  "remark_recipient_invalid",
+  "remark_resolve_forbidden"
 ]

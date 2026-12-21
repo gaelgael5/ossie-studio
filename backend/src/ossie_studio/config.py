@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     # l'active sur la page « Paramètres » ; conservation en jours.
     logs_to_database: int = 0
     logs_retention_days: int = 14
+    # Remarques résolues : supprimées après ce délai (jours) depuis leur dernière
+    # résolution. Variable REMARKS_RESOLVED_DAYS ; une valeur posée sur la page
+    # « Paramètres » prime.
+    remarks_resolved_days: int = 30
     # Tâche de copie des journaux : coupée dans les tests, qui vident la file eux-mêmes.
     logsink_worker: bool = True
     validation_worker: bool = True

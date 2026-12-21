@@ -7275,6 +7275,9 @@ export interface RemarkMessage {
   author: { id: string | null; label: string }
   /** Écrit par un agent pour le compte de l'auteur (ticket 6 de l'epic). */
   by_agent: boolean
+  /** `message` : un message écrit ; `resolved` / `reopened` : message système (la remarque
+   * résolue ou rouverte par `author`, à `created_at`), sans texte. */
+  kind: 'message' | 'resolved' | 'reopened'
   body: string
   created_at: string
 }
@@ -7292,6 +7295,8 @@ export interface RemarkSummary {
   last_activity_at: string
   /** Posé par « Résoudre » (ticket 3 de l'epic) ; null : ouverte. */
   resolved_at: string | null
+  /** Qui l'a résolue ; null : ouverte, ou compte disparu. */
+  resolved_by: { id: string; label: string } | null
   recipients: RemarkPerson[]
   message_count: number
   /** Le texte de la remarque (son premier message). */
@@ -7300,6 +7305,8 @@ export interface RemarkSummary {
 
 export interface RemarkDetail extends RemarkSummary {
   messages: RemarkMessage[]
+  /** La personne peut résoudre et rouvrir (auteur ou destinataire). */
+  can_resolve: boolean
 }
 
 export interface RemarkInput {
@@ -7653,6 +7660,10 @@ export const api = {
     apiFetch<RemarkDetail>(`/api/spaces/${spaceId}/remarks`, { method: 'POST', body: JSON.stringify(input) }),
   getRemark: (spaceId: string, remarkId: string) =>
     apiFetch<RemarkDetail>(`/api/spaces/${spaceId}/remarks/${remarkId}`),
+  setRemarkResolved: (spaceId: string, remarkId: string, resolved: boolean) =>
+    apiFetch<RemarkDetail>(`/api/spaces/${spaceId}/remarks/${remarkId}/${resolved ? 'resolve' : 'reopen'}`, {
+      method: 'POST',
+    }),
   replyToRemark: (spaceId: string, remarkId: string, text: string) =>
     apiFetch<RemarkMessage>(`/api/spaces/${spaceId}/remarks/${remarkId}/messages`, {
       method: 'POST',

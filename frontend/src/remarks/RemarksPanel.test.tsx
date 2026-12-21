@@ -37,6 +37,8 @@ function remark(patch: Partial<RemarkDetail> = {}): RemarkDetail {
     created_at: '2026-12-21T10:00:00+00:00',
     last_activity_at: '2026-12-21T10:00:00+00:00',
     resolved_at: null,
+    resolved_by: null,
+    can_resolve: true,
     recipients: [BOB],
     message_count: 1,
     text: 'Le bon éditeur ?',
@@ -45,6 +47,7 @@ function remark(patch: Partial<RemarkDetail> = {}): RemarkDetail {
         id: 'm1',
         author: { id: 'u-ana', label: 'Ana' },
         by_agent: false,
+        kind: 'message',
         body: 'Le bon éditeur ?',
         created_at: '2026-12-21T10:00:00+00:00',
       },
@@ -77,7 +80,7 @@ function setup({ published = true, caps = ['remarks:use'] }: { published?: boole
         return reply(created, 201)
       }
       if (url === '/api/spaces/s1/remarks/r1/messages') {
-        const message = { id: 'm2', author: { id: 'u-bob', label: 'Bob' }, by_agent: false, body: 'Oui', created_at: '2026-12-21T11:00:00+00:00' }
+        const message = { id: 'm2', author: { id: 'u-bob', label: 'Bob' }, by_agent: false, kind: 'message' as const, body: 'Oui', created_at: '2026-12-21T11:00:00+00:00' }
         stored = [remark({ message_count: 2, messages: [...remark().messages, message] })]
         return reply(message, 201)
       }

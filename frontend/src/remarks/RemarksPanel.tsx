@@ -15,6 +15,10 @@ import { type RemarkTarget, useRemarks } from './RemarksProvider'
 // l'objet regardé que la personne voit, la création d'une remarque sur l'objet ou une de
 // ses propriétés, et la conversation de chacune avec sa réponse. Une remarque ne vise
 // que le contenu publié : un objet qui ne l'est pas encore n'en reçoit pas.
+//
+// Ticket 3 : l'auteur ou un destinataire résout une remarque (ou la rouvre), comme dans
+// une présentation. Une remarque résolue est repliée sous la liste des ouvertes ; on la
+// déplie et on lit sa conversation, où la résolution et la réouverture sont inscrites.
 
 /** Les messages d'une erreur de lecture ou d'envoi ; aucune erreur : rien. */
 function failures(t: TFunction, error: unknown): string[] {
@@ -111,6 +115,9 @@ function TargetRemarks({ target }: { target: RemarkTarget }) {
     return <RemarkThread target={target} id={view.id} propertyLabel={propertyLabel} onBack={() => setView({ kind: 'list' })} />
   }
   const items = list.data?.remarks ?? []
+  const open = items.filter((r) => !r.resolved_at)
+  const resolved = items.filter((r) => r.resolved_at)
+  const openThread = (id: string) => setView({ kind: 'thread', id })
   return (
     <div className="remarks-body">
       <div className="remarks-actions">
@@ -126,20 +133,43 @@ function TargetRemarks({ target }: { target: RemarkTarget }) {
       {list.isSuccess && items.length === 0 && published.data?.published ? (
         <p className="muted small remarks-note">{t('remarksEmpty')}</p>
       ) : null}
-      <ul className="remarks-list">
-        {items.map((remark) => (
-          <li key={remark.id}>
-            <button type="button" className="remark-card" onClick={() => setView({ kind: 'thread', id: remark.id })}>
-              <RemarkHead remark={remark} propertyLabel={propertyLabel(remark.property_path)} />
-              <span className="remark-card-text">{remark.text}</span>
-              {remark.message_count > 1 ? (
-                <span className="muted small">{t('remarksReplies', { count: remark.message_count - 1 })}</span>
-              ) : null}
-            </button>
-          </li>
-        ))}
-      </ul>
+      <RemarkCards remarks={open} propertyLabel={propertyLabel} onOpen={openThread} />
+      {resolved.length > 0 ? (
+        <details className="remarks-resolved">
+          <summary>{t('remarksResolvedSection', { count: resolved.length })}</summary>
+          <p className="muted small remarks-note">{t('remarksResolvedPurge')}</p>
+          <RemarkCards remarks={resolved} propertyLabel={propertyLabel} onOpen={openThread} />
+        </details>
+      ) : null}
     </div>
+  )
+}
+
+function RemarkCards({
+  remarks,
+  propertyLabel,
+  onOpen,
+}: {
+  remarks: RemarkSummary[]
+  propertyLabel: (path: string | null) => string | null
+  onOpen: (id: string) => void
+}) {
+  const { t } = useTranslation()
+  if (remarks.length === 0) return null
+  return (
+    <ul className="remarks-list">
+      {remarks.map((remark) => (
+        <li key={remark.id}>
+          <button type="button" className="remark-card" onClick={() => onOpen(remark.id)}>
+            <RemarkHead remark={remark} propertyLabel={propertyLabel(remark.property_path)} />
+            <span className="remark-card-text">{remark.text}</span>
+            {remark.message_count > 1 ? (
+              <span className="muted small">{t('remarksReplies', { count: remark.message_count - 1 })}</span>
+            ) : null}
+          </button>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -152,6 +182,7 @@ function RemarkHead({ remark, propertyLabel }: { remark: RemarkSummary; property
       <span className={`badge remark-visibility remark-visibility-${remark.visibility}`}>
         {t(remark.visibility === 'private' ? 'remarksPrivate' : 'remarksPublic')}
       </span>
+      {remark.resolved_at ? <span className="badge remark-resolved">{t('remarksResolvedBadge')}</span> : null}
       {propertyLabel ? (
         <span className="badge remark-property" title={t('remarksPropertyHint')}>
           {t('remarksOnProperty', { property: propertyLabel })}
@@ -328,6 +359,13 @@ function RemarkThread({
       ])
     },
   })
+  const resolve = useMutation({
+    mutationFn: (resolved: boolean) => api.setRemarkResolved(target.spaceId, id, resolved),
+    onSuccess: async (updated) => {
+      queryClient.setQueryData(['remark', target.spaceId, id], updated)
+      await queryClient.invalidateQueries({ queryKey: remarksKey(target.spaceId, target.path) })
+    },
+  })
   // Une autre remarque ouverte : la saisie en cours ne la suit pas.
   useEffect(() => {
     setText('')
@@ -344,24 +382,49 @@ function RemarkThread({
       {data ? (
         <>
           <RemarkHead remark={data} propertyLabel={propertyLabel(data.property_path)} />
+          {data.can_resolve ? (
+            <div className="remarks-actions">
+              <BusyButton
+                type="button"
+                className="btn btn-sm"
+                busy={resolve.isPending}
+                busyText={t('remarksResolving')}
+                onClick={() => resolve.mutate(!data.resolved_at)}
+              >
+                {t(data.resolved_at ? 'remarksReopen' : 'remarksResolve')}
+              </BusyButton>
+            </div>
+          ) : null}
+          <ErrorList messages={failures(t, resolve.error)} />
           {data.recipients.length > 0 ? (
             <p className="muted small">
               {t('remarksRecipientsList', { names: data.recipients.map((r) => r.label).join(', ') })}
             </p>
           ) : null}
           <ol className="remark-messages" aria-label={t('remarksConversation')}>
-            {data.messages.map((m) => (
-              <li key={m.id} className="remark-message">
-                <div className="remark-message-head">
-                  <strong>{m.author.label}</strong>
-                  {m.by_agent ? <span className="badge">{t('remarksByAgent')}</span> : null}
+            {data.messages.map((m) =>
+              m.kind !== 'message' ? (
+                <li key={m.id} className="remark-message remark-message-system">
                   <time className="muted small" dateTime={m.created_at}>
-                    {formatDateTime(m.created_at, i18n.language) ?? m.created_at}
+                    {t(m.kind === 'resolved' ? 'remarksResolvedBy' : 'remarksReopenedBy', {
+                      name: m.author.label,
+                      date: formatDateTime(m.created_at, i18n.language) ?? m.created_at,
+                    })}
                   </time>
-                </div>
-                <SafeMarkdown markdown={m.body} />
-              </li>
-            ))}
+                </li>
+              ) : (
+                <li key={m.id} className="remark-message">
+                  <div className="remark-message-head">
+                    <strong>{m.author.label}</strong>
+                    {m.by_agent ? <span className="badge">{t('remarksByAgent')}</span> : null}
+                    <time className="muted small" dateTime={m.created_at}>
+                      {formatDateTime(m.created_at, i18n.language) ?? m.created_at}
+                    </time>
+                  </div>
+                  <SafeMarkdown markdown={m.body} />
+                </li>
+              ),
+            )}
           </ol>
           <form
             className="remarks-form"

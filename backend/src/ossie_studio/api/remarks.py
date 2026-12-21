@@ -16,7 +16,14 @@ remarque n'est pas une écriture du brouillon) :
 - `GET /target?branch_id=&path=` : l'objet est-il publié, et les destinataires proposés ;
 - `GET /people?path=&q=` : les personnes qui peuvent être taguées ;
 - `POST` : créer ; `GET /{id}` : la remarque et sa conversation ;
-- `POST /{id}/messages` : répondre.
+- `POST /{id}/messages` : répondre ;
+- `POST /{id}/resolve`, `POST /{id}/reopen` : résoudre, rouvrir (ticket 3).
+
+Résoudre et rouvrir (`policy.may_resolve`) : l'auteur ou une personne taguée. Chacun
+s'inscrit dans la conversation par un message système. Le geste est sans effet sur une
+remarque déjà dans l'état demandé (deux clics, deux onglets) : la remarque est rendue
+telle qu'elle est. Les remarques résolues sont purgées après `remarks_resolved_days`
+(page « Paramètres ») par le ménage périodique de l'application.
 """
 
 from __future__ import annotations
@@ -43,6 +50,7 @@ from ossie_studio.remarks.policy import (
     SPACE_READ,
     VISIBILITIES,
     default_recipient_emails,
+    may_resolve,
     may_take_part,
 )
 from ossie_studio.remarks.service import (
@@ -50,6 +58,8 @@ from ossie_studio.remarks.service import (
     db_create_remark,
     db_get_remark,
     db_list_remarks,
+    db_parties,
+    db_set_resolved,
     db_users_by_email,
     db_users_by_id,
     person_payload,
@@ -255,9 +265,7 @@ async def create_remark(
         visibility=body.visibility,
         recipients=len(wanted),
     )
-    created = await db_get_remark(conn, space_id, remark_id, user.id)
-    assert created is not None
-    return created
+    return await _detail(conn, user, space_id, remark_id)
 
 
 async def _visible(
@@ -272,11 +280,50 @@ async def _visible(
     return remark
 
 
+async def _detail(
+    conn: asyncpg.Connection, user: User, space_id: uuid.UUID, remark_id: uuid.UUID
+) -> dict[str, Any]:
+    """La remarque visible, et `can_resolve` : la personne peut-elle la résoudre ou la
+    rouvrir (l'écran montre le bouton seulement alors)."""
+    remark = await _visible(conn, user, space_id, remark_id)
+    parties = await db_parties(conn, remark_id)
+    return {**remark, "can_resolve": may_resolve(parties, user.id)}
+
+
 @router.get("/{remark_id}")
 async def get_remark(
     conn: ConnDep, user: RemarksUser, space_id: uuid.UUID, remark_id: uuid.UUID
 ) -> dict[str, object]:
-    return await _visible(conn, user, space_id, remark_id)
+    return await _detail(conn, user, space_id, remark_id)
+
+
+async def _set_resolved(
+    conn: asyncpg.Connection, user: User, space_id: uuid.UUID, remark_id: uuid.UUID, resolved: bool
+) -> dict[str, Any]:
+    remark = await _detail(conn, user, space_id, remark_id)
+    if not remark["can_resolve"]:
+        raise ApiError("remark_resolve_forbidden", status_code=403)
+    if await db_set_resolved(conn, remark_id, user, resolved):
+        log.info(
+            "remark_resolved" if resolved else "remark_reopened",
+            remark_id=str(remark_id),
+            space_id=str(space_id),
+        )
+    return await _detail(conn, user, space_id, remark_id)
+
+
+@router.post("/{remark_id}/resolve")
+async def resolve_remark(
+    conn: ConnDep, user: RemarksUser, space_id: uuid.UUID, remark_id: uuid.UUID
+) -> dict[str, object]:
+    return await _set_resolved(conn, user, space_id, remark_id, True)
+
+
+@router.post("/{remark_id}/reopen")
+async def reopen_remark(
+    conn: ConnDep, user: RemarksUser, space_id: uuid.UUID, remark_id: uuid.UUID
+) -> dict[str, object]:
+    return await _set_resolved(conn, user, space_id, remark_id, False)
 
 
 class MessageBody(BaseModel):

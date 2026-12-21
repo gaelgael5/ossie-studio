@@ -177,6 +177,8 @@ from ossie_studio.api.themes import router as api_themes_router
 from ossie_studio.api.users import router as api_users_router
 from ossie_studio.api.welcome import router as api_welcome_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
+from ossie_studio.app_settings.service import REMARKS_RESOLVED_DAYS
+from ossie_studio.app_settings.service import value_of as app_settings_value_of
 from ossie_studio.auth.login_guard import LoginGuard
 from ossie_studio.auth.sessions import SESSION_MAX_AGE, db_purge_revoked_sessions
 from ossie_studio.backup.restore_job import RestoreGuard, RestoreState, Runtime, purge_stale
@@ -229,6 +231,7 @@ from ossie_studio.oauth.routes import OAuthEndpoints
 from ossie_studio.oauth.service import db_purge_oauth, resolve_oauth_token
 from ossie_studio.oidc.login_routes import router as oidc_login_router
 from ossie_studio.read_timing import ReadTimingLabelMiddleware
+from ossie_studio.remarks.service import db_purge_resolved_remarks
 from ossie_studio.signup import public_url
 from ossie_studio.signup.configs import db_report_admin_signup_teams
 from ossie_studio.signup.service import db_purge_account_tokens
@@ -315,6 +318,18 @@ async def _purge_once(app: FastAPI) -> None:
             log.info("companion_tokens_purged", count=purged)
     except Exception:
         log.warning("companion_purge_failed", exc_info=True)
+    # Remarques résolues depuis plus longtemps que le délai réglé (epic « Remarques »,
+    # ticket 3) : supprimées, conversation comprise. Le délai est relu à chaque passe.
+    try:
+        async with app.state.pool.acquire() as conn:
+            days = await app_settings_value_of(
+                conn, app.state.settings, REMARKS_RESOLVED_DAYS
+            )
+            purged = await db_purge_resolved_remarks(conn, days)
+        if purged:
+            log.info("resolved_remarks_purged", count=purged)
+    except Exception:
+        log.warning("resolved_remarks_purge_failed", exc_info=True)
     # Archive de restauration envoyée puis laissée sans suite (ticket 2f779193, piège 21).
     try:
         if purge_stale(app.state.restore):
