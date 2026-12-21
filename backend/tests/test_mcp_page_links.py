@@ -27,7 +27,9 @@ KEY = "test-key"
 AGENT = "test-agent"
 
 # Types sans page de l'application qui les montre : refus nommé document_page_unknown.
-WITHOUT_PAGE = {"carto_graphique", "carto_regles"}
+# Un fichier du code d'une source (`fichier_source`) n'est montré par aucune page : la page
+# de la source ne l'affiche pas, un lien vers elle tromperait (ticket bd6228f5).
+WITHOUT_PAGE = {"carto_graphique", "carto_regles", "fichier_source"}
 
 
 def test_chaque_type_de_document_a_sa_page_ou_est_nomme_sans() -> None:
@@ -47,6 +49,7 @@ def test_adresse_et_sens_inverse() -> None:
         "/curation?source=shop+backend"
     )
     assert document_path("carto_graphique", {"slug": "x"}) is None
+    assert document_path("fichier_source", {"source": "shop backend", "path": "a.py"}) is None
     # La page d'un contrat montre le contrat (pas une de ses versions) ; une liste, rien.
     assert page_document("/contrats/CTR-SHOP-TO-STOCK") == {
         "document_type": "contrat",
@@ -123,6 +126,18 @@ async def test_adresse_d_un_document_pour_un_lien_a_cliquer(app: FastAPI, space:
         {"space": "carto-acme", "document_type": "carto_regles", "identity": {"slug": "x"}},
     )
     assert unknown["error"] == "document_page_unknown"
+    # Ticket bd6228f5 : aucune page ne montre un fichier du code d'une source.
+    source_file = await _refusal(
+        app,
+        AGENT,
+        "get_document_url",
+        {
+            "space": "carto-acme",
+            "document_type": "fichier_source",
+            "identity": {"source": "shop-backend", "path": "src/orders/service.py"},
+        },
+    )
+    assert source_file["error"] == "document_page_unknown"
 
 
 async def test_la_page_regardee_vient_du_dernier_message_au_compagnon(
