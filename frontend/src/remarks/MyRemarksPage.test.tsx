@@ -48,6 +48,7 @@ function detail(id: string, text: string): RemarkDetail {
     last_activity_at: '2026-12-21T10:00:00+00:00',
     resolved_at: null,
     resolved_by: null,
+    orphaned_at: null,
     can_resolve: false,
     recipients: [],
     message_count: 1,

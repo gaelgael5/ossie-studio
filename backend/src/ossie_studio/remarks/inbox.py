@@ -27,9 +27,6 @@ from ossie_studio.mcp_surface.page_links import SPACE_PARAM, document_path
 # (lu par l'écran, `frontend/src/remarks/RemarksProvider.tsx`).
 REMARK_PARAM = "remarque"
 
-OPEN = "open"
-RESOLVED = "resolved"
-ORPHAN = "orphan"
 
 # Non lue pour `$1` : ouverte, et un message d'un autre est arrivé depuis `read_at`.
 UNREAD_SQL = (
@@ -37,16 +34,6 @@ UNREAD_SQL = (
     "WHERE um.remark_id = r.id AND um.author_id IS DISTINCT FROM $1 "
     "AND (rr.read_at IS NULL OR um.created_at > rr.read_at)))"
 )
-
-
-def remark_state(row: asyncpg.Record) -> str:
-    """Ouverte, résolue (ticket 3), ou orpheline (ticket 5, l'objet n'est plus trouvé).
-    Une remarque résolue l'est d'abord, même orpheline."""
-    if row["resolved_at"] is not None:
-        return RESOLVED
-    if row.get("orphaned_at") is not None:
-        return ORPHAN
-    return OPEN
 
 
 async def db_tagged_unread(conn: asyncpg.Connection, user_id: uuid.UUID) -> list[asyncpg.Record]:

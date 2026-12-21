@@ -11928,6 +11928,13 @@ html.work-stretched body {
 .remark-resolved {
   background: var(--muted);
 }
+/* Ticket 5 : une remarque orpheline (objet ou propriété plus trouvés) se signale. */
+.remark-orphan,
+.my-remark-state-orphan {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  border: 1px solid var(--warn-border);
+}
 .remarks-resolved > summary {
   cursor: pointer;
 }

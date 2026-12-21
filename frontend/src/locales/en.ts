@@ -4196,6 +4196,9 @@ export const en = {
     remarksResolvedSection_other: '{{count}} resolved remarks',
     remarksResolvedBy: 'Resolved by {{name}} on {{date}}',
     remarksReopenedBy: 'Reopened by {{name}} on {{date}}',
+    remarksObjectDeleted: 'Resolved on {{date}}: the object was deleted by a publication',
+    remarksPropertyDeleted: 'Resolved on {{date}}: the targeted property was deleted by a publication',
+    remarksOrphanHint: 'The targeted object or property is no longer found in the published content (file removed or renamed outside Ossie-studio). The remark stays readable.',
     remarksResolvedPurge: 'A resolved remark is deleted for good, conversation included, after the delay set by the administration.',
     // "My remarks" and the user menu envelope (epic "Remarks", ticket 4).
     navMyRemarks: 'My remarks',

@@ -13,7 +13,7 @@ from typing import Any
 import asyncpg
 
 from ossie_studio.models import User
-from ossie_studio.remarks.policy import REOPENED, RESOLVED, VISIBLE_SQL, RemarkParties
+from ossie_studio.remarks.policy import REOPENED, RESOLVED, VISIBLE_SQL, RemarkParties, remark_state
 
 
 def person_label(user: User) -> str:
@@ -163,6 +163,10 @@ def _summary(row: asyncpg.Record, recipients: list[dict[str, Any]]) -> dict[str,
         "created_at": _iso(row["created_at"]),
         "last_activity_at": _iso(row["last_activity_at"]),
         "resolved_at": _iso(row["resolved_at"]),
+        # Ticket 5 : orpheline depuis cette date (l'objet n'est plus trouvé dans le contenu
+        # publié) ; `state` : `open`, `resolved` ou `orphan` (`remark_state`).
+        "orphaned_at": _iso(row["orphaned_at"]),
+        "state": remark_state(row),
         # Qui a résolu : None si la remarque est ouverte, ou si le compte a disparu.
         "resolved_by": (
             {

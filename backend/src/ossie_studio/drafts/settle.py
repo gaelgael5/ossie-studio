@@ -25,7 +25,7 @@ from ossie_studio.connections.space_connections import db_space_repo_connection
 from ossie_studio.credentials.service import resolve_personal_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.doc_index.queue import PUBLISH, WRITE_BATCH, request_pass
-from ossie_studio.doc_index.service import tree_listing
+from ossie_studio.doc_index.service import blob_reader, tree_listing
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.drafts.publications import (
     CLOSED,
@@ -70,6 +70,7 @@ from ossie_studio.forges.base import PR_CLOSED, PR_MERGED, ForgeError
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.remarks.follow import follow_publication, is_base_branch
 from ossie_studio.snapshots.sync import settle_merged_snapshots, settle_returned_snapshots
 from ossie_studio.sources.source_actions import forget_published_removals
 from ossie_studio.spaces.branch_service import db_get_branch
@@ -199,6 +200,7 @@ async def settle_merged(
     )
     if settled:
         await _forget_removed_sources(state, conn, access, merged)
+        await _follow_remarks(state, conn, access, merged)
         # Ticket 417b9411 : les clichés des documents fusionnés suivent la base (image
         # recalculée promue, liens d'un document supprimé retirés). Les corrections du
         # relecteur comptent : elles sont arrivées sur la base avec la publication.
@@ -210,6 +212,33 @@ async def settle_merged(
         await end_review(state, conn, access, publication.id)
         log.info("publication_settled", publication=str(publication.id), status=MERGED)
     return settled
+
+
+async def _follow_remarks(
+    state: Any, conn: asyncpg.Connection, access: BranchAccess, published: list[DraftObject]
+) -> None:
+    """Epic « Remarques », ticket 5 : une publication fusionnée sur la branche de base de
+    l'espace emmène les remarques des objets qu'elle déplace et résout celles des objets
+    (ou propriétés) qu'elle supprime. Le contenu d'avant d'un fichier supprimé se lit sur
+    la copie de la base, seulement si une remarque le vise. Un échec ne défait pas la
+    fusion : la comparaison suivante de la base rendra au pire ces remarques orphelines."""
+    try:
+        if not await is_base_branch(conn, access.branch_id):
+            return
+
+        async def read_old(blobs: list[str]) -> dict[str, bytes]:
+            async with state.workdir_manager.read_copy(
+                access.space_id,
+                access.slug,
+                access.repo_url,
+                access.read_username,
+                access.read_token,
+            ) as (root, env, _head):
+                return await blob_reader(root, env)(blobs)
+
+        await follow_publication(conn, access.space_id, published, read_old)
+    except Exception:
+        log.exception("remarks_follow_publication_failed", space_id=str(access.space_id))
 
 
 async def settle_returned(
