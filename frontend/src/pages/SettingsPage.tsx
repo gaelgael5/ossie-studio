@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router'
 import { sessionCapabilities } from '../apiClient'
 import { EmbeddedPageContext, PageHeader } from '../components/PageHeader'
 import {

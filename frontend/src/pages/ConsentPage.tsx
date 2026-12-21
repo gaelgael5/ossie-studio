@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router'
 import { api } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
 import { ErrorList } from '../components/ErrorList'

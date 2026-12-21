@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router'
 import { cartoImports, referentielImports } from '../apiClient'
 import type { ImportsApi } from '../apiClient'
 import { errorMessages } from '../errors'

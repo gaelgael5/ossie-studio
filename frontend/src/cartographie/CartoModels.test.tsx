@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CartographiePage } from '../pages/CartographiePage'
 import { CartoModelPage } from './CartoModelPage'
@@ -285,7 +285,7 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
       view: 'Vue principale',
       viewpoint: 'layered',
     })
-    expect(calls.some((c) => c.path === `${BASE}/modeles/vente-en-magasin`)).toBe(true)
+    await waitFor(() => expect(calls.some((c) => c.path === `${BASE}/modeles/vente-en-magasin`)).toBe(true))
   })
 
   it('un slug déjà pris est refusé avant l’envoi', async () => {

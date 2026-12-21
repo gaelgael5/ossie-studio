@@ -1,6 +1,6 @@
 import { type ReactElement, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router'
 import { Layout } from './components/Layout'
 import { cultureOf } from './culture'
 import { useSession } from './hooks'

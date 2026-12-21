@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { api } from '../apiClient'
 import type { CartoObjectSummary, ContratDomain, ContratFormat, ContratSummary } from '../apiClient'
 import { errorMessages, translateError } from '../errors'

@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router'
 import { translateError } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 

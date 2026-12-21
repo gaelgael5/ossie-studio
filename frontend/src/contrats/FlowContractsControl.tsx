@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { api } from '../apiClient'
 import { SearchPicker, descriptionExcerpt, type PickerItem } from '../search/SearchPicker'
 import { useSpaceCapabilities } from '../spaceCapabilities'
