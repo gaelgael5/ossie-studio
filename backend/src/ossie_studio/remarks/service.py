@@ -72,17 +72,21 @@ async def db_add_message(
     author: User,
     body: str,
     *,
-    by_agent: bool = False,
+    agent_label: str | None = None,
 ) -> dict[str, Any]:
-    """Ajoute un message à la conversation et date l'activité de la remarque."""
+    """Ajoute un message à la conversation et date l'activité de la remarque.
+    `agent_label` : le message est écrit par cet agent pour le compte de `author`
+    (primitive MCP `reply_remark`) ; absent, par la personne elle-même (l'écran)."""
     async with conn.transaction():
         row = await conn.fetchrow(
-            "INSERT INTO remark_messages (remark_id, author_id, author_label, by_agent, body) "
-            "VALUES ($1, $2, $3, $4, $5) RETURNING *",
+            "INSERT INTO remark_messages "
+            "(remark_id, author_id, author_label, by_agent, agent_label, body) "
+            "VALUES ($1, $2, $3, $4, $5, $6) RETURNING *",
             remark_id,
             author.id,
             person_label(author),
-            by_agent,
+            agent_label is not None,
+            agent_label,
             body,
         )
         await conn.execute(
@@ -99,6 +103,8 @@ def _message_payload(row: asyncpg.Record) -> dict[str, Any]:
             "label": row["author_label"],
         },
         "by_agent": row["by_agent"],
+        # L'agent qui a écrit pour le compte de l'auteur ; None : l'auteur lui-même.
+        "agent_label": row["agent_label"],
         "body": row["body"],
         "created_at": _iso(row["created_at"]),
     }
@@ -218,3 +224,59 @@ async def db_users_by_id(
         user_ids,
     )
     return list(rows)
+
+
+# L'état d'une remarque, tel que les lectures le filtrent (primitive MCP `list_remarks`).
+# `all` : toutes. L'état « orpheline » (ticket 5) s'ajoutera ici.
+STATE_SQL: dict[str, str] = {
+    "open": "r.resolved_at IS NULL",
+    "resolved": "r.resolved_at IS NOT NULL",
+    "all": "TRUE",
+}
+
+
+async def db_find_remarks(
+    conn: asyncpg.Connection,
+    user_id: uuid.UUID,
+    space_ids: list[uuid.UUID],
+    *,
+    path: str | None,
+    state: str,
+    tagged: bool,
+) -> list[asyncpg.Record]:
+    """Les remarques que la personne voit (`VISIBLE_SQL`) dans ces espaces, la plus
+    récemment active d'abord : `id`, `space_id`, `path` seulement, pour que l'appelant
+    écarte celles dont il ne voit pas le domaine avant d'en lire le résumé
+    (`db_remark_summaries`). `tagged` : seulement celles où la personne est destinataire."""
+    clauses = [VISIBLE_SQL, "r.space_id = ANY($2::uuid[])", STATE_SQL[state]]
+    params: list[Any] = [user_id, space_ids]
+    if path is not None:
+        params.append(path)
+        clauses.append(f"r.path = ${len(params)}")
+    if tagged:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM remark_recipients t WHERE t.remark_id = r.id AND t.user_id = $1)"
+        )
+    # Les clauses sont des constantes de ce module ; les valeurs passent en paramètres.
+    sql = "SELECT r.id, r.space_id, r.path FROM remarks r WHERE " + " AND ".join(clauses)  # noqa: S608
+    return list(await conn.fetch(sql + " ORDER BY r.last_activity_at DESC, r.id", *params))
+
+
+async def db_remark_summaries(
+    conn: asyncpg.Connection, remark_ids: list[uuid.UUID]
+) -> list[dict[str, Any]]:
+    """Les résumés de ces remarques, dans l'ordre de `remark_ids`. La visibilité a été
+    décidée avant (`db_find_remarks`)."""
+    rows = await conn.fetch(_SUMMARY_SQL + "WHERE r.id = ANY($1::uuid[])", remark_ids)
+    recipients = await _recipients(conn, remark_ids)
+    by_id = {row["id"]: _summary(row, recipients.get(row["id"], [])) for row in rows}
+    return [by_id[i] for i in remark_ids if i in by_id]
+
+
+async def db_remark_space(conn: asyncpg.Connection, remark_id: uuid.UUID) -> uuid.UUID | None:
+    """L'espace d'une remarque, quelle que soit sa visibilité (pour en lire les droits) ;
+    None si elle n'existe pas."""
+    space_id: uuid.UUID | None = await conn.fetchval(
+        "SELECT space_id FROM remarks WHERE id = $1", remark_id
+    )
+    return space_id

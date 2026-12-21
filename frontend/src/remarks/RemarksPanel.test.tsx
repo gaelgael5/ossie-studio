@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
-import type { RemarkDetail, RemarkPerson } from '../apiClient'
+import type { RemarkDetail, RemarkMessage, RemarkPerson } from '../apiClient'
 import { RemarksPanel } from './RemarksPanel'
 import { type RemarkTarget, RemarksProvider, useRemarkTarget, useRemarks } from './RemarksProvider'
 
@@ -45,6 +45,7 @@ function remark(patch: Partial<RemarkDetail> = {}): RemarkDetail {
         id: 'm1',
         author: { id: 'u-ana', label: 'Ana' },
         by_agent: false,
+        agent_label: null,
         body: 'Le bon éditeur ?',
         created_at: '2026-12-21T10:00:00+00:00',
       },
@@ -55,9 +56,13 @@ function remark(patch: Partial<RemarkDetail> = {}): RemarkDetail {
 
 type Call = { url: string; method: string; body: unknown }
 
-function setup({ published = true, caps = ['remarks:use'] }: { published?: boolean; caps?: string[] } = {}) {
+function setup({
+  published = true,
+  caps = ['remarks:use'],
+  replies = [],
+}: { published?: boolean; caps?: string[]; replies?: RemarkMessage[] } = {}) {
   const calls: Call[] = []
-  let stored: RemarkDetail[] = [remark()]
+  let stored: RemarkDetail[] = [remark({ messages: [...remark().messages, ...replies] })]
   const reply = (body: unknown, status = 200) =>
     Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
   vi.stubGlobal(
@@ -77,7 +82,7 @@ function setup({ published = true, caps = ['remarks:use'] }: { published?: boole
         return reply(created, 201)
       }
       if (url === '/api/spaces/s1/remarks/r1/messages') {
-        const message = { id: 'm2', author: { id: 'u-bob', label: 'Bob' }, by_agent: false, body: 'Oui', created_at: '2026-12-21T11:00:00+00:00' }
+        const message = { id: 'm2', author: { id: 'u-bob', label: 'Bob' }, by_agent: false, agent_label: null, body: 'Oui', created_at: '2026-12-21T11:00:00+00:00' }
         stored = [remark({ message_count: 2, messages: [...remark().messages, message] })]
         return reply(message, 201)
       }
@@ -183,5 +188,19 @@ describe('Onglet Remarques', () => {
     expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: 'Oui' })
     fireEvent.click(screen.getByRole('button', { name: '← Toutes les remarques' }))
     expect(await screen.findByText('1 réponse')).toBeInTheDocument()
+  })
+
+  it('une réponse d’agent porte le nom de l’agent, distincte d’un message humain (ticket 6, critère 2)', async () => {
+    setup({
+      replies: [
+        { id: 'm2', author: { id: 'u-bob', label: 'Bob' }, by_agent: true, agent_label: 'Claude', body: 'Corrigé', created_at: '2026-12-21T11:00:00+00:00' },
+      ],
+    })
+    fireEvent.click(await screen.findByRole('button', { name: /Le bon éditeur/ }))
+    const items = within(await screen.findByRole('list', { name: 'Conversation' })).getAllByRole('listitem')
+    expect(items).toHaveLength(2)
+    expect(items[0]).not.toHaveTextContent('agent')
+    expect(items[1]).toHaveTextContent('Bob')
+    expect(items[1]).toHaveTextContent('par l’agent Claude, pour son compte')
   })
 })

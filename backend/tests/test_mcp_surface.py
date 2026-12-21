@@ -178,11 +178,14 @@ def test_toutes_les_primitives_declarent_view() -> None:
 def test_espace_et_branche_designes_par_leur_nom() -> None:
     """7 décembre 2026 : `space` (slug ou identifiant) et `branch` (nom, facultatif)
     remplacent `space_id` et `branch_id` partout ; plus aucun UUID à recopier."""
+    # Un filtre facultatif, sans branche : une remarque n'est pas sur une branche, et la
+    # liste couvre par défaut tous les espaces (epic « Remarques », ticket 6).
+    space_filter = {"list_remarks"}
     for pid, impl in IMPLEMENTATIONS.items():
         schema = impl.args_model.model_json_schema()
         properties = schema.get("properties", {})
         assert not {"space_id", "branch_id"} & set(properties), pid
-        if "space" in properties:
+        if "space" in properties and pid not in space_filter:
             assert "space" in schema.get("required", []), pid
             assert "branch" in properties and "branch" not in schema.get("required", []), pid
 

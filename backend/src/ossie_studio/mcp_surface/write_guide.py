@@ -201,6 +201,9 @@ _BY_CODE: dict[str, dict[str, str]] = {
     "list_filter_unknown": _KINDS_AIDE,
     "list_filter_invalid": _KINDS_AIDE,
     "standard_unknown": {"primitive": "describe_standard"},
+    "remark_state_unknown": _standard("remarks"),
+    "remark_path_invalid": _standard("remarks"),
+    "remark_text_empty": _standard("remarks"),
     # Contrat de fichiers (ticket 5a6c232e) : la forme d'une version et ses renvois (une
     # règle cite une colonne, une valeur de la liste…) sont décrits dans le standard des
     # contrats. Pas « introuvable » ni « autre format » : ce ne sont pas des erreurs de forme.
@@ -250,6 +253,8 @@ _BY_CODE: dict[str, dict[str, str]] = {
 # Des arguments mal formés, par le domaine de la primitive : ce qui décrit ce domaine.
 _BY_DOMAIN: dict[str, dict[str, str]] = {
     "documents": _KINDS_AIDE,
+    # Remarques (ticket 6) : leurs arguments et leurs refus sont dans le standard.
+    "remarks": _standard("remarks"),
 }
 
 

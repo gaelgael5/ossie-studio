@@ -99,8 +99,9 @@ async def _as(app: FastAPI, email: str) -> AsyncIterator[AsyncClient]:
         yield client
 
 
-@pytest.fixture
-async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+async def remarks_space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+    """Un espace, ses personnes (Ana, Bob, Cyd avec le droit ; Dan sans ; Eve sans la
+    cartographie) et deux objets publiés. Repris par `test_mcp_remarks.py`."""
     space = await make_api_space(client, app, tmp_path)
     await _person(app, "ana@example.org", REMARKS)
     await _person(app, "bob@example.org", REMARKS)
@@ -113,6 +114,11 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     _commit(space, {OBJ: "cle: LIV-1\ntype: livre\nnom: Un livre relu\n"}, "cyd@example.org")
     _commit(space, {OTHER: "cle: LIV-2\ntype: livre\nnom: Autre\n"}, "inconnu@example.com")
     return space
+
+
+@pytest.fixture
+async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+    return await remarks_space(app, client, tmp_path)
 
 
 def _root(space: ApiSpace) -> str:
