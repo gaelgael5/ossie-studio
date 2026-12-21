@@ -7625,7 +7625,7 @@ export const en = {
     parametersImportApiHostsReset: 'Clear the list of internal addresses',
     parametersReset: 'Default value restored.',
     parametersResetButton: 'Default value',
-    parametersDefault: 'Default: {{value}} KB',
+    parametersDefault: 'Default: {{value}}',
     parametersFromPage: 'set on this page ({{who}})',
     parametersFromConfig: 'configuration value',
     parametersUnitKb: 'KB',
