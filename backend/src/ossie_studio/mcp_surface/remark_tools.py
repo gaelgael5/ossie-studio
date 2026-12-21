@@ -174,7 +174,7 @@ async def _visible_remark(
         # part sur cet espace ; la trace n'en dit pas plus (ni auteur, ni visibilité).
         purged_in = await db_purged_remark_space(ctx.conn, remark_id)
         purged_space = next((s for s in spaces if s.id == purged_in), None)
-        if purged_space is not None and await _taking_part(ctx.conn, user, [purged_space]):
+        if purged_space is not None and await _taking_part(ctx, user, [purged_space]):
             raise PrimitiveError(
                 "remark_purged",
                 remark=str(remark_id),
