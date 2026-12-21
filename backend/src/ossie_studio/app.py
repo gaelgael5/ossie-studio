@@ -149,6 +149,7 @@ from ossie_studio.api.referentiel_imports import router as api_referentiel_impor
 from ossie_studio.api.referentiels import router as api_referentiels_router
 from ossie_studio.api.referentiels_read import router as api_referentiels_read_router
 from ossie_studio.api.relation_profiles import router as api_relation_profiles_router
+from ossie_studio.api.remarks import router as api_remarks_router
 from ossie_studio.api.restore import router as api_restore_router
 from ossie_studio.api.reviews import router as api_reviews_router
 from ossie_studio.api.salesforce_connections import router as api_salesforce_connections_router
@@ -625,6 +626,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_documentation_router)
     # Menu « Thèmes » : la liste et l'écran d'un thème (epic « Thèmes », ticket eae7f3df).
     app.include_router(api_themes_router)
+    # Remarques sur les objets publiés (epic « Remarques », ticket 1).
+    app.include_router(api_remarks_router)
     app.include_router(api_global_search_router)
     app.include_router(api_referentiel_imports_router)
     app.include_router(api_cartographie_imports_router)

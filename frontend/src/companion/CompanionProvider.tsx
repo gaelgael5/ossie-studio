@@ -100,6 +100,11 @@ export function runningTurns(turns: LiveTurn[]): LiveTurn[] {
 
 export type SelectedObject = { type: string; key: string }
 
+/** Les onglets du volet droit : le compagnon, et les remarques sur l'objet regardé (epic
+ * « Remarques », ticket 1). Le volet (ouvert, largeur) est le même pour tous : il s'ouvre
+ * dès qu'un onglet est disponible, même sans compagnon accepté. */
+export type DockTab = 'companion' | 'remarks'
+
 type CompanionState = {
   companion: CompanionAvailable | null
   /** Le moteur choisi et les options du sélecteur (ticket 9ab86ed6). */
@@ -118,6 +123,14 @@ type CompanionState = {
   open: boolean
   width: number
   setOpen: (open: boolean) => void
+  /** Les onglets disponibles, dans l'ordre d'affichage ; vide : pas de volet. */
+  tabs: DockTab[]
+  /** L'onglet montré (toujours l'un de `tabs` quand il y en a). */
+  tab: DockTab
+  /** Ouvre le volet sur cet onglet. */
+  showTab: (tab: DockTab) => void
+  /** Un onglet autre que le compagnon se déclare disponible ou non (`useDockTab`). */
+  setTabAvailable: (tab: DockTab, available: boolean) => void
   setWidth: (width: number) => void
   messages: CompanionMessage[]
   loading: boolean
@@ -276,6 +289,13 @@ export function CompanionProvider({ email, children }: { email: string; children
   const spaceId = useOptionalWorkspace()?.spaceId ?? null
   const [prefs, setPrefs] = useState<Prefs>(() => readPrefs(email))
   const [selection, setSelection] = useState<SelectedObject | null>(null)
+  const [chosenTab, setChosenTab] = useState<DockTab>('companion')
+  const [extraTabs, setExtraTabs] = useState<DockTab[]>([])
+  const setTabAvailable = useCallback((tab: DockTab, available: boolean) => {
+    setExtraTabs((list) =>
+      available === list.includes(tab) ? list : available ? [...list, tab] : list.filter((t) => t !== tab),
+    )
+  }, [])
   const [turns, setTurns] = useState<LiveTurn[]>([])
   const [sendError, setSendError] = useState<unknown>(null)
   // Les identifiants des messages suivis ici : un message n'est jamais suivi deux fois.
@@ -598,6 +618,9 @@ export function CompanionProvider({ email, children }: { email: string; children
     })
   }, [toImpose, imposeKey, imposedTried, turnRunning, chooseMutation.isPending, choose, wasStale, queryClient])
 
+  const tabs: DockTab[] = [...(companion !== null ? (['companion'] as const) : []), ...extraTabs.filter((t) => t !== 'companion')]
+  const tab: DockTab = tabs.includes(chosenTab) ? chosenTab : (tabs[0] ?? 'companion')
+
   const value: CompanionState = {
     companion,
     engine,
@@ -617,9 +640,16 @@ export function CompanionProvider({ email, children }: { email: string; children
       setImposeError(null)
       setImposedTried('')
     },
-    open: prefs.open && companion !== null,
+    open: prefs.open && tabs.length > 0,
     width: Math.max(COMPANION_MIN_WIDTH, prefs.width),
     setOpen: (open) => update({ open }),
+    tabs,
+    tab,
+    showTab: (next) => {
+      setChosenTab(next)
+      update({ open: true })
+    },
+    setTabAvailable,
     setWidth: (width) => update({ width: Math.max(COMPANION_MIN_WIDTH, Math.round(width)) }),
     messages: conversation.data?.messages ?? [],
     loading: conversation.isLoading,
@@ -643,6 +673,17 @@ export function CompanionProvider({ email, children }: { email: string; children
 
 export function useCompanion(): CompanionState | null {
   return useContext(Ctx)
+}
+
+/** Déclare un onglet du volet droit disponible tant que `available` est vrai et que
+ * l'appelant est monté. Sans fournisseur : sans effet. */
+export function useDockTab(tab: DockTab, available: boolean): void {
+  const setTabAvailable = useContext(Ctx)?.setTabAvailable
+  useEffect(() => {
+    if (!setTabAvailable) return
+    setTabAvailable(tab, available)
+    return () => setTabAvailable(tab, false)
+  }, [setTabAvailable, tab, available])
 }
 
 /** Déclare l'objet que l'écran montre : il accompagne le prochain message envoyé au

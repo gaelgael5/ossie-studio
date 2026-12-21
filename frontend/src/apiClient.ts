@@ -7262,6 +7262,55 @@ async function restoreUpload(file: File): Promise<{ id: string }> {
 /** Les genres de diagramme qui portent des tags gouvernés (segment de leur route). */
 export type CartoTaggedKind = 'modeles' | 'sequences' | 'processus' | 'decisions'
 
+/** Une personne qui peut être taguée sur une remarque (epic « Remarques »). */
+export interface RemarkPerson {
+  id: string
+  label: string
+  email: string
+}
+
+/** Un message de la conversation d'une remarque ; le premier est son texte. */
+export interface RemarkMessage {
+  id: string
+  author: { id: string | null; label: string }
+  /** Écrit par un agent pour le compte de l'auteur (ticket 6 de l'epic). */
+  by_agent: boolean
+  body: string
+  created_at: string
+}
+
+/** Une remarque posée sur un objet publié (`path`, relatif à la racine de l'espace), ou
+ * sur une de ses propriétés (`property_path`, chemin dans l'objet). */
+export interface RemarkSummary {
+  id: string
+  space_id: string
+  path: string
+  property_path: string | null
+  visibility: 'public' | 'private'
+  author: { id: string | null; label: string }
+  created_at: string
+  last_activity_at: string
+  /** Posé par « Résoudre » (ticket 3 de l'epic) ; null : ouverte. */
+  resolved_at: string | null
+  recipients: RemarkPerson[]
+  message_count: number
+  /** Le texte de la remarque (son premier message). */
+  text: string
+}
+
+export interface RemarkDetail extends RemarkSummary {
+  messages: RemarkMessage[]
+}
+
+export interface RemarkInput {
+  branch_id: string
+  path: string
+  property_path: string | null
+  visibility: 'public' | 'private'
+  text: string
+  recipients: string[]
+}
+
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
   getAbout: () => apiFetch<AboutInfo>('/api/about'),
@@ -7588,6 +7637,27 @@ export const api = {
   listSpaces: () => apiFetch<{ spaces: GitSpace[] }>('/api/spaces'),
   mySpaceCapabilities: (spaceId: string) =>
     apiFetch<{ capabilities: string[] }>(`/api/spaces/${spaceId}/me`),
+  // Remarques (epic « Remarques », ticket 1) : hors du chemin d'une branche, une remarque
+  // n'est pas une écriture du brouillon.
+  listRemarks: (spaceId: string, path: string) =>
+    apiFetch<{ remarks: RemarkSummary[] }>(`/api/spaces/${spaceId}/remarks?path=${encodeURIComponent(path)}`),
+  remarkTarget: (spaceId: string, branchId: string, path: string) =>
+    apiFetch<{ published: boolean; recipients: RemarkPerson[] }>(
+      `/api/spaces/${spaceId}/remarks/target?branch_id=${encodeURIComponent(branchId)}&path=${encodeURIComponent(path)}`,
+    ),
+  remarkPeople: (spaceId: string, path: string, q: string) =>
+    apiFetch<{ people: RemarkPerson[] }>(
+      `/api/spaces/${spaceId}/remarks/people?path=${encodeURIComponent(path)}&q=${encodeURIComponent(q)}`,
+    ),
+  createRemark: (spaceId: string, input: RemarkInput) =>
+    apiFetch<RemarkDetail>(`/api/spaces/${spaceId}/remarks`, { method: 'POST', body: JSON.stringify(input) }),
+  getRemark: (spaceId: string, remarkId: string) =>
+    apiFetch<RemarkDetail>(`/api/spaces/${spaceId}/remarks/${remarkId}`),
+  replyToRemark: (spaceId: string, remarkId: string, text: string) =>
+    apiFetch<RemarkMessage>(`/api/spaces/${spaceId}/remarks/${remarkId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
   myCredential: (spaceId: string) =>
     apiFetch<PersonalCredential>(`/api/me/credentials?space_id=${encodeURIComponent(spaceId)}`),
   setMyCredential: (id: string, value: string) =>

@@ -15,6 +15,7 @@ import { DocumentStateBadges, linkUrl } from './DocumentationTree'
 import { NatureIcon } from './NatureIcon'
 import { useDocumentationRefresh } from './dialogs'
 import { DOCUMENTATION_QUERY, DOC_PARAM } from './paths'
+import { useRemarkTarget } from '../remarks/RemarksProvider'
 import { ancestorsOf, directoryTitle } from './tree'
 import { isVirtualId } from './virtual'
 import { CitingDocumentObjects } from '../cartographie/ObjectLinks'
@@ -103,6 +104,13 @@ export function DocumentPane({
   const isLocal = document.nature === 'local'
   const isLink = document.nature === 'link'
   const detailKey = [DOCUMENTATION_QUERY, 'document', spaceId, branchId, document.id]
+  // Le document est la cible de l'onglet « Remarques » (epic « Remarques », ticket 1) : son
+  // fichier principal. Un lien externe et une ligne de thème n'ont pas de fichier à eux.
+  useRemarkTarget(
+    !isLink && !document.theme && document.path
+      ? { spaceId, branchId, path: document.path, title: document.title, properties: [] }
+      : null,
+  )
   const detail = useQuery({
     queryKey: detailKey,
     queryFn: () => api.getDocumentationDocument(spaceId, branchId, document.id),

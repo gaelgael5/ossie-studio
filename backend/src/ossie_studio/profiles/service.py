@@ -155,6 +155,49 @@ async def load_capabilities_by_space(
     return {space: _scoped(space_rows) for space, space_rows in by_space.items()}
 
 
+async def load_capabilities_of_active_users(
+    conn: asyncpg.Connection, space_id: uuid.UUID
+) -> dict[uuid.UUID, set[str]]:
+    """Les capacités de chaque compte actif dans le contexte d'un espace, en deux lectures :
+    les mêmes règles que `load_capabilities(conn, user, space_id)` (union du profil
+    personnel et des équipes, administrateur = tout, capacités déclinables des équipes
+    rattachées à l'espace), sans les droits tenus par personne sur l'espace (l'administrer,
+    le supprimer), qu'aucun appelant ne cherche. Pour choisir des personnes selon leurs
+    droits (destinataires d'une remarque) sans une lecture par compte."""
+    rows = await conn.fetch(
+        "SELECT u.id AS user_id, p.is_admin, p.capabilities FROM users u "
+        "JOIN profiles p ON p.id = u.profile_id WHERE u.disabled_at IS NULL "
+        "UNION ALL "
+        "SELECT u.id, p.is_admin, p.capabilities FROM users u "
+        "JOIN user_teams ut ON ut.user_id = u.id JOIN teams t ON t.id = ut.team_id "
+        "JOIN profiles p ON p.id = t.profile_id WHERE u.disabled_at IS NULL"
+    )
+    caps: dict[uuid.UUID, set[str]] = {}
+    admins: set[uuid.UUID] = set()
+    for row in rows:
+        held = caps.setdefault(row["user_id"], set())
+        if row["is_admin"]:
+            admins.add(row["user_id"])
+        held.update(row["capabilities"] or [])
+    for user_id, held in caps.items():
+        # Comme `_global_capabilities` : l'administrateur a tout, les droits par personne
+        # sur un espace ne viennent jamais d'un profil.
+        caps[user_id] = set(ALL_CAPABILITIES) if user_id in admins else held - SPACE_PERSONAL_RIGHTS
+    scoped = await conn.fetch(
+        "SELECT ut.user_id, p.is_admin, p.capabilities FROM space_team_profiles stp "
+        "JOIN user_teams ut ON ut.team_id = stp.team_id "
+        "JOIN users u ON u.id = ut.user_id AND u.disabled_at IS NULL "
+        "JOIN profiles p ON p.id = stp.profile_id WHERE stp.space_id = $1",
+        space_id,
+    )
+    by_user: dict[uuid.UUID, list[asyncpg.Record]] = {}
+    for row in scoped:
+        by_user.setdefault(row["user_id"], []).append(row)
+    for user_id, user_rows in by_user.items():
+        caps.setdefault(user_id, set()).update(_scoped(user_rows))
+    return caps
+
+
 async def db_list_profiles(conn: asyncpg.Connection) -> list[Profile]:
     rows = await conn.fetch("SELECT * FROM profiles ORDER BY is_admin DESC, name")
     return [Profile.from_row(row) for row in rows]

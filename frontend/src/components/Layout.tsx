@@ -12,6 +12,8 @@ import { Brand, useAppTitle } from './Brand'
 import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
+import { RemarksProvider } from '../remarks/RemarksProvider'
+import { RemarksToggle } from '../remarks/RemarksToggle'
 import { COMPANION_PERSONALIZATION_PATH } from '../companion/personalization/paths'
 import { ABOUT_NAV, SETTINGS_NAV, SETTINGS_PATH, type NavItem } from './settingsNav'
 import { MAIN_NAV, isGroup } from './mainNav'
@@ -44,19 +46,22 @@ export function Layout({ children }: { children: ReactNode }) {
 
   return (
     <CompanionProvider email={user.email}>
-      {/* La recherche globale (Ctrl+K, ⌘K sur Mac), ouverte de n'importe quelle page. */}
-      <GlobalSearchProvider can={can}>
-        <AppShell>
-          <AppNav userEmail={user.email} can={can} />
-          <CompanionDock>
-            <div className="page">
-              <BranchDraftBar />
-              <SettingsBackLink />
-              {children}
-            </div>
-          </CompanionDock>
-        </AppShell>
-      </GlobalSearchProvider>
+      {/* Les remarques de l'objet regardé : un onglet du volet droit (epic « Remarques »). */}
+      <RemarksProvider>
+        {/* La recherche globale (Ctrl+K, ⌘K sur Mac), ouverte de n'importe quelle page. */}
+        <GlobalSearchProvider can={can}>
+          <AppShell>
+            <AppNav userEmail={user.email} can={can} />
+            <CompanionDock>
+              <div className="page">
+                <BranchDraftBar />
+                <SettingsBackLink />
+                {children}
+              </div>
+            </CompanionDock>
+          </AppShell>
+        </GlobalSearchProvider>
+      </RemarksProvider>
     </CompanionProvider>
   )
 }
@@ -254,6 +259,7 @@ function AppNav({
         <WorkspaceChips />
         {/* Sources et espaces à mettre à jour (ticket ccb505f1), caché à zéro. */}
         <OutdatedWatchesIndicator />
+        <RemarksToggle />
         <CompanionToggle />
         {branchDraft.shown ? (
           <DraftViewSelect spaceId={branchDraft.spaceId as string} branchId={branchDraft.branchId as string} />
