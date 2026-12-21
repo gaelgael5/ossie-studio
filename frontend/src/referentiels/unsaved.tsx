@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { UNSAFE_DataRouterContext, useBlocker, useLocation } from 'react-router-dom'
+import { UNSAFE_DataRouterContext, useBlocker, useLocation } from 'react-router'
 import { BusyButton } from '../components/BusyButton'
 
 // Modifications non enregistrées d'un écran (bug 5a6b0213, Gael : « quand on

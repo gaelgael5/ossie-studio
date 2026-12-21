@@ -1,9 +1,15 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LoginPage } from './LoginPage'
+
+/** Page atteinte après la connexion : affiche l'adresse où le routeur a mené. */
+function Landing() {
+  const location = useLocation()
+  return <p data-testid="landing">{location.pathname + location.search}</p>
+}
 
 const ACME = { id: 'c1', label: 'Acme', prompt: 'Continuez avec Acme' }
 
@@ -27,7 +33,10 @@ function setup(analyze: unknown, initial = '/login', signupOptions = { inscripti
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={[initial]}>
-        <LoginPage />
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="*" element={<Landing />} />
+        </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -153,4 +162,25 @@ describe('LoginPage — liens de l’epic Inscription', () => {
     expect(screen.queryByRole('link', { name: 'Mot de passe oublié ?' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Créer un compte' })).not.toBeInTheDocument()
   })
+})
+
+describe('LoginPage — retour après la connexion (?next=)', () => {
+  async function loginWithPassword(initial: string) {
+    setup({ next: 'password', connectors: [] }, initial)
+    const user = await typeEmail('jean@example.com')
+    await user.type(await screen.findByLabelText('Mot de passe'), 'mot-de-passe-solide')
+    await user.click(screen.getByRole('button', { name: 'Se connecter' }))
+    return (await screen.findByTestId('landing')).textContent
+  }
+
+  it("ramène à l'adresse locale demandée", async () => {
+    expect(await loginWithPassword('/login?next=%2Fsources%3Fq%3Dx')).toBe('/sources?q=x')
+  })
+
+  it.each(['//example.com/piege', 'https://example.com/piege', '/\\example.com'])(
+    "une adresse vers un autre site (%s) ramène à l'accueil",
+    async (target) => {
+      expect(await loginWithPassword(`/login?next=${encodeURIComponent(target)}`)).toBe('/')
+    },
+  )
 })

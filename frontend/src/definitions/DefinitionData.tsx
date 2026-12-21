@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { api } from '../apiClient'
 import type { DefinitionDatasetLink, DefinitionFieldLink, DefinitionSummary } from '../apiClient'
 import { IconButton } from '../components/IconButton'

@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 
 // Message « aucune branche » avec le chemin pour en sortir : un lien vers
 // l'écran de l'espace où l'on choisit (ou crée) la branche de base.

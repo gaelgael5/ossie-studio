@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { IconLink } from '../components/IconButton'
 
 // Retour à l'endroit d'origine (ticket 0a5b6031, epic « Documentation »). Gael : « Il faut

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router'
 import { api } from '../apiClient'
 import type { CartoSequenceCheck, CartoSequenceOrigin, CartoSequenceSummary, IndexedRawDiagram } from '../apiClient'
 import { errorMessages } from '../errors'

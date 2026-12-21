@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { stringify } from 'yaml'
 import { ReferentielsPage } from './ReferentielsPage'
@@ -500,6 +500,9 @@ describe('Référentiels — supprimer un référentiel (ticket e2518639)', () =
     await user.click(screen.getByRole('button', { name: 'Supprimer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/degressifs`)).toBe(true))
     expect(await screen.findByText('Choisissez un référentiel', { exact: false })).toBeInTheDocument()
+    // Le référentiel supprimé n'est plus relu.
+    const deleted = calls.findIndex((c) => c.method === 'DELETE' && c.path === `${BASE}/degressifs`)
+    expect(calls.slice(deleted + 1).some((c) => c.method === 'GET' && c.path === `${BASE}/degressifs`)).toBe(false)
   })
 
   it('lié par un type de la cartographie : le refus nomme le type, rien ne change', async () => {

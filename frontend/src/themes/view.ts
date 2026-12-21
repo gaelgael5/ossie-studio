@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router'
 
 // La vue de l'écran d'un thème, portée par l'URL (ticket eae7f3df, sur le modèle de
 // `documentation/view.ts`, en vue du ticket « retour arrière ») : filtre texte, répertoires

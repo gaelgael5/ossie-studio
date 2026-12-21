@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DocumentationPage } from './DocumentationPage'
 
@@ -816,7 +816,7 @@ describe('Espace Documentation — « Précédent » pendant une rédaction (tic
     await go(r, -1)
     await userEvent.click(within(await guardDialog()).getByRole('button', { name: 'Enregistrer et continuer' }))
     expect(await screen.findByText('Le document « architecture/notes » est introuvable.')).toBeInTheDocument()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(await editor()).toHaveValue(`${NOTES_TEXT} Ajout.`)
     expect(location(r)).toBe(B)
   })

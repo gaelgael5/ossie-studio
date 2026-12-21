@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 
 // Boutons à icône de toute la solution (ticket 1cca1f06). Avant, des caractères
 // (✎, 🗑, ✕, ↑, ↓) dont le rendu dépendait de la police : la corbeille sortait en

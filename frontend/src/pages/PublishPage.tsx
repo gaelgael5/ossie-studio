@@ -3,7 +3,7 @@ import type { TFunction } from 'i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BranchHistory } from '../components/BranchHistory'
 import { useTranslation } from 'react-i18next'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router'
 import { api } from '../apiClient'
 import type {
   PendingPublication,
