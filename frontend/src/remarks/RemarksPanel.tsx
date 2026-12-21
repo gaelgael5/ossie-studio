@@ -1,0 +1,396 @@
+import { type FormEvent, useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, type RemarkPerson, type RemarkSummary } from '../apiClient'
+import { BusyButton } from '../components/BusyButton'
+import { ErrorList } from '../components/ErrorList'
+import { SafeMarkdown } from '../components/SafeMarkdown'
+import { useCompanion } from '../companion/CompanionProvider'
+import type { TFunction } from 'i18next'
+import { errorMessages } from '../errors'
+import { formatDateTime } from '../format'
+import { type RemarkTarget, useRemarks } from './RemarksProvider'
+
+// Onglet « Remarques » du volet droit (epic « Remarques », ticket 1) : les remarques de
+// l'objet regardé que la personne voit, la création d'une remarque sur l'objet ou une de
+// ses propriétés, et la conversation de chacune avec sa réponse. Une remarque ne vise
+// que le contenu publié : un objet qui ne l'est pas encore n'en reçoit pas.
+
+/** Les messages d'une erreur de lecture ou d'envoi ; aucune erreur : rien. */
+function failures(t: TFunction, error: unknown): string[] {
+  return error ? errorMessages(t, error) : []
+}
+
+type View = { kind: 'list' } | { kind: 'new' } | { kind: 'thread'; id: string }
+
+/** L'icône des remarques : une bulle avec deux lignes de texte, au trait comme le robot du
+ * compagnon (`currentColor`). */
+export function RemarkIcon({ className = 'topnav-companion-icon' }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" />
+      <line x1="7.5" y1="9" x2="16.5" y2="9" />
+      <line x1="7.5" y1="12.5" x2="13.5" y2="12.5" />
+    </svg>
+  )
+}
+
+export function remarksKey(spaceId: string, path: string) {
+  return ['remarks', spaceId, path] as const
+}
+
+export function RemarksPanel() {
+  const { t } = useTranslation()
+  const remarks = useRemarks()
+  const companion = useCompanion()
+  const target = remarks?.target ?? null
+  return (
+    <div className="companion-panel remarks-panel">
+      <header className="companion-head">
+        <span className="companion-avatar companion-avatar-head" aria-hidden="true">
+          <RemarkIcon className="companion-avatar-robot" />
+        </span>
+        <div className="companion-title-block">
+          <h2 className="companion-title">{t('remarksTitle')}</h2>
+          {target ? <span className="remarks-subtitle">{target.title}</span> : null}
+        </div>
+        <button
+          type="button"
+          className="btn btn-sm"
+          aria-label={t('remarksClose')}
+          title={t('remarksClose')}
+          onClick={() => companion?.setOpen(false)}
+        >
+          ×
+        </button>
+      </header>
+      {target ? (
+        <TargetRemarks key={`${target.spaceId}|${target.branchId}|${target.path}`} target={target} />
+      ) : (
+        <p className="remarks-note">{t('remarksNoTarget')}</p>
+      )}
+    </div>
+  )
+}
+
+function TargetRemarks({ target }: { target: RemarkTarget }) {
+  const { t } = useTranslation()
+  const [view, setView] = useState<View>({ kind: 'list' })
+  const published = useQuery({
+    queryKey: ['remark-target', target.spaceId, target.branchId, target.path],
+    queryFn: () => api.remarkTarget(target.spaceId, target.branchId, target.path),
+  })
+  const list = useQuery({
+    queryKey: remarksKey(target.spaceId, target.path),
+    queryFn: () => api.listRemarks(target.spaceId, target.path),
+  })
+  const propertyLabel = (path: string | null) =>
+    path ? (target.properties.find((p) => p.path === path)?.label ?? path) : null
+
+  if (view.kind === 'new' && published.data?.published) {
+    return (
+      <NewRemark
+        target={target}
+        defaults={published.data.recipients}
+        onCancel={() => setView({ kind: 'list' })}
+        onCreated={(id) => setView({ kind: 'thread', id })}
+      />
+    )
+  }
+  if (view.kind === 'thread') {
+    return <RemarkThread target={target} id={view.id} propertyLabel={propertyLabel} onBack={() => setView({ kind: 'list' })} />
+  }
+  const items = list.data?.remarks ?? []
+  return (
+    <div className="remarks-body">
+      <div className="remarks-actions">
+        {published.data?.published ? (
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setView({ kind: 'new' })}>
+            {t('remarksNew')}
+          </button>
+        ) : null}
+      </div>
+      {published.data && !published.data.published ? <p className="remarks-note">{t('remarksUnpublished')}</p> : null}
+      <ErrorList messages={[...failures(t, published.error), ...failures(t, list.error)]} />
+      {list.isLoading ? <p className="muted small remarks-note">{t('loading')}</p> : null}
+      {list.isSuccess && items.length === 0 && published.data?.published ? (
+        <p className="muted small remarks-note">{t('remarksEmpty')}</p>
+      ) : null}
+      <ul className="remarks-list">
+        {items.map((remark) => (
+          <li key={remark.id}>
+            <button type="button" className="remark-card" onClick={() => setView({ kind: 'thread', id: remark.id })}>
+              <RemarkHead remark={remark} propertyLabel={propertyLabel(remark.property_path)} />
+              <span className="remark-card-text">{remark.text}</span>
+              {remark.message_count > 1 ? (
+                <span className="muted small">{t('remarksReplies', { count: remark.message_count - 1 })}</span>
+              ) : null}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function RemarkHead({ remark, propertyLabel }: { remark: RemarkSummary; propertyLabel: string | null }) {
+  const { t, i18n } = useTranslation()
+  return (
+    <span className="remark-head">
+      <strong>{remark.author.label}</strong>
+      <span className="muted small">{formatDateTime(remark.created_at, i18n.language) ?? remark.created_at}</span>
+      <span className={`badge remark-visibility remark-visibility-${remark.visibility}`}>
+        {t(remark.visibility === 'private' ? 'remarksPrivate' : 'remarksPublic')}
+      </span>
+      {propertyLabel ? (
+        <span className="badge remark-property" title={t('remarksPropertyHint')}>
+          {t('remarksOnProperty', { property: propertyLabel })}
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
+function NewRemark({
+  target,
+  defaults,
+  onCancel,
+  onCreated,
+}: {
+  target: RemarkTarget
+  defaults: RemarkPerson[]
+  onCancel: () => void
+  onCreated: (id: string) => void
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const [property, setProperty] = useState('')
+  const [visibility, setVisibility] = useState<'public' | 'private'>('public')
+  const [recipients, setRecipients] = useState<RemarkPerson[]>(defaults)
+  const [search, setSearch] = useState('')
+  const [text, setText] = useState('')
+  const people = useQuery({
+    queryKey: ['remark-people', target.spaceId, target.path, search.trim()],
+    queryFn: () => api.remarkPeople(target.spaceId, target.path, search.trim()),
+    enabled: search.trim().length > 0,
+  })
+  const create = useMutation({
+    mutationFn: () =>
+      api.createRemark(target.spaceId, {
+        branch_id: target.branchId,
+        path: target.path,
+        property_path: property || null,
+        visibility,
+        text,
+        recipients: recipients.map((r) => r.id),
+      }),
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({ queryKey: remarksKey(target.spaceId, target.path) })
+      queryClient.setQueryData(['remark', target.spaceId, created.id], created)
+      onCreated(created.id)
+    },
+  })
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!text.trim()) return
+    create.mutate()
+  }
+  const picked = new Set(recipients.map((r) => r.id))
+  const choices = (people.data?.people ?? []).filter((p) => !picked.has(p.id))
+  return (
+    <form className="remarks-body remarks-form" onSubmit={submit} aria-label={t('remarksNew')}>
+      <label className="field">
+        <span>{t('remarksTargetLabel')}</span>
+        <select className="select" value={property} onChange={(e) => setProperty(e.target.value)}>
+          <option value="">{t('remarksWholeObject')}</option>
+          {target.properties.map((p) => (
+            <option key={p.path} value={p.path}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <fieldset className="remarks-visibility">
+        <legend>{t('remarksVisibility')}</legend>
+        <label>
+          <input type="radio" name="remark-visibility" checked={visibility === 'public'} onChange={() => setVisibility('public')} />{' '}
+          {t('remarksPublic')} <span className="muted small">{t('remarksPublicHint')}</span>
+        </label>
+        <label>
+          <input type="radio" name="remark-visibility" checked={visibility === 'private'} onChange={() => setVisibility('private')} />{' '}
+          {t('remarksPrivate')} <span className="muted small">{t('remarksPrivateHint')}</span>
+        </label>
+      </fieldset>
+      <div className="field">
+        <span id="remark-recipients-label">{t('remarksRecipients')}</span>
+        <ul className="remark-recipients" aria-labelledby="remark-recipients-label">
+          {recipients.map((r) => (
+            <li key={r.id} className="remark-chip">
+              <span title={r.email}>{r.label}</span>
+              <button
+                type="button"
+                className="remark-chip-remove"
+                aria-label={t('remarksRemoveRecipient', { name: r.label })}
+                onClick={() => setRecipients((list) => list.filter((x) => x.id !== r.id))}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+          {recipients.length === 0 ? <li className="muted small">{t('remarksNoRecipient')}</li> : null}
+        </ul>
+        <input
+          className="input"
+          type="search"
+          value={search}
+          placeholder={t('remarksSearchPeople')}
+          aria-label={t('remarksSearchPeople')}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {search.trim() && people.isSuccess ? (
+          <ul className="remark-people" aria-label={t('remarksPeopleFound')}>
+            {choices.map((p) => (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setRecipients((list) => [...list, p])
+                    setSearch('')
+                  }}
+                >
+                  {p.label} <span className="muted small">{p.email}</span>
+                </button>
+              </li>
+            ))}
+            {choices.length === 0 ? <li className="muted small">{t('remarksNoPeople')}</li> : null}
+          </ul>
+        ) : null}
+      </div>
+      <label className="field">
+        <span>{t('remarksText')}</span>
+        <textarea className="textarea" rows={5} value={text} onChange={(e) => setText(e.target.value)} />
+      </label>
+      <ErrorList messages={failures(t, create.error)} />
+      <div className="remarks-actions">
+        <BusyButton
+          type="submit"
+          className="btn btn-primary btn-sm"
+          busy={create.isPending}
+          busyText={t('remarksPosting')}
+          disabled={!text.trim()}
+        >
+          {t('remarksPost')}
+        </BusyButton>
+        <button type="button" className="btn btn-sm" onClick={onCancel}>
+          {t('cancel')}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function RemarkThread({
+  target,
+  id,
+  propertyLabel,
+  onBack,
+}: {
+  target: RemarkTarget
+  id: string
+  propertyLabel: (path: string | null) => string | null
+  onBack: () => void
+}) {
+  const { t, i18n } = useTranslation()
+  const queryClient = useQueryClient()
+  const [text, setText] = useState('')
+  const remark = useQuery({
+    queryKey: ['remark', target.spaceId, id],
+    queryFn: () => api.getRemark(target.spaceId, id),
+  })
+  const reply = useMutation({
+    mutationFn: () => api.replyToRemark(target.spaceId, id, text),
+    onSuccess: async () => {
+      setText('')
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['remark', target.spaceId, id] }),
+        queryClient.invalidateQueries({ queryKey: remarksKey(target.spaceId, target.path) }),
+      ])
+    },
+  })
+  // Une autre remarque ouverte : la saisie en cours ne la suit pas.
+  useEffect(() => {
+    setText('')
+  }, [id])
+  const data = remark.data
+  return (
+    <div className="remarks-body">
+      <div className="remarks-actions">
+        <button type="button" className="btn btn-sm" onClick={onBack}>
+          {t('remarksBack')}
+        </button>
+      </div>
+      <ErrorList messages={failures(t, remark.error)} />
+      {data ? (
+        <>
+          <RemarkHead remark={data} propertyLabel={propertyLabel(data.property_path)} />
+          {data.recipients.length > 0 ? (
+            <p className="muted small">
+              {t('remarksRecipientsList', { names: data.recipients.map((r) => r.label).join(', ') })}
+            </p>
+          ) : null}
+          <ol className="remark-messages" aria-label={t('remarksConversation')}>
+            {data.messages.map((m) => (
+              <li key={m.id} className="remark-message">
+                <div className="remark-message-head">
+                  <strong>{m.author.label}</strong>
+                  {m.by_agent ? <span className="badge">{t('remarksByAgent')}</span> : null}
+                  <time className="muted small" dateTime={m.created_at}>
+                    {formatDateTime(m.created_at, i18n.language) ?? m.created_at}
+                  </time>
+                </div>
+                <SafeMarkdown markdown={m.body} />
+              </li>
+            ))}
+          </ol>
+          <form
+            className="remarks-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (text.trim()) reply.mutate()
+            }}
+          >
+            <label className="field">
+              <span>{t('remarksReplyLabel')}</span>
+              <textarea className="textarea" rows={3} value={text} onChange={(e) => setText(e.target.value)} />
+            </label>
+            <ErrorList messages={failures(t, reply.error)} />
+            <div className="remarks-actions">
+              <BusyButton
+                type="submit"
+                className="btn btn-primary btn-sm"
+                busy={reply.isPending}
+                busyText={t('remarksPosting')}
+                disabled={!text.trim()}
+              >
+                {t('remarksReply')}
+              </BusyButton>
+            </div>
+          </form>
+        </>
+      ) : remark.isLoading ? (
+        <p className="muted small">{t('loading')}</p>
+      ) : null}
+    </div>
+  )
+}

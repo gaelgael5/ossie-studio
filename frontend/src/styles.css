@@ -11804,3 +11804,145 @@ html.work-stretched body {
   padding-left: 0.9rem;
   border-left: 2px solid var(--border);
 }
+
+/* Onglets du volet droit (epic « Remarques », ticket 1) : le compagnon et les remarques. */
+.tabs.dock-tabs {
+  flex: 0 0 auto;
+  padding: 0 8px;
+  margin: 0;
+  background: var(--panel);
+}
+.dock-tab-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dock-tab-panel[hidden] {
+  display: none;
+}
+.remarks-subtitle {
+  font-size: 0.75rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.remarks-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg);
+}
+.remarks-note {
+  margin: 0;
+  padding: 12px;
+  color: var(--muted);
+}
+.remarks-body .remarks-note {
+  padding: 0;
+}
+.remarks-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.remarks-list,
+.remark-messages,
+.remark-people,
+.remark-recipients {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.remark-card {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.remark-card:hover,
+.remark-card:focus-visible {
+  border-color: var(--primary);
+}
+.remark-card-text {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  white-space: pre-wrap;
+}
+.remark-head,
+.remark-message-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.remark-visibility-private {
+  background: var(--gauge-amber);
+}
+.remark-visibility-public {
+  background: var(--primary);
+}
+.remark-property {
+  background: var(--chip-bg);
+  color: inherit;
+  font-weight: 500;
+}
+.remark-message {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.remarks-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.remarks-visibility {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.remark-recipients {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.remark-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 9px;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  font-size: 0.85rem;
+}
+.remark-chip-remove {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 0 4px;
+}

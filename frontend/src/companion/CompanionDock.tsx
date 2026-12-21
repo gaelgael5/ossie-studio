@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { SPLIT_STEP } from '../components/SplitPane'
 import { COMPANION_DEFAULT_WIDTH, COMPANION_MIN_WIDTH, useCompanion } from './CompanionProvider'
 import { CompanionPanel } from './CompanionPanel'
+import { RemarksPanel } from '../remarks/RemarksPanel'
 
 // Zone de travail : l'application à gauche, le volet du compagnon à droite (Gael :
 // « à gauche la fenêtre pour naviguer, et sur la partie droite dans un second volet
@@ -15,13 +16,19 @@ import { CompanionPanel } from './CompanionPanel'
 /** La page garde au moins cette largeur quand on élargit le volet. */
 const PAGE_MIN = 480
 
+// Le volet porte des onglets (epic « Remarques », ticket 1) : le compagnon et les
+// remarques sur l'objet regardé. La barre d'onglets n'apparaît que s'il y en a deux.
+
 export function CompanionDock({ children }: { children: ReactNode }) {
+  const { t } = useTranslation()
   const companion = useCompanion()
   const open = companion?.open ?? false
+  const tabs = companion?.tabs ?? []
+  const label = (tab: string) => (tab === 'remarks' ? t('remarksTitle') : (companion?.companion?.label ?? ''))
   return (
     <div className={`app-workarea${open ? ' app-workarea-docked' : ''}`}>
       {children}
-      {companion?.companion ? (
+      {companion && tabs.length > 0 ? (
         <>
           {open ? <DockBar /> : null}
           {/* Monté même fermé : une réponse en cours continue de s'écrire. */}
@@ -29,9 +36,34 @@ export function CompanionDock({ children }: { children: ReactNode }) {
             className="companion-dock"
             hidden={!open}
             style={{ width: companion.width }}
-            aria-label={companion.companion.label}
+            aria-label={label(companion.tab)}
           >
-            <CompanionPanel />
+            {tabs.length > 1 ? (
+              <div className="tabs dock-tabs" role="tablist">
+                {tabs.map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === companion.tab}
+                    className={`tab${tab === companion.tab ? ' active' : ''}`}
+                    onClick={() => companion.showTab(tab)}
+                  >
+                    {label(tab)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {companion.companion ? (
+              <div className="dock-tab-panel" hidden={companion.tab !== 'companion'}>
+                <CompanionPanel />
+              </div>
+            ) : null}
+            {companion.tab === 'remarks' ? (
+              <div className="dock-tab-panel">
+                <RemarksPanel />
+              </div>
+            ) : null}
           </aside>
         </>
       ) : null}

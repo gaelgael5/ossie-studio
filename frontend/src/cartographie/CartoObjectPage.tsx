@@ -67,6 +67,7 @@ import { WikiHelp } from '../components/WikiHelp'
 import { AddToThemesEntry, useCanEditThemes } from '../themes/AddToThemesDialog'
 import { useThemesRefresh } from '../themes/dialogs'
 import { useCompanionSelection } from '../companion/CompanionProvider'
+import { type RemarkProperty, useRemarkTarget } from '../remarks/RemarksProvider'
 import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
 import { THEMES_QUERY, THEME_PARAM, themePath } from '../themes/paths'
 import { ImportedLine } from './ImportedBadge'
@@ -173,6 +174,19 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
   })
   const forbidden = isFicheForbidden(detail.error)
   useRefusedFicheExit(forbidden, objectRef)
+  // L'objet est la cible de l'onglet « Remarques » (epic « Remarques », ticket 1) : son
+  // fichier, et les propriétés qu'une remarque peut viser par leur chemin dans ce fichier.
+  useRemarkTarget(
+    detail.data
+      ? {
+          spaceId,
+          branchId,
+          path: detail.data.path,
+          title: detail.data.name || detail.data.key,
+          properties: remarkProperties(detail.data.schema, t('cartoName'), t('cartoDocumentation')),
+        }
+      : null,
+  )
   const errors = [catalog.error, types.error, objects.error, forbidden ? null : detail.error, copySource.error].flatMap((e) =>
     e ? errorMessages(t, e) : [],
   )
@@ -2053,4 +2067,22 @@ function DeleteObject({
       {t('cartoDeleteObject')}
     </button>
   )
+}
+
+/** Les propriétés d'un objet qu'une remarque peut viser, par leur chemin dans son fichier
+ * (`nom`, `documentation`, `proprietes.<clé>`) et leur titre dans le schéma du type. */
+export function remarkProperties(
+  schema: Record<string, unknown> | null,
+  nameLabel: string,
+  documentationLabel: string,
+): RemarkProperty[] {
+  const props = (schema?.properties ?? {}) as Record<string, { title?: unknown }>
+  return [
+    { path: 'nom', label: nameLabel },
+    { path: 'documentation', label: documentationLabel },
+    ...Object.entries(props).map(([key, def]) => ({
+      path: `proprietes.${key}`,
+      label: typeof def?.title === 'string' && def.title ? def.title : key,
+    })),
+  ]
 }
