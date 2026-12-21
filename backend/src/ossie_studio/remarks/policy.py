@@ -41,7 +41,9 @@ def may_take_part(capabilities: Iterable[str], path: str) -> bool:
     faut le droit « Remarques » sur l'espace, voir l'espace, et voir le domaine du fichier
     (la lecture de la cartographie pour un objet de la cartographie…) : une remarque ne
     montre rien de ce que la personne ne voit pas déjà. Les droits par genre (un type de
-    la cartographie masqué) et les référentiels internes ne sont pas lus ici."""
+    la cartographie masqué) et les référentiels internes demandent de lire l'objet : ils
+    s'ajoutent dans `remarks/reading.py` (`SpaceReading.sees`), que tous les appelants
+    utilisent ; cette fonction n'en est que la première marche."""
     held = set(capabilities)
     if REMARKS not in held or SPACE_READ not in held:
         return False

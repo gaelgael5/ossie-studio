@@ -7642,7 +7642,7 @@ export const fr = {
     parametersImportApiHostsReset: 'Vider la liste des adresses internes',
     parametersReset: 'Valeur par défaut rétablie.',
     parametersResetButton: 'Valeur par défaut',
-    parametersDefault: 'Par défaut : {{value}} Ko',
+    parametersDefault: 'Par défaut : {{value}}',
     parametersFromPage: 'réglé sur cette page ({{who}})',
     parametersFromConfig: 'valeur de la configuration',
     parametersUnitKb: 'Ko',
