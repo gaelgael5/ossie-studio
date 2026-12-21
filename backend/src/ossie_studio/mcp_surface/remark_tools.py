@@ -5,8 +5,10 @@ ne supprime aucune remarque ; aucune primitive ici ne le permet.
 Les droits sont ceux de la personne, relus à chaque appel (`ctx.rights_user`) et décidés
 par les mêmes règles que l'écran (`remarks/policy.py`) :
 
-- prendre part sur un espace : `remarks:use` et `spaces:read` sur lui, plus la lecture du
-  domaine du fichier (`may_take_part`) ;
+- prendre part sur un espace : `remarks:use` et `spaces:read` sur lui, plus la lecture de
+  l'objet visé, domaine du fichier et droits par type compris (`remarks/reading.py`,
+  décision 2 de Gael du 21/12/2026). Comme pour `read_document`, un agent ne voit jamais un
+  référentiel interne (`internal_referentiels.agents_may_see_internal`) ;
 - voir une remarque : publique, ou privée dont la personne est l'auteur ou une destinataire
   (`VISIBLE_SQL`). Une remarque invisible répond `remark_not_found`, comme une inconnue.
 
@@ -22,17 +24,19 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-import asyncpg
 from pydantic import Field
 
+from ossie_studio.api.referentiels import INTERNAL_READ
 from ossie_studio.api.remarks import MAX_TEXT, clean_path, clean_text
 from ossie_studio.companions.catalog import BY_ID as COMPANIONS
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.branch import SPACE_DESCRIPTION, ViewParam, find_space, visible_spaces
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError, agent_name
+from ossie_studio.mcp_surface.internal_referentiels import agents_may_see_internal
 from ossie_studio.models import GitSpace, User
 from ossie_studio.profiles.service import load_capabilities
-from ossie_studio.remarks.policy import REMARKS, SPACE_READ, may_take_part
+from ossie_studio.remarks.policy import REMARKS, SPACE_READ
+from ossie_studio.remarks.reading import SpaceReading
 from ossie_studio.remarks.service import (
     STATE_SQL,
     db_add_message,
@@ -86,14 +90,23 @@ def _holder(ctx: PrimitiveContext) -> User:
     return ctx.rights_user
 
 
+async def _capabilities(ctx: PrimitiveContext, user: User, space_id: uuid.UUID) -> set[str]:
+    """Les capacités de la personne sur l'espace, telles que l'agent les exerce : sans la
+    lecture des référentiels internes, qu'un agent n'a jamais (`read_document` de même)."""
+    caps = await load_capabilities(ctx.conn, user, space_id)
+    if not agents_may_see_internal(ctx.caller):
+        caps.discard(INTERNAL_READ)
+    return caps
+
+
 async def _taking_part(
-    conn: asyncpg.Connection, user: User, spaces: list[GitSpace]
+    ctx: PrimitiveContext, user: User, spaces: list[GitSpace]
 ) -> dict[uuid.UUID, set[str]]:
     """Les capacités de la personne sur chacun de ces espaces où elle tient le droit
     « Remarques » (et voit l'espace)."""
     out: dict[uuid.UUID, set[str]] = {}
     for space in spaces:
-        caps = await load_capabilities(conn, user, space.id)
+        caps = await _capabilities(ctx, user, space.id)
         if REMARKS in caps and SPACE_READ in caps:
             out[space.id] = caps
     return out
@@ -111,7 +124,7 @@ async def list_remarks(ctx: PrimitiveContext, args: ListRemarksArgs) -> dict[str
             raise PrimitiveError(exc.code, path=args.path) from None
     if args.space is not None:
         spaces = [await find_space(ctx.conn, user, args.space)]
-        caps = await _taking_part(ctx.conn, user, spaces)
+        caps = await _taking_part(ctx, user, spaces)
         if not caps:
             raise PrimitiveError(
                 "remarks_forbidden",
@@ -120,13 +133,18 @@ async def list_remarks(ctx: PrimitiveContext, args: ListRemarksArgs) -> dict[str
             )
     else:
         spaces = await visible_spaces(ctx.conn, user)
-        caps = await _taking_part(ctx.conn, user, spaces)
+        caps = await _taking_part(ctx, user, spaces)
     rows = await db_find_remarks(
         ctx.conn, user.id, list(caps), path=path, state=args.state, tagged=args.tagged
     )
-    # Le domaine du fichier, espace par espace : une remarque ne montre rien de ce que la
-    # personne ne voit pas déjà à l'écran.
-    seen = [row["id"] for row in rows if may_take_part(caps[row["space_id"]], row["path"])]
+    # L'objet visé, espace par espace : une remarque ne montre rien de ce que la personne
+    # ne lit pas déjà à l'écran (domaine du fichier, droits par type).
+    readings = {space_id: SpaceReading(ctx.conn, space_id) for space_id in caps}
+    seen = [
+        row["id"]
+        for row in rows
+        if await readings[row["space_id"]].sees(user, caps[row["space_id"]], row["path"])
+    ]
     slugs = {s.id: s.slug for s in spaces}
     remarks = [
         {**summary, "space": slugs[uuid.UUID(summary["space_id"])]}
@@ -150,14 +168,14 @@ async def _visible_remark(
     remark = await db_get_remark(ctx.conn, space.id, remark_id, user.id)
     if remark is None:
         raise not_found
-    caps = await load_capabilities(ctx.conn, user, space.id)
+    caps = await _capabilities(ctx, user, space.id)
     if REMARKS not in caps:
         raise PrimitiveError(
             "remarks_forbidden",
             space=space.slug,
             hint="The user lacks the 'Remarks' right on this space.",
         )
-    if not may_take_part(caps, str(remark["path"])):
+    if not await SpaceReading(ctx.conn, space.id).sees(user, caps, str(remark["path"])):
         raise not_found
     return space, remark
 

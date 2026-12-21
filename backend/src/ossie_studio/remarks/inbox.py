@@ -9,7 +9,7 @@ non lue, sans rien écrire de plus à la réponse.
 Pas d'envoi d'e-mail : l'enveloppe est un indicateur dans l'application.
 
 Les droits se décident dans l'API (`api/remark_inbox.py`) : chaque remarque n'est
-gardée que si la personne prend part sur son espace et son chemin (`may_take_part`).
+gardée que si la personne lit l'objet visé (`remarks/reading.py`).
 """
 
 from __future__ import annotations

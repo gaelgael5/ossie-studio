@@ -6,9 +6,10 @@ et seulement s'il existe dans le **contenu publié** de la branche regardée : j
 brouillon. Rien ici n'écrit dans l'espace Git.
 
 Droits (`remarks/policy.py`) : la garde de route exige de voir l'espace et le droit
-« Remarques » sur lui ; chaque route vérifie en plus que la personne voit le domaine du
-fichier (`may_take_part`). Une remarque privée invisible répond 404, comme une remarque
-inconnue : son existence n'est pas révélée.
+« Remarques » sur lui ; chaque route vérifie en plus que la personne lit l'objet visé,
+domaine du fichier et droits par type compris (`remarks/reading.py`, décision 2 de Gael
+du 21/12/2026). Une remarque invisible répond 404, comme une remarque inconnue : son
+existence n'est pas révélée.
 
 Routes, sous `/api/spaces/{space_id}/remarks` (hors du chemin d'une branche : une
 remarque n'est pas une écriture du brouillon) :
@@ -53,6 +54,7 @@ from ossie_studio.remarks.policy import (
     may_resolve,
     may_take_part,
 )
+from ossie_studio.remarks.reading import SpaceReading, db_users
 from ossie_studio.remarks.service import (
     db_add_message,
     db_create_remark,
@@ -116,18 +118,31 @@ def clean_text(raw: str) -> str:
     return text
 
 
+async def sees(conn: asyncpg.Connection, user: User, space_id: uuid.UUID, path: str) -> bool:
+    """La personne lit-elle l'objet de `path` (et donc ses remarques) ?"""
+    caps = await load_capabilities(conn, user, space_id)
+    return await SpaceReading(conn, space_id).sees(user, caps, path)
+
+
 async def _require_part(
     conn: asyncpg.Connection, user: User, space_id: uuid.UUID, path: str
 ) -> None:
-    """La garde de route a vu le droit ; ici, voir aussi le domaine du fichier."""
-    if not may_take_part(await load_capabilities(conn, user, space_id), path):
+    """La garde de route a vu le droit ; ici, lire aussi l'objet visé."""
+    if not await sees(conn, user, space_id, path):
         raise ApiError("forbidden", status_code=403)
 
 
 async def _participants(conn: asyncpg.Connection, space_id: uuid.UUID, path: str) -> set[uuid.UUID]:
-    """Les comptes actifs qui peuvent prendre part aux remarques de `path`."""
+    """Les comptes actifs qui peuvent prendre part aux remarques de `path` : ils lisent
+    l'objet, droits par type compris. Les capacités sont lues d'un bloc ; les droits par
+    type, seulement pour qui tient déjà les capacités."""
     caps = await load_capabilities_of_active_users(conn, space_id)
-    return {user_id for user_id, held in caps.items() if may_take_part(held, path)}
+    held = {user_id: c for user_id, c in caps.items() if may_take_part(c, path)}
+    reading = SpaceReading(conn, space_id)
+    users = await db_users(conn, held)
+    return {
+        user_id for user_id, user in users.items() if await reading.sees(user, held[user_id], path)
+    }
 
 
 async def _published_authors(
@@ -274,8 +289,8 @@ async def _visible(
     remark = await db_get_remark(conn, space_id, remark_id, user.id)
     if remark is None:
         raise ApiError("remark_not_found", status_code=404)
-    # Le domaine du fichier : la remarque ne montre rien de ce que la personne ne voit pas.
-    if not may_take_part(await load_capabilities(conn, user, space_id), str(remark["path"])):
+    # L'objet visé : la remarque ne montre rien de ce que la personne ne lit pas.
+    if not await sees(conn, user, space_id, str(remark["path"])):
         raise ApiError("remark_not_found", status_code=404)
     return remark
 

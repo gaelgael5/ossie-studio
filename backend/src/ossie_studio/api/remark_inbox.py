@@ -8,8 +8,8 @@ Routes :
 - `POST /api/spaces/{space_id}/remarks/{remark_id}/read` : la remarque a été ouverte.
 
 Le droit « Remarques » est déclinable par espace : les deux lectures s'ouvrent à qui le
-tient sur au moins un espace, et chaque remarque n'est gardée que si la personne prend
-part sur son espace et son chemin (`may_take_part`, comme l'onglet « Remarques »). Une
+tient sur au moins un espace, et chaque remarque n'est gardée que si la personne lit
+l'objet visé, droits par type compris (`remarks/reading.py`, comme l'onglet). Une
 personne retirée des destinataires n'a plus de ligne : la remarque ne lui est plus listée.
 """
 
@@ -22,6 +22,7 @@ import asyncpg
 from fastapi import APIRouter, Depends, Response
 
 from ossie_studio.api.common import require_all_capabilities, require_capability_anywhere
+from ossie_studio.api.remarks import sees
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
@@ -34,7 +35,8 @@ from ossie_studio.remarks.inbox import (
     object_link,
     remark_state,
 )
-from ossie_studio.remarks.policy import REMARKS, SPACE_READ, may_take_part
+from ossie_studio.remarks.policy import REMARKS, SPACE_READ
+from ossie_studio.remarks.reading import SpaceReading
 from ossie_studio.remarks.service import db_get_remark
 
 router = APIRouter()
@@ -46,15 +48,17 @@ RemarksUser = Annotated[User, Depends(require_all_capabilities(SPACE_READ, REMAR
 async def _taking_part(
     conn: asyncpg.Connection, user: User, rows: list[asyncpg.Record]
 ) -> list[asyncpg.Record]:
-    """Les remarques dont la personne voit l'espace et le domaine du fichier, ses droits
-    relus une fois par espace."""
+    """Les remarques dont la personne lit l'objet visé, ses droits relus une fois par
+    espace."""
     caps: dict[uuid.UUID, set[str]] = {}
+    readings: dict[uuid.UUID, SpaceReading] = {}
     kept = []
     for row in rows:
         space_id = row["space_id"]
         if space_id not in caps:
             caps[space_id] = await load_capabilities(conn, user, space_id)
-        if may_take_part(caps[space_id], row["path"]):
+            readings[space_id] = SpaceReading(conn, space_id)
+        if await readings[space_id].sees(user, caps[space_id], row["path"]):
             kept.append(row)
     return kept
 
@@ -104,9 +108,7 @@ async def mark_remark_read(
     """Ouvrir une remarque la marque lue pour la personne. Une remarque qu'elle ne voit
     pas répond 404, comme une remarque inconnue."""
     remark = await db_get_remark(conn, space_id, remark_id, user.id)
-    if remark is None or not may_take_part(
-        await load_capabilities(conn, user, space_id), str(remark["path"])
-    ):
+    if remark is None or not await sees(conn, user, space_id, str(remark["path"])):
         raise ApiError("remark_not_found", status_code=404)
     await db_mark_read(conn, remark_id, user.id)
     return Response(status_code=204)
