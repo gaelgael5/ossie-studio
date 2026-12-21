@@ -1,14 +1,26 @@
-import { createContext, type ReactNode, useContext, useEffect, useState } from 'react'
-import { useDockTab } from '../companion/CompanionProvider'
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { api, type RemarkSummary } from '../apiClient'
+import { useCompanion, useDockTab } from '../companion/CompanionProvider'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 import { useOptionalWorkspace } from '../workspace'
+import { type RemarkMarks, RemarkMarksContext, isOpen, targets } from './marks'
 
 // Remarques sur les objets publiés (epic « Remarques », ticket 1). Le fournisseur tient
 // l'objet que l'écran montre (la cible des remarques) et déclare l'onglet « Remarques »
 // du volet droit, à côté du compagnon, pour qui a le droit dans l'espace regardé.
+//
+// Ticket 2 : il charge aussi, en une seule requête, les remarques de la cible (la même
+// que l'onglet, donc tenue à jour par lui) et en tire les marqueurs : le badge de la
+// fiche et la pastille de chaque propriété commentée.
 
 /** Le droit « Remarques » (un seul droit pour poser, lire, répondre et être tagué). */
 export const REMARKS_CAPABILITY = 'remarks:use'
+
+/** La clé de la liste des remarques d'un objet (partagée par l'onglet et les marqueurs). */
+export function remarksKey(spaceId: string, path: string) {
+  return ['remarks', spaceId, path] as const
+}
 
 /** Une propriété de l'objet qu'une remarque peut viser : son chemin dans l'objet
  * (`name`, `properties.owner`…) et son nom montré. */
@@ -27,11 +39,24 @@ export interface RemarkTarget {
   properties: RemarkProperty[]
 }
 
+/** Le filtre de l'onglet : une propriété (et ce qui est dessous), posé par un clic sur
+ * sa pastille. `request` change à chaque clic : l'onglet revient à sa liste. */
+export interface RemarksFilter {
+  property: string | null
+  request: number
+}
+
 interface RemarksState {
   /** Le droit « Remarques » dans l'espace regardé. */
   available: boolean
   target: RemarkTarget | null
   setTarget: (target: RemarkTarget | null) => void
+  /** Les remarques ouvertes de la cible que la personne voit (vide sans cible). */
+  open: RemarkSummary[]
+  filter: RemarksFilter
+  setFilter: (property: string | null) => void
+  /** Ouvre l'onglet « Remarques », filtré sur une propriété ou sur aucune. */
+  show: (property: string | null) => void
 }
 
 const Ctx = createContext<RemarksState | null>(null)
@@ -40,9 +65,49 @@ export function RemarksProvider({ children }: { children: ReactNode }) {
   const spaceId = useOptionalWorkspace()?.spaceId ?? null
   const caps = useSpaceCapabilities(spaceId)
   const available = caps.can(REMARKS_CAPABILITY)
-  const [target, setTarget] = useState<RemarkTarget | null>(null)
+  const companion = useCompanion()
+  const showTab = companion?.showTab
+  const [target, setTargetState] = useState<RemarkTarget | null>(null)
+  const [filter, setFilterState] = useState<RemarksFilter>({ property: null, request: 0 })
   useDockTab('remarks', available)
-  return <Ctx.Provider value={{ available, target, setTarget }}>{children}</Ctx.Provider>
+  // Une autre cible : le filtre d'une propriété de la précédente ne la suit pas.
+  const setTarget = useCallback((next: RemarkTarget | null) => {
+    setTargetState(next)
+    setFilterState((f) => (f.property === null ? f : { property: null, request: f.request + 1 }))
+  }, [])
+  const setFilter = useCallback(
+    (property: string | null) => setFilterState((f) => ({ property, request: f.request + 1 })),
+    [],
+  )
+  const show = useCallback(
+    (property: string | null) => {
+      setFilter(property)
+      showTab?.('remarks')
+    },
+    [setFilter, showTab],
+  )
+  // Les remarques de l'objet, en une fois (jamais une requête par propriété).
+  const list = useQuery({
+    queryKey: target ? remarksKey(target.spaceId, target.path) : ['remarks', 'none'],
+    queryFn: () => api.listRemarks(target!.spaceId, target!.path),
+    enabled: available && target !== null,
+    // L'onglet lit la même liste : ouvert juste après, il ne la relit pas une seconde fois.
+    staleTime: 5_000,
+  })
+  const remarks = list.data?.remarks
+  const open = useMemo(() => (available && target && remarks ? remarks.filter(isOpen) : []), [available, target, remarks])
+  const marks = useMemo<RemarkMarks | null>(
+    () =>
+      open.length > 0
+        ? { count: (path, subtree) => open.filter((r) => targets(r, path, subtree)).length, show }
+        : null,
+    [open, show],
+  )
+  return (
+    <Ctx.Provider value={{ available, target, setTarget, open, filter, setFilter, show }}>
+      <RemarkMarksContext.Provider value={marks}>{children}</RemarkMarksContext.Provider>
+    </Ctx.Provider>
+  )
 }
 
 export function useRemarks(): RemarksState | null {

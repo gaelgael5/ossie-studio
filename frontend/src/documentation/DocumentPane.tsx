@@ -16,6 +16,7 @@ import { NatureIcon } from './NatureIcon'
 import { useDocumentationRefresh } from './dialogs'
 import { DOCUMENTATION_QUERY, DOC_PARAM } from './paths'
 import { useRemarkTarget } from '../remarks/RemarksProvider'
+import { RemarksBadge } from '../remarks/RemarksBadge'
 import { ancestorsOf, directoryTitle } from './tree'
 import { isVirtualId } from './virtual'
 import { CitingDocumentObjects } from '../cartographie/ObjectLinks'
@@ -159,6 +160,8 @@ export function DocumentPane({
         <NatureIcon nature={document.nature} />
         <h2 className="doc-pane-title">{document.title}</h2>
         <DocumentStateBadges document={document} />
+        {/* Les remarques ouvertes du document (epic « Remarques », ticket 2). */}
+        {!isLink && !document.theme ? <RemarksBadge path={document.path} /> : null}
         <div className="row doc-pane-actions">
           {editing ? (
             <>
