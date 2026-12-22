@@ -66,7 +66,9 @@ _GLOBS = ["**/*.py"]
 FUNCTIONS_INDEX = "functions-python.yaml"
 # 2 : provenance, réponses, autorisation et tags des points d'entrée HTTP (ticket
 # 4adb0ec3) — tout est relu une fois. 3 : `Depends(…)` en dépendances non interprétées.
-_FUNCTIONS_VERSION = 3
+# 4 : le module du fichier (`namespace`), contexte où le socle relie les types de ses
+# fonctions (ticket b4c35929).
+_FUNCTIONS_VERSION = 4
 # Constantes et énumérations de la source, et les noms que chaque fichier emploie :
 # quand une constante change, les fichiers qui la nomment sont relus.
 CONSTANTS_INDEX = "constants-python.yaml"
@@ -991,7 +993,12 @@ def _functions_index(
             continue
         functions = file_functions(path, files[path], table)
         if functions:
-            entries[path] = {"checksum": crcs.get(path, ""), "functions": functions}
+            entry: dict[str, Any] = {"checksum": crcs.get(path, ""), "functions": functions}
+            # Le `x-namespace` des classes du même fichier : une classe du même module
+            # l'emporte sur un homonyme d'ailleurs, pour une fonction comme pour une classe.
+            if module := _module_of(path):
+                entry["namespace"] = module
+            entries[path] = entry
     return dump_schema({"language": "python", "version": _FUNCTIONS_VERSION, "files": entries})
 
 

@@ -79,7 +79,9 @@ _GLOBS = ["**/*.cs"]
 _SLUG = re.compile(r"[^a-zA-Z0-9]+")
 # Index des fonctions libres (minimal API), par fichier d'origine.
 FUNCTIONS_INDEX = "functions-csharp.yaml"
-_FUNCTIONS_VERSION = "2"
+# 3 : l'espace de noms et les `using` du fichier, contexte où le socle relie les types
+# de ses fonctions (ticket b4c35929).
+_FUNCTIONS_VERSION = "3"
 # Constantes `const string` et références à des constantes, par fichier (ticket
 # a3be8bb0) : une route ou un rôle écrit `Roles.Admin` se lit dans un autre fichier ;
 # quand une constante change, les fichiers qui la nomment sont relus.
@@ -1659,6 +1661,35 @@ def _scope_of(src: bytes, node: Node) -> str:
     return ".".join(names)
 
 
+def file_context(raw: bytes) -> dict[str, Any]:
+    """L'espace de noms et les `using` d'un fichier, comme `x-namespace` et `x-usings`
+    pour une classe : le socle s'en sert pour départager deux types homonymes cités par
+    ses fonctions libres (ticket b4c35929). L'espace de noms n'est donné que s'il est
+    seul dans le fichier."""
+    root = ts_parse("csharp", raw).root_node
+    namespaces: list[str] = []
+    usings: tuple[str, ...] = _level_usings(raw, root, ())
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        for child in node.named_children:
+            if child.type in ("namespace_declaration", "file_scoped_namespace_declaration"):
+                name = _text(raw, child.child_by_field_name("name"))
+                if name and name not in namespaces:
+                    namespaces.append(name)
+                usings = _level_usings(raw, child, usings)
+                body = child.child_by_field_name("body")
+                if body is not None:
+                    usings = _level_usings(raw, body, usings)
+                    stack.append(body)
+    out: dict[str, Any] = {}
+    if len(namespaces) == 1:
+        out["namespace"] = namespaces[0]
+    if usings:
+        out["usings"] = list(usings)
+    return out
+
+
 def minimal_api(path: str, raw: bytes, table: ConstantTable | None = None) -> list[dict[str, Any]]:
     """Les points d'entrée minimal API d'un fichier : `MapGet`, `MapPost`,
     `MapPut`, `MapPatch`, `MapDelete`, avec le préfixe des `MapGroup`. Le nom est
@@ -1904,7 +1935,9 @@ def _functions_index(
             continue
         functions = minimal_api(path, files[path], table)
         if functions:
-            entries[path] = {"checksum": crcs.get(path, ""), "functions": functions}
+            entry: dict[str, Any] = {"checksum": crcs.get(path, ""), "functions": functions}
+            entry.update(file_context(files[path]))
+            entries[path] = entry
     return dump_schema({"language": "csharp", "version": _FUNCTIONS_VERSION, "files": entries})
 
 
