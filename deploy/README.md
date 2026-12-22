@@ -127,6 +127,11 @@ Créer une stack et renseigner :
 | Run Directory | `deploy` |
 | File Paths | `compose.yaml` |
 | Environment | les variables ci-dessus |
+| Ignore Services | `db-roles` |
+
+`db-roles` s'arrête une fois son travail fait (état « exited », [Compte de la
+base](#compte-de-la-base)). Sans « Ignore Services », Komodo compte cet arrêt comme une
+panne et affiche la stack « Unhealthy », alors que l'application tourne.
 
 Puis déployer. Les quatre secrets gagnent à être des variables secrètes de Komodo,
 appelées par `[[NOM]]` : leur valeur n'apparaît alors ni dans la stack ni dans les
@@ -143,6 +148,7 @@ repo = "gaelgael5/ossie-studio"
 branch = "main"
 run_directory = "deploy"
 file_paths = ["compose.yaml"]
+ignore_services = ["db-roles"]
 poll_for_updates = true
 environment = """
 POSTGRES_PASSWORD = [[OSSIE_POSTGRES_PASSWORD]]
@@ -203,8 +209,9 @@ ni exécuter de programme sur la machine. `POSTGRES_PASSWORD` ne sert plus qu'à
 `db-roles` et à l'administration (`pg_dump`, restauration).
 
 **Instance déjà installée** : ajouter `OSSIE_DB_PASSWORD` aux variables de la stack
-(Komodo : une nouvelle variable secrète, `openssl rand -hex 24`), puis redéployer. Le kit
-d'installation l'ajoute tout seul au `.env` quand on le relance. Au redéploiement,
+(Komodo : une nouvelle variable secrète, `openssl rand -hex 24`), et `db-roles` à son
+réglage « Ignore Services » ([Stack Komodo](#stack-komodo)), puis redéployer. Le kit
+d'installation ajoute tout seul `OSSIE_DB_PASSWORD` au `.env` quand on le relance. Au redéploiement,
 `db-roles` transfère les objets existants au nouveau compte ; les données ne bougent pas.
 Changer `OSSIE_DB_PASSWORD` plus tard : redéployer suffit, `db-roles` remet le mot de passe.
 
