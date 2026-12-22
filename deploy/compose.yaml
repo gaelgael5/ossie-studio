@@ -6,6 +6,10 @@
 # Seul le frontend est publié (OSSIE_PORT) : il sert l'interface et relaie /api, /auth et
 # /mcp au backend. La base et le backend ne sont joignables que depuis la stack.
 #
+# Les mots de passe et les clés arrivent dans les conteneurs en fichiers (`secrets`, en fin
+# de fichier), jamais en variables d'environnement : `docker compose config`, que Komodo
+# écrit dans le journal de chaque déploiement, n'en montre ainsi que le nom.
+#
 # Facultatif : la passerelle LiteLLM (services litellm et litellm-db, profil « litellm »),
 # par laquelle Ossie atteint Bedrock, Vertex, Foundry… Elle ne démarre qu'avec
 # COMPOSE_PROFILES=litellm dans les variables de la stack. Sans cette ligne, aucun conteneur
@@ -18,8 +22,10 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-ossie}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant - openssl rand -hex 24}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
       POSTGRES_DB: ${POSTGRES_DB:-ossie_studio}
+    secrets:
+      - postgres_password
     volumes:
       - dbdata:/var/lib/postgresql/data
     healthcheck:
@@ -41,14 +47,23 @@ services:
     environment:
       PGHOST: db
       PGUSER: ${POSTGRES_USER:-ossie}
-      PGPASSWORD: ${POSTGRES_PASSWORD}
       PGDATABASE: ${POSTGRES_DB:-ossie_studio}
       OSSIE_DB_USER: ${OSSIE_DB_USER:-ossie_app}
-      OSSIE_DB_PASSWORD: ${OSSIE_DB_PASSWORD:?OSSIE_DB_PASSWORD manquant - openssl rand -hex 24}
+    secrets:
+      - postgres_password
+      - ossie_db_password
     configs:
       - source: db-roles
         target: /db-roles.sql
-    command: ["psql", "--no-psqlrc", "-v", "ON_ERROR_STOP=1", "-f", "/db-roles.sql"]
+    # Les deux mots de passe sont lus dans leurs fichiers et posés dans l'environnement de
+    # psql seul (PGPASSWORD pour se connecter, OSSIE_DB_PASSWORD pour le script).
+    command:
+      - sh
+      - -c
+      - |
+        export PGPASSWORD="$$(cat /run/secrets/postgres_password)"
+        export OSSIE_DB_PASSWORD="$$(cat /run/secrets/ossie_db_password)"
+        exec psql --no-psqlrc -v ON_ERROR_STOP=1 -f /db-roles.sql
 
   backend:
     image: ghcr.io/gaelgael5/ossie-studio-backend:${OSSIE_VERSION:-latest}
@@ -59,14 +74,13 @@ services:
       db-roles:
         condition: service_completed_successfully
     environment:
-      # Le compte de l'application (service db-roles), pas le superutilisateur de la base.
-      DATABASE_URL: postgresql://${OSSIE_DB_USER:-ossie_app}:${OSSIE_DB_PASSWORD}@db:5432/${POSTGRES_DB:-ossie_studio}
+      # Le compte de l'application (service db-roles), pas le superutilisateur de la base. Son
+      # mot de passe est à part, dans le fichier database_password.
+      DATABASE_URL: postgresql://${OSSIE_DB_USER:-ossie_app}@db:5432/${POSTGRES_DB:-ossie_studio}
       WORK_VOLUME_PATH: /volumes/work
       SOURCES_VOLUME_PATH: /volumes/sources
       WORKTREES_VOLUME_PATH: /volumes/worktrees
       SNAPSHOTS_VOLUME_PATH: /volumes/snapshots
-      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET manquant - openssl rand -hex 32}
-      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?SECRETS_MASTER_KEY manquant - openssl rand -hex 32}
       # Pas de valeur par défaut : `true` derrière HTTPS, `false` en HTTP simple. Avec
       # `true` en HTTP simple, le navigateur ne renvoie pas le cookie : on ne reste pas connecté.
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:?SESSION_COOKIE_SECURE manquant - true derrière HTTPS, false sinon}
@@ -77,6 +91,12 @@ services:
       # (limites de demandes) : 1, le frontend seul ; 2, un relais HTTPS de la machine
       # devant le frontend.
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
+    # Lus par le backend dans /run/secrets, un fichier par réglage, nommé comme lui.
+    secrets:
+      - source: ossie_db_password
+        target: database_password
+      - session_secret
+      - secrets_master_key
     volumes:
       - work:/volumes/work
       - sources:/volumes/sources
@@ -110,10 +130,8 @@ services:
       - "${OSSIE_PORT:-8080}:80"
 
   # --- Passerelle LiteLLM (facultative) -----------------------------------------------------
-  # Ne démarre qu'avec COMPOSE_PROFILES=litellm. Compose lit les variables de tout le fichier,
-  # même celles d'un profil inactif : un simple ${VAR:?…} rendrait ces variables obligatoires
-  # pour tout le monde. ${COMPOSE_PROFILES:+${VAR:?…}} ne vérifie VAR que si COMPOSE_PROFILES
-  # est renseigné. D'où : activer par COMPOSE_PROFILES, pas par `--profile litellm` seul.
+  # Ne démarre qu'avec COMPOSE_PROFILES=litellm. Ses trois secrets ne sont exigés que si elle
+  # démarre : Compose ne lit la variable d'un secret que pour un service qu'il crée.
   litellm:
     # Version figée avec son empreinte, jamais latest ni main-stable : des images piégées
     # ont été publiées sous ces noms le 21 octobre 2026. Monter de version : README.
@@ -124,20 +142,33 @@ services:
       litellm-db:
         condition: service_healthy
     environment:
-      # Clé d'administration de la passerelle (API et console). Commence par sk-.
-      LITELLM_MASTER_KEY: ${COMPOSE_PROFILES:+${LITELLM_MASTER_KEY:?LITELLM_MASTER_KEY manquant - sk- suivi de openssl rand -hex 32}}
-      # Chiffre les identifiants des plateformes rangés dans la base. Ne JAMAIS la changer
-      # après le premier démarrage : les identifiants enregistrés deviendraient illisibles.
-      LITELLM_SALT_KEY: ${COMPOSE_PROFILES:+${LITELLM_SALT_KEY:?LITELLM_SALT_KEY manquant - sk- suivi de openssl rand -hex 32, puis ne plus jamais la changer}}
-      DATABASE_URL: postgresql://litellm:${LITELLM_POSTGRES_PASSWORD:-}@litellm-db:5432/litellm
       # Les modèles se déclarent dans la console et sont rangés dans la base : aucun fichier.
       STORE_MODEL_IN_DB: "True"
       # Identifiants des plateformes, pour qui préfère des variables à la saisie dans la
       # console. Transmis seulement s'ils sont renseignés (README, « Déclarer un modèle »).
+      # Variables d'environnement, eux : leur valeur apparaît dans `docker compose config`.
       AWS_ACCESS_KEY_ID:
       AWS_SECRET_ACCESS_KEY:
       VERTEXAI_CREDENTIALS:
       AZURE_AI_API_KEY:
+    # LITELLM_MASTER_KEY : la clé d'administration (API et console). LITELLM_SALT_KEY : chiffre
+    # les identifiants des plateformes rangés dans la base ; ne JAMAIS la changer après le
+    # premier démarrage, ils deviendraient illisibles. Tous deux commencent par sk-.
+    secrets:
+      - litellm_master_key
+      - litellm_salt_key
+      - litellm_postgres_password
+    # La passerelle ne lit que des variables : son point d'entrée est lancé avec ses secrets,
+    # lus dans leurs fichiers, dans son seul environnement.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        export LITELLM_MASTER_KEY="$$(cat /run/secrets/litellm_master_key)"
+        export LITELLM_SALT_KEY="$$(cat /run/secrets/litellm_salt_key)"
+        export DATABASE_URL="postgresql://litellm:$$(cat /run/secrets/litellm_postgres_password)@litellm-db:5432/litellm"
+        exec /app/docker-entrypoint.sh "$$@"
+      - litellm
     # La console (/ui) et l'API de la passerelle sont servies par le même serveur, sur le
     # même port. Toute requête à l'API exige une clé. Par défaut, ouvertes à la seule machine
     # (127.0.0.1) ; LITELLM_PORT=4000 les ouvre au réseau (README, « Passerelle LiteLLM »).
@@ -169,8 +200,10 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: litellm
-      POSTGRES_PASSWORD: ${COMPOSE_PROFILES:+${LITELLM_POSTGRES_PASSWORD:?LITELLM_POSTGRES_PASSWORD manquant - openssl rand -hex 24}}
+      POSTGRES_PASSWORD_FILE: /run/secrets/litellm_postgres_password
       POSTGRES_DB: litellm
+    secrets:
+      - litellm_postgres_password
     volumes:
       - litellm-dbdata:/var/lib/postgresql/data
     # Sur son seul réseau : seule la passerelle la joint.
@@ -181,6 +214,27 @@ services:
       interval: 10s
       timeout: 3s
       retries: 10
+
+# Chaque secret vient de la variable du même nom de la stack (`.env`, Environment de Komodo)
+# et arrive dans les conteneurs qui le citent en fichier de /run/secrets.
+# `docker compose config` n'écrit que le nom de la variable. Une variable absente arrête le
+# déploiement (« environment variable … required by secret … is not set ») ; une variable
+# vide, le service qui en a besoin.
+secrets:
+  postgres_password:
+    environment: POSTGRES_PASSWORD
+  ossie_db_password:
+    environment: OSSIE_DB_PASSWORD
+  session_secret:
+    environment: SESSION_SECRET
+  secrets_master_key:
+    environment: SECRETS_MASTER_KEY
+  litellm_master_key:
+    environment: LITELLM_MASTER_KEY
+  litellm_salt_key:
+    environment: LITELLM_SALT_KEY
+  litellm_postgres_password:
+    environment: LITELLM_POSTGRES_PASSWORD
 
 networks:
   # Le backend d'Ossie et la passerelle.
@@ -198,6 +252,11 @@ configs:
       \set ON_ERROR_STOP on
       \getenv app_user OSSIE_DB_USER
       \getenv app_password OSSIE_DB_PASSWORD
+      SELECT :'app_password' = '' AS no_password \gset
+      \if :no_password
+        \warn 'OSSIE_DB_PASSWORD est vide : le compte de l application doit avoir un mot de passe.'
+        SELECT CAST('OSSIE_DB_PASSWORD vide' AS integer);
+      \endif
       SELECT :'app_user' = current_user AS same_user \gset
       \if :same_user
         \warn 'OSSIE_DB_USER doit différer de POSTGRES_USER : le compte de l application ne peut pas être le superutilisateur.'
