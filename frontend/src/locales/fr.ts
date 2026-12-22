@@ -860,6 +860,13 @@ export const fr = {
     // Vues des contrats (ticket 9cfc2116).
     navBackup: 'Sauvegarde',
     settingsHubDoc_navBackup: 'Télécharger une archive de toute l’instance : base, espaces de travail et clichés.',
+    navSpaceRemarks: 'Remarques des espaces',
+    settingsHubDoc_navSpaceRemarks: 'Toutes les remarques d’un espace que vous administrez, privées et orphelines comprises : les lire et les résoudre.',
+    spaceRemarksIntro: 'Toutes les remarques de l’espace, privées comprises. Une remarque orpheline vise un objet qui n’est plus dans le contenu publié. La résoudre l’inscrit à votre nom dans sa conversation.',
+    spaceRemarksSpace: 'Espace',
+    spaceRemarksNoSpace: 'Vous n’administrez aucun espace.',
+    spaceRemarksFilterOrphan: 'Orphelines',
+    spaceRemarksTruncated: 'Seules les {{count}} remarques les plus récemment actives sont affichées.',
     backupTitle: 'Sauvegarde de l’instance',
     backupIntro: 'Une archive zip de l’instance, à garder sur votre poste pour la restaurer sur une nouvelle machine.',
     backupContent:

@@ -77,6 +77,9 @@ export const SETTINGS_NAV: SettingsItem[] = [
   // possibilité d'ajouter une vue ») : administrateurs seulement, comme le serveur.
   { key: 'navContractViews', to: '/reglages?section=vues-contrats', capability: ADMIN_ONLY, prefix: '/reglages', group: 'application', section: 'vues-contrats' },
   // Sauvegarde de l'instance (ticket 4bd30611) : ouverte en place, pour qui tient la capacité.
+  // Les remarques d'un espace, orphelines comprises (epic « Remarques », ticket 5 ; Gael,
+  // 22/12/2026 : « à mettre dans l'espace Réglages ») : pour qui administre un espace.
+  { key: 'navSpaceRemarks', to: '/reglages?section=remarques', capability: 'spaces:admin', prefix: '/reglages', group: 'application', section: 'remarques' },
   { key: 'navBackup', to: '/reglages?section=sauvegarde', capability: 'backup:admin', prefix: '/reglages', group: 'application', section: 'sauvegarde' },
   { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users', group: 'access' },
   { key: 'navTeams', to: '/teams', capability: 'users:read', prefix: '/teams', group: 'access' },

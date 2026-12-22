@@ -858,6 +858,13 @@ export const en = {
     // Contract views (ticket 9cfc2116).
     navBackup: 'Backup',
     settingsHubDoc_navBackup: 'Download an archive of the whole instance: database, workspaces and snapshots.',
+    navSpaceRemarks: 'Space remarks',
+    settingsHubDoc_navSpaceRemarks: 'All remarks of a space you administer, private and orphaned ones included: read and resolve them.',
+    spaceRemarksIntro: 'All remarks of the space, private ones included. An orphaned remark targets an object that is no longer in the published content. Resolving it records your name in its conversation.',
+    spaceRemarksSpace: 'Space',
+    spaceRemarksNoSpace: 'You do not administer any space.',
+    spaceRemarksFilterOrphan: 'Orphaned',
+    spaceRemarksTruncated: 'Only the {{count}} most recently active remarks are shown.',
     backupTitle: 'Instance backup',
     backupIntro: 'A zip archive of the instance, to keep on your computer and restore on a new machine.',
     backupContent:

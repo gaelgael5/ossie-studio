@@ -220,8 +220,37 @@ async def db_get_remark(
         space_id,
         remark_id,
     )
-    if row is None:
-        return None
+    return None if row is None else await _with_messages(conn, row)
+
+
+async def db_admin_get_remark(
+    conn: asyncpg.Connection, space_id: uuid.UUID, remark_id: uuid.UUID
+) -> dict[str, Any] | None:
+    """Pour l'administration de l'espace : la remarque et sa conversation, privée ou non
+    (décision de Gael, 22/12/2026) ; None si elle n'est pas dans cet espace."""
+    row = await conn.fetchrow(
+        _SUMMARY_SQL + "WHERE r.space_id = $1 AND r.id = $2", space_id, remark_id
+    )
+    return None if row is None else await _with_messages(conn, row)
+
+
+async def db_admin_list_remarks(
+    conn: asyncpg.Connection, space_id: uuid.UUID, state: str, limit: int
+) -> list[dict[str, Any]]:
+    """Pour l'administration de l'espace : toutes ses remarques dans cet état (`STATE_SQL`),
+    privées comprises, la plus récemment active d'abord."""
+    rows = await conn.fetch(
+        _SUMMARY_SQL + f"WHERE r.space_id = $1 AND {STATE_SQL[state]} "
+        "ORDER BY r.last_activity_at DESC, r.id LIMIT $2",
+        space_id,
+        limit,
+    )
+    recipients = await _recipients(conn, [row["id"] for row in rows])
+    return [_summary(row, recipients.get(row["id"], [])) for row in rows]
+
+
+async def _with_messages(conn: asyncpg.Connection, row: asyncpg.Record) -> dict[str, Any]:
+    remark_id = row["id"]
     recipients = await _recipients(conn, [remark_id])
     messages = await conn.fetch(
         "SELECT * FROM remark_messages WHERE remark_id = $1 ORDER BY created_at, id", remark_id

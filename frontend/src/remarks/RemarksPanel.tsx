@@ -383,7 +383,7 @@ function NewRemark({
 }
 
 // Le texte d'un message système de la conversation, selon ce qu'il dit.
-const SYSTEM_MESSAGE: Record<Exclude<RemarkMessage['kind'], 'message'>, string> = {
+export const SYSTEM_MESSAGE: Record<Exclude<RemarkMessage['kind'], 'message'>, string> = {
   resolved: 'remarksResolvedBy',
   reopened: 'remarksReopenedBy',
   object_deleted: 'remarksObjectDeleted',

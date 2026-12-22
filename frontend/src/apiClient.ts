@@ -7316,6 +7316,12 @@ export interface RemarkDetail extends RemarkSummary {
   can_resolve: boolean
 }
 
+/** Une remarque de l'espace, pour qui l'administre (« Réglages », ticket 5 de l'epic) :
+ * privée ou non, avec son état. */
+export interface AdminRemark extends RemarkSummary {
+  state: 'open' | 'resolved' | 'orphan'
+}
+
 /** Une remarque où l'on est tagué, dans « Mes remarques » (ticket 4 de l'epic). */
 export interface MyRemark {
   id: string
@@ -7695,6 +7701,16 @@ export const api = {
   markRemarkRead: (spaceId: string, remarkId: string) =>
     apiFetch<void>(`/api/spaces/${spaceId}/remarks/${remarkId}/read`, { method: 'POST' }),
   myRemarks: () => apiFetch<{ remarks: MyRemark[]; unread: number }>('/api/me/remarks'),
+  spaceRemarks: (spaceId: string, state: string) =>
+    apiFetch<{ remarks: AdminRemark[]; truncated: boolean }>(
+      `/api/spaces/${spaceId}/remarks-admin?state=${encodeURIComponent(state)}`,
+    ),
+  spaceRemark: (spaceId: string, remarkId: string) =>
+    apiFetch<AdminRemark & { messages: RemarkMessage[] }>(`/api/spaces/${spaceId}/remarks-admin/${remarkId}`),
+  resolveSpaceRemark: (spaceId: string, remarkId: string) =>
+    apiFetch<AdminRemark & { messages: RemarkMessage[] }>(`/api/spaces/${spaceId}/remarks-admin/${remarkId}/resolve`, {
+      method: 'POST',
+    }),
   myUnreadRemarks: () => apiFetch<{ count: number }>('/api/me/remarks/unread'),
   replyToRemark: (spaceId: string, remarkId: string, text: string) =>
     apiFetch<RemarkMessage>(`/api/spaces/${spaceId}/remarks/${remarkId}/messages`, {
