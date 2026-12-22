@@ -140,6 +140,17 @@ class FileVersion:
 
 
 @dataclass(frozen=True)
+class PathAuthors:
+    """Un fichier à la tête publiée d'une branche : existe-t-il, et l'adresse de l'auteur
+    du premier commit qui l'a créé (renommages suivis) et du dernier qui l'a touché. Une
+    adresse est None quand le fichier n'existe pas."""
+
+    exists: bool
+    first_email: str | None = None
+    last_email: str | None = None
+
+
+@dataclass(frozen=True)
 class PathCommit:
     """Commit publié qui touche un répertoire, avec les fichiers changés
     (`A` ajouté, `M` modifié, `D` supprimé, `R…` renommé → nouveau chemin)."""
@@ -799,6 +810,40 @@ class WorkdirManager:
                 (sha, author, date, message), files = parsed
                 commits.append(PathCommit(sha, author, date, message, tuple(files)))
             return commits
+
+    async def path_authors(
+        self,
+        space_id: uuid.UUID,
+        slug: str,
+        repo_url: str,
+        username: str,
+        token: str | None,
+        rel_path: str,
+    ) -> PathAuthors:
+        """Le fichier existe-t-il à la tête publiée, et qui l'a créé et touché en dernier
+        (remarques, ticket 1 de l'epic : leurs destinataires proposés). Deux `git log`
+        bornés au fichier : le dernier auteur s'arrête au premier commit trouvé ; le
+        créateur suit les renommages jusqu'à la création. Lecture seule."""
+        async with self.read_copy(space_id, slug, repo_url, username, token) as (
+            copy,
+            env,
+            head,
+        ):
+            if not head:
+                return PathAuthors(exists=False)
+            code, _, _ = await run_git(["cat-file", "-e", f"HEAD:{rel_path}"], copy, env)
+            if code != 0:
+                return PathAuthors(exists=False)
+            code, last, _ = await run_git(
+                ["log", "-1", "--format=%ae", "HEAD", "--", rel_path], copy, env
+            )
+            last_email = last.strip() if code == 0 else ""
+            code, history, _ = await run_git(
+                ["log", "--follow", "--format=%ae", "HEAD", "--", rel_path], copy, env
+            )
+            lines = [line.strip() for line in history.splitlines() if line.strip()]
+            first_email = lines[-1] if code == 0 and lines else ""
+        return PathAuthors(True, first_email or None, last_email or None)
 
     async def file_versions(
         self,

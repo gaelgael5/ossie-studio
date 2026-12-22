@@ -3,7 +3,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { AssetButton, AssetEditorProvider, EnrichTab, EyeCell } from './RawAssetEditor'
 import { ChangesTab, useObjectChanges } from './RawChanges'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { api } from '../apiClient'
 import type {
   RawExplorerMode,

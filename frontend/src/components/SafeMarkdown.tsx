@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 
 // Rendu Markdown SÛR pour les documents d'un dépôt (couche raw) : il produit
 // directement des éléments React, sans jamais injecter de HTML. Une balise ou

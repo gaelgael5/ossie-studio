@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router'
 import type { DocumentationNature } from '../apiClient'
 import { DOC_PARAM } from './paths'
 import { NATURES } from './tree'

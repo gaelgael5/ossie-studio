@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { api } from '../apiClient'
 import type { PublicationFile, PublicationFilter, PublicationProblem, PublicationState } from '../apiClient'
 import { contratFilePage } from '../contrats/paths'

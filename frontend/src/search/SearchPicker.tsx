@@ -99,7 +99,9 @@ export function SearchPicker({
   const current = rows.length > 0 ? rows[Math.min(active, rows.length - 1)] : undefined
 
   // Une autre saisie : le premier élément est choisi.
-  useEffect(() => setActive(0), [typed])
+  useEffect(() => {
+    setActive(0)
+  }, [typed])
 
   useEffect(() => {
     if (!current) return

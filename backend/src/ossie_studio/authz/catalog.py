@@ -81,6 +81,10 @@ CATALOG: tuple[Domain, ...] = (
     # contenu ; `write` crée, renomme, supprime un thème, y ajoute ou en retire des
     # références, écrit ses documents locaux.
     Domain("themes", ("themes:read", "themes:write")),
+    # Remarques sur les objets publiés (epic « Remarques », ticket 1) : poser une remarque,
+    # y répondre, la lire, et pouvoir être tagué. Un seul droit pour tout cela (décision de
+    # Gael, 21/12/2026), tenu dans `remarks/policy.py`.
+    Domain("remarks", ("remarks:use",)),
     Domain("governance", ("governance:read", "governance:write", "governance:certify")),
     Domain("sources", ("sources:read", "sources:declare", "sources:collect")),
     Domain("parsing", ("parsing:read", "parsing:manage")),
@@ -140,6 +144,7 @@ SPACE_SCOPED: frozenset[str] = frozenset(
             "definitions",
             "documentation",
             "themes",
+            "remarks",
             "sources",
             "curation",
             "governance",

@@ -7262,6 +7262,96 @@ async function restoreUpload(file: File): Promise<{ id: string }> {
 /** Les genres de diagramme qui portent des tags gouvernés (segment de leur route). */
 export type CartoTaggedKind = 'modeles' | 'sequences' | 'processus' | 'decisions'
 
+/** Une personne qui peut être taguée sur une remarque (epic « Remarques »). */
+export interface RemarkPerson {
+  id: string
+  label: string
+  email: string
+}
+
+/** Un message de la conversation d'une remarque ; le premier est son texte. */
+export interface RemarkMessage {
+  id: string
+  author: { id: string | null; label: string }
+  /** Écrit par un agent pour le compte de l'auteur (ticket 6 de l'epic). */
+  by_agent: boolean
+  /** Le nom de cet agent ; null pour un message écrit par la personne elle-même. */
+  agent_label: string | null
+  /** `message` : un message écrit ; `resolved` / `reopened` : message système (la remarque
+   * résolue ou rouverte par `author`, à `created_at`), sans texte ; `object_deleted` /
+   * `property_deleted` (ticket 5) : résolue parce qu'une publication a supprimé l'objet ou
+   * la propriété visée, sans auteur. */
+  kind: 'message' | 'resolved' | 'reopened' | 'object_deleted' | 'property_deleted'
+  body: string
+  created_at: string
+}
+
+/** Une remarque posée sur un objet publié (`path`, relatif à la racine de l'espace), ou
+ * sur une de ses propriétés (`property_path`, chemin dans l'objet). */
+export interface RemarkSummary {
+  id: string
+  space_id: string
+  path: string
+  property_path: string | null
+  visibility: 'public' | 'private'
+  author: { id: string | null; label: string }
+  created_at: string
+  last_activity_at: string
+  /** Posé par « Résoudre » (ticket 3 de l'epic) ; null : ouverte. */
+  resolved_at: string | null
+  /** Qui l'a résolue ; null : ouverte, compte disparu, ou résolue par une publication. */
+  resolved_by: { id: string; label: string } | null
+  /** Orpheline depuis cette date (ticket 5) : l'objet ou la propriété visés ne sont plus
+   * trouvés dans le contenu publié ; null : trouvés. */
+  orphaned_at: string | null
+  recipients: RemarkPerson[]
+  message_count: number
+  /** Le texte de la remarque (son premier message). */
+  text: string
+}
+
+export interface RemarkDetail extends RemarkSummary {
+  messages: RemarkMessage[]
+  /** La personne peut résoudre et rouvrir (auteur ou destinataire). */
+  can_resolve: boolean
+}
+
+/** Une remarque de l'espace, pour qui l'administre (« Réglages », ticket 5 de l'epic) :
+ * privée ou non, avec son état. */
+export interface AdminRemark extends RemarkSummary {
+  state: 'open' | 'resolved' | 'orphan'
+}
+
+/** Une remarque où l'on est tagué, dans « Mes remarques » (ticket 4 de l'epic). */
+export interface MyRemark {
+  id: string
+  space: { id: string; name: string }
+  path: string
+  property_path: string | null
+  visibility: 'public' | 'private'
+  author: { id: string | null; label: string }
+  created_at: string
+  last_activity_at: string
+  resolved_at: string | null
+  /** Ouverte, résolue (ticket 3), orpheline (ticket 5 : l'objet n'est plus trouvé). */
+  state: 'open' | 'resolved' | 'orphan'
+  /** Un message d'un autre est arrivé depuis la dernière ouverture. */
+  unread: boolean
+  message_count: number
+  text: string
+  /** L'objet visé et l'adresse de sa fiche ; null s'il n'est plus trouvé. */
+  object: { name: string; url: string } | null
+}
+
+export interface RemarkInput {
+  branch_id: string
+  path: string
+  property_path: string | null
+  visibility: 'public' | 'private'
+  text: string
+  recipients: string[]
+}
+
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
   getAbout: () => apiFetch<AboutInfo>('/api/about'),
@@ -7588,6 +7678,45 @@ export const api = {
   listSpaces: () => apiFetch<{ spaces: GitSpace[] }>('/api/spaces'),
   mySpaceCapabilities: (spaceId: string) =>
     apiFetch<{ capabilities: string[] }>(`/api/spaces/${spaceId}/me`),
+  // Remarques (epic « Remarques », ticket 1) : hors du chemin d'une branche, une remarque
+  // n'est pas une écriture du brouillon.
+  listRemarks: (spaceId: string, path: string) =>
+    apiFetch<{ remarks: RemarkSummary[] }>(`/api/spaces/${spaceId}/remarks?path=${encodeURIComponent(path)}`),
+  remarkTarget: (spaceId: string, branchId: string, path: string) =>
+    apiFetch<{ published: boolean; recipients: RemarkPerson[] }>(
+      `/api/spaces/${spaceId}/remarks/target?branch_id=${encodeURIComponent(branchId)}&path=${encodeURIComponent(path)}`,
+    ),
+  remarkPeople: (spaceId: string, path: string, q: string) =>
+    apiFetch<{ people: RemarkPerson[] }>(
+      `/api/spaces/${spaceId}/remarks/people?path=${encodeURIComponent(path)}&q=${encodeURIComponent(q)}`,
+    ),
+  createRemark: (spaceId: string, input: RemarkInput) =>
+    apiFetch<RemarkDetail>(`/api/spaces/${spaceId}/remarks`, { method: 'POST', body: JSON.stringify(input) }),
+  getRemark: (spaceId: string, remarkId: string) =>
+    apiFetch<RemarkDetail>(`/api/spaces/${spaceId}/remarks/${remarkId}`),
+  setRemarkResolved: (spaceId: string, remarkId: string, resolved: boolean) =>
+    apiFetch<RemarkDetail>(`/api/spaces/${spaceId}/remarks/${remarkId}/${resolved ? 'resolve' : 'reopen'}`, {
+      method: 'POST',
+    }),
+  markRemarkRead: (spaceId: string, remarkId: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/remarks/${remarkId}/read`, { method: 'POST' }),
+  myRemarks: () => apiFetch<{ remarks: MyRemark[]; unread: number }>('/api/me/remarks'),
+  spaceRemarks: (spaceId: string, state: string) =>
+    apiFetch<{ remarks: AdminRemark[]; truncated: boolean }>(
+      `/api/spaces/${spaceId}/remarks-admin?state=${encodeURIComponent(state)}`,
+    ),
+  spaceRemark: (spaceId: string, remarkId: string) =>
+    apiFetch<AdminRemark & { messages: RemarkMessage[] }>(`/api/spaces/${spaceId}/remarks-admin/${remarkId}`),
+  resolveSpaceRemark: (spaceId: string, remarkId: string) =>
+    apiFetch<AdminRemark & { messages: RemarkMessage[] }>(`/api/spaces/${spaceId}/remarks-admin/${remarkId}/resolve`, {
+      method: 'POST',
+    }),
+  myUnreadRemarks: () => apiFetch<{ count: number }>('/api/me/remarks/unread'),
+  replyToRemark: (spaceId: string, remarkId: string, text: string) =>
+    apiFetch<RemarkMessage>(`/api/spaces/${spaceId}/remarks/${remarkId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
   myCredential: (spaceId: string) =>
     apiFetch<PersonalCredential>(`/api/me/credentials?space_id=${encodeURIComponent(spaceId)}`),
   setMyCredential: (id: string, value: string) =>

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router'
 import { api } from '../apiClient'
 import type { MyCompanion, UsableAgentProfile } from '../apiClient'
 import { errorMessages, translateError } from '../errors'

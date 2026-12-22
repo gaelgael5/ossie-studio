@@ -18,6 +18,7 @@ modification).
 
 from __future__ import annotations
 
+from ossie_studio.authz.catalog import ALL_CAPABILITIES
 from ossie_studio.imports.contracts import IMPORT_CONTRACTS_DIR
 
 REFERENTIEL_INTERNAL_WRITE = "referentiels:internal_write"
@@ -102,3 +103,17 @@ def referentiel_name(path: str) -> str | None:
     top, _, rest = path.partition("/")
     name, sep, inner = rest.partition("/")
     return name if top == "referentiels" and name and sep and inner else None
+
+
+def read_capabilities(path: str) -> tuple[str, ...]:
+    """Les capacités dont **une** suffit pour voir `path` : la lecture du domaine de chaque
+    capacité qui l'écrit (`cartographie:write` → `cartographie:read`, `sources:collect` →
+    `sources:read`). Vide : aucun écran n'écrit ce chemin, la lecture de l'espace suffit.
+    Ne tient compte ni des droits par genre ni des référentiels internes : le contenu du
+    modèle n'est pas lu ici."""
+    found: list[str] = []
+    for capability in write_capabilities(path):
+        read = f"{capability.partition(':')[0]}:read"
+        if read in ALL_CAPABILITIES and read not in found:
+            found.append(read)
+    return tuple(found)

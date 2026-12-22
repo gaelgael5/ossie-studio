@@ -1,4 +1,4 @@
-import { Link, useHref } from 'react-router-dom'
+import { Link, useHref } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Icon } from './IconButton'
 

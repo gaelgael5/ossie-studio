@@ -161,6 +161,8 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_kind_rights.py",
         "test_app_settings.py",
         "test_app_title.py",
+        # Remarques sur les objets publiés (epic « Remarques », ticket 1).
+        "test_remarks*.py",
     ),
     "publication-brouillon": (
         "test_draft_*.py",
@@ -279,6 +281,10 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "audit/": ("comptes-droits",),
     _SRC + "profiles/": ("comptes-droits",),
     _SRC + "app_settings/": ("comptes-droits",),
+    _SRC + "remarks/": ("comptes-droits",),
+    _SRC + "api/remarks.py": ("comptes-droits",),
+    _SRC + "api/remark_inbox.py": ("comptes-droits",),
+    _SRC + "api/remark_admin.py": ("comptes-droits",),
     _SRC + "drafts/": ("publication-brouillon",),
     _SRC + "forges/": ("publication-brouillon",),
     _SRC + "branch_watch/": ("publication-brouillon",),

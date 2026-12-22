@@ -45,6 +45,7 @@ import { HelpIcon, helpOf } from './HelpIcon'
 import { objectUiSchema, withoutProperties } from './uischema'
 import type { Visibility } from './conditions'
 import { GridValue, type PropertySettings, kindOf } from './valueKinds'
+import { RemarkDot } from '../remarks/RemarkDot'
 
 // La fiche d'un objet typé par un schéma (epic « Property grid », ticket 83c2cf15) :
 // JSON Forms porte les données, la validation (celle du schéma) et la mise en page ;
@@ -94,6 +95,10 @@ interface SheetContextValue {
   /** Un repère à côté du nom de certaines propriétés de premier niveau (renvoi à une
    *  définition du glossaire, ticket 0a62d480) ; null : rien. */
   nameAddon?: (name: string) => ReactNode
+  /** Où les données de la fiche sont rangées dans le fichier de l'objet regardé
+   *  (`proprietes` d'un objet de carto, '' : à la racine) : chaque ligne commentée porte
+   *  la pastille de ses remarques ouvertes (epic « Remarques », ticket 2) ; null : rien. */
+  remarkPrefix: string | null
 }
 
 const SheetContext = createContext<SheetContextValue>({
@@ -114,6 +119,7 @@ const SheetContext = createContext<SheetContextValue>({
   settings: {},
   base: {},
   conditionErrors: new Map(),
+  remarkPrefix: null,
 })
 
 /** Un chemin de champ du serveur (« paliers[2] › reduction ») en chemin JSON Forms (« paliers.2.reduction »). */
@@ -520,6 +526,7 @@ function Row({
   mark,
   hint,
   help,
+  remarkSubtree = false,
   children,
 }: {
   path: string
@@ -532,6 +539,9 @@ function Row({
   hint?: string
   /** L'aide de la propriété (`description`, ticket 77e13556) : une icône ⓘ à côté du nom. */
   help?: string
+  /** Ligne repliée d'un objet ou d'une liste : sa pastille compte aussi les remarques
+   *  sur ce qu'elle cache. */
+  remarkSubtree?: boolean
   children: ReactNode
 }) {
   // En formulaire, l'aide se lit sous le libellé plutôt qu'au survol.
@@ -546,9 +556,12 @@ function Row({
   const addon = sheet.nameAddon && !path.includes('.') ? sheet.nameAddon(path) : null
   // En formulaire, l'aide est déjà en clair : pas d'icône.
   const showHelp = !form && Boolean(help)
+  // La pastille des remarques sur cette propriété (rien sans remarque ouverte).
+  const remarkPath = sheet.remarkPrefix === null ? null : sheet.remarkPrefix ? `${sheet.remarkPrefix}.${path}` : path
+  const dot = remarkPath ? <RemarkDot path={remarkPath} label={label} subtree={remarkSubtree} /> : null
   return (
     <div className={`pg-row${modified ? ' modified' : ''}${messages.length > 0 ? ' invalid' : ''}`} data-testid={`pg-row-${path}`}>
-      {(showHelp && help) || conditionError || addon ? (
+      {(showHelp && help) || conditionError || addon || dot ? (
         // Le nom se coupe en points de suspension, les icônes restent visibles.
         <span className="pg-name has-help">
           <span className="pg-name-text" title={label}>
@@ -559,6 +572,7 @@ function Row({
           {conditionError ? <ConditionWarning message={conditionError} /> : null}
           {showHelp && help ? <HelpIcon name={label} text={help} /> : null}
           {addon}
+          {dot}
         </span>
       ) : (
         <span className="pg-name" title={hint || label}>
@@ -746,7 +760,7 @@ function SheetObject(props: ControlProps) {
   const count = propertiesOf(schema as Schema).filter(([key]) => !isEmpty((data as Record<string, unknown> | undefined)?.[key])).length
   return (
     <>
-      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)} help={helpOf(schema as Schema)}>
+      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)} help={helpOf(schema as Schema)} remarkSubtree={!unfolded}>
         <button type="button" className="pg-value pg-fold" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
           <span className="pg-fold-mark" aria-hidden="true">
             {unfolded ? '▾' : '▸'}
@@ -791,7 +805,7 @@ function SheetObjectList(props: ControlProps) {
   }
   return (
     <>
-      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)} help={helpOf(schema as Schema)}>
+      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)} help={helpOf(schema as Schema)} remarkSubtree={!unfolded}>
         <button type="button" className="pg-value pg-fold" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
           <span className="pg-fold-mark" aria-hidden="true">
             {unfolded ? '▾' : '▸'}
@@ -949,6 +963,11 @@ export interface PropertySheetProps {
   /** Un repère à côté du nom des propriétés de premier niveau (renvoi à une définition
    *  du glossaire, ticket 0a62d480). */
   nameAddon?: (name: string) => ReactNode
+  /** Où les données de la fiche sont rangées dans le fichier de l'objet regardé par les
+   *  remarques (`proprietes` d'un objet de carto ; '' : à la racine). Donné, chaque
+   *  propriété visée par une remarque ouverte porte sa pastille (epic « Remarques »,
+   *  ticket 2) ; absent : aucune pastille. */
+  remarkPath?: string
 }
 
 export function PropertySheet({
@@ -971,6 +990,7 @@ export function PropertySheet({
   visibility,
   rowAction,
   nameAddon,
+  remarkPath,
 }: PropertySheetProps) {
   const { t, i18n } = useTranslation()
   const [editing, setEditing] = useState<string | null>(null)
@@ -1007,6 +1027,7 @@ export function PropertySheet({
       conditionErrors: new Map(Object.entries(visibility?.errors ?? {})),
       rowAction,
       nameAddon,
+      remarkPrefix: remarkPath ?? null,
       toggleFold: (name: string) =>
         setFolded((current) => {
           const next = new Set(current)
@@ -1015,7 +1036,7 @@ export function PropertySheet({
           return next
         }),
     }),
-    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded, settings, base, visibility?.errors, rowAction, nameAddon],
+    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded, settings, base, visibility?.errors, rowAction, nameAddon, remarkPath],
   )
   // Une propriété cachée par sa condition n'est pas rendue ; sa valeur reste dans l'objet.
   const hiddenKey = (visibility?.hidden ?? []).join('\u0000')

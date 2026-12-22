@@ -1,7 +1,7 @@
 import { useMemo, useState, useId } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router'
 import { api } from '../apiClient'
 import type { ArchimateTypeInfo, CartoCatalog, CartoDecisionSummary, CartoProcessSummary, CartoSequenceSummary, CartoTypeSummary, CartoTypeOverview } from '../apiClient'
 import { errorMessages } from '../errors'

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { api, referentielImports } from '../apiClient'
 import type { ReferentielDetail, ReferentielModelPreview, ReferentielProblem } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -308,9 +308,13 @@ function ReferentielView({
   // (bug 9cf80cdb). Les autres passages ne dépendent pas du non-enregistré.
   const { guard: guardSwitch, dialog: switchDialog } = useSwitchGuard()
   const [valueErrors, setValueErrors] = useState(0)
+  // Référentiel supprimé : sa fiche n'est plus relue, même si l'écran se redessine avant
+  // que la navigation vers la liste (une transition React) n'ait abouti.
+  const [deleted, setDeleted] = useState(false)
   const detail = useQuery({
     queryKey: ['referentiel', spaceId, branchId, name],
     queryFn: () => api.getReferentiel(spaceId, branchId, name),
+    enabled: !deleted,
   })
   const data = detail.data
   // Interne sans le droit de le modifier : consultable seulement (ticket 46a4c5cb).
@@ -337,7 +341,7 @@ function ReferentielView({
           {/* Ticket e2518639 : la suppression vit dans le paramétrage, comme le
               modèle — un geste rare, loin de la saisie des valeurs. */}
           {settings && !readOnly ? (
-            <DeleteReferentiel spaceId={spaceId} branchId={branchId} name={name} title={data?.title ?? name} />
+            <DeleteReferentiel spaceId={spaceId} branchId={branchId} name={name} title={data?.title ?? name} onDeleted={() => setDeleted(true)} />
           ) : null}
           {settings && tab === 'imports' && !readOnly ? (
             <div className="page-actions ref-head-actions">
@@ -451,7 +455,19 @@ function ReferentielView({
 /** « Supprimer le référentiel » avec confirmation sur place (ticket e2518639). Le
  *  serveur refuse tant qu'un type de la cartographie y lie une propriété ; le refus
  *  s'affiche sous le bouton. */
-function DeleteReferentiel({ spaceId, branchId, name, title }: { spaceId: string; branchId: string; name: string; title: string }) {
+function DeleteReferentiel({
+  spaceId,
+  branchId,
+  name,
+  title,
+  onDeleted,
+}: {
+  spaceId: string
+  branchId: string
+  name: string
+  title: string
+  onDeleted: () => void
+}) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -459,6 +475,7 @@ function DeleteReferentiel({ spaceId, branchId, name, title }: { spaceId: string
   const remove = useMutation({
     mutationFn: () => api.deleteReferentiel(spaceId, branchId, name),
     onSuccess: async () => {
+      onDeleted()
       queryClient.removeQueries({ queryKey: ['referentiel', spaceId, branchId, name] })
       navigate('/referentiels')
       await Promise.all(

@@ -1,7 +1,7 @@
 import { Suspense, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router'
 import { api } from '../apiClient'
 import type { ThemeDetail, ThemeElement, ThemeLocalDocument, ThemeProblem, ThemeReference } from '../apiClient'
 import { NEW_OBJECT_PATH } from '../cartographie/ObjectsTab'

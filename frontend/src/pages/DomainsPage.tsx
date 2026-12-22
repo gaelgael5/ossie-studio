@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { api } from '../apiClient'
 import type { CartoCitingObject, ContratReferencingColumn, DefinitionSummary, DomainDataset, DomainDetail, DomainField, DomainSummary } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -725,9 +725,13 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
   const [search, setSearch] = useSearchParams()
   const view = search.get('vue') === 'diagramme' ? 'diagram' : 'datasets'
   const show = (next: 'datasets' | 'diagram') => setSearch(next === 'diagram' ? { vue: 'diagramme' } : {}, { replace: true })
+  // Domaine supprimé : sa fiche n'est plus jamais relue, même si l'écran se redessine
+  // avant que la navigation vers la liste (une transition React) n'ait abouti.
+  const [deleted, setDeleted] = useState(false)
   const detail = useQuery({
     queryKey: ['domain', spaceId, branchId, name],
     queryFn: () => api.getDomain(spaceId, branchId, name),
+    enabled: !deleted,
   })
   // Les définitions qui citent les datasets du domaine (ticket 68678a0d).
   const definitionsOf = useDatasetDefinitions(spaceId, branchId, name)
@@ -755,6 +759,7 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
       // être relue (Gael, 07/12/2026 : « l'écran ne se rafraîchit pas ») : relire la
       // fiche, comme le fait `refresh`, rendait 404 et TanStack Query réessayait trois
       // fois (~7 s) avant de laisser partir vers la liste.
+      setDeleted(true)
       navigate('/domaines')
       queryClient.removeQueries({ queryKey: ['domain', spaceId, branchId, name] })
       return Promise.all(
