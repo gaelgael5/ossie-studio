@@ -128,6 +128,14 @@ class RawContracts:
         self.pending = pending
         self.asked: set[RawKey] = set()
 
+    @property
+    def fingerprint(self) -> str:
+        """Ce qui distingue deux raws pour une lecture : l'empreinte du raw de l'espace, les
+        sources en attente de la vue et les contenus chargés (clé d'un cache dérivé)."""
+        pending = ",".join(sorted(self.pending))
+        loaded = ",".join(f"{source}/{rel}" for source, rel in sorted(self._contents))
+        return f"{self._catalog.digest}|{pending}|{loaded}"
+
     def with_contents(self, contents: Mapping[RawKey, str]) -> RawContracts:
         return RawContracts(self._catalog, {**self._contents, **contents}, self.pending)
 
