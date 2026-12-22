@@ -632,7 +632,7 @@ async def get_object(
         # en base), et les diagrammes relisaient chacun la cartographie. Mesuré sur test1 le
         # 19/12/2026 : neuf lectures et quatre relectures faisaient 1,5 s de la fiche.
         around = await target.read(
-            lambda root: _around(root, ref, type_slug, key, found[0] if found else None)
+            lambda root: _around(root, space, ref, type_slug, key, found[0] if found else None)
         )
     except CartographieError as exc:
         # Ticket fdcd642c : le verrou relit le fichier d'extension du type hors du chargeur
@@ -684,8 +684,9 @@ class _Around:
     text: str | None
 
 
-def _around(root: Path, ref: str, type_slug: str, key: str, path: str | None) -> _Around:
-    carto = read_cartographie(root)
+def _around(
+    root: Path, carto: Cartographie, ref: str, type_slug: str, key: str, path: str | None
+) -> _Around:
     return _Around(
         models=models_retaining_described(root, ref),
         processes=processes_detailing_described(root, ref, carto),

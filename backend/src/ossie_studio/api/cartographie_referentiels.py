@@ -230,8 +230,7 @@ def _choice_text(
     return {"label": text, "hint": shown(parts)}
 
 
-def _choices(root: Path, slug: str) -> list[dict[str, Any]]:
-    space = read_cartographie(root)
+def _choices(root: Path, slug: str, space: Cartographie) -> list[dict[str, Any]]:
     _type_or_404(space, slug)
     index = KeyIndex(root)
     out = []
@@ -380,7 +379,9 @@ async def get_link_choices(
     référentiel (la clé, rangée sous les propriétés du type, et un libellé)."""
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
-        links = await target.read(lambda root: _choices(root, slug))
+        # La cartographie gardée par vue : la fiche ne la relit pas à chaque route.
+        space = await target.cartographie()
+        links = await target.read(lambda root: _choices(root, slug, space))
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     return {"slug": slug, "links": links}
@@ -471,10 +472,12 @@ def _single_links(space: Cartographie, slug: str) -> dict[str, str]:
     }
 
 
-def display_payload(root: Path, slug: str) -> dict[str, Any]:
+def display_payload(root: Path, slug: str, space: Cartographie | None = None) -> dict[str, Any]:
     """Les règles d'affichage du type, les icônes du référentiel `icones` (None : il
-    manque) et, pour chaque propriété qui peut en avoir, les valeurs de son référentiel."""
-    space = read_cartographie(root)
+    manque) et, pour chaque propriété qui peut en avoir, les valeurs de son référentiel.
+    `space` : la cartographie déjà lue de la même vue (sinon relue ici)."""
+    if space is None:
+        space = read_cartographie(root)
     _type_or_404(space, slug)
     icons = read_icons(root)
     index = KeyIndex(root)
@@ -561,7 +564,8 @@ async def get_display(
     """L'affichage par valeur du type (fiche d'un objet, Inspecteur du type)."""
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
-        return await target.read(lambda root: display_payload(root, slug))
+        space = await target.cartographie()
+        return await target.read(lambda root: display_payload(root, slug, space))
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
 

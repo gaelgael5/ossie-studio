@@ -8,16 +8,35 @@ le brouillon de la personne ; l'écriture va dans son **brouillon**
 
 from __future__ import annotations
 
+import asyncio
+from collections import OrderedDict
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
+from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.contrats.raw import RawContracts, raw_scope
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
+
+# La cartographie lue, gardée par vue (ticket « lenteur de la fiche d'un objet ») : une
+# fiche ouvre plusieurs routes qui relisaient chacune toute la cartographie depuis les
+# fichiers (de l'ordre d'une seconde sur un gros espace, et à la file derrière le verrou de
+# la vue). La clé est ce que la lecture verrait : la vue (publiée, ou fusionnée avec le
+# brouillon de la personne, sa révision comprise) et le raw de l'espace. Partagée entre
+# personnes sans brouillon, qui voient la même chose. En lecture seule : personne ne
+# modifie une `Cartographie` lue (les écritures relisent la leur dans le brouillon).
+_CACHE_SIZE = 16
+_CACHE: OrderedDict[tuple[object, ...], Cartographie] = OrderedDict()
+# Une seule lecture à la fois par clé : les routes d'une fiche arrivent ensemble.
+_LOADING: dict[tuple[object, ...], asyncio.Lock] = {}
+
+
+def clear_cartographie_cache() -> None:
+    _CACHE.clear()
 
 
 @dataclass(frozen=True)
@@ -76,8 +95,34 @@ class CartographieTarget:
         )
 
     async def cartographie(self) -> Cartographie:
-        result: Cartographie = await self.read(read_cartographie)
-        return result
+        """La cartographie de la vue, relue seulement si la vue ou le raw ont changé
+        depuis la dernière lecture (voir `_CACHE`)."""
+        kind, signature = await self.workdir.view_signature(
+            self.space.id, self.branch_ref, self.space.repo_url, self.username, self.token
+        )
+        raw = self.contracts_raw.fingerprint if self.contracts_raw is not None else "-"
+        # Le catalogue ArchiMate (urban-class) valide la lecture : un autre en change le
+        # résultat.
+        key = (self.space.id, self.branch_ref, kind, signature, raw, id(catalog()))
+        lock = _LOADING.setdefault(key, asyncio.Lock())
+        try:
+            async with lock:
+                cached = _CACHE.get(key)
+                if cached is not None:
+                    _CACHE.move_to_end(key)
+                    return cached
+                asked = len(self.contracts_raw.asked) if self.contracts_raw is not None else 0
+                result: Cartographie = await self.read(read_cartographie)
+                # Une lecture qui a demandé des contenus du raw non chargés est incomplète :
+                # l'appelant la refera avec eux ; elle n'est pas gardée.
+                if self.contracts_raw is None or len(self.contracts_raw.asked) == asked:
+                    _CACHE[key] = result
+                    while len(_CACHE) > _CACHE_SIZE:
+                        _CACHE.popitem(last=False)
+                return result
+        finally:
+            if not lock.locked():
+                _LOADING.pop(key, None)
 
     async def write[T](
         self, intent: str, fn: Callable[[Path], T], *, offload: bool = False

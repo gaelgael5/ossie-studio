@@ -21,8 +21,8 @@ from ossie_studio.authz.kind_rights import UPDATE
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.object_link_uses import file_citing_objects
 from ossie_studio.cartographie.object_link_writes import (
-    file_object_links,
     file_save_object_links,
+    links_payload,
     wanted_from,
 )
 from ossie_studio.cartographie.object_links import MAX_LINKS
@@ -59,7 +59,10 @@ async def get_object_links(
     """Les liens posés (chacun avec `broken`) et les sortes permises par le type."""
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
-        return await target.read(lambda root: file_object_links(root, type_slug, key))
+        # La cartographie gardée par vue (`CartographieTarget.cartographie`) : la fiche
+        # ne la relit pas à chaque route.
+        space = await target.cartographie()
+        return await target.read(lambda root: links_payload(root, space, type_slug, key))
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:
