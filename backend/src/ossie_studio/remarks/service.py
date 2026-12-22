@@ -44,19 +44,22 @@ async def db_create_remark(
     author: User,
     body: str,
     recipient_ids: list[uuid.UUID],
+    object_kinds: list[str] | None = None,
 ) -> uuid.UUID:
-    """Crée la remarque, son premier message (son texte) et ses destinataires, d'un bloc."""
+    """Crée la remarque, son premier message (son texte) et ses destinataires, d'un bloc.
+    `object_kinds` : les types qui montrent l'objet (`SpaceReading.kinds`)."""
     label = person_label(author)
     async with conn.transaction():
         remark_id: uuid.UUID = await conn.fetchval(
             "INSERT INTO remarks (space_id, path, property_path, visibility, author_id, "
-            "author_label) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+            "author_label, object_kinds) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
             space_id,
             path,
             property_path,
             visibility,
             author.id,
             label,
+            object_kinds,
         )
         await conn.execute(
             "INSERT INTO remark_messages (remark_id, author_id, author_label, body) "

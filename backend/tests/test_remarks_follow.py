@@ -14,6 +14,7 @@ from httpx import AsyncClient
 
 from ossie_studio.remarks.follow import (
     MAX_CANDIDATES,
+    _move,
     candidate_paths,
     find_renames,
     follow_published_tree,
@@ -389,3 +390,30 @@ def test_propriete_trouvee() -> None:
     assert property_found(data, "proprietes.collection") is False
     assert property_found(b"cle: X\nproprietes:\n  a.b: 1\n", "proprietes.a.b") is True
     assert property_found(b"# Un document\n\nDu texte.", "nom") is None
+
+
+async def test_deplacement_vers_un_autre_type_emmene_le_type_enregistre(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Le type enregistré avec la remarque (qui décide quand elle est orpheline) suit un
+    objet qui change de type en se déplaçant ; celui d'une relation (ses extrémités)
+    reste tel quel."""
+    whole = await _remark(app, space)
+    other = await _remark(app, space)
+    moved = "cartographie/objets/revue/liv-1.yaml"
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE remarks SET object_kinds = $2 WHERE id = $1",
+            uuid.UUID(whole),
+            ["cartographie-objet:livre"],
+        )
+        await conn.execute(
+            "UPDATE remarks SET object_kinds = $2 WHERE id = $1",
+            uuid.UUID(other),
+            ["cartographie-objet:auteur", "cartographie-objet:editeur"],
+        )
+        assert await _move(conn, uuid.UUID(space.space_id), {OBJ: moved}) == 2
+    assert (await _row(app, whole))["object_kinds"] == ["cartographie-objet:revue"]
+    row = await _row(app, other)
+    assert row["path"] == moved
+    assert row["object_kinds"] == ["cartographie-objet:auteur", "cartographie-objet:editeur"]

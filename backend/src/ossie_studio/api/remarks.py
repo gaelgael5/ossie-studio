@@ -272,6 +272,7 @@ async def create_remark(
         author=user,
         body=text,
         recipient_ids=wanted,
+        object_kinds=await SpaceReading(conn, space_id).kinds(target),
     )
     log.info(
         "remark_created",

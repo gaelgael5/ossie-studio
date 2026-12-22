@@ -16,8 +16,11 @@ Aucune règle n'est refaite ici, chacune est celle de l'écran :
 Les objets sont lus dans l'index des documents (cache de Git) de la vue publiée de la
 branche de base de l'espace : une remarque vaut pour l'espace (décision 1). Rien n'est lu
 quand la décision ne dépend que des capacités (aucun type réglé, référentiel lisible).
-Un objet que l'index ne connaît pas est refusé à qui a un type réglé, comme une extrémité
-pendante à l'écran : refus par défaut plutôt que passe-droit.
+Un objet que l'index ne connaît plus (remarque orpheline) est décidé par les types
+enregistrés avec la remarque à sa création (`remarks.object_kinds`, décision de Gael du
+22/12/2026) : elle reste visible à qui pouvait voir l'objet. Sans type enregistré, elle est
+refusée à qui a un type réglé, comme une extrémité pendante à l'écran : refus par défaut
+plutôt que passe-droit.
 """
 
 from __future__ import annotations
@@ -28,14 +31,11 @@ from collections.abc import Iterable
 import asyncpg
 
 from ossie_studio.api.referentiels import INTERNAL_READ
-from ossie_studio.authz.kind_rights import CARTO_OBJECT, KindRights
+from ossie_studio.authz.kind_rights import CARTO_OBJECT, VIEW, KindRights, carto_kind
 from ossie_studio.authz.paths import referentiel_name
-from ossie_studio.cartographie.gabarits import fiche_of_path
 from ossie_studio.cartographie.indexed import IndexedCartographie
 from ossie_studio.cartographie.indexed import load as load_indexed_cartographie
-from ossie_studio.cartographie.model import OBJECT_SUFFIX, OBJECTS_DIR, object_path
-from ossie_studio.cartographie.object_links import links_location
-from ossie_studio.cartographie.visibility import CartoVisibility, space_lookup
+from ossie_studio.cartographie.visibility import CartoVisibility, Lookup, space_lookup
 from ossie_studio.doc_index import search
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.models import User
@@ -43,18 +43,12 @@ from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.referentiels.indexed import IndexedReferentiels
 from ossie_studio.referentiels.repo import REFERENTIELS_DIR
 from ossie_studio.remarks.policy import may_take_part
+from ossie_studio.remarks.target import object_file_of
 from ossie_studio.spaces.branch_service import db_get_base
 
-
-def object_file_of(path: str) -> str | None:
-    """Le fichier de l'objet de la cartographie dont `path` fait partie : le sien, son
-    annexe de liens ou une de ses fiches générées ; None hors de la cartographie."""
-    folder, _, name = path.rpartition("/")
-    parent, _, _type = folder.rpartition("/")
-    if parent == OBJECTS_DIR and name.endswith(OBJECT_SUFFIX):
-        return path
-    found = links_location(path) or fiche_of_path(path)
-    return object_path(found[0], found[1]) if found else None
+# Une relation peut avoir une relation pour extrémité : la remontée est bornée comme à
+# l'écran (`cartographie/visibility`).
+_MAX_DEPTH = 8
 
 
 class SpaceReading:
@@ -70,6 +64,7 @@ class SpaceReading:
         self._by_path: dict[str, str] = {}
         self._internal: dict[str, bool] = {}
         self._rights: dict[uuid.UUID, KindRights] = {}
+        self._stored: dict[str, list[str] | None] = {}
 
     async def _published(self) -> ViewKey | None:
         if not self._view_read:
@@ -125,7 +120,56 @@ class SpaceReading:
         if not rights.restricts(CARTO_OBJECT):
             return True
         carto = await self._cartographie()
-        return CartoVisibility(rights, space_lookup(carto)).ref(self._by_path.get(object_file))
+        ref = self._by_path.get(object_file)
+        if ref is not None:
+            return CartoVisibility(rights, space_lookup(carto)).ref(ref)
+        # L'objet n'est plus dans le contenu publié (remarque orpheline) : les types
+        # enregistrés avec la remarque décident (décision de Gael, 22/12/2026). Aucun
+        # type enregistré : refus par défaut.
+        kinds = await self._stored_kinds(path)
+        return kinds is not None and any(rights.allows(kind, VIEW) for kind in kinds)
+
+    async def kinds(self, path: str) -> list[str] | None:
+        """Les types d'objet dont le droit « voir » montre l'objet de `path`, lus dans le
+        contenu publié : le sien pour un objet, ceux des objets au bout d'une relation
+        (elle se voit dès qu'une extrémité est visible). None hors de la cartographie
+        ou si l'objet n'est pas trouvé. Enregistrés avec la remarque à sa création."""
+        object_file = object_file_of(path)
+        if object_file is None:
+            return None
+        carto = await self._cartographie()
+        ref = self._by_path.get(object_file)
+        if ref is None:
+            return None
+        found: set[str] = set()
+        _leaf_kinds(space_lookup(carto), ref, 0, frozenset(), found)
+        return sorted(found)
+
+    async def _stored_kinds(self, path: str) -> list[str] | None:
+        """Les types enregistrés avec la remarque la plus récente de `path` qui en porte."""
+        if path not in self._stored:
+            self._stored[path] = await self._conn.fetchval(
+                "SELECT object_kinds FROM remarks WHERE space_id = $1 AND path = $2 "
+                "AND object_kinds IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+                self.space_id,
+                path,
+            )
+        return self._stored[path]
+
+
+def _leaf_kinds(
+    lookup: Lookup, value: str | None, depth: int, seen: frozenset[str], found: set[str]
+) -> None:
+    """Les types des objets (pas des relations) que `value` désigne ou au bout duquel il
+    mène, comme `CartoVisibility` les remonte."""
+    item = lookup(value)
+    if item is None or value is None or value in seen or depth > _MAX_DEPTH:
+        return
+    if not item.is_relation:
+        found.add(carto_kind(item.type, False))
+        return
+    for end in (item.source, item.target):
+        _leaf_kinds(lookup, end, depth + 1, seen | {value}, found)
 
 
 async def db_users(conn: asyncpg.Connection, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, User]:

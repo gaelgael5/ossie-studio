@@ -21,6 +21,7 @@ from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_kind_rights_cartographie import _profile, _team_member
 from tests.test_mcp_remarks import _agent, _body, _ok, _slug
 from tests.test_remarks import REMARKS, _as, _create, _ids, _person, _root
+from tests.test_remarks_follow import _compare_base
 
 SRV = "cartographie/objets/serveur/srv-1.yaml"
 APP = "cartographie/objets/application/app-a.yaml"
@@ -144,3 +145,45 @@ async def test_referentiel_interne_reserve(app: FastAPI, space: ApiSpace) -> Non
     async with _as(app, "cyd@example.org") as cyd:
         hidden = await cyd.get(f"{_root(space)}/{created['id']}")
         assert (hidden.status_code, hidden.json()["error"]) == (404, "remark_not_found")
+
+
+async def test_orpheline_suit_le_type_enregistre(app: FastAPI, space: ApiSpace) -> None:
+    """L'objet disparaît du contenu publié (push direct) : sa remarque, orpheline, reste
+    visible à qui pouvait voir son type, enregistré avec elle (décision de Gael,
+    22/12/2026). Une relation garde les types de ses extrémités."""
+    (bob_id,) = await _ids(app, "bob@example.org")
+    async with _as(app, "ana@example.org") as ana:
+        status, on_server = await _create(ana, space, path=SRV, recipients=[bob_id])
+        assert status == 201, on_server
+        status, on_link = await _create(ana, space, path=LINK, recipients=[bob_id])
+        assert status == 201, on_link
+    async with app.state.pool.acquire() as conn:
+        kinds = dict(await conn.fetch("SELECT id::text, object_kinds FROM remarks"))
+    assert kinds[on_server["id"]] == [SERVER_KIND]
+    assert kinds[on_link["id"]] == ["cartographie-objet:application", SERVER_KIND]
+
+    forge_edit(space, {SRV: None, LINK: None})
+    await _compare_base(app, space)
+    async with app.state.pool.acquire() as conn:
+        orphans = await conn.fetchval("SELECT count(*) FROM remarks WHERE orphaned_at IS NOT NULL")
+    assert orphans == 2
+
+    await _mask_server(app)
+    async with _as(app, "bob@example.org") as bob:
+        hidden = await bob.get(f"{_root(space)}/{on_server['id']}")
+        assert (hidden.status_code, hidden.json()["error"]) == (404, "remark_not_found")
+        # L'application reste visible à Bob : la relation aussi.
+        link = await bob.get(f"{_root(space)}/{on_link['id']}")
+        assert link.status_code == 200, link.text
+        assert link.json()["state"] == "orphan"
+        mine = (await bob.get("/api/me/remarks")).json()["remarks"]
+        assert [r["id"] for r in mine] == [on_link["id"]]
+    async with _as(app, "ana@example.org") as ana:
+        # Sans réglage par type, rien ne change : Ana lit ses deux remarques.
+        assert (await ana.get(f"{_root(space)}/{on_server['id']}")).status_code == 200
+
+    # Aucun type enregistré : refus par défaut pour qui a un type réglé.
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE remarks SET object_kinds = NULL")
+    async with _as(app, "bob@example.org") as bob:
+        assert (await bob.get(f"{_root(space)}/{on_link['id']}")).status_code == 404

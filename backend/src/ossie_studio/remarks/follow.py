@@ -41,9 +41,11 @@ from typing import Any
 import asyncpg
 import structlog
 
+from ossie_studio.authz.kind_rights import carto_kind
 from ossie_studio.drafts.store import DraftObject
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.remarks.policy import OBJECT_DELETED, PROPERTY_DELETED
+from ossie_studio.remarks.target import object_type_of
 
 log = structlog.get_logger(__name__)
 
@@ -209,13 +211,25 @@ async def _move(conn: asyncpg.Connection, space_id: uuid.UUID, renames: Mapping[
     seule instruction, pour qu'une chaîne a → b, b → c se lise sur l'état d'avant."""
     if not renames:
         return 0
+    # Un objet qui change de type en se déplaçant emmène le type enregistré avec ses
+    # remarques ; une relation garde ceux de ses extrémités.
+    old_kinds, new_kinds = [], []
+    for old, new in renames.items():
+        old_type, new_type = object_type_of(old), object_type_of(new)
+        old_kinds.append(carto_kind(old_type, False) if old_type else "")
+        new_kinds.append(carto_kind(new_type, False) if new_type else "")
     result: str = await conn.execute(
-        "UPDATE remarks r SET path = m.new_path, orphaned_at = NULL "
-        "FROM unnest($2::text[], $3::text[]) AS m(old_path, new_path) "
+        "UPDATE remarks r SET path = m.new_path, orphaned_at = NULL, "
+        "object_kinds = CASE WHEN r.object_kinds = ARRAY[m.old_kind] AND m.new_kind <> '' "
+        "THEN ARRAY[m.new_kind] ELSE r.object_kinds END "
+        "FROM unnest($2::text[], $3::text[], $4::text[], $5::text[]) "
+        "AS m(old_path, new_path, old_kind, new_kind) "
         "WHERE r.space_id = $1 AND r.path = m.old_path",
         space_id,
         list(renames),
         list(renames.values()),
+        old_kinds,
+        new_kinds,
     )
     return int(result.split()[-1])
 
