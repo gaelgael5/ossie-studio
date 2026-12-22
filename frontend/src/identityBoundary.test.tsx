@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from './i18n'
 import { App } from './App'
@@ -77,6 +77,8 @@ describe('changement de personne dans un onglet (App)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Continuer' }))
     await userEvent.type(await screen.findByLabelText('Mot de passe'), 'motdepasse-de-bob')
     await userEvent.click(screen.getByRole('button', { name: 'Se connecter' }))
+    // La navigation après la connexion est une transition : le menu s'ouvre une fois arrivé.
+    await waitFor(() => expect(screen.queryByLabelText('Mot de passe')).toBeNull())
     await userEvent.click(await screen.findByRole('button', { name: /bob@example\.org/ }))
     await userEvent.click(screen.getByRole('menuitem', { name: 'Mes secrets' }))
     await waitFor(() => expect(calls).toContain('bob: GET /api/me/secrets'))

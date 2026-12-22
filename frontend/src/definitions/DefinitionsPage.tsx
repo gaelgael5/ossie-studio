@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router'
 import { api } from '../apiClient'
 import type { CartoObjectColumn, DefinitionProblem, DefinitionSummary } from '../apiClient'
 import { errorMessages, translateError } from '../errors'

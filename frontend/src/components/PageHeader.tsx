@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 
 /**
  * Page affichée DANS une autre (un réglage ouvert sous sa tuile, sur la page « Réglages »,

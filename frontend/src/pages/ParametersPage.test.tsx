@@ -1,8 +1,9 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import i18n from '../i18n'
 import { ParametersPage } from './ParametersPage'
 
 vi.mock('../hooks', () => ({
@@ -145,6 +146,41 @@ describe('ParametersPage — intervalle de la file de validation (ticket 6b171b7
     const put = calls.find((c) => c.init?.method === 'PUT')
     expect(put?.path).toBe('/api/settings/validation_interval_minutes')
     expect(JSON.parse(String(put?.init?.body))).toEqual({ value: 5 })
+  })
+})
+
+describe('ParametersPage — chaque réglage dit son unité dans « Par défaut »', () => {
+  const RETENTION = { ...DEFAULT, key: 'remarks_resolved_days', value: 30, default: 30, minimum: 1, maximum: 3650, unit: 'days' }
+  const JOURNAL = { ...RETENTION, key: 'companion_journal_days', value: 90, default: 90 }
+  const INTERVAL = { ...DEFAULT, key: 'validation_interval_minutes', value: 10, default: 10, minimum: 1, maximum: 1440, unit: 'minutes' }
+  const SWITCH = { ...DEFAULT, key: 'logs_to_database', value: 0, default: 0, minimum: 0, maximum: 1, unit: 'switch' }
+  const ALL = [DEFAULT, RETENTION, JOURNAL, INTERVAL, SWITCH]
+
+  afterEach(async () => {
+    await i18n.changeLanguage('fr')
+  })
+
+  it('en français : Ko, jours, minutes, état de l’interrupteur', async () => {
+    setup([{ settings: ALL }])
+    await screen.findByLabelText('Conservation des remarques résolues')
+    expect(screen.getByText(/Par défaut : 200 Ko/)).toBeInTheDocument()
+    expect(screen.getByText(/Par défaut : 30 jours/)).toBeInTheDocument()
+    expect(screen.getByText(/Par défaut : 90 jours/)).toBeInTheDocument()
+    expect(screen.getByText(/Par défaut : 10 minutes/)).toBeInTheDocument()
+    expect(screen.getByText(/Par défaut : coupé/)).toBeInTheDocument()
+    expect(screen.queryByText(/Par défaut : (30|90|10) Ko/)).not.toBeInTheDocument()
+  })
+
+  it('en anglais : KB, days, minutes, on / off', async () => {
+    await i18n.changeLanguage('en')
+    setup([{ settings: ALL }])
+    await screen.findByLabelText('Retention of resolved remarks')
+    expect(screen.getByText(/Default: 200 KB/)).toBeInTheDocument()
+    expect(screen.getByText(/Default: 30 days/)).toBeInTheDocument()
+    expect(screen.getByText(/Default: 90 days/)).toBeInTheDocument()
+    expect(screen.getByText(/Default: 10 minutes/)).toBeInTheDocument()
+    expect(screen.getByText(/Default: off/)).toBeInTheDocument()
+    expect(screen.queryByText(/Default: (30|90|10) KB/)).not.toBeInTheDocument()
   })
 })
 

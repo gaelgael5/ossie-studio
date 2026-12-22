@@ -1106,6 +1106,16 @@ ERROR_CODES: tuple[str, ...] = (
     "snapshot_document_changed",
     "snapshot_image_invalid",
     "snapshot_image_too_large",
+    # Remarques (epic « Remarques », ticket 1) : remarque inconnue ou invisible pour la
+    # personne ; chemin d'objet ou de propriété refusé ; texte vide ; objet absent du
+    # contenu publié de la branche ; destinataire qui n'a pas le droit (`id`).
+    "remark_not_found",
+    "remark_path_invalid",
+    "remark_text_empty",
+    "remark_object_unpublished",
+    "remark_recipient_invalid",
+    # Ticket 3 : résoudre ou rouvrir, réservé à l'auteur et aux personnes taguées.
+    "remark_resolve_forbidden",
 )
 
 # Le code ci-dessus, nommé pour ceux qui le rendent hors des routes (garde MCP).

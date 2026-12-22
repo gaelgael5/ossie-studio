@@ -142,6 +142,15 @@ function SettingRow({
     onError: (err) => onError(errorMessages(t, err)),
   })
   const label = t(`parameter_${setting.key}`, { defaultValue: setting.key })
+  // Chaque réglage dit sa propre unité, dans le texte « Par défaut » comme à côté de la
+  // saisie : Ko, minutes, jours, ou l'état d'un interrupteur.
+  const unitLabel = unit === 'bytes' ? t('parametersUnitKb') : unit === 'days' ? t('parametersUnitDays') : t('parametersUnitMinutes')
+  const defaultShown =
+    unit === 'switch'
+      ? setting.default
+        ? t('parametersSwitchOn')
+        : t('parametersSwitchOff')
+      : `${Math.round(setting.default / scale)} ${unitLabel}`
 
   return (
     <tr>
@@ -149,7 +158,7 @@ function SettingRow({
         <strong>{label}</strong>
         <div className="muted small">{t(`parameterDoc_${setting.key}`, { defaultValue: '' })}</div>
         <div className="muted small">
-          {t('parametersDefault', { value: Math.round(setting.default / scale) })} ·{' '}
+          {t('parametersDefault', { value: defaultShown })} ·{' '}
           {setting.source === 'page'
             ? t('parametersFromPage', { who: setting.updated_by ?? '' })
             : t('parametersFromConfig')}
@@ -179,7 +188,7 @@ function SettingRow({
               readOnly={!canWrite}
               onChange={(e) => setValue(e.target.value)}
             />
-            <span className="muted">{unit === 'bytes' ? t('parametersUnitKb') : unit === 'days' ? t('parametersUnitDays') : t('parametersUnitMinutes')}</span>
+            <span className="muted">{unitLabel}</span>
           </div>
         )}
         {!valid ? (
@@ -187,7 +196,7 @@ function SettingRow({
             {t('parametersRange', {
               minimum: Math.round(setting.minimum / scale),
               maximum: Math.round(setting.maximum / scale),
-              unit: unit === 'bytes' ? t('parametersUnitKb') : unit === 'days' ? t('parametersUnitDays') : t('parametersUnitMinutes'),
+              unit: unitLabel,
             })}
           </div>
         ) : null}

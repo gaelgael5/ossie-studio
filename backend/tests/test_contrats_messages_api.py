@@ -271,6 +271,23 @@ async def test_lecture_seule_sans_contrats_write(app: FastAPI, space: ApiSpace) 
         await reader.aclose()
 
 
+async def test_ni_pdf_ni_lien_public(space: ApiSpace) -> None:
+    """Ticket bd6228f5 : un contrat de messages n'a pas de PDF, voulu ainsi (`WITHOUT_PDF`,
+    reporté par le ticket 49e90b62) ; la fiche ne propose pas la diffusion, et une demande
+    directe est refusée en le nommant."""
+    forge_edit(
+        space,
+        {
+            "contrats/boutique.ctr-publie.contrat.yaml": _MANIFEST,
+            "contrats/boutique.ctr-publie.v1.messages.yaml": _CONTENT,
+        },
+    )
+    base = f"{space.base}/contrats/CTR-PUBLIE"
+    assert _ok(await space.client.get(base))["shareable"] is False
+    _refused(await space.client.get(f"{base}/versions/v1/pdf"), 422, "contract_pdf_unsupported")
+    _refused(await space.client.post(f"{base}/diffusion"), 422, "contract_share_unsupported")
+
+
 # --- Primitives MCP ---------------------------------------------------------------------------
 
 AGENT = "agent-messages"

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { ADMIN_ONLY, api } from '../apiClient'
 import { globalCapabilities } from '../spaceCapabilities'
 import type { MailServer } from '../apiClient'

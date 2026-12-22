@@ -471,7 +471,8 @@ async def test_un_point_d_entree_ne_s_ecrit_pas_et_primitives_retirees(
     # create_messages_contract_version, write_messages_contract,
     # remove_messages_contract_channels (contrats de messages, ticket 49e90b62) : 46 avant.
     # associate_contracts (associer des contrats, ticket 551113b9).
-    assert len(CATALOG) == 50
+    # list_remarks, read_remark, reply_remark (epic Remarques, ticket 6).
+    assert len(CATALOG) == 53
     kinds = (await call_tool(app, KEY, "list_document_types", {})).structured_content[
         "document_types"
     ]

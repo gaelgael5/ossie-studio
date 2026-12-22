@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, sessionCapabilities } from '../apiClient'
 import { useSession } from '../hooks'
@@ -12,6 +12,10 @@ import { Brand, useAppTitle } from './Brand'
 import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
+import { REMARKS_CAPABILITY, RemarksProvider } from '../remarks/RemarksProvider'
+import { RemarksToggle } from '../remarks/RemarksToggle'
+import { RemarksEnvelope } from '../remarks/RemarksEnvelope'
+import { MY_REMARKS_PATH, useUnreadRemarks } from '../remarks/inbox'
 import { COMPANION_PERSONALIZATION_PATH } from '../companion/personalization/paths'
 import { ABOUT_NAV, SETTINGS_NAV, SETTINGS_PATH, type NavItem } from './settingsNav'
 import { MAIN_NAV, isGroup } from './mainNav'
@@ -44,19 +48,22 @@ export function Layout({ children }: { children: ReactNode }) {
 
   return (
     <CompanionProvider email={user.email}>
-      {/* La recherche globale (Ctrl+K, ⌘K sur Mac), ouverte de n'importe quelle page. */}
-      <GlobalSearchProvider can={can}>
-        <AppShell>
-          <AppNav userEmail={user.email} can={can} />
-          <CompanionDock>
-            <div className="page">
-              <BranchDraftBar />
-              <SettingsBackLink />
-              {children}
-            </div>
-          </CompanionDock>
-        </AppShell>
-      </GlobalSearchProvider>
+      {/* Les remarques de l'objet regardé : un onglet du volet droit (epic « Remarques »). */}
+      <RemarksProvider>
+        {/* La recherche globale (Ctrl+K, ⌘K sur Mac), ouverte de n'importe quelle page. */}
+        <GlobalSearchProvider can={can}>
+          <AppShell>
+            <AppNav userEmail={user.email} can={can} />
+            <CompanionDock>
+              <div className="page">
+                <BranchDraftBar />
+                <SettingsBackLink />
+                {children}
+              </div>
+            </CompanionDock>
+          </AppShell>
+        </GlobalSearchProvider>
+      </RemarksProvider>
     </CompanionProvider>
   )
 }
@@ -183,6 +190,10 @@ function AppNav({
   const branchDraft = useBranchDraft()
   const companion = useCompanion()
   const userRef = useRef<HTMLDivElement>(null)
+  // Remarques où l'on est tagué (epic « Remarques », ticket 4) : sans le droit sur aucun
+  // espace, ni enveloppe ni menu.
+  const canRemarks = can(REMARKS_CAPABILITY)
+  const unreadRemarks = useUnreadRemarks(canRemarks)
 
   // Fermer le menu de l'utilisateur au changement de route.
   useEffect(() => {
@@ -254,6 +265,7 @@ function AppNav({
         <WorkspaceChips />
         {/* Sources et espaces à mettre à jour (ticket ccb505f1), caché à zéro. */}
         <OutdatedWatchesIndicator />
+        <RemarksToggle />
         <CompanionToggle />
         {branchDraft.shown ? (
           <DraftViewSelect spaceId={branchDraft.spaceId as string} branchId={branchDraft.branchId as string} />
@@ -267,6 +279,7 @@ function AppNav({
             onClick={() => setUserOpen((v) => !v)}
           >
             {userEmail}
+            <RemarksEnvelope count={unreadRemarks} />
             {branchDraft.count > 0 ? (
               <span className="topnav-badge" aria-label={t('draftToPublish', { count: branchDraft.count })}>
                 {branchDraft.count}
@@ -287,6 +300,21 @@ function AppNav({
                   </Link>
                   <hr className="menu-sep" />
                 </>
+              ) : null}
+              {canRemarks ? (
+                <Link
+                  to={MY_REMARKS_PATH}
+                  role="menuitem"
+                  className={unreadRemarks > 0 ? 'menuitem-strong' : undefined}
+                  onClick={() => setUserOpen(false)}
+                >
+                  {t('navMyRemarks')}
+                  {unreadRemarks > 0 ? (
+                    <span className="topnav-badge" aria-label={t('remarksUnreadBadge', { count: unreadRemarks })}>
+                      {unreadRemarks}
+                    </span>
+                  ) : null}
+                </Link>
               ) : null}
               <Link to="/agent-connections" role="menuitem" onClick={() => setUserOpen(false)}>
                 {t('navAgentConnections')}

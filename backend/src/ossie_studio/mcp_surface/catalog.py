@@ -445,6 +445,45 @@ CATALOG: tuple[Primitive, ...] = (
         destructive=True,
         kind=(ASSET, REVIEW),
     ),
+    # --- Remarques (epic « Remarques », ticket 6) : lire et répondre, jamais créer,
+    # résoudre, rouvrir, taguer ni supprimer (décision de Gael).
+    Primitive(
+        id="list_remarks",
+        domain="remarks",
+        access="read",
+        capability="remarks:use",
+        description=(
+            "List the remarks (comments people pin on published objects, as in a slide "
+            "review) that the user can see, most recently active first: by space, by object "
+            "path, by state ('open' by default, 'resolved', 'orphan', 'all'), or only those "
+            "where the user is tagged. Not the Curation review: that is get_review. Read one "
+            "with read_remark; the rules: describe_standard 'remarks'."
+        ),
+        idempotent=True,
+    ),
+    Primitive(
+        id="read_remark",
+        domain="remarks",
+        access="read",
+        capability="remarks:use",
+        description=(
+            "Read one remark and its whole conversation (each message with its author, date, "
+            "and the agent that wrote it for its author, if any)."
+        ),
+        idempotent=True,
+    ),
+    Primitive(
+        id="reply_remark",
+        domain="remarks",
+        access="write",
+        capability="remarks:use",
+        description=(
+            "Add a reply to the conversation of a remark, on behalf of the user: it is shown "
+            "as written by you for the user. Agents cannot create, resolve, reopen, tag or "
+            "delete remarks. Only when acting for a user."
+        ),
+        person_only=True,
+    ),
     # --- Sources (lectures, puis écritures dans le brouillon de la personne)
     Primitive(
         id="get_collect_status",

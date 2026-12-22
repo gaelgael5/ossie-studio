@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { objectProblemLine } from './problemLine'
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { BackLink, OriginLink, useOrigin, withOrigin } from '../navigation/origin'
 import { api } from '../apiClient'
 import type { ConditionState } from '../apiClient'
@@ -67,6 +67,9 @@ import { WikiHelp } from '../components/WikiHelp'
 import { AddToThemesEntry, useCanEditThemes } from '../themes/AddToThemesDialog'
 import { useThemesRefresh } from '../themes/dialogs'
 import { useCompanionSelection } from '../companion/CompanionProvider'
+import { type RemarkProperty, useRemarkTarget } from '../remarks/RemarksProvider'
+import { RemarksBadge } from '../remarks/RemarksBadge'
+import { RemarkDot } from '../remarks/RemarkDot'
 import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
 import { THEMES_QUERY, THEME_PARAM, themePath } from '../themes/paths'
 import { ImportedLine } from './ImportedBadge'
@@ -173,6 +176,19 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
   })
   const forbidden = isFicheForbidden(detail.error)
   useRefusedFicheExit(forbidden, objectRef)
+  // L'objet est la cible de l'onglet « Remarques » (epic « Remarques », ticket 1) : son
+  // fichier, et les propriétés qu'une remarque peut viser par leur chemin dans ce fichier.
+  useRemarkTarget(
+    detail.data
+      ? {
+          spaceId,
+          branchId,
+          path: detail.data.path,
+          title: detail.data.name || detail.data.key,
+          properties: remarkProperties(detail.data.schema, t('cartoName'), t('cartoDocumentation')),
+        }
+      : null,
+  )
   const errors = [catalog.error, types.error, objects.error, forbidden ? null : detail.error, copySource.error].flatMap((e) =>
     e ? errorMessages(t, e) : [],
   )
@@ -592,6 +608,8 @@ function ObjectEditor({
                 {detail?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
                 {detail?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
                 <ImportedLine imports={detail?.imported_by} />
+                {/* Les remarques ouvertes de l'objet (epic « Remarques », ticket 2). */}
+                {!isNew ? <RemarksBadge path={detail?.path} /> : null}
                 {detail?.locked ? (
                   <span className="badge badge-muted" title={lockHint(t, detail) ?? undefined}>
                     🔒 {t('cartoObjectLockedBadge')}
@@ -710,9 +728,12 @@ function ObjectEditor({
             <h2 className="carto-detail-title">{t('cartoIdentity')}</h2>
             {/* Le nom d'abord : la clé s'en déduit (ticket 62a8c315). */}
             <div className="field">
-              <label className="field-label" htmlFor="carto-object-name">
-                {t('cartoName')} <span className="text-danger">*</span>
-              </label>
+              <div className="remark-label-row">
+                <label className="field-label" htmlFor="carto-object-name">
+                  {t('cartoName')} <span className="text-danger">*</span>
+                </label>
+                {!isNew ? <RemarkDot path="nom" label={t('cartoName')} /> : null}
+              </div>
               <input
                 id="carto-object-name"
                 className="input"
@@ -798,7 +819,10 @@ function ObjectEditor({
             ) : null}
             <div className="field">
               <div className="row carto-doc-head">
-                <span className="field-label">{t('cartoDocumentation')}</span>
+                <span className="remark-label-row">
+                  <span className="field-label">{t('cartoDocumentation')}</span>
+                  {!isNew ? <RemarkDot path="documentation" label={t('cartoDocumentation')} /> : null}
+                </span>
                 {!isNew && documentation !== detail.documentation ? (
                   <span className="carto-changed">{t('cartoDocChanged')}</span>
                 ) : null}
@@ -1299,6 +1323,7 @@ function PropertiesSection({
           base={base}
           conditions={conditions}
           history={history}
+          remarkPath="proprietes"
           locked={computed ? [...computed] : undefined}
           marks={computed ? new Map([...computed].map((p) => [p, t('pgComputedBadge')])) : undefined}
           label={t('cartoPropertiesOf', { type: typeTitle || '—' })}
@@ -2053,4 +2078,22 @@ function DeleteObject({
       {t('cartoDeleteObject')}
     </button>
   )
+}
+
+/** Les propriétés d'un objet qu'une remarque peut viser, par leur chemin dans son fichier
+ * (`nom`, `documentation`, `proprietes.<clé>`) et leur titre dans le schéma du type. */
+export function remarkProperties(
+  schema: Record<string, unknown> | null,
+  nameLabel: string,
+  documentationLabel: string,
+): RemarkProperty[] {
+  const props = (schema?.properties ?? {}) as Record<string, { title?: unknown }>
+  return [
+    { path: 'nom', label: nameLabel },
+    { path: 'documentation', label: documentationLabel },
+    ...Object.entries(props).map(([key, def]) => ({
+      path: `proprietes.${key}`,
+      label: typeof def?.title === 'string' && def.title ? def.title : key,
+    })),
+  ]
 }

@@ -33,7 +33,9 @@ export function CompanionToggle() {
   const { t } = useTranslation()
   const companion = useCompanion()
   if (!companion?.companion) return null
-  const { open, setOpen } = companion
+  const { setOpen } = companion
+  // Le volet ouvert sur un autre onglet (les remarques) : un clic montre le compagnon.
+  const open = companion.open && companion.tab === 'companion'
   return (
     <button
       type="button"
@@ -41,7 +43,7 @@ export function CompanionToggle() {
       aria-pressed={open}
       aria-label={t('companionButton')}
       title={t(open ? 'companionHide' : 'companionShow', { label: companion.companion.label })}
-      onClick={() => setOpen(!open)}
+      onClick={() => (open ? setOpen(false) : companion.showTab('companion'))}
     >
       <RobotBubble />
       {companion.awaiting ? (

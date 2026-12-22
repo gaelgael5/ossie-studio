@@ -290,7 +290,8 @@ async def test_contrat_retire_puis_domaine_change(space: ApiSpace, anonymous: As
 
 # --- Critère 10 : un format sans rendu ne se diffuse pas ; un contrat non publié non plus ----
 # (OpenAPI, GraphQL, WSDL et Avro se diffusent depuis les tickets 4fe25600, 9a218c2b, 48c488ed
-# et c25b606e : plus aucun format n'est sans rendu, le test en retire un.)
+# et c25b606e. Le test retire le rendu d'Avro, pour rester juste quel que soit `WITHOUT_PDF` ;
+# le format `messages`, déclaré sans PDF, a son propre test dans test_contrats_messages_api.)
 
 
 async def test_contrat_d_api_et_contrat_non_publie(

@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { OriginLink } from '../navigation/origin'
 import type { DefinitionPropertyLink } from '../apiClient'
 import { Combobox } from '../components/Combobox'

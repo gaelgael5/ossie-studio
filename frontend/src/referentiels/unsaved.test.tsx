@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { Link, RouterProvider, createMemoryRouter, useLocation, useNavigate } from 'react-router-dom'
+import { Link, RouterProvider, createMemoryRouter, useLocation, useNavigate } from 'react-router'
 import { UnsavedProvider, useDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from './unsaved'
 
 // Bug 5a6b0213 : demander s'il faut enregistrer avant de quitter l'écran.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router'
 import { sessionCapabilities } from '../apiClient'
 import { EmbeddedPageContext, PageHeader } from '../components/PageHeader'
 import {
@@ -23,6 +23,7 @@ import { DefinitionModelSection } from '../definitions/DefinitionModelSection'
 import { DefinitionCulturesSection } from '../definitions/DefinitionCulturesSection'
 import { ContractViewsSection } from '../contrats/ContractViewsSection'
 import { BackupSection } from './BackupSection'
+import { SpaceRemarksSection } from '../remarks/SpaceRemarksSection'
 
 // Page « Réglages » : tous les éléments de paramétrage, rangés par rubrique (Gael,
 // 04/12/2026 : « Enlève le menu Réglages. Le lien est désormais présent dans le menu de
@@ -50,6 +51,7 @@ const SECTIONS: Record<string, () => ReactElement> = {
   cultures: () => <DefinitionCulturesSection />,
   'vues-contrats': () => <ContractViewsSection />,
   sauvegarde: () => <BackupSection />,
+  remarques: () => <SpaceRemarksSection />,
 }
 
 export function SettingsPage() {

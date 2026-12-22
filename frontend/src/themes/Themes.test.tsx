@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BackLink } from '../navigation/origin'
 import { ThemePage } from './ThemePage'
@@ -530,7 +530,7 @@ describe('Menu Thèmes — l’écran d’un thème (ticket eae7f3df)', () => {
     expect(written(calls).map((call) => `${call.method} ${call.path}`)).toEqual([
       `DELETE ${BASE}/parcours-client/documents/notes`,
     ])
-    expect(address()).toBe('/themes/parcours-client')
+    await waitFor(() => expect(address()).toBe('/themes/parcours-client'))
   })
 
   it('la vue est portée par l’adresse : filtre, répertoires repliés, sans toucher aux paramètres des autres', async () => {

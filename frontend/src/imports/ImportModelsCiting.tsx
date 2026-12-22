@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import type { ImportModelCiting } from '../apiClient'
 
 // Les modèles de la cartographie qui citent un objet que l'import va supprimer

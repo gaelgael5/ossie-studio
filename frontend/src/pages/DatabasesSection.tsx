@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router'
 import { OwnerBadge } from '../components/ConnectionOwnership'
 import { useGlobalCan } from '../hooks'
 import { api } from '../apiClient'

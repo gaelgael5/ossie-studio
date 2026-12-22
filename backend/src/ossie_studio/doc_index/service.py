@@ -42,6 +42,7 @@ from ossie_studio.doc_index import store
 from ossie_studio.doc_index.extract import INDEXER_VERSION, IndexedFile, index_file, path_key
 from ossie_studio.doc_index.store import View, ViewKey
 from ossie_studio.drafts.store import git_blob_sha
+from ossie_studio.remarks.follow import follow_published_tree
 from ossie_studio.sources.collect_core import crash_detail, log_crash
 from ossie_studio.sources.paths import SOURCES_DIR, is_raw_path
 
@@ -250,7 +251,22 @@ async def compare_published(
 ) -> Comparison:
     """La vue de la branche publiée, comparée à la révision `head`."""
     listing = await tree_listing(cwd, env, head)
-    return await compare_view(conn, key.published, head, listing, blob_reader(cwd, env))
+    read = blob_reader(cwd, env)
+    await _follow_remarks(conn, key, listing, read)
+    return await compare_view(conn, key.published, head, listing, read)
+
+
+async def _follow_remarks(
+    conn: asyncpg.Connection, key: ViewKey, listing: Mapping[str, str], read: BlobReader
+) -> None:
+    """Epic « Remarques », ticket 5 : les remarques suivent la branche de base, lue avant
+    que la vue publiée ne prenne la nouvelle tête (elle dit encore l'ancienne). Comme un
+    cache, le suivi ne fait jamais échouer la comparaison."""
+    try:
+        async with conn.transaction():
+            await follow_published_tree(conn, key.space_id, key.branch_id, listing, read)
+    except Exception:
+        log.exception("remarks_follow_failed", space_id=str(key.space_id))
 
 
 async def compare_draft(

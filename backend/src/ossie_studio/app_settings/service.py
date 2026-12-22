@@ -31,6 +31,7 @@ COMPANION_ATTACHMENT_MAX_BYTES = "companion_attachment_max_bytes"
 COMPANION_JOURNAL_DAYS = "companion_journal_days"
 LOGS_TO_DATABASE = "logs_to_database"
 LOGS_RETENTION_DAYS = "logs_retention_days"
+REMARKS_RESOLVED_DAYS = "remarks_resolved_days"
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,16 @@ DEFINITIONS: dict[str, SettingDef] = {
         minimum=1,
         maximum=365,
         default=lambda settings: settings.logs_retention_days,
+        unit="days",
+    ),
+    # Remarques résolues (epic « Remarques », ticket 3 ; Gael : « apres un délai
+    # paramétrable. les review résolues sont supprimée ») : 30 jours par défaut, d'un jour
+    # à dix ans, comptés depuis la dernière résolution.
+    REMARKS_RESOLVED_DAYS: SettingDef(
+        REMARKS_RESOLVED_DAYS,
+        minimum=1,
+        maximum=3650,
+        default=lambda settings: settings.remarks_resolved_days,
         unit="days",
     ),
 }

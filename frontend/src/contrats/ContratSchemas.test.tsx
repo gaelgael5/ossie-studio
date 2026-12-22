@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ContratPage } from './ContratPage'
 
@@ -85,7 +85,7 @@ describe('Schémas complémentaires sur la fiche du contrat (ticket 91d29a37)', 
     // L'opération disparue vient après, et son schéma est signalé, pas supprimé.
     expect(within(zone).getByRole('heading', { name: 'POST /anciens' })).toBeInTheDocument()
     expect(within(zone).getByText(/L’opération n’existe dans aucune version du contrat/)).toBeInTheDocument()
-    // Ticket 93a2df79 : seul un contrat de fichiers a son PDF aujourd'hui.
+    // Le contrat simulé n'est pas diffusable (pas de `shareable`) : aucun lien PDF.
     expect(screen.queryByRole('link', { name: /PDF/ })).toBeNull()
   })
 
