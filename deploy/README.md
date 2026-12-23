@@ -62,14 +62,23 @@ compose config`, que Komodo écrit dans le journal de chaque déploiement à l'�
 Une variable absente arrête le déploiement et la nomme : `environment variable
 "SESSION_SECRET" required by secret "…" is not set`.
 
-**Changer la valeur d'un secret** : redéployer en recréant les conteneurs, avec `docker
-compose up -d --force-recreate` ; dans Komodo, cocher « Force Recreate » (`force_recreate`)
-le temps de ce déploiement, ou, s'il n'a pas ce réglage, Destroy puis Deploy. Compose écrit
+**Changer la valeur d'un secret** : redéployer en recréant les conteneurs. Compose écrit
 le fichier d'un secret quand il crée le conteneur, et la valeur d'un secret ne compte pas
 parmi ce qui le fait recréer : sans recréation, les conteneurs gardent l'ancienne valeur.
 Pour `OSSIE_DB_PASSWORD`, le backend perdrait alors la base à son redémarrage suivant,
-puisque `db-roles` aura donné la nouvelle au compte. Le kit d'installation recrée les
-conteneurs à chaque lancement.
+puisque `db-roles` aura donné la nouvelle au compte.
+
+| Installation | Comment |
+|---|---|
+| `docker compose` | `docker compose up -d --force-recreate` |
+| Kit d'installation | le relancer : il recrée les conteneurs à chaque lancement |
+| Komodo, avec le réglage « Force Recreate » (versions récentes) | le cocher, déployer, le décocher |
+| Komodo, sans ce réglage | cocher « Destroy Before Deploy », déployer, le décocher |
+
+« Destroy Before Deploy » arrête et supprime les conteneurs (`docker compose down`) avant
+de les recréer : l'application est coupée le temps du redémarrage. Les volumes de la stack
+sont nommés et restent, donc les données aussi. Laissé coché, il le ferait à chaque
+déploiement.
 
 Ces fichiers ne sont lus que par les images publiées depuis ce changement. Avec
 `OSSIE_VERSION` figée sur une image plus ancienne, prendre le `compose.yaml` de la même
