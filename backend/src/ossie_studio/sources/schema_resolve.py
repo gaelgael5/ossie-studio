@@ -51,7 +51,7 @@ from typing import Any
 import yaml
 
 from ossie_studio import linear_re
-from ossie_studio.parsers.application import is_extend_name, key_of
+from ossie_studio.parsers.application import MODULE_PREFIX, is_extend_name, key_of
 from ossie_studio.parsers.base import OutputAction
 from ossie_studio.parsers.conventions import (
     TYPE_ARITY_KEY,
@@ -61,6 +61,7 @@ from ossie_studio.parsers.conventions import (
     load_schema,
     schema_file,
 )
+from ossie_studio.sources.module_functions import is_functions_index
 
 UNRESOLVED_KEY = "x-unresolved-type"
 REF_KEY = "$ref"
@@ -69,6 +70,11 @@ REF_KEY = "$ref"
 REF_SOURCE_KEY = "x-ref-source"
 # Langages (`x-language`) dont les noms de types ne tiennent pas compte de la casse.
 CASE_INSENSITIVE_LANGUAGES = frozenset({"apex"})
+# Contexte d'un fichier de fonctions libres dans l'index `functions-<parseur>.yaml`
+# (ticket b4c35929) : son espace de noms et les espaces de noms qu'il importe, quand le
+# parseur les connaît. Ils jouent le rôle de `x-namespace` et `x-usings` d'une classe.
+FILE_NAMESPACE_KEY = "namespace"
+FILE_USINGS_KEY = "usings"
 # Langages où un même nom désigne plusieurs types selon le nombre d'arguments de type
 # (`Result`, `Result<T>`) ; leurs références portent `x-type-arity` (ticket 6cca030b).
 ARITY_LANGUAGES = frozenset({"csharp"})
@@ -287,6 +293,18 @@ class SchemaIndex:
             return None
         return self._projects.project_of(origin)
 
+    def file_context(self, file: str, language: str, entry: dict[str, Any]) -> RefContext:
+        """Le contexte des fonctions libres d'un fichier de la source, comme celui d'une
+        classe : espace de noms et imports lus par le parseur, projet le plus proche."""
+        usings = entry.get(FILE_USINGS_KEY)
+        return RefContext(
+            str(entry.get(FILE_NAMESPACE_KEY) or ""),
+            tuple(str(u) for u in usings) if isinstance(usings, list) else (),
+            self._projects.project_of(file) if self._projects.refs else None,
+            language in CASE_INSENSITIVE_LANGUAGES,
+            language in ARITY_LANGUAGES,
+        )
+
     def resolve(self, name: str) -> str | None:
         """Le fichier du schéma nommé `name`, s'il est unique ; sinon None."""
         candidates = self._by_name.get(name)
@@ -375,6 +393,27 @@ def _resolve_node(
     return {k: _resolve_node(v, index, counter, ctx) for k, v in node.items()}
 
 
+def _resolve_functions(
+    data: dict[str, Any],
+    index: SchemaIndex,
+    counter: list[int],
+    file_contexts: dict[str, RefContext],
+    fallback: RefContext | None,
+) -> dict[str, Any]:
+    """Les fonctions libres du `.extend.yaml` d'un module, chacune dans le contexte du
+    fichier d'où elle vient : les mêmes cibles que dans l'index de son parseur."""
+    functions = data.get("functions")
+    if not isinstance(functions, list):
+        return dict(_resolve_node(data, index, counter, fallback))
+    out: list[Any] = []
+    for function in functions:
+        source = function.get("source") if isinstance(function, dict) else None
+        file = source.get("file") if isinstance(source, dict) else None
+        context = file_contexts.get(str(file)) if file else None
+        out.append(_resolve_node(function, index, counter, context or fallback))
+    return {**data, "functions": out}
+
+
 def _is_tech_manifest(path: str) -> bool:
     return path.startswith("manifest") and path.endswith(".yaml") and "/" not in path
 
@@ -443,9 +482,38 @@ def resolve_source_schemas(
             if new_content != content:
                 rewritten[path] = new_content
 
+    # Les fonctions libres, dans l'index de leur parseur (ticket b4c35929) : chaque
+    # fichier dans son propre contexte. Le contrat reconstruit les lit là, y compris
+    # celles qui ne sont dans aucun module.
+    indexes = {path: content for path, content in current.items() if is_functions_index(path)}
+    indexes.update({a.path: a.content for a in writes if is_functions_index(a.path)})
+    file_contexts: dict[str, RefContext] = {}
+    for path, content in sorted(indexes.items()):
+        try:
+            data = load_schema(content)
+        except SchemaReadError:
+            continue
+        if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
+            continue
+        language = str(data.get("language", ""))
+        before = counter[0]
+        files: dict[str, Any] = {}
+        for origin, entry in data["files"].items():
+            if not isinstance(entry, dict):
+                files[origin] = entry
+                continue
+            here = index.file_context(str(origin), language, entry)
+            file_contexts[str(origin)] = here
+            files[origin] = _resolve_node(entry, index, counter, here)
+        if counter[0] > before:
+            new_content = dump_schema({**data, "files": files})
+            if new_content != content:
+                rewritten[path] = new_content
+
     # Les fonctions (`<clé>.extend.yaml`, cartographie applicative) : les types
     # des paramètres et des retours se résolvent comme les champs, dans le
-    # contexte de l'objet qui les porte (homonymes compris).
+    # contexte de l'objet qui les porte (homonymes compris). Les fonctions libres
+    # rangées dans un module gardent le contexte de leur fichier.
     extends = {path: content for path, content in current.items() if is_extend_name(path)}
     extends.update({a.path: a.content for a in writes if is_extend_name(a.path)})
     for path, content in extends.items():
@@ -455,7 +523,10 @@ def resolve_source_schemas(
             continue
         before = counter[0]
         context = index.contexts.get(schema_file(key_of(path)))
-        resolved = _resolve_node(data, index, counter, context)
+        if key_of(path).startswith(MODULE_PREFIX) and isinstance(data, dict):
+            resolved = _resolve_functions(data, index, counter, file_contexts, context)
+        else:
+            resolved = _resolve_node(data, index, counter, context)
         if counter[0] > before:
             new_content = dump_schema(resolved)
             if new_content != content:

@@ -361,7 +361,8 @@ def _grouped(final: Mapping[str, str]) -> dict[str, _Group]:
     """Les points d'entrée HTTP de raw par contrat : clé de la classe, ou
     `file_contract_key` du fichier des fonctions libres. Le module d'une classe est
     celui du fichier de ses méthodes ; une fonction libre est lue dans l'index de son
-    parseur (celles hors module n'ont pas de `.extend.yaml`)."""
+    parseur (celles hors module n'ont pas de `.extend.yaml`), où le socle relie ses
+    types comme ceux d'une méthode (ticket b4c35929)."""
     modules = _modules(final)
 
     def projects(language: str) -> dict[str, str]:
