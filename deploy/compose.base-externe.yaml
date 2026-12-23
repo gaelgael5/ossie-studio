@@ -7,10 +7,9 @@
 # compose.yaml n'est pas modifié : une stack qui ne pose pas ce fichier garde sa base intégrée.
 # Mode d'emploi : README, « Base externe ».
 #
-# Limite connue : Compose lit les variables de chaque fichier avant de les fusionner, donc
-# POSTGRES_PASSWORD et OSSIE_DB_PASSWORD, exigés par les services `db` et `db-roles` de
-# compose.yaml, restent obligatoires même ici, où ils ne servent à rien. N'importe quelle
-# valeur convient (install.sh en génère une).
+# POSTGRES_PASSWORD et OSSIE_DB_PASSWORD ne servent pas ici et ne sont pas exigés : Compose
+# ne lit la variable d'un secret que pour un service qu'il crée, et `db` et `db-roles` ne
+# démarrent pas.
 
 services:
   # Le conteneur de base ne démarre plus : il ne démarre qu'avec le profil `base-integree`,
@@ -27,9 +26,20 @@ services:
     # Le backend n'attend plus le conteneur `db`. Il applique ses migrations à son démarrage
     # et n'est déclaré sain (/api/health) que si la base externe répond.
     depends_on: !reset {}
+    # L'adresse de la base intégrée et son mot de passe à part font place à l'adresse
+    # complète de la base externe, en fichier comme les autres secrets (secret database_url).
     environment:
-      # L'adresse complète de la base, mot de passe compris. Un serveur managé exige en
-      # général une connexion chiffrée : ajouter `?sslmode=require`.
-      #   postgresql://<utilisateur>:<mot de passe>@<serveur>:5432/<base>?sslmode=require
-      # Le compte doit pouvoir créer des tables dans la base (migrations).
-      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL manquant - adresse de la base externe, postgresql://utilisateur:motdepasse@serveur:5432/base?sslmode=require}
+      DATABASE_URL: !reset null
+    secrets: !override
+      - database_url
+      - session_secret
+      - secrets_master_key
+
+secrets:
+  # La variable DATABASE_URL de la stack : l'adresse complète de la base, mot de passe
+  # compris. Un serveur managé exige en général une connexion chiffrée : ajouter
+  # `?sslmode=require`.
+  #   postgresql://<utilisateur>:<mot de passe>@<serveur>:5432/<base>?sslmode=require
+  # Le compte doit pouvoir créer des tables dans la base (migrations).
+  database_url:
+    environment: DATABASE_URL

@@ -10,8 +10,10 @@ script tel qu'il est écrit dans le compose, avec le psql du poste.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
+import tempfile
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -32,7 +34,13 @@ class _ComposeLoader(yaml.SafeLoader):
     """Chargeur sûr qui lit aussi les étiquettes propres à Compose (`!reset`, `!override`)."""
 
 
-def _compose_tag(loader: yaml.SafeLoader, _tag: str, node: yaml.Node) -> object:
+RESET = object()
+"""Une valeur `!reset` : Compose retire l'entrée."""
+
+
+def _compose_tag(loader: yaml.SafeLoader, tag: str, node: yaml.Node) -> object:
+    if tag == "!reset" and isinstance(node, yaml.ScalarNode):
+        return RESET
     if isinstance(node, yaml.MappingNode):
         return loader.construct_mapping(node)
     if isinstance(node, yaml.SequenceNode):
@@ -81,23 +89,33 @@ SELECT 'type ' || t.oid::regtype::text FROM pg_type t
 
 
 def _run_script(database: str, role: str, password: str) -> subprocess.CompletedProcess[str]:
-    """Le service `db-roles` : sa commande et ses variables, superutilisateur en PGUSER."""
+    """Le service `db-roles` : sa commande et ses variables, superutilisateur en PGUSER, ses
+    deux mots de passe en fichiers comme les lui donne Compose (`/run/secrets`)."""
     service = COMPOSE["services"]["db-roles"]
-    command = list(service["command"])
-    command[command.index("/db-roles.sql")] = "/dev/stdin"
-    env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "PGHOST": ADMIN.hostname or "127.0.0.1",
-        "PGPORT": str(ADMIN.port or 5432),
-        "PGUSER": ADMIN.username or "",
-        "PGPASSWORD": ADMIN.password or "",
-        "PGDATABASE": database,
-        "OSSIE_DB_USER": role,
-        "OSSIE_DB_PASSWORD": password,
-    }
-    return subprocess.run(
-        command, input=SCRIPT, env=env, capture_output=True, text=True, check=False, timeout=60
-    )
+    # Compose remplace `$$` par `$` dans la commande, puis la passe telle quelle.
+    command = [part.replace("$$", "$") for part in service["command"]]
+    with tempfile.TemporaryDirectory() as folder:
+        secrets = Path(folder)
+        (secrets / "postgres_password").write_text(ADMIN.password or "")
+        (secrets / "ossie_db_password").write_text(password)
+        (secrets / "db-roles.sql").write_text(SCRIPT)
+        command = [
+            part.replace("/run/secrets/", f"{secrets}/").replace(
+                "/db-roles.sql", f"{secrets}/db-roles.sql"
+            )
+            for part in command
+        ]
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "PGHOST": ADMIN.hostname or "127.0.0.1",
+            "PGPORT": str(ADMIN.port or 5432),
+            "PGUSER": ADMIN.username or "",
+            "PGDATABASE": database,
+            "OSSIE_DB_USER": role,
+        }
+        return subprocess.run(
+            command, env=env, capture_output=True, text=True, check=False, timeout=60
+        )
 
 
 def _role_dsn(database: str, role: str, password: str) -> str:
@@ -132,15 +150,49 @@ async def databases(role: str) -> AsyncIterator[list[str]]:
 def test_le_backend_n_utilise_plus_le_superutilisateur() -> None:
     backend = COMPOSE["services"]["backend"]
     url = backend["environment"]["DATABASE_URL"]
-    assert url.startswith("postgresql://${OSSIE_DB_USER:-ossie_app}:${OSSIE_DB_PASSWORD}@db:")
-    assert "POSTGRES_USER" not in url and "POSTGRES_PASSWORD" not in url
+    # Le compte de l'application, son mot de passe à part (fichier database_password).
+    assert url.startswith("postgresql://${OSSIE_DB_USER:-ossie_app}@db:")
+    assert "POSTGRES_USER" not in url and "PASSWORD" not in url
+    assert {"source": "ossie_db_password", "target": "database_password"} in backend["secrets"]
     assert backend["depends_on"]["db-roles"] == {"condition": "service_completed_successfully"}
-    roles = COMPOSE["services"]["db-roles"]["environment"]
-    assert roles["OSSIE_DB_PASSWORD"].startswith("${OSSIE_DB_PASSWORD:?")
     # Compose interpréterait un signe dollar du script comme une variable.
     assert "$" not in SCRIPT
     # En base externe, ni `db` ni `db-roles` : le compte vient de DATABASE_URL.
     assert EXTERNE["services"]["db-roles"]["profiles"] == ["base-integree"]
+
+
+def _secret_variables(compose: dict[str, Any]) -> set[str]:
+    return {secret["environment"] for secret in compose.get("secrets", {}).values()}
+
+
+def _cited_secrets(service: dict[str, Any]) -> set[str]:
+    return {
+        item if isinstance(item, str) else item["source"] for item in service.get("secrets", [])
+    }
+
+
+@pytest.mark.parametrize("compose", [COMPOSE, EXTERNE], ids=["compose", "base-externe"])
+def test_aucun_secret_en_variable_d_environnement(compose: dict[str, Any]) -> None:
+    # `docker compose config`, que Komodo écrit dans le journal de chaque déploiement, montre
+    # les variables d'environnement des services en clair (ticket b19c6d37) : un secret n'y
+    # passe jamais, il arrive en fichier (`secrets`).
+    secret_variables = _secret_variables(COMPOSE) | _secret_variables(EXTERNE)
+    assert {"POSTGRES_PASSWORD", "OSSIE_DB_PASSWORD", "SESSION_SECRET", "SECRETS_MASTER_KEY"} <= (
+        secret_variables
+    )
+    defined = set(COMPOSE["secrets"]) | set(EXTERNE.get("secrets", {}))
+    for name, service in compose["services"].items():
+        assert _cited_secrets(service) <= defined, name
+        environment = service.get("environment") or {}
+        for key, value in environment.items():
+            if value is RESET:
+                continue
+            if value is None:
+                # `NOM:` sans valeur : Compose y recopie la variable du même nom.
+                assert key not in secret_variables, (name, key)
+                continue
+            cited = set(re.findall(r"\$\{([A-Z0-9_]+)", str(value)))
+            assert not cited & secret_variables, (name, key)
 
 
 def test_console_litellm_ouverte_a_la_seule_machine_par_defaut() -> None:
@@ -220,6 +272,17 @@ async def test_installation_neuve_le_compte_joue_les_migrations(
             assert await conn.fetch(FOREIGN_OWNED, role) == []
     finally:
         await pool.close()
+
+
+@needs_psql
+async def test_refuse_un_mot_de_passe_vide(role: str, databases: list[str]) -> None:
+    # Une variable vide donne un fichier vide : le compte n'aurait pas de mot de passe.
+    name = await create_database(None)
+    databases.append(name)
+    result = _run_script(name, role, "")
+    assert result.returncode != 0
+    assert "OSSIE_DB_PASSWORD" in result.stderr
+    assert await _admin("SELECT 1 FROM pg_roles WHERE rolname = $1", role) == []
 
 
 @needs_psql

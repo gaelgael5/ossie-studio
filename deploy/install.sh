@@ -169,8 +169,8 @@ fi
 chmod 600 "${ENV_FILE}"
 
 step "Secrets (fichier ${ENV_FILE})"
-# POSTGRES_PASSWORD et OSSIE_DB_PASSWORD sont exigés par compose.yaml même avec une base
-# externe (compose.base-externe.yaml, « Limite connue ») : ils sont créés dans tous les cas.
+# POSTGRES_PASSWORD et OSSIE_DB_PASSWORD ne servent qu'à la base intégrée ; ils sont créés
+# dans tous les cas, prêts si une instance sur base externe revient un jour à la base intégrée.
 ensure_secret POSTGRES_PASSWORD 24
 # Le compte de l'application dans la base intégrée, sans droit de superutilisateur.
 ensure_secret OSSIE_DB_PASSWORD 24
@@ -290,7 +290,10 @@ docker compose pull \
   || die "téléchargement impossible (message ci-dessus). Les images d'Ossie viennent de ghcr.io, celle de la base intégrée (postgres) de Docker Hub (registry-1.docker.io) : vérifier que la machine les joint, et que la version « ${version} » existe."
 
 step "Démarrage (jusqu'à ${WAIT_TIMEOUT} s)"
-if ! docker compose up -d --wait --wait-timeout "${WAIT_TIMEOUT}"; then
+# --force-recreate : les secrets arrivent dans les conteneurs en fichiers, écrits quand
+# Compose les crée. Changer la valeur d'un secret dans le .env ne change pas la
+# configuration des services, et Compose garderait sinon les conteneurs avec l'ancienne.
+if ! docker compose up -d --force-recreate --wait --wait-timeout "${WAIT_TIMEOUT}"; then
   docker compose ps >&2 || true
   printf '\n--- Dernières lignes du journal du backend ---\n' >&2
   docker compose logs --tail 40 backend >&2 || true

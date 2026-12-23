@@ -1,16 +1,30 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import SplitResult, quote, urlsplit
 
-from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SecretsSettingsSource,
+    SettingsConfigDict,
+)
 
 MIN_SESSION_SECRET_LENGTH = 32
 MASTER_KEY_HEX_LENGTH = 64  # 32 octets
 
+# Les secrets que la stack d'installation (deploy/compose.yaml) donne en fichiers, un par
+# réglage et nommé comme lui (`session_secret`, `database_password`…), plutôt qu'en
+# variables d'environnement : `docker compose config`, que Komodo écrit dans le journal de
+# chaque déploiement, et `docker inspect` montrent les variables en clair (ticket b19c6d37).
+# Une variable d'environnement du même nom l'emporte sur le fichier.
+SECRETS_DIR = Path("/run/secrets")
+
 
 class Settings(BaseSettings):
-    """Configuration du service, lue dans l'environnement (et `.env` en dev).
+    """Configuration du service, lue dans l'environnement (et `.env` en dev), puis dans
+    les fichiers de secrets (`SECRETS_DIR`).
 
     Stricte : une clef inconnue est refusée (`extra="forbid"`), et toute
     variable obligatoire absente fait échouer le démarrage — jamais de valeur
@@ -25,6 +39,10 @@ class Settings(BaseSettings):
 
     # Base — pas de défaut : le service ne démarre pas sans elle.
     database_url: str
+    # Son mot de passe, s'il est donné à part (la stack d'installation : DATABASE_URL sans
+    # mot de passe, et celui-ci dans le fichier `database_password`). Il ne peut pas être
+    # donné aux deux endroits.
+    database_password: SecretStr | None = None
 
     # Les deux volumes mappés (cf. enabler Socle). Chemins obligatoires :
     # sans eux, le backend refuse de démarrer.
@@ -120,6 +138,21 @@ class Settings(BaseSettings):
     # les tests, qui lancent les passes eux-mêmes.
     branch_watch_worker: bool = True
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        # Le dossier des secrets n'est lu que s'il existe : hors conteneur (poste de
+        # développement, tests), pydantic avertirait de son absence à chaque lecture.
+        if SECRETS_DIR.is_dir():
+            file_secret_settings = SecretsSettingsSource(settings_cls, secrets_dir=SECRETS_DIR)
+        return init_settings, env_settings, dotenv_settings, file_secret_settings
+
     @field_validator("session_secret")
     @classmethod
     def _session_secret_long_enough(cls, value: SecretStr) -> SecretStr:
@@ -142,13 +175,49 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         return value
 
+    @model_validator(mode="after")
+    def _database_password_given_once(self) -> Settings:
+        if self.database_password is None:
+            return self
+        if not self.database_password.get_secret_value():
+            msg = "le mot de passe de la base (database_password) est vide"
+            raise ValueError(msg)
+        userinfo = _userinfo(urlsplit(self.database_url))
+        if not userinfo:
+            msg = (
+                "DATABASE_URL doit nommer le compte de la base (postgresql://compte@serveur/base)"
+                " quand son mot de passe est donné à part (database_password)"
+            )
+            raise ValueError(msg)
+        if ":" in userinfo:
+            msg = (
+                "le mot de passe de la base est donné deux fois, dans DATABASE_URL et à part"
+                " (database_password) : n'en garder qu'un"
+            )
+            raise ValueError(msg)
+        return self
+
     def master_key_bytes(self) -> bytes:
         return bytes.fromhex(self.secrets_master_key.get_secret_value())
 
     def asyncpg_dsn(self) -> str:
-        """DSN compris par asyncpg : il n'accepte pas le préfixe SQLAlchemy."""
+        """DSN compris par asyncpg : sans le préfixe SQLAlchemy, qu'il n'accepte pas, et avec
+        le mot de passe donné à part (`database_password`), s'il y en a un."""
         dsn = self.database_url
         for prefix in ("postgresql+asyncpg://", "postgres+asyncpg://"):
             if dsn.startswith(prefix):
-                return "postgresql://" + dsn[len(prefix) :]
-        return dsn
+                dsn = "postgresql://" + dsn[len(prefix) :]
+                break
+        if self.database_password is None:
+            return dsn
+        parts = urlsplit(dsn)
+        password = quote(self.database_password.get_secret_value(), safe="")
+        host = parts.netloc.rpartition("@")[2]
+        return parts._replace(netloc=f"{_userinfo(parts)}:{password}@{host}").geturl()
+
+
+def _userinfo(parts: SplitResult) -> str:
+    """Le compte de l'adresse d'une base, et son mot de passe s'il y en a un : ce qui
+    précède `@` (vide sans `@`)."""
+    userinfo, at, _host = parts.netloc.rpartition("@")
+    return userinfo if at else ""
