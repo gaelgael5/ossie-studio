@@ -37,6 +37,8 @@ TEXT_FACT = "carto_text"
 PROCESS_FACT = "process"
 DECISION_FACT = "decision"
 SEQUENCE_FACT = "sequence_text"
+# Les sortes de lien permises écrites dans le fichier d'extension d'un type (ticket 8349628a).
+ALLOWED_LINKS_FACT = "liens_permis"
 
 
 def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
@@ -97,7 +99,36 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
             return {SEQUENCE_FACT: None}
     if is_object_file(path):
         return _description_facts(data)
+    if is_type_extend_file(path):
+        return {ALLOWED_LINKS_FACT: _allowed_facts(data)}
     return None
+
+
+def is_type_extend_file(path: str) -> bool:
+    """`cartographie/types/<slug>.extend.yaml` : le fichier d'extension d'un type."""
+    from ossie_studio.cartographie.model import TYPES_DIR
+    from ossie_studio.cartographie.referentiel_links import EXTEND_SUFFIX
+
+    folder, _, name = path.rpartition("/")
+    return folder == TYPES_DIR and name.endswith(EXTEND_SUFFIX) and name != EXTEND_SUFFIX
+
+
+def type_slug_of_extend(path: str) -> str:
+    from ossie_studio.cartographie.referentiel_links import EXTEND_SUFFIX
+
+    return path.rpartition("/")[2].removesuffix(EXTEND_SUFFIX)
+
+
+def _allowed_facts(data: bytes) -> list[str]:
+    """Comme `read_extend` puis `allowed_list` : illisible, aucune sorte."""
+    from ossie_studio.cartographie.object_links import allowed_list
+    from ossie_studio.parsers.conventions import SchemaReadError, load_schema
+
+    try:
+        content = load_schema(decoded_text(data))
+    except (SchemaReadError, UnicodeDecodeError):
+        return []
+    return allowed_list(content) if isinstance(content, dict) else []
 
 
 def is_object_file(path: str) -> bool:
@@ -201,6 +232,14 @@ class IndexedCartographie:
                 slug = str(doc.identity.get("slug"))
                 self.types[slug] = doc.fields
                 self.type_versions[slug] = doc.blob
+        # Les liens permis de chaque type, lus dans les faits de son fichier d'extension
+        # (ticket 8349628a) ; un type sans fichier n'en a aucun.
+        self.allowed_links: dict[str, list[str]] = {}
+        for path, (_blob, facts) in snap.files.items():
+            if is_type_extend_file(path) and isinstance(facts, dict):
+                found = facts.get(ALLOWED_LINKS_FACT)
+                if isinstance(found, list):
+                    self.allowed_links[type_slug_of_extend(path)] = [str(k) for k in found]
         self.objects: dict[str, IndexedObject] = {}
         self._keys: dict[str, list[str]] = {}
         self._users: dict[str, list[str]] | None = None

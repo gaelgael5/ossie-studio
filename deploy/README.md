@@ -51,6 +51,39 @@ visiteurs partagent la même limite).
 La passerelle LiteLLM a ses propres variables, obligatoires seulement quand on l'active :
 voir [Activer la passerelle](#activer-la-passerelle).
 
+### Comment les secrets arrivent dans les conteneurs
+
+Les quatre secrets, et ceux de la passerelle, ne sont jamais des variables d'environnement
+des conteneurs : chacun y arrive en fichier, dans `/run/secrets` (les `secrets` de
+`compose.yaml`), lu par le service qui en a besoin. La configuration résolue (`docker
+compose config`, que Komodo écrit dans le journal de chaque déploiement à l'étape
+« Compose Config ») et `docker inspect` ne montrent donc que leur nom, jamais leur valeur.
+
+Une variable absente arrête le déploiement et la nomme : `environment variable
+"SESSION_SECRET" required by secret "…" is not set`.
+
+**Changer la valeur d'un secret** : redéployer en recréant les conteneurs. Compose écrit
+le fichier d'un secret quand il crée le conteneur, et la valeur d'un secret ne compte pas
+parmi ce qui le fait recréer : sans recréation, les conteneurs gardent l'ancienne valeur.
+Pour `OSSIE_DB_PASSWORD`, le backend perdrait alors la base à son redémarrage suivant,
+puisque `db-roles` aura donné la nouvelle au compte.
+
+| Installation | Comment |
+|---|---|
+| `docker compose` | `docker compose up -d --force-recreate` |
+| Kit d'installation | le relancer : il recrée les conteneurs à chaque lancement |
+| Komodo, avec le réglage « Force Recreate » (versions récentes) | le cocher, déployer, le décocher |
+| Komodo, sans ce réglage | cocher « Destroy Before Deploy », déployer, le décocher |
+
+« Destroy Before Deploy » arrête et supprime les conteneurs (`docker compose down`) avant
+de les recréer : l'application est coupée le temps du redémarrage. Les volumes de la stack
+sont nommés et restent, donc les données aussi. Laissé coché, il le ferait à chaque
+déploiement.
+
+Ces fichiers ne sont lus que par les images publiées depuis ce changement. Avec
+`OSSIE_VERSION` figée sur une image plus ancienne, prendre le `compose.yaml` de la même
+version (celui de son kit d'installation).
+
 ## Kit d'installation
 
 Chaque release publie une archive `ossie-studio-<version>.tar.gz`, avec son empreinte
@@ -134,9 +167,11 @@ base](#compte-de-la-base)). Sans « Ignore Services », Komodo compte cet arrêt
 panne et affiche la stack « Unhealthy », alors que l'application tourne.
 
 Puis déployer. Les quatre secrets gagnent à être des variables secrètes de Komodo,
-appelées par `[[NOM]]` : leur valeur n'apparaît alors ni dans la stack ni dans les
-journaux. La même stack, en définition TOML (synchronisation de
-ressources) :
+appelées par `[[NOM]]` : écrite telle quelle dans le champ Environment, leur valeur se lit
+dans la stack par quiconque peut l'ouvrir. Le journal de déploiement, lui, ne la montre
+dans aucun des deux cas ([Comment les secrets arrivent dans les
+conteneurs](#comment-les-secrets-arrivent-dans-les-conteneurs)). La même stack, en
+définition TOML (synchronisation de ressources) :
 
 ```toml
 [[stack]]
@@ -211,12 +246,30 @@ ni exécuter de programme sur la machine. `POSTGRES_PASSWORD` ne sert plus qu'à
 **Instance déjà installée** : ajouter `OSSIE_DB_PASSWORD` aux variables de la stack
 (Komodo : une nouvelle variable secrète, `openssl rand -hex 24`), et `db-roles` à son
 réglage « Ignore Services » ([Stack Komodo](#stack-komodo)), puis redéployer. Le kit
-d'installation ajoute tout seul `OSSIE_DB_PASSWORD` au `.env` quand on le relance. Au redéploiement,
-`db-roles` transfère les objets existants au nouveau compte ; les données ne bougent pas.
-Changer `OSSIE_DB_PASSWORD` plus tard : redéployer suffit, `db-roles` remet le mot de passe.
+d'installation ajoute tout seul `OSSIE_DB_PASSWORD` au `.env` quand on le relance. Au
+redéploiement, `db-roles` transfère les objets existants au nouveau compte ; les données ne
+bougent pas.
 
 Avec une [base externe](#base-externe-facultative), `db-roles` ne démarre pas : le compte
 de `DATABASE_URL` est celui que fournit le serveur, et il n'a pas à être superutilisateur.
+
+### Changer un mot de passe de la base
+
+- **Celui du compte de l'application** (`OSSIE_DB_PASSWORD`) : changer la variable, puis
+  redéployer en recréant les conteneurs ([Changer la valeur d'un
+  secret](#comment-les-secrets-arrivent-dans-les-conteneurs)). `db-roles` donne le nouveau
+  mot de passe au compte, et le backend le lit.
+- **Celui du superutilisateur** (`POSTGRES_PASSWORD`) : changer la variable ne suffit pas,
+  la base ne le lit qu'à la création de son volume. Le changer d'abord dans la base, en
+  saisissant le nouveau à l'invite (il ne passe ni par la ligne de commande ni par un
+  journal) :
+
+  ```bash
+  docker compose exec db psql -U ossie -d ossie_studio -c '\password ossie'
+  ```
+
+  (dans Komodo : le terminal du conteneur `db`, sans `docker compose exec db`). Puis mettre
+  la même valeur dans `POSTGRES_PASSWORD`, et redéployer en recréant les conteneurs.
 
 ## Sauvegarder
 
@@ -301,8 +354,8 @@ général. Dans le mot de passe, les caractères `@ : / ? # % '` s'écrivent enc
 `%3A`, `%2F`, `%3F`, `%23`, `%25`, `%27`).
 
 Le fichier `compose.base-externe.yaml`, ajouté à `compose.yaml`, retire le service `db` et
-donne `DATABASE_URL` au backend. `compose.yaml` ne change pas : les installations
-existantes gardent leur base intégrée.
+donne `DATABASE_URL` au backend, en fichier comme les autres secrets. `compose.yaml` ne
+change pas : les installations existantes gardent leur base intégrée.
 
 | Installation | Comment |
 |---|---|
@@ -313,13 +366,12 @@ existantes gardent leur base intégrée.
 Dans la définition TOML de la stack : `file_paths = ["compose.yaml",
 "compose.base-externe.yaml"]`.
 
-Deux limites :
+`POSTGRES_PASSWORD` et `OSSIE_DB_PASSWORD` ne servent pas avec une base externe et ne sont
+pas exigés (le kit en tire quand même, prêts pour un retour à la base intégrée).
 
-- `POSTGRES_PASSWORD` et `OSSIE_DB_PASSWORD` restent exigés par `compose.yaml`, même sans
-  base intégrée. N'importe quelle valeur convient ; le kit en tire une.
-- Changer de base ne recopie pas les données. Pour passer de la base intégrée à une base
-  externe : `pg_dump` de l'ancienne, restauration dans la nouvelle, puis changement de
-  mode. Le volume `dbdata` est gardé.
+Changer de base ne recopie pas les données. Pour passer de la base intégrée à une base
+externe : `pg_dump` de l'ancienne, restauration dans la nouvelle, puis changement de mode.
+Le volume `dbdata` est gardé.
 
 ## Passerelle LiteLLM (facultative)
 
@@ -361,10 +413,10 @@ Ajouter aux variables de la stack :
 Facultative : `LITELLM_PORT` (`127.0.0.1:4000` par défaut ; `4000` pour ouvrir la console
 au réseau).
 
-Ces trois secrets ne sont obligatoires qu'avec `COMPOSE_PROFILES=litellm` ; s'il en manque
-un, la stack refuse de démarrer et dit lequel et comment le produire. Activer par
-`COMPOSE_PROFILES`, pas par `docker compose --profile litellm` : sans `COMPOSE_PROFILES`,
-ces vérifications ne se font pas.
+Ces trois secrets ne sont obligatoires que si la passerelle démarre ; s'il en manque un,
+la stack refuse de démarrer et le nomme. Comme ceux d'Ossie, ils arrivent dans les
+conteneurs en fichiers, jamais en variables d'environnement ([Comment les secrets arrivent
+dans les conteneurs](#comment-les-secrets-arrivent-dans-les-conteneurs)).
 
 Dans Komodo, ajouter au champ Environment de la stack (les secrets en variables secrètes,
 comme ceux d'Ossie) :
@@ -442,7 +494,10 @@ Les identifiants de la plateforme, au choix :
 - lus dans une variable de la stack : écrire dans le champ `os.environ/NOM_DE_LA_VARIABLE`.
   La stack transmet à LiteLLM, quand elles sont renseignées, `AWS_ACCESS_KEY_ID`,
   `AWS_SECRET_ACCESS_KEY`, `VERTEXAI_CREDENTIALS` et `AZURE_AI_API_KEY`. Ce sont des
-  secrets : variables secrètes de Komodo.
+  secrets : variables secrètes de Komodo. Facultatives, elles restent des variables
+  d'environnement : leur valeur apparaît dans la configuration résolue, donc dans le
+  journal de déploiement, sauf en variables secrètes, que Komodo y masque. La saisie dans
+  la console les en garde.
 
 Jamais dans un fichier versionné.
 

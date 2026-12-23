@@ -46,7 +46,7 @@ from ossie_studio.cartographie.model import (
     parse_type,
 )
 from ossie_studio.cartographie.object_link_writes import file_save_object_links, wanted_from
-from ossie_studio.cartographie.object_links import SECTIONS
+from ossie_studio.cartographie.object_links import SECTIONS, allowed_list
 from ossie_studio.cartographie.process import (
     Process,
     delete_process,
@@ -199,6 +199,10 @@ def _unsupported(label: str) -> DocumentError:
 # L'identifiant généré du type (ticket 7734ac1c), rendu et accepté avec le schéma : il est
 # rangé dans le fichier d'extension (section `identifiant`), pas dans le fichier du schéma.
 KEY_RULE_FIELD = "x-identifiant"
+# Les sortes de lien permises aux objets du type (ticket 8349628a) : lues dans le fichier
+# d'extension, toujours données (liste vide : aucune). Lecture seule : elles se règlent
+# depuis la fiche du type, pas par ce document.
+ALLOWED_LINKS_FIELD = "x-liens-permis"
 
 
 def _saved_key_rule(root: Path, slug: str) -> KeyRule | None:
@@ -208,6 +212,14 @@ def _saved_key_rule(root: Path, slug: str) -> KeyRule | None:
     except CartographieError:
         return None
     return None if rule == KeyRule() else rule
+
+
+def _saved_allowed(root: Path, slug: str) -> list[str]:
+    """Les liens permis écrits pour le type ; fichier d'extension illisible : aucun."""
+    try:
+        return allowed_list(read_extend_data(root, slug))
+    except CartographieError:
+        return []
 
 
 def _key_rule_of(raw: Any) -> KeyRule:
@@ -241,13 +253,17 @@ class CartoTypeStore:
         found = _file_document(root, location.path, _yaml)
         if found is None or not isinstance(found.content, dict):
             return found
-        rule = _saved_key_rule(root, location.identity["slug"])
+        slug = location.identity["slug"]
+        # La version reste celle du schéma (et de la règle) : les liens permis ne
+        # s'écrivent pas par ce document.
+        allowed = {ALLOWED_LINKS_FIELD: _saved_allowed(root, slug)}
+        rule = _saved_key_rule(root, slug)
         if rule is None:
-            return found
+            return Document({**found.content, **allowed}, found.version, found.path)
         payload = rule.payload()
         stamp = json.dumps(payload, sort_keys=True, ensure_ascii=False)
         return Document(
-            {**found.content, KEY_RULE_FIELD: payload},
+            {**found.content, KEY_RULE_FIELD: payload, **allowed},
             git_blob_sha(f"{found.version}\n{stamp}".encode()),
             found.path,
         )
@@ -255,6 +271,18 @@ class CartoTypeStore:
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
         slug = location.identity["slug"]
         data = _mapping(content, "type de cartographie")
+        # Renvoyé tel que lu : sans effet. Changé : refusé, il se règle ailleurs.
+        sent_allowed = data.pop(ALLOWED_LINKS_FIELD, None)
+        if sent_allowed is not None and sent_allowed != _saved_allowed(root, slug):
+            raise DocumentError(
+                "write_content_invalid",
+                f"$.{ALLOWED_LINKS_FIELD}",
+                f"{ALLOWED_LINKS_FIELD} se lit seulement : les liens permis du type se "
+                "règlent depuis sa fiche dans l'écran de la cartographie. Le renvoyer tel "
+                "que lu, ou l'omettre.",
+                expected=_saved_allowed(root, slug),
+                received=sent_allowed,
+            )
         # Absent : la règle du fichier d'extension est gardée.
         raw_rule = data.pop(KEY_RULE_FIELD, None)
         key_rule = _key_rule_of(raw_rule) if raw_rule is not None else None

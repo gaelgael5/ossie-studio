@@ -59,6 +59,12 @@ Content — the type's schema file:
   rule is refused (`carto_type_invalid`, problem `key_rule_*`, at `x-identifiant.formule`).
   Writing the type without the key keeps the current rule. Changing or disabling the rule
   never changes the key of an existing object.
+- `x-liens-permis` (read only): the kinds of link the objects of the type may carry
+  (`carto_liens`), among `contrat`, `dataset` and `documentation`; always given, `[]` when
+  none is allowed (nothing is allowed by default). It is kept in the type's extension file
+  and set from the type's page on screen, not by this document: send it back as read, or
+  leave it out; a changed value is refused (`write_content_invalid`). The list of types
+  (list_documents) gives the same as `liens_permis`.
 
 ```yaml example
 document_type: carto_type

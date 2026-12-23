@@ -39,6 +39,36 @@ response also gives the `commit` read. The directory is required: listing the wh
 is refused (`source_file_directory_required`). A very large directory stops at 20,000 files
 (`truncated: true`): narrow the directory.
 
+## Searching the code
+
+`list_documents(document_type: fichier_source, identity: {source}, filters: {text})`: the lines
+of the files of the source that contain the text, as they are in the downloaded copy (the commit
+of the last collection, the one `read_document` reads). No index: the search reads the files
+when asked.
+
+- `filters.text`: a literal text; or `filters.pattern`: a regular expression in RE2 syntax (no
+  look-ahead or look-behind, no back-reference). Not both. One line at a time: a text with a
+  line break is refused.
+- `filters.case`: `sensitive` (default) or `insensitive`.
+- `filters.directory` (optional): search only this directory and its sub-directories.
+- Without `identity.source`: every Git source of the space is searched; the sources that cannot
+  be read (not Git, code not downloaded yet) are listed in `sources_skipped` with their reason.
+  A source that is named and cannot be read is refused.
+
+Each document listed is one line found: `identity` `{source, path}`, `line` (counted from 1),
+`text`, and up to 2 lines before (`before`) and after (`after`). Give `identity` and `line` to
+`read_document` (`line_start`) to read the code around it. The response also gives `sources`
+(each source searched, with its `commit`), `files_searched` and `truncated`.
+
+Limits: at most 200 lines found (`truncated: true` beyond: narrow the text, the source or the
+directory); a line shown is cut after 300 characters; files over 1 MB (`files_too_large`, a
+count) and binary files are not searched; `.git` and the files excluded by the manifest are
+never read. Nothing found gives an empty list, not a refusal.
+
+Refusals of a search: `source_search_both`, `source_search_multiline`,
+`source_search_pattern_invalid`, `list_filter_invalid` (an empty text), and those of a path
+(`directory`) and of a source below.
+
 ## Refusals
 
 Each refusal has its own code and never shows a path of the server:

@@ -55,7 +55,13 @@ from ossie_studio.cartographie.diagram import (
     rules_path,
 )
 from ossie_studio.cartographie.indexed import IndexedCartographie
-from ossie_studio.cartographie.model import is_valid_key, object_path, object_ref, type_path
+from ossie_studio.cartographie.model import (
+    TYPES_DIR,
+    is_valid_key,
+    object_path,
+    object_ref,
+    type_path,
+)
 from ossie_studio.cartographie.object_links import links_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
 from ossie_studio.cartographie.rights import is_relation_type
@@ -775,6 +781,8 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         lister=lists.carto_types,
         index_lister=lists.carto_types_indexed,
         index_types=("carto_type", "carto_objet"),
+        # Les fichiers d'extension des types : leurs liens permis (ticket 8349628a).
+        index_facts=f"{TYPES_DIR}/",
         list_filters=(lists.NATURE, lists.ARCHIMATE),
     ),
     DocumentType(
@@ -1741,9 +1749,11 @@ DOCUMENT_TYPES = (
             "extension_raw. read_document gives the text, its encoding, the number of lines "
             "and the commit read; line_start / line_end read a range (lines counted from 1, "
             "as x-ossie-source.line). list_documents needs identity.source and "
-            "filters.directory. Files excluded by the manifest of the source, '.git', binary "
-            "files and paths through a symbolic link are refused. Read-only: the code is "
-            "downloaded by collect_source."
+            "filters.directory; with filters.text or filters.pattern it searches the code "
+            "instead (one source, or every Git source of the space without identity.source; "
+            "at most 200 lines found, 'truncated' when more). Files excluded by the "
+            "manifest of the source, '.git', binary files and paths through a symbolic "
+            "link are refused. Read-only: the code is downloaded by collect_source."
         ),
         label="fichier source",
         identity=(
@@ -1760,7 +1770,12 @@ DOCUMENT_TYPES = (
         read_capability="sources:read",
         locator=_source_file,
         store=stores.ReadOnlyStore("fichier source", ("collect_source",)),
-        list_filters=(source_files.DIRECTORY,),
+        list_filters=(
+            source_files.DIRECTORY,
+            source_files.TEXT,
+            source_files.PATTERN,
+            source_files.CASE,
+        ),
         writable=False,
         produced_by=("collect_source",),
         reads_source_code=True,
