@@ -22,23 +22,33 @@ Règles de sécurité (le dépôt d'une source est un contenu tiers) :
   (ce que la collecte ne lit pas) sont refusés, comme les fichiers binaires ;
 - un refus ne cite jamais de chemin du serveur, seulement le chemin donné ;
 - rien du contenu lu ne part dans les journaux.
+
+Recherche (epic dc7f2b03, ticket 69060bdc ; choix de Gael du 23/12/2026) : la même liste,
+avec `filters.text` (texte littéral) ou `filters.pattern` (expression RE2, sans retour
+arrière), cherche ligne à ligne dans les fichiers que la collecte lit, sur une source ou
+sur toutes les sources Git de l'espace, au commit du clone (celui de la dernière
+collecte, le même que lit `read_document`). Pas d'index : la recherche se fait à la
+demande. Au plus `MAX_MATCHES` lignes trouvées (la réponse dit si le plafond est atteint),
+`CONTEXT_LINES` lignes de contexte autour de chacune ; les fichiers de plus de
+`MAX_SEARCHED_BYTES` et les binaires sont passés.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+from ossie_studio import linear_re
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.document_type_base import Item, ListFilter, ListQuery
 from ossie_studio.sources.collect import DEFAULT_EXCLUSIONS, is_excluded
 from ossie_studio.sources.download import SourceDownloader, SourceDownloadError
-from ossie_studio.sources.explorer import GIT_SOURCE_TYPE
+from ossie_studio.sources.explorer import GIT_SOURCE_TYPE, list_source_slugs
 from ossie_studio.sources.manifest import ManifestError, SourceManifest, parse_manifest
 from ossie_studio.sources.paths import MANIFEST_FILENAME, is_valid_source_slug, source_rel_dir
 from ossie_studio.spaces.gitcli import git_env, run_git
@@ -63,6 +73,35 @@ DIRECTORY = ListFilter(
     "The files of this directory and of its sub-directories are listed. Listing the whole "
     "repository is refused.",
 )
+
+
+TEXT = ListFilter(
+    "text",
+    "Search: a literal text, looked for line by line in the files of the source that the "
+    "collection reads (e.g. 'CheckApiToken'). Each document listed is one line found: "
+    "identity {source, path}, 'line' (from 1, to give to read_document as line_start), "
+    "'text' and the lines around it ('before', 'after'). Without identity.source, every "
+    "Git source of the space is searched. Not with 'pattern'.",
+)
+PATTERN = ListFilter(
+    "pattern",
+    "Search: a regular expression (RE2 syntax: no look-around, no back-reference), looked "
+    "for line by line, as 'text'. Not with 'text'.",
+)
+CASE = ListFilter(
+    "case",
+    "With 'text' or 'pattern': 'sensitive' (default) or 'insensitive'.",
+    choices=("sensitive", "insensitive"),
+)
+
+# Limites d'une recherche (Gael, 23/12/2026).
+MAX_MATCHES = 200
+CONTEXT_LINES = 2
+MAX_SEARCHED_BYTES = 1_000_000
+# Une ligne rendue est coupée au-delà : une ligne minifiée ne remplit pas la réponse.
+MAX_LINE_CHARS = 300
+# Une recherche ne parcourt pas sans fin un dépôt immense : elle s'arrête et le dit.
+MAX_SEARCHED_FILES = 50_000
 
 
 @dataclass(frozen=True)
@@ -352,14 +391,13 @@ async def read_source_file(
     }
 
 
-def _walk(clone: Path, directory: str, manifest: SourceManifest) -> tuple[list[Item], bool]:
-    """Les fichiers d'un répertoire du clone et de ses sous-répertoires, de ceux que la
-    collecte lit, sans suivre aucun lien. Vrai en second : le parcours s'est arrêté à
-    `MAX_WALKED` fichiers."""
-    base = clone / directory
-    items: list[Item] = []
+def _files(clone: Path, directory: str, manifest: SourceManifest) -> Iterator[tuple[str, Path]]:
+    """Les fichiers d'un répertoire du clone (`""` : tout le dépôt) et de ses
+    sous-répertoires, de ceux que la collecte lit, dans l'ordre des chemins, sans suivre
+    aucun lien."""
+    base = clone / directory if directory else clone
     if crosses_link(clone, base) or not base.is_dir():
-        return items, False
+        return
     for current, dirs, files in os.walk(base, followlinks=False):
         here = Path(current)
         # Les liens vers des répertoires sont écartés (os.walk ne les suit pas, mais
@@ -370,26 +408,189 @@ def _walk(clone: Path, directory: str, manifest: SourceManifest) -> tuple[list[I
             if file.is_symlink() or not file.is_file():
                 continue
             rel = file.relative_to(clone).as_posix()
-            if not _collected(rel, manifest):
+            if _collected(rel, manifest):
+                yield rel, file
+
+
+def _walk(clone: Path, directory: str, manifest: SourceManifest) -> tuple[list[Item], bool]:
+    """Les fichiers d'un répertoire, pour la liste. Vrai en second : le parcours s'est
+    arrêté à `MAX_WALKED` fichiers."""
+    items: list[Item] = []
+    for rel, file in _files(clone, directory, manifest):
+        if len(items) >= MAX_WALKED:
+            return items, True
+        items.append(
+            Item(
+                identity={"source": manifest.slug, "path": rel},
+                name=rel,
+                path=rel,
+                summary={"size_bytes": file.stat().st_size},
+            )
+        )
+    return items, False
+
+
+# --- Recherche ------------------------------------------------------------------------------
+
+
+def _matcher(query: ListQuery) -> Callable[[str], bool]:
+    """Ce qui reconnaît une ligne trouvée, d'après `text` ou `pattern` (et `case`)."""
+    text = query.filters.get("text")
+    pattern = query.filters.get("pattern")
+    if text is not None and pattern is not None:
+        raise _refusal(
+            "source_search_both",
+            "Donnez filters.text (texte littéral) ou filters.pattern (expression), pas les deux.",
+        )
+    wanted = text if text is not None else pattern
+    if not isinstance(wanted, str) or not wanted:
+        raise _refusal(
+            "source_search_empty",
+            "Le texte (ou l'expression) cherché ne peut pas être vide.",
+            received=wanted,
+        )
+    if "\n" in wanted:
+        raise _refusal(
+            "source_search_multiline",
+            "La recherche se fait ligne à ligne : le texte cherché tient sur une ligne.",
+            received=wanted,
+        )
+    ignore_case = query.filters.get("case") == "insensitive"
+    if pattern is not None:
+        try:
+            compiled = linear_re.compile(pattern, ignore_case=ignore_case)
+        except Exception as exc:  # re2.error : syntaxe hors de RE2
+            raise _refusal(
+                "source_search_pattern_invalid",
+                "L'expression ne se lit pas en syntaxe RE2 (ni regard avant ou arrière, ni "
+                f"référence arrière) : {exc}.",
+                received=pattern,
+            ) from None
+        return lambda line: compiled.search(line) is not None
+    if ignore_case:
+        folded = wanted.casefold()
+        return lambda line: folded in line.casefold()
+    return lambda line: wanted in line
+
+
+def _shown(line: str) -> str:
+    text = line.rstrip("\r\n")
+    return text if len(text) <= MAX_LINE_CHARS else f"{text[:MAX_LINE_CHARS]}…"
+
+
+@dataclass
+class _Search:
+    """Ce qu'une recherche a parcouru, pour la réponse."""
+
+    items: list[Item]
+    files: int = 0
+    large: int = 0
+    truncated: bool = False
+
+
+def _search_clone(
+    clone: Path,
+    directory: str,
+    manifest: SourceManifest,
+    found: Callable[[str], bool],
+    state: _Search,
+) -> None:
+    """Cherche dans les fichiers du clone ; s'arrête au plafond de lignes ou de fichiers."""
+    for rel, file in _files(clone, directory, manifest):
+        if state.files >= MAX_SEARCHED_FILES:
+            state.truncated = True
+            return
+        state.files += 1
+        if file.stat().st_size > MAX_SEARCHED_BYTES:
+            state.large += 1
+            continue
+        decoded = _decode(file.read_bytes())
+        if decoded is None:
+            continue
+        lines = split_lines(decoded[0])
+        for index, line in enumerate(lines):
+            if not found(line):
                 continue
-            if len(items) >= MAX_WALKED:
-                return items, True
-            items.append(
+            if len(state.items) >= MAX_MATCHES:
+                state.truncated = True
+                return
+            before = lines[max(0, index - CONTEXT_LINES) : index]
+            after = lines[index + 1 : index + 1 + CONTEXT_LINES]
+            state.items.append(
                 Item(
                     identity={"source": manifest.slug, "path": rel},
-                    name=rel,
+                    name=f"{rel}:{index + 1}",
                     path=rel,
-                    summary={"size_bytes": file.stat().st_size},
+                    summary={
+                        "line": index + 1,
+                        "text": _shown(line),
+                        "before": [_shown(b) for b in before],
+                        "after": [_shown(a) for a in after],
+                    },
                 )
             )
-    return items, False
+
+
+def _searched(query: ListQuery) -> bool:
+    return query.filters.get("text") is not None or query.filters.get("pattern") is not None
+
+
+async def search_source_files(
+    ctx: PrimitiveContext, bv: BranchView, query: ListQuery
+) -> tuple[list[Item], dict[str, Any]]:
+    """Les lignes trouvées dans le code d'une source, ou de toutes les sources Git de
+    l'espace : une source nommée qui ne se lit pas est refusée ; sans source nommée, celles
+    qui ne se lisent pas (pas Git, code pas encore descendu) sont passées et dites."""
+    found = _matcher(query)
+    directory = query.filters.get("directory")
+    rel = check_path(directory) if directory is not None else ""
+    named = query.identity.get("source")
+    slugs = [named] if named is not None else await bv.read(list_source_slugs)
+    state = _Search([])
+    searched: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    for slug in slugs:
+        try:
+            manifest = await _manifest(bv, slug)
+            clone = _clone(ctx, bv, manifest.slug)
+        except PrimitiveError as exc:
+            if named is not None:
+                raise
+            skipped.append({"source": str(slug), "reason": exc.code})
+            continue
+        if rel and crosses_link(clone, clone / rel):
+            raise _refusal(
+                "source_file_link",
+                "Le chemin passe par un lien symbolique du dépôt : il ne se lit pas.",
+                received=directory,
+            )
+        await asyncio.to_thread(_search_clone, clone, rel, manifest, found, state)
+        searched.append({"source": manifest.slug, **await _commit(clone)})
+        if state.truncated:
+            break
+    facts: dict[str, Any] = {
+        "sources": searched,
+        "files_searched": state.files,
+        "truncated": state.truncated,
+        "max_matches": MAX_MATCHES,
+    }
+    if directory is not None:
+        facts["directory"] = rel
+    if state.large:
+        facts["files_too_large"] = state.large
+    if skipped:
+        facts["sources_skipped"] = skipped
+    return state.items, facts
 
 
 async def list_source_files(
     ctx: PrimitiveContext, bv: BranchView, query: ListQuery
 ) -> tuple[list[Item], dict[str, Any]]:
     """La liste de `list_documents` pour les fichiers du code d'une source : la source
-    (identité) et un répertoire (filtre) sont obligatoires."""
+    (identité) et un répertoire (filtre) sont obligatoires. Avec `text` ou `pattern`, la
+    recherche (`search_source_files`)."""
+    if _searched(query) or query.filters.get("case") is not None:
+        return await search_source_files(ctx, bv, query)
     source = query.identity.get("source")
     if source is None:
         raise _refusal(

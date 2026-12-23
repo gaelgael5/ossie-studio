@@ -1749,9 +1749,11 @@ DOCUMENT_TYPES = (
             "extension_raw. read_document gives the text, its encoding, the number of lines "
             "and the commit read; line_start / line_end read a range (lines counted from 1, "
             "as x-ossie-source.line). list_documents needs identity.source and "
-            "filters.directory. Files excluded by the manifest of the source, '.git', binary "
-            "files and paths through a symbolic link are refused. Read-only: the code is "
-            "downloaded by collect_source."
+            "filters.directory; with filters.text or filters.pattern it searches the code "
+            "instead (one source, or every Git source of the space without identity.source; "
+            "at most 200 lines found, 'truncated' when more). Files excluded by the "
+            "manifest of the source, '.git', binary files and paths through a symbolic "
+            "link are refused. Read-only: the code is downloaded by collect_source."
         ),
         label="fichier source",
         identity=(
@@ -1768,7 +1770,12 @@ DOCUMENT_TYPES = (
         read_capability="sources:read",
         locator=_source_file,
         store=stores.ReadOnlyStore("fichier source", ("collect_source",)),
-        list_filters=(source_files.DIRECTORY,),
+        list_filters=(
+            source_files.DIRECTORY,
+            source_files.TEXT,
+            source_files.PATTERN,
+            source_files.CASE,
+        ),
         writable=False,
         produced_by=("collect_source",),
         reads_source_code=True,
