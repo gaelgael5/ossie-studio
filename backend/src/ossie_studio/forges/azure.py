@@ -10,10 +10,12 @@ import structlog
 
 from ossie_studio.forges.base import (
     MALFORMED_BODY,
+    MAX_BRANCH_TIPS,
     PR_CLOSED,
     PR_MERGED,
     PR_OPEN,
     BranchHead,
+    BranchTip,
     ForgeError,
     ForgeFormSpec,
     ForgeIdentity,
@@ -218,6 +220,33 @@ class AzureDevOpsStrategy:
         except MALFORMED_BODY as exc:
             raise ForgeError("connection_url_unreachable") from exc
         return names
+
+    async def list_branch_tips(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, prefix: str
+    ) -> list[BranchTip]:
+        # Les statistiques des branches : chaque branche avec son dernier commit (auteur,
+        # date) en un appel ; le préfixe se filtre ici.
+        response = await _send(client, "GET", f"{_repo_api(url, repo)}/stats/branches", token)
+        check_listing(response)
+        tips: list[BranchTip] = []
+        try:
+            for branch in listing_body(response, "value"):
+                name = str(branch["name"]).removeprefix(_HEADS)
+                if not name.startswith(prefix):
+                    continue
+                commit = branch.get("commit") or {}
+                committer, author = commit.get("committer") or {}, commit.get("author") or {}
+                tips.append(
+                    BranchTip(
+                        name,
+                        str(commit.get("commitId") or ""),
+                        committer.get("date") or author.get("date"),
+                        author.get("name"),
+                    )
+                )
+        except MALFORMED_BODY as exc:
+            raise ForgeError("connection_url_unreachable") from exc
+        return sorted(tips, key=lambda t: t.name)[:MAX_BRANCH_TIPS]
 
     async def default_branch(
         self, client: httpx.AsyncClient, url: str, token: str, repo: str

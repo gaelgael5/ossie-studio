@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from ossie_studio import logsink
+from ossie_studio.api.abandoned_branches import router as api_abandoned_branches_router
 from ossie_studio.api.about import router as api_about_router
 from ossie_studio.api.agent_connections import router as api_agent_connections_router
 from ossie_studio.api.agent_profiles import router as api_agent_profiles_router
@@ -699,6 +700,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_teams_router)
     app.include_router(api_space_teams_router)
     app.include_router(api_space_user_rights_router)
+    app.include_router(api_abandoned_branches_router)
     app.include_router(api_space_connections_router)
     app.include_router(api_kind_rights_router)
     app.include_router(api_credentials_router)

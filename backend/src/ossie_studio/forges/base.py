@@ -137,6 +137,9 @@ def listing_body(response: httpx.Response, key: str | None = None) -> list[Any]:
 # --- Pull requests (epic « Publication par branche personnelle », enabler 9200614c) -------
 
 PR_OPEN = "open"
+# Au plus autant de branches lues avec leur dernier commit : GitHub demande un appel par
+# branche pour la date et l'auteur.
+MAX_BRANCH_TIPS = 100
 PR_MERGED = "merged"
 PR_CLOSED = "closed"
 _REASON_MAX = 300
@@ -209,6 +212,22 @@ def pr_error(
     if status in refused_statuses:
         return ForgeError(refused, reason)
     return ForgeError("connection_url_unreachable")
+
+
+# --- Branches d'un préfixe et leur dernier commit (ticket 66f3d824) ---------------------
+
+
+@dataclass(frozen=True)
+class BranchTip:
+    """Une branche du dépôt et son dernier commit, tels que la forge les donne : `sha`,
+    la date du commit (`committed_at`, ISO 8601, celle de la forge) et le nom de son
+    auteur. None quand la forge ne les rend pas : l'écran dit « inconnu » plutôt qu'une
+    valeur fausse."""
+
+    name: str
+    sha: str
+    committed_at: str | None = None
+    author: str | None = None
 
 
 # --- Surveillance des branches distantes (ticket ccb505f1) --------------------------------
@@ -351,6 +370,15 @@ class ForgeStrategy(Protocol):
         self, client: httpx.AsyncClient, url: str, token: str, repo: str, branch: str
     ) -> None:
         """Supprime une branche du dépôt."""
+        ...
+
+    async def list_branch_tips(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, prefix: str
+    ) -> list[BranchTip]:
+        """Les branches du dépôt dont le nom commence par `prefix`, avec leur dernier
+        commit (ticket 66f3d824 : les branches de publication abandonnées). Au plus
+        `MAX_BRANCH_TIPS` branches, par ordre de nom. Lève ForgeError comme une liste
+        (`check_listing`)."""
         ...
 
     # --- Surveillance des branches distantes (ticket ccb505f1) ----------------------------
