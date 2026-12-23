@@ -140,7 +140,9 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # synthèse gardée de chaque fichier (`process_summary`, `decision_summary`), pour que la
 # recherche globale les cherche sans relire les fichiers (tickets feb1dd99 et 7658c23f ;
 # Gael, 19/12/2026, réindexation acceptée, faite à la livraison).
-INDEXER_VERSION = 39
+# 40 : liens permis écrits dans le fichier d'extension de chaque type (`liens_permis`), pour
+# que la liste des types du MCP les montre sans relire les fichiers (ticket 8349628a).
+INDEXER_VERSION = 40
 
 ANY_TYPE = "*"
 
