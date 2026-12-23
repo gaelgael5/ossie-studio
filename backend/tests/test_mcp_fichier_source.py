@@ -328,7 +328,8 @@ async def test_genre_annonce_par_list_document_types(app: FastAPI, space: ApiSpa
     data = await _ok(app, AGENT, "list_document_types", {})
     found = next(t for t in data["document_types"] if t["document_type"] == "fichier_source")
     assert [f["name"] for f in found["identity"]] == ["source", "path"]
-    assert [f["name"] for f in found["list_filters"]] == ["directory"]
+    names = [f["name"] for f in found["list_filters"]]
+    assert names == ["directory", "text", "pattern", "case"]
     assert found["writable"] is False
     assert found["produced_by"] == ["collect_source"]
     assert found["read_capability"] == "sources:read"
