@@ -493,13 +493,14 @@ async def test_collecte_ecrit_le_contrat_des_routes_python(
     doc = load_document(text.encode("utf-8"))  # 10 : se charge
     assert _oas_errors(doc) == []  # 10 : valide OpenAPI 3.1
     assert doc["info"]["x-ossie-module"] == f"{module_key(API)}.schema.yaml"
-    # Le générateur lit l'index des fonctions, où le socle ne relie pas les types : le
-    # modèle reste nommé (signalé à Gael, ticket 4adb0ec3). Le `.extend.yaml` du module,
-    # lui, porte la copie reliée.
+    # Le socle relie les types de l'index des fonctions comme ceux d'une méthode (ticket
+    # b4c35929) : le modèle est recopié dans le contrat. Le `.extend.yaml` du module porte
+    # la même copie reliée.
     lire = doc["paths"]["/commandes/{id}"]["get"]
     assert lire["responses"]["200"]["content"]["application/json"]["schema"] == {
-        "x-unresolved-type": "Commande"
+        "$ref": "#/components/schemas/Commande"
     }
+    assert doc["components"]["schemas"]["Commande"]["properties"]["ref"]["type"] == "string"
     module = load_schema((raw / f"{module_key(API)}.extend.yaml").read_text("utf-8"))
     [placed] = [f for f in module["functions"] if f["name"] == "lire"]
     assert placed["entryPoint"]["responses"][0]["schema"] == {
