@@ -55,7 +55,13 @@ from ossie_studio.cartographie.diagram import (
     rules_path,
 )
 from ossie_studio.cartographie.indexed import IndexedCartographie
-from ossie_studio.cartographie.model import is_valid_key, object_path, object_ref, type_path
+from ossie_studio.cartographie.model import (
+    TYPES_DIR,
+    is_valid_key,
+    object_path,
+    object_ref,
+    type_path,
+)
 from ossie_studio.cartographie.object_links import links_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
 from ossie_studio.cartographie.rights import is_relation_type
@@ -775,6 +781,8 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         lister=lists.carto_types,
         index_lister=lists.carto_types_indexed,
         index_types=("carto_type", "carto_objet"),
+        # Les fichiers d'extension des types : leurs liens permis (ticket 8349628a).
+        index_facts=f"{TYPES_DIR}/",
         list_filters=(lists.NATURE, lists.ARCHIMATE),
     ),
     DocumentType(

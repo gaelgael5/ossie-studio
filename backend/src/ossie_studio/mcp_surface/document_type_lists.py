@@ -32,6 +32,7 @@ from ossie_studio.cartographie.diagram import (
     rule_slugs,
     rules_path,
 )
+from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.indexed import (
     DECISION_FACT,
     PROCESS_FACT,
@@ -42,8 +43,15 @@ from ossie_studio.cartographie.indexed import (
 )
 from ossie_studio.cartographie.indexed import TEXT_FACT as CARTO_TEXT_FACT
 from ossie_studio.cartographie.model import object_path, object_ref, split_ref, type_path
-from ossie_studio.cartographie.object_links import KINDS, SECTIONS, ObjectLinks, links_path
+from ossie_studio.cartographie.object_links import (
+    KINDS,
+    SECTIONS,
+    ObjectLinks,
+    allowed_list,
+    links_path,
+)
 from ossie_studio.cartographie.process import process_keys, process_path, process_summary
+from ossie_studio.cartographie.referentiel_links import read_extend_data
 from ossie_studio.cartographie.sequence import (
     annex_path,
     sequence_keys,
@@ -231,6 +239,14 @@ def _given(query: ListQuery, name: str) -> Any:
 # --- Cartographie -------------------------------------------------------------------------
 
 
+def _written_allowed(root: Path, slug: str) -> list[str]:
+    """Les liens permis écrits pour le type (ticket 8349628a) ; fichier illisible : aucun."""
+    try:
+        return allowed_list(read_extend_data(root, slug))
+    except CartographieError:
+        return []
+
+
 def carto_types(root: Path, query: ListQuery) -> list[Item]:
     space = read_cartographie(root)
     cat = catalog()
@@ -255,6 +271,7 @@ def carto_types(root: Path, query: ListQuery) -> list[Item]:
                     "layer": base.layer if base and not base.is_relation else None,
                     "nature": nature,
                     "objects": counts.get(ctype.slug, 0),
+                    "liens_permis": _written_allowed(root, ctype.slug),
                 },
             )
         )
@@ -355,6 +372,7 @@ def carto_types_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
                     "layer": base.layer if base and not base.is_relation else None,
                     "nature": nature,
                     "objects": counts.get(slug, 0),
+                    "liens_permis": space.allowed_links.get(slug, []),
                 },
                 version=space.type_versions.get(slug),
             )

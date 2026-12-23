@@ -145,6 +145,16 @@ def allowed_section(kinds: Iterable[str]) -> list[str] | None:
     return [k for k in KINDS if k in wanted] or None
 
 
+def allowed_list(data: Mapping[str, Any]) -> list[str]:
+    """Les sortes permises que le fichier d'extension écrit, dans l'ordre de `KINDS` ;
+    section absente ou illisible : aucune (ticket 8349628a, lecture par le MCP)."""
+    try:
+        allowed = parse_allowed(data)
+    except CartographieError:
+        return []
+    return [k for k in KINDS if k in allowed]
+
+
 def allowed_payload(kinds: Iterable[str]) -> dict[str, bool]:
     wanted = set(kinds)
     return {k: k in wanted for k in KINDS}
