@@ -779,6 +779,19 @@ export interface GitSpace {
   my_rights?: string[]
 }
 
+// Une branche de publication abandonnée sur la forge (ticket 66f3d824).
+export type AbandonedBranchCase = 'settled' | 'author_gone' | 'unknown'
+export interface AbandonedBranch {
+  branch: string
+  case: AbandonedBranchCase
+  committed_at: string | null
+  creator: string | null
+  creator_source: 'ossie' | 'forge'
+  branch_url: string | null
+  pr_url: string | null
+  publication_status: string | null
+}
+
 /** Une personne qui tient un droit sur un espace (ticket 19a24032). */
 export interface SpaceUserRight {
   user_id: string
@@ -7739,6 +7752,8 @@ export const api = {
     apiFetch(`/api/spaces/${spaceId}/teams/${teamId}`, { method: 'DELETE' }),
   // Administration de l'espace et droit de le supprimer, par personne (ticket 19a24032).
   listSpaceRights: (spaceId: string) => apiFetch<{ rights: SpaceUserRight[] }>(`/api/spaces/${spaceId}/rights`),
+  listAbandonedBranches: (spaceId: string) =>
+    apiFetch<{ branches: AbandonedBranch[]; truncated: boolean }>(`/api/spaces/${spaceId}/abandoned-branches`),
   grantSpaceRight: (spaceId: string, email: string, right: string) =>
     apiFetch<{ rights: SpaceUserRight[] }>(`/api/spaces/${spaceId}/rights`, {
       method: 'POST',
