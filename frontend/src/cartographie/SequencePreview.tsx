@@ -1,4 +1,5 @@
 import type { CartoSequencePreview } from '../apiClient'
+import { sanitizeSvg } from '../plantuml/sanitize'
 import { fitLabel } from './previewLabels'
 
 // Aperçu d'un diagramme de séquence sur sa vignette (epic « Cartographie — diagrammes de
@@ -8,11 +9,58 @@ import { fitLabel } from './previewLabels'
 // (`dotted*`), avec la pointe de leur flèche Mermaid (pleine, croix, asynchrone). Le
 // serveur tronque l'aperçu : « … » le dit (`more`). Un message dont un participant n'est
 // pas dans l'aperçu n'est pas dessiné.
+// Icônes et écart (epic 35d47731) : un participant qui porte une icône du catalogue la montre
+// à la place de sa boîte (comme le composant, qui la dessine au-dessus du nom, et à la place
+// du bonhomme d'un acteur), son nom dessous. Les participants sont placés comme dans le
+// dessin, à l'échelle : une largeur tirée de leur nom, et l'écart effectif de la séquence
+// entre deux voisins ; le tout réduit pour tenir dans la vignette, sans être agrandi au-delà
+// de la taille d'une boîte d'avant l'epic.
 
 const MARGIN = 8
 const BOX_HEIGHT = 16
 const FONT = 8
 const HEAD = 5
+const ICON = 12
+// La largeur d'une boîte dans le dessin du composant, d'après son nom (police de 13 px) :
+// ce qui donne leur proportion aux écarts.
+const DRAWN_CHAR = 7.3
+const DRAWN_PAD = 24
+const DRAWN_MIN = 60
+const DRAWN_MAX = 220
+const DEFAULT_GAP = 42
+// Au plus, une boîte de 60 px du dessin fait 78 px dans la vignette (80 avant l'epic).
+const MAX_SCALE = 1.3
+
+/** Le centre et la largeur de chaque participant dans la vignette. */
+export function previewColumns(labels: string[], width: number, gap: number): { x: number; w: number }[] {
+  const drawn = labels.map((label) => Math.min(DRAWN_MAX, Math.max(DRAWN_MIN, label.length * DRAWN_CHAR + DRAWN_PAD)))
+  const total = drawn.reduce((sum, w) => sum + w, 0) + Math.max(0, labels.length - 1) * gap
+  const room = width - 2 * MARGIN
+  const scale = total > 0 ? Math.min(room / total, MAX_SCALE) : 1
+  let left = MARGIN + (room - total * scale) / 2
+  return drawn.map((w) => {
+    const x = left + (w * scale) / 2
+    left += (w + gap) * scale
+    return { x, w: Math.max(8, w * scale) }
+  })
+}
+
+/** L'icône prête à insérer : assainie (comme partout où un SVG de l'espace entre dans la
+ *  page), à la taille voulue. `null` : illisible. */
+const prepared = new Map<string, string | null>()
+function iconMarkup(svg: string): string | null {
+  const known = prepared.get(svg)
+  if (known !== undefined) return known
+  let out: string | null = null
+  const root = new DOMParser().parseFromString(sanitizeSvg(svg).svg, 'image/svg+xml').documentElement
+  if (root.localName === 'svg' && !root.querySelector('parsererror')) {
+    root.setAttribute('width', String(ICON))
+    root.setAttribute('height', String(ICON))
+    out = new XMLSerializer().serializeToString(root)
+  }
+  prepared.set(svg, out)
+  return out
+}
 
 interface Props {
   preview: CartoSequencePreview | null
@@ -25,9 +73,12 @@ export function SequencePreview({ preview, width = 300, height = 130 }: Props) {
   if (participants.length === 0) {
     return <svg className="carto-process-preview carto-seq-preview" viewBox={`0 0 ${width} ${height}`} aria-hidden="true" />
   }
-  const column = (width - 2 * MARGIN) / participants.length
-  const xs = new Map(participants.map((p, i) => [p.id, MARGIN + column * (i + 0.5)]))
-  const boxWidth = Math.max(8, Math.min(column - 6, 80))
+  const columns = previewColumns(
+    participants.map((p) => p.label || p.id),
+    width,
+    preview?.participant_gap ?? DEFAULT_GAP,
+  )
+  const xs = new Map(participants.map((p, i) => [p.id, columns[i].x]))
   const lifeTop = MARGIN + BOX_HEIGHT
   const bottom = height - MARGIN - (preview?.more ? 6 : 0)
   // Sous les têtes (libellé d'un acteur compris), puis un pas régulier.
@@ -36,15 +87,24 @@ export function SequencePreview({ preview, width = 300, height = 130 }: Props) {
   const step = messages.length > 1 ? Math.min(12, (bottom - first) / (messages.length - 1)) : 0
   return (
     <svg className="carto-process-preview carto-seq-preview" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-      {participants.map((p) => {
-        const x = xs.get(p.id) ?? 0
+      {participants.map((p, i) => {
+        const { x, w: boxWidth } = columns[i]
         const label = fitLabel(p.label || p.id, boxWidth - 4, FONT)
+        const icon = p.icon && preview?.icons?.[p.icon] ? iconMarkup(preview.icons[p.icon]) : null
         return (
           <g key={p.id} className="carto-seq-preview-participant">
             <line className="carto-seq-preview-life" x1={x} y1={lifeTop} x2={x} y2={bottom} />
-            {p.type === 'actor' ? (
+            {icon || p.type === 'actor' ? (
               <>
-                <Actor x={x} y={MARGIN} />
+                {icon ? (
+                  <g
+                    className="carto-seq-preview-icon"
+                    transform={`translate(${x - ICON / 2} ${MARGIN})`}
+                    dangerouslySetInnerHTML={{ __html: icon }}
+                  />
+                ) : (
+                  <Actor x={x} y={MARGIN} />
+                )}
                 <text className="carto-bpmn-label" fontSize={FONT} x={x} y={lifeTop + 6} textAnchor="middle" dominantBaseline="middle">
                   {label}
                 </text>

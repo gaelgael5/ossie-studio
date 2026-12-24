@@ -27,9 +27,12 @@ DB_TYPES = ("postgres", "sqlserver", "snowflake")
 # Une org Salesforce, lue par une connexion Salesforce (ticket 8ee7db0e) : tous ses
 # objets, sans filtre — le tri se fait en curation.
 SALESFORCE_TYPE = "salesforce"
+# Un environnement de déploiement dbt Cloud, lu par une connexion dbt Cloud (ticket
+# 8871061f) : tous ses nœuds, sans filtre — le tri se fait en curation.
+DBT_CLOUD_TYPE = "dbt-cloud"
 # Le dépôt de contrats a quitté les Sources pour l'espace Contrats (ticket e3ea0336) :
 # une source `openapi` encore présente est signalée « type inconnu », sans plantage.
-SOURCE_TYPES = (GIT_TYPE, *DB_TYPES, SALESFORCE_TYPE)
+SOURCE_TYPES = (GIT_TYPE, *DB_TYPES, SALESFORCE_TYPE, DBT_CLOUD_TYPE)
 
 # Clés autorisées, par type. Toute autre clé est refusée (manifeste strict).
 # `parsing_profile` : le profil de parsing suivi (Gael, 08/12/2026) ; il remplace la
@@ -51,6 +54,8 @@ _DB_KEYS = {"database", "schemas", "exclusions", "relation_profiles"}
 # (la collecte s'arrête quand il en reste moins) ; `record_type_values` : lire, par
 # record type, les valeurs de picklist autorisées. Aucune clé ne filtre les objets.
 _SALESFORCE_KEYS = {"quota_reserve_percent", "record_type_values"}
+# `environment_id` : l'environnement de déploiement lu, choisi dans la liste de la connexion.
+_DBT_CLOUD_KEYS = {"environment_id"}
 # `contract_naming` : la règle de nommage des contrats exposés (ticket 02db8d37), hors de
 # `parameters` : elle ne change rien à la collecte (`collected_settings` ne la compare pas).
 _TOP_KEYS = {
@@ -177,6 +182,8 @@ def _validate(data: dict[str, Any]) -> list[str]:
         errors += _validate_db_params(params)
     elif source_type == SALESFORCE_TYPE:
         errors += _validate_salesforce_params(params)
+    elif source_type == DBT_CLOUD_TYPE:
+        errors += _validate_dbt_cloud_params(params)
 
     errors += validate_naming(data.get("contract_naming"))
     # La forme « type/CLÉ », l'existence et le type de l'objet se contrôlent à l'écriture,
@@ -245,6 +252,25 @@ def _validate_db_params(params: dict[str, Any]) -> list[str]:
         if key in params and _str_list(params[key]) is None:
             errors.append(f"{key}_invalid")
     return errors
+
+
+def _validate_dbt_cloud_params(params: dict[str, Any]) -> list[str]:
+    errors = [f"unknown_key:parameters.{k}" for k in sorted(set(params) - _DBT_CLOUD_KEYS, key=str)]
+    environment = params.get("environment_id")
+    if "environment_id" not in params:
+        errors.append("environment_id_required")
+    elif not dbt_environment_id(environment):
+        errors.append("environment_id_invalid")
+    return errors
+
+
+def dbt_environment_id(value: Any) -> str:
+    """L'identifiant d'environnement dbt d'un manifeste (entier, ou chaîne de chiffres), en
+    chaîne ; vide s'il est mal formé."""
+    if isinstance(value, bool):
+        return ""
+    text = str(value).strip() if isinstance(value, (int, str)) else ""
+    return text if text.isascii() and text.isdigit() and len(text) <= 18 else ""
 
 
 def _validate_salesforce_params(params: dict[str, Any]) -> list[str]:

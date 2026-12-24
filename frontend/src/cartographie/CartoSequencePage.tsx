@@ -49,7 +49,9 @@ import { ChangedElsewhereNotice } from './ChangedElsewhereNotice'
 import { useRelatedNames } from './relatedNames'
 import { relationStylesOf } from './relationStyles'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
-import { participantAlias, sequenceErrorOf } from './urbanSequence'
+import { SEQUENCE_GAP_KEY, participantAlias, sequenceErrorOf } from './urbanSequence'
+import { SequenceGapField } from './SequenceGap'
+import type { IconChoice } from './SequenceIconField'
 import type {
   SequenceAutonumber as Autonumber,
   SequenceBlockType,
@@ -80,6 +82,12 @@ import { useSpaceCapabilities } from '../spaceCapabilities'
 // le serveur contrôle la séquence avant de l'écrire ; une garde en quittant l'écran. Sans
 // le droit « Cartographie : modifier » : le même éditeur en lecture seule, sans boîte à
 // outils, sans enregistrement ni action d'écriture.
+// Icônes et écart entre participants (epic 35d47731) : le catalogue d'icônes de l'espace et
+// l'écart effectif arrivent avec le contenu ; l'éditeur, la section « Icône » du panneau, les
+// exports et les clichés les reçoivent de la même lecture. L'écart propre à la séquence se
+// règle dans ses propriétés (rien de sélectionné) : il est tenu par la page, comme la
+// description, et n'est écrit dans l'annexe (clé `participant_gap` à sa racine) qu'à
+// « Enregistrer », s'il a été changé.
 
 const EDITOR_ID = 'carto-sequence'
 // Clés de la racine de l'annexe propres à Ossie, écrites par la création, l'import et le
@@ -188,6 +196,19 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   const current = useMemo(() => sequenceServerReferences(opened), [opened])
   const found = useMemo(() => foundReferences(current), [current])
   const opening = useMemo(() => sequenceOpening(opened, current), [opened, current])
+  const icons = opened?.icons
+  const iconChoices = useMemo<IconChoice[]>(
+    () => Object.entries(icons ?? {}).map(([name, svg]) => ({ name, svg })).sort((a, b) => a.name.localeCompare(b.name)),
+    [icons],
+  )
+  // L'écart propre à la séquence, changé ici et pas encore enregistré (undefined : pas
+  // touché ; null : retiré). Il vaut pour le contenu ouvert : un autre contenu passé à
+  // l'éditeur (rechargement) le remet à zéro.
+  const [gapEdit, setGapEdit] = useState<{ opened: unknown; value: number | null } | null>(null)
+  const gapDraft = gapEdit && gapEdit.opened === opened ? gapEdit.value : undefined
+  const gap = opened?.participant_gap
+  const spaceGap = gap ? (gap.space ?? gap.default) : undefined
+  const participantGap = gapDraft === undefined ? gap?.value : (gapDraft ?? spaceGap)
   const tools = useQuery({
     queryKey: [...summaryKey, 'outils'],
     queryFn: () => api.getCartoSequenceToolbox(spaceId, branchId, sequenceKey),
@@ -217,6 +238,9 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
       const source = element.current.getSource()
       const extend: Record<string, unknown> = { ...source.extend }
       for (const kept of SERVER_KEYS) delete extend[kept]
+      // L'écart changé dans les propriétés de la séquence ; vide : la clé disparaît.
+      if (gapDraft === null) delete extend[SEQUENCE_GAP_KEY]
+      else if (gapDraft !== undefined) extend[SEQUENCE_GAP_KEY] = gapDraft
       const sentDescription = description.pending
       await api.saveCartoSequence(spaceId, branchId, sequenceKey, { mermaid: source.mermaid, extend, description: sentDescription })
       return sentDescription
@@ -294,12 +318,14 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     const current = editor.getModel()
     return new Set([...current.participants.map((p) => p.id), ...current.items.map((i) => i.id)])
   }
-  // Le participant d'un objet porte sa référence dès sa création (marqueur du composant).
+  // Le participant d'un objet porte sa référence dès sa création (marqueur du composant), et
+  // l'icône associée au type de l'objet s'il en a une (feature 23c300db).
   const addObject = (tool: CartoSequenceObjectTool) =>
     act((editor) => {
       const alias = participantAlias(tool.key, taken(editor))
       editor.insertParticipant({ id: alias, label: tool.name, type: 'participant' })
-      editor.update(alias, { extend: { reference: { cle: tool.key, type: tool.type, nom: tool.name } } })
+      const reference = { cle: tool.key, type: tool.type, nom: tool.name }
+      editor.update(alias, { extend: tool.sequence_icon ? { reference, icon: tool.sequence_icon } : { reference } })
     })
   const addParticipant = (type: 'participant' | 'actor') =>
     act((editor) => {
@@ -570,6 +596,8 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                         readOnly={!editing}
                         related={related}
                         referenceStyles={referenceStyles}
+                        icons={icons}
+                        participantGap={participantGap}
                         onChanged={() => {
                           if (editing) touch()
                           refresh()
@@ -599,6 +627,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                       tools={tools.data}
                       references={opened?.references ?? []}
                       found={found}
+                      icons={iconChoices}
                       readOnly={!editing}
                       summary={
                         data ? (
@@ -607,12 +636,30 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                             participants={model.participants.length}
                             messages={messagesCount}
                             settings={
-                              <SequenceAutonumber
-                                value={model.autonumber}
-                                readOnly={!editing}
-                                disabled={!ready}
-                                onChange={setAutonumber}
-                              />
+                              <>
+                                <SequenceAutonumber
+                                  value={model.autonumber}
+                                  readOnly={!editing}
+                                  disabled={!ready}
+                                  onChange={setAutonumber}
+                                />
+                                {gap ? (
+                                  <SequenceGapField
+                                    value={gapDraft === undefined ? gap.own : gapDraft}
+                                    placeholder={spaceGap ?? gap.default}
+                                    max={gap.max}
+                                    readOnly={!editing}
+                                    disabled={!ready}
+                                    hint={t(gap.space === null ? 'cartoSeqGapHintDefault' : 'cartoSeqGapHintSpace', {
+                                      value: spaceGap,
+                                    })}
+                                    onChange={(value) => {
+                                      setGapEdit({ opened, value })
+                                      touch()
+                                    }}
+                                  />
+                                ) : null}
+                              </>
                             }
                           >
                             <SequenceLinkedObjects

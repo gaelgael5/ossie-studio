@@ -10,7 +10,7 @@ import type { BpmnElement } from '../cartographie/urbanBpmn'
 import { DMN_TAG, applyTypePatterns, loadUrbanDmn } from '../cartographie/urbanDmn'
 import type { DmnElement } from '../cartographie/urbanDmn'
 import { exportSession } from '../cartographie/urbanExport'
-import { SEQUENCE_TAG, loadUrbanSequence } from '../cartographie/urbanSequence'
+import { SEQUENCE_TAG, applySequenceDrawing, loadUrbanSequence } from '../cartographie/urbanSequence'
 import type { SequenceElement } from '../cartographie/urbanSequence'
 
 // D'où vient le dessin d'un cliché. Le composant du genre est chargé avec :
@@ -159,6 +159,8 @@ const SOURCES: Record<SnapshotGenre, GenreSource> = {
       const sequence = element as SequenceElement
       sequence.readonly = true
       applyReferenceStyles(sequence, styles)
+      // Les icônes et l'écart de la même version (epic 35d47731), comme dans l'éditeur.
+      applySequenceDrawing(sequence, content)
       sequence.setSource({ mermaid: content.mermaid, extend: content.extend })
     },
   },

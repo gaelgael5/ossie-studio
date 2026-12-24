@@ -23,7 +23,9 @@ from ossie_studio.secretstore.destinations import host_destination
 # Moteurs enregistrés. La valeur sert aussi de catégorie de secret. Salesforce
 # (ticket 8f6ce237) n'est pas une base SQL : il partage la page, le contrat et les
 # secrets, mais sa structure se lit par l'extracteur d'org, pas par `read_catalog`.
-ENGINES = ("postgres", "sqlserver", "snowflake", "salesforce")
+# dbt Cloud (ticket 6bddc167) non plus : un compte joint par un service token, dont un
+# environnement se lit par la Discovery API.
+ENGINES = ("postgres", "sqlserver", "snowflake", "salesforce", "dbt-cloud")
 
 # Délai maximal d'une vérification : une base qui ne répond pas ne bloque pas.
 VERIFY_TIMEOUT_SECONDS = 10.0

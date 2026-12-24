@@ -361,7 +361,9 @@ def test_schema_sql_absent_quand_rien_ne_le_dit_surement() -> None:
 def test_dialectes_sql_couvrent_tous_les_moteurs_a_catalogue() -> None:
     """Garde : un moteur SQL ajouté sans entrer dans `SQL_DIALECTS` verrait la règle
     « Schéma SQL » sans effet sur ses objets, sans aucun message."""
-    assert set(ENGINES) - {"salesforce"} == SQL_DIALECTS
+    # Salesforce et dbt Cloud (ticket 6bddc167) n'ont pas de catalogue SQL : leurs objets
+    # sont lus par leurs propres extracteurs.
+    assert set(ENGINES) - {"salesforce", "dbt-cloud"} == SQL_DIALECTS
 
 
 # --- Deux objets du catalogue pour une même clé raw (ticket 37a9e957) ------------------------

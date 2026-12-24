@@ -46,6 +46,13 @@ from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import type_keyword_problems
 from ossie_studio.cartographie.process import list_processes, read_process
 from ossie_studio.cartographie.sequence import list_sequences, read_sequence
+from ossie_studio.cartographie.sequence_icons import (
+    PARTICIPANT_ICON_UNKNOWN,
+    TYPE_ICON_UNKNOWN,
+    read_icon_catalog,
+    sequence_drawing_problems,
+    space_drawing_problems,
+)
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.doc_index.extract import ANY_TYPE
 from ossie_studio.doc_index.store import IndexedRow
@@ -226,8 +233,19 @@ _CARTO_WARNINGS = (
     "object_link_dataset_unknown",
     "object_link_document_unknown",
     "object_links_orphan",
+    # Icônes et écart des séquences (feature b5d89076) : une icône citée absente du
+    # catalogue (le participant ou le type n'en montre pas), un écart invalide (le niveau
+    # au-dessus s'applique), un réglage illisible (42 s'applique), un `x-sequence-icon` qui
+    # n'est pas un nom d'icône (le type n'en propose pas). Le dessin reste possible.
+    PARTICIPANT_ICON_UNKNOWN,
+    TYPE_ICON_UNKNOWN,
+    "type_sequence_icon_invalid",
+    "sequence_gap_invalid",
+    "sequence_settings_unreadable",
 )
-_CARTO_WARNING_PREFIXES = ("referentiel_link_",)
+# Les fichiers du dossier des icônes écartés du catalogue (SVG refusé par les règles de
+# l'enabler 45ff9e2d, nom inattendu) : signalés de même, jamais supprimés.
+_CARTO_WARNING_PREFIXES = ("referentiel_link_", "sequence_icon_")
 # Déjà une référence cassée (`references`, références sortantes de l'index) : une
 # extrémité de relation, un document, des règles ou un graphique cités par un modèle,
 # un objet cité par un processus ou une décision DMN, introuvables.
@@ -280,12 +298,18 @@ class CartoRule:
                 problems += read_decision(view, key, space=space).problems
             except CartographieError:
                 continue
-        # Les diagrammes de séquence (epic « Cartographie — diagrammes de séquence »).
+        # Les diagrammes de séquence (epic « Cartographie — diagrammes de séquence »), puis
+        # leurs icônes et leur écart (feature b5d89076), contre le catalogue lu une fois.
+        catalog = read_icon_catalog(view)
+        problems += space_drawing_problems(view, catalog, space.types)
         for key in list_sequences(view):
             try:
-                problems += read_sequence(view, key, space=space).problems
+                read = read_sequence(view, key, space=space)
             except CartographieError:
                 continue
+            problems += read.problems
+            if read.sequence is not None:
+                problems += sequence_drawing_problems(key, read.sequence.annex, catalog)
         out: list[Finding] = []
         seen: set[tuple[str, str, str, str]] = set()
         for p in problems:

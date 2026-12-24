@@ -17,7 +17,7 @@ import type { BpmnElement } from './urbanBpmn'
 import { DMN_TAG, loadUrbanDmn } from './urbanDmn'
 import type { DmnElement } from './urbanDmn'
 import { exportSession, hostFilename } from './urbanExport'
-import { SEQUENCE_TAG, loadUrbanSequence } from './urbanSequence'
+import { SEQUENCE_TAG, applySequenceDrawing, loadUrbanSequence } from './urbanSequence'
 import type { SequenceElement } from './urbanSequence'
 
 // Export d'un diagramme de la cartographie — modèle, séquence, processus BPMN, décision DMN —
@@ -57,6 +57,8 @@ export async function renderSequenceSvg(spaceId: string, branchId: string, key: 
   return offscreen<SequenceElement, DiagramExport>(SEQUENCE_TAG, async (element) => {
     element.readonly = true
     applyReferenceStyles(element, styles)
+    // Icônes et écart de l'éditeur (epic 35d47731) : même dessin dans l'export.
+    applySequenceDrawing(element, content)
     element.setSource({ mermaid: content.mermaid, extend: content.extend })
     const text = await element.exportSvg()
     const model = element.getModel()
@@ -182,6 +184,8 @@ const KINDS = {
       const sequence = element as SequenceElement
       sequence.readonly = true
       applyReferenceStyles(sequence, styles)
+      // Icônes et écart de l'éditeur (epic 35d47731) : `exportDiagram` (svg, png) les dessine.
+      applySequenceDrawing(sequence, content)
       sequence.setSource({ mermaid: content.mermaid, extend: content.extend })
     },
     formats: (at) => api.cartoDiagramExportFormats(at.spaceId, at.branchId, 'sequences'),

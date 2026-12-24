@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,7 @@ from ossie_studio.cartographie.sequence import (
     ORIGIN_KEY,
     SEQUENCES_DIR,
     TAGS_KEY,
+    Sequence,
     SequenceRead,
     annex_path,
     delete_sequence,
@@ -65,6 +67,14 @@ from ossie_studio.cartographie.sequence import (
     with_detail,
     with_name,
     with_references,
+)
+from ossie_studio.cartographie.sequence_icons import (
+    gap_payload,
+    participant_icons,
+    read_icon_catalog,
+    read_space_gap,
+    resolve_gap,
+    type_icon,
 )
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.deps import ConnDep
@@ -147,7 +157,40 @@ def _end(space: Cartographie, designation: str | None) -> dict[str, Any] | None:
     }
 
 
-def _summary(read: SequenceRead, space: Cartographie) -> dict[str, Any]:
+@dataclass(frozen=True)
+class Rendering:
+    """Ce qu'Ossie donne au composant pour dessiner une séquence comme l'éditeur (epic
+    35d47731) : le catalogue d'icônes résolu de l'espace (`icons`) et l'écart réglé pour
+    l'espace (`participantGap`, la séquence pouvant avoir le sien). Lu une fois par lecture,
+    pour toutes les séquences qu'elle sert."""
+
+    icons: dict[str, str]
+    space_gap: int | None
+
+
+def rendering(root: Path) -> Rendering:
+    space_gap, _problems = read_space_gap(root)  # signalés par la validation, pas ici
+    return Rendering(read_icon_catalog(root).svgs(), space_gap)
+
+
+def _preview(sequence: Sequence, drawn: Rendering) -> dict[str, Any]:
+    """L'aperçu de la vignette (features 23c300db et 150a1bcb) : celui du modèle, plus
+    l'icône de chaque participant qui en porte une au catalogue, le SVG de ces seules icônes
+    et l'écart effectif de la séquence, pour que la vignette dessine comme l'éditeur."""
+    preview = sequence.preview()
+    cited = participant_icons(sequence.annex)
+    icons: dict[str, str] = {}
+    for participant in preview["participants"]:
+        name = cited.get(str(participant["id"]))
+        if name is not None and name in drawn.icons:
+            participant["icon"] = name
+            icons[name] = drawn.icons[name]
+    preview["icons"] = icons
+    preview["participant_gap"] = resolve_gap(sequence.annex, drawn.space_gap).value
+    return preview
+
+
+def _summary(read: SequenceRead, space: Cartographie, drawn: Rendering) -> dict[str, Any]:
     """Ce que montre la liste pour une séquence (sans dates ni état du brouillon)."""
     sequence = read.sequence
     base: dict[str, Any] = {
@@ -182,13 +225,14 @@ def _summary(read: SequenceRead, space: Cartographie) -> dict[str, Any]:
         "references_count": sequence.references_count,
         "participants_count": sequence.participants_count,
         "messages_count": sequence.messages_count,
-        "preview": sequence.preview(),
+        "preview": _preview(sequence, drawn),
     }
 
 
 def _read_all(root: Path) -> list[dict[str, Any]]:
     space = read_cartographie(root)
-    return [_summary(read_sequence(root, key, space), space) for key in list_sequences(root)]
+    drawn = rendering(root)
+    return [_summary(read_sequence(root, key, space), space, drawn) for key in list_sequences(root)]
 
 
 def _decorate(
@@ -293,7 +337,7 @@ async def _write(
     def write(root: Path) -> dict[str, Any]:
         fn(root)
         space = read_cartographie(root)
-        return {**_summary(read_sequence(root, key, space), space)}
+        return {**_summary(read_sequence(root, key, space), space, rendering(root))}
 
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
@@ -445,7 +489,7 @@ async def get_sequence(
         space = read_cartographie(root)
         found = read_sequence(root, key, space)
         return {
-            **_summary(found, space),
+            **_summary(found, space, rendering(root)),
             # Ce que montre le champ « Description » de la page (ticket 000d3a27).
             "description": found.sequence.description if found.sequence else "",
             "problems": [problem_payload(p) for p in found.problems],
@@ -481,6 +525,17 @@ async def sequence_content(
         found = read_sequence(root, key, space)
         mermaid = (root / found.path).read_text(encoding="utf-8", errors="replace")
         sequence = found.sequence
+        drawn = rendering(root)
+        annex = sequence.annex if sequence is not None else {}
+        # Ce que l'éditeur, la vignette, les exports et les clichés donnent au composant
+        # (epic 35d47731) : le catalogue d'icônes résolu de l'espace (propriété `icons`) et
+        # l'écart effectif (`participantGap`), avec ce que le champ de l'écart doit montrer.
+        drawing = {
+            "icons": drawn.icons,
+            "participant_gap": gap_payload(
+                resolve_gap(annex, drawn.space_gap), drawn.space_gap, annex
+            ),
+        }
         if sequence is None:
             return {
                 "key": key,
@@ -489,6 +544,7 @@ async def sequence_content(
                 "references": [],
                 "diagram_references": [],
                 "item_references": [],
+                **drawing,
             }
         extend = with_references(sequence.annex, sequence, space)
         opened = sequence if extend is sequence.annex else sequence_of(sequence.mermaid, extend)
@@ -499,15 +555,19 @@ async def sequence_content(
             "references": referenced_objects(opened, space),
             "diagram_references": diagram_references(opened, space),
             "item_references": item_references(opened, space),
+            **drawing,
         }
 
     return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
 
 
-def toolbox(space: Cartographie) -> dict[str, Any]:
+def toolbox(space: Cartographie, icons: frozenset[str] | set[str] = frozenset()) -> dict[str, Any]:
     """La boîte à outils de l'éditeur : **tous les objets de l'espace** (Gael : « en
     attendant on voit tout dans la boîte à outils » ; types des participants non
-    restreints) et toutes les relations Flux, que porte un message."""
+    restreints) et toutes les relations Flux, que porte un message. `sequence_icon` : l'icône
+    associée au type de l'objet (`x-sequence-icon`), que l'éditeur pose quand on lie un
+    participant sans icône à cet objet (feature 23c300db) ; seulement si elle est au catalogue
+    (`icons`) : une icône retirée de l'espace n'est pas proposée."""
     cat = catalog()
     objects: list[dict[str, Any]] = []
     flows: list[dict[str, Any]] = []
@@ -536,6 +596,7 @@ def toolbox(space: Cartographie) -> dict[str, Any]:
                 )
             continue
         info = cat.get(archimate)
+        proposed = type_icon(ctype)
         objects.append(
             {
                 "ref": obj.ref,
@@ -545,6 +606,7 @@ def toolbox(space: Cartographie) -> dict[str, Any]:
                 "type_label": ctype.title if ctype else obj.type,
                 "archimate": archimate,
                 "icon": info.icon() if info else "",
+                "sequence_icon": proposed if proposed in icons else None,
             }
         )
     return {"objets": sorted(objects, key=_by_name), "flux": sorted(flows, key=_by_name)}
@@ -569,7 +631,7 @@ async def sequence_tools(
 
     def read(root: Path) -> dict[str, Any]:
         read_sequence(root, key)  # la séquence doit exister
-        return toolbox(read_cartographie(root))
+        return toolbox(read_cartographie(root), set(read_icon_catalog(root).icons))
 
     return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
 

@@ -71,6 +71,14 @@ from ossie_studio.cartographie.sequence import (
     with_references,
     with_tags,
 )
+from ossie_studio.cartographie.sequence_icons import (
+    GAP_KEY,
+    base_icons,
+    delete_icon,
+    icon_path,
+    save_icon,
+    write_space_gap,
+)
 from ossie_studio.cartographie.space import (
     Cartographie,
     check_batch,
@@ -787,6 +795,72 @@ def _soft_warnings(root: Path, process: Process, attached: list[Any]) -> list[st
 
 
 # --- Référentiels -------------------------------------------------------------------------
+
+
+class SequenceIconStore:
+    """Une icône de séquence (feature b5d89076) : le SVG, en texte, écrit par le service de
+    l'écran (`save_icon`, enabler 45ff9e2d), mêmes refus nommés (`sequence_icon_*`), rien de
+    revalidé ici. Le jeu de base d'Ossie se lit sans fichier ; il ne s'écrit pas : écrire sous
+    le nom d'une icône d'Ossie crée l'icône de l'espace qui la remplace, et supprimer cette
+    icône de l'espace fait revenir celle d'Ossie, comme à l'écran."""
+
+    def read(self, root: Path, location: Location) -> Document | None:
+        own = _file_document(root, location.path, _text)
+        if own is not None:
+            return own
+        svg = base_icons().get(location.identity["name"])
+        return Document(svg, value_version(svg), location.path or "") if svg else None
+
+    def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        if not isinstance(content, str):
+            raise DocumentError(
+                "write_content_invalid",
+                "$",
+                "Le contenu d'une icône de séquence est le SVG, en texte.",
+                received=type(content).__name__,
+            )
+        name = location.identity["name"]
+        # Remplacer une icône d'Ossie, c'est créer celle de l'espace : seul le fichier de
+        # l'espace compte pour le service.
+        save_icon(root, name, content, create=not (root / icon_path(name)).is_file())
+        return []
+
+    def delete(self, root: Path, location: Location) -> None:
+        name = location.identity["name"]
+        if not (root / icon_path(name)).is_file():
+            raise DocumentError(
+                "write_delete_unsupported",
+                "delete",
+                f"L'icône « {name} » est une icône d'Ossie : elle ne se supprime pas. Seule une "
+                "icône de l'espace se supprime (l'icône d'Ossie de même nom revient alors).",
+            )
+        delete_icon(root, name)
+
+
+class SequenceSettingsStore:
+    """Le réglage des séquences de l'espace (`cartographie/personnalisation/sequence.yaml`,
+    feature b5d89076) : l'écart entre participants, `participant_gap`, écrit par le service de
+    l'écran (`write_space_gap`), même refus `sequence_gap_invalid`. Sans fichier, pas de
+    document : les séquences prennent alors 42."""
+
+    def read(self, root: Path, location: Location) -> Document | None:
+        return _file_document(root, location.path, _readable)
+
+    def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        if not isinstance(content, Mapping) or not set(content) <= {GAP_KEY}:
+            raise DocumentError(
+                "write_content_invalid",
+                "$",
+                f"Le réglage des séquences est {{{GAP_KEY}: entier de 0 à 400, ou null}}.",
+                received=sorted(content)
+                if isinstance(content, Mapping)
+                else type(content).__name__,
+            )
+        write_space_gap(root, content.get(GAP_KEY))
+        return []
+
+    def delete(self, root: Path, location: Location) -> None:
+        write_space_gap(root, None)
 
 
 class ReferentielModelStore:

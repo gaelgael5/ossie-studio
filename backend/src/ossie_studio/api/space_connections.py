@@ -77,8 +77,16 @@ from ossie_studio.connections.usage import (
 )
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError, DbIdentity
+from ossie_studio.databases.dbt_cloud import ENGINE as DBT_CLOUD
+from ossie_studio.databases.dbt_cloud import DbtCloudEngine
 from ossie_studio.databases.keys import keyfile_secret_value
-from ossie_studio.databases.registry import get_engine, is_known_engine, secret_destination
+from ossie_studio.databases.registry import (
+    connection_details,
+    entered_params,
+    get_engine,
+    is_known_engine,
+    secret_destination,
+)
 from ossie_studio.databases.salesforce import ENGINE as SALESFORCE
 from ossie_studio.databases.salesforce import MODE_USER
 from ossie_studio.databases.saved import check_saved_db_connection
@@ -122,10 +130,6 @@ AUDIT_FORGE = "space_connection"
 AUDIT_DATABASE = "space_db_connection"
 AUDIT_API = "space_api_connection"
 SPACE_ADMIN = "spaces:admin"
-# Salesforce : paramètres qu'une connexion peut recevoir de l'écran ; le reste vient de la
-# vérification (comme pour une connexion personnelle, `api/db_connections.py`).
-_SALESFORCE_PARAMS = ("domain", "client_id", "mode")
-_SALESFORCE_DETAILS = ("mode", "org_id", "org_name", "api_version")
 # Ce que le formulaire d'un espace ne propose pas (le serveur le refuse de toute façon).
 _WITHHELD_OPTIONS = {(SALESFORCE, "mode"): frozenset({MODE_USER})}
 
@@ -201,11 +205,7 @@ def _forge_payload(
 
 
 def _db_payload(c: DbConnection, citing: dict[str, int], manage: bool) -> dict[str, object]:
-    details = (
-        {key: str(c.params.get(key) or "") for key in _SALESFORCE_DETAILS}
-        if c.engine == SALESFORCE
-        else {}
-    )
+    details = connection_details(c.engine, c.params)
     return {
         "id": str(c.id),
         "label": c.label,
@@ -536,9 +536,10 @@ async def delete_space_forge(
 
 
 def _engine_params(engine: str, raw: dict[str, str]) -> dict[str, object]:
-    params: dict[str, object] = dict(raw)
+    # Paramètres saisis que le moteur accepte ; le reste vient de la vérification (comme
+    # pour une connexion personnelle, `api/db_connections.py`).
+    params: dict[str, object] = dict(entered_params(engine, raw))
     if engine == SALESFORCE:
-        params = {key: value for key, value in params.items() if key in _SALESFORCE_PARAMS}
         if params.get("mode") == MODE_USER:
             # La connexion utilisateur porte l'accès d'une personne à son org : pas une
             # connexion d'espace (voir le module).
@@ -714,6 +715,32 @@ async def list_space_database_schemas(
     d6c0e8f2). Structure seulement, jamais de donnée."""
     found = await _database(conn, space_id, connection_id)
     return await database_schemas(conn, crypto, found, database)
+
+
+@router.get("/databases/{connection_id}/dbt-environments")
+async def list_space_dbt_environments(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: SpaceConnectionsUse,
+    space_id: uuid.UUID,
+    connection_id: uuid.UUID,
+) -> dict[str, object]:
+    """Les environnements de déploiement d'un compte dbt Cloud de l'espace, pour qu'une
+    source en choisisse un (ticket 8871061f). Lecture seule, jamais le jeton."""
+    found = await _database(conn, space_id, connection_id)
+    if found.engine != DBT_CLOUD:
+        raise ApiError("db_connection_not_found", status_code=404)
+    token = (await resolve_secret_value(conn, crypto, found.secret_slug)).reveal()
+    try:
+        environments = await asyncio.wait_for(
+            DbtCloudEngine().list_environments(found.params, token),
+            timeout=VERIFY_TIMEOUT_SECONDS * 3,
+        )
+    except DbEngineError as exc:
+        raise ApiError(exc.code, status_code=400) from None
+    except TimeoutError:
+        raise ApiError("dbt_unreachable", status_code=400) from None
+    return {"environments": [e.payload() for e in environments]}
 
 
 @router.delete("/databases/{connection_id}", status_code=204)

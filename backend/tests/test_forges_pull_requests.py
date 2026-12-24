@@ -447,6 +447,9 @@ async def test_azure_jeton_refuse_redirige() -> None:
 # --- Critère 4 : tout passe par le contrat ---------------------------------------------------
 
 _FORGE_APIS = re.compile(r"api\.github\.com|/api/v4|/api/v3|_apis/|gitlab\.com/api")
+# Des API qui ne sont pas des forges, mais dont les chemins ressemblent à ceux d'une forge :
+# `/api/v3` est aussi l'API d'administration de dbt Cloud (ticket 6bddc167).
+_NOT_FORGES = {"databases/dbt_cloud.py"}
 
 
 def test_aucun_service_n_appelle_l_api_d_une_forge_en_direct() -> None:
@@ -454,7 +457,9 @@ def test_aucun_service_n_appelle_l_api_d_une_forge_en_direct() -> None:
     offenders = [
         str(path.relative_to(src))
         for path in src.rglob("*.py")
-        if path.parent.name != "forges" and _FORGE_APIS.search(path.read_text(encoding="utf-8"))
+        if path.parent.name != "forges"
+        and str(path.relative_to(src)) not in _NOT_FORGES
+        and _FORGE_APIS.search(path.read_text(encoding="utf-8"))
     ]
     assert offenders == []
 

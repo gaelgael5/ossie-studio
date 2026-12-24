@@ -32,6 +32,7 @@ from ossie_studio.branch_watch.store import db_delete_source_watch, db_record_co
 from ossie_studio.connections.service import resolve_connection_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.databases.base import CATALOG_TIMEOUT, DbEngineError
+from ossie_studio.databases.dbt_cloud import DbtAccess
 from ossie_studio.databases.registry import get_engine
 from ossie_studio.databases.salesforce import SESSION_REFUSED, TOKEN_REVOKED
 from ossie_studio.databases.salesforce_service import open_session
@@ -64,16 +65,19 @@ from ossie_studio.sources.connection_use import (
     space_forge,
 )
 from ossie_studio.sources.contract_naming import template_problem
+from ossie_studio.sources.dbt_cloud_env import NOT_APPLIED
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.jobs import CollectJob, CollectJobs, JobKey
 from ossie_studio.sources.manifest import (
     DB_TYPES,
+    DBT_CLOUD_TYPE,
     GIT_TYPE,
     MANIFEST_VERSION,
     SALESFORCE_TYPE,
     SOURCE_TYPES,
     ManifestError,
     SourceManifest,
+    dbt_environment_id,
     manifest_from_mapping,
 )
 from ossie_studio.sources.naming_presets import PresetFile, preset_users, read_preset_files
@@ -491,6 +495,9 @@ def collect_error(code: str) -> SourceError:
         # Salesforce n'accepte plus le jeton de la connexion, même redemandé : rien
         # n'a été écrit, il faut reconnecter la connexion (ticket 8ee7db0e).
         return SourceError("sf_reconnect_required", 409)
+    if code.startswith("dbt_"):
+        # Refus de dbt Cloud ou environnement illisible (ticket 8871061f) : rien n'est écrit.
+        return SourceError(code, 409 if code == NOT_APPLIED else 502)
     if code.startswith("sf_"):
         # Refus de Salesforce, que l'écran sait dire (quota épuisé, API refusée…).
         return SourceError(code, 502)
@@ -769,6 +776,24 @@ async def _prepare_collect(
                 raise collect_error(exc.code) from None
 
         return launch_salesforce
+    if manifest.type == DBT_CLOUD_TYPE:
+        dbt = await database_for_source(conn, space_id, manifest)
+        token = (await resolve_secret_value(conn, crypto, dbt.secret_slug)).reveal()
+        try:
+            access = DbtAccess.from_params(dbt.params, token)
+        except DbEngineError as exc:
+            raise collect_error(exc.code) from None
+        environment_id = dbt_environment_id(manifest.parameters.get("environment_id"))
+
+        async def launch_dbt_cloud(view: DraftWorkdir) -> CollectReport:
+            try:
+                return await collector.collect_dbt_cloud(
+                    workdir=view, access=access, environment_id=environment_id, **common
+                )
+            except CollectionError as exc:
+                raise collect_error(exc.code) from None
+
+        return launch_dbt_cloud
     raise SourceError("invalid_request", 400, fields=["collect_unsupported"])
 
 

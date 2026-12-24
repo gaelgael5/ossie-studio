@@ -92,6 +92,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_snowflake_catalog.py",
         "test_postgres_catalog.py",
         "test_salesforce_*.py",
+        "test_dbt_cloud_*.py",
         "test_markdown_parser.py",
         # Fichiers collectés piégés : temps linéaire, bombe YAML (ticket e4b892f0).
         "test_collecte_fichiers_pieges.py",

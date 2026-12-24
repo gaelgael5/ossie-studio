@@ -2,7 +2,7 @@
  *  Une seule liste à l'écran (ticket bfd576fb) : le lien « Collecter » des sources et les
  *  types qu'une règle de tags peut viser en découlent. Le test serveur
  *  `test_tag_rules_source_types.py` vérifie qu'elle reste égale à celle du serveur. */
-export const SOURCE_TYPES: readonly string[] = ['git', 'postgres', 'sqlserver', 'snowflake', 'salesforce']
+export const SOURCE_TYPES: readonly string[] = ['git', 'postgres', 'sqlserver', 'snowflake', 'salesforce', 'dbt-cloud']
 
 /** La source cite une connexion qui n'est pas une connexion de son espace (ticket 7fb154f5) :
  *  un manifeste poussé hors d'Ossie, une connexion supprimée ou un slug inconnu. Le serveur
