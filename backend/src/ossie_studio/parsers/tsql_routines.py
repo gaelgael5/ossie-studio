@@ -23,6 +23,8 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from ossie_studio import linear_re
+
 PROCEDURE = "procedure"
 FUNCTION = "function"
 TABLE = "TABLE"
@@ -31,9 +33,15 @@ DEFAULT_SCHEMA = "dbo"
 _MODIFIERS = {"OUT": "OUTPUT", "OUTPUT": "OUTPUT", "READONLY": "READONLY"}
 _HEADER_END = {"WITH", "FOR", "AS"}
 _RETURNS_END = {"WITH", "AS", "BEGIN", "RETURN"}
-_START = re.compile(
-    r"\s*(?:(?:--[^\n]*\n|/\*.*?\*/)\s*)*CREATE\s+(?:OR\s+ALTER\s+)?(?:PROC|PROCEDURE|FUNCTION)\b",
-    re.IGNORECASE | re.DOTALL,
+# RE2, en temps linéaire : ce motif revient en arrière sur un lot piégé (ticket 4c75c5fa,
+# voir `linear_re`). `(?:[^\w]|\z)` tient lieu de `\b`, que RE2 limite à l'ASCII : le
+# mot-clé n'est pas suivi d'une lettre, même accentuée.
+_START = linear_re.compile(
+    r"\s*(?:(?:--[^\n]*\n|/\*.*?\*/)\s*)*CREATE\s+(?:OR\s+ALTER\s+)?(?:PROC|PROCEDURE|FUNCTION)"
+    r"(?:[^\w]|\z)",
+    ignore_case=True,
+    dot_all=True,
+    text_classes=True,
 )
 _WORD = re.compile(r"[A-Za-z_#][\w$#]*")
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")

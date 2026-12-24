@@ -24,11 +24,11 @@ contrat, lui, n'est jamais modifié.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlparse
 
+from ossie_studio import linear_re
 from ossie_studio.parsers.application import dump_functions, is_extend_name
 from ossie_studio.parsers.base import OutputAction
 from ossie_studio.parsers.conventions import ConventionError, SchemaReadError, load_schema
@@ -40,7 +40,9 @@ LINKED = "linked"
 ABSENT = "absent"
 
 _HTTP_METHODS = ("get", "post", "put", "patch", "delete", "options", "head")
-_PARAM = re.compile(r"\{[^}]*\}")
+# RE2, en temps linéaire : ce motif revient en arrière sur une route piégée (ticket
+# 4c75c5fa, voir `linear_re`).
+_PARAM = linear_re.compile(r"\{[^}]*\}")
 
 # (verbe, route normalisée) → opérations des contrats.
 OperationIndex = dict[tuple[str, str], list[dict[str, str]]]
@@ -68,10 +70,10 @@ def server_prefixes(doc: Mapping[str, Any]) -> list[str]:
         raw_vars = server.get("variables")
         variables: dict[str, Any] = raw_vars if isinstance(raw_vars, dict) else {}
 
-        def default(match: re.Match[str], variables: dict[str, Any] = variables) -> str:
+        def default(match: Any, variables: dict[str, Any] = variables) -> str:
             var = variables.get(match.group(0)[1:-1])
             value = var.get("default") if isinstance(var, dict) else None
-            return str(value) if value is not None else match.group(0)
+            return str(value) if value is not None else str(match.group(0))
 
         # Seul le chemin compte : une variable dans l'hôte est sans effet.
         path = _PARAM.sub(default, urlparse(url).path if "://" in url else url)

@@ -36,6 +36,7 @@ import yaml
 from defusedxml import ElementTree as DefusedET  # type: ignore[import-untyped]
 from sqlglot import exp
 
+from ossie_studio import linear_re
 from ossie_studio.databases.sqlserver_types import type_fragment
 from ossie_studio.parsers.application import module_key, module_schema
 from ossie_studio.parsers.base import (
@@ -91,10 +92,13 @@ _GO_RE = re.compile(r"^\s*GO\s*(--.*)?$", re.IGNORECASE)
 # toute l'instruction : sans point-virgule, sqlglot range l'ordre suivant dans le même
 # `Command`, et ce `CREATE TABLE` perdu doit rester signalé.
 _SQL_NAME = r"""(?:\[[^\]]*\]|"[^"]*"|[\w@#$]+)"""
-_CONSTRAINT_TOGGLE_RE = re.compile(
+# RE2, en temps linéaire : ce motif revient en arrière sur un ordre piégé (ticket 4c75c5fa,
+# voir `linear_re`).
+_CONSTRAINT_TOGGLE_RE = linear_re.compile(
     rf"^\s*TABLE\s+{_SQL_NAME}(?:\s*\.\s*{_SQL_NAME})*\s+(?:WITH\s+(?:NO)?CHECK\s+)?"
     rf"(?:NO)?CHECK\s+CONSTRAINT\s+(?:ALL|{_SQL_NAME}(?:\s*,\s*{_SQL_NAME})*)\s*;?\s*$",
-    re.IGNORECASE,
+    ignore_case=True,
+    text_classes=True,
 )
 
 # Ordres connus mais sans intérêt pour les schémas (ignorés sans signalement).
@@ -256,9 +260,14 @@ def _table_ident(node: exp.Expression) -> tuple[str, str]:
     return "dbo", node.name
 
 
+# RE2, en temps linéaire : ce motif revient en arrière sur un nom piégé (ticket 4c75c5fa,
+# voir `linear_re`).
+_COLUMN_LIST = linear_re.compile(r"\(([^)]*)\)")
+
+
 def _column_names(node: exp.Expression) -> list[str]:
     text = node.sql(dialect="tsql")
-    match = re.search(r"\(([^)]*)\)", text)
+    match = _COLUMN_LIST.search(text)
     if match is None:
         return []
     return [_strip_ident(p) for p in match.group(1).split(",") if p.strip()]
@@ -530,22 +539,30 @@ def _is_sdk_project(root: Any) -> bool:
 
 
 _GLOB_TOKEN = re.compile(r"(\*\*/|\*\*|\*|\?)")
+# RE2 lit de l'UTF-8 : les octets d'un nom de fichier hors UTF-8, que Python garde sous
+# U+DC80 à U+DCFF, sont lus à la place comme des caractères privés, un pour un, dans le
+# motif comme dans le chemin.
+_UNDECODABLE = {code: code - 0xDC80 + 0xF700 for code in range(0xDC80, 0xDD00)}
 
 
 def _match_include(pattern: str, all_sql: set[str]) -> set[str]:
     """Les `.sql` du dépôt que désigne une valeur `Include` / `Remove` (ticket
     878222ee). Sans casse : ces projets sont écrits sous Windows, où `DBO\\tables`
     et `dbo/Tables` sont le même dossier. Motifs MSBuild : `**` = tout sous-dossier,
-    `*` et `?` dans un seul nom."""
+    `*` et `?` dans un seul nom. Le motif vient du fichier projet : il est lu par RE2, en
+    temps linéaire (ticket 4c75c5fa, voir `linear_re`)."""
     if not _GLOB_TOKEN.search(pattern):
         if pattern in all_sql:
             return {pattern}
         low = pattern.lower()
         return {p for p in all_sql if p.lower() == low}
     parts = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
-    regex = "".join(parts.get(t, re.escape(t)) for t in _GLOB_TOKEN.split(pattern))
-    compiled = re.compile(regex, re.IGNORECASE)
-    return {p for p in all_sql if compiled.fullmatch(p)}
+    regex = "".join(
+        parts.get(t) or linear_re.escape(t.translate(_UNDECODABLE))
+        for t in _GLOB_TOKEN.split(pattern)
+    )
+    compiled = linear_re.compile(regex, ignore_case=True)
+    return {p for p in all_sql if compiled.fullmatch(p.translate(_UNDECODABLE))}
 
 
 def _items(value: str | None) -> list[str]:
@@ -855,9 +872,7 @@ class SqlServerProjectParser:
         collecte suivante ne demande plus rien, et une source qui n'a jamais eu de
         SQL n'a jamais d'index."""
         outputs = sorted(set(previous.get("outputs", previous.get("sorties")) or []))
-        indexes = [
-            name for name in (_INDEX_NAME, FUNCTIONS_INDEX) if context.raw.read_index(name)
-        ]
+        indexes = [name for name in (_INDEX_NAME, FUNCTIONS_INDEX) if context.raw.read_index(name)]
         if not outputs and not indexes:
             return PluginResult()
         # L'index des fonctions supprimé, le socle retire l'extension du module

@@ -55,7 +55,10 @@ _HEADING = linear_re.compile(r"^#{2,6}\s+(.+?)\s*$", multi_line=True)
 _FENCE = linear_re.compile(r"```.*?\n(.*?)```", dot_all=True)
 _INLINE_CODE = re.compile(r"`([^`\n]+)`")
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{2,}")
-_PASCAL = re.compile(r"\b([A-Z][a-zA-Z0-9]*[a-z][a-zA-Z0-9]*)\b")
+# Les mots entiers d'un bloc de code, dont `_is_pascal` garde ceux en PascalCase : un motif
+# qui cherchait ces noms directement revenait en arrière sur un bloc piégé (ticket
+# 4c75c5fa). RE2, en temps linéaire ; `\w` y lit les lettres accentuées, comme avant.
+_WORD = linear_re.compile(r"\w+", text_classes=True)
 # La cible d'une image (`![…](cible)`) ou d'un lien (`[…](cible)`) : les deux vont dans
 # la même liste. RE2 : `[` répété sans `]` faisait revenir `re` en arrière (faille H6).
 _TARGET = linear_re.compile(r"\[[^\]]*\]\(([^)]+)\)")
@@ -115,6 +118,13 @@ def _title(path: str, text: str) -> str:
     return path.rsplit("/", 1)[-1]
 
 
+def _is_pascal(word: str) -> bool:
+    """Le mot est-il en PascalCase : lettres et chiffres sans accent, une majuscule en
+    tête, au moins une minuscule (`Facture`, `LigneDeCommande2` ; ni `API`, ni `Ma_Classe`,
+    ni `Élément`)."""
+    return word.isascii() and word.isalnum() and word[0].isupper() and word != word.upper()
+
+
 def _mentions(text: str) -> list[str]:
     """Identifiants cités : code inline qui ressemble à un identifiant, et noms
     PascalCase dans les blocs de code. Déterministe (trié, dédoublonné)."""
@@ -124,8 +134,7 @@ def _mentions(text: str) -> list[str]:
         if _IDENT.fullmatch(token):
             found.add(token)
     for block in _FENCE.findall(text):
-        for name in _PASCAL.findall(block):
-            found.add(name)
+        found.update(word for word in _WORD.findall(block) if _is_pascal(word))
     return sorted(found)
 
 

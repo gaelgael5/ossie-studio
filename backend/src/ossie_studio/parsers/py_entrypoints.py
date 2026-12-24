@@ -27,6 +27,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from ossie_studio import linear_re
 from ossie_studio.parsers.source_constants import NO_CONSTANTS, Constants
 
 HTTP_METHODS = {
@@ -50,7 +51,9 @@ FASTAPI, FLASK = "fastapi", "flask"
 _FRAMEWORKS = {"FastAPI": FASTAPI, "APIRouter": FASTAPI, "Flask": FLASK, "Blueprint": FLASK}
 _ROUTER_NAME = re.compile(r"^(?:app|router|api|bp|blueprint|application)$|_router$|_bp$|_app$")
 _CELERY_NAME = re.compile(r"^(?:app|celery|celery_app|worker)$|_celery$|_app$")
-_FLASK_PARAM = re.compile(r"<(?:([\w]+)(?:\([^)>]*\))?:)?(\w+)>")
+# RE2, en temps linéaire : ce motif revient en arrière sur une route piégée (ticket
+# 4c75c5fa, voir `linear_re`).
+_FLASK_PARAM = linear_re.compile(r"<(?:([\w]+)(?:\([^)>]*\))?:)?(\w+)>", text_classes=True)
 
 
 # --- Expressions lues ---------------------------------------------------------------------
@@ -171,7 +174,7 @@ class Router:
 
 
 def normalize(path: str) -> str:
-    return _FLASK_PARAM.sub(r"{\2}", path)
+    return str(_FLASK_PARAM.sub(r"{\2}", path))
 
 
 def converters(path: str | None) -> dict[str, str]:
