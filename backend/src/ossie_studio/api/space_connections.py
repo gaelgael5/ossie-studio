@@ -77,6 +77,8 @@ from ossie_studio.connections.usage import (
 )
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError, DbIdentity
+from ossie_studio.databases.dbt_cloud import ENGINE as DBT_CLOUD
+from ossie_studio.databases.dbt_cloud import DbtCloudEngine
 from ossie_studio.databases.keys import keyfile_secret_value
 from ossie_studio.databases.registry import (
     connection_details,
@@ -713,6 +715,32 @@ async def list_space_database_schemas(
     d6c0e8f2). Structure seulement, jamais de donnée."""
     found = await _database(conn, space_id, connection_id)
     return await database_schemas(conn, crypto, found, database)
+
+
+@router.get("/databases/{connection_id}/dbt-environments")
+async def list_space_dbt_environments(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: SpaceConnectionsUse,
+    space_id: uuid.UUID,
+    connection_id: uuid.UUID,
+) -> dict[str, object]:
+    """Les environnements de déploiement d'un compte dbt Cloud de l'espace, pour qu'une
+    source en choisisse un (ticket 8871061f). Lecture seule, jamais le jeton."""
+    found = await _database(conn, space_id, connection_id)
+    if found.engine != DBT_CLOUD:
+        raise ApiError("db_connection_not_found", status_code=404)
+    token = (await resolve_secret_value(conn, crypto, found.secret_slug)).reveal()
+    try:
+        environments = await asyncio.wait_for(
+            DbtCloudEngine().list_environments(found.params, token),
+            timeout=VERIFY_TIMEOUT_SECONDS * 3,
+        )
+    except DbEngineError as exc:
+        raise ApiError(exc.code, status_code=400) from None
+    except TimeoutError:
+        raise ApiError("dbt_unreachable", status_code=400) from None
+    return {"environments": [e.payload() for e in environments]}
 
 
 @router.delete("/databases/{connection_id}", status_code=204)
