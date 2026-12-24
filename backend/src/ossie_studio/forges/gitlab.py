@@ -11,10 +11,12 @@ from defusedxml import ElementTree as SafeET
 
 from ossie_studio.forges.base import (
     MALFORMED_BODY,
+    MAX_BRANCH_TIPS,
     PR_CLOSED,
     PR_MERGED,
     PR_OPEN,
     BranchHead,
+    BranchTip,
     ForgeError,
     ForgeFormSpec,
     ForgeIdentity,
@@ -170,6 +172,42 @@ class GitLabStrategy:
                 raise ForgeError("connection_url_unreachable") from exc
             if len(batch) < _PER_PAGE:
                 return names
+            page += 1
+
+    async def list_branch_tips(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, prefix: str
+    ) -> list[BranchTip]:
+        # `search=^préfixe` : les branches qui commencent par le préfixe, avec leur
+        # dernier commit (date, auteur) dans la même réponse.
+        tips: list[BranchTip] = []
+        page = 1
+        while True:
+            response = await _send(
+                client,
+                "GET",
+                f"{_api(url)}/projects/{_project(repo)}/repository/branches",
+                token,
+                params={"search": f"^{prefix}", "per_page": _PER_PAGE, "page": page},
+            )
+            check_listing(response)
+            batch = listing_body(response)
+            try:
+                for branch in batch:
+                    name = str(branch["name"])
+                    commit = branch.get("commit") or {}
+                    if name.startswith(prefix):
+                        tips.append(
+                            BranchTip(
+                                name,
+                                str(commit.get("id") or ""),
+                                commit.get("committed_date") or commit.get("authored_date"),
+                                commit.get("author_name"),
+                            )
+                        )
+            except MALFORMED_BODY as exc:
+                raise ForgeError("connection_url_unreachable") from exc
+            if len(batch) < _PER_PAGE or len(tips) >= MAX_BRANCH_TIPS:
+                return sorted(tips, key=lambda t: t.name)[:MAX_BRANCH_TIPS]
             page += 1
 
     async def default_branch(

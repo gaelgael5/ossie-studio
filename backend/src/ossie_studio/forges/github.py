@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from urllib.parse import quote
 
@@ -7,10 +8,12 @@ import httpx
 
 from ossie_studio.forges.base import (
     MALFORMED_BODY,
+    MAX_BRANCH_TIPS,
     PR_CLOSED,
     PR_MERGED,
     PR_OPEN,
     BranchHead,
+    BranchTip,
     ForgeError,
     ForgeFormSpec,
     ForgeIdentity,
@@ -30,6 +33,8 @@ _GITHUB_COM = "https://github.com"
 # Commits récents lus avec la tête d'une branche surveillée (ticket ccb505f1) : de quoi
 # compter le retard d'une copie dans la même réponse.
 _WATCH_WINDOW = 50
+# Appels simultanés pour lire le dernier commit des branches d'un préfixe.
+_TIP_CONCURRENCY = 8
 
 
 def _api_base(url: str) -> str:
@@ -161,6 +166,45 @@ class GitHubStrategy:
             if len(batch) < _PER_PAGE:
                 return names
             page += 1
+
+    async def list_branch_tips(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, prefix: str
+    ) -> list[BranchTip]:
+        # Les références d'un préfixe en un appel (`matching-refs`), puis le commit de
+        # chacune : GitHub ne rend ni la date ni l'auteur avec la référence.
+        response = await _send(
+            client,
+            "GET",
+            f"{_repo_api(url, repo)}/git/matching-refs/heads/{quote(prefix, safe='/')}",
+            token,
+        )
+        check_listing(response)
+        heads: list[tuple[str, str]] = []
+        try:
+            for ref in listing_body(response):
+                name = str(ref["ref"]).removeprefix("refs/heads/")
+                if name.startswith(prefix):
+                    heads.append((name, str(ref["object"]["sha"])))
+        except MALFORMED_BODY as exc:
+            raise ForgeError("connection_url_unreachable") from exc
+        heads = sorted(heads)[:MAX_BRANCH_TIPS]
+        gate = asyncio.Semaphore(_TIP_CONCURRENCY)
+
+        async def tip(name: str, sha: str) -> BranchTip:
+            async with gate:
+                commit = await _send(client, "GET", f"{_repo_api(url, repo)}/commits/{sha}", token)
+            if commit.status_code >= 300:
+                return BranchTip(name, sha)
+            try:
+                data = commit.json().get("commit") or {}
+                committer, author = data.get("committer") or {}, data.get("author") or {}
+                return BranchTip(
+                    name, sha, committer.get("date") or author.get("date"), author.get("name")
+                )
+            except MALFORMED_BODY:
+                return BranchTip(name, sha)
+
+        return list(await asyncio.gather(*(tip(n, sha) for n, sha in heads)))
 
     async def default_branch(
         self, client: httpx.AsyncClient, url: str, token: str, repo: str

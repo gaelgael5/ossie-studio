@@ -11,6 +11,7 @@ import { useSession } from '../hooks'
 import { SpaceTeamsSection } from './SpaceTeamsSection'
 import { SpaceConnectionsSection } from './SpaceConnectionsSection'
 import { SpaceRightsSection } from './SpaceRightsSection'
+import { SpaceAbandonedBranchesSection } from './SpaceAbandonedBranchesSection'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { BaseBranchPicker } from '../components/BaseBranchPicker'
 import { BusyButton } from '../components/BusyButton'
@@ -522,6 +523,7 @@ export function SpaceDetailPage() {
               même raison (un espace sans branche reçoit déjà ses connexions). */}
           <SpaceConnectionsSection spaceId={spaceId} />
           <SpaceRightsSection spaceId={spaceId} />
+          <SpaceAbandonedBranchesSection spaceId={spaceId} />
         </>
       ) : null}
 

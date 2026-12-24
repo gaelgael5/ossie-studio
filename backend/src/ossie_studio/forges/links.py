@@ -45,3 +45,22 @@ def forge_file_url(
             url += f"&line={line}&lineEnd={line}&lineStartColumn=1&lineEndColumn=1"
         return url
     return None
+
+
+def forge_branch_url(forge: str, base_url: str, repo: str, ref: str) -> str | None:
+    """Adresse web de la branche `ref` du dépôt `repo` (ticket 66f3d824)."""
+    if not repo or not ref:
+        return None
+    safe_ref = quote(ref, safe="/")
+    if forge == "github":
+        return f"{_github_web_base(base_url)}/{repo}/tree/{safe_ref}"
+    if forge == "gitlab":
+        base = base_url.rstrip("/") or "https://gitlab.com"
+        return f"{base}/{repo}/-/tree/{safe_ref}"
+    if forge == "azure_devops":
+        project, _, name = repo.partition("/")
+        return (
+            f"{base_url.rstrip('/')}/{quote(project)}/_git/{quote(name or project)}"
+            f"?version=GB{quote(ref, safe='')}"
+        )
+    return None
