@@ -32,12 +32,20 @@ from httpx import ASGITransport, AsyncClient
 from ossie_studio.app import create_app
 from ossie_studio.backup import restore as restore_module
 from ossie_studio.backup import restore_job
-from ossie_studio.backup.archive import MANIFEST, Backup
+from ossie_studio.backup.archive import (
+    FORMAT,
+    FORMAT_VERSION,
+    MANIFEST,
+    Backup,
+    key_check,
+    manifest_signature,
+)
 from ossie_studio.backup.restore import (
     RestoreRefused,
     _TarRules,
     check_git_config,
     marker_path,
+    plan_archive,
     volumes,
 )
 from ossie_studio.backup.restore_job import STALE_SECONDS, purge_stale
@@ -56,6 +64,7 @@ from tests.conftest import (
     ADMIN_EMAIL,
     ADMIN_PASSWORD,
     OTHER_MASTER_KEY,
+    TEST_MASTER_KEY,
     login,
     make_settings,
 )
@@ -322,8 +331,13 @@ def _rewrite(
     manifest: Callable[[dict[str, Any]], None] | None = None,
     replace: dict[str, bytes] | None = None,
     add: dict[str, bytes] | None = None,
+    sign: bool = True,
 ) -> bytes:
-    """Une archive retouchée : parties remplacées (manifeste mis d'accord), entrées ajoutées."""
+    """Une archive retouchée : parties remplacées (manifeste mis d'accord), entrées ajoutées.
+
+    Le manifeste est signé à nouveau avec la clé du banc, pour atteindre les contrôles qui
+    suivent celui de la signature. `sign=False` garde la signature telle qu'elle est : ce
+    qu'obtient quelqu'un qui retouche l'archive sans tenir la clé de l'instance."""
     source = zipfile.ZipFile(io.BytesIO(data))
     meta = json.loads(source.read(MANIFEST))
     out = io.BytesIO()
@@ -341,6 +355,8 @@ def _rewrite(
             target.writestr(name, body)
         if manifest is not None:
             manifest(meta)
+        if sign:
+            meta["signature"]["value"] = manifest_signature(meta, bytes.fromhex(TEST_MASTER_KEY))
         target.writestr(MANIFEST, json.dumps(meta))
     return out.getvalue()
 
@@ -565,6 +581,179 @@ async def test_archive_sans_compte_administrateur_refusee(
     finally:
         await drop_database(name)
     await _refused(app, admin_b, settings, data, "restore_no_admin")
+
+
+# --- Ticket bc33ae6b : une archive retouchée hors d'Ossie est refusée ----------------------
+
+
+def _manifest_of(data: bytes) -> dict[str, Any]:
+    meta: dict[str, Any] = json.loads(zipfile.ZipFile(io.BytesIO(data)).read(MANIFEST))
+    return meta
+
+
+def _users_with_admin_profile(data: bytes, email: str) -> bytes:
+    """Les lignes de `users` de l'archive, où le compte `email` porte le profil du compte
+    administrateur."""
+    source = zipfile.ZipFile(io.BytesIO(data))
+    meta = _manifest_of(data)
+    columns = [c["name"] for t in meta["tables"] if t["name"] == "users" for c in t["columns"]]
+    at_email, at_profile = columns.index("email"), columns.index("profile_id")
+    rows = [line.split("\t") for line in source.read("base/users.copy").decode().splitlines()]
+    profile = next(row[at_profile] for row in rows if row[at_email] == ADMIN_EMAIL)
+    changed = 0
+    for row in rows:
+        if row[at_email] == email:
+            assert row[at_profile] != profile
+            row[at_profile] = profile
+            changed += 1
+    assert changed == 1
+    return "".join("\t".join(row) + "\n" for row in rows).encode()
+
+
+def _without_signature(meta: dict[str, Any]) -> None:
+    del meta["signature"]
+
+
+def _signed_with_another_key(meta: dict[str, Any]) -> None:
+    meta["signature"]["value"] = manifest_signature(meta, bytes.fromhex(OTHER_MASTER_KEY))
+
+
+def _key_check_as_signature(meta: dict[str, Any]) -> None:
+    meta["signature"]["value"] = meta["key_check"]["value"]
+
+
+def _other_public_url(meta: dict[str, Any]) -> None:
+    meta["to_review_after_restore"]["public_url"] = "https://ailleurs.example.com"
+
+
+async def test_archive_modifiee_hors_d_ossie_refusee(
+    app: FastAPI, admin_b: AsyncClient, settings: Settings, archive_a: bytes
+) -> None:
+    """Critère 1 du ticket bc33ae6b : un fichier de l'archive changé après la sauvegarde,
+    manifeste remis d'accord sans la clé de l'instance. Refus nommé, rien n'a changé
+    (`_refused` compare la base et les volumes de B avant et après)."""
+    users = {"base/users.copy": _users_with_admin_profile(archive_a, "vendeur@example.com")}
+    work = zipfile.ZipFile(io.BytesIO(archive_a)).read("volumes/work.tar")
+    volume = {"volumes/work.tar": work.replace(b"nom: Caisse\n", b"nom: Rayons\n")}
+    assert volume["volumes/work.tar"] != work
+    crafted = [
+        # La signature d'origine, sur un manifeste qui n'est plus celui qu'elle signait.
+        _rewrite(archive_a, replace=users, sign=False),
+        _rewrite(archive_a, replace=volume, sign=False),
+        # Le contenu intact, le manifeste seul retouché.
+        _rewrite(archive_a, manifest=_other_public_url, sign=False),
+        # Plus de signature, ou une signature qui n'est pas celle de la clé de l'instance.
+        _rewrite(archive_a, replace=users, manifest=_without_signature, sign=False),
+        _rewrite(archive_a, replace=users, manifest=_signed_with_another_key, sign=False),
+        _rewrite(archive_a, replace=users, manifest=_key_check_as_signature, sign=False),
+    ]
+    for data in crafted:
+        await _refused(app, admin_b, settings, data, "restore_signature_invalid")
+
+
+async def test_archive_sans_signature_refusee(
+    app: FastAPI, admin_b: AsyncClient, settings: Settings, archive_a: bytes
+) -> None:
+    """Décision de Gael du 20/12/2026 : une archive sans signature (telle qu'elles étaient
+    faites avant ce contrôle), même intacte, est refusée pour tout le monde. Le compte qui
+    l'envoie ici est administrateur."""
+    unsigned = _rewrite(archive_a, manifest=_without_signature, sign=False)
+    assert "signature" not in _manifest_of(unsigned)
+    await _refused(app, admin_b, settings, unsigned, "restore_signature_invalid")
+
+
+async def test_partie_changee_sous_un_manifeste_signe_refusee(
+    app: FastAPI, admin_b: AsyncClient, settings: Settings, archive_a: bytes
+) -> None:
+    """Critère 1, l'autre moitié : le manifeste d'origine, signature valable, et une partie
+    de même taille dont le contenu a changé. Son empreinte signée ne correspond plus."""
+    original = _manifest_of(archive_a)
+
+    def untouched(meta: dict[str, Any]) -> None:
+        meta.clear()
+        meta.update(original)
+
+    source = zipfile.ZipFile(io.BytesIO(archive_a))
+    for entry, old, new in (
+        ("base/users.copy", b"vendeur@example.com", b"gerante@example.com"),
+        ("volumes/work.tar", b"nom: Caisse\n", b"nom: Rayons\n"),
+    ):
+        body = source.read(entry)
+        changed = body.replace(old, new)
+        assert changed != body and len(changed) == len(body)
+        data = _rewrite(archive_a, replace={entry: changed}, manifest=untouched, sign=False)
+        assert _manifest_of(data) == original
+        await _refused(app, admin_b, settings, data, "restore_archive_incomplete")
+
+
+async def test_archive_remplacee_apres_le_controle_refusee(
+    app: FastAPI, admin_b: AsyncClient, settings: Settings, archive_a: bytes
+) -> None:
+    """La signature est revue au moment de restaurer : un fichier qui ne serait plus celui
+    que le contrôle a vu est refusé avant tout changement."""
+    before = await _state_of_b(app, settings)
+    ready = await _upload(admin_b, archive_a)
+    assert ready["state"] == "ready", ready
+    users = {"base/users.copy": _users_with_admin_profile(archive_a, "vendeur@example.com")}
+    app.state.restore.upload.write_bytes(_rewrite(archive_a, replace=users, sign=False))
+    answer = await admin_b.post(
+        f"{RESTORE}/start", json={"token": ready["id"], "confirmation": "RESTAURER"}
+    )
+    assert answer.status_code == 202, answer.text
+    done = await _wait(admin_b, ready["id"], {"done", "failed"})
+    assert done["state"] == "failed" and done["changed"] is False, done
+    assert done["error"]["code"] == "restore_signature_invalid"
+    assert await _state_of_b(app, settings) == before
+    assert (await admin_b.get("/api/session")).json()["authenticated"] is True
+    for volume in volumes(settings):
+        assert not volume.staging.exists()
+    assert not app.state.restore.upload.exists()
+    assert not marker_path(settings).exists()
+
+
+@pytest.mark.parametrize(
+    "signature",
+    [
+        None,
+        "",
+        "0" * 64,
+        [],
+        {},
+        {"value": None},
+        {"value": 0},
+        {"value": ""},
+        {"value": "0" * 64},
+        {"value": "é" * 64},
+        {"value": ["0" * 64]},
+    ],
+)
+def test_signature_absente_ou_mal_formee_refusee(signature: object) -> None:
+    """Le contrôle de la signature vient juste après celui de la clé maîtresse, avant toute
+    autre lecture du manifeste : aucune forme inattendue ne passe, ni ne fait une panne."""
+    key = bytes.fromhex(TEST_MASTER_KEY)
+    manifest: dict[str, Any] = {
+        "format": FORMAT,
+        "format_version": FORMAT_VERSION,
+        "key_check": {"value": key_check(key)},
+    }
+    if signature is not None:
+        manifest["signature"] = signature
+    empty = io.BytesIO()
+    with zipfile.ZipFile(empty, "w"):
+        pass
+    with zipfile.ZipFile(empty) as archive:
+        with pytest.raises(RestoreRefused) as caught:
+            plan_archive(archive, manifest, key)
+        assert caught.value.code == "restore_signature_invalid"
+        # Signé avec la clé de l'instance, le même manifeste atteint les contrôles suivants.
+        manifest["signature"] = {"value": manifest_signature(manifest, key)}
+        with pytest.raises(RestoreRefused) as caught:
+            plan_archive(archive, manifest, key)
+        assert caught.value.code == "restore_not_a_backup"
+        # Avec une autre clé maîtresse, c'est d'abord la clé qui est nommée.
+        with pytest.raises(RestoreRefused) as caught:
+            plan_archive(archive, manifest, bytes.fromhex(OTHER_MASTER_KEY))
+        assert caught.value.code == "restore_other_master_key"
 
 
 # --- Critère 3 : archive d'un schéma plus ancien ------------------------------------------

@@ -4,6 +4,15 @@ L'archive est celle du ticket 1 (`archive.py`) : des DONNÉES de tables au forma
 `COPY`, deux volumes en tar, un manifeste écrit en dernier. Elle est envoyée par une personne
 et traitée comme une donnée non fiable (piège 1) : rien de ce qu'elle porte ne s'exécute.
 
+**Archive signée** (ticket bc33ae6b) : le compte qui restaure tient `backup:admin`, pas
+forcément l'administration ; il ne restaure donc que ce qu'une instance a sauvegardé, tel
+quel. Le manifeste est signé avec la clé maîtresse (`manifest_signature`) et porte
+l'empreinte de chaque partie : une archive sans signature valable, ou dont une partie ne
+correspond plus à son empreinte signée, est refusée avant tout changement (`plan_archive`,
+puis les contrôles d'empreinte). La signature ne dit ni l'âge de l'archive ni l'instance :
+une sauvegarde plus ancienne, ou celle d'une autre instance qui tient la même clé maîtresse,
+se restaure.
+
 Ce module fait le travail ; `restore_job.py` l'orchestre dans l'application (arrêt des tâches
 de fond, bascule, reprise). Ordre, et pourquoi :
 
@@ -73,6 +82,7 @@ from ossie_studio.backup.archive import (
     MANIFEST,
     RESTORE_DIRNAME,
     key_check,
+    signature_matches,
 )
 from ossie_studio.backup.tables import db_list_tables
 from ossie_studio.config import Settings
@@ -287,6 +297,12 @@ def plan_archive(archive: zipfile.ZipFile, manifest: dict[str, Any], master_key:
     value = check.get("value") if isinstance(check, dict) else None
     if not isinstance(value, str) or not hmac.compare_digest(value, expected):
         raise RestoreRefused("restore_other_master_key")
+    # La signature ensuite, avant toute autre lecture du manifeste (ticket bc33ae6b) : tout
+    # ce qui suit le croit, à commencer par l'empreinte de chaque partie. Sans signature
+    # valable, rien ne dit que l'archive est restée celle qu'une instance a produite. Une
+    # archive sans signature (faite avant ce contrôle) reçoit le même refus.
+    if not signature_matches(manifest, master_key):
+        raise RestoreRefused("restore_signature_invalid")
 
     database = manifest.get("database")
     if not isinstance(database, dict):

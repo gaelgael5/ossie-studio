@@ -10266,6 +10266,7 @@ export const fr = {
       restore_archive_incomplete: 'L’archive est incomplète ou abîmée : une partie ne correspond pas à son empreinte.',
       restore_archive_unexpected_entry: 'L’archive contient une entrée inattendue : « {{entry}} ».',
       restore_other_master_key: 'Cette sauvegarde a été faite avec une autre clé maîtresse : ses secrets ne se déchiffreraient pas ici.',
+      restore_signature_invalid: 'Cette archive n’est pas signée par cette instance, ou elle a été modifiée après la sauvegarde : elle est refusée. Une sauvegarde se restaure telle qu’Ossie l’a produite.',
       restore_schema_newer: 'Cette sauvegarde vient d’une version plus récente d’Ossie (schéma {{archive}}, ici {{instance}}) : mettez d’abord cette instance à jour.',
       restore_schema_unknown: 'Le schéma de cette sauvegarde (version {{archive}}) ne correspond pas à celui que connaît cette instance.',
       restore_encoding: 'La base de cette instance n’est pas en UTF-8 ({{encoding}}) : la restauration n’est pas possible.',

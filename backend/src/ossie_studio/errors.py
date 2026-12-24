@@ -518,6 +518,7 @@ ERROR_CODES: tuple[str, ...] = (
     "restore_archive_incomplete",
     "restore_archive_unexpected_entry",
     "restore_other_master_key",
+    "restore_signature_invalid",
     "restore_schema_newer",
     "restore_schema_unknown",
     "restore_encoding",

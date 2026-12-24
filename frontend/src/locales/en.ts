@@ -10238,6 +10238,7 @@ export const en = {
       restore_archive_incomplete: 'The archive is incomplete or damaged: a part does not match its checksum.',
       restore_archive_unexpected_entry: 'The archive contains an unexpected entry: “{{entry}}”.',
       restore_other_master_key: 'This backup was made with another master key: its secrets could not be decrypted here.',
+      restore_signature_invalid: 'This archive is not signed by this instance, or it was changed after the backup: it is refused. A backup is restored exactly as Ossie produced it.',
       restore_schema_newer: 'This backup comes from a newer version of Ossie (schema {{archive}}, here {{instance}}): upgrade this instance first.',
       restore_schema_unknown: 'The schema of this backup (version {{archive}}) does not match the one this instance knows.',
       restore_encoding: 'The database of this instance is not UTF-8 ({{encoding}}): the restore is not possible.',
