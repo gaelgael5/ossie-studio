@@ -120,7 +120,9 @@ def test_caractere_nul_et_texte_non_encodable_nettoyes() -> None:
     )
     assert "\x00" not in name and "\\u0000" not in data
     data.encode("utf-8")
-    assert json.loads(data)["primitive"] == "xy"
+    # Remplacé, pas retiré : la règle du filtre commun (`db/text.py`, ticket bdc43b2a).
+    assert json.loads(data) == {"primitive": "x\ufffdy", "bad": "a\ufffdb"}
+    assert name == "mcp_call\ufffd"
     # Un antislash suivi de « u0000 » écrit tel quel n'est pas un caractère nul : gardé.
     assert json.loads(logsink._row({"event": "e", "path": "c:\\u0000"})[3])["path"] == "c:\\u0000"
 
@@ -156,7 +158,8 @@ async def test_caractere_nul_ecrit_dans_la_vraie_base_sans_perdre_le_lot(app: Fa
         )
     assert [r["event"] for r in rows] == ["apres", "avant", "mcp_call"]
     # Un objet, décodé par le pool (ticket c5166934) : plus une chaîne JSON à relire.
-    assert rows[2]["data"]["primitive"] == "outilinconnu"
+    assert rows[2]["data"]["primitive"] == "outil\ufffdinconnu"
+    assert rows[0]["data"]["bad"] == "a\ufffdb"
 
 
 async def test_copie_desactivee_vide_la_file_sans_ecrire_ni_compter() -> None:

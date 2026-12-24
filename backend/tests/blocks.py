@@ -194,6 +194,9 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_db_passes.py",
         "test_db_pool.py",
         "test_db_like.py",
+        # Ce que PostgreSQL refuse : filtre commun des textes, refus d'une valeur à
+        # l'écriture (ticket bdc43b2a).
+        "test_db_text.py",
         "test_tree_guard.py",
         "test_logsink.py",
         # Sauvegarde de l'instance (ticket 4bd30611).

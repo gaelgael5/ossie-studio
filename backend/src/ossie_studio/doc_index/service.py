@@ -38,8 +38,16 @@ from pathlib import Path
 import asyncpg
 import structlog
 
+from ossie_studio.db.refusal import VALUE_REFUSED, undoable
+from ossie_studio.db.text import is_storable_json, storable_json
 from ossie_studio.doc_index import store
-from ossie_studio.doc_index.extract import INDEXER_VERSION, IndexedFile, index_file, path_key
+from ossie_studio.doc_index.extract import (
+    INDEXER_VERSION,
+    IndexedDocument,
+    IndexedFile,
+    index_file,
+    path_key,
+)
 from ossie_studio.doc_index.store import View, ViewKey
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.remarks.follow import follow_published_tree
@@ -137,19 +145,49 @@ def index_guarded(path: str, data: bytes) -> IndexedFile:
     raw 4bda1580) : sans elle, un seul fichier inattendu faisait échouer la comparaison
     de toute la vue, donc Validation, Publier et la recherche de l'espace. Le fichier
     n'est pas avalé : il reste dans la vue (sa clé de chemin), le journal garde son
-    chemin et la pile, jamais son contenu ; un fichier de source garde `facts_error`."""
-    try:
-        return index_file(path, data)
-    except Exception as exc:  # `Exception` : une annulation n'est pas rattrapée.
-        log_crash("doc_index_file_failed", exc, path=path)
-        facts = None
-        if path.startswith(f"{SOURCES_DIR}/"):
-            # Import local, comme dans `index_file` : les faits des sources importent
-            # eux-mêmes des modules proches de l'index.
-            from ossie_studio.sources.raw_facts import failed_facts
+    chemin et la pile, jamais son contenu ; un fichier de source garde `facts_error`.
 
-            facts = failed_facts(path, data, crash_detail(exc))
-        return IndexedFile(keys=[path_key(path)], facts=facts)
+    La garde va jusqu'à ce que la base accepte (ticket bdc43b2a) : un texte que
+    PostgreSQL refuse (`db/text.py`) ne fait pas lever l'extraction, il faisait refuser
+    l'écriture du fichier, donc la même comparaison. Il est remplacé dans ce que l'index
+    retient, cache dérivé de Git ; le fichier reste tel quel dans le dépôt."""
+    try:
+        return _storable(path, index_file(path, data))
+    except Exception as exc:  # `Exception` : une annulation n'est pas rattrapée.
+        return _failed("doc_index_file_failed", path, data, exc)
+
+
+def _failed(event: str, path: str, data: bytes, exc: Exception) -> IndexedFile:
+    """L'entrée d'erreur d'un fichier que l'index n'a pas pu retenir : sa seule clé de
+    chemin, et pour un fichier de source `facts_error`. Journalisée avec le chemin et
+    la pile, jamais le contenu."""
+    log_crash(event, exc, path=path)
+    facts = None
+    if path.startswith(f"{SOURCES_DIR}/"):
+        # Import local, comme dans `index_file` : les faits des sources importent
+        # eux-mêmes des modules proches de l'index.
+        from ossie_studio.sources.raw_facts import failed_facts
+
+        # Le motif cite parfois un morceau du fichier : même filtre que les faits.
+        facts = storable_json(failed_facts(path, data, crash_detail(exc)))
+    return IndexedFile(keys=[path_key(path)], facts=facts)
+
+
+def _storable(path: str, indexed: IndexedFile) -> IndexedFile:
+    """Ce que l'index retient du fichier, tel que la base peut le ranger : le même objet
+    s'il n'y a rien à remplacer. Le journal nomme le fichier, jamais son contenu."""
+    documents = [d.payload() for d in indexed.documents]
+    if is_storable_json([documents, indexed.keys, indexed.refs, indexed.facts]):
+        return indexed
+    log.warning("doc_index_text_replaced", path=path)
+    # Mêmes règles que `index_file` : une clé une seule fois, aucune référence à soi.
+    keys = list(dict.fromkeys(storable_json(indexed.keys)))
+    return IndexedFile(
+        documents=[IndexedDocument(**storable_json(d)) for d in documents],
+        keys=keys,
+        refs=[r for r in dict.fromkeys(storable_json(indexed.refs)) if r not in keys],
+        facts=storable_json(indexed.facts),
+    )
 
 
 async def ensure_contents(
@@ -182,10 +220,35 @@ async def ensure_contents(
     indexed_all = await asyncio.to_thread(
         lambda: [index_guarded(path, data) for path, _blob, data in readable]
     )
-    for (path, blob, _data), indexed in zip(readable, indexed_all, strict=True):
-        content_id = await store.db_put_content(conn, space_id, path, blob, indexed)
-        out[path] = (content_id, indexed.keys)
+    for (path, blob, data), indexed in zip(readable, indexed_all, strict=True):
+        content_id, kept = await _put_content(conn, space_id, path, blob, data, indexed)
+        out[path] = (content_id, kept.keys)
     return out
+
+
+async def _put_content(
+    conn: asyncpg.Connection,
+    space_id: uuid.UUID,
+    path: str,
+    blob: str,
+    data: bytes,
+    indexed: IndexedFile,
+) -> tuple[int, IndexedFile]:
+    """Range ce que l'index retient du fichier ; rend l'identifiant du contenu et ce
+    qui a été rangé.
+
+    La garde par fichier va jusque-là (ticket bdc43b2a) : une valeur que la base refuse
+    pour une autre raison qu'un texte (un nombre qui n'est pas fini, par exemple)
+    faisait échouer la comparaison de toute la vue. Le fichier reçoit alors la même
+    entrée d'erreur que quand son indexation lève ; les autres sont rangés."""
+    try:
+        async with undoable(conn):
+            return await store.db_put_content(conn, space_id, path, blob, indexed), indexed
+    except VALUE_REFUSED as exc:
+        failed = _failed("doc_index_file_refused", path, data, exc)
+    # Non gardée : si la base refuse aussi cette entrée, l'erreur remonte au lieu
+    # d'être avalée.
+    return await store.db_put_content(conn, space_id, path, blob, failed), failed
 
 
 # --- Comparer une vue au disque --------------------------------------------------------------
