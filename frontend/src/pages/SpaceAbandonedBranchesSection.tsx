@@ -1,6 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api } from '../apiClient'
+import { api, type AbandonedBranch } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { formatDateTime } from '../format'
@@ -11,7 +12,9 @@ const MAX_BRANCHES = 100
 // Les branches de publication abandonnées sur la forge (ticket 66f3d824, cadrage de Gael du
 // 23/12/2026) : réservées à l'administrateur de l'espace (`spaces:admin`), que le serveur
 // redemande à chaque appel. La liste est lue sur la forge à l'ouverture ; une forge en
-// erreur s'affiche comme telle, jamais comme une liste vide.
+// erreur s'affiche comme telle, jamais comme une liste vide. Ticket 05058285 : « Supprimer »
+// ferme la PR encore ouverte puis supprime la branche, avec le jeton personnel de
+// l'administrateur qui agit (le serveur le choisit ; il refuse sans lui).
 export function SpaceAbandonedBranchesSection({ spaceId }: { spaceId: string }) {
   const { t, i18n } = useTranslation()
   const me = useQuery({ queryKey: ['space-me', spaceId], queryFn: () => api.mySpaceCapabilities(spaceId) })
@@ -22,6 +25,25 @@ export function SpaceAbandonedBranchesSection({ spaceId }: { spaceId: string }) 
     enabled: canAdminister,
     retry: false,
   })
+  const queryClient = useQueryClient()
+  const [messages, setMessages] = useState<string[]>([])
+  const [notice, setNotice] = useState('')
+  const remove = useMutation({
+    mutationFn: (branch: string) => api.deleteAbandonedBranch(spaceId, branch),
+    onSuccess: async (result) => {
+      setMessages([])
+      setNotice(t('abandonedBranchesDeleted', { branch: result.branch }))
+      await queryClient.invalidateQueries({ queryKey: ['abandoned-branches', spaceId] })
+    },
+    onError: (err: unknown) => {
+      setNotice('')
+      setMessages(errorMessages(t, err))
+    },
+  })
+  const askDelete = (row: AbandonedBranch) => {
+    const key = row.pr_url && row.case === 'author_gone' ? 'abandonedBranchesDeleteConfirmPr' : 'abandonedBranchesDeleteConfirm'
+    if (window.confirm(t(key, { branch: row.branch }))) remove.mutate(row.branch)
+  }
 
   if (!canAdminister) return null
   const unknown = t('abandonedBranchesUnknownValue')
@@ -32,6 +54,8 @@ export function SpaceAbandonedBranchesSection({ spaceId }: { spaceId: string }) 
         <h2 className="section-title">{t('abandonedBranchesTitle')}</h2>
       </div>
       <p className="muted">{t('abandonedBranchesIntro')}</p>
+      {notice ? <p className="notice">{notice}</p> : null}
+      <ErrorList messages={messages} />
       {list.isError ? (
         <>
           <p className="muted">{t('abandonedBranchesForgeError')}</p>
@@ -49,6 +73,7 @@ export function SpaceAbandonedBranchesSection({ spaceId }: { spaceId: string }) 
                 <th>{t('abandonedBranchesColDate')}</th>
                 <th>{t('abandonedBranchesColCreator')}</th>
                 <th>{t('abandonedBranchesColLinks')}</th>
+                <th />
               </tr>
             </thead>
             <tbody>
@@ -77,6 +102,17 @@ export function SpaceAbandonedBranchesSection({ spaceId }: { spaceId: string }) 
                         {t('abandonedBranchesLinkPr')}
                       </a>
                     ) : null}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      aria-label={t('abandonedBranchesDeleteLabel', { branch: row.branch })}
+                      disabled={remove.isPending}
+                      onClick={() => askDelete(row)}
+                    >
+                      {t('abandonedBranchesDelete')}
+                    </button>
                   </td>
                 </tr>
               ))}

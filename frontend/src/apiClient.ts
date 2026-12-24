@@ -7754,6 +7754,11 @@ export const api = {
   listSpaceRights: (spaceId: string) => apiFetch<{ rights: SpaceUserRight[] }>(`/api/spaces/${spaceId}/rights`),
   listAbandonedBranches: (spaceId: string) =>
     apiFetch<{ branches: AbandonedBranch[]; truncated: boolean }>(`/api/spaces/${spaceId}/abandoned-branches`),
+  deleteAbandonedBranch: (spaceId: string, branch: string) =>
+    apiFetch<{ branch: string; deleted: boolean; closed_pull_requests: string[] }>(
+      `/api/spaces/${spaceId}/abandoned-branches/delete`,
+      { method: 'POST', body: JSON.stringify({ branch }) },
+    ),
   grantSpaceRight: (spaceId: string, email: string, right: string) =>
     apiFetch<{ rights: SpaceUserRight[] }>(`/api/spaces/${spaceId}/rights`, {
       method: 'POST',

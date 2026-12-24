@@ -73,6 +73,8 @@ DB_TYPES = (
     "space_right",
     # Rattachement d'une équipe à un espace avec un profil (ticket ef6c5aa5).
     "space_team",
+    # Suppression d'une branche de publication abandonnée sur la forge (ticket 05058285).
+    "space_branch",
 )
 # Types d'objets tenus dans Git : leur historique est celui des commits publiés.
 GIT_TYPES = (*GOVERNANCE_TYPES, *REFERENTIEL_TYPES, *CARTOGRAPHIE_TYPES)

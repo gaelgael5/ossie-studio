@@ -16,7 +16,17 @@ personnelles de publication) sont considérées. Trois cas :
 
 La branche d'une publication en attente d'un compte actif n'est jamais listée : elle
 n'est pas abandonnée. La date montrée est celle du dernier commit de la branche (décision
-de Gael), pour les trois cas."""
+de Gael), pour les trois cas.
+
+Supprimer une branche abandonnée (ticket 05058285, « Agir depuis Ossie : fermer la PR et
+supprimer la branche mais bien avec les droits de l'utilisateur sur le repo ») : avec le
+jeton personnel de l'administrateur qui agit, jamais avec celui de l'espace, pour que la
+forge applique ses droits et que l'historique de la forge porte son nom. Une PR encore
+ouverte depuis la branche est d'abord fermée sans fusion. La publication en base n'est
+réglée sur-le-champ si elle était en attente (auteur désactivé) : « fermée », son contenu
+revient au brouillon de son auteur comme pour une PR fermée sur la forge, et elle ne
+bloque plus la file. Si ce réglage échoue, la relecture des PR d'Ossie
+(`drafts/settle.reconcile`) le refait plus tard."""
 
 from __future__ import annotations
 
@@ -25,15 +35,27 @@ from dataclasses import dataclass
 from typing import Any
 
 import asyncpg
+import structlog
 
 from ossie_studio.api.branches import space_credentials
+from ossie_studio.audit.service import DELETED, audited
 from ossie_studio.connections.space_connections import db_space_repo_connection
+from ossie_studio.credentials.service import resolve_personal_token
 from ossie_studio.crypto import CryptoService
-from ossie_studio.drafts.publications import BRANCH_PREFIX, PENDING
+from ossie_studio.drafts.publications import BRANCH_PREFIX, CLOSED, PENDING, db_get_publication
+from ossie_studio.drafts.settle import branch_access, settle_returned
 from ossie_studio.errors import ApiError
-from ossie_studio.forges.base import MAX_BRANCH_TIPS, BranchTip, ForgeError, PullRequest
+from ossie_studio.forges.base import (
+    MAX_BRANCH_TIPS,
+    PR_MERGED,
+    BranchTip,
+    ForgeError,
+    PullRequest,
+)
 from ossie_studio.forges.links import forge_branch_url
 from ossie_studio.forges.registry import get_strategy
+from ossie_studio.models import User
+from ossie_studio.spaces.workdir import WorkdirError
 
 SETTLED = "settled"
 AUTHOR_GONE = "author_gone"
@@ -73,7 +95,11 @@ def _target(branch: str) -> str:
 
 
 def _forge_error(exc: ForgeError) -> ApiError:
-    status = {"connection_token_invalid": 403, "forge_permission_denied": 403}.get(exc.code, 502)
+    status = {
+        "connection_token_invalid": 403,
+        "forge_permission_denied": 403,
+        "forge_refused": 409,
+    }.get(exc.code, 502)
     return ApiError(exc.code, status_code=status, reason=exc.reason)
 
 
@@ -147,3 +173,111 @@ async def abandoned_branches(
         else:
             rows.append(_row(tip, UNKNOWN, tip.author, "forge", None, None, url(tip)))
     return {"branches": rows, "truncated": len(tips) >= MAX_BRANCH_TIPS}
+
+
+async def _settle_closed(
+    state: Any,
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    publication_id: uuid.UUID,
+) -> None:
+    """La publication en attente d'un auteur parti est réglée « fermée ». Une copie qui
+    ne se réaligne pas laisse la publication en attente : `reconcile` la reprend."""
+    publication = await db_get_publication(conn, publication_id)
+    if publication is None or publication.status != PENDING:
+        return
+    access = await branch_access(conn, crypto, space_id, branch_id)
+    try:
+        await settle_returned(state, conn, access, publication, CLOSED)
+    except WorkdirError as exc:
+        log.info("abandoned_branch_settle_failed", publication=str(publication_id), code=exc.code)
+
+
+log = structlog.get_logger(__name__)
+AUDIT_TYPE = "space_branch"
+# Commentaire laissé sur une PR fermée depuis cette liste.
+CLOSE_COMMENT = "Fermée depuis Ossie : branche de publication abandonnée."
+
+
+async def delete_abandoned_branch(
+    state: Any,
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    user: User,
+    space_id: uuid.UUID,
+    branch: str,
+) -> dict[str, Any]:
+    """Ferme la PR encore ouverte depuis `branch` puis supprime la branche, avec le jeton
+    personnel de `user`. Une branche déjà absente de la forge n'est pas une erreur (rejeu
+    sans effet). Refusé : une branche hors de `ossie/`, celle d'une publication en attente
+    d'un compte actif, celle dont la publication en attente vient d'être fusionnée."""
+    if not branch.startswith(BRANCH_PREFIX) or ".." in branch:
+        raise ApiError("abandoned_branch_not_ossie", status_code=409, branch=branch)
+    space, _username, _token = await space_credentials(conn, crypto, space_id)
+    connection = await db_space_repo_connection(conn, space)
+    if connection is None:
+        raise ApiError("space_not_found", status_code=404)
+    latest = await conn.fetchrow(
+        "SELECT p.id, p.branch_id, p.status, p.pr_id, u.disabled_at IS NOT NULL AS disabled "
+        "FROM publications p JOIN users u ON u.id = p.user_id "
+        "WHERE p.space_id = $1 AND p.personal_branch = $2 ORDER BY p.created_at DESC LIMIT 1",
+        space_id,
+        branch,
+    )
+    pending = latest is not None and latest["status"] == PENDING
+    if pending and not latest["disabled"]:
+        raise ApiError("abandoned_branch_pending", status_code=409, branch=branch)
+    personal = await resolve_personal_token(conn, crypto, user.id, space.connection_id)
+    if personal is None:
+        raise ApiError("abandoned_branch_credential_missing", status_code=409)
+    secret = personal.reveal()
+    strategy = get_strategy(connection.forge)
+    repo = strategy.repo_name(connection.url, space.repo_url)
+    closed: list[str] = []
+    try:
+        async with state.http_client_factory() as client:
+            if pending and latest["pr_id"]:
+                pr = await strategy.get_pull_request(
+                    client, connection.url, secret, repo, latest["pr_id"]
+                )
+                if pr.state == PR_MERGED:
+                    raise ApiError("abandoned_branch_merged", status_code=409, branch=branch)
+            target = _target(branch)
+            opened = (
+                await strategy.list_pull_requests(
+                    client, connection.url, secret, repo, target=target
+                )
+                if target
+                else []
+            )
+            for pr in opened:
+                if pr.source == branch and not pr.from_fork:
+                    await strategy.close_pull_request(
+                        client, connection.url, secret, repo, pr.id, CLOSE_COMMENT
+                    )
+                    closed.append(pr.url)
+            try:
+                await strategy.delete_branch(client, connection.url, secret, repo, branch)
+                deleted = True
+            except ForgeError as exc:
+                if exc.code != "forge_branch_not_found":
+                    raise
+                deleted = False  # déjà supprimée : rien à faire
+    except ForgeError as exc:
+        raise _forge_error(exc) from None
+    if pending:
+        await _settle_closed(state, conn, crypto, space_id, latest["branch_id"], latest["id"])
+    detail: dict[str, object] = {
+        "space_id": str(space_id),
+        "space": space.name,
+        "branch": branch,
+        "closed_pull_requests": closed,
+        "already_gone": not deleted,
+    }
+    async with audited(
+        conn, user, DELETED, AUDIT_TYPE, f"{space_id}:{branch}", f"{space.name} · {branch}", detail
+    ):
+        pass
+    return {"branch": branch, "deleted": deleted, "closed_pull_requests": closed}
