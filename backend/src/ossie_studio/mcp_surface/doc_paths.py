@@ -16,6 +16,10 @@ JSONPath : la forme « singulière » de la RFC 9535 (noms et indices : `$.a.b[0
 la seule qui désigne un nœud et un seul. XPath 1.0 (lxml), préfixes `bpmn:`, `bpmndi:`,
 `dc:`, `di:`, `urban:` et ceux déclarés par le document ; le fichier est relu et réécrit
 par lxml, qui garde préfixes, commentaires et extensions.
+
+Un XPath vient de l'appelant et lxml l'évalue sans limite (ticket 87a9b736) : sa longueur
+est bornée, aucune fonction d'extension n'est admise, et son coût est estimé avant
+l'évaluation (`xpath_cost`), cumulé sur toutes les opérations d'un appel.
 """
 
 from __future__ import annotations
@@ -27,7 +31,16 @@ from typing import Any, Literal
 
 from lxml import etree
 
+from ossie_studio.mcp_surface import xpath_cost
+
 Op = Literal["set", "add", "remove"]
+# Longueur d'un chemin d'opération, JSONPath ou XPath : un chemin qui désigne un nœud tient
+# en quelques dizaines de caractères ; au-delà, il n'est ni lu ni évalué.
+MAX_PATH_LENGTH = 1000
+# Coût estimé des XPath de tout un appel, en nœuds parcourus (`xpath_cost`). Mesuré : de
+# l'ordre d'une seconde de calcul au pire ; deux cents opérations ordinaires sur un document
+# de la taille maximale par défaut en consomment moins du tiers.
+MAX_XPATH_COST = 60_000_000
 
 _SEGMENT = re.compile(r"\.([A-Za-z_][A-Za-z0-9_-]*)|\[(-?\d+)\]|\['([^']+)'\]|\[\"([^\"]+)\"\]")
 
@@ -168,6 +181,70 @@ NAMESPACES = {
 }
 _PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
 _ATTRIBUTE = re.compile(r"^(.*)/@([A-Za-z_][\w.-]*(?::[A-Za-z_][\w.-]*)?)$")
+# lxml fournit des fonctions d'extension (expressions régulières, chaînes, ensembles, dates)
+# au préfixe qui désigne un de ces espaces de noms : un XPath n'en reçoit aucun.
+_EXTENSION_NAMESPACES = "http://exslt.org/"
+
+
+class _Scope(dict[str, str]):
+    """Les préfixes d'un document, avec ce qui borne les XPath d'un appel : les préfixes
+    qu'un XPath peut employer, les mesures du document et le coût déjà consommé."""
+
+    def __init__(self, namespaces: dict[str, str], stats: xpath_cost.DocumentStats) -> None:
+        super().__init__(namespaces)
+        self.selectable = {
+            prefix: uri
+            for prefix, uri in namespaces.items()
+            if not uri.startswith(_EXTENSION_NAMESPACES)
+        }
+        self.stats = stats
+        self.spent = 0.0
+        self._grown = False
+
+    def charge(self, path: str, select: Any) -> None:
+        """Compte le coût estimé de ce XPath avant son évaluation par `select` ; refus s'il
+        n'est pas lu, ou si l'appel dépasse `MAX_XPATH_COST`."""
+        if len(path) > MAX_PATH_LENGTH:
+            raise PathError(
+                "write_xpath_invalid",
+                f"XPath trop long : {len(path)} caractères pour une limite de {MAX_PATH_LENGTH}.",
+            )
+        try:
+            cost = xpath_cost.estimate(
+                path,
+                self.stats,
+                self.selectable,
+                count=lambda start: float(select(f"count({start})")),
+                afford=MAX_XPATH_COST - self.spent,
+            )
+        except xpath_cost.XPathRefused as exc:
+            raise PathError("write_xpath_invalid", exc.message) from None
+        # Écrit pour qu'un coût qui n'est pas un nombre soit refusé.
+        if not cost <= MAX_XPATH_COST:
+            raise PathError(
+                "write_xpath_too_costly",
+                "Ce XPath relirait le document trop de fois (prédicats imbriqués qui le "
+                "parcourent, axe large suivi depuis beaucoup de nœuds, grand ensemble comparé "
+                "ou trié) : désigner le nœud directement, par exemple par son attribut id.",
+            )
+        self.spent += cost
+        if not self.spent <= MAX_XPATH_COST:
+            raise PathError(
+                "write_xpath_too_costly",
+                "Les XPath de cet appel coûtent trop cher ensemble : répartir les opérations "
+                "sur plusieurs appels, ou désigner les nœuds par leur attribut id.",
+            )
+
+    def grow(self, fragment: Any, source: str) -> None:
+        """Un élément va entrer dans le document : les XPath suivants le parcourront."""
+        self.stats.grow(fragment, source)
+        self._grown = True
+
+    def wrote(self, operation: Operation) -> None:
+        """Après une opération : un attribut ou un texte écrit compte dans les mesures."""
+        if not self._grown and operation.op != "remove":
+            self.stats.wrote(len(str(operation.value)))
+        self._grown = False
 
 
 def _namespaces(root: Any) -> dict[str, str]:
@@ -183,9 +260,12 @@ def _namespaces(root: Any) -> dict[str, str]:
     return {**found, **NAMESPACES}
 
 
-def _select(root: Any, path: str, namespaces: dict[str, str]) -> list[Any]:
+def _select(root: Any, path: str, namespaces: _Scope) -> list[Any]:
+    # Comme `root.xpath`, sans les expressions régulières que lxml y ajoute.
+    select = etree.XPathElementEvaluator(root, namespaces=namespaces.selectable, regexp=False)
     try:
-        result = root.xpath(path, namespaces=namespaces)
+        namespaces.charge(path, select)
+        result = select(path)
     except (etree.XPathEvalError, etree.XPathSyntaxError) as exc:
         raise PathError("write_xpath_invalid", f"XPath non lu : {exc}.") from None
     if not isinstance(result, list):
@@ -205,7 +285,7 @@ def _single(nodes: list[Any], path: str) -> Any:
     return nodes[0]
 
 
-def _fragment(value: Any, namespaces: dict[str, str]) -> Any:
+def _fragment(value: Any, namespaces: _Scope) -> Any:
     """Un fragment XML, avec les préfixes du document."""
     if not isinstance(value, str) or not value.strip():
         raise PathError("write_xpath_value_invalid", "La valeur d'un élément est un fragment XML.")
@@ -219,6 +299,7 @@ def _fragment(value: Any, namespaces: dict[str, str]) -> Any:
         raise PathError(
             "write_xpath_value_invalid", "La valeur d'un élément est un seul élément XML."
         )
+    namespaces.grow(children[0], value)
     return children[0]
 
 
@@ -228,13 +309,14 @@ def apply_xml(text: str, operations: list[Operation]) -> str:
         root = etree.fromstring(text.encode("utf-8"), _PARSER)
     except (etree.XMLSyntaxError, ValueError) as exc:
         raise PathError("carto_process_unreadable", f"XML mal formé : {exc}.") from None
-    namespaces = _namespaces(root)
+    namespaces = _Scope(_namespaces(root), xpath_cost.measure(root, text))
     for i, operation in enumerate(operations):
         try:
             _apply_xml_one(root, operation, namespaces)
         except PathError as exc:
             exc.index = i
             raise
+        namespaces.wrote(operation)
     out: bytes = etree.tostring(root, xml_declaration=True, encoding="UTF-8")
     return out.decode("utf-8") + ("\n" if not out.endswith(b"\n") else "")
 
@@ -248,7 +330,7 @@ def _qualified(name: str, namespaces: dict[str, str]) -> str:
     return name
 
 
-def _apply_xml_one(root: Any, operation: Operation, namespaces: dict[str, str]) -> None:
+def _apply_xml_one(root: Any, operation: Operation, namespaces: _Scope) -> None:
     attribute = _ATTRIBUTE.match(operation.path.strip())
     if operation.op == "add" and attribute:
         owner = _single(_select(root, attribute.group(1), namespaces), attribute.group(1))

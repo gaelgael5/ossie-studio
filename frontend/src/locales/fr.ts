@@ -10346,6 +10346,7 @@ export const fr = {
       write_jsonpath_invalid: 'JSONPath non lu.',
       write_xpath_invalid: 'XPath non lu.',
       write_xpath_value_invalid: 'Fragment XML invalide.',
+      write_xpath_too_costly: 'XPath trop coûteux à évaluer : désigner le nœud directement.',
       write_path_not_single: 'Le chemin ne désigne pas exactement un nœud.',
       write_field_frozen: 'Ce champ est figé.',
       write_identity_frozen: 'Une identité ne change jamais : recréer le document et supprimer l’ancien.',

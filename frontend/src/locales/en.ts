@@ -10318,6 +10318,7 @@ export const en = {
       write_jsonpath_invalid: 'Unreadable JSONPath.',
       write_xpath_invalid: 'Unreadable XPath.',
       write_xpath_value_invalid: 'Invalid XML fragment.',
+      write_xpath_too_costly: 'XPath too costly to evaluate: designate the node directly.',
       write_path_not_single: 'The path does not designate exactly one node.',
       write_field_frozen: 'This field is frozen.',
       write_identity_frozen: 'An identity never changes: recreate the document and delete the old one.',

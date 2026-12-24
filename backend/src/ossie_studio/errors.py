@@ -598,6 +598,7 @@ ERROR_CODES: tuple[str, ...] = (
     "write_jsonpath_invalid",
     "write_xpath_invalid",
     "write_xpath_value_invalid",
+    "write_xpath_too_costly",
     "write_path_not_single",
     "write_field_frozen",
     "write_identity_frozen",

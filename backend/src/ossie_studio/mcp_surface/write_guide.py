@@ -193,6 +193,7 @@ _BY_CODE: dict[str, dict[str, str]] = {
     "write_jsonpath_invalid": _standard("jsonpath"),
     "write_xpath_invalid": _standard("xpath"),
     "write_xpath_value_invalid": _standard("xpath"),
+    "write_xpath_too_costly": _standard("xpath"),
     "write_identity_frozen": _standard("writing-rules"),
     "write_path_forbidden": _standard("writing-rules"),
     "view_unsupported": _standard("writing-rules"),
