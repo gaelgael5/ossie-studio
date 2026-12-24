@@ -41,11 +41,14 @@ from ossie_studio.backup.archive import (
     manifest_signature,
 )
 from ossie_studio.backup.restore import (
+    Part,
     RestoreRefused,
     _TarRules,
     check_git_config,
+    extract_volume,
     marker_path,
     plan_archive,
+    scan_volume,
     volumes,
 )
 from ossie_studio.backup.restore_job import STALE_SECONDS, purge_stale
@@ -890,6 +893,265 @@ def test_reglages_git_ordinaires_admis() -> None:
         '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n',
         ".git/config",
     )
+
+
+# --- Ticket b99d19b7 : un dépôt Git que les contrôles n'auraient pas examiné --------------
+
+_SPACE_DIR = "11111111-2222-4333-8444-555555555555"
+_COPY_DIR = f"{_SPACE_DIR}/main"
+# Témoin inoffensif : lancé, ce script ne ferait que créer un fichier vide.
+_SCRIPT = b"#!/bin/sh\n: > temoin\n"
+_MONITOR = b'[core]\n\tfsmonitor = ": > temoin; false"\n'
+_ELSEWHERE = b"../commun\n"
+
+
+def _dir(name: str) -> tuple[tarfile.TarInfo, None]:
+    info = tarfile.TarInfo(name)
+    info.type = tarfile.DIRTYPE
+    info.mode = 0o755
+    return info, None
+
+
+def _work_members(data: bytes) -> list[tuple[tarfile.TarInfo, bytes | None]]:
+    """Les membres du volume de travail d'une archive, pour la retoucher."""
+    work = zipfile.ZipFile(io.BytesIO(data)).read("volumes/work.tar")
+    with tarfile.open(fileobj=io.BytesIO(work)) as tar:
+        return [
+            (m, tar.extractfile(m).read() if m.isreg() else None)  # type: ignore[union-attr]
+            for m in tar.getmembers()
+        ]
+
+
+def _hooks_through_link(
+    members: list[tuple[tarfile.TarInfo, bytes | None]], repo: str
+) -> list[tuple[tarfile.TarInfo, bytes | None]]:
+    """Le dossier des crochets remplacé par un lien vers un dossier de la copie."""
+    hooks = f"{repo}/.git/hooks"
+    kept = [(m, b) for m, b in members if m.name != hooks and not m.name.startswith(f"{hooks}/")]
+    return [
+        *kept,
+        _link(hooks, "../outils"),
+        _file(f"{repo}/outils/post-checkout", _SCRIPT, 0o755),
+    ]
+
+
+def _git_dir_moved(
+    members: list[tuple[tarfile.TarInfo, bytes | None]], repo: str
+) -> list[tuple[tarfile.TarInfo, bytes | None]]:
+    """Le contenu de `.git` déplacé dans un dossier voisin, que `commondir` désigne."""
+    git = f"{repo}/.git/"
+    out: list[tuple[tarfile.TarInfo, bytes | None]] = []
+    for member, body in members:
+        rest = member.name.removeprefix(git)
+        if not member.name.startswith(git) or rest in ("HEAD", "index"):
+            out.append((member, body))
+        elif body is not None:
+            extra = _MONITOR if rest == "config" else b""
+            out.append(_file(f"{repo}/commun/{rest}", body + extra, member.mode))
+        elif member.isdir():
+            out.append(_dir(f"{repo}/commun/{rest}"))
+    return [
+        *out,
+        _file(f"{repo}/.git/commondir", _ELSEWHERE),
+        _file(f"{repo}/commun/hooks/post-checkout", _SCRIPT, 0o755),
+    ]
+
+
+@pytest.mark.parametrize("tamper", [_hooks_through_link, _git_dir_moved])
+async def test_depot_git_detourne_refuse(
+    app: FastAPI,
+    admin_b: AsyncClient,
+    settings: Settings,
+    archive_a: bytes,
+    instance_a: InstanceA,
+    tamper: Callable[..., list[tuple[tarfile.TarInfo, bytes | None]]],
+) -> None:
+    """Critère 1 : une sauvegarde réelle dont le dépôt ferait lire à git ses crochets ou ses
+    réglages ailleurs que dans son dossier `.git` est refusée aux contrôles. Rien n'est
+    extrait, l'instance est inchangée."""
+    repo = f"{instance_a.space}/main"
+    members = tamper(_work_members(archive_a), repo)
+    crafted = _rewrite(archive_a, replace={"volumes/work.tar": _tar(members)})
+    await _refused(app, admin_b, settings, crafted, "restore_git_config")
+    for volume in volumes(settings):
+        assert not volume.staging.exists()
+
+
+def _volume(members: list[tuple[tarfile.TarInfo, bytes | None]]) -> tuple[zipfile.ZipFile, Part]:
+    """Un volume de travail fait de ces membres, comme `scan_volume` le reçoit."""
+    data = _tar(members)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("volumes/work.tar", data)
+    part = Part("volumes/work.tar", len(data), hashlib.sha256(data).hexdigest())
+    return zipfile.ZipFile(out), part
+
+
+def _copy(*extra: tuple[str, bytes | str, int]) -> list[tuple[tarfile.TarInfo, bytes | None]]:
+    """Une copie de travail minimale, plus des entrées (chemin sous la copie ; contenu d'un
+    fichier, ou cible d'un lien ; droits)."""
+    members: list[tuple[tarfile.TarInfo, bytes | None]] = [
+        _dir(f"{_COPY_DIR}/.git"),
+        _file(f"{_COPY_DIR}/.git/HEAD", b"ref: refs/heads/main\n"),
+        _file(f"{_COPY_DIR}/.git/config", b"[core]\n\tbare = false\n"),
+    ]
+    for name, content, mode in extra:
+        path = f"{_COPY_DIR}/{name}"
+        members.append(
+            _link(path, content) if isinstance(content, str) else _file(path, content, mode)
+        )
+    return members
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        pytest.param(
+            _copy((".git/hooks", "../outils", 0), ("outils/post-checkout", _SCRIPT, 0o755)),
+            id="lien-dossier-des-crochets",
+        ),
+        pytest.param(
+            _copy((".git/hooks/post-checkout", "../../outils/crochet", 0)), id="lien-crochet"
+        ),
+        pytest.param(
+            _copy((".git/hooks/pre-commit.sample", "../../outils/crochet", 0)),
+            id="lien-exemple-de-crochet",
+        ),
+        pytest.param(_copy((".git/info", "../outils", 0)), id="lien-info"),
+        pytest.param(_copy((".git/refs/heads/main", "../../../outils/tete", 0)), id="lien-profond"),
+        pytest.param(_copy((".git/commondir", _ELSEWHERE, 0o644)), id="commondir"),
+        pytest.param(
+            _copy((".git/worktrees/x/commondir", b"../../../commun\n", 0o644)),
+            id="commondir-copie-liee",
+        ),
+        pytest.param(
+            _copy((".git/worktrees/x/commondir", b"/srv/commun\n", 0o644)),
+            id="commondir-copie-liee-absolu",
+        ),
+        pytest.param(
+            _copy((".git/worktrees/x/commondir", b"../.." + b"/" * 40, 0o644)),
+            id="commondir-copie-liee-trop-long",
+        ),
+        pytest.param(
+            _copy((".git/worktrees/x/commondir", "../../HEAD", 0)), id="commondir-copie-liee-lien"
+        ),
+        # Même règle de nom que `is_git_dir_name` : ce qu'un système de fichiers qui ignore
+        # la casse ou les points finaux lit comme `.git`, et comme ses sous-dossiers.
+        pytest.param(_copy(("sous/.GIT/hooks", "../outils", 0)), id="nom-GIT-lien"),
+        pytest.param(_copy(("sous/.git./commondir", _ELSEWHERE, 0o644)), id="nom-git-point"),
+        pytest.param(_copy(("sous/.Git /info", "../outils", 0)), id="nom-git-espace"),
+        pytest.param(_copy(("sous/.GIT/config", _MONITOR, 0o644)), id="nom-GIT-reglage"),
+        pytest.param(_copy(("sous/.GIT", b"gitdir: ../ailleurs\n", 0o644)), id="nom-GIT-fichier"),
+        pytest.param(_copy((".git/HOOKS/post-checkout", _SCRIPT, 0o755)), id="nom-HOOKS-crochet"),
+        pytest.param(_copy((".git/COMMONDIR", _ELSEWHERE, 0o644)), id="nom-COMMONDIR"),
+        # Le dossier d'une copie ou d'un espace qui serait lui-même un dépôt.
+        pytest.param(
+            [
+                _dir(f"{_COPY_DIR}/.git"),
+                _file(f"{_COPY_DIR}/HEAD", b"ref: refs/heads/main\n"),
+                _dir(f"{_COPY_DIR}/objects"),
+                _dir(f"{_COPY_DIR}/refs"),
+                _file(f"{_COPY_DIR}/config", _MONITOR),
+            ],
+            id="copie-elle-meme-depot",
+        ),
+        pytest.param(
+            [
+                _file(f"{_SPACE_DIR}/head", b"ref: refs/heads/main\n"),
+                _dir(f"{_SPACE_DIR}/Objects"),
+                _dir(f"{_SPACE_DIR}/REFS"),
+                _dir(f"{_COPY_DIR}"),
+            ],
+            id="espace-lui-meme-depot",
+        ),
+        pytest.param(
+            [
+                _file(f"{_COPY_DIR}/HEAD", b"ref: refs/heads/main\n"),
+                _file(f"{_COPY_DIR}/commondir", _ELSEWHERE),
+            ],
+            id="copie-renvoyee-ailleurs",
+        ),
+    ],
+)
+def test_depot_git_hors_de_son_dossier_refuse(
+    members: list[tuple[tarfile.TarInfo, bytes | None]], tmp_path: Path
+) -> None:
+    """Critère 2 : refusé au contrôle, et de même à l'extraction (mêmes règles)."""
+    archive, part = _volume(members)
+    with pytest.raises(RestoreRefused) as caught:
+        scan_volume(archive, "work", part)
+    assert caught.value.code == "restore_git_config"
+    with pytest.raises(RestoreRefused) as caught:
+        extract_volume(archive, "work", part, tmp_path / "extrait")
+    assert caught.value.code == "restore_git_config"
+
+
+@pytest.mark.parametrize(
+    ("members", "kept"),
+    [
+        pytest.param(
+            _copy(
+                ("livres/roman.yaml", b"titre: Le roman\n", 0o644), ("docs/lien", "../livres", 0)
+            ),
+            "docs/lien",
+            id="lien-hors-de-git",
+        ),
+        pytest.param(
+            _copy((".git/hooks/pre-commit.sample", _SCRIPT, 0o755)),
+            ".git/hooks/pre-commit.sample",
+            id="exemple-de-crochet",
+        ),
+        # Ce que git écrit pour une copie liée : chaque vue de brouillon en laisse un.
+        pytest.param(
+            _copy(
+                (".git/worktrees/x/commondir", b"../..\n", 0o644),
+                (".git/worktrees/x/gitdir", b"/ailleurs/main.views/x/.git\n", 0o644),
+            ),
+            ".git/worktrees/x/commondir",
+            id="copie-liee",
+        ),
+        pytest.param(
+            _copy((".git/refs/heads/commondir", b"0" * 40 + b"\n", 0o644)),
+            ".git/refs/heads/commondir",
+            id="branche-nommee-commondir",
+        ),
+        pytest.param(
+            _copy(("objects/livre.yaml", b"x", 0o644), ("refs/livre.yaml", b"x", 0o644)),
+            "objects/livre.yaml",
+            id="dossiers-objects-et-refs-sans-HEAD",
+        ),
+        # Des branches nommées ainsi : leurs copies sont des dossiers, pas un dépôt.
+        pytest.param(
+            [
+                *_copy(),
+                *(_dir(f"{_SPACE_DIR}/{name}/.git") for name in ("HEAD", "objects", "refs")),
+            ],
+            ".git/HEAD",
+            id="copies-nommees-HEAD-objects-refs",
+        ),
+    ],
+)
+def test_depot_git_ordinaire_admis(
+    members: list[tuple[tarfile.TarInfo, bytes | None]], kept: str, tmp_path: Path
+) -> None:
+    """Critère 2, cas admis : contrôle puis extraction passent, le contenu est là."""
+    archive, part = _volume(members)
+    scan_volume(archive, "work", part)
+    extract_volume(archive, "work", part, tmp_path / "extrait")
+    assert os.path.lexists(tmp_path / "extrait" / _COPY_DIR / kept)
+    assert (tmp_path / "extrait" / _COPY_DIR / ".git" / "config").is_file()
+
+
+def test_sauvegarde_avec_une_vue_de_brouillon_admise(
+    archive_a: bytes, instance_a: InstanceA
+) -> None:
+    """Critère 4 : la sauvegarde d'une instance qui a une vue de brouillon porte le renvoi
+    de sa copie liée ; les contrôles l'admettent (l'aller-retour complet la restaure)."""
+    archive = zipfile.ZipFile(io.BytesIO(archive_a))
+    with tarfile.open(fileobj=io.BytesIO(archive.read("volumes/work.tar"))) as tar:
+        assert f"{instance_a.space}/main/.git/worktrees/x/commondir" in tar.getnames()
+    work = next(v for v in json.loads(archive.read(MANIFEST))["volumes"] if v["name"] == "work")
+    scan_volume(archive, "work", Part(work["entry"], work["bytes"], work["sha256"]))
 
 
 async def test_hors_des_espaces_rien_n_est_extrait_a_la_racine(

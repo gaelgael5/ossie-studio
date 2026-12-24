@@ -48,9 +48,12 @@ commencer par les comptes et leurs empreintes de mot de passe. Seul un compte de
 `backup:admin` peut l'envoyer, et il remplace l'instance entière : c'est un geste
 d'administrateur, comme la saisie directe en base. Les dépôts Git sont le seul contenu qui
 pourrait s'exécuter (crochets, réglages qui lancent une commande) : ils sont refusés
-(`_check_git_config`, `_HOOK`), et seuls les dossiers d'espaces sont extraits à la racine du
-volume de travail, qui sert de `HOME` à git (un `.gitconfig` y serait lu par toutes les
-commandes).
+(`check_git_config`, `_HOOK`), comme ce qui ferait lire à git ses réglages et ses crochets
+ailleurs que dans le dossier `.git` contrôlé (`_check_git`, `finish_repositories`). Seuls les
+dossiers d'espaces sont extraits à la racine du volume de travail, qui sert de `HOME` à git
+(un `.gitconfig` y serait lu par toutes les commandes). Seconde garde : les commandes git du
+serveur ne lancent aucun programme désigné par un dépôt (`spaces/gitcli.py`,
+`GUARD_OPTIONS`).
 """
 
 from __future__ import annotations
@@ -94,6 +97,7 @@ from ossie_studio.db.migrate import (
     file_load_migrations,
 )
 from ossie_studio.models import User
+from ossie_studio.tree_guard import is_git_dir_name
 
 log = structlog.get_logger(__name__)
 
@@ -122,6 +126,12 @@ _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 _GIT_CONFIG = re.compile(r"(^|/)\.git/(config|config\.worktree|worktrees/[^/]+/config\.worktree)$")
 # Un crochet actif : git l'exécute. Seuls les exemples (`*.sample`) sont admis.
 _HOOK = re.compile(r"(^|/)\.git/hooks/[^/]+$")
+# Le seul renvoi `commondir` admis : celui que git écrit pour une copie liée
+# (`.git/worktrees/<nom>/commondir`), qui désigne le dossier `.git` lui-même.
+_LINKED_COMMONDIR = "../.."
+_COMMONDIR_MAX_BYTES = 16
+# Les entrées qui font d'un dossier un dépôt aux yeux de git, sans dossier `.git`.
+_REPOSITORY_ENTRIES = frozenset({"head", "objects", "refs", "commondir"})
 
 # Réglages Git admis dans un dépôt restauré : ceux qu'écrivent `git init` et `git clone`.
 # Liste fermée plutôt que liste des réglages dangereux : plusieurs font lancer une commande
@@ -455,6 +465,11 @@ class _TarRules:
     files: set[str] = field(default_factory=set)
     dirs: set[str] = field(default_factory=set)
     configs: list[str] = field(default_factory=list)
+    # Renvois `commondir` des copies liées, dont le contenu reste à lire.
+    commondirs: list[str] = field(default_factory=list)
+    # Par dossier d'espace ou de copie de travail : celles de ses entrées qui en feraient
+    # un dépôt (`_REPOSITORY_ENTRIES`).
+    repository_entries: dict[str, set[str]] = field(default_factory=dict)
     skipped: int = 0
 
     def admit(self, member: tarfile.TarInfo) -> str | None:
@@ -512,7 +527,7 @@ class _TarRules:
             # Ni périphérique, ni tube : rien qu'un volume d'Ossie contienne.
             raise RestoreRefused("restore_unsafe_path", entry=name[:200])
         if self.volume == "work":
-            self._check_git(norm, member)
+            self._check_git(norm, parts, member)
         self.seen.add(norm)
         for i in range(1, len(parts)):
             self.parents.add("/".join(parts[:i]))
@@ -540,18 +555,88 @@ class _TarRules:
         for norm, target in self.links.items():
             self._check_link(norm, norm.split("/"), target)
 
-    def _check_git(self, norm: str, member: tarfile.TarInfo) -> None:
-        last = norm.rsplit("/", 1)[-1]
+    def finish_repositories(self) -> None:
+        """Le dossier d'un espace ou d'une copie de travail n'est pas lui-même un dépôt :
+        contrôlé une fois tout vu. Lancé dans une copie dont le dossier `.git` ne convient
+        pas, git prendrait ce dossier pour dépôt, avec des réglages et des crochets que
+        `_check_git` n'a pas examinés."""
+        for path, entries in self.repository_entries.items():
+            if "head" in entries and ("commondir" in entries or {"objects", "refs"} <= entries):
+                raise RestoreRefused("restore_git_config", entry=path[:200])
+
+    def content_check(self, norm: str) -> Callable[[str, str], None] | None:
+        """Le contrôle que demande le contenu du membre qui vient d'être admis, None s'il
+        n'en demande pas."""
+        if self.configs[-1:] == [norm]:
+            return check_git_config
+        if self.commondirs[-1:] == [norm]:
+            return check_commondir
+        return None
+
+    def _check_git(self, norm: str, parts: list[str], member: tarfile.TarInfo) -> None:
+        # Le chemin tel qu'il est écrit, puis tel que le lit un système de fichiers qui
+        # ignore la casse et les points finaux : `.GIT`, `.git.` ou `HOOKS` y désignent
+        # `.git` et `hooks` (ticket b99d19b7).
+        read = [_as_read(p) for p in parts]
+        for path in dict.fromkeys((norm, "/".join(read))):
+            self._check_git_path(path, norm, member)
+        if ".git" in read[:-1]:
+            if member.issym():
+                # Aucun lien symbolique sous un dossier `.git` : git le suivrait pour lire
+                # ses réglages et ses crochets hors de ce que ces contrôles examinent.
+                # Git n'en écrit aucun.
+                raise RestoreRefused("restore_git_config", entry=norm[:200])
+            if read[-1] == "commondir":
+                self._check_commondir(norm, read, member)
+        elif (
+            len(parts) in (2, 3)
+            and read[-1] in _REPOSITORY_ENTRIES
+            # `HEAD` et `commondir` sont des fichiers : un dossier de ce nom, la copie d'une
+            # branche par exemple, ne fait pas un dépôt.
+            and not (member.isdir() and read[-1] in ("head", "commondir"))
+        ):
+            self.repository_entries.setdefault("/".join(parts[:-1]), set()).add(read[-1])
+
+    def _check_git_path(self, path: str, norm: str, member: tarfile.TarInfo) -> None:
+        last = path.rsplit("/", 1)[-1]
         if last == ".git" and not member.isdir():
             # Un fichier `.git` renvoie le dépôt ailleurs (`gitdir: …`) : les copies liées ne
             # sont pas sauvegardées, un tel fichier n'a rien à faire là.
             raise RestoreRefused("restore_git_config", entry=norm[:200])
-        if _HOOK.search(norm) and not member.isdir() and not last.endswith(".sample"):
+        if _HOOK.search(path) and not member.isdir() and not last.endswith(".sample"):
             raise RestoreRefused("restore_git_config", entry=norm[:200])
-        if _GIT_CONFIG.search(norm):
+        if _GIT_CONFIG.search(path):
             if not member.isreg() or member.size > GIT_CONFIG_MAX_BYTES:
                 raise RestoreRefused("restore_git_config", entry=norm[:200])
-            self.configs.append(norm)
+            if self.configs[-1:] != [norm]:
+                self.configs.append(norm)
+
+    def _check_commondir(self, norm: str, read: list[str], member: tarfile.TarInfo) -> None:
+        # Un fichier `commondir` fait lire à git ses réglages et ses crochets dans le
+        # dossier qu'il désigne, que ces contrôles n'examinent pas. À la racine d'un dossier
+        # `.git`, git n'en écrit jamais : refusé. Pour une copie liée
+        # (`.git/worktrees/<nom>/`), git écrit toujours le même renvoi, vers le dossier
+        # `.git` lui-même, et une sauvegarde le porte pour chaque vue de brouillon : seul
+        # ce contenu est admis (`check_commondir`).
+        if read[-2] == ".git":
+            raise RestoreRefused("restore_git_config", entry=norm[:200])
+        if read[-4:-2] == [".git", "worktrees"]:
+            if not member.isreg() or member.size > _COMMONDIR_MAX_BYTES:
+                raise RestoreRefused("restore_git_config", entry=norm[:200])
+            self.commondirs.append(norm)
+
+
+def _as_read(name: str) -> str:
+    """Le segment tel que le lit un système de fichiers qui ignore la casse et les points
+    ou espaces finaux : même règle que `is_git_dir_name`, étendue aux autres noms."""
+    return ".git" if is_git_dir_name(name) else name.rstrip(". ").lower()
+
+
+def check_commondir(text: str, entry: str) -> None:
+    """Refuse le renvoi `commondir` d'une copie liée qui ne désigne pas le dossier `.git`
+    lui-même (`_LINKED_COMMONDIR`, ce que git écrit)."""
+    if text.rstrip("\r\n") != _LINKED_COMMONDIR:
+        raise RestoreRefused("restore_git_config", entry=entry[:200])
 
 
 def check_git_config(text: str, entry: str) -> None:
@@ -586,10 +671,11 @@ def scan_volume(archive: zipfile.ZipFile, name: str, part: Part) -> _TarRules:
             with tarfile.open(fileobj=reader, mode="r|") as tar:  # type: ignore[call-overload]
                 for member in tar:
                     norm = rules.admit(member)
-                    if norm is not None and norm in rules.configs:
+                    check = rules.content_check(norm) if norm is not None else None
+                    if norm is not None and check is not None:
                         data = tar.extractfile(member)
                         text = data.read(GIT_CONFIG_MAX_BYTES + 1) if data else b""
-                        check_git_config(text.decode("utf-8", "replace"), norm)
+                        check(text.decode("utf-8", "replace"), norm)
             # Le bourrage de fin du tar compte dans l'empreinte.
             reader.drain()
     except (tarfile.TarError, zipfile.BadZipFile, OSError, EOFError):
@@ -597,6 +683,7 @@ def scan_volume(archive: zipfile.ZipFile, name: str, part: Part) -> _TarRules:
     if not reader.matches(part):
         raise RestoreRefused("restore_archive_incomplete")
     rules.finish_links()
+    rules.finish_repositories()
     return rules
 
 
@@ -627,12 +714,18 @@ def extract_volume(archive: zipfile.ZipFile, name: str, part: Part, dest: Path) 
     if not reader.matches(part):
         raise RestoreRefused("restore_archive_incomplete")
     rules.finish_links()
-    # Les réglages Git relus sur le disque : le filtre de `tarfile` ne voit pas le contenu.
-    for config in rules.configs:
-        path = dest / config
-        if path.is_symlink() or path.stat().st_size > GIT_CONFIG_MAX_BYTES:
-            raise RestoreRefused("restore_git_config", entry=config[:200])
-        check_git_config(path.read_text("utf-8", "replace"), config)
+    rules.finish_repositories()
+    # Les réglages Git et les renvois `commondir` relus sur le disque : le filtre de
+    # `tarfile` ne voit pas le contenu.
+    for entries, limit, check in (
+        (rules.configs, GIT_CONFIG_MAX_BYTES, check_git_config),
+        (rules.commondirs, _COMMONDIR_MAX_BYTES, check_commondir),
+    ):
+        for entry in entries:
+            path = dest / entry
+            if path.is_symlink() or path.stat().st_size > limit:
+                raise RestoreRefused("restore_git_config", entry=entry[:200])
+            check(path.read_text("utf-8", "replace"), entry)
     return len(rules.files)
 
 

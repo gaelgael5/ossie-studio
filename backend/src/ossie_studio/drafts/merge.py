@@ -26,6 +26,7 @@ from ossie_studio.cartographie.gabarits import fiche_of_path
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, dump_schema, load_schema
 from ossie_studio.roundtrip import Identity, default_identity, equal_values, render
 from ossie_studio.sources.draft_changes import is_collected_raw
+from ossie_studio.spaces.gitcli import git_argv
 
 
 class _Missing:
@@ -299,8 +300,7 @@ def _merge_text(base: bytes | None, theirs: bytes | None, mine: bytes | None) ->
             target.write_bytes(data or b"")
             files[name] = str(target)
         proc = subprocess.run(  # noqa: S603 — arguments fixes, aucune saisie
-            [  # noqa: S607
-                "git",
+            git_argv(
                 "merge-file",
                 "-p",
                 "-L",
@@ -312,7 +312,7 @@ def _merge_text(base: bytes | None, theirs: bytes | None, mine: bytes | None) ->
                 files["mine"],
                 files["base"],
                 files["theirs"],
-            ],
+            ),
             capture_output=True,
             check=False,
         )

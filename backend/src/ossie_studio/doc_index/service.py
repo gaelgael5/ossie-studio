@@ -45,6 +45,7 @@ from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.remarks.follow import follow_published_tree
 from ossie_studio.sources.collect_core import crash_detail, log_crash
 from ossie_studio.sources.paths import SOURCES_DIR, is_raw_path
+from ossie_studio.spaces.gitcli import git_argv
 
 log = structlog.get_logger(__name__)
 
@@ -78,7 +79,7 @@ def indexable(path: str) -> bool:
 async def tree_listing(cwd: Path, env: dict[str, str], rev: str = "HEAD") -> dict[str, str]:
     """Les fichiers d'une révision, chemin → empreinte, sans en lire le contenu."""
     proc = await asyncio.create_subprocess_exec(
-        "git", "ls-tree", "-r", "-z", rev,
+        *git_argv("ls-tree", "-r", "-z", rev),
         cwd=str(cwd), env=env,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )  # fmt: skip
@@ -103,7 +104,7 @@ def blob_reader(cwd: Path, env: dict[str, str]) -> BlobReader:
         if not blobs:
             return {}
         proc = await asyncio.create_subprocess_exec(
-            "git", "cat-file", "--batch",
+            *git_argv("cat-file", "--batch"),
             cwd=str(cwd), env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
