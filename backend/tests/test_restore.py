@@ -1098,6 +1098,19 @@ async def test_sans_la_capacite_403(app: FastAPI, client: AsyncClient, archive_a
     assert (await client.delete(RESTORE)).status_code == 403
 
 
+async def test_archive_envoyee_sans_type_controlee_comme_les_autres(
+    admin_b: AsyncClient, archive_a: bytes
+) -> None:
+    """Ticket a824c514 : l'archive part en flux quel que soit son type déclaré. Envoyée
+    sans `Content-Type` par qui tient le droit, elle est reçue entière et contrôlée."""
+    answer = await admin_b.post(f"{RESTORE}/upload", content=archive_a)
+    assert answer.status_code == 202, answer.text
+    assert "content-type" not in answer.request.headers
+    assert answer.json()["total"] == len(archive_a)
+    ready = await _wait(admin_b, answer.json()["id"], {"ready", "refused"})
+    assert ready["state"] == "ready", ready
+
+
 async def test_archive_abandonnee_supprimee(
     app: FastAPI, admin_b: AsyncClient, settings: Settings, archive_a: bytes
 ) -> None:

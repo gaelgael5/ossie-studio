@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from httpx import ASGITransport, AsyncClient
 
+from ossie_studio.body_limit import STREAMED_PATHS
 from ossie_studio.errors import request_validation_handler
 from ossie_studio.json_guard import (
     NON_FINITE_PROBLEM,
@@ -129,6 +130,37 @@ async def test_corps_qui_n_est_pas_du_json_non_examine() -> None:
     body = b"v=NaN&w=Infinity"
     answer = await _post(app, "/api/raw", body, {"Content-Type": "text/plain"}, "PUT")
     assert answer.status_code == 200 and seen == [body]
+
+
+@pytest.mark.parametrize("path", sorted(STREAMED_PATHS))
+@pytest.mark.parametrize(
+    "content_type", [None, b"application/json", b"application/merge-patch+json"]
+)
+async def test_chemin_en_flux_rendu_a_sa_route_sans_etre_lu(
+    path: str, content_type: bytes | None
+) -> None:
+    """Ticket a824c514 : un chemin en flux n'a pas de limite de taille. La garde ne lit
+    donc rien de son corps, quel que soit son type déclaré : la route qui le reçoit ne le
+    lit pas comme du JSON, il n'y a aucun nombre à contrôler."""
+    asked = 0
+    reached: list[str] = []
+
+    async def receive() -> dict[str, Any]:
+        nonlocal asked
+        asked += 1
+        return {"type": "http.request", "body": b'{"v": NaN}', "more_body": False}
+
+    async def send(message: dict[str, Any]) -> None:
+        return None
+
+    async def route(scope: Any, receive: Any, send: Any) -> None:
+        reached.append(scope["path"])  # la route ne lit rien non plus
+
+    headers = [(b"content-type", content_type)] if content_type else []
+    scope = {"type": "http", "method": "POST", "path": path, "headers": headers}
+    await NonFiniteJsonGuard(route)(scope, receive, send)
+    assert reached == [path]
+    assert asked == 0
 
 
 async def test_surface_mcp_erreur_json_rpc_parse_error() -> None:
