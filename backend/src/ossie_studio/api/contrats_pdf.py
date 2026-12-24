@@ -103,7 +103,9 @@ def read_pdf(root: Path, raw: RawContracts, key: str, name: str) -> PdfRead:
     documents = []
     for document in pdf_documents(contract, name):
         rel = document_content_path(root, raw, contract, document)
-        documents.append((document, rel, read_content(root, raw, rel) if rel else None))
+        # Un fichier joint n'est pas lu : le PDF le cite par son nom.
+        data = read_content(root, raw, rel) if rel and not document.attached else None
+        documents.append((document, rel, data))
     return PdfRead(
         contract,
         version,
@@ -199,9 +201,14 @@ async def pdf_load(conn: asyncpg.Connection, space_id: uuid.UUID, found: PdfRead
     version lus en base (copies raw), les dates des versions marquées depuis raw."""
     documents = []
     for document, rel, data in found.documents:
+        if document.attached:
+            documents.append(
+                PdfDocument(document.subject, None, key=document.key, file=document.file)
+            )
+            continue
         loaded = await _raw_bytes(conn, space_id, found.raw, rel, data) if rel else None
         text = loaded.decode("utf-8", errors="replace") if loaded is not None else None
-        documents.append(PdfDocument(document.subject, text))
+        documents.append(PdfDocument(document.subject, text, key=document.key))
     pending = found.content
     data = (
         await _raw_bytes(conn, space_id, found.raw, pending.rel, pending.found)
@@ -313,7 +320,7 @@ def read_document_pdf(
     if document is None:
         raise _error(ContractError("contract_document_not_found", document_key))
     rel = document_content_path(root, raw, contract, document)
-    data = read_content(root, raw, rel) if rel else None
+    data = read_content(root, raw, rel) if rel and not document.attached else None
     return DocumentPdfRead(contract, document, raw, rel, data)
 
 
@@ -387,6 +394,9 @@ async def download_document_pdf(
         conn, crypto, workdir, space_id, branch_id, user,
         lambda root, raw: read_document_pdf(root, raw, key, document_key),
     )  # fmt: skip
+    if found.document.attached:
+        # Un fichier joint se télécharge tel quel (`…/fichier`), sans PDF.
+        raise ApiError("contract_document_attached", status_code=409, detail=document_key)
     data = await _raw_bytes(conn, space_id, found.raw, found.rel, found.data) if found.rel else None
     if data is None:
         raise ApiError("contract_document_unavailable", status_code=409, detail=document_key)

@@ -782,6 +782,12 @@ ERROR_CODES: tuple[str, ...] = (
     # PDF d'un document seul (Gael, 24/12/2026) : son texte ne se lit pas (fichier rédigé
     # manquant, copie raw disparue).
     "contract_document_unavailable",
+    # Fichiers joints (Gael, 24/12/2026) : nom de fichier invalide, plus de 10 Mo, document
+    # qui n'est pas un fichier joint, fichier joint demandé en PDF.
+    "contract_document_file_name_invalid",
+    "contract_attachment_too_large",
+    "contract_document_not_attached",
+    "contract_document_attached",
     # Lien public (ticket a5207031) : seul un contrat publié se diffuse, et seulement dans un
     # format qui a son rendu (PDF et page publique).
     "contract_not_published",

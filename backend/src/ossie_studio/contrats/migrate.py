@@ -62,7 +62,7 @@ def version_object(
 
 def document_object(document: ContractDocument) -> RawKey | None:
     """L'objet raw (source, `docs/<chemin>`) d'un document marqué depuis raw."""
-    if document.written:
+    if document.written or document.attached:
         return None
     rel = raw_document_rel(document.source, document.path)
     return split_raw_path(rel) if rel is not None else None
@@ -117,7 +117,7 @@ def migrate_document(root: Path, raw: RawContracts, key: str, document_key: str)
     document = contract.document(document_key)
     if document is None:
         raise ContractError("contract_document_not_found", document_key)
-    if document.written:
+    if document.written or document.attached:
         raise ContractError("contract_migrate_not_raw", document_key)
     found = document_content(raw, document)
     if found is None:

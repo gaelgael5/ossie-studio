@@ -526,3 +526,62 @@ async def test_sans_lire_la_cartographie_l_agent_ne_choisit_pas_le_proprietaire(
         app, space, [_contrat("CTR-NEUF", proprietaire="application/APP-01")]
     )
     assert not error, body
+
+
+async def test_un_fichier_joint_n_est_jamais_rendu_comme_du_texte(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Un fichier joint (Gael, 24/12/2026) : l'agent lit ce qu'il est, pas ses octets."""
+    forge_edit(
+        space,
+        {
+            "contrats/ventes.ctr-j.contrat.yaml": (
+                "cle: CTR-J\nnom: J\nformat: openapi\ndomaine: ventes\ndocuments:\n"
+                "- cle: tarifs\n  sujet: Tarifs\n  fichier: tarifs.csv\n"
+            ),
+            "contrats/ventes.ctr-j.tarifs.piece-jointe.csv": "Roman;12\n",
+        },
+    )
+    error, read = await _call(
+        app, "read_document", space, document_type="contrat_document",
+        identity={"key": "CTR-J", "document": "tarifs"},
+    )  # fmt: skip
+    assert not error, read
+    assert "Fichier joint « tarifs.csv » (9 octets)" in read["content"]
+    assert "Roman" not in read["content"]
+
+
+async def test_l_agent_retire_un_fichier_joint_et_son_fichier(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Comme « Retirer » à l'écran ; l'agent ne peut pas citer un fichier qui n'existe pas."""
+    joined = "contrats/ventes.ctr-j.tarifs.piece-jointe.csv"
+    forge_edit(
+        space,
+        {
+            "contrats/ventes.ctr-j.contrat.yaml": (
+                "cle: CTR-J\nnom: J\nformat: openapi\ndocuments:\n"
+                "- cle: tarifs\n  sujet: Tarifs\n  fichier: tarifs.csv\n"
+            ),
+            joined: "Roman;12\n",
+        },
+    )
+
+    async def version() -> str:
+        error, read = await _call(
+            app, "read_document", space, document_type="contrat", identity={"key": "CTR-J"},
+            view="draft",
+        )  # fmt: skip
+        assert not error, read
+        return str(read["version"])
+
+    invented = _contrat(
+        "CTR-J", documents=[{"cle": "tarifs", "sujet": "Tarifs", "fichier": "autre.pdf"}]
+    )
+    error, body = await _write(app, space, [{**invented, "version": await version()}])
+    assert error and body["errors"][0]["code"] == "contract_document_file_missing", body
+    emptied = {**_contrat("CTR-J", documents=[]), "version": await version()}
+    error, body = await _write(app, space, [emptied])
+    assert not error, body
+    objects = (await space.client.get(f"{space.base}/draft")).json()["objects"]
+    assert {o["path"]: o["state"] for o in objects}[joined] == "deleted"

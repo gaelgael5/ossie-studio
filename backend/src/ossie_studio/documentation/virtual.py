@@ -49,6 +49,8 @@ class ContractDocumentEntry:
     path: str
     # Faux : le fichier rédigé manque, ou la cible dans raw a disparu.
     available: bool
+    # Fichier joint (Gael, 24/12/2026) : son nom d'origine ; vide pour un autre document.
+    file: str = ""
 
     def payload(self) -> dict[str, Any]:
         return {
@@ -58,6 +60,7 @@ class ContractDocumentEntry:
             "source": self.source,
             "path": self.path,
             "available": self.available,
+            "file": self.file,
         }
 
 
@@ -101,10 +104,12 @@ def contract_directories(root: Path, raw: RawContracts | None) -> list[ContractD
                     ContractDocumentEntry(
                         key=d.key,
                         subject=d.subject,
-                        nature=NATURE_LOCAL if d.written else NATURE_RAW_COPY,
+                        # Un fichier joint est rangé dans l'espace, comme un rédigé.
+                        nature=NATURE_RAW_COPY if d.origin == "raw" else NATURE_LOCAL,
                         source=d.source,
                         path=d.path,
                         available=document_content_path(root, raw, contract, d) is not None,
+                        file=d.file,
                     )
                     for d in contract.documents
                 ),

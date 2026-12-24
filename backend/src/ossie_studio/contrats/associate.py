@@ -86,6 +86,7 @@ from ossie_studio.contrats.format import (
     ContractDocument,
     ContractError,
     ContractVersion,
+    attachment_path,
     contract_path,
     delete_contract,
     document_path,
@@ -236,6 +237,11 @@ def _document_digest(
     if document.written:
         target = root / document_path(contract.domain, contract.key, document.key)
         return _sha(read_plain_bytes(root, target)) if is_plain_file(root, target) else None
+    if document.attached:
+        # Un fichier joint (Gael, 24/12/2026) : son contenu, quel que soit son nom.
+        rel = attachment_path(contract.domain, contract.key, document.key, document.file)
+        target = root / rel
+        return _sha(read_plain_bytes(root, target)) if is_plain_file(root, target) else None
     return _raw_checksum(raw, raw_path(document.source, f"{DOCS_DIR}/{document.path}"))
 
 
@@ -246,7 +252,7 @@ def _same_document(
     b: tuple[Contract, ContractDocument],
 ) -> bool:
     da, db = a[1], b[1]
-    if not da.written and not db.written and (da.source, da.path) == (db.source, db.path):
+    if da.origin == db.origin == "raw" and (da.source, da.path) == (db.source, db.path):
         return True
     ha, hb = _document_digest(root, raw, *a), _document_digest(root, raw, *b)
     return ha is not None and ha == hb
@@ -349,7 +355,7 @@ def plan_association(
                 action = SAME if same else REPLACES
             if action != SAME:
                 documents[document.key] = (source, document)
-            origin = "written" if document.written else "raw"
+            origin = document.origin
             plan.steps.append(
                 Step(
                     KIND_DOCUMENT,
@@ -504,14 +510,28 @@ def _apply_documents(
             document, version=renamed.get((source.key, document.version), document.version)
         )
         here = document_path(kept.domain, kept.key, document.key)
+        rank = next((i for i, d in enumerate(documents) if d.key == document.key), None)
+        current = documents[rank] if rank is not None else None
+        # Le fichier joint que le gardé range sous cette clé part : il est remplacé.
+        if current is not None and current.attached:
+            unlink_own_file(
+                root, attachment_path(kept.domain, kept.key, document.key, current.file)
+            )
         if document.written:
             origin = root / document_path(source.domain, source.key, document.key)
             if not is_plain_file(root, origin):
                 raise ContractError("contract_associate_file_missing", document.key)
             _copy_bytes(root, here, read_plain_bytes(root, origin))
+        elif document.attached:
+            unlink_own_file(root, here)
+            name = document.file
+            origin = root / attachment_path(source.domain, source.key, document.key, name)
+            if not is_plain_file(root, origin):
+                raise ContractError("contract_associate_file_missing", document.key)
+            joined = attachment_path(kept.domain, kept.key, document.key, name)
+            _copy_bytes(root, joined, read_plain_bytes(root, origin))
         else:
             unlink_own_file(root, here)
-        rank = next((i for i, d in enumerate(documents) if d.key == document.key), None)
         if rank is None:
             documents.append(taken)
         else:

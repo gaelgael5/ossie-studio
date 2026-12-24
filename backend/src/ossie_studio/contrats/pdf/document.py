@@ -106,10 +106,14 @@ def failed(error: Exception) -> PendingContent:
 @dataclass(frozen=True)
 class PdfDocument:
     """Un document du contrat : son sujet et son markdown (None : indisponible, par exemple
-    une copie raw disparue)."""
+    une copie raw disparue). Un fichier joint (`file`, son nom d'origine) n'a pas de texte :
+    il est cité en annexe, par son nom, sans que son contenu soit recopié (Gael,
+    24/12/2026)."""
 
     subject: str
     text: str | None
+    key: str = ""
+    file: str = ""
 
 
 @dataclass(frozen=True)
@@ -268,9 +272,37 @@ def history_html(source: PdfSource) -> Html:
     )
 
 
-def documents_html(documents: tuple[PdfDocument, ...]) -> Html:
-    """Les documents du contrat, rendus depuis leur markdown. Aucun document : pas de
-    partie Documents."""
+def documents_html(
+    documents: tuple[PdfDocument, ...], attachment_href: Callable[[str], str] | None = None
+) -> Html:
+    """Les documents du contrat, rendus depuis leur markdown, puis les fichiers joints en
+    annexe, par leur nom. Sur la page publique, le nom d'un fichier joint est le lien qui
+    le télécharge (`attachment_href`, de la clé du document) ; le PDF n'en a pas. Aucun
+    document : pas de partie Documents ; aucun fichier joint : pas d'annexe."""
+    written = tuple(d for d in documents if not d.file)
+    attached = tuple(d for d in documents if d.file)
+    return Html(_written_html(written) + _attachments_html(attached, attachment_href))
+
+
+def _attachments_html(
+    documents: tuple[PdfDocument, ...], href: Callable[[str], str] | None
+) -> Html:
+    if not documents:
+        return Html("")
+    rows = [
+        (
+            esc(d.subject),
+            Html(f'<a href="{esc(href(d.key))}">{esc(d.file)}</a>') if href else esc(d.file),
+        )
+        for d in documents
+    ]
+    return Html(
+        '<section class="attachments"><h2>Fichiers joints</h2>'
+        f"{table(('Document', 'Fichier'), rows, widths=(50, 50))}</section>"
+    )
+
+
+def _written_html(documents: tuple[PdfDocument, ...]) -> Html:
     if not documents:
         return Html("")
     parts = [

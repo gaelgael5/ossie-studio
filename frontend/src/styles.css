@@ -10994,6 +10994,18 @@ a.theme-row-label:hover {
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 12px;
 }
+/* Nature d'un document du contrat (rédigé ou fichier joint) : un champ comme les autres
+   du formulaire, sans le cadre d'un groupe. */
+.contrat-document-kind {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.contrat-document-kind > legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
 .contrat-files-fieldset {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);

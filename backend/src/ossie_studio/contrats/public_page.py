@@ -64,13 +64,18 @@ def pdf_href(base: str, name: str) -> str:
     return f"{base}/pdf?version={quote(name, safe='')}"
 
 
+def attachment_href(base: str, name: str, document: str) -> str:
+    """Le téléchargement d'un fichier joint de la version `name` (Gael, 24/12/2026)."""
+    return f"{base}/fichier?version={quote(name, safe='')}&document={quote(document, safe='')}"
+
+
 def public_page_html(page: PublicPage) -> str:
     source = page.source
     contract, version = source.contract, source.version
     title = f"{contract.name or contract.key} — version {version.name}"
     body = Html(
         f"{_head(page)}{history_html(source)}{source.content.body}"
-        f"{documents_html(source.documents)}"
+        f"{documents_html(source.documents, lambda d: attachment_href(page.base, version.name, d))}"
     )
     return _document(title, Html(f"<main>{_scrollable(body)}</main>{_FOOTER}"))
 
