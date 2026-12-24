@@ -656,6 +656,14 @@ export interface DbEngineField {
   options: string[]
 }
 
+export interface DbtEnvironment {
+  id: string
+  name: string
+  project_id: string
+  project_name: string
+  deployment_type: string
+}
+
 export interface DbEngineSpec {
   engine: string
   secret_category: string
@@ -7828,6 +7836,11 @@ export const api = {
   listSpaceDbSchemas: (spaceId: string, id: string, database: string) =>
     apiFetch<{ schemas: { name: string; tables: number }[] }>(
       `/api/spaces/${spaceId}/connections/databases/${id}/schemas?database=${encodeURIComponent(database)}`,
+    ),
+  // Ticket 8871061f : les environnements de déploiement d'un compte dbt Cloud de l'espace.
+  listSpaceDbtEnvironments: (spaceId: string, id: string) =>
+    apiFetch<{ environments: DbtEnvironment[] }>(
+      `/api/spaces/${spaceId}/connections/databases/${id}/dbt-environments`,
     ),
   listSpaceConnectionKinds: (spaceId: string) =>
     apiFetch<{ forges: ForgeSpec[]; engines: DbEngineSpec[] }>(`/api/spaces/${spaceId}/connections/kinds`),

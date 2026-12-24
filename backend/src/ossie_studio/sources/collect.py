@@ -18,6 +18,7 @@ from ossie_studio.databases.base import (
     DatabaseEngine,
     DbEngineError,
 )
+from ossie_studio.databases.dbt_cloud import DbtAccess
 from ossie_studio.databases.salesforce import QUOTA_EXHAUSTED, SalesforceSession
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
@@ -60,6 +61,8 @@ from ossie_studio.sources.collect_core import (
 )
 from ossie_studio.sources.contract_links import sync_contract_links
 from ossie_studio.sources.csharp_modules import ModuleStep, csharp_module_actions
+from ossie_studio.sources.dbt_cloud_env import EnvironmentReader
+from ossie_studio.sources.dbt_extract import DbtCloudExtractor, node_to_source
 from ossie_studio.sources.download import SourceDownloader, SourceDownloadError
 from ossie_studio.sources.jvm_modules import (
     GRADLE_BUILDS,
@@ -1373,4 +1376,70 @@ class SourceCollector:
             report.notes += [ParseNote(n.source, n.cause, n.detail) for n in read.notes]
             report.api_usage = read.usage()
             await self._relink_space(space.id, source_slug, report, conn)
+            return report
+
+    async def collect_dbt_cloud(
+        self,
+        *,
+        workdir: DraftWorkdir | None,
+        space: GitSpace,
+        branch_slug: str,
+        branch_label: str,
+        space_username: str,
+        space_token: str | None,
+        source_slug: str,
+        access: DbtAccess,
+        environment_id: str,
+        author_email: str,
+        force: bool,
+        progress: CollectProgress | None = None,
+        require_manifest: bool = False,
+        source_meta: SourceMeta = NO_SOURCE_META,
+        conn: asyncpg.Connection | None = None,
+    ) -> CollectReport:
+        """Collecte un environnement de déploiement dbt Cloud (ticket 8871061f) : lit tous
+        ses nœuds par la Discovery API (structure seulement), transforme chaque nœud en
+        schéma, inscrit en base comme les autres collectes.
+
+        L'environnement est lu en entier **avant** toute écriture : un refus de dbt (jeton
+        refusé, quota dépassé), une coupure ou un environnement sans run réussi arrêtent la
+        collecte sans rien écrire, raw garde l'état précédent. Un nœud qui n'est plus dans
+        l'environnement perd son schéma."""
+        key = f"{space.id}/{source_slug}"
+        async with self._lock(key):
+            start = time.monotonic()
+            progress = progress or CollectProgress()
+            had_collection = await self._had_collection(conn, space.id, source_slug)
+            progress.enter("download")
+
+            def advance(done: int, total: int, current: str) -> None:
+                progress.scanned, progress.total, progress.current = done, total, current
+
+            try:
+                read = await EnvironmentReader(access, environment_id, progress=advance).read()
+            except DbEngineError as exc:
+                raise CollectionError(exc.code) from None
+            source_files = {uid: node_to_source(node) for uid, node in read.nodes.items()}
+            report = await self._run(
+                workdir=workdir,
+                space=space,
+                branch_slug=branch_slug,
+                branch_label=branch_label,
+                space_username=space_username,
+                space_token=space_token,
+                source_slug=source_slug,
+                source_files=source_files,
+                plugins=[DbtCloudExtractor()],
+                author_email=author_email,
+                force=force,
+                source_commit="",
+                start=start,
+                plugin_params={},
+                progress=progress,
+                require_manifest=require_manifest,
+                source_meta=source_meta,
+                conn=conn,
+                had_collection=had_collection,
+            )
+            report.notes += [ParseNote(n.source, n.cause, n.detail) for n in read.notes]
             return report
