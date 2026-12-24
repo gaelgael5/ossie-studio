@@ -6,6 +6,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { downloadText } from '../components/downloadText'
+import { formatSize } from '../components/formatSize'
 import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
 import { MarkdownView } from '../components/MarkdownView'
 import { DOCUMENTATION_QUERY } from '../documentation/paths'
@@ -17,8 +18,13 @@ const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 
 // Un document d'un contrat (ticket 872a2cd7) : son texte, à télécharger, et — pour un
 // document rédigé — à rédiger avec l'éditeur BlockNote ; un document marqué depuis raw se
-// lit seulement. Montré sur la fiche du contrat et, tel quel, dans l'espace Documentation
-// (répertoire virtuel « Contrats », ticket cdebc9cc).
+// lit seulement. Un fichier joint (Gael, 24/12/2026) ne s'affiche pas : il se télécharge
+// tel quel et se remplace. Montré sur la fiche du contrat et, tel quel, dans l'espace
+// Documentation (répertoire virtuel « Contrats », ticket cdebc9cc).
+
+/** La taille la plus grande d'un fichier joint, vérifiée aussi par le serveur : un fichier
+ * trop gros est refusé avant d'être envoyé. */
+export const ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
 
 // Les lectures qu'une écriture de l'espace Contrats périme ; l'arborescence de la
 // Documentation en fait partie : elle montre les contrats documentés.
@@ -70,16 +76,78 @@ export function ContratDocumentView({
       await invalidate()
     },
   })
+  const replace = useMutation({
+    mutationFn: (file: File) => api.replaceContratAttachment(spaceId, branchId, contractKey, documentKey, file),
+    onSuccess: invalidate,
+  })
+  const [tooLarge, setTooLarge] = useState('')
+  const picker = useRef<HTMLInputElement | null>(null)
   const data = document.data
+  const attached = data?.origin === 'file'
   return (
     <section className="panel stack stack-tight" aria-label={data?.subject ?? documentKey}>
       <div className="row">
         <p className="panel-label">{data?.subject ?? documentKey}</p>
-        {data && !data.editable ? <span className="badge">{t('contratReadOnlyFromRaw')}</span> : null}
+        {attached ? <span className="badge">{t('contratAttachmentBadge')}</span> : null}
+        {data && !data.editable && !attached ? <span className="badge">{t('contratReadOnlyFromRaw')}</span> : null}
+        {attached && data.available && data.file ? (
+          // Servi tel quel, en pièce jointe : rien de ce qui a été déposé ne s'ouvre dans Ossie.
+          <a
+            className="btn btn-sm"
+            href={api.contratAttachmentUrl(spaceId, branchId, contractKey, documentKey)}
+            download={data.file}
+            aria-label={t('contratAttachmentDownloadLabel', { file: data.file })}
+          >
+            {t('contratDownload')}
+          </a>
+        ) : null}
+        {editable && attached ? (
+          <>
+            <BusyButton
+              type="button"
+              className="btn btn-sm"
+              busy={replace.isPending}
+              busyText={t('contratAttachmentReplacing')}
+              onClick={() => picker.current?.click()}
+            >
+              {t('contratAttachmentReplace')}
+            </BusyButton>
+            <input
+              ref={picker}
+              type="file"
+              className="sr-only"
+              tabIndex={-1}
+              aria-label={t('contratAttachmentFile')}
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ''
+                if (!file) return
+                if (file.size > ATTACHMENT_MAX_BYTES) {
+                  setTooLarge(file.name)
+                  return
+                }
+                setTooLarge('')
+                replace.mutate(file)
+              }}
+            />
+          </>
+        ) : null}
         {data?.text ? (
           <button type="button" className="btn btn-sm" onClick={() => downloadText(`${documentKey}.md`, data.text ?? '', 'text/markdown;charset=utf-8')}>
             {t('contratDownload')}
           </button>
+        ) : null}
+        {data?.available && !attached ? (
+          // Le document seul en PDF (Gael, 24/12/2026), mis en pages par le serveur : un
+          // en-tête, « Brouillon » sur chaque page s'il est lu dans un brouillon.
+          <a
+            className="btn btn-sm"
+            href={api.contratDocumentPdfUrl(spaceId, branchId, contractKey, documentKey)}
+            download
+            aria-label={t('contratDocumentPdfLabel', { subject: data.subject })}
+          >
+            {t('contratVersionPdf')}
+          </a>
         ) : null}
         {editable && data?.editable ? (
           <button type="button" className="btn btn-sm" onClick={() => setWriting(true)}>
@@ -87,9 +155,26 @@ export function ContratDocumentView({
           </button>
         ) : null}
       </div>
-      <ErrorList messages={[...(document.error ? errorMessages(t, document.error) : []), ...(save.error ? errorMessages(t, save.error) : [])]} />
+      <ErrorList
+        messages={[
+          ...(document.error ? errorMessages(t, document.error) : []),
+          ...(save.error ? errorMessages(t, save.error) : []),
+          ...(replace.error ? errorMessages(t, replace.error) : []),
+          ...(tooLarge ? [t('contratAttachmentTooLarge', { name: tooLarge })] : []),
+        ]}
+      />
       {data ? (
-        data.text ? (
+        attached ? (
+          data.available && data.file ? (
+            <p>
+              <span className="mono">{t('contratAttachmentSummary', { file: data.file, size: formatSize(data.size ?? 0) })}</span>
+              <br />
+              <span className="muted small">{t('contratAttachmentNoPreview')}</span>
+            </p>
+          ) : (
+            <p className="muted">{t('contratDocumentUnavailable')}</p>
+          )
+        ) : data.text ? (
           <MarkdownView markdown={data.text} label={data.subject} />
         ) : (
           <p className="muted">{data.available ? t('contratDocumentEmpty') : t('contratDocumentUnavailable')}</p>
@@ -125,7 +210,7 @@ function WriteDialog({
   const handle = useRef<MarkdownEditorHandle | null>(null)
   return (
     <div className="modal-backdrop">
-      <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel modal-editor">
+      <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel modal-editor modal-editor-document">
         <div className="row modal-head">
           <h2>{title}</h2>
           <IconButton icon="close" label={t('close')} onClick={onClose} />

@@ -106,10 +106,14 @@ def failed(error: Exception) -> PendingContent:
 @dataclass(frozen=True)
 class PdfDocument:
     """Un document du contrat : son sujet et son markdown (None : indisponible, par exemple
-    une copie raw disparue)."""
+    une copie raw disparue). Un fichier joint (`file`, son nom d'origine) n'a pas de texte :
+    il est cité en annexe, par son nom, sans que son contenu soit recopié (Gael,
+    24/12/2026)."""
 
     subject: str
     text: str | None
+    key: str = ""
+    file: str = ""
 
 
 @dataclass(frozen=True)
@@ -173,6 +177,54 @@ def contract_html(source: PdfSource) -> str:
     )
 
 
+@dataclass(frozen=True)
+class DocumentPdfSource:
+    """Un document du contrat seul, en PDF (Gael, 24/12/2026 : « Je voudrais pouvoir le
+    télécharger en pdf ») : le contrat, le document et son markdown, lus avant le rendu.
+    `updated_at` : l'instant de sa dernière modification publiée (ISO), vide s'il n'est
+    pas connu — un document lu dans un brouillon n'en a pas, il porte « Brouillon »."""
+
+    contract: Contract
+    document: ContractDocument
+    text: str
+    updated_at: str = ""
+    draft: bool = False
+
+
+def document_pdf_html(source: DocumentPdfSource) -> str:
+    """La page HTML du PDF d'un document : un en-tête (le sujet du document, le contrat,
+    la version qu'il désigne, sa date ou « Brouillon »), puis son markdown mis en forme,
+    avec les mêmes règles que les documents du PDF d'une version (`markdown.py`)."""
+    contract, document = source.contract, source.document
+    name = contract.name or contract.key
+    dates = (
+        f'<meta name="dcterms.modified" content="{esc(source.updated_at)}">'
+        if source.updated_at
+        else ""
+    )
+    rows: list[tuple[str, Html]] = [("Contrat", Html(f"{esc(name)} {muted(contract.key)}"))]
+    if document.version:
+        rows.append(("Version du contrat", mono(document.version)))
+    if source.draft:
+        rows.append(("État", esc(f"{DRAFT} : document lu dans un brouillon non publié.")))
+    else:
+        rows.append(("Mise à jour le", or_empty(date_time(source.updated_at))))
+    draft = f'<div class="draft-mark" aria-hidden="true">{DRAFT}</div>' if source.draft else ""
+    body = markdown_html(source.text, shift=1) if source.text.strip() else muted("Document vide.")
+    return (
+        '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
+        f"<title>{esc(f'{document.subject} — {name}')}</title>{dates}"
+        f'<meta name="generator" content="Ossie Studio"><style>{_css(source.draft)}</style>'
+        f"</head><body>{draft}"
+        '<section class="document-head">'
+        '<p class="kicker">Document du contrat</p>'
+        f'<h1 class="running-contract">{esc(document.subject)}</h1>'
+        f'<p class="running-version">{esc(name)}</p>'
+        f"{facts(rows)}</section>"
+        f'<article class="document">{body}</article></body></html>'
+    )
+
+
 def _title_page(source: PdfSource) -> Html:
     contract, version = source.contract, source.version
     rows: list[tuple[str, Html]] = [
@@ -220,9 +272,37 @@ def history_html(source: PdfSource) -> Html:
     )
 
 
-def documents_html(documents: tuple[PdfDocument, ...]) -> Html:
-    """Les documents du contrat, rendus depuis leur markdown. Aucun document : pas de
-    partie Documents."""
+def documents_html(
+    documents: tuple[PdfDocument, ...], attachment_href: Callable[[str], str] | None = None
+) -> Html:
+    """Les documents du contrat, rendus depuis leur markdown, puis les fichiers joints en
+    annexe, par leur nom. Sur la page publique, le nom d'un fichier joint est le lien qui
+    le télécharge (`attachment_href`, de la clé du document) ; le PDF n'en a pas. Aucun
+    document : pas de partie Documents ; aucun fichier joint : pas d'annexe."""
+    written = tuple(d for d in documents if not d.file)
+    attached = tuple(d for d in documents if d.file)
+    return Html(_written_html(written) + _attachments_html(attached, attachment_href))
+
+
+def _attachments_html(
+    documents: tuple[PdfDocument, ...], href: Callable[[str], str] | None
+) -> Html:
+    if not documents:
+        return Html("")
+    rows = [
+        (
+            esc(d.subject),
+            Html(f'<a href="{esc(href(d.key))}">{esc(d.file)}</a>') if href else esc(d.file),
+        )
+        for d in documents
+    ]
+    return Html(
+        '<section class="attachments"><h2>Fichiers joints</h2>'
+        f"{table(('Document', 'Fichier'), rows, widths=(50, 50))}</section>"
+    )
+
+
+def _written_html(documents: tuple[PdfDocument, ...]) -> Html:
     if not documents:
         return Html("")
     parts = [
@@ -278,6 +358,10 @@ def _css(draft: bool) -> str:
         " .title-page h2 { margin-top: 24pt; }"
         " .title-page .description { margin: 0 0 16pt; }"
         " .title-page .description h2 { margin-top: 10pt; }"
+        # Le PDF d'un document seul : un en-tête, pas de page de titre.
+        " .document-head { margin: 0 0 14pt; border-bottom: 1px solid #c9ced6; }"
+        " .document-head .kicker { margin: 0 0 4pt; }"
+        " .document-head .running-version { margin: 0 0 8pt; }"
         " table { width: 100%; border-collapse: collapse; table-layout: fixed;"
         " margin: 4pt 0 8pt; font-size: 8pt; }"
         " th, td { border: 1px solid #c9ced6; padding: 3pt 4pt; text-align: left;"

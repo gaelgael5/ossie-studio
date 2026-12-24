@@ -38,6 +38,7 @@ from ossie_studio.contrats.format import (
     MESSAGES_NATURE,
     Contract,
     ContractError,
+    attachment_path,
     check_contract,
     contract_path,
     default_filename,
@@ -184,8 +185,10 @@ _MESSAGES = {
         "du manifeste (type contrat)."
     ),
     "contract_document_not_written": (
-        "Le document {d} est marqué depuis raw : il se lit mais ne s'écrit pas ici."
+        "Le document {d} est marqué depuis raw ou est un fichier joint : il se lit mais ne "
+        "s'écrit pas ici."
     ),
+    "contract_document_file_name_invalid": "Nom de fichier joint invalide : {d}.",
     "contract_document_key_invalid": "Clé de document invalide : {d} (minuscules, chiffres, -).",
     "contract_document_subject_missing": "Le document {d} doit avoir un sujet.",
     "contract_document_version_unknown": "Le document désigne une version inconnue : {d}.",
@@ -193,8 +196,8 @@ _MESSAGES = {
         "Le document {d} doit être rédigé, ou marqué depuis raw (`source` et `chemin`)."
     ),
     "contract_document_file_missing": (
-        "Le document rédigé {d} n'a pas son fichier : l'ajouter à la liste `documents` crée "
-        "ce fichier."
+        "Le document {d} n'a pas son fichier : l'ajouter à la liste `documents` crée celui "
+        "d'un document rédigé ; un fichier joint se téléverse depuis la fiche du contrat."
     ),
     "contract_document_raw_missing": "Le markdown {d} n'est pas dans raw.",
     # Version par URL et schémas complémentaires (tickets 88b24cc4, 937bfcea, 61508122).
@@ -589,6 +592,23 @@ class ContratStore:
                 except ContractError as exc:
                     raise _refusal(exc) from None
                 stale.unlink(missing_ok=True)
+        # Un fichier joint retiré de la liste (ou remplacé par un document rédigé) emporte son
+        # fichier, comme « Retirer » à l'écran : jusqu'à 10 Mo ne restent pas orphelins.
+        joined = {
+            attachment_path(contract.domain, contract.key, d.key, d.file)
+            for d in contract.documents
+            if d.attached
+        }
+        for document in before.documents if before is not None else ():
+            if not (document.attached and is_valid_document_key(document.key)):
+                continue
+            path = attachment_path(before.domain, before.key, document.key, document.file)
+            if path in joined:
+                continue
+            try:
+                plain_target(root, path).unlink(missing_ok=True)
+            except ContractError as exc:
+                raise _refusal(exc) from None
         return [
             _message(p.code, p.detail)
             for p in check_contract(root, contract, raw=raw)
@@ -772,6 +792,20 @@ class ContratDocumentStore:
     mais ne s'écrit pas. Le document doit figurer dans le manifeste (type `contrat`)."""
 
     def read(self, root: Path, location: Location) -> Document | None:
+        contract = read_contract(root, location.identity["key"])
+        document = contract.document(location.identity["document"]) if contract else None
+        if document is not None and document.attached:
+            # Un fichier joint (Gael, 24/12/2026) n'est jamais rendu comme du texte : ce
+            # qu'il est, et où le trouver.
+            name = document.file
+            return _file(
+                root,
+                location.path,
+                lambda d: (
+                    f"Fichier joint « {name} » ({len(d)} octets) : il ne se lit pas ici, il "
+                    "se télécharge depuis la fiche du contrat."
+                ),
+            )
         return _file(root, location.path, lambda d: d.decode("utf-8", errors="replace"))
 
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
@@ -1026,13 +1060,17 @@ def _contrat_documents(provider: _Contrats, query: ListQuery) -> list[Item]:
         for document in contract.documents:
             summary: dict[str, Any] = {
                 "subject": document.subject,
-                "origin": "written" if document.written else "raw",
+                "origin": document.origin,
             }
             if document.version:
                 summary["version"] = document.version
             if document.written:
                 path = document_path(contract.domain, key, document.key)
                 text = f"{document.subject} {provider.written_text(contract, document.key)}"
+            elif document.attached:
+                summary["fichier"] = document.file
+                path = attachment_path(contract.domain, key, document.key, document.file)
+                text = f"{document.subject} {document.file}"
             else:
                 summary.update(source=document.source, chemin=document.path)
                 path = (

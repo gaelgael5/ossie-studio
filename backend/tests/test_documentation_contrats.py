@@ -70,6 +70,14 @@ async def test_un_document_ajoute_apparait_sans_autre_action(space: ApiSpace) ->
     await _document(
         space, "CTR-COMMANDES", key="guide", subject="Guide", source="crm", path="guides/crm.md"
     )
+    # Un fichier joint (Gael, 24/12/2026) : un document du contrat comme les autres, de nature
+    # locale, qui donne son nom d'origine.
+    joined = await space.client.post(
+        f"{space.base}/contrats/CTR-COMMANDES/fichiers-joints",
+        data={"document": "tarifs", "subject": "Tarifs", "version": ""},
+        files={"file": ("tarifs.csv", b"titre;prix\n")},
+    )
+    assert joined.status_code == 201, joined.text
     tree = await _tree(space.client, space)
     assert tree["contracts"] == [
         {
@@ -82,6 +90,7 @@ async def test_un_document_ajoute_apparait_sans_autre_action(space: ApiSpace) ->
                     "nature": "local",
                     "source": "",
                     "path": "",
+                    "file": "",
                     "available": True,
                 },
                 {
@@ -90,6 +99,16 @@ async def test_un_document_ajoute_apparait_sans_autre_action(space: ApiSpace) ->
                     "nature": "raw_copy",
                     "source": "crm",
                     "path": "guides/crm.md",
+                    "file": "",
+                    "available": True,
+                },
+                {
+                    "key": "tarifs",
+                    "subject": "Tarifs",
+                    "nature": "local",
+                    "source": "",
+                    "path": "",
+                    "file": "tarifs.csv",
                     "available": True,
                 },
             ],
@@ -99,7 +118,7 @@ async def test_un_document_ajoute_apparait_sans_autre_action(space: ApiSpace) ->
     assert (tree["directories"], tree["documents"]) == ([], [])
     assert not [path for path in await _draft(space) if path.startswith("documentation/")]
     # Le dernier document retiré, le contrat disparaît de l'arborescence.
-    for key in ("authentification", "guide"):
+    for key in ("authentification", "guide", "tarifs"):
         gone = await space.client.delete(f"{space.base}/contrats/CTR-COMMANDES/documents/{key}")
         assert gone.status_code == 200, gone.text
     assert (await _tree(space.client, space))["contracts"] == []

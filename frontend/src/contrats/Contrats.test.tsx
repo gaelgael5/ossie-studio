@@ -111,6 +111,8 @@ const DETAIL = {
       available: true,
       problems: [],
     },
+    // Un fichier joint (Gael, 24/12/2026) : gardé tel quel, il se télécharge.
+    { key: 'tarifs', subject: 'Grille des tarifs', version: '', origin: 'file', source: '', path: '', file: 'tarifs 2027.csv', available: true, problems: [] },
   ],
 }
 
@@ -209,6 +211,8 @@ function setup(
         body = { name: 'v1', format: 'openapi', file: 'f', text: 'openapi: 3.1.0\n', readable: null }
       } else if (path === `${BASE}/CTR-COMMANDES/documents/readme`) {
         body = { key: 'readme', subject: 'README du dépôt', version: 'v2', origin: 'raw', source: 'depot-commandes', path: 'docs/README.md', editable: false, available: true, text: '# Dépôt\n' }
+      } else if (path === `${BASE}/CTR-COMMANDES/documents/tarifs` && method === 'GET') {
+        body = { key: 'tarifs', subject: 'Grille des tarifs', version: '', origin: 'file', source: '', path: '', file: 'tarifs 2027.csv', size: 2048, editable: false, available: true, text: null }
       } else if (path === `${BASE}/CTR-COMMANDES/documents/authentification`) {
         body = { key: 'authentification', subject: 'Authentification', version: '', origin: 'written', source: '', path: '', editable: true, available: true, text: '' }
       } else if (path === `${BASE}/CTR-COMMANDES/diffusion`) body = { published: true, can_share: false, link: null }
@@ -626,6 +630,11 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     URL.revokeObjectURL = vi.fn()
     await userEvent.click(await within(shown).findByRole('button', { name: 'Télécharger' }))
     expect(await created[0]?.text()).toBe('# Dépôt\n')
+    // Et en PDF, mis en pages par le serveur (Gael, 24/12/2026).
+    expect(within(shown).getByRole('link', { name: 'Télécharger le document README du dépôt en PDF' })).toHaveAttribute(
+      'href',
+      `${BASE}/CTR-COMMANDES/documents/readme/pdf`,
+    )
     expect(within(shown).queryByRole('button', { name: 'Rédiger' })).not.toBeInTheDocument()
 
     const auth = within(documents).getByText('authentification').closest('tr') as HTMLElement
@@ -658,6 +667,61 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/documents'))).toBe(true))
     const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/documents'))!
     expect(JSON.parse(post.body!)).toEqual({ key: 'quotas', subject: 'Limites d’appel', version: 'v1' })
+  })
+
+  it('un fichier joint : téléchargé tel quel, remplacé, sans PDF ni Rédiger (Gael, 24/12/2026)', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
+    const documents = screen.getByRole('region', { name: 'Documents' })
+    const row = within(documents).getByText('tarifs').closest('tr') as HTMLElement
+    expect(within(row).getByText('tarifs 2027.csv')).toBeInTheDocument()
+    await userEvent.click(row)
+    const shown = await screen.findByRole('region', { name: 'Grille des tarifs' })
+    expect(await within(shown).findByText('tarifs 2027.csv · 2 Ko')).toBeInTheDocument()
+    expect(within(shown).getByText('Fichier joint')).toBeInTheDocument()
+    expect(within(shown).getByRole('link', { name: 'Télécharger le fichier tarifs 2027.csv' })).toHaveAttribute(
+      'href',
+      `${BASE}/CTR-COMMANDES/documents/tarifs/fichier`,
+    )
+    expect(within(shown).queryByRole('link', { name: /en PDF/ })).not.toBeInTheDocument()
+    expect(within(shown).queryByRole('button', { name: 'Rédiger' })).not.toBeInTheDocument()
+    expect(within(shown).queryByText('Lecture seule (depuis raw)')).not.toBeInTheDocument()
+
+    // Plus de 10 Mo : refusé avant l'envoi.
+    const input = within(shown).getByLabelText('Fichier')
+    const big = new File(['x'], 'enorme.bin')
+    Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 })
+    fireEvent.change(input, { target: { files: [big] } })
+    expect(await within(shown).findByText('Le fichier « enorme.bin » dépasse 10 Mo : il ne peut pas être joint.')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/fichier'))).toBe(false)
+
+    // Remplacer : le nouveau fichier part en multipart, sous son nom.
+    fireEvent.change(input, { target: { files: [new File(['titre;prix\n'], 'tarifs 2028.csv')] } })
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/documents/tarifs/fichier'))).toBe(true))
+    const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/fichier'))!
+    const form = put.body as unknown as FormData
+    expect((form.get('file') as File).name).toBe('tarifs 2028.csv')
+  })
+
+  it('joindre un fichier : nature « Fichier joint », sujet proposé depuis le nom', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter un document' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ajouter un document' })
+    const add = within(dialog).getByRole('button', { name: 'Ajouter un document' })
+    await userEvent.click(within(dialog).getByLabelText('Fichier joint'))
+    await userEvent.type(within(dialog).getByLabelText('Clé'), 'catalogue')
+    // Sans fichier, rien ne part.
+    expect(add).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText('Fichier'), {
+      target: { files: [new File(['%PDF-1.4'], 'Catalogue imprimable.pdf', { type: 'application/pdf' })] },
+    })
+    expect(within(dialog).getByLabelText('Sujet')).toHaveValue('Catalogue imprimable')
+    await userEvent.click(add)
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/fichiers-joints'))).toBe(true))
+    const form = calls.find((c) => c.path.endsWith('/fichiers-joints'))!.body as unknown as FormData
+    expect([form.get('document'), form.get('subject'), form.get('version')]).toEqual(['catalogue', 'Catalogue imprimable', ''])
+    expect((form.get('file') as File).name).toBe('Catalogue imprimable.pdf')
+    expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/documents'))).toBe(false)
   })
 
   it('liste les flux qui citent le contrat ; une référence cassée est signalée (ticket 38b57b11)', async () => {

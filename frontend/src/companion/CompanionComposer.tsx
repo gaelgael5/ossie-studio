@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CompanionAttachment } from '../apiClient'
+import { formatSize } from '../components/formatSize'
 import { isComposing } from '../keyboard'
 import { useCompanion } from './CompanionProvider'
 
@@ -26,12 +27,6 @@ type Picked = CompanionAttachment & { size: number }
 /** Octets d'un texte en UTF-8 : ce que le serveur compte. */
 export function utf8Size(text: string): number {
   return new Blob([text]).size
-}
-
-export function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} o`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 102.4) / 10} Ko`
-  return `${Math.round(bytes / (1024 * 102.4)) / 10} Mo`
 }
 
 /** Lit un fichier comme du texte. `File.text()` manque dans certains environnements

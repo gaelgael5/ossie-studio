@@ -50,6 +50,9 @@ documents:
     sujet: README du dépôt
     source: depot-commandes                   # marked from raw: a collected markdown
     chemin: docs/README.md
+  - cle: catalogue
+    sujet: Catalogue imprimable
+    fichier: Catalogue 2027.pdf               # attached file: uploaded on the screen, kept as is
 ```
 
 - Version name: lowercase, digits, dots, hyphens; unique. A version exposed from raw must
@@ -59,6 +62,12 @@ documents:
   added with `contrat_version` (or `deposit_contract`), not by writing `fichier` here.
 - Document key: lowercase, digits, hyphens; unique, frozen. Adding a written document to the
   list creates its (empty) file; its text is then written with `contrat_document`.
+- Attached file (`fichier`: its original name): any type, 10 MB at most, uploaded on the
+  contract's page and stored as is (`<domain>.<key>.<document>.piece-jointe.<ext>`). It cannot be
+  uploaded here: a `fichier` whose file does not exist is refused
+  (`contract_document_file_missing`). Keep its entry unchanged when you rewrite the manifest;
+  removing it from the list deletes its file, as « Retirer » does on the screen. The PDF of a
+  version lists attached files by name; the public page offers them for download.
 - Domain: read gives it (`domaine`, from the file name). Omitted on update, the contract
   stays where it is; another domain moves it (all its files are renamed, the content does not
   change). An empty domain is refused (`contract_domain_invalid`).
@@ -121,7 +130,8 @@ not edit this list by hand.
 
 Identity: `key` and `document`. Content: the markdown text. The document must be in the
 manifest's `documents` (`contract_document_not_found`); a document marked from raw is read here
-but not written (`contract_document_not_written`).
+but not written (`contract_document_not_written`). An attached file is never returned as text:
+the read gives its name and size, and it is not written here either.
 
 ## Versions by URL
 
