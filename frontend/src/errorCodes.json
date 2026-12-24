@@ -709,6 +709,7 @@
   "contract_metadata_target_unknown",
   "contract_metadata_column_unknown",
   "contract_pdf_unsupported",
+  "contract_document_unavailable",
   "contract_not_published",
   "contract_share_unsupported",
   "contract_version_content_invalid",

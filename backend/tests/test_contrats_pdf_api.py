@@ -15,6 +15,7 @@ from httpx import AsyncClient, Response
 from pypdf import PdfReader
 
 from ossie_studio.contrats.pdf import RENDERERS
+from tests.raw_helpers import store_source_raw
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_contrats_api import _as, _create
 
@@ -167,3 +168,106 @@ async def test_contrat_d_api_et_version_inconnue(
              404, "contract_version_not_found")  # fmt: skip
     _refused(await space.client.get(f"{space.base}/contrats/CTR-INCONNU/versions/1.0/pdf"),
              404, "contract_not_found")  # fmt: skip
+
+
+# --- Le PDF d'un document seul (Gael, 24/12/2026) --------------------------------------------
+# Un en-tête (sujet, contrat, version désignée, date) puis le markdown ; « Brouillon » sur
+# chaque page quand le document est lu dans un brouillon non publié.
+
+
+async def _document_pdf(client: AsyncClient, space: ApiSpace, document: str) -> Response:
+    response = await client.get(_url(space, f"/documents/{document}/pdf"))
+    assert response.status_code == 200, response.text
+    return response
+
+
+async def test_pdf_d_un_document_publie(space: ApiSpace) -> None:
+    response = await _document_pdf(space.client, space, "guide")
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"] == 'attachment; filename="ctr-publie-guide.pdf"'
+    text = "\n".join(_pages(response.content))
+    assert "DOCUMENT DU CONTRAT" in text and "Guide d'échange" in text
+    assert "Contrat de test" in text and KEY in text
+    assert "Principes" in text and "Dépôt chaque jour." in text
+    # La date du dernier commit publié qui touche le fichier du document.
+    assert "Mise à jour le" in text and "UTC" in text
+    assert "Brouillon" not in text and "Version du contrat" not in text
+    # Un document qui désigne une version la nomme ; un autre document n'y entre pas.
+    later = "\n".join(_pages((await _document_pdf(space.client, space, "nouveautes")).content))
+    assert "Version du contrat" in later and "1.1" in later and "Colonne ajoutée." in later
+    assert "Dépôt chaque jour." not in later
+
+
+async def test_le_pdf_d_un_document_publie_est_le_meme_a_chaque_fois(space: ApiSpace) -> None:
+    first = (await _document_pdf(space.client, space, "guide")).content
+    assert (await _document_pdf(space.client, space, "guide")).content == first
+
+
+async def test_un_document_modifie_ou_renomme_dans_le_brouillon_porte_brouillon(
+    space: ApiSpace,
+) -> None:
+    written = await space.client.put(
+        _url(space, "/documents/guide/texte"), json={"text": "Dépôt chaque heure.\n"}
+    )
+    assert written.status_code == 200, written.text
+    pages = _pages((await _document_pdf(space.client, space, "guide")).content)
+    assert pages and all("Brouillon" in page for page in pages)
+    assert "Dépôt chaque heure." in "\n".join(pages)
+    assert "Mise à jour le" not in "\n".join(pages)
+    # Seul le sujet change (le manifeste est modifié, pas le fichier) : brouillon aussi.
+    renamed = await space.client.patch(
+        _url(space, "/documents/nouveautes"), json={"subject": "Ce qui change", "version": "1.1"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    pages = _pages((await _document_pdf(space.client, space, "nouveautes")).content)
+    assert all("Brouillon" in page for page in pages) and "Ce qui change" in "\n".join(pages)
+
+
+async def test_un_document_vide_et_un_document_indisponible(space: ApiSpace) -> None:
+    emptied = await space.client.put(_url(space, "/documents/guide/texte"), json={"text": ""})
+    assert emptied.status_code == 200, emptied.text
+    assert "Document vide." in "\n".join(
+        _pages((await _document_pdf(space.client, space, "guide")).content)
+    )
+    _refused(await space.client.get(_url(space, "/documents/inconnu/pdf")),
+             404, "contract_document_not_found")  # fmt: skip
+    forge_edit(
+        space,
+        {
+            "contrats/tests.ctr-publie.contrat.yaml": _MANIFEST
+            + "- cle: perdu\n  sujet: Fichier manquant\n"
+        },
+    )
+    _refused(await space.client.get(_url(space, "/documents/perdu/pdf")),
+             409, "contract_document_unavailable")  # fmt: skip
+
+
+async def test_un_document_marque_depuis_raw_est_date_de_sa_collecte(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    await store_source_raw(app, space.space_id, "depot", {"docs/docs/README.md": "# Dépôt\n"})
+    forge_edit(
+        space,
+        {
+            "sources/depot/manifest.yaml": "slug: depot\ntype: git\n",
+            "contrats/tests.ctr-publie.contrat.yaml": _MANIFEST
+            + "- cle: readme\n  sujet: Lisez-moi\n  source: depot\n  chemin: docs/README.md\n",
+        },
+    )
+    text = "\n".join(_pages((await _document_pdf(space.client, space, "readme")).content))
+    assert "Lisez-moi" in text and "Dépôt" in text
+    assert "Mise à jour le" in text and "UTC" in text and "Brouillon" not in text
+
+
+async def test_pdf_d_un_document_pour_le_lecteur_du_contrat_seulement(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    reader = await _as(app, "ana@example.org", ["spaces:read", "contrats:read"])
+    outsider = await _as(app, "omar@example.org", ["spaces:read"])
+    try:
+        assert (await _document_pdf(reader, space, "guide")).content.startswith(b"%PDF-")
+        refused = await outsider.get(_url(space, "/documents/guide/pdf"))
+        assert refused.status_code == 403, refused.text
+    finally:
+        await reader.aclose()
+        await outsider.aclose()

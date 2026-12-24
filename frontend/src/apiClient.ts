@@ -9533,6 +9533,9 @@ export const api = {
   /** Le PDF d'une version (ticket 93a2df79), mis en pages par le serveur. */
   contratVersionPdfUrl: (spaceId: string, branchId: string, key: string, name: string) =>
     `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/pdf`,
+  /** Le PDF d'un document du contrat seul (Gael, 24/12/2026), mis en pages par le serveur. */
+  contratDocumentPdfUrl: (spaceId: string, branchId: string, key: string, document: string) =>
+    `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(document)}/pdf`,
   contratVersionDownloadUrl: (spaceId: string, branchId: string, key: string, name: string) =>
     `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/telecharger`,
   addContratDocument: (

@@ -626,6 +626,11 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     URL.revokeObjectURL = vi.fn()
     await userEvent.click(await within(shown).findByRole('button', { name: 'Télécharger' }))
     expect(await created[0]?.text()).toBe('# Dépôt\n')
+    // Et en PDF, mis en pages par le serveur (Gael, 24/12/2026).
+    expect(within(shown).getByRole('link', { name: 'Télécharger le document README du dépôt en PDF' })).toHaveAttribute(
+      'href',
+      `${BASE}/CTR-COMMANDES/documents/readme/pdf`,
+    )
     expect(within(shown).queryByRole('button', { name: 'Rédiger' })).not.toBeInTheDocument()
 
     const auth = within(documents).getByText('authentification').closest('tr') as HTMLElement

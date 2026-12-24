@@ -81,6 +81,18 @@ export function ContratDocumentView({
             {t('contratDownload')}
           </button>
         ) : null}
+        {data?.available ? (
+          // Le document seul en PDF (Gael, 24/12/2026), mis en pages par le serveur : un
+          // en-tête, « Brouillon » sur chaque page s'il est lu dans un brouillon.
+          <a
+            className="btn btn-sm"
+            href={api.contratDocumentPdfUrl(spaceId, branchId, contractKey, documentKey)}
+            download
+            aria-label={t('contratDocumentPdfLabel', { subject: data.subject })}
+          >
+            {t('contratVersionPdf')}
+          </a>
+        ) : null}
         {editable && data?.editable ? (
           <button type="button" className="btn btn-sm" onClick={() => setWriting(true)}>
             {t('contratWriteDocument')}

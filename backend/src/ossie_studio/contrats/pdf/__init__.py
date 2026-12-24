@@ -27,6 +27,7 @@ from ossie_studio.contrats.format import (
 from ossie_studio.contrats.pdf.avro import avro_pdf_reader
 from ossie_studio.contrats.pdf.document import (
     ContentReader,
+    DocumentPdfSource,
     PdfContent,
     PdfDocument,
     PdfSource,
@@ -62,6 +63,7 @@ __all__ = [
     "RENDERERS",
     "WITHOUT_PDF",
     "ContentReader",
+    "DocumentPdfSource",
     "PdfContent",
     "PdfDocument",
     "PdfSource",

@@ -33,7 +33,13 @@ from importlib.metadata import version
 
 import structlog
 
-from ossie_studio.contrats.pdf.document import PdfSource, contract_html, pdf_from_html
+from ossie_studio.contrats.pdf.document import (
+    DocumentPdfSource,
+    PdfSource,
+    contract_html,
+    document_pdf_html,
+    pdf_from_html,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -95,7 +101,13 @@ class PdfCache:
     async def pdf(self, source: PdfSource) -> bytes:
         """Le PDF de la version : celui déjà produit pour la même page, sinon produit (dans
         un fil) puis gardé."""
-        page = await asyncio.to_thread(contract_html, source)
+        return await self._page_pdf(await asyncio.to_thread(contract_html, source))
+
+    async def document_pdf(self, source: DocumentPdfSource) -> bytes:
+        """Le PDF d'un document seul, gardé de la même façon : sa page en est la clé."""
+        return await self._page_pdf(await asyncio.to_thread(document_pdf_html, source))
+
+    async def _page_pdf(self, page: str) -> bytes:
         key = pdf_key(page)
         found = self._lookup(key)
         if found is not None:

@@ -25,6 +25,7 @@ from typing import Annotated
 import asyncpg
 from fastapi import APIRouter, Depends, Request, Response
 
+from ossie_studio.api.branches import space_credentials
 from ossie_studio.api.common import ContratsRead
 from ossie_studio.api.contrats import _error, _raw_bytes, _read, _require, _states
 from ossie_studio.api.contrats import router as contrats_router
@@ -43,6 +44,7 @@ from ossie_studio.contrats.format import (
     version_content_path,
 )
 from ossie_studio.contrats.pdf import (
+    DocumentPdfSource,
     PdfContent,
     PdfDocument,
     PdfSource,
@@ -52,8 +54,13 @@ from ossie_studio.contrats.pdf import (
 )
 from ossie_studio.contrats.pdf.cache import PdfCache
 from ossie_studio.contrats.raw import RawContracts, RawKey, split_raw_path
+from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep
+from ossie_studio.drafts.workdir import DraftWorkdir
+from ossie_studio.errors import ApiError
 from ossie_studio.sources.raw_store import db_get_raw_objects
+from ossie_studio.spaces.branch_service import db_get_branch
+from ossie_studio.spaces.workdir import WorkdirError
 
 router = APIRouter(prefix=contrats_router.prefix)
 
@@ -273,4 +280,146 @@ async def download_version_pdf(
         content=pdf,
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{pdf_filename(key, name)}"'},
+    )
+
+
+# --- Le PDF d'un document seul (Gael, 24/12/2026) --------------------------------------------
+#
+# « Je voudrais pouvoir le télécharger en pdf » : un document du contrat (rédigé ou marqué
+# depuis raw) se télécharge aussi seul, en PDF, depuis la fiche et l'espace Documentation.
+# Décision de Gael : un en-tête (le sujet du document, le contrat, la version qu'il désigne
+# et sa date), et « Brouillon » sur chaque page quand il est lu dans un brouillon non
+# publié, comme le PDF d'une version. Il ne dépend pas du format du contrat : un document
+# est du markdown, quel que soit le format.
+
+
+@dataclass(frozen=True)
+class DocumentPdfRead:
+    """Ce que la vue donne du document : son contrat, son fichier et ce qui s'y lit (une
+    copie raw n'est pas chargée dans la vue, elle est lue en base ensuite)."""
+
+    contract: Contract
+    document: ContractDocument
+    raw: RawContracts
+    rel: str | None
+    data: bytes | None
+
+
+def read_document_pdf(
+    root: Path, raw: RawContracts, key: str, document_key: str
+) -> DocumentPdfRead:
+    contract = _require(root, key)
+    document = contract.document(document_key)
+    if document is None:
+        raise _error(ContractError("contract_document_not_found", document_key))
+    rel = document_content_path(root, raw, contract, document)
+    data = read_content(root, raw, rel) if rel else None
+    return DocumentPdfRead(contract, document, raw, rel, data)
+
+
+def _heading(contract: Contract | None, document_key: str) -> tuple[str, str, str] | None:
+    """Ce que l'en-tête du PDF d'un document lit dans le manifeste : le nom du contrat, le
+    sujet du document et la version qu'il désigne ; None sans ce document."""
+    document = contract.document(document_key) if contract is not None else None
+    if contract is None or document is None:
+        return None
+    return contract.name, document.subject, document.version
+
+
+def _published_heading(
+    root: Path, _raw: RawContracts, key: str, document_key: str
+) -> tuple[str, str, str] | None:
+    try:
+        return _heading(read_contract(root, key), document_key)
+    except ContractError:
+        return None
+
+
+async def _document_updated_at(
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    workdir: DraftWorkdir,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    found: DocumentPdfRead,
+) -> str:
+    """L'instant (UTC) de la dernière modification publiée du document : pour un document
+    marqué depuis raw, celui où la collecte a changé sa copie ; pour un document rédigé,
+    celui du dernier commit publié qui touche son fichier (lu dans la copie locale de la
+    branche, sans contacter la forge d'ordinaire). Vide s'il ne se lit pas : le PDF se
+    produit sans date plutôt que de ne pas se produire."""
+    if found.rel is None:
+        return ""
+    where = split_raw_path(found.rel)
+    if where is not None:
+        source, path = where
+        obj = (await db_get_raw_objects(conn, space_id, source, [path])).get(path)
+        return _utc(obj.current.collected_at) if obj is not None else ""
+    branch = await db_get_branch(conn, branch_id)
+    if branch is None or branch.space_id != space_id:
+        return ""
+    try:
+        space, username, token = await space_credentials(conn, crypto, space_id)
+        commits = await workdir.file_history(
+            space.id, branch.git_ref, space.repo_url, username, token, found.rel, 1
+        )
+        return _utc(datetime.fromisoformat(commits[0].date)) if commits else ""
+    except (ApiError, WorkdirError, ValueError):
+        return ""
+
+
+@router.get("/{key}/documents/{document_key}/pdf")
+async def download_document_pdf(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    cache: PdfCacheDep,
+    key: str,
+    document_key: str,
+) -> Response:
+    """Le PDF d'un document du contrat, en pièce jointe. Un document dont le texte ne se
+    lit pas (fichier rédigé manquant, copie raw disparue) est refusé :
+    « contract_document_unavailable »."""
+    found = await _read(
+        conn, crypto, workdir, space_id, branch_id, user,
+        lambda root, raw: read_document_pdf(root, raw, key, document_key),
+    )  # fmt: skip
+    data = await _raw_bytes(conn, space_id, found.raw, found.rel, found.data) if found.rel else None
+    if data is None:
+        raise ApiError("contract_document_unavailable", status_code=409, detail=document_key)
+    states = await _states(conn, workdir, branch_id)
+    contract = found.contract
+    manifest = manifest_path(contract.domain, contract.key)
+    changed = {path for path, state in states.items() if state in _CHANGED}
+    # Lu dans un brouillon : un contrat créé, le fichier du document créé ou modifié, ou
+    # un en-tête (nom du contrat, sujet, version désignée) qui diffère de l'état publié.
+    draft = states.get(manifest) == "created" or found.rel in changed
+    if not draft and states.get(manifest) == "modified":
+        published = await _read(
+            conn, crypto, workdir, space_id, branch_id, user,
+            lambda root, raw: _published_heading(root, raw, key, document_key), published=True,
+        )  # fmt: skip
+        draft = published != _heading(contract, document_key)
+    updated_at = (
+        ""
+        if draft
+        else await _document_updated_at(conn, crypto, workdir, space_id, branch_id, found)
+    )
+    source = DocumentPdfSource(
+        contract=contract,
+        document=found.document,
+        text=data.decode("utf-8", errors="replace"),
+        updated_at=updated_at,
+        draft=draft,
+    )
+    pdf = await cache.document_pdf(source)
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{pdf_filename(key, document_key)}"'
+        },
     )
