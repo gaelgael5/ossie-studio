@@ -21,10 +21,11 @@ from ossie_studio.connections import ownership
 from ossie_studio.crypto import CryptoService
 from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError
 from ossie_studio.databases.registry import (
+    connection_details,
+    entered_params,
     get_engine,
     is_known_engine,
 )
-from ossie_studio.databases.salesforce import ENGINE as SALESFORCE
 from ossie_studio.databases.salesforce_service import db_delete_token_secret
 from ossie_studio.databases.saved import check_saved_db_connection, saved_structure
 from ossie_studio.databases.service import (
@@ -66,18 +67,10 @@ class DbConnectionCreate(BaseModel):
     secret_slug: str = ""
 
 
-# Salesforce : faits en clair de la connexion que la liste affiche (mode, org, version
-# d'API). Jamais un secret : ni le secret client, ni un jeton n'est dans `params`.
-_SALESFORCE_DETAILS = ("mode", "org_id", "org_name", "api_version")
-# Paramètres qu'une connexion Salesforce peut recevoir de l'écran ; le reste vient de
-# la vérification.
-_SALESFORCE_PARAMS = ("domain", "client_id", "mode")
-
-
 def _details(c: DbConnection) -> dict[str, str]:
-    if c.engine != SALESFORCE:
-        return {}
-    return {key: str(c.params.get(key) or "") for key in _SALESFORCE_DETAILS}
+    # Salesforce (mode, org, version d'API), dbt Cloud (compte, offre) : les faits en clair
+    # appris à la vérification (`databases/registry.py`).
+    return connection_details(c.engine, c.params)
 
 
 def _payload(c: DbConnection) -> dict[str, object]:
@@ -164,9 +157,7 @@ async def create_db_connection(
         raise ApiError("db_connection_slug_taken", status_code=409, slug=slug)
     engine = get_engine(body.engine)
     spec = engine.form_spec()
-    params = dict(body.params)
-    if body.engine == SALESFORCE:
-        params = {key: value for key, value in params.items() if key in _SALESFORCE_PARAMS}
+    params = entered_params(body.engine, body.params)
     # Un secret de la catégorie du moteur, que l'appelant a le droit de choisir (ticket
     # 8b109524) : sinon, comme un slug inconnu. La connexion étant à la personne
     # (08/12/2026), son propre secret est accepté.

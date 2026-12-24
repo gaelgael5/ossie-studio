@@ -594,7 +594,7 @@ function ForgeForm({ spaceId, spec, connection, onClose, onSaved }: FormProps<Fo
 }
 
 function DatabaseForm({ spaceId, spec, connection, onClose, onSaved }: FormProps<DbEngineSpec, SpaceDbConnection>) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const pair = useLabelSlug(connection ? { label: connection.label, slug: connection.slug } : undefined)
   // Les champs du moteur seuls : ce que la vérification a ajouté (org, version) ne se saisit pas.
   const [params, setParams] = useState<Record<string, string>>(
@@ -672,11 +672,12 @@ function DatabaseForm({ spaceId, spec, connection, onClose, onSaved }: FormProps
               onChange={(e) => setParams((p) => ({ ...p, [f.name]: e.target.value }))}
             />
           )}
+          {i18n.exists(`dbFieldHelp_${f.name}`) ? <p className="field-hint">{t(`dbFieldHelp_${f.name}`)}</p> : null}
         </div>
       ))}
       <SecretField
         id="space-db-secret"
-        label={t('dbSecretLabel')}
+        label={t(i18n.exists(`dbSecretLabel_${spec.engine}`) ? `dbSecretLabel_${spec.engine}` : 'dbSecretLabel')}
         value={secret}
         onChange={setSecret}
         editing={!!connection}

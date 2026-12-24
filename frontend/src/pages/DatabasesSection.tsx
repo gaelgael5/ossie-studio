@@ -22,6 +22,7 @@ import {
 import type { SalesforceDraft } from './SalesforcePopup'
 
 const SALESFORCE = 'salesforce'
+const DBT_CLOUD = 'dbt-cloud'
 // Jeton de rafraîchissement révoqué ou expiré côté Salesforce : il faut se reconnecter.
 const SF_TOKEN_REVOKED = 'sf_token_revoked'
 
@@ -44,7 +45,7 @@ function DbEnginePopup({
   onClose: () => void
   invalidate: () => Promise<void>
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const conn = useLabelSlug()
   const [params, setParams] = useState<Record<string, string>>(
@@ -166,11 +167,13 @@ function DbEnginePopup({
                 onChange={(e) => setParam(f.name, e.target.value)}
               />
             )}
+            {/* Aide d'un champ, quand le moteur en a une (dbt Cloud : où lire ses adresses). */}
+            {i18n.exists(`dbFieldHelp_${f.name}`) ? <p className="field-hint">{t(`dbFieldHelp_${f.name}`)}</p> : null}
           </div>
         ))}
         <div className="field">
           <label className="field-label" htmlFor="db-secret">
-            {t('dbSecretLabel')}
+            {t(i18n.exists(`dbSecretLabel_${spec.engine}`) ? `dbSecretLabel_${spec.engine}` : 'dbSecretLabel')}
           </label>
           <div className="field-inline">
             <select id="db-secret" className="select" value={secretSlug} onChange={(e) => setSecretSlug(e.target.value)}>
@@ -471,6 +474,13 @@ export function DatabasesSection() {
                       <div>
                         {c.details.org_name || t('sfOrgUnnamed')}
                         {c.details.org_id ? <span className="mono muted small"> {c.details.org_id}</span> : null}
+                      </div>
+                    ) : null}
+                    {c.engine === DBT_CLOUD && c.details?.account_name ? (
+                      // Ticket 6bddc167 : le compte (nom et identifiant), puis son adresse.
+                      <div>
+                        {c.details.account_name}
+                        <span className="mono muted small"> {c.details.account_id}</span>
                       </div>
                     ) : null}
                     <code>{c.target}</code>

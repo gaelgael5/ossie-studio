@@ -78,7 +78,13 @@ from ossie_studio.connections.usage import (
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError, DbIdentity
 from ossie_studio.databases.keys import keyfile_secret_value
-from ossie_studio.databases.registry import get_engine, is_known_engine, secret_destination
+from ossie_studio.databases.registry import (
+    connection_details,
+    entered_params,
+    get_engine,
+    is_known_engine,
+    secret_destination,
+)
 from ossie_studio.databases.salesforce import ENGINE as SALESFORCE
 from ossie_studio.databases.salesforce import MODE_USER
 from ossie_studio.databases.saved import check_saved_db_connection
@@ -122,10 +128,6 @@ AUDIT_FORGE = "space_connection"
 AUDIT_DATABASE = "space_db_connection"
 AUDIT_API = "space_api_connection"
 SPACE_ADMIN = "spaces:admin"
-# Salesforce : paramètres qu'une connexion peut recevoir de l'écran ; le reste vient de la
-# vérification (comme pour une connexion personnelle, `api/db_connections.py`).
-_SALESFORCE_PARAMS = ("domain", "client_id", "mode")
-_SALESFORCE_DETAILS = ("mode", "org_id", "org_name", "api_version")
 # Ce que le formulaire d'un espace ne propose pas (le serveur le refuse de toute façon).
 _WITHHELD_OPTIONS = {(SALESFORCE, "mode"): frozenset({MODE_USER})}
 
@@ -201,11 +203,7 @@ def _forge_payload(
 
 
 def _db_payload(c: DbConnection, citing: dict[str, int], manage: bool) -> dict[str, object]:
-    details = (
-        {key: str(c.params.get(key) or "") for key in _SALESFORCE_DETAILS}
-        if c.engine == SALESFORCE
-        else {}
-    )
+    details = connection_details(c.engine, c.params)
     return {
         "id": str(c.id),
         "label": c.label,
@@ -536,9 +534,10 @@ async def delete_space_forge(
 
 
 def _engine_params(engine: str, raw: dict[str, str]) -> dict[str, object]:
-    params: dict[str, object] = dict(raw)
+    # Paramètres saisis que le moteur accepte ; le reste vient de la vérification (comme
+    # pour une connexion personnelle, `api/db_connections.py`).
+    params: dict[str, object] = dict(entered_params(engine, raw))
     if engine == SALESFORCE:
-        params = {key: value for key, value in params.items() if key in _SALESFORCE_PARAMS}
         if params.get("mode") == MODE_USER:
             # La connexion utilisateur porte l'accès d'une personne à son org : pas une
             # connexion d'espace (voir le module).
