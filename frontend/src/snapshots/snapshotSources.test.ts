@@ -8,18 +8,46 @@ import { classDiagramKey, classDiagramTarget, documentDrawing } from './snapshot
 // brouillon pour recalculer) et rend son SVG par le standard d'export.
 
 const TAG = 'x-sequence-cliche'
-const loaded: { readonly: boolean; source: unknown; requests: unknown[]; steps: string[]; styles: unknown[] }[] = []
+const loaded: {
+  readonly: boolean
+  source: unknown
+  requests: unknown[]
+  steps: string[]
+  styles: unknown[]
+  icons: unknown
+  participantGap: unknown
+}[] = []
 
-vi.mock('../cartographie/urbanSequence', () => ({
+// Le vrai module, sauf le chargement du composant : `applySequenceDrawing` (epic 35d47731)
+// pose les icônes et l'écart sur l'élément simulé.
+vi.mock('../cartographie/urbanSequence', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../cartographie/urbanSequence')>()),
   SEQUENCE_TAG: 'x-sequence-cliche',
   loadUrbanSequence: async () => {
     if (customElements.get(TAG)) return
     customElements.define(
       TAG,
       class extends HTMLElement {
-        state = { readonly: false, source: null as unknown, requests: [] as unknown[], steps: [] as string[], styles: [] as unknown[] }
+        state = {
+          readonly: false,
+          source: null as unknown,
+          requests: [] as unknown[],
+          steps: [] as string[],
+          styles: [] as unknown[],
+          icons: undefined as unknown,
+          participantGap: undefined as unknown,
+        }
         set readonly(value: boolean) {
           this.state.readonly = value
+        }
+        // urban-sequence 2.2.4 : catalogue d'icônes et écart entre participants.
+        set icons(value: unknown) {
+          this.state.steps.push('icons')
+          this.state.icons = value
+        }
+        set participantGap(value: unknown) {
+          this.state.steps.push('gap')
+          this.state.participantGap = value
         }
         // urban-sequence 2.1.0 (ticket e64d1d6b).
         setReferenceStyles(styles: unknown) {
@@ -260,7 +288,14 @@ afterEach(() => {
   dmnNoShape = new Set()
 })
 
-const CONTENT = { key: 'SEQ-A', mermaid: 'sequenceDiagram\n  A->>B: m\n', extend: { version: 1, items: {} } }
+const SERVEUR = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>'
+const CONTENT = {
+  key: 'SEQ-A',
+  mermaid: 'sequenceDiagram\n  A->>B: m\n',
+  extend: { version: 1, participant_gap: 80, items: { A: { icon: 'serveur' } } },
+  icons: { serveur: SERVEUR },
+  participant_gap: { value: 80, source: 'sequence', own: 80, space: null, default: 42, max: 400 },
+}
 
 describe('documentDrawing — modèles ArchiMate (ticket 1b3f33e3)', () => {
   it.each(['published', 'merged'] as const)(
@@ -305,7 +340,10 @@ describe('documentDrawing — séquences', () => {
     expect(loaded[0].readonly).toBe(true)
     expect(loaded[0].source).toEqual({ mermaid: CONTENT.mermaid, extend: CONTENT.extend })
     expect(loaded[0].styles).toEqual([{ flux: { motif: 'plein', couleur: '#c0392b' } }])
-    expect(loaded[0].steps).toEqual(['styles', 'source'])
+    // Les icônes et l'écart de la même version, avant la source (epic 35d47731).
+    expect(loaded[0].icons).toEqual({ serveur: SERVEUR })
+    expect(loaded[0].participantGap).toBe(80)
+    expect(loaded[0].steps).toEqual(['styles', 'icons', 'gap', 'source'])
     // Une seule vue : aucune n'est demandée au composant.
     expect(loaded[0].requests).toEqual([{ format: 'svg' }])
   })

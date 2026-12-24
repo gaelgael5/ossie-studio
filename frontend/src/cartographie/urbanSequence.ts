@@ -228,6 +228,37 @@ export interface SequenceElement extends HTMLElement, StandardExport {
   setReferenceStyles?: (styles: Record<string, CartoRelationStyle>) => void
   /** La table retenue par `setReferenceStyles` (valeurs valides seulement). */
   getReferenceStyles?: () => Record<string, CartoRelationStyle>
+  /** Le catalogue d'icônes de l'hôte (0.2.0) : `{ nom: '<svg …>' }`, assaini par le composant.
+   *  Un participant dont l'annexe porte `icon: <nom>` est dessiné avec l'icône ; un nom absent
+   *  du catalogue : la boîte ordinaire. */
+  icons: Record<string, string>
+  /** L'écart minimal en px entre deux participants voisins, bord à bord (0.2.0) ; 42 par
+   *  défaut, une valeur invalide y revient. Le changer redessine et garde la sélection. */
+  participantGap: number
+}
+
+/** La clé d'annexe de l'icône d'un participant (`items.<alias>.icon`), lue par le composant. */
+export const SEQUENCE_ICON = 'icon'
+/** La clé d'Ossie, à la racine de l'annexe, de l'écart propre à une séquence (enabler 45ff9e2d). */
+export const SEQUENCE_GAP_KEY = 'participant_gap'
+
+/** Ce qu'Ossie donne au composant pour dessiner une séquence comme l'éditeur (epic 35d47731) :
+ *  le catalogue d'icônes de l'espace et l'écart effectif, tels que les rend la lecture du
+ *  contenu (`/contenu`). L'éditeur, les exports et les clichés passent tous par ici. */
+export interface SequenceDrawing {
+  icons?: Record<string, string>
+  participant_gap?: { value: number }
+}
+
+export function applySequenceDrawing(element: SequenceElement, drawing: SequenceDrawing): void {
+  element.icons = drawing.icons ?? {}
+  if (drawing.participant_gap) element.participantGap = drawing.participant_gap.value
+}
+
+/** L'icône écrite dans l'entrée d'annexe d'un participant ('' : aucune). */
+export function iconOf(entry: SequenceExtendEntry | undefined): string {
+  const value = entry?.[SEQUENCE_ICON]
+  return typeof value === 'string' ? value : ''
 }
 
 /** La recherche d'une séquence étendue aux objets liés : un participant est aussi trouvé

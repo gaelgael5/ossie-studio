@@ -38,6 +38,12 @@ import type { RelationStyles } from './relationStyles'
 // redonné quand la table change (liste des types relue). Lier ou délier un message dans le
 // panneau de propriétés passe par le composant, qui redessine son trait aussitôt ; la table
 // n'est jamais enregistrée.
+// Icônes et écart entre participants (epic 35d47731) : le catalogue d'icônes de l'espace
+// (`icons`) et l'écart effectif (`participantGap`) sont donnés avant `setSource`, pour que le
+// premier dessin soit le bon quel que soit l'ordre d'arrivée, puis redonnés quand ils
+// changent, sans recréer l'élément (la sélection et l'historique restent). L'icône d'un
+// participant est la clé `icon` de son entrée d'annexe : le composant la lit, Ossie l'écrit
+// par `apply`, comme le lien.
 
 export type SequenceView = 'diagram' | 'source'
 
@@ -60,7 +66,13 @@ interface Props {
   /** Le style du trait des messages, par slug du type de leur relation (ticket e64d1d6b) ;
    *  vide : la flèche Mermaid. */
   referenceStyles?: RelationStyles
+  /** Le catalogue d'icônes résolu de l'espace, nom → SVG (propriété `icons` du composant). */
+  icons?: Record<string, string>
+  /** L'écart effectif entre participants, en px (propriété `participantGap`) ; absent : 42. */
+  participantGap?: number
 }
+
+const NO_ICONS: Record<string, string> = {}
 
 export function SequenceEditor({
   mermaid,
@@ -72,6 +84,8 @@ export function SequenceEditor({
   onReady,
   related,
   referenceStyles = NO_RELATION_STYLES,
+  icons = NO_ICONS,
+  participantGap,
 }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
@@ -87,6 +101,9 @@ export function SequenceEditor({
   const styles = useRef(referenceStyles)
   styles.current = referenceStyles
   const stylesApplied = useRef<string | null>(null)
+  // Le catalogue et l'écart voulus, lus à la création de l'élément.
+  const drawing = useRef({ icons, participantGap })
+  drawing.current = { icons, participantGap }
 
   useEffect(() => {
     let cancelled = false
@@ -110,6 +127,8 @@ export function SequenceEditor({
         })
         applyReferenceStyles(created, styles.current)
         stylesApplied.current = JSON.stringify(styles.current)
+        created.icons = drawing.current.icons
+        if (drawing.current.participantGap !== undefined) created.participantGap = drawing.current.participantGap
         container.replaceChildren(created)
         try {
           created.setSource({ mermaid, extend })
@@ -147,6 +166,18 @@ export function SequenceEditor({
     applyReferenceStyles(current, styles.current)
     stylesApplied.current = stylesKey
   }, [stylesKey, opened])
+
+  useEffect(() => {
+    const current = element.current
+    if (current && opened > 0 && current.icons !== icons) current.icons = icons
+  }, [icons, opened])
+
+  useEffect(() => {
+    const current = element.current
+    if (current && opened > 0 && participantGap !== undefined && current.participantGap !== participantGap) {
+      current.participantGap = participantGap
+    }
+  }, [participantGap, opened])
 
   return (
     <>

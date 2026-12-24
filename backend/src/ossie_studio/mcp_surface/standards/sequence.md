@@ -37,7 +37,18 @@ Content — an object with two fields:
   - `diagram.references`: objects linked to the whole diagram, a list of `{cle, type, nom}`
     without role (optional);
   - `items.<id>.description`: a Markdown description (the component's own key).
-  Other keys are kept as they are.
+  - `items.<participant alias>.icon`: the name of the icon drawn above the participant, from the
+    catalog (`icone_sequence`: Ossie's base set and the space's SVGs). The screen proposes the
+    icon of the object's type when the participant is linked; an agent writes it explicitly.
+    A name absent from the catalog is kept and reported before publishing
+    (`sequence_participant_icon_unknown`, a warning): the participant is drawn without an icon.
+  - `participant_gap` (at the root of the annex): the space between two participants of this
+    diagram, a whole number of pixels from 0 to 400. It wins over the space's setting
+    (`reglage_sequences`), which wins over 42. An invalid value is reported before publishing
+    (`sequence_gap_invalid`, a warning) and ignored.
+  Other keys are kept as they are. Like `description`, `icon` and `participant_gap` are written
+  as sent: keep them when rewriting the annex, leave them out only to remove them;
+  `patch_document` changes only what its operations name.
 - **Former keys**: an annex written before `reference` carries `items.<alias>.objet` or
   `items.<id>.flux` (`<type>/<KEY>`). It is read as if it carried the equivalent `reference`
   (`read_document` returns the `reference`), and any write of the annex replaces them by

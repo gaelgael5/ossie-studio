@@ -57,6 +57,7 @@ from ossie_studio.cartographie.diagram import (
 from ossie_studio.cartographie.indexed import IndexedCartographie
 from ossie_studio.cartographie.model import (
     TYPES_DIR,
+    is_valid_icon_name,
     is_valid_key,
     object_path,
     object_ref,
@@ -66,6 +67,8 @@ from ossie_studio.cartographie.object_links import links_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
 from ossie_studio.cartographie.rights import is_relation_type
 from ossie_studio.cartographie.sequence import SEQUENCES_DIR, sequence_path
+from ossie_studio.cartographie.sequence_icons import SETTINGS_PATH as SEQUENCE_SETTINGS_PATH
+from ossie_studio.cartographie.sequence_icons import icon_path
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.cartographie.visibility import CartoVisibility, space_lookup, visible_items
 from ossie_studio.contrats.format import CONTRATS_DIR
@@ -666,6 +669,22 @@ def _entry_point(root: Path | None, identity: Mapping[str, Any]) -> Location:
     )
 
 
+def _sequence_icon(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    """Une icône de séquence : `cartographie/sequences/icones/<nom>.svg`, le fichier de
+    l'espace (celui qu'écrit l'écran), qu'il existe ou que l'icône soit celle d'Ossie."""
+    name = identity["name"]
+    if not is_valid_icon_name(name):
+        raise _bad(
+            "icone_sequence", "name", name, "minuscules, chiffres et tirets (ex. « serveur-acme »)"
+        )
+    return Location("icone_sequence", _ids(identity, "name"), icon_path(str(name)))
+
+
+def _sequence_settings(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    """Le réglage des séquences de l'espace : un seul document, sans identité."""
+    return Location("reglage_sequences", {}, SEQUENCE_SETTINGS_PATH)
+
+
 def _relation_profile(root: Path | None, identity: Mapping[str, Any]) -> Location:
     """Un profil de relations : `governance/relation-profiles/<id>.yaml` (le chemin du
     service de l'écran)."""
@@ -1009,6 +1028,50 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         index_types=("carto_type", "carto_objet"),
         index_facts=f"{SEQUENCES_DIR}/",
         list_filters=(lists.SEQUENCE_DETAIL_OF,),
+    ),
+    # Icônes et écart des séquences (feature b5d89076, epic 35d47731) : listés sur les
+    # fichiers (le SVG n'a pas de faits dans l'index, et le catalogue se lit en entier) ; la
+    # règle « carto » signale une icône citée absente, un SVG refusé, un écart invalide.
+    DocumentType(
+        name="icone_sequence",
+        validation=(_CARTO,),
+        description=(
+            "An icon drawn above sequence participants (SVG, as text). The catalog is Ossie's "
+            "base set plus the space's SVGs; a space icon named like an Ossie icon replaces it. "
+            "Ossie's icons are read, not written: writing under one of their names creates "
+            "the space's icon that replaces it; deleting it brings Ossie's back."
+        ),
+        label="icône de séquence",
+        identity=(
+            IdentityField(
+                "name", "Name of the icon.", "lowercase letters, digits and dashes, e.g. 'caisse'"
+            ),
+        ),
+        standard="icone-sequence",
+        syntax="xpath",
+        capability="cartographie:write",
+        read_capability="cartographie:read",
+        locator=_sequence_icon,
+        store=stores.SequenceIconStore(),
+        lister=lists.sequence_icons,
+    ),
+    DocumentType(
+        name="reglage_sequences",
+        validation=(_CARTO,),
+        description=(
+            "The space's sequence settings: participant_gap, the space between two "
+            "participants (whole number of pixels, 0 to 400; 42 when absent). A sequence "
+            "may set its own participant_gap at the root of its annex, which wins."
+        ),
+        label="réglage des séquences",
+        identity=(),
+        standard="reglage-sequences",
+        syntax="jsonpath",
+        capability="cartographie:write",
+        read_capability="cartographie:read",
+        locator=_sequence_settings,
+        store=stores.SequenceSettingsStore(),
+        lister=lists.sequence_settings,
     ),
     # Les fiches des producteurs de contenu (epic bc81f597, ticket 47a22a91) : produites à la
     # publication d'après le gabarit du type, lues et listées par les primitives communes.

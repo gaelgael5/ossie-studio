@@ -4081,6 +4081,21 @@ td.cell-error {
   opacity: 0;
   pointer-events: none;
 }
+/* Le choix de l'icône d'un participant, dans le panneau étroit d'une séquence (feature
+   23c300db) : des cases plus petites, le nom coupé où il faut. */
+.sequence-icon-choices-compact {
+  gap: 4px;
+}
+.sequence-icon-choices-compact .sequence-icon-choice {
+  min-width: 64px;
+  max-width: 96px;
+  padding: 4px;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.carto-seq-gap-input {
+  width: 8em;
+}
 .archimate-icon-lg {
   width: 26px;
   height: 26px;
@@ -5973,6 +5988,10 @@ urban-class {
   fill: var(--panel);
   stroke: var(--primary);
   stroke-width: 1;
+}
+/* L'icône d'un participant (epic 35d47731) : en `currentColor`, comme le marqueur des acteurs. */
+.carto-seq-preview-icon {
+  color: var(--primary);
 }
 .carto-seq-preview-life {
   stroke: var(--border-strong);

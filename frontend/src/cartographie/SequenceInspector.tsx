@@ -13,7 +13,9 @@ import { SequenceDescriptionEditor } from './SequenceDescription'
 import { asReference, targetOf } from './SequenceLinks'
 import type { FoundReferences } from './SequenceLinks'
 import { brToLines, linesToBr, sameLines, sameText } from './sequenceText'
-import { SEQUENCE_ARROWS, SEQUENCE_BLOCKS } from './urbanSequence'
+import { SequenceIconChoices } from './SequenceIconField'
+import type { IconChoice } from './SequenceIconField'
+import { SEQUENCE_ARROWS, SEQUENCE_BLOCKS, iconOf } from './urbanSequence'
 import type { SequenceItem, SequenceObjectReference, SequenceParticipant, SequencePatch } from './urbanSequence'
 
 // Le panneau de propriétés d'une séquence (epic « Cartographie — diagrammes de séquence ») :
@@ -30,6 +32,12 @@ import type { SequenceItem, SequenceObjectReference, SequenceParticipant, Sequen
 // Le lien d'un participant ou d'un message est la clé du composant `reference` de son entrée
 // d'annexe, `{ cle, type, nom }` (ticket 481c0dc1) : la grille la pose et la retire par
 // `apply(id, { extend: { reference } })`, et le marqueur du composant suit sans recharger.
+// L'icône d'un participant (feature 23c300db, epic 35d47731) est la clé `icon` de son entrée
+// d'annexe, seule source (décision de Gael du 18/12/2026 : « proposée au lien, puis
+// modifiable ») : la section « Icône » la choisit parmi le catalogue de l'espace ou la retire
+// (`null`). Lier un participant **sans icône** à un objet dont le type en porte une la pose
+// dans le même patch que le lien : un seul geste pour l'annulation et pour « modifié ». Un
+// participant qui a déjà une icône garde la sienne ; retirer le lien ne retire pas l'icône.
 
 type Values = Record<string, unknown>
 
@@ -53,6 +61,8 @@ interface Props {
   references: CartoSequenceReference[]
   /** Les références trouvées par le serveur à l'ouverture (objet désigné, nom à jour). */
   found: FoundReferences
+  /** Le catalogue d'icônes de l'espace, trié par nom (absent : aucune proposée). */
+  icons?: IconChoice[]
   readOnly: boolean
   /** Montré quand rien n'est sélectionné. */
   summary: ReactNode
@@ -139,6 +149,8 @@ export function patchOf(
   before: Values,
   after: Values,
   referenceFor: (ref: string) => SequenceObjectReference | null,
+  /** L'icône du type de l'objet choisi (`type/CLÉ`), au catalogue, ou rien. */
+  proposedIcon: (ref: string) => string | null | undefined = () => null,
 ): SequencePatch | null {
   const changed = (name: string) => (before[name] ?? '') !== (after[name] ?? '')
   const text = (name: string) => (typeof after[name] === 'string' ? (after[name] as string) : '')
@@ -155,7 +167,12 @@ export function patchOf(
   if (changedText('label')) patch.label = linesToBr(text('label'))
   if (item.kind === 'participant') {
     if (changed('type') && after.type) patch.type = String(after.type)
-    if (changed('objet')) extend.reference = link('objet')
+    if (changed('objet')) {
+      extend.reference = link('objet')
+      // L'icône proposée au lien : seulement pour un participant qui n'en a pas.
+      const icon = extend.reference && !iconOf(item.extend) ? proposedIcon(String(after.objet)) : null
+      if (icon) extend.icon = icon
+    }
   } else if (item.kind === 'message') {
     if (changed('from') && after.from) patch.from = String(after.from)
     if (changed('to') && after.to) patch.to = String(after.to)
@@ -241,6 +258,7 @@ function ItemInspector({
   tools,
   references,
   found,
+  icons = [],
   readOnly,
   onApply,
   onAddBranch,
@@ -323,7 +341,13 @@ function ItemInspector({
   const onChange = useCallback(
     (next: Values) => {
       setDrafts({ label: next.label, text: next.text })
-      const patch = patchOf(item, valuesOf(item, found), next, (ref) => referenceFrom(ref, tools, found))
+      const patch = patchOf(
+        item,
+        valuesOf(item, found),
+        next,
+        (ref) => referenceFrom(ref, tools, found),
+        (ref) => tools?.objets.find((o) => o.ref === ref)?.sequence_icon,
+      )
       if (patch) onApply(item.id, patch)
     },
     [item, found, tools, onApply],
@@ -369,6 +393,14 @@ function ItemInspector({
         label={t('cartoSeqProps', { id: item.id })}
         onChange={onChange}
       />
+      {item.kind === 'participant' ? (
+        <ParticipantIcon
+          value={iconOf(item.extend)}
+          icons={icons}
+          readOnly={readOnly}
+          onChange={(name) => onApply(item.id, { extend: { icon: name === '' ? null : name } })}
+        />
+      ) : null}
       <section className="stack-tight carto-seq-description" aria-label={t('cartoSeqDescription')}>
         <h4 className="carto-dmn-tool-group-title">{t('cartoSeqDescription')}</h4>
         {readOnly ? (
@@ -413,6 +445,31 @@ function ItemInspector({
           )}
         </div>
       ) : null}
+    </section>
+  )
+}
+
+/** L'icône d'un participant : un choix parmi le catalogue, ou « Aucune ». Un nom écrit qui
+ *  n'est pas au catalogue reste dans l'annexe tant qu'on n'en choisit pas un autre ; il est
+ *  montré comme inconnu (le composant dessine alors la boîte ordinaire). */
+function ParticipantIcon({
+  value,
+  icons,
+  readOnly,
+  onChange,
+}: {
+  value: string
+  icons: IconChoice[]
+  readOnly: boolean
+  onChange: (name: string) => void
+}) {
+  const { t } = useTranslation()
+  const unknown = value !== '' && !icons.some((icon) => icon.name === value)
+  return (
+    <section className="stack-tight carto-seq-icon" aria-label={t('cartoSeqIcon')}>
+      <h4 className="carto-dmn-tool-group-title">{t('cartoSeqIcon')}</h4>
+      <SequenceIconChoices value={value} icons={icons} onChange={onChange} readOnly={readOnly} label={t('cartoSeqIcon')} compact />
+      {unknown ? <p className="muted small">{t('cartoSeqIconUnknown', { name: value })}</p> : null}
     </section>
   )
 }
