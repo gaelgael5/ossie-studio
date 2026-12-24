@@ -5037,10 +5037,12 @@ export interface DocumentationDirectory {
 export interface DocumentationContractDocument {
   key: string
   subject: string
-  /** Rédigé dans le contrat : `local` ; marqué depuis raw : `raw_copy`. */
+  /** Rédigé dans le contrat ou fichier joint : `local` ; marqué depuis raw : `raw_copy`. */
   nature: 'local' | 'raw_copy'
   source: string
   path: string
+  /** Fichier joint : son nom d'origine ; vide pour un autre document. */
+  file?: string
   available: boolean
 }
 
@@ -5521,13 +5523,19 @@ export interface ContratSchemaVersionContent {
   document: unknown
 }
 
+/** L'origine d'un document du contrat : rédigé, marqué depuis raw, ou fichier joint
+ * (téléversé, gardé tel quel — Gael, 24/12/2026). */
+export type ContratDocumentOrigin = 'written' | 'raw' | 'file'
+
 export interface ContratDocumentItem {
   key: string
   subject: string
   version: string
-  origin: 'written' | 'raw'
+  origin: ContratDocumentOrigin
   source: string
   path: string
+  /** Fichier joint : son nom d'origine ; vide pour un autre document. */
+  file?: string
   available: boolean
   problems: ContratProblem[]
 }
@@ -6186,9 +6194,12 @@ export interface ContratDocumentContent {
   key: string
   subject: string
   version: string
-  origin: 'written' | 'raw'
+  origin: ContratDocumentOrigin
   source: string
   path: string
+  /** Fichier joint : son nom d'origine et sa taille en octets (pas de texte). */
+  file?: string
+  size?: number | null
   editable: boolean
   available: boolean
   text: string | null
@@ -9538,6 +9549,39 @@ export const api = {
   /** Le PDF d'une version (ticket 93a2df79), mis en pages par le serveur. */
   contratVersionPdfUrl: (spaceId: string, branchId: string, key: string, name: string) =>
     `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/pdf`,
+  /** Joindre un fichier au contrat (Gael, 24/12/2026) : tout type, 10 Mo au plus. */
+  attachContratDocument: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    body: { key: string; subject: string; version: string; file: File },
+  ) => {
+    const form = new FormData()
+    form.append('document', body.key)
+    form.append('subject', body.subject)
+    form.append('version', body.version)
+    form.append('file', body.file, body.file.name)
+    return apiUpload<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/fichiers-joints`,
+      form,
+      'POST',
+    )
+  },
+  /** Remplacer le fichier d'un document joint : il prend le nom du nouveau fichier. */
+  replaceContratAttachment: (spaceId: string, branchId: string, key: string, document: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file, file.name)
+    return apiUpload<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(document)}/fichier`,
+      form,
+    )
+  },
+  /** Le fichier d'un document joint, tel quel, sous son nom d'origine. */
+  contratAttachmentUrl: (spaceId: string, branchId: string, key: string, document: string) =>
+    `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(document)}/fichier`,
+  /** Le PDF d'un document du contrat seul (Gael, 24/12/2026), mis en pages par le serveur. */
+  contratDocumentPdfUrl: (spaceId: string, branchId: string, key: string, document: string) =>
+    `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(document)}/pdf`,
   contratVersionDownloadUrl: (spaceId: string, branchId: string, key: string, name: string) =>
     `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/telecharger`,
   addContratDocument: (

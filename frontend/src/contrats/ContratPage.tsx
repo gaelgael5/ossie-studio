@@ -29,7 +29,7 @@ import { CONTRAT_DOCUMENT_PARAM, CONTRAT_VERSION_PARAM, CONTRATS_PATH, contratDo
 import { PickRawContractDialog } from './PickRawContractDialog'
 import { ContractPaste } from './ContractPaste'
 import { ContractDropZone, type PickedFile } from './ContractDropZone'
-import { ContratDocumentView, useInvalidateContrats as useInvalidate } from './ContratDocumentView'
+import { ATTACHMENT_MAX_BYTES, ContratDocumentView, useInvalidateContrats as useInvalidate } from './ContratDocumentView'
 import { ContractTagsSection } from './ContractTagsSection'
 import { ContractDomainSection } from './ContractDomainSection'
 import { ContractOwnerSection } from './ContractOwnerSection'
@@ -1082,6 +1082,10 @@ function DocumentRow({
       <td>
         {document.origin === 'written' ? (
           t('contratOriginWritten')
+        ) : document.origin === 'file' ? (
+          <span>
+            {t('contratOriginFile')} <span className="mono small">{document.file}</span>
+          </span>
         ) : (
           <span>
             {t('contratOriginRaw')} <span className="mono small">{document.source}</span> ·{' '}
@@ -1141,8 +1145,17 @@ function AddDocumentDialog({
   const [key, setKey] = useState('')
   const [subject, setSubject] = useState('')
   const [version, setVersion] = useState('')
+  // Rédigé dans Ossie, ou fichier joint tel quel (Gael, 24/12/2026 : tout type, 10 Mo).
+  const [kind, setKind] = useState<'written' | 'file'>('written')
+  const [file, setFile] = useState<File | null>(null)
+  const tooLarge = file !== null && file.size > ATTACHMENT_MAX_BYTES
   const add = useMutation({
-    mutationFn: () => api.addContratDocument(spaceId, branchId, contract.key, { key: key.trim(), subject: subject.trim(), version }),
+    mutationFn: () => {
+      const body = { key: key.trim(), subject: subject.trim(), version }
+      return kind === 'file' && file
+        ? api.attachContratDocument(spaceId, branchId, contract.key, { ...body, file })
+        : api.addContratDocument(spaceId, branchId, contract.key, body)
+    },
     onSuccess: async () => {
       await invalidate()
       onDone(key.trim())
@@ -1161,6 +1174,37 @@ function AddDocumentDialog({
         }}
       >
         <h2>{t('contratAddDocumentTitle')}</h2>
+        <fieldset className="field contrat-document-kind">
+          <legend>{t('contratDocumentKind')}</legend>
+          <span className="row">
+            <label className="row">
+              <input type="radio" name="contrat-document-kind" checked={kind === 'written'} onChange={() => setKind('written')} />
+              {t('contratDocumentKindWritten')}
+            </label>
+            <label className="row">
+              <input type="radio" name="contrat-document-kind" checked={kind === 'file'} onChange={() => setKind('file')} />
+              {t('contratDocumentKindFile')}
+            </label>
+          </span>
+        </fieldset>
+        {kind === 'file' ? (
+          <label className="field">
+            <span>{t('contratAttachmentFile')}</span>
+            <input
+              type="file"
+              className="input"
+              aria-label={t('contratAttachmentFile')}
+              onChange={(e) => {
+                const chosen = e.target.files?.[0] ?? null
+                setFile(chosen)
+                // Le sujet se propose depuis le nom du fichier, sans écraser ce qui est saisi.
+                if (chosen && !subject.trim()) setSubject(chosen.name.replace(/\.[^.]*$/, ''))
+              }}
+            />
+            <span className="muted small">{t('contratAttachmentHelp')}</span>
+            {tooLarge ? <span className="field-error">{t('contratAttachmentTooLarge', { name: file.name })}</span> : null}
+          </label>
+        ) : null}
         <label className="field">
           <span>{t('contratDocumentKey')}</span>
           <input
@@ -1197,7 +1241,7 @@ function AddDocumentDialog({
             className="btn btn-primary"
             busy={add.isPending}
             busyText={t('contratSaving')}
-            disabled={!key.trim() || !subject.trim()}
+            disabled={!key.trim() || !subject.trim() || (kind === 'file' && (!file || tooLarge))}
           >
             {t('contratAddDocument')}
           </BusyButton>

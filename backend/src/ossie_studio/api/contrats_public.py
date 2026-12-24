@@ -36,6 +36,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ossie_studio.api.branches import WorkdirDep
 from ossie_studio.api.common import ContratsRead, ContratsShare
+from ossie_studio.api.contrats import attachment_headers
 from ossie_studio.api.contrats import router as contrats_router
 from ossie_studio.api.contrats_pdf import (
     PdfCacheDep,
@@ -49,10 +50,12 @@ from ossie_studio.audit.service import CREATED, DELETED, audited
 from ossie_studio.contrats.format import (
     Contract,
     ContractError,
+    document_content_path,
+    read_content,
     read_contract,
     replacing_contract,
 )
-from ossie_studio.contrats.pdf import pdf_renderer
+from ossie_studio.contrats.pdf import pdf_documents, pdf_renderer
 from ossie_studio.contrats.public_links import (
     PUBLIC_PREFIX,
     PublicLink,
@@ -389,3 +392,54 @@ async def public_contract_pdf(
         )
 
     return await _serve(conn, crypto, manager, secret, version, pdf)
+
+
+def _attachment(
+    root: Path, raw: RawContracts, key: str, version: str, document: str
+) -> tuple[str, bytes] | None:
+    """Un fichier joint que la page publique de la version montre, tel que publié : un
+    document du contrat entier ou de cette version, rien d'autre ; None sinon."""
+    contract = _published_contract(root, key) or replacing_contract(root, key)
+    if contract is None or pdf_renderer(contract) is None or not contract.versions:
+        return None
+    name = version or contract.versions[-1].name
+    if contract.version(name) is None:
+        return None
+    found = next(
+        (d for d in pdf_documents(contract, name) if d.key == document and d.attached), None
+    )
+    rel = document_content_path(root, raw, contract, found) if found is not None else None
+    data = read_content(root, raw, rel) if rel else None
+    return (found.file, data) if found is not None and data is not None else None
+
+
+@public_router.get("/{secret}/fichier")
+async def public_contract_attachment(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    manager: WorkdirDep,
+    secret: str,
+    document: str,
+    version: str = "",
+) -> Response:
+    """Un fichier joint de la version affichée (Gael, 24/12/2026), tel que publié, en pièce
+    jointe : la page publique le propose au téléchargement. Un fichier que la page ne montre
+    pas : la page « lien inactif », comme pour tout ce qui n'est pas diffusé."""
+    link = await db_link_by_secret(conn, secret)
+    if link is None:
+        return _inactive()
+    try:
+        found = await _published(
+            conn, crypto, manager, link.space_id,
+            lambda root, raw: _attachment(root, raw, link.contract_key, version, document),
+        )  # fmt: skip
+    except (WorkdirError, ApiError):
+        return _unavailable()
+    if found is None:
+        return _inactive()
+    name, data = found
+    return Response(
+        content=data,
+        media_type="application/octet-stream",
+        headers={**_HEADERS, **attachment_headers(name)},
+    )

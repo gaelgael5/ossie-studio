@@ -25,6 +25,7 @@ contrats/<domaine>.<clé>.contrat.yaml
 contrats/<domaine>.<clé>.<version>.version.<ext>       ← fichiers déposés, tels quels
 contrats/<domaine>.<clé>.<version>.swagger2.<ext>      ← Swagger 2.0 reçu, quand converti
 contrats/<domaine>.<clé>.<document>.document.md        ← documents rédigés
+contrats/<domaine>.<clé>.<document>.piece-jointe.<ext>  ← fichiers joints, tels quels
 contrats/<domaine>.<clé>.<schéma>.<version>.schema.<ext> ← schémas complémentaires
 contrats/<domaine>.<clé>.<version>.fichiers.yaml        ← contrat de fichiers : une version
 contrats/<domaine>.<clé>.<version>.messages.yaml        ← contrat de messages : une version
@@ -114,6 +115,14 @@ VERSIONS_DIR = "versions"
 ORIGINALS_DIR = "swagger2"
 DOCUMENTS_DIR = "documents"
 DOCUMENT_SUFFIX = ".md"
+# Un fichier joint (Gael, 24/12/2026 : « ajouter des documents à uploader dans les
+# contrats ») : un document du contrat qui est un fichier téléversé, de tout type, gardé
+# tel quel dans le dépôt de l'espace (il passe par le brouillon et la publication, comme le
+# reste du contrat). Rangé sous la clé du document et l'extension de son nom d'origine ; le
+# nom d'origine est dans le manifeste (`fichier`), rendu au téléchargement.
+ATTACHMENTS_DIR = "pieces-jointes"
+# 10 Mo par fichier (Gael) : chaque nouvelle version d'un fichier joint fait grossir le dépôt.
+ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
 
 FORMAT_OPENAPI = "openapi"
 FORMAT_GRAPHQL = "graphql"
@@ -150,6 +159,12 @@ _VIEW_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 VIEW_SEPARATOR = "@"
 # Clé d'un document : minuscules, chiffres et tirets simples.
 _DOCUMENT_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+# Extension rangée d'un fichier joint : celle de son nom d'origine, en minuscules, si elle
+# est faite de lettres et de chiffres ; « bin » sinon (sans extension, ou inattendue).
+_ATTACHMENT_EXT = re.compile(r"^[a-z0-9]{1,16}$")
+ATTACHMENT_DEFAULT_EXT = "bin"
+# Nom d'origine d'un fichier joint : sans chemin ni caractère de contrôle, borné.
+ATTACHMENT_NAME_MAX = 200
 # Domaine d'un contrat : un slug (`slugs.slugify`), jamais de point (il préfixe les noms).
 _DOMAIN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 # Suffixes de nature des fichiers à plat (voir l'en-tête).
@@ -157,6 +172,7 @@ MANIFEST_SUFFIX = "contrat.yaml"
 VERSION_SUFFIX = "version"
 ORIGINAL_SUFFIX = "swagger2"
 DOCUMENT_NATURE = "document"
+ATTACHMENT_NATURE = "piece-jointe"
 SCHEMA_SUFFIX = "schema"
 FILES_NATURE = "fichiers"
 MESSAGES_NATURE = "messages"
@@ -241,25 +257,39 @@ class ContractVersion:
 
 @dataclass(frozen=True)
 class ContractDocument:
-    """Un document : rédigé dans le contrat (`documents/<clé>.md`) ou marqué depuis raw
-    (`source` et `path` du markdown collecté). `version` désigne, facultativement, une
-    version du contrat, par sa référence."""
+    """Un document : rédigé dans le contrat (`documents/<clé>.md`), marqué depuis raw
+    (`source` et `path` du markdown collecté), ou fichier joint (`file` : son nom d'origine,
+    le fichier rangé sous `pieces-jointes/<clé>.<ext>`). `version` désigne, facultativement,
+    une version du contrat, par sa référence."""
 
     key: str
     subject: str
     version: str = ""
     source: str = ""
     path: str = ""
+    file: str = ""
 
     @property
     def written(self) -> bool:
-        return not self.source and not self.path
+        return not self.source and not self.path and not self.file
+
+    @property
+    def attached(self) -> bool:
+        """Un fichier joint : téléversé, gardé tel quel, ni rédigé ni marqué depuis raw."""
+        return bool(self.file) and not self.source and not self.path
+
+    @property
+    def origin(self) -> str:
+        """« written », « raw » ou « file » (fichier joint), comme l'écran le reçoit."""
+        return "written" if self.written else "file" if self.attached else "raw"
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "sujet": self.subject}
         if self.version:
             out["version"] = self.version
-        if not self.written:
+        if self.file:
+            out["fichier"] = self.file
+        if self.source or self.path:
             out.update(source=self.source, chemin=self.path)
         return out
 
@@ -366,6 +396,8 @@ def _flat_name(inner: str) -> str:
         return f"{stem}.{ORIGINAL_SUFFIX}.{ext}"
     if len(parts) == 2 and parts[0] == DOCUMENTS_DIR and f".{ext}" == DOCUMENT_SUFFIX:
         return f"{stem}.{DOCUMENT_NATURE}.{ext}"
+    if len(parts) == 2 and parts[0] == ATTACHMENTS_DIR:
+        return f"{stem}.{ATTACHMENT_NATURE}.{ext}"
     if len(parts) == 3 and parts[0] == SCHEMAS_DIR:
         return f"{parts[1]}.{stem}.{SCHEMA_SUFFIX}.{ext}"
     if len(parts) == 2 and parts[0] == FILES_DIR and ext == "yaml":
@@ -392,6 +424,29 @@ def manifest_path(domain: str, key: str) -> str:
 
 def document_path(domain: str, key: str, document_key: str) -> str:
     return contract_file(domain, key, f"{DOCUMENTS_DIR}/{document_key}{DOCUMENT_SUFFIX}")
+
+
+def attachment_extension(file_name: str) -> str:
+    """L'extension rangée d'un fichier joint, tirée de son nom d'origine."""
+    _stem, dot, ext = file_name.rpartition(".")
+    ext = ext.lower()
+    return ext if dot and _stem and _ATTACHMENT_EXT.fullmatch(ext) else ATTACHMENT_DEFAULT_EXT
+
+
+def attachment_path(domain: str, key: str, document_key: str, file_name: str) -> str:
+    """`contrats/<domaine>.<clé>.<document>.piece-jointe.<ext>` : le fichier d'un document
+    joint, déduit de sa clé et de l'extension de son nom d'origine."""
+    inner = f"{ATTACHMENTS_DIR}/{document_key}.{attachment_extension(file_name)}"
+    return contract_file(domain, key, inner)
+
+
+def attachment_name(file_name: str | None) -> str:
+    """Le nom d'origine d'un fichier téléversé, gardé dans le manifeste : sans chemin (le
+    navigateur peut en envoyer un, à barres obliques ou inverses), sans caractère de
+    contrôle, borné ; vide s'il n'en reste rien."""
+    name = (file_name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(ch for ch in name if ch.isprintable()).strip()
+    return "" if name in (".", "..") else name[:ATTACHMENT_NAME_MAX]
 
 
 def split_contract_file(rel: str) -> tuple[str, str] | None:
@@ -599,6 +654,7 @@ def parse_contract(text: str) -> Contract:
                 version=_text(row.get("version")),
                 source=_text(row.get("source")),
                 path=_text(row.get("chemin")),
+                file=_text(row.get("fichier")),
             )
             for row in documents
             if isinstance(row, dict)
@@ -713,6 +769,11 @@ def document_content_path(
 ) -> str | None:
     if document.written:
         rel = document_path(contract.domain, contract.key, document.key)
+        return rel if is_plain_file(root, root / rel) else None
+    if document.attached:
+        if not is_valid_document_key(document.key):
+            return None
+        rel = attachment_path(contract.domain, contract.key, document.key, document.file)
         return rel if is_plain_file(root, root / rel) else None
     return raw_document_path(root, raw, document.source, document.path)
 
@@ -1062,7 +1123,16 @@ def _document_problems(
         out.append(problem("contract_document_subject_missing"))
     if document.version and contract.version(document.version) is None:
         out.append(problem("contract_document_version_unknown", document.version))
-    if not document.written and not (document.source and document.path):
+    if document.file and (document.source or document.path):
+        out.append(problem("contract_document_origin_invalid"))
+    elif document.attached:
+        if attachment_name(document.file) != document.file:
+            out.append(problem("contract_document_file_name_invalid", document.file))
+        else:
+            joined = attachment_path(contract.domain, contract.key, document.key, document.file)
+            if not is_plain_file(root, root / joined):
+                out.append(problem("contract_document_file_missing"))
+    elif not document.written and not (document.source and document.path):
         out.append(problem("contract_document_origin_invalid"))
     elif document.written:
         written = root / document_path(contract.domain, contract.key, document.key)
@@ -1711,6 +1781,75 @@ def add_document(root: Path, raw: RawContracts, key: str, document: ContractDocu
     return updated
 
 
+def attach_document(
+    root: Path, raw: RawContracts, key: str, document: ContractDocument, data: bytes
+) -> Contract:
+    """Ajoute un fichier joint (Gael, 24/12/2026) : le document au manifeste et son fichier,
+    tel quel, sous la clé du document. Lève ContractError comme `add_document`, et pour un
+    nom de fichier vide ou un fichier de plus de `ATTACHMENT_MAX_BYTES`."""
+    _check_attachment(document.file, data)
+    contract = read_contract(root, key)
+    if contract is None:
+        raise ContractError("contract_not_found", key)
+    if contract.document(document.key) is not None:
+        raise ContractError("contract_document_duplicate", document.key)
+    updated = replace(contract, documents=(*contract.documents, document))
+    problems = [
+        p
+        for p in _blocking(
+            _document_problems(
+                root, raw, updated, contract_path(contract, MANIFEST_NAME),
+                len(contract.documents), document,
+            )
+        )
+        if p.code != "contract_document_file_missing"
+    ]  # fmt: skip
+    if problems:
+        raise ContractError(problems[0].code, problems[0].detail)
+    _write(root, attachment_path(contract.domain, contract.key, document.key, document.file), data)
+    _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
+    return updated
+
+
+def replace_attachment(
+    root: Path, key: str, document_key: str, file_name: str, data: bytes
+) -> Contract:
+    """Remplace le fichier d'un document joint ; son nom d'origine devient celui du nouveau
+    fichier (l'ancien fichier part s'il change d'extension). Refuse un document qui n'est
+    pas un fichier joint : « contract_document_not_attached »."""
+    _check_attachment(file_name, data)
+    contract = read_contract(root, key)
+    if contract is None:
+        raise ContractError("contract_not_found", key)
+    document = contract.document(document_key)
+    if document is None:
+        raise ContractError("contract_document_not_found", document_key)
+    if not document.attached:
+        raise ContractError("contract_document_not_attached", document_key)
+    if not is_valid_document_key(document_key):
+        raise ContractError("contract_document_key_invalid", document_key)
+    old = attachment_path(contract.domain, contract.key, document_key, document.file)
+    new = attachment_path(contract.domain, contract.key, document_key, file_name)
+    if old != new:
+        unlink_own_file(root, old)
+    _write(root, new, data)
+    updated = replace(
+        contract,
+        documents=tuple(
+            replace(d, file=file_name) if d.key == document_key else d for d in contract.documents
+        ),
+    )
+    _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
+    return updated
+
+
+def _check_attachment(file_name: str, data: bytes) -> None:
+    if not file_name or attachment_name(file_name) != file_name:
+        raise ContractError("contract_document_file_name_invalid", file_name)
+    if len(data) > ATTACHMENT_MAX_BYTES:
+        raise ContractError("contract_attachment_too_large", str(ATTACHMENT_MAX_BYTES))
+
+
 def remove_document(root: Path, key: str, document_key: str) -> Contract:
     """Retire un document du manifeste ; supprime le fichier d'un document rédigé,
     jamais ce qui est dans raw."""
@@ -1722,6 +1861,10 @@ def remove_document(root: Path, key: str, document_key: str) -> Contract:
         raise ContractError("contract_document_not_found", document_key)
     if document.written and is_valid_document_key(document_key):
         unlink_own_file(root, document_path(contract.domain, contract.key, document_key))
+    if document.attached and is_valid_document_key(document_key):
+        unlink_own_file(
+            root, attachment_path(contract.domain, contract.key, document_key, document.file)
+        )
     updated = replace(
         contract, documents=tuple(d for d in contract.documents if d.key != document_key)
     )

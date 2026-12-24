@@ -9,6 +9,7 @@ flux comprises) ; le plan n'est montré qu'à qui peut associer."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import uuid
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -249,6 +250,14 @@ async def association_difference(
     return {"path": path, "current": texts[0], "incoming": texts[1]}
 
 
+def attachment_summary(file_name: str, data: bytes) -> bytes:
+    """Ce que la différence montre d'un fichier joint (Gael, 24/12/2026)."""
+    digest = hashlib.sha256(data).hexdigest()
+    return (
+        f"Fichier joint : {file_name}\nTaille : {len(data)} octets\nEmpreinte SHA-256 : {digest}\n"
+    ).encode()
+
+
 def compared_text(rel: str, text: str | None) -> str | None:
     """Le contenu tel que la différence le montre (Gael, 18/12/2026 : « si les fichiers sont
     en json tu les mets en yaml ») : un fichier JSON en YAML, par la conversion du dépôt
@@ -272,6 +281,11 @@ def _located(
     elif kind == KIND_DOCUMENT:
         document = contract.document(item)
         rel = document_content_path(root, raw, contract, document) if document else None
+        if document is not None and document.attached and rel is not None:
+            # Un fichier joint ne se compare pas ligne à ligne : son nom, sa taille et son
+            # empreinte disent s'il est le même.
+            data = read_content(root, raw, rel)
+            return rel, attachment_summary(document.file, data) if data is not None else None
     elif kind == KIND_SCHEMA:
         schema = contract.schema(item)
         last = schema.versions[-1] if schema and schema.versions else None

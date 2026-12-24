@@ -17,13 +17,15 @@ en base après la lecture de la vue (`_raw_bytes`), sans tenir la vue pendant ce
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
+from urllib.parse import quote
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Form, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import space_credentials
@@ -53,6 +55,7 @@ from ossie_studio.contrats.domains import (
 )
 from ossie_studio.contrats.exposure_naming import db_exposure_naming, recognized_by_key
 from ossie_studio.contrats.format import (
+    ATTACHMENT_MAX_BYTES,
     CONTRATS_DIR,
     FORMAT_AVRO,
     FORMAT_GRAPHQL,
@@ -64,6 +67,8 @@ from ossie_studio.contrats.format import (
     ContractError,
     Exposure,
     add_document,
+    attach_document,
+    attachment_name,
     check_contract,
     check_deposit,
     converted_deposit,
@@ -87,6 +92,7 @@ from ossie_studio.contrats.format import (
     received_format,
     remove_document,
     remove_version,
+    replace_attachment,
     require_view,
     save_contract,
     save_document_text,
@@ -154,6 +160,8 @@ _STATUS = {
     "contract_not_found": 404,
     "contract_version_not_found": 404,
     "contract_document_not_found": 404,
+    "contract_attachment_too_large": 413,
+    "contract_document_not_attached": 409,
     "contract_key_duplicate": 409,
     "contract_document_duplicate": 409,
     "contract_domain_taken": 409,
@@ -393,9 +401,11 @@ def _document_payload(
         "key": document.key,
         "subject": document.subject,
         "version": document.version,
-        "origin": "written" if document.written else "raw",
+        "origin": document.origin,
         "source": document.source,
         "path": document.path,
+        # Fichier joint (Gael, 24/12/2026) : son nom d'origine ; vide pour un autre document.
+        "file": document.file,
         "available": document_content_path(root, raw, contract, document) is not None,
         "problems": own,
     }
@@ -1751,29 +1761,37 @@ async def get_document(
     document_key: str,
 ) -> dict[str, object]:
     """Le texte d'un document ; un document marqué depuis raw est rendu en lecture
-    seule (`editable` faux), avec son origine, et son texte lu en base."""
+    seule (`editable` faux), avec son origine, et son texte lu en base. Un fichier joint
+    n'a pas de texte : son nom d'origine et sa taille (`file`, `size`), il se télécharge
+    (`…/fichier`)."""
 
     def read(
         root: Path, raw: RawContracts
-    ) -> tuple[ContractDocument, RawContracts, str | None, bytes | None]:
+    ) -> tuple[ContractDocument, RawContracts, str | None, bytes | None, int | None]:
         contract = _require(root, key)
         document = contract.document(document_key)
         if document is None:
             raise _error(ContractError("contract_document_not_found", document_key))
         rel = document_content_path(root, raw, contract, document)
-        return document, raw, rel, read_content(root, raw, rel) if rel else None
+        if document.attached:
+            return document, raw, rel, None, (root / rel).stat().st_size if rel else None
+        return document, raw, rel, read_content(root, raw, rel) if rel else None, None
 
-    document, raw, rel, found = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
-    data = await _raw_bytes(conn, space_id, raw, rel, found) if rel else None
+    document, raw, rel, found, size = await _read(
+        conn, crypto, workdir, space_id, branch_id, user, read
+    )
+    data = await _raw_bytes(conn, space_id, raw, rel, found) if rel and size is None else None
     return {
         "key": document.key,
         "subject": document.subject,
         "version": document.version,
-        "origin": "written" if document.written else "raw",
+        "origin": document.origin,
         "source": document.source,
         "path": document.path,
+        "file": document.file,
+        "size": size,
         "editable": document.written and is_valid_document_key(document.key),
-        "available": data is not None,
+        "available": data is not None or size is not None,
         "text": data.decode("utf-8", errors="replace") if data is not None else None,
     }
 
@@ -1797,6 +1815,125 @@ async def write_document_text(
         f"rédige le document {document_key} du contrat {key}", key,
         lambda root, _raw: save_document_text(root, key, document_key, body.text),
     )  # fmt: skip
+
+
+# --- Fichiers joints (Gael, 24/12/2026) ------------------------------------------------------
+#
+# « Je voudrais pouvoir ajouter des documents à uploader dans les contrats » : un document du
+# contrat peut être un fichier téléversé, de tout type, 10 Mo au plus (`ATTACHMENT_MAX_BYTES`).
+# Décisions de Gael : il est rangé dans le dépôt de l'espace (brouillon, publication,
+# historique, comme le reste du contrat) ; il se télécharge depuis la fiche et la page
+# publique, et le PDF d'une version le cite en annexe, par son nom, sans recopier son
+# contenu. Il est toujours servi en pièce jointe, jamais affiché par le navigateur : un
+# fichier HTML ou SVG téléversé ne s'exécute pas dans la page d'Ossie.
+
+
+def attachment_headers(file_name: str) -> dict[str, str]:
+    """Les en-têtes d'un fichier joint téléchargé : en pièce jointe, sous son nom d'origine
+    (RFC 6266 : un nom ASCII de repli, le nom exact en UTF-8), sans deviner son type."""
+    # Le repli garde l'ASCII lisible (espaces compris) ; guillemets, barres obliques
+    # inverses et tout le reste deviennent « _ », pour que l'en-tête reste bien formé.
+    fallback = re.sub(r"[^A-Za-z0-9 ._()-]", "_", file_name) or "fichier"
+    return {
+        "Content-Disposition": (
+            f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(file_name, safe='')}"
+        ),
+        "X-Content-Type-Options": "nosniff",
+    }
+
+
+async def _uploaded(file: UploadFile) -> tuple[str, bytes]:
+    """Le nom d'origine et le contenu d'un fichier téléversé, refusé au-delà de 10 Mo sans
+    tout lire."""
+    data = await file.read(ATTACHMENT_MAX_BYTES + 1)
+    if len(data) > ATTACHMENT_MAX_BYTES:
+        raise ApiError("contract_attachment_too_large", status_code=413, limit=ATTACHMENT_MAX_BYTES)
+    return attachment_name(file.filename), data
+
+
+@router.post("/{key}/fichiers-joints", status_code=201)
+async def attach_document_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    file: UploadFile,
+    document: Annotated[str, Form()],
+    subject: Annotated[str, Form()],
+    version: Annotated[str, Form()] = "",
+) -> dict[str, object]:
+    """Ajoute un fichier joint (clé du document, sujet, version facultative, fichier)."""
+    name, data = await _uploaded(file)
+    attached = ContractDocument(
+        key=document.strip(), subject=subject.strip(), version=version.strip(), file=name
+    )
+    return await _write(
+        conn, crypto, workdir, space_id, branch_id, user,
+        f"joint le fichier {attached.key} au contrat {key}", key,
+        lambda root, raw: attach_document(root, raw, key, attached, data),
+    )  # fmt: skip
+
+
+@router.put("/{key}/documents/{document_key}/fichier")
+async def replace_attachment_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    document_key: str,
+    file: UploadFile,
+) -> dict[str, object]:
+    """Remplace le fichier d'un document joint ; il prend le nom du nouveau fichier."""
+    name, data = await _uploaded(file)
+    return await _write(
+        conn, crypto, workdir, space_id, branch_id, user,
+        f"remplace le fichier {document_key} du contrat {key}", key,
+        lambda root, _raw: replace_attachment(root, key, document_key, name, data),
+    )  # fmt: skip
+
+
+def read_attachment(
+    root: Path, raw: RawContracts, key: str, document_key: str
+) -> tuple[str, bytes]:
+    """Le nom d'origine et le contenu d'un fichier joint, lus dans la vue."""
+    contract = _require(root, key)
+    document = contract.document(document_key)
+    if document is None:
+        raise _error(ContractError("contract_document_not_found", document_key))
+    if not document.attached:
+        raise _error(ContractError("contract_document_not_attached", document_key))
+    rel = document_content_path(root, raw, contract, document)
+    data = read_content(root, raw, rel) if rel else None
+    if data is None:
+        raise ApiError("contract_document_unavailable", status_code=409, detail=document_key)
+    return document.file, data
+
+
+@router.get("/{key}/documents/{document_key}/fichier")
+async def download_attachment(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    document_key: str,
+) -> Response:
+    """Le fichier d'un document joint, tel quel, en pièce jointe sous son nom d'origine."""
+    name, data = await _read(
+        conn, crypto, workdir, space_id, branch_id, user,
+        lambda root, raw: read_attachment(root, raw, key, document_key),
+    )  # fmt: skip
+    return Response(
+        content=data, media_type="application/octet-stream", headers=attachment_headers(name)
+    )
 
 
 @router.delete("/{key}/documents/{document_key}")
