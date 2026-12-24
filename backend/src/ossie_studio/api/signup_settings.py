@@ -1,14 +1,13 @@
 """Page « Inscriptions » (epic « Inscription », ticket 1061cd69) et ce qu'en voit la page
-de connexion. Lecture : `settings:read` ; modification : `settings:write`, sans donner de
-profil plus large que le sien (`_beyond_own_rights`). La route publique ne rend que deux
-booléens."""
+de connexion. Lecture : `settings:read` ; modification : `settings:write`, sans faire naître
+de comptes plus puissants que soi : la règle est dans le service (`signup.settings.db_save`).
+La route publique ne rend que deux booléens."""
 
 from __future__ import annotations
 
 import uuid
 from typing import Any
 
-import structlog
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict
 
@@ -17,14 +16,10 @@ from ossie_studio.audit.service import UPDATED, audited
 from ossie_studio.authz.catalog import space_write_capabilities
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
-from ossie_studio.models import User
-from ossie_studio.profiles.service import db_get_profile
 from ossie_studio.signup import public_url
 from ossie_studio.signup import settings as service
+from ossie_studio.signup.own_rights import OwnRightsError
 from ossie_studio.signup.settings import SignupSettings
-from ossie_studio.users.grants import resolve_given_profile_refusal
-
-log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/api")
 
@@ -115,52 +110,23 @@ async def save_settings(
     errors = await service.check(conn, wanted, current)
     if errors:
         raise ApiError("invalid_request", status_code=400, fields=errors)
-    reopening = wanted.signup_enabled and not current.signup_enabled
-    refusal = await _beyond_own_rights(conn, user, wanted.profile_id, current.profile_id, reopening)
-    if refusal is not None:
-        raise ApiError(refusal, status_code=403)
     detail = {
         "signup_enabled": wanted.signup_enabled,
         "reset_enabled": wanted.reset_enabled,
         "link_minutes": wanted.link_minutes,
     }
-    async with audited(
-        conn, user, UPDATED, "signup_settings", "inscriptions", "Inscriptions", detail
-    ):
-        await service.db_save(conn, wanted, user.id)
+    # Le refus « plus que ses propres droits » vient du service, qui n'écrit alors rien :
+    # la transaction de l'audit est annulée avec lui, sans ligne dans l'historique.
+    try:
+        async with audited(
+            conn, user, UPDATED, "signup_settings", "inscriptions", "Inscriptions", detail
+        ):
+            await service.db_save(conn, wanted, user)
+    except OwnRightsError as refused:
+        raise ApiError(refused.code, status_code=403) from refused
     return await _payload(
         conn, await service.db_get(conn), _public_base(request), public_url.configured(request.app)
     )
-
-
-async def _beyond_own_rights(
-    conn: Any,
-    user: User,
-    chosen: uuid.UUID | None,
-    previous: uuid.UUID | None,
-    reopening: bool = False,
-) -> str | None:
-    """Le « Profil attribué » est donné à chaque compte inscrit : la même règle que les
-    configurations d'inscription (`api/signup_configs.py`, ticket fe7a46f9) s'applique.
-    Sans elle, qui n'a que `settings:write` choisissait un profil plus large que le sien,
-    puis s'inscrivait sous une autre adresse pour l'obtenir. Seul un profil **nouveau ou
-    changé** est vérifié : celui qu'un administrateur a fixé, laissé tel quel, ne donne
-    rien de plus et n'empêche pas de corriger le reste de la page. Sauf pour **rouvrir**
-    les inscriptions (`reopening`) : c'est alors l'auteur qui fait naître des comptes avec
-    ce profil, et il doit pouvoir le donner (ticket H2, décision de Gael du 20/12/2026).
-    L'administrateur n'est pas concerné (`resolve_given_profile_refusal`)."""
-    if chosen is None or (chosen == previous and not reopening):
-        return None
-    profile = await db_get_profile(conn, chosen)
-    if profile is None:
-        # Profil inconnu : déjà refusé par `service.check`.
-        return None
-    refusal = await resolve_given_profile_refusal(conn, user, profile)
-    if refusal is not None:
-        log.warning(
-            "signup_profile_refused", reason=refusal, profile=str(chosen), author=user.email
-        )
-    return refusal
 
 
 @router.get("/auth/signup-options")
