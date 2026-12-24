@@ -2658,6 +2658,20 @@ td .raw-ref-menu {
   flex: 1 1 auto;
   min-height: 0;
 }
+/* Rédiger un document d'un contrat : un texte long, souvent avec des tableaux, lu sur
+   toute la largeur de la page. La fenêtre prend donc la largeur de la page (mêmes marges
+   de 2,5 cm que .page) et presque toute la hauteur ; celle d'une description garde ses
+   proportions (bug 156b4e53). */
+.modal-panel.modal-editor-document {
+  width: calc(100vw - 5cm);
+  max-width: 100%;
+  height: calc(100vh - 96px);
+}
+@media (max-width: 700px) {
+  .modal-panel.modal-editor-document {
+    width: 100%;
+  }
+}
 .md-editor-fill {
   display: flex;
   flex-direction: column;

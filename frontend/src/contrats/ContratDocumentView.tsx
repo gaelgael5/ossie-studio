@@ -125,7 +125,7 @@ function WriteDialog({
   const handle = useRef<MarkdownEditorHandle | null>(null)
   return (
     <div className="modal-backdrop">
-      <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel modal-editor">
+      <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel modal-editor modal-editor-document">
         <div className="row modal-head">
           <h2>{title}</h2>
           <IconButton icon="close" label={t('close')} onClick={onClose} />
