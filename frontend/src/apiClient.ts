@@ -6339,9 +6339,14 @@ export interface CartoSequenceOrigin {
 /** L'aperçu d'une séquence dans la liste : les premiers participants et messages du
  *  modèle (lu par le parseur du paquet urban-sequence) ; `more` : il y en a d'autres. */
 export interface CartoSequencePreview {
-  participants: { id: string; label: string; type: 'participant' | 'actor' }[]
+  /** `icon` : l'icône du participant (`items.<alias>.icon`), présente au catalogue (epic 35d47731). */
+  participants: { id: string; label: string; type: 'participant' | 'actor'; icon?: string }[]
   messages: { from: string; to: string; arrow: string | null }[]
   more: boolean
+  /** Le SVG des icônes citées par l'aperçu, par nom. */
+  icons?: Record<string, string>
+  /** L'écart effectif entre participants (séquence, sinon espace, sinon 42 ; feature 150a1bcb). */
+  participant_gap?: number
 }
 
 /** Une séquence ouverte : sa ligne de liste, les problèmes trouvés à la lecture et les
@@ -6407,6 +6412,34 @@ export interface CartoSequenceContent {
   diagram_references?: CartoSequenceDiagramReference[]
   /** Les liens des participants et des messages, noms à jour : l'éditeur les applique. */
   item_references?: CartoSequenceItemReference[]
+  /** Le catalogue d'icônes résolu de l'espace, nom → SVG : la propriété `icons` du composant
+   *  (feature 23c300db). Absent d'un serveur plus ancien. */
+  icons?: Record<string, string>
+  /** L'écart entre participants (feature 150a1bcb). Absent d'un serveur plus ancien. */
+  participant_gap?: SequenceGap
+}
+
+/** L'écart entre participants d'une séquence : `value`, l'effectif donné au composant
+ *  (`participantGap`) ; `own`, la valeur propre à la séquence (racine de l'annexe, null :
+ *  aucune ou invalide) ; `space`, le réglage de l'espace (null : aucun). */
+export interface SequenceGap {
+  value: number
+  source: 'sequence' | 'espace' | 'defaut'
+  own: number | null
+  space: number | null
+  default: number
+  max: number
+}
+
+/** Le réglage des séquences de l'espace (`cartographie/personnalisation/sequence.yaml`). */
+export interface SequenceSettingsAnswer {
+  path: string
+  /** null : pas de réglage, les séquences prennent `default`. */
+  participant_gap: number | null
+  default: number
+  max: number
+  problems: CartoProblem[]
+  revision?: string | null
 }
 
 /** Un objet de l'espace dans la boîte à outils d'une séquence : un clic en fait un
@@ -6420,6 +6453,9 @@ export interface CartoSequenceObjectTool {
   type_label: string
   archimate: string
   icon: string
+  /** L'icône associée au type de l'objet (`x-sequence-icon`), au catalogue : posée quand on
+   *  lie un participant sans icône à cet objet (feature 23c300db). */
+  sequence_icon?: string | null
 }
 
 /** Une relation Flux de l'espace, que peut porter un message (`items.<id>.reference` =
@@ -8916,6 +8952,14 @@ export const api = {
     apiFetch<{ key: string; content: string; references: CartoDmnObject[]; styles?: Record<string, DmnShapeStyle> }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/contenu${view ? `?view=${view}` : ''}`,
     ),
+  /** L'écart entre participants réglé pour l'espace (feature 150a1bcb). */
+  getSequenceSettings: (spaceId: string, branchId: string) =>
+    apiFetch<SequenceSettingsAnswer>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/personnalisation/sequence`),
+  saveSequenceSettings: (spaceId: string, branchId: string, participantGap: number | null) =>
+    apiFetch<SequenceSettingsAnswer>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/personnalisation/sequence`, {
+      method: 'PUT',
+      body: JSON.stringify({ participant_gap: participantGap }),
+    }),
   getDmnSettings: (spaceId: string, branchId: string) =>
     apiFetch<DmnSettingsAnswer>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/personnalisation/dmn`),
   saveDmnSettings: (spaceId: string, branchId: string, body: DmnSettings) =>

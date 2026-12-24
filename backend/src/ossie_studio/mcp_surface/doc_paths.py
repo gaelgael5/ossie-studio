@@ -163,6 +163,8 @@ NAMESPACES = {
     "dc": "http://www.omg.org/spec/DD/20100524/DC",
     "di": "http://www.omg.org/spec/DD/20100524/DI",
     "urban": "https://github.com/gaelgael5/urban-bpmn/schema/1.0",
+    # Une icône de séquence (feature b5d89076) : un SVG écrit sans préfixe.
+    "svg": "http://www.w3.org/2000/svg",
 }
 _PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
 _ATTRIBUTE = re.compile(r"^(.*)/@([A-Za-z_][\w.-]*(?::[A-Za-z_][\w.-]*)?)$")

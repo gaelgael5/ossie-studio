@@ -52,11 +52,13 @@ from defusedxml import ElementTree as SafeET
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import (
     CARTO_DIR,
+    SEQUENCE_ICON_KEY,
     TYPE_SUFFIX,
     TYPES_DIR,
     CartoType,
     is_valid_icon_name,
     parse_type,
+    type_path,
 )
 from ossie_studio.cartographie.sequence import SEQUENCES_DIR, annex_path, parse_annex
 from ossie_studio.cartographie.space import read_cartographie, save_type
@@ -441,6 +443,41 @@ def resolve_gap(
     return Gap(DEFAULT_GAP, GAP_DEFAULT, tuple(problems))
 
 
+def gap_payload(gap: Gap, space_gap: int | None, annex: dict[str, Any]) -> dict[str, Any]:
+    """Ce que l'écran reçoit de l'écart d'une séquence (feature 150a1bcb) : l'effectif, d'où
+    il vient, la valeur propre à la séquence (None : aucune, ou invalide), celle de l'espace
+    (None : pas de réglage), la valeur par défaut et la borne haute du champ."""
+    own, _ = sequence_gap(annex)
+    return {
+        "value": gap.value,
+        "source": gap.source,
+        "own": own,
+        "space": space_gap,
+        "default": DEFAULT_GAP,
+        "max": GAP_MAX,
+    }
+
+
+# --- Rendu d'une séquence : icônes citées ------------------------------------------------
+
+ICON_KEY = "icon"
+
+
+def participant_icons(annex: dict[str, Any]) -> dict[str, str]:
+    """Alias → nom de l'icône, pour les entrées de l'annexe qui portent `icon` (clé lue par
+    le composant sous `items.<alias>`). Un nom mal formé n'est pas rendu : le composant ne le
+    trouverait pas au catalogue et dessine la boîte ordinaire."""
+    items = annex.get("items")
+    if not isinstance(items, dict):
+        return {}
+    out: dict[str, str] = {}
+    for alias, entry in items.items():
+        name = entry.get(ICON_KEY) if isinstance(entry, dict) else None
+        if is_valid_icon_name(name):
+            out[str(alias)] = str(name)
+    return out
+
+
 def effective_gap(root: Path, key: str) -> Gap:
     """L'écart effectif de la séquence `key` dans la copie de travail. Une annexe illisible
     n'a pas d'écart propre (son problème est signalé par la lecture de la séquence)."""
@@ -453,3 +490,47 @@ def effective_gap(root: Path, key: str) -> Gap:
     except (CartographieError, OSError, UnicodeDecodeError):
         annex = {}
     return resolve_gap(annex, space_gap, annex_path(key), space_problems)
+
+
+# --- Validation avant publication (feature b5d89076) -------------------------------------
+#
+# Tout est signalé sans bloquer (avertissements de la règle de la cartographie,
+# `doc_index/rules.py`) : un participant dont l'icône manque est dessiné en boîte ordinaire,
+# un écart invalide retombe sur le niveau au-dessus. Rien n'est corrigé ni supprimé d'office.
+# Les refus d'un SVG sont ceux de `check_svg`, appliqués par la lecture du catalogue.
+
+# Une icône citée qui n'est pas au catalogue : par un participant (alias en champ), par un type.
+PARTICIPANT_ICON_UNKNOWN = "sequence_participant_icon_unknown"
+TYPE_ICON_UNKNOWN = "type_sequence_icon_unknown"
+
+
+def space_drawing_problems(
+    root: Path, catalog: IconCatalog, types: dict[str, CartoType]
+) -> list[Problem]:
+    """Ce que l'espace a de cassé pour le dessin des séquences : les fichiers du dossier des
+    icônes écartés du catalogue (SVG refusé, nom ou fichier inattendu), le réglage d'écart
+    invalide ou illisible, et chaque type qui cite une icône absente du catalogue."""
+    problems = list(catalog.problems)
+    problems += read_space_gap(root)[1]
+    for slug, ctype in sorted(types.items()):
+        name = type_icon(ctype)
+        if name is not None and name not in catalog.icons:
+            problems.append(
+                Problem(type_path(slug), TYPE_ICON_UNKNOWN, name, field=SEQUENCE_ICON_KEY)
+            )
+    return problems
+
+
+def sequence_drawing_problems(
+    key: str, annex: dict[str, Any], catalog: IconCatalog
+) -> list[Problem]:
+    """Ce qu'une séquence a de cassé pour son dessin : chaque participant dont l'icône n'est
+    pas au catalogue (le nom en détail, l'alias en champ), et un écart propre invalide."""
+    where = annex_path(key)
+    problems = [
+        Problem(where, PARTICIPANT_ICON_UNKNOWN, name, field=alias)
+        for alias, name in sorted(participant_icons(annex).items())
+        if name not in catalog.icons
+    ]
+    problems += sequence_gap(annex, where)[1]
+    return problems

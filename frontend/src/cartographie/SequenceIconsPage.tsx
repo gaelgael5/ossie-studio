@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { api } from '../apiClient'
@@ -13,6 +13,7 @@ import { useSpaceCapabilities } from '../spaceCapabilities'
 import { asciiLower } from '../slug'
 import { useWorkspace } from '../workspace'
 import { SEQUENCES_TAB_PATH } from './SequencesTab'
+import { SequenceGapField } from './SequenceGap'
 import { iconNameFromFile, sequenceIconsKey, SequenceIconPreview, useSequenceIcons } from './sequenceIcons'
 
 // Écran « Icônes des séquences » (feature 2299a04a, epic 35d47731). Gael, 02/12/2026 : « il
@@ -22,6 +23,8 @@ import { iconNameFromFile, sequenceIconsKey, SequenceIconPreview, useSequenceIco
 // l'onglet Séquences, d'où on y vient, plutôt que dans un écran de réglages : c'est là qu'on
 // se sert des icônes. Lire demande « Cartographie : lire » ; sans « Cartographie : modifier »,
 // l'écran se consulte, sans aucun bouton d'écriture (critère 6).
+// L'écart entre participants de l'espace (feature 150a1bcb) se règle aussi ici, en tête :
+// l'écran devient la personnalisation des séquences, comme celle des diagrammes DMN.
 
 export function SequenceIconsPage() {
   const { t } = useTranslation()
@@ -32,7 +35,57 @@ export function SequenceIconsPage() {
   return <IconsScreen spaceId={ws.spaceId} branchId={ws.branchId} />
 }
 
+/** Ce qui se relit quand le catalogue ou l'écart de l'espace change : les vignettes (liste des
+ *  séquences), le contenu donné à l'éditeur, et le brouillon. */
+const SEQUENCE_DRAWING_INVALIDATED = ['carto-sequences', 'carto-sequence-contenu', 'draft', 'draftChanges']
+
 type Editing = { mode: 'add' } | { mode: 'replace'; icon: SequenceIcon }
+
+/** L'écart entre participants de l'espace : vide, 42 (le dessin d'avant l'epic). Une séquence
+ *  qui a sa propre valeur la garde. Écrit dans le brouillon dès la sortie du champ. */
+function SpaceGap({ spaceId, branchId, canWrite }: { spaceId: string; branchId: string; canWrite: boolean }) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const key = ['sequence-settings', spaceId, branchId]
+  const settings = useQuery({ queryKey: key, queryFn: () => api.getSequenceSettings(spaceId, branchId) })
+  const save = useMutation({
+    mutationFn: (value: number | null) => api.saveSequenceSettings(spaceId, branchId, value),
+    onSuccess: async (answer) => {
+      queryClient.setQueryData(key, answer)
+      // Les vignettes et les séquences ouvertes ensuite prennent le nouvel écart.
+      await Promise.all(
+        SEQUENCE_DRAWING_INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })),
+      )
+    },
+  })
+  const data = settings.data
+  return (
+    <section className="panel carto-section stack" aria-label={t('sequenceGapTitle')}>
+      <h2 className="carto-detail-title">{t('sequenceGapTitle')}</h2>
+      <ErrorList messages={[settings.error, save.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
+      {data ? (
+        <>
+          <SequenceGapField
+            value={data.participant_gap}
+            placeholder={data.default}
+            max={data.max}
+            readOnly={!canWrite}
+            disabled={save.isPending}
+            hint={t('sequenceGapHint', { value: data.default })}
+            onChange={(value) => save.mutate(value)}
+          />
+          {data.problems.length > 0 ? (
+            <ul className="carto-problems">
+              {data.problems.map((p) => (
+                <li key={`${p.code}-${p.detail}`}>{t(`cartoProblem_${p.code}`, { detail: p.detail, defaultValue: p.code })}</li>
+              ))}
+            </ul>
+          ) : null}
+        </>
+      ) : null}
+    </section>
+  )
+}
 
 function IconsScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
@@ -67,9 +120,11 @@ function IconsScreen({ spaceId, branchId }: { spaceId: string; branchId: string 
       </div>
       <ErrorList messages={answer.error ? errorMessages(t, answer.error) : []} />
       {answer.isLoading ? <p className="muted">{t('loading')}</p> : null}
+      <SpaceGap spaceId={spaceId} branchId={branchId} canWrite={canWrite} />
       {answer.data && answer.data.problems.length > 0 ? <IconProblems problems={answer.data.problems} /> : null}
       {answer.data ? (
-        <section className="panel carto-section" aria-label={t('sequenceIconsTitle')}>
+        <section className="panel carto-section stack" aria-label={t('sequenceIconsCatalog')}>
+          <h2 className="carto-detail-title">{t('sequenceIconsCatalog')}</h2>
           <div className="carto-filter-row">
             <input
               type="search"
@@ -163,8 +218,9 @@ function useApplyIcons(spaceId: string, branchId: string) {
   const queryClient = useQueryClient()
   return async (saved: SequenceIconsAnswer) => {
     queryClient.setQueryData(sequenceIconsKey(spaceId, branchId), saved)
-    // Le fichier part au brouillon : la liste des changements et la publication le montrent.
-    await Promise.all(['draft', 'draftChanges'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
+    // Le fichier part au brouillon : la liste des changements et la publication le montrent ;
+    // les vignettes et les séquences ouvertes ensuite dessinent le nouveau catalogue.
+    await Promise.all(SEQUENCE_DRAWING_INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
   }
 }
 

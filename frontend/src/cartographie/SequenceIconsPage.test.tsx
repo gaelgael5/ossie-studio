@@ -7,9 +7,11 @@ import { SequenceIconsPage } from './SequenceIconsPage'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 
-// Écran « Icônes des séquences » (feature 2299a04a), contre une API simulée qui tient le
-// catalogue en mémoire. Exemples inventés (librairie, Acme).
+// Écran « Personnalisation des séquences » : le catalogue d'icônes (feature 2299a04a) et
+// l'écart entre participants de l'espace (feature 150a1bcb), contre une API simulée qui tient
+// le catalogue et le réglage en mémoire. Exemples inventés (librairie, Acme).
 const URL = '/api/spaces/s1/branches/b1/cartographie/icones-sequences'
+const SETTINGS_URL = '/api/spaces/s1/branches/b1/cartographie/personnalisation/sequence'
 const DRAWN = (shape: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${shape}</svg>`
 const BASE_SET: Record<string, string> = {
   personne: DRAWN('<circle cx="12" cy="8" r="4" fill="currentColor"/>'),
@@ -19,6 +21,7 @@ type Icon = { name: string; origin: 'ossie' | 'espace'; overrides: boolean; path
 let space: Record<string, string>
 let types: Record<string, string>
 let spaceCaps: string[]
+let gapSetting: number | null
 const writes: { method: string; url: string; body?: unknown }[] = []
 
 function catalog(extra: Record<string, unknown> = {}) {
@@ -39,6 +42,7 @@ beforeEach(() => {
   space = {}
   types = {}
   writes.length = 0
+  gapSetting = null
   spaceCaps = ['cartographie:read', 'cartographie:write']
   vi.stubGlobal(
     'fetch',
@@ -47,6 +51,16 @@ beforeEach(() => {
       const method = init?.method ?? 'GET'
       if (url === '/api/session') return json({ authenticated: true, capabilities: spaceCaps })
       if (url === '/api/spaces/s1/me') return json({ capabilities: spaceCaps })
+      if (url === SETTINGS_URL) {
+        const settings = () => ({ path: 'cartographie/personnalisation/sequence.yaml', participant_gap: gapSetting, default: 42, max: 400, problems: [] })
+        if (method === 'PUT') {
+          const sent = JSON.parse(String(init!.body)) as { participant_gap: number | null }
+          writes.push({ method, url, body: sent })
+          gapSetting = sent.participant_gap
+          return json({ ...settings(), revision: 'r2' })
+        }
+        return json(settings())
+      }
       if (!url.startsWith(URL)) return json({})
       const body = init?.body ? (JSON.parse(String(init.body)) as { name?: string; svg: string }) : undefined
       if (method !== 'GET') writes.push({ method, url, body })
@@ -92,8 +106,9 @@ async function addIcon(user: ReturnType<typeof userEvent.setup>, fileName: strin
 describe('Icônes des séquences (feature 2299a04a)', () => {
   it('espace neuf : le jeu de base, d’origine Ossie, avec ses aperçus (critère 1)', async () => {
     setup()
-    await screen.findByRole('heading', { name: 'Icônes des séquences' })
+    await screen.findByRole('heading', { name: 'Personnalisation des séquences', level: 1 })
     await screen.findByRole('cell', { name: 'personne' })
+    expect(screen.getByRole('heading', { name: 'Icônes' })).toBeInTheDocument()
     expect(within(row('personne')).getByText('Ossie')).toBeInTheDocument()
     expect(within(row('serveur')).getByText('Ossie')).toBeInTheDocument()
     // Une icône d'Ossie ne se remplace ni ne se retire.
@@ -198,5 +213,66 @@ describe('Icônes des séquences (feature 2299a04a)', () => {
     expect(screen.queryByRole('button', { name: '+ Nouvelle icône' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Remplacer' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retirer' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Écart entre participants de l’espace (feature 150a1bcb)', () => {
+  const gapField = () => screen.findByRole('textbox', { name: 'Écart entre participants (px)' })
+
+  it('sans réglage : le champ est vide et montre 42 en indication', async () => {
+    setup()
+    const field = await gapField()
+    expect(field).toHaveValue('')
+    expect(field).toHaveAttribute('placeholder', '42')
+    expect(screen.getByText('Vide : 42 px. Une séquence qui a son propre écart le garde.')).toBeInTheDocument()
+  })
+
+  it('régler 60 : écrit dans le brouillon à la sortie du champ (critère 1)', async () => {
+    setup()
+    const user = userEvent.setup()
+    const field = await gapField()
+    await user.type(field, '60')
+    expect(writes).toEqual([])
+    await user.tab()
+    await waitFor(() => expect(writes).toEqual([{ method: 'PUT', url: SETTINGS_URL, body: { participant_gap: 60 } }]))
+    await waitFor(() => expect(field).toHaveValue('60'))
+  })
+
+  it('vider le champ retire le réglage : null est envoyé', async () => {
+    gapSetting = 80
+    setup()
+    const user = userEvent.setup()
+    const field = await gapField()
+    await waitFor(() => expect(field).toHaveValue('80'))
+    await user.clear(field)
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(writes).toEqual([{ method: 'PUT', url: SETTINGS_URL, body: { participant_gap: null } }]))
+  })
+
+  it.each(['-5', '12px', '401', '3.5'])('« %s » est refusé avec un message, rien n’est écrit (critère 5)', async (typed) => {
+    setup()
+    const user = userEvent.setup()
+    const field = await gapField()
+    await user.type(field, typed)
+    await user.tab()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Un nombre entier de 0 à 400 est attendu.')
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(writes).toEqual([])
+  })
+
+  it('0 est accepté : les boîtes se touchent', async () => {
+    setup()
+    const user = userEvent.setup()
+    await user.type(await gapField(), '0{Enter}')
+    await waitFor(() => expect(writes).toEqual([{ method: 'PUT', url: SETTINGS_URL, body: { participant_gap: 0 } }]))
+  })
+
+  it('sans « Cartographie : modifier » : le réglage se lit, le champ est désactivé', async () => {
+    spaceCaps = ['cartographie:read']
+    gapSetting = 70
+    setup()
+    const field = await gapField()
+    await waitFor(() => expect(field).toHaveValue('70'))
+    expect(field).toBeDisabled()
   })
 })

@@ -42,7 +42,13 @@ from ossie_studio.cartographie.indexed import (
     partial,
 )
 from ossie_studio.cartographie.indexed import TEXT_FACT as CARTO_TEXT_FACT
-from ossie_studio.cartographie.model import object_path, object_ref, split_ref, type_path
+from ossie_studio.cartographie.model import (
+    is_valid_icon_name,
+    object_path,
+    object_ref,
+    split_ref,
+    type_path,
+)
 from ossie_studio.cartographie.object_links import (
     KINDS,
     SECTIONS,
@@ -57,6 +63,18 @@ from ossie_studio.cartographie.sequence import (
     sequence_keys,
     sequence_path,
     sequence_summary,
+)
+from ossie_studio.cartographie.sequence_icons import (
+    DEFAULT_GAP,
+    ICON_SUFFIX,
+    ICONS_DIR,
+    ORIGIN_OSSIE,
+    ORIGIN_SPACE,
+    SETTINGS_PATH,
+    icon_path,
+    read_icon_catalog,
+    read_space_gap,
+    read_type_icons,
 )
 from ossie_studio.cartographie.space import Cartographie, read_cartographie, read_links_index
 from ossie_studio.cartographie.walk import Link, around
@@ -1070,6 +1088,54 @@ def _sequences(provider: _Carto, query: ListQuery) -> list[Item]:
 
 sequences = _carto_on_files(_sequences)
 sequences_indexed = _carto_on_index(_sequences)
+
+
+def sequence_icons(root: Path, query: ListQuery) -> list[Item]:
+    """Le catalogue d'icônes des séquences (feature b5d89076), comme l'écran le liste : le jeu
+    de base d'Ossie et les icônes de l'espace, qui s'y ajoutent ou remplacent celle de même
+    nom, avec les types qui les proposent. Un SVG de l'espace refusé par les règles de l'enabler
+    est listé aussi, avec le code de son refus : l'agent peut le lire et le corriger. Une icône
+    d'Ossie n'a pas de fichier dans l'espace : sa version est celle de son contenu."""
+    catalog = read_icon_catalog(root)
+    # Seuls les fichiers dont le nom est une identité possible : un autre fichier du dossier
+    # (nom inattendu) est signalé par la validation, il ne se lit pas comme une icône.
+    refused = {
+        stem: p.code
+        for p in catalog.problems
+        if is_valid_icon_name(
+            stem := p.path.removeprefix(f"{ICONS_DIR}/").removesuffix(ICON_SUFFIX)
+        )
+        and p.path == icon_path(stem)
+    }
+    proposed: dict[str, list[str]] = {}
+    for slug, name in read_type_icons(root).items():
+        proposed.setdefault(name, []).append(slug)
+    out = []
+    for name in sorted(set(catalog.icons) | set(refused)):
+        own = (root / icon_path(name)).is_file()
+        icon = catalog.icons.get(name)
+        summary: dict[str, Any] = {
+            "origin": ORIGIN_SPACE if own else ORIGIN_OSSIE,
+            "overrides": own and icon is not None and icon.overrides,
+            "types": proposed.get(name, []),
+        }
+        if name in refused:
+            summary |= {"origin": ORIGIN_SPACE, "overrides": False, "problem": refused[name]}
+        version = None if own or icon is None else value_version(icon.svg)
+        out.append(Item({"name": name}, name, icon_path(name), summary, version=version))
+    return out
+
+
+def sequence_settings(root: Path, query: ListQuery) -> list[Item]:
+    """Le réglage des séquences de l'espace (feature b5d89076), s'il est écrit : l'écart entre
+    participants, et le problème d'une valeur invalide (l'écart retombe alors sur 42)."""
+    if not (root / SETTINGS_PATH).is_file():
+        return []
+    gap, problems = read_space_gap(root)
+    summary: dict[str, Any] = {"participant_gap": gap, "default": DEFAULT_GAP}
+    if problems:
+        summary["problems"] = [p.code for p in problems]
+    return [Item({}, "Réglage des séquences", SETTINGS_PATH, summary)]
 
 
 # --- Référentiels -------------------------------------------------------------------------

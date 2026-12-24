@@ -81,6 +81,9 @@ from ossie_studio.api.cartographie_sequence_export import (
 from ossie_studio.api.cartographie_sequence_icons import (
     router as api_cartographie_sequence_icons_router,
 )
+from ossie_studio.api.cartographie_sequence_settings import (
+    router as api_cartographie_sequence_settings_router,
+)
 from ossie_studio.api.cartographie_sequences import router as api_cartographie_sequences_router
 from ossie_studio.api.classification_rules import (
     removals_router as api_classification_removals_router,
@@ -608,6 +611,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_dmn_settings_router)
     app.include_router(api_cartographie_sequences_router)
     app.include_router(api_cartographie_sequence_icons_router)
+    app.include_router(api_cartographie_sequence_settings_router)
     app.include_router(api_cartographie_liaisons_router)
     app.include_router(api_cartographie_gabarits_router)
     app.include_router(api_cartographie_fiches_router)
