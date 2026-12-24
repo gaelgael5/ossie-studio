@@ -84,10 +84,18 @@ def _within[T](seconds: float, compute: Callable[[], T]) -> T:
     return value  # type: ignore[no-any-return]
 
 
-def _refusal(text: str, *operations: Operation) -> PathError:
-    """Le refus de ces opérations, rendu en moins d'une seconde."""
+# Deux limites de temps. Un refus rendu sans rien évaluer (les entrées du ticket) tient en
+# quelques millièmes de seconde : une seconde. Un appel dont une partie est évaluée est borné
+# par le budget, de l'ordre d'une seconde de calcul sur une machine au repos, donc davantage
+# quand la suite de tests occupe tous les cœurs : cinq secondes.
+IMMEDIATE = 1.0
+BOUNDED = 5.0
+
+
+def _refusal(text: str, *operations: Operation, within: float = IMMEDIATE) -> PathError:
+    """Le refus de ces opérations, rendu en moins de `within` secondes."""
     with pytest.raises(PathError) as refused:
-        _within(1.0, lambda: apply_xml(text, list(operations)))
+        _within(within, lambda: apply_xml(text, list(operations)))
     return refused.value
 
 
@@ -209,7 +217,8 @@ def _deep(count: int, depth: int = 200) -> str:
 def test_formes_couteuses_sans_imbrication_refusees(document: str, path: str) -> None:
     """Formes mesurées à plusieurs secondes sur un document de quelques milliers d'éléments :
     un axe large suivi depuis beaucoup de nœuds, une jointure, une comparaison d'ensembles."""
-    assert _refusal(document, Operation("remove", path)).code == "write_xpath_too_costly"
+    refused = _refusal(document, Operation("remove", path), within=BOUNDED)
+    assert refused.code == "write_xpath_too_costly"
 
 
 # --- Critère 4 : la borne vaut pour l'appel entier ----------------------------------------
@@ -220,7 +229,8 @@ def test_la_borne_de_cout_vaut_pour_tout_l_appel() -> None:
     se cumule d'une opération à l'autre, et le refus nomme l'opération qui dépasse."""
     path = _nested(3, "//bpmn:process") + "/@name"
     assert 'name="x"' in _within(1.0, lambda: apply_xml(RETURNS, [Operation("set", path, "x")]))
-    refused = _refusal(RETURNS, *[Operation("set", path, f"x{i}") for i in range(200)])
+    operations = [Operation("set", path, f"x{i}") for i in range(200)]
+    refused = _refusal(RETURNS, *operations, within=BOUNDED)
     assert refused.code == "write_xpath_too_costly"
     assert 0 < refused.index < 199 and "appel" in refused.message
 
@@ -353,7 +363,8 @@ def test_deux_cents_operations_sur_un_grand_diagramme() -> None:
 def test_plusieurs_noeuds_designes_refus_inchange() -> None:
     """Un chemin ordinaire qui désigne plusieurs nœuds garde son refus."""
     for path in ("//bpmn:task/@name", "//bpmn:task[@name]/@id", "//bpmn:nothing"):
-        assert _refusal(LARGE, Operation("set", path, "v")).code == "write_path_not_single"
+        refused = _refusal(LARGE, Operation("set", path, "v"), within=BOUNDED)
+        assert refused.code == "write_path_not_single"
 
 
 # --- La lecture du chemin -----------------------------------------------------------------
@@ -452,7 +463,8 @@ def test_estimation_sans_borne_refusee() -> None:
     _root, stats = _measured(_wide(4000))
     path = "//a" + "[//a" * 12 + "]" * 12
     assert xpath_cost.estimate(path, stats, {}) == math.inf
-    assert _refusal(_wide(4000), Operation("remove", path)).code == "write_xpath_too_costly"
+    refused = _refusal(_wide(4000), Operation("remove", path), within=BOUNDED)
+    assert refused.code == "write_xpath_too_costly"
 
 
 def test_un_grand_ensemble_a_trier_est_refuse() -> None:
@@ -472,7 +484,8 @@ def test_un_grand_ensemble_a_trier_est_refuse() -> None:
         (_wide(10000), "/r/a[position() > 5] | /r/a[position() < 5]"),
         (_wide(10000), "//a[string(/r/a[last()]/preceding-sibling::a)]"),
     ):
-        assert _refusal(document, Operation("remove", path)).code == "write_xpath_too_costly"
+        refused = _refusal(document, Operation("remove", path), within=BOUNDED)
+        assert refused.code == "write_xpath_too_costly"
     # Le même chemin, quand il désigne un nœud : rien à trier.
     assert 'id="y7"' not in apply_xml(loaded, [Operation("remove", "//a[@id='y7']")])
 
@@ -495,7 +508,7 @@ def test_un_chemin_admis_au_ras_du_budget_se_calcule_vite() -> None:
     path = "*[//c]"
     document = _at_budget(path)
     with pytest.raises(PathError) as refused:
-        _within(5.0, lambda: apply_xml(document, [Operation("remove", path)]))
+        _within(BOUNDED, lambda: apply_xml(document, [Operation("remove", path)]))
     assert refused.value.code == "write_path_not_single"  # évalué : aucun nœud désigné
 
 
@@ -507,7 +520,7 @@ async def test_le_calcul_d_un_chemin_admis_laisse_la_boucle_libre() -> None:
     document = _at_budget(path)
     start = time.perf_counter()
     refused, pause = await _longest_pause(
-        asyncio.to_thread(_refusal, document, Operation("remove", path))
+        asyncio.to_thread(_refusal, document, Operation("remove", path), within=BOUNDED)
     )
     took = time.perf_counter() - start
     assert refused.code == "write_path_not_single"  # évalué : aucun nœud désigné
@@ -520,7 +533,8 @@ def test_ce_qu_une_operation_ajoute_compte_pour_les_suivantes() -> None:
     grown = "<a>" + "<a/>" * 8000 + "</a>"
     path = "//a[count(../*) > 0]/@id"
     assert _refusal(_wide(5), Operation("set", path, "x")).code == "write_path_not_single"
-    refused = _refusal(_wide(5), Operation("add", "/r", grown), Operation("set", path, "x"))
+    added = Operation("add", "/r", grown)
+    refused = _refusal(_wide(5), added, Operation("set", path, "x"), within=BOUNDED)
     assert (refused.code, refused.index) == ("write_xpath_too_costly", 1)
 
 
@@ -536,7 +550,7 @@ def test_document_qui_declare_des_entites() -> None:
     assert 'id="trois"' in apply_xml(text, [Operation("set", "//a[. = 'texte']/@id", "trois")])
     path = "//a[contains(., 'j')][string-length(.) > 0][normalize-space(.)]/@id"
     operations = [Operation("set", path, "x")] * 60
-    assert _refusal(text, *operations).code == "write_xpath_too_costly"
+    assert _refusal(text, *operations, within=BOUNDED).code == "write_xpath_too_costly"
 
 
 def test_le_standard_et_le_schema_annoncent_les_bornes() -> None:
