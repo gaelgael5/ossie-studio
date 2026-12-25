@@ -1026,6 +1026,79 @@ def _clause_bases(src: bytes, clause: Node) -> list[str]:
     return bases
 
 
+# --- Taille de ce que les alias ajoutent -------------------------------------
+
+# Un alias non objet n'a pas de schéma à lui : son corps est recopié à chaque emploi. Des
+# alias qui s'emploient les uns les autres multiplient donc le résultat à chaque niveau, et
+# un petit fichier peut épuiser la mémoire (ticket 953e418e). Deux bornes, en types écrits
+# dans le schéma :
+# - par emploi : au-delà, l'emploi est rendu tel qu'écrit, non résolu. Un type récursif
+#   courant (une valeur JSON) en développe une centaine ;
+# - pour tous les emplois d'une lecture : un socle, plus un type pour deux octets lus. C'est
+#   ce que le fichier pourrait écrire de plus dense sans alias (`[a,b,c]`), donc le résultat
+#   reste proportionnel au fichier. Au-delà, la lecture reprend avec une borne par emploi
+#   plus basse : les plus grands alias cèdent d'abord, partout de la même façon, quel que
+#   soit l'ordre des déclarations.
+_ALIAS_LIMITS = (10_000, 1_000, 100, 10, 0)
+_ALIAS_TOTAL = 50_000
+_BYTES_PER_TYPE = 2
+# Un texte recopié (expression non résolue, valeur, nom de champ) compte aussi.
+_CHARS_PER_TYPE = 32
+
+
+class _AliasTooLarge(Exception):
+    """L'emploi d'alias en cours dépasse la borne par emploi."""
+
+
+class _AliasesTooLarge(Exception):
+    """Les emplois d'alias dépassent ensemble la borne de la lecture."""
+
+
+@dataclass
+class _Growth:
+    """Le compte de ce que les alias ajoutent, pendant une lecture."""
+
+    per_use: int = _ALIAS_LIMITS[0]
+    total: int | None = None  # None : pas de borne d'ensemble
+    spent: int = 0
+    current: int | None = None  # l'emploi en cours ; None hors d'un alias
+    # Emplois déjà refusés (texte de l'emploi, paramètres en portée, profondeur) : le même
+    # emploi donne le même développement, inutile de le recommencer pour le refuser.
+    refused: set[tuple[str, frozenset[str], int]] = field(default_factory=set)
+    # Par alias générique : nombre de types de son corps, et s'il nomme un paramètre dans
+    # une partie gardée en texte.
+    bodies: dict[str, tuple[int, bool]] = field(default_factory=dict)
+
+    def add(self, types: int) -> None:
+        """Compte `types` types de plus, avant de les écrire ; sans effet hors d'un alias :
+        ce que le fichier écrit lui-même n'est pas borné ici. Un ajout refusé n'est pas
+        compté ; ce que l'emploi avait déjà écrit le reste, parce que ce travail est fait."""
+        if self.current is None:
+            return
+        if self.current + types > self.per_use:
+            raise _AliasTooLarge
+        self.current += types
+        self.spent += types
+        if self.total is not None and self.spent > self.total:
+            raise _AliasesTooLarge
+
+
+def _own_size(ref: _TypeRef) -> int:
+    """Ce que `ref` écrit sans les types qu'il contient, en nombre de types."""
+    chars = len(ref.expr) + sum(len(str(value)) for value in ref.literals)
+    chars += sum(len(p.name) + len(p.doc) for p in ref.props)
+    return 1 + len(ref.literals) + chars // _CHARS_PER_TYPE
+
+
+def _parts(ref: _TypeRef) -> list[_TypeRef]:
+    parts = [*ref.options, *ref.args, *(p.type_ref for p in ref.props)]
+    return parts + [r for r in (ref.inner, ref.value) if r is not None]
+
+
+def _count_types(ref: _TypeRef) -> int:
+    return 1 + sum(_count_types(part) for part in _parts(ref))
+
+
 # --- Construction du schéma --------------------------------------------------
 
 
@@ -1037,6 +1110,7 @@ class _Resolver:
     alias_params: dict[str, list[str]] = field(default_factory=dict)
     # Paramètres de type de la déclaration en cours (`T` de `interface Box<T>`).
     generics: frozenset[str] = frozenset()
+    growth: _Growth = field(default_factory=_Growth)
 
 
 def _uses_param_as_text(ref: _TypeRef, params: set[str]) -> bool:
@@ -1044,9 +1118,7 @@ def _uses_param_as_text(ref: _TypeRef, params: set[str]) -> bool:
     `Partial<T>`…) nomme un des paramètres : rien n'y est substituable."""
     if ref.kind == "unresolved":
         return any(re.search(rf"\b{re.escape(p)}\b", ref.expr) for p in params)
-    parts = [*ref.options, *ref.args, *(p.type_ref for p in ref.props)]
-    parts += [r for r in (ref.inner, ref.value) if r is not None]
-    return any(_uses_param_as_text(part, params) for part in parts)
+    return any(_uses_param_as_text(part, params) for part in _parts(ref))
 
 
 def _substitute(ref: _TypeRef, bound: dict[str, _TypeRef]) -> _TypeRef:
@@ -1078,8 +1150,15 @@ def _generic_alias(ref: _TypeRef, res: _Resolver) -> _TypeRef | None:
     résolu, plutôt qu'un `T` qui ne désigne rien hors de l'alias."""
     params = res.alias_params[ref.name]
     body = res.aliases[ref.name]
-    if len(ref.args) != len(params) or _uses_param_as_text(body, set(params)):
+    if ref.name not in res.growth.bodies:
+        res.growth.bodies[ref.name] = (
+            _count_types(body),
+            _uses_param_as_text(body, set(params)),
+        )
+    types, param_as_text = res.growth.bodies[ref.name]
+    if len(ref.args) != len(params) or param_as_text:
         return None
+    res.growth.add(types)  # la copie du corps, faite même si la profondeur la coupe ensuite
     return _substitute(body, dict(zip(params, ref.args, strict=True)))
 
 
@@ -1092,7 +1171,36 @@ def _ref_schema(
     return schema, nullable or ref.nullable, optional or ref.optional
 
 
+def _alias_schema(
+    ref: _TypeRef, res: _Resolver, *, depth: int
+) -> tuple[dict[str, Any], bool, bool]:
+    """Le corps de l'alias employé par `ref`, ou l'emploi tel qu'écrit, non résolu, quand il
+    ne peut pas être développé ou que son développement complet est trop grand. La borne
+    vaut pour l'emploi écrit dans la déclaration, alias employés par l'alias compris."""
+    as_written = {"x-unresolved-type": ref.expr or ref.name}, False, False
+    generic = bool(res.alias_params.get(ref.name))
+    growth = res.growth
+    outermost = growth.current is None
+    use = (ref.expr or ref.name, res.generics, depth)
+    if outermost:
+        if use in growth.refused:
+            return as_written
+        growth.current = 0
+    try:
+        target = _generic_alias(ref, res) if generic else res.aliases[ref.name]
+        return as_written if target is None else _ref_schema(target, res, depth=depth + 1)
+    except _AliasTooLarge:
+        if not outermost:
+            raise
+        growth.refused.add(use)
+        return as_written
+    finally:
+        if outermost:
+            growth.current = None
+
+
 def _core_schema(ref: _TypeRef, res: _Resolver, *, depth: int) -> tuple[dict[str, Any], bool, bool]:
+    res.growth.add(_own_size(ref))
     if depth > 12:
         return {}, False, False
     if ref.kind in ("empty", "null", "undefined"):
@@ -1132,12 +1240,7 @@ def _core_schema(ref: _TypeRef, res: _Resolver, *, depth: int) -> tuple[dict[str
     if name in _NAMED_PRIMITIVES:
         return dict(_NAMED_PRIMITIVES[name]), False, False
     if name in res.aliases:
-        if res.alias_params.get(name):
-            target = _generic_alias(ref, res)
-            if target is None:
-                return {"x-unresolved-type": ref.expr or name}, False, False
-            return _ref_schema(target, res, depth=depth + 1)
-        return _ref_schema(res.aliases[name], res, depth=depth + 1)
+        return _alias_schema(ref, res, depth=depth)
     if name in res.known:
         return {"$ref": schema_file(_slug(res.known[name]))}, False, False
     return {"x-unresolved-type": name}, False, False
@@ -1246,6 +1349,28 @@ def _build_schema(decl: _Decl, res: _Resolver) -> dict[str, Any]:
     return schema
 
 
+_Built = tuple[_Decl, dict[str, Any], list[dict[str, Any]]]
+
+
+def _build_all(decls: list[_Decl], res: _Resolver, total: int) -> list[_Built]:
+    """Le schéma et les méthodes de chaque déclaration. Quand les emplois d'alias dépassent
+    `total` types ensemble, tout est refait avec une borne par emploi plus basse ; la
+    dernière, zéro, ne développe aucun alias et ne peut donc pas dépasser."""
+    for per_use in _ALIAS_LIMITS:
+        growth = _Growth(per_use=per_use, total=total if per_use else None)
+        built: list[_Built] = []
+        try:
+            for decl in decls:
+                # Les paramètres de type ne valent que dans leur déclaration.
+                scoped = replace(res, generics=frozenset(decl.generics), growth=growth)
+                methods = [_function_entry(m, scoped) for m in decl.methods]
+                built.append((decl, _build_schema(decl, scoped), methods))
+            return built
+        except _AliasesTooLarge:
+            log.info("typescript_aliases_too_large", per_use=per_use, total=total)
+    raise AssertionError("la dernière borne n'a pas de total")  # pragma: no cover
+
+
 def _merge_interface(kept: _Decl, other: _Decl) -> None:
     """Ajoute à `kept` ce qu'une autre déclaration de la même interface apporte.
     Une propriété déclarée des deux côtés (TypeScript l'exige alors identique)
@@ -1349,19 +1474,17 @@ class TypeScriptParser:
                 alias_params[decl.name] = decl.alias_params
                 alias_params[decl.qualified] = decl.alias_params
         res = _Resolver(known=known, aliases=aliases, alias_params=alias_params)
+        # Alias non objet : pas de schéma propre.
+        kept_decls = [d for d in sorted(decls, key=lambda d: d.qualified) if d.alias_ref is None]
+        total = _ALIAS_TOTAL + sum(len(raw) for raw in files.values()) // _BYTES_PER_TYPE
         objects: list[ParsedObject] = []
-        for decl in sorted(decls, key=lambda d: d.qualified):
-            if decl.alias_ref is not None:
-                continue  # alias non objet : pas de schéma propre
-            # Les paramètres de type ne valent que dans leur déclaration.
-            scoped = replace(res, generics=frozenset(decl.generics))
-            methods = {"methods": [_function_entry(m, scoped) for m in decl.methods]}
+        for decl, schema, methods in _build_all(kept_decls, res, total):
             objects.append(
                 ParsedObject(
                     key=_slug(decl.qualified),
                     sources=sorted(sources[decl.qualified]),
-                    schema=dump_schema(_build_schema(decl, scoped)),
-                    extend=dump_functions(methods) if decl.methods else None,
+                    schema=dump_schema(schema),
+                    extend=dump_functions({"methods": methods}) if decl.methods else None,
                 )
             )
         return objects
