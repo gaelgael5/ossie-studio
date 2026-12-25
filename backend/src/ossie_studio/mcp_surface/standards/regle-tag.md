@@ -14,7 +14,7 @@ Content — the rule file:
 - `id` (optional, must match the identity), `name`, `description`;
 - `enabled` (default true);
 - `files`: glob patterns of the source files aimed at (`"*.cs"`), and/or `sources`: source types
-  (`git`, `postgres`, `sqlserver`, `snowflake`, `salesforce`); at least one of the two. A
+  (`git`, `postgres`, `sqlserver`, `snowflake`, `salesforce`, `dbt-cloud`); at least one of the two. A
   Salesforce DX repository is a `git` source: to aim at every Salesforce object, combine
   `sources: [git, salesforce]` with `when: {kind: [sobject]}`;
 - `match`: `any` (default: one condition type is enough) or `all`;

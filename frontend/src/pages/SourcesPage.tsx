@@ -58,17 +58,26 @@ function whatIsReadBase(source: SourceItem, t: (k: string) => string): string {
     // Une org est collectée en entier : le tri se fait en curation.
     return t('salesforceAllObjects')
   }
+  if (source.type === DBT_CLOUD) {
+    // Un environnement dbt est collecté en entier (ticket 8871061f).
+    return `${t('dbtEnvironmentShort')} ${String(p.environment_id ?? '')} · ${t('dbtAllNodes')}`
+  }
   const schemas = asList(p.schemas)
   return schemas.length > 0 ? `${String(p.database ?? '')} · ${schemas.join(', ')}` : String(p.database ?? '')
 }
 
-type SourceKind = 'git' | 'sql' | 'salesforce'
+type SourceKind = 'git' | 'sql' | 'salesforce' | 'dbt'
 type Editing = { kind: SourceKind; source?: SourceItem } | null
 
 function kindOf(source: SourceItem): SourceKind {
   if (source.type === 'git') return 'git'
+  if (source.type === DBT_CLOUD) return 'dbt'
   return source.type === 'salesforce' ? 'salesforce' : 'sql'
 }
+
+const DBT_CLOUD = 'dbt-cloud'
+// Les moteurs qui ne sont pas des bases SQL : leurs connexions ne servent pas à une source SQL.
+const NOT_SQL = new Set(['salesforce', DBT_CLOUD])
 
 // Réserve de quota par défaut d'une source Salesforce (sources/salesforce_org.py).
 const DEFAULT_QUOTA_RESERVE = 10
@@ -212,6 +221,17 @@ export function SourcesPage() {
                     }}
                   >
                     {t('sourceTypeSalesforce')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ margin: 4, textAlign: 'left' }}
+                    onClick={() => {
+                      setMenuOpen(false)
+                      setEditing({ kind: 'dbt' })
+                    }}
+                  >
+                    {t('sourceTypeDbtCloud')}
                   </button>
                 </div>
               ) : null}
@@ -404,6 +424,19 @@ export function SourcesPage() {
       ) : null}
       {editing?.kind === 'sql' ? (
         <SqlSourceModal
+          spaceId={ws.spaceId as string}
+          branchId={ws.branchId as string}
+          source={editing.source}
+          onClose={() => setEditing(null)}
+          onSaved={async () => {
+            setEditing(null)
+            await invalidate()
+          }}
+          onDeclaredCollect={declaredCollect}
+        />
+      ) : null}
+      {editing?.kind === 'dbt' ? (
+        <DbtSourceModal
           spaceId={ws.spaceId as string}
           branchId={ws.branchId as string}
           source={editing.source}
@@ -1148,7 +1181,7 @@ function SqlSourceModal({
   const dbs = useMemo(
     () =>
       (connections.data?.databases ?? []).filter((c) =>
-        source?.type ? c.engine === source.type : c.engine !== 'salesforce',
+        source?.type ? c.engine === source.type : !NOT_SQL.has(c.engine),
       ),
     [connections.data, source?.type],
   )
@@ -1495,6 +1528,177 @@ function SalesforceSourceModal({
             </label>
             <span className="field-hint">{t('fieldRecordTypeValuesHint')}</span>
           </div>
+          {editMode && canRules ? <TriRulesEditor state={tri} /> : null}
+        </div>
+        <div className="stack">
+          <ManifestPreview manifest={preview} />
+          <div className="info-note">{t('sourceSecretNote')}</div>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+/** Une source dbt Cloud (ticket 8871061f) : un environnement de déploiement d'un compte dbt
+ *  de l'espace, choisi dans la liste que rend la connexion ; tous ses nœuds sont collectés. */
+function DbtSourceModal({
+  spaceId,
+  branchId,
+  source,
+  onClose,
+  onSaved,
+  onDeclaredCollect,
+}: {
+  spaceId: string
+  branchId: string
+  source?: SourceItem
+  onClose: () => void
+  onSaved: () => void
+  onDeclaredCollect: (slug: string) => void
+}) {
+  const { t } = useTranslation()
+  const editMode = source !== undefined
+  const pair = useLabelSlug({ label: source?.label, slug: source?.slug })
+  const { label } = pair
+  const slug = pair.finalSlug
+  const [connectionId, setConnectionId] = useState('')
+  const [environmentId, setEnvironmentId] = useState(String(source?.parameters?.environment_id ?? ''))
+  const [messages, setMessages] = useState<string[]>([])
+  const tri = useTriRules(spaceId, branchId, source?.slug)
+  const canRules = useKindRights(spaceId)(ASSET, RULES)
+
+  const connections = useQuery({
+    queryKey: ['space-connections', spaceId],
+    queryFn: () => api.listSpaceConnections(spaceId),
+  })
+  const accounts = useMemo(
+    () => (connections.data?.databases ?? []).filter((c) => c.engine === DBT_CLOUD),
+    [connections.data],
+  )
+  useEffect(() => {
+    if (editMode && !connectionId && source?.connection?.slug) {
+      const match = accounts.find((c) => c.slug === source.connection?.slug)
+      if (match) setConnectionId(match.id)
+    }
+  }, [editMode, connectionId, accounts, source])
+  const environments = useQuery({
+    queryKey: ['dbt-environments', spaceId, connectionId],
+    queryFn: () => api.listSpaceDbtEnvironments(spaceId, connectionId),
+    enabled: connectionId !== '',
+    retry: false,
+  })
+
+  const outside = connectionOutsideSpace(source, connections.data ? accounts : undefined)
+  const connSlug = accounts.find((c) => c.id === connectionId)?.slug ?? ''
+  const parameters: Record<string, unknown> = environmentId ? { environment_id: environmentId } : {}
+  const preview = { slug, label, type: DBT_CLOUD, connection: connSlug, parameters }
+  const listed = environments.data?.environments ?? []
+
+  const collectAfter = useRef(false)
+  const save = useMutation({
+    mutationFn: () => {
+      const body: SourceInput = { slug, label, type: DBT_CLOUD, connection: connSlug, parameters }
+      return editMode
+        ? api
+            .updateSource(spaceId, branchId, source!.slug, { label, connection: connSlug, parameters })
+            .then(async (saved) => {
+              await tri.persist()
+              return saved
+            })
+        : api.declareSource(spaceId, branchId, body)
+    },
+    onSuccess: (saved) => (collectAfter.current ? onDeclaredCollect(source?.slug ?? saved.slug) : onSaved()),
+    onError: (err) => setMessages(errorMessages(t, err)),
+  })
+
+  const disabled = save.isPending || !label || !slug || !connSlug || !environmentId
+  const submit = (thenCollect: boolean) => {
+    setMessages([])
+    collectAfter.current = thenCollect
+    save.mutate()
+  }
+  return (
+    <Modal
+      title={editMode ? t('editDbtSource') : t('newDbtSource')}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancelEdit')}
+          </button>
+          <button type="button" className="btn" disabled={disabled} onClick={() => submit(true)}>
+            {editMode ? t('saveAndCollect') : t('declareAndCollect')}
+          </button>
+          <button type="button" className="btn btn-primary" disabled={disabled} onClick={() => submit(false)}>
+            {editMode ? t('save') : t('declare')}
+          </button>
+        </>
+      }
+    >
+      <ErrorList messages={messages} />
+      <div className="master-detail">
+        <div className="stack">
+          <div className="form-grid">
+            <LabelSlugFields
+              idPrefix="dbt"
+              state={pair}
+              labelText={t('fieldLabel')}
+              slugText={t('fieldSlug')}
+              slugLocked={editMode}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="dbt-conn">
+              {t('fieldConnection')}
+            </label>
+            {accounts.length > 0 ? (
+              <select
+                id="dbt-conn"
+                className="select"
+                value={connectionId}
+                onChange={(e) => {
+                  setConnectionId(e.target.value)
+                  setEnvironmentId('')
+                }}
+                disabled={editMode && !outside}
+              >
+                <option value="">{t('chooseConnection')}</option>
+                {accounts.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="muted">{t('noDbtConnections')}</span>
+            )}
+            {outside && !connectionId ? <OutsideSpaceNote slug={outside} /> : null}
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="dbt-env">
+              {t('fieldDbtEnvironment')}
+            </label>
+            <select
+              id="dbt-env"
+              className="select"
+              value={environmentId}
+              onChange={(e) => setEnvironmentId(e.target.value)}
+              disabled={!connectionId || environments.isLoading}
+            >
+              <option value="">{t('chooseDbtEnvironment')}</option>
+              {listed.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {`${e.project_name || e.project_id} › ${e.name}${e.deployment_type ? ` (${e.deployment_type})` : ''}`}
+                </option>
+              ))}
+              {/* Un environnement que la liste ne rend plus reste visible, pour être remplacé. */}
+              {environmentId && !listed.some((e) => e.id === environmentId) ? (
+                <option value={environmentId}>{environmentId}</option>
+              ) : null}
+            </select>
+            {environments.error ? <ErrorList messages={errorMessages(t, environments.error)} /> : null}
+          </div>
+          <div className="info-note">{t('dbtSourceScope')}</div>
           {editMode && canRules ? <TriRulesEditor state={tri} /> : null}
         </div>
         <div className="stack">

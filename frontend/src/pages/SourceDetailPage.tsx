@@ -36,6 +36,10 @@ function sourceMeta(s: SourceItem, t: (k: string) => string): string {
     const suffix = excluded.length > 0 ? ` · ${t('excludedDirsShort')} ${excluded.join(', ')}` : ''
     return `${s.slug} · Git · ${s.connection?.label ?? ''} · ${String(p.repository ?? '')} @ ${String(p.branch ?? '')}${suffix}`
   }
+  if (s.type === 'dbt-cloud') {
+    // Un environnement dbt : tous ses nœuds sont collectés (ticket 8871061f).
+    return `${s.slug} · dbt Cloud · ${s.connection?.label ?? ''} · ${t('dbtEnvironmentShort')} ${String(p.environment_id ?? '')}`
+  }
   if (s.type === 'salesforce') {
     // Une org n'a pas de base : tous ses objets sont collectés.
     return `${s.slug} · Salesforce · ${s.connection?.label ?? ''} · ${t('salesforceAllObjects')}`

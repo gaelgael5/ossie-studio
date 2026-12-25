@@ -36,10 +36,16 @@ from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.models import Connection
 from ossie_studio.sources.manifest import dump_manifest, manifest_from_mapping
 from tests.conftest import db_fetch, db_fetchrow, db_fetchval
+from tests.dbt_cloud_account import ACCESS_URL as DBT_ACCESS_URL
+from tests.dbt_cloud_account import ACCOUNT_ID as DBT_ACCOUNT_ID
+from tests.dbt_cloud_account import DISCOVERY_URL as DBT_DISCOVERY_URL
+from tests.dbt_cloud_account import TOKEN as DBT_TOKEN
+from tests.dbt_cloud_account import FakeDbtAccount
 from tests.salesforce_org import CLIENT_ID, CLIENT_SECRET, DOMAIN, ORG_ID, FakeOrg
 from tests.space_connection_helpers import add_space_forge, insert_space
 from tests.space_fixture import forge_edit, make_api_space, run_passes
 from tests.test_db_connections import PG_PARAMS, PG_PASSWORD, _encrypted_key
+from tests.test_dbt_cloud_connections import account  # noqa: F401 — fixture partagée
 from tests.test_salesforce_connections import org  # noqa: F401 — fixture partagée
 from tests.test_secret_owner import Join, admin, join  # noqa: F401 — fixtures partagées
 
@@ -555,6 +561,40 @@ async def test_connexion_salesforce_de_l_espace(
     assert (await admin.delete(url)).status_code == 204
     left = await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = $1", secret["slug"])
     assert left == 0
+
+
+async def test_connexion_dbt_cloud_de_l_espace(
+    app: FastAPI,
+    admin: AsyncClient,  # noqa: F811
+    join: Join,  # noqa: F811
+    account: FakeDbtAccount,  # noqa: F811
+) -> None:
+    """Ticket 6bddc167 : un compte dbt Cloud est une connexion de base de l'espace, son
+    jeton saisi une fois, et changer l'une de ses deux adresses exige de le saisir de
+    nouveau."""
+    space_a = await _space(app, "alpha")
+    dan = await _declarer(app, join, "dan@example.org", space_a)
+    params = {
+        "account_id": DBT_ACCOUNT_ID,
+        "access_url": DBT_ACCESS_URL,
+        "discovery_url": DBT_DISCOVERY_URL,
+    }
+    body = {"label": "dbt", "slug": "dbt-a", "engine": "dbt-cloud", "params": params,
+            "secret": DBT_TOKEN}  # fmt: skip
+    created = await admin.post(_url(space_a, "databases"), json=body)
+    assert created.status_code == 201, created.text
+    assert created.json()["details"]["account_id"] == DBT_ACCOUNT_ID
+    assert DBT_TOKEN not in created.text
+    secret = await _secret_row(app, "db_connections", created.json()["id"])
+    assert secret["category"] == "dbt-cloud"
+
+    url = _url(space_a, "databases", created.json()["id"])
+    tested = await dan.post(f"{url}/test")
+    assert (tested.status_code, tested.json()["last_status"]) == (200, "valid")
+    elsewhere = {**params, "discovery_url": "https://autre.metadata.us1.dbt.com/graphql"}
+    moved = await admin.put(url, json={"label": "dbt", "params": elsewhere})
+    assert moved.json()["error_args"]["fields"] == ["secret_required_new_address"]
+    assert (await admin.delete(url)).status_code == 204
 
 
 # --- Snowflake : le fichier de clé privée, ouvert au serveur ------------------------------

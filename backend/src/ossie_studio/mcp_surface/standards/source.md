@@ -11,8 +11,8 @@ Identity: `source` (the slug of the source, e.g. `crm`). Ossie computes where it
 
 Content — the manifest as stored:
 
-- `slug`, `label`, `type` (`git`, a database engine such as `snowflake`, or `salesforce` for
-  a Salesforce org); contracts are deposited in the Contracts space (standard `contrat`), not
+- `slug`, `label`, `type` (`git`, a database engine such as `snowflake`, `salesforce` for
+  a Salesforce org, or `dbt-cloud` for a dbt Cloud deployment environment); contracts are deposited in the Contracts space (standard `contrat`), not
   on a source;
 - `connection`: the **name** of a connection of the space (never a secret: credentials stay
   in the encrypted store and are never returned);
@@ -23,6 +23,8 @@ Content — the manifest as stored:
   A Salesforce org needs none: all its objects are collected (structure only, never a
   record); optional `quota_reserve_percent` (share of the org's API quota left untouched,
   default 10) and `record_type_values` (read picklist values per record type, default true);
+  A dbt Cloud source needs `environment_id`, the deployment environment read through the
+  Discovery API: all its nodes are collected (structure only, no job is run);
 - `relation_profiles` (optional): the relation profiles a SQL source applies;
 - `contract_naming` (optional): how the contracts of the source are named when exposed —
   `template` (fixed text and variables `{titre}`, `{fichier}`, `{dossier:n}` counted from the

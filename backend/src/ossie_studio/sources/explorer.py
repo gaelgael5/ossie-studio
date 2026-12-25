@@ -56,7 +56,12 @@ from ossie_studio.sources.collect_core import (
     TechManifest,
     parse_tech_manifest,
 )
-from ossie_studio.sources.manifest import SALESFORCE_TYPE, ManifestError, parse_manifest
+from ossie_studio.sources.manifest import (
+    DBT_CLOUD_TYPE,
+    SALESFORCE_TYPE,
+    ManifestError,
+    parse_manifest,
+)
 from ossie_studio.sources.paths import (
     MANIFEST_FILENAME,
     SOURCES_DIR,
@@ -988,6 +993,10 @@ def object_folder(mode: str, entries: SourceEntries, obj: ExplorerObject) -> str
     if entries.type == SALESFORCE_TYPE:
         # Une org n'a ni base ni schéma : ses objets sont à plat, par nom d'API.
         return ""
+    if entries.type == DBT_CLOUD_TYPE:
+        # Un environnement dbt : par type de nœud, puis package (`model.shop.orders`).
+        parts = obj.origin.split(".")
+        return "/".join(parts[:2]) if len(parts) >= 3 else obj.kind
     if entries.type:  # base de données : base > schéma (clé d'origine `schéma.objet`)
         schema = obj.origin.split(".", 1)[0] if "." in obj.origin else ""
         if not schema:

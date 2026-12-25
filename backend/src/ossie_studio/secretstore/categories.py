@@ -62,6 +62,10 @@ SECRET_CATEGORIES["mcp_global_token"] = "Jeton de l'accès global à un serveur 
 SECRET_CATEGORIES["salesforce"] = "Salesforce (secret client)"
 SECRET_CATEGORIES["salesforce-token"] = "Salesforce (jeton de connexion utilisateur)"
 
+# Connexions dbt Cloud (ticket 6bddc167) : le service token d'un compte, saisi par qui
+# crée la connexion et désigné par elle.
+SECRET_CATEGORIES["dbt-cloud"] = "dbt Cloud (service token)"
+
 # Connexions par personne (Gael, 08/12/2026) : une connexion à une forge, à une base ou à
 # une org Salesforce appartient à qui la crée ; son secret peut donc être le sien.
 PERSONAL_CATEGORIES += (
@@ -72,6 +76,7 @@ PERSONAL_CATEGORIES += (
     "sqlserver",
     "snowflake",
     "salesforce",
+    "dbt-cloud",
 )
 
 # Connexions de modèles des compagnons (ticket 4c851115) : la clé commune d'une
