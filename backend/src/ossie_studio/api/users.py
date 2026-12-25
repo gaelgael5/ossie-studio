@@ -45,10 +45,11 @@ from ossie_studio.users.grants import (
 )
 from ossie_studio.users.service import (
     AdminLockoutError,
+    PinRemovalRefusedError,
     UserNotFoundError,
     db_assign_profile,
+    db_remove_pin,
     db_search_users,
-    db_set_pin,
 )
 
 log = structlog.get_logger(__name__)
@@ -248,12 +249,22 @@ async def assign_profile(
 @router.delete("/{user_id}/pin")
 async def remove_pin(conn: ConnDep, user: UsersWrite, user_id: uuid.UUID) -> dict[str, bool]:
     # Retire la marque « fixé à la main » : les correspondances OIDC pourront de
-    # nouveau choisir le profil à la connexion suivante.
-    async with audited(
-        conn, user, UPDATED, "user", user_id, await _email(conn, user_id), {"change": "unpinned"}
-    ) as entry:
-        done = await db_set_pin(conn, user_id, pinned=False)
-        entry.skip = not done
+    # nouveau choisir le profil à la connexion suivante. Le service refuse ce que l'auteur ne
+    # pourrait pas faire en changeant le profil lui-même (ticket 6ee24588).
+    try:
+        async with audited(
+            conn,
+            user,
+            UPDATED,
+            "user",
+            user_id,
+            await _email(conn, user_id),
+            {"change": "unpinned"},
+        ) as entry:
+            done = await db_remove_pin(conn, user, user_id)
+            entry.skip = not done
+    except PinRemovalRefusedError as refused:
+        raise _refuse_grant(refused.code, user, user_id) from None
     if not done:
         raise ApiError("user_not_found", status_code=404)
     log.info("profile_pin_removed", user_id=str(user_id), author=user.email)

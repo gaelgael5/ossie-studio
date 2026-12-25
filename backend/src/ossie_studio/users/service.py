@@ -6,6 +6,9 @@ import uuid
 import asyncpg
 import structlog
 
+from ossie_studio.models import User
+from ossie_studio.users.grants import resolve_pin_removal_refusal
+
 log = structlog.get_logger(__name__)
 
 
@@ -34,6 +37,15 @@ async def db_set_language(conn: asyncpg.Connection, user_id: uuid.UUID, language
 
 class AdminLockoutError(Exception):
     """Dernier administrateur actif : on ne lui retire pas le profil Administrateur."""
+
+
+class PinRemovalRefusedError(Exception):
+    """Refus nommé de retirer la marque « fixé à la main » : `code` est le code d'erreur de
+    l'API (`users/grants.py`). L'appelant décide du statut HTTP."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 def fold(text: str) -> str:
@@ -159,11 +171,26 @@ async def db_assign_profile(
     return old_profile_id, was_admin
 
 
-async def db_set_pin(conn: asyncpg.Connection, user_id: uuid.UUID, pinned: bool) -> bool:
-    result: str = await conn.execute(
-        "UPDATE users SET profile_pinned = $2 WHERE id = $1", user_id, pinned
-    )
-    return result != "UPDATE 0"
+async def db_remove_pin(conn: asyncpg.Connection, author: User, user_id: uuid.UUID) -> bool:
+    """Retire la marque « fixé à la main » ; False pour un compte inconnu.
+
+    Sans la marque, la connexion OIDC suivante remplace le profil : c'est un changement de
+    profil en différé, refusé comme lui (`PinRemovalRefusedError`, rien n'est écrit). La
+    règle est ici, pas dans la route : aucun appelant ne l'évite (ticket 6ee24588). La ligne
+    du compte est verrouillée : son profil ne change pas entre le contrôle et l'écriture."""
+    async with conn.transaction():
+        pinned = await conn.fetchval(
+            "SELECT profile_pinned FROM users WHERE id = $1 FOR UPDATE", user_id
+        )
+        if pinned is None:
+            return False
+        # Un compte sans marque : rien ne change, rien à refuser.
+        if pinned:
+            refusal = await resolve_pin_removal_refusal(conn, author, user_id)
+            if refusal is not None:
+                raise PinRemovalRefusedError(refusal)
+        await conn.execute("UPDATE users SET profile_pinned = false WHERE id = $1", user_id)
+    return True
 
 
 async def db_count_pinned_users(conn: asyncpg.Connection) -> int:
