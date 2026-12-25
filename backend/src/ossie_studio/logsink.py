@@ -32,6 +32,7 @@ from typing import Any
 import asyncpg
 
 from ossie_studio.db.like import like_contains
+from ossie_studio.db.text import is_storable, storable_json, storable_text
 
 QUEUE_MAX = 20_000
 BATCH_MAX = 5_000
@@ -65,26 +66,13 @@ def tap(
     return event_dict
 
 
-def _text(value: str) -> str:
-    """Un texte que PostgreSQL accepte (ticket 5c4b0905) : il refuse le caractère nul en
-    `text` comme en `jsonb`, et asyncpg ne sait pas encoder un demi-caractère UTF-16
-    isolé. Un seul tel événement faisait échouer tout le lot : il est nettoyé ici."""
-    return value.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
-
-
-def _clean(value: Any) -> Any:
-    if isinstance(value, str):
-        return _text(value)
-    if isinstance(value, dict):
-        return {_text(k): _clean(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_clean(v) for v in value]
-    return value
-
-
 def _row(event: dict[str, Any]) -> tuple[datetime, str, str, str]:
     """La ligne d'un événement ; lève TypeError ou ValueError s'il ne se sérialise pas
-    (clé non textuelle, référence circulaire)."""
+    (clé non textuelle, référence circulaire).
+
+    Ticket 5c4b0905 : un seul événement au texte que PostgreSQL refuse (caractère nul,
+    demi-caractère UTF-16 isolé) faisait échouer tout le lot. Ce texte est remplacé
+    ici, par le filtre commun (`db/text.py`, ticket bdc43b2a)."""
     stamp = event.pop("timestamp", None)
     try:
         at = datetime.fromisoformat(str(stamp)) if stamp else datetime.now(UTC)
@@ -92,22 +80,15 @@ def _row(event: dict[str, Any]) -> tuple[datetime, str, str, str]:
         at = datetime.now(UTC)
     if at.tzinfo is None:
         at = at.replace(tzinfo=UTC)
-    level = _text(str(event.pop("level", "info")))
-    name = _text(str(event.pop("event", ""))[:500])
+    level = storable_text(str(event.pop("level", "info")))
+    name = storable_text(str(event.pop("event", ""))[:500])
     data = json.dumps(event, ensure_ascii=False, default=str)
     # Nettoyé après sérialisation, sur un objet sans cycle : relu puis réécrit. Remplacer
     # « \u0000 » dans le texte JSON abîmerait un antislash légitime suivi de « u0000 ».
-    if "\\u0000" in data or not _encodable(data):
-        data = json.dumps(_clean(json.loads(data)), ensure_ascii=False)
+    # Le caractère nul y est toujours échappé ; un demi-caractère y reste tel quel.
+    if "\\u0000" in data or not is_storable(data):
+        data = json.dumps(storable_json(json.loads(data)), ensure_ascii=False)
     return at, level, name, data
-
-
-def _encodable(value: str) -> bool:
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
 
 
 def _partition(day: date) -> str:

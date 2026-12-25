@@ -19,7 +19,9 @@ La règle, la même pour toutes les routes :
 
 Seule exception, `STREAMED_PATHS` : l'archive de restauration de l'instance, qui part sur
 le disque au fil de l'eau (jamais en mémoire), après la vérification du droit
-d'administration et de la place libre (`api/restore.py`).
+d'administration et de la place libre (`api/restore.py`). Sans limite ici, son corps
+n'est lu par aucune garde posée devant les routes, quel que soit son type déclaré : la
+garde des nombres non finis le rend tel quel à sa route (ticket a824c514).
 """
 
 from __future__ import annotations

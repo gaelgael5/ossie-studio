@@ -14,6 +14,14 @@ attachment), plus those the file declares.
   `<element path>/@name`: add an attribute that does not exist yet.
 - `remove`: remove the element, attribute or text.
 - A fragment uses the prefixes above (`<bpmn:task id="Task_2" name="Contrôler"/>`).
+- A path is at most 1000 characters, and uses only the functions of XPath 1.0 (`contains`,
+  `starts-with`, `normalize-space`, `count`, `position`, `last`, `not`…): no extension function,
+  no regular expression, even with a prefix the file declares (`write_xpath_invalid`).
+- The work of the XPaths of one call is bounded. A path that would read the file again and
+  again (nested predicates that each scan the whole file, a wide axis followed from many nodes,
+  large sets compared or sorted) is refused before it is evaluated (`write_xpath_too_costly`):
+  designate the node directly, e.g. `//bpmn:task[@id='Task_1']`, or spread the operations over
+  several calls.
 
 The modified file is checked whole (BPMN 2.0 schema, diagram, attachments) before it is written;
 the file keeps its prefixes, comments and other tools' extensions.

@@ -100,7 +100,7 @@ from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.snapshots.store import SnapshotStore
 from ossie_studio.snapshots.sync import STALE, draft_sync
-from ossie_studio.spaces.gitcli import run_git
+from ossie_studio.spaces.gitcli import git_argv, run_git
 from ossie_studio.spaces.service import db_get_space
 from ossie_studio.spaces.views import DraftState, ViewContext
 from ossie_studio.spaces.workdir import _COMMIT_PREFIX, PublishObject, WorkdirError
@@ -114,8 +114,7 @@ log = structlog.get_logger(__name__)
 
 async def _git_bytes(cwd: Path, env: dict[str, str], *args: str) -> bytes | None:
     proc = await asyncio.create_subprocess_exec(
-        "git",
-        *args,
+        *git_argv(*args),
         cwd=str(cwd),
         env=env,
         stdout=asyncio.subprocess.PIPE,

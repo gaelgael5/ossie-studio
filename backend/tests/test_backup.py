@@ -28,8 +28,12 @@ from ossie_studio.backup.archive import (
     BACKUP_LOCK_KEY,
     KEY_CHECK_LABEL,
     MANIFEST,
+    SIGNATURE_LABEL,
     Backup,
     key_check,
+    manifest_signature,
+    signature_matches,
+    signed_manifest,
 )
 from ossie_studio.backup.gate import git_gate
 from ossie_studio.backup.tables import (
@@ -309,6 +313,13 @@ async def test_archive_complete_contenu_manifeste_et_audit(
     # Piège 9 : l'empreinte de la clé maîtresse, un HMAC, jamais la clé.
     assert manifest["key_check"]["value"] == key_check(bytes.fromhex(TEST_MASTER_KEY))
     assert manifest["key_check"]["label"] == KEY_CHECK_LABEL.decode()
+    # Ticket bc33ae6b : le manifeste entier est signé avec la clé maîtresse.
+    assert manifest["signature"] == {
+        "algorithm": "HMAC-SHA256",
+        "label": SIGNATURE_LABEL.decode(),
+        "value": manifest_signature(manifest, bytes.fromhex(TEST_MASTER_KEY)),
+    }
+    assert signature_matches(manifest, bytes.fromhex(TEST_MASTER_KEY))
     # Piège 17 : l'adresse publique est signalée.
     assert manifest["to_review_after_restore"]["public_url"] == "https://librairie.example.com"
 
@@ -581,3 +592,115 @@ def test_l_empreinte_de_la_cle_est_un_hmac() -> None:
     assert TEST_MASTER_KEY not in value and key.hex()[:16] not in value
     assert value != hashlib.sha256(key).hexdigest()
     assert value != key_check(bytes.fromhex("bb" * 32))
+
+
+# --- Signature du manifeste (ticket bc33ae6b) --------------------------------------------
+
+
+def _manifest() -> dict[str, Any]:
+    """Un manifeste de la forme de ceux qu'écrit la sauvegarde, en plus court."""
+    return {
+        "format": "ossie-sauvegarde",
+        "format_version": 1,
+        "created_at": "2026-12-16T10:00:00+00:00",
+        "database": {"schema_version": 12, "encoding": "UTF8", "copy_format": "text"},
+        "tables": [
+            {
+                "name": "users",
+                "mode": "full",
+                "columns": [{"name": "id", "type": "uuid"}, {"name": "email", "type": "text"}],
+                "rows": 2,
+                "entry": "base/users.copy",
+                "bytes": 120,
+                "sha256": "a" * 64,
+            },
+            {"name": "sessions", "mode": "structure", "columns": [{"name": "id"}], "rows": 0},
+        ],
+        "structure_only": {"sessions": "se refait à la connexion"},
+        "sequences": [{"name": "audit_log_id_seq", "last_value": 7, "is_called": True}],
+        "volumes": [
+            {
+                "name": "work",
+                "entry": "volumes/work.tar",
+                "bytes": 10240,
+                "sha256": "b" * 64,
+                "file_count": 1,
+                "files": [{"path": "librairie/été/roman.yaml", "size": 11}],
+                "skipped_locks": 0,
+            },
+        ],
+        "key_check": {"algorithm": "HMAC-SHA256", "label": "…", "value": "c" * 64},
+        "to_review_after_restore": {"public_url": "https://librairie.example.com"},
+    }
+
+
+def _paths(value: Any, at: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+    """Le chemin de chaque valeur simple du manifeste."""
+    if isinstance(value, dict):
+        return [p for k, v in value.items() for p in _paths(v, (*at, k))]
+    if isinstance(value, list):
+        return [p for i, v in enumerate(value) for p in _paths(v, (*at, i))]
+    return [at]
+
+
+def _altered(value: Any) -> Any:
+    if isinstance(value, bool):
+        return not value
+    return value + 1 if isinstance(value, int) else value + "x"
+
+
+def test_la_signature_engage_chaque_valeur_du_manifeste() -> None:
+    """Tout le manifeste est signé, empreintes des parties comprises : changer une seule
+    valeur, où qu'elle soit, change la signature."""
+    key = bytes.fromhex(TEST_MASTER_KEY)
+    reference = manifest_signature(_manifest(), key)
+    paths = _paths(_manifest())
+    assert ("tables", 0, "sha256") in paths and ("volumes", 0, "bytes") in paths
+    for path in paths:
+        changed = _manifest()
+        holder: Any = changed
+        for step in path[:-1]:
+            holder = holder[step]
+        holder[path[-1]] = _altered(holder[path[-1]])
+        assert manifest_signature(changed, key) != reference, path
+    # Une valeur ajoutée ou retirée aussi.
+    added = _manifest()
+    added["tables"].append({"name": "livres", "mode": "structure", "columns": [], "rows": 0})
+    removed = _manifest()
+    del removed["sequences"]
+    assert len({reference, manifest_signature(added, key), manifest_signature(removed, key)}) == 3
+
+
+def test_la_signature_ne_depend_que_du_manifeste_et_de_la_cle() -> None:
+    key = bytes.fromhex(TEST_MASTER_KEY)
+    manifest = _manifest()
+    reference = manifest_signature(manifest, key)
+    # Même manifeste, autre ordre des clés et autre mise en page du fichier.
+    reordered = json.loads(json.dumps(dict(reversed(list(manifest.items()))), indent=4))
+    assert manifest_signature(reordered, key) == reference
+    # Le champ `signature` n'entre pas dans ce qui est signé.
+    manifest["signature"] = {"value": "peu importe"}
+    assert manifest_signature(manifest, key) == reference
+    # Une autre clé donne une autre signature ; et ce n'est pas l'empreinte de la clé, que
+    # chaque manifeste publie.
+    assert manifest_signature(manifest, bytes.fromhex("bb" * 32)) != reference
+    assert reference != key_check(key)
+    assert SIGNATURE_LABEL != KEY_CHECK_LABEL
+    assert len(reference) == 64 and int(reference, 16) >= 0
+
+
+def test_le_manifeste_ecrit_se_verifie_une_fois_relu() -> None:
+    """Ce que la sauvegarde écrit est ce que la restauration vérifie : caractères accentués
+    compris, et seulement avec la clé qui a signé."""
+    key = bytes.fromhex(TEST_MASTER_KEY)
+    read = json.loads(signed_manifest(_manifest(), key))
+    assert read["volumes"][0]["files"][0]["path"] == "librairie/été/roman.yaml"
+    assert signature_matches(read, key)
+    assert not signature_matches(read, bytes.fromhex("bb" * 32))
+    read["tables"][0]["sha256"] = "d" * 64
+    assert not signature_matches(read, key)
+    assert not signature_matches(_manifest(), key)  # pas de signature du tout
+    # Un manifeste que la relecture changerait (ici, des clés qui ne sont pas du texte) : la
+    # sauvegarde échoue, plutôt que d'écrire une archive que la restauration refuserait.
+    with pytest.raises(RuntimeError, match="backup_signature_unverifiable"):
+        signed_manifest({"compteurs": {10: "romans", 9: "essais"}}, key)

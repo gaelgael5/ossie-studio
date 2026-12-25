@@ -103,6 +103,8 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_sources.py",
         "test_asset_files.py",
         "test_git_probe.py",
+        # Seconde garde des commandes git du serveur (ticket b99d19b7).
+        "test_git_guard.py",
         "test_connections.py",
         "test_db_connections.py",
         "test_connection_owners.py",
@@ -193,6 +195,9 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_db_passes.py",
         "test_db_pool.py",
         "test_db_like.py",
+        # Ce que PostgreSQL refuse : filtre commun des textes, refus d'une valeur à
+        # l'écriture (ticket bdc43b2a).
+        "test_db_text.py",
         "test_tree_guard.py",
         "test_logsink.py",
         # Sauvegarde de l'instance (ticket 4bd30611).

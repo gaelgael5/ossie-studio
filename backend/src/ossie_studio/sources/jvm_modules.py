@@ -31,9 +31,9 @@ est laissé tel quel.
 from __future__ import annotations
 
 import posixpath
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 from xml.etree.ElementTree import Element, ParseError
 
 from defusedxml import ElementTree as DefusedET  # type: ignore[import-untyped]
@@ -52,32 +52,50 @@ GRADLE_BUILDS = ("build.gradle.kts", "build.gradle")
 GRADLE_SETTINGS = ("settings.gradle.kts", "settings.gradle")
 POM = "pom.xml"
 
-_QUOTED = re.compile(r"""["']([^"']+)["']""")
-_INCLUDE = re.compile(r"^\s*include\b(.*)$", re.MULTILINE)
-_PROJECT_DIR = re.compile(
+
+# Tous les motifs de ce module sont lus par RE2, en temps linéaire (tickets e4b892f0 et
+# 4c75c5fa, voir `linear_re`) : un script Gradle est un texte libre, et plusieurs de ces
+# motifs revenaient en arrière sur un script piégé. `\s`, `\w` et `\d` y lisent tout
+# Unicode, comme avant. `(?:^|[^\w])` et `(?:[^\w]|\z)` tiennent lieu de `\b`, que RE2
+# limite à l'ASCII.
+def _text(pattern: str, *, ignore_case: bool = False, multi_line: bool = False) -> Any:
+    return linear_re.compile(
+        pattern, ignore_case=ignore_case, multi_line=multi_line, text_classes=True
+    )
+
+
+_QUOTED = _text(r"""["']([^"']+)["']""")
+# `include` seul sur sa ligne, ou suivi d'autre chose qu'une lettre (pas `includeBuild`).
+_INCLUDE = _text(r"^\s*include((?:[^\w\n].*)?)$", multi_line=True)
+_PROJECT_DIR = _text(
     r"""project\(\s*["'](:[^"']*)["']\s*\)\s*\.projectDir\s*=\s*(?:new\s+File\([^,]+,\s*)?"""
     r"""(?:file\()?\s*["']([^"']+)["']"""
 )
-_PROJECT_DEP = re.compile(r"""project\(\s*(?:path\s*[:=]\s*)?["'](:[^"']*)["']""")
-_ACCESSOR = re.compile(r"\bprojects\.([A-Za-z0-9_.]+)")
-_BOOT_PLUGIN = re.compile(
+_PROJECT_DEP = _text(r"""project\(\s*(?:path\s*[:=]\s*)?["'](:[^"']*)["']""")
+_ACCESSOR = _text(r"(?:^|[^\w])projects\.([A-Za-z0-9_.]+)")
+_BOOT_PLUGIN = _text(
     r"""(?:id\s*\(?\s*["']org\.springframework\.boot["']|apply\s+plugin\s*:\s*["']"""
     r"""(?:org\.springframework\.boot|spring-boot)["']|plugins\.spring[._-]?boot)""",
-    re.IGNORECASE,
+    ignore_case=True,
 )
-_KOTLIN_PLUGIN = re.compile(
-    r"""(?:\bkotlin\s*\(\s*["']|org\.jetbrains\.kotlin|id\s*\(?\s*["']kotlin-|plugins\.kotlin)""",
-    re.IGNORECASE,
+_KOTLIN_PLUGIN = _text(
+    r"""(?:(?:^|[^\w])kotlin\s*\(\s*["']|org\.jetbrains\.kotlin|id\s*\(?\s*["']kotlin-"""
+    r"""|plugins\.kotlin)""",
+    ignore_case=True,
 )
-_WEB = re.compile(r"spring-boot-starter-web(?:flux)?\b")
+_WEB_ARTIFACTS = ("spring-boot-starter-web", "spring-boot-starter-webflux")
+_WEB = _text(r"spring-boot-starter-web(?:flux)?(?:[^\w]|\z)")
 _GRADLE_TARGETS = (
-    re.compile(r"JavaLanguageVersion\.of\(\s*(\d+)\s*\)"),
-    re.compile(r"jvmToolchain\(\s*(\d+)\s*\)"),
-    re.compile(r"(?:source|target)Compatibility\s*=\s*JavaVersion\.VERSION_(?:1_)?(\d+)"),
-    re.compile(r"""(?:source|target)Compatibility\s*=\s*["']?(?:1\.)?(\d+)["']?"""),
-    re.compile(r"JvmTarget\.JVM_(?:1_)?(\d+)"),
-    re.compile(r"""jvmTarget\s*(?:=|\.set\()\s*["'](?:1\.)?(\d+)["']"""),
+    _text(r"JavaLanguageVersion\.of\(\s*(\d+)\s*\)"),
+    _text(r"jvmToolchain\(\s*(\d+)\s*\)"),
+    _text(r"(?:source|target)Compatibility\s*=\s*JavaVersion\.VERSION_(?:1_)?(\d+)"),
+    _text(r"""(?:source|target)Compatibility\s*=\s*["']?(?:1\.)?(\d+)["']?"""),
+    _text(r"JvmTarget\.JVM_(?:1_)?(\d+)"),
+    _text(r"""jvmTarget\s*(?:=|\.set\()\s*["'](?:1\.)?(\d+)["']"""),
 )
+_LINE_COMMENT = _text(r"(^|\s)//.*$", multi_line=True)
+_PATH_SEPARATOR = _text(r"[:.]")
+_NOT_KEY_CHAR = _text(r"[^a-z0-9]")
 
 
 # Un projet Gradle ou Maven (même forme pour tous les lecteurs de projets).
@@ -100,7 +118,7 @@ def _strip_comments(text: str) -> str:
     """Retire les commentaires `//` et `/* */` d'un script Gradle (sans toucher
     aux URL entre guillemets, assez pour les motifs lus ici)."""
     text = _BLOCK_COMMENT.sub("", text)
-    return re.sub(r"(?m)(^|\s)//.*$", r"\1", text)
+    return str(_LINE_COMMENT.sub(r"\1", text))
 
 
 def _join(folder: str, rel: str) -> str:
@@ -120,8 +138,8 @@ def _targets(text: str) -> list[str]:
 
 def _accessor_key(path: str) -> str:
     """`:services:billing-service` et `services.billingService` → même clé."""
-    parts = [p for p in re.split(r"[:.]", path) if p]
-    return ".".join(re.sub(r"[^a-z0-9]", "", p.lower()) for p in parts)
+    parts = [p for p in _PATH_SEPARATOR.split(path) if p]
+    return ".".join(_NOT_KEY_CHAR.sub("", p.lower()) for p in parts)
 
 
 # --- Gradle --------------------------------------------------------------------------------
@@ -300,7 +318,7 @@ def _maven_projects(files: Mapping[str, bytes]) -> dict[str, JvmProject]:
             "spring-boot-maven-plugin" in pom.plugins
             or pom.parent[1] == "spring-boot-starter-parent"
         )
-        web = any(_WEB.fullmatch(artifact) for _group, artifact in pom.dependencies)
+        web = any(artifact in _WEB_ARTIFACTS for _group, artifact in pom.dependencies)
         kotlin = (
             "kotlin-maven-plugin" in pom.plugins
             or any(a.startswith("kotlin-stdlib") for _g, a in pom.dependencies)

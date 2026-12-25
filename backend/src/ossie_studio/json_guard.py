@@ -24,7 +24,7 @@ from typing import Any
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from ossie_studio.body_limit import is_json_body
+from ossie_studio.body_limit import body_limit, is_json_body
 
 # Type du problème rendu sous `invalid_request` (format du ticket c8d91e9d), à côté du
 # `json_invalid` de FastAPI : même famille de refus (le corps n'est pas du JSON valide).
@@ -96,9 +96,10 @@ def _refusal(path: str) -> JSONResponse:
 class NonFiniteJsonGuard:
     """Middleware ASGI : lit le corps JSON d'une requête, le refuse s'il porte un nombre
     non fini, sinon le rend tel quel à la suite de la pile (relu morceau pour morceau
-    à l'identique). Le corps gardé ici est borné par `BodySizeLimit`, posé devant. Posé
-    à l'extérieur pour couvrir aussi `/mcp`, que la garde
-    MCP aiguille avant le routeur de l'IHM."""
+    à l'identique). Seul un corps borné par `BodySizeLimit`, posé devant, est gardé ici :
+    un corps sans limite (`STREAMED_PATHS`) est rendu à sa route sans être lu, quel que
+    soit son type déclaré (ticket a824c514). Posé à l'extérieur pour couvrir aussi
+    `/mcp`, que la garde MCP aiguille avant le routeur de l'IHM."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -108,6 +109,9 @@ class NonFiniteJsonGuard:
             scope["type"] != "http"
             or scope.get("method") not in _METHODS_WITH_BODY
             or not is_json_body(scope)
+            # Sans limite de taille, rien n'est gardé en mémoire : ce corps part en flux
+            # vers sa route, qui ne le lit pas comme du JSON (aucun nombre à contrôler).
+            or body_limit(scope) is None
         ):
             await self.app(scope, receive, send)
             return

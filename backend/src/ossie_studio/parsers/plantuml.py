@@ -27,6 +27,7 @@ import posixpath
 import re
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from ossie_studio import linear_re
 from ossie_studio.parsers.base import (
@@ -113,7 +114,8 @@ _C4 = re.compile(
     r"|Enterprise_Boundary|Deployment_Node|Node)(?:_Ext|_[UDLR]|_Up|_Down|_Left|_Right|_Back)?"
     r"\s*\("
 )
-_UML_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+# Chaque motif est un motif `re` ou RE2 (`linear_re`).
+_UML_RULES: tuple[tuple[Any, str], ...] = (
     (_C4, "c4"),
     (re.compile(r"^(participant|boundary|control|collections|queue)\s", re.I), KIND_SEQUENCE),
     (re.compile(r"^(activate|deactivate|autonumber|ref\s+over)\b", re.I), KIND_SEQUENCE),
@@ -139,7 +141,8 @@ _UML_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         KIND_CLASS,
     ),
-    (re.compile(r"^entity\s+.*\{\s*$", re.I), KIND_ER),
+    # RE2 : ce motif revient en arrière sur une ligne piégée (ticket 4c75c5fa).
+    (linear_re.compile(r"^entity\s+.*\{\s*$", ignore_case=True, text_classes=True), KIND_ER),
     (re.compile(r"^(usecase\s|\([^)*]+\)|:[^:]+:)", re.I), "usecase"),
     (re.compile(r"^(component\s|\[[^\]*]+\])", re.I), "component"),
     (re.compile(r"^(object|map)\s", re.I), "object"),

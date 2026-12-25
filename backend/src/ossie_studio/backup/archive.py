@@ -5,7 +5,7 @@ Contenu du zip, dans cet ordre :
 - `base/<table>.copy` : les lignes de chaque table sauvegardée, au format texte de
   `COPY … TO STDOUT`, colonnes dans l'ordre noté au manifeste ;
 - `volumes/work.tar`, `volumes/snapshots.tar` : les volumes, en tar ;
-- `manifeste.json`, écrit EN DERNIER.
+- `manifeste.json`, écrit EN DERNIER, et signé (`manifest_signature`).
 
 **Export applicatif plutôt que `pg_dump`** (pièges 3, 4 et 15, et piège 1 du ticket 2) :
 - l'image n'a pas de client PostgreSQL, celui de Debian bookworm est en 15 et refuse un
@@ -92,6 +92,15 @@ RESTORE_DIRNAME = ".restauration"
 # empreintes sans rien apprendre de la clé.
 KEY_CHECK_LABEL = b"ossie-studio/sauvegarde/verification-cle-maitresse/v1"
 
+# Signature du manifeste (ticket bc33ae6b) : un HMAC, avec la clé maîtresse, de ce libellé
+# suivi du manifeste entier. Le manifeste porte la taille et l'empreinte de chaque partie :
+# signé, il engage tout le contenu de l'archive, et la restauration refuse une archive qui
+# n'est plus celle qu'une instance tenant cette clé a produite. Libellé distinct de
+# `KEY_CHECK_LABEL`, dont le HMAC est publié dans chaque manifeste : connaître l'un
+# n'apprend rien de l'autre.
+SIGNATURE_LABEL = b"ossie-studio/sauvegarde/signature-manifeste/v1"
+SIGNATURE_FIELD = "signature"
+
 # Attente des commandes git qui tournent sur un espace avant de le copier.
 GIT_WAIT_SECONDS = 120.0
 # Un client qui ne prend plus d'octets pendant ce temps arrête la sauvegarde.
@@ -108,6 +117,47 @@ class BackupBusyError(Exception):
 
 def key_check(master_key: bytes) -> str:
     return hmac.new(master_key, KEY_CHECK_LABEL, hashlib.sha256).hexdigest()
+
+
+def manifest_signature(manifest: dict[str, Any], master_key: bytes) -> str:
+    """La signature du manifeste : HMAC-SHA256, avec la clé maîtresse, de `SIGNATURE_LABEL`
+    puis du manifeste sous une forme unique (tout sauf le champ `signature`, clés triées,
+    sans espace, en ASCII).
+
+    La forme est recalculée depuis le manifeste LU, pas depuis les octets du fichier : ce
+    qui est vérifié est exactement ce que la restauration utilise ensuite, quelle que soit
+    la mise en page du fichier."""
+    body = {name: value for name, value in manifest.items() if name != SIGNATURE_FIELD}
+    canonical = json.dumps(body, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+    message = SIGNATURE_LABEL + b"\n" + canonical.encode("ascii")
+    return hmac.new(master_key, message, hashlib.sha256).hexdigest()
+
+
+def signature_matches(manifest: dict[str, Any], master_key: bytes) -> bool:
+    """Le manifeste porte-t-il la signature que donne cette clé maîtresse ? Faux aussi
+    quand la signature manque ou n'a pas la forme attendue. Comparaison à temps constant."""
+    signature = manifest.get(SIGNATURE_FIELD)
+    value = signature.get("value") if isinstance(signature, dict) else None
+    # `compare_digest` n'accepte que de l'ASCII : une autre valeur n'est pas une signature.
+    if not isinstance(value, str) or not value.isascii():
+        return False
+    return hmac.compare_digest(value, manifest_signature(manifest, master_key))
+
+
+def signed_manifest(manifest: dict[str, Any], master_key: bytes) -> bytes:
+    """Les octets du manifeste à écrire dans l'archive, signature posée."""
+    manifest[SIGNATURE_FIELD] = {
+        "algorithm": "HMAC-SHA256",
+        "label": SIGNATURE_LABEL.decode("ascii"),
+        "value": manifest_signature(manifest, master_key),
+    }
+    data = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+    # Relu comme la restauration le lira : une sauvegarde dont la signature ne se vérifierait
+    # pas doit échouer maintenant, pas le jour où il faut la restaurer.
+    if not signature_matches(json.loads(data), master_key):
+        log.error("backup_signature_unverifiable")
+        raise RuntimeError("backup_signature_unverifiable")
+    return data
 
 
 def archive_filename(at: datetime) -> str:
@@ -377,7 +427,10 @@ class Backup:
             self._open.append(archive)
             manifest = await self._write_base(archive)
             manifest["volumes"] = await self._write_volumes(archive)
-            data = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+            # Signé une fois complet : toutes les empreintes y sont (ticket bc33ae6b).
+            data = await asyncio.to_thread(
+                signed_manifest, manifest, self._settings.master_key_bytes()
+            )
             # Le manifeste en dernier, puis le répertoire central du zip : une archive sans
             # eux est incomplète (piège 10).
             await asyncio.to_thread(archive.writestr, MANIFEST, data, zipfile.ZIP_DEFLATED)

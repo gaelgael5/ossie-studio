@@ -32,12 +32,23 @@ from httpx import ASGITransport, AsyncClient
 from ossie_studio.app import create_app
 from ossie_studio.backup import restore as restore_module
 from ossie_studio.backup import restore_job
-from ossie_studio.backup.archive import MANIFEST, Backup
+from ossie_studio.backup.archive import (
+    FORMAT,
+    FORMAT_VERSION,
+    MANIFEST,
+    Backup,
+    key_check,
+    manifest_signature,
+)
 from ossie_studio.backup.restore import (
+    Part,
     RestoreRefused,
     _TarRules,
     check_git_config,
+    extract_volume,
     marker_path,
+    plan_archive,
+    scan_volume,
     volumes,
 )
 from ossie_studio.backup.restore_job import STALE_SECONDS, purge_stale
@@ -56,6 +67,7 @@ from tests.conftest import (
     ADMIN_EMAIL,
     ADMIN_PASSWORD,
     OTHER_MASTER_KEY,
+    TEST_MASTER_KEY,
     login,
     make_settings,
 )
@@ -322,8 +334,13 @@ def _rewrite(
     manifest: Callable[[dict[str, Any]], None] | None = None,
     replace: dict[str, bytes] | None = None,
     add: dict[str, bytes] | None = None,
+    sign: bool = True,
 ) -> bytes:
-    """Une archive retouchée : parties remplacées (manifeste mis d'accord), entrées ajoutées."""
+    """Une archive retouchée : parties remplacées (manifeste mis d'accord), entrées ajoutées.
+
+    Le manifeste est signé à nouveau avec la clé du banc, pour atteindre les contrôles qui
+    suivent celui de la signature. `sign=False` garde la signature telle qu'elle est : ce
+    qu'obtient quelqu'un qui retouche l'archive sans tenir la clé de l'instance."""
     source = zipfile.ZipFile(io.BytesIO(data))
     meta = json.loads(source.read(MANIFEST))
     out = io.BytesIO()
@@ -341,6 +358,8 @@ def _rewrite(
             target.writestr(name, body)
         if manifest is not None:
             manifest(meta)
+        if sign:
+            meta["signature"]["value"] = manifest_signature(meta, bytes.fromhex(TEST_MASTER_KEY))
         target.writestr(MANIFEST, json.dumps(meta))
     return out.getvalue()
 
@@ -567,6 +586,179 @@ async def test_archive_sans_compte_administrateur_refusee(
     await _refused(app, admin_b, settings, data, "restore_no_admin")
 
 
+# --- Ticket bc33ae6b : une archive retouchée hors d'Ossie est refusée ----------------------
+
+
+def _manifest_of(data: bytes) -> dict[str, Any]:
+    meta: dict[str, Any] = json.loads(zipfile.ZipFile(io.BytesIO(data)).read(MANIFEST))
+    return meta
+
+
+def _users_with_admin_profile(data: bytes, email: str) -> bytes:
+    """Les lignes de `users` de l'archive, où le compte `email` porte le profil du compte
+    administrateur."""
+    source = zipfile.ZipFile(io.BytesIO(data))
+    meta = _manifest_of(data)
+    columns = [c["name"] for t in meta["tables"] if t["name"] == "users" for c in t["columns"]]
+    at_email, at_profile = columns.index("email"), columns.index("profile_id")
+    rows = [line.split("\t") for line in source.read("base/users.copy").decode().splitlines()]
+    profile = next(row[at_profile] for row in rows if row[at_email] == ADMIN_EMAIL)
+    changed = 0
+    for row in rows:
+        if row[at_email] == email:
+            assert row[at_profile] != profile
+            row[at_profile] = profile
+            changed += 1
+    assert changed == 1
+    return "".join("\t".join(row) + "\n" for row in rows).encode()
+
+
+def _without_signature(meta: dict[str, Any]) -> None:
+    del meta["signature"]
+
+
+def _signed_with_another_key(meta: dict[str, Any]) -> None:
+    meta["signature"]["value"] = manifest_signature(meta, bytes.fromhex(OTHER_MASTER_KEY))
+
+
+def _key_check_as_signature(meta: dict[str, Any]) -> None:
+    meta["signature"]["value"] = meta["key_check"]["value"]
+
+
+def _other_public_url(meta: dict[str, Any]) -> None:
+    meta["to_review_after_restore"]["public_url"] = "https://ailleurs.example.com"
+
+
+async def test_archive_modifiee_hors_d_ossie_refusee(
+    app: FastAPI, admin_b: AsyncClient, settings: Settings, archive_a: bytes
+) -> None:
+    """Critère 1 du ticket bc33ae6b : un fichier de l'archive changé après la sauvegarde,
+    manifeste remis d'accord sans la clé de l'instance. Refus nommé, rien n'a changé
+    (`_refused` compare la base et les volumes de B avant et après)."""
+    users = {"base/users.copy": _users_with_admin_profile(archive_a, "vendeur@example.com")}
+    work = zipfile.ZipFile(io.BytesIO(archive_a)).read("volumes/work.tar")
+    volume = {"volumes/work.tar": work.replace(b"nom: Caisse\n", b"nom: Rayons\n")}
+    assert volume["volumes/work.tar"] != work
+    crafted = [
+        # La signature d'origine, sur un manifeste qui n'est plus celui qu'elle signait.
+        _rewrite(archive_a, replace=users, sign=False),
+        _rewrite(archive_a, replace=volume, sign=False),
+        # Le contenu intact, le manifeste seul retouché.
+        _rewrite(archive_a, manifest=_other_public_url, sign=False),
+        # Plus de signature, ou une signature qui n'est pas celle de la clé de l'instance.
+        _rewrite(archive_a, replace=users, manifest=_without_signature, sign=False),
+        _rewrite(archive_a, replace=users, manifest=_signed_with_another_key, sign=False),
+        _rewrite(archive_a, replace=users, manifest=_key_check_as_signature, sign=False),
+    ]
+    for data in crafted:
+        await _refused(app, admin_b, settings, data, "restore_signature_invalid")
+
+
+async def test_archive_sans_signature_refusee(
+    app: FastAPI, admin_b: AsyncClient, settings: Settings, archive_a: bytes
+) -> None:
+    """Décision de Gael du 20/12/2026 : une archive sans signature (telle qu'elles étaient
+    faites avant ce contrôle), même intacte, est refusée pour tout le monde. Le compte qui
+    l'envoie ici est administrateur."""
+    unsigned = _rewrite(archive_a, manifest=_without_signature, sign=False)
+    assert "signature" not in _manifest_of(unsigned)
+    await _refused(app, admin_b, settings, unsigned, "restore_signature_invalid")
+
+
+async def test_partie_changee_sous_un_manifeste_signe_refusee(
+    app: FastAPI, admin_b: AsyncClient, settings: Settings, archive_a: bytes
+) -> None:
+    """Critère 1, l'autre moitié : le manifeste d'origine, signature valable, et une partie
+    de même taille dont le contenu a changé. Son empreinte signée ne correspond plus."""
+    original = _manifest_of(archive_a)
+
+    def untouched(meta: dict[str, Any]) -> None:
+        meta.clear()
+        meta.update(original)
+
+    source = zipfile.ZipFile(io.BytesIO(archive_a))
+    for entry, old, new in (
+        ("base/users.copy", b"vendeur@example.com", b"gerante@example.com"),
+        ("volumes/work.tar", b"nom: Caisse\n", b"nom: Rayons\n"),
+    ):
+        body = source.read(entry)
+        changed = body.replace(old, new)
+        assert changed != body and len(changed) == len(body)
+        data = _rewrite(archive_a, replace={entry: changed}, manifest=untouched, sign=False)
+        assert _manifest_of(data) == original
+        await _refused(app, admin_b, settings, data, "restore_archive_incomplete")
+
+
+async def test_archive_remplacee_apres_le_controle_refusee(
+    app: FastAPI, admin_b: AsyncClient, settings: Settings, archive_a: bytes
+) -> None:
+    """La signature est revue au moment de restaurer : un fichier qui ne serait plus celui
+    que le contrôle a vu est refusé avant tout changement."""
+    before = await _state_of_b(app, settings)
+    ready = await _upload(admin_b, archive_a)
+    assert ready["state"] == "ready", ready
+    users = {"base/users.copy": _users_with_admin_profile(archive_a, "vendeur@example.com")}
+    app.state.restore.upload.write_bytes(_rewrite(archive_a, replace=users, sign=False))
+    answer = await admin_b.post(
+        f"{RESTORE}/start", json={"token": ready["id"], "confirmation": "RESTAURER"}
+    )
+    assert answer.status_code == 202, answer.text
+    done = await _wait(admin_b, ready["id"], {"done", "failed"})
+    assert done["state"] == "failed" and done["changed"] is False, done
+    assert done["error"]["code"] == "restore_signature_invalid"
+    assert await _state_of_b(app, settings) == before
+    assert (await admin_b.get("/api/session")).json()["authenticated"] is True
+    for volume in volumes(settings):
+        assert not volume.staging.exists()
+    assert not app.state.restore.upload.exists()
+    assert not marker_path(settings).exists()
+
+
+@pytest.mark.parametrize(
+    "signature",
+    [
+        None,
+        "",
+        "0" * 64,
+        [],
+        {},
+        {"value": None},
+        {"value": 0},
+        {"value": ""},
+        {"value": "0" * 64},
+        {"value": "é" * 64},
+        {"value": ["0" * 64]},
+    ],
+)
+def test_signature_absente_ou_mal_formee_refusee(signature: object) -> None:
+    """Le contrôle de la signature vient juste après celui de la clé maîtresse, avant toute
+    autre lecture du manifeste : aucune forme inattendue ne passe, ni ne fait une panne."""
+    key = bytes.fromhex(TEST_MASTER_KEY)
+    manifest: dict[str, Any] = {
+        "format": FORMAT,
+        "format_version": FORMAT_VERSION,
+        "key_check": {"value": key_check(key)},
+    }
+    if signature is not None:
+        manifest["signature"] = signature
+    empty = io.BytesIO()
+    with zipfile.ZipFile(empty, "w"):
+        pass
+    with zipfile.ZipFile(empty) as archive:
+        with pytest.raises(RestoreRefused) as caught:
+            plan_archive(archive, manifest, key)
+        assert caught.value.code == "restore_signature_invalid"
+        # Signé avec la clé de l'instance, le même manifeste atteint les contrôles suivants.
+        manifest["signature"] = {"value": manifest_signature(manifest, key)}
+        with pytest.raises(RestoreRefused) as caught:
+            plan_archive(archive, manifest, key)
+        assert caught.value.code == "restore_not_a_backup"
+        # Avec une autre clé maîtresse, c'est d'abord la clé qui est nommée.
+        with pytest.raises(RestoreRefused) as caught:
+            plan_archive(archive, manifest, bytes.fromhex(OTHER_MASTER_KEY))
+        assert caught.value.code == "restore_other_master_key"
+
+
 # --- Critère 3 : archive d'un schéma plus ancien ------------------------------------------
 
 
@@ -701,6 +893,265 @@ def test_reglages_git_ordinaires_admis() -> None:
         '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n',
         ".git/config",
     )
+
+
+# --- Ticket b99d19b7 : un dépôt Git que les contrôles n'auraient pas examiné --------------
+
+_SPACE_DIR = "11111111-2222-4333-8444-555555555555"
+_COPY_DIR = f"{_SPACE_DIR}/main"
+# Témoin inoffensif : lancé, ce script ne ferait que créer un fichier vide.
+_SCRIPT = b"#!/bin/sh\n: > temoin\n"
+_MONITOR = b'[core]\n\tfsmonitor = ": > temoin; false"\n'
+_ELSEWHERE = b"../commun\n"
+
+
+def _dir(name: str) -> tuple[tarfile.TarInfo, None]:
+    info = tarfile.TarInfo(name)
+    info.type = tarfile.DIRTYPE
+    info.mode = 0o755
+    return info, None
+
+
+def _work_members(data: bytes) -> list[tuple[tarfile.TarInfo, bytes | None]]:
+    """Les membres du volume de travail d'une archive, pour la retoucher."""
+    work = zipfile.ZipFile(io.BytesIO(data)).read("volumes/work.tar")
+    with tarfile.open(fileobj=io.BytesIO(work)) as tar:
+        return [
+            (m, tar.extractfile(m).read() if m.isreg() else None)  # type: ignore[union-attr]
+            for m in tar.getmembers()
+        ]
+
+
+def _hooks_through_link(
+    members: list[tuple[tarfile.TarInfo, bytes | None]], repo: str
+) -> list[tuple[tarfile.TarInfo, bytes | None]]:
+    """Le dossier des crochets remplacé par un lien vers un dossier de la copie."""
+    hooks = f"{repo}/.git/hooks"
+    kept = [(m, b) for m, b in members if m.name != hooks and not m.name.startswith(f"{hooks}/")]
+    return [
+        *kept,
+        _link(hooks, "../outils"),
+        _file(f"{repo}/outils/post-checkout", _SCRIPT, 0o755),
+    ]
+
+
+def _git_dir_moved(
+    members: list[tuple[tarfile.TarInfo, bytes | None]], repo: str
+) -> list[tuple[tarfile.TarInfo, bytes | None]]:
+    """Le contenu de `.git` déplacé dans un dossier voisin, que `commondir` désigne."""
+    git = f"{repo}/.git/"
+    out: list[tuple[tarfile.TarInfo, bytes | None]] = []
+    for member, body in members:
+        rest = member.name.removeprefix(git)
+        if not member.name.startswith(git) or rest in ("HEAD", "index"):
+            out.append((member, body))
+        elif body is not None:
+            extra = _MONITOR if rest == "config" else b""
+            out.append(_file(f"{repo}/commun/{rest}", body + extra, member.mode))
+        elif member.isdir():
+            out.append(_dir(f"{repo}/commun/{rest}"))
+    return [
+        *out,
+        _file(f"{repo}/.git/commondir", _ELSEWHERE),
+        _file(f"{repo}/commun/hooks/post-checkout", _SCRIPT, 0o755),
+    ]
+
+
+@pytest.mark.parametrize("tamper", [_hooks_through_link, _git_dir_moved])
+async def test_depot_git_detourne_refuse(
+    app: FastAPI,
+    admin_b: AsyncClient,
+    settings: Settings,
+    archive_a: bytes,
+    instance_a: InstanceA,
+    tamper: Callable[..., list[tuple[tarfile.TarInfo, bytes | None]]],
+) -> None:
+    """Critère 1 : une sauvegarde réelle dont le dépôt ferait lire à git ses crochets ou ses
+    réglages ailleurs que dans son dossier `.git` est refusée aux contrôles. Rien n'est
+    extrait, l'instance est inchangée."""
+    repo = f"{instance_a.space}/main"
+    members = tamper(_work_members(archive_a), repo)
+    crafted = _rewrite(archive_a, replace={"volumes/work.tar": _tar(members)})
+    await _refused(app, admin_b, settings, crafted, "restore_git_config")
+    for volume in volumes(settings):
+        assert not volume.staging.exists()
+
+
+def _volume(members: list[tuple[tarfile.TarInfo, bytes | None]]) -> tuple[zipfile.ZipFile, Part]:
+    """Un volume de travail fait de ces membres, comme `scan_volume` le reçoit."""
+    data = _tar(members)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("volumes/work.tar", data)
+    part = Part("volumes/work.tar", len(data), hashlib.sha256(data).hexdigest())
+    return zipfile.ZipFile(out), part
+
+
+def _copy(*extra: tuple[str, bytes | str, int]) -> list[tuple[tarfile.TarInfo, bytes | None]]:
+    """Une copie de travail minimale, plus des entrées (chemin sous la copie ; contenu d'un
+    fichier, ou cible d'un lien ; droits)."""
+    members: list[tuple[tarfile.TarInfo, bytes | None]] = [
+        _dir(f"{_COPY_DIR}/.git"),
+        _file(f"{_COPY_DIR}/.git/HEAD", b"ref: refs/heads/main\n"),
+        _file(f"{_COPY_DIR}/.git/config", b"[core]\n\tbare = false\n"),
+    ]
+    for name, content, mode in extra:
+        path = f"{_COPY_DIR}/{name}"
+        members.append(
+            _link(path, content) if isinstance(content, str) else _file(path, content, mode)
+        )
+    return members
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        pytest.param(
+            _copy((".git/hooks", "../outils", 0), ("outils/post-checkout", _SCRIPT, 0o755)),
+            id="lien-dossier-des-crochets",
+        ),
+        pytest.param(
+            _copy((".git/hooks/post-checkout", "../../outils/crochet", 0)), id="lien-crochet"
+        ),
+        pytest.param(
+            _copy((".git/hooks/pre-commit.sample", "../../outils/crochet", 0)),
+            id="lien-exemple-de-crochet",
+        ),
+        pytest.param(_copy((".git/info", "../outils", 0)), id="lien-info"),
+        pytest.param(_copy((".git/refs/heads/main", "../../../outils/tete", 0)), id="lien-profond"),
+        pytest.param(_copy((".git/commondir", _ELSEWHERE, 0o644)), id="commondir"),
+        pytest.param(
+            _copy((".git/worktrees/x/commondir", b"../../../commun\n", 0o644)),
+            id="commondir-copie-liee",
+        ),
+        pytest.param(
+            _copy((".git/worktrees/x/commondir", b"/srv/commun\n", 0o644)),
+            id="commondir-copie-liee-absolu",
+        ),
+        pytest.param(
+            _copy((".git/worktrees/x/commondir", b"../.." + b"/" * 40, 0o644)),
+            id="commondir-copie-liee-trop-long",
+        ),
+        pytest.param(
+            _copy((".git/worktrees/x/commondir", "../../HEAD", 0)), id="commondir-copie-liee-lien"
+        ),
+        # Même règle de nom que `is_git_dir_name` : ce qu'un système de fichiers qui ignore
+        # la casse ou les points finaux lit comme `.git`, et comme ses sous-dossiers.
+        pytest.param(_copy(("sous/.GIT/hooks", "../outils", 0)), id="nom-GIT-lien"),
+        pytest.param(_copy(("sous/.git./commondir", _ELSEWHERE, 0o644)), id="nom-git-point"),
+        pytest.param(_copy(("sous/.Git /info", "../outils", 0)), id="nom-git-espace"),
+        pytest.param(_copy(("sous/.GIT/config", _MONITOR, 0o644)), id="nom-GIT-reglage"),
+        pytest.param(_copy(("sous/.GIT", b"gitdir: ../ailleurs\n", 0o644)), id="nom-GIT-fichier"),
+        pytest.param(_copy((".git/HOOKS/post-checkout", _SCRIPT, 0o755)), id="nom-HOOKS-crochet"),
+        pytest.param(_copy((".git/COMMONDIR", _ELSEWHERE, 0o644)), id="nom-COMMONDIR"),
+        # Le dossier d'une copie ou d'un espace qui serait lui-même un dépôt.
+        pytest.param(
+            [
+                _dir(f"{_COPY_DIR}/.git"),
+                _file(f"{_COPY_DIR}/HEAD", b"ref: refs/heads/main\n"),
+                _dir(f"{_COPY_DIR}/objects"),
+                _dir(f"{_COPY_DIR}/refs"),
+                _file(f"{_COPY_DIR}/config", _MONITOR),
+            ],
+            id="copie-elle-meme-depot",
+        ),
+        pytest.param(
+            [
+                _file(f"{_SPACE_DIR}/head", b"ref: refs/heads/main\n"),
+                _dir(f"{_SPACE_DIR}/Objects"),
+                _dir(f"{_SPACE_DIR}/REFS"),
+                _dir(f"{_COPY_DIR}"),
+            ],
+            id="espace-lui-meme-depot",
+        ),
+        pytest.param(
+            [
+                _file(f"{_COPY_DIR}/HEAD", b"ref: refs/heads/main\n"),
+                _file(f"{_COPY_DIR}/commondir", _ELSEWHERE),
+            ],
+            id="copie-renvoyee-ailleurs",
+        ),
+    ],
+)
+def test_depot_git_hors_de_son_dossier_refuse(
+    members: list[tuple[tarfile.TarInfo, bytes | None]], tmp_path: Path
+) -> None:
+    """Critère 2 : refusé au contrôle, et de même à l'extraction (mêmes règles)."""
+    archive, part = _volume(members)
+    with pytest.raises(RestoreRefused) as caught:
+        scan_volume(archive, "work", part)
+    assert caught.value.code == "restore_git_config"
+    with pytest.raises(RestoreRefused) as caught:
+        extract_volume(archive, "work", part, tmp_path / "extrait")
+    assert caught.value.code == "restore_git_config"
+
+
+@pytest.mark.parametrize(
+    ("members", "kept"),
+    [
+        pytest.param(
+            _copy(
+                ("livres/roman.yaml", b"titre: Le roman\n", 0o644), ("docs/lien", "../livres", 0)
+            ),
+            "docs/lien",
+            id="lien-hors-de-git",
+        ),
+        pytest.param(
+            _copy((".git/hooks/pre-commit.sample", _SCRIPT, 0o755)),
+            ".git/hooks/pre-commit.sample",
+            id="exemple-de-crochet",
+        ),
+        # Ce que git écrit pour une copie liée : chaque vue de brouillon en laisse un.
+        pytest.param(
+            _copy(
+                (".git/worktrees/x/commondir", b"../..\n", 0o644),
+                (".git/worktrees/x/gitdir", b"/ailleurs/main.views/x/.git\n", 0o644),
+            ),
+            ".git/worktrees/x/commondir",
+            id="copie-liee",
+        ),
+        pytest.param(
+            _copy((".git/refs/heads/commondir", b"0" * 40 + b"\n", 0o644)),
+            ".git/refs/heads/commondir",
+            id="branche-nommee-commondir",
+        ),
+        pytest.param(
+            _copy(("objects/livre.yaml", b"x", 0o644), ("refs/livre.yaml", b"x", 0o644)),
+            "objects/livre.yaml",
+            id="dossiers-objects-et-refs-sans-HEAD",
+        ),
+        # Des branches nommées ainsi : leurs copies sont des dossiers, pas un dépôt.
+        pytest.param(
+            [
+                *_copy(),
+                *(_dir(f"{_SPACE_DIR}/{name}/.git") for name in ("HEAD", "objects", "refs")),
+            ],
+            ".git/HEAD",
+            id="copies-nommees-HEAD-objects-refs",
+        ),
+    ],
+)
+def test_depot_git_ordinaire_admis(
+    members: list[tuple[tarfile.TarInfo, bytes | None]], kept: str, tmp_path: Path
+) -> None:
+    """Critère 2, cas admis : contrôle puis extraction passent, le contenu est là."""
+    archive, part = _volume(members)
+    scan_volume(archive, "work", part)
+    extract_volume(archive, "work", part, tmp_path / "extrait")
+    assert os.path.lexists(tmp_path / "extrait" / _COPY_DIR / kept)
+    assert (tmp_path / "extrait" / _COPY_DIR / ".git" / "config").is_file()
+
+
+def test_sauvegarde_avec_une_vue_de_brouillon_admise(
+    archive_a: bytes, instance_a: InstanceA
+) -> None:
+    """Critère 4 : la sauvegarde d'une instance qui a une vue de brouillon porte le renvoi
+    de sa copie liée ; les contrôles l'admettent (l'aller-retour complet la restaure)."""
+    archive = zipfile.ZipFile(io.BytesIO(archive_a))
+    with tarfile.open(fileobj=io.BytesIO(archive.read("volumes/work.tar"))) as tar:
+        assert f"{instance_a.space}/main/.git/worktrees/x/commondir" in tar.getnames()
+    work = next(v for v in json.loads(archive.read(MANIFEST))["volumes"] if v["name"] == "work")
+    scan_volume(archive, "work", Part(work["entry"], work["bytes"], work["sha256"]))
 
 
 async def test_hors_des_espaces_rien_n_est_extrait_a_la_racine(
@@ -907,6 +1358,19 @@ async def test_sans_la_capacite_403(app: FastAPI, client: AsyncClient, archive_a
     start = await client.post(f"{RESTORE}/start", json={"token": "x", "confirmation": "RESTORE"})
     assert start.status_code == 403
     assert (await client.delete(RESTORE)).status_code == 403
+
+
+async def test_archive_envoyee_sans_type_controlee_comme_les_autres(
+    admin_b: AsyncClient, archive_a: bytes
+) -> None:
+    """Ticket a824c514 : l'archive part en flux quel que soit son type déclaré. Envoyée
+    sans `Content-Type` par qui tient le droit, elle est reçue entière et contrôlée."""
+    answer = await admin_b.post(f"{RESTORE}/upload", content=archive_a)
+    assert answer.status_code == 202, answer.text
+    assert "content-type" not in answer.request.headers
+    assert answer.json()["total"] == len(archive_a)
+    ready = await _wait(admin_b, answer.json()["id"], {"ready", "refused"})
+    assert ready["state"] == "ready", ready
 
 
 async def test_archive_abandonnee_supprimee(

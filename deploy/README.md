@@ -293,6 +293,10 @@ sauvegarde de la base relève de son serveur.
 archive zip : la base, les volumes `work` et `snapshots`. Ni `sources` (il se re-descend),
 ni `worktrees`, ni `SECRETS_MASTER_KEY` : la clé se garde à part.
 
+L'archive est signée avec `SECRETS_MASTER_KEY` : elle se restaure telle qu'elle a été
+téléchargée. Modifiée après coup, ou faite par une version d'Ossie qui ne signait pas encore
+ses sauvegardes, elle est refusée.
+
 ### Passer sur une nouvelle machine
 
 1. Installer Ossie sur la nouvelle machine ([kit d'installation](#kit-dinstallation)) avec
@@ -301,7 +305,7 @@ ni `worktrees`, ni `SECRETS_MASTER_KEY` : la clé se garde à part.
    déchiffreraient pas).
 2. Ouvrir l'instance, créer le compte administrateur demandé à la première ouverture.
 3. **Réglages › Sauvegarde › Restaurer une sauvegarde** : envoyer l'archive. Elle est
-   contrôlée d'abord (clé maîtresse, intégrité, version) ; l'écran montre ce qu'elle
+   contrôlée d'abord (clé maîtresse, signature, intégrité, version) ; l'écran montre ce qu'elle
    contient. Rien ne change avant d'avoir tapé `RESTAURER`.
 4. La restauration remplace toute l'instance et ferme toutes les sessions. L'instance ne
    répond à personne pendant ce temps, puis repart d'elle-même : pas de redémarrage du
@@ -313,9 +317,9 @@ ni `worktrees`, ni `SECRETS_MASTER_KEY` : la clé se garde à part.
      retour de la nouvelle machine ;
    - **les sources** : relancer leurs collectes, leur code n'est pas dans l'archive.
 
-L'archive d'une version plus ancienne d'Ossie est acceptée : la base est mise à jour après
-la restauration. Celle d'une version plus récente est refusée : mettre d'abord l'instance
-à jour.
+L'archive signée d'une version plus ancienne d'Ossie est acceptée : la base est mise à jour
+après la restauration. Celle d'une version plus récente est refusée : mettre d'abord
+l'instance à jour.
 
 Place sur le disque : le volume `work` doit pouvoir tenir l'archive envoyée et son contenu
 décompressé, en plus de son contenu actuel (l'écran le vérifie). Avec une base externe, la
