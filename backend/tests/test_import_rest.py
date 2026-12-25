@@ -29,6 +29,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from urban_http import ExecuteResult, HttpRequestModel, HttpResponse
 
 from ossie_studio.crypto import SecretValue
 from ossie_studio.doc_index.queue import PUBLISH, request_pass
@@ -45,10 +46,12 @@ from ossie_studio.imports.declaration import (
     parse_declaration,
 )
 from ossie_studio.imports.rest import (
+    EXCERPT,
     RestError,
     auth_for,
     call,
     contract_operations,
+    fetch_page,
     full_url,
     scrub,
     secret_forms,
@@ -326,6 +329,112 @@ def test_masquage_du_secret_dans_une_valeur_json() -> None:
         "n": 3,
         "***": "clé",
     }
+
+
+# --- Le début d'une réponse en erreur : masqué d'abord, coupé ensuite (ticket 8006cdc2) ------
+
+_LONG_TOKEN = "jeton-invente-0123456789abcdefghijklmnopq"
+
+
+def _pieces(secret: str, size: int = 6) -> set[str]:
+    """Tous les morceaux de `size` caractères du secret : aucun ne doit rester lisible."""
+    return {secret[i : i + size] for i in range(len(secret) - size + 1)}
+
+
+def _answering(body: bytes, status: int) -> Callable[[HttpRequestModel], ExecuteResult]:
+    def run(model: HttpRequestModel) -> ExecuteResult:
+        response = HttpResponse(
+            status=status,
+            reason="",
+            headers=[("Content-Type", "application/json")],
+            body=body,
+            url=model.url,
+        )
+        return ExecuteResult(response=response, attempts=1, issues=[], access_token=None)
+
+    return run
+
+
+def _excerpt(body: str, secret: str = _LONG_TOKEN, *, category: str = "api_token") -> str:
+    request = bind(parse_request({"method": "GET", "path": "/livres"}), "https://api.example.com")
+    with pytest.raises(RestError) as refused:
+        fetch_page(
+            request, auth_for(category, SecretValue(secret)), run=_answering(body.encode(), 400)
+        )
+    assert refused.value.code == "import_rest_status"
+    shown = refused.value.detail["excerpt"]
+    assert isinstance(shown, str) and len(shown) <= EXCERPT
+    return shown
+
+
+@pytest.mark.parametrize(
+    ("start", "masked"),
+    [
+        (100, True),  # tout entier avant la borne
+        (EXCERPT - 25, True),  # à cheval sur la borne
+        (EXCERPT - 1, True),  # un seul caractère avant la borne
+        (EXCERPT, False),  # juste après la borne : rien à masquer
+    ],
+)
+def test_extrait_aucun_morceau_du_jeton_autour_de_la_borne(start: int, masked: bool) -> None:
+    shown = _excerpt("." * start + _LONG_TOKEN + "." * 50)
+    assert not any(piece in shown for piece in _pieces(_LONG_TOKEN))
+    assert set(shown) <= {".", "*"}  # pas même un caractère du jeton
+    assert ("*" in shown) is masked
+    if start == EXCERPT - 25:
+        assert "***" in shown
+
+
+def test_extrait_jeton_plus_long_que_la_borne() -> None:
+    secret = "".join(f"{n:04d}-" for n in range(100))
+    shown = _excerpt(f"refus : {secret} fin", secret)
+    assert shown == "refus : *** fin"
+
+
+def test_extrait_jeton_repete_le_masque_raccourcit_le_texte() -> None:
+    # Chaque masque raccourcit le texte : des jetons bien au-delà de la borne remontent dans
+    # l'extrait. Ils doivent être masqués aussi, le dernier compris.
+    shown = _excerpt(" ".join([_LONG_TOKEN] * 200))
+    assert set(shown) == {"*", " "}
+
+
+def test_extrait_forme_encodee_d_une_authentification_basic_coupee_par_la_borne() -> None:
+    pair = f"ana:{PASSWORD}"
+    encoded = base64.b64encode(pair.encode()).decode()
+    shown = _excerpt("." * (EXCERPT - 10) + encoded, pair, category="api_basic")
+    assert shown == "." * (EXCERPT - 10) + "***"
+
+
+def test_extrait_corps_vide_court_ou_sans_secret() -> None:
+    assert _excerpt("") == ""
+    assert _excerpt("panne") == "panne"
+    long_body = "refus de l'API ; " * 40
+    assert _excerpt(long_body) == long_body[:EXCERPT]
+    request = bind(parse_request({"method": "GET", "path": "/livres"}), "https://api.example.com")
+    answer = _answering(long_body.encode(), 400)
+    with pytest.raises(RestError) as refused:
+        fetch_page(request, None, run=answer)
+    assert refused.value.detail["excerpt"] == long_body[:EXCERPT]
+
+
+def test_extrait_masque_d_une_reponse_non_json_aussi() -> None:
+    body = ("<" + "." * (EXCERPT - 26) + _LONG_TOKEN + ">").encode()
+    auth = auth_for("api_token", SecretValue(_LONG_TOKEN))
+    request = bind(parse_request({"method": "GET", "path": "/livres"}), "https://api.example.com")
+    expected = "<" + "." * (EXCERPT - 26) + "***>"
+    for status, code in ((400, "import_rest_status"), (200, "import_rest_not_json")):
+        with pytest.raises(RestError) as refused:
+            fetch_page(request, auth, run=_answering(body, status))
+        assert refused.value.code == code
+        assert refused.value.detail["excerpt"] == expected
+
+
+def test_extrait_d_un_corps_de_la_taille_maximale_reste_rapide() -> None:
+    body = "." * (EXCERPT - 25) + _LONG_TOKEN + "." * (api_send.MAX_RESPONSE_BYTES - 400)
+    started = time.perf_counter()
+    shown = _excerpt(body)
+    assert time.perf_counter() - started < 2
+    assert shown == "." * (EXCERPT - 25) + "***" + "." * 22
 
 
 # --- L'appel, contre le serveur local --------------------------------------------------------
