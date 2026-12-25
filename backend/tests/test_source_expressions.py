@@ -347,6 +347,7 @@ KEPT: dict[str, tuple[tuple[str, str, str], ...]] = {
         (r"[^\W_]+", "", SUITE_FINALE),
         (r"\{([^{}]*)\}", "", DISJOINTES),
     ),
+    "sources/dbt_extract.py": (("[^A-Za-z0-9._-]+", "", SUITE_FINALE),),
     "sources/explorer_detail.py": (("[^a-z0-9]+", "", SUITE_FINALE),),
     "sources/npm_modules.py": ((r"(\d+)", "", DISJOINTES),),
     "sources/paths.py": (("^[a-z0-9]+(?:-[a-z0-9]+)*$", "", UN_DEPART),),
