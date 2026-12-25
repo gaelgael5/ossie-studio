@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 
 import pytest
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 
-from ossie_studio.users.service import AdminLockoutError, db_assign_profile, search_key
+from ossie_studio.users.service import (
+    AdminLockoutError,
+    db_assign_profile,
+    db_lock_admin_holders,
+    search_key,
+)
 from tests.conftest import bootstrap_admin, create_plain_user, login
 from tests.space_connection_helpers import insert_space
 
@@ -187,6 +192,142 @@ async def test_deux_retraits_simultanes_un_seul_passe(admin: AsyncClient, app: F
             await asyncio.wait_for(late, timeout=10)
     assert waited
     assert await _active_admins(app) == {second}
+
+
+# --- Désactiver ou supprimer le dernier administrateur actif (ticket c812e5e9) -------------
+# Changer le profil, désactiver et supprimer passent par le même verrou et le même contrôle :
+# lus chacun de leur côté, deux gestes simultanés laisseraient l'instance sans administrateur.
+
+_ADMIN_PASSWORD = "mot-de-passe-second-admin"
+
+
+@pytest.fixture
+async def bob(admin: AsyncClient, app: FastAPI) -> AsyncIterator[tuple[uuid.UUID, AsyncClient]]:
+    """Le second administrateur, connecté."""
+    await create_plain_user(app, "bob@example.org", _ADMIN_PASSWORD)
+    async with app.state.pool.acquire() as conn:
+        user_id = await conn.fetchval(
+            "UPDATE users SET profile_id = (SELECT id FROM profiles WHERE is_admin) "
+            "WHERE email = 'bob@example.org' RETURNING id"
+        )
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as second:
+        await login(second, "bob@example.org", _ADMIN_PASSWORD)
+        yield user_id, second
+
+
+def _remove(client: AsyncClient, gesture: str, user_id: uuid.UUID) -> Awaitable[Response]:
+    if gesture == "disabled":
+        return client.put(f"/api/users/{user_id}/disabled", json={"disabled": True})
+    return client.post(f"/api/users/{user_id}/deletion", json={})
+
+
+async def _waiting(app: FastAPI, count: int) -> None:
+    """Attend que `count` gestes soient arrêtés sur le verrou (2 s au plus : sans verrou, ils
+    ne s'arrêtent pas, et c'est le résultat qui le dit)."""
+    for _ in range(40):
+        async with app.state.pool.acquire() as conn:
+            stopped = await conn.fetchval(
+                "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database "
+                "WHERE l.locktype = 'advisory' AND NOT l.granted AND d.datname = current_database()"
+            )
+        if stopped >= count:
+            return
+        await asyncio.sleep(0.05)
+
+
+async def _user_audits(app: FastAPI, user_id: uuid.UUID) -> int:
+    async with app.state.pool.acquire() as conn:
+        value = await conn.fetchval(
+            "SELECT count(*) FROM audit_log WHERE object_type = 'user' AND object_id = $1",
+            str(user_id),
+        )
+    return int(value)
+
+
+@pytest.mark.parametrize("gesture", ["disabled", "deletion"])
+async def test_ecarter_un_administrateur_pendant_qu_il_retire_le_profil_de_l_auteur(
+    admin: AsyncClient, app: FastAPI, bob: tuple[uuid.UUID, AsyncClient], gesture: str
+) -> None:
+    pid = uuid.UUID(await _profile(admin, "Lecteur", ["spaces:read"]))
+    alice, (bob_id, bob_client) = await _admin_user_id(app), bob
+    async with app.state.pool.acquire() as conn:
+        # Bob retire le profil d'Alice : écrit, pas encore validé.
+        transaction = conn.transaction()
+        await transaction.start()
+        await db_assign_profile(conn, alice, pid)
+        late = asyncio.ensure_future(_remove(admin, gesture, bob_id))
+        await _waiting(app, 1)
+        await transaction.commit()
+        refused = await asyncio.wait_for(late, timeout=10)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"] == "admin_lockout"
+    assert await _active_admins(app) == {bob_id}
+    # Rien n'a été écrit : ni journal, ni session coupée.
+    assert await _user_audits(app, bob_id) == 0
+    assert (await bob_client.get("/api/users")).status_code == 200
+
+
+@pytest.mark.parametrize("gesture", ["disabled", "deletion"])
+async def test_deux_administrateurs_qui_s_ecartent_l_un_l_autre_un_seul_passe(
+    admin: AsyncClient, app: FastAPI, bob: tuple[uuid.UUID, AsyncClient], gesture: str
+) -> None:
+    alice, (bob_id, bob_client) = await _admin_user_id(app), bob
+    async with app.state.pool.acquire() as conn:
+        # Chacun a émis une clé d'API : la révoquer vise aussi la ligne de l'autre compte. Pris
+        # après elle, le verrou laisserait les deux gestes se bloquer mutuellement.
+        agent = await conn.fetchval(
+            "INSERT INTO agent_profiles (name, primitives) VALUES ('agent', '{}') RETURNING id"
+        )
+        for user_id, prefix in ((alice, "cle-a"), (bob_id, "cle-b")):
+            await conn.execute(
+                "INSERT INTO api_keys (label, prefix, key_hash, created_by, agent_profile_id) "
+                "VALUES ($1, $1, $1, $2, $3)",
+                prefix,
+                user_id,
+                agent,
+            )
+        transaction = conn.transaction()
+        await transaction.start()
+        await db_lock_admin_holders(conn)
+        both = asyncio.gather(_remove(admin, gesture, bob_id), _remove(bob_client, gesture, alice))
+        await _waiting(app, 2)
+        await transaction.commit()
+        answers = await asyncio.wait_for(both, timeout=10)
+    assert sorted(a.status_code for a in answers) == [200, 409], [a.text for a in answers]
+    assert next(a for a in answers if a.status_code == 409).json()["error"] == "admin_lockout"
+    assert len(await _active_admins(app)) == 1
+
+
+@pytest.mark.parametrize("gesture", ["disabled", "deletion"])
+async def test_un_administrateur_d_equipe_n_ecarte_pas_le_dernier_profil_administrateur(
+    admin: AsyncClient, app: FastAPI, gesture: str
+) -> None:
+    # L'auteur est administrateur par son équipe : il agit, mais ne compte pas.
+    alice = await _admin_user_id(app)
+    me = await _manager(app, admin, ["users:read"])
+    team = await _team(app, await _admin_profile_id(app))
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("INSERT INTO user_teams (user_id, team_id) VALUES ($1, $2)", me, team)
+    refused = await _remove(admin, gesture, alice)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"] == "admin_lockout"
+    assert await _active_admins(app) == {alice}
+
+
+@pytest.mark.parametrize("gesture", ["disabled", "deletion"])
+async def test_ecarter_un_compte_qui_n_est_pas_le_dernier_administrateur_permis(
+    admin: AsyncClient, app: FastAPI, gesture: str
+) -> None:
+    alice, other = await _admin_user_id(app), await _second_admin(app)
+    plain = await _insert_user(app, "simple@example.org")
+    asleep = await _second_admin(app)
+    assert (await _remove(admin, "disabled", asleep)).status_code == 200
+    # Un autre administrateur actif, un compte ordinaire, un administrateur déjà désactivé.
+    for target in (other, plain, asleep):
+        response = await _remove(admin, gesture, target)
+        assert response.status_code == 200, response.text
+    assert await _active_admins(app) == {alice}
 
 
 @pytest.fixture

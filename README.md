@@ -193,8 +193,9 @@ de recherche normalisée, sans extension Postgres), on **filtre par profil**
 « Utilisateurs : modifier ») — effectif dès la requête suivante de la personne.
 Le nom d'affichage et la date de dernière connexion viennent des connexions
 (nom capté des claims OIDC). **Anti-verrouillage** : retirer le profil
-Administrateur au dernier administrateur actif est refusé. Chaque assignation
-est journalisée (auteur, utilisateur, ancien et nouveau profil).
+Administrateur au dernier administrateur actif, désactiver son compte ou le
+supprimer est refusé. Chaque assignation est journalisée (auteur, utilisateur,
+ancien et nouveau profil).
 
 **Rôles OIDC → profil.** Chaque connecteur OIDC peut déclarer le **chemin du
 claim** portant les rôles (`groups`, `realm_access.roles`) et une liste

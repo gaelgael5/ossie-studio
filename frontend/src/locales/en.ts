@@ -10606,7 +10606,7 @@ export const en = {
       profile_default_protected: 'The default profile cannot be deleted.',
       user_not_found: 'User not found.',
       admin_lockout:
-        'Not possible: this would remove the Administrator profile from the last active administrator.',
+        'Not possible: no active account would have the Administrator profile any more. Give this profile to another active account first.',
       space_last_admin:
         'Not possible: this is the last administrator of the space. Name another one first.',
       account_disable_self:

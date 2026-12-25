@@ -10635,7 +10635,7 @@ export const fr = {
       profile_default_protected: 'Le profil par défaut ne peut pas être supprimé.',
       user_not_found: 'Utilisateur introuvable.',
       admin_lockout:
-        'Impossible : ce serait retirer le profil Administrateur au dernier administrateur actif.',
+        'Impossible : plus aucun compte actif n’aurait le profil Administrateur. Donnez d’abord ce profil à un autre compte actif.',
       space_last_admin:
         'Impossible : c’est le dernier administrateur de l’espace. Nommez-en un autre d’abord.',
       account_disable_self:
