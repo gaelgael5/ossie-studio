@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import pytest
+import structlog
 from structlog.testing import capture_logs
 
+from ossie_studio.parsers import typescript
 from ossie_studio.parsers.conventions import load_schema, validate_schema
 from ossie_studio.parsers.typescript import TypeScriptParser, file_functions
 
@@ -601,8 +604,11 @@ def test_methode_sans_nom_tsx_ecartee() -> None:
     assert _method_names(code, "a.tsx", "a-usercontroller") == ["ok"]
 
 
-def test_methode_ecartee_tracee_au_journal() -> None:
+def test_methode_ecartee_tracee_au_journal(monkeypatch: pytest.MonkeyPatch) -> None:
     code = "export class Ctl {\n  find(?: number): void {}\n}\n"
+    # Un journaliseur neuf : celui du module garde sa configuration à sa première utilisation
+    # (`cache_logger_on_first_use`), et un test précédent a pu déjà s'en servir.
+    monkeypatch.setattr(typescript, "log", structlog.get_logger())
     with capture_logs() as logs:
         _method_names(code, "ctl.ts", "ctl-ctl")
     assert [(e["event"], e["file"], e["line"]) for e in logs] == [
