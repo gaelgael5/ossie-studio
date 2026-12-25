@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 
@@ -7,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from ossie_studio.users.service import search_key
+from ossie_studio.users.service import AdminLockoutError, db_assign_profile, search_key
 from tests.conftest import bootstrap_admin, create_plain_user, login
 from tests.space_connection_helpers import insert_space
 
@@ -113,6 +114,79 @@ async def test_anti_verrouillage_dernier_admin(admin: AsyncClient, app: FastAPI)
     response = await admin.put(f"/api/users/{admin_id}/profile", json={"profile_id": pid})
     assert response.status_code == 409
     assert response.json()["error"] == "admin_lockout"
+
+
+# --- Garder un administrateur actif (ticket d42bfe5b) ---------------------------------------
+
+
+async def _second_admin(app: FastAPI) -> uuid.UUID:
+    """Un autre compte actif au profil Administrateur."""
+    user_id = await _insert_user(app, f"admin-{uuid.uuid4().hex[:6]}@example.org")
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE users SET profile_id = (SELECT id FROM profiles WHERE is_admin) WHERE id = $1",
+            user_id,
+        )
+    return user_id
+
+
+async def _active_admins(app: FastAPI) -> set[uuid.UUID]:
+    async with app.state.pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT u.id FROM users u JOIN profiles p ON p.id = u.profile_id "
+            "WHERE p.is_admin AND u.disabled_at IS NULL"
+        )
+    return {r["id"] for r in rows}
+
+
+async def test_un_administrateur_desactive_ne_compte_pas(admin: AsyncClient, app: FastAPI) -> None:
+    pid = await _profile(admin, "Lecteur", ["spaces:read"])
+    me = await _admin_user_id(app)
+    other = await _second_admin(app)
+    assert (await admin.put(f"/api/users/{other}/disabled", json={"disabled": True})).is_success
+    # L'autre ne peut plus se connecter : je suis le dernier administrateur actif.
+    refused = await admin.put(f"/api/users/{me}/profile", json={"profile_id": pid})
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"] == "admin_lockout"
+    assert await _active_admins(app) == {me}
+    # Réactivé, il compte de nouveau : je peux partir.
+    assert (await admin.put(f"/api/users/{other}/disabled", json={"disabled": False})).is_success
+    accepted = await admin.put(f"/api/users/{me}/profile", json={"profile_id": pid})
+    assert accepted.status_code == 200, accepted.text
+    assert await _active_admins(app) == {other}
+
+
+async def test_retirer_le_profil_d_un_autre_administrateur_actif_ou_desactive_permis(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    pid = await _profile(admin, "Lecteur", ["spaces:read"])
+    me = await _admin_user_id(app)
+    active, disabled = await _second_admin(app), await _second_admin(app)
+    assert (await admin.put(f"/api/users/{disabled}/disabled", json={"disabled": True})).is_success
+    # Le compte désactivé d'abord : il ne compte pas, mais je reste, moi, actif.
+    for target in (active, disabled):
+        response = await admin.put(f"/api/users/{target}/profile", json={"profile_id": pid})
+        assert response.status_code == 200, response.text
+    assert await _active_admins(app) == {me}
+
+
+async def test_deux_retraits_simultanes_un_seul_passe(admin: AsyncClient, app: FastAPI) -> None:
+    pid = uuid.UUID(await _profile(admin, "Lecteur", ["spaces:read"]))
+    first, second = await _admin_user_id(app), await _second_admin(app)
+    async with app.state.pool.acquire() as one, app.state.pool.acquire() as two:
+        # Le premier retrait est écrit, sa transaction pas encore validée : le second ne doit
+        # pas décider sur l'ancien état, il attend.
+        transaction = one.transaction()
+        await transaction.start()
+        await db_assign_profile(one, first, pid)
+        late = asyncio.create_task(db_assign_profile(two, second, pid))
+        done, _pending = await asyncio.wait({late}, timeout=0.5)
+        waited = not done
+        await transaction.commit()
+        with pytest.raises(AdminLockoutError):
+            await asyncio.wait_for(late, timeout=10)
+    assert waited
+    assert await _active_admins(app) == {second}
 
 
 @pytest.fixture

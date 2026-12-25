@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import pytest
+import structlog
 from fastapi import FastAPI
 from httpx import AsyncClient
+from structlog.testing import capture_logs
 
+from ossie_studio.oidc import mapping
 from ossie_studio.oidc.mapping import (
     apply_role_mapping,
     db_create_mapping,
@@ -241,6 +245,44 @@ async def test_role_perdu_administrateur_qui_n_est_pas_le_dernier_retrograde(
     lea = await _user(app, "lea-admin@example.org", admin_profile)
     await _apply(app, cid, ["autre"], lea)
     assert await _user_profile(app, lea) == await _default_profile(app)
+
+
+async def test_role_perdu_un_administrateur_desactive_ne_compte_pas(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Ticket d42bfe5b : le seul autre administrateur est désactivé, il ne peut rien réparer.
+    monkeypatch.setattr(mapping, "log", structlog.get_logger())
+    admin_profile = await _profile(app, "", is_admin=True)
+    cid = await _mapped_connector(app, "ossie-admins", admin_profile)
+    disabled = await _user(app, "desactive@example.org", admin_profile)
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE users SET disabled_at = now() WHERE id = $1", disabled)
+    last = await _user(app, "dernier-actif@example.org", admin_profile)
+    with capture_logs() as logs:
+        await _apply(app, cid, ["autre"], last)
+    assert await _user_profile(app, last) == admin_profile
+    assert [(e["event"], e["user_id"]) for e in logs] == [
+        ("oidc_mapping_admin_lockout_skipped", str(last))
+    ]
+
+
+async def test_role_perdu_deux_connexions_simultanees_un_administrateur_reste(
+    app: FastAPI,
+) -> None:
+    admin_profile = await _profile(app, "", is_admin=True)
+    cid = await _mapped_connector(app, "ossie-admins", admin_profile)
+    lea = await _user(app, "lea-ensemble@example.org", admin_profile)
+    max_ = await _user(app, "max-ensemble@example.org", admin_profile)
+    async with app.state.pool.acquire() as one, app.state.pool.acquire() as two:
+        transaction = one.transaction()
+        await transaction.start()
+        await apply_role_mapping(one, cid, [], lea)
+        late = asyncio.create_task(apply_role_mapping(two, cid, [], max_))
+        await asyncio.wait({late}, timeout=0.5)
+        await transaction.commit()
+        await asyncio.wait_for(late, timeout=10)
+    assert await _user_profile(app, lea) == await _default_profile(app)
+    assert await _user_profile(app, max_) == admin_profile
 
 
 async def test_role_perdu_sans_profil_par_defaut_compte_sans_profil(app: FastAPI) -> None:

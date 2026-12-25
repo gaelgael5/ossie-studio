@@ -33,7 +33,7 @@ async def db_set_language(conn: asyncpg.Connection, user_id: uuid.UUID, language
 
 
 class AdminLockoutError(Exception):
-    """Dernier utilisateur avec le profil Administrateur : on ne le lui retire pas."""
+    """Dernier administrateur actif : on ne lui retire pas le profil Administrateur."""
 
 
 def fold(text: str) -> str:
@@ -100,11 +100,27 @@ async def db_search_users(
     return list(rows), int(total or 0)
 
 
-async def db_count_admin_users(conn: asyncpg.Connection) -> int:
-    value = await conn.fetchval(
-        "SELECT count(*) FROM users u JOIN profiles p ON p.id = u.profile_id WHERE p.is_admin"
+async def db_lock_admin_holders(conn: asyncpg.Connection) -> None:
+    """Met l'un après l'autre les changements de profil (ticket d42bfe5b).
+
+    À appeler **dans une transaction, avant de lire** le profil à changer : le verrou tient
+    jusqu'à la fin de la transaction, et le suivant lit l'état que le premier a validé. Sans
+    lui, deux administrateurs qui se retirent le profil au même moment se comptent l'un
+    l'autre, et l'instance n'en a plus aucun. Même forme que le verrou du dernier
+    administrateur d'un espace (`spaces/user_rights.py`)."""
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('admin_holders', 0))")
+
+
+async def db_other_active_admin_exists(conn: asyncpg.Connection, user_id: uuid.UUID) -> bool:
+    """Reste-t-il un administrateur **actif** sans `user_id` ? Un compte désactivé ne se
+    connecte pas : il ne pourrait rien réparer, il ne compte pas. Seul le profil personnel
+    est lu, pas celui des équipes. À appeler sous `db_lock_admin_holders`."""
+    found = await conn.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM users u JOIN profiles p ON p.id = u.profile_id "
+        "WHERE p.is_admin AND u.disabled_at IS NULL AND u.id <> $1)",
+        user_id,
     )
-    return int(value or 0)
+    return bool(found)
 
 
 async def db_assign_profile(
@@ -113,6 +129,7 @@ async def db_assign_profile(
     """Assigne un profil ; renvoie l'ancien profil et s'il était administrateur,
     après avoir vérifié l'anti-verrouillage."""
     async with conn.transaction():
+        await db_lock_admin_holders(conn)
         current = await conn.fetchrow(
             "SELECT u.profile_id, p.is_admin FROM users u "
             "LEFT JOIN profiles p ON p.id = u.profile_id WHERE u.id = $1",
@@ -126,7 +143,11 @@ async def db_assign_profile(
         if target is None:
             raise UserNotFoundError  # profil cible absent → traité comme 404 côté API
         # Retirer l'administrateur au dernier administrateur actif : refusé.
-        if was_admin and not target["is_admin"] and await db_count_admin_users(conn) <= 1:
+        if (
+            was_admin
+            and not target["is_admin"]
+            and not await db_other_active_admin_exists(conn, user_id)
+        ):
             raise AdminLockoutError
         # Une assignation manuelle fixe le profil : les correspondances OIDC ne
         # le remplacent plus tant que la marque reste.
