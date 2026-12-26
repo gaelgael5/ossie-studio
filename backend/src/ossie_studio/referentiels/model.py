@@ -60,12 +60,15 @@ from ossie_studio.parsers.conventions import SchemaReadError, check_json_types, 
 from ossie_studio.referentiels.errors import Problem, ReferentielError
 from ossie_studio.schema_guard import (
     ITEMS,
+    MAX_SCHEMA_DEPTH,
     MODEL_KEYWORDS,
     PROPERTY_KEYWORDS,
+    SCHEMA_TOO_DEEP,
     compiled_pattern,
     invalid_keywords,
     is_local_ref,
     keywords_of,
+    schema_too_deep,
     unsupported_keywords,
 )
 from ossie_studio.slugs import is_valid_slug
@@ -209,21 +212,37 @@ def _meta_problems(schema: Any, path: str) -> list[Problem]:
         where = path
         for part in field:
             where = where + ITEMS if part == ITEMS else _join(where, part)
-        problems.append(Problem(where, "property_keyword_invalid", keyword))
+        if keyword == SCHEMA_TOO_DEEP:
+            problems.append(Problem(where, SCHEMA_TOO_DEEP, str(MAX_SCHEMA_DEPTH)))
+        else:
+            problems.append(Problem(where, "property_keyword_invalid", keyword))
     return problems
+
+
+def _too_deep(schema: Any, path: str) -> list[Problem]:
+    """Le refus d'un schéma trop imbriqué (défaut D15), avant tout contrôle qui le
+    parcourrait par récursion : sur quelques milliers de niveaux, ces contrôles épuisaient
+    la pile de Python."""
+    if not schema_too_deep(schema):
+        return []
+    return [Problem(path, SCHEMA_TOO_DEEP, str(MAX_SCHEMA_DEPTH))]
 
 
 def check_property(schema: Any, path: str) -> list[Problem]:
     """Les problèmes de forme d'une propriété (types et formats acceptés par un modèle de
-    référentiel) ; sert aussi aux types de la cartographie et au modèle des définitions."""
-    return _check_property(schema, path)
+    référentiel) ; sert aussi aux types de la cartographie et au modèle des définitions.
+    Un schéma trop imbriqué n'a que ce refus."""
+    return _too_deep(schema, path) or _check_property(schema, path)
 
 
 def property_keyword_problems(schema: Any, path: str) -> list[Problem]:
     """Les problèmes des mots-clés d'une propriété, à toute profondeur (faille H5) : hors
     de la liste blanche, `$ref`, motif hors RE2, valeur hors du méta-schéma. Sans effet à la
     validation, ils ne bloquent que l'écriture du modèle. La valeur des mots-clés ne se juge
-    que sur une propriété bien formée : sinon, le problème de forme le dit déjà."""
+    que sur une propriété bien formée : sinon, le problème de forme le dit déjà (un
+    schéma trop imbriqué, par `check_property`)."""
+    if schema_too_deep(schema):
+        return []
     problems = _whitelist_problems(schema, path)
     if not _check_property(schema, path):
         problems.extend(_meta_problems(schema, path))
@@ -264,6 +283,9 @@ def check_model(model: Any) -> list[Problem]:
     s'écrire). L'écriture du modèle lui-même passe par `check_model_to_write`."""
     if not isinstance(model, dict) or model.get("type") != "object":
         return [Problem("", "model_not_object")]
+    deep = _too_deep(model, "")
+    if deep:
+        return deep
     problems = _check_object(model, "")
     problems.extend(_check_constraints(model))
     raw_properties = model.get("properties")
@@ -298,8 +320,9 @@ def check_model(model: Any) -> list[Problem]:
 def model_keyword_problems(model: Any) -> list[Problem]:
     """Les problèmes des mots-clés du modèle (faille H5), la racine comprise : elle est
     elle-même un schéma, appliqué à chaque valeur. Signalés sans bloquer par la publication,
-    ils ne refusent que l'écriture du modèle."""
-    if not isinstance(model, dict) or model.get("type") != "object":
+    ils ne refusent que l'écriture du modèle. Un modèle trop imbriqué n'a que le refus
+    de `check_model`."""
+    if not isinstance(model, dict) or model.get("type") != "object" or schema_too_deep(model):
         return []
     problems = _whitelist_problems(model, "", MODEL_KEYWORDS)
     if not _check_object(model, ""):

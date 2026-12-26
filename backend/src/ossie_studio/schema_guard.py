@@ -33,6 +33,16 @@ D'où trois règles, les mêmes pour les trois familles de modèles :
   inconnue reste non résolue), et évalue `pattern` avec RE2, en temps linéaire. C'est le
   moteur déjà retenu pour les motifs saisis dans les règles (`governance/tag_rules.py`).
 
+**La profondeur** (défaut D15 de la campagne du 24/12/2026) : un schéma imbriqué sur une
+centaine de niveaux (`items` dans `items`, `properties` dans `properties`) épuisait la pile
+de Python (`RecursionError`) dans le contrôle du méta-schéma : erreur 500, validation de
+l'espace en échec. Au-delà de `MAX_SCHEMA_DEPTH` niveaux de sous-schémas, le schéma est
+refusé à l'enregistrement (`SCHEMA_TOO_DEEP`, `schema_too_deep`) et, à la validation, les
+niveaux en trop sont sans effet (la copie réduite s'arrête à la borne). La profondeur se
+mesure sans récursion (`schema_too_deep`). La limite de récursion de Python n'est pas
+relevée : le défaut reviendrait plus loin, et une pile trop profonde fait tomber le
+processus.
+
 Les validateurs des schémas écrits dans le code (formats des fichiers, contrats du
 composant de cartographie) n'en dépendent pas : leurs `$ref` sont locaux et connus.
 """
@@ -83,6 +93,12 @@ PROPERTY_KEYWORDS: dict[str, frozenset[str]] = {
     "array": _COMMON | {"items", "minItems", "maxItems", "uniqueItems"},
     "object": _COMMON | {"properties", "required", "additionalProperties"},
 }
+# Profondeur de sous-schémas admise (`properties`, `items`). L'éditeur visuel n'en écrit
+# que quelques-uns ; le contrôle du méta-schéma épuisait la pile vers 100 niveaux, la borne
+# garde une large marge, même appelée d'une pile déjà chargée.
+MAX_SCHEMA_DEPTH = 32
+# Le code du refus d'un schéma plus profond.
+SCHEMA_TOO_DEEP = "schema_too_deep"
 # La racine d'un modèle de référentiel : un objet, qui peut déclarer son dialecte.
 MODEL_KEYWORDS = PROPERTY_KEYWORDS["object"] | {"$schema"}
 
@@ -130,13 +146,41 @@ def compiled_pattern(pattern: object) -> Any | None:
     return _compiled(pattern) if isinstance(pattern, str) else None
 
 
-def _reduced(schema: Any) -> Any:
+def _subschemas(schema: Mapping[str, Any]) -> Iterator[Any]:
+    """Les sous-schémas que suit la copie réduite : propriétés et éléments d'un tableau."""
+    properties = schema.get("properties")
+    if isinstance(properties, Mapping):
+        yield from properties.values()
+    items = schema.get("items")
+    if isinstance(items, Mapping):
+        yield items
+
+
+def schema_too_deep(schema: Any) -> bool:
+    """Vrai si `schema` imbrique plus de `MAX_SCHEMA_DEPTH` niveaux de sous-schémas.
+    Parcours sans récursion, arrêté dès la borne passée : un schéma de 3 000 niveaux se
+    mesure aussi vite qu'un autre."""
+    pending: list[tuple[Any, int]] = [(schema, 0)]
+    while pending:
+        node, depth = pending.pop()
+        if not isinstance(node, Mapping):
+            continue
+        if depth > MAX_SCHEMA_DEPTH:
+            return True
+        pending.extend((sub, depth + 1) for sub in _subschemas(node))
+    return False
+
+
+def _reduced(schema: Any, depth: int = 0) -> Any:
     """Copie de `schema` réduite, à toute profondeur, aux mots-clés de sa liste blanche.
     Les extensions `x-…`, sans effet, ne sont pas copiées ; un sous-schéma qui n'en est pas
     un (une propriété décrite par un nombre), ni un motif que RE2 ne compile pas, non plus :
-    tous deux sont refusés à l'enregistrement."""
+    tous deux sont refusés à l'enregistrement. Au-delà de `MAX_SCHEMA_DEPTH`, un
+    sous-schéma devient le schéma vide, qui accepte tout (refusé à l'enregistrement)."""
     if not isinstance(schema, Mapping):
         return schema
+    if depth > MAX_SCHEMA_DEPTH:
+        return {}
     allowed = keywords_of(schema)
     out: dict[str, Any] = {}
     for key, value in schema.items():
@@ -146,14 +190,14 @@ def _reduced(schema: Any) -> Any:
             if not isinstance(value, Mapping):
                 continue
             value = {
-                name: _reduced(sub)
+                name: _reduced(sub, depth + 1)
                 for name, sub in value.items()
                 if isinstance(sub, Mapping | bool)
             }
         elif key == "items":
             if not isinstance(value, Mapping | bool):
                 continue
-            value = _reduced(value)
+            value = _reduced(value, depth + 1)
         elif key == "pattern" and compiled_pattern(value) is None:
             continue
         out[key] = value
@@ -262,8 +306,11 @@ def _child(node: Any, key: object) -> Any:
 def invalid_keywords(schema: Any) -> list[tuple[tuple[str, ...], str]]:
     """Les mots-clés admis de `schema` dont la valeur ne suit pas le méta-schéma : (chemin
     du champ, mot-clé). Le chemin donne les noms des propriétés, `ITEMS` pour les éléments
-    d'un tableau ; vide pour le schéma lui-même."""
-    out = []
+    d'un tableau ; vide pour le schéma lui-même. Un schéma trop imbriqué donne en tête
+    (chemin vide, `SCHEMA_TOO_DEEP`) ; ses niveaux en trop ne sont pas contrôlés."""
+    out: list[tuple[tuple[str, ...], str]] = []
+    if schema_too_deep(schema):
+        out.append(((), SCHEMA_TOO_DEEP))
     for where in _misfits(_reduced(schema)):
         field: list[str] = []
         i = 0
