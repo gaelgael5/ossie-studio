@@ -6354,6 +6354,8 @@ export const en = {
     cartoTypeHoverMore_other: '… and {{count}} more',
     cartoTypeChangedElsewhere:
       'This type was changed elsewhere (companion, another tab) while you were editing it. Your changes are kept; “Reload” discards them and shows the saved version.',
+    cartoObjectChangedElsewhere:
+      'This object was changed elsewhere (companion, another tab) while you were editing it. Your changes are kept; “Reload” discards them and shows the saved version.',
     cartoTypeReload: 'Reload',
     cartoRelTargets: 'Accepted targets',
     cartoTypeTab_imports: 'Imports',

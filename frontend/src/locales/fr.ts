@@ -6368,6 +6368,8 @@ export const fr = {
     cartoTypeHoverMore_other: '… et {{count}} autres',
     cartoTypeChangedElsewhere:
       'Ce type a été modifié ailleurs (compagnon, autre onglet) pendant que vous le modifiiez. Vos modifications sont gardées ; « Recharger » les abandonne et affiche la version enregistrée.',
+    cartoObjectChangedElsewhere:
+      'Cet objet a été modifié ailleurs (compagnon, autre onglet) pendant que vous le modifiiez. Vos modifications sont gardées ; « Recharger » les abandonne et affiche la version enregistrée.',
     cartoTypeReload: 'Recharger',
     cartoRelTargets: 'Cibles acceptées',
     cartoTypeTab_imports: 'Imports',
