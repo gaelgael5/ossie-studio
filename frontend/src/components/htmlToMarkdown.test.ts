@@ -33,3 +33,62 @@ describe('HTML collé dans une description Markdown', () => {
     expect(looksLikeHtml('stock -> caisse')).toBe(false)
   })
 })
+
+// Ticket E11 (epic 0dcc66bc) : un éditeur de code met dans le presse-papiers le texte brut et
+// un HTML de mise en couleur (une `<div>` par ligne, le texte dans des `<span>`). Ce HTML
+// n'apporte aucune mise en page : le texte brut est collé tel quel.
+describe('collage depuis un éditeur de code (ticket E11)', () => {
+  const colored = (lines: string[]) =>
+    '<meta charset="utf-8"><div style="color: #ccc; white-space: pre;">' +
+    lines.map((line) => (line ? `<div><span style="color: #9cdcfe;">${line}</span></div>` : '<br>')).join('') +
+    '</div>'
+
+  it('une liste imbriquée et une ligne de calcul : le texte brut, inchangé', () => {
+    const plain = '- parent\n  - enfant\n\nprix_ht * 1.2 et total_ttc * 2'
+    const html =
+      '<meta charset="utf-8"><div style="white-space: pre;">' +
+      '<div><span>- parent</span></div><div><span>  - enfant</span></div><br>' +
+      '<div><span>prix_ht * 1.2 et total_ttc * 2</span></div></div>'
+    expect(markdownFromClipboard(clip({ 'text/html': html, 'text/plain': plain }))).toBe(plain)
+  })
+
+  it('une seule ligne : le texte brut', () => {
+    const plain = 'total_ttc = prix_ht * 1.2'
+    expect(markdownFromClipboard(clip({ 'text/html': colored([plain]), 'text/plain': plain }))).toBe(plain)
+  })
+
+  it('une indentation par tabulations : le texte brut', () => {
+    const plain = '- livres\n\t- romans\n\t\t- policiers'
+    expect(markdownFromClipboard(clip({ 'text/html': colored(plain.split('\n')), 'text/plain': plain }))).toBe(plain)
+  })
+
+  it('un bloc de code entre barrières : le texte brut', () => {
+    const plain = '```sql\nselect titre\n  from livres\n```'
+    expect(markdownFromClipboard(clip({ 'text/html': colored(plain.split('\n')), 'text/plain': plain }))).toBe(plain)
+  })
+
+  it('un éditeur qui met le texte dans un `<pre>` coloré : le texte brut', () => {
+    const plain = '- parent\n  - enfant'
+    const html = '<pre style="background: #222;"><span style="color: #c00;">- parent</span>\n  <span>- enfant</span></pre>'
+    expect(markdownFromClipboard(clip({ 'text/html': html, 'text/plain': plain }))).toBe(plain)
+  })
+
+  it('un HTML de mise en page reste converti', () => {
+    expect(markdownFromClipboard(clip({ 'text/html': '<p><strong>Prix</strong> TTC</p>', 'text/plain': 'Prix TTC' }))).toBe('**Prix** TTC')
+    const list = '<ul><li>Payer</li><li>Recevoir</li></ul>'
+    expect(markdownFromClipboard(clip({ 'text/html': list, 'text/plain': 'Payer\nRecevoir' }))).toBe('- Payer\n- Recevoir')
+  })
+
+  it('un HTML ligne par ligne dont le texte diffère du texte brut reste converti', () => {
+    const html = colored(['Commande validée'])
+    expect(markdownFromClipboard(clip({ 'text/html': html, 'text/plain': 'autre chose' }))).toBe('Commande validée')
+  })
+
+  it('sans texte brut : aucune exception, aucune balise dans le résultat', () => {
+    const out = markdownFromClipboard(clip({ 'text/html': colored(['- parent', '  - enfant']) }))
+    expect(out).not.toBeNull()
+    expect(out).not.toMatch(/[<>]/)
+    expect(out).toContain('parent')
+    expect(out).toContain('enfant')
+  })
+})

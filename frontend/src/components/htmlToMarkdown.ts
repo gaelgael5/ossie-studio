@@ -127,13 +127,33 @@ export function htmlToMarkdown(html: string, { keepLines = false }: { keepLines?
     .trim()
 }
 
+// Les balises d'une simple mise en couleur : un éditeur de code met chaque ligne dans une
+// `<div>` (ou tout le texte dans un `<pre>`), et les mots dans des `<span>` colorés. Aucune
+// ne porte de mise en page (titre, gras, liste, lien) : le texte brut dit tout (ticket E11).
+const COLORING_TAGS = new Set(['div', 'span', 'br', 'pre', 'code', 'font', 'meta', 'style'])
+
+/** Vrai quand le HTML du presse-papiers ne fait que colorer le texte brut, ligne par ligne :
+ * seulement des balises de mise en couleur, et le même texte que le texte brut (espaces mis
+ * à part). Une vraie mise en page, ou un texte différent, garde la conversion. */
+function isColoringOf(html: string, text: string): boolean {
+  if (!text) return false
+  const body = new DOMParser().parseFromString(html, 'text/html').body
+  if (Array.from(body.querySelectorAll('*')).some((el) => !COLORING_TAGS.has(el.tagName.toLowerCase()))) return false
+  const bare = (value: string) => value.replace(/\s+/g, '')
+  const shown = Array.from(body.childNodes)
+    .map((node) => (node.nodeName.toLowerCase() === 'style' ? '' : (node.textContent ?? '')))
+    .join('')
+  return bare(shown) === bare(text)
+}
+
 /** Le texte à coller dans un champ Markdown : le HTML du presse-papiers converti, ou le texte
- * brut converti s'il porte des balises ; null quand rien n'est à convertir (le collage
- * ordinaire du navigateur se fait). */
+ * brut converti s'il porte des balises ; le texte brut tel quel quand le HTML n'est que sa mise
+ * en couleur (un éditeur de code) ; null quand rien n'est à convertir (le collage ordinaire du
+ * navigateur se fait). */
 export function markdownFromClipboard(data: Pick<DataTransfer, 'getData'>): string | null {
   const html = data.getData('text/html')
   const text = data.getData('text/plain')
-  if (html && looksLikeHtml(html)) return htmlToMarkdown(html)
+  if (html && looksLikeHtml(html)) return isColoringOf(html, text) ? text : htmlToMarkdown(html)
   if (text && looksLikeHtml(text)) return htmlToMarkdown(text, { keepLines: true })
   return null
 }
