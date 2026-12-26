@@ -106,8 +106,14 @@ def _join(path: str, name: str) -> str:
 
 def is_simple(schema: Any) -> bool:
     """Une propriété simple : chaîne (date, énumération comprises), entier,
-    nombre ou booléen. Seules les propriétés simples peuvent former la clé."""
-    return isinstance(schema, dict) and schema.get("type") in SIMPLE_TYPES
+    nombre ou booléen. Seules les propriétés simples peuvent former la clé.
+    Un type qui n'est pas un texte (`[string, "null"]`, objet, nombre) n'est pas simple :
+    chercher une liste dans l'ensemble levait `TypeError`, donc une erreur 500 et l'échec
+    de la validation de l'espace (défaut D5 de la campagne du 24/12/2026)."""
+    if not isinstance(schema, dict):
+        return False
+    kind = schema.get("type")
+    return isinstance(kind, str) and kind in SIMPLE_TYPES
 
 
 def _check_property(schema: Any, path: str) -> list[Problem]:
