@@ -14,6 +14,7 @@ publication, si bien que l'espace occupé est borné par le nombre d'utilisateur
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import time
 import uuid
@@ -80,7 +81,7 @@ class DraftViewManager:
 
     def _view_dir(self, space_id: uuid.UUID, slug: str, user_id: uuid.UUID) -> Path:
         copy = self._workdir.copy_dir(space_id, slug)
-        return copy.parent / f"{copy.name}{VIEWS_SUFFIX}" / str(user_id)
+        return copy.parent / _views_name(copy.name) / str(user_id)
 
     @staticmethod
     def _stamp_file(view: Path) -> Path:
@@ -134,6 +135,9 @@ class DraftViewManager:
                 # sans témoin, la vue sera reconstruite depuis la base au prochain usage
                 # (rien de non enregistré ne doit être vu ni capté plus tard).
                 stamp.unlink(missing_ok=True)
+                # Sans témoin, l'âge de la vue est celui de son dossier (`purge_idle`) :
+                # il part de cet échec (ticket D24).
+                _touch(view)
                 raise
             if new_state is not None:
                 stamp.write_text(new_state.stamp(head), encoding="utf-8")
@@ -180,7 +184,7 @@ class DraftViewManager:
             await self._remove(view)
 
     async def _remove(self, view: Path) -> None:
-        copy = view.parent.parent / view.parent.name.removesuffix(VIEWS_SUFFIX)
+        copy = view.parent.parent / _copy_name(view.parent.name)
         if (copy / ".git").exists():
             await run_git(["worktree", "remove", "--force", str(view)], copy, {})
             await run_git(["worktree", "prune"], copy, {})
@@ -191,10 +195,16 @@ class DraftViewManager:
         """Supprime toutes les vues d'une personne (compte supprimé, ticket 5f912462) : sans
         attendre leur purge, elles portaient son brouillon. Rend leur nombre."""
         removed = 0
-        for view in self._workdir.root.glob(f"*/*{VIEWS_SUFFIX}/{user_id}"):
+        for view in self._workdir.root.glob(f"*/.*{VIEWS_SUFFIX}/{user_id}"):
             async with self._lock(str(view)):
                 await self._remove(view)
             removed += 1
+        for legacy in _legacy_views(self._workdir.root):
+            view = legacy / str(user_id)
+            if view.exists():
+                shutil.rmtree(view, ignore_errors=True)
+                (legacy / f"{user_id}.stamp").unlink(missing_ok=True)
+                removed += 1
         return removed
 
     async def purge_idle(self, max_idle_seconds: int = DEFAULT_MAX_IDLE_SECONDS) -> int:
@@ -202,19 +212,81 @@ class DraftViewManager:
         root = self._workdir.root
         now = time.time()
         removed = 0
-        for stamp in root.glob(f"*/*{VIEWS_SUFFIX}/*.stamp"):
-            if now - stamp.stat().st_mtime < max_idle_seconds:
+        for entry in root.glob(f"*/.*{VIEWS_SUFFIX}/*"):
+            # Une vue (son dossier), ou le témoin d'une vue dont le dossier a disparu.
+            if entry.name.endswith(".stamp"):
+                view = entry.parent / entry.name.removesuffix(".stamp")
+                if view.exists():
+                    continue
+            else:
+                view = entry
+            # Âge d'une vue : son témoin, mis à jour à chaque usage ; sans témoin
+            # (supprimé après un échec, ou jamais écrit), son dossier (ticket D24).
+            stamp = self._stamp_file(view)
+            if now - _mtime(stamp if stamp.exists() else view) < max_idle_seconds:
                 continue
-            view = stamp.parent / stamp.name.removesuffix(".stamp")
             lock = self._lock(str(view))
             if lock.locked():
                 continue
             async with lock:
                 await self._remove(view)
             removed += 1
+        removed += await _purge_legacy(root, now, max_idle_seconds)
         if removed:
             log.info("draft_views_purged", count=removed)
         return removed
+
+
+def _views_name(copy_name: str) -> str:
+    """Dossier des vues d'une copie, à côté d'elle. Il commence par un point, qu'un nom
+    de branche ne peut pas porter en tête (`is_valid_git_ref`, règle de git) : aucune
+    branche n'a ce dossier pour copie (ticket D24 : la branche `main.views` partageait
+    le dossier des vues de `main`)."""
+    return f".{copy_name}{VIEWS_SUFFIX}"
+
+
+def _copy_name(views_name: str) -> str:
+    return views_name.removeprefix(".").removesuffix(VIEWS_SUFFIX)
+
+
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except FileNotFoundError:
+        return 0.0
+
+
+def _touch(path: Path) -> None:
+    try:
+        os.utime(path)
+    except OSError:
+        pass
+
+
+def _legacy_views(root: Path) -> list[Path]:
+    """Dossiers de vues de l'ancienne disposition (`<copie>.views`, avant le ticket
+    D24). Une copie de branche dont le nom finit par `.views` a son `.git` : elle
+    n'en est pas un."""
+    return [
+        path
+        for path in root.glob(f"*/*{VIEWS_SUFFIX}")
+        if not path.name.startswith(".") and path.is_dir() and not (path / ".git").exists()
+    ]
+
+
+async def _purge_legacy(root: Path, now: float, max_idle_seconds: int) -> int:
+    """Retire les vues de l'ancienne disposition, que plus rien n'utilise, une fois le
+    délai passé ; leur copie oublie ensuite leurs worktrees. Rend leur nombre."""
+    removed = 0
+    for legacy in _legacy_views(root):
+        if now - _mtime(legacy) < max_idle_seconds:
+            continue
+        removed += sum(1 for p in legacy.iterdir() if p.is_dir())
+        shutil.rmtree(legacy, ignore_errors=True)
+        copy = legacy.parent / legacy.name.removesuffix(VIEWS_SUFFIX)
+        if (copy / ".git").exists():
+            await run_git(["worktree", "prune"], copy, {})
+    return removed
 
 
 def _prepare_view_dir(view: Path) -> bool:

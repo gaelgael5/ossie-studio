@@ -219,7 +219,7 @@ async def test_archive_complete_contenu_manifeste_et_audit(
     hook.chmod(0o755)
     (repo / "lien-catalogue").symlink_to("catalogue.yaml")
     (repo / ".git" / "index.lock").write_text("")
-    view = work / str(space) / "main.views" / str(admin_id)
+    view = work / str(space) / ".main.views" / str(admin_id)
     _git(repo, "worktree", "add", "-q", "--detach", str(view), "HEAD")
     # Un cliché exposé (volume par défaut : `.cliches` du volume de travail).
     snapshot_id = str(uuid.uuid4())

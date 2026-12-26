@@ -331,6 +331,17 @@ class WorkdirManager:
         # répertoire par branche, « ~ » étant interdit dans un nom de branche.
         return self._root / str(space_id) / slug.replace("/", "~")
 
+    def _internal_dir(self, space_id: uuid.UUID, name: str) -> Path:
+        """Dossier d'un usage interne de l'espace (`map`). Il commence par un point,
+        qu'un nom de branche ne peut pas porter en tête (`is_valid_git_ref`, règle de
+        git) : aucune branche n'a ce dossier pour copie (ticket D24)."""
+        return self._root / str(space_id) / f".{name}"
+
+    def _railmap_dir(self, space_id: uuid.UUID, viewed_slug: str | None) -> Path:
+        return (
+            self._dir(space_id, viewed_slug) if viewed_slug else self._internal_dir(space_id, "map")
+        )
+
     def _env(self, username: str, token: str | None) -> dict[str, str]:
         return git_env(self._root, self._askpass, username, token)
 
@@ -394,7 +405,7 @@ class WorkdirManager:
     ) -> tuple[list[str], str]:
         """Branches présentes sur la forge (triées) et la racine (branche par
         défaut), pour choisir la branche de base parmi l'existant."""
-        workdir = self._dir(space_id, "_map")
+        workdir = self._internal_dir(space_id, "map")
         async with self._lock(str(workdir)):
             env = self._env(username, token)
             await self._clone_or_refresh(workdir, repo_url, env)
@@ -651,7 +662,8 @@ class WorkdirManager:
         message: str,
         env: dict[str, str],
     ) -> tuple[str, bool, str]:
-        tmp = copy.parent / f"{copy.name}.publish-{uuid.uuid4().hex[:8]}"
+        # Point en tête : aucun nom de branche ne donne ce dossier (ticket D24).
+        tmp = copy.parent / f".{copy.name}.publish-{uuid.uuid4().hex[:8]}"
         await run_git(["worktree", "prune"], copy, env)
         code, _, err = await run_git(
             ["worktree", "add", "-q", "--detach", str(tmp), head], copy, env
@@ -1142,8 +1154,7 @@ class WorkdirManager:
         l'espace, dans un ordre stable ; `viewed_slug` : référence de la regardée."""
         # La branche regardée fournit ses commits locaux non publiés ; sinon un
         # répertoire dédié à l'espace suffit.
-        key = viewed_slug or "_map"
-        workdir = self._dir(space_id, key)
+        workdir = self._railmap_dir(space_id, viewed_slug)
         async with self._lock(str(workdir)):
             self._forget_aligned(workdir)
             env = self._env(username, token)
@@ -1200,7 +1211,7 @@ class WorkdirManager:
         commit inconnu, même après rafraîchissement."""
         if not _SHA_RE.match(sha):
             return None
-        workdir = self._dir(space_id, viewed_slug or "_map")
+        workdir = self._railmap_dir(space_id, viewed_slug)
         async with self._lock(str(workdir)):
             env = self._env(username, token)
             if not (workdir / ".git").exists() or not await self._has_commit(workdir, sha, env):
