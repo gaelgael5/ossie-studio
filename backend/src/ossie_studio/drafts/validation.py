@@ -14,7 +14,15 @@ Raw vit en base, par espace, hors de la vue (ticket 8e38a05e) : une règle qui l
 (asset orphelin, domaines, valeurs des référentiels) le reçoit de la passe, chargé
 avant elle (`ReadsRaw.bind`, `run_rules(…, raw=…)`). Aucune règle ne porte plus sur
 des fichiers raw de la vue (ticket 1e5b3664) : un `sources/<source>/raw/` resté dans
-un dépôt d'avant l'epic ne produit aucune entrée (`is_raw_path`)."""
+un dépôt d'avant l'epic ne produit aucune entrée (`is_raw_path`).
+
+**Une règle qui lève ne fait pas échouer la passe** (cause commune n° 3 de la campagne
+du 24/12/2026, enabler 95c13cb5) : un fichier poussé par Git sans passer par l'écran
+peut avoir une forme qu'une règle n'attend pas. L'exception devient un constat
+d'erreur `rule_crashed` sur le fichier en cause (`guarded_file`), ou, s'il n'est pas
+connu, `rule_crashed_unlocated` sur un fichier de la portée de la règle ; elle est
+écrite au journal avec sa pile, et les autres règles s'exécutent. Erreur et non
+avertissement : un fichier qu'une règle ne sait pas lire ne se publie pas en silence."""
 
 from __future__ import annotations
 
@@ -22,6 +30,8 @@ import hashlib
 import json
 import posixpath
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
@@ -31,6 +41,7 @@ import yaml
 from ossie_studio.drafts.impacts import refs_in
 from ossie_studio.imports.contracts import IMPORT_CONTRACTS_DIR
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, load_schema
+from ossie_studio.sources.collect_core import crash_detail, log_crash
 from ossie_studio.sources.manifest import ManifestError, parse_manifest
 from ossie_studio.sources.paths import is_raw_path
 from ossie_studio.sources.pending import SOURCE_PENDING
@@ -285,16 +296,94 @@ VALIDATION_RULES: list[ValidationRule] = [
 ]
 
 
+# Une règle qui a levé (enabler 95c13cb5) : sur le fichier en cause, ou, quand la règle
+# n'a pas dit quel fichier elle lisait, sur un fichier de sa portée.
+RULE_CRASHED = "rule_crashed"
+RULE_CRASHED_UNLOCATED = "rule_crashed_unlocated"
+
+
+@dataclass
+class _RuleRun:
+    """La règle en cours dans `run_rules`, et les constats de ses fichiers qui ont levé."""
+
+    view: Path
+    rule: str
+    crashed: list[Finding] = field(default_factory=list)
+
+
+_RUNNING: ContextVar[_RuleRun | None] = ContextVar("validation_rule_run", default=None)
+
+
+def _crash_finding(view: Path, rule: str, rel: str, code: str, exc: Exception) -> Finding:
+    log_crash("validation_rule_crashed", exc, rule=rule, path=rel)
+    args = {"rule": rule, "detail": crash_detail(exc)}
+    return Finding("error", rel, rule, code, args, _digest(view / rel) if rel else "")
+
+
+@contextmanager
+def guarded_file(rel: str) -> Iterator[None]:
+    """Garde, dans une règle, du travail sur un fichier (`rel`, chemin dans la vue).
+
+    Pendant `run_rules`, une exception levée dans le bloc devient un constat d'erreur
+    `rule_crashed` sur ce fichier, avec sa pile au journal, et la règle passe au fichier
+    suivant (le code qui suit le bloc s'exécute). Hors de `run_rules` (une règle appelée
+    seule), l'exception monte comme avant. `Exception` et non `BaseException` : une
+    interruption ou une annulation n'est jamais rattrapée."""
+    run = _RUNNING.get()
+    if run is None:
+        yield
+        return
+    try:
+        yield
+    except Exception as exc:
+        run.crashed.append(_crash_finding(run.view, run.rule, rel, RULE_CRASHED, exc))
+
+
+def _scope_file(view: Path, rule: object) -> str:
+    """Le fichier qui porte le constat d'une règle qui a levé sans dire quel fichier elle
+    lisait : le premier fichier du travail de ses dossiers (`folders`, si elle les
+    déclare), sinon de tout le travail. Le constat doit porter sur un fichier de la vue :
+    c'est par les fichiers que la publication se bloque. Vide si la vue n'en a aucun."""
+    folders = getattr(rule, "folders", None) or _WORK_FOLDERS
+    for folder in folders:
+        root = view / folder
+        if root.is_dir():
+            found = sorted(
+                rel
+                for rel in (p.relative_to(view).as_posix() for p in root.rglob("*") if p.is_file())
+                if not is_raw_path(rel)
+            )
+            if found:
+                return found[0]
+    return ""
+
+
+def _checked(view: Path, rule: ValidationRule) -> list[Finding]:
+    """Les constats d'une règle ; une exception devient un constat nommé (enabler 95c13cb5),
+    jamais l'échec de la passe."""
+    run = _RuleRun(view, rule.name)
+    token = _RUNNING.set(run)
+    try:
+        found = list(rule.check(view))
+    except Exception as exc:
+        rel = _scope_file(view, rule)
+        found = [_crash_finding(view, rule.name, rel, RULE_CRASHED_UNLOCATED, exc)]
+    finally:
+        _RUNNING.reset(token)
+    return [*found, *run.crashed]
+
+
 def run_rules(
     view: Path, rules: list[ValidationRule] | None = None, raw: RawState | None = None
 ) -> list[Finding]:
     """Les constats des règles sur la vue ; `raw` : l'état raw de l'espace en base,
-    donné aux règles qui le lisent (`ReadsRaw`)."""
+    donné aux règles qui le lisent (`ReadsRaw`). Une règle qui lève donne un constat
+    d'erreur nommé et les autres s'exécutent (`_checked`)."""
     findings: list[Finding] = []
     for rule in rules if rules is not None else VALIDATION_RULES:
         if raw is not None and isinstance(rule, ReadsRaw):
             rule = rule.bind(raw)
-        findings.extend(rule.check(view))
+        findings.extend(_checked(view, rule))
     return sorted(findings, key=lambda f: (f.level != "error", f.path, f.rule))
 
 

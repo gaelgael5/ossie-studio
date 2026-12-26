@@ -58,6 +58,8 @@ from ossie_studio.doc_index.extract import ANY_TYPE
 from ossie_studio.doc_index.store import IndexedRow
 from ossie_studio.documentation.rules import DocumentationRule
 from ossie_studio.drafts.validation import (
+    RULE_CRASHED,
+    RULE_CRASHED_UNLOCATED,
     VALIDATION_RULES,
     Finding,
     Level,
@@ -128,8 +130,11 @@ def problem(finding: Finding, path: str, documents: list[dict[str, Any]]) -> Pro
     """Un constat tel que l'index le range : niveau selon le type de document, règle,
     code, arguments, et le document en cause (pour un lien vers lui)."""
     first = documents[0] if documents else {}
+    # Une règle qui a levé (enabler 95c13cb5) bloque quel que soit le niveau que le type
+    # du fichier donne à cette règle : un fichier qu'elle ne sait pas lire ne se publie pas.
+    crashed = finding.message_code in (RULE_CRASHED, RULE_CRASHED_UNLOCATED)
     return {
-        "level": level_for(finding.rule, finding.level, path, documents),
+        "level": ERROR if crashed else level_for(finding.rule, finding.level, path, documents),
         "rule": finding.rule,
         "code": finding.message_code,
         "args": dict(finding.args),

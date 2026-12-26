@@ -20,6 +20,17 @@ describe('problemMessage (règle carto)', () => {
   })
 })
 
+describe('problemMessage (règle qui a levé, enabler 95c13cb5)', () => {
+  it('nomme la règle et l’exception, carto comprise', () => {
+    const crashed = carto('rule_crashed', { rule: 'carto', detail: 'ValueError: x' })
+    expect(problemMessage(t, crashed)).toBe(
+      'la règle « carto » n’a pas pu lire ce fichier (ValueError: x) : corrigez sa forme dans le dépôt',
+    )
+    const unlocated = { ...crashed, rule: 'governance', message_code: 'rule_crashed_unlocated', args: { rule: 'governance', detail: 'TypeError: y' } }
+    expect(problemMessage(t, unlocated)).toContain('« governance »')
+  })
+})
+
 describe('documentPath', () => {
   it('le diagramme ou l’annexe d’une séquence mène à la page de la séquence (ticket b81d7bf6)', () => {
     expect(documentPath('sequence', { key: 'SEQ-COMMANDE' })).toBe('/cartographie/sequences/SEQ-COMMANDE')

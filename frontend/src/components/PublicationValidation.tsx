@@ -89,8 +89,11 @@ function cartoTypePath(file: PublicationFile): string | null {
   return typeof type === 'string' ? `/cartographie/types/${encodeURIComponent(type)}` : null
 }
 
+/** Constats d'une règle qui a levé (enabler 95c13cb5) : de n'importe quelle règle, carto comprise. */
+const RULE_CRASHED = new Set(['rule_crashed', 'rule_crashed_unlocated'])
+
 export function problemMessage(t: Translate, p: PublicationProblem): string {
-  if (p.rule === 'carto') {
+  if (p.rule === 'carto' && !RULE_CRASHED.has(p.message_code)) {
     // Le détail (valeur en cause) sert aux messages des modèles et processus (8b97e443).
     const what = t(`cartoProblem_${p.message_code}`, { detail: p.args.detail ?? '', defaultValue: p.message_code })
     return p.args.field ? `${p.args.field} · ${what}` : what

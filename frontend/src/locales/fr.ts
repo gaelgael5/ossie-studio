@@ -838,6 +838,8 @@ export const fr = {
     validationLevel_warning: 'informatif',
     validation_file_unreadable: 'fichier illisible (YAML ou JSON invalide)',
     validation_manifest_invalid: 'manifeste invalide : {{fields}}',
+    validation_rule_crashed: "la règle « {{rule}} » n’a pas pu lire ce fichier ({{detail}}) : corrigez sa forme dans le dépôt",
+    validation_rule_crashed_unlocated: "la règle « {{rule}} » a échoué sans désigner de fichier ({{detail}}) ; signalé ici, sur un fichier de sa portée",
     validation_tag_rule_not_mapping: 'règle de tags : le fichier doit décrire un objet',
     validation_tag_rule_unknown_key: 'règle de tags : clé inconnue',
     validation_tag_rule_id_invalid: 'règle de tags : identifiant invalide (minuscules, chiffres, - et _ ; identique au nom du fichier)',

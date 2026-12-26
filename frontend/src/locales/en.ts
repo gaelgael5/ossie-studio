@@ -836,6 +836,8 @@ export const en = {
     validationLevel_warning: 'informative',
     validation_file_unreadable: 'unreadable file (invalid YAML or JSON)',
     validation_manifest_invalid: 'invalid manifest: {{fields}}',
+    validation_rule_crashed: 'the “{{rule}}” rule could not read this file ({{detail}}): fix its shape in the repository',
+    validation_rule_crashed_unlocated: 'the “{{rule}}” rule failed without naming a file ({{detail}}); reported here, on a file within its scope',
     validation_tag_rule_not_mapping: 'tag rule: the file must describe an object',
     validation_tag_rule_unknown_key: 'tag rule: unknown key',
     validation_tag_rule_id_invalid: 'tag rule: invalid id (lowercase, digits, - and _; same as the file name)',
