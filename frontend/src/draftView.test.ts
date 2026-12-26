@@ -125,6 +125,38 @@ describe('mergeViewBeforeWrite : « Vérifier maintenant » la surveillance (dé
   })
 })
 
+// Ticket E6 (epic 0dcc66bc) : le voisinage d'un objet (hydraté ou exporté) et le plan d'une
+// association de contrats sont des lectures ; la vue « Publiée » y tient.
+describe('mergeViewBeforeWrite : voisinage et plan d\'association (ticket E6)', () => {
+  const B = '/api/spaces/s1/branches/b1'
+  beforeEach(() => writeDraftView('b1', 'published'))
+  afterEach(() => window.localStorage.clear())
+
+  it.each([
+    `${B}/cartographie/voisinage/hydrate`,
+    `${B}/cartographie/voisinage/export`,
+    `${B}/contrats/associer/plan`,
+    `${B}/cartographie/voisinage/hydrate?x=1`,
+    `${B}/cartographie/voisinage/export?x=1`,
+    `${B}/contrats/associer/plan?x=1`,
+  ])('POST %s : vue « Publiée » gardée', (path) => {
+    expect(mergeViewBeforeWrite(path, 'POST')).toBe(false)
+    expect(readDraftView('b1')).toBe('published')
+  })
+
+  it.each([
+    ['POST', `${B}/contrats/associer`],
+    ['PUT', `${B}/contrats/associer/plan`],
+    ['DELETE', `${B}/contrats/associer/plan`],
+    ['PUT', `${B}/cartographie/voisinage/hydrate`],
+    ['DELETE', `${B}/cartographie/voisinage/export`],
+    ['POST', `${B}/cartographie/voisinage/export/autre`],
+  ])('%s %s : reste une écriture, la vue passe en « Fusionnée »', (method, path) => {
+    expect(mergeViewBeforeWrite(path, method)).toBe(true)
+    expect(readDraftView('b1')).toBe('merged')
+  })
+})
+
 // Ticket c15d4366 : le chemin de gouvernance développé (`governancePath`) est un chemin de
 // branche comme un autre ; `apiFetch` le donne désormais tel quel (voir apiClient.test.ts).
 describe('mergeViewBeforeWrite : chemin de gouvernance développé (ticket c15d4366)', () => {
