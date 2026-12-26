@@ -25,7 +25,8 @@ designate the namespaces of the decision (`describe_standard dmn`).
   several calls.
 
 The modified file is checked whole (BPMN 2.0 schema, diagram, attachments) before it is written;
-the file keeps its prefixes, comments and other tools' extensions.
+the file keeps its prefixes, its DOCTYPE line, its comments and processing instructions (inside
+and around the root element) and other tools' extensions.
 
 ```yaml example-patch
 document_type: processus

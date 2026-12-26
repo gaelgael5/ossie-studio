@@ -332,8 +332,67 @@ def apply_xml(text: str, operations: list[Operation]) -> str:
             exc.index = i
             raise
         namespaces.wrote(operation)
-    out: bytes = etree.tostring(root, xml_declaration=True, encoding="UTF-8")
-    return out.decode("utf-8") + ("\n" if not out.endswith(b"\n") else "")
+    return _rendered(root, text)
+
+
+def _rendered(root: Any, source: str) -> str:
+    """Le document entier : la déclaration XML de lxml, puis ce qui précède l'élément
+    racine tel que le fichier l'écrit (DOCTYPE, commentaires, instructions de traitement ;
+    aucune opération n'y touche), l'élément racine, et les commentaires et instructions
+    placés après lui, chacun sur sa ligne."""
+    declaration = etree.tostring(root.getroottree(), xml_declaration=True, encoding="UTF-8")
+    declaration = declaration[: declaration.index(b"?>") + 2]
+    # Le DOCTYPE est recopié du fichier : lxml ne l'écrit pas quand son nom porte un
+    # préfixe (`<!DOCTYPE bpmn:definitions>`), et ses entités restent ainsi telles quelles.
+    prolog = _prolog(source).encode("utf-8")
+    parts = [
+        etree.tostring(node, encoding="UTF-8", with_tail=False)
+        for node in (root, *root.itersiblings())
+    ]
+    return b"\n".join([declaration, *([prolog] if prolog else []), *parts]).decode("utf-8") + "\n"
+
+
+def _prolog(source: str) -> str:
+    """Ce qui sépare la déclaration XML de l'élément racine, sans les blancs du début et
+    de la fin. Le fichier a déjà été lu par lxml : il est bien formé."""
+    text = source.removeprefix("\ufeff")
+    position = 0
+    if re.match(r"<\?xml[\s?]", text):
+        position = text.index("?>") + 2
+    begin = position
+    while True:
+        while position < len(text) and text[position].isspace():
+            position += 1
+        if text.startswith("<!--", position):
+            position = text.index("-->", position + 4) + 3
+        elif text.startswith("<?", position):
+            position = text.index("?>", position + 2) + 2
+        elif text.startswith("<!DOCTYPE", position):
+            position = _doctype_end(text, position + 9)
+        else:
+            return text[begin:position].strip()
+
+
+def _doctype_end(text: str, position: int) -> int:
+    """La fin du DOCTYPE qui commence avant `position` : son `>` hors des guillemets, des
+    commentaires, des instructions et des crochets du sous-ensemble interne."""
+    depth = 0
+    while True:
+        char = text[position]
+        if char in "\"'":
+            position = text.index(char, position + 1) + 1
+        elif text.startswith("<!--", position):
+            position = text.index("-->", position + 4) + 3
+        elif text.startswith("<?", position):
+            position = text.index("?>", position + 2) + 2
+        else:
+            if char == "[":
+                depth += 1
+            elif char == "]":
+                depth -= 1
+            elif char == ">" and depth == 0:
+                return position + 1
+            position += 1
 
 
 def _qualified(name: str, namespaces: dict[str, str]) -> str:
