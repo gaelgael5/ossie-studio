@@ -142,6 +142,10 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
   const choices = detailChoices(summaries ?? [], 'bpmn')
   const accepting = useTypesAccepting(spaceId, branchId, 'bpmn')
 
+  // Le processus métier détaillé, lu à chaque rendu : la liste des objets peut être en cache
+  // avant que le processus soit lu (arrivée depuis la page Cartographie, ticket G9). Le
+  // recalcul des délégués ne recharge pas le dessin (l'éditeur les lit par une référence).
+  const detailName = process.data?.detail_of?.name ?? process.data?.detail_of?.key
   const delegates = useMemo<BpmnDelegates>(
     () => ({
       toolbox: async () => {
@@ -149,7 +153,6 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
         // Rattaché, mais rien n'est relié au processus métier : le groupe « Liés au
         // processus » ne vient pas (le composant tait un groupe vide) et l'on croyait que
         // rien n'était trouvé (Gael, 19/12/2026). Le titre des autres objets le dit.
-        const detailName = process.data?.detail_of?.name ?? process.data?.detail_of?.key
         const noneLinked = Boolean(detailName) && !answer.groupes.some((g) => g.id === 'lies')
         return answer.groupes.map((g) => {
           if (g.id === 'autres' && noneLinked) return { ...g, libelle: t('cartoBpmnOthersNoneLinked', { name: detailName }) }
@@ -189,7 +192,7 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
         )
       },
     }),
-    [spaceId, branchId, processKey, summaries, t],
+    [spaceId, branchId, processKey, summaries, detailName, t],
   )
   const save = useMutation({
     // Avant de lire le dessin : ce qui est modifié ensuite n'est pas dans l'envoi, et
