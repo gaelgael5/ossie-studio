@@ -835,6 +835,7 @@ export const en = {
     validationLevel_error: 'blocking',
     validationLevel_warning: 'informative',
     validation_file_unreadable: 'unreadable file (invalid YAML or JSON)',
+    validation_file_name_unreadable: 'unreadable file name (not UTF-8: {{name}}): rename it in the repository',
     validation_manifest_invalid: 'invalid manifest: {{fields}}',
     validation_rule_crashed: 'the “{{rule}}” rule could not read this file ({{detail}}): fix its shape in the repository',
     validation_rule_crashed_unlocated: 'the “{{rule}}” rule failed without naming a file ({{detail}}); reported here, on a file within its scope',
@@ -9209,6 +9210,7 @@ export const en = {
     collectCause: {
       too_large: 'Document too large: it was not copied.',
       file_too_large: 'File too large (over 5 MB): it was not analysed.',
+      file_name_unreadable: 'Unreadable file name (not UTF-8): the file was not read.',
       unreadable: 'Unreadable file (invalid encoding or content).',
       syntax: 'The parser could not read this file (invalid syntax).',
       parser_crashed: 'The parser hit an unexpected error while reading this file.',
@@ -9281,6 +9283,7 @@ export const en = {
     collectCauseHelp: {
       too_large: 'Raise “Maximum document size” in the Markdown parser settings, or exclude this file.',
       file_too_large: 'To protect the server, a file over 5 MB is read by no parser; any objects it had are removed. Exclude it from the source, or split it.',
+      file_name_unreadable: 'This file name is not written in UTF-8 (it often comes from a Latin-1 machine); the original name is given byte by byte. No parser reads the file; rename it in the repository.',
       unreadable: 'The file must be UTF-8 text. Save it as UTF-8, or exclude it from the source.',
       syntax: 'Fix the syntax at the indicated place, or exclude this file from the source.',
       parser_crashed: 'Parser defect (the error is shown above): report it with the file name. The other files are read; this file’s object keeps its last schema.',

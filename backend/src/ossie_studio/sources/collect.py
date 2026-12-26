@@ -21,6 +21,7 @@ from ossie_studio.databases.base import (
 )
 from ossie_studio.databases.dbt_cloud import DbtAccess
 from ossie_studio.databases.salesforce import QUOTA_EXHAUSTED, SalesforceSession
+from ossie_studio.db.text import is_storable, storable_text
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers.application import is_view_name
@@ -136,6 +137,9 @@ SOURCE_CHANGED = "source_changed"
 # `taille_max_ko`) garde le sien.
 MAX_ANALYSED_FILE_BYTES = 5 * 1024 * 1024
 FILE_TOO_LARGE = "file_too_large"
+# Nom de fichier qui n'est pas de l'UTF-8 (ticket D6) : la base ne peut pas le ranger.
+# Le fichier est écarté avant toute lecture et nommé sous son nom affichable.
+FILE_NAME_UNREADABLE = "file_name_unreadable"
 # Fichiers de projet lus par les étapes des modules, en plus des motifs des parseurs.
 _PROJECT_FILE_NAMES = frozenset((*GRADLE_BUILDS, POM, PACKAGE, *PROJECT_FILES))
 
@@ -294,6 +298,23 @@ class SourceScan:
 
     files: dict[str, bytes] = field(default_factory=dict)
     oversized: dict[str, OversizedFile] = field(default_factory=dict)
+    # Les fichiers au nom illisible (ticket D6), jamais lus : (nom affichable, octets
+    # du nom d'origine écrits en ASCII). Deux noms que le nom affichable confond
+    # restent deux entrées.
+    unreadable: list[tuple[str, str]] = field(default_factory=list)
+
+    def unreadable_names(self) -> dict[str, str]:
+        """Nom affichable → noms d'origine qu'il couvre (séparés par une virgule) : une
+        entrée par nom affichable, l'inventaire n'en range qu'une par chemin. Un nom
+        affichable qu'un vrai fichier porte déjà n'a pas d'entrée à part."""
+        names: dict[str, list[str]] = {}
+        for shown, original in self.unreadable:
+            names.setdefault(shown, []).append(original)
+        return {
+            shown: ", ".join(sorted(originals))
+            for shown, originals in sorted(names.items())
+            if shown not in self.files and shown not in self.oversized
+        }
 
 
 # Lecture d'un fichier trop gros, pour son empreinte : par morceaux de cette taille.
@@ -451,6 +472,13 @@ def _scan_source_files(
             # ignoré ; un chemin qui n'existe plus a disparu depuis le parcours.
             if not os.path.lexists(path):
                 raise CollectionError(SOURCE_CHANGED)
+            continue
+        if not is_storable(rel):
+            # Un nom qui n'est pas de l'UTF-8 (`surrogateescape`) : la base refusait de
+            # l'inscrire, et toute la collecte avec lui (ticket D6). Écarté avant tout
+            # calcul, il est nommé au compte rendu ; le dépôt n'est pas touché.
+            original = os.fsencode(rel).decode("ascii", "backslashreplace")
+            scan.unreadable.append((storable_text(rel), original))
             continue
         try:
             read = _read_bounded(path, max_bytes)
@@ -1162,6 +1190,16 @@ class SourceCollector:
                 source_slug=source_slug,
                 source_files=scan.files,
                 oversized=scan.oversized,
+                extra_files=[
+                    FileStatus(
+                        path=shown,
+                        crc="",
+                        cible=CIBLE_RAW,
+                        statut=STATUT_ERREUR,
+                        message=f"{FILE_NAME_UNREADABLE}\n{original}",
+                    )
+                    for shown, original in scan.unreadable_names().items()
+                ],
                 plugins=select_code_plugins(parsers),
                 # Ticket 752b7d0e : les parseurs de code hors du choix de la source.
                 retired=[
@@ -1182,6 +1220,10 @@ class SourceCollector:
                 fresh=fresh,
                 max_file_bytes=MAX_ANALYSED_FILE_BYTES,
             )
+            report.errors += [
+                PluginError(source=shown, cause=FILE_NAME_UNREADABLE, detail=original)
+                for shown, original in scan.unreadable_names().items()
+            ]
             # Inscrite : la marque ne vaut plus. Une collecte en échec la garde, la suivante
             # repart encore de rien.
             self._downloader.acknowledge_repo_change(space.id, source_slug)

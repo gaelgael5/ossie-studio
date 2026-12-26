@@ -837,6 +837,7 @@ export const fr = {
     validationLevel_error: 'bloquant',
     validationLevel_warning: 'informatif',
     validation_file_unreadable: 'fichier illisible (YAML ou JSON invalide)',
+    validation_file_name_unreadable: 'nom de fichier illisible (pas de l’UTF-8 : {{name}}) : renommez-le dans le dépôt',
     validation_manifest_invalid: 'manifeste invalide : {{fields}}',
     validation_rule_crashed: "la règle « {{rule}} » n’a pas pu lire ce fichier ({{detail}}) : corrigez sa forme dans le dépôt",
     validation_rule_crashed_unlocated: "la règle « {{rule}} » a échoué sans désigner de fichier ({{detail}}) ; signalé ici, sur un fichier de sa portée",
@@ -9231,6 +9232,7 @@ export const fr = {
     collectCause: {
       too_large: 'Document trop volumineux : il n’a pas été copié.',
       file_too_large: 'Fichier trop volumineux (plus de 5 Mo) : il n’a pas été analysé.',
+      file_name_unreadable: 'Nom de fichier illisible (pas de l’UTF-8) : le fichier n’a pas été lu.',
       unreadable: 'Fichier illisible (encodage ou contenu invalide).',
       syntax: 'Le parseur n’a pas pu lire ce fichier (syntaxe invalide).',
       parser_crashed: 'Le parseur a rencontré une erreur inattendue en lisant ce fichier.',
@@ -9303,6 +9305,7 @@ export const fr = {
     collectCauseHelp: {
       too_large: 'Augmentez « Taille maximale d’un document » dans les paramètres du parseur Markdown, ou excluez ce fichier.',
       file_too_large: 'Pour protéger le serveur, un fichier de plus de 5 Mo n’est lu par aucun parseur ; s’il avait des objets, ils sont retirés. Excluez-le de la source, ou découpez-le.',
+      file_name_unreadable: 'Le nom de ce fichier n’est pas écrit en UTF-8 (il vient souvent d’un poste en Latin-1) ; le nom d’origine est donné, octet par octet. Le fichier n’est lu par aucun parseur ; renommez-le dans le dépôt.',
       unreadable: 'Le fichier doit être du texte UTF-8. Ré-enregistrez-le en UTF-8, ou excluez-le de la source.',
       syntax: 'Corrigez la syntaxe à l’endroit indiqué, ou excluez ce fichier de la source.',
       parser_crashed: 'Défaut du parseur (l’erreur est indiquée ci-dessus) : signalez-le avec le nom du fichier. Les autres fichiers sont lus ; l’objet de celui-ci garde son dernier schéma.',

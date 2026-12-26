@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import posixpath
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -38,6 +39,7 @@ from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 import yaml
 
+from ossie_studio.db.text import is_storable, storable_text
 from ossie_studio.drafts.impacts import refs_in
 from ossie_studio.imports.contracts import IMPORT_CONTRACTS_DIR
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, load_schema
@@ -174,6 +176,40 @@ class ParseableRule:
         return None
 
 
+class FileNameRule:
+    """Un nom de fichier du dépôt se lit en UTF-8 (ticket D6). Un fichier poussé sous un
+    nom qui ne l'est pas (Latin-1, par exemple) est dans la vue sous son nom affichable
+    (`doc_index.service.storable_listing`) ; il est signalé ici, avec ses octets
+    d'origine, pour être renommé dans le dépôt. Un avertissement : Ossie ne renomme
+    rien, et le reste de l'espace se valide et se publie."""
+
+    name = "file_name"
+
+    def check(self, view: Path) -> list[Finding]:
+        out: list[Finding] = []
+        for folder, folders, files in os.walk(view):
+            if folder == str(view):
+                folders[:] = [f for f in folders if f != ".git"]
+            for name in files:
+                rel = (Path(folder) / name).relative_to(view).as_posix()
+                if is_storable(rel) or is_raw_path(rel):
+                    continue
+                # Les octets d'origine, écrits en ASCII (`\xe9`) : deux noms que le
+                # nom affichable confond restent distincts.
+                original = os.fsencode(rel).decode("ascii", "backslashreplace")
+                out.append(
+                    Finding(
+                        "warning",
+                        storable_text(rel),
+                        self.name,
+                        "file_name_unreadable",
+                        {"name": original},
+                        _digest(Path(folder) / name),
+                    )
+                )
+        return out
+
+
 class SourceManifestRule:
     """Un manifeste de source respecte sa validation."""
 
@@ -290,6 +326,7 @@ class OrphanAssetRule:
 # gouvernance : governance/rules.py).
 VALIDATION_RULES: list[ValidationRule] = [
     ParseableRule(),
+    FileNameRule(),
     SourceManifestRule(),
     BrokenRefRule(),
     OrphanAssetRule(),

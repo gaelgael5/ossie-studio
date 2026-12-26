@@ -21,6 +21,7 @@ from typing import Any
 import yaml
 
 from ossie_studio import linear_re
+from ossie_studio.db.text import is_storable
 from ossie_studio.parsers.base import (
     CIBLE_RAW,
     STATUT_ERREUR,
@@ -226,6 +227,20 @@ class MarkdownPlugin:
                 result.errors.append(
                     PluginError(
                         source=file.path, cause="unreadable", detail=decode_error_detail(exc)
+                    )
+                )
+                result.statuses[file.path] = STATUT_ERREUR
+                continue
+            if not is_storable(text):
+                # Un caractère nul est de l'UTF-8 valide, mais la base ne le range pas
+                # (filtre commun `db/text.py`) : copié tel quel, il faisait refuser toute
+                # l'inscription de la collecte (ticket D6). Ce n'est pas un document texte.
+                offset = raw.find(b"\x00")
+                result.errors.append(
+                    PluginError(
+                        source=file.path,
+                        cause="unreadable",
+                        detail=f"byte 0x00 at offset {offset} (NUL)",
                     )
                 )
                 result.statuses[file.path] = STATUT_ERREUR
