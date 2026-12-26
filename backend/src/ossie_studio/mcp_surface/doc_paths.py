@@ -184,6 +184,9 @@ NAMESPACES = {
 DMN_DC_NS = "http://www.omg.org/spec/DMN/20180521/DC/"
 DMN_DI_NS = "http://www.omg.org/spec/DMN/20180521/DI/"
 _PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
+# Les caractères que XML 1.0 n'admet pas : contrôles (sauf tabulation et retours à la
+# ligne), moitiés de paires UTF-16 isolées, U+FFFE et U+FFFF.
+_NOT_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _ATTRIBUTE = re.compile(r"^(.*)/@([A-Za-z_][\w.-]*(?::[A-Za-z_][\w.-]*)?)$")
 # lxml fournit des fonctions d'extension (expressions régulières, chaînes, ensembles, dates)
 # au préfixe qui désigne un de ces espaces de noms : un XPath n'en reçoit aucun.
@@ -328,7 +331,14 @@ def apply_xml(text: str, operations: list[Operation]) -> str:
     namespaces = _Scope(_namespaces(root), xpath_cost.measure(root, text))
     for i, operation in enumerate(operations):
         try:
-            _apply_xml_one(root, operation, namespaces)
+            try:
+                _apply_xml_one(root, operation, namespaces)
+            except (ValueError, TypeError, etree.LxmlError) as exc:
+                # Ce que lxml refuse et qu'aucun contrôle ci-dessous n'a prévu : un refus
+                # nommé, jamais une erreur interne.
+                raise PathError(
+                    "write_xpath_invalid", f"Opération refusée sur ce nœud XML : {exc}."
+                ) from None
         except PathError as exc:
             exc.index = i
             raise
@@ -398,8 +408,17 @@ def _doctype_end(text: str, position: int) -> int:
 
 def _text_value(value: Any) -> str:
     """La valeur d'un attribut ou d'un texte : un texte, ou un nombre écrit tel quel. Une
-    valeur absente, un booléen, une liste ou un objet sont refusés : rien n'est converti."""
+    valeur absente, un booléen, une liste ou un objet sont refusés : rien n'est converti.
+    Un caractère que XML n'admet pas est refusé, jamais retiré."""
     if isinstance(value, str):
+        forbidden = _NOT_XML.search(value)
+        if forbidden is not None:
+            raise PathError(
+                "write_xpath_value_invalid",
+                "La valeur contient un caractère que XML n'admet pas "
+                f"(U+{ord(forbidden.group()):04X}, position {forbidden.start() + 1}) : "
+                "le retirer de la valeur.",
+            )
         return value
     if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
         return str(value)
@@ -431,18 +450,65 @@ def _qualified(name: str, namespaces: dict[str, str]) -> str:
     return name
 
 
+# Un commentaire, une instruction de traitement ou une référence d'entité : lxml les range
+# parmi les éléments, mais ils n'ont ni enfant ni attribut.
+_CONTENT_ONLY = (etree._Comment, etree._ProcessingInstruction, etree._Entity)
+
+
+def _is_element(node: Any) -> bool:
+    return isinstance(node, etree._Element) and not isinstance(node, _CONTENT_ONLY)
+
+
+def _set_attribute(owner: Any, name: str, value: Any) -> None:
+    text = _text_value(value)
+    try:
+        owner.set(name, text)
+    except ValueError as exc:
+        raise PathError("write_xpath_invalid", f"Nom d'attribut refusé : {exc}.") from None
+
+
+def _apply_content_only(node: Any, operation: Operation) -> None:
+    """Un commentaire ou une instruction de traitement se retire ; il ne reçoit pas
+    d'enfant et ne se remplace pas. Hors de l'élément racine, il ne se modifie pas."""
+    parent = node.getparent()
+    if parent is None:
+        raise PathError(
+            "write_xpath_invalid",
+            "Un commentaire ou une instruction placé hors de l'élément racine ne se modifie pas.",
+        )
+    if operation.op != "remove":
+        raise PathError(
+            "write_xpath_invalid",
+            "Un commentaire ou une instruction de traitement n'a pas d'enfant et ne se "
+            "remplace pas : « remove » seulement, ou désigner un élément.",
+        )
+    # lxml retire le texte qui suit le nœud avec lui : un texte qui n'est pas qu'un blanc
+    # reste à sa place.
+    tail = node.tail
+    if tail and not tail.isspace():
+        previous = node.getprevious()
+        if previous is not None:
+            previous.tail = (previous.tail or "") + tail
+        else:
+            parent.text = (parent.text or "") + tail
+    parent.remove(node)
+
+
 def _apply_xml_one(root: Any, operation: Operation, namespaces: _Scope) -> None:
     attribute = _ATTRIBUTE.match(operation.path.strip())
     if operation.op == "add" and attribute:
         owner = _single(_select(root, attribute.group(1), namespaces), attribute.group(1))
         name = _qualified(attribute.group(2), namespaces)
-        if not isinstance(owner, etree._Element):
+        if not _is_element(owner):
             raise PathError("write_path_not_single", "Un attribut s'ajoute à un élément.")
         if name in owner.attrib:
             raise PathError("write_path_not_single", "Cet attribut existe déjà : « set ».")
-        owner.set(name, _text_value(operation.value))
+        _set_attribute(owner, name, operation.value)
         return
     node = _single(_select(root, operation.path, namespaces), operation.path)
+    if isinstance(node, _CONTENT_ONLY):
+        _apply_content_only(node, operation)
+        return
     if isinstance(node, etree._Element):
         if operation.op == "remove":
             parent = node.getparent()
@@ -466,7 +532,7 @@ def _apply_xml_one(root: Any, operation: Operation, namespaces: _Scope) -> None:
         if operation.op == "remove":
             del owner.attrib[node.attrname]
         elif operation.op == "set":
-            owner.set(node.attrname, _text_value(operation.value))
+            _set_attribute(owner, node.attrname, operation.value)
         else:
             raise PathError("write_path_not_single", "Cet attribut existe déjà : « set ».")
         return

@@ -1,8 +1,9 @@
 """`patch_document` sur un document XML (epic docflow 0dcc66bc « Recherche approfondie
 de bugs ») : ce qui entoure l'élément racine (DOCTYPE, commentaires, instructions de
 traitement) est gardé (ticket 457a417e) ; la valeur d'un attribut ou d'un texte est un
-texte, jamais « None » ni « True » (ticket 5ec9f05e). Exemples inventés : une boutique en
-ligne."""
+texte, jamais « None » ni « True » (ticket 5ec9f05e) ; ce que lxml refuse (commentaire
+traité comme un élément, caractère de contrôle) devient un refus nommé (ticket 69523901).
+Exemples inventés : une boutique en ligne."""
 
 from __future__ import annotations
 
@@ -302,3 +303,96 @@ def test_le_texte_d_aide_de_value_dit_la_regle() -> None:
     schema = PatchDocumentArgs.model_json_schema()
     help_text = schema["$defs"]["OperationArg"]["properties"]["value"]["description"]
     assert "a missing value, a boolean, a list or an object is refused" in help_text
+
+
+# --- Ticket 69523901 : ce que lxml refuse devient un refus nommé ----------------------------
+
+NODES = '<r id="r1"><!-- note --><a n="1">texte</a><?acme outil="1"?><b/>fin</r>'
+
+
+@pytest.mark.parametrize("path", ["//comment()", "//processing-instruction()"])
+@pytest.mark.parametrize("op", ["add", "set"])
+def test_un_commentaire_ou_une_instruction_ne_recoit_ni_enfant_ni_remplacant(
+    op: str, path: str
+) -> None:
+    refused = _refused(NODES, Operation(op, path, '<a n="2"/>'))
+    assert (refused.code, refused.index) == ("write_xpath_invalid", 0)
+
+
+def test_un_attribut_ne_s_ajoute_pas_a_un_commentaire() -> None:
+    refused = _refused(NODES, Operation("add", "//comment()/@n", "1"))
+    assert refused.code == "write_path_not_single"
+
+
+def test_un_commentaire_se_retire_et_le_texte_qui_le_suit_reste() -> None:
+    out = apply_xml(NODES, [Operation("remove", "//comment()")])
+    assert out.endswith('<r id="r1"><a n="1">texte</a><?acme outil="1"?><b/>fin</r>\n')
+    out = apply_xml(NODES, [Operation("remove", "//processing-instruction()")])
+    assert out.endswith('<r id="r1"><!-- note --><a n="1">texte</a><b/>fin</r>\n')
+    mixed = apply_xml("<r><t>un <!-- c -->deux</t></r>", [Operation("remove", "//comment()")])
+    assert mixed.endswith("<r><t>un deux</t></r>\n")
+
+
+def test_un_commentaire_hors_de_la_racine_ne_se_modifie_pas() -> None:
+    text = "<!-- licence --><r/>"
+    for op in ("add", "set", "remove"):
+        refused = _refused(text, Operation(op, "/comment()", "<a/>"))
+        assert refused.code == "write_xpath_invalid"
+
+
+@pytest.mark.parametrize(("op", "path"), TARGETS, ids=["add-attr", "set-attr", "texte", "fin"])
+@pytest.mark.parametrize("char", ["\x01", "\x00", "\x1f", "\ufffe", "\ud800"])
+def test_caractere_que_xml_n_admet_pas_refuse(op: str, path: str, char: str) -> None:
+    refused = _refused(SMALL, Operation(op, path, f"a{char}b"))
+    assert (refused.code, refused.index) == ("write_xpath_value_invalid", 0)
+    assert f"U+{ord(char):04X}" in refused.message
+
+
+def test_tabulation_et_retours_a_la_ligne_acceptes() -> None:
+    out = apply_xml(SMALL, [Operation("set", "/r/a/text()", "un\tdeux\r\ntrois")])
+    assert "un\tdeux" in out
+
+
+@pytest.mark.parametrize("name", ["1x", "a²", "-x"])
+def test_nom_d_attribut_refuse_sans_erreur_interne(name: str) -> None:
+    refused = _refused(SMALL, Operation("add", f"/r/@{name}", "v"))
+    assert refused.code == "write_xpath_invalid"
+
+
+def test_dans_un_lot_le_rang_est_nomme_et_rien_n_est_ecrit() -> None:
+    refused = _refused(
+        NODES,
+        Operation("set", "/r/a/@n", "2"),
+        Operation("add", "//comment()", "<b/>"),
+    )
+    assert (refused.code, refused.index) == ("write_xpath_invalid", 1)
+    refused = _refused(SMALL, Operation("set", "/r/a/@n", "2"), Operation("set", "/r/@id", "a\x01"))
+    assert (refused.code, refused.index) == ("write_xpath_value_invalid", 1)
+
+
+async def test_patch_document_refuse_un_commentaire_ou_un_caractere_de_controle(
+    app: FastAPI,
+    space: ApiSpace,  # noqa: F811
+) -> None:
+    file = "cartographie/processus/prc-noeud.bpmn"
+    content = _detail("PRC-NOEUD").replace(
+        "<bpmn:process ", "<!-- relu par la boutique --><bpmn:process ", 1
+    )
+    version = await _written(app, space, "PRC-NOEUD", content)
+    before = await _draft(app, space, file)
+    assert before is not None and b"<!-- relu par la boutique -->" in before
+    for operation, code in (
+        (
+            {"op": "add", "path": "//comment()", "value": "<bpmn:task id='t'/>"},
+            "write_xpath_invalid",
+        ),
+        ({"op": "set", "path": "/*/@id", "value": "a\x01b"}, "write_xpath_value_invalid"),
+    ):
+        error, refused = await _patch(
+            app, space, "processus", {"key": "PRC-NOEUD"}, version,
+            [{"op": "set", "path": "//bpmn:process/@name", "value": "Vente en ligne"}, operation],
+        )  # fmt: skip
+        assert error, refused
+        problem = refused["errors"][0]
+        assert (problem["path"], problem["code"]) == ("$.operations[1].path", code)
+    assert await _draft(app, space, file) == before
