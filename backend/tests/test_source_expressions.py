@@ -335,7 +335,6 @@ KEPT: dict[str, tuple[tuple[str, str, str], ...]] = {
     "parsers/wsdl.py": ((r"\n{3,}", "", SUITE_FINALE),),
     "sources/class_diagram.py": ((r"[^\w.\-]+", "", SUITE_FINALE),),
     "sources/code_contracts.py": (
-        (r"\{([^{}]*)\}", "", DISJOINTES),
         ("[^A-Za-z0-9._-]+", "", SUITE_FINALE),
         ("[^A-Za-z0-9]+", "", SUITE_FINALE),
         ("/{2,}", "", SUITE_FINALE),

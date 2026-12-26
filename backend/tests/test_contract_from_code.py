@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import jsonschema
+import pytest
 
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers.application import dump_functions, module_key
@@ -350,6 +351,31 @@ def test_chemins_openapi() -> None:
         ("reste", "", False),
         ("page", "", True),
     ]
+
+
+@pytest.mark.parametrize(
+    ("route", "path", "names"),
+    [
+        # Ticket E2 : une contrainte qui porte ses propres accolades reste dans son segment.
+        ("/api/commandes/{id:[0-9]{1,5}}", "/api/commandes/{id}", ["id"]),
+        (r"/du/{date:\\d{4}-\\d{2}-\\d{2}}", "/du/{date}", ["date"]),
+        # Accolades doublées d'une contrainte ASP.NET Core.
+        (r"{code:regex(^[[A-Z]]{{2}}\\d{{4}}$)}", "/{code}", ["code"]),
+        ("/simple/{code:[A-Z]+}", "/simple/{code}", ["code"]),
+        ("par-id/{id:int:min(1)}", "/par-id/{id}", ["id"]),
+        ("/api/commandes", "/api/commandes", []),
+        ("/{id?}/{*chemin}/{id2=5}", "/{id}/{chemin}/{id2}", ["id", "chemin", "id2"]),
+        ("/{a}-{b}", "/{a}-{b}", ["a", "b"]),
+        # Accolade sans fermante : gardée telle quelle, sans exception.
+        ("/x/{id:[0-9]{1,5}", "/x/{id:[0-9]{1,5}", []),
+        ("/x/{id", "/x/{id", []),
+        ("/x/}/{y}", "/x/}/{y}", ["y"]),
+    ],
+)
+def test_chemins_openapi_contrainte_a_accolades(route: str, path: str, names: list[str]) -> None:
+    got, params = openapi_path(route)
+    assert got == path
+    assert [p.name for p in params] == names
 
 
 def _point(name: str, entry: dict[str, Any], **extra: Any) -> dict[str, Any]:

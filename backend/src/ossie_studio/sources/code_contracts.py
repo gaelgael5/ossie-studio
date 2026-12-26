@@ -93,7 +93,6 @@ ORIGIN = "code"
 SOURCE_NAME_KEY = "x-ossie-source-name"
 
 _VERBS = ("GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE")
-_PARAM = re.compile(r"\{([^{}]*)\}")
 _COMPONENT_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 _OPERATION_ID = re.compile(r"[^A-Za-z0-9]+")
 # Schéma par défaut de l'application, quand le code ne nomme aucun schéma
@@ -177,18 +176,42 @@ def _route_param(inner: str) -> _RouteParam:
     return _RouteParam(name=name, constraint=constraint, optional=optional or default)
 
 
+def _route_segments(route: str) -> Iterator[tuple[bool, str]]:
+    """La route en morceaux : (False, texte gardé tel quel) ou (True, intérieur d'un
+    paramètre). Un paramètre se lit jusqu'à l'accolade qui ferme la sienne : une
+    contrainte peut porter ses propres accolades (`{id:[0-9]{1,5}}`, et les accolades
+    doublées d'ASP.NET Core, `{{2}}`, qui vont toujours par paires). Une accolade
+    ouvrante jamais refermée laisse le reste de la route en texte."""
+    start = 0
+    while (opening := route.find("{", start)) != -1:
+        depth = 0
+        for index in range(opening, len(route)):
+            if route[index] == "{":
+                depth += 1
+            elif route[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+        else:
+            break
+        yield False, route[start:opening]
+        yield True, route[opening + 1 : index]
+        start = index + 1
+    yield False, route[start:]
+
+
 def openapi_path(route: str) -> tuple[str, list[_RouteParam]]:
     """Le chemin OpenAPI d'une route du code (contraintes, `?`, `*` et valeurs par
     défaut retirés), et ses paramètres dans l'ordre."""
     params: list[_RouteParam] = []
-
-    def replace(match: re.Match[str]) -> str:
-        param = _route_param(match.group(1))
-        params.append(param)
-        return "{" + param.name + "}"
-
-    path = _PARAM.sub(replace, route.strip())
-    path = "/" + path.strip("/")
+    parts: list[str] = []
+    for is_param, text in _route_segments(route.strip()):
+        if is_param:
+            param = _route_param(text)
+            params.append(param)
+            text = "{" + param.name + "}"
+        parts.append(text)
+    path = "/" + "".join(parts).strip("/")
     return re.sub(r"/{2,}", "/", path), params
 
 
