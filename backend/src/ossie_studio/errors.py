@@ -187,6 +187,8 @@ ERROR_CODES: tuple[str, ...] = (
     "dbt_discovery_unavailable",
     "dbt_quota_exceeded",
     "dbt_unexpected_response",
+    "dbt_unavailable",
+    "dbt_query_refused",
     "dbt_environment_not_found",
     "dbt_environment_not_applied",
     "dbt_read_incomplete",

@@ -75,6 +75,10 @@ TOKEN_FORBIDDEN = "dbt_token_forbidden"  # noqa: S105 — un code d'erreur
 DISCOVERY_UNAVAILABLE = "dbt_discovery_unavailable"
 QUOTA_EXCEEDED = "dbt_quota_exceeded"
 UNEXPECTED = "dbt_unexpected_response"
+# Le serveur de dbt a répondu par une erreur : une panne, qui ne dit rien de la requête.
+UNAVAILABLE = "dbt_unavailable"
+# dbt refuse la requête elle-même : elle demande un champ ou un type qu'il ne connaît pas.
+QUERY_REFUSED = "dbt_query_refused"
 
 ERROR_CODES: tuple[str, ...] = (
     URL_INVALID,
@@ -87,6 +91,8 @@ ERROR_CODES: tuple[str, ...] = (
     DISCOVERY_UNAVAILABLE,
     QUOTA_EXCEEDED,
     UNEXPECTED,
+    UNAVAILABLE,
+    QUERY_REFUSED,
 )
 
 # Point d'injection des tests : un transport httpx qui rend des réponses simulées.
@@ -241,6 +247,52 @@ async def _admin_list(
     return found
 
 
+_NAME = re.compile(r"\w+")
+_INVALID = "GRAPHQL_VALIDATION_FAILED"  # code d'une requête refusée avant exécution
+_QUOTES = ("'", '"', "`")
+
+
+def _extension_code(error: Mapping[str, Any]) -> object:
+    extensions = error.get("extensions")
+    return extensions.get("code") if isinstance(extensions, dict) else None
+
+
+def _server_failed(error: Mapping[str, Any]) -> bool:
+    """Une erreur du serveur, et non de la requête : née à l'exécution (elle a un `path`,
+    selon la norme GraphQL) ou déclarée interne, même si elle cite un champ demandé."""
+    code = _extension_code(error)
+    return code == "INTERNAL_SERVER_ERROR" or (code != _INVALID and bool(error.get("path")))
+
+
+def _refuses_query(error: Mapping[str, Any], names: set[str]) -> bool:
+    """La requête demande ce que l'API ne connaît pas : l'erreur porte le code de
+    validation, ou cite entre guillemets un nom de la requête (« Cannot query field "x" »)."""
+    message = str(error.get("message") or "")
+    return _extension_code(error) == _INVALID or any(
+        f"{quote}{name}{quote}" in message for name in names for quote in _QUOTES
+    )
+
+
+def _graphql_error(errors: list[Any], query: str, status: int) -> str:
+    """Le code d'une réponse GraphQL en erreur. Une panne et une requête refusée ne se
+    traitent pas de la même façon : seule la seconde fait relire avec moins de champs
+    (ticket f044e897). Dans le doute, ce n'est pas un refus : la lecture s'arrête, et ce
+    qui était collecté est gardé."""
+    entries = [e for e in errors if isinstance(e, dict)]
+    lowered = " ".join(str(e.get("message") or "") for e in entries).lower()
+    if any(word in lowered for word in ("unauthorized", "not authorized", "forbidden")):
+        return DISCOVERY_UNAVAILABLE
+    if "rate limit" in lowered or "too many" in lowered:
+        return QUOTA_EXCEEDED
+    if any(_server_failed(e) for e in entries):
+        return UNAVAILABLE
+    # Un statut 400 met la requête en cause : certains serveurs GraphQL refusent ainsi.
+    names = set(_NAME.findall(query))
+    if status == 400 or (entries and all(_refuses_query(e, names) for e in entries)):
+        return QUERY_REFUSED
+    return UNEXPECTED
+
+
 async def discovery_query(
     client: httpx.AsyncClient, access: DbtAccess, query: str, variables: dict[str, Any]
 ) -> dict[str, Any]:
@@ -255,26 +307,19 @@ async def discovery_query(
     except httpx.HTTPError:
         raise DbEngineError(DISCOVERY_UNREACHABLE) from None
     body = _json(response)
-    if response.status_code != 200:
-        code = {401: TOKEN_REFUSED, 403: DISCOVERY_UNAVAILABLE, 429: QUOTA_EXCEEDED}.get(
-            response.status_code, UNEXPECTED
-        )
-        log.info("dbt_cloud_discovery_refused", status=response.status_code, code=code)
+    status = response.status_code
+    errors = body.get("errors") if isinstance(body, dict) else None
+    if status in (200, 400) and isinstance(errors, list) and errors:
+        code = _graphql_error(errors, query, status)
+        log.info("dbt_cloud_discovery_error", status=status, code=code, errors=len(errors))
+        raise DbEngineError(code)
+    if status != 200:
+        refusals = {401: TOKEN_REFUSED, 403: DISCOVERY_UNAVAILABLE, 429: QUOTA_EXCEEDED}
+        code = UNAVAILABLE if status >= 500 else refusals.get(status, UNEXPECTED)
+        log.info("dbt_cloud_discovery_refused", status=status, code=code)
         raise DbEngineError(code)
     if not isinstance(body, dict):
         raise DbEngineError(UNEXPECTED)
-    errors = body.get("errors")
-    if isinstance(errors, list) and errors:
-        text = " ".join(str(e.get("message") or "") for e in errors if isinstance(e, dict))
-        lowered = text.lower()
-        if any(word in lowered for word in ("unauthorized", "not authorized", "forbidden")):
-            code = DISCOVERY_UNAVAILABLE
-        elif "rate limit" in lowered or "too many" in lowered:
-            code = QUOTA_EXCEEDED
-        else:
-            code = UNEXPECTED
-        log.info("dbt_cloud_discovery_error", code=code, errors=len(errors))
-        raise DbEngineError(code)
     data = body.get("data")
     if not isinstance(data, dict):
         raise DbEngineError(UNEXPECTED)
