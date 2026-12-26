@@ -30,10 +30,12 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
+from urban_http import ExecuteResult, HttpRequestModel, HttpResponse
 
 from ossie_studio.crypto import SecretValue
 from ossie_studio.imports import api_pages
 from ossie_studio.imports.api_pages import bind, fetch_pages, first_request
+from ossie_studio.imports.api_target import inside
 from ossie_studio.imports.declaration import (
     ImportDeclaration,
     check_declaration,
@@ -55,6 +57,7 @@ from ossie_studio.imports.rest_request import RestRequestError, parse_request
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.repo import model_path, values_path
 from ossie_studio.referentiels.values import dump_values
+from ossie_studio.secretstore.destinations import http_destination
 from tests.space_connection_helpers import add_api_connection
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_import_rest import API, MODEL, TOKEN, _draft, _everything_stored, loopback_api
@@ -550,6 +553,88 @@ def test_autre_schema_refuse(api: PagedApi, monkeypatch: pytest.MonkeyPatch) -> 
         "import_api_next_foreign",
         "https",
     )
+
+
+# --- Le port par défaut écrit dans le lien suivant (ticket D20b) ------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "base"),
+    [
+        ("https://api.example.com:443/v1/livres?page=2", "https://api.example.com/v1"),
+        ("https://api.example.com/v1/livres?page=2", "https://api.example.com:443/v1"),
+        ("http://api.example.com:80/v1/livres?page=2", "http://api.example.com/v1"),
+        ("http://api.example.com/v1/livres?page=2", "http://api.example.com:80/v1"),
+        ("HTTPS://api.example.com:443/v1/livres", "https://api.example.com/v1"),
+    ],
+)
+def test_port_par_defaut_ecrit_meme_origine(url: str, base: str) -> None:
+    assert inside(url, base)
+    assert http_destination(url) == http_destination(base)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api.example.com:8443/v1/livres",  # autre port
+        "https://api.example.com:80/v1/livres",  # port de `http` face à une base `https`
+        "http://api.example.com:443/v1/livres",  # autre schéma, même avec le port 443
+        "http://api.example.com/v1/livres",  # autre schéma
+        "https://autre.example.com:443/v1/livres",  # autre hôte
+        "https://api.example.com:443/v2/livres",  # hors du chemin de base
+        "https://api.example.com:abc/v1/livres",  # port illisible
+        "https://api.example.com:99999/v1/livres",  # port hors bornes
+        "https://api.example.com:-1/v1/livres",
+    ],
+)
+def test_port_par_defaut_ne_couvre_pas_une_autre_origine(url: str) -> None:
+    assert not inside(url, "https://api.example.com/v1")
+
+
+def _link_pages(sent: list[str], link_of: Callable[[int], str | None]) -> Any:
+    """Une API jouée ici (aucun appel réseau) : trois pages de deux éléments ; le lien
+    `rel="next"` de la page `n` est `link_of(n)`."""
+
+    def run(model: HttpRequestModel) -> ExecuteResult:
+        sent.append(model.url)
+        page = int(parse_qs(urlsplit(model.url).query).get("page", ["1"])[0])
+        headers = [("Content-Type", "application/json")]
+        following = link_of(page)
+        if following is not None:
+            headers.append(("Link", f'<{following}>; rel="next"'))
+        body = json.dumps(ITEMS[(page - 1) * 2 : page * 2]).encode()
+        response = HttpResponse(status=200, reason="", headers=headers, body=body, url=model.url)
+        return ExecuteResult(response=response, attempts=1, issues=[], access_token=None)
+
+    request = parse_request({"path": "/livres"})
+    setting = parse_pagination(LINK, "rest")
+    return fetch_pages(request, AUTH, setting, base="https://api.example.com/v1", run=run)
+
+
+def test_pages_suivies_quand_le_lien_ecrit_le_port_par_defaut() -> None:
+    """Une API qui écrit `:443` dans son lien `rel="next"` : toutes ses pages sont lues."""
+    sent: list[str] = []
+    collected = _link_pages(
+        sent,
+        lambda page: f"https://api.example.com:443/v1/livres?page={page + 1}" if page < 3 else None,
+    )
+    assert collected.response.data == ITEMS
+    assert sent == [
+        "https://api.example.com/v1/livres",
+        "https://api.example.com:443/v1/livres?page=2",
+        "https://api.example.com:443/v1/livres?page=3",
+    ]
+
+
+@pytest.mark.parametrize("port", ["abc", "99999", "8443"])
+def test_lien_suivant_au_port_illisible_ou_autre_refus_nomme(port: str) -> None:
+    """Un port illisible, hors bornes ou autre dans le lien suivant : le refus nommé, sans
+    exception, et aucune deuxième requête."""
+    sent: list[str] = []
+    with pytest.raises(RestError) as refused:
+        _link_pages(sent, lambda _page: f"https://api.example.com:{port}/v1/livres?page=2")
+    assert refused.value.code == "import_api_next_foreign"
+    assert sent == ["https://api.example.com/v1/livres"]
 
 
 # --- Une page suivante ne sort jamais de l'adresse de base (ticket 06e4a2f2, critère 4) ---------

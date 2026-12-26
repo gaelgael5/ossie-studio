@@ -62,6 +62,7 @@ from ossie_studio.imports.pagination import (
 )
 from ossie_studio.imports.rest import Page, RestError, RestResponse, full_url, scrub_text
 from ossie_studio.imports.rest_request import RestRequest
+from ossie_studio.secretstore.destinations import effective_port
 
 # La réponse cumulée : cinq fois ce qu'une page peut peser (`rest.MAX_RESPONSE_BYTES`).
 MAX_TOTAL_BYTES = 5 * rest.MAX_RESPONSE_BYTES
@@ -234,8 +235,11 @@ def origin_of(url: str) -> tuple[str, str, int | None]:
     """L'origine d'une adresse (schéma, hôte, port), sous une forme comparable : nommée par
     le refus d'une page suivante qui sort de l'adresse de base (`_rest_step`)."""
     parts = urlsplit(url)
-    default = {"http": 80, "https": 443}.get(parts.scheme)
-    return parts.scheme, (parts.hostname or "").lower(), parts.port or default
+    try:
+        port = effective_port(parts.scheme, parts.port)
+    except ValueError:  # port illisible ou hors bornes : le refus se dit sans port
+        port = None
+    return parts.scheme, (parts.hostname or "").lower(), port
 
 
 def _loop(number: int, shown: str) -> RestError:

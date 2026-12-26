@@ -33,6 +33,13 @@ def _host(name: str) -> str | None:
     return host if host and _HOST.fullmatch(host) else None
 
 
+def effective_port(scheme: str, port: int | None) -> int | None:
+    """Le port d'une adresse http(s) : celui écrit, sinon celui du schéma (80, 443). Deux
+    adresses qui ne diffèrent que par l'écriture du port par défaut vont au même endroit
+    (ticket D20b)."""
+    return _DEFAULT_PORTS.get(scheme.lower()) if port is None else port
+
+
 def http_destination(url: str | None) -> str | None:
     """La destination d'une adresse http(s) : son origine, `schéma://hôte[:port]`, le port
     omis quand c'est celui du schéma. None si ce n'est pas une adresse http(s) avec un
