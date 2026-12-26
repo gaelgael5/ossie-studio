@@ -411,6 +411,7 @@
   "carto_model_slug_invalid",
   "carto_model_name_missing",
   "carto_model_invalid",
+  "carto_model_unreadable",
   "carto_model_relation_refused",
   "carto_model_object_refused",
   "worktree_busy",

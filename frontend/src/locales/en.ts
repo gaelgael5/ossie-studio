@@ -10283,6 +10283,7 @@ export const en = {
       carto_model_slug_invalid: 'Invalid slug: lowercase letters, digits and hyphens.',
       carto_model_name_missing: 'Give the model a label.',
       carto_model_invalid: 'This model is not consistent; nothing was written.',
+      carto_model_unreadable: 'The file of this model cannot be read; nothing was written. Fix it in the repository.',
       carto_model_relation_refused: 'The new relationship “{{key}}” is refused: nothing was written.',
       carto_model_relation_refused_key_rule: 'The key of the new relationship “{{name}}” could not be given by its type’s rule; the model is not saved. {{because}}',
       carto_model_object_refused: 'The object “{{key}}” changed in the inspector is refused: nothing was written.',

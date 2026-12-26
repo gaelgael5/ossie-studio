@@ -10311,6 +10311,7 @@ export const fr = {
       carto_model_slug_invalid: 'Slug invalide : minuscules, chiffres et tirets.',
       carto_model_name_missing: 'Donnez un libellé au modèle.',
       carto_model_invalid: 'Ce modèle n’est pas cohérent ; rien n’a été écrit.',
+      carto_model_unreadable: 'Le fichier de ce modèle ne se lit pas ; rien n’a été écrit. Corrigez-le dans le dépôt.',
       carto_model_relation_refused: 'La nouvelle relation « {{key}} » est refusée : rien n’a été écrit.',
       carto_model_relation_refused_key_rule: 'La clé de la nouvelle relation « {{name}} » n’a pas pu être donnée par la règle de son type, le modèle n’est pas enregistré. {{because}}',
       carto_model_object_refused: 'L’objet « {{key}} » modifié dans l’inspecteur est refusé : rien n’a été écrit.',

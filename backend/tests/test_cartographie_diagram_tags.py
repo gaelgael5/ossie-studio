@@ -270,3 +270,42 @@ def test_sequence_introuvable(sequence_root: Path) -> None:  # noqa: F811
     with pytest.raises(CartographieError) as missing:
         file_save_sequence_tags(sequence_root, "SEQ-ABSENTE", [])
     assert (missing.value.code, missing.value.status) == ("sequence_not_found", 404)
+
+
+# --- Ticket D1 (epic 0dcc66bc) : un modèle illisible, refus nommé et jamais 500 ---------------
+
+_UNREADABLE_MODELS = {
+    "yaml faux": b"nom: [oups\n",
+    "liste": b"- a\n- b\n",
+    "non utf-8": b"nom: caf\xe9\n",
+    "vide": b"",
+    "caractere nul": b"\x00",
+}
+
+
+@pytest.mark.parametrize("content", _UNREADABLE_MODELS.values(), ids=_UNREADABLE_MODELS.keys())
+def test_tags_d_un_modele_illisible_refus_nomme(diagram_root: Path, content: bytes) -> None:  # noqa: F811
+    root = diagram_root
+    _vocabulary(root)
+    (root / diagram_path(SLUG)).write_bytes(content)
+    for read in (
+        lambda: file_model_tags(root, SLUG),
+        lambda: file_save_model_tags(root, SLUG, ["finance"]),
+    ):
+        with pytest.raises(CartographieError) as refused:
+            read()
+        assert refused.value.code == "model_unreadable"
+        error = api_error(refused.value)  # un code déclaré : `ApiError` ne lève pas
+        assert (error.code, error.status_code) == ("carto_model_unreadable", 400)
+    # Rien n'est écrit sur un modèle qu'on ne sait pas lire.
+    assert (root / diagram_path(SLUG)).read_bytes() == content
+
+
+def test_tags_d_un_modele_de_forme_invalide_refus_nomme(diagram_root: Path) -> None:  # noqa: F811
+    root = diagram_root
+    _vocabulary(root)
+    (root / diagram_path(SLUG)).write_bytes(b"nom: 3\nvues: oups\n")
+    with pytest.raises(CartographieError) as refused:
+        file_save_model_tags(root, SLUG, ["finance"])
+    assert api_error(refused.value).code == "carto_model_invalid"
+    assert (root / diagram_path(SLUG)).read_bytes() == b"nom: 3\nvues: oups\n"
