@@ -730,6 +730,13 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
         produced.append(value)
         origins.append(record.where)
     unkeyed = bool(errors)  # une évaluation en échec ne dit pas quelle clé elle visait
+    # Clé définitive (ticket b9423b1a) : une cible dont la clé peut être calculée (la
+    # cartographie) rend chaque élément sous cette clé avant toute validation ; comparer,
+    # fusionner et planifier les suppressions sur la clé envoyée visait une clé provisoire.
+    settle = getattr(target, "settle", None)
+    unsettled: list[ItemProblem] = []
+    if settle is not None and produced:
+        produced, unsettled = settle(produced)
     invalid: set[int] = set()
     error_keys: set[Hashable] = set()
 
@@ -764,13 +771,18 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
             key = target.key(item)
         except TypeError:  # clé non hachable : inconnue, comme absente
             key = None
-        if key is None:
+        if key is None or p.unkeyed:
             unkeyed = True
         else:
             error_keys.add(key)
 
-    for p in target.check(produced):
+    for p in unsettled:
         reject(p.index, p)
+    # Les lignes dont la clé n'a pas pu être établie ne sont pas validées en plus : leurs
+    # autres refus porteraient sur une clé qui n'est pas la leur.
+    checked = [i for i in range(len(produced)) if i not in invalid]
+    for p in target.check([produced[i] for i in checked]):
+        reject(checked[p.index] if 0 <= p.index < len(checked) else p.index, p)
     # Cascade (ticket e55c6b19) : écarter des lignes peut en invalider d'autres (une
     # relation vers un objet de la même liste resté en erreur). On revalide les
     # restantes jusqu'à stabilité ; chaque tour en écarte au moins une, donc il finit.
