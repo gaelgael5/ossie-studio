@@ -24,6 +24,7 @@ from typing import Any
 import structlog
 from tree_sitter import Node
 
+from ossie_studio import linear_re
 from ossie_studio.parsers.application import dump_functions
 from ossie_studio.parsers.base import (
     CIBLE_RAW,
@@ -1113,11 +1114,19 @@ class _Resolver:
     growth: _Growth = field(default_factory=_Growth)
 
 
+# Un nom TypeScript écrit dans un texte : lettres et chiffres de toute écriture, `_` et `$`.
+_IDENTIFIER = linear_re.compile(r"[\w$]+", text_classes=True)
+
+
 def _uses_param_as_text(ref: _TypeRef, params: set[str]) -> bool:
     """Vrai si une partie de `ref` gardée en texte (type conditionnel, `keyof T`,
-    `Partial<T>`…) nomme un des paramètres : rien n'y est substituable."""
+    `Partial<T>`…) nomme un des paramètres : rien n'y est substituable.
+
+    Le texte est découpé une fois en noms, comparés ensuite à l'ensemble des paramètres :
+    le temps suit la longueur du texte, quel que soit le nombre de paramètres (ticket
+    019bc7ab ; une recherche par paramètre le multipliait par ce nombre)."""
     if ref.kind == "unresolved":
-        return any(re.search(rf"\b{re.escape(p)}\b", ref.expr) for p in params)
+        return not params.isdisjoint(_IDENTIFIER.findall(ref.expr))
     return any(_uses_param_as_text(part, params) for part in _parts(ref))
 
 

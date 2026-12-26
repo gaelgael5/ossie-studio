@@ -326,11 +326,6 @@ KEPT: dict[str, tuple[tuple[str, str, str], ...]] = {
     "parsers/typescript.py": (
         ("[^a-zA-Z0-9]+", "", SUITE_FINALE),
         (r"\s+", "", SUITE_FINALE),
-        (
-            r'code : rf"\b{re.escape(p)}\b"',
-            "",
-            "un nom échappé entre deux limites de mot : chaque recherche est linéaire",
-        ),
     ),
     "parsers/wsdl.py": ((r"\n{3,}", "", SUITE_FINALE),),
     "sources/class_diagram.py": ((r"[^\w.\-]+", "", SUITE_FINALE),),

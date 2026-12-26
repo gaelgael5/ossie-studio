@@ -165,6 +165,43 @@ def test_corps_d_un_alias_generique_examine_une_fois(monkeypatch: pytest.MonkeyP
     assert properties["d"]["x-unresolved-type"] == "Champs<number>"
 
 
+def test_alias_a_nombreux_parametres_examine_en_temps_lineaire() -> None:
+    """Le texte gardé d'un alias est découpé une fois en noms, et non cherché une fois par
+    paramètre : 600 paramètres et 600 parties en texte se lisent en moins d'une seconde
+    (ticket 019bc7ab, reste à faire)."""
+    count = 600
+    params = ", ".join(f"P{i}" for i in range(count))
+    parts = ", ".join(f"keyof X{i}" for i in range(count))
+    objects = _fast(
+        f"export type G<{params}> = [{parts}];\n"
+        f"export interface Rayon {{ g: G<{', '.join(['string'] * count)}> }}\n"
+    )
+    items = _properties(objects)["g"]["prefixItems"]
+    assert len(items) == count
+    assert items[0] == {"x-unresolved-type": "keyof X0"}
+
+
+@pytest.mark.parametrize(
+    ("alias", "resolved"),
+    [
+        ("export type G<T> = [T, keyof T];", False),
+        ("export type G<T> = [T, keyof Tx];", True),
+        ("export type G<T> = [T, keyof X<T>];", False),
+        ("export type G<É> = [É, keyof Ét];", True),
+        ("export type G<É> = [É, keyof Livre[É]];", False),
+        ("export type G<$T> = [$T, keyof $T];", False),
+        ("export type G<T> = [T, keyof $T];", True),
+        ("export type G<T> = [T, keyof T$];", True),
+    ],
+)
+def test_parametre_nomme_dans_un_texte(alias: str, resolved: bool) -> None:
+    """Un paramètre est reconnu dans un texte gardé quand il y est écrit comme un nom
+    entier, lettres accentuées et `$` compris (ticket 019bc7ab)."""
+    arg = "string"
+    prop = _properties(_parse(f"{alias}\nexport interface Rayon {{ g: G<{arg}> }}\n"))["g"]
+    assert ("x-unresolved-type" not in prop) is resolved, prop
+
+
 def test_methodes_bornees_comme_les_champs() -> None:
     text = _nested(8) + "export class Caisse { ranger(p: A8): A8 { return p; } }\n"
     objects = _fast(text)
