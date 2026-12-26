@@ -446,10 +446,13 @@ def attachment_path(domain: str, key: str, document_key: str, file_name: str) ->
 def attachment_name(file_name: str | None) -> str:
     """Le nom d'origine d'un fichier téléversé, gardé dans le manifeste : sans chemin (le
     navigateur peut en envoyer un, à barres obliques ou inverses), sans caractère de
-    contrôle, borné ; vide s'il n'en reste rien."""
+    contrôle, borné ; vide s'il n'en reste rien. Stable (ticket D20c) : appliquée à son
+    propre résultat, elle le rend tel quel, ce que `_check_attachment` exige. Le nom est
+    donc coupé avant d'être nettoyé : une coupe juste après une espace ne laisse pas
+    d'espace finale."""
     name = (file_name or "").replace("\\", "/").rsplit("/", 1)[-1]
-    name = "".join(ch for ch in name if ch.isprintable()).strip()
-    return "" if name in (".", "..") else name[:ATTACHMENT_NAME_MAX]
+    name = "".join(ch for ch in name if ch.isprintable()).strip()[:ATTACHMENT_NAME_MAX].strip()
+    return "" if name in (".", "..") else name
 
 
 def split_contract_file(rel: str) -> tuple[str, str] | None:

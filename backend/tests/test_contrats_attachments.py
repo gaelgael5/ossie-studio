@@ -8,6 +8,7 @@ L'exemple est abstrait et inventé : « Contrat de test », `FICHIER_A`, une lib
 from __future__ import annotations
 
 import io
+import random
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,11 @@ from ossie_studio.contrats.associate import (
     associate,
     plan_association,
 )
-from ossie_studio.contrats.format import ATTACHMENT_MAX_BYTES
+from ossie_studio.contrats.format import (
+    ATTACHMENT_MAX_BYTES,
+    ATTACHMENT_NAME_MAX,
+    attachment_name,
+)
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_contrats_api import _as
 
@@ -344,3 +349,59 @@ def test_un_guillemet_dans_le_nom_ne_casse_pas_l_en_tete() -> None:
         'attachment; filename="devis _final__v2.pdf"; '
         "filename*=UTF-8''devis%20%22final%22%5Cv2.pdf"
     )
+
+
+# --- Un nom d'origine coupé reste stable (ticket D20c) ----------------------------------------
+
+_LONG_SPACED = "a" * 199 + " " + "rapport final.pdf"
+
+
+async def test_nom_coupe_juste_apres_une_espace_est_joint(space: ApiSpace) -> None:
+    added = await _attach(space.client, space, _LONG_SPACED, b"abc")
+    assert added.status_code == 201, added.text
+    kept = _document(added.json(), "catalogue")["file"]
+    assert kept == "a" * 199
+    assert len(kept) <= ATTACHMENT_NAME_MAX and kept == kept.strip()
+
+
+def _names() -> list[str]:
+    """Des noms de 0 à 400 caractères qui mêlent espaces, points, tabulations, barres
+    obliques et caractères non imprimables, tirés d'une graine fixe."""
+    pieces = ["a", "é", " ", ".", "\t", "/", "\\", "\x00", "\u200b", "\u3000", "\n", "z"]
+    draw = random.Random(20261226)  # noqa: S311 - des noms de test, rien de secret
+    return ["".join(draw.choice(pieces) for _ in range(draw.randint(0, 400))) for _ in range(2000)]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        _LONG_SPACED,
+        "a" * ATTACHMENT_NAME_MAX,
+        "",
+        ".",
+        "..",
+        "     ",
+        " " * 300 + "b",
+        "." + " " * 250 + "x",
+        "a" * 199 + "\t" + "b" * 50,
+        None,
+    ],
+)
+def test_nom_d_origine_stable_cas_limites(name: str | None) -> None:
+    kept = attachment_name(name)
+    assert attachment_name(kept) == kept
+    assert len(kept) <= ATTACHMENT_NAME_MAX and kept == kept.strip()
+    assert kept not in (".", "..")
+
+
+def test_nom_d_origine_stable_sur_des_noms_tires_au_hasard() -> None:
+    for name in _names():
+        kept = attachment_name(name)
+        assert attachment_name(kept) == kept, repr(name)
+        assert len(kept) <= ATTACHMENT_NAME_MAX
+
+
+def test_nom_court_inchange() -> None:
+    assert attachment_name("  dossier/Catalogue final.pdf  ") == "Catalogue final.pdf"
+    assert attachment_name("C:\\docs\\Résumé\x07 été ") == "Résumé été"
+    assert attachment_name(" .. ") == ""
