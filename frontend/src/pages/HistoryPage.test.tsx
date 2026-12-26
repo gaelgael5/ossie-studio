@@ -1,9 +1,9 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HistoryPage } from './HistoryPage'
+import { dayStart, HistoryPage } from './HistoryPage'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 
@@ -98,3 +98,43 @@ describe('HistoryPage (ticket cf4434da)', () => {
     expect(await screen.findByText('Aucun événement pour ces critères.')).toBeInTheDocument()
   })
 })
+
+// Ticket D21 (epic 0dcc66bc) : une année à cinq chiffres dans un filtre de date levait
+// pendant le rendu et remplaçait l'écran par une page blanche.
+describe('HistoryPage : date de filtre que JavaScript ne sait pas lire', () => {
+  const dates = () => document.querySelectorAll<HTMLInputElement>('input[type="date"]')
+  const lastQuery = (calls: string[]) => new URLSearchParams(calls.at(-1)?.split('?')[1] ?? '')
+
+  it.each([
+    [0, 'since'],
+    [1, 'until'],
+  ])('champ %i : la page reste, le champ garde la saisie, la requête part sans %s', async (index, param) => {
+    const calls = setup([{ events: EVENTS, next: null, types: ['secret'] }])
+    await screen.findByText('Jeton forge')
+    fireEvent.change(screen.getByLabelText('Auteur'), { target: { value: 'camille' } })
+    expect(() => fireEvent.change(dates()[index], { target: { value: '20261-12-24' } })).not.toThrow()
+    expect(await screen.findByText('Jeton forge')).toBeInTheDocument()
+    expect(dates()[index].value).toBe('20261-12-24')
+    await waitFor(() => expect(lastQuery(calls).get('actor')).toBe('camille'))
+    expect(lastQuery(calls).has(param)).toBe(false)
+    // Corrigée, la date s'applique sans recharger la page.
+    fireEvent.change(dates()[index], { target: { value: '2026-12-24' } })
+    await waitFor(() => expect(lastQuery(calls).has(param)).toBe(true))
+  })
+
+  it('les bornes : minuit du jour choisi, et « Au » jusqu’à la fin de ce jour', () => {
+    expect(dayStart('2026-12-24')).toBe(new Date(2026, 11, 24).toISOString())
+    expect(dayStart('2026-12-24', 1)).toBe(new Date(2026, 11, 25).toISOString())
+    expect(dayStart('2026-12-31', 1)).toBe(new Date(2027, 0, 1).toISOString())
+    const first = new Date(2000, 0, 1)
+    first.setFullYear(1, 0, 1)
+    expect(dayStart('0001-01-01')).toBe(first.toISOString())
+  })
+
+  it.each(['', 'pas une date', '20261-12-24', '275760-09-13', '999999-12-31'])('« %s » ne lève pas', (value) => {
+    expect(() => dayStart(value)).not.toThrow()
+    expect(() => dayStart(value, 1)).not.toThrow()
+    if (value !== '') expect(dayStart(value)).toBeNull()
+  })
+})
+
