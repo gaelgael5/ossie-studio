@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import i18n from './i18n'
 import { fr } from './locales/fr'
 import { en } from './locales/en'
 import errorCodes from './errorCodes.json'
@@ -15,6 +16,63 @@ test('les clefs FR et EN sont strictement les mêmes', () => {
   const frKeys = flatKeys(fr.translation).sort()
   const enKeys = flatKeys(en.translation).sort()
   expect(frKeys).toEqual(enKeys)
+})
+
+// Ticket G1 (epic 0dcc66bc) : un texte anglais attendait `{{directory}}` quand l'appel passe
+// `folder` ; la variable s'affichait telle quelle. Les deux langues d'une même clé doivent
+// attendre les mêmes variables.
+
+/** Les textes d'un arbre de traductions, à plat : clé pointée → texte. */
+function flatTexts(obj: Record<string, unknown>, prefix = ''): [string, string][] {
+  return Object.entries(obj).flatMap(([k, v]): [string, string][] =>
+    typeof v === 'object' && v !== null
+      ? flatTexts(v as Record<string, unknown>, `${prefix}${k}.`)
+      : typeof v === 'string'
+        ? [[`${prefix}${k}`, v]]
+        : [],
+  )
+}
+
+/** Les noms des variables `{{…}}` d'un texte, sans le format (`{{count, number}}` → count). */
+function textVariables(text: string): string[] {
+  const names = new Set<string>()
+  for (const match of text.matchAll(/\{\{\s*([^},\s]+)[^}]*\}\}/g)) names.add(match[1])
+  return [...names].sort()
+}
+
+test('les variables d’un texte se lisent sans leur format ni leurs répétitions', () => {
+  expect(textVariables('Aucun dossier.')).toEqual([])
+  expect(textVariables('{{folder}} puis {{folder}}')).toEqual(['folder'])
+  expect(textVariables('{{count, number}} lignes dans {{ folder }}')).toEqual(['count', 'folder'])
+})
+
+test('pour chaque clé, les textes FR et EN attendent les mêmes variables', () => {
+  const enTexts = new Map(flatTexts(en.translation))
+  const differences: string[] = []
+  for (const [key, frText] of flatTexts(fr.translation)) {
+    const enText = enTexts.get(key)
+    if (enText === undefined) continue
+    const frVars = textVariables(frText).join(', ')
+    const enVars = textVariables(enText).join(', ')
+    if (frVars !== enVars) differences.push(`${key} : FR [${frVars}] ≠ EN [${enVars}]`)
+  }
+  expect(differences).toEqual([])
+})
+
+test('en anglais, la confirmation d’exclusion et la portée nomment le dossier', async () => {
+  const before = i18n.language
+  try {
+    await i18n.changeLanguage('en')
+    for (const folder of ['src/legacy', 'src/été & co', '<b>']) {
+      for (const key of ['rawExcludeConfirm', 'rawScopeIn']) {
+        const text = i18n.t(key, { folder })
+        expect(text, key).toContain(folder)
+        expect(text, key).not.toContain('{{')
+      }
+    }
+  } finally {
+    await i18n.changeLanguage(before)
+  }
 })
 
 test('chaque code d’erreur a une traduction FR et EN', () => {
