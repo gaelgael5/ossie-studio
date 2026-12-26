@@ -46,7 +46,11 @@ from ossie_studio import linear_re
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.document_type_base import Item, ListFilter, ListQuery
-from ossie_studio.sources.collect import DEFAULT_EXCLUSIONS, is_excluded
+from ossie_studio.sources.collect import (
+    DEFAULT_EXCLUSIONS,
+    MAX_ANALYSED_FILE_BYTES,
+    is_excluded,
+)
 from ossie_studio.sources.download import SourceDownloader, SourceDownloadError
 from ossie_studio.sources.explorer import GIT_SOURCE_TYPE, list_source_slugs
 from ossie_studio.sources.manifest import ManifestError, SourceManifest, parse_manifest
@@ -63,6 +67,10 @@ DOCUMENT_TYPE = "fichier_source"
 # Kio, comme git (`buffer_is_binary`). Un texte en UTF-16 passe pour binaire : aucun
 # parseur de la collecte ne le lit non plus.
 _BINARY_PROBE = 8000
+# Un fichier lu par `read_document`, même par plages : la borne des fichiers que la collecte
+# analyse (ticket B8). Au-delà, sa taille est lue sur le disque et il est refusé sans être
+# chargé en mémoire.
+MAX_READ_BYTES = MAX_ANALYSED_FILE_BYTES
 # Une liste ne parcourt pas un dépôt sans fin : au-delà, elle s'arrête et le dit
 # (`truncated`), l'agent resserre le répertoire.
 MAX_WALKED = 20_000
@@ -327,6 +335,33 @@ def _range(lines: LineRange, total: int) -> tuple[int, int]:
     return start, min(end, total)
 
 
+def _within_limit(rel: str, size: int, path: str) -> None:
+    if size > MAX_READ_BYTES:
+        raise _refusal(
+            "source_file_over_limit",
+            f"« {rel} » pèse {size} octets, au-delà des {MAX_READ_BYTES} octets d'un fichier "
+            "que la collecte analyse : il ne se lit pas ici, même par plages. Lire plutôt les "
+            "fichiers qui l'utilisent, ou chercher le texte voulu dans les autres fichiers "
+            "(list_documents avec filters.text).",
+            size_bytes=size,
+            max_bytes=MAX_READ_BYTES,
+            received=path,
+        )
+
+
+def _loaded(target: Path) -> tuple[bytes, tuple[str, str, list[str]] | None]:
+    """Le contenu du fichier et, pour un texte, (texte, encodage, lignes) ; None pour un
+    binaire."""
+    data = target.read_bytes()
+    if len(data) > MAX_READ_BYTES:
+        return data, None
+    decoded = _decode(data)
+    if decoded is None:
+        return data, None
+    text, encoding = decoded
+    return data, (text, encoding, split_lines(text))
+
+
 async def read_source_file(
     ctx: PrimitiveContext,
     bv: BranchView,
@@ -349,16 +384,18 @@ async def read_source_file(
     manifest = await _manifest(bv, source)
     clone = _clone(ctx, bv, source)
     target = _file(clone, rel, manifest, identity["path"])
-    data = await asyncio.to_thread(target.read_bytes)
-    decoded = _decode(data)
+    _within_limit(rel, target.stat().st_size, identity["path"])
+    # Lecture, décodage et découpage hors de la boucle d'événements.
+    data, decoded = await asyncio.to_thread(_loaded, target)
+    # Le fichier a pu grossir entre sa taille lue et sa lecture.
+    _within_limit(rel, len(data), identity["path"])
     if decoded is None:
         raise _refusal(
             "source_file_binary",
             f"« {rel} » est un fichier binaire : seuls les fichiers texte se lisent.",
             received=identity["path"],
         )
-    text, encoding = decoded
-    all_lines = split_lines(text)
+    text, encoding, all_lines = decoded
     total = len(all_lines)
     ranged = lines.start is not None or lines.end is not None
     start, end = _range(lines, total) if ranged else (1, total)
