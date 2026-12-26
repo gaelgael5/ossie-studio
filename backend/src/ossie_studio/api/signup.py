@@ -8,7 +8,7 @@ from collections.abc import Callable
 from typing import Annotated, Any
 
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.audit.service import CREATED, UPDATED, audited
@@ -102,21 +102,30 @@ async def confirm(request: Request, conn: ConnDep, body: TokenBody) -> dict[str,
 
 @router.post("/password/forgot")
 async def forgot(
-    request: Request, conn: ConnDep, crypto: CryptoDep, http: HttpDep, body: ForgotBody
+    request: Request,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    http: HttpDep,
+    body: ForgotBody,
+    background: BackgroundTasks,
 ) -> dict[str, bool]:
-    """Toujours la même réponse, que l'adresse ait un compte ou non."""
+    """Toujours la même réponse, que l'adresse ait un compte ou non. Le mail part après la
+    réponse (ticket 32058ae0) : sa durée ne dit pas si l'adresse a un compte."""
     email, errors = parse_email(body.email)
     if errors:
         raise ApiError("invalid_request", status_code=400, fields=errors)
     try:
-        user_id = await service.request_reset(_ctx(request, conn, crypto, http), email)
+        requested = await service.request_reset(_ctx(request, conn, crypto, http), email)
     except SignupError as exc:
         raise _error(exc) from None
-    if user_id is not None:
-        user = await db_get_user_by_id(conn, user_id)
+    if requested is not None:
+        user = await db_get_user_by_id(conn, requested.user_id)
         detail = {"change": "reset_requested"}
-        async with audited(conn, user, UPDATED, "user", user_id, email, detail):
+        async with audited(conn, user, UPDATED, "user", requested.user_id, email, detail):
             pass
+        background.add_task(
+            service.send_reset_mail, request.app.state.pool, crypto, http, requested.mail
+        )
     return {"ok": True}
 
 

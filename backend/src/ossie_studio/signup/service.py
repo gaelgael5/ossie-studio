@@ -25,6 +25,7 @@ import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.parse import quote
 
 import asyncpg
@@ -300,59 +301,84 @@ async def confirm_signup(conn: asyncpg.Connection, token: str) -> uuid.UUID:
 # --- Mot de passe oublié -------------------------------------------------------------------
 
 
-async def request_reset(ctx: Context, email: str) -> uuid.UUID | None:
+@dataclass(frozen=True)
+class ResetMail:
+    """Le mail d'une demande de réinitialisation, envoyé après la réponse (`send_reset_mail`)."""
+
+    to: str
+    message: str
+    language: str
+    data: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ResetRequested:
+    """Une demande pour un compte connu : le compte (pour l'audit) et le mail à envoyer."""
+
+    user_id: uuid.UUID
+    mail: ResetMail
+
+
+async def request_reset(ctx: Context, email: str) -> ResetRequested | None:
     """Demande de réinitialisation. Toujours la même réponse pour l'appelant. Compte
     local : lien de réinitialisation ; compte OIDC : mail « fournisseur d'identité » ;
-    inconnu : rien. Rend le compte concerné (pour l'audit), jamais à l'écran."""
+    inconnu : rien. Rend le compte concerné (pour l'audit) et le mail à envoyer, jamais à
+    l'écran.
+
+    Ticket 32058ae0 : la durée de la réponse ne dit pas si l'adresse a un compte, ni sa
+    façon de se connecter. Chaque cas fait le même calcul lent (un argon2, comme la
+    connexion, ticket B5), et le mail n'est pas envoyé ici : l'appelant l'envoie après la
+    réponse, pour que l'appel au serveur de mail n'entre pas dans sa durée."""
     conn = ctx.conn
     found = await signup_settings.db_get(conn)
     if not (await signup_settings.offered(conn, found, ctx.public_base_url)).reset:
         raise SignupError("disabled", status=403)
-    if await _throttled(conn, RESET, email, ctx.ip):
+    throttled = await _throttled(conn, RESET, email, ctx.ip)
+    await asyncio.to_thread(waste_time_like_a_verification)
+    if throttled:
         log.warning("reset_rate_limited")
-        await asyncio.to_thread(waste_time_like_a_verification)
         return None
     existing = await _existing(conn, email)
     if existing is None:
-        await asyncio.to_thread(waste_time_like_a_verification)
         return None
     base = link_base(ctx.public_base_url)
     lang = _language(existing["language"] or "")
-    try:
-        if existing["password_hash"] is None:
-            await mail.send(
-                conn,
-                ctx.crypto,
-                ctx.http,
-                str(existing["email"]),
-                "connexion-fournisseur-identite",
-                lang,
-                {"lien_connexion": f"{base}{LOGIN_PATH}"},
-            )
-        else:
-            token = await _new_token(
-                conn, RESET, str(existing["email"]), found.link_minutes, user_id=existing["id"]
-            )
-            await mail.send(
-                conn,
-                ctx.crypto,
-                ctx.http,
-                str(existing["email"]),
-                "reinitialisation-mot-de-passe",
-                lang,
-                {
-                    "nom": existing["display_name"] or existing["email"],
-                    "lien": f"{base}{RESET_PATH}?jeton={quote(token)}",
-                    "minutes": found.link_minutes,
-                },
-            )
-    except MailError as exc:
-        # Journalisée, sans rien révéler à l'écran.
-        log.warning("reset_mail_failed", code=exc.code)
+    to = str(existing["email"])
+    if existing["password_hash"] is None:
+        pending = ResetMail(
+            to, "connexion-fournisseur-identite", lang, {"lien_connexion": f"{base}{LOGIN_PATH}"}
+        )
+    else:
+        token = await _new_token(conn, RESET, to, found.link_minutes, user_id=existing["id"])
+        pending = ResetMail(
+            to,
+            "reinitialisation-mot-de-passe",
+            lang,
+            {
+                "nom": existing["display_name"] or existing["email"],
+                "lien": f"{base}{RESET_PATH}?jeton={quote(token)}",
+                "minutes": found.link_minutes,
+            },
+        )
     log.info("reset_requested", user_id=str(existing["id"]))
     user_id = existing["id"]
     assert isinstance(user_id, uuid.UUID)
-    return user_id
+    return ResetRequested(user_id, pending)
+
+
+async def send_reset_mail(
+    pool: asyncpg.Pool, crypto: CryptoService, http: HttpFactory, pending: ResetMail
+) -> None:
+    """Envoie le mail d'une demande de réinitialisation, après la réponse. Prend sa propre
+    connexion : celle de la requête est rendue quand la réponse part. Un échec est
+    journalisé, sans rien révéler à l'écran."""
+    try:
+        async with pool.acquire() as conn:
+            await mail.send(
+                conn, crypto, http, pending.to, pending.message, pending.language, pending.data
+            )
+    except MailError as exc:
+        log.warning("reset_mail_failed", code=exc.code)
 
 
 async def check_reset_token(conn: asyncpg.Connection, token: str) -> bool:
