@@ -252,6 +252,36 @@ def _space_icons(root: Path) -> tuple[dict[str, str], list[Problem]]:
     return icons, problems
 
 
+def space_icon(root: Path, name: str) -> str | None:
+    """Le SVG de l'icône de l'espace `name`, tel que le catalogue le donne au composant ;
+    None si l'espace n'en a pas de conforme (absente, nom mal formé, lien, SVG refusé). Ne lit
+    que ce fichier : l'empreinte d'un cliché de séquence suit le dessin des icônes qu'elle cite
+    (ticket E5), sans relire tout le dossier."""
+    if not is_valid_icon_name(name):
+        return None
+    file = root / icon_path(name)
+    try:
+        data = plain_path(root, file).read_bytes() if file.is_file() else None
+    except OSError:
+        return None
+    if data is None:
+        return None
+    try:
+        return check_svg(data)
+    except CartographieError:
+        return None
+
+
+def is_space_icon_path(path: str) -> bool:
+    """Le chemin d'une icône de l'espace (`cartographie/sequences/icones/<nom>.svg`)."""
+    name = path.removeprefix(f"{ICONS_DIR}/")
+    return (
+        name != path
+        and name.endswith(ICON_SUFFIX)
+        and is_valid_icon_name(name[: -len(ICON_SUFFIX)])
+    )
+
+
 def read_icon_catalog(root: Path) -> IconCatalog:
     """Le catalogue résolu : le jeu de base, puis les icônes de l'espace qui s'y ajoutent ou
     remplacent celle d'Ossie de même nom ; triées par nom."""
