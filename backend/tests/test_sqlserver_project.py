@@ -961,3 +961,82 @@ def test_schema_sql_ecrit_dans_le_schema_raw_tel_que_le_projet_l_ecrit() -> None
     assert schemas["db.staging.commande.schema.yaml"]["x-db-schema"] == "STAGING"
     assert schemas["db.app.client.schema.yaml"]["x-db-schema"] == "app"
     assert schemas["db.ventes.vue.schema.yaml"]["x-db-schema"] == "Ventes"
+
+
+# --- Ticket 286b7d33 : le type tel qu'écrit est lu dans la définition de la colonne -------
+
+
+def _props(sql: str) -> dict[str, dict]:
+    """Colonnes de l'unique table d'un script, lues par le parseur complet."""
+    schemas = _schemas(_run({"Boutique/Boutique.sqlproj": _PROJ, "Boutique/dbo/T.sql": sql}))
+    tables = [s for path, s in schemas.items() if not path.startswith("module-")]
+    assert len(tables) == 1, sorted(schemas)
+    return tables[0]["properties"]
+
+
+def test_type_lu_dans_la_definition_et_non_a_la_premiere_occurrence() -> None:
+    props = _props(
+        "CREATE TABLE [dbo].[RendezVous] (\n"
+        "    [Id] INT NOT NULL,\n"
+        "    [CreeLe] DATE NOT NULL,\n"
+        "    [Date] DATE NOT NULL,\n"
+        "    [Texte] NVARCHAR(200) NULL\n"
+        ");"
+    )
+    assert props["Date"]["x-db-type"] == "DATE"
+    assert props["Date"]["type"] == "string" and props["Date"]["format"] == "date"
+    assert props["Texte"]["x-db-type"] == "NVARCHAR(200)"
+
+
+@pytest.mark.parametrize(
+    ("sql", "column", "expected"),
+    [
+        # Le nom de la colonne apparaît avant sa définition.
+        (
+            "CREATE TABLE dbo.Client (\n  -- Nom du client, Email de connexion\n"
+            "  [Nom] NVARCHAR(50), [Email] VARCHAR(120));",
+            "Email",
+            "VARCHAR(120)",
+        ),
+        (
+            "CREATE TABLE dbo.Client (/* Nom du client */ [Nom] NVARCHAR(50));",
+            "Nom",
+            "NVARCHAR(50)",
+        ),
+        (
+            "CREATE TABLE dbo.R ([Libelle] NVARCHAR(20) DEFAULT 'Date inconnue', [Date] DATE);",
+            "Date",
+            "DATE",
+        ),
+        ("CREATE TABLE dbo.Date ([Id] INT, [Date] datetime2(3));", "Date", "datetime2(3)"),
+        (
+            "CREATE TABLE dbo.R ([Id] INT CONSTRAINT Prix CHECK ([Id] > 0), [Prix] money);",
+            "Prix",
+            "money",
+        ),
+        # Formes d'écriture.
+        ('CREATE TABLE dbo.R ("Prix" decimal(10, 2));', "Prix", "decimal(10, 2)"),
+        ("CREATE TABLE dbo.R (prix NVARCHAR(MAX));", "prix", "NVARCHAR(MAX)"),
+        ("CREATE TABLE dbo.R ([ Prix (HT) ] real);", " Prix (HT) ", "real"),
+        ("CREATE TABLE dbo.R ([Notes] ntext);", "Notes", "ntext"),
+        ("CREATE TABLE dbo.R ([Prénom] nvarchar ( 40 ));", "Prénom", "nvarchar ( 40 )"),
+        # Sans type d'un seul mot juste après le nom : le type lu par sqlglot (repli).
+        ("CREATE TABLE dbo.R ([Nom] /* libellé */ int);", "Nom", "integer"),
+        ("CREATE TABLE dbo.R ([Nom] [nvarchar](50));", "Nom", "nvarchar(50)"),
+    ],
+)
+def test_type_ecrit_cas_limites(sql: str, column: str, expected: str) -> None:
+    assert _props(sql)[column]["x-db-type"] == expected
+
+
+def test_type_qualifie_par_un_schema_jamais_coupe() -> None:
+    """`dbo.Telephone` donnait le type `dbo` : un mot qui n'est pas un type."""
+    prop = _props("CREATE TABLE dbo.R ([Tel] dbo.Telephone NOT NULL);")["Tel"]
+    assert prop["x-db-type"].lower() != "dbo"
+
+
+def test_colonne_calculee_inchangee() -> None:
+    props = _props("CREATE TABLE dbo.R ([Date] DATE, [Annee] AS (YEAR([Date])));")
+    assert props["Annee"]["x-computed"] == "(YEAR([Date]))"
+    assert "x-db-type" not in props["Annee"]
+    assert props["Date"]["x-db-type"] == "DATE"
