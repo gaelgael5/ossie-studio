@@ -585,3 +585,60 @@ async def test_l_agent_retire_un_fichier_joint_et_son_fichier(
     assert not error, body
     objects = (await space.client.get(f"{space.base}/draft")).json()["objects"]
     assert {o["path"]: o["state"] for o in objects}[joined] == "deleted"
+
+
+def _padded(size: int) -> str:
+    """Le contrat OpenAPI, allongé d'un commentaire YAML jusqu'à `size` octets UTF-8 ; le
+    commentaire porte des caractères de deux octets (la borne compte des octets)."""
+    head = _OPENAPI.rstrip("\n") + "\n# "
+    room = size - len(head.encode("utf-8")) - 1
+    text = head + "é" * (room // 2) + "x" * (room % 2) + "\n"
+    assert len(text.encode("utf-8")) == size and len(text) < size
+    return text
+
+
+def test_une_seule_borne_pour_toute_version_deposee() -> None:
+    """Ticket B8 : l'écran, le dépôt par URL et le dépôt par le MCP lisent la même borne."""
+    from ossie_studio.api import contrats_url, import_contracts
+    from ossie_studio.api.contrats import MAX_VERSION_BYTES as SCREEN
+    from ossie_studio.contrats.format import MAX_VERSION_BYTES
+    from ossie_studio.mcp_surface import contrat_writes
+
+    assert MAX_VERSION_BYTES == 5_000_000
+    assert SCREEN == contrat_writes.MAX_VERSION_BYTES == MAX_VERSION_BYTES
+    assert contrats_url.MAX_VERSION_BYTES == import_contracts.MAX_FILE_BYTES == MAX_VERSION_BYTES
+
+
+async def test_la_borne_de_l_ecran_vaut_pour_l_agent(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket B8 : au-delà de la borne d'une version, refus `contract_file_too_large` et rien
+    n'est écrit ; à la borne exacte, accepté. La borne est réduite pour le test : le transport
+    MCP refuse de lui-même un corps de plus de 4 Mio."""
+    from ossie_studio.mcp_surface import contrat_writes
+
+    limit = len(_OPENAPI.encode("utf-8")) + 1000
+    monkeypatch.setattr(contrat_writes, "MAX_VERSION_BYTES", limit)
+    error, body = await _write(app, space, [_contrat("CTR-GROS")])
+    assert not error, body
+    error, refused = await _call(
+        app, "deposit_contract", space, contrat="CTR-GROS", version="v1",
+        content=_padded(limit + 1),
+    )  # fmt: skip
+    assert error and refused["error"] == "contract_file_too_large"
+    assert refused["detail"] == str(limit)
+    assert "plus petit" in refused["message"]
+    error, versions = await _call(
+        app, "list_documents", space, document_type="contrat_version", view="draft"
+    )
+    assert not error and versions["documents"] == []
+    # Un contenu vide n'est pas refusé pour sa taille.
+    error, empty = await _call(
+        app, "deposit_contract", space, contrat="CTR-GROS", version="v1", content=""
+    )
+    assert not error or empty["error"] != "contract_file_too_large"
+    error, deposited = await _call(
+        app, "deposit_contract", space, contrat="CTR-GROS", version="v2",
+        content=_padded(limit),
+    )  # fmt: skip
+    assert not error, deposited

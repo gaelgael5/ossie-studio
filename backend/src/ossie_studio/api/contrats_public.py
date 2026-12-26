@@ -288,10 +288,12 @@ def _shown(root: Path, raw: RawContracts, key: str, version: str) -> _Shown | No
     contract = _published_contract(root, key) or replacing_contract(root, key)
     if contract is None or pdf_renderer(contract) is None or not contract.versions:
         return None
-    name = version or contract.versions[-1].name
-    if contract.version(name) is None:
+    # La version se désigne par sa référence (nom et vue, `1.0@partenaires`) : son nom seul
+    # ne la retrouve pas quand elle a une vue (ticket D3).
+    ref = version or contract.versions[-1].ref
+    if contract.version(ref) is None:
         return _Shown(contract, None)
-    return _Shown(contract, read_pdf(root, raw, contract.key, name))
+    return _Shown(contract, read_pdf(root, raw, contract.key, ref))
 
 
 async def _public_read(
@@ -329,6 +331,9 @@ async def _serve(
     if shown is None:
         return _inactive()
     if shown.found is None:
+        if not version:
+            # La page sans version est la cible de la redirection : n'y renvoyer jamais.
+            return _inactive()
         # Version non publiée (retirée, adresse modifiée) : la dernière publiée.
         return RedirectResponse(public_path(secret), status_code=303, headers=_HEADERS)
     return await then(link, shown.contract, shown.found)
@@ -380,11 +385,11 @@ async def public_contract_pdf(
         except ContractError:
             # Pas de PDF pour une version illisible : sa page le dit.
             base = public_path(secret)
-            where = version_href(base, found.version.name)
+            where = version_href(base, found.version.ref)
             return RedirectResponse(where, status_code=303, headers=_HEADERS)
         # Le même PDF que la fiche d'une vue sans modification : partagé (ticket 8fd811ef).
         content = await cache.pdf(source)
-        filename = pdf_filename(contract.key, found.version.name)
+        filename = pdf_filename(contract.key, found.version.ref)
         return Response(
             content=content,
             media_type="application/pdf",
@@ -402,11 +407,11 @@ def _attachment(
     contract = _published_contract(root, key) or replacing_contract(root, key)
     if contract is None or pdf_renderer(contract) is None or not contract.versions:
         return None
-    name = version or contract.versions[-1].name
-    if contract.version(name) is None:
+    ref = version or contract.versions[-1].ref
+    if contract.version(ref) is None:
         return None
     found = next(
-        (d for d in pdf_documents(contract, name) if d.key == document and d.attached), None
+        (d for d in pdf_documents(contract, ref) if d.key == document and d.attached), None
     )
     rel = document_content_path(root, raw, contract, found) if found is not None else None
     data = read_content(root, raw, rel) if rel else None

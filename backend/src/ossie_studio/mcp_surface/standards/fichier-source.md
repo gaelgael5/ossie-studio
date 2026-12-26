@@ -31,6 +31,9 @@ A file larger than one response (`document_max_bytes` of `list_document_types`) 
 `line_end` (arguments of `read_document`, for this document type only). To read the method of an
 operation, start from `x-ossie-source.line` and read a few dozen lines.
 
+A file of more than 5 MiB (5,242,880 bytes), which the collection does not analyse either, is
+refused even with a range (`source_file_over_limit`, with its `size_bytes` and `max_bytes`).
+
 ## Listing files
 
 `list_documents(document_type: fichier_source, identity: {source}, filters: {directory})`: the

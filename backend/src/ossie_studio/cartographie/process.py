@@ -49,6 +49,7 @@ from lxml import etree
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
+from ossie_studio.cartographie.file_keys import file_keys, misnamed_files, upper_key
 from ossie_studio.cartographie.model import BPMN, CARTO_DIR, is_valid_key, object_ref, split_ref
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.cartographie.xml_text import (
@@ -364,10 +365,14 @@ def list_processes(root: Path) -> list[str]:
 
 def process_keys(files: RepoFiles) -> list[str]:
     """`list_processes`, lu par `files` (la copie de travail ou l'index des documents)."""
-    return sorted(
-        rel.rsplit("/", 1)[-1][: -len(PROCESS_SUFFIX)].upper()
-        for rel in files.files_in(PROCESSES_DIR, PROCESS_SUFFIX, recursive=False)
-    )
+    # Un fichier au nom qui ne mène pas à une clé valide est écarté (défaut D7) :
+    # `misnamed_process_files` le donne à la validation.
+    return file_keys(files, PROCESSES_DIR, PROCESS_SUFFIX, upper_key, process_path)
+
+
+def misnamed_process_files(files: RepoFiles) -> list[str]:
+    """Les fichiers du dossier dont le nom ne donne pas une clé qui mène à eux."""
+    return misnamed_files(files, PROCESSES_DIR, PROCESS_SUFFIX, upper_key, process_path)
 
 
 def process_summary(text: str) -> dict[str, Any]:
@@ -531,6 +536,18 @@ def stored_tags(root: Path, key: str) -> tuple[str, ...]:
         return parse_process((root / process_path(key)).read_text(encoding="utf-8")).tags or ()
     except (CartographieError, UnicodeDecodeError, OSError):
         return ()
+
+
+def stored_description(root: Path, key: str) -> str:
+    """La description du processus tel qu'écrit ; vide si le fichier manque ou est
+    illisible, comme `stored_tags`. Bug C9 : un enregistrement du dessin sans champ
+    `description` garde celle-ci, et non celle du XML de l'éditeur — chargé une fois, il
+    porte la description de l'ouverture, ce qui défaisait une description appliquée depuis
+    ou écrite ailleurs."""
+    try:
+        return parse_process((root / process_path(key)).read_text(encoding="utf-8")).description
+    except (CartographieError, UnicodeDecodeError, OSError):
+        return ""
 
 
 def new_process_xml(

@@ -1,4 +1,5 @@
 import { ApiRequestError, apiErrorBody } from './errors'
+import { baseName, dispositionFilename } from './components/downloadText'
 import { mergeViewBeforeWrite, resetDraftViewWhenEmpty, withDraftView } from './draftView'
 import type { ClassExtend } from './urbanClass'
 
@@ -140,6 +141,18 @@ async function apiGetBlob(path: string): Promise<Blob> {
   const response = await send(withDraftView(governancePath(path), 'GET'))
   if (!response.ok) throw new ApiRequestError(apiErrorBody(await readJson(response), response.status), response.status)
   return reached(() => response.blob())
+}
+
+/** Un fichier d'une branche téléchargé au clic (ticket E4) : la vue choisie pour la branche
+ * est lue à cet instant, comme pour `apiGetBlob`, et le fichier garde le nom que le serveur
+ * lui donne. Un lien `<a download>` nu ne passait pas par `withDraftView` : en vue « Publiée »,
+ * il rendait le contenu du brouillon. */
+async function apiGetFile(path: string): Promise<{ blob: Blob; filename: string }> {
+  const response = await send(withDraftView(governancePath(path), 'GET'))
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(await readJson(response), response.status), response.status)
+  const blob = await reached(() => response.blob())
+  const served = dispositionFilename(response.headers.get('Content-Disposition'))
+  return { blob, filename: served || baseName(path.split('?')[0] ?? path) }
 }
 
 export interface SessionUser {
@@ -7421,6 +7434,9 @@ export interface RemarkInput {
 }
 
 export const api = {
+  /** Télécharger un fichier rendu par une route de branche (les adresses `…Url` ci-dessous),
+   * dans la vue choisie au moment du clic : `BranchDownloadLink`. */
+  downloadBranchFile: (path: string) => apiGetFile(path),
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
   getAbout: () => apiFetch<AboutInfo>('/api/about'),
   // Fichier statique produit au build de l'image de l'interface, servi à côté du bundle.
@@ -8291,7 +8307,8 @@ export const api = {
     spaceId: string,
     branchId: string,
     slug: string,
-    body: { path: string; obj: EnrichValues | null; fields: Record<string, EnrichValues> },
+    // Seules les clés envoyées changent (`obj` nul : l'objet n'est pas touché).
+    body: { path: string; obj: Partial<EnrichValues> | null; fields: Record<string, Partial<EnrichValues>> },
   ) =>
     apiFetch<{ ok: boolean; commit: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/enrich`,

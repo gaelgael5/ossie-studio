@@ -10,12 +10,12 @@ import { sectionsOf, sheetUiSchema } from './uischema'
 vi.mock('../components/MarkdownEditor', async () => {
   const { useEffect, useRef } = await import('react')
   return {
-    default: function FakeEditor({ initial, onReady, label, editable = true }: { initial: string; onReady: (h: { getMarkdown: () => string }) => void; label: string; editable?: boolean }) {
+    default: function FakeEditor({ initial, onReady, onChange, label, editable = true }: { initial: string; onReady: (h: { getMarkdown: () => string }) => void; onChange?: (markdown: string) => void; label: string; editable?: boolean }) {
       const ref = useRef<HTMLTextAreaElement>(null)
       useEffect(() => {
         onReady({ getMarkdown: () => ref.current?.value ?? '' })
       }, [onReady])
-      return <textarea ref={ref} aria-label={`éditeur ${label}`} defaultValue={initial} readOnly={!editable} />
+      return <textarea ref={ref} aria-label={`éditeur ${label}`} defaultValue={initial} readOnly={!editable} onChange={(e) => onChange?.(e.target.value)} />
     },
   }
 })
@@ -266,6 +266,38 @@ describe('champ multiligne dans une fenêtre', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Appliquer' }))
     await waitFor(() => expect(last.note).toBe('Nouveau texte'))
     expect(screen.getByRole('button', { name: 'Modifier note' }).closest('.pg-row')).toHaveClass('modified')
+  })
+
+  it('texte modifié : Échap, la croix et Annuler demandent avant de fermer (ticket C12)', async () => {
+    const user = userEvent.setup()
+    let last: Record<string, unknown> = {}
+    render(<LongSheet onValues={(v) => (last = v)} />)
+    await user.click(screen.getByRole('button', { name: 'Modifier note' }))
+    const dialog = await screen.findByRole('dialog', { name: 'note' })
+    await within(dialog).findByRole('textbox', { name: 'éditeur note' })
+    // Rien de changé : Échap ferme tout de suite.
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Modifier note' }))
+    const again = await within(await screen.findByRole('dialog', { name: 'note' })).findByRole('textbox', { name: 'éditeur note' })
+    await user.type(again, ' et plus')
+    for (const close of [
+      () => user.keyboard('{Escape}'),
+      () => user.click(within(screen.getByRole('dialog', { name: 'note' })).getByRole('button', { name: 'Fermer' })),
+      () => user.click(within(screen.getByRole('dialog', { name: 'note' })).getByRole('button', { name: 'Annuler' })),
+    ]) {
+      await close()
+      const confirm = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+      expect(within(confirm).queryByRole('button', { name: 'Enregistrer et quitter' })).toBeNull()
+      await user.click(within(confirm).getByRole('button', { name: 'Rester' }))
+      expect(screen.queryByRole('dialog', { name: 'Modifications non enregistrées' })).toBeNull()
+      expect(screen.getByRole('textbox', { name: 'éditeur note' })).toHaveValue('**gras** et plus')
+    }
+    await user.click(within(screen.getByRole('dialog', { name: 'note' })).getByRole('button', { name: 'Annuler' }))
+    await user.click(await screen.findByRole('button', { name: 'Quitter sans enregistrer' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(last.note).toBeUndefined()
   })
 
   it('en lecture seule, la fenêtre ne fait que lire ; Échap la ferme', async () => {

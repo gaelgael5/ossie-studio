@@ -423,8 +423,12 @@ class WorkdirManager:
             default = await self._default_branch(workdir, env)
             await run_git(["fetch", "-q", "origin", default], workdir, env)
             await run_git(["checkout", "-q", "-B", ref, "FETCH_HEAD"], workdir, env)
-            self._pose_initial_tree(workdir)
+            posed = self._pose_initial_tree(workdir)
             await run_git(["add", "-A"], workdir, env)
+            if posed:
+                # Ce qu'Ossie vient de poser entre même si le `.gitignore` du dépôt l'ignore
+                # (ticket C4) ; seulement lui : la copie peut garder d'autres fichiers.
+                await run_git(["add", "-f", "--", *posed], workdir, env)
             code, out, _ = await run_git(["status", "--porcelain"], workdir, env)
             if out.strip():
                 await run_git(["commit", "-q", "-m", "Arborescence initiale"], workdir, env)
@@ -658,7 +662,10 @@ class WorkdirManager:
             write_objects(
                 tmp, objects, await link_entries(tmp, env, head, [o.path for o in objects])
             )
-            await run_git(["add", "-A"], tmp, env)
+            # `-f` : un objet écrit par Ossie entre dans le commit même si le `.gitignore`
+            # du dépôt l'ignore (ticket C4). Le worktree vient d'être créé : il ne contient
+            # que la tête et ces objets.
+            await run_git(["add", "-A", "-f"], tmp, env)
             code, _, err = await run_git(["commit", "-q", "-m", message], tmp, env)
             if code != 0:
                 raise WorkdirError("git_failed")
@@ -1314,13 +1321,17 @@ class WorkdirManager:
             versions.append(VersionAt(commit, int(match.group(1)), subject, tagger))
         return versions
 
-    def _pose_initial_tree(self, workdir: Path) -> None:
-        # Pose l'arborescence attendue si elle manque ; ne touche jamais à
-        # ce qui existe déjà.
+    def _pose_initial_tree(self, workdir: Path) -> list[str]:
+        """Pose l'arborescence attendue si elle manque ; ne touche jamais à ce qui existe
+        déjà. Rend les chemins posés."""
+        posed: list[str] = []
         sources = workdir / "sources"
         if not sources.exists():
             sources.mkdir()
             (sources / ".gitkeep").write_text("")
+            posed.append("sources/.gitkeep")
         description = workdir / _SPACE_DESCRIPTION
         if not description.exists():
             description.write_text("# Espace Ossie Studio\n")
+            posed.append(_SPACE_DESCRIPTION)
+        return posed

@@ -250,6 +250,41 @@ async def test_aucune_ligne_valide_refuse(app: FastAPI, space: ApiSpace) -> None
     assert row["detail"]["outcome"] == "refused"
 
 
+async def test_un_lot_non_evalue_refuse_tout_l_import(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket C1 : 450 lignes, le deuxième lot de 200 échoue ; rien n'est écrit, le refus
+    nomme `template_evaluation` et son motif ; relancé, l'import écrit tout le fichier."""
+    from ossie_studio import jslt_sandbox
+
+    real = jslt_sandbox.run
+    calls: list[str] = []
+
+    def run(name: str, args: tuple[Any, ...], seconds: float) -> Any:
+        if name == "records":
+            calls.append(name)
+            if len(calls) == 2:
+                raise jslt_sandbox.SandboxError(jslt_sandbox.BUSY)
+        return real(name, args, seconds)
+
+    monkeypatch.setattr(jslt_sandbox, "run", run)
+    rows = [(f"P{i}", "web", str(i + 1)) for i in range(450)]
+    refused = await _import(space, _csv(rows))
+    assert refused.status_code == 422, refused.text
+    body = refused.json()
+    assert body["error"] == "import_refused"
+    assert body["error_args"]["report"]["evaluation_failure"] == jslt_sandbox.BUSY
+    assert any(
+        e["code"] == "template_evaluation" and e["message"] == jslt_sandbox.BUSY
+        for e in body["error_args"]["report"]["error_details"]
+    )
+    assert len(await _values(space)) == len(VALUES)
+    monkeypatch.setattr(jslt_sandbox, "run", real)
+    done = await _import(space, _csv(rows))
+    assert done.status_code == 200, done.text
+    assert len(await _values(space)) == len(VALUES) + 450
+
+
 async def test_fichier_vide_refuse(space: ApiSpace) -> None:
     empty = await _import(space, b"Pays;Canal;Reduction\n")
     assert empty.status_code == 400

@@ -39,13 +39,35 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from ossie_studio.cartographie.decision import list_decisions, read_decision
-from ossie_studio.cartographie.diagram import CLEANED_ON_OPEN, list_diagrams, read_diagram
+from ossie_studio.cartographie.decision import (
+    decision_path,
+    list_decisions,
+    misnamed_decision_files,
+    read_decision,
+)
+from ossie_studio.cartographie.diagram import (
+    CLEANED_ON_OPEN,
+    diagram_path,
+    list_diagrams,
+    misnamed_diagram_files,
+    read_diagram,
+)
 from ossie_studio.cartographie.diagram import WARNINGS as DIAGRAM_WARNINGS
-from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.errors import Problem as CartoProblem
+from ossie_studio.cartographie.file_keys import FILE_NAME_INVALID
 from ossie_studio.cartographie.model import type_keyword_problems
-from ossie_studio.cartographie.process import list_processes, read_process
-from ossie_studio.cartographie.sequence import list_sequences, read_sequence
+from ossie_studio.cartographie.process import (
+    list_processes,
+    misnamed_process_files,
+    process_path,
+    read_process,
+)
+from ossie_studio.cartographie.sequence import (
+    list_sequences,
+    misnamed_sequence_files,
+    read_sequence,
+    sequence_path,
+)
 from ossie_studio.cartographie.sequence_icons import (
     PARTICIPANT_ICON_UNKNOWN,
     TYPE_ICON_UNKNOWN,
@@ -58,11 +80,14 @@ from ossie_studio.doc_index.extract import ANY_TYPE
 from ossie_studio.doc_index.store import IndexedRow
 from ossie_studio.documentation.rules import DocumentationRule
 from ossie_studio.drafts.validation import (
+    RULE_CRASHED,
+    RULE_CRASHED_UNLOCATED,
     VALIDATION_RULES,
     Finding,
     Level,
     ParseableRule,
     _digest,
+    guarded_file,
 )
 from ossie_studio.imports.rules import ImportRule
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
@@ -81,6 +106,7 @@ from ossie_studio.referentiels.repo import (
     values_path,
 )
 from ossie_studio.referentiels.values import check_values
+from ossie_studio.repo_files import DiskFiles
 from ossie_studio.sources.asset_rules import AssetChecksRule
 from ossie_studio.themes.rules import ThemeRule
 
@@ -128,8 +154,11 @@ def problem(finding: Finding, path: str, documents: list[dict[str, Any]]) -> Pro
     """Un constat tel que l'index le range : niveau selon le type de document, règle,
     code, arguments, et le document en cause (pour un lien vers lui)."""
     first = documents[0] if documents else {}
+    # Une règle qui a levé (enabler 95c13cb5) bloque quel que soit le niveau que le type
+    # du fichier donne à cette règle : un fichier qu'elle ne sait pas lire ne se publie pas.
+    crashed = finding.message_code in (RULE_CRASHED, RULE_CRASHED_UNLOCATED)
     return {
-        "level": level_for(finding.rule, finding.level, path, documents),
+        "level": ERROR if crashed else level_for(finding.rule, finding.level, path, documents),
         "rule": finding.rule,
         "code": finding.message_code,
         "args": dict(finding.args),
@@ -282,34 +311,37 @@ class CartoRule:
         # ne refusent que la réécriture du type ; signalés ici sans bloquer.
         keywords = {p for ctype in space.types.values() for p in type_keyword_problems(ctype)}
         problems = list(space.problems) + sorted(keywords)
+        # Défaut D7 : un fichier de diagramme dont le nom ne donne pas de clé est écarté
+        # des lectures ; il est nommé ici. Chaque diagramme est lu sous garde (enabler
+        # 95c13cb5) : une exception le nomme, les autres sont lus.
+        files = DiskFiles(view)
+        for misnamed in (
+            misnamed_diagram_files,
+            misnamed_process_files,
+            misnamed_decision_files,
+            misnamed_sequence_files,
+        ):
+            problems += [CartoProblem(rel, FILE_NAME_INVALID) for rel in misnamed(files)]
         for slug in list_diagrams(view):
-            try:
+            with guarded_file(diagram_path(slug)):
                 problems += read_diagram(view, slug, space=space).problems
-            except CartographieError:
-                continue  # slug hors règle : le fichier n'est pas un modèle lisible
         for key in list_processes(view):
-            try:
+            with guarded_file(process_path(key)):
                 problems += read_process(view, key, space=space).problems
-            except CartographieError:
-                continue
         # Les décisions DMN (ticket c68594d6), lues comme les processus.
         for key in list_decisions(view):
-            try:
+            with guarded_file(decision_path(key)):
                 problems += read_decision(view, key, space=space).problems
-            except CartographieError:
-                continue
         # Les diagrammes de séquence (epic « Cartographie — diagrammes de séquence »), puis
         # leurs icônes et leur écart (feature b5d89076), contre le catalogue lu une fois.
         catalog = read_icon_catalog(view)
         problems += space_drawing_problems(view, catalog, space.types)
         for key in list_sequences(view):
-            try:
+            with guarded_file(sequence_path(key)):
                 read = read_sequence(view, key, space=space)
-            except CartographieError:
-                continue
-            problems += read.problems
-            if read.sequence is not None:
-                problems += sequence_drawing_problems(key, read.sequence.annex, catalog)
+                problems += read.problems
+                if read.sequence is not None:
+                    problems += sequence_drawing_problems(key, read.sequence.annex, catalog)
         out: list[Finding] = []
         seen: set[tuple[str, str, str, str]] = set()
         for p in problems:

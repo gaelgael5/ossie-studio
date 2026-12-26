@@ -51,6 +51,7 @@ from defusedxml import ElementTree as SafeET
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
+from ossie_studio.cartographie.file_keys import file_keys, misnamed_files, upper_key
 from ossie_studio.cartographie.model import (
     CARTO_DIR,
     DMN,
@@ -396,10 +397,14 @@ def list_decisions(root: Path) -> list[str]:
 
 def decision_keys(files: RepoFiles) -> list[str]:
     """`list_decisions`, lu par `files` (la copie de travail ou l'index des documents)."""
-    return sorted(
-        rel.rsplit("/", 1)[-1][: -len(DECISION_SUFFIX)].upper()
-        for rel in files.files_in(DECISIONS_DIR, DECISION_SUFFIX, recursive=False)
-    )
+    # Un fichier au nom qui ne mène pas à une clé valide est écarté (défaut D7) :
+    # `misnamed_decision_files` le donne à la validation.
+    return file_keys(files, DECISIONS_DIR, DECISION_SUFFIX, upper_key, decision_path)
+
+
+def misnamed_decision_files(files: RepoFiles) -> list[str]:
+    """Les fichiers du dossier dont le nom ne donne pas une clé qui mène à eux."""
+    return misnamed_files(files, DECISIONS_DIR, DECISION_SUFFIX, upper_key, decision_path)
 
 
 def decision_summary(text: str) -> dict[str, Any]:

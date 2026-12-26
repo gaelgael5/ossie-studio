@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from urllib.parse import unquote, urlparse, urlsplit, urlunsplit
 
-from ossie_studio.forges.base import FORGES
+from ossie_studio.forges.base import FORGES, segments_under, url_origin_and_segments
 
 
 def validate_space(name: str, repo_url: str) -> list[str]:
@@ -67,23 +67,6 @@ def normalize_repo_url(raw: str) -> str:
     return url
 
 
-_DEFAULT_PORTS = {"http": 80, "https": 443}
-
-
-def _origin_and_segments(url: str) -> tuple[tuple[str, str, int], list[str]] | None:
-    """(schéma, hôte, port) et segments du chemin d'une adresse http(s) ; None sinon."""
-    parts = urlsplit(url.strip())
-    scheme = parts.scheme.lower()
-    if scheme not in _DEFAULT_PORTS or not parts.hostname:
-        return None
-    try:
-        port = parts.port or _DEFAULT_PORTS[scheme]
-    except ValueError:
-        return None
-    segments = [s for s in parts.path.split("/") if s]
-    return (scheme, parts.hostname.lower(), port), segments
-
-
 def is_repo_under_connection(repo_url: str, connection_url: str) -> bool:
     """L'adresse du dépôt (déjà passée par `normalize_repo_url`) désigne-t-elle un dépôt
     de la forge de la connexion : même schéma, même hôte, même port, et le chemin de la
@@ -96,15 +79,7 @@ def is_repo_under_connection(repo_url: str, connection_url: str) -> bool:
     (`https://github.com.exemple.fr` commence comme `https://github.com`). Le chemin se
     compare sans la casse : les forges ne la distinguent pas dans les noms
     d'organisation, et un espace saisi `Org` ne doit pas être refusé pour `org`."""
-    repo = _origin_and_segments(repo_url)
-    forge = _origin_and_segments(connection_url)
-    if repo is None or forge is None or repo[0] != forge[0]:
-        return False
-    repo_segments, forge_segments = repo[1], forge[1]
-    if ".." in repo_segments or len(repo_segments) <= len(forge_segments):
-        return False
-    head = repo_segments[: len(forge_segments)]
-    return [s.lower() for s in head] == [s.lower() for s in forge_segments]
+    return segments_under(repo_url, connection_url) is not None
 
 
 def repo_identity(repo_url: str, connection_url: str, forge: str) -> tuple[object, ...] | None:
@@ -119,8 +94,8 @@ def repo_identity(repo_url: str, connection_url: str, forge: str) -> tuple[objec
     `<org>/_git/<dépôt>` vaut `<org>/<dépôt>/_git/<dépôt>`, comme `repo_name`."""
     if not is_repo_under_connection(repo_url, connection_url):
         return None
-    repo = _origin_and_segments(repo_url)
-    forge_parts = _origin_and_segments(connection_url)
+    repo = url_origin_and_segments(repo_url)
+    forge_parts = url_origin_and_segments(connection_url)
     assert repo is not None and forge_parts is not None  # garanti par le contrôle ci-dessus
     origin, segments = repo
     cut = len(forge_parts[1])

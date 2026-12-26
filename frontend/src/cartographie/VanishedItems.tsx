@@ -66,14 +66,24 @@ export function vanishedOfError(error: unknown): VanishedItem[] {
   return error instanceof ApiRequestError ? asItems(error.body.error_args?.disparus) : []
 }
 
+/** Le modèle sans la liste `disparus`, que le contrat du composant refuse (racine fermée).
+ * Les remplacements des disparus restent dans `documents`, nommés par leur clé : c'est ce
+ * que dessine le cliché d'une vue exposée (décision de Gael : pas de marque pour les
+ * lecteurs extérieurs). */
+export function withoutVanished(hydrated: Record<string, unknown>): Record<string, unknown> {
+  if (!('disparus' in hydrated)) return hydrated
+  const rest = { ...hydrated }
+  delete rest.disparus
+  return rest
+}
+
 /** Le modèle tel que le reçoit le composant : sans `disparus` (son contrat le refuse),
  * chaque remplacement nommé « ⚠ Disparu : CLÉ » pour se repérer sur le dessin. */
 export function forEditor(hydrated: Record<string, unknown>, t: TFunction): Record<string, unknown> {
   const items = vanishedOf(hydrated)
-  if (items.length === 0) return hydrated
+  if (items.length === 0) return withoutVanished(hydrated)
   const names = new Map(items.map((v) => [v.cle, isMoved(v) ? 'cartoMovedName' : 'cartoVanishedName']))
-  const rest = { ...hydrated }
-  delete rest.disparus
+  const rest = withoutVanished(hydrated)
   type Doc = { chemin?: string; data: { cle?: string; [k: string]: unknown } }
   const documents = ((rest.documents ?? []) as Doc[]).map((d) => {
     const name = d.data.cle ? names.get(d.data.cle) : undefined

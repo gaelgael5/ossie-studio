@@ -359,6 +359,29 @@ def test_contrat_reconstruit() -> None:
 # --- Règles pures ----------------------------------------------------------------------------
 
 
+def test_contrainte_de_route_a_accolades() -> None:
+    """Ticket E2 : une contrainte qui porte ses propres accolades (`{1,5}`) ne donne pas
+    de paramètre ; le paramètre de chemin du contrat est celui de la méthode."""
+    files = {
+        "src/main/java/com/acme/shop/CommandeController.java": b"""package com.acme.shop;
+import org.springframework.web.bind.annotation.*;
+@RestController
+@RequestMapping("/api/commandes")
+public class CommandeController {
+    @GetMapping("/{id:[0-9]{1,5}}")
+    public Commande lire(@PathVariable Long id) { return null; }
+}
+class Commande { private Long id; }
+"""
+    }
+    key = "com-acme-shop-commandecontroller"
+    methods = _methods(files)[key]
+    doc = build_contract(list(_http_points(methods)), {}, title=key, module=None, class_key=key)
+    assert list(doc["paths"]) == ["/api/commandes/{id}"]
+    parameters = doc["paths"]["/api/commandes/{id}"]["get"]["parameters"]
+    assert [(p["name"], p["in"]) for p in parameters] == [("id", "path")]
+
+
 def test_expressions_pre_authorize() -> None:
     read = expression_requirement
     assert read("hasRole('ROLE_ADMIN') or hasRole('USER')") == [{"roles": ["ADMIN", "USER"]}]

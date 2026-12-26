@@ -10,6 +10,13 @@
 // `compile`, `validate`, `errors`, `addFormat`, `removeSchema`.
 
 import { Validator, format as knownFormats, type OutputUnit, type Schema, type SchemaDraft } from '@cfworker/json-schema'
+import { SERVER_FORMATS } from './formats'
+
+// Les formats `date`, `date-time`, `uri` et `email` sont vérifiés avec les règles du
+// serveur, pas celles de l'interpréteur (ticket D11, voir `formats.ts`). La table des
+// formats de l'interpréteur est partagée par tous ses validateurs : ce module est le seul
+// de l'écran à s'en servir, la remplacer ici vaut pour toute la fiche.
+Object.assign(knownFormats, SERVER_FORMATS)
 
 export interface SchemaError {
   instancePath: string

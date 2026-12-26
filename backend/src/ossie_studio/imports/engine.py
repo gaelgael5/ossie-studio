@@ -631,6 +631,10 @@ class Transformed:
     # Lignes valides parce que la personne les a forcées (ticket 976a3dc3), rang → ce que
     # la cible en dit (clé, champ, message) ; sans elles, elles seraient en erreur.
     forced: dict[int, dict[str, Any]] = field(default_factory=dict)
+    # Motif de l'échec d'un lot d'évaluation (délai, mémoire, évaluation occupée) : une
+    # partie du fichier n'a pas été évaluée, l'import ne s'écrit pas (ticket C1). À ne
+    # pas confondre avec une ligne refusée par la cible, qui est seulement écartée.
+    evaluation_failure: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -639,10 +643,13 @@ class Transformed:
 
     @property
     def writable(self) -> bool:
-        """Quelque chose à écrire (ticket e55c6b19) : template lisible et au moins
-        une ligne valide ; les lignes en erreur sont écartées, pas bloquantes. Sans
-        erreur, un fichier vide reste « écrivable » (l'essai calcule ses suppressions)."""
-        if self.template_problems:
+        """Quelque chose à écrire (ticket e55c6b19) : template lisible, tout le fichier
+        évalué et au moins une ligne valide ; les lignes en erreur sont écartées, pas
+        bloquantes. Un lot qui n'a pas pu être évalué refuse tout l'import, quel que soit
+        le nombre de lignes déjà valides : écrire la part évaluée laisserait une partie du
+        fichier que personne n'a demandée. Sans erreur, un fichier vide reste
+        « écrivable » (l'essai calcule ses suppressions)."""
+        if self.template_problems or self.evaluation_failure is not None:
             return False
         return not self.errors or len(self.invalid) < len(self.produced)
 
@@ -662,9 +669,10 @@ LineEvaluator = Callable[[list[Any]], list[tuple[Any, ...]]]
 
 def _evaluated(
     source: str, records: list[Any], lines: LineEvaluator | None = None
-) -> list[tuple[Any, ...]]:
-    """Le template appliqué à chaque ligne (`jslt_jobs.records`), par lots. `lines` :
-    l'évaluation propre à la cible, s'il y en a une (`ImportTarget.evaluator`).
+) -> tuple[list[tuple[Any, ...]], str | None]:
+    """Le template appliqué à chaque ligne (`jslt_jobs.records`), par lots, et le motif
+    de l'échec d'un lot (None si tout le fichier est évalué). `lines` : l'évaluation
+    propre à la cible, s'il y en a une (`ImportTarget.evaluator`).
 
     Règle de sécurité (décision de Gael, ticket f285aac7) : le template est écrit par une
     personne ; il s'évalue dans un processus séparé qu'on tue au-delà du délai, jamais
@@ -674,6 +682,7 @@ def _evaluated(
     avec le motif (délai, mémoire) : l'import ne s'écrit pas, le reste du fichier n'est
     pas évalué (un template qui dépasse dépasserait sur chaque lot)."""
     out: list[tuple[Any, ...]] = []
+    failure: str | None = None
     for start in range(0, len(records), IMPORT_CHUNK):
         chunk = [record.data for record in records[start : start + IMPORT_CHUNK]]
         try:
@@ -686,8 +695,9 @@ def _evaluated(
         except jslt_sandbox.SandboxError as exc:
             failed = ("error", "evaluation", exc.message, None, None)
             out.extend([failed] * (len(records) - start))
+            failure = exc.message
             break
-    return out
+    return out, failure
 
 
 def transform(target: ImportTarget, source: str, example: Example) -> Transformed:
@@ -707,7 +717,8 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
     # écrit à ce qui existe sans voir de faux changements.
     normalize = getattr(target, "normalize", None)
     records = list(example.records)
-    for record, outcome in zip(records, _evaluated(source, records, lines), strict=True):
+    outcomes, failure = _evaluated(source, records, lines)
+    for record, outcome in zip(records, outcomes, strict=True):
         try:
             if outcome[0] == "error":
                 _status, code, message, path, expected = outcome
@@ -730,6 +741,13 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
         produced.append(value)
         origins.append(record.where)
     unkeyed = bool(errors)  # une évaluation en échec ne dit pas quelle clé elle visait
+    # Clé définitive (ticket b9423b1a) : une cible dont la clé peut être calculée (la
+    # cartographie) rend chaque élément sous cette clé avant toute validation ; comparer,
+    # fusionner et planifier les suppressions sur la clé envoyée visait une clé provisoire.
+    settle = getattr(target, "settle", None)
+    unsettled: list[ItemProblem] = []
+    if settle is not None and produced:
+        produced, unsettled = settle(produced)
     invalid: set[int] = set()
     error_keys: set[Hashable] = set()
 
@@ -764,13 +782,18 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
             key = target.key(item)
         except TypeError:  # clé non hachable : inconnue, comme absente
             key = None
-        if key is None:
+        if key is None or p.unkeyed:
             unkeyed = True
         else:
             error_keys.add(key)
 
-    for p in target.check(produced):
+    for p in unsettled:
         reject(p.index, p)
+    # Les lignes dont la clé n'a pas pu être établie ne sont pas validées en plus : leurs
+    # autres refus porteraient sur une clé qui n'est pas la leur.
+    checked = [i for i in range(len(produced)) if i not in invalid]
+    for p in target.check([produced[i] for i in checked]):
+        reject(checked[p.index] if 0 <= p.index < len(checked) else p.index, p)
     # Cascade (ticket e55c6b19) : écarter des lignes peut en invalider d'autres (une
     # relation vers un objet de la même liste resté en erreur). On revalide les
     # restantes jusqu'à stabilité ; chaque tour en écarte au moins une, donc il finit.
@@ -802,6 +825,7 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
         unkeyed,
         list(example.notes),
         {i: f for i, f in sorted(forced.items()) if i not in invalid},
+        failure,
     )
 
 
@@ -1063,6 +1087,12 @@ def report(
         "ok": done.ok,
         # Des lignes en erreur, mais d'autres à écrire (ticket e55c6b19).
         "partial": done.writable and not done.ok,
+        # Un lot non évalué (ticket C1) : l'import est refusé en entier, avec le motif.
+        **(
+            {"evaluation_failure": done.evaluation_failure}
+            if done.evaluation_failure is not None
+            else {}
+        ),
         "template_problems": [],
         "lines": done.lines,
         "new": counts["new"],

@@ -35,13 +35,16 @@ from ossie_studio.parsers import (
     ts_entrypoints,
 )
 from ossie_studio.parsers import markdown as markdown_parser
+from ossie_studio.parsers.base import PluginResult
 from ossie_studio.parsers.csharp import _constants_index
 from ossie_studio.parsers.csharp_entrypoints import MAX_VALUE_LENGTH, ConstantTable
 from ossie_studio.parsers.diagrams import KIND_ER
 from ossie_studio.parsers.markdown import analyze_markdown
 from ossie_studio.parsers.plantuml import read_plantuml
 from ossie_studio.parsers.sqlserver_project import (
+    _handle_table,
     _is_constraint_toggle,
+    _raw_type,
     _reference_target,
     sqlproj_includes,
 )
@@ -51,6 +54,7 @@ from ossie_studio.sources.contract_links import route_key
 from ossie_studio.sources.jvm_modules import read_jvm_projects
 from ossie_studio.sources.python_modules import read_python_projects
 from tests.test_collecte_fichiers_pieges import _fast
+from tests.test_sqlserver_project import _PROJ, _run, _schemas
 
 # =============================================================================================
 # Les entrées du ticket, en moins d'une seconde
@@ -886,3 +890,184 @@ def test_contrainte_sql_reconnue_comme_avant() -> None:
     old = [_OLD_CONSTRAINT_TOGGLE.match(order) is not None for order in orders]
     new = [_is_constraint_toggle(exp.Command(this="ALTER", expression=o)) for o in orders]
     assert new == old == [True, True, True, False, False]
+
+
+# =============================================================================================
+# Ticket 7161fe54 (B1-bis) : les types tels qu'écrits d'un lot SQL, lus en une fois
+# =============================================================================================
+# `_raw_type` cherchait le nom de chaque colonne dans tout le lot, depuis le début : le temps
+# croissait comme le carré du nombre de colonnes du lot. Le type est maintenant lu juste
+# après le nom, à la position donnée par sqlglot (ticket 286b7d33, corrigé ensemble).
+
+
+def _wide_table(columns: int) -> str:
+    body = ",\n".join(f"  [Colonne{i}] decimal(10, 2) NOT NULL" for i in range(columns))
+    return f"CREATE TABLE dbo.Grande (\n{body}\n);\n"
+
+
+def _tables_in_one_batch(tables: int, columns: int) -> str:
+    return "".join(
+        f"CREATE TABLE dbo.Table{t} (\n"
+        + ",\n".join(f"  [T{t}Colonne{i}] nvarchar(max) NULL" for i in range(columns))
+        + "\n);\n"
+        for t in range(tables)
+    )
+
+
+def _read(sql: str) -> PluginResult:
+    return _run({"db/db.sqlproj": _PROJ, "db/Lot.sql": sql})
+
+
+def _column_types(result: PluginResult) -> dict[str, str]:
+    """Le type écrit de chaque colonne, rendu par le parseur complet (`x-db-type`)."""
+    return {
+        name: prop.get("x-db-type", "")
+        for path, schema in _schemas(result).items()
+        if not path.startswith("module-")
+        for name, prop in schema["properties"].items()
+    }
+
+
+def test_b1bis_table_de_2000_colonnes() -> None:
+    sql = _wide_table(2_000)
+    assert len(sql) > 80_000
+    types = _column_types(_fast(lambda: _read(sql)))
+    assert len(types) == 2_000 and set(types.values()) == {"decimal(10, 2)"}
+
+
+def test_b1bis_25_tables_de_80_colonnes_dans_un_lot() -> None:
+    sql = _tables_in_one_batch(25, 80)
+    assert len(sql) > 70_000 and "GO" not in sql
+    types = _column_types(_fast(lambda: _read(sql)))
+    assert len(types) == 2_000 and set(types.values()) == {"nvarchar(max)"}
+
+
+def test_b1bis_40_tables_de_100_colonnes_dans_un_lot() -> None:
+    """L'entrée du ticket : le résultat, sans limite de temps (la lecture complète par
+    sqlglot y prend déjà une demi-seconde sur une machine chargée)."""
+    types = _column_types(_read(_tables_in_one_batch(40, 100)))
+    assert len(types) == 4_000 and set(types.values()) == {"nvarchar(max)"}
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("CREATE TABLE dbo.Une ([Seule] bit);", {"Seule": "bit"}),
+        (
+            "CREATE TABLE dbo.Livre ([ Titre du livre ] nvarchar(max), auteur NVARCHAR(80), "
+            "[ISBN] char(13), [Prix (HT)] decimal(10, 2));",
+            {
+                " Titre du livre ": "nvarchar(max)",
+                "auteur": "NVARCHAR(80)",
+                "ISBN": "char(13)",
+                "Prix (HT)": "decimal(10, 2)",
+            },
+        ),
+    ],
+)
+def test_b1bis_cas_limites(sql: str, expected: dict[str, str]) -> None:
+    assert _column_types(_read(sql)) == expected
+
+
+def test_b1bis_lot_sans_table() -> None:
+    sql = "SELECT 1;\nCREATE VIEW dbo.V AS SELECT 1 AS [Un];\n"
+    assert _column_types(_read(sql)) == {"Un": ""}
+
+
+# --- Le même résultat qu'avant, hors des écarts du ticket 286b7d33 ----------------------------
+
+
+def _old_raw_type(batch: str, col_name: str) -> str:
+    """L'ancien `_raw_type`, gardé comme référence."""
+    pattern = re.compile(
+        r"(?:\[\s*" + re.escape(col_name) + r"\s*\]|\b" + re.escape(col_name) + r"\b)"
+        r"\s+(\w+(?:\s*\([^)]*\))?)",
+        re.IGNORECASE,
+    )
+    match = pattern.search(batch)
+    return match.group(1).strip() if match else ""
+
+
+def _old_match_start(batch: str, col_name: str) -> int | None:
+    pattern = re.compile(
+        r"(?:\[\s*" + re.escape(col_name) + r"\s*\]|\b" + re.escape(col_name) + r"\b)\s+\w",
+        re.IGNORECASE,
+    )
+    match = pattern.search(batch)
+    return match.start() if match else None
+
+
+_COLUMN_NAMES = ["Id", "Date", "date", "Nom", "Prix (HT)", " Titre ", "Texte", "Int", "CreeLe"]
+_COLUMN_TYPES = [
+    "INT",
+    "DATE",
+    "decimal(10, 2)",
+    "nvarchar(max)",
+    "NVARCHAR(200)",
+    "real",
+    "ntext",
+    "bit",
+    "datetime2(7)",
+    "char ( 3 )",
+]
+_COLUMN_TAILS = ["", " NOT NULL", " NULL", " DEFAULT 'Date inconnue'", " DEFAULT 0 NOT NULL"]
+_COMMENTS = ["", "-- Nom du client, Date de création\n  ", "/* Prix du livre */ "]
+
+
+def _random_batch(rng: random.Random) -> str:
+    tables = []
+    for t in range(rng.randint(1, 3)):
+        names = rng.sample(_COLUMN_NAMES, rng.randint(1, 6))
+        if len({n.strip().lower() for n in names}) < len(names):
+            names = names[:1]
+        columns = []
+        for name in names:
+            if name.strip().isidentifier() and name == name.strip() and rng.random() < 0.4:
+                written = rng.choice([name, f'"{name}"'])
+            else:
+                written = f"[{name}]"
+            columns.append(
+                rng.choice(_COMMENTS)
+                + written
+                + " "
+                + rng.choice(_COLUMN_TYPES)
+                + rng.choice(_COLUMN_TAILS)
+            )
+        tables.append(f"CREATE TABLE dbo.T{t} (\n  " + ",\n  ".join(columns) + "\n);")
+    return "\n".join(tables)
+
+
+def test_b1bis_meme_resultat_qu_avant() -> None:
+    """Sur des tables tirées au sort (les mêmes à chaque lancement), le nouveau type est
+    l'ancien, sauf quand l'ancienne recherche trouvait le nom ailleurs que dans la définition
+    de la colonne (ticket 286b7d33) : c'est alors le type écrit dans la définition."""
+    rng = random.Random(7161)  # noqa: S311 — tirage rejouable, pas un secret
+    compared = moved = 0
+    for _ in range(400):
+        batch = _random_batch(rng)
+        for create in sqlglot.parse(batch, dialect="tsql"):
+            assert isinstance(create, exp.Create)
+            for cd in create.find_all(exp.ColumnDef):
+                new = _raw_type(batch, cd)
+                assert new, (batch, cd.name)  # chaque définition a ici un type d'un mot
+                old = _old_raw_type(batch, cd.name)
+                compared += 1
+                if old == new:
+                    continue
+                # Seul écart permis : l'ancienne recherche s'arrêtait avant la définition.
+                assert _old_match_start(batch, cd.name) != cd.this.meta["start"], (batch, cd.name)
+                moved += 1
+    assert compared > 1_500 and 0 < moved < compared // 2
+
+
+def test_b1bis_repli_sur_le_type_de_sqlglot() -> None:
+    """Sans type d'un seul mot juste après le nom, le type lu par sqlglot sert."""
+    batch = "CREATE TABLE dbo.R ([A] /* commentaire */ int, [B] [nvarchar](20), [C] dbo.Tel);"
+    create = sqlglot.parse_one(batch, dialect="tsql")
+    assert [_raw_type(batch, cd) for cd in create.find_all(exp.ColumnDef)] == ["", "", ""]
+    objs: dict[tuple[str, str], Any] = {}
+    _handle_table(create, batch, "db/R.sql", 1, objs)
+    columns = objs[("dbo", "r")].columns
+    assert columns["A"]["x-db-type"] == "integer"
+    assert columns["B"]["x-db-type"] == "nvarchar(20)"
+    assert columns["C"]["x-db-type"].lower() != "dbo"

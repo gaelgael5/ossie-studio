@@ -4,7 +4,8 @@ The paths of patch_document operations on a BPMN process: XPath 1.0 with BPMN pr
 
 A BPMN process is XML: `patch_document` designates what it changes with **XPath 1.0**. Prefixes
 always available: `bpmn:` (model), `bpmndi:` (diagram), `dc:`, `di:`, `urban:` (Ossie's
-attachment), plus those the file declares.
+attachment), plus those the file declares. In a DMN decision, `dmn:`, `dmndi:`, `dc:` and `di:`
+designate the namespaces of the decision (`describe_standard dmn`).
 
 - Each path designates **exactly one node** (an element, an attribute, a text); zero or several
   nodes are refused (`write_path_not_single`). An unreadable XPath: `write_xpath_invalid`.

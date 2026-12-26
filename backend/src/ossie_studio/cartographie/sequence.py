@@ -66,6 +66,7 @@ import urban_sequence
 import yaml
 
 from ossie_studio.cartographie.errors import CartographieError, Problem
+from ossie_studio.cartographie.file_keys import file_keys, misnamed_files, upper_key
 from ossie_studio.cartographie.model import (
     CARTO_DIR,
     SEQUENCE,
@@ -594,10 +595,14 @@ def list_sequences(root: Path) -> list[str]:
 
 def sequence_keys(files: RepoFiles) -> list[str]:
     """`list_sequences`, lu par `files` (la copie de travail ou l'index des documents)."""
-    return sorted(
-        rel.rsplit("/", 1)[-1][: -len(SEQUENCE_SUFFIX)].upper()
-        for rel in files.files_in(SEQUENCES_DIR, SEQUENCE_SUFFIX, recursive=False)
-    )
+    # Un fichier au nom qui ne mène pas à une clé valide est écarté (défaut D7) :
+    # `misnamed_sequence_files` le donne à la validation.
+    return file_keys(files, SEQUENCES_DIR, SEQUENCE_SUFFIX, upper_key, sequence_path)
+
+
+def misnamed_sequence_files(files: RepoFiles) -> list[str]:
+    """Les fichiers du dossier dont le nom ne donne pas une clé qui mène à eux."""
+    return misnamed_files(files, SEQUENCES_DIR, SEQUENCE_SUFFIX, upper_key, sequence_path)
 
 
 def sequence_summary(mermaid: str, annex_text: str | None) -> dict[str, Any]:

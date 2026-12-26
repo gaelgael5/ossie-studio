@@ -115,6 +115,9 @@ VERSIONS_DIR = "versions"
 ORIGINALS_DIR = "swagger2"
 DOCUMENTS_DIR = "documents"
 DOCUMENT_SUFFIX = ".md"
+# Le fichier d'une version de contrat : un contrat d'API pèse quelques centaines de Ko ; au-delà,
+# c'est une erreur. La même borne pour toute version déposée : à l'écran, par URL, par le MCP.
+MAX_VERSION_BYTES = 5_000_000
 # Un fichier joint (Gael, 24/12/2026 : « ajouter des documents à uploader dans les
 # contrats ») : un document du contrat qui est un fichier téléversé, de tout type, gardé
 # tel quel dans le dépôt de l'espace (il passe par le brouillon et la publication, comme le

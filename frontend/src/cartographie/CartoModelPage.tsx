@@ -42,6 +42,8 @@ import { AddViewDialog } from './AddViewDialog'
 import type { ModelIdentity } from './ModelPropertiesDialog'
 import { ExposeButton } from '../snapshots/ExposeButton'
 import { cartoModelHydratedQuery } from './diagramQueries'
+import { useEditorContent } from './editorContent'
+import { ChangedElsewhereNotice } from './ChangedElsewhereNotice'
 import { useRelatedNames } from './relatedNames'
 import { relationStylesOf } from './relationStyles'
 import type { CultureControls } from './ModelCultures'
@@ -220,9 +222,16 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // partagée avec le volet de la Documentation, ticket 47ee3580).
   const hydratedQuery = cartoModelHydratedQuery(spaceId, branchId, slug)
   const hydratedKey = hydratedQuery.queryKey
-  const hydrated = useQuery(hydratedQuery)
   // De « Enregistrer » au chargement du modèle relu (décision de Gael, ticket 8ec42b4f).
   const [awaitingReload, setAwaitingReload] = useState(false)
+  // Bug C8 (cause commune n° 4, ticket 83b95514) : la règle des autres diagrammes (ticket
+  // 8e1b1bc0, `useEditorContent`). Tant que la page porte des modifications non enregistrées
+  // — dessin, saisie de l'inspecteur, nom ou description —, une relecture venue d'ailleurs
+  // n'est pas passée au composant : l'écran la signale et propose de recharger. Le modèle
+  // relu après notre propre enregistrement, lui, est chargé (`awaitingReload`, ticket
+  // 8ec42b4f) : il porte les clés définitives des nouvelles relations.
+  const content = useEditorContent(hydratedQuery, (dirty || edits.size > 0 || identity !== null) && !awaitingReload)
+  const hydrated = content.query
   // Le composant désigne un objet par sa clé seule (celle des nœuds) ; l'API par
   // `type/CLÉ` (ticket 421832ee). Un modèle ne retient pas deux objets de même clé :
   // ses documents (et les objets posés depuis l'ouverture) donnent le type.
@@ -236,7 +245,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       refs.current.set(d.data.cle, `${d.data.type}/${d.data.cle}`)
     }
   }
-  const editorModel = useMemo(() => (hydrated.data ? forEditor(hydrated.data, t) : undefined), [hydrated.data, t])
+  // Ce que le composant porte : la lecture tant qu'il n'a rien à perdre (voir `content`).
+  const opened = content.opened
+  const editorModel = useMemo(() => (opened ? forEditor(opened, t) : undefined), [opened, t])
   // Les relations posées dans une vue : celles du dessin en cours (le composant), sinon
   // celles du modèle tel qu'il a été ouvert. Vue encore inconnue : toutes celles du modèle.
   const placedIn = useCallback(
@@ -671,9 +682,20 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           {t('cartoModelFocusNotPlaced', { key: notPlaced })}
         </p>
       ) : null}
+      {/* Décision de Gael, ticket 8e1b1bc0 : dessin gardé, changement venu d'ailleurs signalé.
+          « Recharger » abandonne aussi les saisies de l'inspecteur, le nom et la description. */}
+      <ChangedElsewhereNotice
+        show={content.changedElsewhere}
+        onReload={() => {
+          setEdits(new Map())
+          setInvalid(new Set())
+          setIdentity(null)
+          content.reload()
+        }}
+      />
       <VanishedBanner items={vanished} canWrite={canWrite} busy={save.isPending} onRemove={() => save.mutate(true)} />
       {hydrated.isLoading ? <p className="muted">{t('loading')}</p> : null}
-      {hydrated.data && editorModel ? (
+      {opened && editorModel ? (
         // Ticket 98d1dddd (Gael : « la partie propertygrid est beaucoup trop large, étends
         // plus le diagramme ») : le diagramme prend 82 % au départ (reprise : « réduis la
         // propertyGrid de droite de 10 % », 80 % avant). Nouvel identifiant à chaque

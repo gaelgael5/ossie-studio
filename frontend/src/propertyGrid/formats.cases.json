@@ -1,0 +1,42 @@
+{
+  "description": "Verdicts des formats, partagés par les tests de l'écran (formats.test.ts) et du serveur (test_referentiels_formats_ecran.py), ticket D11. `ecran` : verdict de la fiche ; `serveur` : verdict du serveur des référentiels ; le serveur de la cartographie ne vérifie aucun format et accepte tout. `ecart` : un verdict différent, laissé tel quel en attendant la décision de Gael.",
+  "cases": [
+    { "format": "date-time", "value": "2026-11-24T10:00:00", "ecran": true, "serveur": true },
+    { "format": "date-time", "value": "2026-11-24T10:00", "ecran": true, "serveur": true },
+    { "format": "date", "value": "2026-W01-1", "ecran": true, "serveur": true },
+    { "format": "uri", "value": "www.example.com", "ecran": true, "serveur": true },
+    { "format": "email", "value": "rené@example.com", "ecran": true, "serveur": true },
+    { "format": "date-time", "value": "2026-11-24T10:00:00Z", "ecran": true, "serveur": true },
+    { "format": "date-time", "value": "2026-11-24T10:00:00+01", "ecran": true, "serveur": true },
+    { "format": "date", "value": "2026-11-24", "ecran": true, "serveur": true },
+    {
+      "format": "date-time",
+      "value": "2026-11-24 10:00:00Z",
+      "ecran": true,
+      "serveur": false,
+      "ecart": "espace entre la date et l'heure : quel côté change ? question posée à Gael"
+    },
+    { "format": "date", "value": "2026-13-45", "ecran": false, "serveur": false },
+    { "format": "date-time", "value": "2026-11-24T25:00:00Z", "ecran": false, "serveur": false },
+    { "format": "date", "value": "2024-02-29", "ecran": true, "serveur": true },
+    { "format": "date", "value": "2026-02-29", "ecran": false, "serveur": false },
+    { "format": "date", "value": "2026-W53-1", "ecran": true, "serveur": true },
+    { "format": "date", "value": "2025-W53-1", "ecran": false, "serveur": false },
+    { "format": "date", "value": "20261124", "ecran": false, "serveur": false },
+    { "format": "date", "value": "", "ecran": false, "serveur": false },
+    { "format": "date-time", "value": "2026-11-24", "ecran": false, "serveur": false },
+    { "format": "date-time", "value": "2026-11-24T10", "ecran": true, "serveur": true },
+    { "format": "date-time", "value": "20261124T100000", "ecran": true, "serveur": true },
+    { "format": "date-time", "value": "2026-11-24t10:00:00.5+01:00", "ecran": true, "serveur": true },
+    { "format": "date-time", "value": "2026-11-24T10:00:00,123456789-05:30", "ecran": true, "serveur": true },
+    { "format": "date-time", "value": "2026-W01-1T10:00", "ecran": true, "serveur": true },
+    { "format": "date-time", "value": "2026-11-24T24:00:00Z", "ecran": false, "serveur": false },
+    { "format": "date-time", "value": "2026-11-24T10:00:60Z", "ecran": false, "serveur": false },
+    { "format": "date-time", "value": "2026-11-24T10:00:00+24:00", "ecran": false, "serveur": false },
+    { "format": "date-time", "value": "2026-11-24T10:0000", "ecran": false, "serveur": false },
+    { "format": "date-time", "value": "2026-11-24T10:00:00 ", "ecran": false, "serveur": false },
+    { "format": "uri", "value": "pas une adresse", "ecran": true, "serveur": true },
+    { "format": "email", "value": "pas un email", "ecran": true, "serveur": true },
+    { "format": "inconnu", "value": "n'importe quoi", "ecran": true, "serveur": true }
+  ]
+}

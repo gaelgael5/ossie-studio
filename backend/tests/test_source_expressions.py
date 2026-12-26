@@ -300,10 +300,11 @@ KEPT: dict[str, tuple[tuple[str, str, str], ...]] = {
         (r"^\s*GO\s*(--.*)?$", "re.IGNORECASE", UN_DEPART),
         (r"\s*\[?(?P<base>\w+)\]?\s*(?:\((?P<args>[^)]*)\))?", "", UN_DEPART),
         (
-            r'code : r"(?:\[\s*" + re.escape(col_name) + r"\s*\]|\b" + re.escape(col_name) +'
-            r' r"\b)" r"\s+(\w+(?:\s*\([^)]*\))?)"',
-            "re.IGNORECASE",
-            "un nom échappé puis un type : une recherche par colonne, chacune en temps linéaire",
+            r"\s+(\w+(?:\s*\([^)]*\))?)",
+            "",
+            UN_DEPART
+            + " ; appliqué à la fin du nom de chaque colonne, et la lecture des arguments "
+            "s'arrête à la parenthèse qui les ferme, avant la colonne suivante",
         ),
         (r"(\*\*/|\*\*|\*|\?)", "", BORNEE),
     ),
@@ -334,7 +335,6 @@ KEPT: dict[str, tuple[tuple[str, str, str], ...]] = {
     "parsers/wsdl.py": ((r"\n{3,}", "", SUITE_FINALE),),
     "sources/class_diagram.py": ((r"[^\w.\-]+", "", SUITE_FINALE),),
     "sources/code_contracts.py": (
-        (r"\{([^{}]*)\}", "", DISJOINTES),
         ("[^A-Za-z0-9._-]+", "", SUITE_FINALE),
         ("[^A-Za-z0-9]+", "", SUITE_FINALE),
         ("/{2,}", "", SUITE_FINALE),

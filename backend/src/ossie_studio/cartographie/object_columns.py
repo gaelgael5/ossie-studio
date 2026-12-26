@@ -76,7 +76,11 @@ def object_columns(root: Path, space: Cartographie) -> dict[str, Any]:
         settings = space.effective_settings(slug)
         icons.update(space.display_icons(slug))
         for name, schema in space.type_properties(slug, cat).items():
-            if not isinstance(schema, dict):
+            # Un nom qui n'est pas un texte (`2026:`, `true:` lus par YAML comme un nombre
+            # ou un booléen) n'est pas une colonne : le tri des colonnes levait sur lui,
+            # et la vue Objets répondait 500 pour tout l'espace (défaut D17 de la campagne
+            # du 24/12/2026). La validation le signale déjà (`property_name_invalid`).
+            if not isinstance(name, str) or not isinstance(schema, dict):
                 continue
             kind, array, enum = property_kind(schema)
             if name in linked and kind == TEXT:

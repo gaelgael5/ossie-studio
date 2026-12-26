@@ -101,6 +101,44 @@ def _load(files: RepoFiles, rel: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+# Champs d'un fichier écrit à la main lus avec un type attendu (défaut D4 de la campagne
+# du 24/12/2026, cause commune 95c13cb5) : `links: [ … ]` ou `levels: 3` faisaient lever
+# les lecteurs, donc la validation de tout l'espace et les écrans de gouvernance. Une
+# valeur d'un autre type est lue comme vide, sans réparer le fichier (il se corrige dans
+# Git, par son auteur) ; la règle de gouvernance le nomme (`misshapen_fields`).
+_TAG_FIELDS: dict[str, type] = {"links": dict, "properties": dict}
+_SCHEME_FIELDS: dict[str, type] = {"levels": list}
+
+
+def _mapping(data: dict[str, Any], key: str) -> dict[Any, Any]:
+    value = data.get(key)
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _sequence(data: dict[str, Any], key: str) -> list[Any]:
+    value = data.get(key)
+    return list(value) if isinstance(value, list) else []
+
+
+def misshapen_fields(files: RepoFiles) -> list[tuple[str, str]]:
+    """(fichier, champ) des tags et des classifications dont un champ n'a pas le type
+    attendu (objet, liste) ; une valeur absente ou vide n'est pas fautive. Les lecteurs
+    lisent ces champs comme vides ; la validation les signale ici. Un fichier illisible
+    est passé : la règle « fichier lisible » le nomme."""
+    out: list[tuple[str, str]] = []
+    for directory, expected in ((TAGS_DIR, _TAG_FIELDS), (CLASSIFICATIONS_DIR, _SCHEME_FIELDS)):
+        for rel in files.files_in(directory, ".yaml", recursive=True):
+            try:
+                data = _load(files, rel)
+            except (OSError, UnicodeDecodeError, yaml.YAMLError):
+                continue
+            for key, kind in expected.items():
+                value = data.get(key)
+                if value is not None and value != "" and not isinstance(value, kind):
+                    out.append((rel, key))
+    return out
+
+
 def _write(root: Path, rel: str, data: Any) -> None:
     # Aller-retour (14bb8eb8) : sur un fichier existant, seules les lignes changées.
     # `plain_path` : jamais à travers un lien symbolique du dépôt, dossiers parents
@@ -151,8 +189,8 @@ def tags_from(files: RepoFiles) -> list[Tag]:
                 id=str(data.get("id") or rel[len(TAGS_DIR) + 1 : -5]),
                 owner=str(info.get("owner", "") or ""),
                 description=str(info.get("description", "") or ""),
-                links=dict(data.get("links") or {}),
-                properties=dict(data.get("properties") or {}),
+                links=_mapping(data, "links"),
+                properties=_mapping(data, "properties"),
             )
         )
     return sorted(tags, key=lambda t: t.id)
@@ -296,7 +334,7 @@ def schemes_from(files: RepoFiles) -> list[Scheme]:
                 display_order=order if isinstance(order, int) else 0,
                 levels=[
                     _level(scheme_id, item, i)
-                    for i, item in enumerate(data.get("levels") or [])
+                    for i, item in enumerate(_sequence(data, "levels"))
                     if isinstance(item, dict)
                 ],
             )

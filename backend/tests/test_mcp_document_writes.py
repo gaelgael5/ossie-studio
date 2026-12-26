@@ -957,7 +957,7 @@ async def test_depot_avec_champ_calcule_ne_fige_pas_le_serveur(
     """Ticket ccbb8cdc, critère 2 : un dépôt de l'agent qui déclenche des champs calculés
     attend le processus isolé (simulé lent) hors de la boucle du serveur."""
     from ossie_studio.cartographie import space as carto_space
-    from ossie_studio.cartographie.computed import apply_computed, apply_computed_many
+    from ossie_studio.cartographie.computed import apply_computed_many
     from tests.test_contrats_api import _SLOW, _longest_pause, _slowed
 
     forge_edit(
@@ -969,7 +969,7 @@ async def test_depot_avec_champ_calcule_ne_fige_pas_le_serveur(
             )
         },
     )
-    monkeypatch.setattr(carto_space, "apply_computed", _slowed(apply_computed))
+    # Tout calcul passe par `settle_objects` (ticket b9423b1a), donc par le calcul par lot.
     monkeypatch.setattr(carto_space, "apply_computed_many", _slowed(apply_computed_many))
     (error, body), pause = await _longest_pause(_write(app, space, [ROLE]))
     assert not error, body

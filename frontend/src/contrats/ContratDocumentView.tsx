@@ -2,6 +2,7 @@ import { Suspense, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
+import { BranchDownloadLink } from '../components/BranchDownloadLink'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
@@ -12,6 +13,7 @@ import { MarkdownView } from '../components/MarkdownView'
 import { DOCUMENTATION_QUERY } from '../documentation/paths'
 import { errorMessages } from '../errors'
 import { lazyChunk } from '../lazyChunk'
+import { UnsavedCloseDialog, useUnsaved } from '../referentiels/unsaved'
 import { INHERITED_TAGS_KEY } from './ContractTagsSection'
 
 const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
@@ -69,13 +71,25 @@ export function ContratDocumentView({
     queryKey: ['contrat-document', spaceId, branchId, contractKey, documentKey],
     queryFn: () => api.getContratDocument(spaceId, branchId, contractKey, documentKey),
   })
+  // Le texte rédigé a changé (signal `onChange` de l'éditeur) : fermer la fenêtre, quitter
+  // la page ou l'onglet du navigateur demande d'abord (ticket C12).
+  const [dirty, setDirty] = useState(false)
+  const editor = useRef<MarkdownEditorHandle | null>(null)
   const save = useMutation({
     mutationFn: (text: string) => api.writeContratDocument(spaceId, branchId, contractKey, documentKey, text),
     onSuccess: async () => {
       setWriting(false)
+      setDirty(false)
+      editor.current = null
       await invalidate()
     },
   })
+  const stopWriting = () => {
+    setWriting(false)
+    setDirty(false)
+    save.reset()
+    editor.current = null
+  }
   const replace = useMutation({
     mutationFn: (file: File) => api.replaceContratAttachment(spaceId, branchId, contractKey, documentKey, file),
     onSuccess: invalidate,
@@ -84,6 +98,13 @@ export function ContratDocumentView({
   const picker = useRef<HTMLInputElement | null>(null)
   const data = document.data
   const attached = data?.origin === 'file'
+  const written = () => editor.current?.getMarkdown() ?? data?.text ?? ''
+  useUnsaved(
+    `contrat-document:${contractKey}:${documentKey}`,
+    { label: data?.subject ?? documentKey, dirty: writing && dirty, saveable: true },
+    () => save.mutateAsync(written()),
+    stopWriting,
+  )
   return (
     <section className="panel stack stack-tight" aria-label={data?.subject ?? documentKey}>
       <div className="row">
@@ -92,14 +113,14 @@ export function ContratDocumentView({
         {data && !data.editable && !attached ? <span className="badge">{t('contratReadOnlyFromRaw')}</span> : null}
         {attached && data.available && data.file ? (
           // Servi tel quel, en pièce jointe : rien de ce qui a été déposé ne s'ouvre dans Ossie.
-          <a
+          <BranchDownloadLink
             className="btn btn-sm"
-            href={api.contratAttachmentUrl(spaceId, branchId, contractKey, documentKey)}
-            download={data.file}
+            path={api.contratAttachmentUrl(spaceId, branchId, contractKey, documentKey)}
+            filename={data.file}
             aria-label={t('contratAttachmentDownloadLabel', { file: data.file })}
           >
             {t('contratDownload')}
-          </a>
+          </BranchDownloadLink>
         ) : null}
         {editable && attached ? (
           <>
@@ -140,17 +161,23 @@ export function ContratDocumentView({
         {data?.available && !attached ? (
           // Le document seul en PDF (Gael, 24/12/2026), mis en pages par le serveur : un
           // en-tête, « Brouillon » sur chaque page s'il est lu dans un brouillon.
-          <a
+          <BranchDownloadLink
             className="btn btn-sm"
-            href={api.contratDocumentPdfUrl(spaceId, branchId, contractKey, documentKey)}
-            download
+            path={api.contratDocumentPdfUrl(spaceId, branchId, contractKey, documentKey)}
             aria-label={t('contratDocumentPdfLabel', { subject: data.subject })}
           >
             {t('contratVersionPdf')}
-          </a>
+          </BranchDownloadLink>
         ) : null}
         {editable && data?.editable ? (
-          <button type="button" className="btn btn-sm" onClick={() => setWriting(true)}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              save.reset()
+              setWriting(true)
+            }}
+          >
             {t('contratWriteDocument')}
           </button>
         ) : null}
@@ -158,7 +185,6 @@ export function ContratDocumentView({
       <ErrorList
         messages={[
           ...(document.error ? errorMessages(t, document.error) : []),
-          ...(save.error ? errorMessages(t, save.error) : []),
           ...(replace.error ? errorMessages(t, replace.error) : []),
           ...(tooLarge ? [t('contratAttachmentTooLarge', { name: tooLarge })] : []),
         ]}
@@ -184,9 +210,14 @@ export function ContratDocumentView({
         <WriteDialog
           initial={data.text ?? ''}
           title={data.subject}
+          editor={editor}
+          dirty={dirty}
+          onChange={() => setDirty(true)}
           saving={save.isPending}
-          onApply={(text) => save.mutate(text)}
-          onClose={() => setWriting(false)}
+          // L'échec d'un enregistrement se lit dans la fenêtre, qui reste ouverte avec le texte.
+          errors={save.error ? errorMessages(t, save.error) : []}
+          onApply={() => save.mutate(written())}
+          onClose={stopWriting}
         />
       ) : null}
     </section>
@@ -196,50 +227,71 @@ export function ContratDocumentView({
 function WriteDialog({
   initial,
   title,
+  editor,
+  dirty,
+  onChange,
   saving,
+  errors,
   onApply,
   onClose,
 }: {
   initial: string
   title: string
+  editor: React.MutableRefObject<MarkdownEditorHandle | null>
+  dirty: boolean
+  onChange: () => void
   saving: boolean
-  onApply: (text: string) => void
+  errors: string[]
+  onApply: () => void
   onClose: () => void
 }) {
   const { t } = useTranslation()
-  const handle = useRef<MarkdownEditorHandle | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  // La croix et « Annuler » : tout de suite si rien n'a changé, sinon la confirmation.
+  const requestClose = () => (dirty ? setConfirming(true) : onClose())
   return (
-    <div className="modal-backdrop">
-      <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel modal-editor modal-editor-document">
-        <div className="row modal-head">
-          <h2>{title}</h2>
-          <IconButton icon="close" label={t('close')} onClick={onClose} />
-        </div>
-        <Suspense fallback={<p className="muted">{t('loading')}</p>}>
-          <MarkdownEditor
-            initial={initial}
-            label={title}
-            fill
-            onReady={(h) => {
-              handle.current = h
-            }}
-          />
-        </Suspense>
-        <div className="row modal-foot">
-          <button type="button" className="btn" onClick={onClose}>
-            {t('cancelEdit')}
-          </button>
-          <BusyButton
-            type="button"
-            className="btn btn-primary"
-            busy={saving}
-            busyText={t('contratSaving')}
-            onClick={() => onApply(handle.current?.getMarkdown() ?? initial)}
-          >
-            {t('save')}
-          </BusyButton>
+    <>
+      <div className="modal-backdrop">
+        <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel modal-editor modal-editor-document">
+          <div className="row modal-head">
+            <h2>{title}</h2>
+            <IconButton icon="close" label={t('close')} onClick={requestClose} />
+          </div>
+          <Suspense fallback={<p className="muted">{t('loading')}</p>}>
+            <MarkdownEditor
+              initial={initial}
+              label={title}
+              fill
+              onReady={(h) => {
+                editor.current = h
+              }}
+              onChange={onChange}
+            />
+          </Suspense>
+          <ErrorList messages={errors} />
+          <div className="row modal-foot">
+            <button type="button" className="btn" onClick={requestClose}>
+              {t('cancelEdit')}
+            </button>
+            <BusyButton type="button" className="btn btn-primary" busy={saving} busyText={t('contratSaving')} onClick={onApply}>
+              {t('save')}
+            </BusyButton>
+          </div>
         </div>
       </div>
-    </div>
+      {confirming ? (
+        <UnsavedCloseDialog
+          label={title}
+          saving={saving}
+          onStay={() => setConfirming(false)}
+          onDiscard={onClose}
+          onSave={() => {
+            // Un échec garde la fenêtre de rédaction ouverte, avec son message.
+            setConfirming(false)
+            onApply()
+          }}
+        />
+      ) : null}
+    </>
   )
 }

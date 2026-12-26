@@ -143,6 +143,28 @@ def test_aucun_prefixe_du_document_n_active_une_fonction(call: str) -> None:
         assert _refusal(document, Operation("set", path, "x")).code == "write_xpath_invalid"
 
 
+@pytest.mark.parametrize(
+    "document",
+    [
+        RETURNS.replace(
+            'xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"',
+            'xmlns:dc="http://exslt.org/strings"',
+        ),
+        DMN.replace(
+            'xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/"',
+            'xmlns:dc="http://exslt.org/strings"',
+        ).replace("dc:Bounds", "Bounds"),
+    ],
+    ids=["processus", "decision"],
+)
+def test_le_prefixe_dc_lie_a_une_extension_n_active_aucune_fonction(document: str) -> None:
+    """Ticket A8-bis : `dc:` reste un préfixe fixe, dans un processus comme dans une décision ;
+    lié par le document à des fonctions d'extension, il n'en active aucune."""
+    assert 'xmlns:dc="http://exslt.org/strings"' in document
+    for path in ("//*[dc:padding(5, 'a')]/@id", "//*[@id = dc:concat(//*)]/@id"):
+        assert _refusal(document, Operation("set", path, "x")).code == "write_xpath_invalid"
+
+
 def test_fonction_inconnue_ou_prefixe_inconnu_refuses_comme_avant() -> None:
     for path in ("//bpmn:task[foo()]", "//bpmn:task[zz:f()]", "//zz:task", "$x", "//bpmn:["):
         assert _refusal(RETURNS, Operation("set", path, "x")).code == "write_xpath_invalid"
@@ -275,7 +297,7 @@ LEGITIMATE: list[tuple[str, str, str, Any, str]] = [
     (ACME, "set", "//bpmn:task[.//acme:note[@ref='N-1']]/@name", "V10", 'name="V10"'),
     (ACME, "add", "//bpmn:extensionElements", '<acme:note ref="N-3"/>', 'ref="N-3"'),
     (DMN, "set", "//dmn:decision/@name", "Remise client", 'name="Remise client"'),
-    (DMN, "set", "//dmndi:DMNShape[@dmnElementRef='Decision_1']/*/@x", "5", 'x="5"'),
+    (DMN, "set", "//dmndi:DMNShape[@dmnElementRef='Decision_1']/dc:Bounds/@x", "5", 'x="5"'),
     (DMN, "set", "/dmn:definitions/dmndi:DMNDI/dmndi:DMNDiagram/@id", "D1", 'id="D1"'),
     (SVG, "set", "/svg:svg/svg:path/@d", "M0 0", 'd="M0 0"'),
     (SVG, "add", "/svg:svg", '<svg:circle r="2"/>', "circle"),

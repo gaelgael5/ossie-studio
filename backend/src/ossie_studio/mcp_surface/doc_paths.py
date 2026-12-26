@@ -179,6 +179,9 @@ NAMESPACES = {
     # Une icône de séquence (feature b5d89076) : un SVG écrit sans préfixe.
     "svg": "http://www.w3.org/2000/svg",
 }
+# Le dessin d'une décision DMN : les mêmes espaces de noms de la version 1.2 à la 1.6.
+DMN_DC_NS = "http://www.omg.org/spec/DMN/20180521/DC/"
+DMN_DI_NS = "http://www.omg.org/spec/DMN/20180521/DI/"
 _PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
 _ATTRIBUTE = re.compile(r"^(.*)/@([A-Za-z_][\w.-]*(?::[A-Za-z_][\w.-]*)?)$")
 # lxml fournit des fonctions d'extension (expressions régulières, chaînes, ensembles, dates)
@@ -249,15 +252,27 @@ class _Scope(dict[str, str]):
 
 def _namespaces(root: Any) -> dict[str, str]:
     found = {k: v for k, v in (root.nsmap or {}).items() if k}
+    model = etree.QName(root).namespace or ""
+    if not ("/spec/DMN/" in model and model.endswith("/MODEL/")):
+        return {**found, **NAMESPACES}
+
     # Une décision DMN (ticket 970e183d) : `dmn:` et `dmndi:` désignent les espaces de noms
     # de sa version, même quand le fichier écrit le modèle sans préfixe (dmn-js). Le dessin
     # garde l'espace de noms qu'il déclare : DMN 1.6 dessine avec le DMNDI de la 1.5.
-    model = etree.QName(root).namespace or ""
-    if "/spec/DMN/" in model and model.endswith("/MODEL/"):
-        declared = [v for v in found.values() if "/spec/DMN/" in v and v.endswith("/DMNDI/")]
-        drawing = declared[0] if declared else model[: -len("MODEL/")] + "DMNDI/"
-        found.update(dmn=model, dmndi=drawing)
-    return {**found, **NAMESPACES}
+    # `dc:` et `di:` désignent ceux du dessin DMN, pas ceux du dessin BPMN : ce que le fichier
+    # déclare, sous n'importe quel préfixe, sinon ceux de DMN 1.2 à 1.6.
+    def declared(suffix: str, default: str) -> str:
+        uris = [v for v in found.values() if "/spec/DMN/" in v and v.endswith(suffix)]
+        return uris[0] if uris else default
+
+    return {
+        **found,
+        **NAMESPACES,
+        "dmn": model,
+        "dmndi": declared("/DMNDI/", model[: -len("MODEL/")] + "DMNDI/"),
+        "dc": declared("/DC/", DMN_DC_NS),
+        "di": declared("/DI/", DMN_DI_NS),
+    }
 
 
 def _select(root: Any, path: str, namespaces: _Scope) -> list[Any]:

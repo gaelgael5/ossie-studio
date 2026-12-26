@@ -310,6 +310,39 @@ export function useSwitchGuard(): { guard: (prefixes: string[], go: () => void) 
   return { guard, dialog }
 }
 
+/**
+ * Fermer une fenêtre de rédaction dont le texte a changé (ticket C12) : la même fenêtre que
+ * la garde de sortie, pour ce seul texte. « Enregistrer et quitter » seulement quand la
+ * fenêtre enregistre elle-même (`onSave`) ; l'erreur d'un enregistrement reste montrée par
+ * la fenêtre de rédaction.
+ */
+export function UnsavedCloseDialog({
+  label,
+  saving = false,
+  onStay,
+  onDiscard,
+  onSave,
+}: {
+  label: string
+  saving?: boolean
+  onStay: () => void
+  onDiscard: () => void
+  onSave?: () => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <UnsavedDialog
+      entries={[['', { label, dirty: true, saveable: true }]]}
+      discardText={t('unsavedDiscard')}
+      saveText={t('unsavedSave')}
+      saving={saving}
+      onStay={onStay}
+      onDiscard={onDiscard}
+      onSave={onSave}
+    />
+  )
+}
+
 function UnsavedDialog({
   text,
   entries,
@@ -320,22 +353,22 @@ function UnsavedDialog({
   onDiscard,
   onSave,
 }: {
-  text: string
+  text?: string
   entries: [string, UnsavedState][]
   discardText: string
   saveText: string
   saving: boolean
   onStay: () => void
   onDiscard: () => void
-  onSave: () => void
+  onSave?: () => void
 }) {
   const { t } = useTranslation()
-  const blocking = entries.some(([, s]) => !s.saveable)
+  const blocking = !onSave || entries.some(([, s]) => !s.saveable)
   return (
     <div role="dialog" aria-label={t('unsavedTitle')} className="dialog-backdrop">
       <div className="panel dialog-panel stack">
         <h2>{t('unsavedTitle')}</h2>
-        <p>{text}</p>
+        {text ? <p>{text}</p> : null}
         <ul>
           {entries.map(([id, s]) => (
             <li key={id}>

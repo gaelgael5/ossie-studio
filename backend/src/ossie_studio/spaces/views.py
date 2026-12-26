@@ -272,8 +272,13 @@ def _apply(view: Path, objects: list[DraftObject], links: AbstractSet[str] = fro
 async def capture_changes(ctx: ViewContext) -> list[DraftChange]:
     """Tous les objets de la vue qui diffèrent de la tête publiée, avec le blob
     du même chemin à la tête (None s'il n'y existe pas). C'est l'état complet du
-    brouillon après une écriture."""
-    await run_git(["add", "-A"], ctx.path, ctx.env)
+    brouillon après une écriture.
+
+    `-f` (ticket C4) : un fichier écrit par Ossie entre dans le brouillon même si le
+    `.gitignore` du dépôt l'ignore ; sans lui, l'objet que la personne a demandé était
+    perdu sans un mot. La vue ne contient rien d'autre que la tête et le brouillon :
+    `_reset_to` en retire tout fichier non suivi, ignoré compris."""
+    await run_git(["add", "-A", "-f"], ctx.path, ctx.env)
     code, out, _ = await run_git(
         ["diff", "--cached", "--name-status", "--no-renames", "-z", "HEAD"], ctx.path, ctx.env
     )

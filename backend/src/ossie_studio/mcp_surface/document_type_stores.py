@@ -400,9 +400,11 @@ class CartoObjectStore:
         entries: Sequence[tuple[Location, Any]],
         *,
         replace_ends: bool = False,
+        settled: bool = False,
     ) -> list[tuple[int, Exception]]:
         """`replace_ends` : l'import seulement (ticket 91d9830f), voir `space.check_batch` ;
-        l'agent garde la règle des bouts figés."""
+        l'agent garde la règle des bouts figés. `settled` : l'import aussi, dont les lignes
+        portent déjà leur clé définitive (`space.settle_objects`, ticket b9423b1a)."""
         refused: list[tuple[int, Exception]] = []
         objects: list[CartoObject] = []
         ranks: list[int] = []
@@ -412,7 +414,7 @@ class CartoObjectStore:
                 ranks.append(rank)
             except DocumentError as exc:
                 refused.append((rank, exc))
-        found = check_batch(scope, objects, replace_ends=replace_ends)
+        found = check_batch(scope, objects, replace_ends=replace_ends, settled=settled)
         for index, problems in _by_index(found).items():
             refused.append((ranks[index], CartographieError("object_invalid", problems=problems)))
         return sorted(refused, key=lambda r: r[0])
@@ -449,16 +451,18 @@ class CartoObjectStore:
         entries: Sequence[tuple[Location, Any, bool]],
         *,
         replace_ends: bool = False,
+        settled: bool = False,
     ) -> None:
         """Le lot d'un import (ticket eed2dd0d) : mêmes règles que `write` appelé
         pour chaque entrée, mais la cartographie n'est lue qu'une fois
         (`space.save_objects`). (emplacement, contenu, création ?) ; tout ou rien.
         `replace_ends` : celui de l'essai (ticket 91d9830f), sinon l'écriture refuserait
-        ce que l'essai a compté « remplacé »."""
+        ce que l'essai a compté « remplacé ». `settled` : voir `check`."""
         save_objects(
             root,
             [(self._object(location, content), create) for location, content, create in entries],
             replace_ends=replace_ends,
+            settled=settled,
         )
 
     def delete(self, root: Path, location: Location) -> None:

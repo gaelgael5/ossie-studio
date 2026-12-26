@@ -21,3 +21,22 @@ export function downloadBlob(filename: string, blob: Blob): void {
   link.remove()
   URL.revokeObjectURL(url)
 }
+
+/** Le nom d'un fichier dans l'en-tête `Content-Disposition` d'une réponse : le nom exact en
+ * UTF-8 (`filename*=UTF-8''…`, RFC 6266) d'abord, sinon le nom de repli (`filename="…"`) ;
+ * vide si l'en-tête n'en donne pas. */
+export function dispositionFilename(header: string | null): string {
+  if (!header) return ''
+  const exact = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header)
+  if (exact?.[1]) {
+    try {
+      return decodeURIComponent(exact[1].trim())
+    } catch {
+      // Encodage invalide : le nom de repli.
+    }
+  }
+  const quoted = /filename\s*=\s*"([^"]*)"/i.exec(header)
+  if (quoted) return quoted[1] ?? ''
+  const bare = /filename\s*=\s*([^;]+)/i.exec(header)
+  return bare?.[1]?.trim() ?? ''
+}

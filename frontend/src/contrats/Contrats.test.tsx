@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ContratPage } from './ContratPage'
 import { ContratsPage, suggestedContratKey } from './ContratsPage'
 import { contratDocumentPath } from './paths'
+import { writeDraftView } from '../draftView'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 vi.mock('../components/MarkdownEditor', async () => {
@@ -14,17 +15,19 @@ vi.mock('../components/MarkdownEditor', async () => {
     default: function FakeEditor({
       initial,
       onReady,
+      onChange,
       label,
     }: {
       initial: string
       onReady: (h: { getMarkdown: () => string }) => void
+      onChange?: (markdown: string) => void
       label: string
     }) {
       const ref = useRef<HTMLTextAreaElement>(null)
       useEffect(() => {
         onReady({ getMarkdown: () => ref.current?.value ?? '' })
       }, [onReady])
-      return <textarea ref={ref} aria-label={`éditeur ${label}`} defaultValue={initial} />
+      return <textarea ref={ref} aria-label={`éditeur ${label}`} defaultValue={initial} onChange={(e) => onChange?.(e.target.value)} />
     },
   }
 })
@@ -151,6 +154,8 @@ function setup(
     refuseDelete?: boolean
     // Des contrats en plus de la liste de départ (contrat de messages, ticket 49e90b62).
     extra?: ReturnType<typeof summary>[]
+    // Les premiers enregistrements du texte d'un document échouent (ticket C12).
+    failWrites?: number
   } = {},
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
@@ -158,6 +163,7 @@ function setup(
   // État des contrats (domaine compris) : un changement de domaine est relu par la liste.
   const contracts = [...LIST, ...(options.extra ?? [])].map((c) => ({ ...c }))
   let emptyDomains = options.emptyDomains ?? []
+  let failWrites = options.failWrites ?? 0
   const domains = () =>
     [{ slug: 'catalogue', label: 'Catalogue' }, ...emptyDomains, { slug: 'ventes', label: 'Ventes' }].map((d) => ({
       ...d,
@@ -169,6 +175,11 @@ function setup(
       const method = init?.method ?? 'GET'
       calls.push({ method, path, body: init?.body as string | undefined })
       let body: unknown = {}
+      if (method === 'PUT' && path.endsWith('/texte') && failWrites > 0) {
+        failWrites -= 1
+        const refused = { error: 'internal_error' }
+        return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve(JSON.stringify(refused)) })
+      }
       if (path === '/api/session') body = { authenticated: true, capabilities, space_capabilities: SPACE.union }
       else if (path === '/api/spaces/s1/me' && SPACE.caps) body = { capabilities: SPACE.caps }
       else if (path === BASE && method === 'GET') {
@@ -557,6 +568,20 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     )
   })
 
+  it('en vue « Publiée » choisie page ouverte, « Télécharger » demande la version publiée (ticket E4)', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
+    const versions = screen.getByRole('region', { name: 'Versions' })
+    const v1 = within(versions).getByText('v1').closest('tr') as HTMLElement
+    writeDraftView('b1', 'published')
+    await userEvent.click(within(v1).getByRole('link', { name: 'Télécharger' }))
+    await waitFor(() =>
+      expect(calls.map((c) => c.path)).toContain(`${BASE}/CTR-COMMANDES/versions/v1/telecharger?view=published`),
+    )
+    expect(calls.map((c) => c.path)).not.toContain(`${BASE}/CTR-COMMANDES/versions/v1/telecharger`)
+    window.localStorage.clear()
+  })
+
   it('déposer une version : analyse, nom proposé, dépôt', async () => {
     const calls = setup({ at: '/contrats/CTR-COMMANDES' })
     await userEvent.click(await screen.findByRole('button', { name: 'Déposer une version' }))
@@ -647,6 +672,63 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/texte'))).toBe(true))
     const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/texte'))!
     expect(JSON.parse(put.body!)).toEqual({ text: 'Un jeton est requis.' })
+  })
+
+  it('enregistrement refusé : le message est dans la fenêtre, qui garde le texte (ticket C12)', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES?document=authentification', failWrites: 1 })
+    const written = await screen.findByRole('region', { name: 'Authentification' })
+    await userEvent.click(within(written).getByRole('button', { name: 'Rédiger' }))
+    const editor = await screen.findByLabelText('éditeur Authentification')
+    await userEvent.type(editor, 'Un jeton est requis.')
+    const dialog = screen.getByRole('dialog', { name: 'Authentification' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    expect(await within(dialog).findByRole('alert')).not.toBeEmptyDOMElement()
+    expect(screen.getByRole('dialog', { name: 'Authentification' })).toBeInTheDocument()
+    expect(screen.getByLabelText('éditeur Authentification')).toHaveValue('Un jeton est requis.')
+    // Un second essai renvoie le texte ; réussi, la fenêtre se ferme et le message disparaît.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Authentification' })).toBeNull())
+    expect(calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/texte')).map((c) => JSON.parse(c.body!))).toEqual([
+      { text: 'Un jeton est requis.' },
+      { text: 'Un jeton est requis.' },
+    ])
+    expect(within(written).queryByRole('alert')).toBeNull()
+  })
+
+  it('fermer la fenêtre de rédaction : confirmation si le texte a changé (ticket C12)', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
+    const written = await screen.findByRole('region', { name: 'Authentification' })
+    // Texte non modifié : Annuler ferme tout de suite.
+    await userEvent.click(within(written).getByRole('button', { name: 'Rédiger' }))
+    await screen.findByLabelText('éditeur Authentification')
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Authentification' })).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    await userEvent.click(within(written).getByRole('button', { name: 'Rédiger' }))
+    await userEvent.type(await screen.findByLabelText('éditeur Authentification'), 'Brouillon long.')
+    // La garde de sortie retient aussi la fermeture de l'onglet du navigateur.
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(true)
+    for (const name of ['Fermer', 'Annuler']) {
+      await userEvent.click(within(screen.getByRole('dialog', { name: 'Authentification' })).getByRole('button', { name }))
+      const confirm = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+      await userEvent.click(within(confirm).getByRole('button', { name: 'Rester' }))
+      expect(screen.getByLabelText('éditeur Authentification')).toHaveValue('Brouillon long.')
+    }
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Authentification' })).getByRole('button', { name: 'Fermer' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Quitter sans enregistrer' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/texte'))).toBe(false)
+
+    // « Enregistrer et quitter » enregistre le texte, puis ferme.
+    await userEvent.click(within(written).getByRole('button', { name: 'Rédiger' }))
+    await userEvent.type(await screen.findByLabelText('éditeur Authentification'), 'Texte gardé.')
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Authentification' })).getByRole('button', { name: 'Annuler' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Enregistrer et quitter' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/texte'))!
+    expect(JSON.parse(put.body!)).toEqual({ text: 'Texte gardé.' })
   })
 
   it('`?document=<clé>` ouvre ce document (« Employé dans » d’une définition, ticket c56a976a)', async () => {

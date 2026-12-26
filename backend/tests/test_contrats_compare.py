@@ -248,6 +248,84 @@ def test_detail_champ_manquant() -> None:
     assert (row["others"]["B"]["state"], row["others"]["B"]["field"]) == (FIELD_MISSING, None)
 
 
+# --- Un `required` qui n'est pas une liste de textes (ticket D2) ------------------------------
+
+_REQUIRED_SUR_PROPRIETE = """openapi: 3.0.3
+info: {title: Librairie, version: "1.0"}
+paths:
+  /livres:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                titre:
+                  type: string
+                  required: true
+      responses:
+        "201": {description: ok}
+"""
+
+
+def _request_fields(text: str) -> dict[str, bool]:
+    """Les champs de la requête de `POST /livres` et leur obligation."""
+    post = _methods(text)["POST /livres"]
+    request = next(s for s in post.sections if s.key.startswith("request"))
+    return {f.key: f.required for f in request.fields if f.key != "$"}
+
+
+def test_required_vrai_sur_une_propriete_ne_casse_pas_la_lecture() -> None:
+    """Un ancien document écrit `required: true` sur la propriété : la méthode et son champ
+    sont lus, le champ n'est pas obligatoire."""
+    assert _request_fields(_REQUIRED_SUR_PROPRIETE) == {"titre": False}
+
+
+def _with_required(value: str, *, all_of: bool) -> str:
+    """Un objet `titre`, `pages`, `t` dont le `required` vaut `value`, posé directement ou
+    dans une branche d'un `allOf`. Le champ `t` montre un texte seul lu lettre à lettre."""
+    props = "{titre: {type: string}, pages: {type: integer}, t: {type: string}}"
+    schema = (
+        f"{{allOf: [{{type: object, required: {value}, properties: {props}}}]}}"
+        if all_of
+        else f"{{type: object, required: {value}, properties: {props}}}"
+    )
+    return f"""openapi: 3.0.3
+info: {{title: Librairie, version: "1.0"}}
+paths:
+  /livres:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema: {schema}
+      responses:
+        "201": {{description: ok}}
+"""
+
+
+@pytest.mark.parametrize("all_of", [False, True], ids=["direct", "allOf"])
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("titre", set()),
+        ("[[titre]]", set()),
+        ("3", set()),
+        ("null", set()),
+        ("true", set()),
+        ("[]", set()),
+        ("[titre, 3]", {"titre"}),
+    ],
+)
+def test_required_lu_comme_une_liste_de_textes(value: str, expected: set, all_of: bool) -> None:
+    """Seuls les textes d'une liste rendent un champ obligatoire ; un texte seul n'est pas
+    pris pour la liste de ses lettres."""
+    fields = _request_fields(_with_required(value, all_of=all_of))
+    assert set(fields) == {"titre", "pages", "t"}
+    assert {k for k, required in fields.items() if required} == expected
+
+
 def _payload(ref: str, other: str, *, method: str = "") -> dict:
     compared = [
         Compared("A", "Direct", "Ventes", methods=_methods(ref)),
@@ -328,3 +406,14 @@ async def test_route_refus(space: ApiSpace) -> None:
     assert files.status_code == 200, files.text
     assert (files.json()["supported"], files.json()["rows"]) == (True, [])
     assert {c["status"] for c in files.json()["contracts"]} == {"no_version"}
+
+
+async def test_route_compare_un_contrat_qui_ecrit_required_vrai(space: ApiSpace) -> None:
+    """Ticket D2 : un contrat qui porte `required: true` sur une propriété ne fait plus
+    échouer « Comparer »."""
+    await _create(space, "CTR-DIRECT", "openapi", _LIBRAIRIE)
+    await _create(space, "CTR-ANCIEN", "openapi", _REQUIRED_SUR_PROPRIETE)
+    url = f"{space.base}/contrats/comparer"
+    found = await space.client.get(url, params=[("cles", "CTR-DIRECT"), ("cles", "CTR-ANCIEN")])
+    assert found.status_code == 200, found.text
+    assert {c["status"] for c in found.json()["contracts"]} == {"ok"}

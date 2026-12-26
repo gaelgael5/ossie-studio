@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -27,9 +28,56 @@ class WriteCheck:
     can_write: bool | None
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def url_origin_and_segments(url: str) -> tuple[tuple[str, str, int], list[str]] | None:
+    """(schéma, hôte, port) et segments du chemin d'une adresse http(s) ; None sinon.
+    Schéma et hôte sans la casse, port par défaut écrit comme port absent."""
+    parts = urlsplit(url.strip())
+    scheme = parts.scheme.lower()
+    if scheme not in _DEFAULT_PORTS or not parts.hostname:
+        return None
+    try:
+        port = parts.port or _DEFAULT_PORTS[scheme]
+    except ValueError:
+        return None
+    segments = [s for s in parts.path.split("/") if s]
+    return (scheme, parts.hostname.lower(), port), segments
+
+
+def segments_under(repo_url: str, connection_url: str) -> list[str] | None:
+    """Segments du chemin du dépôt qui suivent ceux de la connexion, tels qu'écrits
+    dans l'adresse ; None si l'adresse n'est pas sous la connexion (autre schéma, hôte
+    ou port, chemin de la connexion absent en tête, `..`, ou rien après lui).
+
+    Seule règle de comparaison des adresses (règle de sécurité du ticket d1a2c1c4, cf.
+    `spaces.forms.is_repo_under_connection`) : par composants analysés, jamais par
+    préfixe de chaîne ; le chemin de la connexion se compare sans la casse."""
+    repo = url_origin_and_segments(repo_url)
+    forge = url_origin_and_segments(connection_url)
+    if repo is None or forge is None or repo[0] != forge[0]:
+        return None
+    repo_segments, forge_segments = repo[1], forge[1]
+    if ".." in repo_segments or len(repo_segments) <= len(forge_segments):
+        return None
+    head = repo_segments[: len(forge_segments)]
+    if [s.lower() for s in head] != [s.lower() for s in forge_segments]:
+        return None
+    return repo_segments[len(forge_segments) :]
+
+
 def repo_path(base_url: str, repo_url: str) -> str:
     """Chemin d'un dépôt (`owner/repo`, `groupe/sous/projet`) à partir de son URL
-    de clone et de l'URL de la forge."""
+    de clone et de l'URL de la forge.
+
+    Une adresse sous la connexion se lit par composants, comme à la création de
+    l'espace : une autre casse dans l'hôte ou un port par défaut écrit d'un seul côté
+    ne laissent plus de schéma, d'hôte ni de port dans le nom envoyé à l'API. Une
+    adresse qui n'est pas sous la connexion garde l'ancienne lecture, à la lettre."""
+    under = segments_under(repo_url, base_url)
+    if under is not None:
+        return "/".join(under).removesuffix(".git")
     path = repo_url.strip().rstrip("/")
     base = base_url.strip().rstrip("/")
     if path.startswith(base):

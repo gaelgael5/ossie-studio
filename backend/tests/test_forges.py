@@ -301,6 +301,68 @@ def test_github_et_gitlab_nom_du_depot_inchange() -> None:
     assert gitlab.repo_name("https://gitlab.x.org/", "https://gitlab.x.org/g/sous/p") == "g/sous/p"
 
 
+@pytest.mark.parametrize(
+    ("forge", "base", "saisie", "expected"),
+    [
+        # Les trois cas du ticket : majuscules dans l'hôte, port par défaut d'un côté.
+        ("gitlab", "https://git.example.com", "https://Git.Example.com/acme/shop", "acme/shop"),
+        ("gitlab", "https://git.example.com:443", "https://git.example.com/acme/shop", "acme/shop"),
+        (
+            "github",
+            "https://git.example.com",
+            "https://git.example.com:443/acme/shop.git",
+            "acme/shop",
+        ),
+        # Tout à la fois : barre finale, `.git`, majuscules, port par défaut.
+        (
+            "github",
+            "HTTPS://GIT.EXAMPLE.COM:443/",
+            "https://git.example.com/acme/shop.git/",
+            "acme/shop",
+        ),
+        # Port non standard, le même des deux côtés.
+        (
+            "gitlab",
+            "https://git.example.com:8443",
+            "https://GIT.example.com:8443/g/sous/p",
+            "g/sous/p",
+        ),
+        # Organisation de la connexion écrite avec une autre casse (Azure).
+        (
+            "azure_devops",
+            "https://dev.azure.com/Acme",
+            "https://Dev.Azure.com/acme/P/_git/R",
+            "P/R",
+        ),
+        (
+            "azure_devops",
+            "https://dev.azure.com/acme",
+            "https://dev.azure.com:443/Acme/_git/Solo",
+            "Solo/Solo",
+        ),
+    ],
+)
+def test_nom_du_depot_lu_par_composants(forge: str, base: str, saisie: str, expected: str) -> None:
+    """Une adresse acceptée à la création de l'espace donne un nom de dépôt sans schéma,
+    hôte ni port : c'est lui qui part vers l'API de la forge à la publication."""
+    from ossie_studio.forges.registry import get_strategy
+    from ossie_studio.spaces.forms import is_repo_under_connection, normalize_repo_url
+
+    url = normalize_repo_url(saisie)
+    assert is_repo_under_connection(url, base)
+    assert get_strategy(forge).repo_name(base, url) == expected
+
+
+def test_nom_du_depot_hors_connexion_inchange() -> None:
+    """Une adresse qui n'est pas sous la connexion garde la lecture d'avant, à la lettre."""
+    from ossie_studio.forges.base import repo_path
+
+    assert repo_path("https://github.com", "https://ailleurs.example.org/o/r.git") == (
+        "https://ailleurs.example.org/o/r"
+    )
+    assert repo_path("https://github.com", "o/r") == "o/r"
+
+
 # --- Listes de dépôts et de branches : la vraie cause d'un échec (ticket 35a8631e) -----------
 
 _FORGES = (
