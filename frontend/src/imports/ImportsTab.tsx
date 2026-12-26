@@ -1452,6 +1452,7 @@ export function ImportsTab({
     queryFn: () => imports.list(),
   })
   const items = list.data?.imports ?? []
+  const unreadable = list.data?.unreadable ?? []
   const current = selected ?? items[0]?.slug ?? null
   // Ouvrir un autre import (ou en créer un) remonte la vue : un template, des
   // réglages ou des correspondances en attente sur l'import ouvert le demandent
@@ -1466,7 +1467,17 @@ export function ImportsTab({
             {t('refValuesAdd')}
           </button>
         ) : null}
-        {list.data && items.length === 0 ? <p className="empty-note">{t('refImportsEmpty')}</p> : null}
+        {list.data && items.length === 0 && unreadable.length === 0 ? (
+          <p className="empty-note">{t('refImportsEmpty')}</p>
+        ) : null}
+        {/* Ticket D20a : une déclaration illisible est nommée, pour savoir quel fichier réparer. */}
+        <ErrorList
+          messages={
+            unreadable.length > 0
+              ? [t('refImportsUnreadable', { count: unreadable.length, slugs: unreadable.join(', ') })]
+              : []
+          }
+        />
         <ul className="plain-list">
           {items.map((imp) => (
             <li key={imp.slug} className={imp.slug === current ? 'ref-item active' : 'ref-item'}>

@@ -10906,7 +10906,8 @@ export interface ImportsApi {
   /** Le catalogue de fonctions de l'éditeur du template, s'il est plus large que celui des
    * imports (cartographie : `sequence`, `object`, `type`, ticket b2dbad17). */
   catalogUrl?: string
-  list: () => Promise<{ imports: ReferentielImportSummary[] }>
+  /** `unreadable` (ticket D20a) : les slugs des imports dont la déclaration est illisible. */
+  list: () => Promise<{ imports: ReferentielImportSummary[]; unreadable?: string[] }>
   get: (slug: string) => Promise<ReferentielImportDetail>
   create: (body: { label: string; slug: string; format: ImportFormat }) => Promise<ReferentielImportDetail>
   /** « Résoudre le template » d'après le modèle et les colonnes (ticket 0598c41b). */

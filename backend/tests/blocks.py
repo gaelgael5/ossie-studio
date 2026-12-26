@@ -72,6 +72,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
     "imports": (
         "test_import_*.py",
         "test_imports_common.py",
+        "test_imports_unreadable.py",
     ),
     "collecte-parseurs": (
         "test_collect_*.py",

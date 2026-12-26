@@ -961,13 +961,18 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         owner = owner_of(request)
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
 
-        def read(root: Path) -> list[Import]:
+        def read(root: Path) -> tuple[list[Import], list[str]]:
             adapter.require(root, owner)
-            return files.read_imports(root, folder(owner))
+            return files.scan_imports(root, folder(owner))
 
-        found: list[Import] = await handle.read(read)
+        # Ticket D20a : une déclaration illisible ne bloque pas la liste ; son slug est
+        # rendu à part, pour dire quel fichier réparer.
+        found, unreadable = await handle.read(read)
         last = await last_of(conn, branch_id, owner)
-        return {"imports": [_summary(i, last.get(i.slug)) for i in found]}
+        return {
+            "imports": [_summary(i, last.get(i.slug)) for i in found],
+            "unreadable": unreadable,
+        }
 
     @router.post("", status_code=201)
     async def create_import(

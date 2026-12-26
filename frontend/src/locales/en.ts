@@ -6753,6 +6753,8 @@ export const en = {
     refHistoryCommit: 'Commit',
     refImports: 'Imports',
     refImportsEmpty: 'No import declared.',
+    refImportsUnreadable_one: 'Unreadable declaration, to fix in Git: {{slugs}}.yaml',
+    refImportsUnreadable_other: 'Unreadable declarations, to fix in Git: {{slugs}} (.yaml files)',
     refImportAdd: 'Add an import',
     refImportFormat: 'Format',
     refImportNever: 'never imported',

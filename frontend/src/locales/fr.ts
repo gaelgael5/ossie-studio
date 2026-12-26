@@ -6768,6 +6768,8 @@ export const fr = {
     refHistoryCommit: 'Commit',
     refImports: 'Imports',
     refImportsEmpty: 'Aucun import déclaré.',
+    refImportsUnreadable_one: 'Déclaration illisible, à réparer dans Git : {{slugs}}.yaml',
+    refImportsUnreadable_other: 'Déclarations illisibles, à réparer dans Git : {{slugs}} (fichiers .yaml)',
     refImportAdd: 'Ajouter un import',
     refImportFormat: 'Format',
     refImportNever: 'jamais importé',

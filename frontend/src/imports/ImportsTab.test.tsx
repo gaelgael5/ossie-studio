@@ -103,6 +103,7 @@ const LONG_CANAL = 'commande en ligne avec paiement en trois fois et retrait en 
 function setup(
   options: {
     imports?: unknown[]
+    unreadable?: string[]
     readOnly?: boolean
     trial?: unknown
     detail?: Record<string, unknown>
@@ -124,7 +125,7 @@ function setup(
       calls.push({ method, path, body: init?.body })
       let body: unknown = {}
       let status = 200
-      if (path === BASE && method === 'GET') body = { imports }
+      if (path === BASE && method === 'GET') body = { imports, ...(options.unreadable ? { unreadable: options.unreadable } : {}) }
       else if (path === BASE) body = { ...DETAIL, ...JSON.parse(String(init?.body)), example_size: 0 }
       else if (path.startsWith(`${BASE}/fournisseur/apercu?`)) {
         // Aperçu filtré (ticket 32e41ab7) : le serveur filtre tout le fichier.
@@ -422,6 +423,20 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
 })
 
 const EXAMPLE = 'Importer le fichier d’exemple (fournisseur.exemple.csv)'
+
+describe('Imports — déclaration illisible (ticket D20a)', () => {
+  it('la liste montre les imports lisibles et nomme la déclaration illisible', async () => {
+    setup({ unreadable: ['autre'] })
+    expect(await screen.findByRole('button', { name: DETAIL.label as string })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Déclaration illisible, à réparer dans Git : autre.yaml')
+  })
+
+  it('seule une déclaration illisible : pas de « Aucun import déclaré »', async () => {
+    setup({ imports: [], unreadable: ['autre', 'vieux'] })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Déclarations illisibles, à réparer dans Git : autre, vieux')
+    expect(screen.queryByText('Aucun import déclaré.')).not.toBeInTheDocument()
+  })
+})
 
 describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
   const importCall = (calls: { method: string; path: string; body?: BodyInit | null }[]) =>
