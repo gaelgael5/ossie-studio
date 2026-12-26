@@ -336,6 +336,7 @@ export const en = {
     pgControl_objectList: 'Object list',
     pgControl_unknown: 'Read only',
     chunkMissing: 'A new version of Ossie has been deployed: this editor cannot load in this tab. Save your work, then reload the page.',
+    renderFailed: 'An unexpected error prevents this page from being displayed. Reload the page to try again.',
     chunkReload: 'Reload the page',
     loading: 'Loading…',
     unreachable: 'Cannot reach the service',

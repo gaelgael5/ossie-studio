@@ -60,6 +60,7 @@ import { ParsingPluginsPage } from './pages/ParsingPluginsPage'
 import { WorkspaceProvider } from './workspace'
 import { IdentityBoundary } from './identityBoundary'
 import { Toaster } from './components/Toast'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { ProfilesPage } from './pages/ProfilesPage'
 import { TeamsPage } from './pages/TeamsPage'
 import { UsersPage } from './pages/UsersPage'
@@ -100,19 +101,24 @@ function RequireLogin({ authenticated, children }: { authenticated: boolean; chi
 export function App() {
   // Au-dessus de WorkspaceProvider : son espace et sa branche repartent de zéro quand la
   // personne change (ticket a351fa03).
+  // Périmètre d'erreur de dernier recours (enabler G11) : une exception hors d'une page
+  // (menu, en-tête) donne un message au lieu d'une page blanche.
   return (
-    <IdentityBoundary>
-      <WorkspaceProvider>
-        <AppRoutes />
-        <Toaster />
-      </WorkspaceProvider>
-    </IdentityBoundary>
+    <ErrorBoundary>
+      <IdentityBoundary>
+        <WorkspaceProvider>
+          <AppRoutes />
+          <Toaster />
+        </WorkspaceProvider>
+      </IdentityBoundary>
+    </ErrorBoundary>
   )
 }
 
 function AppRoutes() {
   const { t, i18n } = useTranslation()
   const session = useSession()
+  const { pathname } = useLocation()
 
   // Une fois connecté, la culture du compte l'emporte et le navigateur la retient
   // (ticket 27392178 ; une ancienne langue `fr` se relit `fr-FR`). Valeur inconnue → on
@@ -153,201 +159,203 @@ function AppRoutes() {
 
   return (
     <Layout>
-      <Routes>
-        <Route path="/status" element={<StatusPage />} />
-        {/* Licences des composants embarqués (ticket d66ecb98) : publique, comme les licences elles-mêmes. */}
-        <Route path="/licences" element={<LicencesPage />} />
-        {/* À propos (Gael, 07/12/2026) : publique, comme les Licences. */}
-        <Route path="/a-propos" element={<AboutPage />} />
-        {/* Écrans d'avant la connexion (epic Inscription) : ouverts sans session. */}
-        <Route path="/inscription" element={<SignupPage />} />
-        <Route path="/inscription/confirmer" element={<SignupConfirmPage />} />
-        <Route path="/mot-de-passe/oublie" element={<ForgotPasswordPage />} />
-        <Route path="/mot-de-passe/nouveau" element={<ResetPasswordPage />} />
-        <Route
-          path="/setup"
-          element={bootstrap_required ? <SetupPage /> : <Navigate to="/" replace />}
-        />
-        <Route
-          path="/login"
-          element={
-            bootstrap_required ? (
-              <Navigate to="/setup" replace />
-            ) : authenticated ? (
-              <AfterLogin />
-            ) : (
-              <LoginPage />
-            )
-          }
-        />
-        <Route
-          path="/"
-          element={
-            bootstrap_required ? (
-              <Navigate to="/setup" replace />
-            ) : !authenticated || !user ? (
-              <Navigate to="/login" replace />
-            ) : (
-              // Première entrée (ticket def81316) : la page de bienvenue, une seule fois.
-              <WelcomeGate>
-                <HomePage user={user} capabilities={caps} />
-              </WelcomeGate>
-            )
-          }
-        />
-        <Route path="/sources" element={gate('sources:read', <SourcesPage />)} />
-        <Route path="/sources/:slug" element={gate('sources:read', <SourceDetailPage />)} />
-        <Route path="/exploration-contrats" element={gate('sources:read', <ContractExplorerPage />)} />
-        <Route path="/curation" element={gate('curation:read', <CurationPage />)} />
-        <Route path="/historique" element={gate('audit:read', <HistoryPage />)} />
-        <Route path="/parametres" element={<Navigate to="/reglages?section=parametres" replace />} />
-        {/* Tous les réglages (04/12/2026) : chacun filtré par son droit sur la page ; les
-            anciennes adresses de Paramètres, Serveur de mail, Inscriptions, Connecteurs OIDC
-            et Clés d'API y mènent, réglage ouvert. */}
-        <Route path="/reglages" element={authenticated ? <SettingsPage /> : <ToLogin />} />
-        <Route path="/referentiels" element={gate('referentiels:read', <ReferentielsPage />)} />
-        <Route path="/referentiels/:name" element={gate('referentiels:read', <ReferentielsPage />)} />
-        <Route path="/referentiels/:name/parametrage" element={gate('referentiels:read', <ReferentielsPage />)} />
-        <Route
-          path="/referentiels/:name/imports/:importSlug/executions/:runId"
-          element={gate('referentiels:read', <ReferentielImportRunPage />)}
-        />
-        <Route path="/cartographie" element={<Navigate to="/cartographie/objets" replace />} />
-        <Route path="/cartographie/types" element={gate('cartographie:read', <CartographiePage />)} />
-        <Route path="/cartographie/types/:slug" element={gate('cartographie:read', <CartoTypePage />)} />
-        <Route
-          path="/cartographie/types/:slug/imports/:importSlug/executions/:runId"
-          element={gate('cartographie:read', <CartoImportRunPage />)}
-        />
-        <Route path="/cartographie/objets" element={gate('cartographie:read', <CartographiePage />)} />
-        <Route path="/cartographie/objets/nouveau" element={gate('cartographie:read', <CartoObjectPage />)} />
-        <Route path="/cartographie/objets/:type/:key" element={gate('cartographie:read', <CartoObjectPage />)} />
-        <Route path="/cartographie/modeles" element={gate('cartographie:read', <CartographiePage />)} />
-        <Route path="/cartographie/modeles/:slug" element={gate('cartographie:read', <CartoModelPage />)} />
-        {/* Diagrammes de séquence (epic « Cartographie — diagrammes de séquence »). */}
-        <Route path="/cartographie/sequences" element={gate('cartographie:read', <CartographiePage />)} />
-        <Route path="/cartographie/sequences/:key" element={gate('cartographie:read', <CartoSequencePage />)} />
-        <Route path="/cartographie/processus" element={gate('cartographie:read', <CartographiePage />)} />
-        <Route path="/cartographie/processus/:key" element={gate('cartographie:read', <CartoProcessPage />)} />
-        <Route path="/cartographie/decisions" element={gate('cartographie:read', <CartographiePage />)} />
-        <Route path="/cartographie/decisions/:key" element={gate('cartographie:read', <CartoDecisionPage />)} />
-        {/* Ticket 78636c31 : réservé à qui modifie la cartographie (l'API refuse les autres). */}
-        <Route path="/cartographie/personnalisation-dmn" element={gate('cartographie:write', <DmnSettingsPage />)} />
-        {/* Catalogue d'icônes des séquences (feature 2299a04a) : se consulte avec « lire » ; écrire
-            demande « modifier », contrôlé par l'écran et par l'API. */}
-        <Route path="/cartographie/icones-sequences" element={gate('cartographie:read', <SequenceIconsPage />)} />
-        {/* Page « Liaisons » : relations permises et existantes entre les types (ticket 12fd37ad). */}
-        <Route path="/cartographie/liaisons" element={gate('cartographie:read', <CartoLiaisonsPage />)} />
-        {/* Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e). */}
-        <Route path="/contrats" element={gate('contrats:read', <ContratsPage />)} />
-        <Route path="/contrats/domaines/:domain" element={gate('contrats:read', <ContratsPage />)} />
-        <Route path="/contrats/:key" element={gate('contrats:read', <ContratPage />)} />
-        {/* Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079). */}
-        <Route path="/definitions" element={gate('definitions:read', <DefinitionsPage />)} />
-        <Route path="/definitions/nouvelle" element={gate('definitions:read', <DefinitionPage />)} />
-        <Route path="/definitions/:key" element={gate('definitions:read', <DefinitionPage />)} />
-        <Route path="/documentation" element={gate('documentation:read', <DocumentationPage />)} />
-        {/* Menu « Thèmes » (epic « Thèmes », ticket eae7f3df) : la liste, puis l'écran d'un thème. */}
-        <Route path="/themes" element={gate('themes:read', <ThemesPage />)} />
-        <Route path="/themes/:slug" element={gate('themes:read', <ThemePage />)} />
-        <Route path="/domaines" element={gate('curation:read', <DomainsPage />)} />
-        <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
-        <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />
-        <Route path="/serveur-mail" element={<Navigate to="/reglages?section=serveur-mail" replace />} />
-        <Route path="/compagnons" element={gate('companions:read', <CompanionsPage />)} />
-        <Route path="/inscriptions" element={<Navigate to="/reglages?section=inscriptions" replace />} />
-        <Route path="/oidc/connectors" element={<Navigate to="/reglages?section=oidc" replace />} />
-        <Route path="/forges" element={gate('connections:read', <ForgesPage />)} />
-        <Route path="/parsing" element={gate('parsing:read', <ParsingPluginsPage />)} />
-        {/* Contrats d'import, menu Réglages (ticket 7b164d3f) : droits des imports. */}
-        <Route path={IMPORT_CONTRACTS_PATH} element={gate(IMPORT_CONTRACTS_READ, <ImportContractsPage />)} />
-        <Route path="/spaces" element={gate('spaces:read', <SpacesPage />)} />
-        <Route path="/spaces/:spaceId" element={gate('spaces:read', <SpaceDetailPage />)} />
-        <Route
-          path="/spaces/:spaceId/branches/:branchId/publish"
-          element={gate('spaces:read', <PublishPage />)}
-        />
-        <Route
-          path="/spaces/:spaceId/branches/:branchId/changes"
-          // L'écran « Modifications » est entré dans la publication (ticket 173c6ed6).
-          element={<ChangesToPublish />}
-        />
-        <Route path="/governance/tags" element={governance(<GovernanceTagsPage />)} />
-        <Route
-          path="/governance/tag-rules"
-          element={governance(<GovernanceTagRulesPage />)}
-        />
-        <Route
-          path="/governance/relation-profiles"
-          element={governance(<GovernanceRelationProfilesPage />)}
-        />
-        <Route
-          path="/governance/classification-rules"
-          element={governance(<GovernanceClassificationRulesPage />)}
-        />
-        <Route
-          path="/governance/certifications"
-          element={governance(<GovernanceCertificationsPage />)}
-        />
-        <Route
-          path="/governance/classifications"
-          element={governance(<GovernanceClassificationsPage />)}
-        />
-        <Route
-          path="/governance/invalid-values"
-          element={governance(<GovernanceInvalidValuesPage />)}
-        />
-        <Route path="/profiles" element={gate('profiles:read', <ProfilesPage />)} />
-        <Route path="/teams" element={gate('users:read', <TeamsPage />)} />
-        <Route path="/users" element={gate('users:read', <UsersPage />)} />
-        <Route path="/agent-profiles" element={gate('agent_profiles:read', <AgentProfilesPage />)} />
-        <Route path="/api-keys" element={<Navigate to="/reglages?section=api-keys" replace />} />
-        <Route
-          path="/oauth/consent"
-          element={
-            bootstrap_required ? (
-              <Navigate to="/setup" replace />
-            ) : (
+      <ErrorBoundary resetKey={pathname}>
+        <Routes>
+          <Route path="/status" element={<StatusPage />} />
+          {/* Licences des composants embarqués (ticket d66ecb98) : publique, comme les licences elles-mêmes. */}
+          <Route path="/licences" element={<LicencesPage />} />
+          {/* À propos (Gael, 07/12/2026) : publique, comme les Licences. */}
+          <Route path="/a-propos" element={<AboutPage />} />
+          {/* Écrans d'avant la connexion (epic Inscription) : ouverts sans session. */}
+          <Route path="/inscription" element={<SignupPage />} />
+          <Route path="/inscription/confirmer" element={<SignupConfirmPage />} />
+          <Route path="/mot-de-passe/oublie" element={<ForgotPasswordPage />} />
+          <Route path="/mot-de-passe/nouveau" element={<ResetPasswordPage />} />
+          <Route
+            path="/setup"
+            element={bootstrap_required ? <SetupPage /> : <Navigate to="/" replace />}
+          />
+          <Route
+            path="/login"
+            element={
+              bootstrap_required ? (
+                <Navigate to="/setup" replace />
+              ) : authenticated ? (
+                <AfterLogin />
+              ) : (
+                <LoginPage />
+              )
+            }
+          />
+          <Route
+            path="/"
+            element={
+              bootstrap_required ? (
+                <Navigate to="/setup" replace />
+              ) : !authenticated || !user ? (
+                <Navigate to="/login" replace />
+              ) : (
+                // Première entrée (ticket def81316) : la page de bienvenue, une seule fois.
+                <WelcomeGate>
+                  <HomePage user={user} capabilities={caps} />
+                </WelcomeGate>
+              )
+            }
+          />
+          <Route path="/sources" element={gate('sources:read', <SourcesPage />)} />
+          <Route path="/sources/:slug" element={gate('sources:read', <SourceDetailPage />)} />
+          <Route path="/exploration-contrats" element={gate('sources:read', <ContractExplorerPage />)} />
+          <Route path="/curation" element={gate('curation:read', <CurationPage />)} />
+          <Route path="/historique" element={gate('audit:read', <HistoryPage />)} />
+          <Route path="/parametres" element={<Navigate to="/reglages?section=parametres" replace />} />
+          {/* Tous les réglages (04/12/2026) : chacun filtré par son droit sur la page ; les
+              anciennes adresses de Paramètres, Serveur de mail, Inscriptions, Connecteurs OIDC
+              et Clés d'API y mènent, réglage ouvert. */}
+          <Route path="/reglages" element={authenticated ? <SettingsPage /> : <ToLogin />} />
+          <Route path="/referentiels" element={gate('referentiels:read', <ReferentielsPage />)} />
+          <Route path="/referentiels/:name" element={gate('referentiels:read', <ReferentielsPage />)} />
+          <Route path="/referentiels/:name/parametrage" element={gate('referentiels:read', <ReferentielsPage />)} />
+          <Route
+            path="/referentiels/:name/imports/:importSlug/executions/:runId"
+            element={gate('referentiels:read', <ReferentielImportRunPage />)}
+          />
+          <Route path="/cartographie" element={<Navigate to="/cartographie/objets" replace />} />
+          <Route path="/cartographie/types" element={gate('cartographie:read', <CartographiePage />)} />
+          <Route path="/cartographie/types/:slug" element={gate('cartographie:read', <CartoTypePage />)} />
+          <Route
+            path="/cartographie/types/:slug/imports/:importSlug/executions/:runId"
+            element={gate('cartographie:read', <CartoImportRunPage />)}
+          />
+          <Route path="/cartographie/objets" element={gate('cartographie:read', <CartographiePage />)} />
+          <Route path="/cartographie/objets/nouveau" element={gate('cartographie:read', <CartoObjectPage />)} />
+          <Route path="/cartographie/objets/:type/:key" element={gate('cartographie:read', <CartoObjectPage />)} />
+          <Route path="/cartographie/modeles" element={gate('cartographie:read', <CartographiePage />)} />
+          <Route path="/cartographie/modeles/:slug" element={gate('cartographie:read', <CartoModelPage />)} />
+          {/* Diagrammes de séquence (epic « Cartographie — diagrammes de séquence »). */}
+          <Route path="/cartographie/sequences" element={gate('cartographie:read', <CartographiePage />)} />
+          <Route path="/cartographie/sequences/:key" element={gate('cartographie:read', <CartoSequencePage />)} />
+          <Route path="/cartographie/processus" element={gate('cartographie:read', <CartographiePage />)} />
+          <Route path="/cartographie/processus/:key" element={gate('cartographie:read', <CartoProcessPage />)} />
+          <Route path="/cartographie/decisions" element={gate('cartographie:read', <CartographiePage />)} />
+          <Route path="/cartographie/decisions/:key" element={gate('cartographie:read', <CartoDecisionPage />)} />
+          {/* Ticket 78636c31 : réservé à qui modifie la cartographie (l'API refuse les autres). */}
+          <Route path="/cartographie/personnalisation-dmn" element={gate('cartographie:write', <DmnSettingsPage />)} />
+          {/* Catalogue d'icônes des séquences (feature 2299a04a) : se consulte avec « lire » ; écrire
+              demande « modifier », contrôlé par l'écran et par l'API. */}
+          <Route path="/cartographie/icones-sequences" element={gate('cartographie:read', <SequenceIconsPage />)} />
+          {/* Page « Liaisons » : relations permises et existantes entre les types (ticket 12fd37ad). */}
+          <Route path="/cartographie/liaisons" element={gate('cartographie:read', <CartoLiaisonsPage />)} />
+          {/* Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e). */}
+          <Route path="/contrats" element={gate('contrats:read', <ContratsPage />)} />
+          <Route path="/contrats/domaines/:domain" element={gate('contrats:read', <ContratsPage />)} />
+          <Route path="/contrats/:key" element={gate('contrats:read', <ContratPage />)} />
+          {/* Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079). */}
+          <Route path="/definitions" element={gate('definitions:read', <DefinitionsPage />)} />
+          <Route path="/definitions/nouvelle" element={gate('definitions:read', <DefinitionPage />)} />
+          <Route path="/definitions/:key" element={gate('definitions:read', <DefinitionPage />)} />
+          <Route path="/documentation" element={gate('documentation:read', <DocumentationPage />)} />
+          {/* Menu « Thèmes » (epic « Thèmes », ticket eae7f3df) : la liste, puis l'écran d'un thème. */}
+          <Route path="/themes" element={gate('themes:read', <ThemesPage />)} />
+          <Route path="/themes/:slug" element={gate('themes:read', <ThemePage />)} />
+          <Route path="/domaines" element={gate('curation:read', <DomainsPage />)} />
+          <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
+          <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />
+          <Route path="/serveur-mail" element={<Navigate to="/reglages?section=serveur-mail" replace />} />
+          <Route path="/compagnons" element={gate('companions:read', <CompanionsPage />)} />
+          <Route path="/inscriptions" element={<Navigate to="/reglages?section=inscriptions" replace />} />
+          <Route path="/oidc/connectors" element={<Navigate to="/reglages?section=oidc" replace />} />
+          <Route path="/forges" element={gate('connections:read', <ForgesPage />)} />
+          <Route path="/parsing" element={gate('parsing:read', <ParsingPluginsPage />)} />
+          {/* Contrats d'import, menu Réglages (ticket 7b164d3f) : droits des imports. */}
+          <Route path={IMPORT_CONTRACTS_PATH} element={gate(IMPORT_CONTRACTS_READ, <ImportContractsPage />)} />
+          <Route path="/spaces" element={gate('spaces:read', <SpacesPage />)} />
+          <Route path="/spaces/:spaceId" element={gate('spaces:read', <SpaceDetailPage />)} />
+          <Route
+            path="/spaces/:spaceId/branches/:branchId/publish"
+            element={gate('spaces:read', <PublishPage />)}
+          />
+          <Route
+            path="/spaces/:spaceId/branches/:branchId/changes"
+            // L'écran « Modifications » est entré dans la publication (ticket 173c6ed6).
+            element={<ChangesToPublish />}
+          />
+          <Route path="/governance/tags" element={governance(<GovernanceTagsPage />)} />
+          <Route
+            path="/governance/tag-rules"
+            element={governance(<GovernanceTagRulesPage />)}
+          />
+          <Route
+            path="/governance/relation-profiles"
+            element={governance(<GovernanceRelationProfilesPage />)}
+          />
+          <Route
+            path="/governance/classification-rules"
+            element={governance(<GovernanceClassificationRulesPage />)}
+          />
+          <Route
+            path="/governance/certifications"
+            element={governance(<GovernanceCertificationsPage />)}
+          />
+          <Route
+            path="/governance/classifications"
+            element={governance(<GovernanceClassificationsPage />)}
+          />
+          <Route
+            path="/governance/invalid-values"
+            element={governance(<GovernanceInvalidValuesPage />)}
+          />
+          <Route path="/profiles" element={gate('profiles:read', <ProfilesPage />)} />
+          <Route path="/teams" element={gate('users:read', <TeamsPage />)} />
+          <Route path="/users" element={gate('users:read', <UsersPage />)} />
+          <Route path="/agent-profiles" element={gate('agent_profiles:read', <AgentProfilesPage />)} />
+          <Route path="/api-keys" element={<Navigate to="/reglages?section=api-keys" replace />} />
+          <Route
+            path="/oauth/consent"
+            element={
+              bootstrap_required ? (
+                <Navigate to="/setup" replace />
+              ) : (
+                <RequireLogin authenticated={Boolean(authenticated)}>
+                  <ConsentPage />
+                </RequireLogin>
+              )
+            }
+          />
+          <Route
+            path="/agent-connections"
+            element={
               <RequireLogin authenticated={Boolean(authenticated)}>
-                <ConsentPage />
+                <AgentConnectionsPage
+                  canSeeAll={caps.includes('agent_connections:read')}
+                  canRevokeAll={caps.includes('agent_connections:write')}
+                />
               </RequireLogin>
-            )
-          }
-        />
-        <Route
-          path="/agent-connections"
-          element={
-            <RequireLogin authenticated={Boolean(authenticated)}>
-              <AgentConnectionsPage
-                canSeeAll={caps.includes('agent_connections:read')}
-                canRevokeAll={caps.includes('agent_connections:write')}
-              />
-            </RequireLogin>
-          }
-        />
-        {/* « Mes remarques » (epic « Remarques », ticket 4) : les remarques où l'on est tagué. */}
-        <Route path={MY_REMARKS_PATH} element={gate('remarks:use', <MyRemarksPage />)} />
-        {/* « Mes secrets » (ticket 8b109524) : page personnelle, sans capacité. */}
-        <Route
-          path="/mes-secrets"
-          element={
-            <RequireLogin authenticated={Boolean(authenticated)}>
-              <MySecretsPage />
-            </RequireLogin>
-          }
-        />
-        {/* Personnalisation du compagnon (epic « Compagnons — lot 2 », ticket 89ec7140) :
-            page personnelle, à côté de « Mes connexions agents ». Aucun droit exigé. */}
-        <Route
-          path={COMPANION_PERSONALIZATION_PATH}
-          element={
-            <RequireLogin authenticated={Boolean(authenticated)}>
-              <CompanionPersonalizationPage />
-            </RequireLogin>
-          }
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+            }
+          />
+          {/* « Mes remarques » (epic « Remarques », ticket 4) : les remarques où l'on est tagué. */}
+          <Route path={MY_REMARKS_PATH} element={gate('remarks:use', <MyRemarksPage />)} />
+          {/* « Mes secrets » (ticket 8b109524) : page personnelle, sans capacité. */}
+          <Route
+            path="/mes-secrets"
+            element={
+              <RequireLogin authenticated={Boolean(authenticated)}>
+                <MySecretsPage />
+              </RequireLogin>
+            }
+          />
+          {/* Personnalisation du compagnon (epic « Compagnons — lot 2 », ticket 89ec7140) :
+              page personnelle, à côté de « Mes connexions agents ». Aucun droit exigé. */}
+          <Route
+            path={COMPANION_PERSONALIZATION_PATH}
+            element={
+              <RequireLogin authenticated={Boolean(authenticated)}>
+                <CompanionPersonalizationPage />
+              </RequireLogin>
+            }
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </ErrorBoundary>
     </Layout>
   )
 }

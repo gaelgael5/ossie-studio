@@ -336,6 +336,7 @@ export const fr = {
     pgControl_objectList: 'Liste d’objets',
     pgControl_unknown: 'Lecture seule',
     chunkMissing: 'Une nouvelle version d’Ossie a été déployée : cet éditeur ne peut pas se charger dans cet onglet. Enregistrez votre travail, puis rechargez la page.',
+    renderFailed: 'Une erreur inattendue empêche d’afficher cette page. Rechargez la page pour réessayer.',
     chunkReload: 'Recharger la page',
     loading: 'Chargement…',
     unreachable: 'Impossible de joindre le service',
