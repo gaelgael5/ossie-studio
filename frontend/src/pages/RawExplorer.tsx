@@ -10,7 +10,7 @@ import {
 } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router'
 import { api } from '../apiClient'
 import type {
   RawBadge,
@@ -455,11 +455,15 @@ export function RawExplorer({
   }, [folder.error])
 
   // Saisie : écrite dans l'adresse après une courte pause ; un retour arrière
-  // (adresse changée) remet le champ à jour.
+  // (adresse changée) remet le champ à jour. La minuterie écrit à partir de l'adresse du
+  // moment où elle se déclenche, pas de celle de la frappe : un clic fait pendant la pause
+  // (dossier, objet, vue) n'est pas défait (ticket G5).
+  const latestSetCriteria = useRef(setCriteria)
+  latestSetCriteria.current = setCriteria
   useEffect(() => {
     const value = search.trim()
     if (value === fText) return
-    const id = setTimeout(() => setCriteria({ q: value || null }), 300)
+    const id = setTimeout(() => latestSetCriteria.current({ q: value || null }), 300)
     return () => clearTimeout(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search])
@@ -467,6 +471,15 @@ export function RawExplorer({
     if (search.trim() !== fText) setSearch(fText)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fText])
+  // « Précédent » ou « Suivant » du navigateur pendant la pause : l'adresse retrouvée fait
+  // foi, même si sa recherche est celle d'avant la frappe ; la saisie en attente est
+  // abandonnée au lieu d'être écrite sur l'adresse retrouvée.
+  const location = useLocation()
+  const navigationType = useNavigationType()
+  useEffect(() => {
+    if (navigationType === 'POP' && search.trim() !== fText) setSearch(fText)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key])
 
   const collectedSlugs = useMemo(
     () => sourceList.filter((s) => s.collected).map((s) => s.slug),

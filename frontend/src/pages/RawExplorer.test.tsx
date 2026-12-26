@@ -1,7 +1,7 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, useLocation } from 'react-router'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router'
 import { act } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RawExplorer } from './RawExplorer'
@@ -510,6 +510,16 @@ function Location() {
   return <output data-testid="loc">{loc.search}</output>
 }
 
+/** Le bouton « précédent » du navigateur. */
+function Back() {
+  const navigate = useNavigate()
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      précédent du navigateur
+    </button>
+  )
+}
+
 function renderExplorer(entry = '/sources?tab=raw') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -517,6 +527,7 @@ function renderExplorer(entry = '/sources?tab=raw') {
       <MemoryRouter initialEntries={[entry]}>
         <RawExplorer spaceId="s1" branchId="b1" spaceName="Espace" />
         <Location />
+        <Back />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -585,6 +596,55 @@ describe('RawExplorer', () => {
     expect(screen.getByText(/1 objet\(s\) trouvé\(s\)/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Effacer les critères' }))
     expect(await screen.findByText('Status')).toBeInTheDocument()
+  })
+
+  // Ticket G5 (epic 0dcc66bc) : la recherche s'écrit dans l'adresse 300 ms après la dernière
+  // frappe ; un clic fait pendant cette pause n'est plus défait.
+  describe('clic pendant la pause de la recherche', () => {
+    const loc = () => new URLSearchParams(screen.getByTestId('loc').textContent ?? '')
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 400))
+
+    it('un dossier cliqué reste ouvert, avec la recherche ; « précédent » ramène à avant le clic', async () => {
+      mockApi()
+      renderExplorer('/sources?tab=raw&source=app&path=src')
+      const domain = await screen.findByRole('button', { name: /^DIR\s*Domain/ })
+      fireEvent.change(screen.getByLabelText('Rechercher un objet'), { target: { value: 'ord' } })
+      fireEvent.click(domain)
+      await act(pause)
+      expect(loc().get('path')).toBe('src/Domain')
+      expect(loc().get('q')).toBe('ord')
+      fireEvent.click(screen.getByRole('button', { name: 'précédent du navigateur' }))
+      await waitFor(() => expect(loc().get('path')).toBe('src'))
+      expect(loc().get('q')).toBeNull()
+      // Le champ suit l'adresse, sans réécrire la recherche.
+      await waitFor(() => expect(screen.getByLabelText('Rechercher un objet')).toHaveValue(''))
+      await act(pause)
+      expect(loc().get('q')).toBeNull()
+    })
+
+    it('un objet sélectionné pendant la pause le reste', async () => {
+      mockApi()
+      renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain')
+      const order = await screen.findByRole('button', { name: /^CLS\s*Order/ })
+      fireEvent.change(screen.getByLabelText('Rechercher un objet'), { target: { value: 'ord' } })
+      fireEvent.click(order)
+      await act(pause)
+      expect(loc().get('sel')).toBe('order.schema.yaml')
+      expect(loc().get('q')).toBe('ord')
+    })
+
+    it('« précédent » pendant la pause : le champ suit l’adresse, rien n’est réécrit', async () => {
+      mockApi()
+      renderExplorer('/sources?tab=raw&source=app')
+      fireEvent.click(await screen.findByRole('button', { name: /^DIR\s*src/ }))
+      await waitFor(() => expect(loc().get('path')).toBe('src'))
+      fireEvent.change(screen.getByLabelText('Rechercher un objet'), { target: { value: 'ord' } })
+      fireEvent.click(screen.getByRole('button', { name: 'précédent du navigateur' }))
+      await waitFor(() => expect(loc().get('path')).toBeNull())
+      await act(pause)
+      expect(loc().get('q')).toBeNull()
+      expect(loc().get('path')).toBeNull()
+    })
   })
 
   it('la recherche trouve un contrat complet par les mots de son nom d’origine et l’ouvre dans sa source', async () => {
