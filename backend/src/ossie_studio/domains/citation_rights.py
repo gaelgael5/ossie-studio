@@ -14,13 +14,21 @@ Les réécrire avec le seul droit de la curation contournerait ces droits. D'où
 - les identifiants (clé de définition, `type/CLÉ`) ne sont montrés qu'à qui peut lire
   le périmètre (`definitions:read`, `cartographie:read`) ; sinon un simple compte.
 
-Fonctions pures : l'API lit les capacités de la personne et les passe ici.
+Ticket F3 (45e2bc79) : pour un objet de cartographie, le droit est celui de la personne **sur
+le type de cet objet** (`KindRights.allows`, comme sa fiche) : « modifier » pour le laisser
+suivre, « voir » pour le nommer. Sans réglage par type, il se replie sur `cartographie:read`
+et `cartographie:write`, comme avant.
+
+Fonctions pures : l'API lit les droits de la personne et le genre de chaque type cité, et
+les passe ici.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 
+from ossie_studio.authz.kind_rights import UPDATE, VIEW, KindRights, carto_kind
 from ossie_studio.domains.citations import Citations
 from ossie_studio.domains.manual import Impact
 
@@ -43,15 +51,40 @@ class CitationRights:
     definitions_write: bool
     carto_read: bool
     carto_write: bool
+    # Droits par type de la personne (ticket F3) et genre de chaque type cité (objet ou
+    # relation, `cartographie/rights.py`, `kinds_of`). Sans eux, les deux capacités.
+    kinds: KindRights | None = None
+    kind_of: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
-    def of(cls, capabilities: set[str] | frozenset[str]) -> CitationRights:
+    def of(
+        cls, capabilities: set[str] | frozenset[str], kinds: KindRights | None = None
+    ) -> CitationRights:
         return cls(
             DEFINITIONS_READ in capabilities,
             DEFINITIONS_WRITE in capabilities,
             CARTO_READ in capabilities,
             CARTO_WRITE in capabilities,
+            kinds,
         )
+
+    def with_types(self, kind_of: Mapping[str, str]) -> CitationRights:
+        """Les mêmes droits, avec le genre de chaque type cité."""
+        return replace(self, kind_of=dict(kind_of))
+
+    def _carto(self, type_slug: str, action: str) -> bool:
+        if self.kinds is None:
+            return self.carto_read if action == VIEW else self.carto_write
+        kind = self.kind_of.get(type_slug) or carto_kind(type_slug, False)
+        return self.kinds.allows(kind, action)
+
+    def carto_reads(self, type_slug: str) -> bool:
+        """Peut voir les objets de ce type : leur désignation est nommée dans les impacts."""
+        return self._carto(type_slug, VIEW)
+
+    def carto_writes(self, type_slug: str) -> bool:
+        """Peut modifier les objets de ce type : leur citation suit le renommage."""
+        return self._carto(type_slug, UPDATE)
 
 
 class RenameRefused(Exception):
@@ -63,36 +96,44 @@ class RenameRefused(Exception):
         self.code, self.impacts, self.details = code, impacts, args
 
 
-def _shown(kind: str, items: list[tuple[str, str]], readable: bool) -> list[Impact]:
-    """(nom, effet) → impacts ; illisible : un compte par effet, sans les noms."""
-    if readable:
-        return [Impact(kind, name, effect) for name, effect in items]
+def _shown(kind: str, items: list[tuple[str, str, bool]]) -> list[Impact]:
+    """(nom, effet, lisible) → impacts : le nom si la personne peut le lire, sinon un compte
+    par effet, sans les noms."""
+    shown = [Impact(kind, name, effect) for name, effect, readable in items if readable]
     counts: dict[str, int] = {}
-    for _name, effect in items:
-        counts[effect] = counts.get(effect, 0) + 1
-    return [Impact(kind, "", effect, count=n) for effect, n in counts.items()]
+    for _name, effect, readable in items:
+        if not readable:
+            counts[effect] = counts.get(effect, 0) + 1
+    return [*shown, *(Impact(kind, "", effect, count=n) for effect, n in counts.items())]
 
 
 def citation_impacts(citations: Citations, rights: CitationRights) -> list[Impact]:
     """Les impacts hors du domaine, tels que la personne peut les voir."""
     definition_effect = FOLLOWS if rights.definitions_write else FORBIDDEN
-    definitions = [(d.key, definition_effect) for d in citations.definitions]
+    definitions = [
+        (d.key, definition_effect, rights.definitions_read) for d in citations.definitions
+    ]
     objects = [
-        (c.obj.ref, FORBIDDEN if not rights.carto_write else LOCKED if c.locked else FOLLOWS)
+        (
+            c.obj.ref,
+            FORBIDDEN if not rights.carto_writes(c.obj.type) else LOCKED if c.locked else FOLLOWS,
+            rights.carto_reads(c.obj.type),
+        )
         for c in citations.objects
     ]
     # Un lien d'objet vers le dataset (ticket 0318d40d) suit même sur un objet verrouillé :
-    # seule son annexe est réécrite. Le droit d'écrire la cartographie reste exigé.
+    # seule son annexe est réécrite. Le droit de modifier le type de l'objet reste exigé.
     linked = {c.obj.ref for c in citations.objects}
     objects += [
-        (c.ref, FOLLOWS if rights.carto_write else FORBIDDEN)
+        (
+            c.ref,
+            FOLLOWS if rights.carto_writes(c.type) else FORBIDDEN,
+            rights.carto_reads(c.type),
+        )
         for c in citations.links
         if c.ref not in linked
     ]
-    return [
-        *_shown(DEFINITION, definitions, rights.definitions_read),
-        *_shown(CARTO_OBJECT, objects, rights.carto_read),
-    ]
+    return [*_shown(DEFINITION, definitions), *_shown(CARTO_OBJECT, objects)]
 
 
 def check_citations(
@@ -100,11 +141,13 @@ def check_citations(
 ) -> list[Impact]:
     """Les impacts hors du domaine ; lève `RenameRefused` si l'un d'eux bloque. Les
     droits passent avant les verrous : sans droit d'écrire la cartographie, la personne
-    n'a pas à apprendre qu'un objet est verrouillé, elle doit passer la main."""
+    n'a pas à apprendre qu'un objet est verrouillé, elle doit passer la main. Un seul objet
+    d'un type qu'elle ne peut pas modifier refuse tout le renommage (ticket F3)."""
     outside = citation_impacts(citations, rights)
     every = domain_impacts + outside
     forbidden_definitions = 0 if rights.definitions_write else len(citations.definitions)
-    forbidden_objects = 0 if rights.carto_write else len(citations.objects) + len(citations.links)
+    forbidden_objects = sum(1 for c in citations.objects if not rights.carto_writes(c.obj.type))
+    forbidden_objects += sum(1 for c in citations.links if not rights.carto_writes(c.type))
     if forbidden_definitions or forbidden_objects:
         raise RenameRefused(
             "dataset_rename_forbidden",
