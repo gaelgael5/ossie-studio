@@ -33,13 +33,19 @@ from ossie_studio.parsers import yaml_shape
 from ossie_studio.parsers.base import (
     CIBLE_RAW,
     ParsedObject,
+    ParseNote,
     ParserError,
     PluginContext,
     PluginParam,
     PluginResult,
     matches_globs,
 )
-from ossie_studio.parsers.conventions import STANDARD_KEYWORDS, dump_schema, schema_file
+from ossie_studio.parsers.conventions import (
+    STANDARD_KEYWORDS,
+    dump_schema,
+    load_schema,
+    schema_file,
+)
 
 OPENAPI_PARSER_ID = "openapi"
 # 1.1 : `x-source` porte `file` / `pointer` (au lieu de `fichier` / `pointeur`).
@@ -627,9 +633,9 @@ def _valid_contract(filename: str, raw: bytes) -> dict[str, Any] | None:
     return doc
 
 
-def _contract_schemas(filename: str, raw: bytes) -> list[ParsedObject]:
-    """Les schémas tirés d'un contrat d'un dépôt, identifiés par son chemin et son
-    `info.version` (`repo_prefix`)."""
+def _contract_schemas(filename: str, raw: bytes) -> tuple[str, list[ParsedObject]]:
+    """Le préfixe d'identité d'un contrat d'un dépôt (son chemin et son `info.version`,
+    `repo_prefix`) et les schémas qu'il donne."""
     try:
         doc = load_document(raw)
     except OpenApiError as exc:
@@ -667,7 +673,91 @@ def _contract_schemas(filename: str, raw: bytes) -> list[ParsedObject]:
                 schema=dump_schema(body),
             )
         )
-    return objects
+    return version, objects
+
+
+# Contrat jumeau (ticket E3) : le même contrat écrit en YAML et en JSON dans le même
+# dossier (beaucoup d'outils publient les deux). Les deux ont le même préfixe, donc les
+# mêmes clés de schémas.
+TWIN_DIFFERS = "contract_twin_differs"
+# Le jumeau qui porte `x-source` quand deux jumeaux disent la même chose : choisi par
+# son extension, jamais par l'ordre de lecture.
+_TWIN_ORDER = (".yaml", ".yml", ".json")
+
+
+def _twin_rank(path: str) -> tuple[int, str]:
+    suffix = PurePosixPath(path).suffix.lower()
+    rank = _TWIN_ORDER.index(suffix) if suffix in _TWIN_ORDER else len(_TWIN_ORDER)
+    return rank, path
+
+
+def _same_object(objects: list[ParsedObject]) -> bool:
+    """Les objets disent la même chose, à `x-source.file` près : le même schéma lu
+    dans deux jumeaux. Le pointeur compte : deux noms que la clé confond (`Error` et
+    `error`) restent deux objets, en collision (règle voulue)."""
+    bodies = []
+    for obj in objects:
+        body = load_schema(obj.schema)
+        source = body.get("x-source")
+        if isinstance(source, dict):
+            body["x-source"] = {k: v for k, v in source.items() if k != "file"}
+        bodies.append(body)
+    return all(body == bodies[0] for body in bodies[1:])
+
+
+def _merge_twins(
+    found: dict[str, tuple[str, list[ParsedObject]]],
+) -> tuple[list[ParsedObject], list[ParseNote]]:
+    """Réunit les schémas des contrats jumeaux (ticket E3).
+
+    Un même schéma lu dans plusieurs jumeaux est **un** objet, de même clé qu'avec un
+    seul fichier : ajouter ou retirer un jumeau ne change l'identité d'aucun objet, et
+    le contrat seul garde ses clés. Il a pour origines tous ses jumeaux ; `x-source`
+    nomme le premier dans l'ordre `.yaml`, `.yml`, `.json`. Deux jumeaux qui donnent
+    pour un même nom deux schémas différents restent deux objets : la collecte les met
+    en erreur `key_collision`, qui nomme l'objet et les deux fichiers. Un schéma qui
+    manque à un jumeau est écrit (il vient de l'autre), et le jumeau qui ne l'a pas
+    porte une note `contract_twin_differs` qui le nomme."""
+    by_key: dict[str, list[ParsedObject]] = {}
+    for _prefix, objects in found.values():
+        for obj in objects:
+            by_key.setdefault(obj.key, []).append(obj)
+    merged: list[ParsedObject] = []
+    for key in sorted(by_key):
+        same = by_key[key]
+        sources = [s for obj in same for s in obj.sources]
+        if len(same) > 1 and len(set(sources)) == len(sources) and _same_object(same):
+            first = min(same, key=lambda o: _twin_rank(o.sources[0]))
+            merged.append(replace(first, sources=sorted(sources, key=_twin_rank)))
+        else:
+            merged.extend(same)
+
+    notes: list[ParseNote] = []
+    families: dict[str, list[str]] = {}
+    for path, (prefix, _objects) in found.items():
+        families.setdefault(prefix, []).append(path)
+    for _prefix, paths in sorted(families.items()):
+        if len(paths) < 2:
+            continue
+        keys = {path: {obj.key: obj for obj in found[path][1]} for path in paths}
+        for path in sorted(paths, key=_twin_rank):
+            missing = [
+                f"{_object_title(obj)} ({other})"
+                for other in sorted(paths, key=_twin_rank)
+                if other != path
+                for key, obj in sorted(keys[other].items())
+                if key not in keys[path]
+            ]
+            if missing:
+                notes.append(ParseNote(path, TWIN_DIFFERS, ", ".join(missing)))
+    return merged, notes
+
+
+def _object_title(obj: ParsedObject) -> str:
+    """Le nom de l'objet dans son contrat (la fin de son pointeur)."""
+    source = load_schema(obj.schema).get("x-source")
+    pointer = source.get("pointer", "") if isinstance(source, dict) else ""
+    return str(pointer).removeprefix(_SCHEMA_REF_PREFIX) or obj.key
 
 
 class OpenApiParser:
@@ -720,7 +810,12 @@ class OpenApiParser:
         return sniff_contract(path, content) == CONTRACT_OPENAPI
 
     def parse(self, files: dict[str, bytes]) -> list[ParsedObject]:
-        objects: list[ParsedObject] = []
-        for filename, raw in sorted(files.items()):
-            objects.extend(_contract_schemas(filename, raw))
-        return objects
+        return self.parse_with_notes(files)[0]
+
+    def parse_with_notes(
+        self, files: dict[str, bytes]
+    ) -> tuple[list[ParsedObject], list[ParseNote]]:
+        found = {
+            filename: _contract_schemas(filename, raw) for filename, raw in sorted(files.items())
+        }
+        return _merge_twins(found)
