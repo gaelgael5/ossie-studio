@@ -438,6 +438,34 @@ describe('Imports — déclaration illisible (ticket D20a)', () => {
   })
 })
 
+describe('Imports — l’essai suit les réglages de lecture affichés (ticket E7)', () => {
+  const trialBody = (calls: { path: string; body?: BodyInit | null }[]) =>
+    JSON.parse(String(calls.filter((c) => c.path.endsWith('/essai')).at(-1)!.body))
+
+  it('séparateur changé sans fichier en attente : l’essai part avec le séparateur affiché', async () => {
+    const calls = setup()
+    const user = userEvent.setup()
+    await user.selectOptions(await screen.findByLabelText('Séparateur'), ',')
+    await user.click(screen.getByRole('tab', { name: '3. Template JSLT' }))
+    await user.click(screen.getByRole('button', { name: 'Ctrl+F5' }))
+    await waitFor(() => expect(calls.some((c) => c.path.endsWith('/essai'))).toBe(true))
+    const body = trialBody(calls)
+    expect(body.reading).toEqual({ separator: ',', encoding: 'utf-8', header: true, sheet: '' })
+    expect(body).not.toHaveProperty('example')
+  })
+
+  it('rien de changé : ni réglages ni fichier ne partent, le serveur prend l’enregistré', async () => {
+    const calls = setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: '3. Template JSLT' }))
+    await user.click(screen.getByRole('button', { name: 'Ctrl+F5' }))
+    await waitFor(() => expect(calls.some((c) => c.path.endsWith('/essai'))).toBe(true))
+    const body = trialBody(calls)
+    expect(body).not.toHaveProperty('reading')
+    expect(body).not.toHaveProperty('example')
+  })
+})
+
 describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
   const importCall = (calls: { method: string; path: string; body?: BodyInit | null }[]) =>
     calls.find((c) => c.method === 'POST' && c.path === `${BASE}/fournisseur/import`)

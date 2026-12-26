@@ -215,3 +215,84 @@ describe('Importer — droits par type annoncés par l’essai (ticket 3 bis)', 
     expect(alert).not.toHaveTextContent('cartographie-objet')
   })
 })
+
+describe('Importer — le CSV des erreurs suit ce que l’import a utilisé (ticket E7)', () => {
+  const PARTIAL = {
+    ok: false,
+    partial: true,
+    template_problems: [],
+    lines: 3,
+    new: 2,
+    modified: 0,
+    unchanged: 0,
+    errors: 1,
+    error_details: [{ where: 'ligne 3', code: 'carto_object_invalid', message: 'prix invalide', field: '$.prix' }],
+    differences: [],
+    deletion: 'keep',
+    file: 'livres.csv',
+    revision: 'draft:3',
+    run_id: 8,
+    last_import: null,
+  }
+  const DETAIL = { slug: 'livres', example_size: 10, example_name: 'livres.exemple.csv', deletion: 'keep', format: 'csv', template: '{}' } as unknown as ReferentielImportDetail
+
+  function mount(run: ReturnType<typeof vi.fn>, shown: Parameters<typeof ImportRunPanel>[0]['shown']) {
+    const errorsCsv = vi.fn().mockResolvedValue(new Blob(['ligne;message\r\n']))
+    const imports = { base: '/x', invalidates: [], runPath: () => '/run', run, errorsCsv } as unknown as ImportsApi
+    const view = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ImportRunPanel imports={imports} detail={DETAIL} shown={shown} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const rerender = (next: typeof shown) =>
+      view.rerender(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter>
+            <ImportRunPanel imports={imports} detail={DETAIL} shown={next} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      )
+    return { errorsCsv, rerender }
+  }
+
+  it('import partiel avec template et exemple en attente : le CSV porte ce template et ce fichier', async () => {
+    const pending = new File(['isbn;titre;prix\n1;A;x\n'], 'livres.csv', { type: 'text/csv' })
+    const run = vi.fn().mockResolvedValueOnce(PARTIAL)
+    const { errorsCsv, rerender } = mount(run, { template: '{"isbn": $.isbn}', example: pending })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Importer le fichier d’exemple (livres.csv)' }))
+    expect(run).toHaveBeenCalledWith('livres', pending, undefined, { template: '{"isbn": $.isbn}', example: pending })
+    // La page change après l'import : le CSV reste celui de l'import lancé.
+    rerender({ template: '{"titre": $.titre}' })
+    await user.click(await screen.findByRole('button', { name: 'Télécharger les erreurs (CSV)' }))
+    await waitFor(() => expect(errorsCsv).toHaveBeenCalledTimes(1))
+    expect(errorsCsv).toHaveBeenCalledWith('livres', expect.objectContaining({ template: '{"isbn": $.isbn}', file: pending }))
+  })
+
+  it('import refusé : le CSV porte le template et le fichier de l’import refusé', async () => {
+    const pending = new File(['isbn;titre;prix\n'], 'livres.csv', { type: 'text/csv' })
+    const run = vi.fn().mockRejectedValueOnce(
+      new ApiRequestError({ error: 'import_refused', error_args: { report: { ...PARTIAL, partial: false } } }, 422),
+    )
+    const { errorsCsv } = mount(run, { template: '{"prix": $.prix}', example: pending })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Importer le fichier d’exemple (livres.csv)' }))
+    await user.click(await screen.findByRole('button', { name: 'Télécharger les erreurs (CSV)' }))
+    await waitFor(() => expect(errorsCsv).toHaveBeenCalledTimes(1))
+    expect(errorsCsv).toHaveBeenCalledWith('livres', expect.objectContaining({ template: '{"prix": $.prix}', file: pending }))
+  })
+
+  it('rien de modifié à l’écran : ni template ni fichier ne partent', async () => {
+    const run = vi.fn().mockResolvedValueOnce(PARTIAL)
+    const { errorsCsv } = mount(run, undefined)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Importer le fichier d’exemple (livres.exemple.csv)' }))
+    await user.click(await screen.findByRole('button', { name: 'Télécharger les erreurs (CSV)' }))
+    await waitFor(() => expect(errorsCsv).toHaveBeenCalledTimes(1))
+    const options = errorsCsv.mock.calls[0][1]
+    expect(options.template).toBeUndefined()
+    expect(options.file).toBeUndefined()
+  })
+})

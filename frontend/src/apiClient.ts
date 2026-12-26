@@ -10934,7 +10934,9 @@ export interface ImportsApi {
     slug: string,
     template: string,
     deletion?: ImportDeletion,
-    pending?: { example: string; reading: ImportReading },
+    /** Les réglages de lecture affichés, et le fichier d'exemple en attente s'il y en a un
+     * (ticket E7) ; absents : ceux enregistrés. */
+    pending?: { example?: string; reading: ImportReading },
     rest?: ImportRest,
     /** Les identifiants de dédoublonnage affichés (ticket 468a71e0) ; absents : les enregistrés. */
     dedup?: ImportDedupIdentifier[],
