@@ -15,6 +15,7 @@ from ossie_studio.contrats.duplicates import (
 )
 from tests.space_fixture import ApiSpace
 from tests.test_contrats_associate import _V1, _V1_AUTRE, _create, space  # noqa: F401
+from tests.test_contrats_compare import _REQUIRED_SUR_PROPRIETE
 
 M = frozenset
 
@@ -134,3 +135,18 @@ def test_une_methode_generique_ne_rapproche_personne() -> None:
     # Limitée à un domaine, la recherche voit encore la santé comme générique.
     assert [g.keys for g in find_duplicates(many, domain="ventes")] == [["CTR-P1", "CTR-P2"]]
     assert find_duplicates(many, domain="achats") == []
+
+
+async def test_route_lit_un_contrat_qui_ecrit_required_vrai(
+    app: FastAPI,
+    space: ApiSpace,  # noqa: F811
+) -> None:
+    """Ticket D2 : un contrat qui porte `required: true` sur une propriété ne fait plus
+    échouer la recherche de doublons."""
+    await _create(space, "CTR-LIVRES", content=_V1)
+    await _create(space, "CTR-LIVRES-GW", content=_V1)
+    await _create(space, "CTR-ANCIEN", content=_REQUIRED_SUR_PROPRIETE)
+    response = await space.client.get(f"{space.base}/contrats/associer/doublons")
+    assert response.status_code == 200, response.text
+    [group] = response.json()["groups"]
+    assert [c["key"] for c in group["contracts"]] == ["CTR-LIVRES", "CTR-LIVRES-GW"]
