@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ContratPage } from './ContratPage'
 import { ContratsPage, suggestedContratKey } from './ContratsPage'
 import { contratDocumentPath } from './paths'
+import { writeDraftView } from '../draftView'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 vi.mock('../components/MarkdownEditor', async () => {
@@ -555,6 +556,20 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
       'href',
       `${BASE}/CTR-COMMANDES/versions/v1/telecharger`,
     )
+  })
+
+  it('en vue « Publiée » choisie page ouverte, « Télécharger » demande la version publiée (ticket E4)', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
+    const versions = screen.getByRole('region', { name: 'Versions' })
+    const v1 = within(versions).getByText('v1').closest('tr') as HTMLElement
+    writeDraftView('b1', 'published')
+    await userEvent.click(within(v1).getByRole('link', { name: 'Télécharger' }))
+    await waitFor(() =>
+      expect(calls.map((c) => c.path)).toContain(`${BASE}/CTR-COMMANDES/versions/v1/telecharger?view=published`),
+    )
+    expect(calls.map((c) => c.path)).not.toContain(`${BASE}/CTR-COMMANDES/versions/v1/telecharger`)
+    window.localStorage.clear()
   })
 
   it('déposer une version : analyse, nom proposé, dépôt', async () => {

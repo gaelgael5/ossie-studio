@@ -2,6 +2,7 @@ import { Suspense, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
+import { BranchDownloadLink } from '../components/BranchDownloadLink'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
@@ -92,14 +93,14 @@ export function ContratDocumentView({
         {data && !data.editable && !attached ? <span className="badge">{t('contratReadOnlyFromRaw')}</span> : null}
         {attached && data.available && data.file ? (
           // Servi tel quel, en pièce jointe : rien de ce qui a été déposé ne s'ouvre dans Ossie.
-          <a
+          <BranchDownloadLink
             className="btn btn-sm"
-            href={api.contratAttachmentUrl(spaceId, branchId, contractKey, documentKey)}
-            download={data.file}
+            path={api.contratAttachmentUrl(spaceId, branchId, contractKey, documentKey)}
+            filename={data.file}
             aria-label={t('contratAttachmentDownloadLabel', { file: data.file })}
           >
             {t('contratDownload')}
-          </a>
+          </BranchDownloadLink>
         ) : null}
         {editable && attached ? (
           <>
@@ -140,14 +141,13 @@ export function ContratDocumentView({
         {data?.available && !attached ? (
           // Le document seul en PDF (Gael, 24/12/2026), mis en pages par le serveur : un
           // en-tête, « Brouillon » sur chaque page s'il est lu dans un brouillon.
-          <a
+          <BranchDownloadLink
             className="btn btn-sm"
-            href={api.contratDocumentPdfUrl(spaceId, branchId, contractKey, documentKey)}
-            download
+            path={api.contratDocumentPdfUrl(spaceId, branchId, contractKey, documentKey)}
             aria-label={t('contratDocumentPdfLabel', { subject: data.subject })}
           >
             {t('contratVersionPdf')}
-          </a>
+          </BranchDownloadLink>
         ) : null}
         {editable && data?.editable ? (
           <button type="button" className="btn btn-sm" onClick={() => setWriting(true)}>

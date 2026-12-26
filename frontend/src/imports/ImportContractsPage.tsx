@@ -3,6 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { api } from '../apiClient'
+import { BranchDownloadLink } from '../components/BranchDownloadLink'
 import type { ImportContractItem, ImportContractUse } from '../apiClient'
 import { ApiRequestError, errorMessages, translateError } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -171,9 +172,9 @@ function ContractRow({
           <span key={v.name}>
             {i > 0 ? ', ' : null}
             {v.available ? (
-              <a className="mono" href={download(v.name)} download title={t('importContractDownloadVersion', { name: v.name })}>
+              <BranchDownloadLink className="mono" path={download(v.name)} title={t('importContractDownloadVersion', { name: v.name })}>
                 {v.name}
-              </a>
+              </BranchDownloadLink>
             ) : (
               <span className="mono">{v.name}</span>
             )}
@@ -199,9 +200,9 @@ function ContractRow({
       <td>
         <span className="row">
           {latest ? (
-            <a className="btn btn-sm" href={download(latest.name)} download>
+            <BranchDownloadLink className="btn btn-sm" path={download(latest.name)}>
               {t('contratDownload')}
-            </a>
+            </BranchDownloadLink>
           ) : null}
           {editable ? (
             <button type="button" className="btn btn-sm" onClick={onReplace}>
