@@ -40,6 +40,8 @@ import yaml as yaml_lib
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import YAMLError
+from ruamel.yaml.nodes import ScalarNode
+from ruamel.yaml.resolver import VersionedResolver
 from ruamel.yaml.scalarstring import (
     DoubleQuotedScalarString,
     FoldedScalarString,
@@ -291,6 +293,13 @@ def _finish(text: str, like: str) -> str:
 # réécrit toutes les valeurs vides d'un document, même celles que personne n'a touchées.
 _EMPTY_ITEM = re.compile(r"^( *-(?: +-)*) *(\r?)$", flags=re.MULTILINE)
 
+# Ce que ruamel lève sur un texte qu'il ne sait pas lire. Pas seulement `YAMLError` :
+# son constructeur prend `-_` ou `._` pour un nombre (YAML 1.2) puis échoue à le
+# convertir, avec `IndexError` ou `ValueError` (ticket D18, après ab5e8cf9). Le
+# fichier est alors rendu à neuf : jamais d'exception à l'écriture pour une question
+# de forme.
+_RUAMEL_FAILURES = (YAMLError, ValueError, LookupError, TypeError, AttributeError)
+
 
 def update_yaml(
     old_text: str,
@@ -371,7 +380,7 @@ def _update_body(
         # guillemets (`preserve_quotes`), que `load_yaml_guess_indent` perd.
         _guess, indent, offset = load_yaml_guess_indent(_EMPTY_ITEM.sub(r"\1 ~\2", old_text))
         data = yaml.load(old_text)
-    except YAMLError:
+    except _RUAMEL_FAILURES:
         return None
     if data is None or not isinstance(data, (CommentedMap, CommentedSeq)):
         return None
@@ -492,7 +501,7 @@ def _styled(yaml: YAML, new: Any, fresh: Callable[[Any], str]) -> Any:
     ligne dans un graphique…) ; ce qui ne change pas garde celui du fichier."""
     try:
         styled = yaml.load(fresh(new))
-    except YAMLError:
+    except _RUAMEL_FAILURES:
         return _guarded(yaml, new)
     if _same(styled, new):
         return styled
@@ -550,6 +559,33 @@ def _pyyaml_tag(text: str) -> str:
     return str(tag)
 
 
+# Le résolveur de ruamel (YAML 1.2), l'autre lecteur des fichiers : `-_` y est un
+# entier, que PyYAML lit comme un texte (ticket D18).
+_RUAMEL = VersionedResolver(version=(1, 2))
+
+
+def _ruamel_tag(text: str) -> str:
+    return str(_RUAMEL.resolve(ScalarNode, text, (True, False)))
+
+
+# Les sauts de ligne de YAML 1.1 hors `\n` et `\r` (que les deux écrivains savent
+# protéger) : NEL, séparateurs de ligne et de paragraphe. Hors guillemets doubles,
+# PyYAML relit NEL comme un saut de ligne, qui devient une espace (ticket D18) ; entre
+# guillemets doubles, ils sont écrits échappés (`\N`, `\L`, `\P`). C'est la
+# définition d'un saut de ligne de la spécification, pas une liste de textes.
+_YAML_BREAKS = frozenset("\x85\u2028\u2029")
+
+
+def _has_yaml_break(text: str) -> bool:
+    return not _YAML_BREAKS.isdisjoint(text)
+
+
+def _needs_quotes(text: str) -> bool:
+    """Un texte écrit sans guillemets serait-il relu autrement que comme ce texte par
+    l'un des deux lecteurs (PyYAML en YAML 1.1, ruamel en YAML 1.2) ?"""
+    return _pyyaml_tag(text) != _STR_TAG or _ruamel_tag(text) != _STR_TAG
+
+
 def _guarded(yaml: YAML, value: Any) -> Any:
     """`value` donnée telle quelle à ruamel, sous une forme que PyYAML relit avec la
     même valeur et le même type. ruamel écrit pour YAML 1.2 ; il ne protège que ce
@@ -560,6 +596,9 @@ def _guarded(yaml: YAML, value: Any) -> Any:
         return {_guarded(yaml, k): _guarded(yaml, v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_guarded(yaml, v) for v in value]
+    if isinstance(value, str) and _has_yaml_break(value):
+        # Même déjà entre guillemets simples : seuls les doubles l'échappent.
+        return DoubleQuotedScalarString(value)
     if isinstance(value, str) and not isinstance(value, _QUOTED):
         # `NO`, `on`, `12:30` : des textes pour ruamel, qui les écrirait nus.
         return value if _pyyaml_tag(value) == _STR_TAG else SingleQuotedScalarString(value)
@@ -569,7 +608,7 @@ def _guarded(yaml: YAML, value: Any) -> Any:
         # se réécrit telle quelle.
         try:
             reread = yaml.load(dump_yaml(value))
-        except YAMLError:
+        except _RUAMEL_FAILURES:
             return value
         return reread if _same(reread, value) else value
     return value
@@ -691,6 +730,22 @@ class _NoAliasDumper(yaml_lib.SafeDumper):
 
     def ignore_aliases(self, data: Any) -> bool:
         return True
+
+
+def _represent_str(dumper: yaml_lib.SafeDumper, data: str) -> yaml_lib.ScalarNode:
+    """Un texte écrit sous une forme que les deux lecteurs relisent à l'identique
+    (ticket D18) : entre guillemets doubles s'il porte un saut de ligne que PyYAML
+    perdrait ailleurs, entre guillemets s'il se lirait autrement sans eux (pour
+    PyYAML, qui le sait déjà, comme pour ruamel)."""
+    style: str | None = None
+    if _has_yaml_break(data):
+        style = '"'
+    elif _needs_quotes(data):
+        style = "'"
+    return dumper.represent_scalar(_STR_TAG, data, style=style)
+
+
+_NoAliasDumper.add_representer(str, _represent_str)
 
 
 def dump_yaml(value: Any) -> str:

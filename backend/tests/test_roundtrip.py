@@ -4,6 +4,7 @@ change que les lignes dont le contenu change. Un test par critère d'acceptation
 from __future__ import annotations
 
 import difflib
+import itertools
 import json
 import random
 from pathlib import Path
@@ -836,3 +837,71 @@ def test_marqueur_de_document_par_write_document_en_crlf(tmp_path: Path) -> None
     assert target.read_bytes() == (
         b"# en-t\xc3\xaate\r\n---\r\nb: 2  # garde\r\na: 5\r\nliste: [x, y]\r\n"
     )
+
+
+# --- Ticket D18 : textes que les deux lecteurs YAML relisent autrement -------------
+
+_BREAKS = ["\x85", "\u2028", "\u2029"]
+
+
+@pytest.mark.parametrize("brk", _BREAKS, ids=["nel", "ls", "ps"])
+@pytest.mark.parametrize(
+    "text", ["ligne{}suite", "{}debut", "fin{}", "{}"], ids=["milieu", "debut", "fin", "seul"]
+)
+def test_saut_de_ligne_unicode_relu_a_l_identique(brk: str, text: str) -> None:
+    value = text.format(brk)
+    for new in ({"k": value}, {value: 1, "w": 1}, {"liste": ["a", value]}):
+        for out in (
+            update_yaml("k: a\nw: 1\nliste: [a]\n", new, dump_yaml),
+            render("doc.yaml", None, new, dump_yaml),
+            # Un rendu neuf qui n'est pas celui de l'application : la protection vient
+            # de l'aller-retour lui-même.
+            update_yaml("k: a\nw: 1\nliste: [a]\n", new, _fresh),
+        ):
+            assert yaml.safe_load(out) == new, out
+            assert YAML(typ="safe").load(out) == new, out
+
+
+@pytest.mark.parametrize("brk", _BREAKS, ids=["nel", "ls", "ps"])
+def test_saut_de_ligne_unicode_dans_un_texte_deja_entre_guillemets_simples(brk: str) -> None:
+    out = update_yaml("k: 'a'\nw: 1\n", {"k": f"a{brk}b", "w": 1}, dump_yaml)
+    assert yaml.safe_load(out) == {"k": f"a{brk}b", "w": 1}
+
+
+def test_texte_que_ruamel_lit_comme_un_nombre_s_enregistre() -> None:
+    out = update_yaml("k: a\n", {"k": "-_"}, dump_yaml)
+    assert yaml.safe_load(out) == {"k": "-_"}
+    assert YAML(typ="safe").load(out) == {"k": "-_"}
+
+
+def test_fichier_qui_porte_deja_un_tel_texte_reste_modifiable() -> None:
+    out = update_yaml("sep: -_\nk: a\n", {"sep": "-_", "k": "b"}, dump_yaml)
+    assert yaml.safe_load(out) == {"sep": "-_", "k": "b"}
+
+
+def test_rendu_neuf_protege_un_texte_que_ruamel_lirait_autrement() -> None:
+    assert dump_yaml({"sep": "-_"}) == "sep: '-_'\n"
+    # Un texte ordinaire reste écrit sans guillemets.
+    assert dump_yaml({"k": "valeur"}) == "k: valeur\n"
+
+
+_AMBIGUOUS = "-+._0o18e:x"
+
+
+@pytest.mark.parametrize("first", list(_AMBIGUOUS))
+def test_tous_les_textes_courts_du_jeu_de_caracteres_ambigus(first: str) -> None:
+    """Tous les textes de 1 à 4 caractères pris dans `_AMBIGUOUS`, groupés par leur
+    premier caractère (le test se répartit entre les processus de pytest-xdist)."""
+    failures = []
+    for size in range(4):
+        for chars in itertools.product(_AMBIGUOUS, repeat=size):
+            value = first + "".join(chars)
+            new = {"w": 1, "v": value}
+            try:
+                out = update_yaml("w: 1\n", new, dump_yaml)
+            except Exception as error:  # le test relève toute exception
+                failures.append((value, repr(error)))
+                continue
+            if yaml.safe_load(out) != new:
+                failures.append((value, out))
+    assert failures == []
