@@ -59,22 +59,23 @@ export function MessagesSpecSections({
   branchId,
   contract,
   editable,
-  initialVersion = null,
+  chosen,
+  onChoose,
 }: {
   spaceId: string
   branchId: string
   contract: ContratDetail
   editable: boolean
-  /** La version demandée par l'adresse (`?version=`), sinon la dernière. */
-  initialVersion?: string | null
+  /** La version demandée par l'adresse (`?version=`) ou choisie dans la liste ; aucune : la dernière. */
+  chosen: string | null
+  onChoose: (name: string) => void
 }) {
-  const [chosen, setChosen] = useState<string | null>(initialVersion)
   const latest = contract.versions.at(-1)?.name ?? null
   if (latest === null) return <FirstVersion spaceId={spaceId} branchId={branchId} contract={contract} editable={editable} />
   const version = chosen !== null && contract.versions.some((v) => v.name === chosen) ? chosen : latest
   return (
     <>
-      <VersionsPanel spaceId={spaceId} branchId={branchId} contract={contract} editable={editable} shown={version} onShow={setChosen} />
+      <VersionsPanel spaceId={spaceId} branchId={branchId} contract={contract} editable={editable} shown={version} onShow={onChoose} />
       <Content key={version} spaceId={spaceId} branchId={branchId} contract={contract} editable={editable} version={version} />
     </>
   )

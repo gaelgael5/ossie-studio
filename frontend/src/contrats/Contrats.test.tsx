@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ContratPage } from './ContratPage'
 import { ContratsPage, suggestedContratKey } from './ContratsPage'
@@ -41,6 +41,18 @@ afterEach(() => {
 })
 
 const BASE = '/api/spaces/s1/branches/b1/contrats'
+
+// Un lien suivi sans quitter la page (ticket G6) : la navigation et le cache du test.
+const probe = { navigate: null as NavigateFunction | null, client: null as QueryClient | null }
+function NavigateProbe() {
+  probe.navigate = useNavigate()
+  return null
+}
+function follow(to: string | number) {
+  act(() => {
+    void (typeof to === 'number' ? probe.navigate!(to) : probe.navigate!(to))
+  })
+}
 
 function summary(key: string, name: string, format: string, extra: Record<string, unknown> = {}) {
   return {
@@ -226,6 +238,9 @@ function setup(
         body = { key: 'tarifs', subject: 'Grille des tarifs', version: '', origin: 'file', source: '', path: '', file: 'tarifs 2027.csv', size: 2048, editable: false, available: true, text: null }
       } else if (path === `${BASE}/CTR-COMMANDES/documents/authentification`) {
         body = { key: 'authentification', subject: 'Authentification', version: '', origin: 'written', source: '', path: '', editable: true, available: true, text: '' }
+      } else if (path === `${BASE}/CTR-COMMANDES/documents/inconnu`) {
+        const missing = { error: 'contract_document_not_found', error_args: { detail: 'inconnu' } }
+        return Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve(JSON.stringify(missing)) })
       } else if (path === `${BASE}/CTR-COMMANDES/diffusion`) body = { published: true, can_share: false, link: null }
       else if (path.startsWith(`${BASE}/CTR-COMMANDES`)) body = { ...DETAIL, shareable: options.shareable ?? false }
       else if (path === `${BASE}/CTR-FICHIERS`) body = FILES_DETAIL
@@ -236,9 +251,11 @@ function setup(
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
+  probe.client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={probe.client}>
       <MemoryRouter initialEntries={[options.at ?? '/contrats']}>
+        <NavigateProbe />
         <Routes>
           <Route path="/contrats" element={<ContratsPage />} />
           <Route path="/contrats/domaines/:domain" element={<ContratsPage />} />
@@ -736,6 +753,62 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     const written = await screen.findByRole('region', { name: 'Authentification' })
     expect(within(written).getByRole('button', { name: 'Rédiger' })).toBeInTheDocument()
     expect(contratDocumentPath('CTR-COMMANDES', 'authentification')).toBe('/contrats/CTR-COMMANDES?document=authentification')
+  })
+
+  it('un lien vers un autre document du contrat ouvert l’affiche (ticket G6)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
+    await screen.findByRole('region', { name: 'Authentification' })
+    follow(contratDocumentPath('CTR-COMMANDES', 'readme'))
+    expect(await screen.findByRole('region', { name: 'README du dépôt' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Authentification' })).toBeNull()
+    // « Précédent » du navigateur : la page suit l'adresse.
+    follow(-1)
+    expect(await screen.findByRole('region', { name: 'Authentification' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'README du dépôt' })).toBeNull()
+  })
+
+  it('un lien vers une autre version du contrat ouvert l’ouvre et l’amène à l’écran (ticket G6)', async () => {
+    const scrolled: string[] = []
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
+      scrolled.push(this.getAttribute('aria-label') ?? '')
+    })
+    setup({ at: '/contrats/CTR-COMMANDES?version=v1' })
+    await screen.findByRole('region', { name: 'Version v1' })
+    follow('/contrats/CTR-COMMANDES?version=v2')
+    expect(await screen.findByRole('region', { name: 'Version v2' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Version v1' })).toBeNull()
+    await waitFor(() => expect(scrolled).toEqual(['Version v1', 'Version v2']))
+  })
+
+  it('un document choisi dans la liste reste affiché après une relecture (ticket G6)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
+    await screen.findByRole('region', { name: 'Authentification' })
+    const documents = screen.getByRole('region', { name: 'Documents' })
+    await userEvent.click(within(documents).getByText('readme').closest('tr') as HTMLElement)
+    await screen.findByRole('region', { name: 'README du dépôt' })
+    await act(() => probe.client!.invalidateQueries())
+    expect(screen.getByRole('region', { name: 'README du dépôt' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Authentification' })).toBeNull()
+  })
+
+  it('le même lien suivi une seconde fois rouvre le document masqué à la main (ticket G6)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
+    await screen.findByRole('region', { name: 'Authentification' })
+    const documents = screen.getByRole('region', { name: 'Documents' })
+    // Un second clic sur la ligne affichée masque le document.
+    await userEvent.click(within(documents).getByText('authentification').closest('tr') as HTMLElement)
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Authentification' })).toBeNull())
+    follow(contratDocumentPath('CTR-COMMANDES', 'authentification'))
+    expect(await screen.findByRole('region', { name: 'Authentification' })).toBeInTheDocument()
+  })
+
+  it('un lien vers un document qui n’existe pas : la page le dit, sans exception (ticket G6)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
+    await screen.findByRole('region', { name: 'Authentification' })
+    follow(contratDocumentPath('CTR-COMMANDES', 'inconnu'))
+    const missing = await screen.findByRole('region', { name: 'inconnu' })
+    expect(await within(missing).findByText('Document « inconnu » introuvable.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'API Commandes' })).toBeInTheDocument()
   })
 
   it('ajouter un document : clé, sujet, version facultative', async () => {
