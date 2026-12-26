@@ -160,7 +160,9 @@ def sniff_contract(path: str, raw: bytes) -> str | None:
     if path.lower().endswith(".json"):
         try:
             doc = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
+            # `RecursionError` : un JSON très imbriqué dépasse la pile du décodeur (ticket
+            # D13) ; il n'est pas un contrat, sauf s'il en porte la clé.
             return CONTRACT_OPENAPI if _JSON_OPENAPI.search(text) else None
         if not isinstance(doc, dict):
             return None

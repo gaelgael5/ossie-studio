@@ -42,6 +42,7 @@ from ossie_studio.parsers.base import (
 )
 from ossie_studio.parsers.contract_copies import AVRO_COPIES, ContractFacts, contract_copy_actions
 from ossie_studio.parsers.conventions import dump_schema, schema_file
+from ossie_studio.parsers.graphql import TOO_DEEP
 from ossie_studio.parsers.openapi import FoundContract, path_prefix
 
 AVRO_PARSER_ID = "avro"
@@ -178,7 +179,7 @@ def sniff_contract(path: str, raw: bytes) -> str | None:
         return None
     try:
         doc = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError : JSON très imbriqué (ticket D13)
         return CONTRACT_AVRO if _looks_like(lower, text) else None
     if lower.endswith(_PROTOCOL_SUFFIX):
         found = isinstance(doc, dict) and "protocol" in doc and "types" in doc
@@ -288,6 +289,10 @@ def _load(raw: bytes) -> Any:
         return json.loads(text)
     except ValueError as exc:
         raise ParserError("syntax", str(exc)) from None
+    except RecursionError:
+        # Le décodeur lit le JSON récursivement : un fichier très imbriqué épuise la pile.
+        # Refus de ce fichier, qui le dit, plutôt que la panne du parseur (ticket D13).
+        raise ParserError("syntax", TOO_DEEP) from None
 
 
 def read_schema(raw: bytes) -> AvroContract:
