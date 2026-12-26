@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { api } from '../apiClient'
 import { BranchDownloadLink } from '../components/BranchDownloadLink'
+import { UnsavedProvider } from '../referentiels/unsaved'
 import type {
   ContractView,
   ContratDetail,
@@ -63,7 +64,12 @@ export function ContratPage() {
       </main>
     )
   }
-  return <ContratScreen key={key} spaceId={ws.spaceId} branchId={ws.branchId} contratKey={key} />
+  // La garde de sortie (ticket C12) : la rédaction d'un document du contrat s'y déclare.
+  return (
+    <UnsavedProvider>
+      <ContratScreen key={key} spaceId={ws.spaceId} branchId={ws.branchId} contratKey={key} />
+    </UnsavedProvider>
+  )
 }
 
 function problemText(t: ReturnType<typeof useTranslation>['t'], p: ContratProblem): string {
