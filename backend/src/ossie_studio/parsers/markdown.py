@@ -182,12 +182,17 @@ class MarkdownPlugin:
             )
         ]
 
-    def run(self, context: PluginContext) -> PluginResult:
+    def size_limit(self, params: dict[str, str]) -> int:
+        """La taille au-delà de laquelle un document est refusé (`taille_max_ko`), en
+        octets. La collecte ne charge pas un fichier plus gros (ticket B7)."""
         try:
-            max_kb = int(context.params.get(PARAM_MAX_KB) or _DEFAULT_MAX_KB)
+            max_kb = int(params.get(PARAM_MAX_KB) or _DEFAULT_MAX_KB)
         except ValueError:
             max_kb = _DEFAULT_MAX_KB
-        max_bytes = max(1, max_kb) * 1024
+        return max(1, max_kb) * 1024
+
+    def run(self, context: PluginContext) -> PluginResult:
+        max_bytes = self.size_limit(context.params)
 
         previous = parse_docs_index(context.raw.read_index(DOCS_INDEX))
         result = PluginResult()
@@ -201,9 +206,10 @@ class MarkdownPlugin:
                 result.unchanged += 1
                 result.statuses[file.path] = STATUT_INCHANGE
                 continue
-            raw = context.contents[file.path]
-            if len(raw) > max_bytes:
-                size_kb = (len(raw) + 1023) // 1024
+            # Un fichier refusé sur sa taille n'est pas remis : seule sa taille l'est.
+            size = file.size if file.size is not None else len(context.contents[file.path])
+            if size > max_bytes:
+                size_kb = (size + 1023) // 1024
                 result.errors.append(
                     PluginError(
                         source=file.path,
@@ -213,6 +219,7 @@ class MarkdownPlugin:
                 )
                 result.statuses[file.path] = STATUT_ERREUR
                 continue
+            raw = context.contents[file.path]
             try:
                 text = raw.decode("utf-8")
             except UnicodeDecodeError as exc:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import time
 import uuid
@@ -267,10 +268,68 @@ def _analysed(files: dict[str, bytes], max_bytes: int | None) -> dict[str, bytes
     return {path: data for path, data in files.items() if len(data) <= max_bytes}
 
 
+@dataclass(frozen=True)
+class OversizedFile:
+    """Un fichier de dépôt au-delà de la borne (ticket B7) : sa taille et son empreinte,
+    lues sur le disque sans que son contenu soit jamais gardé en entier. L'empreinte est
+    celle de `checksum` sur tout le contenu : elle ne change pas tant que le fichier ne
+    change pas, et reste celle d'avant cette borne."""
+
+    path: Path
+    size: int
+    crc: str
+
+    def read(self) -> bytes:
+        """Le contenu, pour un parseur dont le propre réglage de taille l'accepte."""
+        try:
+            return self.path.read_bytes()
+        except FileNotFoundError:
+            raise CollectionError(SOURCE_CHANGED) from None
+
+
+@dataclass
+class SourceScan:
+    """Les fichiers lus d'un dépôt : chemin → octets, et à part ceux qui dépassent la
+    borne, jamais chargés (`OversizedFile`)."""
+
+    files: dict[str, bytes] = field(default_factory=dict)
+    oversized: dict[str, OversizedFile] = field(default_factory=dict)
+
+
+# Lecture d'un fichier trop gros, pour son empreinte : par morceaux de cette taille.
+_CHUNK_BYTES = 1024 * 1024
+
+
+def _read_bounded(path: Path, max_bytes: int | None) -> bytes | OversizedFile:
+    """Le contenu du fichier, ou, au-delà de `max_bytes`, sa taille et son empreinte,
+    lue par morceaux. La taille est lue sur le disque avant le contenu ; un fichier qui
+    a grossi entre les deux est écarté de même, une fois lu."""
+    if max_bytes is None or path.stat().st_size <= max_bytes:
+        data = path.read_bytes()
+        if max_bytes is None or len(data) <= max_bytes:
+            return data
+        return OversizedFile(path=path, size=len(data), crc=checksum(data))
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as stream:
+        while chunk := stream.read(_CHUNK_BYTES):
+            digest.update(chunk)
+            size += len(chunk)
+    return OversizedFile(path=path, size=size, crc=digest.hexdigest())
+
+
+def _size_limit(plugin: Plugin, params: dict[str, str]) -> int | None:
+    """La taille au-delà de laquelle un parseur qui a son propre réglage refuse un
+    fichier (`size_limit`) ; None s'il ne la dit pas (il reçoit alors tout)."""
+    limit = getattr(plugin, "size_limit", None)
+    return None if limit is None else int(limit(params))
+
+
 def _too_large_errors(
-    files: dict[str, bytes], analysed: dict[str, bytes], plugins: list[Plugin], max_bytes: int
+    oversized: Mapping[str, int], plugins: list[Plugin], max_bytes: int
 ) -> list[PluginError]:
-    """Une erreur nommée par fichier écarté qu'un parseur ou une étape aurait lu ; un
+    """`oversized` : chemin → taille des fichiers écartés par la borne. Une erreur nommée
+    par fichier écarté qu'un parseur ou une étape aurait lu ; un
     fichier que rien ne lit (une image, une archive) reste simplement ignoré. Un fichier
     d'un parseur qui a son propre réglage de taille (un `.md`) est signalé par lui : les
     autres parseurs qui le lisent (les diagrammes Mermaid d'un `.md`) le sautent sans
@@ -278,8 +337,8 @@ def _too_large_errors(
     own = [plugin for plugin in plugins if _own_size_setting(plugin)]
     bounded = [plugin for plugin in plugins if not _own_size_setting(plugin)]
     errors = []
-    for path, data in sorted(files.items()):
-        if path in analysed or any(matches_globs(plugin.globs(), path) for plugin in own):
+    for path, size in sorted(oversized.items()):
+        if any(matches_globs(plugin.globs(), path) for plugin in own):
             continue
         name = path.rsplit("/", 1)[-1]
         if not (
@@ -288,7 +347,7 @@ def _too_large_errors(
             or any(matches_globs(plugin.globs(), path) for plugin in bounded)
         ):
             continue
-        size_kb = (len(data) + 1023) // 1024
+        size_kb = (size + 1023) // 1024
         detail = f"{size_kb} KB > {max_bytes // 1024} KB"
         errors.append(PluginError(source=path, cause=FILE_TOO_LARGE, detail=detail))
     return errors
@@ -342,7 +401,24 @@ def _read_source_files(
     progress: CollectProgress | None = None,
     patterns: list[str] | None = None,
 ) -> dict[str, bytes]:
-    """Lit les fichiers du code descendu, chemin relatif POSIX → octets. Le
+    """`_scan_source_files` sans borne : tous les fichiers, chargés."""
+    return _scan_source_files(
+        root, directories=directories, exclusions=exclusions, progress=progress, patterns=patterns
+    ).files
+
+
+def _scan_source_files(
+    root: Path,
+    *,
+    directories: list[str] | None = None,
+    exclusions: list[str] | None = None,
+    progress: CollectProgress | None = None,
+    patterns: list[str] | None = None,
+    max_bytes: int | None = None,
+) -> SourceScan:
+    """Lit les fichiers du code descendu, chemin relatif POSIX → octets. Un fichier
+    au-delà de `max_bytes` n'est pas chargé (ticket B7) : seules sa taille et son
+    empreinte sont gardées (`SourceScan.oversized`). Le
     processus maître applique les sous-répertoires du manifeste (si donnés) et les
     exclusions (`is_excluded`). Un fichier exclu n'est pas lu : à la collecte
     suivante, les schémas qu'il avait produits sont retirés de raw/.
@@ -350,9 +426,9 @@ def _read_source_files(
     Un chemin listé puis disparu avant sa lecture (copie modifiée par une autre opération)
     arrête la lecture en `SOURCE_CHANGED` (ticket 96ac63ca) : sauté, il passerait pour un
     fichier retiré du dépôt et ses objets quitteraient le raw."""
-    files: dict[str, bytes] = {}
+    scan = SourceScan()
     if not root.is_dir():
-        return files
+        return scan
     roots = [r.strip("/") for r in (directories or []) if r.strip("/")]
     for path in sorted(root.rglob("*")):
         # Règle de sécurité (ticket dc80d3d8) : le dépôt d'une source est un contenu
@@ -377,12 +453,17 @@ def _read_source_files(
                 raise CollectionError(SOURCE_CHANGED)
             continue
         try:
-            files[rel] = path.read_bytes()
+            read = _read_bounded(path, max_bytes)
         except FileNotFoundError:
             raise CollectionError(SOURCE_CHANGED) from None
+        if isinstance(read, OversizedFile):
+            scan.oversized[rel] = read
+        else:
+            scan.files[rel] = read
         if progress is not None:
-            progress.scanned = len(files)  # compteur affiché pendant le scan
-    return files
+            # Compteur affiché pendant le scan.
+            progress.scanned = len(scan.files) + len(scan.oversized)
+    return scan
 
 
 class _RawSnapshot(RawAccess):
@@ -565,13 +646,19 @@ class SourceCollector:
         retired: list[Plugin] | None = None,
         fresh: bool = False,
         max_file_bytes: int | None = None,
+        oversized: Mapping[str, OversizedFile] | None = None,
     ) -> CollectReport:
+        """`oversized` : les fichiers du dépôt au-delà de la borne, jamais chargés
+        (ticket B7) ; ils ne sont pas dans `source_files`."""
+        oversized = oversized or {}
         progress = progress or CollectProgress()
-        progress.scanned = len(source_files)
+        progress.scanned = len(source_files) + len(oversized)
         # Fichiers remis aux parseurs et aux étapes : ceux d'un dépôt passent sous la
         # borne (`max_file_bytes`, ticket e4b892f0) ; une source construite par Ossie
         # (SQL, Salesforce) n'en a pas.
         analysed = _analysed(source_files, max_file_bytes)
+        too_large: dict[str, int] = {p: o.size for p, o in oversized.items()}
+        too_large |= {p: len(d) for p, d in source_files.items() if p not in analysed}
         # 1. État raw de la source en base (index et sorties des plugins) : celui de sa
         # dernière collecte dans l'espace, accès lecture seule pour les plugins.
         # `fresh` (décision de Gael du 11/12/2026, ticket 1cd69f74) : le dépôt de la source
@@ -584,6 +671,7 @@ class SourceCollector:
 
         # 2. Inventaire des fichiers source (la table de travail), avec leur crc.
         working = {path: checksum(data) for path, data in source_files.items()}
+        working |= {path: file.crc for path, file in oversized.items()}
         statuts: dict[str, str] = {path: STATUT_IGNORE for path in working}
         messages: dict[str, str] = {}
 
@@ -591,26 +679,41 @@ class SourceCollector:
         # La barre avance par parseur, au prorata de ses fichiers (un parseur
         # traite les siens en un seul lot : classes partielles, références).
         agg = _Aggregate()
+        # Un parseur qui a son propre réglage de taille reçoit aussi les fichiers écartés
+        # par la borne : il les juge lui-même. Un fichier trop gros n'est chargé que si
+        # ce réglage l'accepte, au moment de son tour (ticket B7).
         batches = [
             (
                 plugin,
-                {
-                    p: d
-                    for p, d in (source_files if _own_size_setting(plugin) else analysed).items()
-                    if matches_globs(plugin.globs(), p)
-                },
+                [p for p in analysed if matches_globs(plugin.globs(), p)],
+                [p for p in too_large if matches_globs(plugin.globs(), p)]
+                if _own_size_setting(plugin)
+                else [],
             )
             for plugin in plugins
         ]
         progress.enter("process")
-        progress.total = sum(len(m) for _, m in batches)
+        progress.total = sum(len(small) + len(big) for _, small, big in batches)
         progress.processed = 0
-        for plugin, matching in batches:
+        for plugin, small, big in batches:
             progress.current = plugin.label
             stored = plugin_params.get(plugin.id, {})
             params = {p.slug: stored.get(p.slug, p.default) for p in plugin.parameters()}
+            matching = {p: analysed[p] for p in small}
+            sizes: dict[str, int] = {}
+            limit = _size_limit(plugin, params) if big else None
+            for path in big:
+                if limit is not None and too_large[path] > limit:
+                    sizes[path] = too_large[path]  # refusé par le parseur sur sa taille
+                elif path in oversized:
+                    matching[path] = oversized[path].read()
+                else:
+                    matching[path] = source_files[path]
             context = PluginContext(
-                files=[FileRow(path=p, crc=working[p]) for p in sorted(matching)],
+                files=[
+                    FileRow(path=p, crc=working[p], size=sizes.get(p))
+                    for p in sorted([*matching, *sizes])
+                ],
                 contents=matching,
                 raw=raw,
                 params=params,
@@ -638,17 +741,17 @@ class SourceCollector:
                     space_id=str(space.id),
                     slug=source_slug,
                 )
-                progress.processed += len(matching)
+                progress.processed += len(small) + len(big)
                 detail = crash_detail(exc)
                 agg.errors.append(PluginError(plugin.id, PLUGIN_CRASHED, detail))
                 # « En attente » et non « erreur » : ces fichiers ne sont pas fautifs (on
                 # ignore lequel l'est), ils gardent leur dernier schéma et seront relus.
                 # « Erreur » marquerait dans l'explorateur tous les objets du parseur.
-                for path in _own_files(plugin, matching):
+                for path in [*_own_files(plugin, matching), *sorted(sizes)]:
                     statuts[path] = STATUT_EN_ATTENTE
                     messages[path] = f"{PLUGIN_CRASHED}\n{plugin.id}: {detail}"
                 continue
-            progress.processed += len(matching)
+            progress.processed += len(small) + len(big)
             agg.merge(result)
             for src, statut in result.statuses.items():
                 statuts[src] = statut
@@ -660,7 +763,7 @@ class SourceCollector:
         if max_file_bytes is not None:
             # Fichiers écartés par la borne : jamais remis, ils sont nommés ici. Un fichier
             # qui avait des objets les perd, comme un fichier retiré du dépôt.
-            for err in _too_large_errors(source_files, analysed, plugins, max_file_bytes):
+            for err in _too_large_errors(too_large, plugins, max_file_bytes):
                 agg.errors.append(err)
                 statuts[err.source] = STATUT_ERREUR
                 messages[err.source] = f"{err.cause}\n{err.detail}"
@@ -1041,12 +1144,13 @@ class SourceCollector:
                 )
             source_dir = self._downloader.source_path(space.id, source_slug)
             progress.enter("scan")
-            source_files = await asyncio.to_thread(
-                _read_source_files,
+            scan = await asyncio.to_thread(
+                _scan_source_files,
                 source_dir,
                 directories=directories,
                 exclusions=exclusions,
                 progress=progress,
+                max_bytes=MAX_ANALYSED_FILE_BYTES,
             )
             report = await self._run(
                 workdir=workdir,
@@ -1056,7 +1160,8 @@ class SourceCollector:
                 space_username=space_username,
                 space_token=space_token,
                 source_slug=source_slug,
-                source_files=source_files,
+                source_files=scan.files,
+                oversized=scan.oversized,
                 plugins=select_code_plugins(parsers),
                 # Ticket 752b7d0e : les parseurs de code hors du choix de la source.
                 retired=[
@@ -1110,15 +1215,17 @@ class SourceCollector:
         except SourceDownloadError as exc:
             raise CollectionError(exc.code) from None
         source_dir = self._downloader.source_path(space.id, source_slug)
-        files = await asyncio.to_thread(
-            _read_source_files,
+        scan = await asyncio.to_thread(
+            _scan_source_files,
             source_dir,
             directories=directories,
             exclusions=exclusions,
             patterns=patterns,
+            max_bytes=MAX_ANALYSED_FILE_BYTES,
         )
-        # Ce que la collecte prendrait : un fichier au-delà de la borne n'est pas analysé.
-        return _analysed(files, MAX_ANALYSED_FILE_BYTES)
+        # Ce que la collecte prendrait : un fichier au-delà de la borne n'est ni analysé
+        # ni chargé (ticket B7).
+        return scan.files
 
     async def find_contracts(
         self,
