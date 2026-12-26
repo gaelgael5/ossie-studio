@@ -9335,7 +9335,7 @@ export const en = {
       diagram_unclosed: 'Add the end line (@enduml, @endmindmap…) of the block shown. The text is kept as is and stays readable in the raw explorer.',
       include_missing: 'The expected path is shown above, relative to the root of the source. Add the file to the source, or fix the !include. Only files read by the PlantUML parser (.puml, .plantuml, .pu, .iuml, .txt) can be included.',
       include_outside_source: 'An !include that climbs above the source (../..) or gives an absolute path is never read. Put the file in the source and cite it with a relative path.',
-      declaration_unread: 'The annotated class, interface or object starting at the line shown was not recognised; the rest of the file is read. The passage often contains a body written on a single line, or the file does not end with a line break: writing it on several lines, or adding the final line break, usually lets it be read.',
+      declaration_unread: 'The class, interface or object starting at the line shown was not recognised; the rest of the file is read. The passage often contains a body written on a single line, or the file does not end with a line break: writing it on several lines, or adding the final line break, usually lets it be read.',
       sf_describe_refused: 'The code returned by Salesforce is shown above. Other objects are collected; this one keeps its last schema if it had one. To collect it, give the connection’s user the right to read it.',
       dbt_type_unavailable: 'The type is shown above. If dbt adds it to the Discovery API, the next collection will collect it.',
       dbt_fields_reduced: 'The type is shown above. Its nodes are in raw with all their other fields. Report it: the query needs adjusting to the Discovery API.',

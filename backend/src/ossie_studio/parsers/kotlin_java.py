@@ -998,8 +998,16 @@ _KOTLIN_TYPE_KEYWORDS = frozenset({"class", "interface", "object"})
 
 
 def _kotlin_walk(
-    src: bytes, node: Node, *, enclosing: str, out: list[_Type], unread: list[int]
+    src: bytes,
+    node: Node,
+    *,
+    enclosing: str,
+    out: list[_Type],
+    unread: list[int],
+    retry: bool = True,
 ) -> None:
+    """`retry` : un nœud `ERROR` peut être relu par morceaux (`_kotlin_error`) ; faux
+    dans un passage déjà relu."""
     children = node.named_children
     covered = -1  # rang du frère déjà rendu par une relecture
     for index, child in enumerate(children):
@@ -1014,9 +1022,11 @@ def _kotlin_walk(
             )
             if body is not None:
                 deeper = f"{enclosing}.{info.name}" if enclosing else info.name
-                _kotlin_walk(src, body, enclosing=deeper, out=out, unread=unread)
+                _kotlin_walk(src, body, enclosing=deeper, out=out, unread=unread, retry=retry)
+        elif child.type == "ERROR" and retry:
+            _kotlin_error(src, child, enclosing=enclosing, out=out, unread=unread)
         elif child.type == "ERROR":
-            _kotlin_walk(src, child, enclosing=enclosing, out=out, unread=unread)
+            _kotlin_walk(src, child, enclosing=enclosing, out=out, unread=unread, retry=False)
         elif child.type == "annotated_expression":
             # Parmi des déclarations, une expression annotée n'existe pas en
             # Kotlin : c'est une déclaration annotée que la grammaire a mal lue,
@@ -1026,11 +1036,213 @@ def _kotlin_walk(
             if reread is not None:
                 # Sans boucle : un passage relu n'est accepté que s'il ne porte
                 # plus d'expression annotée à son premier niveau.
-                _kotlin_walk(src, reread, enclosing=enclosing, out=out, unread=unread)
+                _kotlin_walk(src, reread, enclosing=enclosing, out=out, unread=unread, retry=retry)
                 if with_following:
                     covered = index + 1
             elif _kotlin_hides_type(src, child):
                 unread.append(child.start_point[0] + 1)
+
+
+def _kotlin_error(
+    src: bytes,
+    error: Node,
+    *,
+    enclosing: str,
+    out: list[_Type],
+    unread: list[int],
+) -> None:
+    """Un nœud `ERROR` parmi des déclarations (ticket D23).
+
+    Contournement de la grammaire `tree-sitter-kotlin` 1.1.0, épinglée : deux
+    déclarations dont le corps tient sur une ligne (`companion object { … }` puis
+    `interface I { fun f(): Int }`) font d'une partie du fichier un seul nœud `ERROR`,
+    dont la grammaire saute le texte sans en faire de nœuds : les déclarations
+    disparaissaient de raw sans rien dire. Lues chacune seule, elles sont bien lues.
+
+    Le nœud est d'abord parcouru tel quel (ce qui y est bien lu reste lu). S'il cache
+    plus de déclarations de premier niveau qu'il n'en a rendu, son texte est relu par
+    morceaux, coupés après chaque accolade fermante de premier niveau, comme le fait
+    `_kotlin_reread` (mêmes pistes écartées : le texte n'est ni copié ni retouché, les
+    lignes restent celles du fichier). La relecture n'est gardée que si elle rend plus
+    de déclarations. Une déclaration qu'aucune lecture ne rend est signalée avec sa
+    ligne (`declaration_unread`). Les nœuds `ERROR` contenus dans celui-ci, ou dans un
+    passage relu, sont parcourus sans relecture : leur texte est déjà compté ici, et
+    chaque caractère n'est lu qu'une fois. Le test « sentinelle » échoue le jour où la
+    grammaire lit bien ce cas."""
+    plain: list[_Type] = []
+    plain_unread: list[int] = []
+    _kotlin_walk(src, error, enclosing=enclosing, out=plain, unread=plain_unread, retry=False)
+    start = error.start_byte
+    doc = error.prev_sibling
+    if doc is not None and doc.type in _KOTLIN_COMMENTS:
+        start = doc.start_byte  # le KDoc reste le frère précédent de la classe relue
+    chunks = _kotlin_chunks(src, start, error.end_byte)
+    expected = [line for _start, _end, lines in chunks for line in lines]
+    rendered = _kotlin_top_count(plain, enclosing)
+    if rendered < len(expected):
+        reread: list[_Type] = []
+        reread_unread: list[int] = []
+        for chunk_start, chunk_end, lines in chunks:
+            if not lines:
+                continue
+            root = ts_parse_range("kotlin", src, chunk_start, chunk_end).root_node
+            _kotlin_walk(
+                src, root, enclosing=enclosing, out=reread, unread=reread_unread, retry=False
+            )
+            reread_unread += _kotlin_missing(root, lines)
+        if _kotlin_top_count(reread, enclosing) > rendered:
+            out.extend(reread)
+            unread.extend(reread_unread)
+            return
+    out.extend(plain)
+    unread.extend(plain_unread)
+    if rendered < len(expected):
+        unread.extend(_kotlin_missing(error, expected))
+
+
+def _kotlin_missing(root: Node, lines: list[int]) -> list[int]:
+    """Parmi les lignes de mots-clés `lines`, celles qu'aucune déclaration de type de
+    premier niveau de `root` (y compris dans un nœud `ERROR` de ce niveau) ne couvre."""
+    spans: list[tuple[int, int]] = []
+    stack = list(root.named_children)
+    while stack:
+        node = stack.pop()
+        if node.type in _KOTLIN_TYPE_NODES:
+            spans.append((node.start_point[0] + 1, node.end_point[0] + 1))
+        elif node.type == "ERROR":
+            stack.extend(node.named_children)
+    return [line for line in lines if not any(first <= line <= last for first, last in spans)]
+
+
+def _kotlin_top_count(found: list[_Type], enclosing: str) -> int:
+    """Le nombre de déclarations de premier niveau parmi `found`."""
+    prefix = f"{enclosing}." if enclosing else ""
+    return sum(1 for t in found if "." not in t.qualified[len(prefix) :])
+
+
+def _kotlin_chunks(src: bytes, start: int, end: int) -> list[tuple[int, int, list[int]]]:
+    """Le passage `[start, end[` en morceaux de premier niveau : (début, fin, lignes
+    des mots-clés `class`, `interface` ou `object` qui y ouvrent une déclaration).
+
+    Un morceau finit après chaque accolade fermante qui revient au premier niveau.
+    Une lecture des seuls jetons : commentaires (imbriqués), chaînes (simples et
+    brutes, avec leurs gabarits `${…}`), caractères et noms entre accents graves sont
+    sautés, si bien qu'un mot-clé ou une accolade écrits dedans ne comptent pas. Un
+    mot-clé précédé de `.`, `::`, `=`, `(` ou `,` (`Foo::class`, `= object : …`)
+    n'ouvre pas de déclaration. Un seul passage sur le texte : temps linéaire."""
+    text = src[start:end]
+    size = len(text)
+    chunks: list[tuple[int, int, list[int]]] = []
+    lines: list[int] = []
+    chunk_start = 0
+    depth = 0
+    # Pile des contextes : "code" (avec sa profondeur d'accolades), '"' ou '"""'.
+    stack: list[list[Any]] = [["code", 0]]
+    last = b""  # dernier caractère significatif du code (hors blancs)
+    # Ligne du mot-clé : comptée depuis le mot-clé précédent, pour rester linéaire.
+    line, counted = src.count(b"\n", 0, start) + 1, 0
+    i = 0
+    while i < size:
+        kind = stack[-1][0]
+        char = text[i : i + 1]
+        if kind in ('"', '"""'):
+            if char == b"\\" and kind == '"':
+                i += 2
+                continue
+            if text.startswith(b"${", i):
+                stack.append(["code", 0])
+                i += 2
+                continue
+            closing = kind.encode()
+            if text.startswith(closing, i):
+                stack.pop()
+                i += len(closing)
+                while kind == '"""' and text[i : i + 1] == b'"':
+                    i += 1  # `""""` : les guillemets en trop font partie de la chaîne
+                last = b'"'
+                continue
+            i += 1
+            continue
+        # Dans du code.
+        if text.startswith(b"//", i):
+            newline = text.find(b"\n", i)
+            i = size if newline == -1 else newline
+            continue
+        if text.startswith(b"/*", i):
+            level = 0
+            while i < size:
+                if text.startswith(b"/*", i):
+                    level += 1
+                    i += 2
+                elif text.startswith(b"*/", i):
+                    level -= 1
+                    i += 2
+                    if level == 0:
+                        break
+                else:
+                    i += 1
+            continue
+        if text.startswith(b'"""', i):
+            stack.append(['"""', 0])
+            i += 3
+            continue
+        if char == b'"':
+            stack.append(['"', 0])
+            i += 1
+            continue
+        if char in (b"'", b"`"):
+            quote = char
+            i += 1
+            while i < size and text[i : i + 1] not in (quote, b"\n"):
+                i += 2 if text[i : i + 1] == b"\\" else 1
+            i += 1
+            last = quote
+            continue
+        if char == b"{":
+            stack[-1][1] += 1
+            if len(stack) == 1:
+                depth += 1
+            i += 1
+            last = char
+            continue
+        if char == b"}":
+            if len(stack) > 1 and stack[-1][1] == 0:
+                stack.pop()  # fin d'un gabarit `${…}`
+                i += 1
+                continue
+            stack[-1][1] = max(0, stack[-1][1] - 1)
+            i += 1
+            last = char
+            if len(stack) == 1:
+                depth = max(0, depth - 1)
+                if depth == 0:
+                    chunks.append((start + chunk_start, start + i, lines))
+                    chunk_start, lines = i, []
+            continue
+        if char.isalpha() or char == b"_":
+            word_end = i
+            while word_end < size and (
+                text[word_end : word_end + 1].isalnum() or text[word_end : word_end + 1] == b"_"
+            ):
+                word_end += 1
+            word = text[i:word_end]
+            if (
+                len(stack) == 1
+                and depth == 0
+                and word in (b"class", b"interface", b"object")
+                and last not in (b".", b":", b"=", b"(", b",")
+            ):
+                line += text.count(b"\n", counted, i)
+                counted = i
+                lines.append(line)
+            last = text[word_end - 1 : word_end]
+            i = word_end
+            continue
+        if not char.isspace():
+            last = char
+        i += 1
+    chunks.append((start + chunk_start, end, lines))
+    return chunks
 
 
 def _kotlin_reread(
