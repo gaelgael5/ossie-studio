@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -179,6 +181,41 @@ def listing_body(response: httpx.Response, key: str | None = None) -> list[Any]:
         data = data.get(key) if isinstance(data, dict) else None
     if not isinstance(data, list):
         raise ForgeError("connection_url_unreachable")
+    return data
+
+
+@contextmanager
+def body_guard() -> Iterator[None]:
+    """La lecture d'un corps de réponse réussie : un corps illisible (page HTML d'un
+    portail de connexion, corps vide) ou d'une autre forme (`[]`, `{}`, `null`, champ
+    absent) est un refus nommé, jamais une erreur 500 (ticket D8, après cfc6baf5 et
+    35a8631e). Le corps n'entre pas dans l'erreur (il peut porter le jeton en écho)."""
+    try:
+        yield
+    except MALFORMED_BODY as exc:
+        raise ForgeError("connection_url_unreachable") from exc
+
+
+def read_body[T](response: httpx.Response, build: Callable[[Any], T]) -> T:
+    """`build` appliqué au corps JSON d'une réponse réussie, sous `body_guard`."""
+    with body_guard():
+        return build(response.json())
+
+
+def read_items[T](
+    response: httpx.Response, build: Callable[[Any], T], key: str | None = None
+) -> list[T]:
+    """Chaque élément de la liste que porte une réponse réussie (`listing_body`), passé
+    à `build`, avec la même garde que `read_body`."""
+    items = listing_body(response, key)
+    with body_guard():
+        return [build(item) for item in items]
+
+
+def json_object(data: Any) -> dict[str, Any]:
+    """`data` s'il est un objet JSON ; sinon `TypeError` (un corps d'une autre forme)."""
+    if not isinstance(data, dict):
+        raise TypeError("objet JSON attendu")
     return data
 
 

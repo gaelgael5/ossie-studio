@@ -22,8 +22,11 @@ from ossie_studio.forges.base import (
     WriteCheck,
     check_listing,
     identity_field,
+    json_object,
     listing_body,
     pr_error,
+    read_body,
+    read_items,
     repo_path,
 )
 from ossie_studio.forges.repository_name import repository_name_valid, repository_path
@@ -63,7 +66,10 @@ def _headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
 
 
-def _pull_request(data: dict[str, Any]) -> PullRequest:
+def _pull_request(body: Any) -> PullRequest:
+    """Une pull request lue dans un corps de réponse ; un corps d'une autre forme lève
+    l'une des exceptions de `MALFORMED_BODY` (voir `read_body`)."""
+    data = json_object(body)
     if data.get("merged") or data.get("merged_at"):
         state = PR_MERGED
     else:
@@ -281,7 +287,7 @@ class GitHubStrategy:
         )
         if response.status_code >= 400:
             raise pr_error(response, token, not_found="forge_branch_not_found")
-        return _pull_request(response.json())
+        return read_body(response, _pull_request)
 
     async def get_pull_request(
         self, client: httpx.AsyncClient, url: str, token: str, repo: str, pr_id: str
@@ -289,7 +295,7 @@ class GitHubStrategy:
         response = await _send(client, "GET", f"{_repo_api(url, repo)}/pulls/{pr_id}", token)
         if response.status_code >= 400:
             raise pr_error(response, token)
-        return _pull_request(response.json())
+        return read_body(response, _pull_request)
 
     async def list_pull_requests(
         self, client: httpx.AsyncClient, url: str, token: str, repo: str, *, target: str
@@ -313,8 +319,8 @@ class GitHubStrategy:
             )
             if response.status_code >= 400:
                 raise pr_error(response, token)
-            batch = response.json()
-            found.extend(_pull_request(item) for item in batch)
+            batch = read_items(response, _pull_request)
+            found.extend(batch)
             if len(batch) < _PER_PAGE:
                 return found
             page += 1
@@ -348,7 +354,7 @@ class GitHubStrategy:
         )
         if response.status_code >= 400:
             raise pr_error(response, token)
-        return _pull_request(response.json())
+        return read_body(response, _pull_request)
 
     async def merge_pull_request(
         self,
