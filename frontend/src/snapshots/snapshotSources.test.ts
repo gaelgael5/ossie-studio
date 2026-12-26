@@ -240,6 +240,8 @@ vi.mock('../urbanClass', async (importOriginal) => ({
 
 // Ticket 1b3f33e3 : un modèle ArchiMate exposé, dessiné avec le style du trait par type.
 const ARCHIMATE = 'x-archimate-cliche'
+// Clés de racine que le faux composant accepte (les autres sont refusées, contrat fermé).
+const ARCHIMATE_ROOT_KEYS = new Set(['id', 'nom', 'vues', 'documents', 'relations'])
 const archimateLoaded: { readOnly: boolean; steps: string[]; styles: unknown[]; model: unknown; requests: unknown[] }[] = []
 
 vi.mock('../cartographie/urbanArchimate', async (importOriginal) => ({
@@ -262,6 +264,10 @@ vi.mock('../cartographie/urbanArchimate', async (importOriginal) => ({
           this.state.steps.push('load')
           this.state.model = model
           archimateLoaded.push(this.state)
+          // Comme le vrai composant, dont le contrat ferme la racine : une clé qu'il ne
+          // connaît pas (`disparus`, ou toute autre) fait refuser le modèle.
+          const unknown = Object.keys(model as object).filter((k) => !ARCHIMATE_ROOT_KEYS.has(k))
+          if (unknown.length > 0) throw new Error(`clé inconnue : ${unknown.join(', ')}`)
           return { warnings: [] }
         }
         async getExportCapabilities() {
@@ -319,6 +325,46 @@ describe('documentDrawing — modèles ArchiMate (ticket 1b3f33e3)', () => {
       expect(archimateLoaded[0]).toMatchObject({ readOnly: true, model, styles: [{ flux: { motif: 'plein' } }], steps: ['styles', 'load'] })
     },
   )
+})
+
+describe('documentDrawing — modèle qui cite un objet disparu (ticket D12)', () => {
+  const caisse = { cle: 'APP-CAISSE', type: 'application', relation: false, dessine: true }
+  const lien = { cle: 'APP-CAISSE--sert--APP-STOCK', type: 'sert', relation: true, dessine: false }
+  const stock = { cle: 'APP-STOCK', type: 'application', relation: false, dessine: true }
+
+  it.each([
+    ['un objet disparu', [caisse]],
+    ['une relation disparue qu’aucune vue ne dessine', [lien]],
+    ['plusieurs disparus', [caisse, stock, lien]],
+  ])('dessine le modèle avec %s, sans `disparus` ni marque « ⚠ Disparu »', async (_cas, disparus) => {
+    const documents = disparus.map((d) => ({ data: { cle: d.cle, type: d.type, nom: d.cle } }))
+    vi.spyOn(api, 'getCartoModelHydrated').mockResolvedValue({ id: 'MOD-BOUTIQUE', documents, disparus })
+    vi.spyOn(api, 'listCartoTypes').mockResolvedValue({ readonly: false, types: [] })
+    const drawing = await documentDrawing('modeles', { spaceId: 's1', branchId: 'b1', key: 'boutique' }, 'merged')()
+    expect(drawing.svg).toContain('<svg')
+    expect(archimateLoaded).toHaveLength(1)
+    const model = archimateLoaded[0].model as Record<string, unknown>
+    expect(model).not.toHaveProperty('disparus')
+    // La boîte de remplacement garde sa clé pour nom : aucune marque pour un lecteur extérieur.
+    expect(model.documents).toEqual(documents)
+    expect(JSON.stringify(model)).not.toContain('⚠')
+  })
+
+  it('sans disparu, le modèle est donné tel quel', async () => {
+    const model = { id: 'MOD-BOUTIQUE', documents: [{ data: { cle: 'APP-STOCK', nom: 'Stock' } }] }
+    vi.spyOn(api, 'getCartoModelHydrated').mockResolvedValue(model)
+    vi.spyOn(api, 'listCartoTypes').mockResolvedValue({ readonly: false, types: [] })
+    await documentDrawing('modeles', { spaceId: 's1', branchId: 'b1', key: 'boutique' }, 'merged')()
+    expect(archimateLoaded[0].model).toBe(model)
+  })
+
+  it('un modèle refusé pour une autre raison fait toujours échouer le dessin', async () => {
+    vi.spyOn(api, 'getCartoModelHydrated').mockResolvedValue({ id: 'MOD-BOUTIQUE', inconnue: 1, disparus: [caisse] })
+    vi.spyOn(api, 'listCartoTypes').mockResolvedValue({ readonly: false, types: [] })
+    const draw = documentDrawing('modeles', { spaceId: 's1', branchId: 'b1', key: 'boutique' }, 'merged')
+    await expect(draw()).rejects.toThrow()
+    expect(archimateLoaded[0].model).toEqual({ id: 'MOD-BOUTIQUE', inconnue: 1 })
+  })
 })
 
 describe('documentDrawing — séquences', () => {
