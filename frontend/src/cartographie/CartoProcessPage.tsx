@@ -221,7 +221,8 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
     },
   })
   const data = process.data
-  useUnsaved(EDITOR_ID, { label: data?.name ?? processKey, dirty: canWrite && dirty, saveable: true }, () =>
+  // `saving` : un envoi lancé par le bouton est connu du raccourci et des gardes (ticket G8).
+  useUnsaved(EDITOR_ID, { label: data?.name ?? processKey, dirty: canWrite && dirty, saveable: true, saving: save.isPending }, () =>
     save.mutateAsync(),
   )
   useSaveShortcut(() => EDITOR_ID)

@@ -27,6 +27,10 @@ export interface UnsavedState {
    *  même sur le même chemin, c'est le quitter (ticket 0820f4ac, le document ouvert de la
    *  Documentation). Sans eux, seul un changement de chemin retient la navigation. */
   leaveParams?: readonly string[]
+  /** Un enregistrement de l'onglet lancé par la page elle-même (son bouton) est en cours
+   *  (ticket G8) : le raccourci et les gardes ne lancent pas un second envoi en parallèle.
+   *  Ceux que lance le registre (raccourci, bouton du haut, gardes) sont suivis sans lui. */
+  saving?: boolean
 }
 
 interface Registry {
@@ -43,9 +47,12 @@ interface Registry {
   /** Vrai le temps d'un `go` de `useSwitchGuard` : la personne vient de répondre à sa
    *  fenêtre, la navigation qui suit ne doit pas la reposer (ticket 0820f4ac). */
   answered: React.MutableRefObject<boolean>
-  /** Les onglets dont un enregistrement lancé par Cmd+S / Ctrl+S est en cours (ticket
-   *  1d534d68). */
-  saving: React.MutableRefObject<Set<string>>
+  /** Les enregistrements en cours lancés par le registre (Cmd+S / Ctrl+S, ticket 1d534d68 ;
+   *  bouton du haut, gardes, ticket G8), par onglet. */
+  saving: React.MutableRefObject<Map<string, Promise<unknown>>>
+  /** Les enregistrements en cours que la page a déclarés (`UnsavedState.saving`) : une
+   *  promesse tenue à leur fin, pour qu'une garde attende au lieu d'envoyer en parallèle. */
+  declared: React.MutableRefObject<Map<string, { done: Promise<void>; end: () => void }>>
 }
 
 const UnsavedContext = createContext<Registry | null>(null)
@@ -62,15 +69,56 @@ export function hasUnsavedChanges(): boolean {
   return dirtyRegistries.size > 0
 }
 
+/** Un enregistrement de l'onglet est en cours, quel que soit le geste qui l'a lancé. */
+function savingNow(reg: Registry, id: string): boolean {
+  return reg.saving.current.has(id) || reg.declared.current.has(id)
+}
+
+/**
+ * Enregistre l'onglet `id` par le registre (ticket G8). Un enregistrement déjà en cours est
+ * attendu au lieu d'en envoyer un second en parallèle. Lancé par le registre, son résultat
+ * (ou son échec) est celui-ci. Lancé par la page (`UnsavedState.saving`), on n'en connaît
+ * que la fin : l'onglet encore modifié à ce moment (échec, ou frappe faite pendant l'envoi)
+ * est enregistré à son tour. La fin se lit au rendu qui la porte, avec l'état « modifié »
+ * de ce rendu.
+ */
+async function saveThrough(reg: Registry, id: string): Promise<unknown> {
+  const launched = reg.saving.current.get(id)
+  if (launched) return launched
+  const declared = reg.declared.current.get(id)
+  if (declared) {
+    await declared.done
+    if (!reg.live.current[id]?.dirty) return undefined
+  }
+  const save = reg.saves.current[id]
+  if (!save) return undefined
+  const sent = save()
+  reg.saving.current.set(id, sent)
+  try {
+    return await sent
+  } finally {
+    if (reg.saving.current.get(id) === sent) reg.saving.current.delete(id)
+  }
+}
+
 export function UnsavedProvider({ children }: { children: ReactNode }) {
   const [entries, setEntries] = useState<Record<string, UnsavedState>>({})
   const live = useRef<Record<string, UnsavedState>>({})
   const saves = useRef<Record<string, () => Promise<unknown>>>({})
   const discards = useRef<Record<string, () => void>>({})
   const answered = useRef(false)
-  const saving = useRef(new Set<string>())
+  const saving = useRef(new Map<string, Promise<unknown>>())
+  const declared = useRef(new Map<string, { done: Promise<void>; end: () => void }>())
   const set = useCallback((id: string, state: UnsavedState | null) => {
     const prev = live.current
+    if (state?.saving && !declared.current.has(id)) {
+      let end = () => {}
+      const done = new Promise<void>((resolve) => (end = resolve))
+      declared.current.set(id, { done, end })
+    } else if (!state?.saving) {
+      declared.current.get(id)?.end()
+      declared.current.delete(id)
+    }
     let next: Record<string, UnsavedState>
     if (state === null) {
       if (!(id in prev)) return
@@ -83,6 +131,7 @@ export function UnsavedProvider({ children }: { children: ReactNode }) {
         old.dirty === state.dirty &&
         old.saveable === state.saveable &&
         old.label === state.label &&
+        Boolean(old.saving) === Boolean(state.saving) &&
         paramsKey(old) === paramsKey(state)
       )
         return
@@ -94,7 +143,10 @@ export function UnsavedProvider({ children }: { children: ReactNode }) {
     setEntries(next)
   }, [])
   useEffect(() => () => void dirtyRegistries.delete(live), [])
-  const value = useMemo(() => ({ entries, live, set, saves, discards, answered, saving }), [entries, set])
+  const value = useMemo(
+    () => ({ entries, live, set, saves, discards, answered, saving, declared }),
+    [entries, set],
+  )
   // La garde de navigation a besoin d'un routeur de données (useBlocker) ; sous
   // un MemoryRouter (tests), seule l'alerte du navigateur reste.
   const dataRouter = useContext(UNSAFE_DataRouterContext)
@@ -131,7 +183,7 @@ export function useUnsaved(
   const params = paramsKey(state)
   useEffect(() => {
     set?.(id, state)
-  }, [set, id, state.label, state.dirty, state.saveable, params]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [set, id, state.label, state.dirty, state.saveable, state.saving, params]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(
     () => () => {
       set?.(id, null)
@@ -171,13 +223,11 @@ export function useSaveShortcut(prefix: () => string, options?: { quietWhenDialo
           // Ticket 1d534d68 : rien tant que l'enregistrement lancé par le raccourci n'est
           // pas revenu (comme le bouton, désactivé pendant l'attente). Lu dans une
           // référence : `entries` reste « modifié » jusqu'au rendu qui suit le retour.
-          const save = reg.saves.current[id]
-          if (!save || reg.saving.current.has(id)) continue
-          reg.saving.current.add(id)
+          // Ticket G8 : ni pendant un envoi lancé par un autre geste (le bouton de la page,
+          // le bouton du haut, une garde).
+          if (!reg.saves.current[id] || savingNow(reg, id)) continue
           // L'erreur éventuelle est montrée par l'onglet (même mutation que son bouton).
-          save()
-            .catch(() => undefined)
-            .finally(() => reg.saving.current.delete(id))
+          saveThrough(reg, id).catch(() => undefined)
         }
       }
     }
@@ -217,7 +267,7 @@ export function useSaveDirty(prefixes: string[]): {
         // correspondances écrivent la même déclaration, deux écritures concurrentes
         // du brouillon risquaient de s'écraser.
         for (const [id] of pick(registry.live.current)) {
-          await registry.saves.current[id]?.().catch(() => undefined)
+          await saveThrough(registry, id).catch(() => undefined)
         }
       } finally {
         setBusy(false)
@@ -285,7 +335,7 @@ export function useSwitchGuard(): { guard: (prefixes: string[], go: () => void) 
   const saveAndGo = async () => {
     setSaving(true)
     try {
-      for (const [id] of ids) await registry.saves.current[id]?.()
+      for (const [id] of ids) await saveThrough(registry, id)
       setPending(null)
       go()
     } catch {
@@ -437,7 +487,7 @@ function LeaveGuard() {
   const saveAndLeave = async () => {
     setSaving(true)
     try {
-      for (const [id] of dirtyIds) await registry.saves.current[id]?.()
+      for (const [id] of dirtyIds) await saveThrough(registry, id)
       blocker.proceed()
     } catch {
       // L'onglet montre son erreur ; on reste pour la corriger.
