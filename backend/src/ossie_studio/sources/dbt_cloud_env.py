@@ -242,6 +242,8 @@ class EnvironmentRead:
     nodes: dict[str, DbtNode] = field(default_factory=dict)
     notes: list[ReadNote] = field(default_factory=list)
     calls: int = 0
+    # Champs que l'API a refusés pour l'un des types.
+    fields_refused: set[str] = field(default_factory=set)
     # Types dont l'API refuse les colonnes : leur absence ne vient pas du catalogue.
     columns_refused: set[str] = field(default_factory=set)
 
@@ -412,7 +414,13 @@ class EnvironmentReader:
         Lève `dbt_query_refused` quand l'API ne connaît pas le type lui-même."""
         if not await self._accepts(client, read, node_type, ()):
             raise DbEngineError(QUERY_REFUSED)
-        refused = await self._refused(client, read, node_type, node_type.fields)
+        # Un champ refusé pour un type l'est souvent pour les suivants : ceux-là se vérifient
+        # d'abord, un par un, ce qui évite presque toujours une nouvelle recherche.
+        suspects = tuple(f for f in node_type.fields if f in read.fields_refused)
+        others = tuple(f for f in node_type.fields if f not in read.fields_refused)
+        refused = [f for f in suspects if not await self._accepts(client, read, node_type, (f,))]
+        refused += await self._refused(client, read, node_type, others)
+        read.fields_refused.update(refused)
         dropped = set(refused)
         if _COLUMN_NAME in dropped:
             # Une colonne sans nom ne se garde pas : ses autres champs ne servent à rien.

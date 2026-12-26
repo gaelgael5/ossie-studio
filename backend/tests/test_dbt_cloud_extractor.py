@@ -344,6 +344,25 @@ def test_un_seul_champ_refuse(account: FakeDbtAccount, refused: str) -> None:
     assert len(account.requests) - before <= before + 13 * len(account.nodes)
 
 
+def test_recherche_des_champs_refuses_economise_le_quota(account: FakeDbtAccount) -> None:
+    """dbt limite le nombre d'appels : un champ refusé pour un type est vérifié d'abord pour
+    les suivants, et un type qui l'accepte le garde."""
+    read_env()
+    normal = len(account.requests)
+    account.unknown_fields = {"catalog.owner", "columns.tags"}
+    read_env()
+    # Une recherche pour le premier type, cinq petites requêtes pour chacun des trois autres.
+    assert len(account.requests) - 2 * normal <= 20 + 3 * 5
+
+    # Le champ n'est refusé que pour les modèles : les autres types le gardent.
+    account.unknown_fields = {"models.edges.node.database"}
+    read = read_env()
+    assert [n for n in notes(read) if n[1] == FIELDS_REDUCED] == [
+        ("models", FIELDS_REDUCED, "database")
+    ]
+    assert read.nodes["seed.librairie.pays"].database == "ANALYTICS"
+
+
 def test_colonnes_refusees_sans_conseil_trompeur(account: FakeDbtAccount) -> None:
     """L'API refuse le nom des colonnes : les nœuds sont collectés sans elles, et le journal
     n'accuse pas le catalogue (`dbt docs generate` n'y changerait rien)."""
