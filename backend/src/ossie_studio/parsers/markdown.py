@@ -160,6 +160,17 @@ def analyze_markdown(path: str, text: str, crc: str) -> DocEntry:
     )
 
 
+def _drop_copy(result: PluginResult, prev: DocEntry | None, path: str) -> None:
+    """Le document avait une copie dans `raw/docs/` (il était dans l'index précédent) et
+    n'en a plus : elle part à cette collecte. C'est le cas d'un document devenu vide
+    (décision de Gael, 22/11/2026) et d'un document en erreur, illisible ou trop gros
+    (ticket C19) : sa copie ne correspond plus au fichier du dépôt, et, absent du nouvel
+    index, plus rien ne la retirerait ensuite."""
+    if prev is not None:
+        result.deletes.append(f"{DOCS_DIR}/{path}")
+        result.deleted += 1
+
+
 class MarkdownPlugin:
     """Plugin de documentation : copie les `.md` dans `raw/docs/` et les indexe.
     Incrémental via `docs-index.yaml` (crc) ; ne retransforme que ce qui change."""
@@ -219,6 +230,7 @@ class MarkdownPlugin:
                     )
                 )
                 result.statuses[file.path] = STATUT_ERREUR
+                _drop_copy(result, prev, file.path)
                 continue
             raw = context.contents[file.path]
             try:
@@ -230,6 +242,7 @@ class MarkdownPlugin:
                     )
                 )
                 result.statuses[file.path] = STATUT_ERREUR
+                _drop_copy(result, prev, file.path)
                 continue
             if not is_storable(text):
                 # Un caractère nul est de l'UTF-8 valide, mais la base ne le range pas
@@ -244,15 +257,14 @@ class MarkdownPlugin:
                     )
                 )
                 result.statuses[file.path] = STATUT_ERREUR
+                _drop_copy(result, prev, file.path)
                 continue
             if not text.strip():
                 # Un document vide n'apprend rien : on ne le traite pas, sans
                 # erreur (décision de Gael, 22/11/2026). S'il avait du contenu à
                 # la collecte précédente, sa copie dans raw/docs/ part avec lui.
                 result.statuses[file.path] = STATUT_IGNORE
-                if prev is not None:
-                    result.deletes.append(f"{DOCS_DIR}/{file.path}")
-                    result.deleted += 1
+                _drop_copy(result, prev, file.path)
                 continue
             index[file.path] = analyze_markdown(file.path, text, file.crc)
             result.writes.append(OutputAction(path=f"{DOCS_DIR}/{file.path}", content=text))
