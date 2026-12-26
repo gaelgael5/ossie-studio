@@ -65,6 +65,7 @@ from jsonschema import Draft202012Validator
 from ossie_studio.cartographie import model_cultures, model_legend
 from ossie_studio.cartographie.catalog import ArchimateType, Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
+from ossie_studio.cartographie.file_keys import file_keys, misnamed_files
 from ossie_studio.cartographie.key_generation import active_rule
 from ossie_studio.cartographie.model import (
     CARTO_DIR,
@@ -1027,9 +1028,20 @@ def _slugs(files: RepoFiles, folder: str, suffix: str) -> list[str]:
     )
 
 
+def _slug_of(name: str) -> str | None:
+    return name if is_valid_slug(name) else None
+
+
 def diagram_slugs(files: RepoFiles) -> list[str]:
-    """`list_diagrams`, lu par `files` (la copie de travail ou l'index des documents)."""
-    return _slugs(files, MODELS_DIR, MODEL_SUFFIX)
+    """`list_diagrams`, lu par `files` (la copie de travail ou l'index des documents).
+    Un fichier au nom qui n'est pas un slug valide est écarté (défaut D7) :
+    `misnamed_diagram_files` le donne à la validation."""
+    return file_keys(files, MODELS_DIR, MODEL_SUFFIX, _slug_of, diagram_path)
+
+
+def misnamed_diagram_files(files: RepoFiles) -> list[str]:
+    """Les modèles dont le nom de fichier n'est pas un slug valide."""
+    return misnamed_files(files, MODELS_DIR, MODEL_SUFFIX, _slug_of, diagram_path)
 
 
 def _read_file[T](

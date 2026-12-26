@@ -6591,6 +6591,7 @@ export const fr = {
     cartoProblem_decision_business_knowledge_model_not_admitted: 'avertissement : une modèle de connaissance (BKM) désigne un type que la personnalisation DMN n’admet plus ({{detail}})',
     cartoProblem_decision_business_knowledge_model_not_allowed: 'un modèle de connaissance se rattache à un objet de la cartographie, pas à une relation ({{detail}})',
     cartoProblem_sequence_unreadable: 'séquence illisible ({{detail}})',
+    cartoProblem_file_name_invalid: 'nom de fichier inutilisable comme clé (minuscules sans accent, chiffres et tirets simples) : ce diagramme est ignoré des listes tant que le fichier n’est pas renommé dans le dépôt',
     cartoProblem_sequence_not_mermaid: 'ce fichier n’est pas un diagramme de séquence Mermaid (sequenceDiagram)',
     cartoProblem_sequence_annex_unreadable: 'annexe de la séquence illisible ({{detail}})',
     cartoProblem_sequence_annex_version_unknown: 'version d’annexe inconnue ({{detail}}) : 1 attendue',

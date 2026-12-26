@@ -6577,6 +6577,7 @@ export const en = {
     cartoProblem_decision_business_knowledge_model_not_admitted: 'warning: a business knowledge model points to a type the DMN customisation no longer admits ({{detail}})',
     cartoProblem_decision_business_knowledge_model_not_allowed: 'a business knowledge model is attached to an object of the map, not to a relation ({{detail}})',
     cartoProblem_sequence_unreadable: 'unreadable sequence ({{detail}})',
+    cartoProblem_file_name_invalid: 'file name cannot be used as a key (lowercase letters without accents, digits and single hyphens): this diagram is left out of the lists until the file is renamed in the repository',
     cartoProblem_sequence_not_mermaid: 'this file is not a Mermaid sequence diagram (sequenceDiagram)',
     cartoProblem_sequence_annex_unreadable: 'unreadable sequence annex ({{detail}})',
     cartoProblem_sequence_annex_version_unknown: 'unknown annex version ({{detail}}): 1 expected',
