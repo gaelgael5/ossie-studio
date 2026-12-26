@@ -21,6 +21,7 @@ from ossie_studio.parsers.base import (
     PluginResult,
 )
 from ossie_studio.parsers.graphql import TOO_DEEP
+from ossie_studio.parsers.sqlserver_project import SqlServerProjectParser
 from ossie_studio.sources.collect_core import checksum
 from tests.test_contracts_graphql_wsdl import _INTROSPECTION, _Raw
 
@@ -122,3 +123,54 @@ def test_json_vide_ou_ordinaire_inchange(raw: bytes) -> None:
     assert openapi.sniff_contract("x/a.json", raw) is None
     assert avro.sniff_contract("x/a.avsc", raw) is None
     assert graphql.sniff_contract("x/a.json", raw) is None
+
+
+# --- Projet SQL Server : schéma de colonne JSON ------------------------------------------
+
+_PROJ = '<Project Sdk="Microsoft.Build.Sql/1.0.0"></Project>'
+_TABLE = "CREATE TABLE dbo.Client ([Id] INT NOT NULL, [Profil] NVARCHAR(MAX) NULL);"
+_PROFIL = '{"type": "object", "description": "Préférences du client"}'
+
+
+def _sqlserver(schema: bytes) -> PluginResult:
+    contents = {
+        "db/db.sqlproj": _PROJ.encode(),
+        "db/Client.sql": _TABLE.encode(),
+        "db/dbo.Client.Profil.schema.json": schema,
+    }
+    ctx = PluginContext(
+        files=[FileRow(path=p, crc="x") for p in contents],
+        contents=contents,
+        raw=_Raw(),
+        params={},
+        force=False,
+        branch="main",
+    )
+    return SqlServerProjectParser().run(ctx)
+
+
+def _client_ecrit(result: PluginResult) -> bool:
+    return any(w.path.endswith("db.dbo.client.schema.yaml") for w in result.writes)
+
+
+@pytest.mark.parametrize(
+    ("schema", "detail"),
+    [
+        (_PROFIL.encode("cp1252"), "encodage"),
+        (_DEEP, TOO_DEEP),
+    ],
+)
+def test_sqlserver_schema_de_colonne_illisible_est_nomme(schema: bytes, detail: str) -> None:
+    result = _sqlserver(schema)
+    assert [(e.source, e.cause) for e in result.errors] == [
+        ("db/dbo.Client.Profil.schema.json", "json_schema_invalid")
+    ]
+    assert detail in result.errors[0].detail
+    assert _client_ecrit(result)  # la table voisine est collectée
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-8"])
+def test_sqlserver_schema_de_colonne_lisible_reste_lu(encoding: str) -> None:
+    result = _sqlserver(_PROFIL.encode(encoding))
+    assert result.errors == []
+    assert any(w.path.endswith("db.dbo.client.profil.schema.yaml") for w in result.writes)

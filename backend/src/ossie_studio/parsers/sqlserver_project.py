@@ -53,6 +53,7 @@ from ossie_studio.parsers.base import (
     matches_globs,
 )
 from ossie_studio.parsers.conventions import dump_schema, is_schema_name, schema_file
+from ossie_studio.parsers.graphql import TOO_DEEP
 from ossie_studio.parsers.tsql_routines import (
     FUNCTION,
     TABLE,
@@ -1008,11 +1009,22 @@ class SqlServerProjectParser:
         schema_jsons: dict[str, bytes],
         plan: _Plan,
     ) -> None:
+        # Ticket D13 : un schéma enregistré dans un autre encodage (cp1252) ou trop
+        # imbriqué levait une exception hors de cette garde, et tout le parseur tombait
+        # sans nommer le fichier. `json.loads` lit déjà l'UTF-8 avec ou sans signature,
+        # l'UTF-16 et l'UTF-32 ; le reste est une erreur nommée sur ce fichier.
+        detail: str | None = None
         try:
             data = json.loads(schema_jsons[src_path])
         except json.JSONDecodeError as exc:
+            detail = str(exc)
+        except UnicodeDecodeError as exc:
+            detail = f"encodage : pas de l'UTF-8 ({exc.reason}, octet {exc.start})"
+        except RecursionError:
+            detail = TOO_DEEP
+        if detail is not None:
             plan.errors.append(
-                PluginError(source=src_path, cause="json_schema_invalid", detail=str(exc))
+                PluginError(source=src_path, cause="json_schema_invalid", detail=detail)
             )
             return
         if not isinstance(data, dict):
