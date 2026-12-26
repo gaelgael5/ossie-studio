@@ -6,6 +6,8 @@ import uuid
 import asyncpg
 import structlog
 
+from ossie_studio.api_keys.service import db_revoke_keys_issued_by
+from ossie_studio.auth.sessions import db_revoke_user_access
 from ossie_studio.models import User
 from ossie_studio.users.grants import resolve_pin_removal_refusal
 
@@ -36,7 +38,8 @@ async def db_set_language(conn: asyncpg.Connection, user_id: uuid.UUID, language
 
 
 class AdminLockoutError(Exception):
-    """Dernier administrateur actif : on ne lui retire pas le profil Administrateur."""
+    """Dernier administrateur actif : on ne lui retire pas le profil Administrateur, et on ne
+    désactive ni ne supprime son compte."""
 
 
 class PinRemovalRefusedError(Exception):
@@ -113,13 +116,15 @@ async def db_search_users(
 
 
 async def db_lock_admin_holders(conn: asyncpg.Connection) -> None:
-    """Met l'un après l'autre les changements de profil (ticket d42bfe5b).
+    """Met l'un après l'autre les gestes qui peuvent retirer un administrateur : changer un
+    profil (ticket d42bfe5b), désactiver ou supprimer un compte (ticket c812e5e9).
 
-    À appeler **dans une transaction, avant de lire** le profil à changer : le verrou tient
-    jusqu'à la fin de la transaction, et le suivant lit l'état que le premier a validé. Sans
-    lui, deux administrateurs qui se retirent le profil au même moment se comptent l'un
-    l'autre, et l'instance n'en a plus aucun. Même forme que le verrou du dernier
-    administrateur d'un espace (`spaces/user_rights.py`)."""
+    À appeler **dans une transaction, avant toute lecture et toute écriture** du geste : le
+    verrou tient jusqu'à la fin de la transaction, et le suivant lit l'état que le premier a
+    validé. Sans lui, deux administrateurs qui s'écartent au même moment se comptent l'un
+    l'autre, et l'instance n'en a plus aucun. Pris après une écriture, il laisserait deux
+    gestes croisés se bloquer mutuellement. Même forme que le verrou du dernier administrateur
+    d'un espace (`spaces/user_rights.py`)."""
     await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('admin_holders', 0))")
 
 
@@ -133,6 +138,44 @@ async def db_other_active_admin_exists(conn: asyncpg.Connection, user_id: uuid.U
         user_id,
     )
     return bool(found)
+
+
+async def db_ensure_active_admin_remains(conn: asyncpg.Connection, user_id: uuid.UUID) -> None:
+    """Refuse (`AdminLockoutError`) d'écarter `user_id` si c'est le dernier administrateur
+    actif. À appeler **en premier dans la transaction** qui désactive ou supprime le compte
+    (voir `db_lock_admin_holders`). Un compte ordinaire, ou déjà désactivé, ne retire rien."""
+    await db_lock_admin_holders(conn)
+    active_admin = await conn.fetchval(
+        "SELECT p.is_admin AND u.disabled_at IS NULL FROM users u "
+        "JOIN profiles p ON p.id = u.profile_id WHERE u.id = $1",
+        user_id,
+    )
+    if active_admin and not await db_other_active_admin_exists(conn, user_id):
+        raise AdminLockoutError
+
+
+async def db_disable_account(conn: asyncpg.Connection, author: User, user_id: uuid.UUID) -> None:
+    """Désactive un compte et coupe tout ce qui agit en son nom (ticket M2) : sessions,
+    connexions OAuth, jetons des compagnons, et les clés d'API qu'il a émises (décision de
+    Gael, tickets M1 et M2 : elles ne reviennent pas à la réactivation). Tout ou rien ; lève
+    `AdminLockoutError` pour le dernier administrateur actif."""
+    async with conn.transaction():
+        await db_ensure_active_admin_remains(conn, user_id)
+        await conn.execute(
+            "UPDATE users SET disabled_at = coalesce(disabled_at, now()), "
+            "disabled_by = coalesce(disabled_by, $2) WHERE id = $1",
+            user_id,
+            author.id,
+        )
+        await db_revoke_user_access(conn, user_id)
+        await db_revoke_keys_issued_by(conn, user_id, author.id)
+
+
+async def db_enable_account(conn: asyncpg.Connection, user_id: uuid.UUID) -> None:
+    """Réactive un compte ; rien de ce que la désactivation a coupé ne revient."""
+    await conn.execute(
+        "UPDATE users SET disabled_at = NULL, disabled_by = NULL WHERE id = $1", user_id
+    )
 
 
 async def db_assign_profile(

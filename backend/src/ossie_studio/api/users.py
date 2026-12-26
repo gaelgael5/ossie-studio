@@ -9,10 +9,8 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.common import AdminUser, UsersRead, UsersWrite
-from ossie_studio.api_keys.service import db_revoke_keys_issued_by
 from ossie_studio.audit.service import DELETED, UPDATED, audited
 from ossie_studio.auth.service import db_get_user_by_id
-from ossie_studio.auth.sessions import db_revoke_user_access
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
@@ -48,6 +46,8 @@ from ossie_studio.users.service import (
     PinRemovalRefusedError,
     UserNotFoundError,
     db_assign_profile,
+    db_disable_account,
+    db_enable_account,
     db_remove_pin,
     db_search_users,
 )
@@ -363,7 +363,8 @@ def _person(user: User) -> dict[str, str]:
 
 async def _departing(conn: ConnDep, actor: User, user_id: uuid.UUID) -> User:
     if user_id == actor.id:
-        # La personne qui supprime reste : l'instance garde toujours un administrateur.
+        # On ne supprime pas son propre compte. Garder un administrateur actif est une autre
+        # règle, tenue par le service (`db_ensure_active_admin_remains`).
         raise ApiError("account_delete_self", status_code=409)
     target = await db_get_user_by_id(conn, user_id)
     if target is None:
@@ -468,11 +469,10 @@ async def delete_account(
     detail: dict[str, object] = {"successor": successor.email if successor else None}
     try:
         async with audited(conn, user, DELETED, "user", user_id, target.email, detail) as entry:
-            # Décision de Gael (ticket M1) : les clés d'API émises par la personne sont
-            # révoquées avec son compte (révoquées par l'administrateur qui le supprime).
-            await db_revoke_keys_issued_by(conn, user_id, user.id)
-            outcome = await db_delete_account(conn, user_id, successor, abandon)
+            outcome = await db_delete_account(conn, user, user_id, successor, abandon)
             entry.detail.update(_outcome_detail(outcome))
+    except AdminLockoutError:
+        raise ApiError("admin_lockout", status_code=409) from None
     except LastSpaceAdminError as exc:
         raise ApiError(
             "account_last_space_admin",
@@ -526,30 +526,20 @@ async def set_disabled(
     reconnecter). Le compte, ses données et ses droits restent : c'est la suppression qui
     les reprend."""
     if user_id == user.id:
-        # L'administrateur qui agit reste : l'instance garde toujours un administrateur.
+        # Même règle que la suppression ; l'administrateur actif est gardé par le service.
         raise ApiError("account_disable_self", status_code=409)
     target = await db_get_user_by_id(conn, user_id)
     if target is None:
         raise ApiError("user_not_found", status_code=404)
     detail = {"change": "disabled" if body.disabled else "enabled"}
-    async with audited(conn, user, UPDATED, "user", user_id, target.email, detail):
-        async with conn.transaction():
+    try:
+        async with audited(conn, user, UPDATED, "user", user_id, target.email, detail):
             if body.disabled:
-                await conn.execute(
-                    "UPDATE users SET disabled_at = coalesce(disabled_at, now()), "
-                    "disabled_by = coalesce(disabled_by, $2) WHERE id = $1",
-                    user_id,
-                    user.id,
-                )
-                await db_revoke_user_access(conn, user_id)
-                # Décision de Gael (tickets M1, M2) : les clés d'API qu'il a émises ne
-                # marchent plus, et ne reviennent pas à la réactivation.
-                await db_revoke_keys_issued_by(conn, user_id, user.id)
+                await db_disable_account(conn, user, user_id)
             else:
-                await conn.execute(
-                    "UPDATE users SET disabled_at = NULL, disabled_by = NULL WHERE id = $1",
-                    user_id,
-                )
+                await db_enable_account(conn, user_id)
+    except AdminLockoutError:
+        raise ApiError("admin_lockout", status_code=409) from None
     if body.disabled:
         await request.app.state.companion_sessions.close_user(user_id, reason="account_disabled")
     log.info(
