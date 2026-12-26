@@ -1807,7 +1807,9 @@ def save_drawing(
 
     `provisional` (ticket 51f4a51c) : les clés des nouvelles relations que l'écran a
     posées faute de mieux, le type ayant une règle d'identifiant active. Voir
-    `_provisional_key` ; la clé calculée remplace la provisoire dans le modèle."""
+    `_provisional_key` ; la clé calculée remplace la provisoire dans le modèle. Une clé
+    calculée par un champ calculé du type (ticket b9423b1a) remplace de même la clé
+    envoyée : une relation tracée porte la clé d'une relation créée sur sa fiche."""
     cat = cat or catalog()
     path = diagram_path(slug)
     if not is_valid_slug(slug) or not (root / path).is_file():
@@ -1837,6 +1839,7 @@ def save_drawing(
             target=refs.get(relation.target or "", relation.target),
         )
         temporary = relation.key if _provisional_key(space, relation, asked) else None
+        sent = relation.key
         try:
             # Gael, 06/12/2026 (ticket fb3e6ee5) : le verrou ne fige pas l'objet dans un
             # diagramme (le poser, le déplacer, le retirer d'une vue restent libres), mais
@@ -1849,12 +1852,19 @@ def save_drawing(
                 # création depuis la fiche (même contrôle d'unicité, mêmes refus).
                 relation = replace(relation, key="")
             relation = save_object(root, relation, create=True, cat=cat)
+            if temporary is None and relation.key != sent:
+                # Clé calculée par un champ calculé du type (cause commune n° 5, ticket
+                # b9423b1a) : comme une clé provisoire, la clé envoyée est remplacée partout
+                # où le modèle la cite, donc elle ne doit citer rien d'autre. Le refus
+                # arrive après l'écriture de la relation : l'appelant n'écrit rien.
+                _refuse_provisional(space, sent, renamed, drawn)
+                temporary = sent
         except CartographieError as exc:
             raise CartographieError(
                 "model_relation_refused",
                 status=exc.status,
                 problems=exc.problems,
-                key=temporary or relation.key,
+                key=temporary or sent,
                 reason=exc.code,
                 name=relation.name,
                 **_rule_refusal(exc),
