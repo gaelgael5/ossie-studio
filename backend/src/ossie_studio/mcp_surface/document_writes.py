@@ -141,7 +141,11 @@ class OperationArg(BaseModel):
     )
     value: Any = Field(
         default=None,
-        description="New value; for XPath: an XML fragment for an element, a text otherwise.",
+        description=(
+            "New value. For XPath: an XML fragment for an element; for an attribute or a text, "
+            "a string (a number is written as is; a missing value, a boolean, a list or an "
+            "object is refused, write_xpath_value_invalid). Not needed for remove."
+        ),
     )
 
 

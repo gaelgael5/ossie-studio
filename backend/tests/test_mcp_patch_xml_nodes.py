@@ -1,21 +1,26 @@
-"""`patch_document` sur un document XML : ce qui entoure l'élément racine (DOCTYPE,
-commentaires, instructions de traitement) est gardé (ticket docflow 457a417e, epic
-0dcc66bc « Recherche approfondie de bugs »). Exemples inventés : une boutique en ligne."""
+"""`patch_document` sur un document XML (epic docflow 0dcc66bc « Recherche approfondie
+de bugs ») : ce qui entoure l'élément racine (DOCTYPE, commentaires, instructions de
+traitement) est gardé (ticket 457a417e) ; la valeur d'un attribut ou d'un texte est un
+texte, jamais « None » ni « True » (ticket 5ec9f05e). Exemples inventés : une boutique en
+ligne."""
 
 from __future__ import annotations
+
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 
 from ossie_studio.cartographie.decision import new_decision_xml
 from ossie_studio.cartographie.process import check_bpmn_schema, parse_process
-from ossie_studio.mcp_surface.doc_paths import Operation, apply_xml
+from ossie_studio.mcp_surface.doc_paths import Operation, PathError, apply_xml
+from ossie_studio.mcp_surface.document_writes import PatchDocumentArgs
 from ossie_studio.mcp_surface.write_guide import standards
 from tests.space_fixture import ApiSpace
 from tests.test_mcp_decisions import _entry as _decision_entry
 from tests.test_mcp_decisions import dmn_space  # noqa: F401
 from tests.test_mcp_document_writes import _draft, _patch, _write, space  # noqa: F401
-from tests.test_mcp_patch_xpath_bounds import DMN, SVG, _detail
+from tests.test_mcp_patch_xpath_bounds import DMN, SVG, _detail, _written
 from tests.test_mcp_sequence_drawing import ICONS, _icon, _read, drawing_space  # noqa: F401
 from tests.test_mcp_sequences import seq_space  # noqa: F401
 
@@ -211,3 +216,89 @@ def test_le_standard_annonce_ce_qui_est_garde() -> None:
     assert (
         "keeps its prefixes, its DOCTYPE line, its comments and processing instructions" in standard
     )
+
+
+# --- Ticket 5ec9f05e : la valeur d'un attribut ou d'un texte est un texte ------------------
+
+SMALL = '<r id="r1"><a n="1">texte</a><b/>fin</r>'
+# Un attribut ajouté, un attribut remplacé, un texte, un texte de fin.
+TARGETS = [
+    ("add", "/r/@note"),
+    ("set", "/r/a/@n"),
+    ("set", "/r/a/text()"),
+    ("set", "/r/text()"),
+]
+
+
+def _refused(text: str, *operations: Operation) -> PathError:
+    with pytest.raises(PathError) as refused:
+        apply_xml(text, list(operations))
+    return refused.value
+
+
+@pytest.mark.parametrize(("op", "path"), TARGETS, ids=["add-attr", "set-attr", "texte", "fin"])
+@pytest.mark.parametrize(
+    "value", [None, True, False, ["x"], {"k": 1}, float("nan")], ids=lambda v: repr(v)
+)
+def test_valeur_qui_n_est_pas_un_texte_refusee(op: str, path: str, value: Any) -> None:
+    refused = _refused(SMALL, Operation(op, path, value))
+    assert (refused.code, refused.index) == ("write_xpath_value_invalid", 0)
+
+
+@pytest.mark.parametrize(("op", "path"), TARGETS, ids=["add-attr", "set-attr", "texte", "fin"])
+def test_texte_vide_et_nombre_acceptes(op: str, path: str) -> None:
+    empty = apply_xml(SMALL, [Operation(op, path, "")])
+    number = apply_xml(SMALL, [Operation(op, path, 16)])
+    if path.endswith("text()"):
+        assert ">texte<" not in empty if path == "/r/a/text()" else "fin" not in empty
+        assert ">16<" in number
+    else:
+        name = path.rsplit("@", 1)[1]
+        assert f'{name}=""' in empty and f'{name}="16"' in number
+
+
+def test_un_processus_ne_recoit_ni_none_ni_true() -> None:
+    process = _detail("PRC-VALEUR")
+    for value in (None, True):
+        refused = _refused(process, Operation("set", "/*/@id", value))
+        assert refused.code == "write_xpath_value_invalid"
+
+
+def test_remove_n_exige_aucune_valeur() -> None:
+    out = apply_xml(SMALL, [Operation("remove", "/r/a/@n"), Operation("remove", "/r/text()")])
+    assert out.endswith('<r id="r1"><a>texte</a><b/></r>\n')
+
+
+def test_le_rang_de_l_operation_en_cause_est_nomme() -> None:
+    refused = _refused(SMALL, Operation("set", "/r/a/@n", "2"), Operation("set", "/r/@id", None))
+    assert (refused.code, refused.index) == ("write_xpath_value_invalid", 1)
+
+
+async def test_patch_document_refuse_une_valeur_absente_et_n_ecrit_rien(
+    app: FastAPI,
+    space: ApiSpace,  # noqa: F811
+) -> None:
+    file = "cartographie/processus/prc-valeur.bpmn"
+    version = await _written(app, space, "PRC-VALEUR", _detail("PRC-VALEUR"))
+    before = await _draft(app, space, file)
+    for missing in (
+        {"op": "set", "path": "/*/@id"},
+        {"op": "set", "path": "/*/@id", "value": True},
+    ):
+        error, refused = await _patch(
+            app, space, "processus", {"key": "PRC-VALEUR"}, version,
+            [{"op": "set", "path": "//bpmn:process/@name", "value": "Vente en ligne"}, missing],
+        )  # fmt: skip
+        assert error, refused
+        problem = refused["errors"][0]
+        assert (problem["path"], problem["code"]) == (
+            "$.operations[1].path",
+            "write_xpath_value_invalid",
+        )
+    assert await _draft(app, space, file) == before
+
+
+def test_le_texte_d_aide_de_value_dit_la_regle() -> None:
+    schema = PatchDocumentArgs.model_json_schema()
+    help_text = schema["$defs"]["OperationArg"]["properties"]["value"]["description"]
+    assert "a missing value, a boolean, a list or an object is refused" in help_text

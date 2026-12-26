@@ -25,6 +25,7 @@ l'évaluation (`xpath_cost`), cumulé sur toutes les opérations d'un appel.
 from __future__ import annotations
 
 import copy
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -395,6 +396,32 @@ def _doctype_end(text: str, position: int) -> int:
             position += 1
 
 
+def _text_value(value: Any) -> str:
+    """La valeur d'un attribut ou d'un texte : un texte, ou un nombre écrit tel quel. Une
+    valeur absente, un booléen, une liste ou un objet sont refusés : rien n'est converti."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
+        return str(value)
+    raise PathError(
+        "write_xpath_value_invalid",
+        "La valeur d'un attribut ou d'un texte est un texte (un nombre est écrit tel quel) ; "
+        f"reçu : {_kind(value)}.",
+    )
+
+
+def _kind(value: Any) -> str:
+    if value is None:
+        return "aucune valeur"
+    if isinstance(value, bool):
+        return "un booléen"
+    if isinstance(value, list):
+        return "une liste"
+    if isinstance(value, dict):
+        return "un objet"
+    return "un nombre non fini" if isinstance(value, float) else type(value).__name__
+
+
 def _qualified(name: str, namespaces: dict[str, str]) -> str:
     if ":" in name:
         prefix, local = name.split(":", 1)
@@ -413,7 +440,7 @@ def _apply_xml_one(root: Any, operation: Operation, namespaces: _Scope) -> None:
             raise PathError("write_path_not_single", "Un attribut s'ajoute à un élément.")
         if name in owner.attrib:
             raise PathError("write_path_not_single", "Cet attribut existe déjà : « set ».")
-        owner.set(name, str(operation.value))
+        owner.set(name, _text_value(operation.value))
         return
     node = _single(_select(root, operation.path, namespaces), operation.path)
     if isinstance(node, etree._Element):
@@ -439,12 +466,12 @@ def _apply_xml_one(root: Any, operation: Operation, namespaces: _Scope) -> None:
         if operation.op == "remove":
             del owner.attrib[node.attrname]
         elif operation.op == "set":
-            owner.set(node.attrname, str(operation.value))
+            owner.set(node.attrname, _text_value(operation.value))
         else:
             raise PathError("write_path_not_single", "Cet attribut existe déjà : « set ».")
         return
     if getattr(node, "is_text", False) or getattr(node, "is_tail", False):
-        text = "" if operation.op == "remove" else str(operation.value)
+        text = "" if operation.op == "remove" else _text_value(operation.value)
         if getattr(node, "is_tail", False):
             owner.tail = text
         else:
