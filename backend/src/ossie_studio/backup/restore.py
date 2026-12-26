@@ -241,7 +241,9 @@ def read_manifest(archive: zipfile.ZipFile) -> dict[str, Any]:
         raise RestoreRefused("restore_not_a_backup")
     try:
         manifest = json.loads(archive.read(MANIFEST))
-    except (ValueError, zipfile.BadZipFile, OSError, EOFError):
+    except (ValueError, zipfile.BadZipFile, OSError, EOFError, RecursionError):
+        # `RecursionError` : un JSON trop imbriqué pour être lu. Un manifeste écrit par
+        # Ossie n'a que quelques niveaux ; celui-là n'est pas une sauvegarde.
         raise RestoreRefused("restore_not_a_backup") from None
     if (
         not isinstance(manifest, dict)
