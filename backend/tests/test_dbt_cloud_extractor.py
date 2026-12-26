@@ -14,8 +14,11 @@ from httpx import AsyncClient
 
 from ossie_studio.databases.base import DbEngineError
 from ossie_studio.databases.dbt_cloud import (
+    QUERY_REFUSED,
     QUOTA_EXCEEDED,
     TOKEN_REFUSED,
+    UNAVAILABLE,
+    UNEXPECTED,
     DbtAccess,
 )
 from ossie_studio.models import GitSpace
@@ -43,6 +46,7 @@ from tests.dbt_cloud_account import (
     ENVIRONMENT_ID,
     TOKEN,
     FakeDbtAccount,
+    Outage,
 )
 from tests.draft_helpers import DraftCollector
 from tests.test_collect_service import _base_branch, _stored
@@ -272,9 +276,17 @@ def test_noeud_supprime_disparait_noeud_modifie_mis_a_jour(account: FakeDbtAccou
 # === Ce que l'API ne donne pas ===================================================================
 
 
-def test_types_non_confirmes_absents_sans_bloquer(account: FakeDbtAccount) -> None:
+# Un serveur GraphQL refuse une requête invalide avec le statut 200 ou 400 : les deux.
+refusal = pytest.mark.parametrize("refusal_status", [200, 400])
+
+
+@refusal
+def test_types_non_confirmes_absents_sans_bloquer(
+    account: FakeDbtAccount, refusal_status: int
+) -> None:
     """Décision de Gael (24/12/2026) : modèles sémantiques, macros et lignage colonne sont
     tentés ; si l'API ne les connaît pas, le reste est collecté et le journal le dit."""
+    account.refusal_status = refusal_status
     account.unknown_fields = {"semanticModels", "macros", "lineage"}
     read = read_env()
     assert not any(uid.startswith(("macro.", "semantic_model.")) for uid in read.nodes)
@@ -286,22 +298,190 @@ def test_types_non_confirmes_absents_sans_bloquer(account: FakeDbtAccount) -> No
     ]
 
 
-def test_champ_inconnu_lecture_reduite(account: FakeDbtAccount) -> None:
-    """Un champ de la sélection complète que l'API refuse : le type est relu avec les
-    champs documentés, et le journal dit lequel."""
-    account.unknown_fields = {"ownerName"}
+@refusal
+def test_champ_refuse_tous_les_autres_gardes(account: FakeDbtAccount, refusal_status: int) -> None:
+    """Ticket f044e897 : l'API refuse deux champs du catalogue. Eux seuls manquent à raw ;
+    base, schéma, alias, colonnes, `meta`, parents et enfants y sont, et le journal nomme
+    les champs refusés."""
+    raw = Raw()
+    collect(raw)
+    expected = {uid: schema_of(raw, uid) for uid in ALL_IDS}
+    # Seule trace de ces deux champs dans les données simulées : le propriétaire de table
+    # des nœuds sans `meta.owner`, et l'étiquette de la colonne `email`.
+    for schema in expected.values():
+        for column in schema.get("properties", {}).values():
+            column.pop("x-dbt-tags", None)
+        if "owner" not in schema.get("x-dbt-meta", {}):
+            schema.pop("x-dbt-owner", None)
+
+    account.refusal_status = refusal_status
+    account.unknown_fields = {"catalog.owner", "columns.tags"}
+    read, _ = collect(raw)
+    assert {uid: schema_of(raw, uid) for uid in ALL_IDS} == expected
+    detail = "catalog.owner, catalog.columns.tags"
+    assert notes(read) == [
+        *((t, FIELDS_REDUCED, detail) for t in ("models", "sources", "seeds", "snapshots")),
+        ("", COLUMNS_UNREAD, "1"),
+    ]
+
+
+@pytest.mark.parametrize("refused", ["database", "schema", "parents", "config", "filePath"])
+def test_un_seul_champ_refuse(account: FakeDbtAccount, refused: str) -> None:
+    """Quel que soit le champ, y compris un champ que la documentation montre : le modèle
+    garde tous les autres, et la recherche du champ coûte peu de requêtes."""
+    full = read_env()
+    before = len(account.requests)
+    account.unknown_fields = {refused}
     read = read_env()
-    assert ("exposures", FIELDS_REDUCED, "") in notes(read)
-    exposure = read.nodes["exposure.librairie.tableau_ventes"]
-    # La simulation rend le nœud entier ; la sélection réduite est celle qui est acceptée.
-    assert exposure.name == "tableau_ventes"
+    model, known = (r.nodes["model.librairie.commandes"] for r in (read, full))
+    # Ce que chaque champ de l'API devient dans un nœud.
+    named = {"filePath": "path", "config": "group"}.get(refused, refused)
+    different = [f for f in vars(known) if getattr(model, f) != getattr(known, f)]
+    assert different == [named]
+    [detail] = [d for t, cause, d in notes(read) if (t, cause) == ("models", FIELDS_REDUCED)]
+    assert detail == ("parents.uniqueId" if refused == "parents" else refused)
+    # Un champ refusé se trouve en une douzaine de petites requêtes par type, au plus.
+    assert len(account.requests) - before <= before + 13 * len(account.nodes)
 
 
-def test_type_confirme_refuse_arrete_la_lecture(account: FakeDbtAccount) -> None:
+def test_colonnes_refusees_sans_conseil_trompeur(account: FakeDbtAccount) -> None:
+    """L'API refuse le nom des colonnes : les nœuds sont collectés sans elles, et le journal
+    n'accuse pas le catalogue (`dbt docs generate` n'y changerait rien)."""
+    account.unknown_fields = {"columns.name"}
+    read = read_env()
+    model = read.nodes["model.librairie.commandes"]
+    assert model.columns is None
+    assert (model.database, model.parents != ()) == ("ANALYTICS", True)
+    assert COLUMNS_UNREAD not in {cause for _, cause, _ in notes(read)}
+
+
+@refusal
+def test_type_confirme_refuse_arrete_la_lecture(
+    account: FakeDbtAccount, refusal_status: int
+) -> None:
+    raw = Raw()
+    collect(raw)
+    before = dict(raw.files)
+    account.refusal_status = refusal_status
     account.unknown_fields = {"models"}
     with pytest.raises(DbEngineError) as refused:
+        collect(raw)
+    assert refused.value.code == QUERY_REFUSED
+    assert raw.files == before
+
+
+# === Panne de dbt (ticket f044e897) ==============================================================
+
+
+@pytest.mark.parametrize("times", [1, 99])
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+@pytest.mark.parametrize("read_of", ["models", "metrics", "semanticModels", "macros", "lineage"])
+def test_panne_de_dbt_raw_garde(
+    account: FakeDbtAccount, read_of: str, status: int, times: int
+) -> None:
+    """Une panne, même d'un instant, n'est pas un champ refusé : la lecture s'arrête, que le
+    type soit confirmé ou seulement tenté, et raw reste identique."""
+    raw = Raw()
+    collect(raw)
+    before = dict(raw.files)
+    account.outage = Outage(read_of, status, times)
+    with pytest.raises(DbEngineError) as failed:
+        collect(raw)
+    assert failed.value.code == UNAVAILABLE
+    assert raw.files == before
+    # dbt revenu, la collecte suivante reprend sans rien réécrire.
+    account.outage = None
+    _, result = collect(raw)
+    assert written(result) == [] and result.deletes == []
+
+
+def _error(message: str, **more: Any) -> dict[str, Any]:
+    return {"data": None, "errors": [{"message": message, **more}]}
+
+
+@pytest.mark.parametrize("read_of", ["models", "macros", "lineage"])
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        # Réponse illisible, avec un statut de succès.
+        ("<html>Maintenance</html>", UNEXPECTED),
+        # Erreur née à l'exécution, ou dans le serveur, qui cite un champ demandé.
+        (_error('Timeout on "uniqueId"', path=["environment", "applied"]), UNAVAILABLE),
+        (
+            _error(
+                "Cannot read properties of undefined (reading 'uniqueId')",
+                extensions={"code": "INTERNAL_SERVER_ERROR"},
+            ),
+            UNAVAILABLE,
+        ),
+        # Erreur qui ne dit pas ce qu'elle reproche : dans le doute, pas un refus.
+        (_error("Something went wrong"), UNEXPECTED),
+        (_error("Rate limit exceeded"), QUOTA_EXCEEDED),
+    ],
+)
+def test_erreur_sous_un_statut_200_raw_garde(
+    account: FakeDbtAccount, read_of: str, body: Any, code: str
+) -> None:
+    raw = Raw()
+    collect(raw)
+    before = dict(raw.files)
+    account.outage = Outage(read_of, 200, body=body)
+    with pytest.raises(DbEngineError) as failed:
+        collect(raw)
+    assert failed.value.code == code
+    assert raw.files == before
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "code"),
+    [
+        (502, "<html>Bad Gateway</html>", UNAVAILABLE),
+        (200, "<html>Maintenance</html>", UNEXPECTED),
+        # L'état de l'environnement disparaît entre deux pages.
+        (200, {"data": {"environment": {"applied": None}}}, READ_INCOMPLETE),
+    ],
+)
+def test_panne_au_milieu_de_la_pagination(
+    account: FakeDbtAccount, status: int, body: Any, code: str
+) -> None:
+    model = account.nodes["models"][0]
+    account.nodes["models"] = [
+        {**model, "uniqueId": f"model.librairie.m{i}", "name": f"m{i}"} for i in range(5)
+    ]
+    account.page_size_cap = 2
+    raw = Raw()
+    collect(raw)
+    before = dict(raw.files)
+    account.outage = Outage("models", status, body=body, next_page=True)
+    with pytest.raises(DbEngineError) as failed:
+        collect(raw)
+    assert failed.value.code == code
+    assert raw.files == before
+
+
+def test_refus_passager_relu_en_entier(account: FakeDbtAccount) -> None:
+    """La requête est refusée une fois, puis chaque champ est accepté : rien ne manque."""
+    full = read_env()
+    account.outage = Outage("models", 400, body=_error("Bad request"))
+    read = read_env()
+    assert read.nodes == full.nodes
+    assert notes(read) == notes(full)
+
+
+def test_rien_de_dbt_ne_sort_dans_le_journal(
+    account: FakeDbtAccount, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Ni le jeton ni le texte d'une erreur de dbt : seulement les champs demandés par Ossie."""
+    secret = f"détail interne {TOKEN}"
+    account.unknown_fields = {"columns.tags"}
+    read = read_env()
+    account.outage = Outage("models", 400, 99, _error(f"{secret} 'uniqueId'"))
+    with pytest.raises(DbEngineError) as refused:
         read_env()
-    assert refused.value.code == "dbt_unexpected_response"
+    output = capsys.readouterr()
+    haystack = "\n".join([output.out, output.err, str(refused.value), str(notes(read))])
+    assert "dbt_cloud_fields_refused" in haystack
+    assert TOKEN not in haystack and "détail interne" not in haystack
 
 
 def test_environnement_inconnu(account: FakeDbtAccount) -> None:
@@ -351,6 +531,7 @@ async def test_collecteur_inscrit_puis_ne_reecrit_rien(
         ({"valid_tokens": set()}, TOKEN_REFUSED),
         ({"cut_after": 4, "cut_status": 429}, QUOTA_EXCEEDED),
         ({"cut_after": 4}, "dbt_discovery_unreachable"),
+        ({"outage": Outage("macros", 503, 99)}, UNAVAILABLE),
     ],
 )
 async def test_collecteur_echec_propre_raw_garde(

@@ -11,10 +11,11 @@ métriques. Elle ne confirme ni les modèles sémantiques, ni les macros, ni le 
 colonne. Décision de Gael (24/12/2026) : les tenter sans bloquer. Chacun a sa requête ;
 si l'API ne le connaît pas, la collecte continue sans lui et le journal le dit.
 
-Les champs demandés ne sont pas tous vérifiables sans compte réel. Pour qu'un champ
-inconnu de l'API ne prive pas la source d'un type entier, chaque type a deux sélections :
-la complète, puis, si l'API la refuse, une sélection réduite aux champs documentés ; le
-journal dit alors quel type a été lu en réduit.
+Les champs demandés ne sont pas tous vérifiables sans compte réel. Quand l'API refuse la
+requête d'un type, les champs qu'elle ne connaît pas sont cherchés un à un et le type est
+relu avec tous les autres ; le journal nomme ceux qui manquent. Seul un refus de la requête
+mène là : une panne de dbt, une réponse illisible ou une erreur qu'on ne sait pas lire
+arrêtent la lecture, et raw garde ce qu'il avait (ticket f044e897).
 
 Pagination par curseur (`first`, `after`, `pageInfo`) jusqu'à la dernière page. Un
 curseur qui n'avance pas, ou moins de nœuds que le `totalCount` annoncé, arrêtent la
@@ -24,7 +25,7 @@ lecture : mieux vaut ne rien écrire qu'écrire un environnement tronqué.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -33,6 +34,7 @@ import structlog
 
 from ossie_studio.databases.base import DbEngineError
 from ossie_studio.databases.dbt_cloud import (
+    QUERY_REFUSED,
     UNEXPECTED,
     DbtAccess,
     discovery_query,
@@ -56,22 +58,32 @@ COLUMN_LINEAGE_UNAVAILABLE = "dbt_column_lineage_unavailable"
 
 ERROR_CODES: tuple[str, ...] = (ENVIRONMENT_NOT_FOUND, NOT_APPLIED, READ_INCOMPLETE)
 
-_BASIC = "uniqueId name description resourceType filePath tags"
-_COLUMNS = "catalog { owner columns { name type description tags } }"
-_PARENTS = "parents { uniqueId }"
-_CHILDREN = "children { uniqueId }"
+# Le seul champ sans lequel un nœud ne se lit pas.
+_ID = "uniqueId"
+_BASIC = (_ID, "name", "description", "resourceType", "filePath", "tags")
+_COLUMN = "catalog.columns."
+_COLUMN_NAME = f"{_COLUMN}name"
+_CATALOG = (
+    "catalog.owner",
+    _COLUMN_NAME,
+    f"{_COLUMN}type",
+    f"{_COLUMN}description",
+    f"{_COLUMN}tags",
+)
+_PARENTS = "parents.uniqueId"
+_CHILDREN = "children.uniqueId"
 
 
 @dataclass(frozen=True)
 class NodeType:
     """Un type de nœud et sa requête : `state` (`applied` ou `definition`), le champ de
-    connexion GraphQL, la sélection complète et la réduite."""
+    connexion GraphQL, et les champs demandés à chaque nœud, un chemin par champ
+    (`catalog.columns.name`) pour pouvoir en retirer un seul."""
 
     resource_type: str
     state: str
     field: str
-    full: str
-    minimal: str = _BASIC
+    fields: tuple[str, ...]
     # Type confirmé par la documentation : un refus de l'API arrête la collecte. Sinon,
     # le type est tenté et son absence notée.
     confirmed: bool = True
@@ -84,62 +96,99 @@ NODE_TYPES: tuple[NodeType, ...] = (
         "model",
         "applied",
         "models",
-        f"{_BASIC} meta fqn database schema alias materializedType access config "
-        f"{_COLUMNS} {_PARENTS} {_CHILDREN}",
+        (
+            *_BASIC,
+            *("meta", "fqn", "database", "schema", "alias"),
+            *("materializedType", "access", "config"),
+            *_CATALOG,
+            _PARENTS,
+            _CHILDREN,
+        ),
         has_columns=True,
     ),
     NodeType(
         "source",
         "applied",
         "sources",
-        f"{_BASIC} meta fqn database schema identifier sourceName sourceDescription "
-        f"{_COLUMNS} {_CHILDREN}",
+        (
+            *_BASIC,
+            *("meta", "fqn", "database", "schema", "identifier"),
+            *("sourceName", "sourceDescription"),
+            *_CATALOG,
+            _CHILDREN,
+        ),
         has_columns=True,
     ),
     NodeType(
         "seed",
         "applied",
         "seeds",
-        f"{_BASIC} meta fqn database schema alias {_COLUMNS} {_CHILDREN}",
+        (*_BASIC, "meta", "fqn", "database", "schema", "alias", *_CATALOG, _CHILDREN),
         has_columns=True,
     ),
     NodeType(
         "snapshot",
         "applied",
         "snapshots",
-        f"{_BASIC} meta fqn database schema alias {_COLUMNS} {_PARENTS} {_CHILDREN}",
+        (*_BASIC, "meta", "fqn", "database", "schema", "alias", *_CATALOG, _PARENTS, _CHILDREN),
         has_columns=True,
     ),
-    NodeType("test", "applied", "tests", f"{_BASIC} meta fqn testType columnName {_PARENTS}"),
+    NodeType(
+        "test", "applied", "tests", (*_BASIC, "meta", "fqn", "testType", "columnName", _PARENTS)
+    ),
     NodeType(
         "exposure",
         "applied",
         "exposures",
-        f"{_BASIC} meta fqn exposureType url ownerName {_PARENTS}",
+        (*_BASIC, "meta", "fqn", "exposureType", "url", "ownerName", _PARENTS),
     ),
-    NodeType("metric", "definition", "metrics", f"{_BASIC} meta type formula filter {_PARENTS}"),
+    NodeType(
+        "metric",
+        "definition",
+        "metrics",
+        (*_BASIC, "meta", "type", "formula", "filter", _PARENTS),
+    ),
     NodeType(
         "semantic_model",
         "definition",
         "semanticModels",
-        f"{_BASIC} meta {_PARENTS}",
+        (*_BASIC, "meta", _PARENTS),
         confirmed=False,
     ),
-    NodeType("macro", "definition", "macros", f"{_BASIC} meta", confirmed=False),
+    NodeType("macro", "definition", "macros", (*_BASIC, "meta"), confirmed=False),
 )
 
 # Lignage colonne : non documenté dans la Discovery API, tenté à part (voir en tête).
-_COLUMN_LINEAGE = "uniqueId catalog { columns { name lineage { uniqueId name } } }"
+_COLUMN_LINEAGE = (
+    _ID,
+    _COLUMN_NAME,
+    f"{_COLUMN}lineage.uniqueId",
+    f"{_COLUMN}lineage.name",
+)
 
 _ENVIRONMENT = "query ($id: BigInt!) { environment(id: $id) { dbtProjectName } }"
 
 
-def _page_query(node_type: NodeType, selection: str) -> str:
+def _selection(fields: Iterable[str]) -> str:
+    """La sélection GraphQL de ces chemins : `catalog.owner` → `catalog { owner }`."""
+    tree: dict[str, Any] = {}
+    for path in fields:
+        branch = tree
+        for name in path.split("."):
+            branch = branch.setdefault(name, {})
+
+    def render(branch: dict[str, Any]) -> str:
+        return " ".join(f"{n} {{ {render(sub)} }}" if sub else n for n, sub in branch.items())
+
+    return render(tree)
+
+
+def _page_query(node_type: NodeType, fields: Iterable[str]) -> str:
     return (
         "query ($id: BigInt!, $first: Int!, $after: String) { environment(id: $id) { "
         f"{node_type.state} {{ {node_type.field}(first: $first, after: $after) {{ "
-        f"edges {{ node {{ {selection} }} }} pageInfo {{ hasNextPage endCursor }} totalCount "
-        "} } } }"
+        f"edges {{ node {{ {_selection(fields)} }} }} pageInfo {{ hasNextPage endCursor }} "
+        "totalCount } } } }"
     )
 
 
@@ -193,6 +242,8 @@ class EnvironmentRead:
     nodes: dict[str, DbtNode] = field(default_factory=dict)
     notes: list[ReadNote] = field(default_factory=list)
     calls: int = 0
+    # Types dont l'API refuse les colonnes : leur absence ne vient pas du catalogue.
+    columns_refused: set[str] = field(default_factory=set)
 
 
 def _text(value: Any) -> str:
@@ -326,7 +377,7 @@ class EnvironmentReader:
             unread = sorted(
                 n.unique_id
                 for n in read.nodes.values()
-                if n.columns is None and n.resource_type in _COLUMN_TYPES
+                if n.columns is None and n.resource_type in _COLUMN_TYPES - read.columns_refused
             )
             if unread:
                 read.notes.append(ReadNote("", COLUMNS_UNREAD, f"{len(unread)}"))
@@ -338,27 +389,90 @@ class EnvironmentReader:
         self, client: httpx.AsyncClient, read: EnvironmentRead, node_type: NodeType
     ) -> None:
         try:
-            raws = await self._pages(client, read, node_type, node_type.full)
+            raws = await self._pages(client, read, node_type, node_type.fields)
         except DbEngineError as exc:
-            if exc.code != UNEXPECTED:
+            if exc.code != QUERY_REFUSED:
                 raise
             try:
-                raws = await self._pages(client, read, node_type, node_type.minimal)
+                raws = await self._read_known_fields(client, read, node_type)
             except DbEngineError as again:
-                if again.code != UNEXPECTED or node_type.confirmed:
+                if again.code != QUERY_REFUSED or node_type.confirmed:
                     raise
                 read.notes.append(ReadNote(node_type.field, TYPE_UNAVAILABLE))
                 return
-            read.notes.append(ReadNote(node_type.field, FIELDS_REDUCED))
         for raw in raws:
             node = node_from_api(node_type, raw)
             if node is not None:
                 read.nodes[node.unique_id] = node
 
-    async def _pages(
-        self, client: httpx.AsyncClient, read: EnvironmentRead, node_type: NodeType, selection: str
+    async def _read_known_fields(
+        self, client: httpx.AsyncClient, read: EnvironmentRead, node_type: NodeType
     ) -> list[dict[str, Any]]:
-        query = _page_query(node_type, selection)
+        """Relit un type sans les seuls champs que l'API refuse, et les nomme au journal.
+        Lève `dbt_query_refused` quand l'API ne connaît pas le type lui-même."""
+        if not await self._accepts(client, read, node_type, ()):
+            raise DbEngineError(QUERY_REFUSED)
+        refused = await self._refused(client, read, node_type, node_type.fields)
+        dropped = set(refused)
+        if _COLUMN_NAME in dropped:
+            # Une colonne sans nom ne se garde pas : ses autres champs ne servent à rien.
+            dropped.update(f for f in node_type.fields if f.startswith(_COLUMN))
+            read.columns_refused.add(node_type.resource_type)
+        kept = tuple(f for f in node_type.fields if f not in dropped)
+        raws = await self._pages(client, read, node_type, kept)
+        if refused:
+            log.info("dbt_cloud_fields_refused", type=node_type.field, fields=refused)
+            read.notes.append(ReadNote(node_type.field, FIELDS_REDUCED, ", ".join(refused)))
+        return raws
+
+    async def _refused(
+        self,
+        client: httpx.AsyncClient,
+        read: EnvironmentRead,
+        node_type: NodeType,
+        fields: tuple[str, ...],
+    ) -> list[str]:
+        """Ceux de ces champs que l'API ne connaît pas, cherchés par moitiés : quelques
+        petites requêtes, et le résultat ne dépend pas du texte de ses erreurs."""
+        if await self._accepts(client, read, node_type, fields):
+            return []
+        if len(fields) == 1:
+            return list(fields)
+        half = len(fields) // 2
+        return [
+            *await self._refused(client, read, node_type, fields[:half]),
+            *await self._refused(client, read, node_type, fields[half:]),
+        ]
+
+    async def _accepts(
+        self,
+        client: httpx.AsyncClient,
+        read: EnvironmentRead,
+        node_type: NodeType,
+        fields: tuple[str, ...],
+    ) -> bool:
+        """L'API accepte-t-elle une requête de ces champs (et de l'identifiant) ? Tout
+        autre échec qu'un refus de la requête est levé."""
+        query = _page_query(node_type, (_ID, *fields))
+        read.calls += 1
+        try:
+            await discovery_query(
+                client, self._access, query, {"id": self._id, "first": 1, "after": None}
+            )
+        except DbEngineError as exc:
+            if exc.code != QUERY_REFUSED:
+                raise
+            return False
+        return True
+
+    async def _pages(
+        self,
+        client: httpx.AsyncClient,
+        read: EnvironmentRead,
+        node_type: NodeType,
+        fields: tuple[str, ...],
+    ) -> list[dict[str, Any]]:
+        query = _page_query(node_type, fields)
         found: list[dict[str, Any]] = []
         after: str | None = None
         total: int | None = None
@@ -369,6 +483,8 @@ class EnvironmentReader:
             read.calls += 1
             connection = _connection(data, node_type)
             if connection is None:
+                if after is not None:
+                    raise DbEngineError(READ_INCOMPLETE)
                 # Environnement sans état de ce genre : rien à lire pour ce type.
                 return found
             edges = connection.get("edges")
@@ -398,7 +514,7 @@ class EnvironmentReader:
         try:
             raws = await self._pages(client, read, models, _COLUMN_LINEAGE)
         except DbEngineError as exc:
-            if exc.code != UNEXPECTED:
+            if exc.code != QUERY_REFUSED:
                 raise
             read.notes.append(ReadNote("", COLUMN_LINEAGE_UNAVAILABLE))
             return
