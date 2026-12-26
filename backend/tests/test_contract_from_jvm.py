@@ -8,10 +8,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers.application import module_key
 from ossie_studio.parsers.conventions import load_schema
-from ossie_studio.parsers.jvm_entrypoints import Annotation
+from ossie_studio.parsers.jvm_entrypoints import Annotation, entry_point
 from ossie_studio.parsers.jvm_http import (
     ANONYMOUS,
     DENY,
@@ -380,6 +382,71 @@ class Commande { private Long id; }
     assert list(doc["paths"]) == ["/api/commandes/{id}"]
     parameters = doc["paths"]["/api/commandes/{id}"]["get"]["parameters"]
     assert [(p["name"], p["in"]) for p in parameters] == [("id", "path")]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ('"/commandes"', "/commandes"),
+        ('""', ""),
+        ('"/café\\tx"', "/café\tx"),
+        ('"/période/{id:\\\\d+}"', "/période/{id:\\d+}"),
+        ('"\\t\\n\\\\\\"\\\'\\u00e9"', "\t\n\\\"'é"),
+        ('"/prix/€\\u20ac"', "/prix/€€"),
+        ('"/smile/\\uD83D\\uDE00"', "/smile/\U0001f600"),
+        ('"C:\\x"', "C:\\x"),
+        ('"fin\\u12"', "fin\\u12"),
+        ('"demi\\uD83D"', "demi\\uD83D"),
+        ('"\\uuu0041\\101\\40"', "AA "),
+    ],
+)
+def test_echappements_d_une_chaine(raw: str, expected: str) -> None:
+    """Ticket E9 : les échappements sont décodés caractère par caractère ; une lettre
+    accentuée écrite telle quelle n'est pas relue comme du Latin-1, et un échappement
+    inconnu ou incomplet est gardé tel qu'écrit, sans exception."""
+    assert JvmScope().value(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "source"),
+    [
+        (
+            "src/main/java/com/acme/shop/CommandeController.java",
+            b"""package com.acme.shop;
+import org.springframework.web.bind.annotation.*;
+@RestController
+@RequestMapping("/api")
+public class CommandeController {
+    @GetMapping("/p\xc3\xa9riode/{id:\\\\d+}")
+    public String periode(@PathVariable String id) { return ""; }
+}
+""",
+        ),
+        (
+            "src/main/kotlin/com/acme/shop/CommandeController.kt",
+            b"""package com.acme.shop
+
+@RestController
+@RequestMapping("/api")
+class CommandeController {
+    @GetMapping("/p\xc3\xa9riode/{id:\\\\d+}")
+    fun periode(@PathVariable id: String): String = ""
+}
+""",
+        ),
+    ],
+)
+def test_route_accentuee_avec_echappement(path: str, source: bytes) -> None:
+    """Ticket E9 : la route garde son accent quand elle porte aussi un échappement."""
+    methods = _methods({path: source})["com-acme-shop-commandecontroller"]
+    assert [m["entryPoint"]["route"] for m in methods] == ["/api/période/{id:\\d+}"]
+
+
+def test_sujet_de_message_echappements_decodes() -> None:
+    """Ticket E9 : le sujet littéral d'un écouteur est lu comme la route, échappements
+    décodés (`\\\\.` d'un motif de sujet donne `\\.`)."""
+    listener = Annotation("KafkaListener", {"topicPattern": '"r\\u00e9assort\\\\..*"'})
+    assert entry_point([listener], []) == {"kind": "message", "topic": "réassort\\..*"}
 
 
 def test_expressions_pre_authorize() -> None:
