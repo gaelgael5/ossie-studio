@@ -91,6 +91,12 @@ export function UsersPage() {
   const CREATE_TEAM = '__create__'
   const data = users.data
   const total = data?.total ?? 0
+  // Ticket G4 : la dernière ligne d'une page a disparu (compte supprimé, ou sorti du filtre) ;
+  // la page demandée est au-delà du total. On revient à la dernière page qui a des lignes,
+  // sans repartir de la première ; « Aucun utilisateur. » reste pour un total nul.
+  const lastOffset = total > 0 ? Math.floor((total - 1) / PAGE) * PAGE : 0
+  const beyond = Boolean(data && data.users.length === 0 && offset > lastOffset)
+  if (beyond) setOffset(lastOffset)
   const formatDate = (iso: string | null) =>
     iso ? new Intl.DateTimeFormat(i18n.resolvedLanguage, { dateStyle: 'medium' }).format(new Date(iso)) : '—'
 
@@ -101,7 +107,7 @@ export function UsersPage() {
       <p className="info-note small" role="note">
         {t('profileGlobalUser')}
       </p>
-      <ErrorList messages={messages} />
+      <ErrorList messages={users.error ? [...messages, ...errorMessages(t, users.error)] : messages} />
 
       <div className="page-body stack">
         <div className="toolbar">
@@ -385,9 +391,9 @@ export function UsersPage() {
               <span className="muted">{t('usersTotal', { count: total })}</span>
             </div>
           </>
-        ) : (
+        ) : !beyond ? (
           <div className="empty-note">{t('noUsers')}</div>
-        )}
+        ) : null}
       </div>
       {deleting ? (
         <AccountDeleteDialog user={deleting} onClose={() => setDeleting(null)} onDeleted={invalidateUsers} />
