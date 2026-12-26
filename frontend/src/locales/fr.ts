@@ -1096,6 +1096,7 @@ export const fr = {
     validation_relation_profile_rules_missing: 'profil de relations : aucune règle valide',
     validation_relation_profile_unknown: 'la source cite le profil de relations {{profile}}, qui n’existe pas',
     validation_governance_id_invalid: 'identifiant « {{id}} » inutilisable comme nom de fichier : ce fichier est ignoré. Un tag s’écrit en segments séparés par « / », chacun en minuscules, chiffres, « - » ou « _ », commençant par une lettre ou un chiffre ; une classification ou une certification n’admet ni espace, ni caractère de contrôle, ni « / », ni « \\ », ni point en tête',
+    validation_governance_field_type_invalid: 'le champ « {{field}} » n’a pas le type attendu (links et properties : un objet clé → valeur ; levels : une liste) ; il est lu comme vide tant que le fichier n’est pas corrigé',
     validation_asset_classification_invalid: 'valeur de classification {{value}} invalide pour le schéma {{scheme}} (schéma ou niveau inconnu, ou une seule valeur permise)',
     validation_asset_field_classification_invalid: 'champ {{field}} : valeur de classification {{value}} invalide pour le schéma {{scheme}} (schéma ou niveau inconnu, ou une seule valeur permise)',
     validation_asset_referentiel_link_broken: 'lien cassé vers le référentiel {{referentiel}} (propriété {{field}})',

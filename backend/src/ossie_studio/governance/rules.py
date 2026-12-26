@@ -36,6 +36,7 @@ from ossie_studio.governance.repo import (
     TAGS_DIR,
     Scheme,
     cert_path,
+    misshapen_fields,
     path_or_none,
     read_certs,
     read_schemes,
@@ -123,6 +124,10 @@ class GovernanceRule:
                 names.add(level.name)
                 shorts.add(level.short_name)
         self._rules_and_profiles(view, schemes, add)
+        # Défaut D4 : un champ écrit à la main avec un mauvais type (`links` en liste,
+        # `levels: 3`) est lu comme vide ; le fichier est nommé ici.
+        for rel, key in misshapen_fields(DiskFiles(view)):
+            add(rel, "governance_field_type_invalid", field=key)
         return out
 
     @staticmethod

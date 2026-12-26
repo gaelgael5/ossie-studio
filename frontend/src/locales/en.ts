@@ -1094,6 +1094,7 @@ export const en = {
     validation_relation_profile_rules_missing: 'relationship profile: no valid rule',
     validation_relation_profile_unknown: 'the source cites the relationship profile {{profile}}, which does not exist',
     validation_governance_id_invalid: 'identifier “{{id}}” cannot be used as a file name: this file is ignored. A tag is written as segments separated by “/”, each made of lowercase letters, digits, “-” or “_”, starting with a letter or a digit; a classification or certification allows no space, no control character, no “/”, no “\\” and no leading dot',
+    validation_governance_field_type_invalid: 'field “{{field}}” does not have the expected type (links and properties: a key → value object; levels: a list); it is read as empty until the file is fixed',
     validation_asset_classification_invalid: 'classification value {{value}} invalid for the scheme {{scheme}} (unknown scheme or level, or a single value allowed)',
     validation_asset_field_classification_invalid: 'field {{field}}: classification value {{value}} invalid for the scheme {{scheme}} (unknown scheme or level, or a single value allowed)',
     validation_asset_referentiel_link_broken: 'broken link to the reference list {{referentiel}} (property {{field}})',
