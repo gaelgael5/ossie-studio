@@ -593,6 +593,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_sequence_icon_external_link",
     "carto_sequence_icon_foreign_object",
     "carto_sequence_icon_image",
+    "carto_sequence_icon_element_forbidden",
     "carto_sequence_icon_viewbox_missing",
     "carto_sequence_icon_name_invalid",
     "carto_sequence_icon_exists",
