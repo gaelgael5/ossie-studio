@@ -759,6 +759,44 @@ def test_signature_absente_ou_mal_formee_refusee(signature: object) -> None:
         assert caught.value.code == "restore_other_master_key"
 
 
+@pytest.mark.parametrize(
+    "check",
+    [
+        None,
+        "0" * 64,
+        [],
+        {},
+        {"value": None},
+        {"value": 0},
+        {"value": ""},
+        {"value": ["0" * 64]},
+        {"value": "é"},
+        {"value": "é" * 64},
+        {"value": "é" * 1_000_000},
+    ],
+)
+def test_empreinte_de_cle_absente_ou_mal_formee_refusee_par_son_nom(check: object) -> None:
+    """L'empreinte de la clé maîtresse est lue dans un manifeste que rien n'a encore
+    vérifié : aucune forme inattendue, texte non ASCII compris, ne fait une panne ; toutes
+    reçoivent le refus « autre clé maîtresse »."""
+    key = bytes.fromhex(TEST_MASTER_KEY)
+    manifest: dict[str, Any] = {"format": FORMAT, "format_version": FORMAT_VERSION}
+    if check is not None:
+        manifest["key_check"] = check
+    empty = io.BytesIO()
+    with zipfile.ZipFile(empty, "w"):
+        pass
+    with zipfile.ZipFile(empty) as archive:
+        with pytest.raises(RestoreRefused) as caught:
+            plan_archive(archive, manifest, key)
+        assert caught.value.code == "restore_other_master_key"
+        # La bonne empreinte passe ce contrôle et atteint le suivant.
+        manifest["key_check"] = {"value": key_check(key)}
+        with pytest.raises(RestoreRefused) as caught:
+            plan_archive(archive, manifest, key)
+        assert caught.value.code == "restore_signature_invalid"
+
+
 # --- Critère 3 : archive d'un schéma plus ancien ------------------------------------------
 
 
