@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NOTHING, mergeRows, serverRows, settled, withApplied, withMineKept, withRemoved, withServerTaken } from './pendingValues'
+import { NOTHING, mergeRows, serverRows, settled, withApplied, withMineKept, withRemoved, withServerTaken, withoutSent } from './pendingValues'
 
 // Les modifications en attente de l'onglet Valeurs, hors écran (ticket 24b501cf) : l'identité
 // des valeurs et la fusion avec la liste du serveur. L'onglet lui-même est éprouvé dans
@@ -171,5 +171,56 @@ describe('pendingValues — trancher un conflit (décision de Gael, ticket 24b50
   it('une valeur sans modification en attente : rien ne change', () => {
     expect(withMineKept(modified, changedFr, be, newUid)).toBe(modified)
     expect(withServerTaken(modified, be)).toBe(modified)
+  })
+})
+
+// Bug C13 : au retour d'un enregistrement, seul ce qui est parti cesse d'attendre.
+describe('pendingValues — retour d’un enregistrement (bug C13)', () => {
+  const at = (values: Record<string, unknown>[], key: string[] = KEY) => serverRows(values, undefined, key)
+
+  it('rien d’appliqué pendant l’envoi : plus rien n’attend', () => {
+    const before = at([BE, FR])
+    const sent = settled(withApplied(NOTHING, before, { uid: null }, AT, undefined, newUid)!, [BE, FR])
+    expect(withoutSent(sent, sent, at([BE, FR, AT]), [BE, FR, AT], newUid)).toBe(NOTHING)
+  })
+
+  it('une modification appliquée pendant l’envoi reste, rapportée à la liste relue', () => {
+    const before = at([BE, FR])
+    const sent = settled(withApplied(NOTHING, before, { uid: null }, AT, undefined, newUid)!, [BE, FR])
+    const fr = before[1].uid
+    const current = withApplied(sent, before, { uid: fr }, { ...FR, libelle: 'République' }, undefined, newUid)!
+    const values = [BE, FR, AT]
+    const next = withoutSent(current, sent, at(values), values, newUid)
+    expect(next.added).toEqual([])
+    expect(next.since).toBe(values)
+    expect(mergeRows(at(values), next).map((r) => [r.value, r.modified, r.elsewhere])).toEqual([
+      [BE, false, undefined],
+      [{ ...FR, libelle: 'République' }, true, undefined],
+      [AT, false, undefined],
+    ])
+  })
+
+  it('référentiel sans clé : la valeur ajoutée puis modifiée pendant l’envoi devient la modification de la valeur enregistrée', () => {
+    const before = at([{ n: 1 }], [])
+    const sent = settled(withApplied(NOTHING, before, { uid: null }, { n: 2 }, undefined, () => 'a1')!, [{ n: 1 }])
+    const current = withApplied(sent, before, { uid: 'a1' }, { n: 3 }, undefined, newUid)!
+    const values = [{ n: 1 }, { n: 2 }]
+    const next = withoutSent(current, sent, at(values, []), values, newUid)
+    expect(mergeRows(at(values, []), next).map((r) => [r.value, r.modified])).toEqual([
+      [{ n: 1 }, false],
+      [{ n: 3 }, true],
+    ])
+  })
+
+  it('ajoutée, envoyée, puis supprimée pendant l’envoi : la valeur enregistrée est à supprimer', () => {
+    const before = at([BE])
+    const sent = settled(withApplied(NOTHING, before, { uid: null }, AT, undefined, () => 'a1')!, [BE])
+    const current = withRemoved(sent, before, { uid: 'a1' })
+    const values = [BE, AT]
+    const next = withoutSent(current, sent, at(values), values, newUid)
+    expect(mergeRows(at(values), next).map((r) => [r.value, r.deleted])).toEqual([
+      [BE, false],
+      [AT, true],
+    ])
   })
 })
