@@ -618,8 +618,13 @@ async def start(
 async def _token(
     endpoint: str, form: Mapping[str, str], client: OAuthClient
 ) -> tuple[str, dict[str, Any] | None]:
-    """Demande au point d'échange. Rend (« ok », réponse), ou (« rejected » | « invalid »
-    | « blocked » | « unreachable », None)."""
+    """Demande au point d'échange. Rend (« ok », réponse), ou (« rejected » | « refused »
+    | « invalid » | « blocked » | « unreachable », None).
+
+    « rejected » : le serveur d'autorisation dit que l'autorisation présentée (code ou
+    jeton de renouvellement) n'est plus valable (`invalid_grant`, RFC 6749 §5.2).
+    « refused » : toute autre réponse 4xx (limite de débit, délai, application refusée,
+    page d'un pare-feu…), qui ne dit rien du jeton présenté."""
     data = dict(form)
     headers: dict[str, str] = {}
     if client.secret is not None and client.method == BASIC:
@@ -641,7 +646,9 @@ async def _token(
             # Le code d'erreur OAuth seulement, borné : jamais la description libre.
             error=re.sub(r"[^a-z_]", "", str(refusal))[:40] if isinstance(refusal, str) else "",
         )
-        return ("rejected" if 400 <= reply.status < 500 else "unreachable"), None
+        if not 400 <= reply.status < 500:
+            return "unreachable", None
+        return ("rejected" if refusal == "invalid_grant" else "refused"), None
     answer = _json_object(reply.body)
     return ("ok", answer) if answer is not None else ("invalid", None)
 
@@ -958,7 +965,9 @@ async def _renew(
         },
         client,
     )
-    if outcome in ("blocked", "unreachable"):
+    if outcome in ("blocked", "unreachable", "refused"):
+        # Rien ne dit que le jeton de renouvellement est perdu (limite de débit, délai,
+        # pare-feu…) : il est gardé, et retenté à l'ouverture suivante.
         raise OAuthError(UNREACHABLE)
     renewed = (
         _grant(
@@ -975,8 +984,9 @@ async def _renew(
     async with acquire() as conn:
         if renewed is None:
             if outcome == "rejected":
-                # Le serveur d'autorisation n'en veut plus : inutile de le rejouer à
-                # chaque ouverture. La personne devra se reconnecter.
+                # Le serveur d'autorisation dit que ce jeton n'est plus valable
+                # (`invalid_grant`) : inutile de le rejouer à chaque ouverture. La
+                # personne devra se reconnecter.
                 dead = dataclasses.replace(grant, refresh_token=None)
                 await db_replace_secret_value(
                     conn, secret_slug, crypto.encrypt(dead.dump()), user_id
