@@ -20,6 +20,38 @@ describe('problemMessage (règle carto)', () => {
   })
 })
 
+// Ticket G2 (epic 0dcc66bc) : ces codes s'affichaient bruts et bloquaient la publication.
+describe('problemMessage : codes de la cartographie et de la validation qui avaient perdu leur texte', () => {
+  it('la clé d’objet qui ne correspond pas au fichier est citée', () => {
+    const text = problemMessage(t, carto('object_key_mismatch', { detail: 'APP-STOCK' }))
+    expect(text).toContain('APP-STOCK')
+    expect(text).not.toContain('object_key_mismatch')
+  })
+
+  it.each([
+    ['object_misplaced', {}],
+    ['object_wrong_folder', { detail: 'application' }],
+    ['object_key_duplicate', { detail: 'APP-STOCK' }],
+    ['relation_self', { detail: 'APP-STOCK' }],
+    ['relation_endpoint_missing', {}],
+    ['type_slug_invalid', { detail: 'Mauvais Slug' }],
+    ['type_archimate_unknown', { detail: 'Inconnu' }],
+  ])('%s a sa phrase, avec la valeur en cause', (code, args: Record<string, string>) => {
+    const text = problemMessage(t, carto(code, args))
+    expect(text).not.toBe(code)
+    if (args.detail) expect(text).toContain(args.detail)
+  })
+
+  it.each([
+    ['values_not_list', {}],
+    ['import_rest_operation_invalid', { import: 'catalogue' }],
+  ])('%s (hors cartographie) a sa phrase', (code, args: Record<string, string>) => {
+    const text = problemMessage(t, { ...carto(code, args), rule: 'referentiel' })
+    expect(text).not.toBe(code)
+    if (args.import) expect(text).toContain(args.import)
+  })
+})
+
 describe('problemMessage (règle qui a levé, enabler 95c13cb5)', () => {
   it('nomme la règle et l’exception, carto comprise', () => {
     const crashed = carto('rule_crashed', { rule: 'carto', detail: 'ValueError: x' })

@@ -183,6 +183,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_config.py",
         "test_crypto.py",
         "test_errors.py",
+        "test_problem_codes.py",
         "test_json_guard.py",
         "test_body_limit.py",
         "test_conventions.py",

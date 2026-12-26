@@ -3,6 +3,7 @@ import i18n from './i18n'
 import { fr } from './locales/fr'
 import { en } from './locales/en'
 import errorCodes from './errorCodes.json'
+import problemCodes from './problemCodes.json'
 
 function flatKeys(obj: Record<string, unknown>, prefix = ''): string[] {
   return Object.entries(obj).flatMap(([k, v]) =>
@@ -82,6 +83,24 @@ test('chaque code d’erreur a une traduction FR et EN', () => {
     expect(frErrors[code], `FR manque pour ${code}`).toBeTruthy()
     expect(enErrors[code], `EN manque pour ${code}`).toBeTruthy()
   }
+})
+
+// Ticket G2 (epic 0dcc66bc) : un code de problème sans texte s'affichait brut sur la page de
+// validation avant publication. La liste est relevée dans le serveur
+// (`backend/tests/test_problem_codes.py`) ; chaque code a son texte dans la famille de clés
+// que l'écran cherche (`problemMessage`).
+test('chaque code de problème émis par le serveur a son texte FR et EN', () => {
+  const frTexts = fr.translation as Record<string, unknown>
+  const enTexts = en.translation as Record<string, unknown>
+  const missing: string[] = []
+  for (const [family, codes] of Object.entries(problemCodes)) {
+    for (const code of codes) {
+      const key = `${family}_${code}`
+      if (typeof frTexts[key] !== 'string' || !frTexts[key]) missing.push(`FR ${key}`)
+      if (typeof enTexts[key] !== 'string' || !enTexts[key]) missing.push(`EN ${key}`)
+    }
+  }
+  expect(missing).toEqual([])
 })
 
 test('le constat « identifiant inutilisable » décrit la règle réellement appliquée (ticket 01a26e81)', () => {
