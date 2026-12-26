@@ -69,6 +69,39 @@ describe('Retour à l’origine — adresses (ticket 0a5b6031)', () => {
     }
   })
 
+  // Ticket D22 (epic 0dcc66bc) : un caractère de contrôle passait, et react-router levait
+  // pendant le rendu du bouton de retour (page blanche).
+  it('une origine qui contient un caractère de contrôle est écartée', () => {
+    const fromLink = new URLSearchParams('retour=/%09/example.org/login').get('retour')
+    for (const bad of [fromLink, '/\t/example.org/login', '/\n/example.org', '/\r/example.org', '/themes/a\tb', '/themes/\u0000']) {
+      expect(safeOrigin(bad), JSON.stringify(bad)).toBeNull()
+      expect(withOrigin('/contrats/CTR-A', bad)).toBe('/contrats/CTR-A')
+    }
+    for (const good of ['/documentation?q=a', '/thèmes/été', '/themes/a%20b', '/documentation?retour=%2Fthemes']) {
+      expect(safeOrigin(good)).toBe(good)
+    }
+  })
+
+  it('un lien dont le retour contient une tabulation : l’écran s’affiche, sans retour à l’origine', () => {
+    render(
+      <MemoryRouter initialEntries={['/themes/x?retour=/%09/example.org/login']}>
+        <Routes>
+          <Route
+            path="*"
+            element={
+              <>
+                <OriginBack />
+                <p>écran</p>
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('écran')).toBeInTheDocument()
+    expect(screen.queryByRole('link')).toBeNull()
+  })
+
   it('l’origine s’ajoute aux paramètres de l’adresse, sans toucher aux autres ni à l’ancre', () => {
     expect(withOrigin('/contrats/CTR-A', '/documentation?nature=raw_copy&doc=a/b')).toBe(
       '/contrats/CTR-A?retour=%2Fdocumentation%3Fnature%3Draw_copy%26doc%3Da%2Fb',
