@@ -4728,6 +4728,7 @@ export const fr = {
     snapshotHelp: 'Glissez le dessin pour le centrer dans le cadre, zoomez à la molette ou avec les boutons, tirez les bords du cadre pour le redimensionner.',
     snapshotStage: 'Zone de cadrage',
     snapshotLoading: 'Dessin du diagramme…',
+    snapshotViewNotPublished: 'La vue « {{view}} » n’est pas dans la version publiée : une vue publiée est montrée à sa place. Choisissez celle à exposer.',
     snapshotDrawingUnreadable: 'Le dessin rendu par le composant ne se lit pas : le cliché ne peut pas être cadré.',
     snapshotSizes: 'Tailles',
     snapshotPreset: '{{width}} × {{height}}',

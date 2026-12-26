@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { SnapshotGenre, SnapshotItem, SnapshotList } from '../apiClient'
-import { errorMessages } from '../errors'
+import { ApiRequestError, errorMessages } from '../errors'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 import { BusyButton } from '../components/BusyButton'
 import { CopyButton } from '../components/CopyButton'
@@ -25,7 +25,7 @@ import {
 } from './snapshotFrame'
 import type { Edge, Frame, FrameLimits, FrameSize } from './snapshotFrame'
 import { documentDrawing } from './snapshotSources'
-import type { DrawFn } from './snapshotSources'
+import type { DrawFn, Drawing } from './snapshotSources'
 
 // Le cadre d'un cliché (epic be2785a7, ticket 713ea657). La personne voit le dessin de la version
 // publiée du document sous un cadre fixe au centre de la scène : elle glisse le dessin pour le
@@ -49,6 +49,26 @@ const PAN_STEP = 20
 const EDGES: Edge[] = ['top', 'right', 'bottom', 'left', 'top-left', 'top-right', 'bottom-right', 'bottom-left']
 
 type Format = 'png' | 'svg'
+
+/** Le dessin montré, et la vue demandée qui n'est pas dans la version publiée (ticket G7). */
+type Shown = Drawing & { missing?: string }
+
+/** La vue demandée n'existe pas dans la version publiée (`EXPORT_VIEW_UNKNOWN` du composant). */
+function isViewUnknown(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.body.error === 'export_view_unknown'
+}
+
+/** Le dessin de la vue demandée ; si elle n'est pas dans la version publiée (une vue ajoutée
+ * dans le brouillon, ou retirée depuis le cliché), celui de la vue par défaut de la version
+ * publiée, qui donne la liste des vues à choisir (ticket G7). Toute autre erreur est montrée. */
+async function drawOrFallback(produce: DrawFn, view: string | undefined): Promise<Shown> {
+  try {
+    return await produce(view)
+  } catch (error) {
+    if (!view || !isViewUnknown(error)) throw error
+    return { ...(await produce(undefined)), missing: view }
+  }
+}
 
 interface Gesture {
   kind: 'pan' | Edge
@@ -100,7 +120,7 @@ export function ExposeDialog({
   const viewChanged = useRef(false)
   const drawing = useQuery({
     queryKey: ['snapshot-drawing', spaceId, branchId, genre, docKey, list.fingerprint, view ?? ''],
-    queryFn: () => produce(view),
+    queryFn: () => drawOrFallback(produce, view),
     staleTime: Infinity,
     retry: false,
   })
@@ -227,6 +247,11 @@ export function ExposeDialog({
           <IconButton icon="close" label={t('close')} onClick={onClose} />
         </div>
         {list.draft_changed ? <p className="muted small">{t('snapshotDraftChanged')}</p> : null}
+        {drawing.data?.missing ? (
+          <p className="muted small">
+            {t('snapshotViewNotPublished', { view: drawing.data.missing })}
+          </p>
+        ) : null}
         <p className="muted small">{t('snapshotHelp')}</p>
         <ErrorList messages={errors} />
         <div className="snapshot-body">

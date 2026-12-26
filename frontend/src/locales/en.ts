@@ -4718,6 +4718,7 @@ export const en = {
     snapshotHelp: 'Drag the drawing to center it in the frame, zoom with the wheel or the buttons, pull the frame edges to resize it.',
     snapshotStage: 'Framing area',
     snapshotLoading: 'Drawing the diagram…',
+    snapshotViewNotPublished: 'The view “{{view}}” is not in the published version: a published view is shown instead. Choose the one to expose.',
     snapshotDrawingUnreadable: 'The drawing returned by the component cannot be read: the snapshot cannot be framed.',
     snapshotSizes: 'Sizes',
     snapshotPreset: '{{width}} × {{height}}',
