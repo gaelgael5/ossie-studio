@@ -6,6 +6,7 @@ import { api, type GlobalSearchResponse, type GlobalSearchResult } from '../apiC
 import { isMac } from '../imports/jsltKeys'
 import { isComposing } from '../keyboard'
 import { useWorkspace } from '../workspace'
+import { useSession } from '../hooks'
 import { MAIN_NAV, isGroup } from '../components/mainNav'
 import { ABOUT_NAV, SETTINGS_NAV, settingsSectionPath } from '../components/settingsNav'
 import {
@@ -132,6 +133,9 @@ export function GlobalSearchDialog({
   const { t } = useTranslation()
   const navigate = useNavigate()
   const ws = useWorkspace()
+  const session = useSession()
+  // Les récents appartiennent à la personne connectée : rangés sous son adresse.
+  const person = session.data?.authenticated ? session.data.user?.email : undefined
   const mac = isMac()
   const listId = useId()
   const input = useRef<HTMLInputElement>(null)
@@ -166,7 +170,7 @@ export function GlobalSearchDialog({
 
   const pages = usePages(can)
   const matchedPages = useMemo(() => (delayed ? matchPages(pages, delayed) : []), [pages, delayed])
-  const recents = useMemo(() => readRecents(ws.spaceId), [ws.spaceId])
+  const recents = useMemo(() => readRecents(person, ws.spaceId), [person, ws.spaceId])
 
   const sectionLabel = useCallback((key: string) => t(SECTION_LABEL_KEYS[key as ServerSection] ?? key), [t])
   const typeLabel = useCallback((type: string) => t(`gsType.${type}`, { defaultValue: type }), [t])
@@ -271,7 +275,7 @@ export function GlobalSearchDialog({
     }
     const target = targetOf(row)
     if (!target.url || target.blocked) return
-    if (target.recent) rememberRecent(ws.spaceId, target.recent)
+    if (target.recent) rememberRecent(person, ws.spaceId, target.recent)
     if (newTab) {
       window.open(target.url, '_blank', 'noopener')
       return

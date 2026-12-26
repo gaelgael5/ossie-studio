@@ -77,13 +77,17 @@ function Where() {
 }
 
 /** La recherche dans un espace « Boutique », branche « main », avec ces droits. */
-function setup({ caps = READ_ALL, answer = (p: URLSearchParams) => empty(p.get('q') ?? '') }: { caps?: string[]; answer?: Answer } = {}) {
+function setup({
+  caps = READ_ALL,
+  answer = (p: URLSearchParams) => empty(p.get('q') ?? ''),
+  email = 'alice@example.org',
+}: { caps?: string[]; answer?: Answer; email?: string } = {}) {
   const searches: URLSearchParams[] = []
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string) => {
       let body: unknown = {}
-      if (url === '/api/session') body = { authenticated: true, capabilities: caps }
+      if (url === '/api/session') body = { authenticated: true, user: { email, role: 'user' }, capabilities: caps }
       else if (url === '/api/spaces') body = { spaces: [{ id: 's1', name: 'Boutique', slug: 'boutique' }] }
       else if (url === '/api/spaces/s1/branches') body = { branches: [{ id: 'b1', label: 'main', slug: 'main' }], viewed_branch_id: 'b1' }
       else if (url.startsWith('/api/spaces/s1/branches/b1/recherche?')) {
@@ -97,7 +101,7 @@ function setup({ caps = READ_ALL, answer = (p: URLSearchParams) => empty(p.get('
   const can = (capability?: string | string[]) =>
     capability === undefined || (Array.isArray(capability) ? capability : [capability]).some((c) => caps.includes(c))
   const user = userEvent.setup()
-  render(
+  const { unmount } = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={['/accueil']}>
         <WorkspaceProvider>
@@ -109,7 +113,7 @@ function setup({ caps = READ_ALL, answer = (p: URLSearchParams) => empty(p.get('
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  return { user, searches }
+  return { user, searches, unmount }
 }
 
 const dialog = () => screen.queryByRole('dialog', { name: 'Recherche globale' })
@@ -206,6 +210,30 @@ describe('recherche globale : résultats', () => {
     await user.keyboard('{Control>}k{/Control}')
     expect(screen.getByText('Récents')).toBeInTheDocument()
     expect(screen.getByRole('option')).toHaveTextContent('Commande client')
+  })
+
+  it('les récents d’une personne ne sont pas montrés à la suivante sur le même navigateur', async () => {
+    const alice = setup({ answer: (p) => (p.get('q') === 'comm' ? ALL_COMM : empty(p.get('q') ?? '')) })
+    await openSearch(alice.user)
+    await alice.user.type(field(), 'comm')
+    await waitFor(() => expect(screen.getByText('Meilleur résultat')).toBeInTheDocument())
+    await alice.user.keyboard('{Enter}')
+    expect(where()).toBe('/cartographie/objets/COMMANDE')
+    alice.unmount()
+    vi.unstubAllGlobals()
+
+    const bob = setup({ email: 'bob@example.org' })
+    await openSearch(bob.user)
+    expect(screen.queryByText('Récents')).not.toBeInTheDocument()
+    expect(screen.queryByText('Commande')).not.toBeInTheDocument()
+    bob.unmount()
+    vi.unstubAllGlobals()
+
+    // Alice relue sur ce navigateur retrouve les siens.
+    const again = setup()
+    await openSearch(again.user)
+    expect(screen.getByText('Récents')).toBeInTheDocument()
+    expect(screen.getByRole('option')).toHaveTextContent('Commande')
   })
 
   it('« N autres dans … » filtre sur la section, et le serveur en renvoie plus', async () => {
