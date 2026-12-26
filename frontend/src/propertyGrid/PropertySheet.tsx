@@ -42,7 +42,7 @@ import {
 } from './controls'
 import { GroupedPicker, groupsOf } from './GroupedPicker'
 import { HelpIcon, helpOf } from './HelpIcon'
-import { objectUiSchema, withoutProperties } from './uischema'
+import { controlLabels, objectUiSchema, withoutProperties } from './uischema'
 import type { Visibility } from './conditions'
 import { GridValue, type PropertySettings, kindOf } from './valueKinds'
 import { RemarkDot } from '../remarks/RemarkDot'
@@ -213,6 +213,35 @@ function errorText(t: TFunction, error: ErrorObject): string {
     default:
       return t('refValueError_other')
   }
+}
+
+/** La propriété de premier niveau qu'une erreur vise ('' : l'objet lui-même). */
+function topProperty(error: ErrorObject): string {
+  const [first] = error.instancePath
+    .split('/')
+    .slice(1)
+    .map((part) => part.replace(/~1/g, '/').replace(/~0/g, '~'))
+  if (first !== undefined) return first
+  return error.keyword === 'required' ? String((error.params as { missingProperty?: string }).missingProperty ?? '') : ''
+}
+
+/** Les erreurs des propriétés que la fiche ne rend pas (masquées dans les grilles,
+ *  cachées par leur condition, repliées car vides) : une par propriété, avec son nom et
+ *  son libellé quand il diffère (ticket D11). Elles restent validées, puisque le serveur
+ *  peut les refuser ; la fiche les nomme au lieu de bloquer l'enregistrement en silence. */
+export function unshownErrors(
+  errors: ErrorObject[],
+  shown: Map<string, string>,
+  labels: Map<string, string>,
+  text: (error: ErrorObject) => string,
+): { name: string; label: string; message: string }[] {
+  const out = new Map<string, { name: string; label: string; message: string }>()
+  for (const error of errors) {
+    const name = topProperty(error)
+    if (shown.has(name) || out.has(name)) continue
+    out.set(name, { name, label: labels.get(name) ?? name, message: text(error) })
+  }
+  return [...out.values()]
 }
 
 /** Le schéma tel que la fiche le valide : `additionalProperties` retiré (une propriété
@@ -1002,6 +1031,9 @@ export function PropertySheet({
     [t, i18n.language],
   )
   const lastErrors = useRef('')
+  // Toutes les erreurs du schéma, pour nommer celles des propriétés non rendues.
+  const [schemaErrors, setSchemaErrors] = useState<ErrorObject[]>([])
+  const lastDetail = useRef('')
   // La dernière donnée remontée : JSON Forms rendra la même un instant plus tard.
   const emitted = useRef<string>('')
   const value = useMemo<SheetContextValue>(
@@ -1041,6 +1073,10 @@ export function PropertySheet({
   // Une propriété cachée par sa condition n'est pas rendue ; sa valeur reste dans l'objet.
   const hiddenKey = (visibility?.hidden ?? []).join('\u0000')
   const shownUi = useMemo(() => withoutProperties(uischema, hiddenKey ? hiddenKey.split('\u0000') : []), [uischema, hiddenKey])
+  const unshown = useMemo(
+    () => unshownErrors(schemaErrors, controlLabels(shownUi), controlLabels(uischema), (error) => errorText(t, error)),
+    [schemaErrors, shownUi, uischema, t],
+  )
   return (
     <SheetContext.Provider value={value}>
       <div className={`pg-sheet pg-${variant}${rowAction ? ' has-row-actions' : ''}`} role="group" aria-label={label}>
@@ -1048,6 +1084,20 @@ export function PropertySheet({
           <p className="pg-condition-unavailable small muted" role="status">
             {t('pgConditionUnavailable')}
           </p>
+        ) : null}
+        {!readOnly && unshown.length > 0 ? (
+          <div className="banner banner-danger pg-unshown-errors" role="alert">
+            <p>{t('pgUnshownErrors', { count: unshown.length })}</p>
+            <ul>
+              {unshown.map((error) => (
+                <li key={error.name}>
+                  {error.label !== error.name ? `${error.label} (` : null}
+                  <code>{error.name || t('pgUnshownErrorsObject')}</code>
+                  {error.label !== error.name ? ')' : null} : {error.message}
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
         <JsonForms
           schema={sheetSchema}
@@ -1065,6 +1115,12 @@ export function PropertySheet({
             if (key !== lastErrors.current) {
               lastErrors.current = key
               onErrors?.(paths)
+            }
+            const all = (errors ?? []) as unknown as ErrorObject[]
+            const detail = all.map((e) => `${e.instancePath} ${e.keyword} ${JSON.stringify(e.params)}`).join('|')
+            if (detail !== lastDetail.current) {
+              lastDetail.current = detail
+              setSchemaErrors(all)
             }
             // JSON Forms rend aussi ses données au premier rendu, et rend après un délai ce
             // que la fiche a déjà remonté : seul un vrai changement remonte.

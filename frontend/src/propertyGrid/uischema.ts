@@ -90,6 +90,26 @@ export function withoutProperties(layout: UISchemaElement, hidden: string[]): UI
   return Array.isArray(elements) ? ({ ...layout, elements: keep(elements) } as UISchemaElement) : layout
 }
 
+/** Les propriétés de premier niveau rendues par une mise en page, nom → libellé affiché. */
+export function controlLabels(layout: UISchemaElement): Map<string, string> {
+  const out = new Map<string, string>()
+  const visit = (element: UISchemaElement) => {
+    if (element.type === 'Control') {
+      const { scope, label } = element as ControlElement
+      const match = /^#\/properties\/([^/]+)$/.exec(scope)
+      if (match) {
+        const name = match[1].replace(/~1/g, '/').replace(/~0/g, '~')
+        out.set(name, typeof label === 'string' ? label : name)
+      }
+      return
+    }
+    const children = (element as GroupLayout).elements
+    if (Array.isArray(children)) children.forEach(visit)
+  }
+  visit(layout)
+  return out
+}
+
 /** Les propriétés d'un objet imbriqué, sans section, dans l'ordre de son schéma. */
 export function objectUiSchema(schema: Schema | undefined): VerticalLayout {
   return { type: 'VerticalLayout', elements: propertiesOf(schema).map(([name]) => control(name)) }
