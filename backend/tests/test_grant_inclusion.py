@@ -12,10 +12,19 @@ from __future__ import annotations
 import uuid
 
 import pytest
+import structlog
 from fastapi import FastAPI
 from httpx import AsyncClient, Response
+from structlog.testing import capture_logs
 
-from ossie_studio.users.service import search_key
+from ossie_studio.api import users as users_api
+from ossie_studio.auth.service import db_get_user_by_id
+from ossie_studio.oidc.mapping import apply_role_mapping, db_create_mapping
+from ossie_studio.users.service import (
+    PinRemovalRefusedError,
+    db_remove_pin,
+    search_key,
+)
 from tests.conftest import bootstrap_admin, create_plain_user, login
 from tests.space_connection_helpers import insert_space
 
@@ -640,3 +649,161 @@ async def test_un_non_administrateur_ne_retire_pas_le_profil_administrateur(
     await _join(app, member, plain)
     response = await admin.delete(f"/api/users/{member}/teams/{plain}")
     assert response.status_code == 200, response.text
+
+
+# --- Retirer la marque « fixé à la main » (ticket 6ee24588) --------------------------------
+# Sans la marque, la connexion OIDC suivante remplace le profil par celui des rôles : retirer
+# la marque change le profil, en différé, et suit donc les mêmes refus.
+
+
+async def _pin(app: FastAPI, user_id: uuid.UUID) -> None:
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE users SET profile_pinned = true WHERE id = $1", user_id)
+
+
+async def _pinned(app: FastAPI, user_id: uuid.UUID) -> bool:
+    async with app.state.pool.acquire() as conn:
+        return bool(await conn.fetchval("SELECT profile_pinned FROM users WHERE id = $1", user_id))
+
+
+async def _unpin_audits(app: FastAPI, user_id: uuid.UUID) -> int:
+    async with app.state.pool.acquire() as conn:
+        value = await conn.fetchval(
+            "SELECT count(*) FROM audit_log WHERE object_id = $1 "
+            "AND detail->>'change' = 'unpinned'",
+            str(user_id),
+        )
+    return int(value)
+
+
+async def _role_connector(
+    app: FastAPI, mappings: dict[str, uuid.UUID], claim: str = "roles"
+) -> uuid.UUID:
+    """Un connecteur dont les rôles donnent ces profils ; claim vide : il n'en lit aucun."""
+    connector = await _connector(app)
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE oidc_connectors SET roles_claim = $2 WHERE id = $1", connector, claim
+        )
+        for role, profile_id in mappings.items():
+            await db_create_mapping(conn, connector, role, profile_id)
+    return connector
+
+
+async def _default_within(app: FastAPI, caps: list[str]) -> None:
+    """Le profil par défaut n'a que ces capacités."""
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE profiles SET capabilities = $1 WHERE is_default", caps)
+
+
+async def test_retirer_la_marque_d_un_administrateur_refuse(
+    admin: AsyncClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(users_api, "log", structlog.get_logger())
+    carol = await _admin_member(app)
+    await _pin(app, carol)
+    staff = await _profile(app, ["users:read"])
+    connector = await _role_connector(app, {"admins": await _admin_profile(app), "staff": staff})
+    await _manager(app, admin)
+    with capture_logs() as logs:
+        response = await admin.delete(f"/api/users/{carol}/pin")
+    _refused(response, "admin_removal_needs_admin")
+    assert await _pinned(app, carol)
+    assert await _unpin_audits(app, carol) == 0
+    assert [(e["reason"], e["user_id"]) for e in logs if e["event"] == "user_grant_refused"] == [
+        ("admin_removal_needs_admin", str(carol))
+    ]
+    # Sa connexion suivante, avec un rôle plus étroit, ne lui retire donc rien.
+    async with app.state.pool.acquire() as conn:
+        await apply_role_mapping(conn, connector, ["staff"], carol)
+        still = await conn.fetchval("SELECT profile_id FROM users WHERE id = $1", carol)
+    assert still == await _admin_profile(app)
+
+
+async def test_retirer_sa_propre_marque_quand_un_role_donne_plus_refuse(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    await _default_within(app, ["users:read"])
+    wider = await _profile(app, [*_MANAGER, "secrets:read"])
+    await _role_connector(app, {"gestion": wider})
+    me = await _manager(app, admin)
+    await _pin(app, me)
+    _refused(await admin.delete(f"/api/users/{me}/pin"), "grant_exceeds_own_rights")
+    assert await _pinned(app, me)
+    assert await _unpin_audits(app, me) == 0
+
+
+async def test_retirer_la_marque_quand_le_profil_par_defaut_donne_plus_refuse(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    # Sans rôle correspondant, la connexion donne le profil par défaut : il compte aussi.
+    await _default_within(app, ["users:read", "secrets:read"])
+    await _role_connector(app, {"lecture": await _profile(app, ["users:read"])})
+    member = await _insert_member(app)
+    await _pin(app, member)
+    await _manager(app, admin)
+    _refused(await admin.delete(f"/api/users/{member}/pin"), "grant_exceeds_own_rights")
+    assert await _pinned(app, member)
+
+
+async def test_retirer_la_marque_dans_ses_droits_permis(admin: AsyncClient, app: FastAPI) -> None:
+    await _default_within(app, ["users:read"])
+    await _role_connector(app, {"lecture": await _profile(app, ["users:read"])})
+    # Un connecteur qui ne lit aucun rôle ne donne aucun profil : il n'empêche rien.
+    await _role_connector(app, {"admins": await _admin_profile(app)}, claim=" ")
+    member = await _insert_member(app)
+    await _pin(app, member)
+    me = await _manager(app, admin)
+    await _pin(app, me)
+    for target in (member, me):
+        response = await admin.delete(f"/api/users/{target}/pin")
+        assert response.status_code == 200, response.text
+        assert not await _pinned(app, target)
+        assert await _unpin_audits(app, target) == 1
+    unknown = await admin.delete(f"/api/users/{uuid.uuid4()}/pin")
+    assert unknown.status_code == 404 and unknown.json()["error"] == "user_not_found"
+
+
+async def test_retirer_la_marque_sans_correspondance_de_role_permis(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    # Aucun connecteur ne donne de profil : le profil par défaut ne revient pas non plus.
+    await _default_within(app, ["secrets:read"])
+    member = await _insert_member(app)
+    await _pin(app, member)
+    await _manager(app, admin)
+    assert (await admin.delete(f"/api/users/{member}/pin")).status_code == 200
+    assert not await _pinned(app, member)
+
+
+async def test_retirer_la_marque_d_un_compte_sans_marque_repond_comme_avant(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    other_admin = await _admin_member(app)
+    await _role_connector(app, {"admins": await _admin_profile(app)})
+    await _manager(app, admin)
+    # Rien ne change : aucune raison de refuser.
+    assert (await admin.delete(f"/api/users/{other_admin}/pin")).json() == {"ok": True}
+
+
+async def test_l_administrateur_retire_toute_marque(admin: AsyncClient, app: FastAPI) -> None:
+    await _role_connector(app, {"admins": await _admin_profile(app)})
+    for target in (await _admin_member(app), await _insert_member(app)):
+        await _pin(app, target)
+        assert (await admin.delete(f"/api/users/{target}/pin")).status_code == 200
+        assert not await _pinned(app, target)
+
+
+async def test_le_refus_de_la_marque_vaut_pour_tout_appelant_du_service(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    carol = await _admin_member(app)
+    await _pin(app, carol)
+    me = await _manager(app, admin)
+    async with app.state.pool.acquire() as conn:
+        author = await db_get_user_by_id(conn, me)
+        assert author is not None
+        with pytest.raises(PinRemovalRefusedError) as refused:
+            await db_remove_pin(conn, author, carol)
+    assert refused.value.code == "admin_removal_needs_admin"
+    assert await _pinned(app, carol)

@@ -207,7 +207,10 @@ toute autre forme ne donne aucun rôle (avertissement journalisé, jamais de
 plantage). Un profil **fixé à la main** depuis la page Utilisateurs n'est plus
 remplacé par les correspondances (la page permet de retirer la marque), et une
 correspondance ne peut jamais retirer l'Administrateur au dernier administrateur
-actif. Supprimer un profil visé par une correspondance est refusé.
+actif. Retirer la marque suit les mêmes refus que changer le profil : seul un
+administrateur la retire à un administrateur, ou quand un profil que les rôles
+peuvent donner dépasse les droits de la personne qui la retire. Supprimer un
+profil visé par une correspondance est refusé.
 
 **Le serveur fait foi** : chaque route vérifie la capacité qu'elle demande
 (403 sinon), les droits **relus à chaque requête** (un changement de profil vaut

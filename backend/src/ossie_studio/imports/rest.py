@@ -296,8 +296,12 @@ class Exchange:
         return self.response.header("Content-Type") or ""
 
     def excerpt(self) -> str:
-        """Le début du corps, secret masqué : pour comprendre un refus."""
-        return scrub_text(self.response.text()[:EXCERPT], self.forms)
+        """Le début du corps, secret masqué : pour comprendre un refus.
+
+        Masqué **avant** d'être coupé (ticket 8006cdc2) : un secret que la borne coupe en
+        deux n'est plus reconnu. Et sur tout le corps, pas sur une fenêtre : chaque masque
+        raccourcit le texte, donc ce qui suit la borne peut remonter dans l'extrait."""
+        return scrub_text(self.response.text(), self.forms)[:EXCERPT]
 
 
 def _timeout(request: RestRequest) -> RestError:

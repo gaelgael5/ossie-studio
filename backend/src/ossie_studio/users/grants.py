@@ -22,6 +22,12 @@ capacité tenue seulement par une équipe dont le profil restreint un type ne do
 type : en donner la capacité nue (profil personnel) ou un réglage plus large l'étendrait.
 Et un non-administrateur ne retire pas le profil Administrateur à qui le porte.
 
+Ticket A5 (6ee24588) : retirer la marque « fixé à la main » d'un compte rend la main aux
+rôles OIDC, donc change son profil à la connexion suivante. Même refus que pour le changer :
+pas sur un administrateur, et pas si les rôles peuvent donner plus que ce que l'auteur a.
+Décision de Gael du 25 décembre 2026 : la règle vaut pour tout compte, le sien compris, même
+si une correspondance vers Administrateur réserve alors ce geste aux administrateurs.
+
 Ce module rend le **code de refus** (ou None) ; la route décide du statut HTTP.
 """
 
@@ -304,11 +310,54 @@ async def resolve_personal_admin_removal_refusal(
     tous les administrateurs sauf le dernier (l'anti-verrouillage ne garde que lui)."""
     if profile.is_admin or await is_admin(conn, author):
         return None
+    return ADMIN_REMOVAL_NEEDS_ADMIN if await _db_holds_admin_profile(conn, user_id) else None
+
+
+async def _db_holds_admin_profile(conn: asyncpg.Connection, user_id: uuid.UUID) -> bool:
+    """Le profil **personnel** du compte est-il Administrateur ?"""
     holds = await conn.fetchval(
         "SELECT p.is_admin FROM users u JOIN profiles p ON p.id = u.profile_id WHERE u.id = $1",
         user_id,
     )
-    return ADMIN_REMOVAL_NEEDS_ADMIN if holds else None
+    return bool(holds)
+
+
+async def _db_profiles_given_by_roles(conn: asyncpg.Connection) -> list[uuid.UUID]:
+    """Les profils qu'une connexion OIDC peut donner à un compte non fixé : ceux des
+    correspondances de rôles, et le profil par défaut (rôle perdu ou absent). Seuls comptent
+    les connecteurs dont le claim de rôles est réglé et qui ont une correspondance, comme à la
+    connexion (`oidc/mapping.py`, `db_connector_maps_roles`) ; aucun : liste vide. Tous les
+    connecteurs, pas seulement ceux déjà liés au compte : une première connexion par un autre
+    le lie aussi."""
+    rows = await conn.fetch(
+        "WITH given AS (SELECT DISTINCT m.profile_id FROM oidc_role_mappings m "
+        "JOIN oidc_connectors c ON c.id = m.connector_id WHERE btrim(c.roles_claim) <> '') "
+        "SELECT profile_id FROM given "
+        "UNION SELECT id FROM profiles WHERE is_default AND EXISTS (SELECT 1 FROM given)"
+    )
+    return [r["profile_id"] for r in rows]
+
+
+async def resolve_pin_removal_refusal(
+    conn: asyncpg.Connection, author: User, user_id: uuid.UUID
+) -> str | None:
+    """Pourquoi `author` ne peut pas retirer la marque « fixé à la main » de `user_id`, ou
+    None (ticket 6ee24588). La marque retirée, le profil suit les rôles OIDC à la connexion
+    suivante. Un non-administrateur ne la retire donc ni à qui porte le profil Administrateur
+    (il le lui ferait perdre), ni quand un profil que ces rôles peuvent donner dépasse ses
+    propres droits (il le ferait donner, à lui-même ou à un autre)."""
+    if await is_admin(conn, author):
+        return None
+    if await _db_holds_admin_profile(conn, user_id):
+        return ADMIN_REMOVAL_NEEDS_ADMIN
+    for profile_id in await _db_profiles_given_by_roles(conn):
+        profile = await db_get_profile(conn, profile_id)
+        if profile is None:
+            continue
+        refusal = await resolve_given_profile_refusal(conn, author, profile)
+        if refusal is not None:
+            return refusal
+    return None
 
 
 async def resolve_team_admin_removal_refusal(

@@ -7,7 +7,7 @@ import asyncpg
 import structlog
 
 from ossie_studio.models import OidcRoleMapping
-from ossie_studio.users.service import db_count_admin_users
+from ossie_studio.users.service import db_lock_admin_holders, db_other_active_admin_exists
 
 log = structlog.get_logger(__name__)
 
@@ -152,7 +152,18 @@ async def apply_role_mapping(
 ) -> None:
     """Choisit le profil selon les correspondances, sauf si fixé à la main, sans
     jamais retirer l'Administrateur au dernier administrateur actif. Sans rôle
-    correspondant, le profil par défaut (voir `_db_resolve_target`)."""
+    correspondant, le profil par défaut (voir `_db_resolve_target`).
+
+    Lecture, contrôle et écriture dans une même transaction, sous le verrou des changements de
+    profil : deux connexions simultanées ne retirent pas les deux derniers administrateurs."""
+    async with conn.transaction():
+        await db_lock_admin_holders(conn)
+        await _apply_role_mapping(conn, connector_id, roles, user_id)
+
+
+async def _apply_role_mapping(
+    conn: asyncpg.Connection, connector_id: uuid.UUID, roles: list[str], user_id: uuid.UUID
+) -> None:
     row = await conn.fetchrow(
         "SELECT u.profile_pinned, u.profile_id, p.is_admin "
         "FROM users u LEFT JOIN profiles p ON p.id = u.profile_id WHERE u.id = $1",
@@ -167,7 +178,11 @@ async def apply_role_mapping(
     target_is_admin = target is not None and bool(
         await conn.fetchval("SELECT is_admin FROM profiles WHERE id = $1", target)
     )
-    if row["is_admin"] and not target_is_admin and await db_count_admin_users(conn) <= 1:
+    if (
+        row["is_admin"]
+        and not target_is_admin
+        and not await db_other_active_admin_exists(conn, user_id)
+    ):
         log.warning("oidc_mapping_admin_lockout_skipped", user_id=str(user_id))
         return
     await conn.execute("UPDATE users SET profile_id = $2 WHERE id = $1", user_id, target)
