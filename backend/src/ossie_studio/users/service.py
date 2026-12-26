@@ -8,8 +8,14 @@ import structlog
 
 from ossie_studio.api_keys.service import db_revoke_keys_issued_by
 from ossie_studio.auth.sessions import db_revoke_user_access
-from ossie_studio.models import User
-from ossie_studio.users.grants import resolve_pin_removal_refusal
+from ossie_studio.models import Profile, User
+from ossie_studio.users.grants import (
+    GrantRefusedError,
+    refuse,
+    resolve_personal_admin_removal_refusal,
+    resolve_pin_removal_refusal,
+    resolve_profile_grant_refusal,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -42,13 +48,9 @@ class AdminLockoutError(Exception):
     désactive ni ne supprime son compte."""
 
 
-class PinRemovalRefusedError(Exception):
+class PinRemovalRefusedError(GrantRefusedError):
     """Refus nommé de retirer la marque « fixé à la main » : `code` est le code d'erreur de
     l'API (`users/grants.py`). L'appelant décide du statut HTTP."""
-
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
 
 
 def fold(text: str) -> str:
@@ -212,6 +214,23 @@ async def db_assign_profile(
             profile_id,
         )
     return old_profile_id, was_admin
+
+
+async def assign_user_profile(
+    conn: asyncpg.Connection, author: User, user_id: uuid.UUID, profile: Profile
+) -> tuple[uuid.UUID | None, bool]:
+    """Attribue `profile` comme profil personnel de `user_id` au nom de `author` : le seul
+    chemin d'écriture d'un profil choisi par une personne (cause n° 6, ticket aae92938).
+
+    Refuse (`GrantRefusedError`, rien n'est écrit) ce que la règle d'inclusion interdit à
+    l'auteur (ticket a3d3957d) et le retrait du profil Administrateur par un
+    non-administrateur (ticket B6) ; puis `db_assign_profile` garde le dernier administrateur
+    actif (`AdminLockoutError`)."""
+    refuse(
+        await resolve_profile_grant_refusal(conn, author, profile)
+        or await resolve_personal_admin_removal_refusal(conn, author, user_id, profile)
+    )
+    return await db_assign_profile(conn, user_id, profile.id)
 
 
 async def db_remove_pin(conn: asyncpg.Connection, author: User, user_id: uuid.UUID) -> bool:

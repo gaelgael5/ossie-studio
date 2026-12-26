@@ -18,7 +18,8 @@ from ossie_studio.credentials.service import ensure_credentials_for_space_team
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.profiles.service import db_get_profile
-from ossie_studio.users.grants import resolve_team_profile_refusal
+from ossie_studio.teams.rights import attach_space_team, db_detach_space_team
+from ossie_studio.users.grants import GrantRefusedError
 
 log = structlog.get_logger(__name__)
 
@@ -89,33 +90,20 @@ async def attach_team(
         profile = granted.name
         # Décision de Gael du 11/12/2026, ticket 2ea36fe8 : un non-administrateur ne donne,
         # sur cet espace, que des capacités qu'il y a lui-même, et jamais le profil
-        # Administrateur. Rien n'est écrit : la ligne d'audit est abandonnée avec l'erreur.
-        refusal = await resolve_team_profile_refusal(conn, user, granted, space_id)
-        if refusal is not None:
+        # Administrateur. Le service le refuse avant d'écrire ; la ligne d'audit est
+        # abandonnée avec l'erreur.
+        try:
+            previous = await attach_space_team(conn, user, space_id, team_id, granted)
+        except GrantRefusedError as refused:
             log.warning(
                 "space_team_refused",
-                reason=refusal,
+                reason=refused.code,
                 space_id=str(space_id),
                 team_id=str(team_id),
                 profile=str(body.profile_id),
                 author=user.email,
             )
-            raise ApiError(refusal, status_code=403)
-        # Le rattachement d'avant, verrouillé : « créé » ou « modifié », dit d'après lui.
-        previous = await conn.fetchrow(
-            "SELECT p.id, p.name FROM space_team_profiles stp "
-            "JOIN profiles p ON p.id = stp.profile_id "
-            "WHERE stp.space_id = $1 AND stp.team_id = $2 FOR UPDATE OF stp",
-            space_id,
-            team_id,
-        )
-        await conn.execute(
-            "INSERT INTO space_team_profiles (space_id, team_id, profile_id) VALUES ($1, $2, $3) "
-            "ON CONFLICT (space_id, team_id) DO UPDATE SET profile_id = EXCLUDED.profile_id",
-            space_id,
-            team_id,
-            body.profile_id,
-        )
+            raise ApiError(refused.code, status_code=403) from None
         # Profil qui écrit → identifiants personnels « à saisir » pour les membres.
         await ensure_credentials_for_space_team(conn, space_id, team_id)
         _audit_target(entry, space, team, profile=profile)
@@ -133,15 +121,7 @@ async def detach_team(
     conn: ConnDep, user: ProfilesWrite, space_id: uuid.UUID, team_id: uuid.UUID
 ) -> None:
     async with audited(conn, user, DELETED, AUDIT_TYPE, f"{space_id}:{team_id}") as entry:
-        removed = await conn.fetchrow(
-            "DELETE FROM space_team_profiles stp USING git_spaces s, teams t, profiles p "
-            "WHERE stp.space_id = $1 AND stp.team_id = $2 "
-            "AND s.id = stp.space_id AND t.id = stp.team_id AND p.id = stp.profile_id "
-            "RETURNING s.name AS space, COALESCE(NULLIF(t.label, ''), t.name) AS team, "
-            "p.name AS profile",
-            space_id,
-            team_id,
-        )
+        removed = await db_detach_space_team(conn, space_id, team_id)
         if removed is None:
             raise ApiError("not_found", status_code=404)
         _audit_target(entry, removed["space"], removed["team"], profile=removed["profile"])

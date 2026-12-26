@@ -29,6 +29,12 @@ Décision de Gael du 25 décembre 2026 : la règle vaut pour tout compte, le sie
 si une correspondance vers Administrateur réserve alors ce geste aux administrateurs.
 
 Ce module rend le **code de refus** (ou None) ; la route décide du statut HTTP.
+
+Cause commune n° 6 (ticket aae92938) : ces règles sont appliquées par les fonctions du
+service qui écrivent, pas par les routes. Chacune lève `GrantRefusedError` avant toute
+écriture. La liste de ces fonctions, et des écritures qui n'en ont pas besoin, est tenue par
+`backend/tests/test_grant_write_paths.py` : une nouvelle écriture d'un profil, d'une équipe,
+d'une correspondance OIDC ou d'un réglage d'inscription y est vue à sa création.
 """
 
 from __future__ import annotations
@@ -52,6 +58,24 @@ PROFILE_EXCEEDS_OWN_RIGHTS = "profile_exceeds_own_rights"
 
 # Retirer le profil Administrateur (ticket B6) : réservé à un administrateur.
 ADMIN_REMOVAL_NEEDS_ADMIN = "admin_removal_needs_admin"
+
+
+class GrantRefusedError(Exception):
+    """Refus nommé d'un geste qui donne ou retire des droits : `code` est le code d'erreur de
+    l'API (un des codes ci-dessus), `details` ses arguments. Levé par le service avant toute
+    écriture ; l'appelant décide du statut HTTP (403 pour les routes)."""
+
+    def __init__(self, code: str, **details: object) -> None:
+        super().__init__(code)
+        self.code = code
+        self.details = details
+
+
+def refuse(refusal: str | None) -> None:
+    """Lève `GrantRefusedError` pour un code de refus rendu par une fonction `resolve_*`."""
+    if refusal is not None:
+        raise GrantRefusedError(refusal)
+
 
 # Le « droit fort » : celui qui associe un profil à une équipe (`api/teams.py`,
 # `set_team_profile`). Donner des droits par un autre chemin exige le même.

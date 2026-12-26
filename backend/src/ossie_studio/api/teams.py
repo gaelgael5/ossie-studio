@@ -10,23 +10,20 @@ from ossie_studio.api.common import ProfilesWrite, UsersRead, UsersWrite
 from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
+from ossie_studio.models import Profile
 from ossie_studio.profiles.service import db_get_profile
 from ossie_studio.signup.configs import db_count_configs_for_team
 from ossie_studio.slugs import is_valid_slug
+from ossie_studio.teams.rights import change_team_profile, remove_team
 from ossie_studio.teams.service import (
     TeamNameTakenError,
     TeamNotFoundError,
-    db_delete_team,
     db_insert_team_manual,
     db_list_teams_detail,
     db_rename_team,
-    db_set_team_profile,
     db_team_bound_to_claim,
 )
-from ossie_studio.users.grants import (
-    resolve_team_admin_removal_refusal,
-    resolve_team_profile_refusal,
-)
+from ossie_studio.users.grants import GrantRefusedError
 
 log = structlog.get_logger(__name__)
 
@@ -141,15 +138,18 @@ async def delete_team(conn: ConnDep, user: UsersWrite, team_id: uuid.UUID) -> di
         # configuration l'inscription est ouverte à tous ; on refuse, comme pour un profil
         # (`profile_in_signup_config`). La cascade reste comme filet pour le SQL direct.
         raise ApiError("team_in_signup_config", status_code=409, count=configs)
-    # Ticket B6 : supprimer une équipe au profil Administrateur le retire à ses membres.
-    refusal = await resolve_team_admin_removal_refusal(conn, user, team_id)
-    if refusal is not None:
-        log.warning("team_delete_refused", reason=refusal, team_id=str(team_id), author=user.email)
-        raise ApiError(refusal, status_code=403)
+    # Ticket B6 : supprimer une équipe au profil Administrateur le retire à ses membres ;
+    # le service le refuse à un non-administrateur.
     name = await conn.fetchval("SELECT name FROM teams WHERE id = $1", team_id)
-    async with audited(conn, user, DELETED, "team", team_id, name or "") as entry:
-        deleted = await db_delete_team(conn, team_id)
-        entry.skip = not deleted
+    try:
+        async with audited(conn, user, DELETED, "team", team_id, name or "") as entry:
+            deleted = await remove_team(conn, user, team_id)
+            entry.skip = not deleted
+    except GrantRefusedError as refused:
+        log.warning(
+            "team_delete_refused", reason=refused.code, team_id=str(team_id), author=user.email
+        )
+        raise ApiError(refused.code, status_code=403) from None
     if not deleted:
         raise ApiError("team_not_found", status_code=404)
     log.info("team_deleted", team_id=str(team_id))
@@ -164,12 +164,7 @@ async def set_team_profile(
     # capacités à tous les membres — une équipe « Administrateur » les rendrait
     # admins. Volontairement distinct de la gestion des utilisateurs.
     profile_id: uuid.UUID | None = None
-    # Ticket B6 : ôter le profil Administrateur à une équipe le retire à ses membres ; un
-    # non-administrateur ne le fait pas (il ne peut pas non plus le donner, plus bas).
-    refusal = await resolve_team_admin_removal_refusal(conn, user, team_id)
-    if refusal is not None:
-        log.warning("team_profile_refused", reason=refusal, team_id=str(team_id), author=user.email)
-        raise ApiError(refusal, status_code=403)
+    profile: Profile | None = None
     if body.profile_id is not None:
         try:
             profile_id = uuid.UUID(body.profile_id)
@@ -178,30 +173,33 @@ async def set_team_profile(
         profile = await db_get_profile(conn, profile_id)
         if profile is None:
             raise ApiError("profile_not_found", status_code=404)
-        # Décision de Gael du 11/12/2026, ticket 2ea36fe8 : « il ne distribue jamais plus que
-        # ce qu'il a ». Retirer le profil d'une équipe ne donne rien : pas de garde.
-        refusal = await resolve_team_profile_refusal(conn, user, profile)
-        if refusal is not None:
-            log.warning(
-                "team_profile_refused",
-                reason=refusal,
-                team_id=str(team_id),
-                profile=str(profile_id),
-                author=user.email,
-            )
-            raise ApiError(refusal, status_code=403)
-        # Décision de Gael, ticket ffdb14e7 : une inscription ne fait jamais un
-        # administrateur. Une équipe d'arrivée qui recevrait ce profil le donnerait à chaque
-        # compte créé par sa configuration ; le refus est ici, au moment où l'équipe le
-        # reçoit, plutôt qu'à l'arrivée (option que Gael n'a pas retenue).
-        configs = await db_count_configs_for_team(conn, team_id) if profile.is_admin else 0
-        if configs > 0:
-            raise ApiError("team_profile_admin_in_signup_config", status_code=409, count=configs)
+    # Ticket B6 : ôter le profil Administrateur à une équipe le retire à ses membres ; un
+    # non-administrateur ne le fait pas. Décision de Gael du 11/12/2026, ticket 2ea36fe8 :
+    # « il ne distribue jamais plus que ce qu'il a ». Les deux refus sont dans le service.
     try:
         async with audited(
             conn, user, UPDATED, "team", team_id, detail={"profile": str(profile_id or "")}
         ):
-            await db_set_team_profile(conn, team_id, profile_id)
+            # Décision de Gael, ticket ffdb14e7 : une inscription ne fait jamais un
+            # administrateur. Une équipe d'arrivée qui recevrait ce profil le donnerait à
+            # chaque compte créé par sa configuration ; le refus est ici, au moment où
+            # l'équipe le reçoit, plutôt qu'à l'arrivée (option que Gael n'a pas retenue).
+            await change_team_profile(conn, user, team_id, profile)
+            is_admin_profile = profile is not None and profile.is_admin
+            configs = await db_count_configs_for_team(conn, team_id) if is_admin_profile else 0
+            if configs > 0:
+                raise ApiError(
+                    "team_profile_admin_in_signup_config", status_code=409, count=configs
+                )
+    except GrantRefusedError as refused:
+        log.warning(
+            "team_profile_refused",
+            reason=refused.code,
+            team_id=str(team_id),
+            profile=str(profile_id) if profile_id else None,
+            author=user.email,
+        )
+        raise ApiError(refused.code, status_code=403) from None
     except TeamNotFoundError:
         raise ApiError("team_not_found", status_code=404) from None
     log.info(

@@ -22,18 +22,15 @@ import asyncpg
 from ossie_studio.models import User
 from ossie_studio.profiles.service import db_get_profile
 from ossie_studio.users.grants import (
+    GrantRefusedError,
     resolve_given_profile_refusal,
     resolve_team_inclusion_refusal,
 )
 
 
-class OwnRightsError(Exception):
+class OwnRightsError(GrantRefusedError):
     """Refus nommé d'un réglage d'inscription : `code` est le code d'erreur de l'API
     (`grant_exceeds_own_rights`). L'appelant décide du statut HTTP."""
-
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
 
 
 async def resolve_given_refusal(
