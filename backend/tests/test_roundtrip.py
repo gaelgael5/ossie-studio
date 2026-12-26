@@ -716,3 +716,123 @@ def test_rendu_neuf_sans_ancre_ni_alias() -> None:
     out = update_yaml(text, new, dump_yaml)
     _reads(out, new)
     assert _changed(text, out) == ["-- b", "+- c"]
+
+
+# --- Ticket C16 : fins de ligne du fichier et marqueur de document -----------------
+
+
+def _json_fresh(value: Any) -> str:
+    return json.dumps(value, indent=2) + "\n"
+
+
+def test_fichier_yaml_en_crlf_garde_ses_fins_de_ligne(tmp_path: Path) -> None:
+    target = tmp_path / "doc.yaml"
+    before = b"# commentaire\r\na: 1\r\nb: 2\r\nc: 3\r\n"
+    target.write_bytes(before)
+    write_document(target, {"a": 1, "b": 5, "c": 3}, dump_yaml)
+    after = target.read_bytes()
+    assert after == b"# commentaire\r\na: 1\r\nb: 5\r\nc: 3\r\n"
+    assert _changed(before.decode(), after.decode()) == ["-b: 2", "+b: 5"]
+
+
+def test_fichier_json_en_crlf_garde_ses_fins_de_ligne(tmp_path: Path) -> None:
+    target = tmp_path / "doc.json"
+    target.write_bytes(b'{\r\n  "a": 1,\r\n  "b": 2\r\n}\r\n')
+    write_document(target, {"a": 1, "b": 5}, _json_fresh)
+    assert target.read_bytes() == b'{\r\n  "a": 1,\r\n  "b": 5\r\n}\r\n'
+
+
+@pytest.mark.parametrize("name", ["doc.yaml", "doc.json"])
+def test_fichier_crlf_sans_saut_de_ligne_final(tmp_path: Path, name: str) -> None:
+    target = tmp_path / name
+    if name.endswith(".json"):
+        target.write_bytes(b'{\r\n  "a": 1,\r\n  "b": 2\r\n}')
+        write_document(target, {"a": 1, "b": 5}, _json_fresh)
+        assert target.read_bytes() == b'{\r\n  "a": 1,\r\n  "b": 5\r\n}'
+    else:
+        target.write_bytes(b"a: 1\r\nb: 2")
+        write_document(target, {"a": 1, "b": 5}, dump_yaml)
+        assert target.read_bytes() == b"a: 1\r\nb: 5"
+
+
+def test_fichier_qui_melange_crlf_et_lf_prend_la_fin_de_ligne_majoritaire(
+    tmp_path: Path,
+) -> None:
+    """Règle : le fichier est réécrit avec la fin de ligne de la majorité de ses
+    lignes ; à égalité, LF."""
+    target = tmp_path / "doc.yaml"
+    target.write_bytes(b"a: 1\r\nb: 2\r\nc: 3\nd: 4\r\n")
+    write_document(target, {"a": 1, "b": 5, "c": 3, "d": 4}, dump_yaml)
+    assert target.read_bytes() == b"a: 1\r\nb: 5\r\nc: 3\r\nd: 4\r\n"
+    target.write_bytes(b"a: 1\nb: 2\nc: 3\r\nd: 4\n")
+    write_document(target, {"a": 1, "b": 5, "c": 3, "d": 4}, dump_yaml)
+    assert target.read_bytes() == b"a: 1\nb: 5\nc: 3\nd: 4\n"
+    target.write_bytes(b"a: 1\r\nb: 2\n")
+    write_document(target, {"a": 1, "b": 5}, dump_yaml)
+    assert target.read_bytes() == b"a: 1\nb: 5\n"
+
+
+@pytest.mark.parametrize("name", ["doc.yaml", "doc.json"])
+@pytest.mark.parametrize("eol", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_fichier_non_modifie_pas_reecrit(tmp_path: Path, name: str, eol: bytes) -> None:
+    target = tmp_path / name
+    if name.endswith(".json"):
+        before = b"{" + eol + b'  "a": 1' + eol + b"}" + eol
+    else:
+        before = b"# note" + eol + b"a: 1" + eol
+    target.write_bytes(before)
+    stamp = target.stat().st_mtime_ns
+    write_document(target, {"a": 1}, dump_yaml if name.endswith(".yaml") else _json_fresh)
+    assert target.read_bytes() == before
+    assert target.stat().st_mtime_ns == stamp
+
+
+def test_fichier_lf_inchange_a_l_octet_hors_de_la_ligne_modifiee(tmp_path: Path) -> None:
+    target = tmp_path / "doc.yaml"
+    target.write_bytes(b"# note\na: 1\nb: 2\n")
+    write_document(target, {"a": 1, "b": 5}, dump_yaml)
+    assert target.read_bytes() == b"# note\na: 1\nb: 5\n"
+
+
+_NEW = {"b": 2, "a": 5, "liste": ["x", "y"]}
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        "# en-tête du fichier\n---\n",
+        "---\n",
+        "# première\n# seconde\n---\n",
+        "\n# après une ligne vide\n\n---  # marqueur commenté\n",
+    ],
+    ids=["commentaire", "premiere_ligne", "plusieurs_commentaires", "ligne_vide"],
+)
+@pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_marqueur_de_document_garde_la_mise_en_forme(head: str, eol: str) -> None:
+    old = (head + "b: 2  # garde\na: 1\nliste: [x, y]\n").replace("\n", eol)
+    out = update_yaml(old, _NEW, dump_yaml)
+    assert out == old.replace(f"a: 1{eol}", f"a: 5{eol}")
+    assert yaml.safe_load(out) == _NEW
+
+
+def test_marqueur_de_fin_garde() -> None:
+    old = "# en-tête\n---\nb: 2  # garde\na: 1\nliste: [x, y]\n...\n# fin\n"
+    out = update_yaml(old, _NEW, dump_yaml)
+    assert out == old.replace("a: 1\n", "a: 5\n")
+    assert update_yaml(old, {"b": 2, "a": 1, "liste": ["x", "y"]}, dump_yaml) == old
+
+
+def test_deux_documents_toujours_rendus_a_neuf() -> None:
+    old = "# en-tête\n---\nb: 2  # garde\na: 1\n---\nz: 1\n"
+    assert update_yaml(old, {"b": 2, "a": 5}, dump_yaml) == dump_yaml({"b": 2, "a": 5})
+    old = "b: 2  # garde\na: 1\n...\n---\nz: 1\n"
+    assert update_yaml(old, {"b": 2, "a": 5}, dump_yaml) == dump_yaml({"b": 2, "a": 5})
+
+
+def test_marqueur_de_document_par_write_document_en_crlf(tmp_path: Path) -> None:
+    target = tmp_path / "doc.yaml"
+    target.write_bytes(b"# en-t\xc3\xaate\r\n---\r\nb: 2  # garde\r\na: 1\r\nliste: [x, y]\r\n")
+    write_document(target, _NEW, dump_yaml)
+    assert target.read_bytes() == (
+        b"# en-t\xc3\xaate\r\n---\r\nb: 2  # garde\r\na: 5\r\nliste: [x, y]\r\n"
+    )

@@ -263,14 +263,20 @@ def merge(old: Any, new: Any, identity: Identity | None = None, keep_order: bool
 
 
 def _line_end(text: str) -> str:
-    return "\r\n" if "\r\n" in text else "\n"
+    """Fin de ligne du fichier : celle de la majorité de ses lignes (ticket C16). Un
+    fichier qui mélange CRLF et LF est réécrit avec la plus fréquente ; à égalité, LF.
+    Garder chaque ligne avec la sienne supposerait de suivre les lignes déplacées
+    par l'écriture : la majorité garde intactes le plus de lignes possible."""
+    crlf = text.count("\r\n")
+    return "\r\n" if crlf > text.count("\n") - crlf else "\n"
 
 
 def _finish(text: str, like: str) -> str:
     """Fin de ligne et saut de ligne final du fichier d'origine."""
     eol = _line_end(like)
+    text = text.replace("\r\n", "\n")
     if eol != "\n":
-        text = text.replace("\r\n", "\n").replace("\n", eol)
+        text = text.replace("\n", eol)
     if not like.endswith(("\n", "\r")):
         text = text.rstrip("\r\n")
     return text
@@ -294,11 +300,71 @@ def update_yaml(
     keep_order: bool = False,
 ) -> str:
     """Texte YAML de `new`, écrit sur `old_text` (voir l'en-tête du module)."""
-    if (
-        re.search(r"^---\s*$", old_text, flags=re.MULTILINE)
-        and old_text.strip().count("\n---") >= 1
-    ):
-        return fresh(new)  # plusieurs documents : hors du périmètre, rendu neuf
+    frame = _document_frame(old_text)
+    if frame is None:
+        return fresh(new)  # plusieurs documents, ou texte illisible : rendu neuf
+    head, body, tail = frame
+    if head or tail:
+        # Les marqueurs `---` et `...` et ce qui les entoure (commentaires d'en-tête)
+        # sont gardés tels quels : ruamel ne les réécrit pas (ticket C16).
+        text = _update_body(body, new, fresh, identity, keep_order)
+        if text is None:
+            return fresh(new)
+        out = head + text + tail
+        return old_text if text == body else out
+    text = _update_body(old_text, new, fresh, identity, keep_order)
+    return fresh(new) if text is None else text
+
+
+# Une ligne `---` seule (un commentaire peut la suivre), et ce qui peut la précéder
+# sans changer la lecture du document : lignes vides et commentaires.
+_START_LINE = re.compile(r"---[ \t]*(#[^\r\n]*)?(\r?\n|$)")
+_BLANK_OR_COMMENT = re.compile(r"(?:[ \t]*(?:#[^\r\n]*)?\r?\n)*")
+
+
+def _document_frame(text: str) -> tuple[str, str, str] | None:
+    """`(en-tête, corps, fin)` d'un texte YAML d'un seul document, ou `None` si le
+    texte compte plusieurs documents ou ne se lit pas. L'en-tête va jusqu'à la ligne
+    `---` comprise quand elle est seule sur sa ligne et précédée seulement de
+    commentaires ; la fin part de la ligne `...`. Sinon les deux sont vides et le
+    corps est le texte entier. Ticket C16 : le nombre de documents est celui que lit
+    l'analyseur, pas celui des `---` du texte (un commentaire avant `---` faisait
+    prendre un seul document pour plusieurs)."""
+    starts = []
+    end = None
+    try:
+        for event in _yaml().parse(text):
+            name = type(event).__name__
+            if name == "DocumentStartEvent":
+                starts.append(event)
+            elif name == "DocumentEndEvent" and getattr(event, "explicit", False):
+                end = event
+    except YAMLError:
+        return None
+    if len(starts) > 1:
+        return None
+    head_end = 0
+    if starts and getattr(starts[0], "explicit", False):
+        index = starts[0].start_mark.index
+        line = _START_LINE.match(text, index)
+        prefix = _BLANK_OR_COMMENT.fullmatch(text, 0, index)
+        if line is not None and prefix is not None:
+            head_end = line.end()
+    tail_start = len(text)
+    if end is not None and end.start_mark.index >= head_end:
+        tail_start = end.start_mark.index
+    return text[:head_end], text[head_end:tail_start], text[tail_start:]
+
+
+def _update_body(
+    old_text: str,
+    new: Any,
+    fresh: Callable[[Any], str],
+    identity: Identity | None,
+    keep_order: bool,
+) -> str | None:
+    """`update_yaml` sur un texte d'un seul document sans marqueur ; `None` quand le
+    rendu neuf s'impose."""
     yaml = _yaml()
     try:
         # Indentation devinée sur le texte ; la lecture elle-même garde les
@@ -306,9 +372,9 @@ def update_yaml(
         _guess, indent, offset = load_yaml_guess_indent(_EMPTY_ITEM.sub(r"\1 ~\2", old_text))
         data = yaml.load(old_text)
     except YAMLError:
-        return fresh(new)
+        return None
     if data is None or not isinstance(data, (CommentedMap, CommentedSeq)):
-        return fresh(new)
+        return None
     seen = _read_by_application(old_text)
     if _same(data, new) and (seen is _UNREADABLE or equal_values(seen, plain(normalize(new)))):
         return old_text
@@ -321,7 +387,7 @@ def update_yaml(
     yaml.dump(data, out)
     text = _finish(out.getvalue(), old_text)
     if not _reads_as(text, new, readable_before=seen is not _UNREADABLE, keep_order=keep_order):
-        return fresh(new)
+        return None
     return text
 
 
@@ -604,7 +670,9 @@ def write_document(
     # (`tree_guard.writing_under`, posé autour de l'écriture dans la vue).
     check_write_target(target)
     try:
-        old_text: str | None = target.read_text(encoding="utf-8")
+        # Lu en octets : les fins de ligne du fichier restent telles quelles (CRLF
+        # compris, ticket C16) ; `read_text` les aurait converties en LF.
+        old_text: str | None = target.read_bytes().decode("utf-8")
     except (FileNotFoundError, UnicodeDecodeError):
         old_text = None
     text = render(target.name, old_text, new, fresh, identity, keep_order)
