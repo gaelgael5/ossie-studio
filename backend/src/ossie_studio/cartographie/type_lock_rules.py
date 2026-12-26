@@ -18,6 +18,7 @@ from ossie_studio.cartographie.imported import imported_by_on_disk
 from ossie_studio.cartographie.model import (
     OBJECT_SUFFIX,
     OBJECTS_DIR,
+    CartoObject,
     is_valid_key,
     object_ref,
     split_ref,
@@ -136,6 +137,17 @@ def refuse_locked_ends(root: Path, ref: str, source: str | None, target: str | N
 def refuse_creation(root: Path, type_slug: str) -> None:
     if read_locks(root, type_slug).creation:
         raise CartographieError("type_creation_blocked", status=403, slug=type_slug)
+
+
+def refuse_screen_creation(root: Path, obj: CartoObject) -> None:
+    """Les refus de toute création faite depuis l'écran ou l'API, quel que soit le geste :
+    fiche (`POST …/cartographie/objets`) ou relation tracée dans un modèle (`save_drawing`).
+    Le type à création bloquée (ticket 77515264 ; F4 : le tracé dans un modèle l'évitait),
+    puis une relation vers un objet verrouillé (ticket fb3e6ee5). Un nouveau chemin de
+    création appelle cette fonction, pas l'un des refus seul. L'import et l'écriture de
+    l'agent n'y passent pas : le verrou ne les concerne pas."""
+    refuse_creation(root, obj.type)
+    refuse_locked_ends(root, obj.ref, obj.source, obj.target)
 
 
 def split_locked(root: Path, refs: list[str]) -> tuple[list[str], list[str]]:

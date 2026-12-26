@@ -66,7 +66,7 @@ from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.cartographie.type_lock_rules import (
     locked_ends,
     refuse_locked,
-    refuse_locked_ends,
+    refuse_screen_creation,
 )
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
@@ -360,10 +360,11 @@ async def get_model(
 
 
 def _refuse_locked_relation(root: Path, relation: CartoObject) -> None:
-    """Une relation tracée dans le diagramme vers un objet verrouillé (ticket fb3e6ee5) :
-    refusée comme sur la fiche ; poser, déplacer ou retirer l'objet d'une vue reste libre
-    (Gael, 06/12/2026 : « le diagram ne permet que de le pointer »)."""
-    refuse_locked_ends(root, relation.ref, relation.source, relation.target)
+    """Une relation tracée dans le diagramme est une création : mêmes refus que sur la fiche
+    (`refuse_screen_creation`), type à création bloquée (ticket F4) et objet verrouillé à
+    une extrémité (ticket fb3e6ee5). Poser, déplacer ou retirer l'objet d'une vue reste
+    libre (Gael, 06/12/2026 : « le diagram ne permet que de le pointer »)."""
+    refuse_screen_creation(root, relation)
 
 
 def _refuse_locked_object(root: Path, obj: CartoObject) -> None:
