@@ -20,9 +20,10 @@ Règles (plan validé par Gael le 28/11/2026) :
 - aucun changement : le texte d'origine, à l'octet près ;
 - indentation, saut de ligne final, CRLF : ceux du fichier.
 
-Repli sur le rendu neuf (`fresh`) quand le texte existant ne se relit pas, ou
-compte plusieurs documents YAML : jamais d'exception à l'écriture pour une
-question de forme.
+Repli sur le rendu neuf (`fresh`) quand le texte existant ne se relit pas, compte
+plusieurs documents YAML, ou quand le texte écrit, relu par l'application, ne vaut
+pas la valeur demandée (ancre, alias, clé de fusion) : jamais d'exception à
+l'écriture pour une question de forme.
 """
 
 from __future__ import annotations
@@ -318,7 +319,53 @@ def update_yaml(
     yaml.indent(mapping=_mapping_indent(old_text, sequence), sequence=sequence, offset=offset or 0)
     out = io.StringIO()
     yaml.dump(data, out)
-    return _finish(out.getvalue(), old_text)
+    text = _finish(out.getvalue(), old_text)
+    if not _reads_as(text, new, readable_before=seen is not _UNREADABLE, keep_order=keep_order):
+        return fresh(new)
+    return text
+
+
+_FAST_LOADER: Any = getattr(yaml_lib, "CSafeLoader", yaml_lib.SafeLoader)
+
+
+def _reads_as(text: str, new: Any, readable_before: bool, keep_order: bool) -> bool:
+    """Le texte écrit, relu comme le relit l'application (`yaml.safe_load`), vaut-il la
+    valeur demandée ? Ticket C5 : ruamel lit une ancre et ses alias (`&b`, `*b`,
+    `<<: *b`) comme un seul nœud ; la fusion sur place modifiait alors aussi la valeur
+    que personne n'avait touchée, ou perdait la saisie. Plutôt que de suivre chaque
+    forme qui partage un nœud, le résultat est vérifié : s'il ne vaut pas la valeur
+    demandée, le fichier est rendu à neuf (sa mise en forme se perd, sa valeur est
+    juste). Un ancien texte que PyYAML ne lisait déjà pas (balise propre à ruamel) ne
+    se vérifie pas : on garde l'écriture en aller-retour, comme avant. Avec
+    `keep_order`, l'ordre des listes est voulu celui du fichier : il ne compte pas."""
+    try:
+        # Analyseur en C quand il est là (comme la validation du brouillon) : mêmes
+        # résolveur et constructeur que `yaml.safe_load`, relecture plusieurs fois plus
+        # rapide sur un gros fichier.
+        read = yaml_lib.load(text, Loader=_FAST_LOADER)  # noqa: S506 — chargeur sûr (Safe)
+    except yaml_lib.YAMLError:
+        return not readable_before
+    wanted = plain(normalize(new))
+    if keep_order:
+        return _canonical(read) == _canonical(wanted)
+    return equal_values(read, wanted)
+
+
+def _canonical(value: Any) -> str:
+    """Forme comparable d'une valeur ordinaire où l'ordre des listes ne compte pas, avec
+    l'égalité d'`equal_values` (`True` n'est pas `1`, `40.0` vaut `40`)."""
+    if isinstance(value, dict):
+        items = sorted(f"{_canonical(k)}:{_canonical(v)}" for k, v in value.items())
+        return "{" + ",".join(items) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(sorted(_canonical(v) for v in value)) + "]"
+    if isinstance(value, bool):
+        return f"b{value}"
+    if isinstance(value, float) and value.is_integer():
+        return f"n{int(value)}"
+    if isinstance(value, (int, float)):
+        return f"n{value!r}"
+    return f"{type(value).__name__}{value!r}"
 
 
 _UNREADABLE: Any = object()
@@ -569,10 +616,25 @@ def write_document(
         handle.write(text)
 
 
+class _NoAliasDumper(yaml_lib.SafeDumper):
+    """Écrit une valeur partagée (la même liste à deux endroits du document) en entier
+    à chaque endroit, sans ancre ni alias (`&id001`, `*id001`) : un fichier où une
+    seule des deux copies change ensuite reste modifiable en aller-retour."""
+
+    def ignore_aliases(self, data: Any) -> bool:
+        return True
+
+
 def dump_yaml(value: Any) -> str:
     """Rendu neuf habituel de l'application pour un YAML ordinaire : clés dans
-    l'ordre du document, blocs, Unicode conservé."""
-    return yaml_lib.safe_dump(value, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    l'ordre du document, blocs, Unicode conservé, sans ancre ni alias."""
+    return yaml_lib.dump(
+        value,
+        Dumper=_NoAliasDumper,
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+    )
 
 
 def write_yaml(target: Path, value: Any, identity: Identity | None = None) -> None:

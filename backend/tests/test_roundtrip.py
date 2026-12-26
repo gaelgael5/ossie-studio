@@ -14,7 +14,14 @@ import yaml
 from ruamel.yaml import YAML
 
 from ossie_studio.drafts.merge import merge_object, serialize
-from ossie_studio.roundtrip import dump_yaml, render, update_json, update_yaml, write_document
+from ossie_studio.roundtrip import (
+    dump_yaml,
+    equal_values,
+    render,
+    update_json,
+    update_yaml,
+    write_document,
+)
 from ossie_studio.tree_guard import LinkedPathError, writing_under
 from tests.link_repo import linked_tree
 
@@ -651,3 +658,61 @@ def test_document_inchange_pour_les_deux_lectures_rendu_a_l_octet() -> None:
     # Seule la valeur modifiée bouge ; un texte lu pareil par les deux garde son écriture.
     out = update_yaml(old, {"a": 9, "b": "08", "c": 1000.0, "d": [1, 2]}, dump_yaml)
     assert _changed(old, out) == ["-a: 8   # nombre", "+a: 9   # nombre"]
+
+
+# --- Ancre, alias, clé de fusion (ticket C5) --------------------------------------------
+
+
+def _reads(text: str, expected: Any) -> None:
+    """Le texte, relu comme le relit l'application, vaut la valeur demandée."""
+    assert equal_values(yaml.safe_load(text), expected), text
+
+
+ANCHORED = "base: &b\n  x: 1\nother: *b\n"
+MERGED = "base: &b\n  x: 1\n  y: 2\nchild:\n  <<: *b\n  z: 3\n"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (ANCHORED, {"base": {"x": 1}, "other": {"x": 2}}),  # modification côté alias
+        (ANCHORED, {"base": {"x": 5}, "other": {"x": 1}}),  # modification côté ancre
+        (MERGED, {"base": {"x": 1, "y": 2}, "child": {"y": 2, "z": 3}}),  # clé héritée retirée
+        ("a: &v hello\nb: *v\n", {"a": "hello", "b": "salut"}),  # alias d'un texte simple
+        ("a: &v hello\nb: *v\n", {"a": "salut", "b": "hello"}),
+        ("l: &l [1, 2]\nm:\n- *l\n- 3\n", {"l": [1, 2], "m": [[1, 2, 9], 3]}),  # dans une liste
+        (
+            "a: &t {k: 1}\nb: *t\nc: *t\n",  # ancre utilisée trois fois
+            {"a": {"k": 1}, "b": {"k": 2}, "c": {"k": 1}},
+        ),
+        (
+            "p: &id001\n- a\n- b\nq: *id001\n",  # écrit autrefois par `dump_yaml`
+            {"p": ["a", "b"], "q": ["a", "c"]},
+        ),
+    ],
+)
+def test_valeur_partagee_modifiee_d_un_seul_cote(old: str, new: dict[str, Any]) -> None:
+    out = update_yaml(old, new, dump_yaml)
+    _reads(out, new)
+
+
+def test_ancre_intacte_si_la_modification_ne_la_touche_pas() -> None:
+    """Une clé sans rapport avec l'ancre change : seules ses lignes bougent, l'ancre et
+    l'alias restent (pas de rendu neuf)."""
+    old = "# tête\nbase: &b\n  x: 1\nother: *b\nc: 3\n"
+    new = {"base": {"x": 1}, "other": {"x": 1}, "c": 4}
+    out = update_yaml(old, new, dump_yaml)
+    _reads(out, new)
+    assert _changed(old, out) == ["-c: 3", "+c: 4"]
+
+
+def test_rendu_neuf_sans_ancre_ni_alias() -> None:
+    shared = ["a", "b"]
+    text = dump_yaml({"p": shared, "q": shared})
+    assert "&" not in text and "*" not in text
+    assert yaml.safe_load(text) == {"p": ["a", "b"], "q": ["a", "b"]}
+    # Puis une seule des deux copies change : écriture en aller-retour, valeur juste.
+    new = {"p": ["a", "b"], "q": ["a", "c"]}
+    out = update_yaml(text, new, dump_yaml)
+    _reads(out, new)
+    assert _changed(text, out) == ["-- b", "+- c"]
