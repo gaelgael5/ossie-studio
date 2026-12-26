@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from urllib.parse import quote
 
-from ossie_studio.contrats.format import ContractVersion
+from ossie_studio.contrats.format import ContractVersion, version_label
 from ossie_studio.contrats.pdf.document import (
     API_CSS,
     PdfContent,
@@ -56,26 +56,31 @@ UNREADABLE = PdfContent(
 )
 
 
-def version_href(base: str, name: str) -> str:
-    return f"{base}?version={quote(name, safe='')}"
+# Une version se désigne dans les adresses par sa référence (`ContractVersion.ref` : son nom,
+# et sa vue s'il y en a une, `1.0@partenaires`) : deux vues peuvent porter le même nom, et
+# le nom seul ne retrouve pas une version qui a une vue (ticket D3).
 
 
-def pdf_href(base: str, name: str) -> str:
-    return f"{base}/pdf?version={quote(name, safe='')}"
+def version_href(base: str, ref: str) -> str:
+    return f"{base}?version={quote(ref, safe='')}"
 
 
-def attachment_href(base: str, name: str, document: str) -> str:
-    """Le téléchargement d'un fichier joint de la version `name` (Gael, 24/12/2026)."""
-    return f"{base}/fichier?version={quote(name, safe='')}&document={quote(document, safe='')}"
+def pdf_href(base: str, ref: str) -> str:
+    return f"{base}/pdf?version={quote(ref, safe='')}"
+
+
+def attachment_href(base: str, ref: str, document: str) -> str:
+    """Le téléchargement d'un fichier joint de la version `ref` (Gael, 24/12/2026)."""
+    return f"{base}/fichier?version={quote(ref, safe='')}&document={quote(document, safe='')}"
 
 
 def public_page_html(page: PublicPage) -> str:
     source = page.source
     contract, version = source.contract, source.version
-    title = f"{contract.name or contract.key} — version {version.name}"
+    title = f"{contract.name or contract.key} — version {version_label(version)}"
     body = Html(
         f"{_head(page)}{history_html(source)}{source.content.body}"
-        f"{documents_html(source.documents, lambda d: attachment_href(page.base, version.name, d))}"
+        f"{documents_html(source.documents, lambda d: attachment_href(page.base, version.ref, d))}"
     )
     return _document(title, Html(f"<main>{_scrollable(body)}</main>{_FOOTER}"))
 
@@ -112,14 +117,14 @@ def _head(page: PublicPage) -> Html:
     description = description_html(page.description)
     rows: list[tuple[str, Html]] = [
         ("Contrat", mono(contract.key)),
-        ("Version", mono(version.name)),
+        ("Version", mono(version_label(version))),
         ("Mise à jour le", or_empty(date_time(version.updated_at))),
     ]
     return Html(
         '<header class="head">'
         '<p class="kicker">Spécification</p>'
         f"<h1>{esc(contract.name or contract.key)}</h1>"
-        f'<p class="subtitle">Version {esc(version.name)}</p>{description}'
+        f'<p class="subtitle">Version {esc(version_label(version))}</p>{description}'
         f"{_versions(page)}{facts(rows)}{_pdf_button(page)}"
         f"{source.content.title}</header>"
     )
@@ -128,23 +133,23 @@ def _head(page: PublicPage) -> Html:
 def _pdf_button(page: PublicPage) -> Html:
     if not page.pdf:
         return Html("")
-    name = page.source.version.name
+    version = page.source.version
     return Html(
-        f'<p><a class="button" href="{esc(pdf_href(page.base, name))}" download>'
-        f"Télécharger le PDF de la version {esc(name)}</a></p>"
+        f'<p><a class="button" href="{esc(pdf_href(page.base, version.ref))}" download>'
+        f"Télécharger le PDF de la version {esc(version_label(version))}</a></p>"
     )
 
 
 def _versions(page: PublicPage) -> Html:
     """Les versions publiées, la plus récente d'abord ; celle affichée n'est pas un lien."""
-    latest = page.versions[-1].name if page.versions else ""
+    latest = page.versions[-1].ref if page.versions else ""
     items = []
     for v in reversed(page.versions):
-        label = Html(mono(v.name) + (esc(" (dernière)") if v.name == latest else ""))
-        if v.name == page.source.version.name:
+        label = Html(mono(version_label(v)) + (esc(" (dernière)") if v.ref == latest else ""))
+        if v.ref == page.source.version.ref:
             items.append(Html(f'<li><span aria-current="page">{label}</span></li>'))
         else:
-            href = esc(version_href(page.base, v.name))
+            href = esc(version_href(page.base, v.ref))
             items.append(Html(f'<li><a href="{href}">{label}</a></li>'))
     return Html(
         '<nav class="versions" aria-label="Versions publiées">'
