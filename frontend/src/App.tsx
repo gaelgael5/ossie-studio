@@ -83,10 +83,18 @@ function AfterLogin() {
   return <Navigate to={safeNext(params.get('next')) ?? '/'} replace />
 }
 
+/** Vers la page de connexion, qui ramènera ensuite à la page demandée (chemin et
+ *  paramètres) : un lien ouvert sans session, ou une session expirée pendant l'usage
+ *  (ticket G3). L'accueil n'a pas besoin d'être nommé. */
+function ToLogin() {
+  const location = useLocation()
+  const asked = location.pathname + location.search
+  return <Navigate to={asked === '/' ? '/login' : loginWithNext(asked)} replace />
+}
+
 /** Page réservée aux personnes connectées, qui y revient après la connexion. */
 function RequireLogin({ authenticated, children }: { authenticated: boolean; children: ReactElement }) {
-  const location = useLocation()
-  return authenticated ? children : <Navigate to={loginWithNext(location.pathname + location.search)} replace />
+  return authenticated ? children : <ToLogin />
 }
 
 export function App() {
@@ -134,7 +142,7 @@ function AppRoutes() {
   // Plusieurs capacités : une seule suffit.
   const gate = (capability: string | string[], element: ReactElement) =>
     !authenticated ? (
-      <Navigate to="/login" replace />
+      <ToLogin />
     ) : (Array.isArray(capability) ? capability : [capability]).some((c) => caps.includes(c)) ? (
       element
     ) : (
@@ -196,7 +204,7 @@ function AppRoutes() {
         {/* Tous les réglages (04/12/2026) : chacun filtré par son droit sur la page ; les
             anciennes adresses de Paramètres, Serveur de mail, Inscriptions, Connecteurs OIDC
             et Clés d'API y mènent, réglage ouvert. */}
-        <Route path="/reglages" element={authenticated ? <SettingsPage /> : <Navigate to="/login" replace />} />
+        <Route path="/reglages" element={authenticated ? <SettingsPage /> : <ToLogin />} />
         <Route path="/referentiels" element={gate('referentiels:read', <ReferentielsPage />)} />
         <Route path="/referentiels/:name" element={gate('referentiels:read', <ReferentielsPage />)} />
         <Route path="/referentiels/:name/parametrage" element={gate('referentiels:read', <ReferentielsPage />)} />
