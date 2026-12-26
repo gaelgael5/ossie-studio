@@ -876,7 +876,9 @@ class ReferentielModelStore:
         model = _mapping(content, "modèle de référentiel")
         # Ticket f3363062 : la même règle que l'écran pour les référentiels visés par
         # `x-referentiel` (présents, à clé simple), avant toute écriture.
-        validate_model_targets(root, name, model)
+        # La garde des référentiels internes sur la surface MCP est la sienne
+        # (`internal_referentiels.py`) ; elle n'est pas changée ici (ticket dc5df68a).
+        validate_model_targets(root, name, model, internal=True)
         if create:
             write_referentiel(root, name, model, [], create=True)
             return []
@@ -978,7 +980,7 @@ class ReferentielValueStore:
         # Ticket f3363062 : hors de `check`, que l'import appelle aussi et qui doit
         # taguer, pas refuser, une valeur absente du référentiel visé. Ici, comme à
         # l'écran : nouvelle, elle est refusée ; déjà dans le fichier, elle passe.
-        refuse_new_absent(root, ref.name, ref.model, values, ref.values)
+        refuse_new_absent(root, ref.name, ref.model, values, ref.values, internal=True)
         write_referentiel(root, ref.name, ref.model, values, create=False)
         return []
 
