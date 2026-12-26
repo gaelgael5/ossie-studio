@@ -8108,6 +8108,16 @@ export const en = {
     rawDescriptionProvenance: 'Documentation comment, file {{file}}, line {{line}}.',
     rawEnableMarkdown: 'The “markdown” parser is not selected on this source: enable it in its configuration so its documents are read.',
     rawMentionedIn: 'Mentioned in: {{sections}}',
+    markdownEditor: {
+      lostOnOpen:
+        'The visual editor could not open all of this text: {{kinds}}. If you save your changes, these elements will be removed from the text.',
+      lost: {
+        image: 'images',
+        comment: 'HTML comments',
+        title: 'link or image titles',
+        html: 'HTML tags',
+      },
+    },
     mdNotCopied: '[resource not copied]',
     rawExclusiveTab: {
       changes: 'Changes',

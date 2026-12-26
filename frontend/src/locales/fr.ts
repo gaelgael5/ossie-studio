@@ -8125,6 +8125,16 @@ export const fr = {
     rawDescriptionProvenance: 'Commentaire de documentation, fichier {{file}}, ligne {{line}}.',
     rawEnableMarkdown: 'Le parseur « markdown » n’est pas choisi sur cette source : activez-le dans sa configuration pour que ses documents soient lus.',
     rawMentionedIn: 'Cité dans : {{sections}}',
+    markdownEditor: {
+      lostOnOpen:
+        'L’éditeur visuel n’a pas pu ouvrir tout ce texte : {{kinds}}. Si vous enregistrez vos modifications, ces éléments seront retirés du texte.',
+      lost: {
+        image: 'images',
+        comment: 'commentaires HTML',
+        title: 'titres de liens ou d’images',
+        html: 'balises HTML',
+      },
+    },
     mdNotCopied: '[ressource non copiée]',
     rawExclusiveTab: {
       changes: 'Changements',
