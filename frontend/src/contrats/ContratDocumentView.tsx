@@ -51,19 +51,22 @@ export function useInvalidateContrats() {
   return () => Promise.all(INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
 }
 
-export function ContratDocumentView({
-  spaceId,
-  branchId,
-  contractKey,
-  documentKey,
-  editable,
-}: {
+type DocumentViewProps = {
   spaceId: string
   branchId: string
   contractKey: string
   documentKey: string
   editable: boolean
-}) {
+}
+
+/** Un document affiché ne montre que ses propres erreurs (ticket E8) : un autre document,
+ * même dans le même emplacement de la page, repart d'un état neuf (refus du serveur,
+ * fichier trop gros) ; revenir au premier ne remontre pas non plus l'ancien message. */
+export function ContratDocumentView(props: DocumentViewProps) {
+  return <DocumentView key={`${props.spaceId}/${props.branchId}/${props.contractKey}/${props.documentKey}`} {...props} />
+}
+
+function DocumentView({ spaceId, branchId, contractKey, documentKey, editable }: DocumentViewProps) {
   const { t } = useTranslation()
   const invalidate = useInvalidateContrats()
   const [writing, setWriting] = useState(false)

@@ -168,6 +168,8 @@ function setup(
     extra?: ReturnType<typeof summary>[]
     // Les premiers enregistrements du texte d'un document échouent (ticket C12).
     failWrites?: number
+    // Le serveur refuse le remplacement d'un fichier joint (ticket E8).
+    refuseAttachment?: boolean
   } = {},
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
@@ -191,6 +193,10 @@ function setup(
         failWrites -= 1
         const refused = { error: 'internal_error' }
         return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve(JSON.stringify(refused)) })
+      }
+      if (method === 'PUT' && path.endsWith('/fichier') && options.refuseAttachment) {
+        const refused = { error: 'contract_attachment_too_large' }
+        return Promise.resolve({ ok: false, status: 413, text: () => Promise.resolve(JSON.stringify(refused)) })
       }
       if (path === '/api/session') body = { authenticated: true, capabilities, space_capabilities: SPACE.union }
       else if (path === '/api/spaces/s1/me' && SPACE.caps) body = { capabilities: SPACE.caps }
@@ -811,6 +817,36 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'API Commandes' })).toBeInTheDocument()
   })
 
+  it('le message « dépasse 10 Mo » d’un document ne suit pas sous le document suivant, ni au retour (ticket E8)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=tarifs' })
+    const shown = await screen.findByRole('region', { name: 'Grille des tarifs' })
+    const big = new File(['x'], 'catalogue.zip')
+    Object.defineProperty(big, 'size', { value: 12 * 1024 * 1024 })
+    fireEvent.change(within(shown).getByLabelText('Fichier'), { target: { files: [big] } })
+    const message = 'Le fichier « catalogue.zip » dépasse 10 Mo : il ne peut pas être joint.'
+    expect(await within(shown).findByText(message)).toBeInTheDocument()
+    const documents = screen.getByRole('region', { name: 'Documents' })
+    await userEvent.click(within(documents).getByText('authentification').closest('tr') as HTMLElement)
+    await screen.findByRole('region', { name: 'Authentification' })
+    expect(screen.queryByText(message)).toBeNull()
+    await userEvent.click(within(documents).getByText('tarifs').closest('tr') as HTMLElement)
+    expect(await screen.findByRole('region', { name: 'Grille des tarifs' })).toBeInTheDocument()
+    expect(screen.queryByText(message)).toBeNull()
+  })
+
+  it('le refus du serveur sur un remplacement de fichier reste sur son document seulement (ticket E8)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=tarifs', refuseAttachment: true })
+    const shown = await screen.findByRole('region', { name: 'Grille des tarifs' })
+    fireEvent.change(within(shown).getByLabelText('Fichier'), { target: { files: [new File(['a;b\n'], 'tarifs 2028.csv')] } })
+    const refused = 'Le fichier dépasse 10 Mo : il ne peut pas être joint au contrat.'
+    // Tant que la personne est sur le document, le refus reste visible.
+    expect(await within(shown).findByText(refused)).toBeInTheDocument()
+    const documents = screen.getByRole('region', { name: 'Documents' })
+    await userEvent.click(within(documents).getByText('authentification').closest('tr') as HTMLElement)
+    await screen.findByRole('region', { name: 'Authentification' })
+    expect(screen.queryByText(refused)).toBeNull()
+  })
+
   it('ajouter un document : clé, sujet, version facultative', async () => {
     const calls = setup({ at: '/contrats/CTR-COMMANDES' })
     await userEvent.click(await screen.findByRole('button', { name: 'Ajouter un document' }))
@@ -877,6 +913,41 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     expect([form.get('document'), form.get('subject'), form.get('version')]).toEqual(['catalogue', 'Catalogue imprimable', ''])
     expect((form.get('file') as File).name).toBe('Catalogue imprimable.pdf')
     expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/documents'))).toBe(false)
+  })
+
+  it('un fichier choisi puis « Document rédigé », puis « Fichier joint » : le champ vide n’envoie rien (ticket E8)', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter un document' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ajouter un document' })
+    const add = within(dialog).getByRole('button', { name: 'Ajouter un document' })
+    await userEvent.click(within(dialog).getByLabelText('Fichier joint'))
+    await userEvent.type(within(dialog).getByLabelText('Clé'), 'tarifs-2026')
+    fireEvent.change(within(dialog).getByLabelText('Fichier'), {
+      target: { files: [new File(['%PDF-1.4'], 'tarifs-2026.pdf', { type: 'application/pdf' })] },
+    })
+    await userEvent.click(within(dialog).getByLabelText('Document rédigé'))
+    await userEvent.click(within(dialog).getByLabelText('Fichier joint'))
+    expect(within(dialog).getByLabelText('Fichier')).toHaveValue('')
+    expect(add).toBeDisabled()
+    await userEvent.click(add)
+    expect(calls.some((c) => c.method === 'POST' && (c.path.endsWith('/fichiers-joints') || c.path.endsWith('/documents')))).toBe(false)
+  })
+
+  it('un fichier choisi puis « Document rédigé » : un document rédigé est créé, sans fichier (ticket E8)', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter un document' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ajouter un document' })
+    await userEvent.click(within(dialog).getByLabelText('Fichier joint'))
+    await userEvent.type(within(dialog).getByLabelText('Clé'), 'tarifs-2026')
+    fireEvent.change(within(dialog).getByLabelText('Fichier'), {
+      target: { files: [new File(['%PDF-1.4'], 'tarifs-2026.pdf', { type: 'application/pdf' })] },
+    })
+    await userEvent.click(within(dialog).getByLabelText('Document rédigé'))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter un document' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/documents'))).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/documents'))!
+    expect(JSON.parse(post.body!)).toEqual({ key: 'tarifs-2026', subject: 'tarifs-2026', version: '' })
+    expect(calls.some((c) => c.path.endsWith('/fichiers-joints'))).toBe(false)
   })
 
   it('liste les flux qui citent le contrat ; une référence cassée est signalée (ticket 38b57b11)', async () => {

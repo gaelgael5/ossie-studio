@@ -1192,7 +1192,17 @@ function AddDocumentDialog({
           <legend>{t('contratDocumentKind')}</legend>
           <span className="row">
             <label className="row">
-              <input type="radio" name="contrat-document-kind" checked={kind === 'written'} onChange={() => setKind('written')} />
+              <input
+                type="radio"
+                name="contrat-document-kind"
+                checked={kind === 'written'}
+                onChange={() => {
+                  setKind('written')
+                  // Le champ « Fichier » disparaît, et revient vide : le fichier choisi est
+                  // oublié avec lui, rien ne part que l'écran ne montre plus (ticket E8).
+                  setFile(null)
+                }}
+              />
               {t('contratDocumentKindWritten')}
             </label>
             <label className="row">
