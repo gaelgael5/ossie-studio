@@ -538,6 +538,18 @@ def stored_tags(root: Path, key: str) -> tuple[str, ...]:
         return ()
 
 
+def stored_description(root: Path, key: str) -> str:
+    """La description du processus tel qu'écrit ; vide si le fichier manque ou est
+    illisible, comme `stored_tags`. Bug C9 : un enregistrement du dessin sans champ
+    `description` garde celle-ci, et non celle du XML de l'éditeur — chargé une fois, il
+    porte la description de l'ouverture, ce qui défaisait une description appliquée depuis
+    ou écrite ailleurs."""
+    try:
+        return parse_process((root / process_path(key)).read_text(encoding="utf-8")).description
+    except (CartographieError, UnicodeDecodeError, OSError):
+        return ""
+
+
 def new_process_xml(
     key: str, name: str, detail_of: str | None = None, detail_type: str = ""
 ) -> str:

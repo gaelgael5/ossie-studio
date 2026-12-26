@@ -47,6 +47,7 @@ from ossie_studio.cartographie.process import (
     renamed_process,
     resolve_reference,
     save_process,
+    stored_description,
     stored_tags,
     with_description,
     with_detail,
@@ -106,8 +107,9 @@ class RenameBody(BaseModel):
 class SaveBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = ""  # le XML BPMN rendu par le composant
-    # La description saisie sur la page (ticket 000d3a27) ; absente : le XML rendu par
-    # le composant fait foi (il garde l'élément standard qui la porte).
+    # La description saisie sur la page (ticket 000d3a27) ; absente : celle du fichier est
+    # gardée, comme les tags (bug C9). Le XML de l'éditeur, chargé une fois, porte la
+    # description lue à l'ouverture : il ne fait pas foi pour elle.
     description: str | None = None
 
 
@@ -582,8 +584,10 @@ async def save_process_route(
 
     def write(root: Path) -> None:
         content = _checked(body.content)
-        if body.description is not None:
-            content = with_description(content, body.description)
+        description = (
+            body.description if body.description is not None else stored_description(root, key)
+        )
+        content = with_description(content, description)
         # Ticket 7658c23f : les tags ne viennent jamais de l'éditeur. Un dessin ouvert avant
         # un tag posé dans « Propriétés » le retirerait (ou remettrait un tag retiré) ; ceux
         # du fichier restent, seule la route des tags les change.
