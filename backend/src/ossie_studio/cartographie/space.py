@@ -1844,9 +1844,19 @@ def delete_object(root: Path, ref: str, cat: Catalog | None = None) -> None:
     users = space.users(ref)
     if users:
         raise CartographieError("object_in_use", status=409, key=ref, relations=users)
-    (root / found[0]).unlink()
-    forget_object_rules(root, found[1].type, found[1].key)
-    delete_links_file(root, found[1].type, found[1].key)
+    remove_object_files(root, found[0], found[1])
+
+
+def remove_object_files(root: Path, path: str, obj: CartoObject) -> None:
+    """Retire un objet supprimé et ce qui n'existe que pour lui : son fichier, sa règle propre
+    de champ calculé (ticket 12892431) et son fichier de liens (ticket 0318d40d ; un objet
+    recréé sous la même clé hériterait sinon des liens de l'ancien). Le seul geste de
+    suppression d'un objet : la fiche, l'import et la suppression en masse l'appellent tous
+    (bug C15 : la suppression en masse oubliait les liens). Ses tags et son verrou sont
+    dans son fichier et partent avec lui."""
+    (root / path).unlink()
+    forget_object_rules(root, obj.type, obj.key)
+    delete_links_file(root, obj.type, obj.key)
 
 
 def delete_objects(root: Path, refs: list[str], cat: Catalog | None = None) -> None:
@@ -1864,10 +1874,7 @@ def delete_objects(root: Path, refs: list[str], cat: Catalog | None = None) -> N
         if users:
             raise CartographieError("object_in_use", status=409, key=ref, relations=users)
     for ref in refs:
-        (root / space.objects[ref][0]).unlink()
-        obj = space.objects[ref][1]
-        forget_object_rules(root, obj.type, obj.key)
-        delete_links_file(root, obj.type, obj.key)
+        remove_object_files(root, *space.objects[ref])
 
 
 def allowed_between(

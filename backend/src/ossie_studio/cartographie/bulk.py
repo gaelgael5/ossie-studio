@@ -14,11 +14,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
-from ossie_studio.cartographie.computed import forget_object_rules
 from ossie_studio.cartographie.diagram import Diagram, diagram_path, list_diagrams, parse_diagram
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import object_path, split_ref
-from ossie_studio.cartographie.space import read_cartographie
+from ossie_studio.cartographie.space import read_cartographie, remove_object_files
 
 NOT_FOUND = "not_found"
 IN_MODEL = "in_model"
@@ -91,9 +90,8 @@ def delete_where_possible(root: Path, refs: list[str], cat: Catalog | None = Non
                 changed = True
     for ref in wanted:
         if ref in going:
-            (root / space.objects[ref][0]).unlink()
-            # Sa règle propre de champ calculé part avec elle (ticket 12892431).
-            obj = space.objects[ref][1]
-            forget_object_rules(root, obj.type, obj.key)
+            # Comme la suppression d'un objet : son fichier, sa règle propre de champ
+            # calculé et son fichier de liens (bug C15). Un objet gardé garde tout.
+            remove_object_files(root, *space.objects[ref])
             result.deleted.append(ref)
     return result
