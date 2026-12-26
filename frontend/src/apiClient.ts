@@ -8307,7 +8307,8 @@ export const api = {
     spaceId: string,
     branchId: string,
     slug: string,
-    body: { path: string; obj: EnrichValues | null; fields: Record<string, EnrichValues> },
+    // Seules les clés envoyées changent (`obj` nul : l'objet n'est pas touché).
+    body: { path: string; obj: Partial<EnrichValues> | null; fields: Record<string, Partial<EnrichValues>> },
   ) =>
     apiFetch<{ ok: boolean; commit: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/enrich`,
