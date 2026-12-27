@@ -155,11 +155,11 @@ function card(name: string): HTMLElement {
   return cover.closest('article') as HTMLElement
 }
 
-describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
-  it('écran Modèles indépendant (ticket 1bea81d8) : vignettes avec aperçu, vues, nombres et règles', async () => {
+describe('Cartographie — onglet Diagrammes (ticket 5a05c7bb)', () => {
+  it('écran Diagrammes indépendant (ticket 1bea81d8) : vignettes avec aperçu, vues, nombres et règles', async () => {
     setup()
     await screen.findByRole('link', { name: 'Boutique — vue applicative' })
-    expect(screen.getByRole('heading', { level: 1, name: 'Modèles' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Diagrammes' })).toBeInTheDocument()
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
     const boutique = card('Boutique — vue applicative')
     expect(within(boutique).getByText('2 vues')).toBeInTheDocument()

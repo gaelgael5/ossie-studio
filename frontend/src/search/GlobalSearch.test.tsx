@@ -351,6 +351,19 @@ describe('recherche globale : filtres et droits', () => {
     expect(where()).toBe('/cartographie/objets')
   })
 
+  it('« Diagrammes » et « Modèles » sont deux pages, chacune sous son nom (ticket 0e6783c4)', async () => {
+    const { user } = setup({ caps: ['cartographie:read', 'curation:read'] })
+    await openSearch(user)
+    await user.type(field(), 'modèles')
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1))
+    expect(screen.getByRole('option')).toHaveTextContent('Modèles')
+    await user.clear(field())
+    await user.type(field(), 'diagrammes')
+    await waitFor(() => expect(screen.getByRole('option')).toHaveTextContent(/Diagrammes.*Cartographie|Cartographie.*Diagrammes/))
+    await user.keyboard('{Enter}')
+    expect(where()).toBe('/cartographie/modeles')
+  })
+
   it('une définition a sa puce et ouvre sa fiche', async () => {
     const fidele = result({
       name: 'Client fidèle',
