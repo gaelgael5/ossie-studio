@@ -6411,6 +6411,9 @@ export const fr = {
     cartoObjectChangedElsewhere:
       'Cet objet a été modifié ailleurs (compagnon, autre onglet) pendant que vous le modifiiez. Vos modifications sont gardées ; « Recharger » les abandonne et affiche la version enregistrée.',
     cartoTypeReload: 'Recharger',
+    // Cause A de l'epic « Ne jamais perdre une saisie » (ticket 05af6fbd) : modèles et réglages.
+    formChangedElsewhere:
+      'Ce contenu a été modifié ailleurs (compagnon, autre onglet) pendant que vous le modifiiez. Vos modifications sont gardées ; « Recharger » les abandonne et affiche la version enregistrée.',
     cartoRelTargets: 'Cibles acceptées',
     cartoTypeTab_imports: 'Imports',
     cartoTypeTab_producers: 'Producteurs de contenu',
