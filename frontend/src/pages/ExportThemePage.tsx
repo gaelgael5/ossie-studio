@@ -7,6 +7,7 @@ import type { ExportTheme } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { useFormEdits } from '../formEdits'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { useSession } from '../hooks'
@@ -100,6 +101,7 @@ export function ExportThemePage() {
     <PageMain>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('exportThemeTitle')} subtitle={t('exportThemeIntro')} />
       <ErrorList messages={error ? errorMessages(t, error) : []} />
+      <EditsChangedElsewhere show={form.changedElsewhere.length > 0 && !save.isPending} onReload={form.discard} />
       {notice ? (
         <div className="banner" role="status">
           {notice}

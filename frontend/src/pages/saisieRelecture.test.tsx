@@ -96,6 +96,19 @@ describe('Couleurs des exports', () => {
     answer.resolve({ colors: { ...colors }, defaults: DEFAULTS, changed: ['layer_application'] })
     await screen.findByText('Couleurs enregistrées : elles valent pour les prochains exports.')
     expect(screen.getByLabelText('Application')).toHaveValue('#654321')
+    expect(screen.queryByText(/Ce contenu a été modifié ailleurs/)).toBeNull()
+  })
+
+  it('la couleur changée ici et ailleurs : l’avis le dit, « Recharger » montre celle du serveur', async () => {
+    const relire = renderPage(<ExportThemePage />)
+    fireEvent.input(await screen.findByLabelText('Application'), { target: { value: '#123456' } })
+    colors = { ...colors, layer_application: '#abcdef' }
+    await relire()
+    expect(await screen.findByText(/Ce contenu a été modifié ailleurs/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Application')).toHaveValue('#123456')
+    await userEvent.click(screen.getByRole('button', { name: 'Recharger' }))
+    expect(screen.getByLabelText('Application')).toHaveValue('#abcdef')
+    expect(screen.queryByText(/Ce contenu a été modifié ailleurs/)).toBeNull()
   })
 })
 
@@ -160,6 +173,28 @@ describe('Paramètres', () => {
     answer.resolve({ title: 'Acme Studio' })
     await screen.findByText(/enregistré/i)
     expect(screen.getByLabelText('Nom de l’application')).toHaveValue('Acme Studio Pro')
+    expect(screen.queryByText(/Ce contenu a été modifié ailleurs/)).toBeNull()
+  })
+
+  it('chaque ligne modifiée ici et ailleurs : l’avis le dit, « Recharger » montre la valeur du serveur', async () => {
+    const relire = renderPage(<ParametersPage />)
+    const user = userEvent.setup()
+    const size = await screen.findByLabelText('Taille maximale d’un document écrit par un agent')
+    await waitFor(() => expect(screen.getByLabelText('Nom de l’application')).toHaveValue('Acme'))
+    await user.clear(size)
+    await user.type(size, '300')
+    await user.type(screen.getByLabelText('Nom de l’application'), ' Studio')
+    await user.type(screen.getByLabelText('Adresse publique de l’application'), 'https://studio.example.com')
+    await user.type(screen.getByLabelText('Adresses internes des imports par API'), 'api.example.org')
+    state = { title: 'Globex', url: 'https://other.example.org', hosts: ['10.0.0.0/8'], bytes: 409600 }
+    await relire()
+    await waitFor(() => expect(screen.getAllByText(/Ce contenu a été modifié ailleurs/)).toHaveLength(4))
+    for (const button of screen.getAllByRole('button', { name: 'Recharger' })) await user.click(button)
+    expect(screen.queryByText(/Ce contenu a été modifié ailleurs/)).toBeNull()
+    expect(screen.getByLabelText('Taille maximale d’un document écrit par un agent')).toHaveValue('400')
+    expect(screen.getByLabelText('Nom de l’application')).toHaveValue('Globex')
+    expect(screen.getByLabelText('Adresse publique de l’application')).toHaveValue('https://other.example.org')
+    expect(screen.getByLabelText('Adresses internes des imports par API')).toHaveValue('10.0.0.0/8')
   })
 })
 
@@ -208,6 +243,20 @@ describe('Greffons d’analyse', () => {
     answer.resolve({})
     await waitFor(() => expect(api.listParsingPlugins).toHaveBeenCalledTimes(2))
     expect(screen.getByLabelText('Séparateur')).toHaveValue('||')
+    expect(screen.queryByText(/Ce contenu a été modifié ailleurs/)).toBeNull()
+  })
+
+  it('la valeur modifiée ici et ailleurs : l’avis le dit, « Recharger » montre celle du serveur', async () => {
+    const relire = renderPage(<ParsingPluginsPage />)
+    const user = userEvent.setup()
+    const box = await screen.findByLabelText('Séparateur')
+    await user.clear(box)
+    await user.type(box, '|')
+    value = ','
+    await relire()
+    expect(await screen.findByText(/Ce contenu a été modifié ailleurs/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Recharger' }))
+    expect(screen.getByLabelText('Séparateur')).toHaveValue(',')
   })
 })
 
@@ -251,6 +300,19 @@ describe('Serveur de mail', () => {
     await screen.findByText('Réglage enregistré.')
     await waitFor(() => expect(api.getMailServer).toHaveBeenCalledTimes(2))
     expect(screen.getByLabelText('Adresse de Listmonk')).toHaveValue('https://mail.example.com')
+    expect(screen.queryByText(/Ce contenu a été modifié ailleurs/)).toBeNull()
+  })
+
+  it('l’adresse modifiée ici et ailleurs : l’avis le dit, « Recharger » montre celle du serveur', async () => {
+    const relire = renderPage(<MailServerPage />)
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Adresse de Listmonk'), 'https://mail.example.com')
+    server = { ...server, url: 'https://other.example.org' }
+    await relire()
+    expect(await screen.findByText(/Ce contenu a été modifié ailleurs/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Adresse de Listmonk')).toHaveValue('https://mail.example.com')
+    await user.click(screen.getByRole('button', { name: 'Recharger' }))
+    expect(screen.getByLabelText('Adresse de Listmonk')).toHaveValue('https://other.example.org')
   })
 })
 
@@ -308,5 +370,18 @@ describe('Compagnons, réglages d’un compagnon', () => {
     answer.resolve(admin)
     await within(panel).findByText('Réglage enregistré.')
     expect(within(panel).getByLabelText('Identifiant client (Client ID)')).toHaveValue('Iv1.abc')
+    expect(screen.queryByText(/Ce contenu a été modifié ailleurs/)).toBeNull()
+  })
+
+  it('l’identifiant modifié ici et ailleurs : l’avis le dit, « Recharger » montre celui du serveur', async () => {
+    const relire = renderPage(<CompanionsPage />)
+    const user = userEvent.setup()
+    const panel = await screen.findByRole('region', { name: 'Assistant' })
+    await user.type(within(panel).getByLabelText('Identifiant client (Client ID)'), 'Iv1.abc')
+    admin = companion({ client_id: 'autre' })
+    await relire()
+    expect(await within(panel).findByText(/Ce contenu a été modifié ailleurs/)).toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: 'Recharger' }))
+    expect(within(panel).getByLabelText('Identifiant client (Client ID)')).toHaveValue('autre')
   })
 })

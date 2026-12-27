@@ -5,6 +5,7 @@ import { api } from '../apiClient'
 import type { ParsingPlugin, PluginParamItem } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { useFormEdits } from '../formEdits'
 
 export function ParsingPluginsPage() {
@@ -143,6 +144,7 @@ function ParamRow({
           value={value}
           onChange={(e) => form.set('value', e.target.value)}
         />
+        <EditsChangedElsewhere show={form.changedElsewhere.length > 0 && !save.isPending} onReload={form.discard} />
       </td>
       <td>
         <button

@@ -6,6 +6,7 @@ import { globalCapabilities } from '../spaceCapabilities'
 import type { AppSetting } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { useFormEdits } from '../formEdits'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { useSession } from '../hooks'
@@ -163,6 +164,8 @@ function SettingRow({
         : t('parametersSwitchOff')
       : `${Math.round(setting.default / scale)} ${unitLabel}`
 
+  // Une écriture faite ailleurs sur la valeur modifiée ici (cause B, ticket a4bc300a).
+  const changedElsewhere = form.changedElsewhere.length > 0
   return (
     <tr>
       <td>
@@ -211,6 +214,7 @@ function SettingRow({
             })}
           </div>
         ) : null}
+        <EditsChangedElsewhere show={changedElsewhere && !save.isPending} onReload={form.discard} />
       </td>
       <td>
         {canWrite ? (
@@ -283,6 +287,9 @@ function PublicUrlRow({
   })
   const label = t('signupPublicUrl')
   const data = state.data
+  // Comparée sous la forme enregistrée : la relecture de ce qu'on vient d'envoyer ne passe
+  // pas pour une écriture faite ailleurs (cause B, ticket a4bc300a).
+  const changedElsewhere = form.edited('value') && form.base('value').trim() !== saved.trim()
   return (
     <tr>
       <td>
@@ -306,6 +313,7 @@ function PublicUrlRow({
           readOnly={!canWrite}
           onChange={(e) => form.set('value', e.target.value)}
         />
+        <EditsChangedElsewhere show={changedElsewhere && !save.isPending} onReload={form.discard} />
       </td>
       <td>
         {canWrite ? (
@@ -384,6 +392,9 @@ function ImportApiHostsRow({
   })
   const label = t('parametersImportApiHosts')
   const entered = hostLines(value)
+  // Comparée sous la forme enregistrée : la relecture de ce qu'on vient d'envoyer ne passe
+  // pas pour une écriture faite ailleurs (cause B, ticket a4bc300a).
+  const changedElsewhere = form.edited('value') && hostLines(form.base('value')).join('\n') !== saved
   return (
     <tr>
       <td>
@@ -400,6 +411,7 @@ function ImportApiHostsRow({
           readOnly={!canWrite}
           onChange={(e) => form.set('value', e.target.value)}
         />
+        <EditsChangedElsewhere show={changedElsewhere && !save.isPending} onReload={form.discard} />
       </td>
       <td>
         {canWrite ? (
@@ -467,6 +479,9 @@ function AppTitleRow({
     onError: (err) => onError(errorMessages(t, err)),
   })
   const label = t('parametersAppTitle')
+  // Comparée sous la forme enregistrée : la relecture de ce qu'on vient d'envoyer ne passe
+  // pas pour une écriture faite ailleurs (cause B, ticket a4bc300a).
+  const changedElsewhere = form.edited('value') && form.base('value').trim() !== saved.trim()
   return (
     <tr>
       <td>
@@ -483,6 +498,7 @@ function AppTitleRow({
           readOnly={!canWrite}
           onChange={(e) => form.set('value', e.target.value)}
         />
+        <EditsChangedElsewhere show={changedElsewhere && !save.isPending} onReload={form.discard} />
       </td>
       <td>
         {canWrite ? (

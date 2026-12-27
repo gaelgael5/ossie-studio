@@ -8,6 +8,7 @@ import type { MailServer } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { useFormEdits } from '../formEdits'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
@@ -129,6 +130,7 @@ export function MailServerPage() {
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('mailTitle')} subtitle={t('mailIntro')} />
       <ErrorList messages={server.error ? errorMessages(t, server.error) : failure ? errorMessages(t, failure) : []} />
       {notice && !failure ? <p role="status" className="info-note">{notice}</p> : null}
+      <EditsChangedElsewhere show={edits.changedElsewhere.length > 0 && !save.isPending} onReload={edits.discard} />
       {form && data ? (
         <div className="page-body stack">
           <section className="panel stack" aria-label={t('mailConnection')}>
