@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
+import { api } from '../apiClient'
 import { RelationLabels } from './RelationLabels'
 import type { CartoTypeLabel } from '../apiClient'
 
@@ -103,5 +104,47 @@ describe('Étiquettes dans les diagrammes', () => {
     expect(screen.getByRole('combobox', { name: 'Valeur de l’étiquette 1' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Enregistrer les étiquettes' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Ajouter une étiquette' })).not.toBeInTheDocument()
+  })
+})
+
+// Cause B (ticket a4bc300a) : la saisie survit à la relecture du type ; une frappe faite
+// pendant l'envoi reste au retour.
+describe('Étiquettes : la saisie survit aux relectures', () => {
+  afterEach(() => vi.restoreAllMocks())
+  function renderLive(saved: CartoTypeLabel[]) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const ui = (value: CartoTypeLabel[]) => (
+      <QueryClientProvider client={client}>
+        <RelationLabels spaceId="S" branchId="B" slug="interface" saved={value} properties={[]} readOnly={false} />
+      </QueryClientProvider>
+    )
+    const view = render(ui(saved))
+    return { relire: (value: CartoTypeLabel[]) => view.rerender(ui(value)) }
+  }
+  const text = () => screen.getByRole('textbox', { name: 'Texte de l’étiquette 1' })
+
+  it('une écriture faite ailleurs ne remplace pas la saisie ; l’avis le dit', async () => {
+    const { relire } = renderLive([{ valeur: 'API' }])
+    const user = userEvent.setup()
+    await user.type(text(), ' REST')
+    relire([{ valeur: 'API' }, { valeur: '$.nom' }])
+    expect(text()).toHaveValue('API REST')
+    expect(screen.getByText(/Ce type a été modifié ailleurs/)).toBeInTheDocument()
+  })
+
+  it('une frappe faite pendant l’envoi est encore là au retour', async () => {
+    let answer: (v: { labels: CartoTypeLabel[]; revision: null }) => void = () => {}
+    const save = vi.spyOn(api, 'saveCartoTypeLabels').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const { relire } = renderLive([{ valeur: 'API' }])
+    const user = userEvent.setup()
+    await user.type(text(), ' REST')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les étiquettes' }))
+    await waitFor(() => expect(save).toHaveBeenCalled())
+    await user.type(text(), ' v2')
+    answer({ labels: [{ valeur: 'API REST' }], revision: null })
+    relire([{ valeur: 'API REST' }])
+    await screen.findByRole('button', { name: 'Enregistrer les étiquettes' })
+    expect(text()).toHaveValue('API REST v2')
+    expect(screen.queryByText(/modifié ailleurs/)).toBeNull()
   })
 })

@@ -1,15 +1,21 @@
-import { useState } from 'react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { FormChangedElsewhere } from '../components/FormChangedElsewhere'
+import { sameFormValue, useFormEdits } from '../formEdits'
 
 // Définition propre au type (ticket 46a0d9b1, Gael : « je veux pouvoir personnaliser le
 // message dans le paramétrage de la relation »). Les fenêtres « Relier » la montrent sous
 // le type à la place de celle du concept ArchiMate, rappelée ici en exemple. Enregistrée
 // par son propre bouton (fichier d'extension du type), comme les étiquettes.
+//
+// La saisie est gardée à part de la lecture (`useFormEdits`, cause B du ticket a4bc300a) :
+// une relecture du type ne la remplace plus ; si la définition a changé ailleurs pendant
+// qu'on la modifie, l'avis de la page d'un type le dit.
 
 const MAX = 500
 
@@ -31,28 +37,38 @@ export function TypeDefinition({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [text, setText] = useState(saved)
-  const [shown, setShown] = useState(saved)
-  if (shown !== saved) {
-    setShown(saved)
-    setText(saved)
-  }
+  const read = useMemo(() => ({ text: saved }), [saved])
+  const form = useFormEdits(read)
+  const text = form.values.text
   const dirty = text.trim() !== saved
   const save = useMutation({
-    mutationFn: () => api.saveCartoTypeDefinition(spaceId, branchId, slug, text.trim()),
-    onSuccess: async () => {
+    mutationFn: async () => {
+      const sent = form.sending()
+      await api.saveCartoTypeDefinition(spaceId, branchId, slug, (sent.text ?? saved).trim())
+      return sent
+    },
+    onSuccess: async (sent) => {
       // Les fenêtres « Relier » (diagramme, fiche) relisent les types permis.
       await Promise.all(
         [['carto-type'], ['carto-model-connect'], ['carto-relation-types'], ['draft'], ['draftChanges']].map((queryKey) =>
           queryClient.invalidateQueries({ queryKey }),
         ),
       )
+      form.settle(sent)
     },
   })
+  // Comparées sans les espaces autour, comme à l'enregistrement : la relecture de ce qu'on
+  // vient d'envoyer ne passe pas pour une écriture faite ailleurs.
+  const changedElsewhere = form.edited('text') && !sameFormValue(form.base('text').trim(), saved.trim())
   return (
     <section className="panel stack carto-labels" aria-label={t('cartoDefinitionTitle')}>
       <div className="carto-detail-title">{t('cartoDefinitionTitle')}</div>
       <p className="muted small">{t('cartoDefinitionHint')}</p>
+      <FormChangedElsewhere
+        show={changedElsewhere && !readOnly && !save.isPending}
+        message={t('cartoTypeChangedElsewhere')}
+        onReload={form.discard}
+      />
       <textarea
         className="input"
         rows={2}
@@ -61,7 +77,7 @@ export function TypeDefinition({
         placeholder={archimateDefinition}
         value={text}
         disabled={readOnly}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => form.set('text', e.target.value)}
       />
       {!text.trim() && archimateDefinition ? (
         <p className="muted small">{t('cartoDefinitionArchimate', { text: archimateDefinition })}</p>
@@ -80,7 +96,7 @@ export function TypeDefinition({
             {t('cartoDefinitionSave')}
           </BusyButton>
           {dirty ? (
-            <button type="button" className="btn btn-sm" onClick={() => setText(saved)}>
+            <button type="button" className="btn btn-sm" onClick={form.discard}>
               {t('cancel')}
             </button>
           ) : null}
