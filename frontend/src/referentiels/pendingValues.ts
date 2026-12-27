@@ -223,3 +223,59 @@ export function withRemoved(pending: Pending, server: ServerRow[], target: Targe
   }
   return { ...pending, changes }
 }
+
+/**
+ * Bug C13 : ce qui attend encore au retour d'un enregistrement réussi, une fois la liste
+ * relue (`server`, `values`). `sent` : ce qui attendait au départ, et que la liste envoyée
+ * portait. Seul ce qui est parti tel quel cesse d'attendre ; ce que la personne a appliqué
+ * pendant l'envoi reste, rapporté à la liste relue (une valeur ajoutée puis modifiée
+ * pendant l'envoi devient la modification de la valeur désormais enregistrée). Ainsi la
+ * table ne montre jamais deux fois une valeur ajoutée.
+ */
+export function withoutSent(
+  current: Pending,
+  sent: Pending,
+  server: ServerRow[],
+  values: readonly Value[],
+  newUid: () => string,
+): Pending {
+  // La valeur que l'enregistrement a écrite, retrouvée dans la liste relue.
+  const written = (value: Value) => server.find((row) => canonical(row.value) === canonical(value))
+  const changes = new Map<string, Change>()
+  const added: Added[] = []
+  const change = (row: ServerRow, value: Value | undefined, deleted: boolean, conditions?: ConditionState) =>
+    changes.set(row.uid, { value, deleted, base: row.value, conditions })
+  for (const [uid, now] of current.changes) {
+    const was = sent.changes.get(uid)
+    if (was === now) continue
+    if (was === undefined) {
+      // Appliquée pendant l'envoi, sur une valeur que l'enregistrement n'a pas touchée.
+      changes.set(uid, now)
+      continue
+    }
+    if (was.deleted) {
+      // Supprimée par l'enregistrement : une saisie appliquée depuis devient une valeur nouvelle.
+      if (!now.deleted && now.value !== undefined) added.push({ uid: newUid(), value: now.value, conditions: now.conditions })
+      continue
+    }
+    // Modifiée de nouveau pendant l'envoi : rapportée à la version enregistrée.
+    const row = was.value !== undefined ? written(was.value) : undefined
+    if (row) change(row, now.value, now.deleted, now.conditions)
+    else changes.set(uid, now)
+  }
+  for (const now of current.added) {
+    const was = sent.added.find((a) => a.uid === now.uid)
+    if (was === now) continue
+    const row = was ? written(was.value) : undefined
+    if (row) change(row, now.value, false, now.conditions)
+    else added.push(now)
+  }
+  for (const was of sent.added) {
+    // Ajoutée, envoyée, puis supprimée pendant l'envoi : la valeur enregistrée est à supprimer.
+    if (current.added.some((a) => a.uid === was.uid)) continue
+    const row = written(was.value)
+    if (row && !changes.has(row.uid)) change(row, undefined, true, was.conditions)
+  }
+  if (changes.size === 0 && added.length === 0) return NOTHING
+  return { changes, added, since: values }
+}

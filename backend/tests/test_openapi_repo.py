@@ -7,19 +7,26 @@ identifie les schémas par le chemin du contrat et sa version déclarée.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+import yaml
+
 from ossie_studio.models import GitSpace
+from ossie_studio.parsers.base import FileRow, PluginContext, PluginResult
 from ossie_studio.parsers.conventions import load_schema
 from ossie_studio.parsers.openapi import (
     CONTRACT_OPENAPI,
     CONTRACT_SWAGGER,
+    TWIN_DIFFERS,
+    OpenApiParser,
     inspect_contract,
     repo_prefix,
     sniff_contract,
 )
 from ossie_studio.parsers.registry import code_plugins, conflicting_glob, select_code_plugins
 from ossie_studio.sources.collect import SourceCollector
+from ossie_studio.sources.collect_core import KEY_COLLISION, checksum
 from tests.test_collect_service import (
     _base_branch,
     _make_bare_with,
@@ -28,6 +35,7 @@ from tests.test_collect_service import (
     _raw,
     setup,
 )
+from tests.test_contracts_graphql_wsdl import _Raw
 
 __all__ = ["setup"]  # fixture importée : pytest la trouve dans ce module
 
@@ -284,3 +292,147 @@ async def test_rechercher_respecte_les_exclusions(
         exclusions=["services/factures", "old"],
     )
     assert [c.path for c in found] == ["services/commandes/openapi.yaml"]
+
+
+# --- contrats jumeaux (ticket E3) ---------------------------------------------------
+
+_JUMEAU = {
+    "openapi": "3.0.3",
+    "info": {"title": "Boutique", "version": "1.0"},
+    "paths": {},
+    "components": {
+        "schemas": {"Commande": {"type": "object", "properties": {"id": {"type": "string"}}}}
+    },
+}
+_COMMANDE = "docs-openapi-1-0-commande.schema.yaml"
+
+
+def _with(**schemas: dict) -> dict:  # type: ignore[type-arg]
+    return {**_JUMEAU, "components": {"schemas": {**_JUMEAU["components"]["schemas"], **schemas}}}
+
+
+def _run_openapi(files: dict[str, bytes]) -> PluginResult:
+    context = PluginContext(
+        files=[FileRow(path=p, crc=checksum(d)) for p, d in sorted(files.items())],
+        contents=files,
+        raw=_Raw(),
+        params={},
+        force=False,
+        branch="main",
+    )
+    return OpenApiParser().run(context)
+
+
+def _schemas_written(result: PluginResult) -> dict[str, dict]:  # type: ignore[type-arg]
+    return {
+        w.path: load_schema(w.content) for w in result.writes if w.path.endswith(".schema.yaml")
+    }
+
+
+def test_jumeaux_yaml_et_json_un_seul_schema() -> None:
+    files = {
+        "docs/openapi.yaml": yaml.safe_dump(_JUMEAU).encode(),
+        "docs/openapi.json": json.dumps(_JUMEAU).encode(),
+    }
+    result = _run_openapi(files)
+    assert result.errors == []
+    assert result.notes == []
+    assert result.statuses == {"docs/openapi.yaml": "traité", "docs/openapi.json": "traité"}
+    written = _schemas_written(result)
+    assert list(written) == [_COMMANDE]  # la clé d'un contrat seul
+    # Le YAML porte `x-source`, quel que soit l'ordre des fichiers.
+    assert written[_COMMANDE]["x-source"]["file"] == "docs/openapi.yaml"
+    objects = OpenApiParser().parse(dict(reversed(files.items())))
+    assert [(o.key, o.sources) for o in objects] == [
+        ("docs-openapi-1-0-commande", ["docs/openapi.yaml", "docs/openapi.json"])
+    ]
+    # Le contrat seul : le même objet, à l'identique.
+    alone = _schemas_written(_run_openapi({"docs/openapi.yaml": files["docs/openapi.yaml"]}))
+    assert alone == written
+
+
+def test_jumeaux_yml_yaml_et_trois_fichiers() -> None:
+    texte = yaml.safe_dump(_JUMEAU).encode()
+    for names in (
+        ("docs/openapi.yml", "docs/openapi.yaml"),
+        ("docs/openapi.yml", "docs/openapi.yaml", "docs/openapi.json"),
+    ):
+        result = _run_openapi({n: texte for n in names})
+        assert result.errors == [], names
+        assert list(_schemas_written(result)) == [_COMMANDE], names
+
+
+def test_jumeaux_de_versions_differentes_restent_distincts() -> None:
+    autre = {**_JUMEAU, "info": {"title": "Boutique", "version": "2.0"}}
+    result = _run_openapi(
+        {
+            "docs/openapi.yaml": yaml.safe_dump(_JUMEAU).encode(),
+            "docs/openapi.json": json.dumps(autre).encode(),
+        }
+    )
+    assert result.errors == [] and result.notes == []
+    assert sorted(_schemas_written(result)) == [
+        _COMMANDE,
+        "docs-openapi-2-0-commande.schema.yaml",
+    ]
+
+
+def test_jumeaux_differents_rien_ne_disparait_en_silence() -> None:
+    # Un schéma de plus dans le JSON : il est écrit, et le YAML dit ce qui lui manque.
+    plus = _with(Facture={"type": "object"})
+    result = _run_openapi(
+        {
+            "docs/openapi.yaml": yaml.safe_dump(_JUMEAU).encode(),
+            "docs/openapi.json": json.dumps(plus).encode(),
+        }
+    )
+    assert result.errors == []
+    assert sorted(_schemas_written(result)) == [_COMMANDE, "docs-openapi-1-0-facture.schema.yaml"]
+    assert [(n.source, n.cause, n.detail) for n in result.notes] == [
+        ("docs/openapi.yaml", TWIN_DIFFERS, "Facture (docs/openapi.json)")
+    ]
+    # Le même nom, deux schémas différents : les deux fichiers en `key_collision`.
+    autre = _with(Commande={"type": "object", "properties": {"id": {"type": "integer"}}})
+    result = _run_openapi(
+        {
+            "docs/openapi.yaml": yaml.safe_dump(_JUMEAU).encode(),
+            "docs/openapi.json": json.dumps(autre).encode(),
+        }
+    )
+    assert [(e.source, e.cause) for e in result.errors] == [
+        ("docs/openapi.json", KEY_COLLISION),
+        ("docs/openapi.yaml", KEY_COLLISION),
+    ]
+    assert "docs/openapi.json" in result.errors[0].detail
+    assert "docs/openapi.yaml" in result.errors[0].detail
+
+
+def test_noms_confondus_dans_un_meme_contrat_toujours_en_collision() -> None:
+    meme = _with(commande=_JUMEAU["components"]["schemas"]["Commande"])
+    result = _run_openapi({"docs/openapi.yaml": yaml.safe_dump(meme).encode()})
+    assert [e.cause for e in result.errors] == [KEY_COLLISION]
+
+
+async def test_collecte_ajouter_puis_retirer_le_jumeau_ne_change_aucun_objet(
+    setup: tuple[SourceCollector, GitSpace, Path, Path],
+) -> None:
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    url, work = _make_bare_with(tmp_path, "src", {"docs/openapi.yaml": yaml.safe_dump(_JUMEAU)})
+    report = await _collect(collector, space, url)
+    assert report.errors == [] and report.added == 1
+    before = (_raw(tmp_path, space) / _COMMANDE).read_text("utf-8")
+
+    (work / "docs/openapi.json").write_text(json.dumps(_JUMEAU), encoding="utf-8")
+    _push(work)
+    report = await _collect(collector, space, url)
+    assert report.errors == []
+    assert (report.added, report.modified, report.deleted) == (0, 0, 0)
+    assert (_raw(tmp_path, space) / _COMMANDE).read_text("utf-8") == before
+
+    (work / "docs/openapi.json").unlink()
+    _push(work)
+    report = await _collect(collector, space, url)
+    assert report.errors == []
+    assert (report.added, report.modified, report.deleted) == (0, 0, 0)
+    assert (_raw(tmp_path, space) / _COMMANDE).read_text("utf-8") == before

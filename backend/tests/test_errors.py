@@ -38,27 +38,53 @@ def test_codes_backend_et_frontend_ne_divergent_pas() -> None:
 
 
 def _carto_codes_raised() -> set[str]:
-    """Les codes littéraux passés à `CartographieError` dans tout le serveur."""
+    """Les codes passés à `CartographieError` dans tout le serveur : littéraux, et construits
+    par `_load` de `diagram.py` (`f"{kind}_unreadable"`), développés avec chaque `kind` que
+    reçoit `_load` (ticket D1)."""
     codes: set[str] = set()
+    patterns: set[tuple[str, str]] = set()
+    kinds: set[str] = set()
     for file in _SOURCES.rglob("*.py"):
         for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
             if not isinstance(node, ast.Call) or not node.args:
                 continue
             name = getattr(node.func, "id", getattr(node.func, "attr", None))
             first = node.args[0]
-            if name == "CartographieError" and isinstance(first, ast.Constant):
+            if name == "_load" and file.name == "diagram.py" and isinstance(first, ast.Constant):
+                kinds.add(str(first.value))
+            if name != "CartographieError":
+                continue
+            if isinstance(first, ast.Constant):
                 codes.add(str(first.value))
+            elif isinstance(first, ast.JoinedStr):
+                # `f"{kind}_suffixe"` : un préfixe variable, puis un texte fixe.
+                head, *rest = first.values
+                fixed = [v.value for v in rest if isinstance(v, ast.Constant)]
+                if isinstance(head, ast.FormattedValue) and len(fixed) == len(rest):
+                    patterns.add((ast.unparse(head.value), "".join(map(str, fixed))))
+    assert ("kind", "_unreadable") in patterns  # le parcours voit bien les codes construits
+    codes.update(f"{kind}{suffix}" for name, suffix in patterns if name == "kind" for kind in kinds)
     return codes
+
+
+# Construits par `_load` mais rangés en problèmes, ou ignorés, par chaque lecteur du graphique
+# et des règles de l'API (`diagram.py`, clichés, voisinage) : aucune route ne les fait monter
+# jusqu'à `api_error` (recherche du ticket D1). La surface MCP en fait un refus sans passer par
+# `ApiError` (`write_errors._carto`). Un nouveau chemin qui les ferait monter jusqu'à
+# `api_error` doit d'abord les déclarer.
+_CARTO_CODES_NEVER_RAISED_TO_API = {"graphic_unreadable", "graphic_invalid", "rules_unreadable"}
 
 
 def test_codes_de_la_cartographie_tous_declares() -> None:
     """Ticket fdcd642c (critère 4) : `api_error` de la cartographie fabrique le code d'API
-    par préfixe ; un code levé absent de la liste faisait lever `ValueError` (500). Les
-    codes construits à l'exécution (modèle, graphique, règles de `diagram.py`) sont rangés
-    en problèmes par leurs lecteurs et n'atteignent pas `api_error`."""
+    par préfixe ; un code levé absent de la liste faisait lever `ValueError` (500). Ticket D1 :
+    les codes construits à l'exécution (`_load` de `diagram.py`) sont vus aussi. Ceux du
+    modèle montent jusqu'à `api_error` (les tags d'un modèle illisible) et sont déclarés ;
+    ceux du graphique et des règles sont rangés en problèmes par leurs lecteurs."""
     raised = _carto_codes_raised()
-    assert "object_not_found" in raised  # le parcours voit bien les appels
-    assert sorted(c for c in raised if f"carto_{c}" not in ERROR_CODES) == []
+    assert {"object_not_found", "model_unreadable", "graphic_unreadable"} <= raised
+    missing = sorted(c for c in raised if f"carto_{c}" not in ERROR_CODES)
+    assert missing == sorted(_CARTO_CODES_NEVER_RAISED_TO_API)
 
 
 async def test_handler_emet_code_et_args_sans_message_redige() -> None:

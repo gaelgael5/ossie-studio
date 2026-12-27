@@ -9,21 +9,15 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.common import AdminUser, UsersRead, UsersWrite
-from ossie_studio.api_keys.service import db_revoke_keys_issued_by
 from ossie_studio.audit.service import DELETED, UPDATED, audited
 from ossie_studio.auth.service import db_get_user_by_id
-from ossie_studio.auth.sessions import db_revoke_user_access
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import db_get_profile
 from ossie_studio.spaces.user_rights import LastSpaceAdminError
-from ossie_studio.teams.service import (
-    TeamNotFoundError,
-    db_add_user_team,
-    db_remove_user_team,
-    db_teams_for_users,
-)
+from ossie_studio.teams.rights import add_member, remove_member
+from ossie_studio.teams.service import TeamNotFoundError, db_teams_for_users
 from ossie_studio.users.departure import (
     DRAFT,
     PUBLICATION,
@@ -37,18 +31,15 @@ from ossie_studio.users.departure import (
     db_delete_account,
     db_departure,
 )
-from ossie_studio.users.grants import (
-    resolve_personal_admin_removal_refusal,
-    resolve_profile_grant_refusal,
-    resolve_team_admin_removal_refusal,
-    resolve_team_join_refusal,
-)
+from ossie_studio.users.grants import GrantRefusedError
 from ossie_studio.users.service import (
     AdminLockoutError,
     UserNotFoundError,
-    db_assign_profile,
+    assign_user_profile,
+    db_disable_account,
+    db_enable_account,
+    db_remove_pin,
     db_search_users,
-    db_set_pin,
 )
 
 log = structlog.get_logger(__name__)
@@ -213,13 +204,8 @@ async def assign_profile(
     if profile is None:
         raise ApiError("profile_not_found", status_code=404)
     # Décision de Gael, ticket a3d3957d : `users:write` ne suffit plus pour donner des
-    # droits. Contrôlé ici, côté serveur, avant toute écriture : masquer le choix à l'écran
-    # ne protégerait rien (interdit par le ticket).
-    refusal = await resolve_profile_grant_refusal(
-        conn, user, profile
-    ) or await resolve_personal_admin_removal_refusal(conn, user, user_id, profile)
-    if refusal is not None:
-        raise _refuse_grant(refusal, user, user_id, profile=str(profile_id))
+    # droits. Contrôlé par le service, côté serveur, avant toute écriture : masquer le choix
+    # à l'écran ne protégerait rien (interdit par le ticket).
     try:
         async with audited(
             conn,
@@ -230,7 +216,9 @@ async def assign_profile(
             await _email(conn, user_id),
             {"change": "profile", "profile": str(profile_id)},
         ):
-            old_profile_id, _was_admin = await db_assign_profile(conn, user_id, profile_id)
+            old_profile_id, _was_admin = await assign_user_profile(conn, user, user_id, profile)
+    except GrantRefusedError as refused:
+        raise _refuse_grant(refused.code, user, user_id, profile=str(profile_id)) from None
     except UserNotFoundError:
         raise ApiError("user_not_found", status_code=404) from None
     except AdminLockoutError:
@@ -248,12 +236,22 @@ async def assign_profile(
 @router.delete("/{user_id}/pin")
 async def remove_pin(conn: ConnDep, user: UsersWrite, user_id: uuid.UUID) -> dict[str, bool]:
     # Retire la marque « fixé à la main » : les correspondances OIDC pourront de
-    # nouveau choisir le profil à la connexion suivante.
-    async with audited(
-        conn, user, UPDATED, "user", user_id, await _email(conn, user_id), {"change": "unpinned"}
-    ) as entry:
-        done = await db_set_pin(conn, user_id, pinned=False)
-        entry.skip = not done
+    # nouveau choisir le profil à la connexion suivante. Le service refuse ce que l'auteur ne
+    # pourrait pas faire en changeant le profil lui-même (ticket 6ee24588).
+    try:
+        async with audited(
+            conn,
+            user,
+            UPDATED,
+            "user",
+            user_id,
+            await _email(conn, user_id),
+            {"change": "unpinned"},
+        ) as entry:
+            done = await db_remove_pin(conn, user, user_id)
+            entry.skip = not done
+    except GrantRefusedError as refused:
+        raise _refuse_grant(refused.code, user, user_id) from None
     if not done:
         raise ApiError("user_not_found", status_code=404)
     log.info("profile_pin_removed", user_id=str(user_id), author=user.email)
@@ -272,9 +270,6 @@ async def add_team(
         team_id = uuid.UUID(body.team_id)
     except ValueError:
         raise ApiError("team_not_found", status_code=404) from None
-    refusal = await resolve_team_join_refusal(conn, user, team_id)
-    if refusal is not None:
-        raise _refuse_grant(refusal, user, user_id, team=str(team_id))
     try:
         async with audited(
             conn,
@@ -285,7 +280,9 @@ async def add_team(
             await _email(conn, user_id),
             {"change": "team_added", "team": str(team_id)},
         ):
-            await db_add_user_team(conn, user_id, team_id)
+            await add_member(conn, user, user_id, team_id)
+    except GrantRefusedError as refused:
+        raise _refuse_grant(refused.code, user, user_id, team=str(team_id)) from None
     except UserNotFoundError:
         raise ApiError("user_not_found", status_code=404) from None
     except TeamNotFoundError:
@@ -302,20 +299,20 @@ async def remove_team(
     # rattachement absent n'est pas une erreur. Reste ouvert à `users:write` (ticket
     # a3d3957d, critère 5) : retirer des droits n'élève personne. Sauf le profil
     # Administrateur, qu'un non-administrateur ne retire pas (ticket B6).
-    refusal = await resolve_team_admin_removal_refusal(conn, user, team_id, user_id)
-    if refusal is not None:
-        raise _refuse_grant(refusal, user, user_id, team=str(team_id))
-    async with audited(
-        conn,
-        user,
-        UPDATED,
-        "user",
-        user_id,
-        await _email(conn, user_id),
-        {"change": "team_removed", "team": str(team_id)},
-    ) as entry:
-        removed = await db_remove_user_team(conn, user_id, team_id)
-        entry.skip = not removed
+    try:
+        async with audited(
+            conn,
+            user,
+            UPDATED,
+            "user",
+            user_id,
+            await _email(conn, user_id),
+            {"change": "team_removed", "team": str(team_id)},
+        ) as entry:
+            removed = await remove_member(conn, user, user_id, team_id)
+            entry.skip = not removed
+    except GrantRefusedError as refused:
+        raise _refuse_grant(refused.code, user, user_id, team=str(team_id)) from None
     log.info(
         "team_removed",
         user_id=str(user_id),
@@ -352,7 +349,8 @@ def _person(user: User) -> dict[str, str]:
 
 async def _departing(conn: ConnDep, actor: User, user_id: uuid.UUID) -> User:
     if user_id == actor.id:
-        # La personne qui supprime reste : l'instance garde toujours un administrateur.
+        # On ne supprime pas son propre compte. Garder un administrateur actif est une autre
+        # règle, tenue par le service (`db_ensure_active_admin_remains`).
         raise ApiError("account_delete_self", status_code=409)
     target = await db_get_user_by_id(conn, user_id)
     if target is None:
@@ -457,11 +455,10 @@ async def delete_account(
     detail: dict[str, object] = {"successor": successor.email if successor else None}
     try:
         async with audited(conn, user, DELETED, "user", user_id, target.email, detail) as entry:
-            # Décision de Gael (ticket M1) : les clés d'API émises par la personne sont
-            # révoquées avec son compte (révoquées par l'administrateur qui le supprime).
-            await db_revoke_keys_issued_by(conn, user_id, user.id)
-            outcome = await db_delete_account(conn, user_id, successor, abandon)
+            outcome = await db_delete_account(conn, user, user_id, successor, abandon)
             entry.detail.update(_outcome_detail(outcome))
+    except AdminLockoutError:
+        raise ApiError("admin_lockout", status_code=409) from None
     except LastSpaceAdminError as exc:
         raise ApiError(
             "account_last_space_admin",
@@ -515,30 +512,20 @@ async def set_disabled(
     reconnecter). Le compte, ses données et ses droits restent : c'est la suppression qui
     les reprend."""
     if user_id == user.id:
-        # L'administrateur qui agit reste : l'instance garde toujours un administrateur.
+        # Même règle que la suppression ; l'administrateur actif est gardé par le service.
         raise ApiError("account_disable_self", status_code=409)
     target = await db_get_user_by_id(conn, user_id)
     if target is None:
         raise ApiError("user_not_found", status_code=404)
     detail = {"change": "disabled" if body.disabled else "enabled"}
-    async with audited(conn, user, UPDATED, "user", user_id, target.email, detail):
-        async with conn.transaction():
+    try:
+        async with audited(conn, user, UPDATED, "user", user_id, target.email, detail):
             if body.disabled:
-                await conn.execute(
-                    "UPDATE users SET disabled_at = coalesce(disabled_at, now()), "
-                    "disabled_by = coalesce(disabled_by, $2) WHERE id = $1",
-                    user_id,
-                    user.id,
-                )
-                await db_revoke_user_access(conn, user_id)
-                # Décision de Gael (tickets M1, M2) : les clés d'API qu'il a émises ne
-                # marchent plus, et ne reviennent pas à la réactivation.
-                await db_revoke_keys_issued_by(conn, user_id, user.id)
+                await db_disable_account(conn, user, user_id)
             else:
-                await conn.execute(
-                    "UPDATE users SET disabled_at = NULL, disabled_by = NULL WHERE id = $1",
-                    user_id,
-                )
+                await db_enable_account(conn, user_id)
+    except AdminLockoutError:
+        raise ApiError("admin_lockout", status_code=409) from None
     if body.disabled:
         await request.app.state.companion_sessions.close_user(user_id, reason="account_disabled")
     log.info(

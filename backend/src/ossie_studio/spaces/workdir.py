@@ -331,6 +331,17 @@ class WorkdirManager:
         # répertoire par branche, « ~ » étant interdit dans un nom de branche.
         return self._root / str(space_id) / slug.replace("/", "~")
 
+    def _internal_dir(self, space_id: uuid.UUID, name: str) -> Path:
+        """Dossier d'un usage interne de l'espace (`map`). Il commence par un point,
+        qu'un nom de branche ne peut pas porter en tête (`is_valid_git_ref`, règle de
+        git) : aucune branche n'a ce dossier pour copie (ticket D24)."""
+        return self._root / str(space_id) / f".{name}"
+
+    def _railmap_dir(self, space_id: uuid.UUID, viewed_slug: str | None) -> Path:
+        return (
+            self._dir(space_id, viewed_slug) if viewed_slug else self._internal_dir(space_id, "map")
+        )
+
     def _env(self, username: str, token: str | None) -> dict[str, str]:
         return git_env(self._root, self._askpass, username, token)
 
@@ -394,7 +405,7 @@ class WorkdirManager:
     ) -> tuple[list[str], str]:
         """Branches présentes sur la forge (triées) et la racine (branche par
         défaut), pour choisir la branche de base parmi l'existant."""
-        workdir = self._dir(space_id, "_map")
+        workdir = self._internal_dir(space_id, "map")
         async with self._lock(str(workdir)):
             env = self._env(username, token)
             await self._clone_or_refresh(workdir, repo_url, env)
@@ -423,8 +434,12 @@ class WorkdirManager:
             default = await self._default_branch(workdir, env)
             await run_git(["fetch", "-q", "origin", default], workdir, env)
             await run_git(["checkout", "-q", "-B", ref, "FETCH_HEAD"], workdir, env)
-            self._pose_initial_tree(workdir)
+            posed = self._pose_initial_tree(workdir)
             await run_git(["add", "-A"], workdir, env)
+            if posed:
+                # Ce qu'Ossie vient de poser entre même si le `.gitignore` du dépôt l'ignore
+                # (ticket C4) ; seulement lui : la copie peut garder d'autres fichiers.
+                await run_git(["add", "-f", "--", *posed], workdir, env)
             code, out, _ = await run_git(["status", "--porcelain"], workdir, env)
             if out.strip():
                 await run_git(["commit", "-q", "-m", "Arborescence initiale"], workdir, env)
@@ -647,7 +662,8 @@ class WorkdirManager:
         message: str,
         env: dict[str, str],
     ) -> tuple[str, bool, str]:
-        tmp = copy.parent / f"{copy.name}.publish-{uuid.uuid4().hex[:8]}"
+        # Point en tête : aucun nom de branche ne donne ce dossier (ticket D24).
+        tmp = copy.parent / f".{copy.name}.publish-{uuid.uuid4().hex[:8]}"
         await run_git(["worktree", "prune"], copy, env)
         code, _, err = await run_git(
             ["worktree", "add", "-q", "--detach", str(tmp), head], copy, env
@@ -658,7 +674,10 @@ class WorkdirManager:
             write_objects(
                 tmp, objects, await link_entries(tmp, env, head, [o.path for o in objects])
             )
-            await run_git(["add", "-A"], tmp, env)
+            # `-f` : un objet écrit par Ossie entre dans le commit même si le `.gitignore`
+            # du dépôt l'ignore (ticket C4). Le worktree vient d'être créé : il ne contient
+            # que la tête et ces objets.
+            await run_git(["add", "-A", "-f"], tmp, env)
             code, _, err = await run_git(["commit", "-q", "-m", message], tmp, env)
             if code != 0:
                 raise WorkdirError("git_failed")
@@ -1135,8 +1154,7 @@ class WorkdirManager:
         l'espace, dans un ordre stable ; `viewed_slug` : référence de la regardée."""
         # La branche regardée fournit ses commits locaux non publiés ; sinon un
         # répertoire dédié à l'espace suffit.
-        key = viewed_slug or "_map"
-        workdir = self._dir(space_id, key)
+        workdir = self._railmap_dir(space_id, viewed_slug)
         async with self._lock(str(workdir)):
             self._forget_aligned(workdir)
             env = self._env(username, token)
@@ -1193,7 +1211,7 @@ class WorkdirManager:
         commit inconnu, même après rafraîchissement."""
         if not _SHA_RE.match(sha):
             return None
-        workdir = self._dir(space_id, viewed_slug or "_map")
+        workdir = self._railmap_dir(space_id, viewed_slug)
         async with self._lock(str(workdir)):
             env = self._env(username, token)
             if not (workdir / ".git").exists() or not await self._has_commit(workdir, sha, env):
@@ -1314,13 +1332,17 @@ class WorkdirManager:
             versions.append(VersionAt(commit, int(match.group(1)), subject, tagger))
         return versions
 
-    def _pose_initial_tree(self, workdir: Path) -> None:
-        # Pose l'arborescence attendue si elle manque ; ne touche jamais à
-        # ce qui existe déjà.
+    def _pose_initial_tree(self, workdir: Path) -> list[str]:
+        """Pose l'arborescence attendue si elle manque ; ne touche jamais à ce qui existe
+        déjà. Rend les chemins posés."""
+        posed: list[str] = []
         sources = workdir / "sources"
         if not sources.exists():
             sources.mkdir()
             (sources / ".gitkeep").write_text("")
+            posed.append("sources/.gitkeep")
         description = workdir / _SPACE_DESCRIPTION
         if not description.exists():
             description.write_text("# Espace Ossie Studio\n")
+            posed.append(_SPACE_DESCRIPTION)
+        return posed

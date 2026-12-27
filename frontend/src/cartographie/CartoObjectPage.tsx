@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -24,6 +24,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { MarkdownView } from '../components/MarkdownView'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { sameFormValue, useFormEdits } from '../formEdits'
 import { CREATE, DELETE, UPDATE, cartoKind, useKindRights } from '../kindRights'
 import { asciiLower } from '../slug'
 import { useWorkspace } from '../workspace'
@@ -222,11 +223,10 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
       ) : null}
       {ready ? (
         <ObjectEditor
-          key={
-            detail.data
-              ? JSON.stringify([detail.data.name, detail.data.documentation, detail.data.properties])
-              : 'new'
-          }
+          // Bug C10 : la clé ne suit plus le contenu de l'objet lu. Une relecture remontait
+          // l'éditeur : la saisie en cours était perdue et la fiche repassait en lecture.
+          // L'éditeur garde désormais les seules modifications de la personne (`useFormEdits`).
+          key={detail.data ? detail.data.ref : 'new'}
           spaceId={spaceId}
           branchId={branchId}
           catalog={catalog.data}
@@ -395,7 +395,37 @@ function ObjectEditor({
   }
   // Une clé est unique dans son type (ticket 421832ee) : seules celles du type choisi sont prises.
   const takenKeys = new Set(objects.filter((o) => o.type === type).map((o) => o.key))
-  const [name, setName] = useState(detail?.name ?? (copyOf ? t('cartoCopyName', { name: copyOf.name }) : ''))
+  // Nom, documentation et propriétés (bug C10, cause commune n° 4, ticket 83b95514) : seules
+  // les modifications de la personne sont gardées, par-dessus la dernière lecture de l'objet.
+  // Une relecture ne remonte plus la fiche ; un champ non modifié la suit, et « Enregistrer »
+  // envoie donc la dernière valeur lue de ce champ, pas celle de l'ouverture. Une création
+  // part de valeurs fixées une fois (vide, ou l'objet dupliqué).
+  const [blank] = useState(() => ({
+    name: copyOf ? t('cartoCopyName', { name: copyOf.name }) : '',
+    documentation: copyOf?.documentation ?? '',
+    properties: copyOf?.properties ?? ({} as Props),
+  }))
+  const read = useMemo(
+    () => (detail ? { name: detail.name, documentation: detail.documentation, properties: detail.properties } : blank),
+    [detail, blank],
+  )
+  const form = useFormEdits(read)
+  const { name, documentation, properties } = form.values
+  const setName = (value: string) => form.set('name', value)
+  const setDocumentation = (value: string) => form.set('documentation', value)
+  const setProperties = (value: Props) => form.set('properties', value)
+  // La lecture dont partent les modifications en cours : si l'objet change ailleurs
+  // pendant qu'elles attendent, l'écran le dit, avec le moyen de recharger (comme la page
+  // d'un type). Sans modification, la fiche suit simplement la lecture.
+  const [editedFrom, setEditedFrom] = useState(read)
+  if (!form.dirty && editedFrom !== read) setEditedFrom(read)
+  // Remonte l'éditeur de la documentation (non contrôlé) quand on recharge.
+  const [docRound, setDocRound] = useState(0)
+  const reloadFromServer = () => {
+    form.discard()
+    setEditedFrom(read)
+    setDocRound((n) => n + 1)
+  }
   // Champs calculés du type (ticket 3846b80d) : « à chaque enregistrement » toujours
   // calculé par le serveur, « une seule fois » à la création. Ces champs ne se
   // saisissent pas : la valeur envoyée serait remplacée.
@@ -409,9 +439,7 @@ function ObjectEditor({
   // serveur à l'enregistrement). Lu avec le type (`typeDetail`, plus bas).
   const [generatedKey, setGeneratedKey] = useState(false)
   const key = detail?.key ?? (locked.has('cle') || generatedKey ? '' : manualKey ?? keyFromName(name, takenKeys))
-  const [documentation, setDocumentation] = useState(detail?.documentation ?? copyOf?.documentation ?? '')
   // Les relations ne se copient pas : chacune est un objet à part, reliant l'original.
-  const [properties, setProperties] = useState<Props>(detail?.properties ?? copyOf?.properties ?? {})
   const [opened, setOpened] = useState<string[]>([])
   // Zone d'écriture de la documentation agrandie (« Agrandir », Gael, 07/12/2026).
   const [docTall, setDocTall] = useState(false)
@@ -473,10 +501,12 @@ function ObjectEditor({
     )
   const body = () => ({ name: name.trim(), documentation, properties })
   const save = useMutation({
-    mutationFn: () =>
-      isNew
+    mutationFn: async () => {
+      const saved = await (isNew
         ? api.createCartoObject(spaceId, branchId, { key, type, ...body() })
-        : api.saveCartoObject(spaceId, branchId, detail.ref, body()),
+        : api.saveCartoObject(spaceId, branchId, detail.ref, body()))
+      return saved
+    },
     onSuccess: async (saved) => {
       queryClient.setQueryData(['carto-object', spaceId, branchId, saved.ref], saved)
       if (isNew) {
@@ -505,8 +535,14 @@ function ObjectEditor({
         void invalidate()
         return
       }
+      // La fiche repasse en lecture et montre les valeurs enregistrées (comme avant le bug
+      // C10) : les modifications sont abandonnées une fois la lecture refaite.
       setEditing(false)
+      // Les propriétés vides ouvertes par « + Renseigner » repassent dans la zone repliée
+      // (la fiche n'est plus remontée à chaque enregistrement).
+      setOpened([])
       await invalidate()
+      form.discard()
     },
   })
   const remove = useMutation({
@@ -518,6 +554,9 @@ function ObjectEditor({
       void invalidate()
     },
   })
+  // L'objet a changé ailleurs pendant une modification en cours (pas pendant le retour de
+  // notre propre enregistrement, qui relit ce qu'on vient d'envoyer).
+  const changedElsewhere = !isNew && editing && form.dirty && !save.isPending && !sameFormValue(read, editedFrom)
   const release = useUnsaved(EDITOR_ID, { label: detail?.name ?? t('cartoNewObjectTitle'), dirty: !viewOnly && dirty, saveable }, () =>
     save.mutateAsync(),
   )
@@ -684,9 +723,7 @@ function ObjectEditor({
                         navigate(origin?.to ?? objectsListPath())
                         return
                       }
-                      setName(detail.name)
-                      setDocumentation(detail.documentation)
-                      setProperties(detail.properties)
+                      form.discard()
                       setOpened([])
                       save.reset()
                       setEditing(false)
@@ -715,6 +752,14 @@ function ObjectEditor({
       </div>
       {isRelation && detail?.ends ? (
         <RelationBand catalog={catalog} detail={detail} properties={properties} />
+      ) : null}
+      {changedElsewhere ? (
+        <div className="notice row" role="status">
+          <span>{t('cartoObjectChangedElsewhere')}</span>
+          <button type="button" className="btn btn-sm" onClick={reloadFromServer}>
+            {t('cartoTypeReload')}
+          </button>
+        </div>
       ) : null}
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
@@ -840,6 +885,9 @@ function ObjectEditor({
                   >
                     <Suspense fallback={<p className="muted">{t('loading')}</p>}>
                       <MarkdownEditor
+                        // Non contrôlé : remonté quand la documentation lue change sans avoir
+                        // été modifiée ici, ou quand on recharge la version du serveur.
+                        key={`${docRound}:${form.base('documentation')}`}
                         initial={documentation}
                         label={t('cartoDocumentation')}
                         fill

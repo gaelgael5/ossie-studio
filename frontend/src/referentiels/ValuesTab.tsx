@@ -22,6 +22,7 @@ import {
   withMineKept,
   withRemoved,
   withServerTaken,
+  withoutSent,
 } from './pendingValues'
 import { ConflictChoice, ConflictList, valueLabel } from './ConflictChoice'
 import { SplitPane } from '../components/SplitPane'
@@ -205,14 +206,19 @@ export function ValuesTab({
   }, [problemCount, onErrorCount])
 
   const save = useMutation({
-    mutationFn: () =>
-      api.saveReferentielValues(
+    mutationFn: async () => {
+      // Ce qui attend au départ : la liste envoyée en est faite. Bug C13 : la saisie reste
+      // possible pendant l'envoi ; ce qui est appliqué entre-temps n'est pas dans l'envoi.
+      const sent = pending
+      await api.saveReferentielValues(
         spaceId,
         branchId,
         name,
         rows.filter((r) => !r.deleted).map((r) => r.value),
-      ),
-    onSuccess: async () => {
+      )
+      return sent
+    },
+    onSuccess: async (sent) => {
       await Promise.all(
         ['referentielValues', 'referentiel', 'referentiels', 'draft', 'draftChanges'].map((k) =>
           queryClient.invalidateQueries({ queryKey: [k] }),
@@ -222,12 +228,26 @@ export function ValuesTab({
       // qui attendait reste montré (l'erreur de lecture est affichée), plutôt que de
       // sembler perdu ; enregistrer de nouveau renvoie la même liste.
       if (queryClient.getQueryState(['referentielValues', spaceId, branchId, name])?.status !== 'success') return
-      // La liste relue porte ce qui vient d'être enregistré : plus rien n'attend. Vidé sans
+      // La liste relue porte ce qui vient d'être enregistré : cela n'attend plus. Retiré sans
       // attente et rendu tout de suite (`flushSync`) : la table ne doit jamais montrer la
       // liste relue ET les ajouts encore en attente, chaque valeur ajoutée en double (test
       // « à aucun moment montrée deux fois »). Sous jsdom l'ordre des rendus suffit déjà ;
       // `flushSync` est gardé pour ne pas dépendre de cet ordre dans un navigateur.
-      flushSync(() => setPending(NOTHING))
+      // Bug C13 : seul ce qui est parti cesse d'attendre ; ce qui a été appliqué pendant
+      // l'envoi reste, et « Enregistrer » reste actif pour l'envoyer.
+      const reread = queryClient.getQueryData<{ values: Value[]; conditions?: ConditionState[] }>([
+        'referentielValues',
+        spaceId,
+        branchId,
+        name,
+      ])
+      const values = reread?.values ?? []
+      const rereadRows = serverRows(values, reread?.conditions, key)
+      flushSync(() =>
+        setHeld((held) =>
+          held.scope === scope ? { scope, pending: withoutSent(held.pending, sent, rereadRows, values, newUid) } : held,
+        ),
+      )
     },
   })
   useUnsaved(

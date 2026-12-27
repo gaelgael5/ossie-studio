@@ -82,20 +82,60 @@ DEFAULT_GAP = 42
 GAP_MAX = 400
 GAP_SEQUENCE, GAP_SPACE, GAP_DEFAULT = "sequence", "espace", "defaut"
 
-# Ce qu'un SVG de l'espace ne peut pas porter, par élément (nom local, en minuscules).
-# `feImage` charge une image comme `<image>`.
+# Ce qu'un SVG de l'espace ne peut pas porter, par élément (nom local, en minuscules), avec
+# un code qui dit pourquoi. `feImage` charge une image comme `<image>`.
 _FORBIDDEN_ELEMENTS = {
     "script": "sequence_icon_script",
     "foreignobject": "sequence_icon_foreign_object",
     "image": "sequence_icon_image",
     "feimage": "sequence_icon_image",
 }
+# Ticket e57d2d63 : les éléments permis, par une liste de ce qui est permis et non plus de
+# ce qui est interdit. Les éléments de dessin du SVG (ceux que garde le nettoyage de
+# l'écran, `sanitizeSvg`), plus `<use>` et les animations, dont les liens sont contrôlés
+# plus bas. Tout autre élément de l'espace de noms SVG (`<discard>`, `<handler>`, un nom
+# inventé…) est refusé (`sequence_icon_element_forbidden`).
+_SVG_ELEMENTS = frozenset(
+    {
+        "svg", "a", "altglyph", "altglyphdef", "altglyphitem", "animate", "animatecolor",
+        "animatemotion", "animatetransform", "circle", "clippath", "defs", "desc", "ellipse",
+        "filter", "font", "g", "glyph", "glyphref", "hkern", "line", "lineargradient",
+        "marker", "mask", "metadata", "mpath", "path", "pattern", "polygon", "polyline",
+        "radialgradient", "rect", "set", "stop", "style", "switch", "symbol", "text",
+        "textpath", "title", "tref", "tspan", "use", "view", "vkern",
+        "feblend", "fecolormatrix", "fecomponenttransfer", "fecomposite", "feconvolvematrix",
+        "fediffuselighting", "fedisplacementmap", "fedistantlight", "fedropshadow",
+        "feflood", "fefunca", "fefuncb", "fefuncg", "fefuncr", "fegaussianblur", "femerge",
+        "femergenode", "femorphology", "feoffset", "fepointlight", "fespecularlighting",
+        "fespotlight", "fetile", "feturbulence",
+    }
+)  # fmt: skip
+# Les espaces de noms dont les éléments ont un comportement dans une page : HTML (une
+# image, un cadre, un script…) et MathML. Refusés. Un élément d'un autre espace de noms
+# (les métadonnées d'un outil de dessin, `sodipodi:namedview`, `rdf:RDF`…) n'est ni dessiné
+# ni exécuté : il est gardé, ses attributs contrôlés comme les autres.
+_ACTIVE_NAMESPACES = frozenset(
+    {"http://www.w3.org/1999/xhtml", "http://www.w3.org/1998/Math/MathML"}
+)
 _HREF = frozenset({"href", "xlink:href"})
+# Attributs qui chargent une ressource ou portent un document, quel que soit l'élément.
+_LOADING_ATTRIBUTES = frozenset({"src", "srcdoc", "srcset", "data", "action", "formaction"})
 # `url(…)` qui ne vise pas un fragment du même SVG, `@import`, `javascript:` : une
-# ressource extérieure ou du code, que ce soit dans un attribut ou dans `<style>`.
-_REMOTE_URL = re.compile(r"url\(\s*['\"]?\s*(?!#)", re.IGNORECASE)
-_SCRIPT_URL = re.compile(r"j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t\s*:", re.IGNORECASE)
-_IMPORT = re.compile(r"@import", re.IGNORECASE)
+# ressource extérieure ou du code, que ce soit dans un attribut ou dans `<style>`. Comparés
+# au texte CSS décodé (`_decode_css`), comme à l'écran (`decodeCss`, ticket d1ad464f).
+# Quantificateurs possessifs : sans eux, `url( '#g')` reculerait jusqu'à voir `'` et non `#`.
+_REMOTE_URL = re.compile(r"(?<![a-z0-9_-])url\(\s*+['\"]?+\s*+(?!#)")
+# Les autres fonctions CSS qui chargent une ressource, préfixées ou non (`fetchesRemote`
+# à l'écran) : `src(`, `image(`, `image-set(`, `cross-fade(`, `element(`.
+_FETCHING_FUNCTION = re.compile(
+    r"(?<![a-z0-9_-])(-[a-z]+-)?(src|image|image-set|cross-fade|element)\s*\("
+)
+_SCRIPT_URL = re.compile(r"j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t\s*:")
+_IMPORT = re.compile(r"@import")
+_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+_CSS_NEWLINE_ESCAPE = re.compile(r"\\(?:\r\n|[\n\r\f])")
+_CSS_HEX_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\n\r\f]?")
+_CSS_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
 
 
 def icon_path(name: str) -> str:
@@ -116,15 +156,49 @@ def _attribute_name(name: str) -> str:
     return _local(name)
 
 
+def _hex_character(match: re.Match[str]) -> str:
+    code = int(match.group(1), 16)
+    return chr(code) if 0 < code <= 0x10FFFF and not 0xD800 <= code <= 0xDFFF else "\ufffd"
+
+
+def _decode_css(text: str) -> str:
+    """Le texte CSS tel que le navigateur le lit : commentaires retirés, échappements
+    décodés (`u\\72l(` est `url(`), en minuscules. Même règle que `decodeCss` à l'écran."""
+    text = _CSS_COMMENT.sub("", text)
+    text = _CSS_NEWLINE_ESCAPE.sub("", text)
+    text = _CSS_HEX_ESCAPE.sub(_hex_character, text)
+    text = _CSS_ESCAPE.sub(r"\1", text)
+    return text.lower()
+
+
 def _remote(text: str) -> bool:
-    return bool(_REMOTE_URL.search(text) or _SCRIPT_URL.search(text) or _IMPORT.search(text))
+    css = _decode_css(text)
+    return bool(
+        _REMOTE_URL.search(css)
+        or _FETCHING_FUNCTION.search(css)
+        or _SCRIPT_URL.search(css)
+        or _IMPORT.search(css)
+    )
+
+
+def _namespace(name: str) -> str | None:
+    return name[1:].split("}", 1)[0] if name.startswith("{") else None
 
 
 def _element_problem(element: Element) -> tuple[str, str] | None:
-    tag = _local(str(element.tag)).lower()
-    if tag in _FORBIDDEN_ELEMENTS:
-        return _FORBIDDEN_ELEMENTS[tag], f"<{_local(str(element.tag))}>"
-    if tag == "style" and element.text and _remote(element.text):
+    raw_tag = str(element.tag)
+    shown = f"<{_local(raw_tag)}>"
+    tag = _local(raw_tag).lower()
+    namespace = _namespace(raw_tag)
+    if namespace in (None, SVG_NS):
+        if tag in _FORBIDDEN_ELEMENTS:
+            return _FORBIDDEN_ELEMENTS[tag], shown
+        if tag not in _SVG_ELEMENTS:
+            return "sequence_icon_element_forbidden", shown
+    elif namespace in _ACTIVE_NAMESPACES:
+        return "sequence_icon_element_forbidden", shown
+    # Tout le texte d'un `<style>`, y compris celui placé après un élément enfant.
+    if tag == "style" and namespace in (None, SVG_NS) and _remote("".join(element.itertext())):
         return "sequence_icon_external_link", "<style>"
     for raw_name, value in element.attrib.items():
         name = _attribute_name(raw_name)
@@ -132,6 +206,8 @@ def _element_problem(element: Element) -> tuple[str, str] | None:
         if lowered.startswith("on"):
             return "sequence_icon_event_handler", name
         if lowered in _HREF and not value.strip().startswith("#"):
+            return "sequence_icon_external_link", f"{name}={value}"
+        if lowered in _LOADING_ATTRIBUTES:
             return "sequence_icon_external_link", f"{name}={value}"
         # `<set>` ou `<animate>` qui changeraient un lien en cours d'animation : la parade
         # connue au contrôle des `href` écrits en dur.
@@ -148,7 +224,8 @@ def check_svg(content: str | bytes) -> str:
     `sequence_icon_unreadable` (pas de l'UTF-8, pas du XML, DTD ou entités, racine autre que
     `<svg>`), `sequence_icon_script`, `sequence_icon_event_handler`,
     `sequence_icon_external_link`, `sequence_icon_foreign_object`, `sequence_icon_image`,
-    `sequence_icon_viewbox_missing`."""
+    `sequence_icon_element_forbidden` (élément hors de la liste des éléments SVG permis, ou
+    élément HTML), `sequence_icon_viewbox_missing`."""
     data = content.encode("utf-8") if isinstance(content, str) else content
     if len(data) > ICON_MAX_BYTES:
         raise CartographieError("sequence_icon_too_large", detail=str(len(data)))
@@ -250,6 +327,36 @@ def _space_icons(root: Path) -> tuple[dict[str, str], list[Problem]]:
         except CartographieError as exc:
             problems.append(Problem(rel, exc.code, str(exc.detail.get("detail", ""))))
     return icons, problems
+
+
+def space_icon(root: Path, name: str) -> str | None:
+    """Le SVG de l'icône de l'espace `name`, tel que le catalogue le donne au composant ;
+    None si l'espace n'en a pas de conforme (absente, nom mal formé, lien, SVG refusé). Ne lit
+    que ce fichier : l'empreinte d'un cliché de séquence suit le dessin des icônes qu'elle cite
+    (ticket E5), sans relire tout le dossier."""
+    if not is_valid_icon_name(name):
+        return None
+    file = root / icon_path(name)
+    try:
+        data = plain_path(root, file).read_bytes() if file.is_file() else None
+    except OSError:
+        return None
+    if data is None:
+        return None
+    try:
+        return check_svg(data)
+    except CartographieError:
+        return None
+
+
+def is_space_icon_path(path: str) -> bool:
+    """Le chemin d'une icône de l'espace (`cartographie/sequences/icones/<nom>.svg`)."""
+    name = path.removeprefix(f"{ICONS_DIR}/")
+    return (
+        name != path
+        and name.endswith(ICON_SUFFIX)
+        and is_valid_icon_name(name[: -len(ICON_SUFFIX)])
+    )
 
 
 def read_icon_catalog(root: Path) -> IconCatalog:

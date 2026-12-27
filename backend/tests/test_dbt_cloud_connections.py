@@ -135,6 +135,7 @@ async def test_adresses_saisies_sans_schema_ou_avec_barre_finale(
         ("developer", {}, "dbt_discovery_unavailable"),
         ("discovery_403", {}, "dbt_discovery_unavailable"),
         ("discovery_denied", {}, "dbt_discovery_unavailable"),
+        ("discovery_503", {}, "dbt_unavailable"),
         ("", {"access_url": "http://acme1.us1.dbt.com"}, "dbt_url_invalid"),
         ("", {"discovery_url": "https://example.org/graphql"}, "dbt_url_invalid"),
         ("", {"access_url": "https://user:pw@acme1.us1.dbt.com"}, "dbt_url_invalid"),
@@ -157,8 +158,8 @@ async def test_refus_distincts_et_rien_n_est_enregistre(
         account.status = int(setup.removeprefix("status_"))
     elif setup == "developer":
         account.plan = "developer"
-    elif setup == "discovery_403":
-        account.discovery_status = 403
+    elif setup in ("discovery_403", "discovery_503"):
+        account.discovery_status = int(setup.removeprefix("discovery_"))
     elif setup == "discovery_denied":
         account.discovery_errors = [{"message": "Not authorized to access this environment"}]
     r = await _create(admin, params=_params(**params))

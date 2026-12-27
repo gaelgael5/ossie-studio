@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
 import secrets
 import threading
 import time
@@ -68,6 +67,7 @@ from ossie_studio.backup.restore import (
 from ossie_studio.config import Settings
 from ossie_studio.db import _init_connection
 from ossie_studio.models import User
+from ossie_studio.spaces.gitcli import git_argv, git_env
 
 log = structlog.get_logger(__name__)
 
@@ -317,21 +317,17 @@ async def finish_volumes(
     # sur cette machine (une ancienne instance au même endroit).
     for repo in git_repositories(settings.work_volume_path):
         remove_tree(repo / ".git" / "worktrees")
-        await _prune_worktrees(repo)
+        await _prune_worktrees(repo, settings.work_volume_path)
 
 
-async def _prune_worktrees(repo: Path) -> None:
+async def _prune_worktrees(repo: Path, home: Path) -> None:
     proc = await asyncio.create_subprocess_exec(
-        "git",
-        "worktree",
-        "prune",
+        *git_argv("worktree", "prune"),
         cwd=str(repo),
-        env={
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "HOME": str(repo),
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_TERMINAL_PROMPT": "0",
-        },
+        # `HOME` : la racine du volume de travail, comme pour les autres commandes des
+        # espaces, et jamais le dépôt restauré. Git lit ses réglages personnels dans
+        # `HOME` : un fichier venu de l'archive y serait pris pour tel.
+        env=git_env(home, None, "", None),
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
     )

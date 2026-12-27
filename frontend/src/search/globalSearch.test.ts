@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   fold,
   highlight,
@@ -99,20 +99,60 @@ describe('pages de l’application', () => {
 })
 
 describe('éléments récents', () => {
-  afterEach(() => localStorage.clear())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    localStorage.clear()
+  })
+
+  const ALICE = 'alice@example.org'
+  const BOB = 'bob@example.org'
 
   it('le dernier ouvert en tête, sans doublon, par espace, six au plus', () => {
-    for (let i = 0; i < 8; i += 1) rememberRecent('s1', { kind: 'page', name: `P${i}`, url: `/p${i}` })
-    rememberRecent('s1', { kind: 'page', name: 'P3', url: '/p3' })
-    const names = readRecents('s1').map((r) => r.name)
+    for (let i = 0; i < 8; i += 1) rememberRecent(ALICE, 's1', { kind: 'page', name: `P${i}`, url: `/p${i}` })
+    rememberRecent(ALICE, 's1', { kind: 'page', name: 'P3', url: '/p3' })
+    const names = readRecents(ALICE, 's1').map((r) => r.name)
     expect(names).toEqual(['P3', 'P7', 'P6', 'P5', 'P4', 'P2'])
-    expect(readRecents('s2')).toEqual([])
+    expect(readRecents(ALICE, 's2')).toEqual([])
+  })
+
+  it('rangés par personne : une autre personne ne lit pas les récents de la précédente', () => {
+    rememberRecent(ALICE, 's1', { kind: 'page', name: 'Fournisseurs', url: '/referentiels/fournisseurs' })
+    expect(readRecents(BOB, 's1')).toEqual([])
+    expect(readRecents(ALICE, 's1').map((r) => r.name)).toEqual(['Fournisseurs'])
+    // Personne de connue : ni lu ni écrit.
+    expect(readRecents(null, 's1')).toEqual([])
+    rememberRecent(undefined, 's1', { kind: 'page', name: 'X', url: '/x' })
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('ossie.search.recent.'))).toEqual([
+      'ossie.search.recent.alice@example.org.s1',
+    ])
+  })
+
+  it('une clé de l’ancien format, sans la personne, n’est plus montrée à personne et disparaît', () => {
+    localStorage.setItem('ossie.search.recent.s1', JSON.stringify([{ kind: 'page', name: 'A', url: '/a' }]))
+    localStorage.setItem('ossie.search.recent.-', JSON.stringify([{ kind: 'page', name: 'B', url: '/b' }]))
+    localStorage.setItem('ossie.companion.alice@example.org', '{"open":true}')
+    expect(readRecents(ALICE, 's1')).toEqual([])
+    expect(readRecents(BOB, null)).toEqual([])
+    expect(localStorage.getItem('ossie.search.recent.s1')).toBeNull()
+    expect(localStorage.getItem('ossie.search.recent.-')).toBeNull()
+    expect(localStorage.getItem('ossie.companion.alice@example.org')).toBe('{"open":true}')
   })
 
   it('un stockage illisible ne casse rien', () => {
-    localStorage.setItem('ossie.search.recent.s1', '{pas du json')
-    expect(readRecents('s1')).toEqual([])
-    localStorage.setItem('ossie.search.recent.s1', JSON.stringify([{ name: 1 }, { name: 'A', url: '/a' }]))
-    expect(readRecents('s1').map((r) => r.name)).toEqual(['A'])
+    localStorage.setItem('ossie.search.recent.alice@example.org.s1', '{pas du json')
+    expect(readRecents(ALICE, 's1')).toEqual([])
+    localStorage.setItem('ossie.search.recent.alice@example.org.s1', JSON.stringify([{ name: 1 }, { name: 'A', url: '/a' }]))
+    expect(readRecents(ALICE, 's1').map((r) => r.name)).toEqual(['A'])
+  })
+
+  it('un stockage refusé (navigation privée) : ni récents ni exception', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('refusé', 'SecurityError')
+    })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('refusé', 'SecurityError')
+    })
+    expect(readRecents(ALICE, 's1')).toEqual([])
+    expect(() => rememberRecent(ALICE, 's1', { kind: 'page', name: 'A', url: '/a' })).not.toThrow()
   })
 })

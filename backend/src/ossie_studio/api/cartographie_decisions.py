@@ -62,6 +62,7 @@ from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.profiles.kind_guard import require_kind
+from ossie_studio.read_guard import each_readable
 from ossie_studio.slugs import slugify
 from ossie_studio.spaces.workdir import WorkdirError
 from ossie_studio.themes.format import DECISION as DECISION_REF
@@ -155,7 +156,14 @@ def _summary(read: DecisionRead, space: Cartographie) -> dict[str, Any]:
 
 def _read_all(root: Path) -> list[dict[str, Any]]:
     space = read_cartographie(root)
-    return [_summary(read_decision(root, key, space), space) for key in list_decisions(root)]
+    # Un fichier qui fait lever sa lecture est écarté et journalisé (enabler 95c13cb5) ;
+    # la validation le nomme.
+    return each_readable(
+        list_decisions(root),
+        lambda key: _summary(read_decision(root, key, space), space),
+        event="carto_list_item_failed",
+        kind="decision",
+    )
 
 
 def _decorate(

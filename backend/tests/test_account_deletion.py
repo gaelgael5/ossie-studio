@@ -146,7 +146,7 @@ async def test_le_successeur_reprend_le_brouillon_et_le_publie(
     assert not await _exists(app, ana.user_id)
     # Ses conversations avec un compagnon sont fermées, ses vues sur disque effacées.
     assert closed == [ana.user_id]
-    assert not list(app.state.workdir_manager.root.glob(f"*/*.views/{ana.user_id}"))
+    assert not list(app.state.workdir_manager.root.glob(f"*/.*.views/{ana.user_id}"))
 
     assert await _draft(app, bea.user_id) == {OBJ: {"a": 1}}
     await _publish(app, sp, bea, "Reprise")

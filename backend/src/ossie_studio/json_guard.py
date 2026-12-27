@@ -24,11 +24,15 @@ from typing import Any
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from ossie_studio.body_limit import is_json_body
+from ossie_studio.body_limit import body_limit, is_json_body
 
 # Type du problème rendu sous `invalid_request` (format du ticket c8d91e9d), à côté du
 # `json_invalid` de FastAPI : même famille de refus (le corps n'est pas du JSON valide).
 NON_FINITE_PROBLEM = "json_number_not_finite"
+# Un corps trop imbriqué pour être analysé (défaut D15 de la campagne du 24/12/2026) :
+# l'analyseur épuise la pile de Python (`RecursionError`), qui n'est pas une `ValueError` ;
+# elle montait jusqu'au client en erreur 500. Même famille de refus, sous son nom.
+TOO_DEEP_PROBLEM = "json_too_deep"
 # Code JSON-RPC « Parse error » : la surface MCP garde le format de son protocole.
 _JSONRPC_PARSE_ERROR = -32700
 _MCP_PREFIX = "/mcp"
@@ -57,38 +61,52 @@ def _finite_float(text: str) -> float:
     return value
 
 
-def has_non_finite_number(text: str | bytes) -> bool:
-    """Vrai si le JSON contient un nombre non fini hors d'une chaîne. Un texte illisible
-    rend faux (son refus appartient à l'analyseur qui le lira), sauf si l'analyse
-    rencontre un nombre non fini avant l'erreur : le refus nommé vaut aussi bien."""
+def json_refusal(text: str | bytes) -> str | None:
+    """Le type du problème d'un JSON à refuser dès la lecture : un nombre non fini hors
+    d'une chaîne (`NON_FINITE_PROBLEM`), ou une imbrication que l'analyse n'a pas pu
+    suivre (`TOO_DEEP_PROBLEM`) ; None sinon. Un texte illisible rend None (son refus
+    appartient à l'analyseur qui le lira), sauf si l'analyse rencontre un nombre non fini
+    avant l'erreur : le refus nommé vaut aussi bien. Ne lève jamais."""
     raw = text.encode("utf-8") if isinstance(text, str) else text
     if not _SUSPECT.search(raw):
-        return False
+        return None
     try:
         json.loads(raw, parse_constant=_refuse_constant, parse_float=_finite_float)
     except _NonFinite:
-        return True
+        return NON_FINITE_PROBLEM
     except ValueError:  # JSON illisible ou encodage inconnu (UnicodeDecodeError compris)
-        return False
-    return False
+        return None
+    except RecursionError:
+        return TOO_DEEP_PROBLEM
+    return None
 
 
-def non_finite_problem(field: str = "") -> dict[str, str]:
+def has_non_finite_number(text: str | bytes) -> bool:
+    """Vrai si le JSON contient un nombre non fini hors d'une chaîne (`json_refusal`).
+    Ne lève jamais : un JSON trop imbriqué pour être analysé rend faux."""
+    return json_refusal(text) == NON_FINITE_PROBLEM
+
+
+def non_finite_problem(field: str = "", kind: str = NON_FINITE_PROBLEM) -> dict[str, str]:
     """Le problème rendu sous `invalid_request` ; `field` nomme un champ de formulaire qui
-    porte du JSON (imports), vide pour le corps entier."""
-    return {"field": field, "type": NON_FINITE_PROBLEM}
+    porte du JSON (imports), vide pour le corps entier ; `kind` : le type rendu par
+    `json_refusal`."""
+    return {"field": field, "type": kind}
 
 
-def _refusal(path: str) -> JSONResponse:
+_MCP_MESSAGES = {
+    NON_FINITE_PROBLEM: "Parse error: NaN, Infinity and -Infinity are not valid JSON numbers",
+    TOO_DEEP_PROBLEM: "Parse error: JSON nested too deeply",
+}
+
+
+def _refusal(path: str, kind: str = NON_FINITE_PROBLEM) -> JSONResponse:
     if path == _MCP_PREFIX or path.startswith(f"{_MCP_PREFIX}/"):
-        error = {
-            "code": _JSONRPC_PARSE_ERROR,
-            "message": "Parse error: NaN, Infinity and -Infinity are not valid JSON numbers",
-        }
+        error = {"code": _JSONRPC_PARSE_ERROR, "message": _MCP_MESSAGES[kind]}
         return JSONResponse({"jsonrpc": "2.0", "id": None, "error": error}, status_code=400)
     # 422 et `invalid_request`, comme les autres refus de forme du corps (ticket c8d91e9d).
     return JSONResponse(
-        {"error": "invalid_request", "error_args": {"problems": [non_finite_problem()]}},
+        {"error": "invalid_request", "error_args": {"problems": [non_finite_problem("", kind)]}},
         status_code=422,
     )
 
@@ -96,9 +114,10 @@ def _refusal(path: str) -> JSONResponse:
 class NonFiniteJsonGuard:
     """Middleware ASGI : lit le corps JSON d'une requête, le refuse s'il porte un nombre
     non fini, sinon le rend tel quel à la suite de la pile (relu morceau pour morceau
-    à l'identique). Le corps gardé ici est borné par `BodySizeLimit`, posé devant. Posé
-    à l'extérieur pour couvrir aussi `/mcp`, que la garde
-    MCP aiguille avant le routeur de l'IHM."""
+    à l'identique). Seul un corps borné par `BodySizeLimit`, posé devant, est gardé ici :
+    un corps sans limite (`STREAMED_PATHS`) est rendu à sa route sans être lu, quel que
+    soit son type déclaré (ticket a824c514). Posé à l'extérieur pour couvrir aussi
+    `/mcp`, que la garde MCP aiguille avant le routeur de l'IHM."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -108,6 +127,9 @@ class NonFiniteJsonGuard:
             scope["type"] != "http"
             or scope.get("method") not in _METHODS_WITH_BODY
             or not is_json_body(scope)
+            # Sans limite de taille, rien n'est gardé en mémoire : ce corps part en flux
+            # vers sa route, qui ne le lit pas comme du JSON (aucun nombre à contrôler).
+            or body_limit(scope) is None
         ):
             await self.app(scope, receive, send)
             return
@@ -121,8 +143,9 @@ class NonFiniteJsonGuard:
             body.extend(message.get("body", b""))
             if not message.get("more_body", False):
                 break
-        if has_non_finite_number(bytes(body)):
-            await _refusal(scope.get("path", ""))(scope, receive, send)
+        refused = json_refusal(bytes(body))
+        if refused is not None:
+            await _refusal(scope.get("path", ""), refused)(scope, receive, send)
             return
         await self.app(scope, _replay(messages, receive), send)
 

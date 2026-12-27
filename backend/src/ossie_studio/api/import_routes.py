@@ -123,7 +123,7 @@ from ossie_studio.imports.rest_request import (
     parse_request,
 )
 from ossie_studio.imports.target import ImportTarget
-from ossie_studio.json_guard import has_non_finite_number, non_finite_problem
+from ossie_studio.json_guard import json_refusal, non_finite_problem
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.slugs import is_valid_slug
 
@@ -759,9 +759,12 @@ def _refuse_non_finite(text: str, field: str) -> None:
     """Un champ de formulaire qui porte du JSON suit la règle du corps des requêtes :
     `NaN` / `Infinity` refusés (décision de Gael, ticket c2fd0ee1). Le garde de
     l'application ne lit que les corps JSON, pas les formulaires, et `model_validate_json`
-    accepte ces littéraux."""
-    if has_non_finite_number(text):
-        raise ApiError("invalid_request", status_code=422, problems=[non_finite_problem(field)])
+    accepte ces littéraux. Un JSON trop imbriqué pour être analysé est refusé de même
+    (défaut D15)."""
+    refused = json_refusal(text)
+    if refused is not None:
+        problem = non_finite_problem(field, refused)
+        raise ApiError("invalid_request", status_code=422, problems=[problem])
 
 
 def _shown_rest(text: str | None) -> RestBody | None:
@@ -958,13 +961,18 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         owner = owner_of(request)
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
 
-        def read(root: Path) -> list[Import]:
+        def read(root: Path) -> tuple[list[Import], list[str]]:
             adapter.require(root, owner)
-            return files.read_imports(root, folder(owner))
+            return files.scan_imports(root, folder(owner))
 
-        found: list[Import] = await handle.read(read)
+        # Ticket D20a : une déclaration illisible ne bloque pas la liste ; son slug est
+        # rendu à part, pour dire quel fichier réparer.
+        found, unreadable = await handle.read(read)
         last = await last_of(conn, branch_id, owner)
-        return {"imports": [_summary(i, last.get(i.slug)) for i in found]}
+        return {
+            "imports": [_summary(i, last.get(i.slug)) for i in found],
+            "unreadable": unreadable,
+        }
 
     @router.post("", status_code=201)
     async def create_import(

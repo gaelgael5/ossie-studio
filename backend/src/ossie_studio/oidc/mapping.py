@@ -6,8 +6,10 @@ from dataclasses import dataclass
 import asyncpg
 import structlog
 
-from ossie_studio.models import OidcRoleMapping
-from ossie_studio.users.service import db_count_admin_users
+from ossie_studio.models import OidcRoleMapping, Profile, User
+from ossie_studio.profiles.service import db_get_profile, is_admin
+from ossie_studio.users.grants import refuse, resolve_given_profile_refusal
+from ossie_studio.users.service import db_lock_admin_holders, db_other_active_admin_exists
 
 log = structlog.get_logger(__name__)
 
@@ -54,8 +56,16 @@ async def db_create_mapping(
     return OidcRoleMapping.from_row(row)
 
 
-async def db_delete_mapping(conn: asyncpg.Connection, mapping_id: uuid.UUID) -> bool:
-    result: str = await conn.execute("DELETE FROM oidc_role_mappings WHERE id = $1", mapping_id)
+async def db_delete_mapping(
+    conn: asyncpg.Connection, connector_id: uuid.UUID, mapping_id: uuid.UUID
+) -> bool:
+    """Supprime une correspondance **de ce connecteur** ; False si elle n'en est pas (ticket
+    F1 : l'identifiant d'un autre connecteur ne supprime rien)."""
+    result: str = await conn.execute(
+        "DELETE FROM oidc_role_mappings WHERE id = $1 AND connector_id = $2",
+        mapping_id,
+        connector_id,
+    )
     return result != "DELETE 0"
 
 
@@ -69,6 +79,72 @@ async def db_reorder_mappings(
             connector_id,
             position,
         )
+
+
+# --- Gestes d'une personne, avec leurs garde-fous (cause n° 6, ticket aae92938) ----------
+# Une correspondance donne son profil à chaque connexion. Décision de Gael du 11/12/2026
+# (ticket fe7a46f9) : un non-administrateur qui a `oidc:write` gère les correspondances dans
+# la limite de ses droits. Les routes et tout autre appelant passent par ces fonctions ; les
+# écritures brutes ci-dessus ne sont appelées que d'ici (`test_grant_write_paths.py`).
+
+
+async def create_mapping(
+    conn: asyncpg.Connection,
+    author: User,
+    connector_id: uuid.UUID,
+    role_value: str,
+    profile: Profile,
+) -> OidcRoleMapping:
+    """Ajoute une correspondance en fin de liste. Un non-administrateur ne fait pas donner un
+    profil qu'il n'aurait pas pu attribuer, ni le profil Administrateur (ticket fe7a46f9).
+    Lève `GrantRefusedError` ou `MappingDuplicateError`, sans rien écrire."""
+    refuse(await resolve_given_profile_refusal(conn, author, profile))
+    return await db_create_mapping(conn, connector_id, role_value, profile.id)
+
+
+async def _refuse_if_connector_gives_beyond(
+    conn: asyncpg.Connection, author: User, connector_id: uuid.UUID
+) -> None:
+    """Ticket F1 : retirer ou déplacer une correspondance change le profil que reçoivent les
+    comptes dont les rôles en désignent plusieurs. Règle retenue, la plus simple qui tienne :
+    si l'une des correspondances du connecteur donne un profil que l'auteur n'aurait pas pu
+    donner lui-même, il ne retire ni ne réordonne les correspondances de ce connecteur. Il
+    garde la main sur un connecteur dont tous les profils sont dans ses droits."""
+    if await is_admin(conn, author):
+        return
+    rows = await conn.fetch(
+        "SELECT DISTINCT profile_id FROM oidc_role_mappings WHERE connector_id = $1",
+        connector_id,
+    )
+    for row in rows:
+        profile = await db_get_profile(conn, row["profile_id"])
+        if profile is not None:
+            refuse(await resolve_given_profile_refusal(conn, author, profile))
+
+
+async def remove_mapping(
+    conn: asyncpg.Connection, author: User, connector_id: uuid.UUID, mapping_id: uuid.UUID
+) -> bool:
+    """Supprime une correspondance du connecteur ; False si elle n'en est pas (rien n'est
+    supprimé, rien n'est refusé). Lève `GrantRefusedError` avant d'écrire (ticket F1)."""
+    found = await conn.fetchval(
+        "SELECT 1 FROM oidc_role_mappings WHERE id = $1 AND connector_id = $2",
+        mapping_id,
+        connector_id,
+    )
+    if found is None:
+        return False
+    await _refuse_if_connector_gives_beyond(conn, author, connector_id)
+    return await db_delete_mapping(conn, connector_id, mapping_id)
+
+
+async def order_mappings(
+    conn: asyncpg.Connection, author: User, connector_id: uuid.UUID, ordered: list[uuid.UUID]
+) -> None:
+    """Range les correspondances du connecteur dans l'ordre donné (la première qui convient
+    l'emporte). Lève `GrantRefusedError` avant d'écrire (ticket F1)."""
+    await _refuse_if_connector_gives_beyond(conn, author, connector_id)
+    await db_reorder_mappings(conn, connector_id, ordered)
 
 
 async def db_count_mappings_for_profile(conn: asyncpg.Connection, profile_id: uuid.UUID) -> int:
@@ -152,7 +228,18 @@ async def apply_role_mapping(
 ) -> None:
     """Choisit le profil selon les correspondances, sauf si fixé à la main, sans
     jamais retirer l'Administrateur au dernier administrateur actif. Sans rôle
-    correspondant, le profil par défaut (voir `_db_resolve_target`)."""
+    correspondant, le profil par défaut (voir `_db_resolve_target`).
+
+    Lecture, contrôle et écriture dans une même transaction, sous le verrou des changements de
+    profil : deux connexions simultanées ne retirent pas les deux derniers administrateurs."""
+    async with conn.transaction():
+        await db_lock_admin_holders(conn)
+        await _apply_role_mapping(conn, connector_id, roles, user_id)
+
+
+async def _apply_role_mapping(
+    conn: asyncpg.Connection, connector_id: uuid.UUID, roles: list[str], user_id: uuid.UUID
+) -> None:
     row = await conn.fetchrow(
         "SELECT u.profile_pinned, u.profile_id, p.is_admin "
         "FROM users u LEFT JOIN profiles p ON p.id = u.profile_id WHERE u.id = $1",
@@ -167,7 +254,11 @@ async def apply_role_mapping(
     target_is_admin = target is not None and bool(
         await conn.fetchval("SELECT is_admin FROM profiles WHERE id = $1", target)
     )
-    if row["is_admin"] and not target_is_admin and await db_count_admin_users(conn) <= 1:
+    if (
+        row["is_admin"]
+        and not target_is_admin
+        and not await db_other_active_admin_exists(conn, user_id)
+    ):
         log.warning("oidc_mapping_admin_lockout_skipped", user_id=str(user_id))
         return
     await conn.execute("UPDATE users SET profile_id = $2 WHERE id = $1", user_id, target)

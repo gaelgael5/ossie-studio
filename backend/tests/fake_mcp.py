@@ -187,6 +187,8 @@ class FakeAuthServer:
         # Pannes simulées.
         self.refuse_refresh = False
         self.token_status: int | None = None
+        # Réponse brute du point d'échange : (statut, corps, type de contenu).
+        self.token_raw: tuple[int, str, str] | None = None
         self.token_answer: dict[str, Any] | None = None
         self.hang = False
         # client_id → {"secret": str | None, "redirect_uris": [...], "method": str}
@@ -324,6 +326,9 @@ class FakeAuthServer:
         self.token_requests.append({"authorization": authorization, **form})
         if self.token_status is not None:
             return JSONResponse({"error": "server_error"}, status_code=self.token_status)
+        if self.token_raw is not None:
+            status, body, media_type = self.token_raw
+            return Response(body, status_code=status, media_type=media_type)
         client_id = self._client(form, authorization)
         if client_id is None:
             return JSONResponse({"error": "invalid_client"}, status_code=401)

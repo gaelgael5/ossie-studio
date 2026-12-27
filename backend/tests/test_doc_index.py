@@ -561,6 +561,128 @@ def test_une_annulation_pendant_l_indexation_n_est_pas_avalee(
     assert doc_index_service.index_guarded(APP, b"cle: APP-01\ntype: application\n").keys
 
 
+# --- Ce que la base refuse à l'écriture (ticket bdc43b2a) -------------------------------------
+
+APP2 = "cartographie/objets/application/app-02.yaml"
+_NUL_APP = 'cle: "APP\\0-02"\ntype: application\nnom: "Cai\\0sse"\n'
+# Un titre qui n'est pas un nombre fini : `jsonb` le refuse sans qu'aucun texte soit en
+# cause.
+ASSET = "sources/api/assets/prix.schema.yaml"
+_NAN_ASSET = "$id: prix.schema.yaml\ntitle: .nan\ntype: object\n"
+
+
+def test_la_garde_rend_un_fichier_que_la_base_peut_ranger() -> None:
+    """La garde par fichier va jusqu'à l'écriture : documents, clés, références et faits
+    passent par le filtre commun (`db/text.py`). Un fichier sain est rendu tel quel."""
+    from ossie_studio.db.text import REPLACEMENT as R
+
+    indexed = doc_index_service.index_guarded(APP2, _NUL_APP.encode())
+    [doc] = indexed.documents
+    assert (doc.name, doc.identity) == (f"Cai{R}sse", {"type": "application", "key": f"APP{R}-02"})
+    assert indexed.keys == [
+        f"path:{APP2}",
+        f"carto_objet:application/APP{R}-02",
+        f"carto_objet:*/APP{R}-02",
+    ]
+    assert indexed.refs == ["carto_type:application"]
+    asset = b'title: "Acme\\0Livre"\ntype: object\nproperties:\n  "id\\0": {type: string}\n'
+    facts = doc_index_service.index_guarded("sources/api/assets/a.schema.yaml", asset).facts
+    assert facts == {"asset_schema": {"title": f"Acme{R}Livre", "properties": {f"id{R}": True}}}
+    data = b"cle: APP-01\ntype: application\nnom: Caisse\n"
+    assert doc_index_service.index_guarded(APP, data) == index_file(APP, data)
+
+
+async def test_un_fichier_au_texte_refuse_par_la_base_n_arrete_pas_la_vue(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket bdc43b2a : le texte ne fait pas lever l'extraction, il faisait refuser
+    l'écriture du fichier en base, donc la comparaison de toute la vue. Le fichier est
+    indexé, son texte remplacé ; le journal le nomme, sans son contenu."""
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    class _Journal:
+        def warning(self, event: str, **fields: Any) -> None:
+            events.append((event, fields))
+
+    monkeypatch.setattr(doc_index_service, "log", _Journal())
+    forge_edit(space, {APP2: _NUL_APP})
+    workdir = await admin_workdir(app, space)
+
+    published_cmp, _draft_cmp = await _compare(workdir, space)
+
+    assert {APP, APP2, DOC, REL} <= set(published_cmp.added)
+    async with app.state.pool.acquire() as conn:
+        keys = await conn.fetchval("SELECT keys FROM doc_index_content WHERE path = $1", APP2)
+        name = await conn.fetchval(
+            "SELECT documents -> 0 ->> 'name' FROM doc_index_content WHERE path = $1", APP2
+        )
+    assert list(keys) == [
+        f"path:{APP2}",
+        "carto_objet:application/APP\ufffd-02",
+        "carto_objet:*/APP\ufffd-02",
+    ]
+    assert name == "Cai\ufffdsse"
+    assert events == [("doc_index_text_replaced", {"path": APP2})]
+
+
+async def test_un_fichier_que_la_base_refuse_pour_une_autre_raison_n_arrete_pas_la_vue(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket bdc43b2a : la garde par fichier entoure aussi l'écriture. Le fichier que
+    la base refuse reçoit l'entrée d'erreur d'un fichier qui fait lever l'indexation
+    (sa seule clé de chemin), journalisée avec son chemin ; les autres sont rangés, et
+    la comparaison suivante ne le relit pas."""
+    events: list[tuple[str, str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        doc_index_service,
+        "log_crash",
+        lambda event, exc, **ctx: events.append((event, type(exc).__name__, ctx)),
+    )
+    forge_edit(space, {ASSET: _NAN_ASSET})
+    workdir = await admin_workdir(app, space)
+
+    published_cmp, _draft_cmp = await _compare(workdir, space)
+
+    assert {APP, ASSET, DOC, REL} <= set(published_cmp.added)
+    published, _draft = _keys(app, space, workdir)
+    assert {APP, ASSET, DOC, REL} <= (await _files(app, published)).keys()
+    async with app.state.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT keys, facts FROM doc_index_content WHERE path = $1", ASSET
+        )
+        app_keys = await conn.fetchval("SELECT keys FROM doc_index_content WHERE path = $1", APP)
+    assert list(row["keys"]) == [f"path:{ASSET}"]
+    # Un fichier de source garde le motif, comme quand son indexation lève.
+    assert row["facts"]["facts_error"].startswith("InvalidTextRepresentationError: ")
+    assert "carto_objet:application/APP-01" in app_keys
+    assert events == [("doc_index_file_refused", "InvalidTextRepresentationError", {"path": ASSET})]
+    again, _draft_again = await _compare(workdir, space)
+    assert (again.added, again.changed) == ([], [])
+    assert len(events) == 1
+
+
+async def test_une_base_coupee_n_est_pas_prise_pour_un_fichier_fautif(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seul un refus de la valeur désigne un fichier : une autre erreur de la base
+    remonte, sans entrée d'erreur pour un fichier sain."""
+    import asyncpg
+
+    events: list[str] = []
+    monkeypatch.setattr(
+        doc_index_service, "log_crash", lambda event, _exc, **_ctx: events.append(event)
+    )
+
+    async def down(*_args: Any) -> int:
+        raise asyncpg.PostgresConnectionError("connexion perdue")
+
+    monkeypatch.setattr(store, "db_put_content", down)
+    workdir = await admin_workdir(app, space)
+    with pytest.raises(asyncpg.PostgresConnectionError):
+        await _compare(workdir, space)
+    assert events == []
+
+
 async def test_referentiel_et_domaine_hors_json_la_vue_se_compare(
     app: FastAPI, space: ApiSpace
 ) -> None:

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import uuid
 
-import asyncpg
 import structlog
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
@@ -29,28 +28,21 @@ from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import Profile, User
 from ossie_studio.oidc.mapping import db_count_mappings_for_profile
+from ossie_studio.profiles.edits import edit_profile, mark_default_profile, new_profile
 from ossie_studio.profiles.kind_rights import db_known_carto_types, fixed_kind_rows
 from ossie_studio.profiles.service import (
     ProfileNameTakenError,
     ProfileNotFoundError,
     ProfileSlugTakenError,
     db_count_users_with_profile,
-    db_create_profile,
     db_delete_profile,
     db_free_profile_slug,
     db_get_profile,
     db_list_profiles,
-    db_set_default_profile,
-    db_update_profile,
 )
 from ossie_studio.signup.configs import db_count_configs_for_profile
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
-from ossie_studio.users.grants import (
-    PROFILE_EXCEEDS_OWN_RIGHTS,
-    kind_rights_added_beyond_author,
-    missing_for_profile_edit,
-    resolve_profile_grant_refusal,
-)
+from ossie_studio.users.grants import GrantRefusedError
 
 log = structlog.get_logger(__name__)
 
@@ -98,31 +90,17 @@ def _audit_detail(caps: list[str], kinds: dict[str, list[str]]) -> dict[str, obj
     return detail
 
 
-async def _refuse_if_exceeds(
-    conn: asyncpg.Connection,
-    author: User,
-    caps: list[str],
-    kinds: dict[str, list[str]],
-    before: Profile | None = None,
-) -> None:
-    """Décision de Gael du 11/12/2026, ticket 2ea36fe8 : un non-administrateur n'ajoute à
-    un profil aucune capacité qu'il n'a pas lui-même (403 nommé, rien n'est écrit). La
+def _refused(refused: GrantRefusedError, author: User, profile: Profile | None) -> ApiError:
+    """Décision de Gael du 11/12/2026, ticket 2ea36fe8 : 403 nommé, rien n'est écrit. La
     tentative est journalisée : rien d'autre n'en garde trace."""
-    missing = await missing_for_profile_edit(conn, author, caps, kinds, before)
-    # Ticket B6 : un droit par type que l'auteur n'a pas (sa capacité est restreinte par le
-    # profil d'une équipe) ne s'ajoute pas non plus.
-    beyond = await kind_rights_added_beyond_author(conn, author, caps, kinds, before)
-    if missing or beyond:
-        log.warning(
-            "profile_grant_refused",
-            reason=PROFILE_EXCEEDS_OWN_RIGHTS,
-            profile=str(before.id) if before else None,
-            missing=missing,
-            kind_rights=beyond,
-            author=author.email,
-        )
-        extra: dict[str, object] = {"kind_rights": beyond} if beyond else {}
-        raise ApiError(PROFILE_EXCEEDS_OWN_RIGHTS, status_code=403, capabilities=missing, **extra)
+    log.warning(
+        "profile_grant_refused",
+        reason=refused.code,
+        profile=str(profile.id) if profile else None,
+        author=author.email,
+        **refused.details,
+    )
+    return ApiError(refused.code, status_code=403, **refused.details)
 
 
 def _payload(profile: Profile, user_count: int) -> dict[str, object]:
@@ -186,7 +164,6 @@ async def create_profile(
     slug = body.slug.strip()
     if slug and not is_valid_slug(slug):
         raise ApiError("invalid_request", status_code=400, fields=["profile_slug_invalid"])
-    await _refuse_if_exceeds(conn, user, caps, kinds)
     if not slug:
         slug = await free_slug(conn, "profiles", slugify(name, fallback="profil"))
     try:
@@ -197,10 +174,12 @@ async def create_profile(
             "profile",
             detail=_audit_detail(caps, kinds),
         ) as entry:
-            profile = await db_create_profile(
-                conn, name, body.description.strip(), caps, slug, kinds
+            profile = await new_profile(
+                conn, user, name, body.description.strip(), caps, slug, kinds
             )
             entry.target(profile.id, profile.name)
+    except GrantRefusedError as refused:
+        raise _refused(refused, user, None) from None
     except ProfileSlugTakenError:
         raise ApiError("profile_slug_taken", status_code=409, slug=slug) from None
     except ProfileNameTakenError:
@@ -218,7 +197,7 @@ async def duplicate_profile(
         raise ApiError("profile_not_found", status_code=404)
     caps = sorted(ALL_CAPABILITIES) if source.is_admin else source.capabilities
     # La copie de l'Administrateur porte toutes les capacités : elle aussi passe la règle.
-    await _refuse_if_exceeds(conn, user, caps, {} if source.is_admin else source.kind_rights)
+    kinds = {} if source.is_admin else source.kind_rights
     base = f"{source.name} (copie)"
     name, suffix = base, 2
     while True:
@@ -226,16 +205,19 @@ async def duplicate_profile(
             async with audited(
                 conn, user, CREATED, "profile", detail={"duplicated_from": source.name}
             ) as entry:
-                copy = await db_create_profile(
+                copy = await new_profile(
                     conn,
+                    user,
                     name,
                     source.description,
                     caps,
                     await db_free_profile_slug(conn, f"{source.slug or 'profil'}-copie"),
-                    {} if source.is_admin else source.kind_rights,
+                    kinds,
                 )
                 entry.target(copy.id, copy.name)
             break
+        except GrantRefusedError as refused:
+            raise _refused(refused, user, None) from None
         except ProfileNameTakenError:
             name = f"{base} {suffix}"
             suffix += 1
@@ -261,13 +243,14 @@ async def update_profile(
     caps = _clean_capabilities(body.capabilities)
     cleaned = _clean_kind_rights(body.kind_rights)
     kinds = source.kind_rights if cleaned is None else cleaned
-    await _refuse_if_exceeds(conn, user, caps, kinds, source)
     detail = _audit_detail(caps, kinds)
     try:
         async with audited(conn, user, UPDATED, "profile", profile_id, name, detail):
-            profile = await db_update_profile(
-                conn, profile_id, name, body.description.strip(), caps, kinds
+            profile = await edit_profile(
+                conn, user, source, name, body.description.strip(), caps, kinds
             )
+    except GrantRefusedError as refused:
+        raise _refused(refused, user, source) from None
     except ProfileNameTakenError:
         raise ApiError("profile_name_taken", status_code=409, name=name) from None
     except ProfileNotFoundError:
@@ -317,16 +300,13 @@ async def set_default(
         raise ApiError("profile_admin_default", status_code=409)
     # Le profil par défaut est donné à chaque compte qui arrive : le marquer, c'est
     # l'attribuer (ticket 2ea36fe8), avec la même règle qu'un profil personnel.
-    refusal = await resolve_profile_grant_refusal(conn, user, source)
-    if refusal is not None:
-        log.warning(
-            "profile_grant_refused", reason=refusal, profile=str(profile_id), author=user.email
-        )
-        raise ApiError(refusal, status_code=403)
-    async with audited(
-        conn, user, UPDATED, "profile", profile_id, source.name, {"change": "default"}
-    ):
-        profile = await db_set_default_profile(conn, profile_id)
+    try:
+        async with audited(
+            conn, user, UPDATED, "profile", profile_id, source.name, {"change": "default"}
+        ):
+            profile = await mark_default_profile(conn, user, source)
+    except GrantRefusedError as refused:
+        raise _refused(refused, user, source) from None
     count = await db_count_users_with_profile(conn, profile_id)
     log.info("profile_default_set", profile_id=str(profile_id), author=user.email)
     return _payload(profile, count)

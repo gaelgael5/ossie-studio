@@ -6,6 +6,17 @@ import uuid
 import asyncpg
 import structlog
 
+from ossie_studio.api_keys.service import db_revoke_keys_issued_by
+from ossie_studio.auth.sessions import db_revoke_user_access
+from ossie_studio.models import Profile, User
+from ossie_studio.users.grants import (
+    GrantRefusedError,
+    refuse,
+    resolve_personal_admin_removal_refusal,
+    resolve_pin_removal_refusal,
+    resolve_profile_grant_refusal,
+)
+
 log = structlog.get_logger(__name__)
 
 
@@ -33,7 +44,13 @@ async def db_set_language(conn: asyncpg.Connection, user_id: uuid.UUID, language
 
 
 class AdminLockoutError(Exception):
-    """Dernier utilisateur avec le profil Administrateur : on ne le lui retire pas."""
+    """Dernier administrateur actif : on ne lui retire pas le profil Administrateur, et on ne
+    désactive ni ne supprime son compte."""
+
+
+class PinRemovalRefusedError(GrantRefusedError):
+    """Refus nommé de retirer la marque « fixé à la main » : `code` est le code d'erreur de
+    l'API (`users/grants.py`). L'appelant décide du statut HTTP."""
 
 
 def fold(text: str) -> str:
@@ -100,11 +117,67 @@ async def db_search_users(
     return list(rows), int(total or 0)
 
 
-async def db_count_admin_users(conn: asyncpg.Connection) -> int:
-    value = await conn.fetchval(
-        "SELECT count(*) FROM users u JOIN profiles p ON p.id = u.profile_id WHERE p.is_admin"
+async def db_lock_admin_holders(conn: asyncpg.Connection) -> None:
+    """Met l'un après l'autre les gestes qui peuvent retirer un administrateur : changer un
+    profil (ticket d42bfe5b), désactiver ou supprimer un compte (ticket c812e5e9).
+
+    À appeler **dans une transaction, avant toute lecture et toute écriture** du geste : le
+    verrou tient jusqu'à la fin de la transaction, et le suivant lit l'état que le premier a
+    validé. Sans lui, deux administrateurs qui s'écartent au même moment se comptent l'un
+    l'autre, et l'instance n'en a plus aucun. Pris après une écriture, il laisserait deux
+    gestes croisés se bloquer mutuellement. Même forme que le verrou du dernier administrateur
+    d'un espace (`spaces/user_rights.py`)."""
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('admin_holders', 0))")
+
+
+async def db_other_active_admin_exists(conn: asyncpg.Connection, user_id: uuid.UUID) -> bool:
+    """Reste-t-il un administrateur **actif** sans `user_id` ? Un compte désactivé ne se
+    connecte pas : il ne pourrait rien réparer, il ne compte pas. Seul le profil personnel
+    est lu, pas celui des équipes. À appeler sous `db_lock_admin_holders`."""
+    found = await conn.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM users u JOIN profiles p ON p.id = u.profile_id "
+        "WHERE p.is_admin AND u.disabled_at IS NULL AND u.id <> $1)",
+        user_id,
     )
-    return int(value or 0)
+    return bool(found)
+
+
+async def db_ensure_active_admin_remains(conn: asyncpg.Connection, user_id: uuid.UUID) -> None:
+    """Refuse (`AdminLockoutError`) d'écarter `user_id` si c'est le dernier administrateur
+    actif. À appeler **en premier dans la transaction** qui désactive ou supprime le compte
+    (voir `db_lock_admin_holders`). Un compte ordinaire, ou déjà désactivé, ne retire rien."""
+    await db_lock_admin_holders(conn)
+    active_admin = await conn.fetchval(
+        "SELECT p.is_admin AND u.disabled_at IS NULL FROM users u "
+        "JOIN profiles p ON p.id = u.profile_id WHERE u.id = $1",
+        user_id,
+    )
+    if active_admin and not await db_other_active_admin_exists(conn, user_id):
+        raise AdminLockoutError
+
+
+async def db_disable_account(conn: asyncpg.Connection, author: User, user_id: uuid.UUID) -> None:
+    """Désactive un compte et coupe tout ce qui agit en son nom (ticket M2) : sessions,
+    connexions OAuth, jetons des compagnons, et les clés d'API qu'il a émises (décision de
+    Gael, tickets M1 et M2 : elles ne reviennent pas à la réactivation). Tout ou rien ; lève
+    `AdminLockoutError` pour le dernier administrateur actif."""
+    async with conn.transaction():
+        await db_ensure_active_admin_remains(conn, user_id)
+        await conn.execute(
+            "UPDATE users SET disabled_at = coalesce(disabled_at, now()), "
+            "disabled_by = coalesce(disabled_by, $2) WHERE id = $1",
+            user_id,
+            author.id,
+        )
+        await db_revoke_user_access(conn, user_id)
+        await db_revoke_keys_issued_by(conn, user_id, author.id)
+
+
+async def db_enable_account(conn: asyncpg.Connection, user_id: uuid.UUID) -> None:
+    """Réactive un compte ; rien de ce que la désactivation a coupé ne revient."""
+    await conn.execute(
+        "UPDATE users SET disabled_at = NULL, disabled_by = NULL WHERE id = $1", user_id
+    )
 
 
 async def db_assign_profile(
@@ -113,6 +186,7 @@ async def db_assign_profile(
     """Assigne un profil ; renvoie l'ancien profil et s'il était administrateur,
     après avoir vérifié l'anti-verrouillage."""
     async with conn.transaction():
+        await db_lock_admin_holders(conn)
         current = await conn.fetchrow(
             "SELECT u.profile_id, p.is_admin FROM users u "
             "LEFT JOIN profiles p ON p.id = u.profile_id WHERE u.id = $1",
@@ -126,7 +200,11 @@ async def db_assign_profile(
         if target is None:
             raise UserNotFoundError  # profil cible absent → traité comme 404 côté API
         # Retirer l'administrateur au dernier administrateur actif : refusé.
-        if was_admin and not target["is_admin"] and await db_count_admin_users(conn) <= 1:
+        if (
+            was_admin
+            and not target["is_admin"]
+            and not await db_other_active_admin_exists(conn, user_id)
+        ):
             raise AdminLockoutError
         # Une assignation manuelle fixe le profil : les correspondances OIDC ne
         # le remplacent plus tant que la marque reste.
@@ -138,11 +216,43 @@ async def db_assign_profile(
     return old_profile_id, was_admin
 
 
-async def db_set_pin(conn: asyncpg.Connection, user_id: uuid.UUID, pinned: bool) -> bool:
-    result: str = await conn.execute(
-        "UPDATE users SET profile_pinned = $2 WHERE id = $1", user_id, pinned
+async def assign_user_profile(
+    conn: asyncpg.Connection, author: User, user_id: uuid.UUID, profile: Profile
+) -> tuple[uuid.UUID | None, bool]:
+    """Attribue `profile` comme profil personnel de `user_id` au nom de `author` : le seul
+    chemin d'écriture d'un profil choisi par une personne (cause n° 6, ticket aae92938).
+
+    Refuse (`GrantRefusedError`, rien n'est écrit) ce que la règle d'inclusion interdit à
+    l'auteur (ticket a3d3957d) et le retrait du profil Administrateur par un
+    non-administrateur (ticket B6) ; puis `db_assign_profile` garde le dernier administrateur
+    actif (`AdminLockoutError`)."""
+    refuse(
+        await resolve_profile_grant_refusal(conn, author, profile)
+        or await resolve_personal_admin_removal_refusal(conn, author, user_id, profile)
     )
-    return result != "UPDATE 0"
+    return await db_assign_profile(conn, user_id, profile.id)
+
+
+async def db_remove_pin(conn: asyncpg.Connection, author: User, user_id: uuid.UUID) -> bool:
+    """Retire la marque « fixé à la main » ; False pour un compte inconnu.
+
+    Sans la marque, la connexion OIDC suivante remplace le profil : c'est un changement de
+    profil en différé, refusé comme lui (`PinRemovalRefusedError`, rien n'est écrit). La
+    règle est ici, pas dans la route : aucun appelant ne l'évite (ticket 6ee24588). La ligne
+    du compte est verrouillée : son profil ne change pas entre le contrôle et l'écriture."""
+    async with conn.transaction():
+        pinned = await conn.fetchval(
+            "SELECT profile_pinned FROM users WHERE id = $1 FOR UPDATE", user_id
+        )
+        if pinned is None:
+            return False
+        # Un compte sans marque : rien ne change, rien à refuser.
+        if pinned:
+            refusal = await resolve_pin_removal_refusal(conn, author, user_id)
+            if refusal is not None:
+                raise PinRemovalRefusedError(refusal)
+        await conn.execute("UPDATE users SET profile_pinned = false WHERE id = $1", user_id)
+    return True
 
 
 async def db_count_pinned_users(conn: asyncpg.Connection) -> int:

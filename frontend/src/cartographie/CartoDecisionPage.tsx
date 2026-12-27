@@ -199,7 +199,8 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   // Refusée par le composant, rien ne part (le refus est dans la grille, l'écran reste
   // « modifié ») plutôt qu'un enregistrement sans la saisie.
   const commitGrid = () => gridCommit.current?.() ?? true
-  useUnsaved(EDITOR_ID, { label: data?.name ?? decisionKey, dirty: canWrite && dirty, saveable: true }, () =>
+  // `saving` : un envoi lancé par le bouton est connu du raccourci et des gardes (ticket G8).
+  useUnsaved(EDITOR_ID, { label: data?.name ?? decisionKey, dirty: canWrite && dirty, saveable: true, saving: save.isPending }, () =>
     commitGrid() ? save.mutateAsync() : Promise.reject(new Error('saisie refusée par le composant')),
   )
   useSaveShortcut(() => EDITOR_ID)

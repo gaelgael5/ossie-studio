@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import asyncpg
 import structlog
 
+from ossie_studio.doc_index.store import db_clear_space
 from ossie_studio.models import GitSpace, User
 from ossie_studio.profiles.service import load_capabilities, load_capabilities_by_space
 from ossie_studio.spaces.forms import repo_identity
@@ -152,6 +153,16 @@ async def db_update_space_probe(conn: asyncpg.Connection, space_id: uuid.UUID, s
 
 
 async def db_delete_space(conn: asyncpg.Connection, space_id: uuid.UUID) -> bool:
-    """Supprime l'espace. Ne touche pas au dépôt."""
-    result: str = await conn.execute("DELETE FROM git_spaces WHERE id = $1", space_id)
-    return result != "DELETE 0"
+    """Supprime l'espace et tout ce que la base range pour lui. Ne touche pas au dépôt.
+
+    L'index des documents part d'abord, vues puis contenus : `doc_index_file` cite un contenu
+    sans cascade (migration 0054), et la base, laissée seule, peut effacer les contenus avant
+    les vues qui les citent, donc refuser toute la suppression. L'espace est verrouillé avant :
+    une indexation en cours finit, et aucune autre ne range de contenu entre-temps."""
+    async with conn.transaction():
+        found = await conn.fetchval("SELECT id FROM git_spaces WHERE id = $1 FOR UPDATE", space_id)
+        if found is None:
+            return False
+        await db_clear_space(conn, space_id)
+        await conn.execute("DELETE FROM git_spaces WHERE id = $1", space_id)
+        return True

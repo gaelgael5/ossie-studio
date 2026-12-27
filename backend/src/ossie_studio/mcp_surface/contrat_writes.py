@@ -29,6 +29,7 @@ from ossie_studio.contrats.exposure_naming import (
     same_name,
 )
 from ossie_studio.contrats.format import (
+    MAX_VERSION_BYTES,
     Contract,
     ContractError,
     contract_path,
@@ -63,9 +64,6 @@ from ossie_studio.sources.source_owner import (
     source_contract_domain,
 )
 from ossie_studio.spaces.workdir import WorkdirError
-
-# Même borne que la version d'un contrat déposée à l'écran (`api/contrats.py`).
-MAX_URL_BYTES = 5_000_000
 
 _CONTRACT_KEY = (
     "Key of the contract in the Contracts space (list_documents, document type 'contrat')."
@@ -141,6 +139,10 @@ async def _write(
 
 async def deposit_contract(ctx: PrimitiveContext, args: DepositContractArgs) -> dict[str, Any]:
     key, name = args.contrat.strip(), args.version.strip()
+    # La borne de l'écran (`MAX_VERSION_BYTES`), en octets UTF-8, avant tout travail.
+    raw = args.content.encode("utf-8")
+    if len(raw) > MAX_VERSION_BYTES:
+        raise _refusal(ContractError("contract_file_too_large", str(MAX_VERSION_BYTES)))
 
     def deposit(root: Path) -> dict[str, Any]:
         contract = read_contract(root, key)
@@ -149,9 +151,7 @@ async def deposit_contract(ctx: PrimitiveContext, args: DepositContractArgs) -> 
         if contract.version(name) is not None:
             raise ContractError("contract_version_taken", name)
         filename = args.filename.strip() or default_filename(args.content)
-        written, _replaced = deposit_version(
-            root, key, name, filename, args.content.encode("utf-8")
-        )
+        written, _replaced = deposit_version(root, key, name, filename, raw)
         version = written.version(name)
         file = contract_path(written, version.file) if version is not None else ""
         return {"contract": {"key": key, "version": name, "format": written.format, "file": file}}
@@ -196,11 +196,11 @@ async def _read_url(url: str, for_schema: bool) -> tuple[str, str, bytes]:
     choix d'une page Swagger UI, pas un contrat. Un schéma n'a pas de page Swagger UI."""
     try:
         if for_schema:
-            answer = await fetch(url, MAX_URL_BYTES)
+            answer = await fetch(url, MAX_VERSION_BYTES)
             if is_html(answer):
                 raise UrlFetchError("contract_url_protected", answer.url)
             return answer.url, "", answer.body
-        found = await read_contract_url(url, MAX_URL_BYTES)
+        found = await read_contract_url(url, MAX_VERSION_BYTES)
     except UrlFetchError as exc:
         raise PrimitiveError(exc.code, detail=exc.detail) from None
     if isinstance(found, UrlChoice):

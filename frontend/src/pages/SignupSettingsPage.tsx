@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -8,6 +8,7 @@ import type { SignupSettings } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { useFormEdits } from '../formEdits'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { useSession } from '../hooks'
 import { SignupConfigsSection } from './SignupConfigsSection'
@@ -35,38 +36,44 @@ function formOf(s: SignupSettings): Form {
   }
 }
 
+const EMPTY_FORM: Form = { signup_enabled: false, profile_id: '', reset_enabled: false, link_minutes: '' }
+
 export function SignupSettingsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const session = useSession()
   const readOnly = !globalCapabilities(session.data).includes('settings:write')
   const settings = useQuery({ queryKey: ['signup-settings'], queryFn: api.getSignupSettings })
-  const [form, setForm] = useState<Form | null>(null)
-  const [shown, setShown] = useState<SignupSettings | null>(null)
-  if (settings.data && settings.data !== shown) {
-    setShown(settings.data)
-    setForm(formOf(settings.data))
-  }
+  const data = settings.data
+  // La saisie est gardée à part de la lecture (`useFormEdits`, cause commune n° 4) : une
+  // relecture qui ne change aucun des quatre champs n'efface plus ce qui est tapé (ticket C14).
+  const read = useMemo<Form | null>(() => (data ? formOf(data) : null), [data])
+  const edits = useFormEdits<Form>(read ?? EMPTY_FORM)
+  const form = read ? edits.values : null
   const [notice, setNotice] = useState('')
-  const update = (patch: Partial<Form>) => setForm((f) => (f ? { ...f, ...patch } : f))
+  const update = edits.set
   const save = useMutation({
-    mutationFn: () =>
-      api.saveSignupSettings({
-        signup_enabled: form!.signup_enabled,
-        profile_id: form!.profile_id || null,
-        reset_enabled: form!.reset_enabled,
-        link_minutes: Number(form!.link_minutes) || 0,
-      }),
-    onSuccess: async (saved) => {
+    mutationFn: async () => {
+      const sent = edits.sending()
+      const values = { ...read!, ...sent }
+      const saved = await api.saveSignupSettings({
+        signup_enabled: values.signup_enabled,
+        profile_id: values.profile_id || null,
+        reset_enabled: values.reset_enabled,
+        link_minutes: Number(values.link_minutes) || 0,
+      })
+      return { saved, sent }
+    },
+    onSuccess: ({ saved, sent }) => {
       queryClient.setQueryData(['signup-settings'], saved)
+      edits.settle(sent)
       setNotice(t('signupSaved'))
     },
   })
-  const data = settings.data
   // Le profil en cours de saisie (pas seulement l'enregistré) : l'avertissement apparaît dès
   // qu'on le choisit, avant d'enregistrer.
   const chosenWrites = data?.profiles.find((p) => p.id === form?.profile_id)?.space_writes ?? []
-  const dirty = Boolean(form && data && JSON.stringify(form) !== JSON.stringify(formOf(data)))
+  const dirty = edits.dirty
   return (
     <PageMain>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('signupTitle')} subtitle={t('signupIntro')} />
@@ -88,7 +95,7 @@ export function SignupSettingsPage() {
                 type="checkbox"
                 checked={form.signup_enabled}
                 disabled={readOnly}
-                onChange={(e) => update({ signup_enabled: e.target.checked })}
+                onChange={(e) => update('signup_enabled', e.target.checked)}
               />
               {t('signupEnabled')}
             </label>
@@ -103,7 +110,7 @@ export function SignupSettingsPage() {
                   className="select"
                   value={form.profile_id}
                   disabled={readOnly}
-                  onChange={(e) => update({ profile_id: e.target.value })}
+                  onChange={(e) => update('profile_id', e.target.value)}
                 >
                   <option value="">{t('signupProfileNone')}</option>
                   {data.profiles.map((p) => (
@@ -132,7 +139,7 @@ export function SignupSettingsPage() {
                 type="checkbox"
                 checked={form.reset_enabled}
                 disabled={readOnly}
-                onChange={(e) => update({ reset_enabled: e.target.checked })}
+                onChange={(e) => update('reset_enabled', e.target.checked)}
               />
               {t('signupResetEnabled')}
             </label>
@@ -164,7 +171,7 @@ export function SignupSettingsPage() {
                 max={1440}
                 value={form.link_minutes}
                 disabled={readOnly}
-                onChange={(e) => update({ link_minutes: e.target.value })}
+                onChange={(e) => update('link_minutes', e.target.value)}
               />
               <span className="field-hint">{t('signupMinutesHint')}</span>
             </div>
@@ -185,7 +192,7 @@ export function SignupSettingsPage() {
                 {t('mailSave')}
               </BusyButton>
               {dirty ? (
-                <button type="button" className="btn" onClick={() => setForm(formOf(data))}>
+                <button type="button" className="btn" onClick={edits.discard}>
                   {t('cancel')}
                 </button>
               ) : null}

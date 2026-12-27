@@ -25,6 +25,10 @@ class ItemProblem:
     # porte `key`, la clé au sens de `ImportTarget.key`, et ce que l'écran en montre
     # (fiche, nom…). Vide pour les référentiels : leur compte rendu ne change pas.
     objects: tuple[dict[str, Any], ...] = ()
+    # Facultatif (ticket b9423b1a) : la clé de l'élément n'a pas pu être établie (la
+    # formule qui la calcule a échoué) ; on ne sait donc pas quel élément actuel la ligne
+    # visait, et la stratégie de suppression n'en supprime aucun (`Transformed.unkeyed`).
+    unkeyed: bool = False
 
 
 class ImportTarget(Protocol):
@@ -45,6 +49,10 @@ class ImportTarget(Protocol):
     # en plus du catalogue des imports) et `evaluator(source)`, qui rend de quoi évaluer
     # un lot de lignes à sa façon (`engine.LineEvaluator`), ou None pour l'évaluation
     # commune. La cartographie s'en sert pour `sequence`, `object` et `type`.
+    #
+    # Facultatif (ticket b9423b1a) : `settle(produced) -> (produced, [ItemProblem])` rend
+    # chaque élément sous sa clé définitive (une clé calculée par le domaine), avant toute
+    # validation, comparaison et plan de suppression ; ses problèmes sont des erreurs de ligne.
     #
     # Facultatif (ticket 43478978) : `tags(produced) -> {rang: [tag, …]}` tague des
     # éléments valides sans les refuser (une valeur absente du référentiel lié) ; la

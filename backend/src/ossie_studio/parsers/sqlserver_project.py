@@ -36,6 +36,7 @@ import yaml
 from defusedxml import ElementTree as DefusedET  # type: ignore[import-untyped]
 from sqlglot import exp
 
+from ossie_studio import linear_re
 from ossie_studio.databases.sqlserver_types import type_fragment
 from ossie_studio.parsers.application import module_key, module_schema
 from ossie_studio.parsers.base import (
@@ -52,6 +53,7 @@ from ossie_studio.parsers.base import (
     matches_globs,
 )
 from ossie_studio.parsers.conventions import dump_schema, is_schema_name, schema_file
+from ossie_studio.parsers.graphql import TOO_DEEP
 from ossie_studio.parsers.tsql_routines import (
     FUNCTION,
     TABLE,
@@ -85,16 +87,22 @@ _SCHEMA_JSON_RE = re.compile(
     r"^(?:(?P<schema>[^.]+)\.)?(?P<table>[^.]+)\.(?P<col>[^.]+)\.schema\.json$", re.IGNORECASE
 )
 _GO_RE = re.compile(r"^\s*GO\s*(--.*)?$", re.IGNORECASE)
+# Le type tel qu'écrit, lu juste après le nom d'une colonne (`_raw_type`) : un mot, et
+# ses arguments entre parenthèses s'il en a (`decimal(10, 2)`, `nvarchar(max)`).
+_RAW_TYPE_RE = re.compile(r"\s+(\w+(?:\s*\([^)]*\))?)")
 # `ALTER TABLE t [WITH CHECK|NOCHECK] CHECK|NOCHECK CONSTRAINT c`, que SSDT écrit après
 # chaque clef étrangère : sqlglot ne le connaît pas et le rend en `Command`. Il n'active
 # ou ne suspend qu'une contrainte déjà lue : ignoré sans note (ticket aeaf6ab4). Ancré sur
 # toute l'instruction : sans point-virgule, sqlglot range l'ordre suivant dans le même
 # `Command`, et ce `CREATE TABLE` perdu doit rester signalé.
 _SQL_NAME = r"""(?:\[[^\]]*\]|"[^"]*"|[\w@#$]+)"""
-_CONSTRAINT_TOGGLE_RE = re.compile(
+# RE2, en temps linéaire : ce motif revient en arrière sur un ordre piégé (ticket 4c75c5fa,
+# voir `linear_re`).
+_CONSTRAINT_TOGGLE_RE = linear_re.compile(
     rf"^\s*TABLE\s+{_SQL_NAME}(?:\s*\.\s*{_SQL_NAME})*\s+(?:WITH\s+(?:NO)?CHECK\s+)?"
     rf"(?:NO)?CHECK\s+CONSTRAINT\s+(?:ALL|{_SQL_NAME}(?:\s*,\s*{_SQL_NAME})*)\s*;?\s*$",
-    re.IGNORECASE,
+    ignore_case=True,
+    text_classes=True,
 )
 
 # Ordres connus mais sans intérêt pour les schémas (ignorés sans signalement).
@@ -203,16 +211,33 @@ def parse_type(raw: str) -> tuple[str, int | None, int | None, int | None]:
     return base, (int(parts[0]) if parts[0].isdigit() else None), None, None
 
 
-def _raw_type(batch: str, col_name: str) -> str:
-    """Type **tel qu'écrit** d'une colonne, extrait du texte (sqlglot réécrit
-    certains types : decimal→numeric, real→float, ntext→varchar(max))."""
-    pattern = re.compile(
-        r"(?:\[\s*" + re.escape(col_name) + r"\s*\]|\b" + re.escape(col_name) + r"\b)"
-        r"\s+(\w+(?:\s*\([^)]*\))?)",
-        re.IGNORECASE,
-    )
-    match = pattern.search(batch)
-    return match.group(1).strip() if match else ""
+def _raw_type(batch: str, cd: exp.ColumnDef) -> str:
+    """Type **tel qu'écrit** d'une colonne, lu dans sa définition (sqlglot réécrit
+    certains types : decimal→numeric, real→float, ntext→varchar(max)).
+
+    Le texte lu commence juste après le nom de la colonne, à la position que sqlglot
+    donne pour ce nom dans le lot. Chercher le nom dans tout le lot prenait sa première
+    occurrence, qui n'est pas forcément la définition : un commentaire, le type d'une
+    autre colonne (`[CreeLe] DATE NOT NULL` lu pour la colonne `Date` donnait `NOT`,
+    ticket 286b7d33). Et chaque colonne relisait le lot depuis le début : le temps
+    croissait comme le carré du nombre de colonnes (ticket 7161fe54). La lecture est
+    maintenant locale : sur un lot, le total reste proportionnel à sa taille.
+
+    Rend "" (le type lu par sqlglot sert alors) quand la position manque, quand le
+    texte à cette position n'est pas le nom de la colonne, ou quand ce qui suit n'est
+    pas un type d'un seul mot : commentaire, type entre crochets, type qualifié par
+    un schéma (`dbo.Telephone`)."""
+    ident = cd.this
+    meta = ident.meta if isinstance(ident, exp.Identifier) else {}
+    start, end = meta.get("start"), meta.get("end")
+    if not isinstance(start, int) or not isinstance(end, int):
+        return ""
+    if _strip_ident(batch[start : end + 1]) != ident.name:
+        return ""
+    match = _RAW_TYPE_RE.match(batch, end + 1)
+    if match is None or batch.startswith(".", match.end()):
+        return ""
+    return match.group(1).strip()
 
 
 def _is_constraint_toggle(expr: exp.Expression) -> bool:
@@ -256,9 +281,14 @@ def _table_ident(node: exp.Expression) -> tuple[str, str]:
     return "dbo", node.name
 
 
+# RE2, en temps linéaire : ce motif revient en arrière sur un nom piégé (ticket 4c75c5fa,
+# voir `linear_re`).
+_COLUMN_LIST = linear_re.compile(r"\(([^)]*)\)")
+
+
 def _column_names(node: exp.Expression) -> list[str]:
     text = node.sql(dialect="tsql")
-    match = re.search(r"\(([^)]*)\)", text)
+    match = _COLUMN_LIST.search(text)
     if match is None:
         return []
     return [_strip_ident(p) for p in match.group(1).split(",") if p.strip()]
@@ -331,7 +361,7 @@ def _handle_column(cd: exp.ColumnDef, batch: str, obj: _Obj) -> None:
     if computed is not None:
         fragment: dict[str, Any] = {"x-computed": computed}
     else:
-        raw = _raw_type(batch, name) or (cd.kind.sql(dialect="tsql").lower() if cd.kind else "")
+        raw = _raw_type(batch, cd) or (cd.kind.sql(dialect="tsql").lower() if cd.kind else "")
         base, max_len, precision, scale = parse_type(raw)
         fragment = type_fragment(base, max_len, precision, scale, raw=raw or None)
         if identity:
@@ -530,22 +560,30 @@ def _is_sdk_project(root: Any) -> bool:
 
 
 _GLOB_TOKEN = re.compile(r"(\*\*/|\*\*|\*|\?)")
+# RE2 lit de l'UTF-8 : les octets d'un nom de fichier hors UTF-8, que Python garde sous
+# U+DC80 à U+DCFF, sont lus à la place comme des caractères privés, un pour un, dans le
+# motif comme dans le chemin.
+_UNDECODABLE = {code: code - 0xDC80 + 0xF700 for code in range(0xDC80, 0xDD00)}
 
 
 def _match_include(pattern: str, all_sql: set[str]) -> set[str]:
     """Les `.sql` du dépôt que désigne une valeur `Include` / `Remove` (ticket
     878222ee). Sans casse : ces projets sont écrits sous Windows, où `DBO\\tables`
     et `dbo/Tables` sont le même dossier. Motifs MSBuild : `**` = tout sous-dossier,
-    `*` et `?` dans un seul nom."""
+    `*` et `?` dans un seul nom. Le motif vient du fichier projet : il est lu par RE2, en
+    temps linéaire (ticket 4c75c5fa, voir `linear_re`)."""
     if not _GLOB_TOKEN.search(pattern):
         if pattern in all_sql:
             return {pattern}
         low = pattern.lower()
         return {p for p in all_sql if p.lower() == low}
     parts = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
-    regex = "".join(parts.get(t, re.escape(t)) for t in _GLOB_TOKEN.split(pattern))
-    compiled = re.compile(regex, re.IGNORECASE)
-    return {p for p in all_sql if compiled.fullmatch(p)}
+    regex = "".join(
+        parts.get(t) or linear_re.escape(t.translate(_UNDECODABLE))
+        for t in _GLOB_TOKEN.split(pattern)
+    )
+    compiled = linear_re.compile(regex, ignore_case=True)
+    return {p for p in all_sql if compiled.fullmatch(p.translate(_UNDECODABLE))}
 
 
 def _items(value: str | None) -> list[str]:
@@ -855,9 +893,7 @@ class SqlServerProjectParser:
         collecte suivante ne demande plus rien, et une source qui n'a jamais eu de
         SQL n'a jamais d'index."""
         outputs = sorted(set(previous.get("outputs", previous.get("sorties")) or []))
-        indexes = [
-            name for name in (_INDEX_NAME, FUNCTIONS_INDEX) if context.raw.read_index(name)
-        ]
+        indexes = [name for name in (_INDEX_NAME, FUNCTIONS_INDEX) if context.raw.read_index(name)]
         if not outputs and not indexes:
             return PluginResult()
         # L'index des fonctions supprimé, le socle retire l'extension du module
@@ -973,11 +1009,22 @@ class SqlServerProjectParser:
         schema_jsons: dict[str, bytes],
         plan: _Plan,
     ) -> None:
+        # Ticket D13 : un schéma enregistré dans un autre encodage (cp1252) ou trop
+        # imbriqué levait une exception hors de cette garde, et tout le parseur tombait
+        # sans nommer le fichier. `json.loads` lit déjà l'UTF-8 avec ou sans signature,
+        # l'UTF-16 et l'UTF-32 ; le reste est une erreur nommée sur ce fichier.
+        detail: str | None = None
         try:
             data = json.loads(schema_jsons[src_path])
         except json.JSONDecodeError as exc:
+            detail = str(exc)
+        except UnicodeDecodeError as exc:
+            detail = f"encodage : pas de l'UTF-8 ({exc.reason}, octet {exc.start})"
+        except RecursionError:
+            detail = TOO_DEEP
+        if detail is not None:
             plan.errors.append(
-                PluginError(source=src_path, cause="json_schema_invalid", detail=str(exc))
+                PluginError(source=src_path, cause="json_schema_invalid", detail=detail)
             )
             return
         if not isinstance(data, dict):

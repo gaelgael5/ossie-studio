@@ -20,6 +20,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from ossie_studio import linear_re
+
 NEST_VERBS = {
     "Get": "GET",
     "Post": "POST",
@@ -45,7 +47,12 @@ ROUTER_FACTORIES = frozenset({"express", "Router", "fastify", "Fastify", "Hono",
 _ROUTER_NAME = re.compile(r"^(?:app|server|router|api|routes?|fastify)$|.Router$|.router$")
 _STRING = re.compile(r"""^(['"`])(.*)\1$""", re.DOTALL)
 _PATH_KEY = re.compile(r"""\bpath\s*:\s*(['"`])(.*?)\1""")
-_PARAM = re.compile(r":(\w+)(?:\([^)]*\))?\??")
+# Un paramètre de route, avec puis sans motif entre parenthèses (`:id(\d+)`, `:id`, `:id?`).
+# RE2, en temps linéaire (ticket 4c75c5fa, voir `linear_re`). En deux motifs appliqués l'un
+# après l'autre : un seul motif à parenthèses facultatives relit la suite de la route à
+# chaque paramètre pour savoir si elles se referment.
+_PARAM_WITH_PATTERN = linear_re.compile(r":(\w+)\([^)]*\)\??", text_classes=True)
+_PARAM = linear_re.compile(r":(\w+)\??", text_classes=True)
 
 
 @dataclass(frozen=True)
@@ -72,7 +79,7 @@ def literal(raw: str | None) -> str | None:
 
 def normalize(path: str) -> str:
     """`/commandes/:id` → `/commandes/{id}` (`:id?`, `:id(\\d+)` aussi)."""
-    return _PARAM.sub(r"{\1}", path)
+    return str(_PARAM.sub(r"{\1}", _PARAM_WITH_PATTERN.sub(r"{\1}", path)))
 
 
 def join_routes(base: str | None, path: str | None) -> str | None:

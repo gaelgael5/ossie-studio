@@ -48,7 +48,13 @@ from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.mcp_surface import internal_referentiels as internal
 from ossie_studio.mcp_surface.branch import BranchArgs, BranchView, open_branch
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError, agent_name
-from ossie_studio.mcp_surface.doc_paths import Operation, PathError, apply_json, apply_xml
+from ossie_studio.mcp_surface.doc_paths import (
+    MAX_PATH_LENGTH,
+    Operation,
+    PathError,
+    apply_json,
+    apply_xml,
+)
 from ossie_studio.mcp_surface.document_type_base import DocumentError, Location
 from ossie_studio.mcp_surface.document_type_stores import read_only
 from ossie_studio.mcp_surface.document_types import DocumentType, get_document_type
@@ -127,14 +133,21 @@ class OperationArg(BaseModel):
         )
     )
     path: str = Field(
+        max_length=MAX_PATH_LENGTH,
         description=(
             "JSONPath (RFC 9535 singular query, e.g. '$.proprietes.volume_jour') or, for a "
             "BPMN process, XPath (e.g. \"//bpmn:task[@id='Task_1']/@name\"). Exactly one node."
-        )
+        ),
     )
     value: Any = Field(
         default=None,
-        description="New value; for XPath: an XML fragment for an element, a text otherwise.",
+        description=(
+            "New value. For XPath: an XML fragment for an element; for an attribute or a text, "
+            "a string (a number is written as is; a missing value, a boolean, a list or an "
+            "object is refused, and so is a character XML does not allow, such as a control "
+            "character: write_xpath_value_invalid). Not needed for remove. A comment or a "
+            "processing instruction can only be removed."
+        ),
     )
 
 

@@ -12128,3 +12128,12 @@ html.work-stretched body {
   background: var(--primary);
   color: #fff;
 }
+
+/* Avertissement de l'éditeur visuel (ticket C6) : ce que l'ouverture a retiré du texte
+   et que l'enregistrement d'une modification supprimera ; reste visible en haut. */
+.md-editor-lost {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 8px 8px;
+}

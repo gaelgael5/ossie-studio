@@ -19,6 +19,13 @@ ici, ce qui dépend du contenu de l'espace :
 modèle qui vise un référentiel absent ou à clé composée aussi ; supprimer un référentiel
 visé par un autre est refusé (`constraint_publication.py`).
 
+Un référentiel à usage interne (`x-interne`, ticket 46a4c5cb) visé par une contrainte se
+voit, pour une personne sans `referentiels:internal_read`, comme un référentiel inconnu
+(ticket dc5df68a) : ni son titre, ni ses clés, ni ses libellés ne lui sont rendus, et elle ne
+peut pas le viser par une contrainte nouvelle. Le même code que pour un référentiel absent :
+un code à part révélerait son existence, que la garde des routes cache par un 404. Les
+lectures de l'application elle-même (publication, imports) le voient toujours.
+
 Seuls les référentiels visés sont lus, chacun une fois par écriture (`TargetIndex`) :
 condition d'arrêt du ticket, jamais tous les référentiels à chaque écriture.
 
@@ -39,6 +46,7 @@ from ossie_studio.referentiels.model import (
     SEPARATOR,
     check_model_to_write,
     constrained_fields,
+    model_internal,
     model_key,
     model_label,
     shown_path,
@@ -111,13 +119,23 @@ class TargetIndex:
     """Les référentiels visés, chacun lu une fois (à la demande). `own` : le référentiel
     écrit (nom, modèle, valeurs en cours d'écriture) ; une contrainte vers lui-même lit
     ces valeurs-là, pas le fichier. Sans `root`, seuls les référentiels préchargés
-    (`preload`) sont connus : l'essai d'un import tourne hors de la vue."""
+    (`preload`) sont connus : l'essai d'un import tourne hors de la vue.
+
+    `internal` : celui pour qui l'index est lu peut voir les référentiels à usage interne.
+    Faux, un référentiel interne visé est `constraint_target_unknown` (ticket dc5df68a). Vrai
+    par défaut : l'application elle-même (publication, imports) les lit toujours ; une
+    lecture pour une personne le donne d'après son droit."""
 
     def __init__(
-        self, root: Path | None, own: tuple[str, dict[str, Any], list[Any]] | None = None
+        self,
+        root: Path | None,
+        own: tuple[str, dict[str, Any], list[Any]] | None = None,
+        *,
+        internal: bool = True,
     ) -> None:
         self.root = root
         self.own = own
+        self.internal = internal
         self._targets: dict[str, Target] = {}
 
     @classmethod
@@ -140,7 +158,7 @@ class TargetIndex:
 
     def with_own(self, own: tuple[str, dict[str, Any], list[Any]]) -> TargetIndex:
         """Le même index (référentiels déjà lus), pour d'autres valeurs écrites."""
-        other = TargetIndex(self.root, own)
+        other = TargetIndex(self.root, own, internal=self.internal)
         other._targets = {n: t for n, t in self._targets.items() if n != own[0]}
         return other
 
@@ -162,6 +180,8 @@ class TargetIndex:
             ref = read_referentiel(self.root, name)
         except ReferentielError:
             return Target(name, error=TARGET_UNKNOWN)
+        if not self.internal and model_internal(ref.model):
+            return Target(name, error=TARGET_UNKNOWN)
         return _target_of(name, ref.model, ref.values)
 
 
@@ -180,12 +200,14 @@ def _fits(field_kind: Any, key_kind: str | None) -> bool:
     return field_kind == key_kind or (field_kind == "number" and key_kind == "integer")
 
 
-def check_targets(root: Path, name: str, model: Any) -> list[Problem]:
+def check_targets(root: Path, name: str, model: Any, *, internal: bool) -> list[Problem]:
     """Les problèmes des référentiels visés par le modèle de `name` (liste vide : tous
-    visables). Le modèle lui-même sert pour une contrainte vers `name`."""
+    visables). Le modèle lui-même sert pour une contrainte vers `name`. `internal` : voir
+    `TargetIndex`."""
     if not isinstance(model, dict):
         return []
-    return [p for p, _target in target_problems(TargetIndex(root, own=(name, model, [])), model)]
+    index = TargetIndex(root, own=(name, model, []), internal=internal)
+    return [p for p, _target in target_problems(index, model)]
 
 
 def target_problems(index: TargetIndex, model: dict[str, Any]) -> list[tuple[Problem, Target]]:
@@ -203,18 +225,18 @@ def target_problems(index: TargetIndex, model: dict[str, Any]) -> list[tuple[Pro
     return out
 
 
-def model_problems(root: Path, name: str, model: Any) -> list[Problem]:
+def model_problems(root: Path, name: str, model: Any, *, internal: bool) -> list[Problem]:
     """Les problèmes de forme du modèle, puis — s'il n'en a pas — ceux des référentiels
     qu'il vise. Pour l'aperçu et l'enregistrement d'un modèle seulement : une valeur se
     vérifie contre un modèle déjà enregistré, et un modèle venu de Git qui vise un
     référentiel absent est signalé, sans bloquer la saisie des valeurs (critère 8). De même
     pour les mots-clés refusés depuis la faille H5 (`check_model_to_write`)."""
-    return check_model_to_write(model) or check_targets(root, name, model)
+    return check_model_to_write(model) or check_targets(root, name, model, internal=internal)
 
 
-def validate_model_targets(root: Path, name: str, model: Any) -> None:
+def validate_model_targets(root: Path, name: str, model: Any, *, internal: bool) -> None:
     """Refus « model_invalid » avec les problèmes, avant toute écriture du modèle."""
-    problems = model_problems(root, name, model)
+    problems = model_problems(root, name, model, internal=internal)
     if problems:
         raise ReferentielError("model_invalid", problems=problems)
 
@@ -308,7 +330,13 @@ def absent_problems(
 
 
 def refuse_new_absent(
-    root: Path, name: str, model: dict[str, Any], values: list[Any], before: list[Any]
+    root: Path,
+    name: str,
+    model: dict[str, Any],
+    values: list[Any],
+    before: list[Any],
+    *,
+    internal: bool,
 ) -> None:
     """Refus « values_invalid » si une valeur nouvelle manque à son référentiel visé ; le
     même code que les autres refus de valeurs, que l'écran et l'agent savent déjà rendre.
@@ -316,16 +344,20 @@ def refuse_new_absent(
     par l'enregistrement d'un modèle : ils n'apportent pas de valeur nouvelle saisie."""
     if not constrained_fields(model):
         return
-    index = TargetIndex(root, (name, model, values))
+    index = TargetIndex(root, (name, model, values), internal=internal)
     refused, _kept = absent_problems(model, values, before, index)
     if refused:
         raise ReferentielError("values_invalid", problems=sorted(refused))
 
 
-def choices(root: Path, name: str, model: dict[str, Any], values: list[Any]) -> dict[str, Any]:
+def choices(
+    root: Path, name: str, model: dict[str, Any], values: list[Any], *, internal: bool
+) -> dict[str, Any]:
     """Pour la saisie : chaque référentiel visé, ses clés et leurs labels (ticket 16802124)
-    dans l'ordre de son fichier. Le référentiel lui-même se lit dans `values`."""
-    index = TargetIndex(root, (name, model, values))
+    dans l'ordre de son fichier. Le référentiel lui-même se lit dans `values`. Un
+    référentiel interne, pour qui ne peut pas le voir : rien que son nom, déjà écrit dans
+    le modèle, et l'erreur d'un référentiel inconnu."""
+    index = TargetIndex(root, (name, model, values), internal=internal)
     out: dict[str, Any] = {}
     for target_name in targets_of(model):
         target = index.get(target_name)

@@ -117,3 +117,38 @@ def test_tableaux_a_liste_fermee_union_des_valeurs(tmp_path: Path) -> None:
         },
     )
     assert (column["kind"], column["array"], column["enum"]) == ("list", True, ["a", "b", "c"])
+
+
+# --- Défaut D17 (campagne du 24/12/2026) : nom de propriété qui n'est pas un texte -----
+
+
+def _typed(root: Path, slug: str, properties: str) -> None:
+    folder = root / "cartographie/types"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{slug}.schema.yaml").write_text(
+        f"title: {slug.capitalize()}\nx-archimate: ApplicationComponent\n"
+        f"x-trigram: {slug[:3].upper()}\ntype: object\nproperties:\n{properties}"
+    )
+
+
+def test_nom_numerique_ecarte_les_autres_colonnes_rendues(tmp_path: Path) -> None:
+    _typed(tmp_path, "application", "  2026: {type: number}\n  budget: {type: number}\n")
+    space = read_cartographie(tmp_path)
+    names = [p["name"] for p in object_columns(tmp_path, space)["properties"]]
+    assert "budget" in names
+    assert all(isinstance(n, str) for n in names)
+    assert 2026 not in names
+    # Le problème reste signalé pour ce type.
+    assert any(p.code == "property_name_invalid" for p in space.problems)
+
+
+def test_noms_qui_ne_sont_pas_des_textes_sans_exception_ordre_stable(tmp_path: Path) -> None:
+    weird = "  true: {type: string}\n  null: {type: string}\n  1.5: {type: string}\n"
+    _typed(tmp_path, "application", weird + "  2026: {type: number}\n  budget: {type: number}\n")
+    _typed(tmp_path, "serveur", "  2026: {type: number}\n  '2026': {type: string}\n")
+    space = read_cartographie(tmp_path)
+    first = [p["name"] for p in object_columns(tmp_path, space)["properties"]]
+    again = [p["name"] for p in object_columns(tmp_path, read_cartographie(tmp_path))["properties"]]
+    assert first == again
+    assert all(isinstance(n, str) for n in first)
+    assert {"budget", "2026"} <= set(first)

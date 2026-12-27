@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { IconLink } from '../components/IconButton'
+import { safeNext } from '../safeNext'
 
 // Retour à l'endroit d'origine (ticket 0a5b6031, epic « Documentation »). Gael : « Il faut
 // que l'expérience utilisateur (la flèche de retour en haut à gauche) nous ramène au bon
@@ -31,12 +32,13 @@ const ORIGIN_LABELS: { prefix: string; label: string }[] = [
 
 /**
  * L'origine, si c'est une adresse de l'application : un chemin qui commence par un seul
- * `/`. Tout le reste (autre site, adresse sans schéma, barre oblique inversée) est écarté :
- * le retour ne mène jamais hors de l'application.
+ * `/`. Tout le reste (autre site, adresse sans schéma, barre oblique inversée, caractère de
+ * contrôle) est écarté : le retour ne mène jamais hors de l'application. Même règle que le
+ * retour après la connexion (`safeNext`) : un navigateur retire tabulations et sauts de
+ * ligne d'une adresse, `/\t/example.org` deviendrait `//example.org` (ticket D22).
  */
 export function safeOrigin(value: string | null | undefined): string | null {
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null
-  return value
+  return safeNext(value)
 }
 
 /** `to`, avec l'adresse à laquelle revenir. Sans origine valable : `to`, inchangé. */

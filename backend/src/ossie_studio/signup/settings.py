@@ -14,6 +14,8 @@ Règles :
   compte de réglages fixait à son gré pour détourner les liens et leurs jetons.
 - La page de connexion ne reçoit que deux booléens, jamais les domaines des
   configurations d'inscription (ils renseigneraient un attaquant).
+- L'enregistrement (`db_save`) ne fait pas naître de comptes plus puissants que son auteur
+  (`resolve_own_rights_refusal`, module `signup/own_rights.py`).
 """
 
 from __future__ import annotations
@@ -23,8 +25,14 @@ import uuid
 from dataclasses import dataclass
 
 import asyncpg
+import structlog
 
 from ossie_studio.mail.service import db_get_server
+from ossie_studio.models import User
+from ossie_studio.profiles.service import is_admin
+from ossie_studio.signup.own_rights import OwnRightsError, resolve_given_refusal
+
+log = structlog.get_logger(__name__)
 
 MIN_MINUTES = 10
 MAX_MINUTES = 24 * 60
@@ -114,9 +122,65 @@ async def check(
     return errors
 
 
-async def db_save(conn: asyncpg.Connection, settings: SignupSettings, user_id: uuid.UUID) -> None:
+async def resolve_own_rights_refusal(
+    conn: asyncpg.Connection, author: User, settings: SignupSettings, previous: SignupSettings
+) -> str | None:
+    """Pourquoi `author` ne peut pas enregistrer ces réglages à la place de `previous`, ou
+    None : ils feraient naître des comptes plus puissants que lui (`signup/own_rights.py`).
+
+    Le « Profil attribué » est donné à chaque compte inscrit : la même règle que les
+    configurations d'inscription (ticket fe7a46f9) s'applique. Seul un profil **nouveau ou
+    changé** est vérifié : celui qu'un administrateur a fixé, laissé tel quel, ne donne
+    rien de plus et n'empêche pas de corriger le reste de la page, ni de fermer les
+    inscriptions.
+
+    Sauf pour **rouvrir** les inscriptions : c'est alors l'auteur qui fait naître des
+    comptes (ticket H2, décision de Gael du 20/12/2026). Il doit pouvoir donner le profil
+    attribué, et aussi l'équipe ou le profil de **chaque configuration en place** (ticket
+    6f6c2eb4) : un compte inscrit reçoit ce que donne sa configuration, pas seulement le
+    profil attribué. L'administrateur n'est pas concerné."""
+    if await is_admin(conn, author):
+        return None
+    reopening = settings.signup_enabled and not previous.signup_enabled
+    chosen = settings.profile_id
+    if chosen is not None and (chosen != previous.profile_id or reopening):
+        refusal = await resolve_given_refusal(conn, author, profile_id=chosen)
+        if refusal is not None:
+            log.warning(
+                "signup_profile_refused", reason=refusal, profile=str(chosen), author=author.email
+            )
+            return refusal
+    if not reopening:
+        return None
+    in_place = await conn.fetch(
+        "SELECT team_id, profile_id FROM signup_configs ORDER BY position, created_at"
+    )
+    for config in in_place:
+        refusal = await resolve_given_refusal(
+            conn, author, team_id=config["team_id"], profile_id=config["profile_id"]
+        )
+        if refusal is not None:
+            log.warning(
+                "signup_config_refused",
+                reason=refusal,
+                team=str(config["team_id"]) if config["team_id"] else None,
+                profile=str(config["profile_id"]) if config["profile_id"] else None,
+                author=author.email,
+            )
+            return refusal
+    return None
+
+
+async def db_save(conn: asyncpg.Connection, settings: SignupSettings, author: User) -> None:
     """Les réglages de la page Inscriptions ; l'adresse publique n'en fait pas partie
-    (`db_set_public_url`)."""
+    (`db_set_public_url`). À appeler dans la transaction de l'audit.
+
+    Lève `OwnRightsError`, sans rien écrire, quand ces réglages feraient naître des comptes
+    plus puissants que `author` (`resolve_own_rights_refusal`). Les réglages en place sont
+    relus ici : la règle ne dépend pas de ce que l'appelant a lu avant."""
+    refusal = await resolve_own_rights_refusal(conn, author, settings, await db_get(conn))
+    if refusal is not None:
+        raise OwnRightsError(refusal)
     await conn.execute(
         "INSERT INTO signup_settings (id, signup_enabled, profile_id, "
         "reset_enabled, link_minutes, updated_by, updated_at) "
@@ -127,7 +191,7 @@ async def db_save(conn: asyncpg.Connection, settings: SignupSettings, user_id: u
         settings.profile_id,
         settings.reset_enabled,
         settings.link_minutes,
-        user_id,
+        author.id,
     )
 
 

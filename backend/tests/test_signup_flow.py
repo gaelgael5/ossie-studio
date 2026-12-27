@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -316,11 +318,95 @@ async def test_compte_oidc_mail_fournisseur_d_identite(
     assert await db_fetchval(app, "SELECT count(*) FROM account_tokens WHERE kind = 'reset'") == 0
 
 
-async def test_panne_du_serveur_message_neutre(client: AsyncClient, ready: FakeListmonk) -> None:
+async def test_panne_du_serveur_message_neutre(
+    client: AsyncClient, ready: FakeListmonk, capsys: pytest.CaptureFixture[str]
+) -> None:
     await _local_account(client, ready, "neutre@exemple.fr")
     ready.down = True
+    capsys.readouterr()
     asked = await client.post("/api/auth/password/forgot", json={"email": "neutre@exemple.fr"})
     assert asked.status_code == 200 and asked.json() == {"ok": True}
+    # L'échec de l'envoi, fait après la réponse, est journalisé.
+    events = [
+        json.loads(line)["event"]
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("{")
+    ]
+    assert "reset_mail_failed" in events, events
+
+
+class _Responded:
+    """Enveloppe l'application et note le moment où la réponse est partie en entier."""
+
+    def __init__(self, app: FastAPI) -> None:
+        self._app = app
+        self.done = False
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        async def watched(message: Any) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                self.done = True
+
+        self.done = False
+        await self._app(scope, receive, watched)
+
+
+async def test_mot_de_passe_oublie_meme_travail_lent_et_mail_apres_la_reponse(
+    client: AsyncClient, app: FastAPI, ready: FakeListmonk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket 32058ae0 : la durée de la réponse ne dit pas si l'adresse a un compte. Comme
+    pour la connexion (ticket B5), le test compte les calculs argon2 au lieu de mesurer une
+    durée : un seul dans chaque cas, et aucun appel au serveur de mail avant la réponse."""
+    from ossie_studio import security
+    from ossie_studio.mail import service as mail_service
+    from tests.test_login import _CountingHasher
+
+    await _local_account(client, ready, "locale@exemple.fr")
+    await _local_account(client, ready, "limite@exemple.fr")
+    await db_fetchval(
+        app,
+        "INSERT INTO users (email, password_hash, role) "
+        "VALUES ('sso@exemple.fr', NULL, 'user') RETURNING id",
+    )
+    await client.post("/api/logout")
+    responded = _Responded(app)
+    visitor = AsyncClient(transport=ASGITransport(app=responded), base_url="http://test")
+    # Trois demandes pour la même adresse : la quatrième dépasse la limite.
+    for _ in range(3):
+        await visitor.post("/api/auth/password/forgot", json={"email": "limite@exemple.fr"})
+
+    counting = _CountingHasher(security._hasher)
+    monkeypatch.setattr(security, "_hasher", counting)
+    real_send = mail_service.send
+    sends: list[tuple[str, bool]] = []
+
+    async def recorded(*args: Any, **kwargs: Any) -> None:
+        sends.append((str(args[3]), responded.done))
+        await real_send(*args, **kwargs)
+
+    monkeypatch.setattr(mail_service, "send", recorded)
+    costs: dict[str, int] = {}
+    for email in ("inconnu@exemple.fr", "locale@exemple.fr", "sso@exemple.fr", "limite@exemple.fr"):
+        before = counting.verifications
+        asked = await visitor.post("/api/auth/password/forgot", json={"email": email})
+        assert asked.status_code == 200 and asked.json() == {"ok": True}
+        costs[email] = counting.verifications - before
+    await visitor.aclose()
+
+    assert costs == {
+        "inconnu@exemple.fr": 1,
+        "locale@exemple.fr": 1,
+        "sso@exemple.fr": 1,
+        "limite@exemple.fr": 1,
+    }
+    # Un mail pour chaque compte connu, envoyé une fois la réponse partie ; aucun pour
+    # l'adresse inconnue ni pour la demande au-delà de la limite.
+    assert sends == [("locale@exemple.fr", True), ("sso@exemple.fr", True)]
+    assert (
+        ready.last_to("locale@exemple.fr")["template"] == "ossie-reinitialisation-mot-de-passe-fr"
+    )
+    assert ready.last_to("sso@exemple.fr")["template"] == "ossie-connexion-fournisseur-identite-fr"
 
 
 async def test_mot_de_passe_oublie_desactive(

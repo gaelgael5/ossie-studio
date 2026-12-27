@@ -44,7 +44,8 @@ Content — the DMN XML, **as text**:
   when it is read.
 - Modify a decision with `patch_document` and XPath (`describe_standard xpath`): the prefixes
   `dmn:` and `dmndi:` designate the namespaces of the file's DMN version, even when the file
-  writes the model without prefix.
+  writes the model without prefix; `dc:` and `di:` designate those of the DMN diagram
+  (`dc:Bounds`, `di:waypoint`), whatever prefix the file gives them. Same prefixes in a fragment.
 
 ```yaml example
 document_type: decision

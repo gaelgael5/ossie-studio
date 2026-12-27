@@ -21,6 +21,7 @@ from typing import Any
 import yaml
 
 from ossie_studio import linear_re
+from ossie_studio.db.text import is_storable
 from ossie_studio.parsers.base import (
     CIBLE_RAW,
     STATUT_ERREUR,
@@ -55,7 +56,10 @@ _HEADING = linear_re.compile(r"^#{2,6}\s+(.+?)\s*$", multi_line=True)
 _FENCE = linear_re.compile(r"```.*?\n(.*?)```", dot_all=True)
 _INLINE_CODE = re.compile(r"`([^`\n]+)`")
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{2,}")
-_PASCAL = re.compile(r"\b([A-Z][a-zA-Z0-9]*[a-z][a-zA-Z0-9]*)\b")
+# Les mots entiers d'un bloc de code, dont `_is_pascal` garde ceux en PascalCase : un motif
+# qui cherchait ces noms directement revenait en arrière sur un bloc piégé (ticket
+# 4c75c5fa). RE2, en temps linéaire ; `\w` y lit les lettres accentuées, comme avant.
+_WORD = linear_re.compile(r"\w+", text_classes=True)
 # La cible d'une image (`![…](cible)`) ou d'un lien (`[…](cible)`) : les deux vont dans
 # la même liste. RE2 : `[` répété sans `]` faisait revenir `re` en arrière (faille H6).
 _TARGET = linear_re.compile(r"\[[^\]]*\]\(([^)]+)\)")
@@ -115,6 +119,13 @@ def _title(path: str, text: str) -> str:
     return path.rsplit("/", 1)[-1]
 
 
+def _is_pascal(word: str) -> bool:
+    """Le mot est-il en PascalCase : lettres et chiffres sans accent, une majuscule en
+    tête, au moins une minuscule (`Facture`, `LigneDeCommande2` ; ni `API`, ni `Ma_Classe`,
+    ni `Élément`)."""
+    return word.isascii() and word.isalnum() and word[0].isupper() and word != word.upper()
+
+
 def _mentions(text: str) -> list[str]:
     """Identifiants cités : code inline qui ressemble à un identifiant, et noms
     PascalCase dans les blocs de code. Déterministe (trié, dédoublonné)."""
@@ -124,8 +135,7 @@ def _mentions(text: str) -> list[str]:
         if _IDENT.fullmatch(token):
             found.add(token)
     for block in _FENCE.findall(text):
-        for name in _PASCAL.findall(block):
-            found.add(name)
+        found.update(word for word in _WORD.findall(block) if _is_pascal(word))
     return sorted(found)
 
 
@@ -148,6 +158,17 @@ def analyze_markdown(path: str, text: str, crc: str) -> DocEntry:
         mentions=_mentions(text),
         resources=_resources(text),
     )
+
+
+def _drop_copy(result: PluginResult, prev: DocEntry | None, path: str) -> None:
+    """Le document avait une copie dans `raw/docs/` (il était dans l'index précédent) et
+    n'en a plus : elle part à cette collecte. C'est le cas d'un document devenu vide
+    (décision de Gael, 22/11/2026) et d'un document en erreur, illisible ou trop gros
+    (ticket C19) : sa copie ne correspond plus au fichier du dépôt, et, absent du nouvel
+    index, plus rien ne la retirerait ensuite."""
+    if prev is not None:
+        result.deletes.append(f"{DOCS_DIR}/{path}")
+        result.deleted += 1
 
 
 class MarkdownPlugin:
@@ -173,12 +194,17 @@ class MarkdownPlugin:
             )
         ]
 
-    def run(self, context: PluginContext) -> PluginResult:
+    def size_limit(self, params: dict[str, str]) -> int:
+        """La taille au-delà de laquelle un document est refusé (`taille_max_ko`), en
+        octets. La collecte ne charge pas un fichier plus gros (ticket B7)."""
         try:
-            max_kb = int(context.params.get(PARAM_MAX_KB) or _DEFAULT_MAX_KB)
+            max_kb = int(params.get(PARAM_MAX_KB) or _DEFAULT_MAX_KB)
         except ValueError:
             max_kb = _DEFAULT_MAX_KB
-        max_bytes = max(1, max_kb) * 1024
+        return max(1, max_kb) * 1024
+
+    def run(self, context: PluginContext) -> PluginResult:
+        max_bytes = self.size_limit(context.params)
 
         previous = parse_docs_index(context.raw.read_index(DOCS_INDEX))
         result = PluginResult()
@@ -192,9 +218,10 @@ class MarkdownPlugin:
                 result.unchanged += 1
                 result.statuses[file.path] = STATUT_INCHANGE
                 continue
-            raw = context.contents[file.path]
-            if len(raw) > max_bytes:
-                size_kb = (len(raw) + 1023) // 1024
+            # Un fichier refusé sur sa taille n'est pas remis : seule sa taille l'est.
+            size = file.size if file.size is not None else len(context.contents[file.path])
+            if size > max_bytes:
+                size_kb = (size + 1023) // 1024
                 result.errors.append(
                     PluginError(
                         source=file.path,
@@ -203,7 +230,9 @@ class MarkdownPlugin:
                     )
                 )
                 result.statuses[file.path] = STATUT_ERREUR
+                _drop_copy(result, prev, file.path)
                 continue
+            raw = context.contents[file.path]
             try:
                 text = raw.decode("utf-8")
             except UnicodeDecodeError as exc:
@@ -213,15 +242,29 @@ class MarkdownPlugin:
                     )
                 )
                 result.statuses[file.path] = STATUT_ERREUR
+                _drop_copy(result, prev, file.path)
+                continue
+            if not is_storable(text):
+                # Un caractère nul est de l'UTF-8 valide, mais la base ne le range pas
+                # (filtre commun `db/text.py`) : copié tel quel, il faisait refuser toute
+                # l'inscription de la collecte (ticket D6). Ce n'est pas un document texte.
+                offset = raw.find(b"\x00")
+                result.errors.append(
+                    PluginError(
+                        source=file.path,
+                        cause="unreadable",
+                        detail=f"byte 0x00 at offset {offset} (NUL)",
+                    )
+                )
+                result.statuses[file.path] = STATUT_ERREUR
+                _drop_copy(result, prev, file.path)
                 continue
             if not text.strip():
                 # Un document vide n'apprend rien : on ne le traite pas, sans
                 # erreur (décision de Gael, 22/11/2026). S'il avait du contenu à
                 # la collecte précédente, sa copie dans raw/docs/ part avec lui.
                 result.statuses[file.path] = STATUT_IGNORE
-                if prev is not None:
-                    result.deletes.append(f"{DOCS_DIR}/{file.path}")
-                    result.deleted += 1
+                _drop_copy(result, prev, file.path)
                 continue
             index[file.path] = analyze_markdown(file.path, text, file.crc)
             result.writes.append(OutputAction(path=f"{DOCS_DIR}/{file.path}", content=text))

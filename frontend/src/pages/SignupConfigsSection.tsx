@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
+import type { SetStateAction } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
@@ -6,6 +7,7 @@ import type { SignupConfigs, TeamSpaceAccess } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { useFormEdits } from '../formEdits'
 
 // Section « Configurations d'inscription » de la page Inscriptions (epic 0b93ce3a, ticket
 // 572f1c2e ; remplace les règles « domaine → équipe » et « Domaines permis »). Gael,
@@ -38,32 +40,39 @@ export function SignupConfigsSection({ readOnly }: { readOnly: boolean }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ['signup-configs'], queryFn: api.getSignupConfigs })
-  const [rows, setRows] = useState<Row[] | null>(null)
-  const [shown, setShown] = useState<SignupConfigs | null>(null)
-  if (query.data && query.data !== shown) {
-    setShown(query.data)
-    setRows(rowsOf(query.data))
-  }
+  const data = query.data
+  // La saisie est gardée à part de la lecture (`useFormEdits`, cause commune n° 4) : une
+  // relecture au retour sur la fenêtre rafraîchit les équipes et les profils proposés sans
+  // effacer des lignes modifiées et non enregistrées (ticket C14).
+  const read = useMemo(() => ({ rows: data ? rowsOf(data) : [] }), [data])
+  const form = useFormEdits(read)
+  const rows = data ? form.values.rows : null
+  const setRows = (value: SetStateAction<Row[]>) => form.set('rows', value)
+  const dirty = form.dirty
   const [notice, setNotice] = useState('')
   const save = useMutation({
-    mutationFn: () =>
-      api.saveSignupConfigs(
-        rows!.map((r) => ({
+    mutationFn: async () => {
+      const sent = form.sending()
+      const list = sent.rows ?? read.rows
+      const saved = await api.saveSignupConfigs(
+        list.map((r) => ({
           domains: domainsOf(r.domains),
           // Une équipe OU un profil : le profil choisi avant de prendre une équipe n'est pas envoyé.
           team_id: r.team_id || null,
           profile_id: r.team_id ? null : r.profile_id || null,
         })),
-      ),
-    onSuccess: (saved) => {
+      )
+      return { saved, sent }
+    },
+    onSuccess: ({ saved, sent }) => {
       queryClient.setQueryData(['signup-configs'], saved)
+      // La lecture porte désormais la valeur rangée par le serveur (minuscules, sans « @ »).
+      form.settle(sent)
       setNotice(t('signupConfigsSaved'))
     },
   })
-  const data = query.data
-  const dirty = Boolean(rows && data && JSON.stringify(rows) !== JSON.stringify(rowsOf(data)))
   const change = (index: number, patch: Partial<Row>) =>
-    setRows((list) => (list ? list.map((r, i) => (i === index ? { ...r, ...patch } : r)) : list))
+    setRows((list) => list.map((r, i) => (i === index ? { ...r, ...patch } : r)))
   const accessOf = (teamId: string): TeamSpaceAccess[] =>
     data?.teams.find((team) => team.id === teamId)?.spaces ?? []
   const writesOf = (profileId: string): string[] =>
@@ -83,7 +92,7 @@ export function SignupConfigsSection({ readOnly }: { readOnly: boolean }) {
           <button
             type="button"
             className="btn"
-            onClick={() => setRows((list) => [...(list ?? []), { domains: '', team_id: '', profile_id: '' }])}
+            onClick={() => setRows((list) => [...list, { domains: '', team_id: '', profile_id: '' }])}
           >
             {t('signupConfigsAdd')}
           </button>
@@ -189,7 +198,7 @@ export function SignupConfigsSection({ readOnly }: { readOnly: boolean }) {
                       type="button"
                       className="btn btn-sm"
                       aria-label={t('signupConfigsRemoveFor', { domains: row.domains || t('signupConfigsAll') })}
-                      onClick={() => setRows((list) => (list ? list.filter((_, i) => i !== index) : list))}
+                      onClick={() => setRows((list) => list.filter((_, i) => i !== index))}
                     >
                       {t('domainRulesRemove')}
                     </button>
@@ -216,7 +225,7 @@ export function SignupConfigsSection({ readOnly }: { readOnly: boolean }) {
             {t('signupConfigsSave')}
           </BusyButton>
           {dirty ? (
-            <button type="button" className="btn" onClick={() => setRows(rowsOf(data))}>
+            <button type="button" className="btn" onClick={form.discard}>
               {t('cancel')}
             </button>
           ) : null}

@@ -50,6 +50,30 @@ def git_env(home: Path, askpass: Path | None, username: str, token: str | None) 
 # Variable de module : un test peut simuler une telle vue en la vidant.
 CHECKOUT_OPTIONS: tuple[str, ...] = ("-c", "core.symlinks=false")
 
+# Seconde garde (ticket b99d19b7) : git ne lance aucun programme que désigne le dépôt où il
+# travaille (crochets, moniteur de fichiers), et ne prend pas pour dépôt un dossier qui en
+# a la forme sans qu'un `.git` le désigne. Les contrôles de la restauration refusent déjà
+# une archive dont un dépôt porterait un tel programme ; ces options tiennent aussi pour un
+# dépôt déjà sur le disque et pour une forme que les contrôles n'ont pas prévue. Ossie
+# n'installe aucun crochet git et ne travaille dans aucun dépôt nu. Passées sur la ligne de
+# commande, elles l'emportent sur les réglages du dépôt, et git les transmet aux commandes
+# qu'il lance lui-même sur ce dépôt. Elles ne valent pas pour le dépôt distant : les
+# crochets d'une forge restent les siens.
+GUARD_OPTIONS: tuple[str, ...] = (
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "safe.bareRepository=explicit",
+)
+
+
+def git_argv(*args: str) -> list[str]:
+    """La ligne de commande de git, toujours avec `GUARD_OPTIONS`. Tout lancement de git
+    par le serveur passe par ici : `tests/test_git_guard.py` refuse un lancement direct."""
+    return ["git", *GUARD_OPTIONS, *args]
+
 
 class GitTimeoutError(Exception):
     """git n'a pas rendu dans le délai donné à `run_git` ; son processus a été tué."""
@@ -76,17 +100,18 @@ async def _run_git(
     args: list[str], cwd: Path, env: dict[str, str], time_limit: float | None
 ) -> tuple[int, str, str]:
     proc = await asyncio.create_subprocess_exec(
-        "git",
-        # Protocole v0 : la négociation v2 échoue sur le transport local ; v0
-        # est universellement supporté.
-        "-c",
-        "protocol.version=0",
-        "-c",
-        "user.email=ossie@studio.local",
-        "-c",
-        "user.name=Ossie Studio",
-        *CHECKOUT_OPTIONS,
-        *args,
+        *git_argv(
+            # Protocole v0 : la négociation v2 échoue sur le transport local ; v0
+            # est universellement supporté.
+            "-c",
+            "protocol.version=0",
+            "-c",
+            "user.email=ossie@studio.local",
+            "-c",
+            "user.name=Ossie Studio",
+            *CHECKOUT_OPTIONS,
+            *args,
+        ),
         cwd=str(cwd),
         env=env,
         stdout=asyncio.subprocess.PIPE,
@@ -130,9 +155,7 @@ async def show_blobs(
     if not paths:
         return {}
     proc = await asyncio.create_subprocess_exec(
-        "git",
-        "cat-file",
-        "--batch",
+        *git_argv("cat-file", "--batch"),
         cwd=str(cwd),
         env=env,
         stdin=asyncio.subprocess.PIPE,
@@ -243,9 +266,7 @@ async def read_blobs(cwd: Path, env: dict[str, str], shas: list[str]) -> dict[st
     if not asked:
         return result
     proc = await asyncio.create_subprocess_exec(
-        "git",
-        "cat-file",
-        "--batch",
+        *git_argv("cat-file", "--batch"),
         cwd=str(cwd),
         env=env,
         stdin=asyncio.subprocess.PIPE,
@@ -276,9 +297,7 @@ async def show_revisions(
     if not specs:
         return {}
     proc = await asyncio.create_subprocess_exec(
-        "git",
-        "cat-file",
-        "--batch",
+        *git_argv("cat-file", "--batch"),
         cwd=str(cwd),
         env=env,
         stdin=asyncio.subprocess.PIPE,

@@ -66,11 +66,12 @@ from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.cartographie.type_lock_rules import (
     locked_ends,
     refuse_locked,
-    refuse_locked_ends,
+    refuse_screen_creation,
 )
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.profiles.kind_guard import require_kind
+from ossie_studio.read_guard import each_readable
 from ossie_studio.slugs import slugify
 from ossie_studio.spaces.workdir import WorkdirError
 from ossie_studio.themes.format import CARTO_MODEL
@@ -195,7 +196,14 @@ def _summary(read: DiagramRead, space: Cartographie) -> dict[str, Any]:
 
 def _read_models(root: Path) -> dict[str, Any]:
     space = read_cartographie(root)
-    models = [_summary(read_diagram(root, slug, space), space) for slug in list_diagrams(root)]
+    # Un fichier qui fait lever sa lecture est écarté et journalisé (enabler 95c13cb5) ;
+    # la validation le nomme.
+    models = each_readable(
+        list_diagrams(root),
+        lambda slug: _summary(read_diagram(root, slug, space), space),
+        event="carto_list_item_failed",
+        kind="model",
+    )
     return {"models": models, "rules": list_rules(root)}
 
 
@@ -352,10 +360,11 @@ async def get_model(
 
 
 def _refuse_locked_relation(root: Path, relation: CartoObject) -> None:
-    """Une relation tracée dans le diagramme vers un objet verrouillé (ticket fb3e6ee5) :
-    refusée comme sur la fiche ; poser, déplacer ou retirer l'objet d'une vue reste libre
-    (Gael, 06/12/2026 : « le diagram ne permet que de le pointer »)."""
-    refuse_locked_ends(root, relation.ref, relation.source, relation.target)
+    """Une relation tracée dans le diagramme est une création : mêmes refus que sur la fiche
+    (`refuse_screen_creation`), type à création bloquée (ticket F4) et objet verrouillé à
+    une extrémité (ticket fb3e6ee5). Poser, déplacer ou retirer l'objet d'une vue reste
+    libre (Gael, 06/12/2026 : « le diagram ne permet que de le pointer »)."""
+    refuse_screen_creation(root, relation)
 
 
 def _refuse_locked_object(root: Path, obj: CartoObject) -> None:

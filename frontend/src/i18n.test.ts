@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest'
+import i18n from './i18n'
 import { fr } from './locales/fr'
 import { en } from './locales/en'
 import errorCodes from './errorCodes.json'
+import problemCodes from './problemCodes.json'
 
 function flatKeys(obj: Record<string, unknown>, prefix = ''): string[] {
   return Object.entries(obj).flatMap(([k, v]) =>
@@ -17,12 +19,114 @@ test('les clefs FR et EN sont strictement les mêmes', () => {
   expect(frKeys).toEqual(enKeys)
 })
 
+// Ticket G1 (epic 0dcc66bc) : un texte anglais attendait `{{directory}}` quand l'appel passe
+// `folder` ; la variable s'affichait telle quelle. Les deux langues d'une même clé doivent
+// attendre les mêmes variables.
+
+/** Les textes d'un arbre de traductions, à plat : clé pointée → texte. */
+function flatTexts(obj: Record<string, unknown>, prefix = ''): [string, string][] {
+  return Object.entries(obj).flatMap(([k, v]): [string, string][] =>
+    typeof v === 'object' && v !== null
+      ? flatTexts(v as Record<string, unknown>, `${prefix}${k}.`)
+      : typeof v === 'string'
+        ? [[`${prefix}${k}`, v]]
+        : [],
+  )
+}
+
+/** Les noms des variables `{{…}}` d'un texte, sans le format (`{{count, number}}` → count). */
+function textVariables(text: string): string[] {
+  const names = new Set<string>()
+  for (const match of text.matchAll(/\{\{\s*([^},\s]+)[^}]*\}\}/g)) names.add(match[1])
+  return [...names].sort()
+}
+
+test('les variables d’un texte se lisent sans leur format ni leurs répétitions', () => {
+  expect(textVariables('Aucun dossier.')).toEqual([])
+  expect(textVariables('{{folder}} puis {{folder}}')).toEqual(['folder'])
+  expect(textVariables('{{count, number}} lignes dans {{ folder }}')).toEqual(['count', 'folder'])
+})
+
+test('pour chaque clé, les textes FR et EN attendent les mêmes variables', () => {
+  const enTexts = new Map(flatTexts(en.translation))
+  const differences: string[] = []
+  for (const [key, frText] of flatTexts(fr.translation)) {
+    const enText = enTexts.get(key)
+    if (enText === undefined) continue
+    const frVars = textVariables(frText).join(', ')
+    const enVars = textVariables(enText).join(', ')
+    if (frVars !== enVars) differences.push(`${key} : FR [${frVars}] ≠ EN [${enVars}]`)
+  }
+  expect(differences).toEqual([])
+})
+
+test('en anglais, la confirmation d’exclusion et la portée nomment le dossier', async () => {
+  const before = i18n.language
+  try {
+    await i18n.changeLanguage('en')
+    for (const folder of ['src/legacy', 'src/été & co', '<b>']) {
+      for (const key of ['rawExcludeConfirm', 'rawScopeIn']) {
+        const text = i18n.t(key, { folder })
+        expect(text, key).toContain(folder)
+        expect(text, key).not.toContain('{{')
+      }
+    }
+  } finally {
+    await i18n.changeLanguage(before)
+  }
+})
+
 test('chaque code d’erreur a une traduction FR et EN', () => {
   const frErrors = fr.translation.errors as Record<string, string>
   const enErrors = en.translation.errors as Record<string, string>
   for (const code of errorCodes as string[]) {
     expect(frErrors[code], `FR manque pour ${code}`).toBeTruthy()
     expect(enErrors[code], `EN manque pour ${code}`).toBeTruthy()
+  }
+})
+
+// Ticket G2 (epic 0dcc66bc) : un code de problème sans texte s'affichait brut sur la page de
+// validation avant publication. La liste est relevée dans le serveur
+// (`backend/tests/test_problem_codes.py`) ; chaque code a son texte dans la famille de clés
+// que l'écran cherche (`problemMessage`).
+test('chaque code de problème émis par le serveur a son texte FR et EN', () => {
+  const frTexts = fr.translation as Record<string, unknown>
+  const enTexts = en.translation as Record<string, unknown>
+  const missing: string[] = []
+  for (const [family, codes] of Object.entries(problemCodes)) {
+    for (const code of codes) {
+      const key = `${family}_${code}`
+      if (typeof frTexts[key] !== 'string' || !frTexts[key]) missing.push(`FR ${key}`)
+      if (typeof enTexts[key] !== 'string' || !enTexts[key]) missing.push(`EN ${key}`)
+    }
+  }
+  expect(missing).toEqual([])
+})
+
+// Ticket A2-bis (epic 0dcc66bc) : sur la page Inscriptions, ce refus vient aussi d'un geste qui
+// n'attribue aucun profil (accepter les inscriptions, retirer une configuration…) : de nouveaux
+// comptes recevraient une équipe ou un profil que la personne ne peut pas donner. Le texte nomme
+// ces gestes et renvoie à un administrateur, sans promettre de nommer l'équipe ou le profil.
+test('le refus « au-delà de vos droits » décrit aussi les gestes de la page Inscriptions (ticket A2-bis)', () => {
+  const frText = fr.translation.errors.grant_exceeds_own_rights
+  for (const words of [
+    'Sur la page Inscriptions',
+    'accepter les inscriptions',
+    'ajouter, modifier ou retirer une configuration',
+    'une équipe ou un profil que vous ne pouvez pas donner vous-même',
+    'Demandez à un administrateur',
+  ]) {
+    expect(frText).toContain(words)
+  }
+  const enText = en.translation.errors.grant_exceeds_own_rights
+  for (const words of [
+    'On the Sign-ups page',
+    'accepting sign-ups',
+    'adding, changing or removing a configuration',
+    'a team or a profile you cannot give yourself',
+    'Ask an administrator',
+  ]) {
+    expect(enText).toContain(words)
   }
 })
 

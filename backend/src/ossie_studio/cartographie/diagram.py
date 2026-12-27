@@ -65,6 +65,7 @@ from jsonschema import Draft202012Validator
 from ossie_studio.cartographie import model_cultures, model_legend
 from ossie_studio.cartographie.catalog import ArchimateType, Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
+from ossie_studio.cartographie.file_keys import file_keys, misnamed_files
 from ossie_studio.cartographie.key_generation import active_rule
 from ossie_studio.cartographie.model import (
     CARTO_DIR,
@@ -1027,9 +1028,20 @@ def _slugs(files: RepoFiles, folder: str, suffix: str) -> list[str]:
     )
 
 
+def _slug_of(name: str) -> str | None:
+    return name if is_valid_slug(name) else None
+
+
 def diagram_slugs(files: RepoFiles) -> list[str]:
-    """`list_diagrams`, lu par `files` (la copie de travail ou l'index des documents)."""
-    return _slugs(files, MODELS_DIR, MODEL_SUFFIX)
+    """`list_diagrams`, lu par `files` (la copie de travail ou l'index des documents).
+    Un fichier au nom qui n'est pas un slug valide est écarté (défaut D7) :
+    `misnamed_diagram_files` le donne à la validation."""
+    return file_keys(files, MODELS_DIR, MODEL_SUFFIX, _slug_of, diagram_path)
+
+
+def misnamed_diagram_files(files: RepoFiles) -> list[str]:
+    """Les modèles dont le nom de fichier n'est pas un slug valide."""
+    return misnamed_files(files, MODELS_DIR, MODEL_SUFFIX, _slug_of, diagram_path)
 
 
 def _read_file[T](
@@ -1807,7 +1819,9 @@ def save_drawing(
 
     `provisional` (ticket 51f4a51c) : les clés des nouvelles relations que l'écran a
     posées faute de mieux, le type ayant une règle d'identifiant active. Voir
-    `_provisional_key` ; la clé calculée remplace la provisoire dans le modèle."""
+    `_provisional_key` ; la clé calculée remplace la provisoire dans le modèle. Une clé
+    calculée par un champ calculé du type (ticket b9423b1a) remplace de même la clé
+    envoyée : une relation tracée porte la clé d'une relation créée sur sa fiche."""
     cat = cat or catalog()
     path = diagram_path(slug)
     if not is_valid_slug(slug) or not (root / path).is_file():
@@ -1837,6 +1851,7 @@ def save_drawing(
             target=refs.get(relation.target or "", relation.target),
         )
         temporary = relation.key if _provisional_key(space, relation, asked) else None
+        sent = relation.key
         try:
             # Gael, 06/12/2026 (ticket fb3e6ee5) : le verrou ne fige pas l'objet dans un
             # diagramme (le poser, le déplacer, le retirer d'une vue restent libres), mais
@@ -1849,12 +1864,19 @@ def save_drawing(
                 # création depuis la fiche (même contrôle d'unicité, mêmes refus).
                 relation = replace(relation, key="")
             relation = save_object(root, relation, create=True, cat=cat)
+            if temporary is None and relation.key != sent:
+                # Clé calculée par un champ calculé du type (cause commune n° 5, ticket
+                # b9423b1a) : comme une clé provisoire, la clé envoyée est remplacée partout
+                # où le modèle la cite, donc elle ne doit citer rien d'autre. Le refus
+                # arrive après l'écriture de la relation : l'appelant n'écrit rien.
+                _refuse_provisional(space, sent, renamed, drawn)
+                temporary = sent
         except CartographieError as exc:
             raise CartographieError(
                 "model_relation_refused",
                 status=exc.status,
                 problems=exc.problems,
-                key=temporary or relation.key,
+                key=temporary or sent,
                 reason=exc.code,
                 name=relation.name,
                 **_rule_refusal(exc),

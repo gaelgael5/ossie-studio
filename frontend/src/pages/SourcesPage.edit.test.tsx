@@ -388,3 +388,29 @@ describe('SourcesPage — droits de l’espace courant (ticket 86c29891)', () =>
     expect(await within(dialog).findByText('Règles de tri')).toBeInTheDocument()
   })
 })
+
+// Ticket aba7b174 : un libellé que la base ne peut pas enregistrer est refusé à la lecture
+// du manifeste ; une source déclarée ainsi avant la correction est en erreur, et la liste
+// nomme le libellé comme cause (critère 4).
+describe('SourcesPage — libellé que la base refuse (aba7b174)', () => {
+  it('la ligne de la source nomme le libellé', async () => {
+    vi.spyOn(api, 'listSources').mockResolvedValue({
+      sources: [{ slug: 'livres', ok: false, error: 'label_unstorable' }],
+    } as never)
+    vi.spyOn(api, 'listSchemes').mockResolvedValue({ schemes: [] } as never)
+    spaceConnections([], [])
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/sources']}>
+          <Routes>
+            <Route path="/sources" element={<SourcesPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText(/^Libellé refusé : il contient un caractère/)).toBeInTheDocument()
+    expect(screen.queryByText('Manifeste invalide.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Collecter' })).not.toBeInTheDocument()
+  })
+})

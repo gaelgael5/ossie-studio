@@ -46,6 +46,12 @@ de sa version, et prend la version courante au prochain enregistrement de son en
 (image recalculée promue à la fusion, recadrage). Un calcul qui change ce qu'il compte
 change de version, et garde l'ancien calcul pour les clichés faits avec lui.
 
+Une séquence (ticket E5, version 3) : son image lit aussi le dessin des icônes de l'espace
+que cite son annexe, et l'écart de l'espace quand elle n'a pas le sien
+(`cartographie/sequences/icones/`, `cartographie/personnalisation/sequence.yaml`). Ils
+entrent dans l'empreinte seulement s'ils dessinent quelque chose (`drawn_settings`), et leur
+publication seule retrouve les séquences exposées qui les lisent.
+
 Un diagramme de datasets (ticket 91a40b5e) n'est pas un fichier : son empreinte porte sur
 le contenu généré (`content`, `snapshots/classes.py`), il dépend des domaines qu'il lit
 (`domains`) et suit son fichier de mise en page quand il est renommé (`relocate`). Ce
@@ -120,19 +126,36 @@ from ossie_studio.cartographie.sequence import (
     SEQUENCE_SUFFIX,
     SEQUENCES_DIR,
     annex_path,
+    parse_annex,
     sequence_path,
+)
+from ossie_studio.cartographie.sequence_icons import (
+    DEFAULT_GAP,
+    GAP_SPACE,
+    SETTINGS_PATH,
+    icon_path,
+    is_space_icon_path,
+    participant_icons,
+    read_space_gap,
+    resolve_gap,
+    sequence_gap,
+    space_icon,
 )
 from ossie_studio.repo_files import DiskFiles
 from ossie_studio.schema_extend import EXTEND_SUFFIX
 from ossie_studio.slugs import is_valid_slug
 from ossie_studio.snapshots import classes
 from ossie_studio.snapshots.pointers import POINTERS_KEY, write_pointers
-from ossie_studio.tree_guard import is_plain_dir
+from ossie_studio.tree_guard import is_plain_dir, plain_path
 
 # La version courante du calcul de l'empreinte (`fingerprint`) : 1 avant le ticket 88dbc03a,
-# 2 depuis. Seule la version 1 a un calcul à part : toute autre se calcule comme la courante.
-FINGERPRINT_VERSION = 2
+# 2 jusqu'au ticket E5 (epic 0dcc66bc), 3 depuis. La version 1 ne compte ni l'attribut
+# ArchiMate ni ce que les réglages dessinent d'un nœud ; la version 2 ne compte pas ce que les
+# réglages de l'espace dessinent hors des objets (`drawn_settings` : icônes et écart d'une
+# séquence). Toute version plus récente se calcule comme la courante.
+FINGERPRINT_VERSION = 3
 LEGACY_VERSION = 1
+DRAWN_SETTINGS_VERSION = 3
 
 # Le chemin du nom d'un objet : ce que montrent un processus, une décision, et la règle par
 # défaut d'un modèle (`diagram.default_rule`).
@@ -191,6 +214,11 @@ class Genre:
     # ce genre : les documents exposés du genre sont alors relus (`settings` garde ceux qui
     # le lisent).
     watches: Callable[[str], bool] | None = None
+    # Ce que les réglages de l'espace dessinent du document, lus sous la racine, hors de ses
+    # fichiers et des objets montrés (ticket E5 : le dessin des icônes de l'espace que cite
+    # une séquence, et l'écart de l'espace qu'elle prend), en octets stables ; vide quand ils
+    # n'en dessinent rien : l'empreinte du document ne change pas. None : aucun.
+    drawn_settings: Callable[[Path, str], bytes] | None = None
     # Un document généré (ticket 91a40b5e) : ce que son image montre, lu sous la racine,
     # dont l'empreinte est tirée à la place de celle des fichiers ; None : absent.
     content: Callable[[Path, str], bytes | None] | None = None
@@ -327,6 +355,55 @@ def _model_settings(root: Path, slug: str) -> frozenset[str]:
 
 def _type_extend(type_slug: str) -> str:
     return f"{TYPES_DIR}/{type_slug}{EXTEND_SUFFIX}"
+
+
+def _sequence_annex(root: Path, key: str) -> dict[str, Any]:
+    """L'annexe d'une séquence lue comme le dessin la lit ; vide si elle manque, est
+    illisible ou passe par un lien (jamais suivi)."""
+    file = root / annex_path(key)
+    try:
+        text = plain_path(root, file).read_text(encoding="utf-8") if file.is_file() else None
+        return parse_annex(text)
+    except (CartographieError, OSError, UnicodeDecodeError):
+        return {}
+
+
+def _sequence_drawn(root: Path, key: str) -> bytes:
+    """Ce que les réglages de l'espace dessinent d'une séquence (ticket E5) : le SVG de
+    chaque icône de l'espace que son annexe cite, et l'écart de l'espace quand c'est lui qui
+    s'applique et qu'il n'est pas celui du composant (42). Une icône citée que l'espace n'a pas
+    (absente, refusée, ou seulement livrée avec Ossie) n'y est pas : elle ne change qu'avec une
+    version d'Ossie. Vide quand ils ne dessinent rien : l'empreinte est celle d'avant."""
+    annex = _sequence_annex(root, key)
+    drawn: dict[str, Any] = {}
+    icons = {
+        name: svg
+        for name in sorted(set(participant_icons(annex).values()))
+        if (svg := space_icon(root, name)) is not None
+    }
+    if icons:
+        drawn["icons"] = icons
+    gap = resolve_gap(annex, read_space_gap(root)[0])
+    if gap.source == GAP_SPACE and gap.value != DEFAULT_GAP:
+        drawn["participant_gap"] = gap.value
+    return json.dumps(drawn, sort_keys=True, ensure_ascii=False).encode() if drawn else b""
+
+
+def _sequence_settings(root: Path, key: str) -> frozenset[str]:
+    """Les fichiers de réglage que l'image d'une séquence lit (ticket E5) : l'icône de
+    l'espace de chaque nom que son annexe cite, et le réglage d'écart de l'espace quand la
+    séquence n'a pas d'écart propre valide."""
+    annex = _sequence_annex(root, key)
+    read = {icon_path(name) for name in participant_icons(annex).values()}
+    if sequence_gap(annex)[0] is None:
+        read.add(SETTINGS_PATH)
+    return frozenset(read)
+
+
+def _sequence_watches(path: str) -> bool:
+    """Un fichier dont la publication seule peut changer l'image d'une séquence : une icône
+    de l'espace, ou le réglage d'écart de l'espace."""
+    return path == SETTINGS_PATH or is_space_icon_path(path)
 
 
 def _model_watches(path: str) -> bool:
@@ -571,6 +648,10 @@ GENRES: dict[str, Genre] = {
             _key_in(SEQUENCES_DIR, (SEQUENCE_SUFFIX, ANNEX_SUFFIX), is_valid_key, str.upper),
             canonical=str.upper,
             undrawn=frozenset({POINTERS_KEY, NAME_KEY, DESCRIPTION_KEY, DETAIL_KEY, ORIGIN_KEY}),
+            # Ticket E5 : les icônes de l'espace citées et l'écart de l'espace.
+            settings=_sequence_settings,
+            watches=_sequence_watches,
+            drawn_settings=_sequence_drawn,
             write_capability=CARTOGRAPHIE_WRITE,
             diagram_type=diagram_types.SEQUENCE,
         ),
@@ -697,7 +778,8 @@ def fingerprint(
     symbolique n'est jamais suivi (il pourrait viser un fichier du serveur). `version` :
     le calcul à faire, celui avec lequel l'empreinte comparée a été faite ; la version 1
     est le calcul d'avant 88dbc03a, sans ce que les réglages dessinent ni l'attribut
-    ArchiMate (décision de Gael du 11 décembre 2026)."""
+    ArchiMate (décision de Gael du 11 décembre 2026) ; la version 2, celui d'avant E5, sans ce
+    que les réglages de l'espace dessinent d'une séquence (`drawn_settings`)."""
     legacy = version == LEGACY_VERSION
     if genre.content is not None:
         return _generated(root, genre, key, genre.content)
@@ -739,6 +821,12 @@ def fingerprint(
             if spot.style and not legacy:
                 digest.update(b"\x03" + spot.style.encode())
             digest.update(b"\0")
+    if genre.drawn_settings is not None and version >= DRAWN_SETTINGS_VERSION:
+        # Ticket E5 : seulement quand les réglages en dessinent quelque chose, comme pour
+        # `style` ; les versions d'avant n'en comptent rien.
+        drawn = genre.drawn_settings(root, key)
+        if drawn:
+            digest.update(b"\x04reglages\0" + drawn + b"\0")
     return digest.hexdigest()
 
 

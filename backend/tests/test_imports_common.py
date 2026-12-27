@@ -23,6 +23,7 @@ from ossie_studio.imports.declaration import (
     parse_declaration,
 )
 from ossie_studio.imports.engine import (
+    BUDGET,
     KEPT_IN_ERROR,
     KEPT_IN_USE,
     KEPT_NOT_CREATED,
@@ -720,3 +721,108 @@ def test_csv_des_erreurs_neutralise_les_formules() -> None:
         "Livre 1",
         "a=b",
     ]
+
+
+# --- Ticket C1 : un lot non évalué refuse tout l'import ---------------------------------------
+
+
+def _failing_run(monkeypatch: pytest.MonkeyPatch, failing: set[int]) -> list[int]:
+    """Remplace l'évaluation par lots : le lot de rang `failing` (1, 2…) échoue comme
+    une évaluation occupée, les autres sont évalués (dans le processus du test)."""
+    from ossie_studio import jslt_sandbox
+    from ossie_studio.jslt_jobs import records
+
+    calls: list[int] = []
+
+    def run(name: str, args: tuple[Any, ...], seconds: float) -> Any:
+        calls.append(len(calls) + 1)
+        if calls[-1] in failing:
+            raise jslt_sandbox.SandboxError(jslt_sandbox.BUSY)
+        return records(*args)
+
+    monkeypatch.setattr(jslt_sandbox, "run", run)
+    return calls
+
+
+def _numbered(count: int) -> bytes:
+    return ("code;poids\n" + "".join(f"C{i};{i + 1}\n" for i in range(count))).encode()
+
+
+NUMBERED = '{"code": $.code, "poids": $.poids#integer}'
+
+
+@pytest.mark.parametrize(
+    ("count", "failing"),
+    [(450, {2}), (450, {1}), (450, {3}), (200, {1}), (201, {2}), (201, {1})],
+)
+def test_un_lot_non_evalue_refuse_tout_l_import(
+    monkeypatch: pytest.MonkeyPatch, count: int, failing: set[int]
+) -> None:
+    from ossie_studio import jslt_sandbox
+
+    _failing_run(monkeypatch, failing)
+    target = FakeTarget()
+    done = transform(target, NUMBERED, read_example(DECL, _numbered(count)))
+    assert done.evaluation_failure == jslt_sandbox.BUSY
+    assert not done.writable
+    plan = deletion_plan(target, CURRENT, done, ALL)
+    assert imported_items(target, CURRENT, done, plan) is None
+    refused = report(target, CURRENT, done)
+    assert refused["ok"] is False and refused["partial"] is False
+    assert refused["evaluation_failure"] == jslt_sandbox.BUSY
+    assert {g["code"] for g in refused["error_groups"]} >= {"template_evaluation"}
+    assert any(
+        e["code"] == "template_evaluation" and e["message"] == jslt_sandbox.BUSY
+        for e in done.errors
+    )
+    # L'essai donne le même refus : aucune suppression calculée.
+    _failing_run(monkeypatch, failing)
+    tried = run_template(target, CURRENT, NUMBERED, read_example(DECL, _numbered(count)))
+    assert tried["partial"] is False and tried["deleted"] == 0
+
+
+def test_relance_quand_l_evaluation_fonctionne_ecrit_tout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _failing_run(monkeypatch, set())
+    target = FakeTarget()
+    done = transform(target, NUMBERED, read_example(DECL, _numbered(450)))
+    assert done.evaluation_failure is None and done.ok
+    items = imported_items(target, [], done, deletion_plan(target, [], done, ALL))
+    assert items is not None and len(items) == 450
+
+
+class EvaluatingTarget(FakeTarget):
+    """Une cible qui évalue à sa façon (comme la cartographie) ; le deuxième lot échoue."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def evaluator(self, source: str) -> Any:
+        from ossie_studio import jslt_sandbox
+        from ossie_studio.jslt_jobs import records
+
+        def lines(chunk: list[Any]) -> list[tuple[Any, ...]]:
+            self.calls += 1
+            if self.calls == 2:
+                raise jslt_sandbox.SandboxError("délai de calcul dépassé")
+            return records(source, chunk, BUDGET)
+
+        return lines
+
+
+def test_cible_qui_evalue_a_sa_facon_meme_refus() -> None:
+    target = EvaluatingTarget()
+    done = transform(target, NUMBERED, read_example(DECL, _numbered(450)))
+    assert done.evaluation_failure == "délai de calcul dépassé"
+    assert not done.writable
+    assert len(done.valid()) == 200  # le premier lot était valide : il n'est pas écrit
+    assert imported_items(target, [], done, deletion_plan(target, [], done, ALL)) is None
+
+
+def test_ligne_en_erreur_d_evaluation_seule_reste_un_import_partiel() -> None:
+    """Une erreur d'évaluation propre à une ligne (conversion) n'est pas un lot en échec :
+    l'import partiel du ticket e55c6b19 reste."""
+    done = transform(FakeTarget(), TEMPLATE, read_example(DECL, CSV.replace(b"3\n", b"x\n")))
+    assert done.evaluation_failure is None
+    assert done.writable and not done.ok

@@ -34,6 +34,7 @@ from dataclasses import dataclass
 import asyncpg
 import structlog
 
+from ossie_studio.api_keys.service import db_revoke_keys_issued_by
 from ossie_studio.authz.catalog import SPACE_ADMIN
 from ossie_studio.databases.salesforce_service import db_delete_token_secret
 from ossie_studio.doc_index.queue import WRITE_BATCH, request_pass
@@ -41,6 +42,7 @@ from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities, load_capabilities_by_space
 from ossie_studio.spaces.user_rights import db_ensure_not_last_space_admin
+from ossie_studio.users.service import db_ensure_active_admin_remains
 
 log = structlog.get_logger(__name__)
 
@@ -351,16 +353,19 @@ async def _remove_personal_connections(conn: asyncpg.Connection, user_id: uuid.U
 
 async def db_delete_account(
     conn: asyncpg.Connection,
+    author: User,
     user_id: uuid.UUID,
     successor: User | None,
     abandon: set[tuple[str, uuid.UUID]],
 ) -> Outcome:
-    """Supprime le compte. À appeler **dans une transaction** (celle de la ligne d'audit) :
-    tout ou rien. Lève `LastSpaceAdminError`, `SuccessorRequiredError`,
-    `SuccessorConflictError` ou `SecretInUseError` sans rien avoir écrit de durable.
+    """Supprime le compte. À appeler **dans une transaction** (celle de la ligne d'audit),
+    avant toute autre écriture : tout ou rien. Lève `AdminLockoutError`,
+    `LastSpaceAdminError`, `SuccessorRequiredError`, `SuccessorConflictError` ou
+    `SecretInUseError` sans rien avoir écrit de durable.
 
     `abandon` : les travaux de la personne, désignés par (genre, branche), que
     l'administrateur a choisi d'abandonner ; il doit couvrir exactement les conflits."""
+    await db_ensure_active_admin_remains(conn, user_id)
     ids = [user_id] if successor is None else [user_id, successor.id]
     # Ni la personne ni le successeur ne disparaissent pendant la reprise.
     await conn.execute("SELECT 1 FROM users WHERE id = ANY($1::uuid[]) FOR UPDATE", ids)
@@ -371,6 +376,9 @@ async def db_delete_account(
     if abandon != {item.key for item in departure.conflicts}:
         raise SuccessorConflictError(departure.conflicts)
 
+    # Décision de Gael (ticket M1) : les clés d'API émises par la personne sont révoquées avec
+    # son compte (révoquées par l'administrateur qui le supprime).
+    await db_revoke_keys_issued_by(conn, user_id, author.id)
     for review in departure.reviews:
         await _stop_review(conn, review.row_id)
     withdrawn = [w for item in departure.conflicts if (w := await _abandon(conn, item))]

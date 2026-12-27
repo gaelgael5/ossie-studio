@@ -59,7 +59,9 @@ _WEB = frozenset(
 )
 _WORKER = frozenset({"celery", "dramatiq", "rq", "arq", "huey"})
 _REQUIREMENT = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
-_PYTHON = re.compile(r"(\d+\.\d+)")
+# RE2, en temps linéaire : ce motif revient en arrière sur une version piégée (ticket
+# 4c75c5fa, voir `linear_re`).
+_PYTHON = linear_re.compile(r"(\d+\.\d+)", text_classes=True)
 # RE2, en temps linéaire : ce motif revient en arrière sur `install_requires=[` répété
 # sans fermeture (faille H6, ticket e4b892f0, voir `linear_re`).
 _INSTALL_REQUIRES = linear_re.compile(r"install_requires\s*=\s*\[(.*?)\]", dot_all=True)

@@ -855,8 +855,10 @@ class DraftWorkdir:
             # Ticket 35c565de : `read-tree --reset -u` ne retire que les fichiers connus
             # de l'index. Un fichier créé par le brouillon n'y entre qu'à la première
             # écriture dans la vue : une vue reconstruite le gardait, une vue déjà écrite
-            # le retirait. L'indexer d'abord donne toujours l'arbre de la version.
-            await run_git(["add", "-A"], ctx.path, ctx.env)
+            # le retirait. L'indexer d'abord donne toujours l'arbre de la version. `-f`,
+            # comme la capture (ticket C4) : un fichier au chemin ignoré par le
+            # `.gitignore` du dépôt serait sinon gardé, puis capté comme créé.
+            await run_git(["add", "-A", "-f"], ctx.path, ctx.env)
             await run_git(["read-tree", "--reset", "-u", f"{tag}^{{tree}}"], ctx.path, ctx.env)
             changed, state = await self._store(space_id, ctx, before)
             if not changed and not state.objects:

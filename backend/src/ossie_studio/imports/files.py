@@ -33,33 +33,62 @@ def import_paths(folder: str, decl: ImportDeclaration) -> list[str]:
     ]
 
 
-def read_imports(root: Path, folder: str) -> list[Import]:
-    directory = root / folder
+def _read_one(directory: Path, slug: str) -> Import:
+    """Les trois fichiers d'un import dont la déclaration existe. Une déclaration
+    illisible, même non UTF-8, est refusée « import_unreadable » (ticket D20a)."""
+    try:
+        text = (directory / f"{slug}.yaml").read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise ImportsError("import_unreadable", slug=slug) from None
+    decl = parse_declaration(slug, text)
+    template = directory / f"{slug}.jslt"
+    example = directory / example_name(slug, decl.format)
+    return Import(
+        decl,
+        template.read_text(encoding="utf-8") if template.is_file() else "",
+        example.read_bytes() if example.is_file() else b"",
+    )
+
+
+def _slugs(directory: Path) -> list[str]:
     if not directory.is_dir():
         return []
-    out: list[Import] = []
-    for file in sorted(directory.glob("*.yaml")):
-        slug = file.stem
-        if not is_valid_slug(slug):
-            continue
-        decl = parse_declaration(slug, file.read_text(encoding="utf-8"))
-        template = directory / f"{slug}.jslt"
-        example = directory / example_name(slug, decl.format)
-        out.append(
-            Import(
-                decl,
-                template.read_text(encoding="utf-8") if template.is_file() else "",
-                example.read_bytes() if example.is_file() else b"",
-            )
-        )
-    return out
+    # `<slug>.provenance.yaml` n'est pas un slug valide : tenu par l'import lui-même.
+    return [f.stem for f in sorted(directory.glob("*.yaml")) if is_valid_slug(f.stem)]
+
+
+def scan_imports(root: Path, folder: str) -> tuple[list[Import], list[str]]:
+    """Les imports lisibles du dossier, et les slugs de ceux dont la déclaration est
+    illisible (ticket D20a) : une déclaration abîmée n'empêche pas de lister les autres,
+    et elle est désignée, pour que la personne sache quel fichier réparer."""
+    directory = root / folder
+    found: list[Import] = []
+    unreadable: list[str] = []
+    for slug in _slugs(directory):
+        try:
+            found.append(_read_one(directory, slug))
+        except ImportsError as exc:
+            if exc.code != "import_unreadable":
+                raise
+            unreadable.append(slug)
+    return found, unreadable
+
+
+def read_imports(root: Path, folder: str) -> list[Import]:
+    """Tous les imports du dossier, pour un traitement qui doit les voir tous (suivre un
+    renommage de propriété, lire un référentiel) : la première déclaration illisible
+    est refusée « import_unreadable », qui la nomme."""
+    directory = root / folder
+    return [_read_one(directory, slug) for slug in _slugs(directory)]
 
 
 def read_import(root: Path, folder: str, slug: str) -> Import:
-    found = next((i for i in read_imports(root, folder) if i.slug == slug), None)
-    if found is None:
+    """Un import, par sa seule déclaration : celle d'un autre import du dossier, même
+    illisible, n'y change rien (ticket D20a)."""
+    directory = root / folder
+    if not is_valid_slug(slug) or not (directory / f"{slug}.yaml").is_file():
         raise ImportsError("import_not_found", 404, slug=slug)
-    return found
+    return _read_one(directory, slug)
 
 
 def _write_text(root: Path, rel: str, text: str) -> None:

@@ -49,6 +49,23 @@ function Detail({ event }: { event: AuditEvent }) {
   )
 }
 
+/**
+ * Le début (minuit, heure locale) du jour `value` (« AAAA-MM-JJ », valeur d'un champ de
+ * date), décalé de `days` jours, en ISO ; `null` pour une date hors de cette forme. Ticket
+ * D21 : un champ de date accepte une année à cinq ou six chiffres (faute de frappe,
+ * collage), que `new Date('20261-12-24T00:00:00')` ne lit pas, et `toISOString()` levait
+ * pendant le rendu. Une telle année est une faute : le filtre est simplement ignoré.
+ */
+export function dayStart(value: string, days = 0): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (!match) return null
+  const date = new Date(2000, 0, 1)
+  // `setFullYear`, pas le constructeur : celui-ci lit les années 0 à 99 comme 1900 à 1999.
+  date.setFullYear(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + days)
+  date.setHours(0, 0, 0, 0)
+  return Number.isNaN(date.getTime()) ? null : date.toISOString()
+}
+
 export function HistoryPage() {
   const { t, i18n } = useTranslation()
   const ws = useWorkspace()
@@ -60,13 +77,11 @@ export function HistoryPage() {
   const base: Record<string, string> = { limit: String(PAGE) }
   if (type) base.type = type
   if (actor.trim()) base.actor = actor.trim()
-  if (since) base.since = new Date(`${since}T00:00:00`).toISOString()
-  if (until) {
-    // Borne haute incluse dans la saisie : jusqu'à la fin du jour choisi.
-    const end = new Date(`${until}T00:00:00`)
-    end.setDate(end.getDate() + 1)
-    base.until = end.toISOString()
-  }
+  const from = since ? dayStart(since) : null
+  if (from) base.since = from
+  // Borne haute incluse dans la saisie : jusqu'à la fin du jour choisi.
+  const to = until ? dayStart(until, 1) : null
+  if (to) base.until = to
   if (ws.spaceId && ws.branchId) {
     base.space_id = ws.spaceId
     base.branch_id = ws.branchId

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from ossie_studio.parsers.base import (
     STATUT_ERREUR,
     STATUT_IGNORE,
@@ -188,3 +190,69 @@ def test_index_ecrit_en_anglais_et_version_1_relue() -> None:
     )
     doc = parse_docs_index(legacy)["README.md"]
     assert (doc.title, doc.resources) == ("Ancien", ["img.png"])
+
+
+# --- Ticket C19 : la copie d'un document en erreur part avec lui ----------------------
+
+
+def _apply(raw: dict[str, str], result: PluginResult) -> dict[str, str]:
+    """Le raw après une collecte : écritures posées, suppressions faites."""
+    after = {**raw, **_writes(result)}
+    for path in result.deletes:
+        after.pop(path, None)
+    return after
+
+
+_V1 = b"# Guide\n\nTexte de la version 1.\n"
+_ERRORS = {
+    "unreadable": ("Texte modifié, version 2 : café.\n".encode("latin-1"), {}),
+    "too_large": (b"# Guide\n" + b"x" * 600 * 1024, {}),
+    "nul": (b"# Guide\n\x00\n", {}),
+}
+
+
+@pytest.mark.parametrize("cause", list(_ERRORS))
+def test_document_devenu_en_erreur_perd_sa_copie_puis_rien_ne_reste(cause: str) -> None:
+    plugin = MarkdownPlugin()
+    broken, params = _ERRORS[cause]
+    first = plugin.run(_ctx({"docs/guide.md": _V1}, params=params))
+    raw = _apply({}, first)
+    assert "docs/docs/guide.md" in raw
+
+    second = plugin.run(_ctx({"docs/guide.md": broken}, raw=raw, params=params))
+    assert [e.source for e in second.errors] == ["docs/guide.md"]
+    assert second.statuses["docs/guide.md"] == STATUT_ERREUR
+    assert second.deletes == ["docs/docs/guide.md"] and second.deleted == 1
+    raw = _apply(raw, second)
+    assert "docs/docs/guide.md" not in raw
+    assert "docs/guide.md" not in raw[DOCS_INDEX]
+
+    # Rejeu : toujours en erreur, la suppression n'est pas redemandée.
+    again = plugin.run(_ctx({"docs/guide.md": broken}, raw=raw, params=params))
+    assert again.deletes == [] and again.deleted == 0
+    raw = _apply(raw, again)
+
+    third = plugin.run(_ctx({}, raw=raw, params=params))
+    raw = _apply(raw, third)
+    assert not [p for p in raw if p.startswith("docs/docs/")]
+
+
+@pytest.mark.parametrize("cause", list(_ERRORS))
+def test_document_en_erreur_des_sa_premiere_collecte_rien_a_supprimer(cause: str) -> None:
+    broken, params = _ERRORS[cause]
+    result = MarkdownPlugin().run(_ctx({"docs/guide.md": broken}, params=params))
+    assert [e.source for e in result.errors] == ["docs/guide.md"]
+    assert result.deletes == [] and result.deleted == 0
+
+
+@pytest.mark.parametrize("cause", list(_ERRORS))
+def test_document_redevenu_lisible_recopie_et_reinscrit(cause: str) -> None:
+    plugin = MarkdownPlugin()
+    broken, params = _ERRORS[cause]
+    raw = _apply({}, plugin.run(_ctx({"docs/guide.md": _V1}, params=params)))
+    raw = _apply(raw, plugin.run(_ctx({"docs/guide.md": broken}, raw=raw, params=params)))
+    fixed = b"# Guide\n\nTexte de la version 3.\n"
+    result = plugin.run(_ctx({"docs/guide.md": fixed}, raw=raw, params=params))
+    raw = _apply(raw, result)
+    assert raw["docs/docs/guide.md"] == fixed.decode()
+    assert "docs/guide.md" in parse_docs_index(raw[DOCS_INDEX])

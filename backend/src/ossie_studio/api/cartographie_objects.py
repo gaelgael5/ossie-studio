@@ -93,9 +93,8 @@ from ossie_studio.cartographie.type_lock_rules import (
     ObjectLock,
     locked_ends,
     object_lock,
-    refuse_creation,
     refuse_locked,
-    refuse_locked_ends,
+    refuse_screen_creation,
     split_locked,
 )
 from ossie_studio.cartographie.value_history import history_page, uncommitted_entry
@@ -787,10 +786,10 @@ async def create_object(
 
 
 def _created(root: Path, obj: CartoObject) -> CartoObject:
-    # Création bloquée par le type (ticket 77515264) : refusée ici, pas pour un import.
-    refuse_creation(root, obj.type)
-    # Une relation vers un objet verrouillé (ticket fb3e6ee5) : refusée, l'import excepté.
-    refuse_locked_ends(root, obj.ref, obj.source, obj.target)
+    # Création bloquée par le type (ticket 77515264), relation vers un objet verrouillé
+    # (ticket fb3e6ee5) : refusées ici comme pour une relation tracée dans un modèle, pas
+    # pour un import.
+    refuse_screen_creation(root, obj)
     return save_object(root, obj, create=True)
 
 

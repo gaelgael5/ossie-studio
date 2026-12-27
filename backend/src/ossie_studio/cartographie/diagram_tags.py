@@ -64,10 +64,20 @@ def _model_file(root: Path, slug: str) -> Path:
     return root / diagram_path(slug)
 
 
+def _read_model_text(file: Path) -> str:
+    """Le texte du modèle ; des octets qui ne sont pas de l'UTF-8 sont un modèle illisible
+    (`model_unreadable`, comme un YAML faux), pas une erreur du serveur (ticket D1)."""
+    try:
+        return file.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise CartographieError("model_unreadable", detail=str(exc)) from None
+
+
 def file_model_tags(root: Path, slug: str) -> dict[str, Any]:
-    """Les tags du modèle et le vocabulaire (section « Tags » de ses propriétés)."""
-    text = _model_file(root, slug).read_text(encoding="utf-8")
-    return tags_payload(file_vocabulary(root), parse_diagram(text).tags or ())
+    """Les tags du modèle et le vocabulaire (section « Tags » de ses propriétés). Un modèle
+    illisible est refusé (`model_unreadable`, `model_invalid`)."""
+    text = _read_model_text(_model_file(root, slug))
+    return tags_payload(file_vocabulary(root), parse_diagram(text, diagram_path(slug)).tags or ())
 
 
 def file_save_model_tags(root: Path, slug: str, wanted: list[str]) -> dict[str, Any]:
@@ -78,7 +88,7 @@ def file_save_model_tags(root: Path, slug: str, wanted: list[str]) -> dict[str, 
     problème reste signalé à l'ouverture du modèle. Un modèle illisible est refusé
     (`model_unreadable`, `model_invalid`) : on ne réécrit pas un fichier qu'on ne sait pas lire."""
     file = _model_file(root, slug)
-    diagram = parse_diagram(file.read_text(encoding="utf-8"), diagram_path(slug))
+    diagram = parse_diagram(_read_model_text(file), diagram_path(slug))
     vocabulary = file_vocabulary(root)
     updated = replace(diagram, tags=checked_tags(vocabulary, wanted, diagram.tags or ()))
     # Aller-retour : seule la ligne des tags bouge dans un fichier écrit à la main.

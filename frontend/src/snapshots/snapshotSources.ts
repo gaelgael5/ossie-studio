@@ -4,6 +4,7 @@ import { CLASS_ERROR_EVENT, CLASS_REFERENCE_UNRESOLVED, CLASS_RESOLVED_EVENT, CL
 import type { ClassErrorDetail, ClassReference, ClassResolvedDetail, ClassSchemaResolver, UrbanClassElement } from '../urbanClass'
 import { ARCHIMATE_TAG, loadUrbanArchimate } from '../cartographie/urbanArchimate'
 import type { ArchimateElement } from '../cartographie/urbanArchimate'
+import { withoutVanished } from '../cartographie/VanishedItems'
 import { applyReferenceStyles, applyRelationStyles, fetchRelationStyles } from '../cartographie/relationStyles'
 import { BPMN_TAG, loadUrbanBpmn } from '../cartographie/urbanBpmn'
 import type { BpmnElement } from '../cartographie/urbanBpmn'
@@ -141,7 +142,10 @@ const SOURCES: Record<SnapshotGenre, GenreSource> = {
       const archimate = element as ArchimateElement
       archimate.readOnly = true
       applyRelationStyles(archimate, styles)
-      await archimate.loadModel(model)
+      // Ticket D12 : un modèle qui cite un objet disparu porte `disparus`, que le contrat du
+      // composant refuse. Retiré ici, sans les noms « ⚠ Disparu » de l'éditeur : l'image
+      // montre la boîte de remplacement, nommée par sa clé.
+      await archimate.loadModel(withoutVanished(model))
     },
   },
   // Ticket f67dbc4b : une seule vue, le diagramme entier. Couleurs par défaut du composant

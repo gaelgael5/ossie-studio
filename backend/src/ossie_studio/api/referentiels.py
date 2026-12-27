@@ -351,10 +351,12 @@ async def get_referentiel(
     name: str,
 ) -> dict[str, object]:
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
+    rights = await internal_rights(conn, user, space_id)
 
     def read(root: Path) -> tuple[Referentiel, Any, list[Any]]:
         ref = read_referentiel(root, name)
-        return ref, _settings_and_icons(root, name), check_targets(root, name, ref.model)
+        broken = check_targets(root, name, ref.model, internal=rights.read)
+        return ref, _settings_and_icons(root, name), broken
 
     found: tuple[Referentiel, Any, list[Any]] = await read_in(target, read)
     ref, (settings, icons), broken = found
@@ -399,11 +401,15 @@ async def preview_model(
 ) -> dict[str, object]:
     """Ce que deviendraient les valeurs existantes avec ce modèle (rien n'est écrit)."""
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
+    rights = await internal_rights(conn, user, space_id)
     ref: Referentiel
     problems: list[Any]
     ref, problems = await read_in(
         target,
-        lambda root: (read_referentiel(root, name), model_problems(root, name, body.model)),
+        lambda root: (
+            read_referentiel(root, name),
+            model_problems(root, name, body.model, internal=rights.read),
+        ),
     )
     if problems:
         # Ticket f3363062 : un référentiel visé absent ou à clé composée se dit avant
@@ -445,7 +451,8 @@ async def save_model(
         # Ticket f3363062 : les référentiels visés existent et ont une clé simple. Les
         # valeurs déjà là ne sont pas revérifiées contre eux (elles seront signalées) :
         # poser une contrainte ne fait pas refuser l'enregistrement du modèle.
-        validate_model_targets(root, name, body.model)
+        # Un référentiel interne ne se vise que par qui peut le voir (ticket dc5df68a).
+        validate_model_targets(root, name, body.model, internal=rights.read)
         # Avec le modèle actuel (ticket a5d937cd) : une propriété renommée garde sa
         # donnée sous son nouveau nom, par la même règle que les réglages ci-dessus ;
         # sans lui elle était retirée des valeurs, ou l'enregistrement refusé si elle
@@ -475,14 +482,20 @@ async def get_values(
     d'affichage dans le modèle, `conditions` donne pour chacune les propriétés qu'elles
     cachent (ticket b808461a : une cellule vide dans la liste)."""
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
+    rights = await internal_rights(conn, user, space_id)
     ref: Referentiel
     settings: dict[str, Any]
 
     def read(root: Path) -> tuple[Referentiel, dict[str, Any], dict[str, Any] | None]:
         ref = read_referentiel(root, name)
         # La liste de choix d'un champ contraint (ticket f3363062) : les clés et labels de
-        # chaque référentiel visé, lus ici une fois, pas à chaque champ ouvert.
-        offered = choices(root, name, ref.model, ref.values) if targets_of(ref.model) else None
+        # chaque référentiel visé, lus ici une fois, pas à chaque champ ouvert. Ceux d'un
+        # référentiel interne, seulement pour qui peut le voir (ticket dc5df68a).
+        offered = (
+            choices(root, name, ref.model, ref.values, internal=rights.read)
+            if targets_of(ref.model)
+            else None
+        )
         return ref, read_model_settings(root, name), offered
 
     found: tuple[Referentiel, dict[str, Any], dict[str, Any] | None] = await read_in(target, read)
@@ -514,13 +527,14 @@ async def verify_values(
     modèle à champs contraints (ticket f3363062) : les valeurs absentes de leur référentiel
     visé qui étaient déjà là ; signalées, elles ne bloquent pas l'enregistrement."""
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
+    rights = await internal_rights(conn, user, space_id)
 
     def check(root: Path) -> tuple[list[Any], list[Any] | None]:
         ref = read_referentiel(root, name)
         problems = check_values(ref.model, body.values)
         if not targets_of(ref.model):
             return problems, None
-        index = TargetIndex(root, (name, ref.model, body.values))
+        index = TargetIndex(root, (name, ref.model, body.values), internal=rights.read)
         absent, kept = absent_problems(ref.model, body.values, ref.values, index)
         return sorted(problems + absent), kept
 
@@ -546,12 +560,15 @@ async def save_values(
     """Enregistre la liste complète des valeurs dans le brouillon, triée par clé ;
     refus (« values_invalid ») si elle n'est pas valide pour le modèle."""
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
+    rights = await internal_rights(conn, user, space_id)
 
     def write(root: Path) -> Referentiel:
         current = read_referentiel(root, name)
         # Ticket f3363062 : une valeur nouvelle absente de son référentiel visé est
         # refusée ; celle qui était déjà là passe (elle est signalée).
-        refuse_new_absent(root, name, current.model, body.values, current.values)
+        refuse_new_absent(
+            root, name, current.model, body.values, current.values, internal=rights.read
+        )
         return write_referentiel(root, name, current.model, body.values, create=False)
 
     ref: Referentiel

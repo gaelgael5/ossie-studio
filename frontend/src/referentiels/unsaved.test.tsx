@@ -321,3 +321,117 @@ describe('garde de sortie : paramètres de l’adresse déclarés (ticket 0820f4
     expect(address()).toBe('/ecran?doc=a')
   })
 })
+
+// Ticket G8 (epic 0dcc66bc) : un enregistrement lancé par le bouton de la page, puis Ctrl+S
+// (ou « Enregistrer et quitter ») pendant l'envoi, partait une seconde fois en parallèle.
+// La page déclare son envoi en cours (`saving`) ; le registre suit ceux qu'il lance.
+function PageWithButton({ send }: { send: () => Promise<unknown> }) {
+  const [dirty, setDirty] = useState(false)
+  const [pending, setPending] = useState(false)
+  const save = async () => {
+    setPending(true)
+    try {
+      await send()
+      setDirty(false)
+    } finally {
+      setPending(false)
+    }
+  }
+  useUnsaved('model', { label: 'Modèle', dirty, saveable: true, saving: pending }, save)
+  useSaveShortcut(() => 'model')
+  return (
+    <>
+      <button type="button" onClick={() => setDirty(true)}>
+        modifier
+      </button>
+      <button type="button" disabled={pending} onClick={() => void save().catch(() => undefined)}>
+        bouton de la page
+      </button>
+      <Link to="/ailleurs">partir</Link>
+    </>
+  )
+}
+
+describe('un enregistrement à la fois, quel que soit le geste (ticket G8)', () => {
+  const press = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))
+
+  function setupPage() {
+    const sends: (() => void)[] = []
+    const fails: ((e: Error) => void)[] = []
+    const send = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          sends.push(resolve)
+          fails.push(reject)
+        }),
+    )
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/ecran',
+          element: (
+            <UnsavedProvider>
+              <PageWithButton send={send} />
+            </UnsavedProvider>
+          ),
+        },
+        { path: '/ailleurs', element: <p>ailleurs</p> },
+      ],
+      { initialEntries: ['/ecran'] },
+    )
+    render(<RouterProvider router={router} />)
+    return { send, finish: () => act(async () => sends.at(-1)?.()), fail: () => act(async () => fails.at(-1)?.(new Error('refus'))) }
+  }
+
+  it('bouton de la page, puis Ctrl+S pendant l’envoi : un seul envoi', async () => {
+    const user = userEvent.setup()
+    const { send, finish } = setupPage()
+    await user.click(screen.getByRole('button', { name: 'modifier' }))
+    await user.click(screen.getByRole('button', { name: 'bouton de la page' }))
+    press()
+    expect(send).toHaveBeenCalledTimes(1)
+    await finish()
+  })
+
+  it('après le retour du bouton, en échec comme en succès, Ctrl+S relance un envoi', async () => {
+    const user = userEvent.setup()
+    const { send, fail, finish } = setupPage()
+    await user.click(screen.getByRole('button', { name: 'modifier' }))
+    await user.click(screen.getByRole('button', { name: 'bouton de la page' }))
+    await fail()
+    press()
+    expect(send).toHaveBeenCalledTimes(2)
+    await finish()
+    await user.click(screen.getByRole('button', { name: 'modifier' }))
+    press()
+    expect(send).toHaveBeenCalledTimes(3)
+    await finish()
+  })
+
+  it('« Enregistrer et quitter » pendant l’envoi du bouton : attend cet envoi, n’en lance pas un second, puis part', async () => {
+    const user = userEvent.setup()
+    const { send, finish } = setupPage()
+    await user.click(screen.getByRole('button', { name: 'modifier' }))
+    await user.click(screen.getByRole('button', { name: 'bouton de la page' }))
+    await user.click(screen.getByRole('link', { name: 'partir' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer et quitter' }))
+    expect(send).toHaveBeenCalledTimes(1)
+    await finish()
+    expect(await screen.findByText('ailleurs')).toBeInTheDocument()
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('« Enregistrer et quitter » pendant un envoi lancé par Ctrl+S : un seul envoi', async () => {
+    const user = userEvent.setup()
+    const { send, finish } = setupPage()
+    await user.click(screen.getByRole('button', { name: 'modifier' }))
+    press()
+    await user.click(screen.getByRole('link', { name: 'partir' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer et quitter' }))
+    expect(send).toHaveBeenCalledTimes(1)
+    await finish()
+    expect(await screen.findByText('ailleurs')).toBeInTheDocument()
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+})
+

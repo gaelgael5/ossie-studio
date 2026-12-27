@@ -54,7 +54,7 @@ from ossie_studio.imports.graphql_request import (
     document_of,
     parse_graphql_request,
 )
-from ossie_studio.imports.rest import RestError, auth_for, to_model
+from ossie_studio.imports.rest import EXCERPT, RestError, auth_for, to_model
 from ossie_studio.imports.rest_request import RestRequestError
 from ossie_studio.problems import Problem
 from ossie_studio.referentiels.model import dump_model
@@ -69,6 +69,7 @@ from tests.test_import_rest import (
     TOKEN,
     FakeApi,
     Person,
+    _answering,
     _caps,
     _closed_port,
     _draft,
@@ -473,6 +474,22 @@ def test_reponse_en_erreur(
     assert {k: refused.value.detail[k] for k in detail} == detail
     if code == "import_graphql_errors":
         assert refused.value.detail["errors"][0]["message"]
+
+
+@pytest.mark.parametrize(
+    ("status", "code"), [(200, "import_graphql_not_graphql"), (400, "import_rest_status")]
+)
+def test_extrait_jeton_coupe_par_la_borne_masque(status: int, code: str) -> None:
+    # Ticket 8006cdc2 : l'extrait se prend sur le corps déjà masqué. Sinon le jeton que la
+    # borne coupe en deux n'est plus reconnu, et son début reste lisible.
+    before = '{"trace": "' + "." * (EXCERPT - 25)
+    body = (before + TOKEN + '", "fin": "' + "." * 60 + '"}').encode()
+    request = bind(parse_graphql_request(_request("/graphql")), "https://api.example.com")
+    with pytest.raises(RestError) as refused:
+        fetch_page(request, auth_for("api_token", SecretValue(TOKEN)), run=_answering(body, status))
+    assert refused.value.code == code
+    excerpt = refused.value.detail["excerpt"]
+    assert excerpt == (before + '***", "fin": "' + "." * 60)[:EXCERPT]
 
 
 def test_reponse_qui_renvoie_le_secret_masquee(graphql_api: FakeApi) -> None:

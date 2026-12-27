@@ -23,6 +23,49 @@ ENVIRONMENT_ID = "102"
 _CONNECTION = re.compile(r"\b(applied|definition) \{ (\w+)\(first")
 
 
+def _selected(query: str) -> dict[str, Any]:
+    """Les champs demandés par une requête, en arbre (arguments retirés)."""
+    root: dict[str, Any] = {}
+    stack, last = [root], ""
+    for token in re.findall(r"\w+|[{}]", re.sub(r"\([^()]*\)", "", query)):
+        if token == "{":
+            stack.append(stack[-1][last])
+        elif token == "}":
+            stack.pop()
+        else:
+            last = token
+            stack[-1].setdefault(last, {})
+    return root["query"]
+
+
+def _paths(tree: dict[str, Any], prefix: str = "") -> set[str]:
+    found: set[str] = set()
+    for name, sub in tree.items():
+        found |= {prefix + name} | _paths(sub, f"{prefix}{name}.")
+    return found
+
+
+def _project(value: Any, tree: dict[str, Any]) -> Any:
+    """Ce que GraphQL rend d'une valeur : les champs demandés, et eux seuls."""
+    if isinstance(value, list):
+        return [_project(v, tree) for v in value]
+    if not tree or not isinstance(value, dict):
+        return value
+    return {name: _project(value.get(name), sub) for name, sub in tree.items()}
+
+
+@dataclass
+class Outage:
+    """Une panne de dbt : les `times` prochaines requêtes qui demandent `field` reçoivent
+    `status` et `body` (du HTML par défaut) ; à partir de la deuxième page si `next_page`."""
+
+    field: str
+    status: int = 502
+    times: int = 1
+    body: Any = "<html>Bad Gateway</html>"
+    next_page: bool = False
+
+
 def _columns(*names: str, lineage: dict[str, list[dict[str, str]]] | None = None) -> dict[str, Any]:
     return {
         "owner": "transform",
@@ -217,9 +260,12 @@ class FakeDbtAccount:
     )
     # Discovery API : les nœuds de l'environnement `ENVIRONMENT_ID`, par champ GraphQL.
     nodes: dict[str, list[dict[str, Any]]] = field(default_factory=sample_nodes)
-    # Champs (de nœud ou de connexion) que l'API ne connaît pas : une requête qui en
-    # demande un est refusée par une erreur GraphQL.
+    # Champs (de nœud ou de connexion) que l'API ne connaît pas, par leur nom ou la fin de
+    # leur chemin (`columns.tags`) : une requête qui en demande un est refusée par une
+    # erreur GraphQL, avec le statut `refusal_status` (200 ou 400 selon les serveurs).
     unknown_fields: set[str] = field(default_factory=set)
+    refusal_status: int = 200
+    outage: Outage | None = None
     # `applied` vaut null : aucun run réussi.
     applied_null: bool = False
     page_size_cap: int | None = None
@@ -293,10 +339,29 @@ class FakeDbtAccount:
         body = json.loads(request.content)
         query = str(body.get("query", ""))
         variables = body.get("variables") or {}
-        unknown = [f for f in self.unknown_fields if re.search(rf"\b{f}\b", query)]
+        tree = _selected(query)
+        paths = _paths(tree)
+
+        def asks(name: str) -> bool:
+            return any(p == name or p.endswith(f".{name}") for p in paths)
+
+        outage = self.outage
+        if (
+            outage is not None
+            and outage.times > 0
+            and asks(outage.field)
+            and (variables.get("after") or not outage.next_page)
+        ):
+            outage.times -= 1
+            if isinstance(outage.body, str):
+                return httpx.Response(outage.status, text=outage.body)
+            return httpx.Response(outage.status, json=outage.body)
+        unknown = [f for f in sorted(self.unknown_fields) if asks(f)]
         if unknown:
-            message = f"Cannot query field '{unknown[0]}'"
-            return httpx.Response(200, json={"data": None, "errors": [{"message": message}]})
+            message = f"Cannot query field '{unknown[0].split('.')[-1]}'"
+            return httpx.Response(
+                self.refusal_status, json={"data": None, "errors": [{"message": message}]}
+            )
         if str(variables.get("id")) != ENVIRONMENT_ID:
             return httpx.Response(200, json={"data": {"environment": None}})
         found = _CONNECTION.search(query)
@@ -314,8 +379,9 @@ class FakeDbtAccount:
         offset = int(variables.get("after") or 0)
         page = rows[offset : offset + first]
         end = offset + len(page)
+        wanted = tree["environment"][state][name]["edges"]["node"]
         connection = {
-            "edges": [{"node": n} for n in page],
+            "edges": [{"node": _project(n, wanted)} for n in page],
             "pageInfo": {"hasNextPage": end < len(rows), "endCursor": str(end)},
             "totalCount": len(rows) + self.total_bonus,
         }

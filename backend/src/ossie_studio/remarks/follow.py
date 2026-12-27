@@ -197,7 +197,9 @@ def _walk(node: Any, parts: list[str]) -> bool:
             if key in node and _walk(node[key], parts[size:]):
                 return True
         return False
-    if isinstance(node, list) and parts[0].isdigit():
+    # Un indice de liste ne s'écrit qu'en chiffres ASCII : `str.isdigit` accepte aussi des
+    # chiffres Unicode (`²`, `①`, `٣`) que `int` ne lit pas, ou lit autrement.
+    if isinstance(node, list) and parts[0].isascii() and parts[0].isdigit():
         index = int(parts[0])
         return index < len(node) and _walk(node[index], parts[1:])
     return False

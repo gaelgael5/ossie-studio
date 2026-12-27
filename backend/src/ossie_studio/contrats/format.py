@@ -115,6 +115,9 @@ VERSIONS_DIR = "versions"
 ORIGINALS_DIR = "swagger2"
 DOCUMENTS_DIR = "documents"
 DOCUMENT_SUFFIX = ".md"
+# Le fichier d'une version de contrat : un contrat d'API pèse quelques centaines de Ko ; au-delà,
+# c'est une erreur. La même borne pour toute version déposée : à l'écran, par URL, par le MCP.
+MAX_VERSION_BYTES = 5_000_000
 # Un fichier joint (Gael, 24/12/2026 : « ajouter des documents à uploader dans les
 # contrats ») : un document du contrat qui est un fichier téléversé, de tout type, gardé
 # tel quel dans le dépôt de l'espace (il passe par le brouillon et la publication, comme le
@@ -443,10 +446,13 @@ def attachment_path(domain: str, key: str, document_key: str, file_name: str) ->
 def attachment_name(file_name: str | None) -> str:
     """Le nom d'origine d'un fichier téléversé, gardé dans le manifeste : sans chemin (le
     navigateur peut en envoyer un, à barres obliques ou inverses), sans caractère de
-    contrôle, borné ; vide s'il n'en reste rien."""
+    contrôle, borné ; vide s'il n'en reste rien. Stable (ticket D20c) : appliquée à son
+    propre résultat, elle le rend tel quel, ce que `_check_attachment` exige. Le nom est
+    donc coupé avant d'être nettoyé : une coupe juste après une espace ne laisse pas
+    d'espace finale."""
     name = (file_name or "").replace("\\", "/").rsplit("/", 1)[-1]
-    name = "".join(ch for ch in name if ch.isprintable()).strip()
-    return "" if name in (".", "..") else name[:ATTACHMENT_NAME_MAX]
+    name = "".join(ch for ch in name if ch.isprintable()).strip()[:ATTACHMENT_NAME_MAX].strip()
+    return "" if name in (".", "..") else name
 
 
 def split_contract_file(rel: str) -> tuple[str, str] | None:

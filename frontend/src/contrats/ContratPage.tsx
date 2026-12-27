@@ -1,8 +1,10 @@
 import { Suspense, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { api } from '../apiClient'
+import { BranchDownloadLink } from '../components/BranchDownloadLink'
+import { UnsavedProvider } from '../referentiels/unsaved'
 import type {
   ContractView,
   ContratDetail,
@@ -26,6 +28,7 @@ import { lazyChunk } from '../lazyChunk'
 import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
 import { CONTRAT_DOCUMENT_PARAM, CONTRAT_VERSION_PARAM, CONTRATS_PATH, contratDomainPath } from './paths'
+import { useAddressChoice } from './addressChoice'
 import { PickRawContractDialog } from './PickRawContractDialog'
 import { ContractPaste } from './ContractPaste'
 import { ContractDropZone, type PickedFile } from './ContractDropZone'
@@ -62,7 +65,12 @@ export function ContratPage() {
       </main>
     )
   }
-  return <ContratScreen key={key} spaceId={ws.spaceId} branchId={ws.branchId} contratKey={key} />
+  // La garde de sortie (ticket C12) : la rédaction d'un document du contrat s'y déclare.
+  return (
+    <UnsavedProvider>
+      <ContratScreen key={key} spaceId={ws.spaceId} branchId={ws.branchId} contratKey={key} />
+    </UnsavedProvider>
+  )
 }
 
 function problemText(t: ReturnType<typeof useTranslation>['t'], p: ContratProblem): string {
@@ -77,12 +85,14 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
   // Ouvert depuis un autre écran (Documentation, thème) : on y revient (ticket 0a5b6031).
   const origin = useOrigin()
   // `?document=<clé>` ouvre ce document (« Employé dans » d'une définition, ticket c56a976a).
-  const [searchParams] = useSearchParams()
   // `?version=<référence>` ouvre cette version (« Afficher la dernière version » du menu
-  // d'une vignette, Gael, 17/12/2026) et l'amène à l'écran.
+  // d'une vignette, Gael, 17/12/2026) et l'amène à l'écran. Un lien suivi sans quitter la
+  // fiche les rouvre aussi (ticket G6).
+  const [searchParams] = useSearchParams()
+  const navigation = useLocation().key
   const openedVersion = searchParams.get(CONTRAT_VERSION_PARAM)
-  const [shownVersion, setShownVersion] = useState<string | null>(openedVersion)
-  const [shownDocument, setShownDocument] = useState<string | null>(searchParams.get(CONTRAT_DOCUMENT_PARAM))
+  const [shownVersion, setShownVersion] = useAddressChoice(CONTRAT_VERSION_PARAM)
+  const [shownDocument, setShownDocument] = useAddressChoice(CONTRAT_DOCUMENT_PARAM)
   // `url` : fichier récupéré après « Ouvrir » sur un contrat protégé (ticket 88b24cc4).
   const [depositing, setDepositing] = useState<{ name: string | null; file?: PickedFile; url?: string } | null>(null)
   const [addingUrl, setAddingUrl] = useState(false)
@@ -201,11 +211,11 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
           {data.format === 'fichiers' ? (
             // Contrat de fichiers (ticket c568a195) : le corps décrit des fichiers, écrits
             // dans Ossie ; ni dépôt, ni version marquée depuis raw, ni schéma d'opération.
-            <FilesSpecSections spaceId={spaceId} branchId={branchId} contract={data} editable={editable} initialVersion={openedVersion} />
+            <FilesSpecSections spaceId={spaceId} branchId={branchId} contract={data} editable={editable} chosen={shownVersion} onChoose={setShownVersion} />
           ) : data.format === 'messages' ? (
             // Contrat de messages (ticket 49e90b62) : écrit dans Ossie comme un contrat de
             // fichiers ; le corps décrit la technologie, les canaux et leurs messages.
-            <MessagesSpecSections spaceId={spaceId} branchId={branchId} contract={data} editable={editable} initialVersion={openedVersion} />
+            <MessagesSpecSections spaceId={spaceId} branchId={branchId} contract={data} editable={editable} chosen={shownVersion} onChoose={setShownVersion} />
           ) : (
             <>
               <VersionsSection
@@ -227,6 +237,7 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
                   contract={data}
                   name={shownVersion}
                   reveal={shownVersion === openedVersion}
+                  revealOn={navigation}
                 />
               ) : null}
               <SchemasSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
@@ -516,19 +527,18 @@ function VersionRow({
       <td>
         <span className="row">
           {version.available ? (
-            <a className="btn btn-sm" href={downloadUrl} download>
+            <BranchDownloadLink className="btn btn-sm" path={downloadUrl}>
               {t('contratDownload')}
-            </a>
+            </BranchDownloadLink>
           ) : null}
           {pdfUrl ? (
-            <a
+            <BranchDownloadLink
               className="btn btn-sm"
-              href={pdfUrl}
-              download
+              path={pdfUrl}
               aria-label={t('contratVersionPdfLabel', { name: version.name })}
             >
               {t('contratVersionPdf')}
-            </a>
+            </BranchDownloadLink>
           ) : null}
           {editable && version.origin === 'deposited' ? (
             <button type="button" className="btn btn-sm" onClick={onReplace}>
@@ -664,6 +674,7 @@ function VersionView({
   contract,
   name,
   reveal = false,
+  revealOn,
 }: {
   spaceId: string
   branchId: string
@@ -671,15 +682,18 @@ function VersionView({
   name: string
   /** Ouverte par l'adresse (`?version=`) : amenée à l'écran à son arrivée. */
   reveal?: boolean
+  /** La navigation en cours : un lien suivi sans quitter la fiche l'amène à l'écran aussi. */
+  revealOn?: string
 }) {
   const { t } = useTranslation()
   const contractKey = contract.key
   const box = useRef<HTMLElement>(null)
   useEffect(() => {
     if (reveal) box.current?.scrollIntoView?.({ block: 'start' })
-    // À l'arrivée seulement : changer de version ensuite ne fait pas défiler la page.
+    // À l'arrivée et à chaque navigation seulement : changer de version par un clic ne
+    // fait pas défiler la page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [revealOn])
   // Une opération qui a des schémas complémentaires l'indique, avec un lien (ticket 91d29a37).
   const schemaCount = (operation: string) => (contract.schemas ?? []).filter((s) => s.operation === operation).length
   const [tab, setTab] = useState<'readable' | 'swagger' | 'text'>('readable')
@@ -725,9 +739,9 @@ function VersionView({
       <div className="row">
         <p className="panel-label">{t('contratVersionView', { name })}</p>
         {data ? (
-          <a className="btn btn-sm" href={api.contratVersionDownloadUrl(spaceId, branchId, contractKey, name)} download>
+          <BranchDownloadLink className="btn btn-sm" path={api.contratVersionDownloadUrl(spaceId, branchId, contractKey, name)}>
             {t('contratDownload')}
-          </a>
+          </BranchDownloadLink>
         ) : null}
       </div>
       <ErrorList messages={version.error ? errorMessages(t, version.error) : []} />
@@ -1178,7 +1192,17 @@ function AddDocumentDialog({
           <legend>{t('contratDocumentKind')}</legend>
           <span className="row">
             <label className="row">
-              <input type="radio" name="contrat-document-kind" checked={kind === 'written'} onChange={() => setKind('written')} />
+              <input
+                type="radio"
+                name="contrat-document-kind"
+                checked={kind === 'written'}
+                onChange={() => {
+                  setKind('written')
+                  // Le champ « Fichier » disparaît, et revient vide : le fichier choisi est
+                  // oublié avec lui, rien ne part que l'écran ne montre plus (ticket E8).
+                  setFile(null)
+                }}
+              />
               {t('contratDocumentKindWritten')}
             </label>
             <label className="row">

@@ -226,6 +226,9 @@ class _FakeRawConn:
     async def fetch(self, *_args: object) -> list[dict[str, str]]:
         return self.rows
 
+    def is_in_transaction(self) -> bool:
+        return False
+
     async def executemany(self, _query: str, args: list[tuple[Any, ...]]) -> None:
         self.updates.extend(args)
 

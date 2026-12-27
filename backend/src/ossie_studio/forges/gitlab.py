@@ -25,8 +25,11 @@ from ossie_studio.forges.base import (
     WriteCheck,
     check_listing,
     identity_field,
+    json_object,
     listing_body,
     pr_error,
+    read_body,
+    read_items,
     repo_path,
 )
 from ossie_studio.forges.repository_name import (
@@ -63,7 +66,10 @@ _DEVELOPER_ACCESS = 30
 _STATES = {"opened": PR_OPEN, "merged": PR_MERGED, "closed": PR_CLOSED, "locked": PR_CLOSED}
 
 
-def _merge_request(data: dict[str, Any]) -> PullRequest:
+def _merge_request(body: Any) -> PullRequest:
+    """Une merge request lue dans un corps de réponse ; un corps d'une autre forme lève
+    l'une des exceptions de `MALFORMED_BODY` (voir `read_body`)."""
+    data = json_object(body)
     return PullRequest(
         id=str(data["iid"]),
         number=int(data["iid"]),
@@ -296,7 +302,7 @@ class GitLabStrategy:
         )
         if response.status_code >= 400:
             raise pr_error(response, token, not_found="forge_branch_not_found")
-        return _merge_request(response.json())
+        return read_body(response, _merge_request)
 
     async def get_pull_request(
         self, client: httpx.AsyncClient, url: str, token: str, repo: str, pr_id: str
@@ -304,7 +310,7 @@ class GitLabStrategy:
         response = await _send(client, "GET", f"{_mrs(url, repo)}/{pr_id}", token)
         if response.status_code >= 400:
             raise pr_error(response, token)
-        return _merge_request(response.json())
+        return read_body(response, _merge_request)
 
     async def list_pull_requests(
         self, client: httpx.AsyncClient, url: str, token: str, repo: str, *, target: str
@@ -328,8 +334,8 @@ class GitLabStrategy:
             )
             if response.status_code >= 400:
                 raise pr_error(response, token)
-            batch = response.json()
-            found.extend(_merge_request(item) for item in batch)
+            batch = read_items(response, _merge_request)
+            found.extend(batch)
             if len(batch) < _PER_PAGE:
                 return found
             page += 1
@@ -354,7 +360,7 @@ class GitLabStrategy:
         )
         if response.status_code >= 400:
             raise pr_error(response, token)
-        return _merge_request(response.json())
+        return read_body(response, _merge_request)
 
     async def merge_pull_request(
         self,
@@ -369,7 +375,7 @@ class GitLabStrategy:
         response = await _send(client, "PUT", f"{_mrs(url, repo)}/{pr_id}/merge", token, json=body)
         if response.status_code >= 400:
             raise pr_error(response, token, refused="forge_merge_refused")
-        return _merge_request(response.json())
+        return read_body(response, _merge_request)
 
     async def delete_branch(
         self, client: httpx.AsyncClient, url: str, token: str, repo: str, branch: str

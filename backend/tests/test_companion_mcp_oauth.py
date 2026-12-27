@@ -997,6 +997,70 @@ async def test_editeur_injoignable_au_renouvellement_la_session_s_ouvre_et_rien_
     assert await _state(ana, sid) == "ok"
 
 
+class _Journal:
+    """Faux journaliseur de `mcp_oauth` : retient chaque événement et ses champs."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict[str, Any]]] = []
+
+    def _record(self, event: str, **fields: Any) -> None:
+        self.events.append((event, fields))
+
+    info = warning = error = debug = exception = _record
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "media_type"),
+    [
+        (429, '{"error": "slow_down"}', "application/json"),
+        (408, "", "text/plain"),
+        (403, "<html><body>Pare-feu</body></html>", "text/html"),
+        (401, '{"error": "invalid_client"}', "application/json"),
+        (400, "", "application/json"),
+        (400, "pas du JSON", "text/plain"),
+        (400, '{"error": "invalid_request"}', "application/json"),
+    ],
+    ids=["429", "408", "403-html", "401-invalid_client", "400-vide", "400-texte", "400-autre"],
+)
+async def test_refus_passager_au_renouvellement_la_connexion_est_gardee(
+    app: FastAPI,
+    admin: AsyncClient,
+    engine: EngineRuntime,
+    mcp: FakeMcp,
+    auth: FakeAuthServer,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    body: str,
+    media_type: str,
+) -> None:
+    journal = _Journal()
+    monkeypatch.setattr(mcp_oauth, "log", journal)
+    sid, user_id, ana = await _setup(app, admin)
+    await _connect(ana, auth, sid)
+    await _enable(ana, sid)
+    _, before = await _stored(app)
+    await _age(app)
+    auth.token_raw = (status, body, media_type)
+    spec = await _open(app, engine, user_id)
+    # La session s'ouvre, sans ce MCP.
+    assert spec.extra_mcp == ()
+    assert list(session_options(spec)["mcp"]["servers"]) == [MCP_SERVER]
+    assert await _state(ana, sid) == "unreachable"
+    # Rien ne dit que le jeton de renouvellement est perdu : il est gardé.
+    assert (await _stored(app))[1].refresh_token == before.refresh_token
+    assert len(_refreshes(auth)) == 1
+    # Aucun jeton dans le journal.
+    logged = json.dumps([fields for _, fields in journal.events], default=str)
+    assert before.refresh_token not in logged and before.access_token not in logged
+    # Le serveur d'autorisation répond de nouveau : l'ouverture suivante renouvelle.
+    auth.token_raw = None
+    await _reset(ana)
+    assert len((await _open(app, engine, user_id)).extra_mcp) == 1
+    assert await _state(ana, sid) == "ok"
+    _, after = await _stored(app)
+    assert after.access_token != before.access_token
+
+
 async def test_jeton_echu_sans_renouvellement_signale_et_ignore(
     app: FastAPI, admin: AsyncClient, engine: EngineRuntime, mcp: FakeMcp, auth: FakeAuthServer
 ) -> None:

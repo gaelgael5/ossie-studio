@@ -22,9 +22,13 @@ from ossie_studio.forges.base import (
     ForgeRepo,
     PullRequest,
     WriteCheck,
+    body_guard,
     check_listing,
+    json_object,
     listing_body,
     pr_error,
+    read_body,
+    read_items,
     repo_path,
 )
 from ossie_studio.forges.repository_name import checked_repository, repository_name_valid
@@ -99,7 +103,10 @@ def _cited_repo_api(url: str, repo: str) -> str:
     return f"{url.rstrip('/')}/{_segment(project)}/_apis/git/repositories/{_segment(name)}"
 
 
-def _azure_pr(data: dict[str, Any], url: str, repo: str) -> PullRequest:
+def _azure_pr(body: Any, url: str, repo: str) -> PullRequest:
+    """Une pull request lue dans un corps de réponse ; un corps d'une autre forme lève
+    l'une des exceptions de `MALFORMED_BODY` (voir `read_body`)."""
+    data = json_object(body)
     number = int(data["pullRequestId"])
     project, _, name = repo.partition("/")
     web = (data.get("repository") or {}).get("webUrl") or (
@@ -118,6 +125,15 @@ def _azure_pr(data: dict[str, Any], url: str, repo: str) -> PullRequest:
         # Azure ne renseigne `forkSource` que pour une PR venue d'un fork.
         from_fork=bool(data.get("forkSource")),
     )
+
+
+def _pr_object(body: Any, url: str, repo: str) -> dict[str, Any]:
+    """Le corps d'une réponse qui doit être une pull request, vérifié : il se lit comme
+    une pull request (ticket D8). Un objet sans identifiant ni statut faisait attendre la
+    fusion comme si la forge la traitait."""
+    data = json_object(body)
+    _azure_pr(data, url, repo)
+    return data
 
 
 def _failed(response: httpx.Response) -> bool:
@@ -315,8 +331,7 @@ class AzureDevOpsStrategy:
         response = await _send(client, "GET", f"{_repo_api(url, repo)}/pullrequests/{pr_id}", token)
         if _failed(response):
             raise pr_error(response, token)
-        data: dict[str, Any] = response.json()
-        return data
+        return read_body(response, lambda body: _pr_object(body, url, repo))
 
     async def open_pull_request(
         self,
@@ -344,7 +359,7 @@ class AzureDevOpsStrategy:
         )
         if _failed(response):
             raise pr_error(response, token, not_found="forge_branch_not_found")
-        return _azure_pr(response.json(), url, repo)
+        return read_body(response, lambda data: _azure_pr(data, url, repo))
 
     async def get_pull_request(
         self, client: httpx.AsyncClient, url: str, token: str, repo: str, pr_id: str
@@ -371,8 +386,8 @@ class AzureDevOpsStrategy:
             )
             if _failed(response):
                 raise pr_error(response, token)
-            batch = response.json().get("value", [])
-            found.extend(_azure_pr(item, url, repo) for item in batch)
+            batch = read_items(response, lambda item: _azure_pr(item, url, repo), "value")
+            found.extend(batch)
             if len(batch) < _TOP:
                 # Azure rend les plus récentes d'abord : la file se lit dans l'ordre.
                 return sorted(found, key=lambda pr: pr.number)
@@ -404,7 +419,7 @@ class AzureDevOpsStrategy:
         response = await _send(client, "PATCH", base, token, json={"status": "abandoned"})
         if _failed(response):
             raise pr_error(response, token)
-        return _azure_pr(response.json(), url, repo)
+        return read_body(response, lambda data: _azure_pr(data, url, repo))
 
     async def merge_pull_request(
         self,
@@ -470,7 +485,7 @@ class AzureDevOpsStrategy:
         )
         if _failed(response):
             raise pr_error(response, token, refused="forge_merge_refused")
-        data: dict[str, Any] = response.json()
+        data = read_body(response, lambda body: _pr_object(body, url, repo))
         for attempt in range(self.merge_poll_attempts):
             if data.get("status") == "completed":
                 return _azure_pr(data, url, repo)
@@ -494,7 +509,9 @@ class AzureDevOpsStrategy:
         if _failed(response):
             raise pr_error(response, token, not_found="forge_branch_not_found")
         name = f"{_HEADS}{branch}"
-        found = [r for r in response.json().get("value", []) if r.get("name") == name]
+        refs_found = read_items(response, json_object, "value")
+        with body_guard():
+            found = [str(ref["objectId"]) for ref in refs_found if ref.get("name") == name]
         if not found:
             raise ForgeError("forge_branch_not_found")
         update = await _send(
@@ -502,11 +519,11 @@ class AzureDevOpsStrategy:
             "POST",
             refs,
             token,
-            json=[{"name": name, "oldObjectId": found[0]["objectId"], "newObjectId": _ZERO_SHA}],
+            json=[{"name": name, "oldObjectId": found[0], "newObjectId": _ZERO_SHA}],
         )
         if _failed(update):
             raise pr_error(update, token, not_found="forge_branch_not_found")
-        results = update.json().get("value", [])
+        results = read_items(update, json_object, "value")
         if results and not results[0].get("success", True):
             raise ForgeError("forge_refused", str(results[0].get("customMessage") or "")[:300])
 

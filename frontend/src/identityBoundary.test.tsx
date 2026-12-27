@@ -1,7 +1,8 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
+import { useEffect } from 'react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from './i18n'
 import { App } from './App'
@@ -15,6 +16,18 @@ afterEach(() => {
 })
 
 type Who = 'alice' | 'bob' | null
+
+/** Le chemin affiché, relevé dans un effet. Monté après `<App />`, son effet passe après
+ * ceux de l'application : quand il change, le menu de la personne s'est déjà refermé
+ * pour ce changement de chemin (`Layout`, fermeture au changement de route). */
+const shownPath = { current: '' }
+function ShownPath() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    shownPath.current = pathname
+  }, [pathname])
+  return null
+}
 
 function sessionOf(who: Who) {
   return who
@@ -67,6 +80,7 @@ describe('changement de personne dans un onglet (App)', () => {
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/mes-secrets']}>
           <App />
+          <ShownPath />
         </MemoryRouter>
       </QueryClientProvider>,
     )
@@ -77,8 +91,12 @@ describe('changement de personne dans un onglet (App)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Continuer' }))
     await userEvent.type(await screen.findByLabelText('Mot de passe'), 'motdepasse-de-bob')
     await userEvent.click(screen.getByRole('button', { name: 'Se connecter' }))
-    // La navigation après la connexion est une transition : le menu s'ouvre une fois arrivé.
+    // La navigation après la connexion est une transition : le champ « Mot de passe »
+    // disparaît (la session est relue) avant que le chemin quitte `/login`, et le menu
+    // ouvert entre les deux serait refermé par le changement de chemin. Le menu s'ouvre
+    // donc une fois le chemin arrivé (ticket G12).
     await waitFor(() => expect(screen.queryByLabelText('Mot de passe')).toBeNull())
+    await waitFor(() => expect(shownPath.current).not.toBe('/login'))
     await userEvent.click(await screen.findByRole('button', { name: /bob@example\.org/ }))
     await userEvent.click(screen.getByRole('menuitem', { name: 'Mes secrets' }))
     await waitFor(() => expect(calls).toContain('bob: GET /api/me/secrets'))
