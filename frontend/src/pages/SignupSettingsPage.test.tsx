@@ -75,6 +75,39 @@ describe('Inscriptions', () => {
     })
   })
 
+  // Ticket A2-bis (epic 0dcc66bc) : accepter les inscriptions peut être refusé à un
+  // non-administrateur quand de nouveaux comptes recevraient plus que ses droits ; l'écran le
+  // dit et renvoie à un administrateur.
+  it('accepter les inscriptions refusé au-delà de ses droits : affiche le texte de la page Inscriptions', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        if (path === '/api/signup/settings' && init?.method === 'PUT') {
+          const refused = { error: 'grant_exceeds_own_rights' }
+          return Promise.resolve({ ok: false, status: 403, text: () => Promise.resolve(JSON.stringify(refused)) })
+        }
+        let body: unknown = {}
+        if (path === '/api/session') body = { user: { email: 'a@b.c' }, capabilities: ['settings:read', 'settings:write'] }
+        else if (path === '/api/signup/configs') body = { configs: [], teams: [], profiles: [] }
+        else if (path === '/api/signup/settings') body = SETTINGS
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <SignupSettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox', { name: 'Accepter les inscriptions' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByText(/Sur la page Inscriptions, la règle vaut aussi pour ce que recevront les nouveaux comptes/)).toBeInTheDocument()
+    expect(screen.getByText(/Demandez à un administrateur de faire ce changement/)).toBeInTheDocument()
+    expect(screen.queryByText('Réglage enregistré.')).not.toBeInTheDocument()
+  })
+
   it('acceptées mais suspendues faute de serveur de mail : la page le dit et renvoie au serveur de mail', async () => {
     setup({ ...SETTINGS, signup_enabled: true, profile_id: 'p1', offered: { signup: false, reset: false, suspended: 'mail' } })
     expect(await screen.findByText(/suspendues : le serveur de mail est désactivé/)).toBeInTheDocument()

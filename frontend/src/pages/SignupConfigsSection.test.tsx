@@ -155,6 +155,18 @@ describe('Configurations d’inscription', () => {
     expect(screen.queryByText('Configurations enregistrées.')).not.toBeInTheDocument()
   })
 
+  // Ticket A2-bis (epic 0dcc66bc) : retirer une configuration peut être refusé à un
+  // non-administrateur ; l'écran dit pourquoi et renvoie à un administrateur.
+  it('retrait refusé au-delà de ses droits : affiche le texte de la page Inscriptions', async () => {
+    setup({ configs: [TEAM_CONFIG], refuse: { error: 'grant_exceeds_own_rights', error_args: {} } })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Retirer la configuration exemple.fr' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les configurations' }))
+    expect(await screen.findByText(/Sur la page Inscriptions, la règle vaut aussi pour ce que recevront les nouveaux comptes/)).toBeInTheDocument()
+    expect(screen.getByText(/Demandez à un administrateur de faire ce changement/)).toBeInTheDocument()
+    expect(screen.queryByText('Configurations enregistrées.')).not.toBeInTheDocument()
+  })
+
   it('sans droit de modifier : lecture seule', async () => {
     setup({ configs: [TEAM_CONFIG], readOnly: true })
     expect(await screen.findByDisplayValue('exemple.fr')).toBeDisabled()

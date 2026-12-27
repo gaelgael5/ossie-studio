@@ -103,6 +103,33 @@ test('chaque code de problème émis par le serveur a son texte FR et EN', () =>
   expect(missing).toEqual([])
 })
 
+// Ticket A2-bis (epic 0dcc66bc) : sur la page Inscriptions, ce refus vient aussi d'un geste qui
+// n'attribue aucun profil (accepter les inscriptions, retirer une configuration…) : de nouveaux
+// comptes recevraient une équipe ou un profil que la personne ne peut pas donner. Le texte nomme
+// ces gestes et renvoie à un administrateur, sans promettre de nommer l'équipe ou le profil.
+test('le refus « au-delà de vos droits » décrit aussi les gestes de la page Inscriptions (ticket A2-bis)', () => {
+  const frText = fr.translation.errors.grant_exceeds_own_rights
+  for (const words of [
+    'Sur la page Inscriptions',
+    'accepter les inscriptions',
+    'ajouter, modifier ou retirer une configuration',
+    'une équipe ou un profil que vous ne pouvez pas donner vous-même',
+    'Demandez à un administrateur',
+  ]) {
+    expect(frText).toContain(words)
+  }
+  const enText = en.translation.errors.grant_exceeds_own_rights
+  for (const words of [
+    'On the Sign-ups page',
+    'accepting sign-ups',
+    'adding, changing or removing a configuration',
+    'a team or a profile you cannot give yourself',
+    'Ask an administrator',
+  ]) {
+    expect(enText).toContain(words)
+  }
+})
+
 test('le constat « identifiant inutilisable » décrit la règle réellement appliquée (ticket 01a26e81)', () => {
   // Le serveur refuse aussi espaces et caractères de contrôle (classifications,
   // certifications) et un identifiant de tag hors de sa forme (segments en minuscules) :
