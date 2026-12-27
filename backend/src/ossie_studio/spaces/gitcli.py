@@ -69,10 +69,29 @@ GUARD_OPTIONS: tuple[str, ...] = (
 )
 
 
+# Troisième garde (ticket A6-bis, décision de Gael du 27/12/2026) : git ne parle à aucun
+# dépôt par un protocole local (chemin, `file://`) ni par une commande (`ext::`), quelle que
+# soit l'adresse que portent la copie de travail ou la base. Le serveur ne parle qu'à des
+# forges en http(s) : l'adresse d'un espace et celle d'une connexion le sont toujours.
+PROTOCOL_GUARD_OPTIONS: tuple[str, ...] = (
+    "-c",
+    "protocol.file.allow=never",
+    "-c",
+    "protocol.ext.allow=never",
+)
+
+# Interrupteur réservé aux tests, qui simulent une forge par un dépôt posé sur le disque
+# (fixture `forge_locale` de `tests/conftest.py`). Ni réglage du serveur ni variable
+# d'environnement : en service, il garde toujours cette valeur.
+ALLOW_LOCAL_FORGE: bool = False
+
+
 def git_argv(*args: str) -> list[str]:
-    """La ligne de commande de git, toujours avec `GUARD_OPTIONS`. Tout lancement de git
-    par le serveur passe par ici : `tests/test_git_guard.py` refuse un lancement direct."""
-    return ["git", *GUARD_OPTIONS, *args]
+    """La ligne de commande de git, toujours avec `GUARD_OPTIONS` et, hors des tests qui
+    simulent une forge locale, `PROTOCOL_GUARD_OPTIONS`. Tout lancement de git par le
+    serveur passe par ici : `tests/test_git_guard.py` refuse un lancement direct."""
+    protocols = () if ALLOW_LOCAL_FORGE else PROTOCOL_GUARD_OPTIONS
+    return ["git", *GUARD_OPTIONS, *protocols, *args]
 
 
 class GitTimeoutError(Exception):
