@@ -25,8 +25,14 @@ function highlight(text: string, term: string, keyBase: string): ReactNode[] {
   )
 }
 
+// Un nom technique (`ligne_de_commande`, `_id`, `*_id`) garde ses tirets bas et ses étoiles :
+// comme en CommonMark, un tiret bas collé à une lettre des deux côtés n'ouvre ni ne ferme un
+// italique, et un italique ne finit pas par un blanc. Le dernier groupe prend chaque mot en
+// entier pour qu'aucun italique ne commence au milieu ; il remplace un regard en arrière
+// (`(?<!…)`), que tous les navigateurs ne lisent pas, et garde une lecture en un seul passage
+// sur un mot interminable. `__x__` reste du texte : en faire un gras viderait `__init__`.
 const INLINE =
-  /(`[^`]+`)|(!\[[^\]]*\]\([^)]*\))|(\[[^\]]+\]\([^)]*\))|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)/g
+  /(`[^`]+`)|(!\[[^\]]*\]\([^)]*\))|(\[[^\]]+\]\([^)]*\))|(\*\*[^*]+\*\*)|(\*[^*\s](?:[^*\s]|\s(?!\*))*\*|_(?=[^_\s])(?:[\p{L}\p{N}\p{M}](?:_+(?=[\p{L}\p{N}]))?|[^\p{L}\p{N}\p{M}_\s]|\s(?!_))+_(?![\p{L}\p{N}_]))|((?:__|[\p{L}\p{N}])[\p{L}\p{N}\p{M}_]*)/gu
 
 /** Un lien vers une page de l'application elle-même (chemin `/…` ou même origine) : le
  * chemin à ouvrir dans l'IHM, sinon null. */
@@ -41,6 +47,8 @@ function inline(text: string, term: string, notCopied: string, keyBase: string, 
   let last = 0
   let i = 0
   for (const match of text.matchAll(INLINE)) {
+    // Un mot ordinaire : il reste dans le texte courant, d'un seul tenant pour le surlignage.
+    if (match[6]) continue
     const start = match.index ?? 0
     if (start > last) out.push(...highlight(text.slice(last, start), term, `${keyBase}-t${i}`))
     const token = match[0]
