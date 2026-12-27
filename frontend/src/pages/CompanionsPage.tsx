@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -9,6 +9,7 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { CopyButton } from '../components/CopyButton'
 import { ErrorList } from '../components/ErrorList'
+import { useFormEdits } from '../formEdits'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { useSession } from '../hooks'
@@ -80,13 +81,15 @@ function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin
   const queryClient = useQueryClient()
   const capabilities = globalCapabilities(useSession().data)
   const readOnly = !capabilities.includes('companions:write')
-  const [form, setForm] = useState<Form>(formOf(companion))
-  const [shown, setShown] = useState(companion)
-  // Relu après un enregistrement : la saisie reprend la valeur enregistrée si elle a changé
-  // (sinon on perdrait le secret qu'on vient de créer et de choisir).
-  if (companion !== shown) {
-    if (JSON.stringify(formOf(shown)) !== JSON.stringify(formOf(companion))) setForm(formOf(companion))
-    setShown(companion)
+  // La saisie est gardée à part de la lecture (`useFormEdits`, cause B du ticket a4bc300a) :
+  // seuls les champs modifiés sont gardés, un champ non modifié suit la lecture. Une relecture
+  // (enregistrement, nouveau secret, écriture faite ailleurs) ne remplace donc plus la saisie,
+  // et le secret qu'on vient de créer et de choisir reste choisi.
+  const read = useMemo(() => formOf(companion), [companion])
+  const edits = useFormEdits(read)
+  const form = edits.values
+  const change = (patch: Partial<Form>) => {
+    for (const key of Object.keys(patch) as (keyof Form)[]) edits.set(key, patch[key] as Form[typeof key])
   }
   const [notice, setNotice] = useState('')
   const [confirmRefuse, setConfirmRefuse] = useState(false)
@@ -95,14 +98,23 @@ function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin
     setNotice(text)
   }
   const save = useMutation({
-    mutationFn: () =>
-      api.saveCompanionSettings(companion.id, {
-        client_id: form.client_id,
-        secret_slug: form.secret_slug || null,
-        turn_idle_minutes: Number(form.turn_idle_minutes),
-        queue_max: Number(form.queue_max),
-      }),
-    onSuccess: (next) => refresh(next, t('companionSaved')),
+    // Les réglages partent entiers (la route les remplace) : la dernière lecture, les champs
+    // modifiés par-dessus.
+    mutationFn: async () => {
+      const sent = edits.sending()
+      const values = { ...read, ...sent }
+      const next = await api.saveCompanionSettings(companion.id, {
+        client_id: values.client_id,
+        secret_slug: values.secret_slug || null,
+        turn_idle_minutes: Number(values.turn_idle_minutes),
+        queue_max: Number(values.queue_max),
+      })
+      return { next, sent }
+    },
+    onSuccess: ({ next, sent }) => {
+      refresh(next, t('companionSaved'))
+      edits.settle(sent)
+    },
   })
   const accept = useMutation({
     mutationFn: (accepted: boolean) => api.setCompanionAcceptance(companion.id, accepted),
@@ -113,7 +125,7 @@ function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin
     },
   })
   const failure = [save, accept].find((m) => m.error)?.error
-  const dirty = JSON.stringify(form) !== JSON.stringify(formOf(companion))
+  const dirty = edits.dirty
   const bounds = admin.turn_bounds
   const invalid =
     !withinBounds(form.turn_idle_minutes, bounds.turn_idle_minutes) || !withinBounds(form.queue_max, bounds.queue_max)
@@ -134,7 +146,7 @@ function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin
           admin={admin}
           form={form}
           readOnly={readOnly}
-          onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+          onChange={change}
         />
       ) : null}
       <TurnFields
@@ -142,7 +154,7 @@ function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin
         bounds={bounds}
         form={form}
         readOnly={readOnly}
-        onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+        onChange={change}
       />
       {companion.missing.length > 0 ? (
         <div className="muted small">
