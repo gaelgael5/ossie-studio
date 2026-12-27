@@ -138,7 +138,9 @@ export function withoutSdlShapes(text: string): { text: string; count: number } 
 type Raw = { svg: string; errorTexts?: string[] } | { failure: string }
 
 export interface Engine {
-  render(request: PlantUmlRequest): Promise<PlantUmlOutcome>
+  /** `onStart` : appelé quand le rendu commence vraiment, moteur chargé et rendus
+   * précédents finis. */
+  render(request: PlantUmlRequest, onStart?: () => void): Promise<PlantUmlOutcome>
   /** Les essais de connexion refusés depuis le début (le banc vérifie qu'il n'y en a aucun). */
   networkAttempts(): string[]
 }
@@ -203,7 +205,7 @@ export function createEngine(scope: Scope, modules: EngineModules, baseURI: stri
     return ERROR_IMAGE.test(texts.join('')) ? { svg: result.svg, errorTexts: texts } : result
   }
 
-  async function renderNow(request: PlantUmlRequest): Promise<PlantUmlOutcome> {
+  async function renderNow(request: PlantUmlRequest, onStart?: () => void): Promise<PlantUmlOutcome> {
     const prepared = prepare(request.text)
     const warnings: PlantUmlWarning[] = [...prepared.warnings]
     if (prepared.blocked) return { error: prepared.blocked, warnings }
@@ -214,6 +216,7 @@ export function createEngine(scope: Scope, modules: EngineModules, baseURI: stri
     } catch (e) {
       return { error: { code: 'engine_failed', line: 0, params: { detail: String(e) } }, warnings }
     }
+    onStart?.()
     let raw = await once(engine, prepared.text)
     if ('errorTexts' in raw && raw.errorTexts && /Assumed diagram type: activity/.test(raw.errorTexts.join(''))) {
       const simplified = withoutSdlShapes(prepared.text)
@@ -238,8 +241,8 @@ export function createEngine(scope: Scope, modules: EngineModules, baseURI: stri
   }
 
   return {
-    render(request) {
-      const next = queue.then(() => renderNow(request))
+    render(request, onStart) {
+      const next = queue.then(() => renderNow(request, onStart))
       queue = next.catch(() => undefined)
       return next
     },
