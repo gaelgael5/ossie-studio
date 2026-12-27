@@ -1,10 +1,13 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { RevertButton } from './DraftRevert'
+import { DraftLabels, FileIdentity } from './FileIdentity'
 
 // Fichiers du brouillon en arbre de répertoires (ticket 8810604c, Gael : « regrouper
 // par répertoire et mettre la liste en arborescence »). Un import de 200 objets
 // faisait de « Publier mon brouillon » une liste plate de 200 lignes.
+// Une ligne montre le nom de l'élément, son type et son état, puis son chemin (ticket
+// 7027bd01) ; l'arbre garde son rangement, par répertoire et par chemin.
 
 export interface DraftFile {
   path: string
@@ -104,6 +107,7 @@ type NodeProps = {
 
 function Children({ node, conflicts, onOpen, renderFile, revertDirs }: NodeProps) {
   const { t } = useTranslation()
+  const labels = useContext(DraftLabels)
   return (
     <>
       {node.dirs.map((d) => (
@@ -116,11 +120,25 @@ function Children({ node, conflicts, onOpen, renderFile, revertDirs }: NodeProps
           </li>
         ) : (
         <li key={f.path} className="draft-tree-file row">
-          <button type="button" className="btn-link" title={f.path} onClick={() => onOpen(f.path)}>
-            <code>{basename(f.path)}</code>
-          </button>
-          <span className="pill">{t(`draftState_${f.state}`)}</span>
-          {conflicts.has(f.path) ? <span className="badge-warn">{t('publishConflict')}</span> : null}
+          <FileIdentity
+            path={f.path}
+            label={labels[f.path]}
+            open={(name) => (
+              <button type="button" className="btn-link" title={f.path} onClick={() => onOpen(f.path)}>
+                {name}
+              </button>
+            )}
+            state={<span className="pill">{t(`draftState_${f.state}`)}</span>}
+            // Les répertoires sont déjà dans l'arbre : le nom du fichier ressort du chemin.
+            unnamed={
+              <>
+                <span className="mono small muted">{f.path.slice(0, -basename(f.path).length)}</span>
+                <code>{basename(f.path)}</code>
+              </>
+            }
+          >
+            {conflicts.has(f.path) ? <span className="badge-warn">{t('publishConflict')}</span> : null}
+          </FileIdentity>
           <RevertButton selection={{ paths: [f.path] }} name={basename(f.path)} />
         </li>
         ),

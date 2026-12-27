@@ -41,7 +41,7 @@ export function DraftViewSelect({ spaceId, branchId }: { spaceId: string; branch
   if (!draft.data || draft.data.count === 0) return null
   return (
     <select
-      className="ctx-select"
+      className="ctx-select ctx-select-view"
       aria-label={t('draftViewLabel')}
       value={mode}
       onChange={(e) => choose(branchId, e.target.value as DraftViewMode)}

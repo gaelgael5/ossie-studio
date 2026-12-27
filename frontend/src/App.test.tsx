@@ -1083,6 +1083,7 @@ test('menu : « Cartographie » juste après « Référentiels » (Gael, 01/12/2
     .map((el) => (el.textContent ?? '').replace(' ▾', ''))
     .filter((text) => ['Espaces', 'Référentiels', 'Cartographie', 'Modèles'].includes(text))
   expect(labels).toEqual(['Référentiels', 'Cartographie', 'Modèles'])
+  expect(within(nav).getByRole('link', { name: 'Modèles' })).toHaveAttribute('href', '/domaines')
   // Ticket 1bea81d8 : des écrans indépendants sous « Cartographie ▾ » ; les processus
   // BPMN y ont le leur (epic « Cartographie — processus BPMN »).
   await userEvent.setup().click(carto)
@@ -1091,8 +1092,9 @@ test('menu : « Cartographie » juste après « Référentiels » (Gael, 01/12/2
     ['Types', '/cartographie/types'],
     ['Objets', '/cartographie/objets'],
     // « Liaisons » n'est plus au menu : un bouton de la liste des types y mène (03/12/2026).
-    ['Modèles', '/cartographie/modeles'],
-    // Les diagrammes de séquence, juste après les modèles.
+    // « Diagrammes », et non « Modèles », qui nomme déjà l'entrée de la barre (ticket 0e6783c4).
+    ['Diagrammes', '/cartographie/modeles'],
+    // Les diagrammes de séquence, juste après.
     ['Séquences', '/cartographie/sequences'],
     ['Processus', '/cartographie/processus'],
     ['Décisions', '/cartographie/decisions'],

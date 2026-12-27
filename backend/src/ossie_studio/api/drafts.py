@@ -22,6 +22,7 @@ from ossie_studio.api.branches import space_credentials
 from ossie_studio.api.common import SpacesRead, require_capability
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
+from ossie_studio.doc_index.labels import file_labels, labelled_state
 from ossie_studio.doc_index.queue import PUBLICATION_PAGE, queue_state, request_pass
 from ossie_studio.doc_index.state import DEFAULT_LIMIT, FILTERS, MAX_LIMIT
 from ossie_studio.doc_index.store import ViewKey, db_view_summary
@@ -37,6 +38,7 @@ from ossie_studio.drafts.store import (
     COMMIT_MESSAGE_MAX,
     clean_commit_message,
     db_get_draft,
+    db_list_object_states,
     db_list_objects,
     db_set_commit_message,
 )
@@ -104,6 +106,25 @@ async def my_draft(
         "commit_message": draft.commit_message,
         "limits": limits,
     }
+
+
+@router.get("/labels")
+async def get_draft_labels(
+    conn: ConnDep,
+    _: SpacesRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """Le nom, le genre et le type de chaque fichier du brouillon (page Publier, ticket
+    7027bd01), lus dans l'index. À part du résumé du brouillon : l'en-tête le relit à chaque
+    page et n'a pas besoin des noms."""
+    draft = await db_get_draft(conn, workdir.user_id, branch_id)
+    if draft is None or draft.space_id != space_id:
+        return {"labels": {}}
+    paths = [path for path, _state in await db_list_object_states(conn, draft.id)]
+    labels = await file_labels(conn, ViewKey(space_id, branch_id, workdir.user_id), paths)
+    return {"labels": {path: label.payload() for path, label in labels.items()}}
 
 
 class CommitMessageBody(BaseModel):
@@ -382,14 +403,14 @@ async def get_validation_state(
     """L'état de validation de la vue de la personne, lu dans l'index sans attendre de
     passe (page de publication, ticket 48618517) : comptes par filtre, comparaison
     disque / index, dernière passe, place dans la file, et les fichiers du filtre
-    choisi (au plus `limit`) avec leurs problèmes."""
+    choisi (au plus `limit`) avec leurs problèmes et leur libellé (ticket 7027bd01)."""
     if filter_name not in FILTERS:
         raise ApiError("invalid_request", status_code=400, fields=["filter"])
     branch = await db_get_branch(conn, branch_id)
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
     state = await preparation.draft_state(conn, workdir.user_id, space_id, branch_id)
-    return state.payload(filter_name, q.strip(), limit)
+    return await labelled_state(conn, state, filter_name, q.strip(), limit)
 
 
 @router.post("/validation/passes")

@@ -48,7 +48,7 @@ function app(at: string) {
           path="/cartographie/modeles/:slug"
           element={
             <>
-              <BackLink to="/cartographie/modeles">← Modèles</BackLink>
+              <BackLink to="/cartographie/modeles">← Diagrammes</BackLink>
               <Where />
             </>
           }
@@ -159,13 +159,13 @@ describe('Retour à l’origine — écrans (ticket 0a5b6031)', () => {
 
   it('un écran qui a déjà son bouton de retour : il ramène à l’origine, sinon reste ce qu’il était', async () => {
     app('/cartographie/modeles/m1')
-    await userEvent.click(screen.getByRole('link', { name: '← Modèles' }))
+    await userEvent.click(screen.getByRole('link', { name: '← Diagrammes' }))
     expect(address()).toBe('/cartographie/modeles')
   })
 
   it('le même bouton, l’écran ouvert depuis la Documentation', async () => {
     app('/cartographie/modeles/m1?retour=%2Fdocumentation%3Fq%3Da')
-    expect(screen.queryByRole('link', { name: '← Modèles' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '← Diagrammes' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('link', { name: '← Documentation' }))
     expect(address()).toBe('/documentation?q=a')
   })

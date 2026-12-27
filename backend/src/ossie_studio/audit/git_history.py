@@ -9,6 +9,7 @@ n'apparaît pas. Aucune ligne n'est écrite en base pour elle.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import PurePosixPath
 
@@ -82,10 +83,19 @@ REFERENTIEL_TYPES = (REFERENTIEL_TYPE,)
 _REFERENTIEL_MODEL = "modele.schema.yaml"
 
 
-def referentiel_events(commits: list[PathCommit], filters: AuditFilters) -> list[AuditEvent]:
+def _everything(_name: str) -> bool:
+    return True
+
+
+def referentiel_events(
+    commits: list[PathCommit],
+    filters: AuditFilters,
+    shown: Callable[[str], bool] = _everything,
+) -> list[AuditEvent]:
     """Un événement par référentiel touché par un commit publié : créé ou
     supprimé selon son fichier de modèle, modifié sinon (modèle, valeurs ou
-    imports)."""
+    imports). `shown(nom)` : la personne peut-elle voir ce référentiel (ticket F5,
+    `audit/visibility.py`) ? Sinon l'événement est caché en entier."""
     out: list[AuditEvent] = []
     for commit in commits:
         actions: dict[str, str] = {}
@@ -94,6 +104,8 @@ def referentiel_events(commits: list[PathCommit], filters: AuditFilters) -> list
             if len(parts) < 3 or parts[0] != "referentiels":
                 continue
             name = parts[1]
+            if not shown(name):
+                continue
             if parts[2] == _REFERENTIEL_MODEL and status in _ACTIONS:
                 actions[name] = _ACTIONS[status]
             else:
@@ -152,9 +164,20 @@ def _carto_target(path: str) -> tuple[str, str] | None:
     return None
 
 
-def cartographie_events(commits: list[PathCommit], filters: AuditFilters) -> list[AuditEvent]:
+def _object_type(path: str) -> str:
+    """Le type d'un objet de la cartographie (`cartographie/objets/<type>/…`)."""
+    return PurePosixPath(path).parts[2]
+
+
+def cartographie_events(
+    commits: list[PathCommit],
+    filters: AuditFilters,
+    shown_type: Callable[[str], bool] = _everything,
+) -> list[AuditEvent]:
     """Un événement par type ou objet de la cartographie touché par un commit
-    publié : créé, modifié ou supprimé selon son fichier."""
+    publié : créé, modifié ou supprimé selon son fichier. `shown_type(type)` : la
+    personne peut-elle voir les objets de ce type (ticket F5) ? Sinon l'événement d'un
+    de ses objets est caché en entier."""
     out: list[AuditEvent] = []
     for commit in commits:
         seen: set[tuple[str, str]] = set()  # un modèle et son graphique : un événement
@@ -164,6 +187,8 @@ def cartographie_events(commits: list[PathCommit], filters: AuditFilters) -> lis
                 continue
             seen.add(found)
             object_type, object_id = found
+            if object_type == CARTO_OBJECT and not shown_type(_object_type(path)):
+                continue
             event = AuditEvent(
                 at=datetime.fromisoformat(commit.date),
                 actor_label=commit.author,

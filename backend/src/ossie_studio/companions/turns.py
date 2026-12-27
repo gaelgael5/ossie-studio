@@ -19,6 +19,12 @@ navigateur s'est fermé entre-temps, comme un tour déjà lancé (citation ci-de
 flux commence par `queued`, puis `started` quand son tour commence ; la file est bornée
 (réglage `queue_max` du compagnon, `MAX_WAITING` par défaut).
 
+Une conversation par espace (ticket b8198b6f, Gael 27/12/2026), mais toujours une seule
+réponse à la fois par personne et compagnon, tous espaces confondus : les appels d'outils
+de l'agent n'arrivent qu'avec la personne et le compagnon, et se rattachent au tour en
+cours ; deux réponses en même temps fausseraient le journal. La file est donc commune, et
+chaque tour porte l'espace de son envoi (`TurnJob.space_id`), qui ne change plus.
+
 Un tour qui ne reçoit plus aucune activité pendant le délai réglé dans le back-office du
 compagnon (`turn_idle_minutes`) se termine en erreur (`companion_turn_stalled`), se range
 comme tout tour, et la file repart (retours de Gael du 11/12/2026). L'activité, c'est
@@ -49,7 +55,7 @@ from typing import Any
 import structlog
 
 from ossie_studio.companions import errors
-from ossie_studio.companions.conversation import ReplyRecorder
+from ossie_studio.companions.conversation import ALL_SPACES, ReplyRecorder, SpaceScope
 from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.runtime import CompanionEvent
 from ossie_studio.companions.settings import QUEUE_MAX, TURN_IDLE_MINUTES
@@ -63,8 +69,9 @@ Finish = Callable[[ReplyRecorder], Awaitable[None]]
 # lève si le tour ne peut pas commencer (session refusée, fournisseur indisponible).
 Launch = Callable[[], Awaitable[tuple[AsyncIterator[CompanionEvent], Finish]]]
 # Range un message en attente dont le tour ne commencera pas, avec son code, comme un
-# message dont le tour échoue : dans la conversation du compagnon nommé (le sien, ou celle
-# que la personne a sous les yeux après une remise à zéro), et au journal.
+# message dont le tour échoue : dans la conversation du compagnon nommé (le sien, ou celui
+# que la personne a sous les yeux après une remise à zéro), toujours dans l'espace de son
+# envoi, et au journal.
 Unsent = Callable[[str, str], Awaitable[None]]
 
 # Messages en attente au plus par personne et compagnon, en plus du tour en cours, sans
@@ -86,6 +93,9 @@ class TurnJob:
     text: str
     attachments: list[dict[str, object]]
     client_turn_id: str = ""
+    # L'espace d'où le message a été envoyé ; None : aucun espace choisi. Celui de sa
+    # conversation, même si la personne en regarde un autre depuis (ticket b8198b6f).
+    space_id: uuid.UUID | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
     done: bool = False
     _changed: asyncio.Condition = field(default_factory=asyncio.Condition)
@@ -118,6 +128,7 @@ class TurnJob:
             "attachments": self.attachments,
             "events": len(self.events),
             "started": self.started,
+            "space_id": None if self.space_id is None else str(self.space_id),
         }
         if state == "queued":
             data["position"] = self.position
@@ -187,7 +198,7 @@ class TurnJobs:
     def __init__(self) -> None:
         self._jobs: dict[TurnKey, TurnJob] = {}
         # Tours acceptés dont la tâche n'est pas encore lancée (ticket 6c37b0a7).
-        self._reserved: set[TurnKey] = set()
+        self._reserved: dict[TurnKey, TurnJob] = {}
         # Messages en attente, dans l'ordre d'arrivée (ticket b44dd67c)…
         self._waiting: dict[TurnKey, deque[Waiting]] = {}
         # … celui dont le tour se lance (ouverture de la session, écriture du message)…
@@ -253,7 +264,7 @@ class TurnJobs:
         sans attente entre les deux : deux envois simultanés ne lancent jamais deux tours,
         et l'ordre d'arrivée est celui de la file, même entre deux onglets."""
         if not self._busy(key):
-            self._reserved.add(key)
+            self._reserved[key] = job
             return True
         line = self._waiting.setdefault(key, deque())
         if len(line) >= max_waiting:
@@ -271,7 +282,7 @@ class TurnJobs:
         """Rend un tour retenu qui ne démarrera pas (refus de la session, échec avant
         `start`) : sans cela, la personne resterait « occupée » jusqu'au redémarrage, et
         sa file bloquée. Le message en attente suivant part."""
-        self._reserved.discard(key)
+        self._reserved.pop(key, None)
         self._wake(key)
 
     def start(
@@ -282,7 +293,7 @@ class TurnJobs:
         if self._running(key):
             raise CompanionError(errors.COMPANION_BUSY)
         # Le tour retenu devient le tour lancé : c'est lui, désormais, qui retient la clé.
-        self._reserved.discard(key)
+        self._reserved.pop(key, None)
         self._run(key, job, events, finish)
         return job
 
@@ -499,11 +510,12 @@ class TurnJobs:
         await item.job._push(None)
         self._remember(key, item.job)
 
-    def drop_waiting(self, key: TurnKey) -> list[Waiting]:
-        """Retire de la file les messages qui attendent encore (« Nouvelle conversation »,
-        changement de moteur) : partis après le vidage, ils répondraient dans une
-        conversation qui ne les attend plus. Celui dont le tour se lance déjà n'est pas
-        concerné : voir `launched`.
+    def drop_waiting(self, key: TurnKey, scope: SpaceScope = ALL_SPACES) -> list[Waiting]:
+        """Retire de la file les messages qui attendent encore dans les conversations visées
+        (« Nouvelle conversation » : celle d'un espace ; changement de moteur : toutes) :
+        partis après le vidage, ils répondraient dans une conversation qui ne les attend
+        plus. Ceux des autres espaces gardent leur place, dans leur ordre. Celui dont le
+        tour se lance déjà n'est pas concerné : voir `launched`.
 
         Ils ne sont pas encore rangés : `refuse_dropped` le fait une fois la conversation
         vidée, pour qu'ils restent visibles, avec leur raison, dans celle qui suit. En
@@ -512,10 +524,14 @@ class TurnJobs:
         line = self._waiting.pop(key, None)
         if not line:
             return []
+        dropped = [item for item in line if scope.covers(item.job.space_id)]
+        kept = deque(item for item in line if not scope.covers(item.job.space_id))
+        if kept:
+            self._waiting[key] = kept
         self._renumber(key)
-        for item in line:
+        for item in dropped:
             self._remember(key, item.job)
-        return list(line)
+        return dropped
 
     async def refuse_dropped(self, key: TurnKey, dropped: list[Waiting], shown_in: str) -> None:
         """Range les messages retirés par `drop_waiting` dans la conversation `shown_in`,
@@ -523,12 +539,15 @@ class TurnJobs:
         for item in dropped:
             await self._refuse(key, item, errors.COMPANION_QUEUE_DROPPED, shown_in)
 
-    async def launched(self, key: TurnKey) -> None:
-        """Rend la main quand plus aucun message n'est entre son acceptation et le début de
-        son tour (envoi retenu, message de la file qui se lance) : « Nouvelle
-        conversation » l'attend, pour que ce tour-là soit terminé et rangé avant le vidage,
-        au lieu d'écrire son message et sa réponse après lui."""
-        while key in self._reserved or key in self._launching:
+    async def launched(self, key: TurnKey, scope: SpaceScope = ALL_SPACES) -> None:
+        """Rend la main quand plus aucun message des conversations visées n'est entre son
+        acceptation et le début de son tour (envoi retenu, message de la file qui se
+        lance) : « Nouvelle conversation » l'attend, pour que ce tour-là soit terminé et
+        rangé avant le vidage, au lieu d'écrire son message et sa réponse après lui."""
+        while any(
+            job is not None and scope.covers(job.space_id)
+            for job in (self._reserved.get(key), self._launching.get(key))
+        ):
             await self._moved(key)
 
     async def close_all(self) -> None:

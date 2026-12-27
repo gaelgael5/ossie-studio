@@ -81,7 +81,7 @@ from ossie_studio.drafts.settle import (
     branch_access,
     end_review,
     reconcile,
-    settle_merged,
+    settle_merged_or_defer,
     settle_returned,
 )
 from ossie_studio.drafts.shelf import blob_of
@@ -94,7 +94,7 @@ from ossie_studio.drafts.store import (
 )
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
-from ossie_studio.forges.base import ForgeError
+from ossie_studio.forges.base import PR_MERGED, ForgeError
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
@@ -652,6 +652,13 @@ async def accept(
     ouverte au besoin (« prête »), fusion par la forge."""
     _review, publication = await _mine(conn, user, branch_id)
     await _require_merge_right(conn, user, space_id)
+    if publication.pr_id and await _merged_on_forge(
+        state, conn, crypto, user, space_id, publication
+    ):
+        # Ticket d0fb2bec : second clic après une fusion faite dont la sortie du brouillon a
+        # échoué. La PR est fusionnée : rien à commiter ni à pousser (la branche
+        # personnelle serait recréée), la publication se règle comme après la fusion.
+        return await _settle_accepted(state, conn, crypto, user, space_id, branch_id, publication)
     # Ticket 74096333 : le brouillon de traitement tel qu'il est AVANT la passe et la
     # vérification, comparé à celui dont les corrections sont lues (`_corrections`).
     verified = await db_get_draft(conn, user.id, branch_id)
@@ -695,9 +702,50 @@ async def accept(
         if exc.code == "forge_merge_refused":
             raise ApiError(exc.code, status_code=409, reason=exc.reason) from None
         raise _forge_error(exc) from None
+    return await _settle_accepted(state, conn, crypto, user, space_id, branch_id, publication)
+
+
+async def _merged_on_forge(
+    state: Any,
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    user: User,
+    space_id: uuid.UUID,
+    publication: Publication,
+) -> bool:
+    """La PR de la publication est-elle déjà fusionnée sur la forge ? Une forge
+    injoignable ici ne tranche rien : « Accepter » suit son chemin, qui dira l'erreur."""
+    access = await branch_access(conn, crypto, space_id, publication.branch_id)
+    secret = await _secret(conn, crypto, user, access)
+    try:
+        async with state.http_client_factory() as client:
+            pr = await get_strategy(access.forge).get_pull_request(
+                client, access.forge_url, secret, access.repo, publication.pr_id or ""
+            )
+    except ForgeError as exc:
+        log.info("publication_review_pr_unread", publication=str(publication.id), code=exc.code)
+        return False
+    return pr.state == PR_MERGED
+
+
+async def _settle_accepted(
+    state: Any,
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    user: User,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    publication: Publication,
+) -> Publication:
+    """Après la fusion par la forge : la publication sort du brouillon et la branche
+    personnelle est supprimée. Ticket d0fb2bec (décision de Gael, 27/12/2026) : la fusion est
+    faite, la réponse le dit même si la copie ne se réaligne pas tout de suite ; la
+    relecture suivante de la forge règle alors la publication."""
+    access = await branch_access(conn, crypto, space_id, branch_id)
+    secret = await _secret(conn, crypto, user, access)
     settled = await db_get_publication(conn, publication.id)
     assert settled is not None
-    await settle_merged(state, conn, access, settled)
+    await settle_merged_or_defer(state, conn, access, settled)
     await _delete_personal_branch(state, access, secret, settled)
     log.info("publication_review_merged", publication=str(publication.id))
     merged = await db_get_publication(conn, publication.id)

@@ -16,6 +16,7 @@ import type {
 import { ApiRequestError, errorMessages } from '../errors'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { DraftBlocks } from '../components/DraftTree'
+import { DraftLabels } from '../components/FileIdentity'
 import { DraftDiagrams } from '../components/DraftDiagrams'
 import { DraftRevertProvider, RevertButton } from '../components/DraftRevert'
 import { SourceChanges } from '../components/SourceChanges'
@@ -55,21 +56,20 @@ import {
 // elle touche un domaine où je n'ai pas le droit d'écrire), puis le circuit ordinaire : la version sauvegardée remplace la mienne pour un même fichier, et
 // un objet changé sur la base depuis ouvre la fenêtre de fusion, comme au rappel.
 
-type Translate = (key: string, options?: Record<string, unknown>) => string
-
 // Relecture de l'avancement pendant que « Publier » attend sa réponse (ticket cae6084d).
 const PROGRESS_POLL_MS = 500
+const NO_LABELS = {}
 
 /** Décision de Gael (ticket 15183a72) : la publication attend les sources déclarées
  * seulement dans le brouillon d'une autre personne ; le message nomme chacune. */
-function pendingSourcesText(t: Translate, sources: string[]): string {
+function pendingSourcesText(t: TFunction, sources: string[]): string {
   return t('publishReason_source_pending_publication', {
     count: sources.length,
     sources: sources.map((source) => t('publishPendingSourceName', { source })).join(', '),
   })
 }
 
-function reasonText(t: Translate, reason: string, readiness: PublishReadiness | undefined): string {
+function reasonText(t: TFunction, reason: string, readiness: PublishReadiness | undefined): string {
   const v = readiness?.validation
   if (reason === 'source_pending_publication') return pendingSourcesText(t, readiness?.pending_sources ?? [])
   if (reason === 'validation_errors' && v)
@@ -243,7 +243,7 @@ function ShelfPanel({
 }
 
 /** Ce que la restauration d'une sauvegarde a donné, en phrases. */
-function restoreNotes(t: Translate, res: RestoreResult): string[] {
+function restoreNotes(t: TFunction, res: RestoreResult): string[] {
   const notes = [t('restoreDone', { count: res.restored.length })]
   if (res.replaced.length) notes.push(t('restoreReplaced', { count: res.replaced.length }))
   if (res.identical.length) notes.push(t('restoreIdentical', { count: res.identical.length }))
@@ -252,7 +252,7 @@ function restoreNotes(t: Translate, res: RestoreResult): string[] {
 }
 
 /** Ce que le rappel a donné, en phrases. */
-function recallNotes(t: Translate, res: RecallResult): string[] {
+function recallNotes(t: TFunction, res: RecallResult): string[] {
   const notes = [t('recallDone', { count: res.recalled.length })]
   if (res.identical.length) notes.push(t('recallIdentical', { count: res.identical.length }))
   if (res.kept_newer.length) notes.push(t('recallKeptNewer', { count: res.kept_newer.length }))
@@ -371,6 +371,14 @@ export function PublishPage() {
   const reasons = readiness.data?.reasons ?? []
   const conflicts = new Set(readiness.data?.conflicts ?? [])
   const objects = draft.data?.objects ?? []
+  // Les noms des fichiers du brouillon (ticket 7027bd01), relus quand il change ou que la
+  // validation avance ; en attendant, l'arbre montre les chemins.
+  const labels = useQuery({
+    queryKey: ['draft-labels', spaceId, branchId, draft.data?.revision, stamp],
+    queryFn: () => api.draftLabels(spaceId, branchId),
+    placeholderData: (previous) => previous,
+    enabled: objects.length > 0,
+  })
   const credentialIssue = reasons.includes('credential_missing') || reasons.includes('credential_not_valid')
   // La branche n'est plus dans l'en-tête (Gael, 07/12/2026) : elle se lit ici, où elle compte.
   const branchLabel = branches.find((b) => b.id === branchId)?.label
@@ -521,16 +529,18 @@ export function PublishPage() {
         {objects.length === 0 ? (
           <div className="empty-note">{t('draftEmpty')}</div>
         ) : (
-          <DraftBlocks
-            files={objects}
-            conflicts={conflicts}
-            onOpen={setOpened}
-            content={{
-              sources: (tree) => (
-                <SourceChanges spaceId={spaceId} branchId={branchId} onOpen={setOpened} fallback={tree} conflicts={conflicts} />
-              ),
-            }}
-          />
+          <DraftLabels.Provider value={labels.data?.labels ?? NO_LABELS}>
+            <DraftBlocks
+              files={objects}
+              conflicts={conflicts}
+              onOpen={setOpened}
+              content={{
+                sources: (tree) => (
+                  <SourceChanges spaceId={spaceId} branchId={branchId} onOpen={setOpened} fallback={tree} conflicts={conflicts} />
+                ),
+              }}
+            />
+          </DraftLabels.Provider>
         )}
         </DraftRevertProvider>
         {/* « Consulter » chaque diagramme tel qu'il sera publié (ticket 9ef5b36e). */}

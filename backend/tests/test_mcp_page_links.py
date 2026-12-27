@@ -174,7 +174,8 @@ async def test_la_page_regardee_ne_revele_pas_un_espace_invisible(
 ) -> None:
     """Ticket 66be96c1 : l'espace envoyé par le navigateur n'est pas fiable. Un espace que
     la personne ne voit pas n'est ni mémorisé ni rendu — à l'écriture comme à la lecture
-    (accès perdu après coup) ; son message part quand même."""
+    (accès perdu après coup). Son message ne part plus (ticket b8198b6f) : la conversation
+    de cet espace n'est pas la sienne."""
     fake = FakeRuntime(app)
     app.state.companion_runtimes[GITHUB_COPILOT] = fake
     await _accept(app)
@@ -219,12 +220,10 @@ async def test_la_page_regardee_ne_revele_pas_un_espace_invisible(
 
     app.state.mcp_resolvers.append(resolver)
     context = {"screen": "/cartographie", "space_id": space.space_id}
-    _events(await paul.post(MESSAGES, json={"text": "où suis-je ?", "context": context}))
-    page = (await _ok(app, "paul-agent", "get_current_page", {}))["page"]
-    assert page["path"] == "/cartographie"
-    assert page["space"] is None and page["url"] == "https://carto.example.org/cartographie"
-    leaked = json.dumps(page)
-    assert "carto-acme" not in leaked and space.space_id not in leaked
+    refused = await paul.post(MESSAGES, json={"text": "où suis-je ?", "context": context})
+    assert refused.status_code == 404 and refused.json()["error"] == "space_not_found"
+    assert "carto-acme" not in refused.text
+    assert (await _ok(app, "paul-agent", "get_current_page", {}))["page"] is None
 
     # Visible, il est rendu ; l'accès perdu ensuite, il ne l'est plus (contrôle à la
     # lecture, la page mémorisée porte encore l'espace).

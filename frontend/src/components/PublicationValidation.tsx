@@ -1,12 +1,14 @@
 import { Fragment, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { Link } from 'react-router'
 import { api } from '../apiClient'
 import type { PublicationFile, PublicationFilter, PublicationProblem, PublicationState } from '../apiClient'
 import { contratFilePage } from '../contrats/paths'
 import { definitionFilePage } from '../definitions/paths'
 import { documentationDocPath, documentationFilePage } from '../documentation/paths'
+import { FileIdentity } from './FileIdentity'
 import { themeDocumentPath, themeFilePage, themePath } from '../themes/paths'
 
 // Page de publication (ticket 48618517) : la validation de la vue de la personne
@@ -20,8 +22,6 @@ const FILTERS: PublicationFilter[] = ['all', 'problems', 'errors', 'warnings', '
 export const ROWS_LIMIT = 200
 // Pendant la passe de la vue, l'état est relu toutes les N millisecondes.
 export const REFRESH_MS = 1500
-
-type Translate = (key: string, options?: Record<string, unknown>) => string
 
 /** La page du document en cause, quand l'application en a une. */
 export function documentPath(documentType: string | null, identity: Record<string, unknown> | null): string | null {
@@ -92,7 +92,7 @@ function cartoTypePath(file: PublicationFile): string | null {
 /** Constats d'une règle qui a levé (enabler 95c13cb5) : de n'importe quelle règle, carto comprise. */
 const RULE_CRASHED = new Set(['rule_crashed', 'rule_crashed_unlocated'])
 
-export function problemMessage(t: Translate, p: PublicationProblem): string {
+export function problemMessage(t: TFunction, p: PublicationProblem): string {
   if (p.rule === 'carto' && !RULE_CRASHED.has(p.message_code)) {
     // Le détail (valeur en cause) sert aux messages des modèles et processus (8b97e443).
     const what = t(`cartoProblem_${p.message_code}`, { detail: p.args.detail ?? '', defaultValue: p.message_code })
@@ -118,7 +118,7 @@ export function stateStamp(state: PublicationState | undefined): string {
   return [last_pass.at, last_pass.error, counts.to_validate, counts.errors, queue.state].join('|')
 }
 
-function lastPass(t: Translate, locale: string | undefined, state: PublicationState): string {
+function lastPass(t: TFunction, locale: string | undefined, state: PublicationState): string {
   const { at, trigger } = state.last_pass
   if (!at) return t('pubLastPassNever')
   const date = new Date(at)
@@ -245,20 +245,18 @@ function FileRow({ file }: { file: PublicationFile }) {
     <Fragment>
       <tr className={errors ? 'publish-row-error' : undefined}>
         <td>
-          {to ? (
-            <Link to={to}>
-              <code>{file.path}</code>
-            </Link>
-          ) : (
-            <code>{file.path}</code>
-          )}
-          {file.detected ? <span className="pill publish-detected">{t('pubDetected')}</span> : null}
-        </td>
-        <td className="mono small">{file.document_type ?? '—'}</td>
-        <td>
-          <span className={file.draft ? 'pill' : 'pill publish-outside'}>
-            {file.draft ? t(`draftState_${file.draft}`) : t('pubOutsideDraft')}
-          </span>
+          <FileIdentity
+            path={file.path}
+            label={file.label}
+            open={(name) => (to ? <Link to={to}>{name}</Link> : name)}
+            state={
+              <span className={file.draft ? 'pill' : 'pill publish-outside'}>
+                {file.draft ? t(`draftState_${file.draft}`) : t('pubOutsideDraft')}
+              </span>
+            }
+          >
+            {file.detected ? <span className="pill">{t('pubDetected')}</span> : null}
+          </FileIdentity>
         </td>
         <td>
           <span className={`publish-status ${STATUS_CLASS[file.status]}`}>{t(`pubStatus_${file.status}`)}</span>
@@ -286,7 +284,7 @@ function FileRow({ file }: { file: PublicationFile }) {
       </tr>
       {open ? (
         <tr className="publish-detail-row">
-          <td colSpan={5}>
+          <td colSpan={3}>
             <ul className="list-plain stack stack-tight">
               {file.problems.map((p, i) => (
                 <li key={`${p.rule}-${p.message_code}-${i}`} className={`publish-detail publish-detail-${p.level}`}>
@@ -361,9 +359,7 @@ export function PublicationFiles({
           <table className="table publish-table">
             <thead>
               <tr>
-                <th>{t('pubColFile')}</th>
-                <th>{t('pubColType')}</th>
-                <th>{t('pubColDraft')}</th>
+                <th>{t('pubColItem')}</th>
                 <th>{t('pubColStatus')}</th>
                 <th>{t('pubColProblems')}</th>
               </tr>

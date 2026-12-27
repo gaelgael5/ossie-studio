@@ -22,6 +22,7 @@ import structlog
 
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.connections.space_connections import db_space_repo_connection
+from ossie_studio.contrats import public_links
 from ossie_studio.credentials.service import resolve_personal_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.doc_index.queue import PUBLISH, WRITE_BATCH, request_pass
@@ -201,6 +202,7 @@ async def settle_merged(
     if settled:
         await _forget_removed_sources(state, conn, access, merged)
         await _follow_remarks(state, conn, access, merged)
+        await _close_orphan_links(state, conn, access)
         # Ticket 417b9411 : les clichés des documents fusionnés suivent la base (image
         # recalculée promue, liens d'un document supprimé retirés). Les corrections du
         # relecteur comptent : elles sont arrivées sur la base avec la publication.
@@ -212,6 +214,22 @@ async def settle_merged(
         await end_review(state, conn, access, publication.id)
         log.info("publication_settled", publication=str(publication.id), status=MERGED)
     return settled
+
+
+async def settle_merged_or_defer(
+    state: Any, conn: asyncpg.Connection, access: BranchAccess, publication: Publication
+) -> bool:
+    """`settle_merged` juste après une fusion faite par la forge (« Publier », « Accepter et
+    fusionner », « Fusionner maintenant »). Repli volontaire (tickets f9816660 et d0fb2bec,
+    décision de Gael du 27/12/2026) : la fusion a eu lieu, seule la sortie du brouillon
+    échoue (copie non réalignée). Répondre une erreur dirait la fusion ratée alors qu'elle
+    est faite : la publication reste en attente avec sa PR fusionnée, et la relecture
+    suivante de la forge (`reconcile`) la règle. Rend False si rien n'a été réglé ici."""
+    try:
+        return await settle_merged(state, conn, access, publication)
+    except WorkdirError as exc:
+        log.info("publication_settle_deferred", publication=str(publication.id), code=exc.code)
+        return False
 
 
 async def _follow_remarks(
@@ -239,6 +257,34 @@ async def _follow_remarks(
         await follow_publication(conn, access.space_id, published, read_old)
     except Exception:
         log.exception("remarks_follow_publication_failed", space_id=str(access.space_id))
+
+
+async def _close_orphan_links(state: Any, conn: asyncpg.Connection, access: BranchAccess) -> None:
+    """Ticket F9 : une publication arrivée sur la base ferme les liens publics dont le
+    contrat n'est plus publié, ni remplacé par un autre (`public_links.orphan_keys`).
+    Toute la base est regardée, pas seulement ce que la publication a touché : un contrat
+    retiré directement sur la forge est rattrapé à la publication suivante. Un échec (forge
+    injoignable, état illisible) ne ferme rien et ne défait pas la fusion : la publication
+    suivante refait le contrôle."""
+    try:
+        if not await is_base_branch(conn, access.branch_id):
+            return
+        links = await public_links.db_active_links(conn, access.space_id)
+        if not links:
+            return
+        async with state.workdir_manager.read_copy(
+            access.space_id,
+            access.slug,
+            access.repo_url,
+            access.read_username,
+            access.read_token,
+        ) as (root, _env, _head):
+            orphans = public_links.orphan_keys(root, [link.contract_key for link in links])
+        if orphans:
+            closed = await public_links.db_close_orphan_links(conn, links, orphans)
+            log.info("public_links_closed", space_id=str(access.space_id), count=closed)
+    except Exception:
+        log.exception("public_links_follow_publication_failed", space_id=str(access.space_id))
 
 
 async def settle_returned(

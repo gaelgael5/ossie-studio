@@ -308,7 +308,14 @@ async def test_une_reference_cassee_signalee_une_fois_avant_publication(
     searched = await seq_space.client.get(
         f"{seq_space.base}/draft/validation/state", params={"filter": "all", "q": "cassée"}
     )
-    assert [f["path"] for f in searched.json()["files"]] == [annex]
+    # Le diagramme porte à l'écran le nom de sa séquence (ticket 7027bd01) : la recherche le
+    # trouve aussi, avant l'annexe puisqu'il est en erreur.
+    assert [
+        (f["path"], f["label"]["name"], f["label"]["kind"]) for f in searched.json()["files"]
+    ] == [
+        (mmd, "Commande cassée", "sequence"),
+        (annex, "Commande cassée", "sequence_annexe"),
+    ]
 
 
 async def test_modifiee_par_jsonpath_la_sequence_garde_sa_description(

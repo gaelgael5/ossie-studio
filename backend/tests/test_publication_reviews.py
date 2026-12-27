@@ -601,7 +601,9 @@ async def test_traiter_refus_de_la_copie_code_nomme_et_bail_relache(
 
 @pytest.mark.parametrize(
     ("route", "replaced"),
-    [("release", "end_review"), ("refuse", "settle_returned"), ("accept", "settle_merged")],
+    # « Accepter » : la panne après la fusion n'est plus une erreur (ticket d0fb2bec, test
+    # ci-dessous) ; seules les pannes avant toute fusion gardent leur code.
+    [("release", "end_review"), ("refuse", "settle_returned")],
 )
 async def test_traitement_refus_de_la_copie_rend_son_code(
     app: FastAPI,
@@ -613,8 +615,8 @@ async def test_traitement_refus_de_la_copie_rend_son_code(
     route: str,
     replaced: str,
 ) -> None:
-    """Ticket f9816660, critère 2 : « Arrêter le traitement », « Refuser », « Accepter et
-    fusionner » : la copie de la branche ne se réaligne pas → le code, jamais 500."""
+    """Ticket f9816660, critère 2 : « Arrêter le traitement », « Refuser » : la copie de la
+    branche ne se réaligne pas → le code, jamais 500."""
     await _profile(app, AUTHOR, "spaces:pr_open")
     await _start_review(app, sp, client, author)
     await set_credential(app, sp)
@@ -628,6 +630,46 @@ async def test_traitement_refus_de_la_copie_rend_son_code(
     response = await client.post(f"{sp.base}/draft/publications/review/{route}", json=body)
     assert response.status_code == 503, response.text
     assert response.json()["error"] == "repo_access_lost"
+
+
+@pytest.mark.parametrize("code", ["repo_access_lost", "worktree_busy"])
+async def test_accepter_fusion_faite_mais_copie_en_panne_dit_la_fusion_faite(
+    app: FastAPI,
+    sp: ApiSpace,
+    client: AsyncClient,
+    author: Person,
+    forge: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    code: str,
+) -> None:
+    """Ticket d0fb2bec (décision de Gael, 27/12/2026 : « dire réussi ») : la forge a fusionné,
+    puis la copie ne se réaligne pas pour sortir le publié du brouillon. La réponse dit la
+    fusion faite, comme « Publier » ; un second clic reconnaît la PR fusionnée sans
+    erreur ni nouvelle PR ; la relecture suivante de la forge règle la publication."""
+    await _profile(app, AUTHOR, "spaces:pr_open")
+    await _start_review(app, sp, client, author)
+    await set_credential(app, sp)
+
+    async def unreachable(*_args: object, **_kwargs: object) -> bool:
+        raise WorkdirError(code)
+
+    await _queue(app, sp, client)  # passes de validation : « Accepter » les exige
+    accept = f"{sp.base}/draft/publications/review/accept"
+    with monkeypatch.context() as patch:
+        patch.setattr(settle, "settle_merged", unreachable)
+        accepted = await client.post(accept)
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["publication"]["status"] == "pending"
+        assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 1}
+        again = await client.post(accept)
+        assert again.status_code == 200, again.text
+        assert again.json()["publication"]["status"] == "pending"
+    assert sum(len(pulls) for pulls in forge.state.pulls.values()) == 1
+    assert _personal(sp) == []
+    monkeypatch.setattr(settle, "RECONCILE_EVERY_SECONDS", 0)
+    queue = await _queue(app, sp, client)
+    assert queue["items"] == [] and queue["review"] is None
+    assert await _draft(app, author.user_id) == {}
 
 
 async def test_file_et_etat_s_affichent_quand_le_reglement_d_une_pr_echoue(

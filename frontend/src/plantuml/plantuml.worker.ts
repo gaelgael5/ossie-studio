@@ -18,10 +18,10 @@ import c4Url from './stdlib/c4.min.js?url'
 import archimateUrl from './stdlib/archimate.min.js?url'
 import { createEngine } from './engine'
 import type { EngineModules } from './engine'
-import type { PlantUmlRequest } from './types'
+import type { PlantUmlRequest, PlantUmlWorkerMessage } from './types'
 
 const scope = self as unknown as Record<string, unknown> & {
-  postMessage(message: unknown): void
+  postMessage(message: PlantUmlWorkerMessage): void
   onmessage: ((event: MessageEvent<{ id: number; request: PlantUmlRequest }>) => void) | null
 }
 
@@ -42,5 +42,7 @@ const engine = createEngine(
 
 scope.onmessage = (event) => {
   const { id, request } = event.data
-  void engine.render(request).then((outcome) => scope.postMessage({ id, outcome }))
+  void engine
+    .render(request, () => scope.postMessage({ id, started: true }))
+    .then((outcome) => scope.postMessage({ id, outcome }))
 }

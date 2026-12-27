@@ -953,7 +953,10 @@ describe('Référentiels — onglet Valeurs en vue « Publiée » (ticket 8c590f
       </QueryClientProvider>,
     )
     expect(await screen.findByText('BE')).toBeInTheDocument()
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/verification`)).toBe(true))
+    // La vérification est une lecture : calculée, elle aussi, sur la branche publiée (ticket edb24b54).
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/verification?view=published`)).toBe(true),
+    )
     expect(readDraftView('b1')).toBe('published')
     // Les valeurs lues sont celles de la branche publiée.
     expect(calls.find((c) => c.method === 'GET')?.path).toContain('view=published')

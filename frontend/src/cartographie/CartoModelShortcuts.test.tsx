@@ -139,7 +139,7 @@ describe('page d’un modèle : boutons en icônes (ticket fe227f74, critère 1,
     expect(named('link', 'Aide')).toHaveAttribute('title', expect.stringContaining('Alt+I'))
     expect(named('button', 'Propriétés')).toHaveAttribute('title', 'Propriétés (Alt+P)')
     expect(named('button', 'Exporter…')).toHaveAttribute('title', 'Exporter… (Alt+X)')
-    expect(named('link', '← Modèles')).toHaveAttribute('title', '← Modèles (Alt+L)')
+    expect(named('link', '← Diagrammes')).toHaveAttribute('title', '← Diagrammes (Alt+L)')
     expect(named('button', 'Plein écran de travail')).toHaveAttribute('title', 'Plein écran de travail (Alt+↵)')
     expect(saveButton()).toHaveAttribute('title', 'Enregistrer (Ctrl+S)')
     expect(await screen.findByRole('button', { name: 'Exposer sur un site tiers' })).toHaveAttribute(
@@ -390,7 +390,7 @@ describe('page d’un modèle : liste des raccourcis et retour (critère 3)', ()
         'PropriétésAlt+P',
         'Exporter…Alt+X',
         'Plein écran de travailAlt+↵',
-        '← ModèlesAlt+L',
+        '← DiagrammesAlt+L',
       ]),
     )
     fireEvent.keyDown(window, { key: 'Escape' })

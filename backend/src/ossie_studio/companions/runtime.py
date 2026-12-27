@@ -36,6 +36,9 @@ class CompanionEvent:
     # la primitive est marquée destructrice.
     arguments: dict[str, Any] | None = None
     destructive: bool | None = None
+    # Demande de confirmation : l'espace visé (slug et nom), quand ce n'est pas celui de la
+    # conversation (ticket b8198b6f). Absent : le même, ou rien à en dire.
+    other_space: dict[str, str] | None = None
     # Erreur d'un tour dont le message n'a jamais atteint le moteur (session fermée ou
     # occupée au premier pas, ticket b44dd67c) : le message n'est pas rejoué. Jamais
     # transmis au navigateur.
@@ -51,6 +54,7 @@ class CompanionEvent:
             "code": self.code,
             "arguments": self.arguments,
             "destructive": self.destructive,
+            "other_space": self.other_space,
         }
         return {k: v for k, v in data.items() if v is not None}
 

@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { buildTree, DraftBlocks, DraftTree } from './DraftTree'
+import { DraftLabels } from './FileIdentity'
 
 const objets = Array.from({ length: 25 }, (_, i) => ({
   path: `cartographie/objets/composant-applicatif/app-${String(i).padStart(2, '0')}.yaml`,
@@ -112,5 +113,50 @@ describe('Fiches produites dans la liste des changements (epic bc81f597, ticket 
     const tree = screen.getByRole('list', { name: 'Fiches produites' })
     expect(within(tree).getByText('paiement.indexation.gab.md')).toBeInTheDocument()
     expect(within(tree).queryByText('generated/')).not.toBeInTheDocument()
+  })
+})
+
+describe('Noms des éléments dans l’arbre (ticket 7027bd01)', () => {
+  const SHOP = 'cartographie/objets/application/app-boutique.yaml'
+  const PROCESS = 'cartographie/processus/boutique.bpmn'
+  const NEW = 'cartographie/objets/application/app-aaa.yaml'
+  const files = [
+    { path: SHOP, state: 'modified' },
+    { path: NEW, state: 'created' },
+    { path: PROCESS, state: 'deleted' },
+  ]
+  const labels = {
+    [SHOP]: { name: 'Boutique en ligne', kind: 'carto_objet', type_name: 'Application' },
+    [PROCESS]: { name: 'Boutique en ligne', kind: 'processus', type_name: null },
+    [NEW]: { name: null, kind: null, type_name: null },
+  }
+  const tree = (known: typeof labels | object, onOpen = vi.fn()) => (
+    <DraftLabels.Provider value={known as typeof labels}>
+      <DraftTree files={files} conflicts={new Set([SHOP])} onOpen={onOpen} />
+    </DraftLabels.Provider>
+  )
+  const rows = (container: HTMLElement) =>
+    [...container.querySelectorAll('.file-identity')].map((row) =>
+      [...row.children].map((part) => part.textContent),
+    )
+
+  it('le nom, puis le type et l’état, puis le chemin ; sans nom connu, le chemin en prend la place', () => {
+    const { container } = render(tree(labels))
+    expect(rows(container)).toEqual([
+      [NEW, 'créé'],
+      ['Boutique en ligne', 'Application·modifiéen conflit', SHOP],
+      // Même nom, autre type : la deuxième ligne et le chemin les distinguent.
+      ['Boutique en ligne', 'Processus·supprimé', PROCESS],
+    ])
+  })
+
+  it('le nom arrivé ensuite ne change pas l’ordre des lignes ; le clic ouvre la fusion', async () => {
+    const onOpen = vi.fn()
+    const { container, rerender } = render(tree({}, onOpen))
+    expect(rows(container).map((r) => r[0])).toEqual([NEW, SHOP, PROCESS])
+    rerender(tree({ ...labels, [NEW]: { name: 'Zèbre', kind: 'carto_objet', type_name: 'Application' } }, onOpen))
+    expect(rows(container).map((r) => r[0])).toEqual(['Zèbre', 'Boutique en ligne', 'Boutique en ligne'])
+    await userEvent.click(screen.getByRole('button', { name: 'Zèbre' }))
+    expect(onOpen).toHaveBeenCalledWith(NEW)
   })
 })

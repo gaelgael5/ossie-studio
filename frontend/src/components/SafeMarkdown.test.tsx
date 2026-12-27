@@ -134,4 +134,82 @@ describe('SafeMarkdown', () => {
       expect(container.querySelector('h4')?.textContent).toBe('Résumé')
     })
   })
+
+  describe('un nom technique garde tous ses caractères', () => {
+    const show = (markdown: string) => render(<SafeMarkdown markdown={markdown} />).container
+
+    it.each([
+      ['nom à deux tirets bas', 'La table ligne_de_commande contient les lignes.'],
+      ['nom à trois tirets bas et plus', 'Voir date_de_derniere_mise_a_jour ici.'],
+      ['deux noms à un tiret bas dans la même phrase', 'Relier client_id à commande_id.'],
+      ['tiret bas en tête', 'Les colonnes _id et _created_at sont techniques.'],
+      ['tiret bas en fin', 'Le préfixe stg_ et le préfixe dim_ sont réservés.'],
+      ['doubles tirets bas', 'La méthode __init__ et la colonne client__nom.'],
+      ['nom qualifié', 'Dans boutique.ligne_de_commande.date_de_vente, la date.'],
+      ['majuscules et chiffres', 'CODE_POSTAL_2 puis T1_2_3.'],
+      ['lettres accentuées', 'La colonne référence_de_l_étagère_haute.'],
+      ['accent écrit en deux caractères', 'La colonne cate\u0301_de_vente.'],
+      ['adresse', 'Voir https://example.com/les_livres_rares/a_b_c.html pour la suite.'],
+      ['étoile suivie d’un suffixe', 'Les colonnes *_id et *_at sont techniques.'],
+      ['préfixe suivi d’une étoile', 'Les tables stg_* et dim_* aussi.'],
+      ['tiret bas seul', 'a _ b _ c'],
+    ])('%s : rien ne disparaît, rien ne passe en italique', (_name, markdown) => {
+      const container = show(markdown)
+      expect(container.textContent).toBe(markdown)
+      expect(container.querySelector('em')).toBeNull()
+    })
+
+    it.each([
+      ['titre', '## ligne_de_commande', 'h4'],
+      ['liste', '- ligne_de_commande', 'li'],
+      ['citation', '> ligne_de_commande', 'blockquote'],
+      ['gras', '**ligne_de_commande**', 'strong'],
+      ['code', '`ligne_de_commande`', 'code'],
+      ['lien', '[ligne_de_commande](https://example.com/a_b_c)', 'a'],
+    ])('dans un %s aussi', (_name, markdown, selector) => {
+      expect(show(markdown).querySelector(selector)?.textContent).toBe('ligne_de_commande')
+    })
+
+    it('ne casse pas un gras ou un code placé entre deux noms', () => {
+      const container = show('De stg_commande vers **dim_client** puis `fct_vente` et tmp_x.')
+      expect(container.querySelector('strong')?.textContent).toBe('dim_client')
+      expect(container.querySelector('code')?.textContent).toBe('fct_vente')
+      expect(container.textContent).toBe('De stg_commande vers dim_client puis fct_vente et tmp_x.')
+    })
+
+    it.each([
+      ['tirets bas', 'Un mot _important_ ici.', 'important'],
+      ['étoiles', 'Un mot *important* ici.', 'important'],
+      ['plusieurs mots', '_plusieurs mots_', 'plusieurs mots'],
+      ['une lettre', 'le _x_ ici', 'x'],
+      ['entre parenthèses', '(_important_), donc.', 'important'],
+      ['un nom à tirets bas dedans', 'Attention : _le champ client_id est vide_.', 'le champ client_id est vide'],
+    ])('l’italique voulu reste en italique : %s', (_name, markdown, expected) => {
+      const container = show(markdown)
+      expect(Array.from(container.querySelectorAll('em'), (e) => e.textContent)).toEqual([expected])
+    })
+
+    it('surligne un nom à tirets bas en entier', () => {
+      const { container } = render(
+        <SafeMarkdown markdown="La table ligne_de_commande est vide." highlightTerm="ligne_de_commande" />,
+      )
+      expect(container.querySelector('mark')?.textContent).toBe('ligne_de_commande')
+    })
+
+    // Le texte vient d'un modèle de langage : une expression qui reprendrait la lecture à
+    // chaque caractère gèlerait l'onglet sur un très long mot.
+    it.each([
+      ['mot sans tiret bas', 'a'.repeat(200_000)],
+      ['mot fait de tirets bas', '_'.repeat(200_000)],
+      ['nom interminable', '_' + 'a_'.repeat(100_000) + 'a'],
+      ['italiques jamais fermés', '_a '.repeat(70_000).trim()],
+      ['étoiles jamais fermées', '*a '.repeat(70_000).trim()],
+      ['blancs à la suite après une étoile', `*a${' '.repeat(200_000)}b`],
+      ['blancs à la suite après un tiret bas', `_a${' '.repeat(200_000)}b`],
+    ])('texte démesuré, %s : rendu sans geler', (_name, markdown) => {
+      const started = performance.now()
+      expect(show(markdown).textContent).toBe(markdown)
+      expect(performance.now() - started).toBeLessThan(3000)
+    })
+  })
 })

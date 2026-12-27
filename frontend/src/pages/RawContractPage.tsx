@@ -654,7 +654,7 @@ function Operation({ op, onPick }: { op: RawContractOperation; onPick: (name: st
   )
 }
 
-function responseWords(t: (key: string, opts?: Record<string, unknown>) => string, code: string): string {
+function responseWords(t: TFunction, code: string): string {
   return t(`rawContract.code.${responseKey(code)}`, { defaultValue: t('rawContract.code.other') })
 }
 
@@ -1135,7 +1135,7 @@ function useGraphLabels(schemas: Record<string, RawContractObject>): GraphLabels
 /** Nom affiché d'un objet : son nom, ou « Le paquet envoyé » / « Réponse 200 »
  * pour un corps ou une réponse décrits en ligne. */
 function objectTitle(
-  t: (key: string, opts?: Record<string, unknown>) => string,
+  t: TFunction,
   detail: RawContractObject | undefined,
   name: string,
 ): string {

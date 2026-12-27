@@ -21,7 +21,7 @@ from pypdf import PdfReader
 
 from ossie_studio.contrats.pdf import RENDERERS
 from ossie_studio.logging import protect_access_logs
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space, set_credential
 from tests.test_contrats_api import _as
 
 KEY = "CTR-TEST"
@@ -438,3 +438,127 @@ async def test_secret_absent_du_depot_et_des_journaux(app: FastAPI, space: ApiSp
         )
     assert [(r["action"], r["object_label"]) for r in rows] == [("created", KEY)]
     assert all(secret not in r["detail"] for r in rows)
+
+
+# --- Ticket F9 : un contrat supprimé ferme son lien pour de bon --------------------------------
+
+
+async def _publish(app: FastAPI, space: ApiSpace, comment: str) -> None:
+    await set_credential(app, space)
+    published = await space.client.post(f"{space.base}/draft/publish", json={"comment": comment})
+    assert published.status_code == 200, published.text
+
+
+async def _link_rows(app: FastAPI) -> list[Any]:
+    async with app.state.pool.acquire() as conn:
+        return list(
+            await conn.fetch(
+                "SELECT contract_key, revoked_at FROM contract_public_links ORDER BY created_at"
+            )
+        )
+
+
+async def _delete_contract(space: ApiSpace, key: str = KEY) -> None:
+    deleted = await space.client.delete(f"{space.base}/contrats/{key}")
+    assert deleted.status_code in (200, 204), deleted.text
+
+
+async def test_contrat_supprime_puis_cle_reprise_le_lien_reste_mort(
+    app: FastAPI, space: ApiSpace, anonymous: AsyncClient
+) -> None:
+    path = (await _share(space))["link"]["path"]
+    await _delete_contract(space)
+    await _publish(app, space, "retire le contrat")
+    _assert_inactive(await anonymous.get(path))
+    rows = await _link_rows(app)
+    assert [r["revoked_at"] is not None for r in rows] == [True]
+    async with app.state.pool.acquire() as conn:
+        audit = await conn.fetchrow(
+            "SELECT action, object_label, detail FROM audit_log"
+            " WHERE object_type = 'contract_public_link' ORDER BY id DESC LIMIT 1"
+        )
+    assert (audit["action"], audit["object_label"]) == ("deleted", KEY)
+    assert audit["detail"]["reason"] == "contract_removed"
+
+    # Un autre contrat reprend la clé : personne ne l'a diffusé.
+    forge_edit(space, _published())
+    _assert_inactive(await anonymous.get(path))
+    _assert_inactive(await anonymous.get(f"{path}/pdf"))
+    assert (await space.client.get(_diffusion(space))).json()["link"] is None
+
+
+async def test_suppression_restee_au_brouillon_garde_le_lien(
+    app: FastAPI, space: ApiSpace, anonymous: AsyncClient
+) -> None:
+    path = (await _share(space))["link"]["path"]
+    await _delete_contract(space)
+    page = await anonymous.get(path)
+    assert page.status_code == 200 and "Contrat de test" in page.text
+    reverted = await space.client.post(f"{space.base}/draft/revert", json={"all": True})
+    assert reverted.status_code == 200, reverted.text
+    # Le contrat change de domaine, puis une autre publication de l'espace : le lien d'un
+    # contrat toujours publié reste ouvert.
+    forge_edit(space, {rel: None for rel in _published()} | _published(domain="echanges"))
+    created = await space.client.post(
+        f"{space.base}/contrats",
+        json={
+            "key": "CTR-AUTRE",
+            "name": "Autre contrat",
+            "format": "fichiers",
+            "domain": "tests",
+        },
+    )
+    assert created.status_code == 201, created.text
+    await _publish(app, space, "autre contrat")
+    page = await anonymous.get(path)
+    assert page.status_code == 200 and "Contrat de test" in page.text
+    assert [r["revoked_at"] for r in await _link_rows(app)] == [None]
+
+
+async def test_contrat_absorbe_garde_son_lien_apres_suppression(
+    app: FastAPI, space: ApiSpace, anonymous: AsyncClient
+) -> None:
+    path = (await _share(space))["link"]["path"]
+    # Un autre contrat, dans un autre domaine, déclare avoir absorbé CTR-TEST.
+    absorbing = {
+        rel.replace("tests.ctr-test", "echanges.ctr-suite"): text
+        for rel, text in _published().items()
+    }
+    absorbing["contrats/echanges.ctr-suite.contrat.yaml"] = (
+        _manifest()
+        .replace("cle: CTR-TEST", "cle: CTR-SUITE")
+        .replace("nom: Contrat de test", "nom: Contrat de test suite\nremplace:\n- CTR-TEST")
+    )
+    forge_edit(space, absorbing)
+    await _delete_contract(space)
+    await _publish(app, space, "retire l'ancien contrat")
+    page = await anonymous.get(path)
+    assert page.status_code == 200 and "Contrat de test suite" in page.text
+    assert [r["revoked_at"] for r in await _link_rows(app)] == [None]
+
+
+async def test_etat_publie_illisible_ne_ferme_pas_le_lien(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ossie_studio.contrats import public_links
+
+    await _share(space)
+    await _delete_contract(space)
+
+    def unreadable(_root: Path, _keys: list[str]) -> list[str]:
+        raise OSError("illisible")
+
+    monkeypatch.setattr(public_links, "orphan_keys", unreadable)
+    await _publish(app, space, "retire le contrat")
+    assert [r["revoked_at"] for r in await _link_rows(app)] == [None]
+
+
+def test_cles_orphelines_sans_conclure_sur_un_manifeste_illisible(tmp_path: Path) -> None:
+    from ossie_studio.contrats.public_links import orphan_keys
+
+    (tmp_path / "contrats").mkdir()
+    for rel, text in _published().items():
+        (tmp_path / rel).write_text(text or "", encoding="utf-8")
+    assert orphan_keys(tmp_path, ["CTR-TEST", "ctr-test", "CTR-PARTI"]) == ["CTR-PARTI"]
+    (tmp_path / "contrats/tests.ctr-casse.contrat.yaml").write_text(": [", encoding="utf-8")
+    assert orphan_keys(tmp_path, ["CTR-PARTI"]) is None

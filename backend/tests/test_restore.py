@@ -970,7 +970,46 @@ def test_reglages_git_ordinaires_admis() -> None:
     )
 
 
-# --- Ticket b99d19b7 : un dépôt Git que les contrôles n'auraient pas examiné --------------
+# --- Ticket A6-bis : l'adresse du dépôt distant d'une copie restaurée -------------------
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "\turl = depot\n",
+        "\turl = /srv/depot\n",
+        "\turl = file:///srv/depot\n",
+        "\turl = ../depot\n",
+        '\turl = "depot"\n',
+        "\turl\n",
+        "\turl =\n",
+        "\turl = https://forge.example.com/acme/librairie\n\tpushurl = .git/depot\n",
+        "\turl = ext::sh -c true\n",
+        "\turl = ssh://forge.example.com/acme/librairie\n",
+    ],
+)
+def test_depot_distant_hors_http_refuse(remote: str) -> None:
+    """Une copie de travail d'Ossie est toujours clonée depuis une adresse en http(s) :
+    toute autre adresse de dépôt distant est refusée au contrôle de l'archive."""
+    with pytest.raises(RestoreRefused) as refused:
+        check_git_config(f'[remote "origin"]\n{remote}', ".git/config")
+    assert refused.value.code == "restore_git_config"
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "\turl = http://forge.example.com/acme/librairie\n",
+        '\turl = "https://forge.example.com/acme/librairie"\n',
+        "\tURL = HTTPS://forge.example.com/acme/librairie ; commentaire\n",
+        "\tpushurl = https://forge.example.com/acme/librairie\n",
+    ],
+)
+def test_depot_distant_http_admis(remote: str) -> None:
+    check_git_config(f'[remote "origin"]\n{remote}', ".git/config")
+
+
+# --- Ticket b99d19b7: un dépôt Git que les contrôles n'auraient pas examiné --------------
 
 _SPACE_DIR = "11111111-2222-4333-8444-555555555555"
 _COPY_DIR = f"{_SPACE_DIR}/main"

@@ -6,8 +6,8 @@ connexions proposées sont celles qu'elle peut utiliser (`resolve_usable_connect
 même liste que celle qui décide à l'ouverture d'une session : ce que l'écran ne propose
 pas, le serveur le refuse aussi, quoi qu'envoie le navigateur. Aucune clé n'est rendue.
 
-Changer de moteur, de connexion ou de modèle vide la conversation et ferme la session
-(règle du ticket 6f84fe9f) : la confirmation est à l'écran ; ici, le même geste que
+Changer de moteur, de connexion ou de modèle vide la conversation de chaque espace et ferme
+les sessions (règle du ticket 6f84fe9f ; ticket b8198b6f) : la confirmation est à l'écran ; ici, le même geste que
 « Nouvelle conversation ». Rechoisir le choix en cours n'efface rien.
 
 Copilot propose lui-même ses modèles à chaque personne (ticket 6f84fe9f) : la liste est
@@ -52,6 +52,7 @@ from ossie_studio.companions.connections import (
     resolve_connection_key,
     resolve_usable_connections,
 )
+from ossie_studio.companions.conversation import ALL_SPACES
 from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.runtime import EngineModel
 from ossie_studio.companions.sessions import CompanionSessions
@@ -310,8 +311,10 @@ async def save_choice(
         # Sans connexion tenue : la fin d'un tour interrompu en demande une au pool. Les
         # messages qui attendaient leur tour sont écrits, avec leur raison, dans la
         # conversation du moteur choisi : celle que le volet montre ensuite (ticket b44dd67c).
+        # Dans tous les espaces (ticket b8198b6f, décision 2) : le choix vaut pour la
+        # personne, pas pour un espace.
         await reset_conversations(
-            request, user.id, [c.id for c in CATALOG], shown_in=wanted.companion_id
+            request, user.id, [c.id for c in CATALOG], wanted.companion_id, ALL_SPACES
         )
     log.info(
         "companion_choice_saved",

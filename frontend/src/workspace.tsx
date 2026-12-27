@@ -15,6 +15,11 @@ export interface WorkspaceBranch {
 interface WorkspaceValue {
   spaces: GitSpace[]
   spaceId: string | null
+  /** L'espace choisi, une fois vérifié : `spaceId` peut être un reste du stockage local (un
+   * espace supprimé, ou que la personne ne voit plus) tant que la liste n'est pas lue.
+   * Undefined : pas encore connu ; null : la personne ne voit aucun espace. Pour ce qui ne
+   * doit pas partir avec un mauvais espace (le compagnon, ticket b8198b6f). */
+  knownSpaceId: string | null | undefined
   setSpace: (id: string) => void
   branches: WorkspaceBranch[]
   branchId: string | null
@@ -81,6 +86,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     retry: false,
   })
   const spaces = useMemo(() => spacesQuery.data?.spaces ?? [], [spacesQuery.data])
+
+  // Liste illisible : l'espace choisi tel quel, le serveur le vérifie de toute façon.
+  let knownSpaceId: string | null | undefined
+  if (spacesQuery.data === undefined) knownSpaceId = spacesQuery.isError ? spaceId : undefined
+  else if (spaces.length === 0) knownSpaceId = null
+  else knownSpaceId = spaces.some((s) => s.id === spaceId) ? spaceId : undefined
 
   const branchesQuery = useQuery({
     queryKey: ['branches', spaceId],
@@ -165,6 +176,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       value={{
         spaces,
         spaceId,
+        knownSpaceId,
         setSpace,
         branches,
         branchId,

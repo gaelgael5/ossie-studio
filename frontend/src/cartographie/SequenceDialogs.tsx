@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { useNavigate } from 'react-router'
 import { api } from '../apiClient'
 import type { CartoSequenceCheck, CartoSequenceOrigin, CartoSequenceSummary, IndexedRawDiagram } from '../apiClient'
@@ -260,7 +261,7 @@ export interface RawSequenceRef {
 }
 
 /** Le refus d'une vérification, dit avec le message de l'erreur du même code. */
-function checkError(t: (key: string, options?: Record<string, unknown>) => string, error: CartoSequenceCheck['error']): string {
+function checkError(t: TFunction, error: CartoSequenceCheck['error']): string {
   if (!error) return ''
   return t(`errors.carto_${error.code}`, { ...error, defaultValue: error.code })
 }
@@ -681,7 +682,7 @@ export function ImportSequenceDialog({
 
 /** Une conversion PlantUML refusée : la ligne et le motif donnés par le composant, ou le
  *  composant qui ne se charge pas. */
-function plantUmlError(t: (key: string, options?: Record<string, unknown>) => string, error: unknown): string {
+function plantUmlError(t: TFunction, error: unknown): string {
   const { code, message, line } = sequenceErrorOf(error)
   if (code === 'PLANTUML_PARSE_ERROR') {
     return line !== undefined ? t('cartoImportPlantUmlError', { line, message }) : t('cartoImportPlantUmlErrorNoLine', { message })

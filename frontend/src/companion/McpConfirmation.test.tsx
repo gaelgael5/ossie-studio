@@ -57,3 +57,22 @@ describe('Confirmation d’un appel à un MCP supplémentaire', () => {
     expect(card).not.toHaveTextContent('service externe')
   })
 })
+
+describe('Confirmation d’une écriture dans un autre espace (ticket b8198b6f)', () => {
+  const other_space = { slug: 'sud', name: 'Librairie sud' }
+
+  it('la demande reçue garde l’espace visé, et n’en porte pas quand c’est celui de la conversation', () => {
+    const confirm = { type: 'confirm' as const, tool: 'update_asset', tool_call_id: 'c1', arguments: {} }
+    expect(applyEvent(EMPTY, { ...confirm, other_space }).confirmations[0]!.otherSpace).toEqual(other_space)
+    expect(applyEvent(EMPTY, confirm).confirmations[0]).not.toHaveProperty('otherSpace')
+  })
+
+  it('la carte le signale et le nomme ; dans le même espace, elle ne dit rien de plus', () => {
+    show({ id: 'c1', tool: 'update_asset', arguments: {}, destructive: false, otherSpace: other_space })
+    show({ id: 'c2', tool: 'update_asset', arguments: {}, destructive: false })
+    const [other, same] = screen.getAllByRole('group', { name: 'Le compagnon demande à modifier' })
+    expect(other).toHaveTextContent('Autre espace')
+    expect(other).toHaveTextContent('Cette modification concerne l’espace « Librairie sud » (sud)')
+    expect(same).not.toHaveTextContent('espace')
+  })
+})

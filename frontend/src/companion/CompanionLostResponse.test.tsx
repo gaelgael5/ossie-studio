@@ -270,7 +270,7 @@ describe('streamCompanionMessage : les mêmes erreurs nommées qu’apiFetch', (
       return Promise.resolve(new Response(body, { status: 200 }))
     }
     vi.mocked(fetch).mockImplementationOnce(cut)
-    expect((await codeOf(api.getCompanionConversation('github-copilot'))).code).toBe('server_unreachable')
+    expect((await codeOf(api.getCompanionConversation('github-copilot', null))).code).toBe('server_unreachable')
     vi.mocked(fetch).mockImplementationOnce(cut)
     expect((await codeOf(importsApi('/api/essai/imports').errorsCsv('clients'))).code).toBe('server_unreachable')
   })

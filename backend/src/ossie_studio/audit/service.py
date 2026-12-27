@@ -31,6 +31,7 @@ from typing import Any
 
 import asyncpg
 
+from ossie_studio.audit.visibility import CARTO_IMPORT, REFERENTIEL_IMPORT, ImportScope
 from ossie_studio.db.like import like_contains
 from ossie_studio.models import User
 
@@ -202,9 +203,14 @@ class AuditFilters:
 
 
 async def db_list_audit(
-    conn: asyncpg.Connection, filters: AuditFilters, limit: int
+    conn: asyncpg.Connection,
+    filters: AuditFilters,
+    limit: int,
+    imports: ImportScope | None = None,
 ) -> list[AuditEvent]:
-    """Lignes d'audit du plus récent au plus ancien, filtrées, au plus `limit`."""
+    """Lignes d'audit du plus récent au plus ancien, filtrées, au plus `limit`.
+    `imports` : les lignes d'import que la personne peut voir (ticket F5,
+    `audit/visibility.py`) ; None : toutes (administrateur)."""
     # Requête fixe, filtres facultatifs en paramètres (jamais de SQL composé).
     rows = await conn.fetch(
         """
@@ -216,6 +222,15 @@ async def db_list_audit(
           AND ($3::timestamptz IS NULL OR at >= $3)
           AND ($4::timestamptz IS NULL OR at < $4)
           AND ($5::timestamptz IS NULL OR at < $5)
+          AND ($7::boolean OR object_type NOT IN ($8, $9) OR EXISTS (
+              SELECT 1 FROM space_branches b
+              WHERE b.id::text = split_part(audit_log.object_id, '/', 1)
+                AND CASE WHEN audit_log.object_type = $9
+                    THEN b.space_id = ANY($10::uuid[])
+                    ELSE b.space_id = ANY($11::uuid[])
+                        OR b.space_id::text || '/' || split_part(audit_log.object_id, '/', 2)
+                            = ANY($12::text[])
+                    END))
         ORDER BY at DESC, id DESC
         LIMIT $6
         """,
@@ -227,6 +242,12 @@ async def db_list_audit(
         filters.until,
         filters.before,
         limit,
+        imports is None,
+        REFERENTIEL_IMPORT,
+        CARTO_IMPORT,
+        imports.carto_spaces if imports else [],
+        imports.referentiel_spaces if imports else [],
+        imports.referentiels if imports else [],
     )
     return [
         AuditEvent(

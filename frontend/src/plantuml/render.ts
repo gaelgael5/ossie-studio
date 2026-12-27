@@ -2,13 +2,18 @@
 // premier diagramme PlantUML ouvert ; il charge alors le moteur. Le SVG rendu est nettoyé
 // ici (DOMPurify a besoin du DOM de la page), dans un fragment lui aussi chargé à la demande.
 
-import type { PlantUmlOutcome, PlantUmlRequest } from './types'
+import type { PlantUmlOutcome, PlantUmlRequest, PlantUmlWorkerMessage } from './types'
 
 // Le moteur rend le plus gros diagramme de l'étude en 1,5 s ; un rendu qui dépasse de loin
-// ce temps est bloqué (boucle du préprocesseur) : le worker est remplacé.
+// ce temps est bloqué (boucle du préprocesseur) : le worker est remplacé. Le délai part du
+// début réel du rendu, annoncé par le worker : le chargement du moteur et l'attente derrière
+// les rendus précédents n'en font pas partie (ticket docflow 748ad20a).
 const TIMEOUT_MS = 30_000
 
-type Waiting = (outcome: PlantUmlOutcome) => void
+interface Waiting {
+  resolve: (outcome: PlantUmlOutcome) => void
+  timer?: ReturnType<typeof setTimeout>
+}
 
 let worker: Worker | null = null
 let nextId = 0
@@ -17,7 +22,10 @@ const waiting = new Map<number, Waiting>()
 function failAll(detail: string): void {
   const all = [...waiting.values()]
   waiting.clear()
-  all.forEach((resolve) => resolve({ error: { code: 'engine_failed', line: 0, params: { detail } }, warnings: [] }))
+  all.forEach(({ resolve, timer }) => {
+    clearTimeout(timer)
+    resolve({ error: { code: 'engine_failed', line: 0, params: { detail } }, warnings: [] })
+  })
 }
 
 function reset(): void {
@@ -25,13 +33,31 @@ function reset(): void {
   worker = null
 }
 
+/** Le rendu `id` dure trop : il rend « timeout », le worker bloqué est arrêté, et les
+ * rendus qui l'attendaient échouent en le disant. */
+function expire(id: number): void {
+  const entry = waiting.get(id)
+  if (!entry) return
+  waiting.delete(id)
+  reset()
+  failAll('restarted after a timeout')
+  entry.resolve({ error: { code: 'timeout', line: 0, params: {} }, warnings: [] })
+}
+
 function engineWorker(): Worker {
   if (worker) return worker
   const created = new Worker(new URL('./plantuml.worker.ts', import.meta.url), { type: 'module' })
-  created.onmessage = (event: MessageEvent<{ id: number; outcome: PlantUmlOutcome }>) => {
-    const resolve = waiting.get(event.data.id)
-    waiting.delete(event.data.id)
-    resolve?.(event.data.outcome)
+  created.onmessage = (event: MessageEvent<PlantUmlWorkerMessage>) => {
+    const { id } = event.data
+    const entry = waiting.get(id)
+    if (!entry) return
+    if ('started' in event.data) {
+      entry.timer = setTimeout(() => expire(id), TIMEOUT_MS)
+      return
+    }
+    waiting.delete(id)
+    clearTimeout(entry.timer)
+    entry.resolve(event.data.outcome)
   }
   created.onerror = (event) => {
     // Le worker n'a pas pu charger le moteur (fragment introuvable après une livraison…) :
@@ -57,16 +83,7 @@ async function withCleanSvg(outcome: PlantUmlOutcome): Promise<PlantUmlOutcome> 
 export function renderPlantUml(request: PlantUmlRequest): Promise<PlantUmlOutcome> {
   const id = ++nextId
   const raw = new Promise<PlantUmlOutcome>((resolve) => {
-    const timer = setTimeout(() => {
-      waiting.delete(id)
-      reset()
-      failAll('restarted after a timeout')
-      resolve({ error: { code: 'timeout', line: 0, params: {} }, warnings: [] })
-    }, TIMEOUT_MS)
-    waiting.set(id, (outcome) => {
-      clearTimeout(timer)
-      resolve(outcome)
-    })
+    waiting.set(id, { resolve })
     engineWorker().postMessage({ id, request })
   })
   return raw.then(withCleanSvg)

@@ -16,6 +16,7 @@ import ast
 import asyncio
 import os
 import subprocess
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,12 +28,18 @@ from ossie_studio.backup import restore_job
 from ossie_studio.doc_index.service import blob_reader, tree_listing
 from ossie_studio.drafts import merge, reviews
 from ossie_studio.spaces.gitcli import (
+    PROTOCOL_GUARD_OPTIONS,
     git_env,
     read_blobs,
     run_git,
     show_blobs,
     show_revisions,
 )
+from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
+
+# La garde telle qu'en service : sans l'interrupteur que les autres tests lèvent pour
+# simuler une forge par un dépôt local (ticket A6-bis).
+pytestmark = pytest.mark.usefixtures("protocoles_locaux_interdits")
 
 SRC = Path(__file__).parent.parent / "src"
 CONTENT = b"titre: Le roman\n"
@@ -42,6 +49,8 @@ FORCED = {
     "core.hookspath": "/dev/null",
     "core.fsmonitor": "false",
     "safe.barerepository": "explicit",
+    "protocol.file.allow": "never",
+    "protocol.ext.allow": "never",
 }
 
 
@@ -274,3 +283,119 @@ def test_aucun_lancement_de_git_sans_la_garde() -> None:
             ):
                 direct.append(path.relative_to(SRC).as_posix())
     assert direct == ["ossie_studio/spaces/gitcli.py"]
+
+
+def test_l_interrupteur_de_forge_locale_reste_ferme_en_service() -> None:
+    """Ticket A6-bis : l'interrupteur qui lève la garde des protocoles locaux vaut `False`
+    dans le code et n'est écrit nulle part ailleurs ; seuls les tests le lèvent."""
+    gitcli = (SRC / "ossie_studio" / "spaces" / "gitcli.py").read_text()
+    assert "\nALLOW_LOCAL_FORGE: bool = False\n" in gitcli
+    mentions = sorted(
+        path.relative_to(SRC).as_posix()
+        for path in SRC.rglob("*.py")
+        if "ALLOW_LOCAL_FORGE" in path.read_text()
+    )
+    assert mentions == ["ossie_studio/spaces/gitcli.py"]
+    assert PROTOCOL_GUARD_OPTIONS == (
+        "-c",
+        "protocol.file.allow=never",
+        "-c",
+        "protocol.ext.allow=never",
+    )
+
+
+# --- Ticket A6-bis : aucun dépôt atteint par un protocole local -------------------------
+
+
+@dataclass
+class LocalRemote:
+    """Une copie de travail dont le dépôt distant est un dossier du disque, piégé : son
+    crochet de réception laisse un témoin."""
+
+    copy: Path
+    bare: Path
+    env: dict[str, str]
+    witness: Path
+
+
+def _local_remote(tmp_path: Path, bare_name: str) -> LocalRemote:
+    copy = tmp_path / "copie"
+    copy.mkdir()
+    _git(copy, "init", "-q", "-b", "main")
+    (copy / "livre.yaml").write_bytes(CONTENT)
+    _git(copy, "add", "-A")
+    _git(copy, "commit", "-q", "-m", "catalogue")
+    bare = copy / bare_name
+    _git(copy, "init", "-q", "--bare", bare_name)
+    witness = tmp_path / "temoin"
+    for name in ("pre-receive", "post-receive", "update", "post-update"):
+        hook = bare / "hooks" / name
+        hook.write_text(f"#!/bin/sh\n: > '{witness}'\n")
+        hook.chmod(0o755)
+    return LocalRemote(copy, bare, git_env(tmp_path / "home", None, "", None), witness)
+
+
+# Les formes d'adresse : relative, absolue, `file://`, et aucune section `remote` (git
+# prend alors le nom `origin` pour un chemin).
+_ADDRESSES: list[tuple[str, Callable[[LocalRemote], str | None]]] = [
+    ("depot", lambda r: "depot"),
+    ("depot", lambda r: str(r.bare)),
+    ("depot", lambda r: f"file://{r.bare}"),
+    ("origin", lambda r: None),
+]
+
+
+@pytest.fixture(params=range(len(_ADDRESSES)), ids=["relative", "absolue", "file", "sans-remote"])
+def local_remote(request: pytest.FixtureRequest, tmp_path: Path) -> LocalRemote:
+    bare_name, address = _ADDRESSES[request.param]
+    remote = _local_remote(tmp_path, bare_name)
+    url = address(remote)
+    if url is not None:
+        _git(remote.copy, "remote", "add", "origin", url)
+    # Le piège est armé : sans la garde, pousser lance le crochet du dossier local.
+    _git(remote.copy, "push", "-q", "origin", "HEAD:refs/heads/armement")
+    assert remote.witness.exists()
+    remote.witness.unlink()
+    return remote
+
+
+async def test_aucun_depot_local_atteint_par_git(local_remote: LocalRemote) -> None:
+    """Critères 1 et 2 : pousser, aller chercher, cloner et lister vers un dossier du
+    disque échouent, et aucun crochet de ce dossier n'est lancé."""
+    remote = local_remote
+    for args in (
+        ["push", "-q", "origin", "HEAD:refs/heads/main"],
+        ["fetch", "-q", "origin"],
+        ["ls-remote", "origin"],
+    ):
+        code, _out, err = await run_git(args, remote.copy, remote.env)
+        assert code != 0, args
+        assert "not allowed" in err, err
+    code, _out, err = await run_git(
+        ["clone", "-q", str(remote.bare), "clone"], remote.copy.parent, remote.env
+    )
+    assert code != 0 and "not allowed" in err, err
+    assert not (remote.copy.parent / "clone").exists()
+    assert not remote.witness.exists()
+
+
+async def test_aucune_commande_lancee_par_une_adresse_ext(tmp_path: Path) -> None:
+    """Une adresse `ext::` ferait lancer une commande par git : refusée elle aussi."""
+    remote = _local_remote(tmp_path, "depot")
+    _git(remote.copy, "remote", "add", "origin", f"ext::sh -c touch\\ {remote.witness}")
+    code, _out, err = await run_git(["fetch", "-q", "origin"], remote.copy, remote.env)
+    assert code != 0 and "not allowed" in err, err
+    assert not remote.witness.exists()
+
+
+async def test_echec_par_le_chemin_d_erreur_de_la_copie_de_travail(tmp_path: Path) -> None:
+    """Critère 3 : l'échec suit le chemin d'erreur existant (`WorkdirError`)."""
+    remote = _local_remote(tmp_path, "depot")
+    _git(remote.copy, "push", "-q", str(remote.bare), "HEAD:refs/heads/main")
+    remote.witness.unlink()
+    manager = WorkdirManager(tmp_path / "volume")
+    with pytest.raises(WorkdirError):
+        await manager.create_base_branch(
+            uuid.uuid4(), "work/principale", f"file://{remote.bare}", "x", None
+        )
+    assert not remote.witness.exists()

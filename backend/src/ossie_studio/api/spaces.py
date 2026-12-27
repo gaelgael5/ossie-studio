@@ -28,6 +28,7 @@ from ossie_studio.branch_watch.store import (
     db_get_watch,
     db_list_watches,
 )
+from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.connections import ownership
 from ossie_studio.connections.service import (
     db_create_connection,
@@ -402,6 +403,10 @@ async def delete_space(
             raise ApiError("space_not_found", status_code=404)
         entry.target(space.id, space.name)
         entry.detail = {**_audit_detail(space), "connections": connections}
+    # Ses conversations avec les compagnons sont parties avec lui (ticket b8198b6f) : les
+    # sessions ouvertes pour lui se ferment, une réponse en cours s'y arrête proprement.
+    sessions: CompanionSessions = request.app.state.companion_sessions
+    await sessions.close_space(space_id)
     # Une fois la suppression validée seulement (ticket d26bd25a) : ses copies locales
     # quittent les volumes (clones et vues, code descendu des sources). Un retrait qui
     # échoue est journalisé sans faire échouer la suppression ; aucun lien n'est suivi.

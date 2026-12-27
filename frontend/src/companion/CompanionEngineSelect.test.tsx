@@ -32,6 +32,8 @@ type Engine = {
 let companions: object[] = []
 let engine: Engine = { choice: null, valid: false, options: [] }
 let stored: object[] = []
+// Une conversation dans un autre espace (ticket b8198b6f) ; `null` : lecture en échec.
+let elsewhere: boolean | null = false
 // Refus du serveur à l'envoi d'un message (choix devenu inutilisable entre-temps).
 let refuseSend: object | null = null
 const puts: object[] = []
@@ -49,6 +51,7 @@ beforeEach(() => {
   companions = [CLAUDE]
   engine = { choice: null, valid: false, options: [DIRECT, ALL_MODELS] }
   stored = []
+  elsewhere = false
   refuseSend = null
   puts.length = 0
   modelReads.length = 0
@@ -83,7 +86,10 @@ beforeEach(() => {
       }
       if (path.endsWith('/messages') && refuseSend) return json(409, refuseSend)
       if (path.endsWith('/messages') && hangSend) return new Promise<Response>(() => {})
-      if (path.endsWith('/conversation')) return json(200, { messages: stored })
+      if (path.endsWith('/conversation')) {
+        if (elsewhere === null) return json(500, { error: 'internal_error' })
+        return json(200, { messages: stored, other_conversations: elsewhere })
+      }
       if (path.endsWith('/turn')) return json(200, { state: 'idle' })
       return json(200, {})
     }),
@@ -163,7 +169,7 @@ describe('Sélecteur du moteur du compagnon', () => {
     expect(model).toHaveValue('claude-bedrock-sonnet')
     await user.selectOptions(model, 'claude-autre')
     const dialog = within(panel).getByRole('alertdialog', { name: 'Modèle' })
-    expect(dialog).toHaveTextContent(/efface la conversation/)
+    expect(dialog).toHaveTextContent(/efface vos conversations avec le compagnon dans tous les espaces/)
     await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
     expect(puts).toEqual([])
     expect(model).toHaveValue('claude-bedrock-sonnet')
@@ -246,6 +252,43 @@ describe('Sélecteur du moteur du compagnon', () => {
 
 // Ticket 6f84fe9f : le modèle de Copilot, choisi dans le volet parmi ceux qu'il propose à
 // la personne ; changer vide la conversation après confirmation.
+describe('Changer de moteur efface les conversations de tous les espaces (ticket b8198b6f)', () => {
+  const choose = async () => {
+    engine = { ...engine, choice: { companion_id: 'claude', connection_id: 'c-direct', model: 'claude-autre' }, valid: true }
+    const { user, panel } = await openPanel()
+    await within(panel).findByRole('textbox', { name: 'Message au compagnon' })
+    return { user, panel, model: within(panel).getByRole('combobox', { name: 'Modèle' }) }
+  }
+
+  it('rien ici, une conversation dans un autre espace apparue depuis : la confirmation est demandée', async () => {
+    const { user, panel, model } = await choose()
+    // Écrite d'un autre onglet après l'ouverture du volet : relue au moment de choisir.
+    elsewhere = true
+    await user.selectOptions(model, 'claude-bedrock-sonnet')
+    const dialog = await within(panel).findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('efface vos conversations avec le compagnon dans tous les espaces')
+    expect(puts).toEqual([])
+    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    expect(puts).toEqual([])
+    expect(model).toHaveValue('claude-autre')
+  })
+
+  it('lecture impossible : la confirmation est demandée, dans le doute', async () => {
+    const { user, panel, model } = await choose()
+    elsewhere = null
+    await user.selectOptions(model, 'claude-bedrock-sonnet')
+    expect(await within(panel).findByRole('alertdialog')).toBeInTheDocument()
+    expect(puts).toEqual([])
+  })
+
+  it('aucune conversation nulle part : enregistré sans rien demander', async () => {
+    const { user, panel, model } = await choose()
+    await user.selectOptions(model, 'claude-bedrock-sonnet')
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(within(panel).queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+})
+
 describe('Modèle de Copilot', () => {
   const COPILOT_OPTION = { companion_id: 'github-copilot', label: 'GitHub Copilot' }
   const BONJOUR = { id: 1, role: 'user', content: 'bonjour', tools: [], error: null }
@@ -274,7 +317,7 @@ describe('Modèle de Copilot', () => {
     expect(model).toHaveValue('gpt-5')
     await user.selectOptions(model, 'Par défaut')
     const dialog = within(panel).getByRole('alertdialog', { name: 'Modèle' })
-    expect(dialog).toHaveTextContent(/efface la conversation/)
+    expect(dialog).toHaveTextContent(/efface vos conversations avec le compagnon dans tous les espaces/)
     await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
     expect(puts).toEqual([])
     expect(model).toHaveValue('gpt-5')

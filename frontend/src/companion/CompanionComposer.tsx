@@ -95,7 +95,8 @@ export function CompanionComposer({
   const hasContent = draft.trim().length > 0 || files.length > 0
   // Envoyer pendant que le compagnon répond est permis : le message attend son tour côté
   // serveur (ticket b44dd67c) ; au-delà de la limite de la file, le serveur refuse.
-  const canSend = hasContent && !tooLong
+  // Espace pas encore connu (ticket b8198b6f) : le message n'aurait pas de conversation.
+  const canSend = hasContent && !tooLong && companion.spaceId !== undefined
 
   const addFiles = async (list: FileList | File[]) => {
     setFileError('')
