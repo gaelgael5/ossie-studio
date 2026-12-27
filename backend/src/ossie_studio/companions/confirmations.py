@@ -12,6 +12,10 @@ Le moteur demande, avant chaque appel d'outil, si l'appel peut partir :
   attend la réponse de la personne. Si le tour se termine sans réponse (navigateur
   rechargé ou fermé), la demande est **annulée**, jamais acceptée par défaut.
 
+Une écriture qui vise un autre espace que celui de la conversation (ticket b8198b6f,
+décision 4 de Gael, 27/12/2026) est permise si la personne l'a demandée : sa demande nomme
+cet espace (`other_space`), pour que la carte le signale nettement.
+
 Ticket 8ef749fc : la session retient qu'elle a vu des données d'Ossie-studio
 (`ossie_data_seen`) dès qu'un outil d'Ossie part, ou qu'une conversation passée lui est
 rejouée. Dès lors, un document lu peut avoir glissé des consignes au moteur : tout appel à
@@ -34,13 +38,26 @@ log = structlog.get_logger(__name__)
 
 # Primitives que l'appelant peut exécuter, relues au moment de la demande.
 AllowedLoader = Callable[[], Awaitable[set[str]]]
+# L'espace (slug et nom) que vise une écriture, s'il n'est pas celui de la conversation.
+OtherSpace = Callable[[ToolRequest], Awaitable[dict[str, str] | None]]
+
+
+async def _same_space(_request: ToolRequest) -> dict[str, str] | None:
+    return None
 
 
 class Confirmations:
-    def __init__(self, user_id: uuid.UUID, companion_id: str, allowed: AllowedLoader) -> None:
+    def __init__(
+        self,
+        user_id: uuid.UUID,
+        companion_id: str,
+        allowed: AllowedLoader,
+        other_space: OtherSpace = _same_space,
+    ) -> None:
         self._user_id = user_id
         self._companion_id = companion_id
         self._allowed = allowed
+        self._other_space = other_space
         self._pending: dict[str, asyncio.Future[bool]] = {}
         # Vrai pour le reste de la session dès que des données d'Ossie-studio ont pu
         # entrer dans le contexte du moteur ; jamais remis à faux.
@@ -77,6 +94,7 @@ class Confirmations:
                 tool_call_id=request.call_id,
                 arguments=request.arguments,
                 destructive=primitive.destructive,
+                other_space=await self._other_space(request),
             ),
         )
 

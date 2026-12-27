@@ -30,7 +30,9 @@ Méthode pour créer ou modifier un diagramme dans Ossie-studio (modèle ArchiMa
 BPMN, décision DMN, séquence). Les skills dsl-modele-archimate, dsl-processus-bpmn, \
 dsl-decision-dmn et dsl-sequence-mermaid donnent le détail de chaque langage.
 
-1. Se situer. `list_spaces` donne le slug de l'espace. Si la personne parle de « ce \
+1. Se situer. La ligne de contexte en tête de chaque message donne le slug de l'espace de la \
+conversation : travaille dans celui-là, sauf si la personne en demande un autre \
+(`list_spaces` les donne). Si la personne parle de « ce \
 modèle », « cette page », « ici », appelle `get_current_page` : elle dit la page regardée et \
 le document qu'elle montre.
 2. Lire le standard avant la première écriture : `describe_standard` avec le nom du type \

@@ -62,7 +62,7 @@ async def test_un_tour_complet_est_trace_et_survit_a_nouvelle_conversation(
     assert kinds == ["user", "assistant"]
     asked, answered = turn["events"]
     assert asked["context"]["screen"] == "/sources"
-    assert asked["prompt"].startswith("[Ossie-studio context: screen /sources]")
+    assert asked["prompt"].startswith("[Ossie-studio context: no space selected; screen /sources]")
     assert answered["content"].endswith("bonjour") and answered["duration_ms"] >= 0
     turn = (await client.get(f"{JOURNAL}/{latest['turn_id']}")).json()
     assert [e["kind"] for e in turn["events"]] == ["user", "tool", "assistant"]

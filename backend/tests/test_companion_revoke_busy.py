@@ -62,13 +62,13 @@ async def test_revocation_sur_pool_epuise_retentee_par_la_maintenance() -> None:
     engine = _Session()
     confirmations = Confirmations(user, "claude", _nothing_allowed)
     live = _Live(session=engine, mcp_token=token, confirmations=confirmations)  # type: ignore[arg-type]
-    sessions._live[(user, "claude")] = live
+    sessions._live[(user, "claude", None)] = live
 
     # Fermeture pendant que le pool est épuisé : plus de PoolBusyError (un 503 pour
     # l'appelant), la session du moteur est fermée et oubliée.
     await sessions.reset(user, "claude")
     assert engine.closed
-    assert (user, "claude") not in sessions._live
+    assert (user, "claude", None) not in sessions._live
     assert pool.revoked == []
 
     # Passage de maintenance encore sur un pool épuisé : le jeton reste en attente.

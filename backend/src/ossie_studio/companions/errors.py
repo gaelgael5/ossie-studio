@@ -51,6 +51,10 @@ COMPANION_MODEL_NO_TOOLS = "companion_model_no_tools"
 # 6f84fe9f : moteur indisponible, jeton refusé par le moteur) : le volet le dit, la
 # conversation reste utilisable avec le modèle en cours, le choix n'est pas changé.
 COMPANION_MODELS_UNAVAILABLE = "companion_models_unavailable"
+# L'espace de la conversation (ticket b8198b6f) n'existe pas, n'existe plus, ou la personne
+# ne le voit pas : un seul code pour les trois, celui de toute l'application (déjà déclaré
+# dans `ossie_studio.errors`, donc absent de la liste ci-dessous), qui ne révèle rien.
+SPACE_NOT_FOUND = "space_not_found"
 
 ERROR_CODES: tuple[str, ...] = (
     COMPANION_UNKNOWN,
