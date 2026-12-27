@@ -3327,6 +3327,12 @@ export const en = {
       repo_required: 'The repository is required.',
       version_unsupported: 'Unsupported manifest version.',
       parameters_invalid: 'Invalid parameters.',
+      label_unstorable:
+        'Label refused: it contains a character the database cannot store (null character or incomplete character).',
+      connection_unstorable:
+        'Connection refused: its name contains a character the database cannot store (null character or incomplete character).',
+      parameters_unstorable:
+        'Parameters refused: a text (directory, exclusion, schema, database…) contains a character the database cannot store (null character or incomplete character).',
       yaml_invalid: 'The manifest is not valid YAML.',
       slug_mismatch: 'The manifest slug does not match the directory.',
       manifest_missing: 'Manifest missing.',

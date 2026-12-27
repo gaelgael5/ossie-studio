@@ -31,7 +31,7 @@ from ossie_studio.sources import collect_core, raw_index
 from ossie_studio.sources.raw_index import db_raw_index, db_refresh_raw_facts
 from ossie_studio.sources.raw_store import CollectionInfo, db_store_collection
 from tests.raw_helpers import store_source_raw
-from tests.space_fixture import ApiSpace, make_api_space
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_collect_service import _make_bare_with
 from tests.test_raw_store import _space
 
@@ -140,6 +140,15 @@ async def _declare_only(sp: ApiSpace, slug: str, label: str = "") -> None:
     }
     r = await sp.client.post(f"{sp.base}/sources", json=body)
     assert r.status_code == 201, r.text
+
+
+def _manifest(slug: str, label: str) -> str:
+    """Le manifeste d'une source Git écrit à la main, `label` avec ses échappements YAML."""
+    return (
+        f'version: 2\nslug: {slug}\nlabel: "{label}"\ntype: git\nconnection: github\n'
+        f"parameters:\n  repository: octocat/{slug}\n  branch: main\n"
+        f"  parsers: [{', '.join(_PARSERS)}]\n"
+    )
 
 
 async def _collect(sp: ApiSpace, slug: str) -> dict[str, Any]:
@@ -483,12 +492,17 @@ async def test_une_source_declaree_avec_un_texte_refuse_ne_bloque_pas_l_espace(
 ) -> None:
     """Le même défaut par une autre porte : le manifeste d'une source est un fichier du
     dépôt de l'espace, que l'index des documents range en base. Un libellé au texte
-    refusé mettait en erreur Sources et l'Explorateur dès la déclaration."""
-    await _declare_only(sp, "app", label="Acme\x00App")
+    refusé mettait en erreur Sources et l'Explorateur dès la déclaration.
+
+    Depuis le ticket aba7b174, l'écran refuse ce libellé à la déclaration : le manifeste
+    est poussé hors d'Ossie, la seule porte qui reste. La source est en erreur, nommée."""
+    forge_edit(sp, {"sources/app/manifest.yaml": _manifest("app", label="Acme\\0App")})
 
     assert await _reads(sp, ["app"]) == _all_200(["app"])
-    explorer = (await sp.client.get(f"{sp.base}/raw-explorer")).json()
-    assert [source["label"] for source in explorer["sources"]] == [f"Acme{REPLACEMENT}App"]
+    listed = (await sp.client.get(f"{sp.base}/sources")).json()["sources"]
+    assert [(s["slug"], s["ok"], s["error"]) for s in listed] == [
+        ("app", False, "label_unstorable")
+    ]
     assert [e["path"] for e in journal.named("doc_index_text_replaced")] == [
         "sources/app/manifest.yaml"
     ]

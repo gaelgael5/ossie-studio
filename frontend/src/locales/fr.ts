@@ -3335,6 +3335,12 @@ export const fr = {
       repo_required: 'Le dépôt est obligatoire.',
       version_unsupported: 'Version de manifeste non prise en charge.',
       parameters_invalid: 'Paramètres invalides.',
+      label_unstorable:
+        'Libellé refusé : il contient un caractère que la base ne peut pas enregistrer (caractère nul ou caractère incomplet).',
+      connection_unstorable:
+        'Connexion refusée : son nom contient un caractère que la base ne peut pas enregistrer (caractère nul ou caractère incomplet).',
+      parameters_unstorable:
+        'Paramètres refusés : un texte (répertoire, exclusion, schéma, base…) contient un caractère que la base ne peut pas enregistrer (caractère nul ou caractère incomplet).',
       yaml_invalid: 'Le manifeste n’est pas un YAML valide.',
       slug_mismatch: 'Le slug du manifeste ne correspond pas au répertoire.',
       manifest_missing: 'Manifeste absent.',

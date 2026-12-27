@@ -5,6 +5,7 @@ from typing import Any
 
 import yaml
 
+from ossie_studio.db.text import is_storable, is_storable_json
 from ossie_studio.forges.repository_name import repository_name_valid
 from ossie_studio.slugs import slugify
 from ossie_studio.sources.contract_naming import normalized_naming, validate_naming
@@ -162,8 +163,17 @@ def _validate(data: dict[str, Any]) -> list[str]:
     if not isinstance(slug, str) or not is_valid_source_slug(slug):
         errors.append("slug_invalid")
 
-    if not isinstance(data.get("label"), str) or not str(data.get("label")).strip():
+    # Ticket aba7b174 (décision de Gael, 27/12/2026 : « refuser à la saisie ») : le libellé,
+    # la connexion et les paramètres partent tels quels en base avec chaque collecte
+    # (`raw_collections`) ; un texte que PostgreSQL refuse y ferait échouer toute collecte
+    # de la source, sans cause. Refusé ici, avec la règle de `db/text.py` : à la
+    # déclaration comme à la lecture d'un manifeste poussé hors d'Ossie (la source est
+    # alors en erreur, et la liste des sources nomme le champ).
+    label = data.get("label")
+    if not isinstance(label, str) or not label.strip():
         errors.append("label_required")
+    elif not is_storable(label):
+        errors.append("label_unstorable")
 
     source_type = data.get("type")
     if source_type not in SOURCE_TYPES:
@@ -172,18 +182,25 @@ def _validate(data: dict[str, Any]) -> list[str]:
     connection = data.get("connection")
     if not isinstance(connection, str) or not connection.strip():
         errors.append("connection_required")
+    elif not is_storable(connection):
+        errors.append("connection_unstorable")
 
     params = data.get("parameters")
     if not isinstance(params, dict):
         errors.append("parameters_invalid")
-    elif source_type == GIT_TYPE:
-        errors += _validate_git_params(params)
-    elif source_type in DB_TYPES:
-        errors += _validate_db_params(params)
-    elif source_type == SALESFORCE_TYPE:
-        errors += _validate_salesforce_params(params)
-    elif source_type == DBT_CLOUD_TYPE:
-        errors += _validate_dbt_cloud_params(params)
+    else:
+        if not is_storable_json(params):
+            # Clés comprises, et les textes que les contrôles par type ne lisent pas
+            # (répertoires, exclusions, schémas, profils de relations, base).
+            errors.append("parameters_unstorable")
+        if source_type == GIT_TYPE:
+            errors += _validate_git_params(params)
+        elif source_type in DB_TYPES:
+            errors += _validate_db_params(params)
+        elif source_type == SALESFORCE_TYPE:
+            errors += _validate_salesforce_params(params)
+        elif source_type == DBT_CLOUD_TYPE:
+            errors += _validate_dbt_cloud_params(params)
 
     errors += validate_naming(data.get("contract_naming"))
     # La forme « type/CLÉ », l'existence et le type de l'objet se contrôlent à l'écriture,
