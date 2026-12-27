@@ -4,7 +4,13 @@ Le secret d'un lien : 32 octets aléatoires, en base64 pour URL (43 caractères)
 deviner. Il n'est écrit qu'en base, jamais dans le dépôt Git : son empreinte SHA-256 pour
 retrouver le lien depuis l'adresse, et le secret chiffré pour que la fiche le recopie.
 Réactiver crée un nouveau lien (décision de Gael) : l'adresse d'un lien désactivé ne
-revit jamais. Voir la migration 0093."""
+revit jamais. Voir la migration 0093.
+
+Un lien est rangé par clé de contrat. Quand son contrat quitte l'état publié sans qu'un
+autre déclare le remplacer, le lien est désactivé pour de bon (ticket F9) : un contrat créé
+plus tard avec la même clé commence sans lien. Le contrôle se fait quand une publication
+arrive sur la base (`drafts/settle.settle_merged`), jamais à la suppression dans un
+brouillon, qui peut être abandonnée."""
 
 from __future__ import annotations
 
@@ -12,17 +18,27 @@ import hashlib
 import re
 import secrets
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 import asyncpg
 
-from ossie_studio.audit.service import actor_label
+from ossie_studio.audit.service import DELETED, actor_label, audited
+from ossie_studio.contrats.format import (
+    ContractError,
+    contract_manifests,
+    read_manifest,
+    split_contract_file,
+)
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.models import User
 
 # Préfixe de l'adresse publique, relayé au serveur par le front (`frontend/nginx.conf`).
 PUBLIC_PREFIX = "/public/contrats"
+# Le type des lignes d'audit des liens (création, désactivation).
+AUDIT_TYPE = "contract_public_link"
 
 _SECRET_BYTES = 32
 # La forme d'un secret : une adresse d'une autre forme ne cherche même pas en base.
@@ -131,10 +147,62 @@ async def db_create_link(
     return PublicLink.from_row(row)
 
 
-async def db_revoke_link(conn: asyncpg.Connection, link_id: uuid.UUID, user: User) -> None:
+async def db_revoke_link(conn: asyncpg.Connection, link_id: uuid.UUID, user: User | None) -> None:
+    """Désactive le lien ; `user` None : désactivé par Ossie (contrat retiré)."""
     await conn.execute(
         "UPDATE contract_public_links SET revoked_at = now(), revoked_by = $2"
         " WHERE id = $1 AND revoked_at IS NULL",
         link_id,
-        user.id,
+        user.id if user is not None else None,
     )
+
+
+async def db_active_links(conn: asyncpg.Connection, space_id: uuid.UUID) -> list[PublicLink]:
+    rows = await conn.fetch(
+        "SELECT * FROM contract_public_links WHERE space_id = $1 AND revoked_at IS NULL"
+        " ORDER BY created_at",
+        space_id,
+    )
+    return [PublicLink.from_row(row) for row in rows]
+
+
+def orphan_keys(root: Path, keys: Iterable[str]) -> list[str] | None:
+    """Parmi `keys`, celles dont aucun contrat n'est dans l'état publié `root`, et
+    qu'aucun contrat publié ne déclare remplacer (`Contract.replaces`, ticket 551113b9).
+    La clé se compare sans la casse, comme en base.
+
+    None quand l'état ne permet pas de conclure : un manifeste illisible pourrait porter
+    la clé ou la remplacer, et un lien désactivé ne revit pas ; mieux vaut attendre
+    l'état publié suivant."""
+    present: set[str] = set()
+    replaced: set[str] = set()
+    for path in contract_manifests(root):
+        found = split_contract_file(path)
+        if found is not None:
+            present.add(found[1].lower())
+        try:
+            contract = read_manifest(root, path)
+        except (OSError, UnicodeDecodeError, ContractError):
+            return None
+        present.add(contract.key.lower())
+        replaced.update(k.lower() for k in contract.replaces)
+    return [k for k in keys if k.lower() not in present and k.lower() not in replaced]
+
+
+async def db_close_orphan_links(
+    conn: asyncpg.Connection, links: list[PublicLink], orphans: list[str]
+) -> int:
+    """Désactive les liens des clés `orphans` (voir `orphan_keys`), chacun avec sa ligne
+    d'audit, comme la désactivation depuis la fiche. Rend le nombre de liens fermés."""
+    wanted = {k.lower() for k in orphans}
+    closed = 0
+    for link in links:
+        if link.contract_key.lower() not in wanted:
+            continue
+        async with audited(
+            conn, None, DELETED, AUDIT_TYPE, link.id, label=link.contract_key,
+            detail={"contract": link.contract_key, "reason": "contract_removed"},
+        ):  # fmt: skip
+            await db_revoke_link(conn, link.id, None)
+        closed += 1
+    return closed
