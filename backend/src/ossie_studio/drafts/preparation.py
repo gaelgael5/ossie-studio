@@ -51,6 +51,7 @@ from ossie_studio.drafts.store import (
     DraftObject,
     db_decisions,
     db_get_draft,
+    db_list_object_states,
     db_list_objects,
     db_rebase_object,
     db_set_decision,
@@ -520,7 +521,8 @@ async def draft_state(
     draft = await db_get_draft(conn, user_id, branch_id)
     objects: dict[str, str] = {}
     if draft is not None and draft.space_id == space_id:
-        objects = {o.path: o.state for o in await db_list_objects(conn, draft.id)}
+        # Les états seuls : le contenu des fichiers du brouillon ne sert pas ici.
+        objects = dict(await db_list_object_states(conn, draft.id))
     return await view_state(conn, ViewKey(space_id, branch_id, user_id), objects)
 
 
