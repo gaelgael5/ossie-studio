@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import { App } from '../App'
 import { CompanionPersonalizationPage } from './CompanionPersonalizationPage'
+import { UnsavedProvider, hasUnsavedChanges } from '../referentiels/unsaved'
 
 // Ticket 89ec7140 : page personnelle « Personnalisation du compagnon » — choisir son rôle,
 // voir ses consignes en lecture seule, ajouter les siennes.
@@ -328,6 +329,97 @@ describe('Personnalisation du compagnon', () => {
     )
     expect(await screen.findByRole('alert')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
+  })
+})
+
+// Cause D de l'epic « Ne jamais perdre une saisie » (ticket 3ec1604d) : au retour d'un
+// enregistrement réussi, seules les modifications envoyées sont retirées.
+describe('Saisie pendant l’enregistrement', () => {
+  /** Le faux serveur, dont les écritures attendent `release()` pour répondre. */
+  function setupHeld(initial: Partial<Server> = {}, refuse = false) {
+    const fake = fakeServer(initial)
+    let release: () => void = () => {}
+    let held = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        if (path === ME && init?.method && init.method !== 'GET') {
+          held += 1
+          return new Promise<Response>((resolve) => {
+            release = () =>
+              void (refuse
+                ? json(409, { error: 'companion_role_not_found', error_args: {} })
+                : fake.handle(path, init)!
+              ).then(resolve)
+          })
+        }
+        return fake.handle(path, init) ?? json(200, {})
+      }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <UnsavedProvider>
+            <CompanionPersonalizationPage />
+          </UnsavedProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    return { ...fake, held: () => held, release: () => release() }
+  }
+
+  it('les consignes tapées pendant l’envoi du rôle restent, signalées non enregistrées', async () => {
+    const { calls, server, held, release } = setupHeld({ role_id: 'r1', personal_instructions: 'Tutoie-moi.' })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('radio', { name: /^Analyste/ }))
+    await user.click(saveButton())
+    await waitFor(() => expect(held()).toBe(1))
+
+    await user.type(personal(), ' Réponds en français.')
+    release()
+
+    await waitFor(() => expect(server.role_id).toBe('r2'))
+    expect(writes(calls)).toEqual([{ role_id: 'r2' }])
+    await waitFor(() => expect(saveButton()).toHaveTextContent('Enregistrer'))
+    expect(screen.getByRole('radio', { name: /^Analyste/ })).toBeChecked()
+    expect(personal()).toHaveValue('Tutoie-moi. Réponds en français.')
+    expect(saveButton()).toBeEnabled()
+    expect(hasUnsavedChanges()).toBe(true)
+
+    // Le second envoi ne porte que les consignes : le rôle est déjà enregistré.
+    await user.click(saveButton())
+    await waitFor(() => expect(held()).toBe(2))
+    release()
+    await screen.findByText(SAVED)
+    expect(writes(calls)[1]).toEqual({ personal_instructions: 'Tutoie-moi. Réponds en français.' })
+    expect(hasUnsavedChanges()).toBe(false)
+  })
+
+  it('sans frappe pendant l’envoi : la valeur enregistrée est montrée, rien n’est signalé', async () => {
+    const { held, release } = setupHeld({ role_id: 'r1', personal_instructions: 'Tutoie-moi.' })
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Consignes personnelles'), ' Sois bref.')
+    await user.click(saveButton())
+    await waitFor(() => expect(held()).toBe(1))
+    release()
+    await screen.findByText(SAVED)
+    expect(personal()).toHaveValue('Tutoie-moi. Sois bref.')
+    expect(saveButton()).toBeDisabled()
+    expect(hasUnsavedChanges()).toBe(false)
+  })
+
+  it('envoi refusé : toute la saisie reste', async () => {
+    const { held, release } = setupHeld({ role_id: 'r1', personal_instructions: 'Tutoie-moi.' }, true)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('radio', { name: /^Analyste/ }))
+    await user.click(saveButton())
+    await waitFor(() => expect(held()).toBe(1))
+    await user.type(personal(), ' Sois bref.')
+    release()
+    expect(await screen.findByText('Ce rôle n’existe plus.')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Analyste/ })).toBeChecked()
+    expect(personal()).toHaveValue('Tutoie-moi. Sois bref.')
+    expect(hasUnsavedChanges()).toBe(true)
   })
 })
 

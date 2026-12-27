@@ -18,6 +18,7 @@ import { McpSection } from '../companion/personalization/McpSection'
 import { PersonalKeysSection } from '../companion/personalization/PersonalKeysSection'
 import { draftOf, type PersonalizationDraft, type SectionProps } from '../companion/personalization/sections'
 import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
+import { useFormEdits } from '../formEdits'
 
 // Page personnelle « Personnalisation du compagnon » (epic « Compagnons — lot 2 », ticket
 // 89ec7140 ; Gael : « Un utilisateur choisit un rôle. Dans sa page de personnalisation il
@@ -74,12 +75,13 @@ export function CompanionPersonalizationPage() {
 function PersonalizationForm({ data }: { data: CompanionPersonalization }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  // Null : rien de modifié, la page suit ce que le serveur rend (relectures comprises,
-  // par exemple un rôle supprimé entre-temps par un administrateur).
-  const [edits, setEdits] = useState<PersonalizationDraft | null>(null)
+  // Seuls les champs modifiés sont gardés, par-dessus la dernière lecture (`useFormEdits`,
+  // ticket 83b95514) : une relecture ne les efface pas, un champ non touché la suit (par
+  // exemple un rôle supprimé entre-temps par un administrateur).
   const [saved, setSaved] = useState(false)
   const stored = draftOf(data)
-  const edited = edits ?? stored
+  const form = useFormEdits<PersonalizationDraft>(stored)
+  const edited = form.values
   // Un rôle qui n'est plus au catalogue vaut « aucun rôle ».
   const draft: PersonalizationDraft = {
     ...edited,
@@ -99,10 +101,13 @@ function PersonalizationForm({ data }: { data: CompanionPersonalization }) {
   const dirty = Object.keys(changes).length > 0
   const saveable = !personalInstructionsTooLong(draft, data)
   const save = useMutation({
-    mutationFn: () => api.saveMyCompanionPersonalization(changes),
-    onSuccess: (next) => {
+    mutationFn: ({ body }: { sent: Partial<PersonalizationDraft>; body: CompanionPersonalizationInput }) =>
+      api.saveMyCompanionPersonalization(body),
+    onSuccess: (next, { sent }) => {
       queryClient.setQueryData(QUERY_KEY, next)
-      setEdits(null)
+      // Seules les modifications envoyées sont retirées : une frappe faite pendant l'envoi
+      // reste, et la garde la signale (cause D, ticket 3ec1604d).
+      form.settle(sent)
       setSaved(true)
       // Le rôle choisi porte peut-être sa propre règle de choix du moteur (ticket
       // ecde63ad) : le volet relit ses choix, sans attendre un refus à l'envoi.
@@ -112,24 +117,26 @@ function PersonalizationForm({ data }: { data: CompanionPersonalization }) {
     // la saisie est gardée.
     onError: () => void queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
   })
+  const submit = () => save.mutateAsync({ sent: form.sending(), body: changes })
   // Sortir de la page avec des modifications non enregistrées : la question est posée.
   useUnsaved(
     'companion-personalization',
     { label: t('companionPersonalizationTitle'), dirty, saveable },
-    () => save.mutateAsync(),
-    () => setEdits(null),
+    submit,
+    form.discard,
   )
   const change = (patch: Partial<PersonalizationDraft>) => {
-    setEdits({ ...draft, ...patch })
+    for (const field of Object.keys(patch) as (keyof PersonalizationDraft)[]) form.set(field, patch[field]!)
     setSaved(false)
-    save.reset()
+    // Pendant l'envoi, l'état de l'enregistrement est gardé : son issue reste affichée.
+    if (!save.isPending) save.reset()
   }
   return (
     <form
       className="stack"
       onSubmit={(e) => {
         e.preventDefault()
-        if (dirty && saveable) save.mutate()
+        if (dirty && saveable) void submit().catch(() => {})
       }}
     >
       {SECTIONS.map((Section, index) => (
@@ -137,7 +144,7 @@ function PersonalizationForm({ data }: { data: CompanionPersonalization }) {
         <Section key={index} data={data} draft={draft} onChange={change} />
       ))}
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
-      {saved ? (
+      {saved && !dirty ? (
         <p role="status" className="info-note">
           {t('companionPersonalizationSaved')}
         </p>

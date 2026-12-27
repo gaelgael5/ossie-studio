@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ImportsTab } from './ImportsTab'
 import { cartoImports, referentielImports } from '../apiClient'
 import type { ImportsApi } from '../apiClient'
-import { UnsavedProvider, useSaveDirty } from '../referentiels/unsaved'
+import { UnsavedProvider, hasUnsavedChanges, useSaveDirty } from '../referentiels/unsaved'
 
 // Le bouton « Enregistrer » du haut de l'écran (ticket 91ce0a65), tel que la page
 // du référentiel ou du type le pose au-dessus de l'onglet.
@@ -680,6 +680,82 @@ describe('Imports — colonnes et modèle (ticket 221d832b)', () => {
     const put = calls.find((c) => c.path === `${BASE}/fournisseur/correspondances`)!
     expect(JSON.parse(String(put.body))).toEqual({ mapping: { Reduction: 'duree' } })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled())
+  })
+
+  // Cause D de l'epic « Ne jamais perdre une saisie » (ticket 3ec1604d) : au retour d'un
+  // enregistrement réussi, seuls les choix envoyés sont retirés.
+  function holdMapping(refuse = false) {
+    const inner = globalThis.fetch
+    const held: (() => void)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        if (init?.method === 'PUT' && path.endsWith('/correspondances')) {
+          const answer = inner(path, init)
+          return new Promise((resolve) =>
+            held.push(() =>
+              resolve(
+                refuse
+                  ? {
+                      ok: false,
+                      status: 409,
+                      text: () => Promise.resolve(JSON.stringify({ error: 'conflict' })),
+                      blob: () => Promise.resolve(new Blob([])),
+                    }
+                  : answer,
+              ),
+            ),
+          )
+        }
+        return inner(path, init)
+      }),
+    )
+    return held
+  }
+
+  it('un choix fait pendant l’enregistrement des correspondances reste, signalé non enregistré', async () => {
+    const calls = setup()
+    const held = holdMapping()
+    const table = await screen.findByRole('table', { name: 'Colonnes du fichier et propriétés du modèle' })
+    const user = userEvent.setup()
+    await user.selectOptions(within(table).getByLabelText('Propriété de la colonne Reduction'), 'duree')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(held).toHaveLength(1))
+
+    await user.selectOptions(within(table).getByLabelText('Propriété de la colonne Canal'), 'pays')
+    held[0]()
+
+    const puts = () => calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/correspondances')).map((c) => JSON.parse(String(c.body)))
+    await waitFor(() => expect(puts()).toEqual([{ mapping: { Reduction: 'duree' } }]))
+    await waitFor(() => expect(within(table).getByLabelText('Propriété de la colonne Reduction')).toHaveValue(''))
+    expect(within(table).getByLabelText('Propriété de la colonne Canal')).toHaveValue('pays')
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeEnabled()
+    expect(hasUnsavedChanges()).toBe(true)
+
+    // Le second envoi ne porte que le choix fait pendant le premier.
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(held).toHaveLength(2))
+    held[1]()
+    await waitFor(() => expect(puts()).toEqual([{ mapping: { Reduction: 'duree' } }, { mapping: { Canal: 'pays' } }]))
+    await waitFor(() => expect(hasUnsavedChanges()).toBe(false))
+  })
+
+  it('enregistrement des correspondances refusé : tous les choix restent', async () => {
+    setup()
+    const held = holdMapping(true)
+    const table = await screen.findByRole('table', { name: 'Colonnes du fichier et propriétés du modèle' })
+    const user = userEvent.setup()
+    await user.selectOptions(within(table).getByLabelText('Propriété de la colonne Reduction'), 'duree')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(held).toHaveLength(1))
+    await user.selectOptions(within(table).getByLabelText('Propriété de la colonne Canal'), 'pays')
+    held[0]()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeEnabled())
+    // L'échec est dit au-dessus du tableau.
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(within(table).getByLabelText('Propriété de la colonne Reduction')).toHaveValue('duree')
+    expect(within(table).getByLabelText('Propriété de la colonne Canal')).toHaveValue('pays')
+    expect(hasUnsavedChanges()).toBe(true)
   })
 
   it('correspondance et stratégie de suppression : un seul « Enregistrer », écritures l’une après l’autre (ticket 2c181a9d)', async () => {
