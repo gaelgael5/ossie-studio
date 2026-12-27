@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
 import type { DomainChange, RawHistoryChange, ReviewObjectItem, ReviewResult } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -24,7 +25,7 @@ const STALE_MS = 30_000
 
 /** Une ligne lisible d'un changement de schéma (collecte ou historique). */
 export function changeText(
-  t: (k: string, o?: Record<string, unknown>) => string,
+  t: TFunction,
   c: RawHistoryChange,
 ): string {
   return t(`rawChange.${c.code}`, {

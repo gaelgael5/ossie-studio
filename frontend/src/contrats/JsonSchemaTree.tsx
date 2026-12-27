@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { Icon } from '../components/IconButton'
 import { positiveWords, parseBooleanQuery } from '../search/booleanQuery'
 import { ancestorIds, asSchema, buildSchemaTree, filterSchemaTree, highlightParts, type SchemaNode, typeLabel, walk } from './jsonSchemaModel'
@@ -46,7 +47,7 @@ function Highlighted({ text, words }: { text: string; words: string[] }) {
   )
 }
 
-function nodeLabel(node: SchemaNode, t: (key: string, options?: Record<string, unknown>) => string): string {
+function nodeLabel(node: SchemaNode, t: TFunction): string {
   return node.variant ? t('contratSchemaVariant', { kind: node.variant.kind, index: node.variant.index + 1 }) : node.name
 }
 

@@ -1,3 +1,6 @@
+import { act, render, screen } from '@testing-library/react'
+import { createElement } from 'react'
+import { useTranslation } from 'react-i18next'
 import { expect, test } from 'vitest'
 import i18n from './i18n'
 import { fr } from './locales/fr'
@@ -157,5 +160,81 @@ test('chaque raison d’un objet gardé par la suppression en masse a sa traduct
   for (const reason of reasons) {
     expect(frTexts[`cartoBulkKept_${reason}`], `FR manque pour ${reason}`).toBeTruthy()
     expect(enTexts[`cartoBulkKept_${reason}`], `EN manque pour ${reason}`).toBeTruthy()
+  }
+})
+
+// Montée d'i18next 23 → 27 et de react-i18next 15 → 18 (enabler 19077a6e) : les textes
+// s'affichent comme avant. Valeurs relevées avec i18next 23 avant la montée.
+
+/** Le résultat de `fn` dans une langue, la langue d'avant remise ensuite. */
+async function inLanguage<T>(lng: string, fn: () => T): Promise<T> {
+  const before = i18n.language
+  try {
+    await i18n.changeLanguage(lng)
+    return fn()
+  } finally {
+    await i18n.changeLanguage(before)
+  }
+}
+
+test('pluriels : 0, 1 et plusieurs donnent la même forme qu’avant, en français et en anglais', async () => {
+  const counts = [0, 1, 5]
+  const forms = (key: string) => counts.map((count) => i18n.t(key, { count }))
+  // Le français met le singulier pour 0, l'anglais le pluriel ; `_zero` l'emporte s'il existe.
+  expect(await inLanguage('fr-FR', () => [forms('pgChanges'), forms('pgErrors'), forms('commitFiles')])).toEqual([
+    ['0 modification', '1 modification', '5 modifications'],
+    ['0 erreur', '1 erreur', '5 erreurs'],
+    ['Aucun fichier modifié', '1 fichier modifié', '5 fichiers modifiés'],
+  ])
+  expect(await inLanguage('en-GB', () => [forms('pgChanges'), forms('pgErrors'), forms('commitFiles')])).toEqual([
+    ['0 changes', '1 change', '5 changes'],
+    ['0 errors', '1 error', '5 errors'],
+    ['No file changed', '1 file changed', '5 files changed'],
+  ])
+})
+
+test('variables : la valeur s’affiche telle quelle ; absente, la variable reste écrite', async () => {
+  expect(await inLanguage('fr-FR', () => [i18n.t('rawScopeIn', { folder: 'src/a & b' }), i18n.t('rawScopeIn')])).toEqual([
+    'dans src/a & b',
+    'dans {{folder}}',
+  ])
+  expect(await inLanguage('en-US', () => [i18n.t('rawScopeIn', { folder: 'src/a & b' }), i18n.t('rawScopeIn')])).toEqual([
+    'in src/a & b',
+    'in {{folder}}',
+  ])
+})
+
+test('clé absente : la clé s’affiche ; une valeur par défaut, même vide, l’emporte', async () => {
+  for (const lng of ['fr-FR', 'en-GB']) {
+    expect(
+      await inLanguage(lng, () => [
+        i18n.t('cleInexistante'),
+        i18n.t('errors.cleInexistante'),
+        i18n.t('cleInexistante', { defaultValue: '' }),
+        i18n.t('cleInexistante', { defaultValue: 'repli' }),
+      ]),
+    ).toEqual(['cleInexistante', 'errors.cleInexistante', '', 'repli'])
+  }
+})
+
+function ScopeLabel({ folder }: { folder: string }) {
+  const { t } = useTranslation()
+  return createElement('p', { 'data-testid': 'scope' }, t('rawScopeIn', { folder }))
+}
+
+test('une variable qui contient du balisage s’affiche en texte, et le changement de langue met l’écran à jour', async () => {
+  const before = i18n.language
+  try {
+    await act(() => i18n.changeLanguage('fr-FR'))
+    render(createElement(ScopeLabel, { folder: '<b>gras</b> & co' }))
+    const label = screen.getByTestId('scope')
+    expect(label.textContent).toBe('dans <b>gras</b> & co')
+    expect(label.querySelector('b')).toBeNull()
+    await act(() => i18n.changeLanguage('en-GB'))
+    expect(label.textContent).toBe('in <b>gras</b> & co')
+    await act(() => i18n.changeLanguage('fr-CH'))
+    expect(label.textContent).toBe('dans <b>gras</b> & co')
+  } finally {
+    await act(() => i18n.changeLanguage(before))
   }
 })

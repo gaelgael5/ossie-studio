@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
 import type { CurationAssetProperty, LinkTarget, ReferentielLink } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -32,7 +33,7 @@ export function useLinkTargets(spaceId: string, branchId: string) {
   })
 }
 
-function linkLabel(link: ReferentielLink, t: (k: string, o?: Record<string, unknown>) => string): string {
+function linkLabel(link: ReferentielLink, t: TFunction): string {
   const base = `${link.referentiel} · ${link.property}`
   if (link.status === 'broken') return `${base} · ${t('linkBroken')}`
   if (link.status === 'partial') return `${base} · ${t('linkKeyCount', { done: link.linked_keys, size: link.key_size })}`

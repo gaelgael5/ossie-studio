@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { Link, useNavigate, useParams } from 'react-router'
 import { BackLink, useOrigin } from '../navigation/origin'
 import { ShortcutsDialog } from '../components/ShortcutsDialog'
@@ -557,7 +558,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   )
 }
 
-function missingMessage(t: (key: string, options?: Record<string, unknown>) => string, missing: CartoDmnMissing) {
+function missingMessage(t: TFunction, missing: CartoDmnMissing) {
   const relation = KNOWN_RELATIONS.includes(missing.relation) ? missing.relation : 'other'
   return t(`cartoDmnMissing_${relation}`, { source: missing.source_name, target: missing.target_name })
 }

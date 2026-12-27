@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { Link, useNavigate, useParams } from 'react-router'
 import { BackLink, useOrigin } from '../navigation/origin'
 import { IconButton } from '../components/IconButton'
@@ -750,7 +751,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
 }
 
 /** Le message d'une action refusée par le composant (sélection non continue…). */
-function actionMessage(t: (key: string, options?: Record<string, unknown>) => string, error: unknown): string {
+function actionMessage(t: TFunction, error: unknown): string {
   const { code, message } = sequenceErrorOf(error)
   return t(`cartoSeqActionError_${code || 'other'}`, { defaultValue: t('cartoSeqActionError', { message }) })
 }
