@@ -6,7 +6,7 @@ import { api } from '../apiClient'
 import type { CartoGabarit, CartoGabaritCase, CartoGabaritTree } from '../apiClient'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { FormChangedElsewhere } from '../components/FormChangedElsewhere'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { errorMessages } from '../errors'
 import { sameFormValue, useFormEdits } from '../formEdits'
 import { useUnsaved } from '../referentiels/unsaved'
@@ -168,7 +168,7 @@ export function TypeProducers({
     <section className="panel stack carto-gabarits" aria-label={t('cartoGabaritsTitle')}>
       <div className="carto-detail-title">{t('cartoGabaritsTitle')}</div>
       <p className="muted small">{t('cartoGabaritsHint')}</p>
-      <FormChangedElsewhere
+      <EditsChangedElsewhere
         show={changedElsewhere && !readOnly && !save.isPending}
         message={t('cartoTypeChangedElsewhere')}
         onReload={discard}

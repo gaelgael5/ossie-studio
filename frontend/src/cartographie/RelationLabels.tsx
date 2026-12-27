@@ -8,7 +8,7 @@ import { errorMessages } from '../errors'
 import { sameFormValue, useFormEdits } from '../formEdits'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { FormChangedElsewhere } from '../components/FormChangedElsewhere'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { IconButton } from '../components/IconButton'
 
 // Étiquettes des liens d'un type de relation dans les diagrammes ArchiMate (ticket
@@ -148,7 +148,7 @@ export function RelationLabels({
     <section className="panel stack carto-labels" aria-label={t('cartoLabelsTitle')}>
       <div className="carto-detail-title">{t('cartoLabelsTitle')}</div>
       <p className="muted small">{t('cartoLabelsHint')}</p>
-      <FormChangedElsewhere
+      <EditsChangedElsewhere
         show={changedElsewhere && !readOnly && !save.isPending}
         message={t('cartoTypeChangedElsewhere')}
         onReload={form.discard}

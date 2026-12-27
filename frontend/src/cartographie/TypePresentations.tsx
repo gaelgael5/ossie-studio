@@ -8,7 +8,7 @@ import { errorMessages } from '../errors'
 import { sameFormValue, useFormEdits } from '../formEdits'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { FormChangedElsewhere } from '../components/FormChangedElsewhere'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { IconButton } from '../components/IconButton'
 
 // Présentation des objets reliés dans la fiche des objets d'un type (ticket 2db5c355,
@@ -614,7 +614,7 @@ export function TypePresentations({
     <section className="panel stack carto-labels" aria-label={t('cartoPresentationsTitle')}>
       <div className="carto-detail-title">{t('cartoPresentationsTitle')}</div>
       <p className="muted small">{t('cartoPresentationsHint')}</p>
-      <FormChangedElsewhere
+      <EditsChangedElsewhere
         show={changedElsewhere && !readOnly && !save.isPending}
         message={t('cartoTypeChangedElsewhere')}
         onReload={form.discard}

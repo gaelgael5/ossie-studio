@@ -5,7 +5,7 @@ import { api } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { FormChangedElsewhere } from '../components/FormChangedElsewhere'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { sameFormValue, useFormEdits } from '../formEdits'
 
 // Définition propre au type (ticket 46a0d9b1, Gael : « je veux pouvoir personnaliser le
@@ -64,7 +64,7 @@ export function TypeDefinition({
     <section className="panel stack carto-labels" aria-label={t('cartoDefinitionTitle')}>
       <div className="carto-detail-title">{t('cartoDefinitionTitle')}</div>
       <p className="muted small">{t('cartoDefinitionHint')}</p>
-      <FormChangedElsewhere
+      <EditsChangedElsewhere
         show={changedElsewhere && !readOnly && !save.isPending}
         message={t('cartoTypeChangedElsewhere')}
         onReload={form.discard}
