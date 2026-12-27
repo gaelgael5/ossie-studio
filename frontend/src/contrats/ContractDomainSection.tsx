@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
@@ -6,6 +5,7 @@ import type { ContratDetail } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { useFieldEdit } from '../formEdits'
 
 // Domaine d'un contrat (Gael, 07/12/2026) : « Quand on rentre dans un contrat on voit le
 // domaine sous forme de liste déroulante. On peut choisir un autre domaine. Dans ce cas à
@@ -27,7 +27,9 @@ export function ContractDomainSection({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [chosen, setChosen] = useState(contract.domain)
+  // Tant que la personne n'a rien choisi, la liste montre le domaine relu : un déplacement fait
+  // ailleurs ne fait pas paraître « Enregistrer » (cause C, ticket 133374a1).
+  const chosen = useFieldEdit(contract.domain)
   // Les domaines de l'espace : la liste des contrats les donne (même cache que l'écran Contrats).
   const list = useQuery({
     queryKey: ['contrats', spaceId, branchId],
@@ -39,14 +41,15 @@ export function ContractDomainSection({
     ? domains
     : [{ slug: contract.domain, label: contract.domain_label ?? contract.domain, contracts: 1 }, ...domains]
   const save = useMutation({
-    mutationFn: () => api.moveContrat(spaceId, branchId, contract.key, chosen),
-    onSuccess: async (saved) => {
+    mutationFn: (sent: { value: string }) => api.moveContrat(spaceId, branchId, contract.key, sent.value),
+    onSuccess: async (saved, sent) => {
       queryClient.setQueryData(['contrat', spaceId, branchId, contract.key], saved)
+      chosen.settle(sent)
       // L'ancien domaine ne liste plus le contrat, le nouveau oui : tout se relit.
       await Promise.all(['contrats', 'draft', 'draftChanges'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })))
     },
   })
-  const dirty = chosen !== contract.domain
+  const dirty = chosen.dirty
   return (
     <section className="panel stack stack-tight" aria-label={t('contratDomain')}>
       <h2 className="panel-label">{t('contratDomain')}</h2>
@@ -54,10 +57,10 @@ export function ContractDomainSection({
         <select
           className="input"
           aria-label={t('contratDomain')}
-          value={chosen}
+          value={chosen.value}
           disabled={!editable || save.isPending}
           onChange={(e) => {
-            setChosen(e.target.value)
+            chosen.set(e.target.value)
             save.reset()
           }}
         >
@@ -74,11 +77,11 @@ export function ContractDomainSection({
               className="btn btn-sm btn-primary"
               busy={save.isPending}
               busyText={t('refSaveBusy')}
-              onClick={() => save.mutate()}
+              onClick={() => save.mutate(chosen.sending())}
             >
               {t('refSave')}
             </BusyButton>
-            <button type="button" className="btn btn-sm" disabled={save.isPending} onClick={() => setChosen(contract.domain)}>
+            <button type="button" className="btn btn-sm" disabled={save.isPending} onClick={chosen.discard}>
               {t('cancelEdit')}
             </button>
           </>
