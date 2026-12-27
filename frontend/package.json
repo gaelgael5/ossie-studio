@@ -30,7 +30,7 @@
     "dompurify": "3.5.0",
     "i18next": "27.2.17",
     "jsonjoy-builder": "file:vendor/jsonjoy-builder-1.0.4-89529b6.tgz",
-    "mermaid": "11.17.2",
+    "mermaid": "12.4.1",
     "monaco-editor": "0.52.2",
     "monaco-yaml": "5.5.1",
     "react": "19.2.8",
