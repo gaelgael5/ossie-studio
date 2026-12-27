@@ -9,7 +9,7 @@ import { DomainChip, useCanPlace } from './PlaceInDomain'
 import { useSession } from '../hooks'
 import { useKindRightsReady } from '../kindRights'
 
-// Domaines de la cartographie (epic f2143af8) : présentation par domaine des onglets Modèles,
+// Domaines de la cartographie (epic f2143af8) : présentation par domaine des onglets Diagrammes,
 // Séquences, Processus et Décisions (ticket c3980ec3), et rangement d'un élément depuis sa
 // vignette et depuis la pastille de son écran (ticket 6de133fd). Un faux serveur garde les
 // domaines et les rangements : un rangement se voit dans les listes relues.
@@ -366,7 +366,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     expect(queryCard('Facturation')).toBeNull()
     expect(screen.getByRole('heading', { level: 2, name: 'Ventes' })).toBeInTheDocument()
     // Le fil d'Ariane ramène à la racine des domaines.
-    expect(screen.getByRole('link', { name: 'Modèles' })).toHaveAttribute('href', '/cartographie/modeles')
+    expect(screen.getByRole('link', { name: 'Diagrammes' })).toHaveAttribute('href', '/cartographie/modeles')
 
     await user.click(screen.getByRole('button', { name: /^\+ Nouveau modèle Un nom/ }))
     const dialog = screen.getByRole('dialog', { name: 'Nouveau modèle' })
@@ -551,7 +551,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     expect(JSON.parse(post.body!)).toEqual({ slug: 'gestion-des-retours', label: 'Gestion des retours', description: 'Retours clients.' })
     expect(await screen.findByRole('heading', { level: 2, name: 'Gestion des retours' })).toBeInTheDocument()
 
-    await user.click(screen.getByRole('link', { name: 'Modèles' }))
+    await user.click(screen.getByRole('link', { name: 'Diagrammes' }))
     await user.click(await screen.findByRole('button', { name: '+ Nouveau domaine' }))
     dialog = screen.getByRole('dialog', { name: 'Nouveau domaine' })
     await user.type(within(dialog).getByLabelText('Libellé'), 'Ventes')
@@ -576,7 +576,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
 
     await user.click(screen.getByRole('button', { name: 'Supprimer le domaine' }))
     const confirm = screen.getByRole('dialog', { name: 'Supprimer le domaine « Commandes »' })
-    // 2 modèles, 1 séquence, 1 processus, 1 décision : supprimer depuis les Modèles les libère tous.
+    // 2 modèles, 1 séquence, 1 processus, 1 décision : supprimer depuis les Diagrammes les libère tous.
     expect(
       within(confirm).getByText('5 éléments (modèles, séquences, processus et décisions) redeviennent « sans domaine ». Aucun élément n’est supprimé.'),
     ).toBeInTheDocument()
@@ -606,7 +606,7 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     const user = userEvent.setup()
     await screen.findByRole('link', { name: 'Écosystème boutique' })
     expect(screen.queryByRole('button', { name: /Nouveau modèle/ })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('link', { name: 'Modèles' }))
+    await user.click(screen.getByRole('link', { name: 'Diagrammes' }))
     await user.click(await screen.findByRole('link', { name: 'Sans domaine' }))
     await screen.findByRole('link', { name: 'Facturation' })
     expect(screen.getByRole('button', { name: /^\+ Nouveau modèle Un nom/ })).toBeInTheDocument()
@@ -696,7 +696,7 @@ describe('Ranger un élément dans un domaine (ticket 6de133fd)', () => {
     expect(placements(calls)).toEqual([{ type: 'carto_modele', id: 'facturation', domain: 'ventes' }])
     // La liste relue : la carte a quitté « Sans domaine », sans recharger la page.
     await waitFor(() => expect(queryCard('Facturation')).toBeNull())
-    await user.click(screen.getByRole('link', { name: 'Modèles' }))
+    await user.click(screen.getByRole('link', { name: 'Diagrammes' }))
     expect(within(await screen.findByRole('link', { name: 'Ventes' }).then((l) => l.closest('article') as HTMLElement)).getByText('3 modèles')).toBeInTheDocument()
   })
 
@@ -723,7 +723,7 @@ describe('Ranger un élément dans un domaine (ticket 6de133fd)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Ranger' }))
     await waitFor(() => expect(queryCard('Historique des commandes')).toBeNull())
     expect(placements(calls)).toEqual([{ type: 'carto_modele', id: 'historique-commandes', domain: null }])
-    await user.click(screen.getByRole('link', { name: 'Modèles' }))
+    await user.click(screen.getByRole('link', { name: 'Diagrammes' }))
     await waitFor(() => expect(within(card('Sans domaine')).getByText('2 modèles')).toBeInTheDocument())
   })
 

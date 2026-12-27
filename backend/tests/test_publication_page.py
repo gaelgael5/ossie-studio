@@ -257,6 +257,8 @@ async def test_agent_meme_reponse_que_la_page(app: FastAPI, space: ApiSpace) -> 
     log = await _mcp(app, "get_validation_log", space, filter="errors")
     assert [f["path"] for f in log["files"]] == [BROKEN]
     assert log["files"][0]["problems"][0]["blocking"] is True
+    # Les noms de la page (ticket 7027bd01) ne changent pas la réponse des agents.
+    assert "label" not in log["files"][0]
 
 
 async def test_publier_avec_une_erreur_refuse(app: FastAPI, space: ApiSpace) -> None:

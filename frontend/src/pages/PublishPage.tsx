@@ -16,6 +16,7 @@ import type {
 import { ApiRequestError, errorMessages } from '../errors'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { DraftBlocks } from '../components/DraftTree'
+import { DraftLabels } from '../components/FileIdentity'
 import { DraftDiagrams } from '../components/DraftDiagrams'
 import { DraftRevertProvider, RevertButton } from '../components/DraftRevert'
 import { SourceChanges } from '../components/SourceChanges'
@@ -57,6 +58,7 @@ import {
 
 // Relecture de l'avancement pendant que « Publier » attend sa réponse (ticket cae6084d).
 const PROGRESS_POLL_MS = 500
+const NO_LABELS = {}
 
 /** Décision de Gael (ticket 15183a72) : la publication attend les sources déclarées
  * seulement dans le brouillon d'une autre personne ; le message nomme chacune. */
@@ -369,6 +371,14 @@ export function PublishPage() {
   const reasons = readiness.data?.reasons ?? []
   const conflicts = new Set(readiness.data?.conflicts ?? [])
   const objects = draft.data?.objects ?? []
+  // Les noms des fichiers du brouillon (ticket 7027bd01), relus quand il change ou que la
+  // validation avance ; en attendant, l'arbre montre les chemins.
+  const labels = useQuery({
+    queryKey: ['draft-labels', spaceId, branchId, draft.data?.revision, stamp],
+    queryFn: () => api.draftLabels(spaceId, branchId),
+    placeholderData: (previous) => previous,
+    enabled: objects.length > 0,
+  })
   const credentialIssue = reasons.includes('credential_missing') || reasons.includes('credential_not_valid')
   // La branche n'est plus dans l'en-tête (Gael, 07/12/2026) : elle se lit ici, où elle compte.
   const branchLabel = branches.find((b) => b.id === branchId)?.label
@@ -519,16 +529,18 @@ export function PublishPage() {
         {objects.length === 0 ? (
           <div className="empty-note">{t('draftEmpty')}</div>
         ) : (
-          <DraftBlocks
-            files={objects}
-            conflicts={conflicts}
-            onOpen={setOpened}
-            content={{
-              sources: (tree) => (
-                <SourceChanges spaceId={spaceId} branchId={branchId} onOpen={setOpened} fallback={tree} conflicts={conflicts} />
-              ),
-            }}
-          />
+          <DraftLabels.Provider value={labels.data?.labels ?? NO_LABELS}>
+            <DraftBlocks
+              files={objects}
+              conflicts={conflicts}
+              onOpen={setOpened}
+              content={{
+                sources: (tree) => (
+                  <SourceChanges spaceId={spaceId} branchId={branchId} onOpen={setOpened} fallback={tree} conflicts={conflicts} />
+                ),
+              }}
+            />
+          </DraftLabels.Provider>
         )}
         </DraftRevertProvider>
         {/* « Consulter » chaque diagramme tel qu'il sera publié (ticket 9ef5b36e). */}

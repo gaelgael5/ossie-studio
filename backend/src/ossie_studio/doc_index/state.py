@@ -207,10 +207,20 @@ class ValidationState:
         }
 
     def payload(
-        self, filter_name: str = "problems", text: str = "", limit: int = DEFAULT_LIMIT
+        self,
+        filter_name: str = "problems",
+        text: str = "",
+        limit: int = DEFAULT_LIMIT,
+        named: frozenset[str] = frozenset(),
     ) -> dict[str, Any]:
+        """`named` : les fichiers que la recherche trouve par un nom que l'état ne connaît pas
+        (page Publier, `labels.py`)."""
         chosen = sorted(
-            (f for f in self.files if f.matches(filter_name) and f.found(text)),
+            (
+                f
+                for f in self.files
+                if f.matches(filter_name) and (f.path in named or f.found(text))
+            ),
             key=lambda f: (_ORDER.get(f.status, 9), f.path),
         )
         return {
