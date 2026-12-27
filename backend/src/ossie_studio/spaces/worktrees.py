@@ -162,7 +162,9 @@ class TempWorkspace:
             "GIT_COMMITTER_NAME": author_name,
             "GIT_COMMITTER_EMAIL": author_email,
         }
-        await run_git(["add", "-A"], self.path, env)
+        # `-f` : un objet écrit par Ossie entre dans le commit même si le `.gitignore` du
+        # dépôt l'ignore, comme à la capture du brouillon (ticket C4).
+        await run_git(["add", "-A", "-f"], self.path, env)
         code, out, _ = await run_git(["status", "--porcelain"], self.path, env)
         if code == 0 and not out.strip():
             return None

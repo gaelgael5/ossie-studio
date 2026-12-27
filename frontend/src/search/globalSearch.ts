@@ -154,16 +154,33 @@ export interface RecentItem {
 }
 
 const RECENT_MAX = 6
+const RECENT_PREFIX = 'ossie.search.recent.'
 
-function recentKey(spaceId: string | null): string {
-  return `ossie.search.recent.${spaceId ?? '-'}`
+/** Les récents sont rangés sous l'adresse de la personne (ticket bad0eedf), comme ses
+ * autres préférences : une autre personne qui se connecte sur ce navigateur ne les lit pas. */
+function recentKey(person: string, spaceId: string | null): string {
+  return `${RECENT_PREFIX}${person}.${spaceId ?? '-'}`
 }
 
-/** Les derniers éléments ouverts par la recherche dans cet espace, le plus récent d'abord.
- * Une commodité de ce navigateur : rien si le stockage est refusé. */
-export function readRecents(spaceId: string | null): RecentItem[] {
+/** Retire les récents de l'ancien format (`ossie.search.recent.<espace>`, sans la personne) :
+ * personne ne doit plus les lire. Une clé de l'ancien format ne porte jamais d'adresse. */
+function forgetUnownedRecents(): void {
+  const stale: string[] = []
+  for (let i = 0; i < window.localStorage.length; i += 1) {
+    const key = window.localStorage.key(i)
+    if (key?.startsWith(RECENT_PREFIX) && !key.includes('@')) stale.push(key)
+  }
+  for (const key of stale) window.localStorage.removeItem(key)
+}
+
+/** Les derniers éléments ouverts par la recherche par cette personne dans cet espace, le
+ * plus récent d'abord. Une commodité de ce navigateur : rien si le stockage est refusé, ni
+ * tant que la personne n'est pas connue. */
+export function readRecents(person: string | null | undefined, spaceId: string | null): RecentItem[] {
   try {
-    const raw = window.localStorage.getItem(recentKey(spaceId))
+    forgetUnownedRecents()
+    if (!person) return []
+    const raw = window.localStorage.getItem(recentKey(person, spaceId))
     const parsed: unknown = raw ? JSON.parse(raw) : []
     return Array.isArray(parsed)
       ? parsed.filter((r): r is RecentItem => typeof r?.name === 'string' && typeof r?.url === 'string').slice(0, RECENT_MAX)
@@ -173,10 +190,11 @@ export function readRecents(spaceId: string | null): RecentItem[] {
   }
 }
 
-export function rememberRecent(spaceId: string | null, item: RecentItem): void {
+export function rememberRecent(person: string | null | undefined, spaceId: string | null, item: RecentItem): void {
+  if (!person) return
   try {
-    const kept = readRecents(spaceId).filter((r) => r.url !== item.url)
-    window.localStorage.setItem(recentKey(spaceId), JSON.stringify([item, ...kept].slice(0, RECENT_MAX)))
+    const kept = readRecents(person, spaceId).filter((r) => r.url !== item.url)
+    window.localStorage.setItem(recentKey(person, spaceId), JSON.stringify([item, ...kept].slice(0, RECENT_MAX)))
   } catch {
     // Stockage refusé (navigation privée) : la recherche marche sans récents.
   }

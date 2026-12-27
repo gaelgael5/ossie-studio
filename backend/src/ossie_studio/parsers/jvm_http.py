@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import Any
 
-from ossie_studio.parsers.jvm_entrypoints import Annotation
+from ossie_studio.parsers.jvm_entrypoints import Annotation, unescape
 from ossie_studio.parsers.source_constants import NO_CONSTANTS, Constants
 
 BINDINGS = {
@@ -221,7 +221,7 @@ class JvmScope:
                 text = match.group(1)
                 if "$" in text:
                     return None  # gabarit Kotlin : non lu
-                out.append(text.encode().decode("unicode_escape") if "\\" in text else text)
+                out.append(unescape(text) if "\\" in text else text)
                 continue
             if not re.fullmatch(r"[A-Za-z_][\w.]*", part):
                 return None

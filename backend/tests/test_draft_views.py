@@ -234,7 +234,7 @@ async def test_vue_purgee_puis_reconstruite_a_l_identique(app: FastAPI, tmp_path
     await _commit(workdir, space, _write("sources/a.yaml", "v1"))
     views: DraftViewManager = workdir._views
     assert await views.purge_idle(max_idle_seconds=0) == 1
-    view_root = tmp_path / "work" / str(space.id) / "principale.views"  # type: ignore[attr-defined]
+    view_root = tmp_path / "work" / str(space.id) / ".work~principale.views"  # type: ignore[attr-defined]
     assert not [p for p in view_root.glob("*") if p.is_dir()]
     assert await _read_as(workdir, space, "sources/a.yaml") == "v1"
 
@@ -455,7 +455,7 @@ async def test_brouillon_sur_un_lien_ne_cree_ni_ne_modifie_la_cible(
     secret = outside / "secret.env"
     if kind != "casse":
         secret.write_text("intact\n")
-    # La vue est à <tmp>/work/<espace>/main.views/<personne>/ : le dossier `governance`
+    # La vue est à <tmp>/work/<espace>/.main.views/<personne>/ : le dossier `governance`
     # de la vue est cinq niveaux sous <tmp>.
     target = str(secret) if kind != "relatif_sortant" else "../../../../../ailleurs/secret.env"
     url = _seed_with_links(

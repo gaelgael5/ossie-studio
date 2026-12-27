@@ -196,6 +196,135 @@ def test_svg_admis_avec_ancres_locales() -> None:
     assert check_svg(svg) == svg
 
 
+_ONE = 'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"'
+_XHTML = 'xmlns:h="http://www.w3.org/1999/xhtml"'
+
+
+@pytest.mark.parametrize(
+    ("svg", "code"),
+    [
+        # Ticket e57d2d63 : les sept SVG que l'ancien contrôle acceptait.
+        (
+            f'<svg {_ONE}><style><g/>@import "https://example.com/a.css";</style></svg>',
+            "sequence_icon_external_link",
+        ),
+        (
+            f'<svg {_ONE}><style>@\\69mport "https://example.com/a.css";</style></svg>',
+            "sequence_icon_external_link",
+        ),
+        (
+            f"<svg {_ONE}><style>rect{{fill:u\\72l(https://example.com/a.svg#x)}}</style></svg>",
+            "sequence_icon_external_link",
+        ),
+        (
+            f'<svg {_ONE}><h:img {_XHTML} src="https://example.com/p.png"/></svg>',
+            "sequence_icon_element_forbidden",
+        ),
+        (
+            f"<svg {_ONE}><h:iframe {_XHTML} "
+            'srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"/></svg>',
+            "sequence_icon_element_forbidden",
+        ),
+        (
+            f"<svg {_ONE}><h:iframe {_XHTML} "
+            'src="data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;"/></svg>',
+            "sequence_icon_element_forbidden",
+        ),
+        (
+            f"<svg {_ONE}><rect "
+            'style="background:image-set(&quot;https://example.com/a.png&quot; 1x)"/></svg>',
+            "sequence_icon_external_link",
+        ),
+        # Variantes : casse, échappements, préfixe, commentaire au milieu.
+        (_svg('<rect style="fill:U\\52L(https://example.com/a)"/>'), "sequence_icon_external_link"),
+        (_svg('<rect fill="URL(https://example.com/a)"/>'), "sequence_icon_external_link"),
+        (
+            _svg("<style>@IMPORT 'https://example.com/a.css';</style>"),
+            "sequence_icon_external_link",
+        ),
+        (
+            _svg("<style>@im/**/port 'https://example.com/a.css';</style>"),
+            "sequence_icon_external_link",
+        ),
+        (
+            _svg("<rect style=\"background:-webkit-image-set('https://example.com/a.png' 1x)\"/>"),
+            "sequence_icon_external_link",
+        ),
+        (
+            _svg("<style>rect{fill:url(#g)}<g/>rect{fill:url(x.svg)}</style>"),
+            "sequence_icon_external_link",
+        ),
+        # Un attribut qui charge une ressource, sur n'importe quel élément.
+        (_svg('<rect src="https://example.com/a.png"/>'), "sequence_icon_external_link"),
+        # Un élément du SVG hors de la liste permise.
+        (_svg("<handler>alert(1)</handler>"), "sequence_icon_element_forbidden"),
+        (_svg("<discard/>"), "sequence_icon_element_forbidden"),
+        (
+            '<svg viewBox="0 0 1 1"><iframe src="https://example.com"/></svg>',
+            "sequence_icon_element_forbidden",
+        ),
+        (
+            f'<svg {_ONE}><m:math xmlns:m="http://www.w3.org/1998/Math/MathML"/></svg>',
+            "sequence_icon_element_forbidden",
+        ),
+    ],
+)
+def test_svg_qui_charge_ou_embarque_du_html_refuse(tmp_path: Path, svg: str, code: str) -> None:
+    """Ticket e57d2d63 : le contrôle est une liste de ce qui est permis (éléments de dessin
+    SVG, CSS lu après décodage, aucun attribut qui charge) ; rien n'est écrit."""
+    assert _code(svg) == code
+    with pytest.raises(CartographieError) as refused:
+        save_icon(tmp_path, "serveur-acme", svg, create=True)
+    assert refused.value.code == code
+    assert not (tmp_path / ICONS_DIR).exists()
+
+
+@pytest.mark.parametrize(
+    "svg",
+    [
+        _svg("<style></style><rect/>"),
+        _svg("<style>.trait{stroke:currentColor;fill:url(#g)}</style><rect class='trait'/>"),
+        _svg("<style>.a{fill:url( '#g' )}</style><rect class='a'/>"),
+        _svg('<rect style="fill:u\\72l(#g)"/>'),
+        _svg(
+            '<a href="#p"><animate attributeName="opacity" values="0;1" dur="1s"/></a>'
+            '<g><use href="#p"/><title>Serveur</title><desc>Une icône</desc></g>'
+        ),
+        # Les métadonnées d'un outil de dessin (autre espace de noms) : ni dessinées ni
+        # exécutées, gardées.
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:e="https://example.org/editeur" '
+        'viewBox="0 0 1 1" e:version="1"><e:namedview e:zoom="2"/><rect/></svg>',
+        # Sans espace de noms : le SVG tel que l'écrit une personne à la main.
+        "<svg viewBox='0 0 1 1'><rect/></svg>",
+    ],
+)
+def test_svg_admis_sans_ressource_exterieure(svg: str) -> None:
+    """Critère 3 : `<style>` vide ou de classes locales, `url(#…)` même échappé, liens et
+    animations locales, métadonnées d'outil : acceptés tels quels."""
+    assert check_svg(svg) == svg
+
+
+def test_icones_livrees_passent_la_regle() -> None:
+    """Critère 2 : chaque icône du jeu de base d'Ossie passe le contrôle."""
+    for name, svg in base_icons().items():
+        assert check_svg(svg) == svg, name
+
+
+def test_icone_rangee_refusee_par_la_nouvelle_regle_signalee_et_gardee(tmp_path: Path) -> None:
+    """Critère 4 : un fichier déjà rangé et refusé par la nouvelle règle est signalé à la
+    lecture avec son code, laissé en place, sans entrer au catalogue."""
+    folder = tmp_path / ICONS_DIR
+    folder.mkdir(parents=True)
+    file = folder / "serveur-acme.svg"
+    file.write_text(f'<svg {_ONE}><h:img {_XHTML} src="https://example.com/p.png"/></svg>')
+    found = read_icon_catalog(tmp_path)
+    assert "serveur-acme" not in found.icons
+    assert [(p.path.rsplit("/", 1)[-1], p.code) for p in found.problems] == [
+        ("serveur-acme.svg", "sequence_icon_element_forbidden")
+    ]
+    assert file.exists()
+
+
 @pytest.mark.parametrize("name", ["Serveur", "mon serveur", "../serveur", "", "a" * 65, "-x"])
 def test_nom_invalide_refuse(tmp_path: Path, name: str) -> None:
     """Critère 5 : majuscules, espace, `../`, chaîne vide, trop long ; rien n'est écrit."""

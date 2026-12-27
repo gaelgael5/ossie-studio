@@ -195,6 +195,9 @@ function setup(
     catalog?: Record<string, unknown>
     /** Le type servi, changeable par le test : une écriture faite ailleurs (ticket 042e28a1). */
     served?: { current: ReturnType<typeof detailOf> }
+    /** Bug C10 : l'enregistrement du type attend `held.release()` ; le type servi devient alors
+     *  celui qui a été envoyé. */
+    held?: { release?: () => void }
   } = {},
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
@@ -219,6 +222,17 @@ function setup(
       else if (path === `${BASE}/types/processus-de-vente/relations/correction` && method === 'POST') {
         repaired = true
         body = { ...(options.repaired ?? { ...detail, problems: [] }), fixed: detail.problems, revision: 'draft:6' }
+      }
+      else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT' && options.held) {
+        const held = options.held
+        const schema = (JSON.parse(String(init?.body)) as { schema: Record<string, unknown> }).schema
+        const next = { ...(options.served?.current ?? detail), document: schema, yaml: stringify(schema) } as ReturnType<typeof detailOf>
+        return new Promise((resolve) => {
+          held.release = () => {
+            if (options.served) options.served.current = next
+            resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ ...next, revision: 'draft:2' })) })
+          }
+        })
       }
       else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT' && options.putError)
         return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify(options.putError)) })
@@ -2032,6 +2046,28 @@ describe('écriture faite ailleurs pendant une modification (ticket 042e28a1)', 
     expect(screen.getByRole('heading', { name: 'Processus ailleurs' })).toBeInTheDocument()
     expect(screen.queryByText(/Ce type a été modifié ailleurs/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+  })
+
+  // Bug C10 (cause commune n° 4, ticket 83b95514) : la relecture qui suit notre propre
+  // enregistrement remplaçait aussi ce qui avait été tapé pendant l'envoi.
+  it('une modification faite pendant l’envoi de « Enregistrer » reste après la relecture (bug C10)', async () => {
+    const served = { current: detailOf() }
+    const held: { release?: () => void } = {}
+    const calls = setup({ served, held })
+    const user = userEvent.setup()
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    await rename(user, 'Vente')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(held.release).toBeDefined())
+    await rename(user, 'Vente en ligne')
+    await act(async () => held.release!())
+    await waitFor(() => expect(lastPut(calls)).toEqual({ ...documentOf(), title: 'Vente' }))
+    await waitFor(() => expect(served.current.document).toMatchObject({ title: 'Vente' }))
+    // La relecture de ce qui vient d'être enregistré est passée.
+    await act(() => queryClient.invalidateQueries({ queryKey: ['carto-type'] }))
+    expect(screen.getByRole('heading', { name: 'Vente en ligne' })).toBeInTheDocument()
+    expect(screen.queryByText(/Ce type a été modifié ailleurs/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled()
   })
 
   it('type non modifié : la relecture remplace le document, sans message (critère 2)', async () => {

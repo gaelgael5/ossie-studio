@@ -4,6 +4,7 @@ change que les lignes dont le contenu change. Un test par critère d'acceptation
 from __future__ import annotations
 
 import difflib
+import itertools
 import json
 import random
 from pathlib import Path
@@ -14,7 +15,14 @@ import yaml
 from ruamel.yaml import YAML
 
 from ossie_studio.drafts.merge import merge_object, serialize
-from ossie_studio.roundtrip import dump_yaml, render, update_json, update_yaml, write_document
+from ossie_studio.roundtrip import (
+    dump_yaml,
+    equal_values,
+    render,
+    update_json,
+    update_yaml,
+    write_document,
+)
 from ossie_studio.tree_guard import LinkedPathError, writing_under
 from tests.link_repo import linked_tree
 
@@ -651,3 +659,249 @@ def test_document_inchange_pour_les_deux_lectures_rendu_a_l_octet() -> None:
     # Seule la valeur modifiée bouge ; un texte lu pareil par les deux garde son écriture.
     out = update_yaml(old, {"a": 9, "b": "08", "c": 1000.0, "d": [1, 2]}, dump_yaml)
     assert _changed(old, out) == ["-a: 8   # nombre", "+a: 9   # nombre"]
+
+
+# --- Ancre, alias, clé de fusion (ticket C5) --------------------------------------------
+
+
+def _reads(text: str, expected: Any) -> None:
+    """Le texte, relu comme le relit l'application, vaut la valeur demandée."""
+    assert equal_values(yaml.safe_load(text), expected), text
+
+
+ANCHORED = "base: &b\n  x: 1\nother: *b\n"
+MERGED = "base: &b\n  x: 1\n  y: 2\nchild:\n  <<: *b\n  z: 3\n"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (ANCHORED, {"base": {"x": 1}, "other": {"x": 2}}),  # modification côté alias
+        (ANCHORED, {"base": {"x": 5}, "other": {"x": 1}}),  # modification côté ancre
+        (MERGED, {"base": {"x": 1, "y": 2}, "child": {"y": 2, "z": 3}}),  # clé héritée retirée
+        ("a: &v hello\nb: *v\n", {"a": "hello", "b": "salut"}),  # alias d'un texte simple
+        ("a: &v hello\nb: *v\n", {"a": "salut", "b": "hello"}),
+        ("l: &l [1, 2]\nm:\n- *l\n- 3\n", {"l": [1, 2], "m": [[1, 2, 9], 3]}),  # dans une liste
+        (
+            "a: &t {k: 1}\nb: *t\nc: *t\n",  # ancre utilisée trois fois
+            {"a": {"k": 1}, "b": {"k": 2}, "c": {"k": 1}},
+        ),
+        (
+            "p: &id001\n- a\n- b\nq: *id001\n",  # écrit autrefois par `dump_yaml`
+            {"p": ["a", "b"], "q": ["a", "c"]},
+        ),
+    ],
+)
+def test_valeur_partagee_modifiee_d_un_seul_cote(old: str, new: dict[str, Any]) -> None:
+    out = update_yaml(old, new, dump_yaml)
+    _reads(out, new)
+
+
+def test_ancre_intacte_si_la_modification_ne_la_touche_pas() -> None:
+    """Une clé sans rapport avec l'ancre change : seules ses lignes bougent, l'ancre et
+    l'alias restent (pas de rendu neuf)."""
+    old = "# tête\nbase: &b\n  x: 1\nother: *b\nc: 3\n"
+    new = {"base": {"x": 1}, "other": {"x": 1}, "c": 4}
+    out = update_yaml(old, new, dump_yaml)
+    _reads(out, new)
+    assert _changed(old, out) == ["-c: 3", "+c: 4"]
+
+
+def test_rendu_neuf_sans_ancre_ni_alias() -> None:
+    shared = ["a", "b"]
+    text = dump_yaml({"p": shared, "q": shared})
+    assert "&" not in text and "*" not in text
+    assert yaml.safe_load(text) == {"p": ["a", "b"], "q": ["a", "b"]}
+    # Puis une seule des deux copies change : écriture en aller-retour, valeur juste.
+    new = {"p": ["a", "b"], "q": ["a", "c"]}
+    out = update_yaml(text, new, dump_yaml)
+    _reads(out, new)
+    assert _changed(text, out) == ["-- b", "+- c"]
+
+
+# --- Ticket C16 : fins de ligne du fichier et marqueur de document -----------------
+
+
+def _json_fresh(value: Any) -> str:
+    return json.dumps(value, indent=2) + "\n"
+
+
+def test_fichier_yaml_en_crlf_garde_ses_fins_de_ligne(tmp_path: Path) -> None:
+    target = tmp_path / "doc.yaml"
+    before = b"# commentaire\r\na: 1\r\nb: 2\r\nc: 3\r\n"
+    target.write_bytes(before)
+    write_document(target, {"a": 1, "b": 5, "c": 3}, dump_yaml)
+    after = target.read_bytes()
+    assert after == b"# commentaire\r\na: 1\r\nb: 5\r\nc: 3\r\n"
+    assert _changed(before.decode(), after.decode()) == ["-b: 2", "+b: 5"]
+
+
+def test_fichier_json_en_crlf_garde_ses_fins_de_ligne(tmp_path: Path) -> None:
+    target = tmp_path / "doc.json"
+    target.write_bytes(b'{\r\n  "a": 1,\r\n  "b": 2\r\n}\r\n')
+    write_document(target, {"a": 1, "b": 5}, _json_fresh)
+    assert target.read_bytes() == b'{\r\n  "a": 1,\r\n  "b": 5\r\n}\r\n'
+
+
+@pytest.mark.parametrize("name", ["doc.yaml", "doc.json"])
+def test_fichier_crlf_sans_saut_de_ligne_final(tmp_path: Path, name: str) -> None:
+    target = tmp_path / name
+    if name.endswith(".json"):
+        target.write_bytes(b'{\r\n  "a": 1,\r\n  "b": 2\r\n}')
+        write_document(target, {"a": 1, "b": 5}, _json_fresh)
+        assert target.read_bytes() == b'{\r\n  "a": 1,\r\n  "b": 5\r\n}'
+    else:
+        target.write_bytes(b"a: 1\r\nb: 2")
+        write_document(target, {"a": 1, "b": 5}, dump_yaml)
+        assert target.read_bytes() == b"a: 1\r\nb: 5"
+
+
+def test_fichier_qui_melange_crlf_et_lf_prend_la_fin_de_ligne_majoritaire(
+    tmp_path: Path,
+) -> None:
+    """Règle : le fichier est réécrit avec la fin de ligne de la majorité de ses
+    lignes ; à égalité, LF."""
+    target = tmp_path / "doc.yaml"
+    target.write_bytes(b"a: 1\r\nb: 2\r\nc: 3\nd: 4\r\n")
+    write_document(target, {"a": 1, "b": 5, "c": 3, "d": 4}, dump_yaml)
+    assert target.read_bytes() == b"a: 1\r\nb: 5\r\nc: 3\r\nd: 4\r\n"
+    target.write_bytes(b"a: 1\nb: 2\nc: 3\r\nd: 4\n")
+    write_document(target, {"a": 1, "b": 5, "c": 3, "d": 4}, dump_yaml)
+    assert target.read_bytes() == b"a: 1\nb: 5\nc: 3\nd: 4\n"
+    target.write_bytes(b"a: 1\r\nb: 2\n")
+    write_document(target, {"a": 1, "b": 5}, dump_yaml)
+    assert target.read_bytes() == b"a: 1\nb: 5\n"
+
+
+@pytest.mark.parametrize("name", ["doc.yaml", "doc.json"])
+@pytest.mark.parametrize("eol", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_fichier_non_modifie_pas_reecrit(tmp_path: Path, name: str, eol: bytes) -> None:
+    target = tmp_path / name
+    if name.endswith(".json"):
+        before = b"{" + eol + b'  "a": 1' + eol + b"}" + eol
+    else:
+        before = b"# note" + eol + b"a: 1" + eol
+    target.write_bytes(before)
+    stamp = target.stat().st_mtime_ns
+    write_document(target, {"a": 1}, dump_yaml if name.endswith(".yaml") else _json_fresh)
+    assert target.read_bytes() == before
+    assert target.stat().st_mtime_ns == stamp
+
+
+def test_fichier_lf_inchange_a_l_octet_hors_de_la_ligne_modifiee(tmp_path: Path) -> None:
+    target = tmp_path / "doc.yaml"
+    target.write_bytes(b"# note\na: 1\nb: 2\n")
+    write_document(target, {"a": 1, "b": 5}, dump_yaml)
+    assert target.read_bytes() == b"# note\na: 1\nb: 5\n"
+
+
+_NEW = {"b": 2, "a": 5, "liste": ["x", "y"]}
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        "# en-tête du fichier\n---\n",
+        "---\n",
+        "# première\n# seconde\n---\n",
+        "\n# après une ligne vide\n\n---  # marqueur commenté\n",
+    ],
+    ids=["commentaire", "premiere_ligne", "plusieurs_commentaires", "ligne_vide"],
+)
+@pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_marqueur_de_document_garde_la_mise_en_forme(head: str, eol: str) -> None:
+    old = (head + "b: 2  # garde\na: 1\nliste: [x, y]\n").replace("\n", eol)
+    out = update_yaml(old, _NEW, dump_yaml)
+    assert out == old.replace(f"a: 1{eol}", f"a: 5{eol}")
+    assert yaml.safe_load(out) == _NEW
+
+
+def test_marqueur_de_fin_garde() -> None:
+    old = "# en-tête\n---\nb: 2  # garde\na: 1\nliste: [x, y]\n...\n# fin\n"
+    out = update_yaml(old, _NEW, dump_yaml)
+    assert out == old.replace("a: 1\n", "a: 5\n")
+    assert update_yaml(old, {"b": 2, "a": 1, "liste": ["x", "y"]}, dump_yaml) == old
+
+
+def test_deux_documents_toujours_rendus_a_neuf() -> None:
+    old = "# en-tête\n---\nb: 2  # garde\na: 1\n---\nz: 1\n"
+    assert update_yaml(old, {"b": 2, "a": 5}, dump_yaml) == dump_yaml({"b": 2, "a": 5})
+    old = "b: 2  # garde\na: 1\n...\n---\nz: 1\n"
+    assert update_yaml(old, {"b": 2, "a": 5}, dump_yaml) == dump_yaml({"b": 2, "a": 5})
+
+
+def test_marqueur_de_document_par_write_document_en_crlf(tmp_path: Path) -> None:
+    target = tmp_path / "doc.yaml"
+    target.write_bytes(b"# en-t\xc3\xaate\r\n---\r\nb: 2  # garde\r\na: 1\r\nliste: [x, y]\r\n")
+    write_document(target, _NEW, dump_yaml)
+    assert target.read_bytes() == (
+        b"# en-t\xc3\xaate\r\n---\r\nb: 2  # garde\r\na: 5\r\nliste: [x, y]\r\n"
+    )
+
+
+# --- Ticket D18 : textes que les deux lecteurs YAML relisent autrement -------------
+
+_BREAKS = ["\x85", "\u2028", "\u2029"]
+
+
+@pytest.mark.parametrize("brk", _BREAKS, ids=["nel", "ls", "ps"])
+@pytest.mark.parametrize(
+    "text", ["ligne{}suite", "{}debut", "fin{}", "{}"], ids=["milieu", "debut", "fin", "seul"]
+)
+def test_saut_de_ligne_unicode_relu_a_l_identique(brk: str, text: str) -> None:
+    value = text.format(brk)
+    for new in ({"k": value}, {value: 1, "w": 1}, {"liste": ["a", value]}):
+        for out in (
+            update_yaml("k: a\nw: 1\nliste: [a]\n", new, dump_yaml),
+            render("doc.yaml", None, new, dump_yaml),
+            # Un rendu neuf qui n'est pas celui de l'application : la protection vient
+            # de l'aller-retour lui-même.
+            update_yaml("k: a\nw: 1\nliste: [a]\n", new, _fresh),
+        ):
+            assert yaml.safe_load(out) == new, out
+            assert YAML(typ="safe").load(out) == new, out
+
+
+@pytest.mark.parametrize("brk", _BREAKS, ids=["nel", "ls", "ps"])
+def test_saut_de_ligne_unicode_dans_un_texte_deja_entre_guillemets_simples(brk: str) -> None:
+    out = update_yaml("k: 'a'\nw: 1\n", {"k": f"a{brk}b", "w": 1}, dump_yaml)
+    assert yaml.safe_load(out) == {"k": f"a{brk}b", "w": 1}
+
+
+def test_texte_que_ruamel_lit_comme_un_nombre_s_enregistre() -> None:
+    out = update_yaml("k: a\n", {"k": "-_"}, dump_yaml)
+    assert yaml.safe_load(out) == {"k": "-_"}
+    assert YAML(typ="safe").load(out) == {"k": "-_"}
+
+
+def test_fichier_qui_porte_deja_un_tel_texte_reste_modifiable() -> None:
+    out = update_yaml("sep: -_\nk: a\n", {"sep": "-_", "k": "b"}, dump_yaml)
+    assert yaml.safe_load(out) == {"sep": "-_", "k": "b"}
+
+
+def test_rendu_neuf_protege_un_texte_que_ruamel_lirait_autrement() -> None:
+    assert dump_yaml({"sep": "-_"}) == "sep: '-_'\n"
+    # Un texte ordinaire reste écrit sans guillemets.
+    assert dump_yaml({"k": "valeur"}) == "k: valeur\n"
+
+
+_AMBIGUOUS = "-+._0o18e:x"
+
+
+@pytest.mark.parametrize("first", list(_AMBIGUOUS))
+def test_tous_les_textes_courts_du_jeu_de_caracteres_ambigus(first: str) -> None:
+    """Tous les textes de 1 à 4 caractères pris dans `_AMBIGUOUS`, groupés par leur
+    premier caractère (le test se répartit entre les processus de pytest-xdist)."""
+    failures = []
+    for size in range(4):
+        for chars in itertools.product(_AMBIGUOUS, repeat=size):
+            value = first + "".join(chars)
+            new = {"w": 1, "v": value}
+            try:
+                out = update_yaml("w: 1\n", new, dump_yaml)
+            except Exception as error:  # le test relève toute exception
+                failures.append((value, repr(error)))
+                continue
+            if yaml.safe_load(out) != new:
+                failures.append((value, out))
+    assert failures == []

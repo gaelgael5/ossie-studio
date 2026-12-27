@@ -294,6 +294,11 @@ function TypeEditor({
   // remplace le texte comme avant ; un import ne se lance qu'avec un type enregistré.
   const [ownSave, setOwnSave] = useState(false)
   const [changedElsewhere, setChangedElsewhere] = useState(false)
+  // Bug C10 : ce que le dernier enregistrement de l'écran a envoyé. Les champs restent
+  // modifiables pendant l'envoi ; une frappe faite entre « Enregistrer » et la relecture qui
+  // suit n'est pas dans la version relue, et ne doit pas être remplacée par elle.
+  const sent = useRef<string | null>(null)
+  const pendingEdits = JSON.stringify([text, cats, constraints, computed, hidden, settings, keyRule, relationComputed])
   const loaded = JSON.stringify([detail.yaml, detail.categories, savedConstraints, savedComputed, savedHidden, savedSettings, savedRelationComputed, savedKeyRule])
   const [seenLoaded, setSeenLoaded] = useState(loaded)
   if (loaded !== seenLoaded) {
@@ -344,7 +349,11 @@ function TypeEditor({
           !sameCategories(cats, shownCats) ||
           !sameConstraints(constraints, shownConstraints) ||
           !sameComputed(computed, shownComputed)))
-    const keep = editing && !ownSave
+    // Après notre enregistrement, la relecture remplace ce qui a été envoyé, sauf si la
+    // personne a modifié quelque chose depuis : tout est alors gardé (ce qui n'a pas bougé
+    // vaut déjà la version enregistrée), sans message — rien n'est venu d'ailleurs.
+    const typedSinceSave = ownSave && sent.current !== null && sent.current !== pendingEdits
+    const keep = editing && (!ownSave || typedSinceSave)
     // La version relue devient la référence, pour que la relecture suivante ne se
     // compare pas à l'ancienne.
     setShownHidden(savedHidden)
@@ -369,8 +378,8 @@ function TypeEditor({
         setConstraints(savedConstraints)
       }
     }
-    // Un « Corriger » vient de l'écran lui-même : pas de message.
-    if (!keptEdits) setChangedElsewhere(keep)
+    // Un « Corriger » ou notre propre enregistrement viennent de l'écran : pas de message.
+    if (!keptEdits) setChangedElsewhere(keep && !ownSave)
   }
   // `?onglet=imports` ouvre l'onglet Imports (lien « Importé par » d'une fiche, ticket 3a6ab906).
   const [params] = useSearchParams()
@@ -416,8 +425,9 @@ function TypeEditor({
   const save = useMutation({
     // Les catégories partent avec le type : un seul « Enregistrer », un seul commit.
     // Les contraintes ne partent que modifiées : un agent qui n'en envoie pas garde celles du fichier.
-    mutationFn: (model: RefModel) =>
-      api.saveCartoType(
+    mutationFn: (model: RefModel) => {
+      sent.current = pendingEdits
+      return api.saveCartoType(
         spaceId,
         branchId,
         detail.slug,
@@ -430,7 +440,8 @@ function TypeEditor({
         hiddenDirty ? hidden : undefined,
         settingsDirty ? settings : undefined,
         keyRuleDirty ? keyRule : undefined,
-      ),
+      )
+    },
     onSuccess: () => {
       dropConfirmed.current = false
       setConfirmDrop(false)

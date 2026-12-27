@@ -288,6 +288,84 @@ async def test_contrat_retire_puis_domaine_change(space: ApiSpace, anonymous: As
     _assert_inactive(await anonymous.get(path))
 
 
+# --- Ticket D3 : une version qui a une vue se désigne par sa référence ------------------------
+
+_VIEWS = "contrats/tests.ctr-livres"
+
+
+def _with_views() -> dict[str, str | None]:
+    """Le contrat d'une librairie publié sous deux vues, avec deux versions de même nom :
+    `1.0@interne`, puis `1.0@partenaires` (la dernière), qui a un fichier joint."""
+    return {
+        "contrats/_reglages/vues.yaml": (
+            "vues:\n- cle: partenaires\n  libelle: Partenaires\n  format: fichiers\n"
+            "- cle: interne\n  libelle: Interne\n  format: fichiers\n"
+        ),
+        f"{_VIEWS}.contrat.yaml": """cle: CTR-LIVRES
+nom: Catalogue de livres
+format: fichiers
+versions:
+- version: '1.0'
+  vue: interne
+  contenu: fichiers/1.0@interne.yaml
+  mis_a_jour_le: '2026-12-07T10:00:00+00:00'
+- version: '1.0'
+  vue: partenaires
+  contenu: fichiers/1.0@partenaires.yaml
+  mis_a_jour_le: '2026-12-08T10:00:00+00:00'
+documents:
+- cle: tarifs
+  sujet: Grille des tarifs
+  version: 1.0@partenaires
+  fichier: tarifs.csv
+""",
+        f"{_VIEWS}.1.0@interne.fichiers.yaml": _content(control=False),
+        f"{_VIEWS}.1.0@partenaires.fichiers.yaml": _content(control=True),
+        f"{_VIEWS}.tarifs.piece-jointe.csv": "titre;prix\nRoman;12\n",
+    }
+
+
+async def test_version_avec_une_vue_ouverte_sans_boucle(
+    space: ApiSpace, anonymous: AsyncClient
+) -> None:
+    forge_edit(space, _with_views())
+    shared = await space.client.post(_diffusion(space, "CTR-LIVRES"))
+    assert shared.status_code == 201, shared.text
+    path = shared.json()["link"]["path"]
+
+    # La dernière version publiée : `1.0` de la vue `partenaires`, sans redirection.
+    page = await anonymous.get(path)
+    assert page.status_code == 200, page.headers.get("location")
+    assert "Version 1.0 (partenaires)" in page.text
+    assert "TypeLigne = TYPE_1" in page.text  # le contenu de la vue partenaires
+
+    # Chaque lien de la page répond, sans renvoyer à la page de départ.
+    other = f"{path}?version=1.0%40interne"
+    pdf = f"{path}/pdf?version=1.0%40partenaires"
+    attachment = f"{path}/fichier?version=1.0%40partenaires&amp;document=tarifs"
+    for href in (other, pdf, attachment):
+        assert f'href="{href}"' in page.text, href
+    interne = await anonymous.get(other)
+    assert interne.status_code == 200
+    assert "Version 1.0 (interne)" in interne.text and "TypeLigne = TYPE_1" not in interne.text
+    got_pdf = await anonymous.get(pdf)
+    assert got_pdf.status_code == 200 and got_pdf.headers["content-type"] == "application/pdf"
+    assert "ctr-livres-1.0_partenaires.pdf" in got_pdf.headers["content-disposition"]
+    got_file = await anonymous.get(attachment.replace("&amp;", "&"))
+    assert got_file.status_code == 200 and got_file.content == b"titre;prix\nRoman;12\n"
+    # Le fichier joint de la vue partenaires n'est pas celui de la vue interne.
+    assert "tarifs.csv" not in interne.text
+    hidden = await anonymous.get(
+        f"{path}/fichier", params={"version": "1.0@interne", "document": "tarifs"}
+    )
+    assert hidden.status_code == 404
+
+    # Le nom seul, ambigu entre deux vues, ne désigne aucune version : une seule
+    # redirection vers la dernière publiée, qui répond.
+    bare = await anonymous.get(path, params={"version": "1.0"})
+    assert bare.status_code == 303 and bare.headers["location"] == path
+
+
 # --- Critère 10 : un format sans rendu ne se diffuse pas ; un contrat non publié non plus ----
 # (OpenAPI, GraphQL, WSDL et Avro se diffusent depuis les tickets 4fe25600, 9a218c2b, 48c488ed
 # et c25b606e. Le test retire le rendu d'Avro, pour rester juste quel que soit `WITHOUT_PDF` ;

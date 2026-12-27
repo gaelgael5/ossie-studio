@@ -942,16 +942,27 @@ function ImportView({
     forcedRef.current = next
     setForcedState(next)
   }
+  const readingDirty =
+    !!data &&
+    !!reading &&
+    (reading.separator !== data.separator ||
+      reading.encoding !== data.encoding ||
+      reading.header !== data.header ||
+      (reading.sheet ?? '') !== (data.sheet ?? ''))
   const run = useMutation({
     // L'essai suit la stratégie de suppression affichée (ticket 6d36073b), et le
-    // fichier d'exemple en attente avec ses réglages (ticket c7610715).
+    // fichier d'exemple en attente avec ses réglages (ticket c7610715). Les réglages de
+    // lecture affichés partent aussi sans fichier en attente (ticket E7) : l'essai lit
+    // l'exemple enregistré comme l'aperçu au-dessus.
     // « API REST » : le serveur refait l'appel (la requête et la connexion affichées).
     mutationFn: (source: string) =>
       imports.trial(
         slug,
         source,
         pendingDeletion ?? undefined,
-        pendingFile && effective && !isApi ? { example: pendingFile.base64, reading: effective } : undefined,
+        (pendingFile || readingDirty) && effective && !isApi
+          ? { ...(pendingFile ? { example: pendingFile.base64 } : {}), reading: effective }
+          : undefined,
         restDirty ? restShown : undefined,
         dedupShown,
         [...forcedRef.current],
@@ -1021,13 +1032,6 @@ function ImportView({
       onDeleted()
     },
   })
-  const readingDirty =
-    !!data &&
-    !!reading &&
-    (reading.separator !== data.separator ||
-      reading.encoding !== data.encoding ||
-      reading.header !== data.header ||
-      (reading.sheet ?? '') !== (data.sheet ?? ''))
   const templateDirty = !!data && template !== null && template !== data.template
   const deletionDirty = !!data && pendingDeletion !== null && pendingDeletion !== data.deletion
   const dirty = !readOnly && (readingDirty || templateDirty || deletionDirty || pendingFile !== null || restDirty || dedupDirty)
@@ -1452,6 +1456,7 @@ export function ImportsTab({
     queryFn: () => imports.list(),
   })
   const items = list.data?.imports ?? []
+  const unreadable = list.data?.unreadable ?? []
   const current = selected ?? items[0]?.slug ?? null
   // Ouvrir un autre import (ou en créer un) remonte la vue : un template, des
   // réglages ou des correspondances en attente sur l'import ouvert le demandent
@@ -1466,7 +1471,17 @@ export function ImportsTab({
             {t('refValuesAdd')}
           </button>
         ) : null}
-        {list.data && items.length === 0 ? <p className="empty-note">{t('refImportsEmpty')}</p> : null}
+        {list.data && items.length === 0 && unreadable.length === 0 ? (
+          <p className="empty-note">{t('refImportsEmpty')}</p>
+        ) : null}
+        {/* Ticket D20a : une déclaration illisible est nommée, pour savoir quel fichier réparer. */}
+        <ErrorList
+          messages={
+            unreadable.length > 0
+              ? [t('refImportsUnreadable', { count: unreadable.length, slugs: unreadable.join(', ') })]
+              : []
+          }
+        />
         <ul className="plain-list">
           {items.map((imp) => (
             <li key={imp.slug} className={imp.slug === current ? 'ref-item active' : 'ref-item'}>

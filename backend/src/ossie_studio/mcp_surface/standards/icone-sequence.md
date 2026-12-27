@@ -21,8 +21,11 @@ carries what the diagram would drop:
 - `sequence_icon_script`: a `<script>` element;
 - `sequence_icon_event_handler`: an `on…` attribute (`onload`, `onclick`…);
 - `sequence_icon_external_link`: a link to another file or site (`href` other than `#…`, a
-  `url(…)` that leaves the file, an `xml-stylesheet`);
+  `url(…)` that leaves the file, `image-set(…)` or another CSS function that loads a resource,
+  `@import`, a `src` attribute, an `xml-stylesheet`), CSS escapes included;
 - `sequence_icon_foreign_object`, `sequence_icon_image`: a `<foreignObject>` or an `<image>`;
+- `sequence_icon_element_forbidden`: an element that is not an SVG drawing element (an HTML
+  element, or an unknown SVG element);
 - `sequence_icon_viewbox_missing`: no `viewBox` on the root;
 - `sequence_icon_unreadable`: not UTF-8, not XML, a DTD or an entity, a root other than `<svg>`;
 - `sequence_icon_too_large`: more than 50 KB.

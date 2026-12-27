@@ -16,12 +16,8 @@ from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import db_get_profile
 from ossie_studio.spaces.user_rights import LastSpaceAdminError
-from ossie_studio.teams.service import (
-    TeamNotFoundError,
-    db_add_user_team,
-    db_remove_user_team,
-    db_teams_for_users,
-)
+from ossie_studio.teams.rights import add_member, remove_member
+from ossie_studio.teams.service import TeamNotFoundError, db_teams_for_users
 from ossie_studio.users.departure import (
     DRAFT,
     PUBLICATION,
@@ -35,17 +31,11 @@ from ossie_studio.users.departure import (
     db_delete_account,
     db_departure,
 )
-from ossie_studio.users.grants import (
-    resolve_personal_admin_removal_refusal,
-    resolve_profile_grant_refusal,
-    resolve_team_admin_removal_refusal,
-    resolve_team_join_refusal,
-)
+from ossie_studio.users.grants import GrantRefusedError
 from ossie_studio.users.service import (
     AdminLockoutError,
-    PinRemovalRefusedError,
     UserNotFoundError,
-    db_assign_profile,
+    assign_user_profile,
     db_disable_account,
     db_enable_account,
     db_remove_pin,
@@ -214,13 +204,8 @@ async def assign_profile(
     if profile is None:
         raise ApiError("profile_not_found", status_code=404)
     # Décision de Gael, ticket a3d3957d : `users:write` ne suffit plus pour donner des
-    # droits. Contrôlé ici, côté serveur, avant toute écriture : masquer le choix à l'écran
-    # ne protégerait rien (interdit par le ticket).
-    refusal = await resolve_profile_grant_refusal(
-        conn, user, profile
-    ) or await resolve_personal_admin_removal_refusal(conn, user, user_id, profile)
-    if refusal is not None:
-        raise _refuse_grant(refusal, user, user_id, profile=str(profile_id))
+    # droits. Contrôlé par le service, côté serveur, avant toute écriture : masquer le choix
+    # à l'écran ne protégerait rien (interdit par le ticket).
     try:
         async with audited(
             conn,
@@ -231,7 +216,9 @@ async def assign_profile(
             await _email(conn, user_id),
             {"change": "profile", "profile": str(profile_id)},
         ):
-            old_profile_id, _was_admin = await db_assign_profile(conn, user_id, profile_id)
+            old_profile_id, _was_admin = await assign_user_profile(conn, user, user_id, profile)
+    except GrantRefusedError as refused:
+        raise _refuse_grant(refused.code, user, user_id, profile=str(profile_id)) from None
     except UserNotFoundError:
         raise ApiError("user_not_found", status_code=404) from None
     except AdminLockoutError:
@@ -263,7 +250,7 @@ async def remove_pin(conn: ConnDep, user: UsersWrite, user_id: uuid.UUID) -> dic
         ) as entry:
             done = await db_remove_pin(conn, user, user_id)
             entry.skip = not done
-    except PinRemovalRefusedError as refused:
+    except GrantRefusedError as refused:
         raise _refuse_grant(refused.code, user, user_id) from None
     if not done:
         raise ApiError("user_not_found", status_code=404)
@@ -283,9 +270,6 @@ async def add_team(
         team_id = uuid.UUID(body.team_id)
     except ValueError:
         raise ApiError("team_not_found", status_code=404) from None
-    refusal = await resolve_team_join_refusal(conn, user, team_id)
-    if refusal is not None:
-        raise _refuse_grant(refusal, user, user_id, team=str(team_id))
     try:
         async with audited(
             conn,
@@ -296,7 +280,9 @@ async def add_team(
             await _email(conn, user_id),
             {"change": "team_added", "team": str(team_id)},
         ):
-            await db_add_user_team(conn, user_id, team_id)
+            await add_member(conn, user, user_id, team_id)
+    except GrantRefusedError as refused:
+        raise _refuse_grant(refused.code, user, user_id, team=str(team_id)) from None
     except UserNotFoundError:
         raise ApiError("user_not_found", status_code=404) from None
     except TeamNotFoundError:
@@ -313,20 +299,20 @@ async def remove_team(
     # rattachement absent n'est pas une erreur. Reste ouvert à `users:write` (ticket
     # a3d3957d, critère 5) : retirer des droits n'élève personne. Sauf le profil
     # Administrateur, qu'un non-administrateur ne retire pas (ticket B6).
-    refusal = await resolve_team_admin_removal_refusal(conn, user, team_id, user_id)
-    if refusal is not None:
-        raise _refuse_grant(refusal, user, user_id, team=str(team_id))
-    async with audited(
-        conn,
-        user,
-        UPDATED,
-        "user",
-        user_id,
-        await _email(conn, user_id),
-        {"change": "team_removed", "team": str(team_id)},
-    ) as entry:
-        removed = await db_remove_user_team(conn, user_id, team_id)
-        entry.skip = not removed
+    try:
+        async with audited(
+            conn,
+            user,
+            UPDATED,
+            "user",
+            user_id,
+            await _email(conn, user_id),
+            {"change": "team_removed", "team": str(team_id)},
+        ) as entry:
+            removed = await remove_member(conn, user, user_id, team_id)
+            entry.skip = not removed
+    except GrantRefusedError as refused:
+        raise _refuse_grant(refused.code, user, user_id, team=str(team_id)) from None
     log.info(
         "team_removed",
         user_id=str(user_id),

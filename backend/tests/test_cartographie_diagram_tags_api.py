@@ -7,6 +7,8 @@ Une boutique en ligne : la vue applicative des tests des modèles, un passage de
 
 from __future__ import annotations
 
+import uuid
+
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
@@ -14,7 +16,7 @@ from ossie_studio.cartographie.decision import new_decision_xml
 from ossie_studio.cartographie.decision import with_tags as decision_with_tags
 from ossie_studio.cartographie.process import new_process_xml
 from tests.conftest import create_plain_user, login
-from tests.space_fixture import ApiSpace, forge_edit
+from tests.space_fixture import ApiSpace, forge_edit, git
 from tests.test_cartographie_models import space  # noqa: F401 — même espace que les modèles
 
 SLUG = "boutique-applicatif"
@@ -129,3 +131,36 @@ async def test_tags_du_processus_et_de_la_decision(space: ApiSpace) -> None:  # 
         assert (await space.client.put(url, json={"tags": []})).json()["tags"] == []
         missing = await space.client.get(f"{_carto(space)}/{kind}/ABSENT/tags")
         assert missing.status_code == 404
+
+
+def _forge_bytes(target: ApiSpace, rel: str, content: bytes) -> None:
+    """Comme `forge_edit`, pour des octets que le texte ne porte pas (non UTF-8)."""
+    clone = target.tmp / f"forge-{uuid.uuid4().hex[:6]}"
+    origin = target.url.removeprefix("file://")
+    git(target.tmp, "clone", "-q", "-b", "work/principale", origin, str(clone))
+    (clone / rel).parent.mkdir(parents=True, exist_ok=True)
+    (clone / rel).write_bytes(content)
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "forge")
+    git(clone, "push", "-q", "origin", "work/principale")
+
+
+async def test_tags_d_un_modele_illisible_refus_nomme(space: ApiSpace) -> None:  # noqa: F811
+    """Ticket D1 (epic 0dcc66bc) : un modèle poussé illisible ; lire ou poser ses tags est un
+    refus nommé, jamais une erreur 500, et rien n'est écrit."""
+    forge_edit(space, _FILES)
+    for name, content in (
+        ("yaml-faux", b"nom: [oups\n"),
+        ("liste", b"- a\n- b\n"),
+        ("non-utf8", b"nom: caf\xe9\n"),
+    ):
+        rel = f"cartographie/modeles/{name}.modele.yaml"
+        _forge_bytes(space, rel, content)
+        url = f"{_carto(space)}/modeles/{name}/tags"
+        read = await space.client.get(url)
+        refused = (400, "carto_model_unreadable")
+        assert (read.status_code, read.json()["error"]) == refused, read.text
+        saved = await space.client.put(url, json={"tags": ["finance"]})
+        assert (saved.status_code, saved.json()["error"]) == refused, saved.text
+        again = await space.client.get(url)
+        assert again.json()["error"] == "carto_model_unreadable"

@@ -37,6 +37,7 @@ from ossie_studio.databases.registry import get_engine
 from ossie_studio.databases.salesforce import SESSION_REFUSED, TOKEN_REVOKED
 from ossie_studio.databases.salesforce_service import open_session
 from ossie_studio.databases.service import db_update_db_connection_status
+from ossie_studio.db.text import is_storable
 from ossie_studio.doc_index.queue import COLLECT, request_pass
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.drafts.workdir import DraftWorkdir
@@ -117,6 +118,10 @@ async def resolve_connection(
     slug = connection.strip()
     if not slug:
         raise SourceError("invalid_request", 400, fields=["connection_required"])
+    if not is_storable(slug):
+        # Ticket aba7b174 : le même refus que la validation du manifeste, avant que le
+        # slug ne serve de paramètre à la recherche de la connexion (la base le refuserait).
+        raise SourceError("invalid_request", 400, fields=["connection_unstorable"])
     if source_type == GIT_TYPE:
         return connection_payload(await space_forge(conn, space_id, slug))
     # Type base ou org Salesforce : connexion de base de l'espace, du même moteur.

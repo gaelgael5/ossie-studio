@@ -20,9 +20,10 @@ Règles (plan validé par Gael le 28/11/2026) :
 - aucun changement : le texte d'origine, à l'octet près ;
 - indentation, saut de ligne final, CRLF : ceux du fichier.
 
-Repli sur le rendu neuf (`fresh`) quand le texte existant ne se relit pas, ou
-compte plusieurs documents YAML : jamais d'exception à l'écriture pour une
-question de forme.
+Repli sur le rendu neuf (`fresh`) quand le texte existant ne se relit pas, compte
+plusieurs documents YAML, ou quand le texte écrit, relu par l'application, ne vaut
+pas la valeur demandée (ancre, alias, clé de fusion) : jamais d'exception à
+l'écriture pour une question de forme.
 """
 
 from __future__ import annotations
@@ -39,6 +40,8 @@ import yaml as yaml_lib
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import YAMLError
+from ruamel.yaml.nodes import ScalarNode
+from ruamel.yaml.resolver import VersionedResolver
 from ruamel.yaml.scalarstring import (
     DoubleQuotedScalarString,
     FoldedScalarString,
@@ -262,14 +265,20 @@ def merge(old: Any, new: Any, identity: Identity | None = None, keep_order: bool
 
 
 def _line_end(text: str) -> str:
-    return "\r\n" if "\r\n" in text else "\n"
+    """Fin de ligne du fichier : celle de la majorité de ses lignes (ticket C16). Un
+    fichier qui mélange CRLF et LF est réécrit avec la plus fréquente ; à égalité, LF.
+    Garder chaque ligne avec la sienne supposerait de suivre les lignes déplacées
+    par l'écriture : la majorité garde intactes le plus de lignes possible."""
+    crlf = text.count("\r\n")
+    return "\r\n" if crlf > text.count("\n") - crlf else "\n"
 
 
 def _finish(text: str, like: str) -> str:
     """Fin de ligne et saut de ligne final du fichier d'origine."""
     eol = _line_end(like)
+    text = text.replace("\r\n", "\n")
     if eol != "\n":
-        text = text.replace("\r\n", "\n").replace("\n", eol)
+        text = text.replace("\n", eol)
     if not like.endswith(("\n", "\r")):
         text = text.rstrip("\r\n")
     return text
@@ -284,6 +293,13 @@ def _finish(text: str, like: str) -> str:
 # réécrit toutes les valeurs vides d'un document, même celles que personne n'a touchées.
 _EMPTY_ITEM = re.compile(r"^( *-(?: +-)*) *(\r?)$", flags=re.MULTILINE)
 
+# Ce que ruamel lève sur un texte qu'il ne sait pas lire. Pas seulement `YAMLError` :
+# son constructeur prend `-_` ou `._` pour un nombre (YAML 1.2) puis échoue à le
+# convertir, avec `IndexError` ou `ValueError` (ticket D18, après ab5e8cf9). Le
+# fichier est alors rendu à neuf : jamais d'exception à l'écriture pour une question
+# de forme.
+_RUAMEL_FAILURES = (YAMLError, ValueError, LookupError, TypeError, AttributeError)
+
 
 def update_yaml(
     old_text: str,
@@ -293,21 +309,81 @@ def update_yaml(
     keep_order: bool = False,
 ) -> str:
     """Texte YAML de `new`, écrit sur `old_text` (voir l'en-tête du module)."""
-    if (
-        re.search(r"^---\s*$", old_text, flags=re.MULTILINE)
-        and old_text.strip().count("\n---") >= 1
-    ):
-        return fresh(new)  # plusieurs documents : hors du périmètre, rendu neuf
+    frame = _document_frame(old_text)
+    if frame is None:
+        return fresh(new)  # plusieurs documents, ou texte illisible : rendu neuf
+    head, body, tail = frame
+    if head or tail:
+        # Les marqueurs `---` et `...` et ce qui les entoure (commentaires d'en-tête)
+        # sont gardés tels quels : ruamel ne les réécrit pas (ticket C16).
+        text = _update_body(body, new, fresh, identity, keep_order)
+        if text is None:
+            return fresh(new)
+        out = head + text + tail
+        return old_text if text == body else out
+    text = _update_body(old_text, new, fresh, identity, keep_order)
+    return fresh(new) if text is None else text
+
+
+# Une ligne `---` seule (un commentaire peut la suivre), et ce qui peut la précéder
+# sans changer la lecture du document : lignes vides et commentaires.
+_START_LINE = re.compile(r"---[ \t]*(#[^\r\n]*)?(\r?\n|$)")
+_BLANK_OR_COMMENT = re.compile(r"(?:[ \t]*(?:#[^\r\n]*)?\r?\n)*")
+
+
+def _document_frame(text: str) -> tuple[str, str, str] | None:
+    """`(en-tête, corps, fin)` d'un texte YAML d'un seul document, ou `None` si le
+    texte compte plusieurs documents ou ne se lit pas. L'en-tête va jusqu'à la ligne
+    `---` comprise quand elle est seule sur sa ligne et précédée seulement de
+    commentaires ; la fin part de la ligne `...`. Sinon les deux sont vides et le
+    corps est le texte entier. Ticket C16 : le nombre de documents est celui que lit
+    l'analyseur, pas celui des `---` du texte (un commentaire avant `---` faisait
+    prendre un seul document pour plusieurs)."""
+    starts = []
+    end = None
+    try:
+        for event in _yaml().parse(text):
+            name = type(event).__name__
+            if name == "DocumentStartEvent":
+                starts.append(event)
+            elif name == "DocumentEndEvent" and getattr(event, "explicit", False):
+                end = event
+    except YAMLError:
+        return None
+    if len(starts) > 1:
+        return None
+    head_end = 0
+    if starts and getattr(starts[0], "explicit", False):
+        index = starts[0].start_mark.index
+        line = _START_LINE.match(text, index)
+        prefix = _BLANK_OR_COMMENT.fullmatch(text, 0, index)
+        if line is not None and prefix is not None:
+            head_end = line.end()
+    tail_start = len(text)
+    if end is not None and end.start_mark.index >= head_end:
+        tail_start = end.start_mark.index
+    return text[:head_end], text[head_end:tail_start], text[tail_start:]
+
+
+def _update_body(
+    old_text: str,
+    new: Any,
+    fresh: Callable[[Any], str],
+    identity: Identity | None,
+    keep_order: bool,
+) -> str | None:
+    """`update_yaml` sur un texte d'un seul document sans marqueur ; `None` quand le
+    rendu neuf s'impose."""
     yaml = _yaml()
     try:
         # Indentation devinée sur le texte ; la lecture elle-même garde les
         # guillemets (`preserve_quotes`), que `load_yaml_guess_indent` perd.
         _guess, indent, offset = load_yaml_guess_indent(_EMPTY_ITEM.sub(r"\1 ~\2", old_text))
         data = yaml.load(old_text)
-    except YAMLError:
-        return fresh(new)
+    except _RUAMEL_FAILURES:
+        return None
     if data is None or not isinstance(data, (CommentedMap, CommentedSeq)):
-        return fresh(new)
+        return None
     seen = _read_by_application(old_text)
     if _same(data, new) and (seen is _UNREADABLE or equal_values(seen, plain(normalize(new)))):
         return old_text
@@ -318,7 +394,53 @@ def update_yaml(
     yaml.indent(mapping=_mapping_indent(old_text, sequence), sequence=sequence, offset=offset or 0)
     out = io.StringIO()
     yaml.dump(data, out)
-    return _finish(out.getvalue(), old_text)
+    text = _finish(out.getvalue(), old_text)
+    if not _reads_as(text, new, readable_before=seen is not _UNREADABLE, keep_order=keep_order):
+        return None
+    return text
+
+
+_FAST_LOADER: Any = getattr(yaml_lib, "CSafeLoader", yaml_lib.SafeLoader)
+
+
+def _reads_as(text: str, new: Any, readable_before: bool, keep_order: bool) -> bool:
+    """Le texte écrit, relu comme le relit l'application (`yaml.safe_load`), vaut-il la
+    valeur demandée ? Ticket C5 : ruamel lit une ancre et ses alias (`&b`, `*b`,
+    `<<: *b`) comme un seul nœud ; la fusion sur place modifiait alors aussi la valeur
+    que personne n'avait touchée, ou perdait la saisie. Plutôt que de suivre chaque
+    forme qui partage un nœud, le résultat est vérifié : s'il ne vaut pas la valeur
+    demandée, le fichier est rendu à neuf (sa mise en forme se perd, sa valeur est
+    juste). Un ancien texte que PyYAML ne lisait déjà pas (balise propre à ruamel) ne
+    se vérifie pas : on garde l'écriture en aller-retour, comme avant. Avec
+    `keep_order`, l'ordre des listes est voulu celui du fichier : il ne compte pas."""
+    try:
+        # Analyseur en C quand il est là (comme la validation du brouillon) : mêmes
+        # résolveur et constructeur que `yaml.safe_load`, relecture plusieurs fois plus
+        # rapide sur un gros fichier.
+        read = yaml_lib.load(text, Loader=_FAST_LOADER)  # noqa: S506 — chargeur sûr (Safe)
+    except yaml_lib.YAMLError:
+        return not readable_before
+    wanted = plain(normalize(new))
+    if keep_order:
+        return _canonical(read) == _canonical(wanted)
+    return equal_values(read, wanted)
+
+
+def _canonical(value: Any) -> str:
+    """Forme comparable d'une valeur ordinaire où l'ordre des listes ne compte pas, avec
+    l'égalité d'`equal_values` (`True` n'est pas `1`, `40.0` vaut `40`)."""
+    if isinstance(value, dict):
+        items = sorted(f"{_canonical(k)}:{_canonical(v)}" for k, v in value.items())
+        return "{" + ",".join(items) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(sorted(_canonical(v) for v in value)) + "]"
+    if isinstance(value, bool):
+        return f"b{value}"
+    if isinstance(value, float) and value.is_integer():
+        return f"n{int(value)}"
+    if isinstance(value, (int, float)):
+        return f"n{value!r}"
+    return f"{type(value).__name__}{value!r}"
 
 
 _UNREADABLE: Any = object()
@@ -379,7 +501,7 @@ def _styled(yaml: YAML, new: Any, fresh: Callable[[Any], str]) -> Any:
     ligne dans un graphique…) ; ce qui ne change pas garde celui du fichier."""
     try:
         styled = yaml.load(fresh(new))
-    except YAMLError:
+    except _RUAMEL_FAILURES:
         return _guarded(yaml, new)
     if _same(styled, new):
         return styled
@@ -437,6 +559,33 @@ def _pyyaml_tag(text: str) -> str:
     return str(tag)
 
 
+# Le résolveur de ruamel (YAML 1.2), l'autre lecteur des fichiers : `-_` y est un
+# entier, que PyYAML lit comme un texte (ticket D18).
+_RUAMEL = VersionedResolver(version=(1, 2))
+
+
+def _ruamel_tag(text: str) -> str:
+    return str(_RUAMEL.resolve(ScalarNode, text, (True, False)))
+
+
+# Les sauts de ligne de YAML 1.1 hors `\n` et `\r` (que les deux écrivains savent
+# protéger) : NEL, séparateurs de ligne et de paragraphe. Hors guillemets doubles,
+# PyYAML relit NEL comme un saut de ligne, qui devient une espace (ticket D18) ; entre
+# guillemets doubles, ils sont écrits échappés (`\N`, `\L`, `\P`). C'est la
+# définition d'un saut de ligne de la spécification, pas une liste de textes.
+_YAML_BREAKS = frozenset("\x85\u2028\u2029")
+
+
+def _has_yaml_break(text: str) -> bool:
+    return not _YAML_BREAKS.isdisjoint(text)
+
+
+def _needs_quotes(text: str) -> bool:
+    """Un texte écrit sans guillemets serait-il relu autrement que comme ce texte par
+    l'un des deux lecteurs (PyYAML en YAML 1.1, ruamel en YAML 1.2) ?"""
+    return _pyyaml_tag(text) != _STR_TAG or _ruamel_tag(text) != _STR_TAG
+
+
 def _guarded(yaml: YAML, value: Any) -> Any:
     """`value` donnée telle quelle à ruamel, sous une forme que PyYAML relit avec la
     même valeur et le même type. ruamel écrit pour YAML 1.2 ; il ne protège que ce
@@ -447,6 +596,9 @@ def _guarded(yaml: YAML, value: Any) -> Any:
         return {_guarded(yaml, k): _guarded(yaml, v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_guarded(yaml, v) for v in value]
+    if isinstance(value, str) and _has_yaml_break(value):
+        # Même déjà entre guillemets simples : seuls les doubles l'échappent.
+        return DoubleQuotedScalarString(value)
     if isinstance(value, str) and not isinstance(value, _QUOTED):
         # `NO`, `on`, `12:30` : des textes pour ruamel, qui les écrirait nus.
         return value if _pyyaml_tag(value) == _STR_TAG else SingleQuotedScalarString(value)
@@ -456,7 +608,7 @@ def _guarded(yaml: YAML, value: Any) -> Any:
         # se réécrit telle quelle.
         try:
             reread = yaml.load(dump_yaml(value))
-        except YAMLError:
+        except _RUAMEL_FAILURES:
             return value
         return reread if _same(reread, value) else value
     return value
@@ -557,7 +709,9 @@ def write_document(
     # (`tree_guard.writing_under`, posé autour de l'écriture dans la vue).
     check_write_target(target)
     try:
-        old_text: str | None = target.read_text(encoding="utf-8")
+        # Lu en octets : les fins de ligne du fichier restent telles quelles (CRLF
+        # compris, ticket C16) ; `read_text` les aurait converties en LF.
+        old_text: str | None = target.read_bytes().decode("utf-8")
     except (FileNotFoundError, UnicodeDecodeError):
         old_text = None
     text = render(target.name, old_text, new, fresh, identity, keep_order)
@@ -569,10 +723,41 @@ def write_document(
         handle.write(text)
 
 
+class _NoAliasDumper(yaml_lib.SafeDumper):
+    """Écrit une valeur partagée (la même liste à deux endroits du document) en entier
+    à chaque endroit, sans ancre ni alias (`&id001`, `*id001`) : un fichier où une
+    seule des deux copies change ensuite reste modifiable en aller-retour."""
+
+    def ignore_aliases(self, data: Any) -> bool:
+        return True
+
+
+def _represent_str(dumper: yaml_lib.SafeDumper, data: str) -> yaml_lib.ScalarNode:
+    """Un texte écrit sous une forme que les deux lecteurs relisent à l'identique
+    (ticket D18) : entre guillemets doubles s'il porte un saut de ligne que PyYAML
+    perdrait ailleurs, entre guillemets s'il se lirait autrement sans eux (pour
+    PyYAML, qui le sait déjà, comme pour ruamel)."""
+    style: str | None = None
+    if _has_yaml_break(data):
+        style = '"'
+    elif _needs_quotes(data):
+        style = "'"
+    return dumper.represent_scalar(_STR_TAG, data, style=style)
+
+
+_NoAliasDumper.add_representer(str, _represent_str)
+
+
 def dump_yaml(value: Any) -> str:
     """Rendu neuf habituel de l'application pour un YAML ordinaire : clés dans
-    l'ordre du document, blocs, Unicode conservé."""
-    return yaml_lib.safe_dump(value, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    l'ordre du document, blocs, Unicode conservé, sans ancre ni alias."""
+    return yaml_lib.dump(
+        value,
+        Dumper=_NoAliasDumper,
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+    )
 
 
 def write_yaml(target: Path, value: Any, identity: Identity | None = None) -> None:

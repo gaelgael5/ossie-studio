@@ -150,27 +150,31 @@ def test_referentiel_vise_absent_compose_ou_d_un_autre_type_refuse(root: Path) -
     """Critères 7 et 8 : refusés à l'enregistrement, message localisé sur le champ."""
     where = f"Subscriptions[]{S}Plan"
     ghost = _clients({"type": "string", "x-referentiel": "fantome"})
-    assert [(p.path, p.code, p.detail) for p in check_targets(root, "clients", ghost)] == [
-        (where, "constraint_target_unknown", "fantome")
-    ]
+    assert [
+        (p.path, p.code, p.detail) for p in check_targets(root, "clients", ghost, internal=True)
+    ] == [(where, "constraint_target_unknown", "fantome")]
     composite = _clients({"type": "string", "x-referentiel": "succursales"})
-    assert [p.code for p in check_targets(root, "clients", composite)] == [
+    assert [p.code for p in check_targets(root, "clients", composite, internal=True)] == [
         "constraint_target_composite"
     ]
     integer = _clients({"type": "integer", "x-referentiel": "prestations"})
-    assert [p.code for p in check_targets(root, "clients", integer)] == ["constraint_type_mismatch"]
-    assert check_targets(root, "clients", CLIENTS) == []
+    assert [p.code for p in check_targets(root, "clients", integer, internal=True)] == [
+        "constraint_type_mismatch"
+    ]
+    assert check_targets(root, "clients", CLIENTS, internal=True) == []
 
 
 def test_referentiel_qui_se_vise_lui_meme_accepte(root: Path) -> None:
     """Critère 9 : permis, même à la création (le fichier n'existe pas encore)."""
-    assert check_model(EQUIPES) == [] and check_targets(root, "equipes", EQUIPES) == []
+    assert (
+        check_model(EQUIPES) == [] and check_targets(root, "equipes", EQUIPES, internal=True) == []
+    )
     # Copie profonde : le modèle partagé par les autres tests ne doit pas bouger.
     composite_self = copy.deepcopy(EQUIPES)
     composite_self.update({"x-key": ["code", "parent"], "required": ["code", "parent"]})
     composite_self["properties"]["parent"] = {"type": "string"}
     composite_self["properties"]["chef"] = {"type": "string", "x-referentiel": "equipes"}
-    assert [p.code for p in check_targets(root, "equipes", composite_self)] == [
+    assert [p.code for p in check_targets(root, "equipes", composite_self, internal=True)] == [
         "constraint_target_composite"
     ]
 
@@ -205,7 +209,7 @@ def test_valeur_absente_nouvelle_ou_deja_la(root: Path) -> None:
     by_label = [{"code": "C03", "Subscriptions": [{"Plan": "Illimité"}, {"Plan": ""}]}]
     assert _absent(root, by_label, []) == ([f"C03 Subscriptions[0]{S}Plan Illimité"], [])
     with pytest.raises(ReferentielError) as caught:
-        refuse_new_absent(root, "clients", CLIENTS, by_label, [])
+        refuse_new_absent(root, "clients", CLIENTS, by_label, [], internal=True)
     [problem] = caught.value.problems
     assert (problem.code, problem.detail, problem.index) == (
         "value_referentiel_unknown",
@@ -217,9 +221,11 @@ def test_valeur_absente_nouvelle_ou_deja_la(root: Path) -> None:
 def test_auto_reference_le_lot_en_cours_compte(root: Path) -> None:
     """Critère 9 : la valeur doit exister dans ce même référentiel, celles du lot comprises."""
     values = [{"code": "DSI"}, {"code": "ETUDES", "parent": "DSI"}]
-    refuse_new_absent(root, "equipes", EQUIPES, values, [])
+    refuse_new_absent(root, "equipes", EQUIPES, values, [], internal=True)
     with pytest.raises(ReferentielError):
-        refuse_new_absent(root, "equipes", EQUIPES, [{"code": "ETUDES", "parent": "DSI"}], [])
+        refuse_new_absent(
+            root, "equipes", EQUIPES, [{"code": "ETUDES", "parent": "DSI"}], [], internal=True
+        )
 
 
 def test_referentiel_vise_qui_ne_peut_pas_l_etre_ne_fait_rien_refuser(root: Path) -> None:
@@ -228,7 +234,7 @@ def test_referentiel_vise_qui_ne_peut_pas_l_etre_ne_fait_rien_refuser(root: Path
     values = [{"code": "C9", "Subscriptions": [{"Plan": "Z"}]}]
     for target in ("fantome", "succursales"):
         model = _clients({"type": "string", "x-referentiel": target})
-        refuse_new_absent(root, "clients", model, values, [])
+        refuse_new_absent(root, "clients", model, values, [], internal=True)
 
 
 # --- Écran (API) ----------------------------------------------------------------------------

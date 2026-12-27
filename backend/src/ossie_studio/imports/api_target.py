@@ -32,6 +32,7 @@ from __future__ import annotations
 from urllib.parse import unquote, urlsplit
 
 from ossie_studio.imports.errors import RestRequestError
+from ossie_studio.secretstore.destinations import effective_port
 
 # Le chemin sort ou pourrait sortir de l'adresse de base.
 OUTSIDE = "import_api_path_outside"
@@ -132,10 +133,14 @@ def _base_path(base: str) -> str:
 
 def inside(url: str, base: str) -> bool:
     """`url` est-elle sous l'adresse de base `base` : même schéma, même hôte, même port,
-    chemin égal à celui de la base ou en dessous, sans segment `.`/`..` même encodé ?"""
+    chemin égal à celui de la base ou en dessous, sans segment `.`/`..` même encodé ?
+    Un port absent vaut celui du schéma (ticket D20b) : `https://hôte:443/…` est sous
+    `https://hôte/…`, comme pour la destination d'un secret (`http_destination`)."""
     try:
         target, origin = urlsplit(url), urlsplit(base)
-        same_port = target.port == origin.port
+        same_port = effective_port(target.scheme, target.port) == effective_port(
+            origin.scheme, origin.port
+        )
     except ValueError:
         return False
     if (

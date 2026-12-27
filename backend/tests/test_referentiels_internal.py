@@ -129,3 +129,72 @@ async def test_l_administrateur_voit_tout(space: ApiSpace) -> None:
     items = {r["name"]: r for r in answer.json()["referentiels"]}
     assert items["icones"]["internal"] is True
     assert items["pays"]["internal"] is False
+
+
+# --- Ticket dc5df68a : une contrainte vers un référentiel interne ---------------------------
+
+# `pays`, avec un champ contraint par le référentiel interne `icones`.
+CONSTRAINED = {
+    **ORDINARY,
+    "properties": {
+        **ORDINARY["properties"],
+        "icone": {"type": "string", "x-referentiel": "icones"},
+    },
+}
+
+
+def _leaks(text: str) -> bool:
+    """La réponse cite-t-elle le titre ou une clé du référentiel interne ?"""
+    return "Icônes" in text or '"app"' in text
+
+
+async def test_contrainte_vers_un_interne_sans_le_droit_comme_un_inconnu(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Sans `internal_read`, viser un référentiel interne est refusé comme viser un
+    référentiel inconnu, et aucune réponse n'en rend le titre, les clés ni les libellés."""
+    profile = await _ana(app, BASE)
+    url = f"{space.base}/referentiels/pays"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ana:
+        await login(ana, "ana@example.org", PASSWORD)
+        refused = await ana.put(f"{url}/modele", json={"model": CONSTRAINED})
+        assert refused.status_code == 400, refused.text
+        assert [p["code"] for p in refused.json()["error_args"]["problems"]] == [
+            "constraint_target_unknown"
+        ]
+        preview = await ana.post(f"{url}/modele/apercu", json={"model": CONSTRAINED})
+        assert [p["code"] for p in preview.json()["model_problems"]] == [
+            "constraint_target_unknown"
+        ]
+        assert not _leaks(refused.text) and not _leaks(preview.text)
+
+        # Avec `internal_read`, comme avant : la contrainte est acceptée, les choix rendus.
+        await _caps(app, profile, f"{BASE},referentiels:internal_read")
+        accepted = await ana.put(f"{url}/modele", json={"model": CONSTRAINED})
+        assert accepted.status_code == 200, accepted.text
+        offered = (await ana.get(f"{url}/valeurs")).json()["choices"]["icones"]
+        assert (offered["title"], offered["error"]) == ("Icônes", None)
+        assert [i["key"] for i in offered["items"]] == ["app"]
+        values = [{"code": "FR", "icone": "inconnue"}]
+        checked = await ana.post(f"{url}/valeurs/verification", json={"values": values})
+        assert "Icônes" in checked.text
+
+        # Le droit retiré, la contrainte déjà posée : le référentiel visé est un inconnu.
+        await _caps(app, profile, BASE)
+        detail = await ana.get(url)
+        assert [p["code"] for p in detail.json()["constraint_problems"]] == [
+            "constraint_target_unknown"
+        ]
+        listed = await ana.get(f"{url}/valeurs")
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["choices"]["icones"] == {
+            "title": "icones",
+            "labelled": False,
+            "error": "constraint_target_unknown",
+            "items": [],
+        }
+        checked = await ana.post(f"{url}/valeurs/verification", json={"values": values})
+        written = await ana.put(f"{url}/valeurs", json={"values": values})
+        assert written.status_code == 200, written.text
+        for answer in (detail, listed, checked, written):
+            assert not _leaks(answer.text), answer.text

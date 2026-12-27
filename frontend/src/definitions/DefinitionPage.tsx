@@ -277,38 +277,51 @@ function DefinitionSheet({
   )
   useSaveShortcut(() => EDITOR_ID)
 
+  // Le formulaire repart de la dernière lecture de la fiche : à l'annulation, et à l'entrée
+  // en modification (bug C7) — l'écran relit la définition en arrière-plan pendant qu'elle
+  // est en lecture, et les états ci-dessus gardaient les valeurs de l'ouverture : « Enregistrer »
+  // écrasait alors sans message ce qui avait été écrit entre-temps.
+  const load = (from: DefinitionDetail) => {
+    names.load(from.term, from.key)
+    setText(from.text)
+    setExample(from.example ?? '')
+    setSynonyms(from.synonyms)
+    setSynonymCultures(from.synonym_cultures ?? {})
+    setDomain(from.domain_slug ?? from.domain)
+    setOwner(from.owner)
+    setObjects(from.objects)
+    setDatasets(from.datasets)
+    setDataFields(from.fields)
+    setCulture(from.culture_chosen ?? '')
+    setPluralsEnabled(from.plurals_enabled ?? true)
+    setCultures(cultureDrafts(from.cultures))
+    setAdded(from.added_properties ?? {})
+    setFocusCulture(null)
+    setEditorRound((n) => n + 1)
+  }
+  const edit = () => {
+    if (detail) load(detail)
+    setEditing(true)
+  }
+
   const cancel = () => {
     if (isNew) {
       release()
       navigate(DEFINITIONS_PATH)
       return
     }
-    names.load(detail.term, detail.key)
-    setText(detail.text)
-    setExample(detail.example ?? '')
-    setSynonyms(detail.synonyms)
-    setSynonymCultures(detail.synonym_cultures ?? {})
-    setDomain(savedDomain)
-    setOwner(detail.owner)
-    setObjects(detail.objects)
-    setDatasets(detail.datasets)
-    setDataFields(detail.fields)
-    setCulture(detail.culture_chosen ?? '')
-    setPluralsEnabled(detail.plurals_enabled ?? true)
-    setCultures(cultureDrafts(detail.cultures))
-    setAdded(detail.added_properties ?? {})
-    setFocusCulture(null)
-    setEditorRound((n) => n + 1)
+    load(detail)
     save.reset()
     setEditing(false)
   }
 
-  // Bouton du haut : un panneau de culture vide, en édition, qui prend le focus.
+  // Bouton du haut : un panneau de culture vide, en édition, qui prend le focus. Hors
+  // modification, le formulaire repart d'abord de la dernière lecture (bug C7).
   const addCulture = () => {
+    if (!editing) edit()
     const [added] = cultureDrafts([{ culture: '', term: '', text: '', example: '' }])
     setCultures((all) => [...all, added])
     setFocusCulture(added.id)
-    setEditing(true)
   }
   const addCultureButton = (
     <button type="button" className="btn" onClick={addCulture}>
@@ -336,7 +349,7 @@ function DefinitionSheet({
           <div className="page-actions">
             {!editing ? (
               <>
-                <button type="button" className="btn" onClick={() => setEditing(true)}>
+                <button type="button" className="btn" onClick={edit}>
                   {t('definitionEdit')}
                 </button>
                 {addCultureButton}

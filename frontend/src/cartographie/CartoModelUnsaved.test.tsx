@@ -128,6 +128,8 @@ function setup() {
   const server = {
     puts: [] as { objets: unknown[] }[], hold: false, refuse: false, release: () => undefined as void,
     holdHydrate: false, releaseHydrate: () => undefined as void, sameHydrate: false,
+    // Bug C8 : un objet du modèle renommé ailleurs (autre onglet, compagnon).
+    renamed: null as string | null,
   }
   const answer = (body: unknown, status = 200) => ({
     ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)),
@@ -157,7 +159,10 @@ function setup() {
       // Comme le serveur après un enregistrement : le modèle relu n'est plus le même objet,
       // il est rechargé dans le composant.
       else if (path === `${BASE}/modeles/boutique/hydrate`) {
-        const read = answer({ ...HYDRATED, revision: server.sameHydrate ? 0 : server.puts.length })
+        const documents = server.renamed
+          ? HYDRATED.documents.map((d) => (d.data.cle === 'APP-BOUTIQUE' ? { ...d, data: { ...d.data, nom: server.renamed } } : d))
+          : HYDRATED.documents
+        const read = answer({ ...HYDRATED, documents, revision: server.sameHydrate ? 0 : server.puts.length })
         if (!server.holdHydrate) return Promise.resolve(read)
         return new Promise((resolve) => {
           server.releaseHydrate = () => resolve(read)
@@ -464,5 +469,69 @@ describe('modèle : dessin inerte pendant l’enregistrement et la relecture (d�
     expect(frozenNote()).toBeInTheDocument()
     await act(async () => server.release())
     await waitFor(() => expect(host()).not.toHaveAttribute('inert'))
+  })
+})
+
+// Bug C8 (cause commune n° 4, ticket 83b95514) : une relecture venue d'ailleurs rechargeait le
+// dessin par-dessus les modifications non enregistrées. La règle des autres diagrammes
+// (ticket 8e1b1bc0) : le dessin est gardé, le changement est signalé.
+describe('modèle : relecture venue d’ailleurs pendant une modification (bug C8)', () => {
+  const elsewhere = async (server: ReturnType<typeof setup>, name: string) => {
+    server.renamed = name
+    await act(async () => {
+      await server.client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'draft' })
+    })
+  }
+  const notice = () => screen.queryByText('Ce diagramme a changé ailleurs.')
+
+  it('dessin modifié : pas rechargé, « Enregistrer » reste actif, l’avis est affiché', async () => {
+    const server = setup()
+    await changeDrawing()
+    await elsewhere(server, 'Boutique en ligne (renommée ailleurs)')
+    expect(await screen.findByText('Ce diagramme a changé ailleurs.')).toBeInTheDocument()
+    expect(FakeDiagram.loads).toHaveLength(1)
+    expect(saveButton()).toBeEnabled()
+  })
+
+  it('sans modification en cours : la relecture est chargée, sans avis', async () => {
+    const server = setup()
+    await diagram()
+    await elsewhere(server, 'Boutique en ligne (renommée ailleurs)')
+    await waitFor(() => expect(FakeDiagram.loads).toHaveLength(2))
+    expect(notice()).toBeNull()
+    expect(FakeDiagram.instances).toHaveLength(1)
+  })
+
+  it('une saisie en attente dans l’inspecteur compte comme une modification', async () => {
+    const server = setup()
+    const user = userEvent.setup()
+    await setCriticity(user, 'APP-BOUTIQUE', '5')
+    await waitFor(() => expect(saveButton()).toBeEnabled())
+    await elsewhere(server, 'Boutique en ligne (renommée ailleurs)')
+    expect(await screen.findByText('Ce diagramme a changé ailleurs.')).toBeInTheDocument()
+    expect(FakeDiagram.loads).toHaveLength(1)
+  })
+
+  it('« Recharger », après confirmation, abandonne les modifications et charge la version du serveur', async () => {
+    const server = setup()
+    const user = userEvent.setup()
+    await changeDrawing()
+    await elsewhere(server, 'Boutique en ligne (renommée ailleurs)')
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await user.click(await screen.findByRole('button', { name: 'Recharger la version du serveur' }))
+    await waitFor(() => expect(FakeDiagram.loads).toHaveLength(2))
+    await waitFor(() => expect(saveButton()).toBeDisabled())
+    expect(notice()).toBeNull()
+    vi.restoreAllMocks()
+  })
+
+  it('après « Enregistrer », le modèle relu est chargé, sans avis', async () => {
+    const server = setup()
+    const user = userEvent.setup()
+    await changeDrawing()
+    await user.click(saveButton())
+    await reloaded(2)
+    expect(notice()).toBeNull()
+    expect(server.puts).toHaveLength(1)
   })
 })

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router'
@@ -142,6 +142,10 @@ function setup(
     creationBlocked?: boolean
     /** Droits par type de la personne sur l'espace (ticket e33f145d) ; absent : la session. */
     kindRights?: { defaults: Record<string, string[]>; kinds: Record<string, string[]> }
+    /** Bug C10 : le cache de l'écran (pour forcer une relecture) et une écriture faite
+     *  ailleurs sur APP-BOUTIQUE (`server.write`, posé par `setup`). */
+    client?: QueryClient
+    server?: { write?: (patch: Record<string, unknown>) => void }
   } = {},
 ) {
   const calls: Call[] = []
@@ -153,6 +157,7 @@ function setup(
     locked: options.locked ?? false,
     lock: options.lock,
   }
+  if (options.server) options.server.write = (patch) => (app = { ...app, ...patch })
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -283,7 +288,7 @@ function setup(
     return <p>thème {slug}</p>
   }
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={options.client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={[url]}>
         <Routes>
           <Route path="/cartographie/objets" element={<CartographiePage />} />
@@ -468,6 +473,72 @@ describe('Cartographie — « Modifier l’objet » et « Modifier le type » (t
     await screen.findByRole('heading', { name: 'Boutique' })
     expect(await screen.findByRole('button', { name: 'Modifier l’objet' })).toBeInTheDocument()
     expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
+  })
+
+  // Bug C10 (cause commune n° 4, ticket 83b95514) : une relecture ne remonte plus la fiche.
+  describe('relecture pendant une modification (bug C10)', () => {
+    const reread = async (client: QueryClient) => {
+      await act(async () => {
+        await client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'draft' })
+      })
+    }
+    const fresh = () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    it('la saisie reste, la fiche reste en modification, un message le signale ; « Enregistrer » garde la documentation écrite ailleurs', async () => {
+      const client = fresh()
+      const server: { write?: (patch: Record<string, unknown>) => void } = {}
+      const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute' }, client, server })
+      await screen.findByRole('heading', { name: 'Boutique en ligne' })
+      await startEditing()
+      const user = userEvent.setup()
+      await user.clear(screen.getByLabelText(/^Nom/))
+      await user.type(screen.getByLabelText(/^Nom/), 'Boutique en ligne — refonte 2027')
+      server.write!({ documentation: 'Site de vente, refait ailleurs.\n' })
+      await reread(client)
+      await screen.findByText(/Cet objet a été modifié ailleurs/)
+      expect(screen.getByLabelText(/^Nom/)).toHaveValue('Boutique en ligne — refonte 2027')
+      expect(screen.queryByRole('button', { name: 'Modifier l’objet' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled()
+      // La documentation, non modifiée ici, suit la lecture.
+      expect(screen.getByLabelText('éditeur Documentation')).toHaveValue('Site de vente, refait ailleurs.\n')
+      expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+      await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+      await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+      const put = JSON.parse(String(calls.find((c) => c.method === 'PUT')!.body)) as { name: string; documentation: string }
+      expect(put).toMatchObject({ name: 'Boutique en ligne — refonte 2027', documentation: 'Site de vente, refait ailleurs.\n' })
+      await screen.findByRole('heading', { name: 'Boutique en ligne — refonte 2027' })
+      expect(await screen.findByRole('button', { name: 'Modifier l’objet' })).toBeInTheDocument()
+      expect(screen.queryByText(/Cet objet a été modifié ailleurs/)).toBeNull()
+    })
+
+    it('« Recharger » abandonne la saisie et montre la version du serveur', async () => {
+      const client = fresh()
+      const server: { write?: (patch: Record<string, unknown>) => void } = {}
+      setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute' }, client, server })
+      await screen.findByRole('heading', { name: 'Boutique en ligne' })
+      await startEditing()
+      const user = userEvent.setup()
+      await user.type(screen.getByLabelText(/^Nom/), ' (brouillon)')
+      server.write!({ name: 'Boutique renommée ailleurs', properties: { criticite: 'basse' } })
+      await reread(client)
+      // Le champ modifié ici garde la saisie ; le serveur l'a aussi changé : le message le dit.
+      expect(screen.getByLabelText(/^Nom/)).toHaveValue('Boutique en ligne (brouillon)')
+      await user.click(await screen.findByRole('button', { name: 'Recharger' }))
+      expect(screen.getByLabelText(/^Nom/)).toHaveValue('Boutique renommée ailleurs')
+      expect(screen.queryByText(/Cet objet a été modifié ailleurs/)).toBeNull()
+      expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    })
+
+    it('fiche en lecture : la relecture montre les nouvelles valeurs, sans message', async () => {
+      const client = fresh()
+      const server: { write?: (patch: Record<string, unknown>) => void } = {}
+      setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute' }, client, server })
+      await screen.findByRole('heading', { name: 'Boutique en ligne' })
+      server.write!({ name: 'Boutique renommée ailleurs' })
+      await reread(client)
+      await screen.findByRole('heading', { name: 'Boutique renommée ailleurs' })
+      expect(screen.queryByText(/Cet objet a été modifié ailleurs/)).toBeNull()
+    })
   })
 
   it('« Modifier le type ↗ » mène à la fiche du type, sans fenêtre par-dessus', async () => {

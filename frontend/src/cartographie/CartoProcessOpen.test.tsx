@@ -24,6 +24,8 @@ class FakeBpmn extends HTMLElement {
   delegates: BpmnDelegates = {}
   readOnly = false
   loaded: { xml: string; references: unknown } | null = null
+  /** Nombre de `loadXml` reçus : l'arrivée d'une lecture ne recharge pas le dessin (G9). */
+  loads = 0
   selected: string[] = []
   /** `search(texte)` du composant : son verdict (`trouve`), puis le délégué de l'hôte. */
   async search(texte: string) {
@@ -44,6 +46,7 @@ class FakeBpmn extends HTMLElement {
   }
   loadXml(xml: string, options: { references?: unknown } = {}) {
     this.loaded = { xml, references: options.references }
+    this.loads += 1
     return Promise.resolve({ warnings: [] })
   }
   save() {
@@ -118,6 +121,8 @@ function setup(
     saveRefused?: boolean
     /** La liste des clichés du processus (ticket 59ac0d8d). */
     snapshots?: Record<string, unknown>
+    /** La liste des objets déjà en cache, comme à l'arrivée depuis la page Cartographie (G9). */
+    cachedObjects?: boolean
   } = {},
 ) {
   const calls: Call[] = []
@@ -172,8 +177,10 @@ function setup(
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (options.cachedObjects) client.setQueryData(['carto-objects', 's1', 'b1'], { readonly: false, objects: OBJECTS })
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/cartographie/processus/PRC-VENTE']}>
         <Routes>
           <Route path="/cartographie/processus/:key" element={<CartoProcessPage />} />
@@ -233,6 +240,38 @@ describe('Cartographie — ouvrir et enregistrer un processus (ticket 48335b93)'
     expect(groups.map((g) => g.libelle)).toEqual([
       'Rien n’est relié à « Prise de commande » dans la cartographie (affecté, accédé, qui le sert) — objets de l’espace',
     ])
+  })
+
+  // Ticket G9 (epic 0dcc66bc) : la liste des objets déjà en cache (arrivée depuis la page
+  // Cartographie) ne fige plus la boîte à outils avant la lecture du processus.
+  it('arrivée depuis la page Cartographie, rien n’est relié : le titre des autres objets le dit (ticket G9)', async () => {
+    setup({ noneLinked: true, cachedObjects: true })
+    const element = await editor()
+    await screen.findByRole('link', { name: 'Prise de commande' })
+    const groups = await element.delegates.toolbox!({})
+    expect(groups.map((g) => g.libelle)).toEqual([
+      'Rien n’est relié à « Prise de commande » dans la cartographie (affecté, accédé, qui le sert) — objets de l’espace',
+    ])
+    // L'arrivée du processus n'a pas rechargé le dessin.
+    expect(element.loads).toBe(1)
+  })
+
+  it('arrivée depuis la page Cartographie, processus sans « détail de » : « Autres objets de l’espace » (ticket G9)', async () => {
+    setup({ noneLinked: true, cachedObjects: true, detail: false })
+    await screen.findByRole('heading', { name: 'Vente — détail' })
+    // Non rattaché : Ossie propose de le rattacher ; « Continuer sans » ouvre l'éditeur.
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Continuer sans' }))
+    const element = await editor()
+    const groups = await element.delegates.toolbox!({})
+    expect(groups.map((g) => g.libelle)).toEqual(['Autres objets de l’espace'])
+  })
+
+  it('arrivée depuis la page Cartographie, objets liés : les deux titres habituels (ticket G9)', async () => {
+    setup({ cachedObjects: true })
+    const element = await editor()
+    await screen.findByRole('link', { name: 'Prise de commande' })
+    const groups = await element.delegates.toolbox!({})
+    expect(groups.map((g) => g.libelle)).toEqual(['Liés au processus', 'Autres objets de l’espace'])
   })
 
   it('poser un rôle affecté : un couloir, sans avertissement (critère 1)', async () => {

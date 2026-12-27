@@ -30,6 +30,7 @@ from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.contrats.format import (
     FORMAT_GRAPHQL,
+    MAX_VERSION_BYTES,
     Contract,
     ContractError,
     is_valid_version_name,
@@ -70,8 +71,8 @@ ImportsWrite = Annotated[
     User, Depends(require_any_capability("referentiels:write", "cartographie:write"))
 ]
 
-# Un contrat d'API pèse quelques centaines de Ko ; au-delà, c'est une erreur.
-MAX_FILE_BYTES = 5_000_000
+# La borne d'une version de contrat déposée à l'écran.
+MAX_FILE_BYTES = MAX_VERSION_BYTES
 
 # Code d'erreur → statut HTTP (les autres : 422).
 _STATUS = {

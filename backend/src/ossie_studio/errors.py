@@ -522,6 +522,9 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_model_slug_invalid",
     "carto_model_name_missing",
     "carto_model_invalid",
+    # Un modèle dont le fichier ne se lit pas (YAML faux, pas un objet, pas de l'UTF-8),
+    # refusé par les routes qui le lisent seul (ses tags, ticket D1).
+    "carto_model_unreadable",
     "carto_model_relation_refused",
     "carto_model_object_refused",
     "worktree_busy",
@@ -590,6 +593,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_sequence_icon_external_link",
     "carto_sequence_icon_foreign_object",
     "carto_sequence_icon_image",
+    "carto_sequence_icon_element_forbidden",
     "carto_sequence_icon_viewbox_missing",
     "carto_sequence_icon_name_invalid",
     "carto_sequence_icon_exists",

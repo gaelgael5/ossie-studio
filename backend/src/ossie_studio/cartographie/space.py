@@ -45,7 +45,7 @@ est taguée avant, et la personne décide).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -69,7 +69,6 @@ from ossie_studio.cartographie.computed import (
     RELATION_COMPUTED_KEY,
     Computed,
     RelationComputed,
-    apply_computed,
     apply_computed_many,
     check_computed,
     check_relation_computed,
@@ -1554,6 +1553,66 @@ def _check_written(
     return check_object(obj, path, space.types.get(obj.type), cat)
 
 
+@dataclass(frozen=True)
+class Settled:
+    """Un objet à écrire, sa clé définitive connue (cause commune n° 5, ticket b9423b1a) :
+    l'objet avec ses champs calculés, création ou modification, et les problèmes du calcul."""
+
+    obj: CartoObject
+    create: bool
+    problems: list[Problem]
+
+
+def settle_objects(
+    space: Cartographie, items: Sequence[tuple[CartoObject, bool | None]]
+) -> list[Settled]:
+    """Le seul point qui calcule la clé d'un objet (ou d'une relation) à écrire : la clé peut
+    être un champ calculé (ticket 3846b80d). Tout contrôle (clé déjà prise, clé non valide)
+    et tout plan (création, mise à jour, suppression des absents) se font **après**, sur la
+    clé rendue ici : décidés sur la clé envoyée, ils visaient une clé provisoire (un import
+    qui vidait le type, une création par lot qui écrasait un objet, un diagramme refusé).
+
+    `items` : (objet, création ?). Création dite (`True`, `False`) : la fiche, l'agent, un
+    lot ; le contrôle de la clé prise reste à l'appelant. `None` (une ligne d'import, une
+    validation de lot) : décidé ici. Une clé envoyée qui existe dans son type désigne cet
+    objet (modification, comme avant) ; sinon l'objet est calculé comme une création, et
+    si la clé calculée est celle d'un objet existant, l'objet **est** celui-là : il est
+    recalculé comme sa modification (les champs « une fois » ne sont pas refaits). Tout le
+    lot en un appel au processus d'évaluation (ticket f285aac7), deux au plus."""
+    first = [
+        (obj, create if create is not None else obj.ref not in space.objects)
+        for obj, create in items
+    ]
+    computed = apply_computed_many(
+        space,
+        [(obj, rules_for(space, obj), new, object_path(obj.type, obj.key)) for obj, new in first],
+    )
+    settled = [
+        Settled(obj, new, list(found))
+        for (obj, found), (_sent, new) in zip(computed, first, strict=True)
+    ]
+    found_again = [
+        index
+        for index, ((sent, create), done) in enumerate(zip(items, settled, strict=True))
+        if create is None
+        and done.create
+        and done.obj.key != sent.key
+        and done.obj.ref in space.objects
+    ]
+    if found_again:
+        redo = [(replace(items[i][0], key=settled[i].obj.key), settled[i].obj) for i in found_again]
+        again = apply_computed_many(
+            space,
+            [
+                (obj, rules_for(space, obj), False, object_path(obj.type, obj.key))
+                for obj, _done in redo
+            ],
+        )
+        for index, (obj, found) in zip(found_again, again, strict=True):
+            settled[index] = Settled(obj, False, list(found))
+    return settled
+
+
 def save_object(
     root: Path, obj: CartoObject, *, create: bool, cat: Catalog | None = None
 ) -> CartoObject:
@@ -1563,13 +1622,10 @@ def save_object(
     cat = cat or catalog()
     space = read_cartographie(root, cat)
     _refuse_duplicates(space)
-    # Champs calculés (ticket 3846b80d) : avant tout le reste, la clé peut en être un.
-    rules = rules_for(space, obj)
-    computed_problems: list[Problem] = []
-    if rules:
-        obj, computed_problems = apply_computed(
-            space, obj, rules, create=create, path=object_path(obj.type, obj.key)
-        )
+    # Champs calculés (ticket 3846b80d) : avant tout le reste, la clé peut en être un ;
+    # tout contrôle se fait ensuite sur la clé définitive (`settle_objects`).
+    [settled] = settle_objects(space, [(obj, create)])
+    obj, computed_problems = settled.obj, settled.problems
     # Identifiant généré (ticket bf0709ed) : la création sans clé d'un type à règle active
     # reçoit la clé de la formule, libre dans le type ; calculée une fois, figée ensuite.
     if needs_key(space, obj, create=create):
@@ -1636,6 +1692,7 @@ def save_objects(
     cat: Catalog | None = None,
     *,
     replace_ends: bool = False,
+    settled: bool = False,
 ) -> None:
     """Crée ou modifie un lot d'objets (un import, ticket eed2dd0d) par les règles
     de `save_object`, en lisant la cartographie **une seule fois** : `save_object`
@@ -1643,19 +1700,29 @@ def save_objects(
     applications. `objects` : (objet, création ?). Tout ou rien : le premier refus
     remonte avant toute écriture. Les extrémités d'une relation peuvent être dans
     le lot (validé comme un tout par `check_batch`), quel que soit l'ordre.
-    `replace_ends` : voir `check_batch`."""
+    `replace_ends` : voir `check_batch`. `settled` : les objets portent déjà leur clé
+    définitive et leurs champs calculés (`settle_objects`, appelé par l'import sur ses
+    lignes) ; les recalculer referait un calcul « une fois » sur son propre résultat."""
     cat = cat or catalog()
     space = read_cartographie(root, cat)
     _refuse_duplicates(space)
-    for obj, create in objects:
-        existing = space.objects.get(obj.ref)
-        if create and existing is not None:
-            raise CartographieError("object_key_taken", status=409, key=obj.key, type=obj.type)
-        if not create and existing is None:
-            raise CartographieError("object_not_found", status=404, key=obj.ref)
-    problems, written = _check_batch(
-        space, [obj for obj, _create in objects], cat, replace_ends=replace_ends
+    # La clé définitive d'abord (ticket b9423b1a) : le contrôle « clé déjà prise » lisait la
+    # clé envoyée, et une clé calculée déjà prise réécrivait l'objet existant (bug C3).
+    batch = (
+        [Settled(obj, create, []) for obj, create in objects]
+        if settled
+        else settle_objects(space, objects)
     )
+    for item in batch:
+        obj = item.obj
+        existing = space.objects.get(obj.ref)
+        if item.create and (
+            existing is not None or (root / object_path(obj.type, obj.key)).exists()
+        ):
+            raise CartographieError("object_key_taken", status=409, key=obj.key, type=obj.type)
+        if not item.create and existing is None:
+            raise CartographieError("object_not_found", status=404, key=obj.ref)
+    problems, written = _check_settled(space, batch, cat, replace_ends=replace_ends)
     if problems:
         # Les problèmes du premier objet refusé, comme `save_object` sur cet objet.
         first = min(p.index for p in problems)
@@ -1678,6 +1745,7 @@ def check_batch(
     cat: Catalog | None = None,
     *,
     replace_ends: bool = False,
+    settled: bool = False,
 ) -> list[Problem]:
     """Les problèmes d'un lot d'objets à créer ou modifier ensemble (un import,
     ticket 49952be0), par les règles de `save_object` : schéma du type, clé
@@ -1688,8 +1756,8 @@ def check_batch(
 
     `replace_ends` (l'import seulement, ticket 91d9830f) : les bouts d'une relation
     existante peuvent changer, la relation est remplacée sous la même clé. Ailleurs
-    (agent, écriture commune), ils restent figés."""
-    return _check_batch(space, objects, cat, replace_ends=replace_ends)[0]
+    (agent, écriture commune), ils restent figés. `settled` : voir `save_objects`."""
+    return _check_batch(space, objects, cat, replace_ends=replace_ends, settled=settled)[0]
 
 
 def _check_batch(
@@ -1698,28 +1766,32 @@ def _check_batch(
     cat: Catalog | None = None,
     *,
     replace_ends: bool = False,
+    settled: bool = False,
 ) -> tuple[list[Problem], list[CartoObject]]:
     """`check_batch`, et les objets tels qu'ils s'écrivent (extrémités en `type/CLÉ`)."""
+    batch = (
+        [Settled(obj, obj.ref not in space.objects, []) for obj in objects]
+        if settled
+        else settle_objects(space, [(obj, None) for obj in objects])
+    )
+    return _check_settled(space, batch, cat, replace_ends=replace_ends)
+
+
+def _check_settled(
+    space: Cartographie,
+    batch: list[Settled],
+    cat: Catalog | None = None,
+    *,
+    replace_ends: bool = False,
+) -> tuple[list[Problem], list[CartoObject]]:
+    """`_check_batch` sur des objets dont la clé définitive est connue (`settle_objects`) :
+    les problèmes du calcul, puis ceux des règles de `save_object`, au rang de l'objet."""
     cat = cat or catalog()
     merged = Cartographie(types=space.types, objects=dict(space.objects), migrated=space.migrated)
-    problems: list[Problem] = []
-    # Champs calculés (ticket 3846b80d) : un objet absent de l'espace est une création.
-    if space.computed or space.relation_computed:
-        # Tout le lot en un appel au processus d'évaluation (ticket f285aac7) : un import
-        # de mille objets ne fait pas mille allers-retours.
-        items = [
-            (
-                obj,
-                rules_for(space, obj),
-                obj.ref not in space.objects,
-                object_path(obj.type, obj.key),
-            )
-            for obj in objects
-        ]
-        objects = []
-        for index, (obj, found) in enumerate(apply_computed_many(space, items)):
-            objects.append(obj)
-            problems.extend(replace(p, index=index) for p in found)
+    problems: list[Problem] = [
+        replace(p, index=index) for index, item in enumerate(batch) for p in item.problems
+    ]
+    objects = [item.obj for item in batch]
     first: dict[str, int] = {}
     for index, obj in enumerate(objects):
         if obj.ref in first:
@@ -1772,9 +1844,19 @@ def delete_object(root: Path, ref: str, cat: Catalog | None = None) -> None:
     users = space.users(ref)
     if users:
         raise CartographieError("object_in_use", status=409, key=ref, relations=users)
-    (root / found[0]).unlink()
-    forget_object_rules(root, found[1].type, found[1].key)
-    delete_links_file(root, found[1].type, found[1].key)
+    remove_object_files(root, found[0], found[1])
+
+
+def remove_object_files(root: Path, path: str, obj: CartoObject) -> None:
+    """Retire un objet supprimé et ce qui n'existe que pour lui : son fichier, sa règle propre
+    de champ calculé (ticket 12892431) et son fichier de liens (ticket 0318d40d ; un objet
+    recréé sous la même clé hériterait sinon des liens de l'ancien). Le seul geste de
+    suppression d'un objet : la fiche, l'import et la suppression en masse l'appellent tous
+    (bug C15 : la suppression en masse oubliait les liens). Ses tags et son verrou sont
+    dans son fichier et partent avec lui."""
+    (root / path).unlink()
+    forget_object_rules(root, obj.type, obj.key)
+    delete_links_file(root, obj.type, obj.key)
 
 
 def delete_objects(root: Path, refs: list[str], cat: Catalog | None = None) -> None:
@@ -1792,10 +1874,7 @@ def delete_objects(root: Path, refs: list[str], cat: Catalog | None = None) -> N
         if users:
             raise CartographieError("object_in_use", status=409, key=ref, relations=users)
     for ref in refs:
-        (root / space.objects[ref][0]).unlink()
-        obj = space.objects[ref][1]
-        forget_object_rules(root, obj.type, obj.key)
-        delete_links_file(root, obj.type, obj.key)
+        remove_object_files(root, *space.objects[ref])
 
 
 def allowed_between(

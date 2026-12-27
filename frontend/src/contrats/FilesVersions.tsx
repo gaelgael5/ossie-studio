@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
+import { BranchDownloadLink } from '../components/BranchDownloadLink'
 import type { ContratDetail, ContratVersionItem } from '../apiClient'
 import { errorMessages } from '../errors'
 import { formatDateTime } from '../format'
@@ -130,14 +131,13 @@ export function VersionsPanel({
                   <td className="contrat-files-version-note">{version.note || <span className="muted">—</span>}</td>
                   <td className="muted">{updated(version)}</td>
                   <td className="contrat-files-actions">
-                    <a
+                    <BranchDownloadLink
                       className="btn btn-sm"
-                      href={api.contratVersionPdfUrl(spaceId, branchId, contract.key, version.name)}
-                      download
+                      path={api.contratVersionPdfUrl(spaceId, branchId, contract.key, version.name)}
                       aria-label={t('contratVersionPdfLabel', { name: version.name })}
                     >
                       {t('contratVersionPdf')}
-                    </a>
+                    </BranchDownloadLink>
                     {isShown ? (
                       <span className="muted small">{t('contratFilesVersionShown')}</span>
                     ) : (

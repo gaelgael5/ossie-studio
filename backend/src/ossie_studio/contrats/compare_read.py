@@ -124,6 +124,15 @@ class _Fields:
         return Section(kind, name, tuple(self.items.values()), outcome, self.truncated)
 
 
+def _required_names(value: Any) -> list[str]:
+    """Les champs obligatoires d'un `required` de schéma : une liste, dont seuls les textes
+    comptent. Toute autre valeur (`true` posé sur une propriété, un texte seul, un nombre)
+    ne rend aucun champ obligatoire."""
+    if not isinstance(value, list):
+        return []
+    return [r for r in value if isinstance(r, str)]
+
+
 def _join(prefix: str, name: str) -> str:
     return f"{prefix}.{name}" if prefix else name
 
@@ -171,8 +180,7 @@ class _OpenApi:
         for part in [out, *(self.merged(p, depth + 1) for p in parts)]:
             if isinstance(part.get("properties"), dict):
                 props.update(part["properties"])
-            if isinstance(part.get("required"), list):
-                required += [r for r in part["required"] if isinstance(r, str)]
+            required += _required_names(part.get("required"))
             for k in ("type", "items", "format"):
                 if k in part and k not in out:
                     out[k] = part[k]
@@ -217,7 +225,7 @@ class _OpenApi:
         inner = (*stack, ref) if ref else stack
         schema = self.merged(node)
         props = schema.get("properties")
-        required = set(schema.get("required") or ())
+        required = set(_required_names(schema.get("required")))
         for name, sub in props.items() if isinstance(props, dict) else ():
             path = _join(prefix, str(name))
             kind, fmt = self.type_of(sub)

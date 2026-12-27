@@ -19,6 +19,7 @@ import yaml
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from ossie_studio.cartographie.bulk import IN_USE, NOT_FOUND, delete_where_possible
 from ossie_studio.cartographie.contract_links_migration import (
     allow_contracts,
     migrate_flow_contracts,
@@ -31,7 +32,7 @@ from ossie_studio.cartographie.object_link_writes import (
     file_object_links,
     file_save_object_links,
 )
-from ossie_studio.cartographie.object_links import CONTRACT, DATASET, DOCUMENT
+from ossie_studio.cartographie.object_links import CONTRACT, DATASET, DOCUMENT, links_path
 from ossie_studio.cartographie.space import (
     delete_object,
     read_cartographie,
@@ -329,6 +330,40 @@ def test_annexe_orpheline_signalee_et_supprimee_avec_l_objet(root: Path) -> None
     delete_object(root, "flux/REL-COMMANDES")
     delete_object(root, "application/APP-BOUTIQUE")
     assert not (root / "cartographie/liens/application/app-boutique.yaml").exists()
+
+
+def test_suppression_en_masse_retire_les_liens_des_seuls_objets_supprimes(root: Path) -> None:
+    """Bug C15 (bf9f8bc4) : la suppression en masse retire le fichier de liens de chaque
+    objet qu'elle supprime ; un objet gardé (utilisé, introuvable) garde le sien, et un
+    objet recréé sous la même clé n'hérite d'aucun lien."""
+    _allow(root, "application", DATASET)
+    _allow(root, "flux", DOCUMENT)
+    file_save_object_links(root, "application", "APP-BOUTIQUE", {DATASET: [ORDERS]})
+    file_save_object_links(root, "flux", "REL-COMMANDES", {DOCUMENT: [GUIDE]})
+    boutique = root / links_path("application", "APP-BOUTIQUE")
+    flow = root / links_path("flux", "REL-COMMANDES")
+    # Clé en majuscules, fichier au nom en minuscules.
+    assert flow.name == "rel-commandes.yaml" and boutique.exists() and flow.exists()
+    # La boutique est retenue par le flux : gardée, avec ses liens.
+    kept = delete_where_possible(root, ["application/APP-BOUTIQUE"])
+    assert kept.deleted == [] and kept.kept["application/APP-BOUTIQUE"][0] == IN_USE
+    assert boutique.exists()
+    # Le flux (avec liens), la logistique (sans fichier de liens) et une clé introuvable.
+    result = delete_where_possible(
+        root, ["flux/REL-COMMANDES", "application/APP-LOGISTIQUE", "application/APP-ABSENTE"]
+    )
+    assert result.deleted == ["flux/REL-COMMANDES", "application/APP-LOGISTIQUE"]
+    assert result.kept == {"application/APP-ABSENTE": (NOT_FOUND, [])}
+    assert not flow.exists()
+    assert boutique.exists()
+    assert _links(root, "application/APP-BOUTIQUE")["datasets"] == [ORDERS]
+    again = FLOW_TEXT.replace("APP-LOGISTIQUE", "APP-BOUTIQUE").replace("Envoie", "Rejoue")
+    save_object(root, parse_object(again), create=True)
+    assert _links(root, "flux/REL-COMMANDES") == {
+        "contrats": [],
+        "datasets": [],
+        "documentation": [],
+    }
 
 
 # --- Dataset renommé ---------------------------------------------------------------------

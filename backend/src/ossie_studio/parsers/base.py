@@ -80,10 +80,15 @@ class PluginParam:
 @dataclass(frozen=True)
 class FileRow:
     """Une ligne de la table de travail présentée à un plugin : le chemin relatif
-    du fichier source et son empreinte (crc)."""
+    du fichier source et son empreinte (crc).
+
+    `size` : la taille d'un fichier dont le contenu n'est pas remis, parce qu'il dépasse
+    le propre réglage de taille du plugin (`size_limit`, ticket B7) ; None sinon (le
+    contenu est dans `PluginContext.contents`)."""
 
     path: str
     crc: str
+    size: int | None = None
 
 
 @dataclass(frozen=True)

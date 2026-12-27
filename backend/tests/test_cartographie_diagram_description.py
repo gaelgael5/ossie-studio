@@ -184,15 +184,72 @@ async def test_processus_saisie_videe_puis_gardee_par_le_dessin(space: ApiSpace)
     assert emptied.status_code == 200, emptied.text
     assert (await space.client.get(f"{url}/contenu")).json()["content"] == original
 
+    # Bug C9 : un dessin resté sur l'ancienne description (le composant, chargé une fois,
+    # rend le XML de l'ouverture) ne la remet pas : celle du fichier est gardée.
     assert (await space.client.put(url, json={"content": drawn})).status_code == 200
-    # Le dessin enregistré : le composant rend le XML avec la documentation (élément du
-    # standard) ; l'écran n'envoie pas de description quand le champ n'a pas changé.
-    redrawn = drawn.replace('name="Vente"', 'name="Vente en boutique"')
+    assert (await space.client.get(url)).json()["description"] == ""
+    again = await space.client.put(url, json={"content": original, "description": "Au comptoir"})
+    assert again.status_code == 200, again.text
+    # Le dessin enregistré : l'écran n'envoie pas de description quand le champ n'a pas
+    # changé ; le XML rendu par le composant ne la porte pas (ouvert avant la saisie).
+    redrawn = original.replace('name="Vente"', 'name="Vente en boutique"')
     assert (await space.client.put(url, json={"content": redrawn})).status_code == 200
     detached = await space.client.post(f"{url}/rattacher", json={"detail_of": None})
     assert detached.status_code == 200, detached.text
     read = (await space.client.get(url)).json()
     assert (read["description"], read["name"]) == ("Au comptoir", "Vente en boutique")
+
+
+async def test_processus_description_gardee_par_l_enregistrement_suivant_du_dessin(
+    space: ApiSpace,
+) -> None:
+    """Bug C9 : la description appliquée puis enregistrée n'est pas défaite par
+    l'enregistrement suivant du dessin, dont le XML porte encore l'ancienne ; une
+    description écrite ailleurs pendant que le dessin est ouvert est gardée aussi."""
+    url = _url(space, "processus", "/PRC-VENTE-LIVRES")
+    created = await space.client.post(
+        _url(space, "processus"),
+        json={"key": "PRC-VENTE-LIVRES", "name": "Vente", "detail_of": "PRC-VENTE"},
+    )
+    assert created.status_code == 201, created.text
+    blank = (await space.client.get(f"{url}/contenu")).json()["content"]
+    first = await space.client.put(url, json={"content": blank, "description": "Ancienne"})
+    assert first.status_code == 200, first.text
+    # Ce que l'éditeur a chargé à l'ouverture, et rendra tant qu'il n'est pas rechargé.
+    opened = (await space.client.get(f"{url}/contenu")).json()["content"]
+
+    applied = await space.client.put(url, json={"content": opened, "description": "Nouvelle"})
+    assert applied.status_code == 200, applied.text
+    moved = opened.replace('name="Vente"', 'name="Vente déplacée"')
+    assert (await space.client.put(url, json={"content": moved})).status_code == 200
+    assert (await space.client.get(url)).json()["description"] == "Nouvelle"
+
+    # Écrite ailleurs (agent, autre onglet) : `<`, `&`, accents, 10 000 caractères.
+    long = ("Vente <comptoir> & été " * 500)[:10_000].strip()
+    elsewhere = await space.client.put(url, json={"content": opened, "description": long})
+    assert elsewhere.status_code == 200, elsewhere.text
+    assert (await space.client.put(url, json={"content": moved})).status_code == 200
+    assert (await space.client.get(url)).json()["description"] == long
+    # Le même PUT rejoué : le même fichier.
+    stored = (await space.client.get(f"{url}/contenu")).json()["content"]
+    assert (await space.client.put(url, json={"content": moved})).status_code == 200
+    assert (await space.client.get(f"{url}/contenu")).json()["content"] == stored
+
+
+async def test_processus_sans_description_reste_sans_description(space: ApiSpace) -> None:
+    """Bug C9, cas limite : fichier sans description et corps sans description, rien n'est
+    ajouté ; le fichier enregistré est le XML envoyé, à l'octet."""
+    url = _url(space, "processus", "/PRC-VENTE-LIVRES")
+    created = await space.client.post(
+        _url(space, "processus"),
+        json={"key": "PRC-VENTE-LIVRES", "name": "Vente", "detail_of": "PRC-VENTE"},
+    )
+    assert created.status_code == 201, created.text
+    blank = (await space.client.get(f"{url}/contenu")).json()["content"]
+    renamed = blank.replace('name="Vente"', 'name="Vente au comptoir"')
+    assert (await space.client.put(url, json={"content": renamed})).status_code == 200
+    assert (await space.client.get(f"{url}/contenu")).json()["content"] == renamed
+    assert (await space.client.get(url)).json()["description"] == ""
 
 
 async def test_decision_saisie_videe_puis_gardee_par_le_dessin(space: ApiSpace) -> None:

@@ -24,6 +24,7 @@ from typing import Any
 import structlog
 from tree_sitter import Node
 
+from ossie_studio import linear_re
 from ossie_studio.parsers.application import dump_functions
 from ossie_studio.parsers.base import (
     CIBLE_RAW,
@@ -325,7 +326,7 @@ def _type_ref(src: bytes, node: Node | None) -> _TypeRef:
     if kind == "tuple_type":
         return _TypeRef("tuple", options=[_type_ref(src, c) for c in node.named_children])
     if kind == "union_type":
-        return _union_ref([_type_ref(src, c) for c in node.named_children])
+        return _union_chain(src, node)
     if kind == "intersection_type":
         return _TypeRef("intersection", options=[_type_ref(src, c) for c in node.named_children])
     if kind == "object_type":
@@ -350,22 +351,53 @@ def _generic_ref(src: bytes, node: Node) -> _TypeRef:
     return _TypeRef("named", name=base, args=[_type_ref(src, a) for a in args], expr=written)
 
 
-def _union_ref(operands: list[_TypeRef]) -> _TypeRef:
+def _union_chain(src: bytes, node: Node) -> _TypeRef:
+    """L'union `node`, lue sans s'appeler elle-même à chaque valeur.
+
+    La grammaire rend `a | b | c` en unions emboîtées à gauche (`(a | b) | c`). Les
+    lire en descendant d'un appel par niveau arrêtait Python vers mille valeurs, et
+    le fichier entier n'était pas lu (ticket 6c071dc5). La branche gauche est donc
+    suivie jusqu'à la première valeur, puis les niveaux sont réduits du plus profond au
+    plus haut, chacun comme avant par `_union_ref` : le résultat ne change pas."""
+    chain = [node]
+    while chain[-1].named_children and chain[-1].named_children[0].type == "union_type":
+        chain.append(chain[-1].named_children[0])
+    reduced: _TypeRef | None = None
+    for level in reversed(chain):
+        operands = [_type_ref(src, c) for c in level.named_children[reduced is not None :]]
+        reduced = _union_ref(operands if reduced is None else [reduced, *operands], owned=True)
+    assert reduced is not None
+    return reduced
+
+
+def _union_ref(operands: list[_TypeRef], *, owned: bool = False) -> _TypeRef:
     # Une union de trois types arrive en unions emboîtées à gauche
     # (`(A | null) | B`) : l'opérande interne, déjà réduit, ne porte plus son
     # `null` ni son `undefined` que dans ses marqueurs. Ils sont remontés et
     # l'union interne mise à plat ; sans cela un `null` qui n'est pas écrit en
     # dernier se perd et le champ sort obligatoire (ticket 5639625a).
+    #
+    # `owned` : le premier opérande n'appartient qu'à l'appelant (le niveau inférieur
+    # d'une chaîne d'unions, `_union_chain`). Ses listes sont reprises et allongées au
+    # lieu d'être recopiées : sans cela, une union de n valeurs recopie n fois ce qui
+    # précède, et son temps suit le carré de n.
     nullable = any(o.kind == "null" or o.nullable for o in operands)
     optional = any(o.kind == "undefined" or o.optional for o in operands)
+    first = operands[0] if operands else None
     rest: list[_TypeRef] = []
     for o in operands:
         if o.kind not in ("null", "undefined"):
-            rest += o.options if o.kind == "union" else [o]
+            if o.kind == "union" and owned and o is first:
+                rest = o.options
+            else:
+                rest += o.options if o.kind == "union" else [o]
     if rest and all(o.kind == "enum" for o in rest):
         literals: list[Any] = []
         for o in rest:
-            literals += o.literals
+            if owned and o is first and not literals:
+                literals = o.literals
+            else:
+                literals += o.literals
         return _TypeRef("enum", literals=literals, nullable=nullable, optional=optional)
     if not rest:
         return _TypeRef("null", optional=optional)
@@ -1113,11 +1145,19 @@ class _Resolver:
     growth: _Growth = field(default_factory=_Growth)
 
 
+# Un nom TypeScript écrit dans un texte : lettres et chiffres de toute écriture, `_` et `$`.
+_IDENTIFIER = linear_re.compile(r"[\w$]+", text_classes=True)
+
+
 def _uses_param_as_text(ref: _TypeRef, params: set[str]) -> bool:
     """Vrai si une partie de `ref` gardée en texte (type conditionnel, `keyof T`,
-    `Partial<T>`…) nomme un des paramètres : rien n'y est substituable."""
+    `Partial<T>`…) nomme un des paramètres : rien n'y est substituable.
+
+    Le texte est découpé une fois en noms, comparés ensuite à l'ensemble des paramètres :
+    le temps suit la longueur du texte, quel que soit le nombre de paramètres (ticket
+    019bc7ab ; une recherche par paramètre le multipliait par ce nombre)."""
     if ref.kind == "unresolved":
-        return any(re.search(rf"\b{re.escape(p)}\b", ref.expr) for p in params)
+        return not params.isdisjoint(_IDENTIFIER.findall(ref.expr))
     return any(_uses_param_as_text(part, params) for part in _parts(ref))
 
 

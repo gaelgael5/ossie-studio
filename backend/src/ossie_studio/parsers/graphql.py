@@ -158,7 +158,7 @@ def sniff_contract(path: str, raw: bytes) -> str | None:
         return None
     try:
         doc = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError : très imbriqué (ticket D13)
         return CONTRACT_GRAPHQL  # mal formé : signalé à la collecte
     return CONTRACT_GRAPHQL if _introspection(doc) is not None else None
 
@@ -305,6 +305,8 @@ def read_introspection(text: str) -> GraphQLSchema:
         intro = _introspection(json.loads(text))
     except ValueError as exc:
         raise ParserError("syntax", str(exc)) from None
+    except RecursionError:
+        raise ParserError("syntax", TOO_DEEP) from None  # même refus que `read_sdl`
     if intro is None:
         raise ParserError("syntax", "__schema absent")
     schema = GraphQLSchema()

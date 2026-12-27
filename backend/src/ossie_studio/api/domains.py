@@ -25,6 +25,7 @@ from ossie_studio.api.common import CurationAccess, CurationRead
 from ossie_studio.authz.diagram_types import CLASSES
 from ossie_studio.authz.kind_rights import CREATE, DATASET, DELETE, DOMAIN, UPDATE, diagram_kind
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.rights import kinds_of
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
 from ossie_studio.diagram_text import layout_extend, position_of
@@ -81,6 +82,7 @@ from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.models import GitSpace
 from ossie_studio.profiles.kind_guard import kind_refusal, require_kind
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.curation_assets import read_assets
 from ossie_studio.sources.explorer import DEFAULT_MODE
@@ -939,7 +941,11 @@ async def _save_manual(
         if citations:
             if rights is None:
                 raise RuntimeError("droits hors du domaine non fournis pour une modification")
-            outside = check_citations(citations, rights, impacts)
+            # Ticket F3 : le droit sur chaque objet cité est celui de son type, objet ou
+            # relation selon le type (lu ici, avant toute écriture).
+            cited = [c.obj.type for c in citations.objects] + [c.type for c in citations.links]
+            typed = rights.with_types(kinds_of(root, cited))
+            outside = check_citations(citations, typed, impacts)
         if (impacts or outside) and not body.confirm:
             # Rien n'est écrit : l'écran montre ce qui sera touché (critère 7).
             raise _NeedsConfirm(impacts + outside)
@@ -1015,9 +1021,13 @@ async def edit_manual_dataset(
     # `cartographie:write`, objets verrouillés), il ne les remplace pas (critère 6).
     await require_kind(conn, user, space_id, DATASET, UPDATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
-    # Droits relus dans l'espace, comme les gardes d'API : ceux du glossaire et de la
-    # cartographie décident si les citations hors du domaine peuvent suivre.
-    rights = CitationRights.of(await load_capabilities(conn, user, space_id))
+    # Droits relus dans l'espace, comme les gardes d'API : ceux du glossaire et, type par
+    # type, de la cartographie (ticket F3) décident si les citations hors du domaine
+    # peuvent suivre.
+    rights = CitationRights.of(
+        await load_capabilities(conn, user, space_id),
+        await load_kind_rights(conn, user, space_id),
+    )
     return await _save_manual(ctx, user.email, name, body, dataset, rights)
 
 

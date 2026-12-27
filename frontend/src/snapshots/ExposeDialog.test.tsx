@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
+import { ApiRequestError } from '../errors'
 import type { SnapshotList } from '../apiClient'
 import { ExposeButton } from './ExposeButton'
 import { ExposeDialog } from './ExposeDialog'
@@ -208,6 +209,90 @@ describe('Recadrer un cliché (ticket 9ad67d49)', () => {
     const user = userEvent.setup()
     await user.selectOptions(screen.getByRole('combobox', { name: 'Vue' }), 'VUE-A')
     expect(await screen.findByText('Cadre 800 × 600 — image 1600 × 1200')).toBeInTheDocument()
+  })
+})
+
+// Ticket G7 (epic 0dcc66bc) : la vue demandée n'est pas dans la version publiée (ajoutée dans
+// le brouillon, ou retirée depuis le cliché). La fenêtre montre une vue publiée et laisse en
+// choisir une autre ; jamais la vue du brouillon.
+describe('Exposer une vue qui n’est pas publiée (ticket G7)', () => {
+  const unknownView = (view: string) =>
+    new ApiRequestError({ error: 'export_view_unknown', error_args: { detail: view } }, 0)
+
+  /** Un composant qui ne connaît que les vues publiées `views` (la première par défaut). */
+  function publishedOnly(views: Drawing['views']) {
+    return vi.fn(async (view?: string) => {
+      if (view && !views.some((v) => v.id === view)) throw unknownView(view)
+      return { ...DRAWING, view: view ?? views[0]!.id, views }
+    })
+  }
+
+  it('plusieurs vues publiées : une vue publiée est dessinée, la liste « Vue » propose les autres, le cliché se prend', async () => {
+    const sent = stubFetch(LIST)
+    const draw = publishedOnly(DRAWING.views)
+    renderDialog(LIST, { initialView: 'VUE-BROUILLON', draw })
+    expect(await screen.findByText('Cadre 800 × 600 — image 1600 × 1200')).toBeInTheDocument()
+    expect(screen.getByText(/La vue « VUE-BROUILLON » n’est pas dans la version publiée/)).toBeInTheDocument()
+    expect(screen.queryByText(/Vue introuvable/)).toBeNull()
+    const select = screen.getByRole('combobox', { name: 'Vue' })
+    expect(select).toHaveValue('VUE-A')
+    expect(Array.from((select as HTMLSelectElement).options).map((o) => o.value)).toEqual(['VUE-A', 'VUE-B'])
+    expect(draw).toHaveBeenCalledWith('VUE-BROUILLON')
+    expect(draw).toHaveBeenCalledWith(undefined)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Prendre le cliché' }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]!.fields.vue).toBe('VUE-A')
+  })
+
+  it('choisir une autre vue publiée : elle est dessinée, le message disparaît', async () => {
+    stubFetch(LIST)
+    const draw = publishedOnly(DRAWING.views)
+    renderDialog(LIST, { initialView: 'VUE-BROUILLON', draw })
+    const user = userEvent.setup()
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Vue' }), 'VUE-B')
+    await waitFor(() => expect(draw).toHaveBeenCalledWith('VUE-B'))
+    await waitFor(() => expect(screen.queryByText(/n’est pas dans la version publiée/)).toBeNull())
+  })
+
+  it('une seule vue publiée : elle est dessinée, un texte dit que la vue demandée n’est pas publiée', async () => {
+    stubFetch(LIST)
+    renderDialog(LIST, { initialView: 'VUE-BROUILLON', draw: publishedOnly([{ id: 'VUE-A', name: 'Vue A' }]) })
+    expect(await screen.findByText('Cadre 800 × 600 — image 1600 × 1200')).toBeInTheDocument()
+    expect(screen.getByText(/La vue « VUE-BROUILLON » n’est pas dans la version publiée/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Prendre le cliché' })).toBeEnabled()
+  })
+
+  it('recadrer un cliché dont la vue a été retirée de la version publiée : même repli, cadre de départ', async () => {
+    stubFetch(LIST)
+    const existing = {
+      id: GUID, state: 'ok' as const, path: `/public/cliches/${GUID}.svg`, format: 'svg' as const, view: 'VUE-RETIREE',
+      frame: { cx: 200, cy: 150, zoom: 1.5, width: 300, height: 150 },
+      created_at: '2026-12-01T09:00:00+00:00', computed_at: '2026-12-01T09:00:00+00:00', last_loaded_at: null, pointed: true,
+    }
+    renderDialog(LIST, { existing, draw: publishedOnly(DRAWING.views) })
+    expect(await screen.findByText('Cadre 800 × 600 — image 1600 × 1200')).toBeInTheDocument()
+    expect(screen.getByText(/La vue « VUE-RETIREE » n’est pas dans la version publiée/)).toBeInTheDocument()
+  })
+
+  it('un autre refus du dessin est montré comme avant, sans repli', async () => {
+    stubFetch(LIST)
+    const draw = vi.fn(async () => {
+      throw new ApiRequestError({ error: 'export_failed', error_args: { detail: 'panne du composant' } }, 0)
+    })
+    renderDialog(LIST, { initialView: 'VUE-BROUILLON', draw })
+    expect(await screen.findByText(/panne du composant/)).toBeInTheDocument()
+    expect(draw).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/n’est pas dans la version publiée/)).toBeNull()
+  })
+
+  it('une vue publiée demandée : comportement inchangé, aucun message', async () => {
+    stubFetch(LIST)
+    const draw = publishedOnly(DRAWING.views)
+    renderDialog(LIST, { initialView: 'VUE-B', draw })
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Vue' })).toHaveValue('VUE-B'))
+    expect(draw).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/n’est pas dans la version publiée/)).toBeNull()
   })
 })
 

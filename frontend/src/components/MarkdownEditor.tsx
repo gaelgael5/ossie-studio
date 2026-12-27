@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BlockNoteSchema, createCodeBlockSpec, defaultBlockSpecs, markdownToHTML } from '@blocknote/core'
 import { en, fr } from '@blocknote/core/locales'
@@ -183,6 +183,55 @@ export interface MarkdownEditorHandle {
   getMarkdown: () => string
 }
 
+// Ticket C6 : la conversion Markdown → blocs → Markdown de BlockNote perd ou déplace des
+// éléments (image dans une phrase, commentaire HTML, titre d'un lien, liste imbriquée,
+// échappements…). Ouvrir un texte et l'enregistrer sans rien changer ne doit pas le
+// réécrire : tant que le document est celui du chargement, le texte enregistré est le
+// texte reçu, à l'octet près. La conversion elle-même n'est pas corrigée ici.
+
+/** Le Markdown du document courant de l'éditeur, tel que BlockNote l'écrit. */
+export function editorMarkdown<B extends AnyBlock>(editor: { document: B[]; blocksToMarkdownLossy: (blocks: B[]) => string }): string {
+  const md = blocksToMarkdownSafely(editor, editor.document)
+  return md.trim() === '' ? '' : md.replace(/\n+$/, '\n')
+}
+
+/** Le texte à enregistrer : le texte reçu (`initial`) tant que le document réécrit est
+ *  celui du chargement (`loaded`), y compris après une modification annulée ; sinon le
+ *  texte réécrit, qui porte la modification de la personne. */
+export function savedMarkdown(current: string, loaded: string, initial: string): string {
+  return current === loaded ? initial : current
+}
+
+/** Ce que l'ouverture peut faire disparaître du texte et que l'écran signale. */
+export type LostOnOpen = 'image' | 'comment' | 'title' | 'html'
+
+const LOST_PATTERNS: [LostOnOpen, RegExp][] = [
+  // Une image `![alt](adresse)` : son adresse doit se retrouver dans le texte réécrit.
+  ['image', /!\[[^\]]*\]\(\s*<?([^\s)>]+)/g],
+  ['comment', /<!--[\s\S]*?-->/g],
+  // Le titre d'un lien ou d'une image : `[texte](adresse "titre")`.
+  ['title', /\]\(\s*<?[^\s)>]+>?\s+(?:"[^"]*"|'[^']*'|\([^)]*\))\s*\)/g],
+  // Une balise HTML (`<b>`, `</details>`, `<br/>`) ; une adresse `<https://…>` n'en est pas une.
+  ['html', /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/g],
+]
+
+/** Les sortes d'éléments du texte reçu que l'ouverture a fait disparaître : comptées dans
+ *  le texte reçu et dans le texte réécrit au chargement ; une image est perdue quand son
+ *  adresse ne se retrouve plus. Repérage volontairement simple : il sert à avertir. */
+export function lostOnOpen(initial: string, rewritten: string): LostOnOpen[] {
+  const lost: LostOnOpen[] = []
+  for (const [kind, pattern] of LOST_PATTERNS) {
+    const before = [...initial.matchAll(pattern)]
+    if (before.length === 0) continue
+    const gone =
+      kind === 'image'
+        ? before.some((m) => !rewritten.includes(m[1]))
+        : [...rewritten.matchAll(pattern)].length < before.length
+    if (gone) lost.push(kind)
+  }
+  return lost
+}
+
 /**
  * Éditeur visuel (BlockNote) d'un texte stocké en Markdown. `onReady` reçoit de
  * quoi relire le Markdown courant (l'appelant décide quand enregistrer) ;
@@ -206,7 +255,7 @@ export default function MarkdownEditor({
   onChange?: (markdown: string) => void
   label: string
 }) {
-  const { i18n } = useTranslation()
+  const { t, i18n } = useTranslation()
   const dictionary = useMemo(() => (i18n.language?.startsWith('en') ? en : fr), [i18n.language])
   // Les termes du glossaire repérés en lecture seulement (ticket 39a9960d) : des
   // décorations à l'affichage, rien n'est écrit dans le texte. L'extension lit le
@@ -219,16 +268,27 @@ export default function MarkdownEditor({
   // Markdown différent du dernier connu remonte par `onChange`.
   const loaded = useRef(false)
   const known = useRef('')
+  // Le texte réécrit au chargement : tant que le document le redonne, rien n'a changé et
+  // c'est le texte reçu qui s'enregistre (ticket C6).
+  const opened = useRef({ initial: '', rewritten: '' })
+  // Ce que l'ouverture a fait disparaître, et si la personne a modifié le texte : les
+  // deux ensemble font afficher l'avertissement.
+  const [lost, setLost] = useState<LostOnOpen[]>([])
+  const [modified, setModified] = useState(false)
   const markdown = () => {
-    const md = blocksToMarkdownSafely(editor, editor.document)
-    return md.trim() === '' ? '' : md.replace(/\n+$/, '\n')
+    const { initial: received, rewritten } = opened.current
+    return savedMarkdown(editorMarkdown(editor), rewritten, received)
   }
 
   useEffect(() => {
     loaded.current = false
     const blocks = safeCodeLanguages(parseMarkdownBlocks(editor, initial))
     if (blocks.length > 0) editor.replaceBlocks(editor.document, blocks)
-    known.current = markdown()
+    const rewritten = editorMarkdown(editor)
+    opened.current = { initial, rewritten }
+    setLost(lostOnOpen(initial, rewritten))
+    setModified(false)
+    known.current = initial
     loaded.current = true
     onReady({ getMarkdown: markdown })
     // Le texte initial n'est lu qu'à l'ouverture de la fenêtre.
@@ -252,16 +312,24 @@ export default function MarkdownEditor({
         if (last) editor.setTextCursorPosition(last, 'end')
       }}
     >
+      {modified && lost.length > 0 ? (
+        <p className="banner banner-warn md-editor-lost" role="status">
+          {t('markdownEditor.lostOnOpen', {
+            kinds: lost.map((kind) => t(`markdownEditor.lost.${kind}`)).join(', '),
+          })}
+        </p>
+      ) : null}
       <BlockNoteView
         editor={editor}
         editable={editable}
         theme="light"
         onChange={
-          onChange
+          onChange || lost.length > 0
             ? () => {
                 if (!loaded.current) return
                 const md = markdown()
-                if (md === known.current) return
+                setModified(md !== opened.current.initial)
+                if (!onChange || md === known.current) return
                 known.current = md
                 onChange(md)
               }

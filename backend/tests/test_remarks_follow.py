@@ -325,6 +325,31 @@ async def test_publication_supprime_un_objet_et_en_renomme_un_autre(
     assert row["path"] == SECOND and row["kinds"] == ["message", "object_deleted"]
 
 
+async def test_chemin_illisible_n_arrete_pas_le_suivi_des_autres(
+    app: FastAPI, space: ApiSpace, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Une remarque dont le dernier segment est `²` sur une liste, et une remarque sur un
+    objet déplacé par la même publication : la seconde suit le déplacement."""
+    listed = BOOK_2 + "  editeurs: [Acme, Globex]\n"
+    schema = _type("Livre") + "  editeurs: {type: array, items: {type: string}}\n"
+    _commit(
+        space,
+        {"cartographie/types/livre.schema.yaml": schema, SECOND: listed},
+        "ana@example.org",
+    )
+    odd = await _remark(app, space, path=SECOND, property_path="proprietes.editeurs.\u00b2")
+    whole = await _remark(app, space)
+    await _publisher(app, space, "spaces:pr_merge")
+    await _publish(
+        app,
+        space,
+        {OBJ: None, MOVED: BOOK_MOVED, SECOND: listed.replace("Un autre livre", "Un tome")},
+    )
+    assert (await _row(app, whole))["path"] == MOVED
+    assert (await _row(app, odd))["path"] == SECOND
+    assert "remarks_follow_publication_failed" not in caplog.text
+
+
 # --- Critère 6 : une publication qui n'arrive pas sur la base ---------------------------
 
 
@@ -390,6 +415,26 @@ def test_propriete_trouvee() -> None:
     assert property_found(data, "proprietes.collection") is False
     assert property_found(b"cle: X\nproprietes:\n  a.b: 1\n", "proprietes.a.b") is True
     assert property_found(b"# Un document\n\nDu texte.", "nom") is None
+
+
+EDITORS = b"cle: APP-1\nproprietes:\n  editeurs: [Acme, Globex]\n"
+
+
+@pytest.mark.parametrize(
+    "segment", ["\u00b2", "\u2460", "\u0663", "-1", "1.5", "", "1" * 20, "\uff11"]
+)
+def test_indice_illisible_non_trouve_sans_exception(segment: str) -> None:
+    """Un segment que `int` ne lit pas comme un indice ASCII ne fait jamais échouer la
+    lecture : sur une liste, la propriété n'est pas trouvée."""
+    assert property_found(EDITORS, f"proprietes.editeurs.{segment}") is False
+
+
+def test_indice_de_liste_inchange() -> None:
+    assert property_found(EDITORS, "proprietes.editeurs.1") is True
+    assert property_found(EDITORS, "proprietes.editeurs.5") is False
+    # Sur un objet (et non une liste), `²` reste une clé comme une autre.
+    square = "cle: X\nproprietes:\n  surface:\n    \u00b2: 12\n".encode()
+    assert property_found(square, "proprietes.surface.\u00b2") is True
 
 
 async def test_deplacement_vers_un_autre_type_emmene_le_type_enregistre(

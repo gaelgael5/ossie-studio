@@ -72,6 +72,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
     "imports": (
         "test_import_*.py",
         "test_imports_common.py",
+        "test_imports_unreadable.py",
     ),
     "collecte-parseurs": (
         "test_collect_*.py",
@@ -161,6 +162,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_audit.py",
         "test_profiles.py",
         "test_grant_inclusion.py",
+        "test_grant_write_paths.py",
         "test_kind_rights.py",
         "test_app_settings.py",
         "test_app_title.py",
@@ -181,6 +183,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_config.py",
         "test_crypto.py",
         "test_errors.py",
+        "test_problem_codes.py",
         "test_json_guard.py",
         "test_body_limit.py",
         "test_conventions.py",

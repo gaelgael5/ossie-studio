@@ -48,6 +48,7 @@ from ossie_studio.backup.restore import (
     extract_volume,
     marker_path,
     plan_archive,
+    read_manifest,
     scan_volume,
     volumes,
 )
@@ -757,6 +758,80 @@ def test_signature_absente_ou_mal_formee_refusee(signature: object) -> None:
         with pytest.raises(RestoreRefused) as caught:
             plan_archive(archive, manifest, bytes.fromhex(OTHER_MASTER_KEY))
         assert caught.value.code == "restore_other_master_key"
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        None,
+        "0" * 64,
+        [],
+        {},
+        {"value": None},
+        {"value": 0},
+        {"value": ""},
+        {"value": ["0" * 64]},
+        {"value": "é"},
+        {"value": "é" * 64},
+        {"value": "é" * 1_000_000},
+    ],
+)
+def test_empreinte_de_cle_absente_ou_mal_formee_refusee_par_son_nom(check: object) -> None:
+    """L'empreinte de la clé maîtresse est lue dans un manifeste que rien n'a encore
+    vérifié : aucune forme inattendue, texte non ASCII compris, ne fait une panne ; toutes
+    reçoivent le refus « autre clé maîtresse »."""
+    key = bytes.fromhex(TEST_MASTER_KEY)
+    manifest: dict[str, Any] = {"format": FORMAT, "format_version": FORMAT_VERSION}
+    if check is not None:
+        manifest["key_check"] = check
+    empty = io.BytesIO()
+    with zipfile.ZipFile(empty, "w"):
+        pass
+    with zipfile.ZipFile(empty) as archive:
+        with pytest.raises(RestoreRefused) as caught:
+            plan_archive(archive, manifest, key)
+        assert caught.value.code == "restore_other_master_key"
+        # La bonne empreinte passe ce contrôle et atteint le suivant.
+        manifest["key_check"] = {"value": key_check(key)}
+        with pytest.raises(RestoreRefused) as caught:
+            plan_archive(archive, manifest, key)
+        assert caught.value.code == "restore_signature_invalid"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"",
+        b"pas du json",
+        b"[" * 100_000 + b"]" * 100_000,
+        b'{"a":' * 100_000 + b"1" + b"}" * 100_000,
+    ],
+    ids=["vide", "pas-du-json", "tableaux-imbriques", "objets-imbriques"],
+)
+def test_manifeste_illisible_ou_trop_imbrique_refuse_par_son_nom(content: bytes) -> None:
+    """Un manifeste trop imbriqué pour être lu n'est pas une sauvegarde : il reçoit le même
+    refus qu'un manifeste illisible, sans exception non rattrapée."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(MANIFEST, content)
+    buffer.seek(0)
+    with zipfile.ZipFile(buffer) as archive, pytest.raises(RestoreRefused) as caught:
+        read_manifest(archive)
+    assert caught.value.code == "restore_not_a_backup"
+
+
+def test_manifeste_ordinaire_imbrique_sur_quelques_niveaux_lu() -> None:
+    manifest = {
+        "format": FORMAT,
+        "format_version": FORMAT_VERSION,
+        "tables": [{"name": "t", "columns": ["a", "b"], "part": {"size": 1}}],
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(MANIFEST, json.dumps(manifest))
+    buffer.seek(0)
+    with zipfile.ZipFile(buffer) as archive:
+        assert read_manifest(archive) == manifest
 
 
 # --- Critère 3 : archive d'un schéma plus ancien ------------------------------------------

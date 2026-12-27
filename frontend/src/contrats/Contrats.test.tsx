@@ -1,11 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ContratPage } from './ContratPage'
 import { ContratsPage, suggestedContratKey } from './ContratsPage'
 import { contratDocumentPath } from './paths'
+import { writeDraftView } from '../draftView'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 vi.mock('../components/MarkdownEditor', async () => {
@@ -14,17 +15,19 @@ vi.mock('../components/MarkdownEditor', async () => {
     default: function FakeEditor({
       initial,
       onReady,
+      onChange,
       label,
     }: {
       initial: string
       onReady: (h: { getMarkdown: () => string }) => void
+      onChange?: (markdown: string) => void
       label: string
     }) {
       const ref = useRef<HTMLTextAreaElement>(null)
       useEffect(() => {
         onReady({ getMarkdown: () => ref.current?.value ?? '' })
       }, [onReady])
-      return <textarea ref={ref} aria-label={`éditeur ${label}`} defaultValue={initial} />
+      return <textarea ref={ref} aria-label={`éditeur ${label}`} defaultValue={initial} onChange={(e) => onChange?.(e.target.value)} />
     },
   }
 })
@@ -38,6 +41,18 @@ afterEach(() => {
 })
 
 const BASE = '/api/spaces/s1/branches/b1/contrats'
+
+// Un lien suivi sans quitter la page (ticket G6) : la navigation et le cache du test.
+const probe = { navigate: null as NavigateFunction | null, client: null as QueryClient | null }
+function NavigateProbe() {
+  probe.navigate = useNavigate()
+  return null
+}
+function follow(to: string | number) {
+  act(() => {
+    void (typeof to === 'number' ? probe.navigate!(to) : probe.navigate!(to))
+  })
+}
 
 function summary(key: string, name: string, format: string, extra: Record<string, unknown> = {}) {
   return {
@@ -151,6 +166,10 @@ function setup(
     refuseDelete?: boolean
     // Des contrats en plus de la liste de départ (contrat de messages, ticket 49e90b62).
     extra?: ReturnType<typeof summary>[]
+    // Les premiers enregistrements du texte d'un document échouent (ticket C12).
+    failWrites?: number
+    // Le serveur refuse le remplacement d'un fichier joint (ticket E8).
+    refuseAttachment?: boolean
   } = {},
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
@@ -158,6 +177,7 @@ function setup(
   // État des contrats (domaine compris) : un changement de domaine est relu par la liste.
   const contracts = [...LIST, ...(options.extra ?? [])].map((c) => ({ ...c }))
   let emptyDomains = options.emptyDomains ?? []
+  let failWrites = options.failWrites ?? 0
   const domains = () =>
     [{ slug: 'catalogue', label: 'Catalogue' }, ...emptyDomains, { slug: 'ventes', label: 'Ventes' }].map((d) => ({
       ...d,
@@ -169,6 +189,15 @@ function setup(
       const method = init?.method ?? 'GET'
       calls.push({ method, path, body: init?.body as string | undefined })
       let body: unknown = {}
+      if (method === 'PUT' && path.endsWith('/texte') && failWrites > 0) {
+        failWrites -= 1
+        const refused = { error: 'internal_error' }
+        return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve(JSON.stringify(refused)) })
+      }
+      if (method === 'PUT' && path.endsWith('/fichier') && options.refuseAttachment) {
+        const refused = { error: 'contract_attachment_too_large' }
+        return Promise.resolve({ ok: false, status: 413, text: () => Promise.resolve(JSON.stringify(refused)) })
+      }
       if (path === '/api/session') body = { authenticated: true, capabilities, space_capabilities: SPACE.union }
       else if (path === '/api/spaces/s1/me' && SPACE.caps) body = { capabilities: SPACE.caps }
       else if (path === BASE && method === 'GET') {
@@ -215,6 +244,9 @@ function setup(
         body = { key: 'tarifs', subject: 'Grille des tarifs', version: '', origin: 'file', source: '', path: '', file: 'tarifs 2027.csv', size: 2048, editable: false, available: true, text: null }
       } else if (path === `${BASE}/CTR-COMMANDES/documents/authentification`) {
         body = { key: 'authentification', subject: 'Authentification', version: '', origin: 'written', source: '', path: '', editable: true, available: true, text: '' }
+      } else if (path === `${BASE}/CTR-COMMANDES/documents/inconnu`) {
+        const missing = { error: 'contract_document_not_found', error_args: { detail: 'inconnu' } }
+        return Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve(JSON.stringify(missing)) })
       } else if (path === `${BASE}/CTR-COMMANDES/diffusion`) body = { published: true, can_share: false, link: null }
       else if (path.startsWith(`${BASE}/CTR-COMMANDES`)) body = { ...DETAIL, shareable: options.shareable ?? false }
       else if (path === `${BASE}/CTR-FICHIERS`) body = FILES_DETAIL
@@ -225,9 +257,11 @@ function setup(
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
+  probe.client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={probe.client}>
       <MemoryRouter initialEntries={[options.at ?? '/contrats']}>
+        <NavigateProbe />
         <Routes>
           <Route path="/contrats" element={<ContratsPage />} />
           <Route path="/contrats/domaines/:domain" element={<ContratsPage />} />
@@ -557,6 +591,20 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     )
   })
 
+  it('en vue « Publiée » choisie page ouverte, « Télécharger » demande la version publiée (ticket E4)', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
+    const versions = screen.getByRole('region', { name: 'Versions' })
+    const v1 = within(versions).getByText('v1').closest('tr') as HTMLElement
+    writeDraftView('b1', 'published')
+    await userEvent.click(within(v1).getByRole('link', { name: 'Télécharger' }))
+    await waitFor(() =>
+      expect(calls.map((c) => c.path)).toContain(`${BASE}/CTR-COMMANDES/versions/v1/telecharger?view=published`),
+    )
+    expect(calls.map((c) => c.path)).not.toContain(`${BASE}/CTR-COMMANDES/versions/v1/telecharger`)
+    window.localStorage.clear()
+  })
+
   it('déposer une version : analyse, nom proposé, dépôt', async () => {
     const calls = setup({ at: '/contrats/CTR-COMMANDES' })
     await userEvent.click(await screen.findByRole('button', { name: 'Déposer une version' }))
@@ -649,11 +697,154 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     expect(JSON.parse(put.body!)).toEqual({ text: 'Un jeton est requis.' })
   })
 
+  it('enregistrement refusé : le message est dans la fenêtre, qui garde le texte (ticket C12)', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES?document=authentification', failWrites: 1 })
+    const written = await screen.findByRole('region', { name: 'Authentification' })
+    await userEvent.click(within(written).getByRole('button', { name: 'Rédiger' }))
+    const editor = await screen.findByLabelText('éditeur Authentification')
+    await userEvent.type(editor, 'Un jeton est requis.')
+    const dialog = screen.getByRole('dialog', { name: 'Authentification' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    expect(await within(dialog).findByRole('alert')).not.toBeEmptyDOMElement()
+    expect(screen.getByRole('dialog', { name: 'Authentification' })).toBeInTheDocument()
+    expect(screen.getByLabelText('éditeur Authentification')).toHaveValue('Un jeton est requis.')
+    // Un second essai renvoie le texte ; réussi, la fenêtre se ferme et le message disparaît.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Authentification' })).toBeNull())
+    expect(calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/texte')).map((c) => JSON.parse(c.body!))).toEqual([
+      { text: 'Un jeton est requis.' },
+      { text: 'Un jeton est requis.' },
+    ])
+    expect(within(written).queryByRole('alert')).toBeNull()
+  })
+
+  it('fermer la fenêtre de rédaction : confirmation si le texte a changé (ticket C12)', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
+    const written = await screen.findByRole('region', { name: 'Authentification' })
+    // Texte non modifié : Annuler ferme tout de suite.
+    await userEvent.click(within(written).getByRole('button', { name: 'Rédiger' }))
+    await screen.findByLabelText('éditeur Authentification')
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Authentification' })).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    await userEvent.click(within(written).getByRole('button', { name: 'Rédiger' }))
+    await userEvent.type(await screen.findByLabelText('éditeur Authentification'), 'Brouillon long.')
+    // La garde de sortie retient aussi la fermeture de l'onglet du navigateur.
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(true)
+    for (const name of ['Fermer', 'Annuler']) {
+      await userEvent.click(within(screen.getByRole('dialog', { name: 'Authentification' })).getByRole('button', { name }))
+      const confirm = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+      await userEvent.click(within(confirm).getByRole('button', { name: 'Rester' }))
+      expect(screen.getByLabelText('éditeur Authentification')).toHaveValue('Brouillon long.')
+    }
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Authentification' })).getByRole('button', { name: 'Fermer' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Quitter sans enregistrer' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/texte'))).toBe(false)
+
+    // « Enregistrer et quitter » enregistre le texte, puis ferme.
+    await userEvent.click(within(written).getByRole('button', { name: 'Rédiger' }))
+    await userEvent.type(await screen.findByLabelText('éditeur Authentification'), 'Texte gardé.')
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Authentification' })).getByRole('button', { name: 'Annuler' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Enregistrer et quitter' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/texte'))!
+    expect(JSON.parse(put.body!)).toEqual({ text: 'Texte gardé.' })
+  })
+
   it('`?document=<clé>` ouvre ce document (« Employé dans » d’une définition, ticket c56a976a)', async () => {
     setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
     const written = await screen.findByRole('region', { name: 'Authentification' })
     expect(within(written).getByRole('button', { name: 'Rédiger' })).toBeInTheDocument()
     expect(contratDocumentPath('CTR-COMMANDES', 'authentification')).toBe('/contrats/CTR-COMMANDES?document=authentification')
+  })
+
+  it('un lien vers un autre document du contrat ouvert l’affiche (ticket G6)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
+    await screen.findByRole('region', { name: 'Authentification' })
+    follow(contratDocumentPath('CTR-COMMANDES', 'readme'))
+    expect(await screen.findByRole('region', { name: 'README du dépôt' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Authentification' })).toBeNull()
+    // « Précédent » du navigateur : la page suit l'adresse.
+    follow(-1)
+    expect(await screen.findByRole('region', { name: 'Authentification' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'README du dépôt' })).toBeNull()
+  })
+
+  it('un lien vers une autre version du contrat ouvert l’ouvre et l’amène à l’écran (ticket G6)', async () => {
+    const scrolled: string[] = []
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
+      scrolled.push(this.getAttribute('aria-label') ?? '')
+    })
+    setup({ at: '/contrats/CTR-COMMANDES?version=v1' })
+    await screen.findByRole('region', { name: 'Version v1' })
+    follow('/contrats/CTR-COMMANDES?version=v2')
+    expect(await screen.findByRole('region', { name: 'Version v2' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Version v1' })).toBeNull()
+    await waitFor(() => expect(scrolled).toEqual(['Version v1', 'Version v2']))
+  })
+
+  it('un document choisi dans la liste reste affiché après une relecture (ticket G6)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
+    await screen.findByRole('region', { name: 'Authentification' })
+    const documents = screen.getByRole('region', { name: 'Documents' })
+    await userEvent.click(within(documents).getByText('readme').closest('tr') as HTMLElement)
+    await screen.findByRole('region', { name: 'README du dépôt' })
+    await act(() => probe.client!.invalidateQueries())
+    expect(screen.getByRole('region', { name: 'README du dépôt' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Authentification' })).toBeNull()
+  })
+
+  it('le même lien suivi une seconde fois rouvre le document masqué à la main (ticket G6)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
+    await screen.findByRole('region', { name: 'Authentification' })
+    const documents = screen.getByRole('region', { name: 'Documents' })
+    // Un second clic sur la ligne affichée masque le document.
+    await userEvent.click(within(documents).getByText('authentification').closest('tr') as HTMLElement)
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Authentification' })).toBeNull())
+    follow(contratDocumentPath('CTR-COMMANDES', 'authentification'))
+    expect(await screen.findByRole('region', { name: 'Authentification' })).toBeInTheDocument()
+  })
+
+  it('un lien vers un document qui n’existe pas : la page le dit, sans exception (ticket G6)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
+    await screen.findByRole('region', { name: 'Authentification' })
+    follow(contratDocumentPath('CTR-COMMANDES', 'inconnu'))
+    const missing = await screen.findByRole('region', { name: 'inconnu' })
+    expect(await within(missing).findByText('Document « inconnu » introuvable.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'API Commandes' })).toBeInTheDocument()
+  })
+
+  it('le message « dépasse 10 Mo » d’un document ne suit pas sous le document suivant, ni au retour (ticket E8)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=tarifs' })
+    const shown = await screen.findByRole('region', { name: 'Grille des tarifs' })
+    const big = new File(['x'], 'catalogue.zip')
+    Object.defineProperty(big, 'size', { value: 12 * 1024 * 1024 })
+    fireEvent.change(within(shown).getByLabelText('Fichier'), { target: { files: [big] } })
+    const message = 'Le fichier « catalogue.zip » dépasse 10 Mo : il ne peut pas être joint.'
+    expect(await within(shown).findByText(message)).toBeInTheDocument()
+    const documents = screen.getByRole('region', { name: 'Documents' })
+    await userEvent.click(within(documents).getByText('authentification').closest('tr') as HTMLElement)
+    await screen.findByRole('region', { name: 'Authentification' })
+    expect(screen.queryByText(message)).toBeNull()
+    await userEvent.click(within(documents).getByText('tarifs').closest('tr') as HTMLElement)
+    expect(await screen.findByRole('region', { name: 'Grille des tarifs' })).toBeInTheDocument()
+    expect(screen.queryByText(message)).toBeNull()
+  })
+
+  it('le refus du serveur sur un remplacement de fichier reste sur son document seulement (ticket E8)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=tarifs', refuseAttachment: true })
+    const shown = await screen.findByRole('region', { name: 'Grille des tarifs' })
+    fireEvent.change(within(shown).getByLabelText('Fichier'), { target: { files: [new File(['a;b\n'], 'tarifs 2028.csv')] } })
+    const refused = 'Le fichier dépasse 10 Mo : il ne peut pas être joint au contrat.'
+    // Tant que la personne est sur le document, le refus reste visible.
+    expect(await within(shown).findByText(refused)).toBeInTheDocument()
+    const documents = screen.getByRole('region', { name: 'Documents' })
+    await userEvent.click(within(documents).getByText('authentification').closest('tr') as HTMLElement)
+    await screen.findByRole('region', { name: 'Authentification' })
+    expect(screen.queryByText(refused)).toBeNull()
   })
 
   it('ajouter un document : clé, sujet, version facultative', async () => {
@@ -722,6 +913,41 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     expect([form.get('document'), form.get('subject'), form.get('version')]).toEqual(['catalogue', 'Catalogue imprimable', ''])
     expect((form.get('file') as File).name).toBe('Catalogue imprimable.pdf')
     expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/documents'))).toBe(false)
+  })
+
+  it('un fichier choisi puis « Document rédigé », puis « Fichier joint » : le champ vide n’envoie rien (ticket E8)', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter un document' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ajouter un document' })
+    const add = within(dialog).getByRole('button', { name: 'Ajouter un document' })
+    await userEvent.click(within(dialog).getByLabelText('Fichier joint'))
+    await userEvent.type(within(dialog).getByLabelText('Clé'), 'tarifs-2026')
+    fireEvent.change(within(dialog).getByLabelText('Fichier'), {
+      target: { files: [new File(['%PDF-1.4'], 'tarifs-2026.pdf', { type: 'application/pdf' })] },
+    })
+    await userEvent.click(within(dialog).getByLabelText('Document rédigé'))
+    await userEvent.click(within(dialog).getByLabelText('Fichier joint'))
+    expect(within(dialog).getByLabelText('Fichier')).toHaveValue('')
+    expect(add).toBeDisabled()
+    await userEvent.click(add)
+    expect(calls.some((c) => c.method === 'POST' && (c.path.endsWith('/fichiers-joints') || c.path.endsWith('/documents')))).toBe(false)
+  })
+
+  it('un fichier choisi puis « Document rédigé » : un document rédigé est créé, sans fichier (ticket E8)', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter un document' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ajouter un document' })
+    await userEvent.click(within(dialog).getByLabelText('Fichier joint'))
+    await userEvent.type(within(dialog).getByLabelText('Clé'), 'tarifs-2026')
+    fireEvent.change(within(dialog).getByLabelText('Fichier'), {
+      target: { files: [new File(['%PDF-1.4'], 'tarifs-2026.pdf', { type: 'application/pdf' })] },
+    })
+    await userEvent.click(within(dialog).getByLabelText('Document rédigé'))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter un document' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/documents'))).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/documents'))!
+    expect(JSON.parse(post.body!)).toEqual({ key: 'tarifs-2026', subject: 'tarifs-2026', version: '' })
+    expect(calls.some((c) => c.path.endsWith('/fichiers-joints'))).toBe(false)
   })
 
   it('liste les flux qui citent le contrat ; une référence cassée est signalée (ticket 38b57b11)', async () => {

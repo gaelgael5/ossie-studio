@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -155,10 +155,114 @@ describe('Configurations d’inscription', () => {
     expect(screen.queryByText('Configurations enregistrées.')).not.toBeInTheDocument()
   })
 
+  // Ticket A2-bis (epic 0dcc66bc) : retirer une configuration peut être refusé à un
+  // non-administrateur ; l'écran dit pourquoi et renvoie à un administrateur.
+  it('retrait refusé au-delà de ses droits : affiche le texte de la page Inscriptions', async () => {
+    setup({ configs: [TEAM_CONFIG], refuse: { error: 'grant_exceeds_own_rights', error_args: {} } })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Retirer la configuration exemple.fr' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les configurations' }))
+    expect(await screen.findByText(/Sur la page Inscriptions, la règle vaut aussi pour ce que recevront les nouveaux comptes/)).toBeInTheDocument()
+    expect(screen.getByText(/Demandez à un administrateur de faire ce changement/)).toBeInTheDocument()
+    expect(screen.queryByText('Configurations enregistrées.')).not.toBeInTheDocument()
+  })
+
   it('sans droit de modifier : lecture seule', async () => {
     setup({ configs: [TEAM_CONFIG], readOnly: true })
     expect(await screen.findByDisplayValue('exemple.fr')).toBeDisabled()
     expect(screen.queryByRole('button', { name: '+ Ajouter une configuration' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Enregistrer les configurations' })).not.toBeInTheDocument()
+  })
+
+  // Ticket C14 (epic 0dcc66bc) : une relecture (retour sur la fenêtre) rafraîchit les équipes
+  // proposées sans effacer la saisie non enregistrée.
+  describe('relecture pendant la saisie', () => {
+    function mount(state: { configs: object[]; teams: object[]; fail?: boolean }) {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => {
+          if (state.fail) {
+            return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve(JSON.stringify({ error: 'internal_error' })) })
+          }
+          const body = { configs: state.configs, teams: state.teams, profiles: [] }
+          return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+        }),
+      )
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      render(
+        <QueryClientProvider client={client}>
+          <SignupConfigsSection readOnly={false} />
+        </QueryClientProvider>,
+      )
+      return client
+    }
+    const CONFIG = { id: 'c1', domains: ['example.com'], team_id: null, profile_id: null, spaces: [] }
+    const SUPPORT = { id: 't1', name: 'support', spaces: [] }
+    const NEWCOMERS = { id: 't2', name: 'arrivants', spaces: [] }
+    const domains = (i: number) => (document.getElementById(`signup-config-domains-${i}`) as HTMLInputElement).value
+
+    it('une équipe créée ailleurs apparaît, la saisie reste', async () => {
+      const state = { configs: [CONFIG], teams: [SUPPORT] }
+      const client = mount(state)
+      fireEvent.change(await screen.findByDisplayValue('example.com'), { target: { value: 'example.com, example.org' } })
+      state.teams = [SUPPORT, NEWCOMERS]
+      await client.invalidateQueries({ queryKey: ['signup-configs'] })
+      await waitFor(() => expect(screen.getAllByRole('option').some((o) => o.textContent === 'arrivants')).toBe(true))
+      expect(domains(0)).toBe('example.com, example.org')
+    })
+
+    it('une configuration ajoutée et non enregistrée survit à la relecture', async () => {
+      const state = { configs: [] as object[], teams: [SUPPORT] }
+      const client = mount(state)
+      fireEvent.click(await screen.findByRole('button', { name: '+ Ajouter une configuration' }))
+      fireEvent.change(document.getElementById('signup-config-domains-0') as HTMLInputElement, { target: { value: 'example.net' } })
+      state.teams = [SUPPORT, NEWCOMERS]
+      await client.invalidateQueries({ queryKey: ['signup-configs'] })
+      await waitFor(() => expect(screen.getAllByRole('option').some((o) => o.textContent === 'arrivants')).toBe(true))
+      expect(screen.getAllByTestId('signup-config')).toHaveLength(1)
+      expect(domains(0)).toBe('example.net')
+    })
+
+    it('sans saisie en cours, une configuration enregistrée ailleurs s’affiche', async () => {
+      const state = { configs: [CONFIG], teams: [SUPPORT] }
+      const client = mount(state)
+      await screen.findByDisplayValue('example.com')
+      state.configs = [{ ...CONFIG, domains: ['example.org'] }]
+      await client.invalidateQueries({ queryKey: ['signup-configs'] })
+      expect(await screen.findByDisplayValue('example.org')).toBeInTheDocument()
+    })
+
+    it('après « Enregistrer », le champ montre la valeur rangée par le serveur', async () => {
+      let configs: object[] = [CONFIG]
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((_path: string, init?: RequestInit) => {
+          if (init?.method === 'PUT') {
+            const sent = JSON.parse(String(init.body)) as Sent
+            configs = sent.configs.map((c, i) => ({ id: `n${i}`, ...c, domains: c.domains.map((d) => d.replace('@', '').toLowerCase()), spaces: [] }))
+          }
+          const body = { configs, teams: [SUPPORT], profiles: [] }
+          return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+        }),
+      )
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <SignupConfigsSection readOnly={false} />
+        </QueryClientProvider>,
+      )
+      fireEvent.change(await screen.findByDisplayValue('example.com'), { target: { value: '@Example.ORG' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Enregistrer les configurations' }))
+      expect(await screen.findByDisplayValue('example.org')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Enregistrer les configurations' })).toBeDisabled()
+    })
+
+    it('une relecture en erreur garde la saisie', async () => {
+      const state = { configs: [CONFIG], teams: [SUPPORT], fail: false }
+      const client = mount(state)
+      fireEvent.change(await screen.findByDisplayValue('example.com'), { target: { value: 'example.com, example.org' } })
+      state.fail = true
+      await client.invalidateQueries({ queryKey: ['signup-configs'] })
+      expect(domains(0)).toBe('example.com, example.org')
+    })
   })
 })

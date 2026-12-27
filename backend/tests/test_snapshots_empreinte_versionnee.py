@@ -98,7 +98,13 @@ def test_le_calcul_de_la_version_1_est_celui_d_avant(tmp_path: Path) -> None:
     assert fingerprint(root, decision, DECISION_KEY, version=1) == LEGACY_DECISION
     assert fingerprint(root, model, "vue") not in (None, LEGACY_MODEL)
     assert fingerprint(root, decision, DECISION_KEY) not in (None, LEGACY_DECISION)
-    assert FINGERPRINT_VERSION == 2
+    # Ticket E5 : la version 3 ne change que l'empreinte d'une séquence qui cite une icône de
+    # l'espace ou prend son écart ; celle d'un modèle et d'une décision est celle de la 2.
+    assert FINGERPRINT_VERSION == 3
+    assert fingerprint(root, model, "vue", version=2) == fingerprint(root, model, "vue")
+    assert fingerprint(root, decision, DECISION_KEY, version=2) == fingerprint(
+        root, decision, DECISION_KEY
+    )
 
 
 def test_entree_d_avant_lue_en_version_1_nouvelle_ecrite_en_version_courante(

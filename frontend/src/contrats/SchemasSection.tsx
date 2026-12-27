@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { api } from '../apiClient'
+import { BranchDownloadLink } from '../components/BranchDownloadLink'
 import type { ContratDetail, ContratProblem, ContratSchema } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -206,9 +207,9 @@ function SchemaBlock({
                 {shown === v.name ? t('contratHide') : t('contratShow')}
               </button>
               {v.available ? (
-                <a className="btn btn-sm" href={api.contratSchemaVersionDownloadUrl(spaceId, branchId, contractKey, schema.key, v.name)} download>
+                <BranchDownloadLink className="btn btn-sm" path={api.contratSchemaVersionDownloadUrl(spaceId, branchId, contractKey, schema.key, v.name)}>
                   {t('contratDownload')}
-                </a>
+                </BranchDownloadLink>
               ) : null}
               {editable ? (
                 <>

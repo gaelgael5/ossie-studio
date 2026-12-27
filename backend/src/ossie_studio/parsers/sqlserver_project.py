@@ -53,6 +53,7 @@ from ossie_studio.parsers.base import (
     matches_globs,
 )
 from ossie_studio.parsers.conventions import dump_schema, is_schema_name, schema_file
+from ossie_studio.parsers.graphql import TOO_DEEP
 from ossie_studio.parsers.tsql_routines import (
     FUNCTION,
     TABLE,
@@ -86,6 +87,9 @@ _SCHEMA_JSON_RE = re.compile(
     r"^(?:(?P<schema>[^.]+)\.)?(?P<table>[^.]+)\.(?P<col>[^.]+)\.schema\.json$", re.IGNORECASE
 )
 _GO_RE = re.compile(r"^\s*GO\s*(--.*)?$", re.IGNORECASE)
+# Le type tel qu'écrit, lu juste après le nom d'une colonne (`_raw_type`) : un mot, et
+# ses arguments entre parenthèses s'il en a (`decimal(10, 2)`, `nvarchar(max)`).
+_RAW_TYPE_RE = re.compile(r"\s+(\w+(?:\s*\([^)]*\))?)")
 # `ALTER TABLE t [WITH CHECK|NOCHECK] CHECK|NOCHECK CONSTRAINT c`, que SSDT écrit après
 # chaque clef étrangère : sqlglot ne le connaît pas et le rend en `Command`. Il n'active
 # ou ne suspend qu'une contrainte déjà lue : ignoré sans note (ticket aeaf6ab4). Ancré sur
@@ -207,16 +211,33 @@ def parse_type(raw: str) -> tuple[str, int | None, int | None, int | None]:
     return base, (int(parts[0]) if parts[0].isdigit() else None), None, None
 
 
-def _raw_type(batch: str, col_name: str) -> str:
-    """Type **tel qu'écrit** d'une colonne, extrait du texte (sqlglot réécrit
-    certains types : decimal→numeric, real→float, ntext→varchar(max))."""
-    pattern = re.compile(
-        r"(?:\[\s*" + re.escape(col_name) + r"\s*\]|\b" + re.escape(col_name) + r"\b)"
-        r"\s+(\w+(?:\s*\([^)]*\))?)",
-        re.IGNORECASE,
-    )
-    match = pattern.search(batch)
-    return match.group(1).strip() if match else ""
+def _raw_type(batch: str, cd: exp.ColumnDef) -> str:
+    """Type **tel qu'écrit** d'une colonne, lu dans sa définition (sqlglot réécrit
+    certains types : decimal→numeric, real→float, ntext→varchar(max)).
+
+    Le texte lu commence juste après le nom de la colonne, à la position que sqlglot
+    donne pour ce nom dans le lot. Chercher le nom dans tout le lot prenait sa première
+    occurrence, qui n'est pas forcément la définition : un commentaire, le type d'une
+    autre colonne (`[CreeLe] DATE NOT NULL` lu pour la colonne `Date` donnait `NOT`,
+    ticket 286b7d33). Et chaque colonne relisait le lot depuis le début : le temps
+    croissait comme le carré du nombre de colonnes (ticket 7161fe54). La lecture est
+    maintenant locale : sur un lot, le total reste proportionnel à sa taille.
+
+    Rend "" (le type lu par sqlglot sert alors) quand la position manque, quand le
+    texte à cette position n'est pas le nom de la colonne, ou quand ce qui suit n'est
+    pas un type d'un seul mot : commentaire, type entre crochets, type qualifié par
+    un schéma (`dbo.Telephone`)."""
+    ident = cd.this
+    meta = ident.meta if isinstance(ident, exp.Identifier) else {}
+    start, end = meta.get("start"), meta.get("end")
+    if not isinstance(start, int) or not isinstance(end, int):
+        return ""
+    if _strip_ident(batch[start : end + 1]) != ident.name:
+        return ""
+    match = _RAW_TYPE_RE.match(batch, end + 1)
+    if match is None or batch.startswith(".", match.end()):
+        return ""
+    return match.group(1).strip()
 
 
 def _is_constraint_toggle(expr: exp.Expression) -> bool:
@@ -340,7 +361,7 @@ def _handle_column(cd: exp.ColumnDef, batch: str, obj: _Obj) -> None:
     if computed is not None:
         fragment: dict[str, Any] = {"x-computed": computed}
     else:
-        raw = _raw_type(batch, name) or (cd.kind.sql(dialect="tsql").lower() if cd.kind else "")
+        raw = _raw_type(batch, cd) or (cd.kind.sql(dialect="tsql").lower() if cd.kind else "")
         base, max_len, precision, scale = parse_type(raw)
         fragment = type_fragment(base, max_len, precision, scale, raw=raw or None)
         if identity:
@@ -988,11 +1009,22 @@ class SqlServerProjectParser:
         schema_jsons: dict[str, bytes],
         plan: _Plan,
     ) -> None:
+        # Ticket D13 : un schéma enregistré dans un autre encodage (cp1252) ou trop
+        # imbriqué levait une exception hors de cette garde, et tout le parseur tombait
+        # sans nommer le fichier. `json.loads` lit déjà l'UTF-8 avec ou sans signature,
+        # l'UTF-16 et l'UTF-32 ; le reste est une erreur nommée sur ce fichier.
+        detail: str | None = None
         try:
             data = json.loads(schema_jsons[src_path])
         except json.JSONDecodeError as exc:
+            detail = str(exc)
+        except UnicodeDecodeError as exc:
+            detail = f"encodage : pas de l'UTF-8 ({exc.reason}, octet {exc.start})"
+        except RecursionError:
+            detail = TOO_DEEP
+        if detail is not None:
             plan.errors.append(
-                PluginError(source=src_path, cause="json_schema_invalid", detail=str(exc))
+                PluginError(source=src_path, cause="json_schema_invalid", detail=detail)
             )
             return
         if not isinstance(data, dict):

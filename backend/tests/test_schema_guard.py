@@ -530,7 +530,7 @@ def test_referentiel_deja_ecrit_se_lit_et_se_valide(
         lambda: write_referentiel(tmp_path, "collections", ref.model, valeurs, create=False)
     )
     with pytest.raises(ReferentielError) as refus:
-        validate_model_targets(tmp_path, "collections", ref.model)
+        validate_model_targets(tmp_path, "collections", ref.model, internal=True)
     assert refus.value.code == "model_invalid"
     assert requetes == []
 
@@ -639,7 +639,7 @@ def test_referentiel_d_avant_ses_valeurs_s_ecrivent_et_il_se_publie(tmp_path: Pa
     codes = _sans_erreur(ReferentielRule().check(tmp_path), model_path("collections"))
     assert codes == {code for _chemin, code, _detail in REFUS_D_AVANT}
     with pytest.raises(ReferentielError) as refus:
-        validate_model_targets(tmp_path, "collections", ref.model)
+        validate_model_targets(tmp_path, "collections", ref.model, internal=True)
     attendu = {*REFUS_D_AVANT, ("", "property_keyword_unsupported", "$defs")}
     assert {(p.path, p.code, p.detail) for p in refus.value.problems} == attendu
     apercu = preview(ref.model, valeurs, ref.model)

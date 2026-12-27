@@ -14,6 +14,7 @@ import yaml
 from fastapi import FastAPI
 
 from ossie_studio.api import domains as domains_api
+from ossie_studio.authz.kind_rights import KindRights, ProfileGrant
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.domains.citation_rights import CitationRights, RenameRefused, check_citations
 from ossie_studio.domains.citations import Citations, file_find_citations, file_write_citations
@@ -468,14 +469,22 @@ async def _space_citing_carto(sp: ApiSpace, app: FastAPI) -> str:  # noqa: F811
     return f"{api}/ventes/datasets/Order"
 
 
-def _capabilities(monkeypatch: pytest.MonkeyPatch, *caps: str) -> None:
-    """Les droits de la personne pour le suivi hors du domaine ; la garde de la route
-    (`curation:write`) n'est pas touchée."""
+def _capabilities(
+    monkeypatch: pytest.MonkeyPatch, *caps: str, kinds: dict[str, tuple[str, ...]] | None = None
+) -> None:
+    """Les droits de la personne pour le suivi hors du domaine (capacités, et réglage par
+    type de son profil, ticket F3) ; la garde de la route (`curation:write`) n'est pas
+    touchée."""
+    held_caps = frozenset({"curation:read", "curation:write", *caps})
 
     async def held(*_args: Any) -> set[str]:
-        return {"curation:read", "curation:write", *caps}
+        return set(held_caps)
+
+    async def held_kinds(*_args: Any) -> KindRights:
+        return KindRights((ProfileGrant(held_caps, kinds or {}),))
 
     monkeypatch.setattr(domains_api, "load_capabilities", held)
+    monkeypatch.setattr(domains_api, "load_kind_rights", held_kinds)
 
 
 async def _dataset_names(sp: ApiSpace) -> list[str]:  # noqa: F811
@@ -555,3 +564,104 @@ async def test_api_objet_verrouille_bloquant(sp: ApiSpace, app: FastAPI) -> None
         assert locked in r.json()["error_args"]["impacts"]
     assert await _revision(sp) == revision
     assert await _dataset_names(sp) == ["Order"]
+
+
+# --- Ticket F3 (45e2bc79) : le droit sur chaque objet cité est celui de son type -------------
+# `flux` n'a pas de type ArchiMate : un objet, clé `cartographie-objet:flux`.
+
+_CARTO_ALL = ("definitions:read", "definitions:write", "cartographie:read", "cartographie:write")
+_NOTHING_ON_FLUX = {"cartographie-objet:flux": ()}
+
+
+def _typed(caps: tuple[str, ...], kinds: dict[str, tuple[str, ...]]) -> CitationRights:
+    rights = KindRights((ProfileGrant(frozenset(caps), kinds),))
+    return CitationRights.of(set(caps), rights)
+
+
+def test_type_sans_action_refuse_et_compte_sans_nommer(tmp_path: Path) -> None:
+    _citing_space(tmp_path)
+    refused = _refused(tmp_path, _typed(_CARTO_ALL, _NOTHING_ON_FLUX))
+    assert refused.code == "dataset_rename_forbidden"
+    assert refused.details == {"definitions": 0, "carto_objects": 1}
+    assert Impact("carto_object", "", "forbidden", count=1) in refused.impacts
+    assert not any("FLX" in i.name for i in refused.impacts)
+
+
+def test_un_seul_type_interdit_parmi_deux_refuse_tout(tmp_path: Path) -> None:
+    _citing_space(tmp_path)
+    _write(tmp_path, "cartographie/types/lot.schema.yaml", {"title": "Lot", "properties": {
+        "donnee": {"type": "string"}}})  # fmt: skip
+    _write(tmp_path, "cartographie/types/lot.extend.yaml", {"contraintes": {"donnee": {
+        "domaine": "ventes"}}})  # fmt: skip
+    _write(tmp_path, "cartographie/objets/lot/lot-1.yaml", {"cle": "LOT-1", "type": "lot",
+        "nom": "Lot 1", "proprietes": {"donnee": "Order"}})  # fmt: skip
+    refused = _refused(tmp_path, _typed(_CARTO_ALL, _NOTHING_ON_FLUX))
+    assert refused.details == {"definitions": 0, "carto_objects": 1}
+    assert ("carto_object", "lot/LOT-1", "follows") in _triples(refused.impacts)
+
+
+def test_sans_reglage_par_type_les_capacites_comme_avant(tmp_path: Path) -> None:
+    _citing_space(tmp_path)
+    citations = file_find_citations(tmp_path, "ventes", "Order", "Commande")
+    listed = check_citations(citations, _typed(_CARTO_ALL, {}), [])
+    assert ("carto_object", "flux/FLX-1", "follows") in _triples(listed)
+    no_write = ("definitions:read", "definitions:write", "cartographie:read")
+    refused = _refused(tmp_path, _typed(no_write, {}))
+    assert refused.details == {"definitions": 0, "carto_objects": 1}
+
+
+def test_modifier_sur_le_type_sans_cartographie_write_suit(tmp_path: Path) -> None:
+    _citing_space(tmp_path)
+    caps = ("definitions:read", "definitions:write", "cartographie:read")
+    rights = _typed(caps, {"cartographie-objet:flux": ("view", "update")})
+    citations = file_find_citations(tmp_path, "ventes", "Order", "Commande")
+    listed = check_citations(citations, rights, [])
+    assert ("carto_object", "flux/FLX-1", "follows") in _triples(listed)
+
+
+def test_type_interdit_et_objet_verrouille_les_droits_d_abord(tmp_path: Path) -> None:
+    _citing_space(tmp_path)
+    _lock_flx1(tmp_path)
+    refused = _refused(tmp_path, _typed(_CARTO_ALL, _NOTHING_ON_FLUX))
+    assert refused.code == "dataset_rename_forbidden"
+    # Le même verrou, avec le droit de modifier le type : le refus du verrou.
+    locked = _refused(tmp_path, _typed(_CARTO_ALL, {}))
+    assert locked.code == "dataset_rename_locked"
+
+
+async def test_api_type_interdit_refus_rien_d_ecrit_objet_compte(
+    sp: ApiSpace,  # noqa: F811
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Critère 1 : 403, le fichier de l'objet est inchangé, l'objet compté sans être nommé."""
+    url = await _space_citing_carto(sp, app)
+    _capabilities(monkeypatch, *_CARTO_ALL, kinds=_NOTHING_ON_FLUX)
+    revision = await _revision(sp)
+    before = await _read(app, sp, "cartographie/objets/flux/flx-1.yaml")
+    for confirm in (False, True):
+        r = await sp.client.put(url, json={"name": "Commande", "confirm": confirm})
+        assert (r.status_code, r.json()["error"]) == (403, "dataset_rename_forbidden"), r.text
+        assert r.json()["error_args"]["carto_objects"] == 1
+        assert {"kind": "carto_object", "name": "", "effect": "forbidden", "count": 1} in r.json()[
+            "error_args"
+        ]["impacts"]
+        assert "FLX-1" not in r.text
+    assert await _revision(sp) == revision
+    assert await _read(app, sp, "cartographie/objets/flux/flx-1.yaml") == before
+    assert await _dataset_names(sp) == ["Order"]
+
+
+async def test_api_modifier_sur_le_type_sans_cartographie_write_renomme(
+    sp: ApiSpace,  # noqa: F811
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Critère 4 : le réglage par type donne « modifier » sans `cartographie:write`."""
+    url = await _space_citing_carto(sp, app)
+    caps = ("definitions:read", "definitions:write", "cartographie:read")
+    _capabilities(monkeypatch, *caps, kinds={"cartographie-objet:flux": ("view", "update")})
+    done = await sp.client.put(url, json={"name": "Commande", "confirm": True})
+    assert done.status_code == 200, done.text
+    flx1 = yaml.safe_load(await _read(app, sp, "cartographie/objets/flux/flx-1.yaml") or "")
+    assert flx1["proprietes"]["donnee"] == "Commande"

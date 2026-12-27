@@ -685,6 +685,8 @@ const MODEL_PROBLEM_CODES = new Set([
   'property_keyword_unsupported',
   'property_pattern_invalid',
   'property_keyword_invalid',
+  // Schéma imbriqué au-delà de la borne (défaut D15).
+  'schema_too_deep',
   'required_invalid',
   'required_unknown',
   'tags_invalid',

@@ -541,3 +541,84 @@ def test_java_methode_sans_nom_ecartee() -> None:
 def test_kotlin_methode_nommee_dynamic_lue() -> None:
     code = "package p\n\nclass A {\n    fun dynamic(x: Int): Int = 1\n}\n"
     assert _method_names(code, "A.kt", "p-a") == ["dynamic"]
+
+
+# Ticket D23 : deux déclarations dont le corps tient sur une ligne, dans le même fichier.
+# La grammaire épinglée fait du reste du fichier un seul nœud `ERROR` dont elle saute le
+# texte : aucune des deux classes n'était écrite, sans aucune note.
+_COMPANION_LINE = 'class C {\n  companion object { const val X = "a" }\n}\n'
+_COMPANION_BLOCK = 'class C {\n  companion object {\n    const val X = "a"\n  }\n}\n'
+_INTERFACE_LINE = "interface I { fun f(): Int }\n"
+_INTERFACE_BLOCK = "interface I {\n  fun f(): Int\n}\n"
+_D23 = "package a\n\n" + _COMPANION_LINE + "\n" + _INTERFACE_LINE
+
+
+def _kt(code: str) -> tuple[list[str], list[tuple[str, str]]]:
+    objects, notes = KotlinJavaParser().parse_with_notes(
+        {"src/main/kotlin/a/k.kt": code.encode("utf-8")}
+    )
+    return [o.key for o in objects], [(n.cause, n.detail) for n in notes]
+
+
+def test_grammaire_kotlin_cache_toujours_deux_declarations_sur_une_ligne() -> None:
+    # Sentinelle : si ce test échoue, la grammaire lit bien ce cas, et la relecture de
+    # `_kotlin_error` n'a plus d'objet pour lui.
+    root = ts_parse("kotlin", _D23.encode()).root_node
+    assert [c.type for c in root.named_children] == ["package_header", "ERROR"]
+
+
+def test_kotlin_deux_corps_sur_une_ligne_les_deux_objets() -> None:
+    assert _kt(_D23) == (["a-c", "a-i"], [])
+    # Le KDoc et les membres de la classe relue sont gardés.
+    code = (
+        "package a\n\n/** Le C. */\n"
+        'class C {\n  companion object { const val X = "a" }\n  val nom: String = ""\n}\n\n'
+        + _INTERFACE_LINE
+    )
+    found, notes = _kotlin_objects(code)
+    assert sorted(found) == ["a-c", "a-i"]
+    assert found["a-c"][0]["description"] == "Le C."
+    assert list(found["a-c"][0]["properties"]) == ["nom"]
+    assert notes == []
+
+
+def test_kotlin_deux_corps_sur_une_ligne_variantes_inchangees() -> None:
+    variantes = {
+        "companion sur une ligne, interface sur trois": (
+            _COMPANION_LINE + "\n" + _INTERFACE_BLOCK,
+            ["a-c", "a-i"],
+        ),
+        "companion sur trois lignes, interface sur une": (
+            _COMPANION_BLOCK + "\n" + _INTERFACE_LINE,
+            ["a-c", "a-i"],
+        ),
+        "interface seule": (_INTERFACE_LINE, ["a-i"]),
+        "classe seule": (_COMPANION_LINE, ["a-c"]),
+        "classe sans corps puis interface": (
+            "class D(val v: String)\n" + _INTERFACE_LINE,
+            ["a-d", "a-i"],
+        ),
+        "trois déclarations": (
+            _COMPANION_LINE + _INTERFACE_LINE + "object O { val y = 1 }\n",
+            ["a-c", "a-i", "a-o"],
+        ),
+    }
+    for name, (body, keys) in variantes.items():
+        assert _kt("package a\n\n" + body) == (keys, []), name
+
+
+def test_kotlin_mots_cles_dans_un_commentaire_ou_une_chaine_sans_fausse_note() -> None:
+    code = (
+        "package a\n\n// class Z {\n"
+        'class C {\n  companion object { const val X = "class } interface {" }\n}\n'
+        '/* interface Q { /* object R */ } */\nval s = """object ${"}"} class"""\n'
+        "val k = String::class\n" + _INTERFACE_LINE
+    )
+    assert _kt(code) == (["a-c", "a-i"], [])
+
+
+def test_kotlin_fichier_vide_ou_mal_forme_sans_exception() -> None:
+    assert _kt("") == ([], [])
+    # Accolade manquante : la classe n'est pas lue, et le fichier le dit.
+    assert _kt("package a\n\nclass C {\n  fun f() {\n") == ([], [("declaration_unread", "line 3")])
+    assert _kt("package a\n\n" + "class C {\n" * 300)[0] == []

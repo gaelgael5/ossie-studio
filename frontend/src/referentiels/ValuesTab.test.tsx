@@ -403,7 +403,11 @@ function ShortcutHost({ children }: { children: ReactNode }) {
 
 function setupLive(initial: Record<string, unknown>[], model: RefModel = COUNTRIES, shortcut = false) {
   // La liste côté serveur : rendue par GET, remplacée par PUT. `failReads` : GET en erreur.
-  const server = { values: initial, puts: [] as Record<string, unknown>[][], failReads: false }
+  // `hold` retient la réponse du PUT jusqu'à `release()` ; `refuse` la rend en erreur (bug C13).
+  const server = {
+    values: initial, puts: [] as Record<string, unknown>[][], failReads: false,
+    hold: false, refuse: false, release: () => undefined as void,
+  }
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -417,8 +421,17 @@ function setupLive(initial: Record<string, unknown>[], model: RefModel = COUNTRI
       else if (path === BASE && method === 'PUT') {
         const sent = JSON.parse(String(init?.body)).values as Record<string, unknown>[]
         server.puts.push(sent)
-        server.values = sent
-        body = { values: sent, count: sent.length, revision: 'draft:2' }
+        const written = () => {
+          if (server.refuse) {
+            return { ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ error: 'draft_conflict' })) }
+          }
+          server.values = sent
+          return { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ values: sent, count: sent.length, revision: 'draft:2' })) }
+        }
+        if (!server.hold) return Promise.resolve(written())
+        return new Promise((resolve) => {
+          server.release = () => resolve(written())
+        })
       }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -945,5 +958,110 @@ describe('Référentiels — onglet Valeurs en vue « Publiée » (ticket 8c590f
     // Les valeurs lues sont celles de la branche publiée.
     expect(calls.find((c) => c.method === 'GET')?.path).toContain('view=published')
     window.localStorage.clear()
+  })
+})
+
+// Bug C13 (cause commune n° 4, ticket 83b95514) : une valeur appliquée pendant qu'un
+// enregistrement est en cours était effacée au retour.
+describe('Référentiels — onglet Valeurs : saisie pendant un enregistrement (bug C13)', () => {
+  async function savingWith(server: ReturnType<typeof setupLive>['server'], user: User) {
+    server.hold = true
+    await user.click(saveValues())
+    await waitFor(() => expect(server.puts).toHaveLength(1))
+  }
+  async function released(server: ReturnType<typeof setupLive>['server']) {
+    server.hold = false
+    await act(async () => server.release())
+    // Le bouton reprend son nom une fois l'envoi et la relecture finis.
+    await screen.findByRole('button', { name: 'Enregistrer' })
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30))
+    })
+  }
+
+  it('une modification appliquée pendant l’envoi reste en attente, « Enregistrer » l’envoie ensuite', async () => {
+    const { server } = setupLive([BE, FR])
+    await screen.findByText('BE')
+    const user = userEvent.setup()
+    await addCountry(user, 'DE')
+    await waitFor(() => expect(saveValues()).toBeEnabled())
+    await savingWith(server, user)
+    await user.click(screen.getByText('FR'))
+    await setLibelle(user, 'République')
+    await applyValue(user)
+    await released(server)
+    expect(within(rowOf('FR')).getByText('République')).toBeInTheDocument()
+    expect(within(rowOf('FR')).getByText('modifiée')).toBeInTheDocument()
+    expect(screen.getAllByText('DE')).toHaveLength(1)
+    await waitFor(() => expect(saveValues()).toBeEnabled())
+    await user.click(saveValues())
+    await waitFor(() => expect(server.puts).toHaveLength(2))
+    expect(server.puts[1]).toEqual([BE, { code: 'FR', libelle: 'République' }, { code: 'DE' }])
+  })
+
+  it('une suppression et un ajout appliqués pendant l’envoi restent en attente', async () => {
+    const { server } = setupLive([BE, FR])
+    await screen.findByText('BE')
+    const user = userEvent.setup()
+    await user.click(screen.getByText('FR'))
+    await setLibelle(user, 'République')
+    await applyValue(user)
+    await waitFor(() => expect(saveValues()).toBeEnabled())
+    await savingWith(server, user)
+    await user.click(screen.getByText('BE'))
+    await user.click(screen.getByRole('button', { name: 'Supprimer' }))
+    await addCountry(user, 'AT')
+    await released(server)
+    expect(within(rowOf('BE')).getByText('supprimée')).toBeInTheDocument()
+    expect(screen.getAllByText('AT')).toHaveLength(1)
+    expect(within(rowOf('FR')).queryByText('modifiée')).not.toBeInTheDocument()
+    await waitFor(() => expect(saveValues()).toBeEnabled())
+    await user.click(saveValues())
+    await waitFor(() => expect(server.puts).toHaveLength(2))
+    expect(server.puts[1]).toEqual([{ code: 'FR', libelle: 'République' }, { code: 'AT' }])
+  })
+
+  it('la valeur qui vient d’être ajoutée, modifiée pendant l’envoi : montrée une fois, sa modification en attente', async () => {
+    const { server } = setupLive([BE, FR])
+    await screen.findByText('BE')
+    const user = userEvent.setup()
+    await addCountry(user, 'DE')
+    await waitFor(() => expect(saveValues()).toBeEnabled())
+    await savingWith(server, user)
+    await user.click(screen.getByText('DE'))
+    await setLibelle(user, 'Allemagne')
+    await applyValue(user)
+    // À aucun rendu la valeur n'est montrée deux fois (liste relue et ajout en attente).
+    const seen: number[] = []
+    const observer = new MutationObserver(() => seen.push(screen.queryAllByText('DE').length))
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+    await released(server)
+    observer.disconnect()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(Math.max(...seen)).toBe(1)
+    expect(screen.getAllByText('DE')).toHaveLength(1)
+    expect(within(rowOf('DE')).getByText('Allemagne')).toBeInTheDocument()
+    expect(screen.queryByText('modifiée ailleurs')).not.toBeInTheDocument()
+    await waitFor(() => expect(saveValues()).toBeEnabled())
+    await user.click(saveValues())
+    await waitFor(() => expect(server.puts).toHaveLength(2))
+    expect(server.puts[1]).toEqual([BE, FR, { code: 'DE', libelle: 'Allemagne' }])
+  })
+
+  it('enregistrement refusé : tout reste en attente, y compris ce qui a été appliqué pendant l’envoi', async () => {
+    const { server } = setupLive([BE, FR])
+    await screen.findByText('BE')
+    const user = userEvent.setup()
+    await addCountry(user, 'DE')
+    await waitFor(() => expect(saveValues()).toBeEnabled())
+    server.refuse = true
+    await savingWith(server, user)
+    await user.click(screen.getByText('FR'))
+    await setLibelle(user, 'République')
+    await applyValue(user)
+    await released(server)
+    expect(screen.getAllByText('DE')).toHaveLength(1)
+    expect(within(rowOf('FR')).getByText('République')).toBeInTheDocument()
+    expect(saveValues()).toBeEnabled()
   })
 })

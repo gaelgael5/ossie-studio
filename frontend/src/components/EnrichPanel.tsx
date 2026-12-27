@@ -1,36 +1,55 @@
-import { useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { EnrichScope, EnrichValues } from '../apiClient'
 import { errorMessages } from '../errors'
+import { useFormEdits } from '../formEdits'
 import { ErrorList } from './ErrorList'
 
 // Enrichissement d'un asset (clés x- humaines : nom métier, description métier,
 // concept, étiquettes), sur l'objet et chacun de ses champs. Partagé par la page
 // Curation et l'aperçu de l'explorateur raw (où l'asset se gère désormais).
+//
+// Bug C11 (cause commune n° 4, ticket 83b95514) : le panneau ne garde que ce que la
+// personne a modifié, portée par portée et clé par clé (`useFormEdits`). Un champ exposé
+// ailleurs pendant la saisie apparaît, et « Enregistrer » n'envoie que les clés modifiées
+// (le serveur n'écrit que les clés reçues) : il ne réécrit plus les autres avec des
+// valeurs lues à la première frappe.
 
-type ScopeForm = { business_name: string; description: string; concept: string; tags: string }
+type ScopeKey = 'business_name' | 'description' | 'concept' | 'tags'
+const KEYS: ScopeKey[] = ['business_name', 'description', 'concept', 'tags']
 
-function _toValues(form: ScopeForm): EnrichValues {
-  return {
-    business_name: form.business_name,
-    description: form.description,
-    concept: form.concept,
-    tags: form.tags
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
-  }
+// Une saisie se repère par sa portée (`''` : l'objet) et sa clé.
+const SEP = '\u0000'
+const slot = (scope: string, key: ScopeKey) => `${scope}${SEP}${key}`
+
+function _shown(scope: EnrichScope, key: ScopeKey): string {
+  return key === 'tags' ? scope.tags.join(', ') : scope[key]
 }
 
-function _initScope(scope: EnrichScope): ScopeForm {
-  return {
-    business_name: scope.business_name,
-    description: scope.description,
-    concept: scope.concept,
-    tags: scope.tags.join(', '),
+function _sent(key: ScopeKey, value: string): EnrichValues[ScopeKey] {
+  return key === 'tags'
+    ? value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : value
+}
+
+/** Le corps d'enregistrement : les seules portées et clés modifiées, des portées encore lues. */
+function _body(edits: Partial<Record<string, string>>, scopes: EnrichScope[]) {
+  const known = new Set(scopes.map((s) => s.name))
+  let obj: Partial<EnrichValues> | null = null
+  const fields: Record<string, Partial<EnrichValues>> = {}
+  for (const [at, value] of Object.entries(edits)) {
+    const [scope, key] = at.split(SEP) as [string, ScopeKey]
+    // Un champ disparu pendant la saisie : rien n'est envoyé pour lui.
+    if (!known.has(scope)) continue
+    const values = scope === '' ? (obj ??= {}) : (fields[scope] ??= {})
+    Object.assign(values, { [key]: _sent(key, value ?? '') })
   }
+  return { obj, fields }
 }
 
 export function EnrichPanel({
@@ -49,39 +68,44 @@ export function EnrichPanel({
   onSaved: () => void
 }) {
   const { t } = useTranslation()
-  const [form, setForm] = useState<Record<string, ScopeForm> | null>(null)
+  const queryClient = useQueryClient()
   const [messages, setMessages] = useState<string[]>([])
+  const queryKey = ['enrichment', spaceId, branchId, slug, path]
   const view = useQuery({
-    queryKey: ['enrichment', spaceId, branchId, slug, path],
+    queryKey,
     queryFn: () => api.getEnrichment(spaceId, branchId, slug, path),
     retry: false,
   })
 
-  const scopes: EnrichScope[] = view.data ? [view.data.object, ...view.data.fields] : []
-  const current: Record<string, ScopeForm> =
-    form ?? Object.fromEntries(scopes.map((s) => [s.name, _initScope(s)]))
+  const scopes = useMemo<EnrichScope[]>(() => (view.data ? [view.data.object, ...view.data.fields] : []), [view.data])
+  const read = useMemo(
+    () => Object.fromEntries(scopes.flatMap((s) => KEYS.map((k) => [slot(s.name, k), _shown(s, k)]))) as Record<string, string>,
+    [scopes],
+  )
+  const form = useFormEdits(read)
 
   const save = useMutation({
-    mutationFn: () =>
-      api.enrichAsset(spaceId, branchId, slug, {
-        path,
-        obj: current[''] ? _toValues(current['']) : null,
-        fields: Object.fromEntries(
-          (view.data?.fields ?? []).map((f) => [f.name, _toValues(current[f.name])]),
-        ),
-      }),
-    onSuccess: () => {
+    mutationFn: async () => {
+      const sent = form.sending()
+      const { obj, fields } = _body(sent, scopes)
+      await api.enrichAsset(spaceId, branchId, slug, { path, obj, fields })
+      return sent
+    },
+    onSuccess: async (sent) => {
       setMessages([])
+      // La lecture d'abord, puis seulement ce qui est parti cesse d'attendre : le champ ne
+      // montre pas un instant l'ancienne valeur, et une frappe faite pendant l'envoi reste.
+      await queryClient.invalidateQueries({ queryKey, exact: true })
+      form.settle(sent)
       onSaved()
     },
     onError: (err) => setMessages(errorMessages(t, err)),
   })
 
-  const update = (name: string, key: keyof ScopeForm, value: string) =>
-    setForm({ ...current, [name]: { ...current[name], [key]: value } })
+  const update = (name: string, key: ScopeKey, value: string) => form.set(slot(name, key), value)
+  const value = (name: string, key: ScopeKey) => form.values[slot(name, key)] ?? ''
 
   const editor = (scope: EnrichScope, label: string) => {
-    const f = current[scope.name]
     // Bug f578d601 : la description lue dans la source (commentaire Snowflake…) est
     // montrée avec sa valeur et marquée « de la source », comme dans la Curation ; elle
     // n'est jamais recopiée dans le champ (une description rédigée la remplace).
@@ -93,14 +117,14 @@ export function EnrichPanel({
         <div className="stack stack-tight">
           <input
             className="input"
-            value={f.business_name}
+            value={value(scope.name, 'business_name')}
             onChange={(e) => update(scope.name, 'business_name', e.target.value)}
             placeholder={t('enrichBusinessName')}
             aria-label={t('enrichBusinessName')}
           />
           <input
             className="input"
-            value={f.description}
+            value={value(scope.name, 'description')}
             onChange={(e) => update(scope.name, 'description', e.target.value)}
             placeholder={fromSource || t('enrichDescription')}
             aria-label={t('enrichDescription')}
@@ -112,14 +136,14 @@ export function EnrichPanel({
           ) : null}
           <input
             className="input"
-            value={f.concept}
+            value={value(scope.name, 'concept')}
             onChange={(e) => update(scope.name, 'concept', e.target.value)}
             placeholder={t('enrichConcept')}
             aria-label={t('enrichConcept')}
           />
           <input
             className="input"
-            value={f.tags}
+            value={value(scope.name, 'tags')}
             onChange={(e) => update(scope.name, 'tags', e.target.value)}
             placeholder={t('enrichTags')}
             aria-label={t('enrichTags')}

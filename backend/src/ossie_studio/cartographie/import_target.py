@@ -77,8 +77,10 @@ from urban_json import FunctionRegistry
 
 from ossie_studio import jslt_sandbox
 from ossie_studio.cartographie.catalog import Catalog, catalog
+from ossie_studio.cartographie.computed import KEY as COMPUTED_KEY_FIELD
 from ossie_studio.cartographie.constraints import TYPE, Constraint, text_of
 from ossie_studio.cartographie.diagram import models_by_document
+from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.import_diagnosis import diagnose_endpoints
 from ossie_studio.cartographie.key_counters import current_counters
 from ossie_studio.cartographie.key_generation import attempts_for, visibility_in_scope
@@ -104,6 +106,7 @@ from ossie_studio.cartographie.space import (
     changed_ends,
     constraint_index,
     delete_objects,
+    settle_objects,
 )
 from ossie_studio.imports.declaration import DedupIdentifier
 from ossie_studio.imports.engine import BUDGET, IMPORT_CHUNK_SECONDS, LineEvaluator
@@ -111,6 +114,7 @@ from ossie_studio.imports.target import ItemProblem
 from ossie_studio.mcp_surface.document_type_imports import check_import, checking_store
 from ossie_studio.mcp_surface.document_type_stores import CartoObjectStore
 from ossie_studio.mcp_surface.document_types import get_document_type
+from ossie_studio.mcp_surface.write_errors import translate
 
 JOURNAL_TYPE = "carto_import"
 DOCUMENT_TYPE = "carto_objet"
@@ -308,6 +312,71 @@ class CartoImportTarget:
             target=item.get("cible"),
         )
 
+    def _key_computed(self) -> bool:
+        """La clé des objets du type peut-elle être calculée (règle du type, ou d'un couple
+        de types pour un type de relation) ?"""
+        if any(c.property == COMPUTED_KEY_FIELD for c in self.space.computed.get(self.slug, [])):
+            return True
+        return any(
+            r.relation == self.slug and r.property == COMPUTED_KEY_FIELD
+            for rules in self.space.relation_computed.values()
+            for r in rules
+        )
+
+    def _settled(self, item: Any) -> bool:
+        """La ligne a-t-elle la forme qui permet de calculer sa clé (`settle`) ?"""
+        return (
+            isinstance(item, dict)
+            and not set(item) - set(FIELDS)
+            and self._object(item) is not None
+        )
+
+    def settle(self, produced: list[Any]) -> tuple[list[Any], list[ItemProblem]]:
+        """Chaque ligne sous sa clé définitive (cause commune n° 5, ticket b9423b1a), par le
+        point commun du service (`space.settle_objects`) : une clé calculée par le type
+        remplace la `cle` de la ligne, avec les autres champs calculés. L'essai, le plan de
+        suppression et l'écriture comparent alors une ligne et un objet existant par la clé
+        que l'objet porte une fois écrit : un fichier réimporté sans changement ne crée,
+        ne modifie et ne supprime rien (bug C2, où il vidait le type).
+
+        Une ligne en échec de calcul est en erreur, nommée comme par `write_documents` ;
+        si c'est sa clé qui n'a pas pu être calculée, on ne sait pas quel objet elle visait
+        et aucun absent n'est supprimé (`ItemProblem.unkeyed`). Une ligne d'une autre forme
+        reste telle quelle : `check` la refuse."""
+        ranks: list[int] = []
+        objects: list[CartoObject] = []
+        for index, item in enumerate(produced):
+            obj = self._object(item) if self._settled(item) else None
+            if obj is not None:
+                ranks.append(index)
+                objects.append(obj)
+        if not objects:
+            return produced, []
+        out = list(produced)
+        problems: list[ItemProblem] = []
+        doc_type = get_document_type(DOCUMENT_TYPE)
+        settled = settle_objects(self.space, [(obj, None) for obj in objects])
+        for index, done in zip(ranks, settled, strict=True):
+            unkeyed = any(p.field == COMPUTED_KEY_FIELD for p in done.problems)
+            if not unkeyed:
+                out[index] = _document(done.obj, self.space)
+            if not done.problems:
+                continue
+            label = self.label(out[index], index)
+            refusals = translate(
+                CartographieError("object_invalid", problems=done.problems),
+                base="$",
+                content_path="$",
+                content=out[index],
+                standard=doc_type.standard,
+                space=self.space,
+            )
+            problems.extend(
+                ItemProblem(index, r.code, r.message, r.path, label, unkeyed=unkeyed)
+                for r in refusals
+            )
+        return out, problems
+
     def _identity(self, item: Any) -> dict[str, Any]:
         key = item.get("cle") if isinstance(item, dict) else None
         return {"type": self.slug, "key": key}
@@ -317,12 +386,21 @@ class CartoImportTarget:
         # Les bouts d'une relation peuvent changer à l'import (ticket 91d9830f) : la
         # relation est remplacée. Le refus d'une relation encore utilisée est le nôtre
         # (`_replacement_problems`), pas celui des bouts figés de l'agent.
-        check = partial(_store().check, replace_ends=True)
+        # Les lignes portent déjà leur clé définitive (`settle`) : pas de second calcul.
+        check = partial(_store().check, replace_ends=True, settled=True)
         refusals = check_import(DOCUMENT_TYPE, self.space, entries, space=self.space, check=check)
+        # Une ligne d'une autre forme n'a pas pu recevoir sa clé définitive (`settle`) : pour
+        # un type dont la clé est calculée, on ne sait pas quel objet elle visait.
+        computed_key = self._key_computed()
         return (
             [
                 ItemProblem(
-                    r.index, r.code, r.message, r.path, self.label(produced[r.index], r.index)
+                    r.index,
+                    r.code,
+                    r.message,
+                    r.path,
+                    self.label(produced[r.index], r.index),
+                    unkeyed=computed_key and not self._settled(produced[r.index]),
                 )
                 for r in refusals
             ]
@@ -748,6 +826,8 @@ class CartoImportTarget:
                 # Comme l'essai (`check`) : une relation dont un bout change est remplacée
                 # (ticket 91d9830f), réécrite au même chemin.
                 replace_ends=True,
+                # Les lignes portent leur clé définitive (`settle`, ticket b9423b1a).
+                settled=True,
             )
         # Les absents que la stratégie supprime, après les créations et corrections :
         # une relation créée ou gardée par cet import retient son extrémité.

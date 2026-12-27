@@ -241,7 +241,9 @@ def read_manifest(archive: zipfile.ZipFile) -> dict[str, Any]:
         raise RestoreRefused("restore_not_a_backup")
     try:
         manifest = json.loads(archive.read(MANIFEST))
-    except (ValueError, zipfile.BadZipFile, OSError, EOFError):
+    except (ValueError, zipfile.BadZipFile, OSError, EOFError, RecursionError):
+        # `RecursionError` : un JSON trop imbriqué pour être lu. Un manifeste écrit par
+        # Ossie n'a que quelques niveaux ; celui-là n'est pas une sauvegarde.
         raise RestoreRefused("restore_not_a_backup") from None
     if (
         not isinstance(manifest, dict)
@@ -305,7 +307,13 @@ def plan_archive(archive: zipfile.ZipFile, manifest: dict[str, Any], master_key:
     check = manifest.get("key_check")
     expected = key_check(master_key)
     value = check.get("value") if isinstance(check, dict) else None
-    if not isinstance(value, str) or not hmac.compare_digest(value, expected):
+    # `compare_digest` n'accepte que de l'ASCII : une autre valeur n'est pas une empreinte,
+    # comme pour la signature (`signature_matches`).
+    if (
+        not isinstance(value, str)
+        or not value.isascii()
+        or not hmac.compare_digest(value, expected)
+    ):
         raise RestoreRefused("restore_other_master_key")
     # La signature ensuite, avant toute autre lecture du manifeste (ticket bc33ae6b) : tout
     # ce qui suit le croit, à commencer par l'empreinte de chaque partie. Sans signature

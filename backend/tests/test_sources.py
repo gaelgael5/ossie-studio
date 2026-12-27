@@ -278,7 +278,7 @@ async def branch(
 def _view(tmp_path: Path, space_id: str) -> Path:
     """Ce que voit la personne : la branche publiée avec son brouillon (vue éphémère)."""
     views = [
-        p for p in (tmp_path / "work" / space_id / "work~principale.views").glob("*") if p.is_dir()
+        p for p in (tmp_path / "work" / space_id / ".work~principale.views").glob("*") if p.is_dir()
     ]
     assert views, "aucune vue de brouillon"
     return views[0]

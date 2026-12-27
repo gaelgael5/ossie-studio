@@ -18,8 +18,10 @@ from ossie_studio.body_limit import STREAMED_PATHS
 from ossie_studio.errors import request_validation_handler
 from ossie_studio.json_guard import (
     NON_FINITE_PROBLEM,
+    TOO_DEEP_PROBLEM,
     NonFiniteJsonGuard,
     has_non_finite_number,
+    json_refusal,
 )
 
 JSON = {"Content-Type": "application/json"}
@@ -66,7 +68,7 @@ async def _post(app: FastAPI, path: str, body: bytes, headers: dict[str, str] | 
         b'{"v": -Infinity}',
         b'{"v": [1, 2, NaN]}',
         b'{"a": {"b": {"c": -Infinity}}}',
-        b'[NaN]',
+        b"[NaN]",
     ],
 )
 async def test_nombre_non_fini_refuse_422_la_route_n_est_pas_appelee(body: bytes) -> None:
@@ -188,7 +190,7 @@ async def test_surface_mcp_erreur_json_rpc_parse_error() -> None:
         # Dépassement : lu `inf` par les analyseurs, c'est un Infinity écrit autrement.
         ('{"v": 1e999}', True),
         ('{"v": -1E+400}', True),
-        ('{"v": ' + "9" * 400 + '.5}', True),
+        ('{"v": ' + "9" * 400 + ".5}", True),
         ('{"v": 1e300, "w": 1e-999}', False),
         ('{"v": ' + "9" * 400 + "}", False),  # entier : exact en Python, fini
         ('{"v": 1', False),  # illisible : jugé par l'analyseur qui le lira
@@ -199,3 +201,50 @@ async def test_surface_mcp_erreur_json_rpc_parse_error() -> None:
 def test_has_non_finite_number(text: str, found: bool) -> None:
     assert has_non_finite_number(text) is found
     assert has_non_finite_number(text.encode()) is found
+
+
+# --- Défaut D15 (campagne du 24/12/2026) : corps JSON trop imbriqué ---------------------
+
+DEEP = b"[" * 20000 + b"]" * 20000
+
+
+def _deep_body(before: bytes = b"", after: bytes = b"") -> bytes:
+    return b'{"note": "e123", ' + before + b'"x": ' + DEEP + after + b"}"
+
+
+def test_corps_tres_imbrique_ne_leve_jamais() -> None:
+    assert has_non_finite_number(_deep_body()) is False
+    assert json_refusal(_deep_body()) == TOO_DEEP_PROBLEM
+    # Sans texte suspect, le corps n'est pas analysé ici : FastAPI le refusera.
+    assert json_refusal(b'{"x": ' + DEEP + b"}") is None
+
+
+@pytest.mark.parametrize(
+    ("body", "kind"),
+    [
+        (_deep_body(), TOO_DEEP_PROBLEM),
+        (_deep_body(before=b'"v": NaN, '), NON_FINITE_PROBLEM),
+        (_deep_body(after=b', "v": NaN'), TOO_DEEP_PROBLEM),
+    ],
+)
+async def test_corps_tres_imbrique_refuse_4xx_jamais_500(body: bytes, kind: str) -> None:
+    app, seen = _app()
+    answer = await _post(app, "/api/echo", body)
+    assert answer.status_code == 422, answer.text
+    assert answer.json()["error_args"]["problems"] == [{"field": "", "type": kind}]
+    assert seen == []
+
+
+async def test_corps_tres_imbrique_sans_texte_suspect_4xx() -> None:
+    app, seen = _app()
+    answer = await _post(app, "/api/echo", b'{"x": ' + DEEP + b"}")
+    assert 400 <= answer.status_code < 500
+    assert seen == []
+
+
+async def test_corps_tres_imbrique_sur_la_surface_mcp() -> None:
+    app, seen = _app()
+    answer = await _post(app, "/mcp", _deep_body())
+    assert answer.status_code == 400
+    assert answer.json()["error"]["code"] == -32700
+    assert seen == []

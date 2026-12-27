@@ -26,11 +26,11 @@ from ossie_studio.oidc.discovery_cache import connector_discovery_status
 from ossie_studio.oidc.forms import DEFAULT_SCOPES, parse_connector, parse_login_routing
 from ossie_studio.oidc.mapping import (
     MappingDuplicateError,
-    db_create_mapping,
-    db_delete_mapping,
+    create_mapping,
     db_list_mappings,
-    db_reorder_mappings,
     db_set_roles_claim,
+    order_mappings,
+    remove_mapping,
 )
 from ossie_studio.oidc.provider import DiscoveryError, discover
 from ossie_studio.oidc.redirect import public_callback_url
@@ -49,7 +49,7 @@ from ossie_studio.profiles.service import db_get_profile, db_list_profiles
 from ossie_studio.secretstore.access import db_application_secret, db_remove_secret_with_object
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
 from ossie_studio.teams.service import db_list_teams_for_connector, db_set_team_claim
-from ossie_studio.users.grants import resolve_given_profile_refusal
+from ossie_studio.users.grants import GrantRefusedError
 from ossie_studio.users.service import db_count_pinned_users
 
 log = structlog.get_logger(__name__)
@@ -365,6 +365,20 @@ async def set_team_claim(
     return {"ok": True}
 
 
+def _mapping_refused(
+    refused: GrantRefusedError, author: User, connector_id: uuid.UUID, **target: str
+) -> ApiError:
+    """403 nommé ; la tentative est journalisée, rien d'autre n'en garde trace."""
+    log.warning(
+        "oidc_mapping_refused",
+        reason=refused.code,
+        connector_id=str(connector_id),
+        author=author.email,
+        **target,
+    )
+    return ApiError(refused.code, status_code=403)
+
+
 @router.post("/{connector_id}/mappings", status_code=201)
 async def add_mapping(
     conn: ConnDep, user: OidcWrite, connector_id: uuid.UUID, body: MappingBody
@@ -382,20 +396,12 @@ async def add_mapping(
         raise ApiError("profile_not_found", status_code=404)
     # Décision de Gael du 11/12/2026 (ticket fe7a46f9) : la correspondance donne ce profil à
     # chaque connexion ; un non-administrateur ne donne jamais plus que ce qu'il a, et
-    # jamais le profil Administrateur (même règle que `profiles:write`, ticket 2ea36fe8).
-    refusal = await resolve_given_profile_refusal(conn, user, profile)
-    if refusal is not None:
-        log.warning(
-            "oidc_mapping_refused",
-            reason=refusal,
-            connector_id=str(connector_id),
-            profile=str(profile_id),
-            author=user.email,
-        )
-        raise ApiError(refusal, status_code=403)
+    # jamais le profil Administrateur. Contrôlé par le service, avant toute écriture.
     try:
         async with _connector_changed(conn, user, connector_id, label, "mapping_added"):
-            mapping = await db_create_mapping(conn, connector_id, role_value, profile_id)
+            mapping = await create_mapping(conn, user, connector_id, role_value, profile)
+    except GrantRefusedError as refused:
+        raise _mapping_refused(refused, user, connector_id, profile=str(profile_id)) from None
     except MappingDuplicateError:
         raise ApiError("mapping_duplicate", status_code=409) from None
     log.info("oidc_mapping_added", connector_id=str(connector_id), role=role_value)
@@ -407,9 +413,14 @@ async def delete_mapping(
     conn: ConnDep, user: OidcWrite, connector_id: uuid.UUID, mapping_id: uuid.UUID
 ) -> None:
     label = await _require_connector(conn, connector_id)
-    async with _connector_changed(conn, user, connector_id, label, "mapping_deleted") as entry:
-        deleted = await db_delete_mapping(conn, mapping_id)
-        entry.skip = not deleted
+    # Ticket F1 : seule une correspondance de ce connecteur, et le service refuse ce que
+    # l'auteur n'aurait pas pu ajouter.
+    try:
+        async with _connector_changed(conn, user, connector_id, label, "mapping_deleted") as entry:
+            deleted = await remove_mapping(conn, user, connector_id, mapping_id)
+            entry.skip = not deleted
+    except GrantRefusedError as refused:
+        raise _mapping_refused(refused, user, connector_id, mapping=str(mapping_id)) from None
     if not deleted:
         raise ApiError("mapping_not_found", status_code=404)
     log.info("oidc_mapping_deleted", connector_id=str(connector_id))
@@ -424,7 +435,10 @@ async def reorder_mappings(
         ordered = [uuid.UUID(value) for value in body.order]
     except ValueError:
         raise ApiError("invalid_request", status_code=400) from None
-    async with _connector_changed(conn, user, connector_id, label, "mappings_reordered"):
-        await db_reorder_mappings(conn, connector_id, ordered)
+    try:
+        async with _connector_changed(conn, user, connector_id, label, "mappings_reordered"):
+            await order_mappings(conn, user, connector_id, ordered)
+    except GrantRefusedError as refused:
+        raise _mapping_refused(refused, user, connector_id) from None
     log.info("oidc_mappings_reordered", connector_id=str(connector_id))
     return {"ok": True}

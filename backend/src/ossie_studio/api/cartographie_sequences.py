@@ -81,6 +81,7 @@ from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.profiles.kind_guard import require_kind
+from ossie_studio.read_guard import each_readable
 from ossie_studio.slugs import slugify
 from ossie_studio.sources.diagrams import diagram_file
 from ossie_studio.spaces.workdir import WorkdirError
@@ -232,7 +233,14 @@ def _summary(read: SequenceRead, space: Cartographie, drawn: Rendering) -> dict[
 def _read_all(root: Path) -> list[dict[str, Any]]:
     space = read_cartographie(root)
     drawn = rendering(root)
-    return [_summary(read_sequence(root, key, space), space, drawn) for key in list_sequences(root)]
+    # Un fichier qui fait lever sa lecture est écarté et journalisé (enabler 95c13cb5) ;
+    # la validation le nomme.
+    return each_readable(
+        list_sequences(root),
+        lambda key: _summary(read_sequence(root, key, space), space, drawn),
+        event="carto_list_item_failed",
+        kind="sequence",
+    )
 
 
 def _decorate(

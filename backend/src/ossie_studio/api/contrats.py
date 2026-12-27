@@ -62,6 +62,7 @@ from ossie_studio.contrats.format import (
     FORMAT_OPENAPI,
     FORMAT_WSDL,
     FORMATS,
+    MAX_VERSION_BYTES,
     Contract,
     ContractDocument,
     ContractError,
@@ -149,8 +150,6 @@ from ossie_studio.spaces.workdir import WorkdirError
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/contrats")
 
-# Un contrat d'API pèse quelques centaines de Ko ; au-delà, c'est une erreur.
-MAX_VERSION_BYTES = 5_000_000
 MAX_DOCUMENT_BYTES = 1_000_000
 # Tags posés sur un contrat : une poignée en pratique ; au-delà, une erreur.
 MAX_TAGS = 100

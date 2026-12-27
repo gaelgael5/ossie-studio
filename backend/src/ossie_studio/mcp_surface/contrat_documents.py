@@ -162,6 +162,11 @@ _MESSAGES = {
     "contract_unreadable": "Le manifeste du contrat est illisible : {d}.",
     "contract_version_taken": "La version {d} existe déjà : la retirer d'abord.",
     "contract_version_not_found": "La version {d} n'existe pas dans ce contrat.",
+    "contract_file_too_large": (
+        "Le fichier du contrat dépasse {d} octets, la borne d'une version (la même qu'à "
+        "l'écran) : déposer un fichier plus petit, par exemple sans les exemples ni la "
+        "documentation qu'il embarque."
+    ),
     "contract_version_not_deposited": (
         "La version {d} est marquée depuis raw : elle ne se remplace pas par un dépôt."
     ),

@@ -19,10 +19,12 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.app_settings.service import DOCUMENT_MAX_BYTES, db_set
+from ossie_studio.mcp_surface import source_files
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.source_files import split_lines
 from ossie_studio.parsers.conventions import dump_schema
 from ossie_studio.sources.code_contracts import _http_points, build_contract
+from ossie_studio.sources.collect import MAX_ANALYSED_FILE_BYTES
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from tests.mcp_helpers import call_tool
 from tests.raw_helpers import store_source_raw
@@ -267,6 +269,40 @@ async def test_fichier_trop_gros_sans_plage(app: FastAPI, space: ApiSpace) -> No
         app, AGENT, "read_document", _read(space, "src/gros.py", line_start=10, line_end=20)
     )
     assert part["content"]["text"] == "x = 1\n" * 11
+
+
+def test_borne_de_lecture_celle_de_la_collecte() -> None:
+    assert source_files.MAX_READ_BYTES == MAX_ANALYSED_FILE_BYTES == 5 * 1024 * 1024
+
+
+async def test_fichier_au_dela_de_la_borne_refuse_sans_etre_lu(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket B8 : au-delà de la borne des fichiers que la collecte analyse, refus nommé, avec
+    ou sans plage, sans que le fichier soit chargé ; à la borne exacte, il se lit. La borne
+    est réduite pour le test (`src/gros.py` pèse 30 000 octets)."""
+    read: list[str] = []
+    original = Path.read_bytes
+
+    def spied(self: Path) -> bytes:
+        read.append(self.name)
+        return original(self)
+
+    monkeypatch.setattr(Path, "read_bytes", spied)
+    monkeypatch.setattr(source_files, "MAX_READ_BYTES", 29_999)
+    for extra in ({}, {"line_start": 1, "line_end": 10}):
+        refused = await _refusal(app, AGENT, "read_document", _read(space, "src/gros.py", **extra))
+        assert refused["error"] == "source_file_over_limit", extra
+        assert (refused["size_bytes"], refused["max_bytes"]) == (30_000, 29_999)
+        assert "même par plages" in refused["message"]
+        assert "/" not in refused["message"].replace("src/gros.py", "")
+    assert "gros.py" not in read
+    monkeypatch.setattr(source_files, "MAX_READ_BYTES", 30_000)
+    part = await _ok(
+        app, AGENT, "read_document", _read(space, "src/gros.py", line_start=1, line_end=10)
+    )
+    assert part["content"]["text"] == "x = 1\n" * 10
+    assert part["content"]["size_bytes"] == 30_000
 
 
 async def test_liste_par_repertoire_paginee(app: FastAPI, space: ApiSpace) -> None:

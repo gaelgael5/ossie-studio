@@ -39,7 +39,7 @@ import asyncpg
 import structlog
 
 from ossie_studio.db.refusal import VALUE_REFUSED, undoable
-from ossie_studio.db.text import is_storable_json, storable_json
+from ossie_studio.db.text import is_storable, is_storable_json, storable_json, storable_text
 from ossie_studio.doc_index import store
 from ossie_studio.doc_index.extract import (
     INDEXER_VERSION,
@@ -254,6 +254,25 @@ async def _put_content(
 # --- Comparer une vue au disque --------------------------------------------------------------
 
 
+def storable_listing(listing: Mapping[str, str]) -> dict[str, str]:
+    """Le listing tel que la base peut le ranger (ticket D6).
+
+    Un nom de fichier poussé dans le dépôt qui n'est pas de l'UTF-8 arrive de Git avec
+    des demi-caractères (`surrogateescape`) : la base le refusait, et toute la
+    comparaison de la vue avec lui, donc Validation, Publier et la recherche de l'espace.
+    Le fichier reste dans la vue sous son nom affichable (filtre commun `db/text.py`),
+    où la règle « nom de fichier lisible » le signale ; il n'est ni renommé ni modifié
+    dans le dépôt. Un vrai fichier qui porte déjà ce nom garde sa place, et deux noms
+    qui se confondent n'en font qu'un dans la vue, chacun signalé par la règle."""
+    out = {p: b for p, b in listing.items() if is_storable(p)}
+    for path, blob in sorted(listing.items()):
+        if not is_storable(path):
+            shown = storable_text(path)
+            log.warning("doc_index_path_replaced", path=shown)
+            out.setdefault(shown, blob)
+    return out
+
+
 async def compare_view(
     conn: asyncpg.Connection,
     key: ViewKey,
@@ -264,7 +283,7 @@ async def compare_view(
 ) -> Comparison:
     """Met la vue d'accord avec `listing` (chemin → empreinte, ce que Git contient) et
     la marque comparée sur `head`."""
-    listing = {p: b for p, b in listing.items() if indexable(p)}
+    listing = storable_listing({p: b for p, b in listing.items() if indexable(p)})
     view = await store.db_ensure_view(conn, key)
     indexed = await store.db_view_files(conn, view.id)
     # Une vue déjà comparée qui trouve des fichiers nouveaux ou changés : ils ont été

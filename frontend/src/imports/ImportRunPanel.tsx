@@ -110,6 +110,10 @@ export function ImportRunPanel({
   // Le fichier du dernier import lancé (undefined : l'exemple), repris pour
   // confirmer l'import après la revue des lignes taguées.
   const [file, setFile] = useState<File | undefined>(undefined)
+  // Ce que le dernier import lancé a utilisé (ticket E7) : le fichier envoyé (celui
+  // choisi, ou l'exemple en attente) et le contenu affiché d'alors. Le CSV des erreurs
+  // se calcule avec, pour lister les erreurs de cet import-là, même si la page a changé.
+  const [ran, setRan] = useState<{ file?: File; shown?: ImportShown } | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const [done, setDone] = useState<ImportRunResult | null>(null)
   const [refused, setRefused] = useState<ImportTrial | null>(null)
@@ -139,8 +143,10 @@ export function ImportRunPanel({
   const run = useMutation({
     // Le fichier d'exemple en attente part comme fichier importé : le serveur n'a
     // que l'exemple enregistré.
-    mutationFn: ({ source, decision }: { source?: File; decision?: ImportReview }) =>
-      imports.run(detail.slug, source ?? shown?.example, decision, shown),
+    mutationFn: ({ source, decision }: { source?: File; decision?: ImportReview }) => {
+      setRan({ file: source ?? shown?.example, shown })
+      return imports.run(detail.slug, source ?? shown?.example, decision, shown)
+    },
     onMutate: () => {
       setDone(null)
       setRefused(null)
@@ -194,6 +200,16 @@ export function ImportRunPanel({
     run.mutate({ source })
   }
   const blocked = review !== null || run.isPending
+  // Le CSV des erreurs de l'import affiché : son template et son fichier (ticket E7) ;
+  // sans template ni fichier, le serveur prend l'enregistré. Les réglages de lecture non
+  // enregistrés ne partent pas : la route n'en reçoit pas.
+  const ranCsv = () => ({
+    template: ran?.shown?.template,
+    file: ran?.file,
+    rest: ran?.shown?.rest,
+    dedup: ran?.shown?.dedup,
+    force: ran?.shown?.force,
+  })
   // Les relations forcées (ticket 976a3dc3) sont un choix de l'essai, pas un contenu non enregistré.
   const unsaved = shown !== undefined && Object.entries(shown).some(([name, v]) => name !== 'force' && v !== undefined)
   // Absent (ancien serveur, référentiel) ou vide : rien ne s'affiche ni ne se bloque. Un
@@ -362,7 +378,7 @@ export function ImportRunPanel({
             onDeleteObject={onDeleteObject}
             download={
               done.errors
-                ? { fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest, dedup: shown?.dedup, force: shown?.force }), name: `erreurs-${detail.slug}.csv` }
+                ? { fetch: () => imports.errorsCsv(detail.slug, ranCsv()), name: `erreurs-${detail.slug}.csv` }
                 : undefined
             }
           />
@@ -371,11 +387,11 @@ export function ImportRunPanel({
       {refused ? (
         <ImportReport
           report={refused}
-          source={detail.template}
+          source={ran?.shown?.template ?? detail.template}
           itemPath={imports.itemPath}
           onDeleteObject={onDeleteObject}
-          // Le fichier importé (ou l'exemple) avec le template enregistré (ticket 941de5c4).
-          download={{ fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest, dedup: shown?.dedup, force: shown?.force }), name: `erreurs-${detail.slug}.csv` }}
+          // Le fichier et le template de l'import refusé (tickets 941de5c4, E7).
+          download={{ fetch: () => imports.errorsCsv(detail.slug, ranCsv()), name: `erreurs-${detail.slug}.csv` }}
         />
       ) : null}
     </section>
