@@ -9,15 +9,23 @@ Deux origines fusionnées, du plus récent au plus ancien :
 Lecture seule : aucune route ne modifie ni ne supprime une ligne. Capacité
 `audit:read` ; l'historique Git d'un espace exige en plus de lire cet espace
 (`spaces:read` sur lui).
+
+Décision de Gael du 27/12/2026 (ticket F5) : `audit:read` ne voit pas tous les noms,
+l'historique suit les droits des modules. Un événement sur un référentiel, un objet de la
+cartographie ou un import que la personne ne peut pas voir par l'écran de son module est
+caché en entier : voir `audit/visibility.py`.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import datetime
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, cast
 
+import asyncpg
 from fastapi import APIRouter, Depends, Query, Request
 
 from ossie_studio.api.branches import space_credentials
@@ -31,14 +39,31 @@ from ossie_studio.audit.git_history import (
     referentiel_events,
 )
 from ossie_studio.audit.service import AuditEvent, AuditFilters, db_list_audit
+from ossie_studio.audit.visibility import (
+    CARTO_IMPORT,
+    CARTOGRAPHIE_READ,
+    INTERNAL_READ,
+    REFERENTIEL_IMPORT,
+    REFERENTIELS_READ,
+    SPACES_READ,
+    ImportScope,
+    db_spaces_with_referentiel_imports,
+    shown_referentiels,
+)
+from ossie_studio.authz.kind_rights import CARTO_OBJECT, CARTO_RELATION, VIEW, carto_kind
 from ossie_studio.cartographie.model import CARTO_DIR
+from ossie_studio.cartographie.rights import kinds_of
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto
 from ossie_studio.errors import ApiError
 from ossie_studio.governance.repo import GOVERNANCE_DIR
-from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.models import User
+from ossie_studio.profiles.kind_rights import load_kind_rights
+from ossie_studio.profiles.service import is_admin, load_capabilities
+from ossie_studio.referentiels.published import read_published
 from ossie_studio.referentiels.repo import REFERENTIELS_DIR
 from ossie_studio.spaces.branch_service import db_get_branch
+from ossie_studio.spaces.service import db_list_spaces
 from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
 
 router = APIRouter(prefix="/api/audit")
@@ -80,6 +105,14 @@ DB_TYPES = (
 GIT_TYPES = (*GOVERNANCE_TYPES, *REFERENTIEL_TYPES, *CARTOGRAPHIE_TYPES)
 
 
+def _everything(_name: str) -> bool:
+    return True
+
+
+def _nothing(_name: str) -> bool:
+    return False
+
+
 def _payload(event: AuditEvent) -> dict[str, object]:
     data = asdict(event)
     data["at"] = event.at.isoformat()
@@ -97,6 +130,84 @@ def _page(events: list[AuditEvent], limit: int) -> tuple[list[AuditEvent], bool]
     while cut < len(events) and events[cut].at == events[limit - 1].at:
         cut += 1
     return events[:cut], cut < len(events)
+
+
+async def _import_scope(
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    manager: WorkdirManager,
+    user: User,
+    object_type: str,
+) -> ImportScope | None:
+    """Les lignes d'import en base que la personne peut voir (ticket F5) ; None : toutes
+    (administrateur). Les référentiels publiés ne sont lus que pour un espace qui a des
+    lignes d'import et où la personne n'a pas le droit interne ; un espace illisible
+    (forge injoignable) n'en montre aucune."""
+    if await is_admin(conn, user):
+        return None
+    scope = ImportScope()
+    if object_type not in ("", REFERENTIEL_IMPORT, CARTO_IMPORT):
+        return scope  # aucune ligne d'import demandée : rien à lire
+    with_imports: set[uuid.UUID] | None = None
+    for space in await db_list_spaces(conn):
+        caps = await load_capabilities(conn, user, space.id)
+        if SPACES_READ not in caps:
+            continue
+        if CARTOGRAPHIE_READ in caps:
+            scope.carto_spaces.append(space.id)
+        if REFERENTIELS_READ not in caps or object_type == CARTO_IMPORT:
+            continue
+        if INTERNAL_READ in caps:
+            scope.referentiel_spaces.append(space.id)
+            continue
+        if with_imports is None:
+            with_imports = await db_spaces_with_referentiel_imports(conn)
+        if space.id not in with_imports:
+            continue
+        none: set[str] = set()
+        try:
+            shown = (
+                await read_published(conn, crypto, manager, space.id, shown_referentiels, none)
+            ).data
+        except WorkdirError:
+            continue
+        scope.referentiels.extend(f"{space.id}/{name}" for name in sorted(shown))
+    return scope
+
+
+async def _git_rights(
+    conn: asyncpg.Connection,
+    user: User,
+    caps: set[str],
+    space_id: uuid.UUID,
+    read: Callable[[Callable[[Path], object]], Awaitable[object]],
+) -> tuple[Callable[[str], bool], Callable[[str], bool]]:
+    """Ce que la personne voit de l'historique Git de l'espace (ticket F5) : les
+    référentiels, puis les types de la cartographie dont elle voit les objets. L'état
+    publié n'est lu que si le droit en dépend (pas de droit interne, réglage par type)."""
+    shown_ref: Callable[[str], bool]
+    if REFERENTIELS_READ not in caps:
+        shown_ref = _nothing
+    elif INTERNAL_READ in caps:
+        shown_ref = _everything
+    else:
+        names = cast(set[str], await read(shown_referentiels))
+        shown_ref = names.__contains__
+    rights = await load_kind_rights(conn, user, space_id)
+    kinds: dict[str, str] = {}
+    if rights.restricts(CARTO_OBJECT) or rights.restricts(CARTO_RELATION):
+        kinds = cast(dict[str, str], await read(lambda root: kinds_of(root, _carto_types(root))))
+
+    def shown_type(slug: str) -> bool:
+        return rights.allows(kinds.get(slug) or carto_kind(slug, False), VIEW)
+
+    return shown_ref, shown_type
+
+
+def _carto_types(root: Path) -> list[str]:
+    """Les types dont des objets sont publiés (dossiers de `cartographie/objets/`)."""
+    base = root / CARTO_DIR / "objets"
+    return sorted(d.name for d in base.iterdir() if d.is_dir()) if base.is_dir() else []
 
 
 @router.get("")
@@ -119,8 +230,10 @@ async def list_audit(
     )
     # Une ligne de plus que la page : savoir s'il en reste.
     events: list[AuditEvent] = []
+    manager: WorkdirManager = request.app.state.workdir_manager
     if object_type not in GIT_TYPES:
-        events = await db_list_audit(conn, filters, limit + 1)
+        imports = await _import_scope(conn, crypto, manager, user, object_type)
+        events = await db_list_audit(conn, filters, limit + 1, imports)
     if space_id is not None and branch_id is not None and object_type not in DB_TYPES:
         branch = await db_get_branch(conn, branch_id)
         if branch is None or branch.space_id != space_id:
@@ -128,13 +241,26 @@ async def list_audit(
         # L'historique Git d'un espace n'est rendu qu'à qui lit cet espace (profil de base
         # ou équipe rattachée) ; sinon, la même réponse qu'une branche inconnue : la
         # réponse ne dit pas qu'un espace caché existe.
-        if "spaces:read" not in await load_capabilities(conn, user, space_id):
+        caps = await load_capabilities(conn, user, space_id)
+        if SPACES_READ not in caps:
             raise ApiError("branch_not_found", status_code=404)
         space, username, token = await space_credentials(conn, crypto, space_id)
+
+        async def read(fn: Callable[[Path], object]) -> object:
+            async with manager.read_copy(
+                space.id, branch.git_ref, space.repo_url, username, token
+            ) as (root, _env, _head):
+                return fn(root)
+
+        shown_ref: Callable[[str], bool]
+        shown_type: Callable[[str], bool]
         try:
+            if await is_admin(conn, user):
+                shown_ref, shown_type = _everything, _everything
+            else:
+                shown_ref, shown_type = await _git_rights(conn, user, caps, space_id, read)
             # Historique publié seulement (un brouillon n'a pas d'histoire) : la
             # copie partagée de la branche, sans passer par le brouillon.
-            manager: WorkdirManager = request.app.state.workdir_manager
             commits = await manager.path_log(
                 space.id,
                 branch.git_ref,
@@ -167,8 +293,8 @@ async def list_audit(
         events = [
             *events,
             *governance_events(commits, filters),
-            *referentiel_events(ref_commits, filters),
-            *cartographie_events(carto_commits, filters),
+            *referentiel_events(ref_commits, filters, shown_ref),
+            *cartographie_events(carto_commits, filters, shown_type),
         ]
     events.sort(key=lambda e: e.at, reverse=True)
     page, more = _page(events, limit)

@@ -103,6 +103,25 @@ def _db_dropper() -> Iterator[BackgroundDropper]:
         dropper.close()
 
 
+@pytest.fixture(autouse=True)
+def forge_locale() -> Iterator[None]:
+    """Les tests simulent une forge par un dépôt posé sur le disque (dépôt nu, `file://`),
+    que la garde des protocoles locaux de git interdit en service (ticket A6-bis). Levée
+    ici pour tous les tests ; `protocoles_locaux_interdits` la remet. Contexte à part : un
+    test qui appelle `monkeypatch.undo()` ne la remet pas en place."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("ossie_studio.spaces.gitcli.ALLOW_LOCAL_FORGE", True)
+        yield
+
+
+@pytest.fixture
+def protocoles_locaux_interdits(forge_locale: None) -> Iterator[None]:
+    """La garde des protocoles locaux telle qu'en service (ticket A6-bis)."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("ossie_studio.spaces.gitcli.ALLOW_LOCAL_FORGE", False)
+        yield
+
+
 @pytest.fixture
 def legacy_symlinks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Une vue extraite avant la décision de Gael du 11/12/2026 (ticket 15e80eea) : git y

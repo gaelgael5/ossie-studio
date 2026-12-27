@@ -28,6 +28,7 @@ from ossie_studio.drafts.store import DraftObject
 from ossie_studio.forges.base import repo_path
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.parsers.conventions import load_schema
+from ossie_studio.spaces.workdir import WorkdirError
 from tests import fake_forge
 from tests.conftest import create_plain_user, db_fetch, wire_fake_idp
 from tests.space_fixture import (
@@ -421,6 +422,38 @@ async def test_fusionner_maintenant_repropose_la_fusion_de_ma_publication(
     assert ready["pending_publication"] is None
     again = await sp.client.post(f"{sp.base}/draft/publication/merge")
     assert again.status_code == 409 and again.json()["error"] == "publication_not_pending"
+
+
+@pytest.mark.parametrize("code", ["repo_access_lost", "worktree_busy"])
+async def test_fusionner_maintenant_fusion_faite_mais_copie_en_panne_dit_fusionnee(
+    app: FastAPI, sp: ApiSpace, forge: Any, monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    """Ticket d0fb2bec (décision de Gael, 27/12/2026 : « dire réussi ») : la forge fusionne,
+    puis la copie ne se réaligne pas. La réponse dit la publication fusionnée ; un second
+    clic aussi ; la relecture suivante de la forge sort le publié du brouillon."""
+    monkeypatch.setattr(fake_forge, "PROTECTED_BASES", {BASE})
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    await _caps(app, "spaces:pr_merge")
+    assert (await _publish(sp))["outcome"] == "pr"
+    monkeypatch.setattr(fake_forge, "PROTECTED_BASES", set())
+
+    async def unreachable(*_args: object, **_kwargs: object) -> bool:
+        raise WorkdirError(code)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(settle, "settle_merged", unreachable)
+        merged = await sp.client.post(f"{sp.base}/draft/publication/merge")
+        assert merged.status_code == 200, merged.text
+        assert merged.json() == {"result": "merged"}
+        again = await sp.client.post(f"{sp.base}/draft/publication/merge")
+        assert again.status_code == 200, again.text
+        assert again.json() == {"result": "merged"}
+    assert load_schema(forge_read(sp, OBJ) or "") == {"a": 1}
+    assert _personal(sp) == []
+    monkeypatch.setattr(settle, "RECONCILE_EVERY_SECONDS", 0)
+    assert (await _readiness(app, sp))["pending_publication"] is None
+    assert await _draft(app) == {}
 
 
 async def test_fusionner_maintenant_demande_le_droit_de_fusion(

@@ -90,3 +90,94 @@ describe('useCommitMessage', () => {
     expect(field.value).toBe('Pas encore enregistré')
   }, 15000)
 })
+
+// Ticket E10 : le texte du champ appartient à une branche. La page de publication reste
+// montée quand seule la branche de l'adresse change (lien du menu de la personne après un
+// changement d'espace ou de branche regardée) : le champ repart du commentaire de la
+// nouvelle branche, et la saisie en attente part pour la branche quittée.
+describe('useCommitMessage, changement de branche', () => {
+  function BranchPage({ branchId }: { branchId: string }) {
+    const draft = useQuery({ queryKey: ['draft', 's1', branchId], queryFn: () => api.myDraft('s1', branchId) })
+    const comment = useCommitMessage('s1', branchId, draft.data)
+    return <textarea aria-label="commentaire" value={comment.text} onChange={(e) => comment.change(e.target.value)} />
+  }
+
+  /** Serveur doublé par branche : les PUT répondent après `releasePut()`, les GET aussitôt
+   *  (ou en panne pour les branches de `failing`). */
+  function stubBranches(saved: Record<string, string>, failing: string[] = []) {
+    const puts: { branch: string; message: string }[] = []
+    const pendingPuts: (() => void)[] = []
+    vi.stubGlobal('fetch', vi.fn((path: string, init?: RequestInit) => {
+      const branch = path.split('/')[5]
+      const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
+      if (init?.method === 'PUT') {
+        const message = JSON.parse(String(init.body)).message
+        puts.push({ branch, message })
+        return new Promise((resolve) => pendingPuts.push(() => {
+          saved[branch] = message
+          resolve(reply({ commit_message: message }))
+        }))
+      }
+      if (failing.includes(branch)) return Promise.resolve(reply({ detail: { code: 'internal', message: 'panne' } }, 500))
+      return Promise.resolve(reply(draftOf(saved[branch] ?? '')))
+    }))
+    const releasePut = () => act(async () => {
+      pendingPuts.splice(0).forEach((resolve) => resolve())
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    return { puts, releasePut }
+  }
+
+  function renderBranch(cached: Record<string, string>) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    for (const [branch, message] of Object.entries(cached)) client.setQueryData(['draft', 's1', branch], draftOf(message))
+    const view = render(<QueryClientProvider client={client}><BranchPage branchId="b1" /></QueryClientProvider>)
+    const go = (branchId: string) => view.rerender(<QueryClientProvider client={client}><BranchPage branchId={branchId} /></QueryClientProvider>)
+    return { go, field: () => screen.getByLabelText('commentaire') as HTMLTextAreaElement }
+  }
+
+  it('la saisie pas encore enregistrée ne suit pas sur la branche suivante, et part pour la branche quittée', async () => {
+    const { puts, releasePut } = stubBranches({ b1: '', b2: '' })
+    const { go, field } = renderBranch({ b1: '', b2: '' })
+    await userEvent.type(field(), 'Correction des prix')
+    go('b2')
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(field().value).toBe('')
+    expect(puts).toEqual([{ branch: 'b1', message: 'Correction des prix' }])
+    await releasePut()
+    expect(field().value).toBe('')
+  }, 15000)
+
+  it('pendant l’enregistrement de la branche quittée, le champ montre le commentaire de la branche suivante', async () => {
+    const { releasePut } = stubBranches({ b1: '', b2: 'Soldes d’hiver' })
+    const { go, field } = renderBranch({ b1: '', b2: 'Soldes d’hiver' })
+    await userEvent.type(field(), 'Correction des prix')
+    go('b2')
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(field().value).toBe('Soldes d’hiver')
+    await releasePut()
+    expect(field().value).toBe('Soldes d’hiver')
+  }, 15000)
+
+  it('lecture du brouillon de la branche suivante en panne : le champ est vide', async () => {
+    const { releasePut } = stubBranches({ b1: '' }, ['b2'])
+    const { go, field } = renderBranch({ b1: '' })
+    await userEvent.type(field(), 'Correction des prix')
+    go('b2')
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(field().value).toBe('')
+    await releasePut()
+    expect(field().value).toBe('')
+  }, 15000)
+
+  it('retour sur la branche quittée : le champ montre son commentaire enregistré', async () => {
+    const { puts, releasePut } = stubBranches({ b1: '', b2: 'Soldes d’hiver' })
+    const { go, field } = renderBranch({ b1: '', b2: 'Soldes d’hiver' })
+    await userEvent.type(field(), 'Correction des prix')
+    go('b2')
+    await releasePut()
+    go('b1')
+    await waitFor(() => expect(field().value).toBe('Correction des prix'))
+    expect(puts.map((p) => p.branch)).toEqual(['b1'])
+  }, 15000)
+})

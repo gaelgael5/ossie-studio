@@ -61,28 +61,6 @@ export function useDraftView(branchId: string | null): DraftViewMode {
   )
 }
 
-/** Ajoute `view=published` aux lectures de la branche quand la vue publiée est
- * choisie : le serveur ignore alors le brouillon (les écritures n'en ont cure). */
-export function withDraftView(path: string, method: string | undefined): string {
-  if ((method ?? 'GET') !== 'GET') return path
-  const match = BRANCH_PATH.exec(path)
-  // Les routes du brouillon lui-même (…/branches/<id>/draft…) restent telles quelles.
-  if (!match || /\/branches\/[^/?]+\/draft(?:[/?]|$)/.test(path)) return path
-  // Une lecture qui nomme sa vue la garde : le recalcul d'un cliché à la publication lit le
-  // contenu qui va être publié, quelle que soit la vue choisie à l'écran (ticket 417b9411).
-  if (/[?&]view=/.test(path)) return path
-  if (readDraftView(match[1] ?? null) !== 'published') return path
-  return `${path}${path.includes('?') ? '&' : '?'}view=published`
-}
-
-// --- Première modification : retour en vue fusionnée (bug a512d8c3) ---------------------
-// Gael : « quand l'utilisateur commence à faire ses premières modifications il faut
-// automatiquement changer la vue en fusionné. » Toute écriture va dans le brouillon :
-// en vue « Publiée » ou « Brouillon », l'écran ne montrerait pas ce sur quoi elle
-// s'applique (un ajout se heurtait à un objet invisible). Dès qu'une écriture part
-// vers une branche, la vue de cette branche repasse en « Fusionnée », et les écrans
-// se relisent (les abonnés de `onAutoMerged`).
-
 // Les POST qui ne modifient rien : aperçus, essais, prévisualisations, et (ticket 8c590ff2)
 // vérifications, « Tester », analyses avant dépôt, recherches — chacun relu côté serveur
 // (« rien n'est écrit »). La vérification des valeurs part seule à l'ouverture d'un
@@ -110,11 +88,41 @@ const READ_ONLY_POST = [
   /\/sources\/[^/]+\/watch\/check$/,
 ]
 
-function isReadOnlyPost(path: string, method: string): boolean {
-  if (method !== 'POST') return false
+/** Une lecture : un GET, ou un POST de `READ_ONLY_POST`. Seul endroit qui le décide : la
+ * vue choisie s'applique aux lectures (`withDraftView`, ticket edb24b54 : une vérification
+ * faite en POST se calculait avec le brouillon en vue « Publiée »), et seules les autres
+ * requêtes, des écritures, repassent la vue en « Fusionnée » (`mergeViewBeforeWrite`). */
+function isRead(path: string, method: string | undefined): boolean {
+  const verb = (method ?? 'GET').toUpperCase()
+  if (verb === 'GET') return true
+  if (verb !== 'POST') return false
   const bare = path.split('?')[0] ?? path
   return READ_ONLY_POST.some((pattern) => pattern.test(bare))
 }
+
+/** Ajoute `view=published` aux lectures de la branche (GET, et POST qui ne font que lire)
+ * quand la vue publiée est choisie : le serveur ignore alors le brouillon. Jamais à une
+ * écriture : elle irait sur un contenu que la personne ne voit pas (bug a512d8c3). */
+export function withDraftView(path: string, method: string | undefined): string {
+  if (!isRead(path, method)) return path
+  const match = BRANCH_PATH.exec(path)
+  // Les routes du brouillon lui-même (…/branches/<id>/draft…) restent telles quelles.
+  if (!match || /\/branches\/[^/?]+\/draft(?:[/?]|$)/.test(path)) return path
+  // Une lecture qui nomme sa vue la garde : le recalcul d'un cliché à la publication lit le
+  // contenu qui va être publié, quelle que soit la vue choisie à l'écran (ticket 417b9411).
+  if (/[?&]view=/.test(path)) return path
+  if (readDraftView(match[1] ?? null) !== 'published') return path
+  return `${path}${path.includes('?') ? '&' : '?'}view=published`
+}
+
+// --- Première modification : retour en vue fusionnée (bug a512d8c3) ---------------------
+// Gael : « quand l'utilisateur commence à faire ses premières modifications il faut
+// automatiquement changer la vue en fusionné. » Toute écriture va dans le brouillon :
+// en vue « Publiée » ou « Brouillon », l'écran ne montrerait pas ce sur quoi elle
+// s'applique (un ajout se heurtait à un objet invisible). Dès qu'une écriture part
+// vers une branche, la vue de cette branche repasse en « Fusionnée », et les écrans
+// se relisent (les abonnés de `onAutoMerged`).
+
 const autoMergedListeners = new Set<(branchId: string) => void>()
 
 /** S'abonner au retour automatique en vue fusionnée (relire les écrans). */
@@ -127,8 +135,7 @@ export function onAutoMerged(listener: (branchId: string) => void): () => void {
  * Rend vrai si la vue a changé. Les routes du brouillon lui-même (publier, fusionner,
  * abandonner) n'y touchent pas. */
 export function mergeViewBeforeWrite(path: string, method: string | undefined): boolean {
-  const verb = method ?? 'GET'
-  if (verb === 'GET' || isReadOnlyPost(path, verb)) return false
+  if (isRead(path, method)) return false
   const match = BRANCH_PATH.exec(path)
   if (!match || /\/branches\/[^/?]+\/draft(?:[/?]|$)/.test(path)) return false
   const branchId = match[1] ?? ''

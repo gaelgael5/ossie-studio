@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.api import publish as publish_api
+from ossie_studio.drafts import settle
 from ossie_studio.forges.base import PR_MERGED, PR_OPEN, ForgeError, PullRequest
 from ossie_studio.parsers.conventions import load_schema
 from ossie_studio.spaces.workdir import WorkdirError
@@ -428,7 +429,7 @@ async def test_fusion_faite_mais_reglement_du_brouillon_en_echec_la_publication_
     await set_credential(app, sp)
     await _caps(app, "spaces:pr_merge")
     with monkeypatch.context() as patch:
-        patch.setattr(publish_api, "settle_merged", unreachable)
+        patch.setattr(settle, "settle_merged", unreachable)
         done = await _publish(sp)
     assert done.status_code == 200, done.text
     assert done.json()["outcome"] == "merged"

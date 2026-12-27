@@ -52,3 +52,7 @@ export interface PlantUmlRequest {
   origin: string
   includes: PlantUmlInclude[]
 }
+
+/** Ce que le worker renvoie à la page : l'annonce qu'un rendu commence (moteur chargé, tour
+ * venu), puis son résultat. Le délai d'un rendu bloqué part de l'annonce (ticket 748ad20a). */
+export type PlantUmlWorkerMessage = { id: number; started: true } | { id: number; outcome: PlantUmlOutcome }

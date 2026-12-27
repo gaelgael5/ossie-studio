@@ -667,6 +667,29 @@ def check_git_config(text: str, entry: str) -> None:
         key = re.split(r"[\s=]", line, maxsplit=1)[0].lower()
         if not section or key not in _GIT_ALLOWED[section]:
             raise RestoreRefused("restore_git_config", entry=entry[:200])
+        if section == "remote" and key in _REMOTE_ADDRESS_KEYS:
+            _check_remote_address(line, entry)
+
+
+# Les clés d'un dépôt distant qui portent son adresse.
+_REMOTE_ADDRESS_KEYS = frozenset({"url", "pushurl"})
+_REMOTE_ADDRESS = re.compile(r"https?://", re.IGNORECASE)
+
+
+def _check_remote_address(line: str, entry: str) -> None:
+    """Refuse une adresse de dépôt distant qui n'est pas en http(s) (ticket A6-bis).
+
+    Ossie ne clone une copie de travail que depuis l'adresse d'un espace, toujours en
+    http(s) (`validate_space`). Toute autre adresse ferait parler git à un autre dépôt que
+    la forge, un dossier du serveur par exemple. Le début de la valeur suffit : git lit la
+    valeur depuis le premier caractère après `=`, un guillemet ouvrant mis à part, et une
+    valeur qui commence par `http://` ou `https://` reste une adresse de ce protocole."""
+    _key, sep, value = line.partition("=")
+    value = value.strip()
+    if value.startswith('"'):
+        value = value[1:]
+    if not sep or not _REMOTE_ADDRESS.match(value):
+        raise RestoreRefused("restore_git_config", entry=entry[:200])
 
 
 def scan_volume(archive: zipfile.ZipFile, name: str, part: Part) -> _TarRules:

@@ -57,6 +57,7 @@ from ossie_studio.contrats.format import (
 )
 from ossie_studio.contrats.pdf import pdf_documents, pdf_renderer
 from ossie_studio.contrats.public_links import (
+    AUDIT_TYPE,
     PUBLIC_PREFIX,
     PublicLink,
     db_active_link,
@@ -88,7 +89,6 @@ router = APIRouter(prefix=contrats_router.prefix)
 public_router = APIRouter(prefix=PUBLIC_PREFIX)
 
 SHARE = "contrats:share"
-AUDIT_TYPE = "contract_public_link"
 
 
 # --- Lecture de l'état publié ------------------------------------------------------------

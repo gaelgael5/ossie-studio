@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { errorOfImage, guardNetwork, svgTexts, withoutSdlShapes } from './engine'
+import { createEngine, errorOfImage, guardNetwork, svgTexts, withoutSdlShapes } from './engine'
 import { encodePng, installDomShim } from './domShim'
 
 // Ticket docflow 035c5fe0 : les pièces du lecteur qui ne demandent pas le moteur.
@@ -102,5 +102,43 @@ describe('DOM du worker', () => {
     const stream = body.pipeThrough(new DecompressionStream('deflate'))
     const pixels = new Uint8Array(await new Response(stream).arrayBuffer())
     expect([...pixels]).toEqual([0, 255, 0, 0, 255, 0, 0, 255, 255])
+  })
+})
+
+describe('début annoncé d’un rendu', () => {
+  // Ticket docflow 748ad20a : la page mesure le délai d'un rendu à partir de cette
+  // annonce ; elle vient après le chargement du moteur et après les rendus précédents.
+  it('après le chargement du moteur, et chaque rendu à son tour', async () => {
+    const events: string[] = []
+    let releaseEngine: () => void = () => undefined
+    const engineLoaded = new Promise<void>((done) => (releaseEngine = done))
+    const fakeEngine = {
+      renderToString(lines: string[], ok: (svg: string) => void) {
+        events.push(`rendu ${lines.find((l) => l.startsWith('A'))}`)
+        ok('<svg xmlns="http://www.w3.org/2000/svg"><text>A</text></svg>')
+      },
+    }
+    const engine = createEngine(
+      {},
+      {
+        viz: async () => ({}),
+        engine: async () => {
+          await engineLoaded
+          events.push('moteur chargé')
+          return fakeEngine
+        },
+        library: async () => undefined,
+        support: async () => undefined,
+      },
+      'http://localhost/',
+    )
+    const request = (name: string) => ({ text: `@startuml\n${name} -> B\n@enduml`, origin: 'docs/a.puml', includes: [] })
+    const first = engine.render(request('A1'), () => events.push('début A1'))
+    const second = engine.render(request('A2'), () => events.push('début A2'))
+    await Promise.resolve()
+    expect(events).toEqual([])
+    releaseEngine()
+    await Promise.all([first, second])
+    expect(events).toEqual(['moteur chargé', 'début A1', 'rendu A1 -> B', 'début A2', 'rendu A2 -> B'])
   })
 })

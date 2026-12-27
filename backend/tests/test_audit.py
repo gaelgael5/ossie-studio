@@ -308,3 +308,126 @@ async def test_historique_git_refuse_sans_lecture_de_l_espace(
         seen = await bea.get("/api/audit", params=params)
         assert seen.status_code == 200, seen.text
         assert read
+
+
+# --- Ticket F5 : l'historique suit les droits des modules (décision de Gael, 27/12/2026) ------
+
+_INTERNAL_MODEL: dict[str, object] = {
+    "title": "Remises",
+    "type": "object",
+    "x-key": ["code"],
+    "x-interne": True,
+    "required": ["code"],
+    "properties": {"code": {"type": "string"}},
+}
+_ORDINARY_MODEL = {k: v for k, v in _INTERNAL_MODEL.items() if k != "x-interne"}
+
+
+async def _import_row(app: FastAPI, branch_id: object, name: str) -> None:
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO audit_log (actor_label, action, object_type, object_id, object_label,"
+            " detail) VALUES ('robot', 'updated', 'referentiel_import', $1, $2, '{}'::jsonb)",
+            f"{branch_id}/{name}/mensuel",
+            f"{name} - mensuel",
+        )
+
+
+async def _labels(http: AsyncClient, **params: str) -> list[str]:
+    response = await http.get("/api/audit", params=params)
+    assert response.status_code == 200, response.text
+    return sorted(e["object_label"] for e in response.json()["events"])
+
+
+async def test_historique_cache_ce_que_les_modules_cachent(
+    app: FastAPI, client: AsyncClient, tmp_path: Path
+) -> None:
+    from ossie_studio.referentiels.model import dump_model
+    from ossie_studio.referentiels.repo import model_path
+    from tests.space_fixture import forge_edit
+
+    space = await make_api_space(client, app, tmp_path)
+    forge_edit(
+        space,
+        {
+            model_path("remises"): dump_model(_INTERNAL_MODEL),
+            model_path("pays"): dump_model(_ORDINARY_MODEL),
+            "cartographie/objets/fournisseur/fou-globex.yaml": "cle: FOU-GLOBEX\n",
+        },
+    )
+    for name in ("remises", "pays"):
+        await _import_row(app, space.branch_id, name)
+    await _import_row(app, uuid.uuid4(), "orpheline")
+    git = {"space_id": str(space.space_id), "branch_id": str(space.branch_id)}
+
+    await _auditor(app, "lectrice@example.org", "audit:read,spaces:read,referentiels:read")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as bea:
+        await login(bea, "lectrice@example.org", "mot-de-passe-auditeur")
+        seen = await _labels(bea, **git)
+        assert "pays" in seen and "pays - mensuel" in seen
+        assert not [label for label in seen if "remises" in label or "FOU-GLOBEX" in label]
+        assert "orpheline - mensuel" not in seen
+        imports = await _labels(bea, type="referentiel_import")
+        assert imports == ["pays - mensuel"]
+
+    await _auditor(app, "sans-espace@example.org", "audit:read")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as eve:
+        await login(eve, "sans-espace@example.org", "mot-de-passe-auditeur")
+        assert await _labels(eve, type="referentiel_import") == []
+
+    await _auditor(
+        app,
+        "controleuse@example.org",
+        "audit:read,spaces:read,referentiels:read,referentiels:internal_read,cartographie:read",
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as cle:
+        await login(cle, "controleuse@example.org", "mot-de-passe-auditeur")
+        seen = await _labels(cle, **git)
+        assert {"remises", "pays", "FOU-GLOBEX", "remises - mensuel"} <= set(seen)
+        assert "orpheline - mensuel" not in seen
+
+    # Un administrateur voit tout, comme avant, lignes orphelines comprises.
+    admin = await _labels(space.client, type="referentiel_import")
+    assert admin == ["orpheline - mensuel", "pays - mensuel", "remises - mensuel"]
+
+
+async def test_referentiel_supprime_cache_sans_le_droit_interne(
+    app: FastAPI, client: AsyncClient, tmp_path: Path
+) -> None:
+    """Critère 3 : un référentiel supprimé depuis ne dit plus s'il était interne ; il est
+    caché à qui n'a pas `referentiels:internal_read`."""
+    from ossie_studio.referentiels.model import dump_model
+    from ossie_studio.referentiels.repo import model_path
+    from tests.space_fixture import forge_edit
+
+    space = await make_api_space(client, app, tmp_path)
+    forge_edit(space, {model_path("ancien"): dump_model(_ORDINARY_MODEL)})
+    forge_edit(space, {model_path("ancien"): None})
+    git = {"space_id": str(space.space_id), "branch_id": str(space.branch_id)}
+    await _auditor(app, "lectrice@example.org", "audit:read,spaces:read,referentiels:read")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as bea:
+        await login(bea, "lectrice@example.org", "mot-de-passe-auditeur")
+        assert "ancien" not in await _labels(bea, **git)
+    assert "ancien" in await _labels(space.client, **git)
+
+
+async def test_pagination_ne_mene_pas_a_une_page_vide(
+    app: FastAPI, client: AsyncClient, tmp_path: Path
+) -> None:
+    """Critère 4 : les lignes cachées ne comptent pas dans la page."""
+    from ossie_studio.referentiels.model import dump_model
+    from ossie_studio.referentiels.repo import model_path
+    from tests.space_fixture import forge_edit
+
+    space = await make_api_space(client, app, tmp_path)
+    forge_edit(space, {model_path("pays"): dump_model(_ORDINARY_MODEL)})
+    await _import_row(app, space.branch_id, "pays")
+    for _ in range(3):
+        await _import_row(app, uuid.uuid4(), "orpheline")
+    await _auditor(app, "lectrice@example.org", "audit:read,spaces:read,referentiels:read")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as bea:
+        await login(bea, "lectrice@example.org", "mot-de-passe-auditeur")
+        page = await bea.get("/api/audit", params={"type": "referentiel_import", "limit": "1"})
+        body = page.json()
+        assert [e["object_label"] for e in body["events"]] == ["pays - mensuel"]
+        assert body["next"] is None

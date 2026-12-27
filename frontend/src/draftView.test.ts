@@ -21,6 +21,55 @@ describe('withDraftView', () => {
   })
 })
 
+describe('withDraftView : une lecture faite en POST suit la vue choisie (ticket edb24b54)', () => {
+  const B = '/api/spaces/s1/branches/b1'
+  afterEach(() => window.localStorage.clear())
+
+  it('en vue « Publiée », une lecture POST porte view=published', () => {
+    writeDraftView('b1', 'published')
+    expect(withDraftView(`${B}/referentiels/devises/valeurs/verification`, 'POST')).toBe(
+      `${B}/referentiels/devises/valeurs/verification?view=published`,
+    )
+    expect(withDraftView(`${B}/referentiels/x/imports/y/apercu?q=FR`, 'POST')).toBe(
+      `${B}/referentiels/x/imports/y/apercu?q=FR&view=published`,
+    )
+    expect(withDraftView(`${B}/sources/git-api/openapi-search`, 'POST')).toBe(
+      `${B}/sources/git-api/openapi-search?view=published`,
+    )
+  })
+
+  it('une écriture POST, PUT ou DELETE ne porte jamais view=published', () => {
+    writeDraftView('b1', 'published')
+    expect(withDraftView(`${B}/cartographie/types`, 'POST')).toBe(`${B}/cartographie/types`)
+    expect(withDraftView(`${B}/referentiels/x/valeurs/verification`, 'PUT')).toBe(
+      `${B}/referentiels/x/valeurs/verification`,
+    )
+    expect(withDraftView(`${B}/contrats/CTR-X/versions/analyser`, 'DELETE')).toBe(
+      `${B}/contrats/CTR-X/versions/analyser`,
+    )
+  })
+
+  it('en vue « Fusionnée » ou « Brouillon », la lecture POST ne change pas', () => {
+    for (const mode of ['merged', 'draft'] as const) {
+      writeDraftView('b1', mode)
+      expect(withDraftView(`${B}/cartographie/processus/verifier`, 'POST')).toBe(`${B}/cartographie/processus/verifier`)
+    }
+  })
+
+  it('une lecture POST qui nomme sa vue la garde, sans doublon', () => {
+    writeDraftView('b1', 'published')
+    const path = `${B}/cartographie/voisinage/hydrate?view=merged`
+    expect(withDraftView(path, 'POST')).toBe(path)
+    const already = `${B}/cartographie/voisinage/hydrate?view=published`
+    expect(withDraftView(already, 'POST')).toBe(already)
+  })
+
+  it('les routes du brouillon lui-même restent inchangées', () => {
+    writeDraftView('b1', 'published')
+    expect(withDraftView(`${B}/draft/apercu`, 'POST')).toBe(`${B}/draft/apercu`)
+  })
+})
+
 describe('mergeViewBeforeWrite (bug a512d8c3)', () => {
   it('la première écriture vers une branche repasse sa vue en « Fusionnée »', () => {
     const seen: string[] = []

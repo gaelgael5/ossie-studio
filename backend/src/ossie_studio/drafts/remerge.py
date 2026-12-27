@@ -26,7 +26,7 @@ from ossie_studio.drafts.settle import (
     _delete_personal_branch,
     _forge_error,
     branch_access,
-    settle_merged,
+    settle_merged_or_defer,
     settle_returned,
 )
 from ossie_studio.errors import ApiError
@@ -93,7 +93,9 @@ async def merge_pending(
             raise _forge_error(exc) from None
         log.info("publication_remerge_refused", publication=str(publication.id))
         return {"result": REFUSED, "reason": exc.reason or exc.code}
-    await settle_merged(state, conn, access, publication)
+    # Ticket d0fb2bec : fusionnée sur la forge, la réponse le dit, même si la copie ne se
+    # réaligne pas tout de suite (la relecture suivante de la forge règle la publication).
+    await settle_merged_or_defer(state, conn, access, publication)
     await _delete_personal_branch(state, access, secret, publication)
     log.info("publication_remerged", publication=str(publication.id))
     return {"result": MERGED}
