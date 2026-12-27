@@ -5129,12 +5129,16 @@ export const en = {
     // Kinds of files of the Publish page (ticket 7027bd01) that `gsType` does not name: a
     // file attached to an item bears the name of the item, its kind says which one it is.
     fileKind: {
+      carto_domaine: 'Cartography domain',
       carto_fiche: 'Generated sheet',
       carto_graphique: 'Model, layout',
       carto_import: 'Object type, import',
       carto_liens: 'Object, links',
       carto_regles: 'Model rules',
       carto_type_extend: 'Object type, settings',
+      contrat_domaine: 'Contract domain',
+      contrat_import: 'Import contract',
+      contrat_import_version: 'Import contract, version',
       contrat_piece_jointe: 'Contract, attachment',
       contrat_schema: 'Contract, schema',
       contrat_version: 'Contract, version',

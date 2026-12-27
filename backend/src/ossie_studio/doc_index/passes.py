@@ -302,6 +302,12 @@ class Validation:
 
         async def in_view(ctx: ViewContext, state: DraftState) -> PassResult:
             overrides = {o.path: o.content for o in state.objects}
+            if None in overrides.values():
+                # La page Publier nomme un élément supprimé d'après la version publiée
+                # (`doc_index/labels.py`) : la passe du brouillon seul ne la lisait pas, et ce
+                # nom manquait tant qu'aucune autre page ne l'avait remise à jour (ticket
+                # 24e04c21 : jamais comparée, ou indexée avant une livraison).
+                await workdir.refresh_published(key, ctx)
             return await validate(ctx.path, ctx.env, ctx.head, overrides)
 
         return await workdir.run_in_view(key.space_id, slug, repo_url, username, token, in_view)

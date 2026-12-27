@@ -1,5 +1,5 @@
-"""Le nom sous lequel la page Publier montre un fichier (ticket 7027bd01, epic « Publication
-compréhensible »).
+"""Le nom sous lequel la page Publier montre un fichier (tickets 7027bd01 et 24e04c21, epic
+« Publication compréhensible »).
 
 Raison : un chemin de fichier parle à qui connaît le dépôt ; les autres reconnaissent leur
 fiche à son nom. Chaque fichier reçoit un **nom**, un **genre** (que l'écran traduit) et,
@@ -8,7 +8,8 @@ pour un objet de la cartographie, le **titre de son type** (« Application »).
 Tout vient de l'index : aucun fichier n'est lu. Quatre cas :
 - **un document** : son nom, tel que l'index l'a extrait ;
 - **un fichier qui n'est pas un document du registre** mais dont l'index garde le nom (un
-  contrat, un répertoire de la documentation, un préréglage de nommage) : ce nom ;
+  contrat, un domaine, un préréglage de nommage : `doc_index/names.py` ; un répertoire de la
+  documentation) : ce nom ;
 - **un fichier rattaché à un élément** (les valeurs d'un référentiel, une version de contrat,
   l'extension d'un type…) : le nom de cet élément. Son genre et son chemin le distinguent ;
 - **rien de tout cela**, un fichier illisible ou un élément sans nom : pas de nom, l'écran
@@ -30,18 +31,18 @@ from dataclasses import dataclass
 from typing import Any
 
 import asyncpg
-import yaml
 
 from ossie_studio.cartographie.diagram import GRAPHIC_SUFFIX, MODEL_SUFFIX, MODELS_DIR
 from ossie_studio.cartographie.model import CARTO_DIR, OBJECT_SUFFIX, OBJECTS_DIR, TYPES_DIR
 from ossie_studio.cartographie.object_links import LINKS_DIR
 from ossie_studio.contrats import format as contrats
-from ossie_studio.contrats.indexed import MANIFEST_FACT
+from ossie_studio.doc_index.names import FACT as NAME_FACT
+from ossie_studio.doc_index.names import named_file, yaml_mapping
 from ossie_studio.doc_index.state import DELETED, FileState, ValidationState
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.documentation.indexed import FACT as DOCUMENTATION_FACT
 from ossie_studio.domains import documents as domains
-from ossie_studio.sources.naming_presets import PRESET_TEXT_FACT
+from ossie_studio.imports.contracts import IMPORT_CONTRACTS_DIR, MANIFEST_NAME
 
 
 @dataclass(frozen=True)
@@ -105,7 +106,11 @@ _PARTS: tuple[tuple[re.Pattern[str], str, tuple[str, ...]], ...] = tuple(
             "schema_asset_extend",
             tuple(f"{_ASSET}{suffix}" for suffix in (".schema.yaml", ".schema.json", ".json")),
         ),
-        (r"(sources/[^/]+\.naming\.yaml)", "prereglage_nommage", ("{0}",)),
+        (
+            rf"({IMPORT_CONTRACTS_DIR}/[^/]+)/versions/.+",
+            "contrat_import_version",
+            (f"{{0}}/{MANIFEST_NAME}",),
+        ),
         (r"(documentation/.+/repertoire\.yaml)", "documentation_repertoire", ("{0}",)),
         # L'annexe d'une copie de raw : le titre est celui du Markdown qu'elle accompagne.
         (r"(documentation/.+)\.extend\.yaml", "documentation_annexe", ("{0}.md",)),
@@ -128,11 +133,8 @@ def _contract_part(path: str) -> Part | None:
     found = contrats.split_contract_file(path)
     if found is None:
         return None
-    manifest = contrats.manifest_path(*found)
-    if path == manifest:
-        return Part("contrat", (manifest,))
     kind = _CONTRACT_KINDS.get(path.split(".")[-2])
-    return Part(kind, (manifest,)) if kind else None
+    return Part(kind, (contrats.manifest_path(*found),)) if kind else None
 
 
 def _domain_part(path: str) -> Part | None:
@@ -160,6 +162,9 @@ def part_of(path: str) -> Part | None:
         match = pattern.fullmatch(path)
         if match is not None:
             return Part(kind, tuple(owner.format(*match.groups()) for owner in owners))
+    named = named_file(path)
+    if named is not None:
+        return Part(named.kind, (path,))
     return _contract_part(path) or _domain_part(path)
 
 
@@ -209,24 +214,10 @@ _WRITTEN: dict[str, tuple[str, ...]] = {
 _NAMED_BY_IDENTITY = frozenset({"dataset"})
 
 
-def _mapping(text: str) -> Any:
-    try:
-        return yaml.safe_load(text)
-    except yaml.YAMLError:
-        return None
-
-
-def _line_value(line: str | None) -> str | None:
-    """La valeur d'une ligne `clé: valeur`, écrite en YAML ; None si ce n'est pas un texte."""
-    read = _mapping(line) if line else None
-    value = next(iter(read.values()), None) if isinstance(read, Mapping) else None
-    return value if isinstance(value, str) else None
-
-
 def _is_written(document_type: str, content: Mapping[str, Any]) -> bool:
     value: Any = content
     for step in _WRITTEN.get(document_type, ("",)):
-        value = _mapping(value) if isinstance(value, str) else value
+        value = yaml_mapping(value) if isinstance(value, str) else value
         value = value.get(step) if isinstance(value, Mapping) else None
     return bool(value)
 
@@ -249,10 +240,9 @@ async def _rows(conn: asyncpg.Connection, key: ViewKey, paths: list[str]) -> dic
             c.documents -> 0 ->> 'document_type' AS document_type,
             c.documents -> 0 ->> 'name' AS name,
             c.documents -> 0 -> 'identity' AS identity,
-            -- Les fichiers sans document : la seule ligne du nom, sans rapporter le reste.
-            substring(c.facts ->> $5 FROM '(?n)^nom:.*$') AS contract_name,
-            substring(c.facts ->> $6 FROM '(?n)^label:.*$') AS preset_name,
-            c.facts #>> ARRAY[$7, 'title'] AS documentation_title
+            -- Les fichiers sans document.
+            c.facts ->> $5 AS display_name,
+            c.facts #>> ARRAY[$6, 'title'] AS documentation_title
         FROM doc_index_view v
         JOIN doc_index_file f ON f.view_id = v.id
         JOIN doc_index_content c ON c.id = f.content_id
@@ -263,8 +253,7 @@ async def _rows(conn: asyncpg.Connection, key: ViewKey, paths: list[str]) -> dic
         key.branch_id,
         key.user_id,
         paths,
-        MANIFEST_FACT,
-        PRESET_TEXT_FACT,
+        NAME_FACT,
         DOCUMENTATION_FACT,
     )
     out: dict[str, _Row] = {}
@@ -272,11 +261,7 @@ async def _rows(conn: asyncpg.Connection, key: ViewKey, paths: list[str]) -> dic
     for r in rows:
         document_type, name = r["document_type"], r["name"]
         if document_type is None:
-            name = (
-                _line_value(r["contract_name"])
-                or _line_value(r["preset_name"])
-                or r["documentation_title"]
-            )
+            name = r["display_name"] or r["documentation_title"]
         elif name and document_type not in _NAMED_BY_IDENTITY:
             if name in (_json(r["identity"]) or {}).values():
                 doubtful[r["content_id"]] = r["path"]
