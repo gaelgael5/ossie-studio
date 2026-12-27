@@ -216,6 +216,22 @@ async def settle_merged(
     return settled
 
 
+async def settle_merged_or_defer(
+    state: Any, conn: asyncpg.Connection, access: BranchAccess, publication: Publication
+) -> bool:
+    """`settle_merged` juste après une fusion faite par la forge (« Publier », « Accepter et
+    fusionner », « Fusionner maintenant »). Repli volontaire (tickets f9816660 et d0fb2bec,
+    décision de Gael du 27/12/2026) : la fusion a eu lieu, seule la sortie du brouillon
+    échoue (copie non réalignée). Répondre une erreur dirait la fusion ratée alors qu'elle
+    est faite : la publication reste en attente avec sa PR fusionnée, et la relecture
+    suivante de la forge (`reconcile`) la règle. Rend False si rien n'a été réglé ici."""
+    try:
+        return await settle_merged(state, conn, access, publication)
+    except WorkdirError as exc:
+        log.info("publication_settle_deferred", publication=str(publication.id), code=exc.code)
+        return False
+
+
 async def _follow_remarks(
     state: Any, conn: asyncpg.Connection, access: BranchAccess, published: list[DraftObject]
 ) -> None:
