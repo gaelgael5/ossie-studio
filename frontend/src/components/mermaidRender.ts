@@ -12,13 +12,29 @@ import { guardSanitizer, withoutRemoteMedia } from './remoteMedia'
 
 let renderSeq = 0
 
+// Mermaid 12 a changé l'apparence par défaut (thème, style des formes, disposition ELK, largeur
+// des libellés). Ces réglages gardent le dessin d'avant, pour que les diagrammes déjà écrits ne
+// bougent pas. Un diagramme peut toujours les changer dans son propre en-tête `config`.
+const APPARENCE_STABLE = {
+  theme: 'default',
+  look: 'classic',
+  layout: 'dagre',
+  flowchart: { wrappingWidth: 200, minNodeWidth: 0 },
+  state: { wrappingWidth: 200, minNodeWidth: 0 },
+} as const
+
 /** Le SVG du diagramme Mermaid `source`. Rejette avec l'erreur de Mermaid (syntaxe…). */
 export async function renderMermaid(source: string, idPrefix = 'mermaid-render'): Promise<string> {
   // Mermaid pèse lourd : chargé seulement quand un diagramme s'affiche.
   const { default: mermaid } = await import('mermaid')
   // `strict` : pas de HTML ni de script dans les libellés. `suppressErrorRendering` :
   // une erreur est rendue par l'écran, Mermaid n'insère pas son propre SVG d'erreur.
-  mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true })
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: 'strict',
+    suppressErrorRendering: true,
+    ...APPARENCE_STABLE,
+  })
   guardSanitizer(DOMPurify)
   renderSeq += 1
   const { svg } = await mermaid.render(`${idPrefix}-${renderSeq}`, source)

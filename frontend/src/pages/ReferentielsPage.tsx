@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { api, referentielImports } from '../apiClient'
 import type { ReferentielDetail, ReferentielModelPreview, ReferentielProblem } from '../apiClient'
@@ -710,7 +711,7 @@ const MODEL_PROBLEM_CODES = new Set([
 
 /** Le message d'un problème du modèle (codes de `referentiels/model.py`) ; un type
  *  absent a sa propre phrase, un code inconnu se montre tel quel. */
-function modelProblemText(t: (key: string, options?: Record<string, unknown>) => string, p: ReferentielProblem): string {
+function modelProblemText(t: TFunction, p: ReferentielProblem): string {
   if (p.code === 'property_type_unsupported' && !p.detail) return t('refModelProblem_property_type_missing')
   if (!MODEL_PROBLEM_CODES.has(p.code)) return t('refModelProblem_other', { code: p.code })
   return t(`refModelProblem_${p.code}`, { detail: p.detail })

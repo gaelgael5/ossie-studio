@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { api } from '../apiClient'
 import type { SourceInput, SourceItem, SourceOwnedContract } from '../apiClient'
@@ -35,7 +36,7 @@ function asList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
 }
 
-function whatIsRead(source: SourceItem, t: (k: string, o?: Record<string, unknown>) => string): string {
+function whatIsRead(source: SourceItem, t: TFunction): string {
   const read = whatIsReadBase(source, t)
   const rules = source.triage_count ?? 0
   const withRules = rules > 0 ? `${read} · ${t('triageCountShort', { count: rules })}` : read

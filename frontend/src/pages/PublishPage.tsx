@@ -55,21 +55,19 @@ import {
 // elle touche un domaine où je n'ai pas le droit d'écrire), puis le circuit ordinaire : la version sauvegardée remplace la mienne pour un même fichier, et
 // un objet changé sur la base depuis ouvre la fenêtre de fusion, comme au rappel.
 
-type Translate = (key: string, options?: Record<string, unknown>) => string
-
 // Relecture de l'avancement pendant que « Publier » attend sa réponse (ticket cae6084d).
 const PROGRESS_POLL_MS = 500
 
 /** Décision de Gael (ticket 15183a72) : la publication attend les sources déclarées
  * seulement dans le brouillon d'une autre personne ; le message nomme chacune. */
-function pendingSourcesText(t: Translate, sources: string[]): string {
+function pendingSourcesText(t: TFunction, sources: string[]): string {
   return t('publishReason_source_pending_publication', {
     count: sources.length,
     sources: sources.map((source) => t('publishPendingSourceName', { source })).join(', '),
   })
 }
 
-function reasonText(t: Translate, reason: string, readiness: PublishReadiness | undefined): string {
+function reasonText(t: TFunction, reason: string, readiness: PublishReadiness | undefined): string {
   const v = readiness?.validation
   if (reason === 'source_pending_publication') return pendingSourcesText(t, readiness?.pending_sources ?? [])
   if (reason === 'validation_errors' && v)
@@ -243,7 +241,7 @@ function ShelfPanel({
 }
 
 /** Ce que la restauration d'une sauvegarde a donné, en phrases. */
-function restoreNotes(t: Translate, res: RestoreResult): string[] {
+function restoreNotes(t: TFunction, res: RestoreResult): string[] {
   const notes = [t('restoreDone', { count: res.restored.length })]
   if (res.replaced.length) notes.push(t('restoreReplaced', { count: res.replaced.length }))
   if (res.identical.length) notes.push(t('restoreIdentical', { count: res.identical.length }))
@@ -252,7 +250,7 @@ function restoreNotes(t: Translate, res: RestoreResult): string[] {
 }
 
 /** Ce que le rappel a donné, en phrases. */
-function recallNotes(t: Translate, res: RecallResult): string[] {
+function recallNotes(t: TFunction, res: RecallResult): string[] {
   const notes = [t('recallDone', { count: res.recalled.length })]
   if (res.identical.length) notes.push(t('recallIdentical', { count: res.identical.length }))
   if (res.kept_newer.length) notes.push(t('recallKeptNewer', { count: res.kept_newer.length }))
