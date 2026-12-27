@@ -326,6 +326,11 @@ input[type='radio'] {
   max-width: 240px;
   cursor: pointer;
 }
+/* La vue de la branche (ticket 829b452b) : ses noms sont plus longs que ceux d'un espace et
+   se lisent en entier ; sur un petit écran, la liste ne dépasse pas la barre. */
+.ctx-select.ctx-select-view {
+  max-width: 100%;
+}
 .ctx-select:disabled {
   opacity: 0.6;
   cursor: not-allowed;
