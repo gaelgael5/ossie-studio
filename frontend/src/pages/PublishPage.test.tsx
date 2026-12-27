@@ -115,6 +115,7 @@ function mockApi(
     queue?: unknown
     draft?: unknown
     leftover?: unknown
+    labels?: unknown
     restore?: unknown
     restoreError?: { status: number; body: unknown }
     publishError?: { status: number; body: unknown }
@@ -160,6 +161,7 @@ function mockApi(
           marker: '⟨ à choisir ⟩', auto: 0, texts: { base: 'a: 1\n', theirs: 'a: 3\n', mine: 'a: 2\n', proposed: null },
         }
       else if (path.endsWith('/draft')) body = options.draft ?? DRAFT
+      else if (path.endsWith('/draft/labels')) body = { labels: options.labels ?? {} }
       else if (path.endsWith('/draft/leftover-raw')) body = options.leftover ?? { files: 0, sources: [] }
       else if (path.endsWith('/readiness'))
         body = { ...readiness, validation: { errors: 1, errors_outside_draft: 1, to_validate: 0, queue: QUEUE_IDLE } }
@@ -207,6 +209,50 @@ function renderPage() {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('PublishPage', () => {
+  it('chaque ligne du tableau : nom, type et état, chemin ; le lien mène au document (ticket 7027bd01)', async () => {
+    const path = 'cartographie/objets/application/app-boutique.yaml'
+    const broken = 'sources/caisse/manifest.yaml'
+    const file = { document_type: null, identity: null, name: null, status: 'valid', detected: false, problems: [] }
+    mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      {
+        state: {
+          ...STATE,
+          files: [
+            {
+              ...file,
+              path,
+              document_type: 'carto_objet',
+              identity: { type: 'application', key: 'APP-BOUTIQUE' },
+              label: { name: 'Boutique en ligne', kind: 'carto_objet', type_name: 'Application' },
+              draft: 'modified',
+            },
+            { ...file, path: broken, label: { name: null, kind: 'source', type_name: null }, draft: null },
+          ],
+        },
+      },
+    )
+    renderPage()
+    const link = await screen.findByRole('link', { name: 'Boutique en ligne' })
+    expect(link).toHaveAttribute('href', '/cartographie/objets/application/APP-BOUTIQUE')
+    const parts = (row: Element) => [...row.querySelectorAll('.file-identity > *')].map((p) => p.textContent)
+    expect(parts(link.closest('tr')!)).toEqual(['Boutique en ligne', 'Application·modifié', path])
+    expect(parts(screen.getByText(broken).closest('tr')!)).toEqual([broken, 'Source·hors brouillon'])
+    expect(screen.getByRole('searchbox', { name: 'Rechercher un nom, un chemin…' })).toBeInTheDocument()
+  })
+
+  it('l’arbre du brouillon porte les noms, y compris dans une source (ticket 7027bd01)', async () => {
+    const guide = 'sources/s/documents/a.md'
+    const calls = mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      { labels: { [guide]: { name: 'Guide de la caisse', kind: 'documentation', type_name: null } } },
+    )
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: 'Déplier Sources' }))
+    expect(await screen.findByRole('button', { name: 'Guide de la caisse' })).toHaveAttribute('title', guide)
+    expect(calls.some((c) => c.path === '/api/spaces/s1/branches/b1/draft/labels')).toBe(true)
+  })
+
   it('historique de la branche : il porte sur la branche de la page (ticket 37b89b0f)', async () => {
     const calls = mockApi({ ok: true, reasons: [], conflicts: [] })
     renderPage()

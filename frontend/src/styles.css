@@ -326,6 +326,11 @@ input[type='radio'] {
   max-width: 240px;
   cursor: pointer;
 }
+/* La vue de la branche (ticket 829b452b) : ses noms sont plus longs que ceux d'un espace et
+   se lisent en entier ; sur un petit écran, la liste ne dépasse pas la barre. */
+.ctx-select.ctx-select-view {
+  max-width: 100%;
+}
 .ctx-select:disabled {
   opacity: 0.6;
   cursor: not-allowed;
@@ -6335,6 +6340,39 @@ body.split-dragging {
 .draft-tree-file {
   gap: 8px;
 }
+/* Une ligne de fichier de la page Publier (ticket 7027bd01) : le nom, puis le type et
+   l'état, puis le chemin en petit. Un nom très long passe à la ligne, il se lit en entier. */
+.file-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+/* Dans l'arbre, « Annuler » reste au bout de la ligne, aligné sur celui des répertoires,
+   même quand le nom passe à la ligne. */
+.draft-tree .draft-tree-file:has(> .file-identity) {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  padding: 5px 0;
+}
+.draft-tree-file > .file-identity {
+  flex: 1;
+}
+.file-identity-name,
+.file-identity-path {
+  overflow-wrap: anywhere;
+}
+.file-identity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font-size: 0.85rem;
+}
+.file-identity-path {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
 .draft-tree-toggle {
   background: none;
   border: none;
@@ -6483,17 +6521,11 @@ body.split-dragging {
   margin-left: auto;
   max-width: 320px;
 }
-.publish-table code {
-  word-break: break-all;
-}
 .publish-row-error td {
   background: var(--danger-bg);
 }
 .publish-outside {
   border-style: dashed;
-}
-.publish-detected {
-  margin-left: 8px;
 }
 .publish-status {
   display: inline-block;

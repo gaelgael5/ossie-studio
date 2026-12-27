@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router'
 import { DraftBar, DraftViewSelect } from './DraftBar'
 import { withDraftView } from '../draftView'
+import i18n from '../i18n'
 
 function mockDraft(body: unknown) {
   vi.stubGlobal(
@@ -48,7 +49,7 @@ describe('DraftBar', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('signale les objets changés côté publié et liste le brouillon en vue « Brouillon »', async () => {
+  it('signale les objets changés côté publié et liste le brouillon en vue « Mes modifications seules »', async () => {
     mockDraft(DRAFT)
     const user = userEvent.setup()
     renderBar()
@@ -70,7 +71,33 @@ describe('DraftBar', () => {
     expect(screen.queryByRole('link', { name: 'Publier' })).not.toBeInTheDocument()
   })
 
-  it('la vue « Publiée » ajoute view=published aux lectures de la branche, pas aux écritures', async () => {
+  it.each([
+    ['fr', ['Vue : Avec mes modifications', 'Vue : Version publiée', 'Vue : Mes modifications seules']],
+    ['en', ['View: With my changes', 'View: Published version', 'View: My changes only']],
+  ])('les trois vues se nomment sans mot de Git (%s, ticket 829b452b)', async (language, names) => {
+    await i18n.changeLanguage(language)
+    try {
+      mockDraft(DRAFT)
+      renderBar()
+      const options = await screen.findAllByRole('option')
+      expect(options.map((o) => o.textContent?.replace(' :', language === 'en' ? ':' : ' :'))).toEqual(names)
+      // Les valeurs mémorisées et échangées avec le serveur ne changent pas.
+      expect(options.map((o) => (o as HTMLOptionElement).value)).toEqual(['merged', 'published', 'draft'])
+    } finally {
+      await i18n.changeLanguage('fr')
+    }
+  })
+
+  it('une vue choisie avant le changement de nom est conservée (ticket 829b452b)', async () => {
+    window.localStorage.setItem('ossie.view.b1', 'draft')
+    mockDraft(DRAFT)
+    renderBar()
+    const select = await screen.findByRole('combobox', { name: 'Vue de la branche' })
+    expect(select).toHaveValue('draft')
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Mes modifications seules')
+  })
+
+  it('la vue « Version publiée » ajoute view=published aux lectures de la branche, pas aux écritures', async () => {
     mockDraft(DRAFT)
     const user = userEvent.setup()
     renderBar()

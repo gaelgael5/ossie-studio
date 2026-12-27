@@ -4,6 +4,12 @@ import { useSyncExternalStore } from 'react'
 // (la branche avec son brouillon, par défaut), « publiée » (sans le brouillon),
 // « brouillon » (seulement ses objets). Préférence d'affichage, mémorisée par
 // branche dans le navigateur ; sans effet sur le brouillon lui-même.
+//
+// À l'écran, ces vues s'appellent « Avec mes modifications », « Version publiée » et « Mes
+// modifications seules » (Gael, 25/12/2026, ticket 829b452b : « Fusionnée » faisait penser à
+// une fusion Git). Les commentaires du code gardent les noms courts « fusionnée »,
+// « publiée » et « brouillon », comme les valeurs : la préférence mémorisée, l'API et les
+// agents s'appuient dessus.
 
 export type DraftViewMode = 'merged' | 'published' | 'draft'
 

@@ -8,6 +8,7 @@ import type { PublicationFile, PublicationFilter, PublicationProblem, Publicatio
 import { contratFilePage } from '../contrats/paths'
 import { definitionFilePage } from '../definitions/paths'
 import { documentationDocPath, documentationFilePage } from '../documentation/paths'
+import { FileIdentity } from './FileIdentity'
 import { themeDocumentPath, themeFilePage, themePath } from '../themes/paths'
 
 // Page de publication (ticket 48618517) : la validation de la vue de la personne
@@ -244,20 +245,18 @@ function FileRow({ file }: { file: PublicationFile }) {
     <Fragment>
       <tr className={errors ? 'publish-row-error' : undefined}>
         <td>
-          {to ? (
-            <Link to={to}>
-              <code>{file.path}</code>
-            </Link>
-          ) : (
-            <code>{file.path}</code>
-          )}
-          {file.detected ? <span className="pill publish-detected">{t('pubDetected')}</span> : null}
-        </td>
-        <td className="mono small">{file.document_type ?? '—'}</td>
-        <td>
-          <span className={file.draft ? 'pill' : 'pill publish-outside'}>
-            {file.draft ? t(`draftState_${file.draft}`) : t('pubOutsideDraft')}
-          </span>
+          <FileIdentity
+            path={file.path}
+            label={file.label}
+            open={(name) => (to ? <Link to={to}>{name}</Link> : name)}
+            state={
+              <span className={file.draft ? 'pill' : 'pill publish-outside'}>
+                {file.draft ? t(`draftState_${file.draft}`) : t('pubOutsideDraft')}
+              </span>
+            }
+          >
+            {file.detected ? <span className="pill">{t('pubDetected')}</span> : null}
+          </FileIdentity>
         </td>
         <td>
           <span className={`publish-status ${STATUS_CLASS[file.status]}`}>{t(`pubStatus_${file.status}`)}</span>
@@ -285,7 +284,7 @@ function FileRow({ file }: { file: PublicationFile }) {
       </tr>
       {open ? (
         <tr className="publish-detail-row">
-          <td colSpan={5}>
+          <td colSpan={3}>
             <ul className="list-plain stack stack-tight">
               {file.problems.map((p, i) => (
                 <li key={`${p.rule}-${p.message_code}-${i}`} className={`publish-detail publish-detail-${p.level}`}>
@@ -360,9 +359,7 @@ export function PublicationFiles({
           <table className="table publish-table">
             <thead>
               <tr>
-                <th>{t('pubColFile')}</th>
-                <th>{t('pubColType')}</th>
-                <th>{t('pubColDraft')}</th>
+                <th>{t('pubColItem')}</th>
                 <th>{t('pubColStatus')}</th>
                 <th>{t('pubColProblems')}</th>
               </tr>

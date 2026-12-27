@@ -377,6 +377,15 @@ export interface PublicationProblem {
 
 export type PublicationFilter = 'all' | 'problems' | 'errors' | 'warnings' | 'to_validate' | 'mine'
 
+/** Ce que la page Publier montre d'un fichier à la place de son chemin seul (ticket
+ * 7027bd01). `name` : null quand le fichier n'a pas de nom connu ; `kind` : le genre du
+ * fichier, traduit par l'écran ; `type_name` : le titre du type d'un objet. */
+export interface FileLabel {
+  name: string | null
+  kind: string | null
+  type_name: string | null
+}
+
 /** Un fichier de la vue : son document, son état dans le brouillon, son statut de
  * validation et ses problèmes. */
 export interface PublicationFile {
@@ -384,6 +393,7 @@ export interface PublicationFile {
   document_type: string | null
   identity: Record<string, unknown> | null
   name: string | null
+  label?: FileLabel
   draft: 'created' | 'modified' | 'deleted' | null
   status: 'valid' | 'error' | 'warning' | 'to_validate' | 'deleted'
   detected: boolean
@@ -10470,6 +10480,9 @@ export const api = {
       resetDraftViewWhenEmpty(branchId, draft.count)
       return draft
     }),
+  /** Les noms des fichiers de mon brouillon, par chemin (page Publier). */
+  draftLabels: (spaceId: string, branchId: string) =>
+    apiFetch<{ labels: Record<string, FileLabel> }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/labels`),
   /** Enregistre le commentaire du commit, gardé avec le brouillon (404 draft_empty sans brouillon). */
   setCommitMessage: (spaceId: string, branchId: string, message: string) =>
     apiFetch<{ commit_message: string }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/commit-message`, {
