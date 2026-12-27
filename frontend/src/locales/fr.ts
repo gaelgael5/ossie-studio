@@ -5154,6 +5154,8 @@ export const fr = {
       dataset_extend: 'Dataset, compléments',
       documentation_annexe: 'Document, origine',
       domaine_diagramme: 'Domaine de données, diagramme',
+      documentation_repertoire: 'Répertoire de la documentation',
+      prereglage_nommage: 'Préréglage de nommage',
       profil_relation: 'Profil de relation',
       referentiel_extend: 'Référentiel, réglages',
       referentiel_import: 'Référentiel, import',

@@ -5141,6 +5141,8 @@ export const en = {
       dataset_extend: 'Dataset, additions',
       documentation_annexe: 'Document, origin',
       domaine_diagramme: 'Data domain, diagram',
+      documentation_repertoire: 'Documentation folder',
+      prereglage_nommage: 'Naming preset',
       profil_relation: 'Relation profile',
       referentiel_extend: 'Reference data, settings',
       referentiel_import: 'Reference data, import',

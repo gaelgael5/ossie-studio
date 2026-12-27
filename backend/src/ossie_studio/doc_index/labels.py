@@ -5,11 +5,13 @@ Raison : un chemin de fichier parle à qui connaît le dépôt ; les autres reco
 fiche à son nom. Chaque fichier reçoit un **nom**, un **genre** (que l'écran traduit) et,
 pour un objet de la cartographie, le **titre de son type** (« Application »).
 
-Tout vient de l'index : aucun fichier n'est lu. Trois cas :
+Tout vient de l'index : aucun fichier n'est lu. Quatre cas :
 - **un document** : son nom, tel que l'index l'a extrait ;
+- **un fichier qui n'est pas un document du registre** mais dont l'index garde le nom (un
+  contrat, un répertoire de la documentation, un préréglage de nommage) : ce nom ;
 - **un fichier rattaché à un élément** (les valeurs d'un référentiel, une version de contrat,
   l'extension d'un type…) : le nom de cet élément. Son genre et son chemin le distinguent ;
-- **ni l'un ni l'autre**, un fichier illisible ou un élément sans nom : pas de nom, l'écran
+- **rien de tout cela**, un fichier illisible ou un élément sans nom : pas de nom, l'écran
   montre le chemin. L'index nomme un tel document par son identité (la clé, le slug) : ce
   repli est reconnu (`_WRITTEN`) et n'est pas donné pour un nom.
 
@@ -37,7 +39,9 @@ from ossie_studio.contrats import format as contrats
 from ossie_studio.contrats.indexed import MANIFEST_FACT
 from ossie_studio.doc_index.state import DELETED, FileState, ValidationState
 from ossie_studio.doc_index.store import ViewKey
+from ossie_studio.documentation.indexed import FACT as DOCUMENTATION_FACT
 from ossie_studio.domains import documents as domains
+from ossie_studio.sources.naming_presets import PRESET_TEXT_FACT
 
 
 @dataclass(frozen=True)
@@ -59,8 +63,8 @@ class FileLabel:
 
 @dataclass(frozen=True)
 class Part:
-    """Un fichier rattaché : son genre, et les fichiers qui peuvent porter le nom de son
-    élément (le premier qui en a un l'emporte)."""
+    """Un fichier que le registre ne nomme pas lui-même : son genre, et les fichiers qui
+    peuvent porter le nom de son élément, parfois lui (le premier qui en a un l'emporte)."""
 
     kind: str
     owners: tuple[str, ...]
@@ -101,6 +105,8 @@ _PARTS: tuple[tuple[re.Pattern[str], str, tuple[str, ...]], ...] = tuple(
             "schema_asset_extend",
             tuple(f"{_ASSET}{suffix}" for suffix in (".schema.yaml", ".schema.json", ".json")),
         ),
+        (r"(sources/[^/]+\.naming\.yaml)", "prereglage_nommage", ("{0}",)),
+        (r"(documentation/.+/repertoire\.yaml)", "documentation_repertoire", ("{0}",)),
         # L'annexe d'une copie de raw : le titre est celui du Markdown qu'elle accompagne.
         (r"(documentation/.+)\.extend\.yaml", "documentation_annexe", ("{0}.md",)),
     )
@@ -210,6 +216,13 @@ def _mapping(text: str) -> Any:
         return None
 
 
+def _line_value(line: str | None) -> str | None:
+    """La valeur d'une ligne `clé: valeur`, écrite en YAML ; None si ce n'est pas un texte."""
+    read = _mapping(line) if line else None
+    value = next(iter(read.values()), None) if isinstance(read, Mapping) else None
+    return value if isinstance(value, str) else None
+
+
 def _is_written(document_type: str, content: Mapping[str, Any]) -> bool:
     value: Any = content
     for step in _WRITTEN.get(document_type, ("",)):
@@ -236,8 +249,10 @@ async def _rows(conn: asyncpg.Connection, key: ViewKey, paths: list[str]) -> dic
             c.documents -> 0 ->> 'document_type' AS document_type,
             c.documents -> 0 ->> 'name' AS name,
             c.documents -> 0 -> 'identity' AS identity,
-            -- Le nom d'un contrat : la ligne `nom` de son manifeste, sans rapporter le reste.
-            substring(c.facts ->> $5 FROM '(?n)^nom:.*$') AS contract_name
+            -- Les fichiers sans document : la seule ligne du nom, sans rapporter le reste.
+            substring(c.facts ->> $5 FROM '(?n)^nom:.*$') AS contract_name,
+            substring(c.facts ->> $6 FROM '(?n)^label:.*$') AS preset_name,
+            c.facts #>> ARRAY[$7, 'title'] AS documentation_title
         FROM doc_index_view v
         JOIN doc_index_file f ON f.view_id = v.id
         JOIN doc_index_content c ON c.id = f.content_id
@@ -249,15 +264,19 @@ async def _rows(conn: asyncpg.Connection, key: ViewKey, paths: list[str]) -> dic
         key.user_id,
         paths,
         MANIFEST_FACT,
+        PRESET_TEXT_FACT,
+        DOCUMENTATION_FACT,
     )
     out: dict[str, _Row] = {}
     doubtful: dict[int, str] = {}
     for r in rows:
         document_type, name = r["document_type"], r["name"]
-        if r["contract_name"] is not None:
-            read = _mapping(r["contract_name"])
-            name = read.get("nom") if isinstance(read, dict) else None
-            name = name if isinstance(name, str) else None
+        if document_type is None:
+            name = (
+                _line_value(r["contract_name"])
+                or _line_value(r["preset_name"])
+                or r["documentation_title"]
+            )
         elif name and document_type not in _NAMED_BY_IDENTITY:
             if name in (_json(r["identity"]) or {}).values():
                 doubtful[r["content_id"]] = r["path"]

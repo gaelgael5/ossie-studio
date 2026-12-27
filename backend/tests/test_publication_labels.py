@@ -105,6 +105,18 @@ async def test_fichier_rattache_prend_le_nom_de_son_element(app: FastAPI, space:
     assert (await _tree(space))[VERSION] == _label("Commandes : suivi", "contrat_version")
 
 
+async def test_repertoire_et_prereglage_ont_leur_nom(app: FastAPI, space: ApiSpace) -> None:
+    """Un répertoire de la documentation et un préréglage de nommage ne sont pas des
+    documents du registre, mais l'index garde leur nom."""
+    folder, preset = "documentation/guides/repertoire.yaml", "sources/tickets.naming.yaml"
+    forge_edit(space, {folder: "titre: Les guides\n", preset: "label: 'Tickets : caisse'\n"})
+    await _open_page(app, space)
+    table = await _table(space)
+    assert table[folder] == _label("Les guides", "documentation_repertoire")
+    assert table[preset] == _label("Tickets : caisse", "prereglage_nommage")
+    assert [f["path"] for f in (await _state(space, "all", "les guides"))["files"]] == [folder]
+
+
 async def test_sans_nom_connu_l_ecran_recoit_un_nom_vide(app: FastAPI, space: ApiSpace) -> None:
     """Fichier illisible, objet sans nom, fichier que rien ne reconnaît : pas de nom (l'écran
     montre le chemin), pas d'erreur, et jamais la clé donnée pour un nom."""
