@@ -16,10 +16,8 @@ import {
   type LiveReply,
   type LiveTurn,
   replyText,
-  runningTurns,
   sentMessages,
   useCompanion,
-  waitingTurn,
 } from './CompanionProvider'
 import { McpGlobalNotice } from './McpGlobalNotice'
 import { WriteConfirmation } from './WriteConfirmation'
@@ -34,12 +32,27 @@ import { WriteConfirmation } from './WriteConfirmation'
 export function CompanionPanel() {
   const { t } = useTranslation()
   const companion = useCompanion()
-  const [confirmReset, setConfirmReset] = useState(false)
+  // Demandé dans un espace, le bandeau ne vaut que pour lui (ticket b8198b6f) : passer dans
+  // un autre ne doit pas faire effacer une autre conversation que celle qu'on lisait.
+  const [resetAsked, setResetAsked] = useState<{ space: string | null | undefined } | null>(null)
   // Échec de la remise à zéro (ticket 81da3cb6) : dit dans le bandeau, qui reste ouvert
   // pour réessayer ou annuler, au lieu d'une promesse rejetée sans gestionnaire.
   const [resetError, setResetError] = useState<unknown>(null)
   if (!companion?.companion) return null
   const { label, linked, connection_engine: connectionEngine } = companion.companion
+  const confirmReset = resetAsked !== null && resetAsked.space === companion.spaceId
+  const closeReset = () => {
+    setResetAsked(null)
+    setResetError(null)
+  }
+  const { elsewhere, sending } = companion
+  const status = elsewhere
+    ? 'companionStatusElsewhere'
+    : sending
+      ? 'companionStatusBusy'
+      : linked
+        ? 'companionStatusReady'
+        : 'companionStatusNotLinked'
   return (
     <div className="companion-panel">
       <header className="companion-head">
@@ -48,16 +61,17 @@ export function CompanionPanel() {
         </span>
         <div className="companion-title-block">
           <h2 className="companion-title">{label}</h2>
-          <span className={`companion-status${companion.sending ? ' companion-status-busy' : ''}`}>
-            {t(companion.sending ? 'companionStatusBusy' : linked ? 'companionStatusReady' : 'companionStatusNotLinked')}
-          </span>
+          <span className={`companion-status${sending || elsewhere ? ' companion-status-busy' : ''}`}>{t(status)}</span>
         </div>
         {linked ? (
           <button
             type="button"
             className="btn btn-sm"
             disabled={companion.sending || (companion.messages.length === 0 && companion.turns.length === 0)}
-            onClick={() => setConfirmReset(true)}
+            onClick={() => {
+              setResetError(null)
+              setResetAsked({ space: companion.spaceId })
+            }}
           >
             {t('companionNewConversation')}
           </button>
@@ -74,7 +88,7 @@ export function CompanionPanel() {
       </header>
       {confirmReset ? (
         <div className="companion-confirm" role="alertdialog" aria-label={t('companionNewConversation')}>
-          <p>{t('companionResetConfirmText')}</p>
+          <p>{t(companion.spaceId ? 'companionResetConfirmSpaceText' : 'companionResetConfirmText')}</p>
           {/* Ticket 81da3cb6 : comme le bouton d'en-tête, la confirmation attend la fin d'un
               tour (envoi, « Renvoyer », reprise à l'ouverture) — vider en plein tour
               interrompt la réponse. La saisie, elle, reste libre. */}
@@ -91,7 +105,7 @@ export function CompanionPanel() {
                 setResetError(null)
                 try {
                   await companion.reset()
-                  setConfirmReset(false)
+                  setResetAsked(null)
                 } catch (error) {
                   setResetError(error)
                 }
@@ -102,10 +116,7 @@ export function CompanionPanel() {
             <button
               type="button"
               className="btn"
-              onClick={() => {
-                setConfirmReset(false)
-                setResetError(null)
-              }}
+              onClick={closeReset}
             >
               {t('cancel')}
             </button>
@@ -116,7 +127,7 @@ export function CompanionPanel() {
       {/* Effets des règles de choix de l'administrateur (ticket ecde63ad). */}
       <CompanionEngineRuleNotes />
       {/* Accès global d'un MCP indisponible (ticket 21ea221f) : dit, sans bloquer. */}
-      {linked ? <McpGlobalNotice busy={companion.sending} /> : null}
+      {linked ? <McpGlobalNotice busy={companion.busy} /> : null}
       <PanelBody linked={linked} connectionEngine={Boolean(connectionEngine)} label={label} />
     </div>
   )
@@ -168,11 +179,12 @@ function Conversation() {
   }
   const turns = companion?.turns ?? []
   const count = companion?.messages.length ?? 0
+  const spaceId = companion?.spaceId
   // Ce qui doit faire descendre le fil : le message envoyé lui-même (Gael, 07/12/2026 : au
   // moment de l'envoi, il restait caché jusqu'à la réponse — la réponse vide ne changeait
   // pas la longueur suivie), un message mis en attente puis parti (ticket b44dd67c), la
   // réponse qui s'écrit, ses outils, ses demandes de confirmation, et le dernier message à
-  // l'ouverture.
+  // l'ouverture ou au changement d'espace.
   const follow =
     turns
       .map(
@@ -186,13 +198,10 @@ function Conversation() {
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'end' })
     measure()
-  }, [follow, count])
+  }, [follow, count, spaceId])
   if (!companion?.companion) return null
   const messages = companion.messages
-  // Rang de chaque tour parmi ceux qui tournent : un tour resté affiché faute de relecture
-  // (ticket 54859478) ne fait pas attendre le suivant.
-  const running = runningTurns(turns)
-  const waiting = turns.map((turn) => waitingTurn(turn, running.indexOf(turn)))
+  const waiting = turns.map(companion.isWaiting)
   // Où est rangé le message de chaque tour en cours (-1 : pas encore, ou en attente).
   const echoes = turns.map((turn, index) => (waiting[index] ? -1 : storedEcho(messages, turn)))
   // Une réponse suit toujours sa question (troisième tour du ticket b44dd67c) : la réponse
@@ -238,9 +247,26 @@ function Conversation() {
         </button>
       ) : null}
       </div>
+      <ElsewhereNote />
       <ErrorList messages={companion.sendError ? errorMessages(t, companion.sendError) : []} />
       <CompanionComposer draft={draft} setDraft={setDraft} />
     </>
+  )
+}
+
+/** Le compagnon répond dans un autre espace (ticket b8198b6f) : dit au-dessus de la saisie,
+ * pour qu'un message qui attend ici ne passe pas pour une panne. Une modification qui y
+ * attend l'accord de la personne le bloque : c'est elle qu'il faut aller voir. */
+function ElsewhereNote() {
+  const { t } = useTranslation()
+  const elsewhere = useCompanion()?.elsewhere
+  if (!elsewhere) return null
+  const { space, awaiting } = elsewhere
+  const text = awaiting ? 'companionElsewhereAwaiting' : 'companionElsewhere'
+  return (
+    <p className={`${awaiting ? 'warn-note' : 'info-note'} small companion-elsewhere`} role="status">
+      {space === null ? t(text) : t(`${text}Named`, { space })}
+    </p>
   )
 }
 

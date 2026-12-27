@@ -12,7 +12,8 @@ import { useCompanion } from './CompanionProvider'
 // modèle ; et, pour Copilot, le modèle parmi ceux qu'il propose à la personne (ticket
 // 6f84fe9f). Règles de 6f84fe9f : changer vide la conversation après confirmation quand
 // elle n'est pas vide ; annuler ne change rien ; rechoisir le choix en cours n'efface rien ;
-// désactivé pendant un tour. Les options viennent du serveur, qui revérifie tout choix :
+// désactivé pendant un tour. Le choix vaut pour la personne : les conversations de tous les
+// espaces sont vidées, une seule non vide suffit à demander (ticket b8198b6f). Les options viennent du serveur, qui revérifie tout choix :
 // l'écran ne propose que ce qu'il accepterait.
 
 function optionKey(o: { companion_id: string; connection_id?: string | null }): string {
@@ -38,6 +39,7 @@ export function CompanionEngineSelect() {
   // enregistré (ni effacé) tant que le modèle n'est pas choisi.
   const [draft, setDraft] = useState<string | null>(null)
   const [pending, setPending] = useState<CompanionEngineChoiceInput | null>(null)
+  const [checking, setChecking] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const engine = companion?.engine
   const options = engine?.options ?? []
@@ -61,7 +63,7 @@ export function CompanionEngineSelect() {
     options.some((o) => !o.connection_id && o.companion_id === active.id) &&
     (current?.companion_id === active.id || (current === null && !showEngine))
   if (!showEngine && !ownModels) return null
-  const busy = companion.sending || companion.choosing
+  const busy = companion.busy || companion.choosing || checking
 
   const save = async (input: CompanionEngineChoiceInput) => {
     setError(null)
@@ -73,30 +75,38 @@ export function CompanionEngineSelect() {
       setError(e)
     }
   }
-  const apply = (input: CompanionEngineChoiceInput) => {
+  const apply = async (input: CompanionEngineChoiceInput) => {
     if (sameChoice(input, current)) {
       setDraft(null)
       return
     }
-    // Conversation vide : rien à perdre, pas de confirmation (règle du ticket 6f84fe9f).
+    // Aucune conversation : rien à perdre, pas de confirmation (règle du ticket 6f84fe9f).
     // Choix d'avant devenu interdit (ticket ecde63ad) : rester n'est pas possible, donc rien
     // à confirmer — le volet dira ensuite pourquoi la conversation a été vidée.
-    if ((companion.messages.length === 0 && companion.turns.length === 0) || engine?.stale) void save(input)
-    else setPending(input)
+    if (!engine?.stale) {
+      setChecking(true)
+      const toLose = await companion.hasConversations()
+      setChecking(false)
+      if (toLose) {
+        setPending(input)
+        return
+      }
+    }
+    await save(input)
   }
   const onEngine = (key: string) => {
     const option = options.find((o) => optionKey(o) === key)
     if (!option) return
     if (!option.connection_id) {
       setDraft(null)
-      apply({ companion_id: option.companion_id })
+      void apply({ companion_id: option.companion_id })
       return
     }
     setDraft(current && optionKey(current) === key ? null : key)
   }
   const onModel = (model: string) => {
     if (!selected?.connection_id || !model) return
-    apply({ companion_id: selected.companion_id, connection_id: selected.connection_id, model })
+    void apply({ companion_id: selected.companion_id, connection_id: selected.connection_id, model })
   }
   const engineId = 'companion-engine'
   return (
@@ -135,7 +145,7 @@ export function CompanionEngineSelect() {
           companionId={active.id}
           value={current?.model ?? ''}
           disabled={busy || pending !== null}
-          onChange={(model) => apply({ companion_id: active.id, model })}
+          onChange={(model) => void apply({ companion_id: active.id, model })}
         />
       ) : null}
       {engine?.stale ? (
@@ -152,7 +162,7 @@ export function CompanionEngineSelect() {
               className="btn btn-danger"
               busy={companion.choosing}
               busyText={t('companionEngineChangeBusy')}
-              disabled={companion.sending}
+              disabled={companion.busy}
               onClick={() => void save(pending)}
             >
               {t('companionEngineChangeConfirm')}

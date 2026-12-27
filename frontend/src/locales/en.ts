@@ -3947,6 +3947,9 @@ export const en = {
     companionImportSkillsDone_other: '{{count}} skills imported: they are public, everyone can tick them.',
     companionConfirmTitle: 'The companion asks to make a change',
     companionConfirmDestructive: 'Destructive',
+    // Écriture demandée depuis la conversation d'un autre espace (ticket b8198b6f).
+    companionConfirmOtherSpace: 'Other space',
+    companionConfirmOtherSpaceText: 'This change is for the space “{{name}}” ({{slug}}), not the space of this conversation.',
     companionConfirmDraft: 'The change goes to your draft; nothing is published.',
     companionConfirmReplacesDescription: 'Replaces the current description',
     companionConfirmAccept: 'Accept',
@@ -4311,6 +4314,7 @@ export const en = {
     companionClose: 'Close the panel',
     companionNewConversation: 'New conversation',
     companionResetConfirmText: 'Clear the conversation? The companion will start over without the previous exchanges.',
+    companionResetConfirmSpaceText: 'Clear the conversation of this space? The companion will start over here without the previous exchanges. Your conversations in the other spaces are kept.',
     companionResetConfirm: 'Clear',
     companionResetBusy: 'Clearing…',
     companionResetWaitTurn: 'Wait for the reply to finish before clearing the conversation.',
@@ -4335,6 +4339,12 @@ export const en = {
     companionSuggestFile: 'Analyze the attached file and suggest the objects to create.',
     companionStatusReady: 'Ready',
     companionStatusBusy: 'Replying…',
+    // Une seule réponse à la fois, tous espaces confondus (ticket b8198b6f).
+    companionStatusElsewhere: 'Replying elsewhere',
+    companionElsewhere: 'The companion is replying in another space: a message sent here will go once it has finished.',
+    companionElsewhereNamed: 'The companion is replying in the space “{{space}}”: a message sent here will go once it has finished.',
+    companionElsewhereAwaiting: 'A change is waiting for your approval in another space: a message sent here will go after your answer.',
+    companionElsewhereAwaitingNamed: 'A change is waiting for your approval in the space “{{space}}”: a message sent here will go after your answer.',
     companionStatusNotLinked: 'Account not linked',
     // Panel engine: connection then model (ticket 9ab86ed6).
     companionEngineLabel: 'Engine',
@@ -4346,7 +4356,7 @@ export const en = {
     companionModelGone:
       'The model “{{model}}” is no longer offered to you: the companion uses the default model. Choose another one if you wish.',
     companionPersonalKey: '{{label}} (your key)',
-    companionEngineChangeConfirmText: 'Changing the engine or the model clears the current conversation: the companion will start over without the previous exchanges.',
+    companionEngineChangeConfirmText: 'Changing the engine or the model clears your conversations with the companion in all spaces: it will start over without the previous exchanges.',
     companionEngineChangeConfirm: 'Change and clear',
     companionEngineChangeBusy: 'Changing…',
     companionChooseEngine: 'Choose a connection, then a model, to talk with this companion.',
@@ -4356,10 +4366,10 @@ export const en = {
     companionEngineImposed: 'Engine set by your administrator: {{label}} · {{model}}',
     companionEngineImposedCopilot: 'Engine set by your administrator: {{label}}',
     companionEngineStale:
-      'Your previous choice is no longer allowed: choose another engine. The conversation will be cleared, with no way to keep it.',
+      'Your previous choice is no longer allowed: choose another engine. Your conversations in all spaces will be cleared, with no way to keep them.',
     companionEngineSwitched:
-      'Your previous choice is no longer allowed by the administrator’s rules: the panel switched to the only allowed engine, and the conversation was cleared.',
-    companionEngineCleared: 'Your previous choice being no longer allowed, the conversation was cleared.',
+      'Your previous choice is no longer allowed by the administrator’s rules: the panel switched to the only allowed engine, and your conversations in all spaces were cleared.',
+    companionEngineCleared: 'Your previous choice being no longer allowed, your conversations in all spaces were cleared.',
     companionEngineNoticeDismiss: 'Close this message',
     companionEngineImposeRetry: 'Try again',
     companionNonePermitted:
