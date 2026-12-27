@@ -102,7 +102,7 @@ export function OriginBack() {
 }
 
 /**
- * Le bouton de retour d'un écran qui en a déjà un (« ← Modèles ») : ouvert d'ailleurs, il
+ * Le bouton de retour d'un écran qui en a déjà un (« ← Diagrammes ») : ouvert d'ailleurs, il
  * ramène à l'origine ; ouvert depuis son menu, il reste ce qu'il était (`to`, `children`).
  */
 export function BackLink({

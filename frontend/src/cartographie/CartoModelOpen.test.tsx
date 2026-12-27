@@ -195,7 +195,10 @@ describe('Cartographie — ouvrir un modèle (ticket f5421cc7)', () => {
     const diagram = await element()
     expect(diagram.loaded).toEqual(HYDRATED)
     expect(diagram.readOnly).toBe(false)
-    expect(screen.getByRole('link', { name: '← Modèles' })).toHaveAttribute('href', '/cartographie/modeles')
+    // Le retour et le chemin portent le nom de l'entrée du menu (ticket 0e6783c4).
+    expect(screen.getByRole('link', { name: '← Diagrammes' })).toHaveAttribute('href', '/cartographie/modeles')
+    expect(screen.getByRole('link', { name: 'Diagrammes' })).toHaveAttribute('href', '/cartographie/modeles')
+    expect(screen.queryByRole('link', { name: /Modèles/ })).not.toBeInTheDocument()
   })
 
   it('boîte à outils : objets existants par type, relations existantes, filtrées par le point de vue (critère 2)', async () => {

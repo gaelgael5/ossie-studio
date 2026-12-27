@@ -29,6 +29,8 @@ export const MAIN_NAV: NavEntry[] = [
       { key: 'cartoTabObjects', to: '/cartographie/objets', capability: 'cartographie:read', prefix: '/cartographie/objets' },
       // « Liaisons » (ticket 12fd37ad) n'est plus au menu : un bouton de la liste des types y
       // mène (Gael, 03/12/2026).
+      // « Diagrammes » à l'écran, et non « Modèles » : ce mot nomme déjà les domaines de données
+      // de la barre (Gael, 26/12/2026, ticket 0e6783c4). Un élément de la liste reste un modèle.
       { key: 'cartoTabModels', to: '/cartographie/modeles', capability: 'cartographie:read', prefix: '/cartographie/modeles' },
       // Les diagrammes de séquence, juste après les modèles (epic « Cartographie —
       // diagrammes de séquence »).
