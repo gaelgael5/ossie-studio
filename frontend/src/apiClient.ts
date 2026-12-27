@@ -4431,6 +4431,23 @@ export interface CompanionEvent {
   seq?: number
   /** `queued` : le rang du message dans la file, 1 pour le prochain à partir. */
   position?: number
+  /** `confirm` : l'écriture vise cet espace, autre que celui de la conversation (ticket
+   * b8198b6f). */
+  other_space?: CompanionOtherSpace
+}
+
+/** Un espace que la personne voit, visé par une écriture faite depuis un autre. */
+export interface CompanionOtherSpace {
+  slug: string
+  name: string
+}
+
+/** La conversation d'un espace (ticket b8198b6f). */
+export interface CompanionConversation {
+  messages: CompanionMessage[]
+  /** La personne en a une autre, dans un autre espace ou avec un autre compagnon : changer
+   * de moteur ou de modèle les efface toutes. */
+  other_conversations?: boolean
 }
 
 /** Ce que la personne regarde quand elle écrit : l'écran, et l'objet sélectionné s'il y en a un. */
@@ -4439,6 +4456,11 @@ export interface CompanionContext {
   object?: { type: string; key: string }
   /** L'espace regardé (absent du chemin des pages). */
   space_id?: string
+}
+
+function companionConversationUrl(id: string, spaceId: string | null): string {
+  const space = spaceId === null ? '' : `?space_id=${encodeURIComponent(spaceId)}`
+  return `/api/companions/${encodeURIComponent(id)}/conversation${space}`
 }
 
 /** Envoie un message et rend la réponse fragment par fragment. Un refus avant la
@@ -4508,6 +4530,8 @@ export interface CompanionTurnState {
   client_turn_id?: string
   text?: string
   attachments?: { name: string; size: number }[]
+  /** L'espace d'où le message a été envoyé (ticket b8198b6f) ; null : aucun. */
+  space_id?: string | null
   events?: number
   /** Faux : son tour n'a pas (encore) commencé (en attente, retiré de la file ou refusé). */
   started?: boolean
@@ -7623,10 +7647,11 @@ export const api = {
     apiFetch<void>(`/api/me/companion-skill-proposals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Départ du flux OAuth : une navigation du navigateur, pas un appel JSON. */
   companionLinkUrl: (id: string) => `/api/companions/${encodeURIComponent(id)}/oauth/start`,
-  getCompanionConversation: (id: string) =>
-    apiFetch<{ messages: CompanionMessage[] }>(`/api/companions/${encodeURIComponent(id)}/conversation`),
-  clearCompanionConversation: (id: string) =>
-    apiFetch<void>(`/api/companions/${encodeURIComponent(id)}/conversation`, { method: 'DELETE' }),
+  // Une conversation par espace (ticket b8198b6f) ; null : la personne n'en voit aucun.
+  getCompanionConversation: (id: string, spaceId: string | null) =>
+    apiFetch<CompanionConversation>(companionConversationUrl(id, spaceId)),
+  clearCompanionConversation: (id: string, spaceId: string | null) =>
+    apiFetch<void>(companionConversationUrl(id, spaceId), { method: 'DELETE' }),
   streamCompanionMessage,
   streamCompanionTurn,
   getCompanionTurn: (id: string, clientTurnId?: string) =>

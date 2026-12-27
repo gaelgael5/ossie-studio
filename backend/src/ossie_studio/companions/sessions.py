@@ -1,9 +1,14 @@
-"""Sessions de compagnon : une par personne et par compagnon, jamais partagée.
+"""Sessions de compagnon : une par personne, compagnon et espace, jamais partagée.
 
 Une session est ouverte au premier message, avec le jeton de la personne chez le
 fournisseur et un jeton MCP émis pour elle ; elle reste vivante entre deux
 messages (le moteur garde le fil de la conversation) et se ferme sur inactivité,
 sur demande, ou à l'arrêt de l'application — en révoquant son jeton MCP.
+
+Une session par espace (ticket b8198b6f, Gael 27/12/2026) : le moteur garde en mémoire tout
+ce qui s'y est dit, un même moteur servant deux espaces porterait dans l'un le fil de
+l'autre. Une seule répond à la fois pour une personne et un compagnon (`turns.py`) ; les
+autres dorment, `SPACES_ALIVE` au plus, prêtes à reprendre quand la personne y revient.
 
 Les consignes de la personne (rôle choisi, consignes personnelles : ticket 89ec7140)
 sont lues à l'ouverture et valent pour toute la session : les changer n'agit que
@@ -39,6 +44,7 @@ from ossie_studio.companions.choice import (
 )
 from ossie_studio.companions.choice_rules import resolve_companion_permitted
 from ossie_studio.companions.confirmations import Confirmations
+from ossie_studio.companions.conversation import ALL_SPACES, SpaceScope
 from ossie_studio.companions.copilot_token import CopilotTokens
 from ossie_studio.companions.dsl_skills import builtin_skills
 from ossie_studio.companions.errors import CompanionError
@@ -51,6 +57,7 @@ from ossie_studio.companions.runtime import (
     ModelCatalog,
     RuntimeSession,
     SessionSpec,
+    ToolRequest,
 )
 from ossie_studio.companions.service import (
     db_ensure_link,
@@ -59,6 +66,7 @@ from ossie_studio.companions.service import (
     db_revoke_mcp_token,
     resolve_companion_primitives,
 )
+from ossie_studio.companions.spaces import resolve_other_space
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.db import PoolBusyError
 
@@ -69,7 +77,14 @@ log = structlog.get_logger(__name__)
 # avec le ticket du volet).
 IDLE_SECONDS = 30 * 60
 
-SessionKey = tuple[uuid.UUID, str]
+# Sessions ouvertes au plus pour une personne et un compagnon, tous espaces confondus : un
+# moteur ouvert occupe de la mémoire (Claude, un processus entier). Au-delà, la moins
+# récemment utilisée se ferme ; son espace garde sa conversation, rendue au moteur à la
+# prochaine ouverture (`replay`), comme après une inactivité.
+SPACES_ALIVE = 3
+
+# La personne, le compagnon, l'espace (None : aucun espace choisi).
+SessionKey = tuple[uuid.UUID, str, uuid.UUID | None]
 
 
 @dataclass
@@ -106,7 +121,7 @@ class CompanionSessions:
         # Garde l'ouverture, par personne et compagnon : deux premiers messages
         # simultanés n'ouvrent pas deux sessions, et l'ouverture lente de l'un
         # (appel au fournisseur) ne retient pas celle des autres.
-        self._opening: dict[SessionKey, asyncio.Lock] = {}
+        self._opening: dict[tuple[uuid.UUID, str], asyncio.Lock] = {}
         # Jetons MCP de sessions fermées dont la révocation a trouvé le pool épuisé
         # (ticket bcdd77c6) : retentée au prochain passage de la maintenance.
         self._unrevoked: list[SecretValue] = []
@@ -118,12 +133,14 @@ class CompanionSessions:
         prompt: str,
         mcp_url: str,
         replay: str = "",
+        space_id: uuid.UUID | None = None,
     ) -> AsyncIterator[CompanionEvent]:
         """Prépare le tour — les refus (compagnon inconnu, non accepté, jeton,
         licence, tour en cours) sont levés ici, avant toute réponse — puis rend
         le générateur de la réponse. `replay` (les échanges stockés) n'est envoyé
-        qu'au premier tour d'une session neuve, par exemple après un redémarrage."""
-        live = await self._prepare(user_id, companion_id, mcp_url)
+        qu'au premier tour d'une session neuve, par exemple après un redémarrage.
+        `space_id` : l'espace de la conversation, dont la session est prise ou ouverte."""
+        live = await self._prepare(user_id, companion_id, mcp_url, space_id)
         return self._turn(live, user_id, companion_id, prompt, replay)
 
     async def _turn(
@@ -177,7 +194,9 @@ class CompanionSessions:
                 live.last_used = time.monotonic()
                 log.info("companion_turn", companion_id=companion_id, user_id=str(user_id))
 
-    async def _prepare(self, user_id: uuid.UUID, companion_id: str, mcp_url: str) -> _Live:
+    async def _prepare(
+        self, user_id: uuid.UUID, companion_id: str, mcp_url: str, space_id: uuid.UUID | None
+    ) -> _Live:
         runtime = self._runtime(companion_id)
         async with self._pool.acquire() as conn:
             accepted = await db_is_accepted(conn, companion_id)
@@ -191,8 +210,9 @@ class CompanionSessions:
             binding = _token_binding(token)
         else:
             token, binding = target.key, target.binding
+        key: SessionKey = (user_id, companion_id, space_id)
         async with self._opening.setdefault((user_id, companion_id), asyncio.Lock()):
-            live = self._live.get((user_id, companion_id))
+            live = self._live.get(key)
             if live is not None and _outdated(live, binding):
                 # Pour Copilot, un jeton renouvelé (ticket b0c3d25b) : la session ouverte
                 # garde celui de son ouverture — le moteur le reçoit une fois, à la
@@ -201,16 +221,38 @@ class CompanionSessions:
                 # Écarté : le fournisseur de jeton par session du Copilot SDK
                 # (`github.token_provider`), expérimental, qui exige une échéance de plus
                 # d'une heure — impossible pour un jeton qui n'expire pas.
-                del self._live[(user_id, companion_id)]
+                del self._live[key]
                 await self._close(live, user_id, companion_id, reason="connection_changed")
                 live = None
             if live is None:
-                live = await self._open(runtime, user_id, companion_id, mcp_url, token, target)
+                await self._make_room(user_id, companion_id)
+                live = await self._open(runtime, key, mcp_url, token, target)
                 live.binding = binding
-                self._live[(user_id, companion_id)] = live
+                self._live[key] = live
         if live.lock.locked():
             raise CompanionError(errors.COMPANION_BUSY)
         return live
+
+    def _of(
+        self, user_id: uuid.UUID, companion_id: str, scope: SpaceScope = ALL_SPACES
+    ) -> list[SessionKey]:
+        """Les sessions ouvertes de la personne avec ce compagnon, dans ces espaces."""
+        return [
+            key
+            for key in self._live
+            if key[0] == user_id and key[1] == companion_id and scope.covers(key[2])
+        ]
+
+    async def _make_room(self, user_id: uuid.UUID, companion_id: str) -> None:
+        """Ferme les sessions de trop avant d'en ouvrir une (`SPACES_ALIVE`), les moins
+        récemment utilisées d'abord ; jamais celle dont un tour est en cours."""
+        idle = sorted(
+            (k for k in self._of(user_id, companion_id) if not self._live[k].lock.locked()),
+            key=lambda k: self._live[k].last_used,
+        )
+        extra = len(self._of(user_id, companion_id)) - (SPACES_ALIVE - 1)
+        for key in idle[: max(0, extra)]:
+            await self._close(self._live.pop(key), user_id, companion_id, reason="other_spaces")
 
     async def _target(self, user_id: uuid.UUID, companion_id: str) -> ConnectionTarget | None:
         """Connexion, clé et modèle d'un moteur sur connexion, revérifiés à chaque tour et
@@ -231,8 +273,7 @@ class CompanionSessions:
         l'ouverture (ticket b0c3d25b) : une session reste ouverte jusqu'à 30 minutes après
         le dernier message, l'échéance de 8 heures peut tomber pendant ce temps. Renouvelé
         s'il expire bientôt et que la liaison le permet."""
-        live = self._live.get((user_id, companion_id))
-        if live is not None and live.lock.locked():
+        if any(self._live[key].lock.locked() for key in self._of(user_id, companion_id)):
             # Un tour est en cours : on ne renouvelle pas sous lui. Le second message serait
             # refusé « occupé » plus loin ; il l'est ici, avant tout appel à GitHub.
             raise CompanionError(errors.COMPANION_BUSY)
@@ -276,12 +317,12 @@ class CompanionSessions:
     async def _open(
         self,
         runtime: CompanionRuntime,
-        user_id: uuid.UUID,
-        companion_id: str,
+        key: SessionKey,
         mcp_url: str,
         token: SecretValue,
         target: ConnectionTarget | None = None,
     ) -> _Live:
+        user_id, companion_id, space_id = key
         if target is not None:
             async with self._pool.acquire() as conn:
                 # Aucun compte à relier (ticket 9ab86ed6), mais une liaison quand même : le
@@ -308,7 +349,12 @@ class CompanionSessions:
                 else await _own_model(conn, user_id, companion_id)
             )
         confirmations = Confirmations(
-            user_id, companion_id, lambda: self._allowed(user_id, companion_id)
+            user_id,
+            companion_id,
+            lambda: self._allowed(user_id, companion_id),
+            # Une écriture demandée ailleurs que dans l'espace de la conversation est
+            # signalée sur sa carte (ticket b8198b6f, décision 4).
+            lambda request: self._other_space(user_id, space_id, request),
         )
         spec = SessionSpec(
             user_id,
@@ -345,47 +391,63 @@ class CompanionSessions:
         async with self._pool.acquire() as conn:
             return await resolve_companion_primitives(conn, self._crypto, user_id, companion_id)
 
+    async def _other_space(
+        self, user_id: uuid.UUID, space_id: uuid.UUID | None, request: ToolRequest
+    ) -> dict[str, str] | None:
+        async with self._pool.acquire() as conn:
+            return await resolve_other_space(conn, user_id, space_id, request)
+
     def resolve_confirmation(
         self, user_id: uuid.UUID, companion_id: str, call_id: str, accepted: bool
     ) -> bool:
-        """La réponse de la personne à une demande de son propre compagnon."""
-        live = self._live.get((user_id, companion_id))
-        return live is not None and live.confirmations.resolve(call_id, accepted)
+        """La réponse de la personne à une demande de son propre compagnon, quel que soit
+        l'espace où elle attend : son numéro la désigne."""
+        return any(
+            self._live[key].confirmations.resolve(call_id, accepted)
+            for key in self._of(user_id, companion_id)
+        )
 
-    async def reset(self, user_id: uuid.UUID, companion_id: str, reason: str = "reset") -> None:
-        """Ferme la session de la personne (le prochain message en rouvre une). Oubliée dès
-        l'appel, avant sa fermeture : même si celle-ci traîne, le tour suivant en ouvre une
-        neuve. `reason` : pour la trace (`stalled` après un tour sans activité)."""
-        live = self._live.pop((user_id, companion_id), None)
-        if live is not None:
-            await self._close(live, user_id, companion_id, reason=reason)
+    async def reset(
+        self,
+        user_id: uuid.UUID,
+        companion_id: str,
+        reason: str = "reset",
+        scope: SpaceScope = ALL_SPACES,
+    ) -> None:
+        """Ferme les sessions de la personne avec ce compagnon — toutes, ou celle d'un
+        espace (`scope`) — ; le prochain message en rouvre une. Oubliées dès l'appel, avant
+        leur fermeture : même si celle-ci traîne, le tour suivant en ouvre une neuve.
+        `reason` : pour la trace (`stalled` après un tour sans activité)."""
+        await self._close_keys(self._of(user_id, companion_id, scope), reason)
 
     async def close_companion(self, companion_id: str) -> None:
         """Ferme toutes les sessions d'un compagnon retiré du back-office."""
-        for user_id, cid in [k for k in self._live if k[1] == companion_id]:
-            live = self._live.pop((user_id, cid))
-            await self._close(live, user_id, cid, reason="withdrawn")
+        await self._close_keys([k for k in self._live if k[1] == companion_id], "withdrawn")
+
+    async def close_space(self, space_id: uuid.UUID) -> None:
+        """Ferme toutes les sessions d'un espace supprimé (ticket b8198b6f) : une réponse en
+        cours s'y arrête proprement, comme pour toute session fermée (`_close`)."""
+        await self._close_keys([k for k in self._live if k[2] == space_id], "space_deleted")
+
+    async def _close_keys(self, keys: list[SessionKey], reason: str) -> None:
+        closing = [(key, self._live.pop(key)) for key in keys]
+        for (user_id, companion_id, _), live in closing:
+            await self._close(live, user_id, companion_id, reason=reason)
 
     async def close_user(self, user_id: uuid.UUID, reason: str = "account_deleted") -> None:
         """Ferme toutes les sessions d'une personne dont le compte est supprimé (ticket
         5f912462), désactivé ou dont le mot de passe est réinitialisé (ticket M2) : un tour
         en cours ne doit plus rien écrire en son nom."""
-        for uid, companion_id in [k for k in self._live if k[0] == user_id]:
-            live = self._live.pop((uid, companion_id))
-            await self._close(live, uid, companion_id, reason=reason)
+        await self._close_keys([k for k in self._live if k[0] == user_id], reason)
 
     async def close_idle(self) -> None:
         await self._retry_revocations()
         limit = time.monotonic() - IDLE_SECONDS
         idle = [k for k, v in self._live.items() if v.last_used < limit and not v.lock.locked()]
-        for user_id, companion_id in idle:
-            live = self._live.pop((user_id, companion_id))
-            await self._close(live, user_id, companion_id, reason="idle")
+        await self._close_keys(idle, "idle")
 
     async def close_all(self) -> None:
-        for (user_id, companion_id), live in list(self._live.items()):
-            await self._close(live, user_id, companion_id, reason="shutdown")
-        self._live.clear()
+        await self._close_keys(list(self._live), "shutdown")
         await self._retry_revocations()
         for runtime in self._runtimes.values():
             await runtime.stop()

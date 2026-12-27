@@ -100,7 +100,7 @@ describe('Règles de choix du moteur dans le volet', () => {
     )
     expect(await within(panel).findByRole('textbox', { name: 'Message au compagnon' })).toBeInTheDocument()
     // Rien n'était choisi avant : pas de conversation vidée à annoncer.
-    expect(within(panel).queryByText(/conversation a été vidée/)).not.toBeInTheDocument()
+    expect(within(panel).queryByText(/ont été vidées/)).not.toBeInTheDocument()
   })
 
   it('l’enregistrement du choix imposé échoue : le volet le dit et permet de réessayer', async () => {
@@ -127,7 +127,7 @@ describe('Règles de choix du moteur dans le volet', () => {
     stored = [MESSAGE]
     const { panel } = await openPanel()
     await waitFor(() => expect(puts).toHaveLength(1))
-    expect(await within(panel).findByText(/n’est plus permis.*la conversation a été vidée/)).toBeInTheDocument()
+    expect(await within(panel).findByText(/n’est plus permis.*vos conversations dans tous les espaces ont été vidées/)).toBeInTheDocument()
     await waitFor(() => expect(within(panel).queryByText('bonjour')).not.toBeInTheDocument())
   })
 
@@ -150,7 +150,7 @@ describe('Règles de choix du moteur dans le volet', () => {
     // Rester sur l'ancien choix n'est pas possible : aucune confirmation à demander.
     expect(within(panel).queryByRole('alertdialog')).not.toBeInTheDocument()
     await waitFor(() => expect(puts).toEqual([{ companion_id: 'claude', connection_id: 'c-autre', model: 'm2' }]))
-    expect(await within(panel).findByText(/la conversation a été vidée/)).toBeInTheDocument()
+    expect(await within(panel).findByText(/vos conversations dans tous les espaces ont été vidées/)).toBeInTheDocument()
   })
 
   it('aucun moteur permis : le volet le dit, sans erreur technique ni saisie', async () => {

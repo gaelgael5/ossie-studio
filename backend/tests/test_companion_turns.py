@@ -454,7 +454,7 @@ def _copilot_live(sessions: CompanionSessions, user: uuid.UUID) -> tuple[FakeSdk
         mcp_token=SecretValue("osc_x"),
         confirmations=Confirmations(user, GITHUB_COPILOT, _nothing_allowed),
     )
-    sessions._live[(user, GITHUB_COPILOT)] = live
+    sessions._live[(user, GITHUB_COPILOT, None)] = live
     return sdk, live
 
 
@@ -1038,11 +1038,12 @@ async def test_critere_5_lancement_refuse_d_un_message_en_attente_le_suivant_par
         prompt: str,
         mcp_url: str,
         replay: str = "",
+        space_id: uuid.UUID | None = None,
     ) -> AsyncIterator[CompanionEvent]:
         # Le fournisseur ne répond plus au moment où vient le tour du deuxième message.
         if prompt == "sera refusé":
             raise errors.CompanionError(errors.COMPANION_PROVIDER_UNAVAILABLE)
-        return await real(self, user_id, companion_id, prompt, mcp_url, replay)
+        return await real(self, user_id, companion_id, prompt, mcp_url, replay, space_id)
 
     monkeypatch.setattr(CompanionSessions, "stream", refusing)
     try:
@@ -1109,12 +1110,13 @@ async def test_premier_envoi_refuse_avant_son_tour_le_message_en_attente_part_qu
         prompt: str,
         mcp_url: str,
         replay: str = "",
+        space_id: uuid.UUID | None = None,
     ) -> AsyncIterator[CompanionEvent]:
         if prompt == "premier":
             opening.set()
             await refuse_now.wait()
             raise errors.CompanionError(errors.COMPANION_PROVIDER_UNAVAILABLE)
-        return await real(self, user_id, companion_id, prompt, mcp_url, replay)
+        return await real(self, user_id, companion_id, prompt, mcp_url, replay, space_id)
 
     monkeypatch.setattr(CompanionSessions, "stream", slow_refusal)
     gated.gate.set()
@@ -1288,11 +1290,12 @@ async def test_nouvelle_conversation_pendant_le_lancement_d_un_message_en_attent
         prompt: str,
         mcp_url: str,
         replay: str = "",
+        space_id: uuid.UUID | None = None,
     ) -> AsyncIterator[CompanionEvent]:
         if prompt == "en lancement":
             launching.set()
             await may_launch.wait()
-        return await real(self, user_id, companion_id, prompt, mcp_url, replay)
+        return await real(self, user_id, companion_id, prompt, mcp_url, replay, space_id)
 
     monkeypatch.setattr(CompanionSessions, "stream", slow_launch)
     async with _post(app, ana, "bonjour", "a") as first, _post(app, ana, "en lancement", "b") as b:
@@ -1936,11 +1939,12 @@ async def test_premier_message_refuse_alors_que_rien_ne_tourne_ecrit_avec_son_er
         prompt: str,
         mcp_url: str,
         replay: str = "",
+        space_id: uuid.UUID | None = None,
     ) -> AsyncIterator[CompanionEvent]:
         # Le moteur ne répond pas à l'ouverture de la session du premier message.
         if prompt == "en panne":
             raise errors.CompanionError(errors.COMPANION_PROVIDER_UNAVAILABLE)
-        return await real(self, user_id, companion_id, prompt, mcp_url, replay)
+        return await real(self, user_id, companion_id, prompt, mcp_url, replay, space_id)
 
     monkeypatch.setattr(CompanionSessions, "stream", unavailable_once)
     gated.gate.set()
@@ -2013,8 +2017,9 @@ async def test_message_abandonne_avant_le_moteur_montre_jamais_rejoue(
         prompt: str,
         mcp_url: str,
         replay: str = "",
+        space_id: uuid.UUID | None = None,
     ) -> AsyncIterator[CompanionEvent]:
-        events = await real(self, user_id, companion_id, prompt, mcp_url, replay)
+        events = await real(self, user_id, companion_id, prompt, mcp_url, replay, space_id)
         if prompt == "perdu":
             await self.reset(user_id, companion_id)
         return events
@@ -2313,12 +2318,13 @@ async def test_pool_epuise_avant_le_tour_il_est_clos_au_journal_au_message_suiva
         prompt: str,
         mcp_url: str,
         replay: str = "",
+        space_id: uuid.UUID | None = None,
     ) -> AsyncIterator[CompanionEvent]:
         if prompt == "re":
-            return await real(self, user_id, companion_id, prompt, mcp_url, replay)
+            return await real(self, user_id, companion_id, prompt, mcp_url, replay, space_id)
         events = None
         if prompt != "en panne":
-            events = await real(self, user_id, companion_id, prompt, mcp_url, replay)
+            events = await real(self, user_id, companion_id, prompt, mcp_url, replay, space_id)
         # Toutes les connexions sont prises juste après l'ouverture de la session.
         held.extend(await _take_free(pool))
         if events is None:

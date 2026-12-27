@@ -8861,6 +8861,11 @@ body.split-dragging {
   color: var(--muted);
   font-style: italic;
 }
+/* Le compagnon répond dans un autre espace : juste au-dessus de la saisie. */
+.companion-elsewhere {
+  margin: 8px 12px;
+  padding: 8px 10px;
+}
 .companion-assistant {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -9204,9 +9209,14 @@ body.split-dragging {
 }
 .companion-confirm-head {
   display: flex;
-  gap: 8px;
+  /* Deux étiquettes sur un volet étroit : elles passent à la ligne, sans se couper. */
+  flex-wrap: wrap;
+  gap: 4px 8px;
   align-items: center;
   margin: 0 0 4px;
+}
+.companion-confirm-head .badge {
+  white-space: nowrap;
 }
 .companion-confirm-args {
   margin: 4px 0;

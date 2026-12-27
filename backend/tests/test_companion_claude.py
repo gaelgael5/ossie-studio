@@ -512,6 +512,7 @@ async def test_vrai_moteur_deux_personnes_en_parallele(tmp_path: Path) -> None:
         runtime = ClaudeRuntime(root=tmp_path)
         alice = await runtime.open(_spec(base_url=url, key=KEY_A, identity="alice@example.org"))
         bob = await runtime.open(_spec(base_url=url, key=KEY_B, identity="bob@example.org"))
+
         async def two_turns(session: Any) -> None:
             # Un tour à la fois par session, comme le gestionnaire de sessions.
             await _turn(session, "bonjour")
@@ -587,8 +588,6 @@ async def test_vrai_moteur_ouvert_servi_et_ferme_par_trois_taches(tmp_path: Path
     assert "pong" in _texts(events)
     # Le répertoire de la session (travail, configuration, jeton MCP) part avec elle.
     assert not roots[0].exists()
-
-
 
 
 def _kill_engine(root: Path) -> None:
@@ -794,7 +793,7 @@ async def test_vrai_moteur_skills_mcp_d_ossie_et_mcp_supplementaire_ensemble(
 
         read = await _rest(await turn("CALL mcp__ossie__list_spaces {}"))
         assert [e.success for e in read if e.type == "tool_end"] == [True]
-        ossie_token = sessions._live[(user_id, CLAUDE)].mcp_token.reveal()
+        ossie_token = sessions._live[(user_id, CLAUDE, None)].mcp_token.reveal()
         command_lines = _engine_cmdlines()
         # Écriture par le MCP supplémentaire : la demande nomme le MCP, et l'appel ne part
         # qu'après « Accepter » dans le volet (`POST …/confirmations`), comme avec Copilot.

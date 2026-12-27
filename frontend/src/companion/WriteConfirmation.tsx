@@ -57,7 +57,13 @@ export function WriteConfirmation({ request }: { request: WriteRequest }) {
       <p className="companion-confirm-head">
         <strong>{title}</strong>
         {request.destructive ? <span className="badge badge-warn">{t('companionConfirmDestructive')}</span> : null}
+        {request.otherSpace ? <span className="badge badge-warn">{t('companionConfirmOtherSpace')}</span> : null}
       </p>
+      {/* Écrire dans un autre espace est permis si la personne le demande (ticket b8198b6f,
+          décision 4 de Gael) : la carte le dit avant tout le reste, et nomme cet espace. */}
+      {request.otherSpace ? (
+        <p className="warn-note small">{t('companionConfirmOtherSpaceText', { ...request.otherSpace })}</p>
+      ) : null}
       <p>
         {request.server
           ? t('companionConfirmExternal', { server: request.server })

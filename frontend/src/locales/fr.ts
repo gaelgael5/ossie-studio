@@ -3957,6 +3957,9 @@ export const fr = {
     companionImportSkillsDone_other: '{{count}} skills importées : elles sont publiques, chacun peut les cocher.',
     companionConfirmTitle: 'Le compagnon demande à modifier',
     companionConfirmDestructive: 'Destructif',
+    // Écriture demandée depuis la conversation d'un autre espace (ticket b8198b6f).
+    companionConfirmOtherSpace: 'Autre espace',
+    companionConfirmOtherSpaceText: 'Cette modification concerne l’espace « {{name}} » ({{slug}}), pas celui de cette conversation.',
     companionConfirmDraft: 'La modification ira dans votre brouillon ; rien n’est publié.',
     companionConfirmReplacesDescription: 'Remplace la description déjà renseignée',
     companionConfirmAccept: 'Accepter',
@@ -4321,6 +4324,7 @@ export const fr = {
     companionClose: 'Fermer le volet',
     companionNewConversation: 'Nouvelle conversation',
     companionResetConfirmText: 'Effacer la conversation ? Le compagnon repartira sans les échanges précédents.',
+    companionResetConfirmSpaceText: 'Effacer la conversation de cet espace ? Le compagnon y repartira sans les échanges précédents. Vos conversations dans les autres espaces sont gardées.',
     companionResetConfirm: 'Effacer',
     companionResetBusy: 'Effacement…',
     companionResetWaitTurn: 'Attendez la fin de la réponse pour effacer la conversation.',
@@ -4345,6 +4349,12 @@ export const fr = {
     companionSuggestFile: 'Analyse le fichier joint et propose les objets à créer.',
     companionStatusReady: 'Prêt',
     companionStatusBusy: 'Répond…',
+    // Une seule réponse à la fois, tous espaces confondus (ticket b8198b6f).
+    companionStatusElsewhere: 'Répond ailleurs',
+    companionElsewhere: 'Le compagnon répond dans un autre espace : un message envoyé ici partira quand il aura fini.',
+    companionElsewhereNamed: 'Le compagnon répond dans l’espace « {{space}} » : un message envoyé ici partira quand il aura fini.',
+    companionElsewhereAwaiting: 'Une modification attend votre accord dans un autre espace : un message envoyé ici partira après votre réponse.',
+    companionElsewhereAwaitingNamed: 'Une modification attend votre accord dans l’espace « {{space}} » : un message envoyé ici partira après votre réponse.',
     companionStatusNotLinked: 'Compte non relié',
     // Moteur du volet : connexion puis modèle (ticket 9ab86ed6).
     companionEngineLabel: 'Moteur',
@@ -4356,7 +4366,7 @@ export const fr = {
     companionModelGone:
       'Le modèle « {{model}} » ne vous est plus proposé : le compagnon utilise le modèle par défaut. Choisissez-en un autre si vous le souhaitez.',
     companionPersonalKey: '{{label}} (votre clé)',
-    companionEngineChangeConfirmText: 'Changer de moteur ou de modèle efface la conversation en cours : le compagnon repartira sans les échanges précédents.',
+    companionEngineChangeConfirmText: 'Changer de moteur ou de modèle efface vos conversations avec le compagnon dans tous les espaces : il repartira sans les échanges précédents.',
     companionEngineChangeConfirm: 'Changer et effacer',
     companionEngineChangeBusy: 'Changement…',
     companionChooseEngine: 'Choisissez une connexion, puis un modèle, pour converser avec ce compagnon.',
@@ -4366,10 +4376,10 @@ export const fr = {
     companionEngineImposed: 'Moteur imposé : {{label}} · {{model}}',
     companionEngineImposedCopilot: 'Moteur imposé : {{label}}',
     companionEngineStale:
-      'Votre choix précédent n’est plus permis : choisissez un autre moteur. La conversation sera vidée, sans confirmation possible.',
+      'Votre choix précédent n’est plus permis : choisissez un autre moteur. Vos conversations dans tous les espaces seront vidées, sans confirmation possible.',
     companionEngineSwitched:
-      'Votre choix précédent n’est plus permis par les règles de l’administrateur : le volet est passé au seul moteur permis, et la conversation a été vidée.',
-    companionEngineCleared: 'Votre choix précédent n’étant plus permis, la conversation a été vidée.',
+      'Votre choix précédent n’est plus permis par les règles de l’administrateur : le volet est passé au seul moteur permis, et vos conversations dans tous les espaces ont été vidées.',
+    companionEngineCleared: 'Votre choix précédent n’étant plus permis, vos conversations dans tous les espaces ont été vidées.',
     companionEngineNoticeDismiss: 'Fermer ce message',
     companionEngineImposeRetry: 'Réessayer',
     companionNonePermitted:

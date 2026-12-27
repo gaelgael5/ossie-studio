@@ -27,6 +27,13 @@ Chaque réponse est rangée avec la question à laquelle elle répond (`reply_to
 directement dans le fil : un refus « file pleine » survenu pendant un tour vient après la
 réponse de ce tour (troisième tour de revue de Gael, 11/12/2026). Si ce tour est remis à
 zéro, ses refus reparaissent après le vidage, comme les messages retirés de la file.
+
+Une conversation par espace (ticket b8198b6f, Gael 27/12/2026). L'espace vient du
+navigateur — `space_id`, dans l'adresse ou dans le contexte du message ; absent, la
+conversation d'une personne qui n'en voit aucun — et n'est jamais cru : chaque route qui
+lit, écrit, vide ou suit une conversation vérifie que la personne voit l'espace. Inconnu,
+supprimé ou caché, il reçoit le même refus, `space_not_found`. L'espace d'un message est
+celui de son envoi, même s'il attend son tour pendant que la personne en regarde un autre.
 """
 
 from __future__ import annotations
@@ -36,7 +43,7 @@ import contextlib
 import json
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from typing import Annotated, Any
 
 import structlog
@@ -57,10 +64,12 @@ from ossie_studio.companions.catalog import BY_ID, CATALOG
 from ossie_studio.companions.connections import resolve_usable_connections
 from ossie_studio.companions.conversation import (
     ReplyRecorder,
+    SpaceScope,
     StoredMessage,
     db_add_message,
     db_clear_messages,
     db_copy_messages,
+    db_has_other_messages,
     db_list_messages,
     db_mark_unsent,
     db_unsent_since,
@@ -71,6 +80,7 @@ from ossie_studio.companions.file_skills import db_file_type_skills, skills_bloc
 from ossie_studio.companions.runtime import CompanionEvent
 from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.companions.settings import db_get_settings, db_list_accepted
+from ossie_studio.companions.spaces import resolve_space, space_context
 from ossie_studio.companions.turns import (
     Finish,
     Launch,
@@ -85,7 +95,7 @@ from ossie_studio.deps import ConnDep, get_settings
 from ossie_studio.errors import DATABASE_BUSY, ApiError
 from ossie_studio.mcp_surface.guard import resource_url
 from ossie_studio.mcp_surface.page_links import db_set_page, page_document
-from ossie_studio.models import User
+from ossie_studio.models import GitSpace, User
 from ossie_studio.spaces.service import list_visible_spaces
 
 router = APIRouter(prefix="/api/companions", tags=["companions"])
@@ -135,6 +145,8 @@ _STATUS = {
     companion_errors.COMPANION_LIMIT_REACHED: 502,
     # Liste des modèles du moteur illisible (ticket 6f84fe9f) : rendue par le choix du moteur.
     companion_errors.COMPANION_MODELS_UNAVAILABLE: 502,
+    # L'espace de la conversation, inconnu, supprimé ou caché (ticket b8198b6f).
+    companion_errors.SPACE_NOT_FOUND: 404,
 }
 
 
@@ -158,7 +170,8 @@ class MessageContext(BaseModel):
     screen: str = Field(max_length=500)
     object: ContextObject | None = None
     # L'espace regardé (choisi dans l'en-tête, absent du chemin) : la page regardée
-    # (`get_current_page`) et les liens vers les documents le portent (08/12/2026).
+    # (`get_current_page`) et les liens vers les documents le portent (08/12/2026), et le
+    # message appartient à la conversation de cet espace (ticket b8198b6f).
     space_id: uuid.UUID | None = None
 
 
@@ -184,29 +197,29 @@ def _companion_or_404(companion_id: str) -> None:
         raise ApiError(companion_errors.COMPANION_UNKNOWN, status_code=404)
 
 
+async def _space_or_404(conn: ConnDep, user: User, space_id: uuid.UUID | None) -> GitSpace | None:
+    """L'espace de la conversation demandée, si la personne le voit (ticket b8198b6f)."""
+    try:
+        return await resolve_space(conn, user, space_id)
+    except CompanionError as exc:
+        raise ApiError(exc.code, status_code=_STATUS[exc.code]) from None
+
+
 async def _remember_page(conn: ConnDep, user: User, context: MessageContext) -> None:
-    """La page d'où la personne écrit, pour `get_current_page`. Un espace qu'elle ne voit
-    pas (supprimé, ou hors de ses équipes) n'est pas gardé : la ligne reste, sans espace.
-
-    Visibilité et non simple existence (ticket 66be96c1) : l'identifiant vient du
-    navigateur, il n'est pas fiable, et la page rendue révélait le slug et le nom d'un
-    espace caché. Le message part quand même : seule la page perd son espace."""
-    space_id = context.space_id
-    if space_id is not None and space_id not in {
-        s.id for s in await list_visible_spaces(conn, user)
-    }:
-        space_id = None
+    """La page d'où la personne écrit, pour `get_current_page`. Son espace vient du
+    navigateur : l'appelant a vérifié que la personne le voit (`resolve_space`), sinon la
+    page rendue révélerait le slug et le nom d'un espace caché (ticket 66be96c1)."""
     selected = context.object.model_dump() if context.object is not None else None
-    await db_set_page(conn, user.id, context.screen, space_id, selected)
+    await db_set_page(conn, user.id, context.screen, context.space_id, selected)
 
 
-def _prompt(body: MessageIn, skills: str = "") -> str:
-    """Le message tel que le compagnon le reçoit : précédé du contexte d'écran, des
-    skills d'analyse des fichiers joints, puis des fichiers."""
+def _prompt(body: MessageIn, space: GitSpace | None, skills: str = "") -> str:
+    """Le message tel que le compagnon le reçoit : précédé du contexte (l'espace de la
+    conversation, l'écran), des skills d'analyse des fichiers joints, puis des fichiers."""
     files = skills + attached.prompt_block(body.attachments)
     if body.context is None:
         return files + body.text
-    where = f"screen {body.context.screen}"
+    where = f"{space_context(space)}; screen {body.context.screen}"
     # Le document que montre la page, nommé comme read_document l'attend (08/12/2026).
     shown = page_document(body.context.screen)
     if shown is not None:
@@ -237,16 +250,24 @@ def _check_message(body: MessageIn, max_bytes: int) -> None:
         )
 
 
+def _space_of(body: MessageIn) -> uuid.UUID | None:
+    """L'espace de la conversation d'un message : celui d'où il a été envoyé."""
+    return body.context.space_id if body.context is not None else None
+
+
 def _finisher(
     request: Request,
     user_id: uuid.UUID,
     companion_id: str,
+    space_id: uuid.UUID | None,
     turn_id: uuid.UUID,
     started: float,
     message_id: int,
 ) -> Finish:
     """Ce que le tour range à sa fin, navigateur présent ou non : la réponse dans la
-    conversation (même interrompue), et toujours dans le journal, même vide.
+    conversation de l'espace d'où vient le message (même interrompue), et toujours dans le
+    journal, même vide. Espace supprimé pendant la réponse : sa conversation est partie avec
+    lui, seul le journal garde la réponse (ticket b8198b6f).
 
     Un tour fini sans que son message atteigne le moteur (`undelivered` : session fermée ou
     occupée au premier pas) marque le message (`message_id`) et sa réponse comme jamais
@@ -257,7 +278,7 @@ def _finisher(
         # 88e928a7). Retiré d'abord, même si l'écriture ci-dessous échoue.
         journal.unfollow_turn(request.app.state, user_id, companion_id, turn_id)
         if recorder.error == companion_errors.COMPANION_TURN_STALLED:
-            await _close_stalled(request, user_id, companion_id)
+            await _close_stalled(request, user_id, companion_id, space_id)
         end = journal.TurnEnd(
             turn_id=turn_id,
             user_id=user_id,
@@ -271,24 +292,40 @@ def _finisher(
         # gardée pour le passage suivant (ticket bcdd77c6).
         async with journal.closing(request.app.state.pool, request.app.state, end) as conn:
             if recorder.content or recorder.tools or recorder.error:
-                await db_add_message(
-                    conn,
-                    user_id,
-                    companion_id,
-                    "assistant",
-                    recorder.content,
-                    recorder.tools,
-                    recorder.error,
-                    unsent=recorder.undelivered,
-                    reply_to=message_id,
-                )
+                with _space_gone_is_fine(turn_id):
+                    await db_add_message(
+                        conn,
+                        user_id,
+                        companion_id,
+                        space_id,
+                        "assistant",
+                        recorder.content,
+                        recorder.tools,
+                        recorder.error,
+                        unsent=recorder.undelivered,
+                        reply_to=message_id,
+                    )
             if recorder.undelivered:
                 await db_mark_unsent(conn, message_id)
 
     return finish
 
 
-async def _close_stalled(request: Request, user_id: uuid.UUID, companion_id: str) -> None:
+@contextlib.contextmanager
+def _space_gone_is_fine(turn_id: uuid.UUID) -> Iterator[None]:
+    """L'espace supprimé entre-temps (ticket b8198b6f) : sa conversation est partie avec
+    lui, il n'y a plus où écrire. Ce n'est pas un échec, et le journal suit son cours."""
+    try:
+        yield
+    except CompanionError as exc:
+        if exc.code != companion_errors.SPACE_NOT_FOUND:
+            raise
+        log.info("companion_message_space_gone", turn_id=str(turn_id))
+
+
+async def _close_stalled(
+    request: Request, user_id: uuid.UUID, companion_id: str, space_id: uuid.UUID | None
+) -> None:
     """Ferme la session d'un tour resté sans activité (ticket b44dd67c, 11/12/2026), avant
     que le tour suivant ne parte : le moteur figé, peut-être encore occupé par la demande
     abandonnée, n'est pas réutilisé — sa réponse tardive se mêlerait au tour suivant (la
@@ -297,7 +334,9 @@ async def _close_stalled(request: Request, user_id: uuid.UUID, companion_id: str
     pas la file, la session étant déjà oubliée (`CompanionSessions.reset`)."""
     try:
         async with asyncio.timeout(STALLED_CLOSE_SECONDS):
-            await _sessions(request).reset(user_id, companion_id, reason="stalled")
+            await _sessions(request).reset(
+                user_id, companion_id, reason="stalled", scope=SpaceScope.one(space_id)
+            )
     except Exception as exc:
         log.warning("companion_stalled_session_not_closed", error=type(exc).__name__)
 
@@ -333,7 +372,8 @@ def _unsender(request: Request, user_id: uuid.UUID, body: MessageIn, refuse: Ref
     Gael, 11/12/2026 : « je préfère qu'il apparaisse avec l'erreur » (ticket b44dd67c).
 
     Les deux lignes ensemble ou aucune : la conversation ne montre jamais le message sans sa
-    raison. La page d'où il a été écrit n'est pas retenue : le compagnon ne l'a jamais vu."""
+    raison. Toujours dans l'espace d'où il a été envoyé (ticket b8198b6f). La page d'où il a
+    été écrit n'est pas retenue : le compagnon ne l'a jamais vu."""
 
     async def unsent(code: str, shown_in: str) -> None:
         await _store_unsent(request, user_id, shown_in, body, code, refuse(code))
@@ -352,36 +392,40 @@ async def _store_unsent(
     """Le message jamais envoyé au moteur et la réponse vide qui porte son erreur, ensemble
     ou pas du tout, marqués comme jamais envoyés : montrés, jamais rejoués au moteur. Puis
     la fin du tour au journal (`end`), gardée pour plus tard si le pool est épuisé."""
-    state = request.app.state
-    async with journal.closing(state.pool, state, end) as conn, conn.transaction():
-        message_id = await db_add_message(
-            conn,
-            user_id,
-            companion_id,
-            "user",
-            body.text,
-            attachments=attached.summary(body.attachments),
-            unsent=True,
-        )
-        await db_add_message(
-            conn,
-            user_id,
-            companion_id,
-            "assistant",
-            "",
-            (),
-            code,
-            unsent=True,
-            reply_to=message_id,
-        )
+    state, space_id = request.app.state, _space_of(body)
+    async with journal.closing(state.pool, state, end) as conn:
+        with _space_gone_is_fine(end.turn_id):
+            async with conn.transaction():
+                message_id = await db_add_message(
+                    conn,
+                    user_id,
+                    companion_id,
+                    space_id,
+                    "user",
+                    body.text,
+                    attachments=attached.summary(body.attachments),
+                    unsent=True,
+                )
+                await db_add_message(
+                    conn,
+                    user_id,
+                    companion_id,
+                    space_id,
+                    "assistant",
+                    "",
+                    (),
+                    code,
+                    unsent=True,
+                    reply_to=message_id,
+                )
 
 
 def _kept_in_conversation(code: str) -> bool:
     """Un refus immédiat qui s'écrit dans la conversation (second tour de revue de Gael,
-    11/12/2026) : tous, sauf un compagnon inconnu (aucune conversation où l'écrire) et un
-    refus de droit (403). Les refus du message lui-même (vide, trop long, fichier) ne sont
-    jamais des `CompanionError` : ils partent avant, sans rien écrire."""
-    return code != companion_errors.COMPANION_UNKNOWN and _STATUS[code] != 403
+    11/12/2026) : tous, sauf un compagnon ou un espace inconnu (aucune conversation où
+    l'écrire) et un refus de droit (403). Les refus du message lui-même (vide, trop long,
+    fichier) ne sont jamais des `CompanionError` : ils partent avant, sans rien écrire."""
+    return _STATUS[code] not in (403, 404)
 
 
 async def _refused_now(
@@ -411,18 +455,29 @@ async def _store_message(request: Request, user: User, companion_id: str, body: 
     """Écrit le message de la personne dans le fil, tel que tapé (sans le contexte), avec la
     page d'où elle écrit : au moment où son tour commence, jamais avant (ticket 6c37b0a7,
     et ticket b44dd67c pour un message en attente), donc une seule fois. Rend son
-    identifiant."""
-    async with request.app.state.pool.acquire() as conn:
-        if body.context is not None:
-            await _remember_page(conn, user, body.context)
-        return await db_add_message(
-            conn,
-            user.id,
-            companion_id,
-            "user",
-            body.text,
-            attachments=attached.summary(body.attachments),
-        )
+    identifiant.
+
+    Le message puis la page, ensemble : le message écrit retient l'espace jusqu'à la fin,
+    sa suppression attend. Déjà supprimé (`SPACE_NOT_FOUND`, ticket b8198b6f), la session
+    tout juste ouverte pour lui ne servira plus : elle est fermée."""
+    space_id = _space_of(body)
+    try:
+        async with request.app.state.pool.acquire() as conn, conn.transaction():
+            message_id = await db_add_message(
+                conn,
+                user.id,
+                companion_id,
+                space_id,
+                "user",
+                body.text,
+                attachments=attached.summary(body.attachments),
+            )
+            if body.context is not None:
+                await _remember_page(conn, user, body.context)
+    except CompanionError:
+        await _sessions(request).reset(user.id, companion_id, scope=SpaceScope.one(space_id))
+        raise
+    return message_id
 
 
 def _launcher(
@@ -438,18 +493,24 @@ def _launcher(
     """Ce qui se fait quand vient le tour d'un message en attente, et non à son envoi
     (ticket b44dd67c) : relire le fil pour la reprise d'une session neuve, ouvrir la
     session, écrire le message, rattacher les appels d'outils à ce tour. Les mêmes pas, dans
-    le même ordre, que pour un message parti tout de suite (`send_message`)."""
+    le même ordre, que pour un message parti tout de suite (`send_message`).
+
+    L'espace est revérifié (ticket b8198b6f) : supprimé, ou retiré à la personne pendant
+    l'attente, le message ne part pas (`SPACE_NOT_FOUND`)."""
+    space_id = _space_of(body)
 
     async def launch() -> tuple[AsyncIterator[CompanionEvent], Finish]:
         launched = time.perf_counter()
         async with request.app.state.pool.acquire() as conn:
-            history = await db_list_messages(conn, user.id, companion_id)
+            await resolve_space(conn, user, space_id)
+            history = await db_list_messages(conn, user.id, companion_id, space_id)
         events = await _sessions(request).stream(
-            user.id, companion_id, prompt, mcp_url, replay_prefix(history)
+            user.id, companion_id, prompt, mcp_url, replay_prefix(history), space_id
         )
         message_id = job.question_id = await _store_message(request, user, companion_id, body)
         journal.follow_turn(request.app.state, user.id, companion_id, turn_id)
-        return events, _finisher(request, user.id, companion_id, turn_id, launched, message_id)
+        finish = _finisher(request, user.id, companion_id, space_id, turn_id, launched, message_id)
+        return events, finish
 
     return launch
 
@@ -528,35 +589,60 @@ async def list_available(
 
 
 @router.get("/{companion_id}/conversation")
-async def get_conversation(companion_id: str, conn: ConnDep, user: CurrentUser) -> dict[str, Any]:
+async def get_conversation(
+    companion_id: str, conn: ConnDep, user: CurrentUser, space_id: uuid.UUID | None = None
+) -> dict[str, Any]:
+    """La conversation de la personne avec ce compagnon dans cet espace.
+
+    `other_conversations` : elle en a une autre, dans un autre espace ou avec un autre
+    compagnon. Changer de moteur ou de modèle les efface toutes : le volet le demande avant
+    (ticket b8198b6f, décision 2). Rien n'est dit de l'espace, que la personne ne voit
+    peut-être plus."""
     _companion_or_404(companion_id)
-    messages = await db_list_messages(conn, user.id, companion_id)
-    return {"messages": [m.payload() for m in messages]}
+    await _space_or_404(conn, user, space_id)
+    messages = await db_list_messages(conn, user.id, companion_id, space_id)
+    return {
+        "messages": [m.payload() for m in messages],
+        "other_conversations": await db_has_other_messages(conn, user.id, companion_id, space_id),
+    }
 
 
 @router.delete("/{companion_id}/conversation", status_code=204)
-async def clear_conversation(companion_id: str, request: Request, user: UserOnly) -> None:
-    """« Nouvelle conversation » : la session du moteur fermée pour que la suivante
-    reparte sans les échanges précédents, et la conversation vidée en base."""
+async def clear_conversation(
+    companion_id: str, request: Request, user: UserOnly, space_id: uuid.UUID | None = None
+) -> None:
+    """« Nouvelle conversation » dans cet espace : la session du moteur fermée pour que la
+    suivante reparte sans les échanges précédents, et la conversation vidée en base. Celles
+    des autres espaces, leur réponse en cours et leurs messages en attente ne changent pas
+    (ticket b8198b6f)."""
     _companion_or_404(companion_id)
-    await reset_conversations(request, user.id, [companion_id], shown_in=companion_id)
+    async with request.app.state.pool.acquire() as conn:
+        await _space_or_404(conn, user, space_id)
+    await reset_conversations(
+        request, user.id, [companion_id], companion_id, SpaceScope.one(space_id)
+    )
 
 
 async def reset_conversations(
-    request: Request, user_id: uuid.UUID, companion_ids: Sequence[str], shown_in: str
+    request: Request,
+    user_id: uuid.UUID,
+    companion_ids: Sequence[str],
+    shown_in: str,
+    scope: SpaceScope,
 ) -> None:
-    """Le geste de « Nouvelle conversation » pour ces compagnons : le sien pour le bouton,
-    chacun pour le changement de moteur ou de modèle (ticket 9ab86ed6, règle du ticket
-    6f84fe9f). Ne tient aucune connexion pendant l'attente : la fin du tour en demande une
-    au pool.
+    """Le geste de « Nouvelle conversation » pour ces compagnons et ces espaces : le sien,
+    dans l'espace regardé, pour le bouton ; chacun, dans tous les espaces, pour le changement
+    de moteur ou de modèle (ticket 9ab86ed6, règle du ticket 6f84fe9f ; tous les espaces :
+    ticket b8198b6f, décision 2). Ne tient aucune connexion pendant l'attente : la fin du
+    tour en demande une au pool.
 
     Les messages qui attendaient leur tour sont retirés de la file d'abord (ticket
     b44dd67c) : sinon le suivant partirait dès la fin du tour interrompu, sur une session
     neuve, et répondrait dans la conversation qu'on vide. Ils sont écrits, avec leur raison
     (`companion_queue_dropped`), dans la conversation de `shown_in` une fois toutes vidées :
     celle que la personne a sous les yeux après la remise à zéro (Gael, 11/12/2026 : « je
-    préfère qu'il apparaisse avec l'erreur »). Écrits avant, ils partiraient avec le vidage,
-    qui efface (aucune archive).
+    préfère qu'il apparaisse avec l'erreur »), chacun dans son espace. Écrits avant, ils
+    partiraient avec le vidage, qui efface (aucune archive).
 
     Les refus rangés pendant le tour interrompu (file pleine) suivent la même règle : ils
     reparaissent, avec leur raison, dans la conversation de `shown_in`, avant les messages
@@ -569,8 +655,8 @@ async def reset_conversations(
     try:
         for companion_id in companion_ids:
             key = (user_id, companion_id)
-            dropped.append((key, turns.drop_waiting(key)))
-            refused.extend(await _reset_one(request, user_id, companion_id))
+            dropped.append((key, turns.drop_waiting(key, scope)))
+            refused.extend(await _reset_one(request, user_id, companion_id, scope))
     finally:
         try:
             if refused:
@@ -584,17 +670,23 @@ async def reset_conversations(
 
 
 async def _reset_one(
-    request: Request, user_id: uuid.UUID, companion_id: str
+    request: Request, user_id: uuid.UUID, companion_id: str, scope: SpaceScope
 ) -> list[StoredMessage]:
-    """Interrompt le tour, ferme la session et vide la conversation ; rend les refus rangés
-    pendant le tour interrompu, effacés avec elle, pour qu'ils soient récrits après."""
+    """Interrompt le tour, ferme les sessions et vide les conversations visées ; rend les
+    refus rangés pendant le tour interrompu, effacés avec elles, pour qu'ils soient récrits
+    après. Un tour d'un espace qui n'est pas visé continue, et n'est pas attendu."""
     turns, key = _turns(request), (user_id, companion_id)
+
+    def current() -> TurnJob | None:
+        job = turns.get(key)
+        return job if job is not None and scope.covers(job.space_id) else None
+
     try:
         # Un message entre son acceptation et le début de son tour (session qui s'ouvre)
         # écrirait son message et sa réponse après le vidage : on attend qu'il devienne le
         # tour en cours, pour l'interrompre et le ranger comme lui.
         async with asyncio.timeout(TURN_LAUNCH_SECONDS):
-            await turns.launched(key)
+            await turns.launched(key, scope)
     except TimeoutError:
         log.warning("companion_turn_not_launched", companion_id=companion_id)
     # La session d'abord, puis la fin du tour qu'elle interrompt, puis le vidage (ticket
@@ -602,10 +694,10 @@ async def _reset_one(
     # en se terminant ; vidée avant, la conversation la recevait après coup. Aucune
     # connexion n'est tenue pendant cette attente (`UserOnly`) : la fin du tour en demande
     # une au pool.
-    running = turns.get(key)
+    running = current()
     question_id = running.question_id if running is not None and not running.done else None
-    await _sessions(request).reset(user_id, companion_id)
-    job = turns.get(key)
+    await _sessions(request).reset(user_id, companion_id, scope=scope)
+    job = current()
     if job is not None:
         try:
             async with asyncio.timeout(TURN_SETTLE_SECONDS):
@@ -616,11 +708,11 @@ async def _reset_one(
             log.warning("companion_turn_not_settled", companion_id=companion_id)
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         refused = (
-            await db_unsent_since(conn, user_id, companion_id, question_id)
+            await db_unsent_since(conn, user_id, companion_id, question_id, scope)
             if question_id is not None
             else []
         )
-        await db_clear_messages(conn, user_id, companion_id)
+        await db_clear_messages(conn, user_id, companion_id, scope)
     return refused
 
 
@@ -640,8 +732,11 @@ async def send_message(
     # session (`stream`, jusqu'à 15 s, qui prend ses propres connexions : en tenir une ici
     # en demandait une seconde au pool, et se bloquait pool presque plein), ni surtout
     # pendant la diffusion, qui dure tout le tour.
-    pool = request.app.state.pool
+    pool, space_id = request.app.state.pool, _space_of(body)
     async with pool.acquire() as conn:
+        # D'abord l'espace (ticket b8198b6f) : inconnu, supprimé ou caché, rien n'est lu ni
+        # écrit — le message n'a pas de conversation.
+        space = await _space_or_404(conn, user, space_id)
         max_bytes = await _attachment_max_bytes(conn, request)
     # Fichiers bureautiques (08/12/2026) : un .pptx devient son texte avant les bornes,
     # texte borné par la taille des fichiers joints. Dans un fil à part et sans connexion
@@ -659,12 +754,12 @@ async def send_message(
     body = body.model_copy(update={"attachments": decoded})
     async with pool.acquire() as conn:
         _check_message(body, max_bytes)
-        history = await db_list_messages(conn, user.id, companion_id)
+        history = await db_list_messages(conn, user.id, companion_id, space_id)
         # Skills d'analyse par type de fichier, données d'office (Gael, 08/12/2026).
         file_skills = await db_file_type_skills(
             conn, {attached.extension(a.name) for a in body.attachments}
         )
-        prompt = _prompt(body, skills_block(file_skills))
+        prompt = _prompt(body, space, skills_block(file_skills))
         # Délai sans activité et longueur de la file, réglés dans le back-office du
         # compagnon (ticket b44dd67c, 11/12/2026) ; leurs défauts sans réglage.
         settings = await db_get_settings(conn, companion_id)
@@ -689,6 +784,7 @@ async def send_message(
         text=body.text,
         attachments=attached.summary(body.attachments),
         client_turn_id=body.client_turn_id,
+        space_id=space_id,
         idle_seconds=settings.turn_idle_minutes * MINUTE_SECONDS,
     )
     mcp_url = resource_url(request)
@@ -723,7 +819,7 @@ async def send_message(
         return StreamingResponse(_sse(job, 0), media_type="text/event-stream", headers=_SSE_HEADERS)
     try:
         events = await _sessions(request).stream(
-            user.id, companion_id, prompt, mcp_url, replay_prefix(history)
+            user.id, companion_id, prompt, mcp_url, replay_prefix(history), space_id
         )
     except CompanionError as exc:
         # Le refus est écrit avant de rendre la réservation : un message qui attendait
@@ -745,7 +841,7 @@ async def send_message(
         journal.follow_turn(request.app.state, user.id, companion_id, turn_id)
         # Le tour tourne dans une tâche du serveur (08/12/2026) : il va au bout même si le
         # navigateur se coupe ; celui-ci lit les fragments et peut reprendre (`/turn/events`).
-        finish = _finisher(request, user.id, companion_id, turn_id, started, message_id)
+        finish = _finisher(request, user.id, companion_id, space_id, turn_id, started, message_id)
         turns.start(key, job, events, finish)
     except BaseException as exc:
         # Le tour accepté ne démarrera pas (base coupée, pool épuisé, requête annulée) : sa
@@ -753,6 +849,12 @@ async def send_message(
         # flux, jamais parcouru, n'a pas pris le verrou de la session.
         _interrupted(request, refuse, exc)
         turns.release(key)
+        if isinstance(exc, CompanionError) and exc.code == companion_errors.SPACE_NOT_FOUND:
+            # Espace supprimé pendant l'ouverture de la session (ticket b8198b6f) : le refus
+            # nommé, pas une panne.
+            raise await _refused_now(
+                request, user.id, companion_id, body, refuse, exc.code
+            ) from exc
         raise
     # Pas de mise en tampon par un relais : chaque fragment part aussitôt.
     return StreamingResponse(_sse(job, 0), media_type="text/event-stream", headers=_SSE_HEADERS)
@@ -760,7 +862,11 @@ async def send_message(
 
 @router.get("/{companion_id}/turn")
 async def turn_state(
-    companion_id: str, request: Request, user: CurrentUser, client_turn_id: str = ""
+    companion_id: str,
+    request: Request,
+    conn: ConnDep,
+    user: CurrentUser,
+    client_turn_id: str = "",
 ) -> dict[str, Any]:
     """Le dernier tour de la personne avec ce compagnon : en cours, fini, ou aucun ; et les
     messages qui attendent leur tour (`queue`, absente s'il n'y en a pas). Le navigateur
@@ -769,15 +875,26 @@ async def turn_state(
     Avec `client_turn_id` (ticket b44dd67c) : le tour envoyé sous cet identifiant, en
     attente (avec son rang), en cours, fini — parmi les plus récents —, ou `unknown`. Le
     navigateur coupé à l'envoi sait ainsi si son message est arrivé, même s'il attendait
-    derrière un autre, et ne le renvoie pas en double."""
+    derrière un autre, et ne le renvoie pas en double.
+
+    Tous espaces confondus, chaque tour disant le sien (`space_id`, ticket b8198b6f) : le
+    volet montre ceux de l'espace regardé, et sait que l'agent répond dans un autre. Un tour
+    d'un espace que la personne ne voit plus n'est pas rendu, son texte non plus ; demandé
+    par son identifiant, il reçoit le refus de tout espace caché."""
     _companion_or_404(companion_id)
     turns, key = _turns(request), (user.id, companion_id)
     if client_turn_id:
         found = turns.find(key, client_turn_id)
-        return found.state() if found is not None else {"state": "unknown"}
+        if found is None:
+            return {"state": "unknown"}
+        await _space_or_404(conn, user, found.space_id)
+        return found.state()
+    visible = {None, *(space.id for space in await list_visible_spaces(conn, user))}
     job = turns.get(key)
-    state: dict[str, Any] = job.state() if job is not None else {"state": "idle"}
-    queue = turns.waiting(key)
+    state: dict[str, Any] = (
+        job.state() if job is not None and job.space_id in visible else {"state": "idle"}
+    )
+    queue = [waiting for waiting in turns.waiting(key) if waiting.space_id in visible]
     if queue:
         state["queue"] = [waiting.state() for waiting in queue]
     return state
@@ -796,6 +913,8 @@ async def turn_events(
     job = turns.find(key, client_turn_id) if client_turn_id else turns.get(key)
     if job is None:
         raise ApiError("not_found", status_code=404)
+    async with request.app.state.pool.acquire() as conn:
+        await _space_or_404(conn, user, job.space_id)
     return StreamingResponse(_sse(job, after), media_type="text/event-stream", headers=_SSE_HEADERS)
 
 
@@ -810,11 +929,13 @@ async def decide_write(
 ) -> None:
     """« Accepter » ou « Refuser » une écriture demandée par SON compagnon (ticket
     33ce53bb). Plus rien n'attend sous ce numéro (déjà tranchée, tour terminé,
-    session fermée) : 404, rien n'est écrit."""
+    session fermée) : 404, rien n'est écrit. Sans l'espace : le numéro désigne la demande,
+    et l'écriture acceptée revérifie elle-même les droits de la personne."""
     if not _sessions(request).resolve_confirmation(user.id, companion_id, call_id, body.accepted):
         raise ApiError("not_found", status_code=404)
 
 
 @router.delete("/{companion_id}/session", status_code=204)
 async def end_session(companion_id: str, request: Request, user: CurrentUser) -> None:
+    """Ferme les sessions de la personne avec ce compagnon, dans tous ses espaces."""
     await _sessions(request).reset(user.id, companion_id)

@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from 'react-router'
 import { api } from '../apiClient'
@@ -7,10 +7,12 @@ import type {
   CompanionAttachmentInfo,
   CompanionAvailable,
   CompanionContext,
+  CompanionConversation,
   CompanionEngineChoice,
   CompanionEngineChoiceInput,
   CompanionEvent,
   CompanionMessage,
+  CompanionOtherSpace,
   CompanionTurnState,
 } from '../apiClient'
 import { ApiRequestError, isLostResponse } from '../errors'
@@ -20,6 +22,10 @@ import { useOptionalWorkspace } from '../workspace'
 // 39c6c26c). Tenu AU-DESSUS du routeur (monté une fois dans Layout) : naviguer à
 // gauche ne ferme pas le volet, ne vide pas la conversation et ne coupe pas une
 // réponse en cours — la requête en flux appartient à ce fournisseur, pas à une page.
+// Une conversation par espace (ticket b8198b6f, Gael 27/12/2026) : changer d'espace change
+// de conversation, sans couper la réponse en cours ni perdre ce qui est saisi. Le compagnon
+// ne donne qu'une réponse à la fois, tous espaces confondus : les tours sont suivis
+// ensemble, et chacun n'est montré que dans son espace.
 
 export const COMPANION_MIN_WIDTH = 320
 export const COMPANION_DEFAULT_WIDTH = 420
@@ -36,6 +42,8 @@ export type WriteRequest = {
   accepted?: boolean
   /** Libellé du MCP supplémentaire visé (ticket e1c4c9ae) ; absent : une primitive d'Ossie-studio. */
   server?: string
+  /** L'espace visé, quand ce n'est pas celui de la conversation (ticket b8198b6f). */
+  otherSpace?: CompanionOtherSpace
 }
 
 /** La réponse en cours d'écriture, reconstituée fragment par fragment. */
@@ -77,6 +85,9 @@ export type TurnPhase = 'sending' | 'queued' | 'live'
  * (`client_turn_id`), pour que la fin de l'un n'efface jamais l'autre. */
 export type LiveTurn = LiveReply & {
   key: string
+  /** L'espace d'où il a été envoyé : sa conversation, même si la personne en regarde une
+   * autre depuis (ticket b8198b6f). Null : aucun espace. */
+  spaceId: string | null
   phase: TurnPhase
   /** Tour fini dont la conversation n'a pas pu être relue (ticket 54859478) : l'heure de
    * l'échec de la relecture. La réponse en cours reste affichée, sans compter comme un
@@ -96,6 +107,14 @@ export function waitingTurn(turn: LiveTurn, index: number): boolean {
  * conversation relue). */
 export function runningTurns(turns: LiveTurn[]): LiveTurn[] {
   return turns.filter((turn) => turn.ended === undefined)
+}
+
+/** Le compagnon répond dans un autre espace que celui regardé (ticket b8198b6f). */
+export type Elsewhere = {
+  /** Le nom de cet espace, si la personne le voit. */
+  space: string | null
+  /** Une écriture y attend son accord : rien n'avance ici tant qu'elle n'a pas répondu. */
+  awaiting: boolean
 }
 
 export type SelectedObject = { type: string; key: string }
@@ -132,16 +151,27 @@ type CompanionState = {
   /** Un onglet autre que le compagnon se déclare disponible ou non (`useDockTab`). */
   setTabAvailable: (tab: DockTab, available: boolean) => void
   setWidth: (width: number) => void
+  /** L'espace de la conversation montrée ; undefined : pas encore connu. */
+  spaceId: string | null | undefined
   messages: CompanionMessage[]
   loading: boolean
-  /** Les messages en route, dans l'ordre d'envoi : celui dont le tour tourne, puis ceux
-   * qui attendent le leur (ticket b44dd67c). */
+  /** Les messages en route dans cet espace, dans l'ordre d'envoi : celui dont le tour
+   * tourne, puis ceux qui attendent le leur (ticket b44dd67c). */
   turns: LiveTurn[]
+  /** Ce message attend-il son tour, derrière un autre, de cet espace ou non ? */
+  isWaiting: (turn: LiveTurn) => boolean
+  /** Le compagnon répond dans un autre espace ; null sinon. */
+  elsewhere: Elsewhere | null
   /** Une écriture attend la personne : signalée sur le bouton, même volet fermé. */
   awaiting: boolean
   decide: (callId: string, accepted: boolean) => Promise<void>
-  /** Au moins un message en route (tour en cours ou en attente). */
+  /** Au moins un message de cet espace en route (tour en cours ou en attente). */
   sending: boolean
+  /** Au moins un message en route, tous espaces confondus. */
+  busy: boolean
+  /** La personne a-t-elle une conversation, dans un espace quelconque ? Relu au serveur ;
+   * oui en cas de doute : la réponse décide si un geste qui les efface toutes se confirme. */
+  hasConversations: () => Promise<boolean>
   sendError: unknown
   /** Rend `false` quand le message n'est sûrement pas arrivé au serveur (refus avant le
    * tour, envoi coupé sans tour retrouvé) : la saisie peut alors être rendue. Un message en
@@ -201,6 +231,7 @@ export function applyEvent<R extends LiveReply>(reply: R, event: CompanionEvent)
             arguments: event.arguments ?? {},
             destructive: event.destructive === true,
             ...(event.server ? { server: event.server } : {}),
+            ...(event.other_space ? { otherSpace: event.other_space } : {}),
           },
         ],
       }
@@ -283,10 +314,28 @@ export function replyText(reply: { parts: string[]; pending: string }): string {
   return [...reply.parts, ...(reply.pending ? [reply.pending] : [])].join('\n\n')
 }
 
+/** La conversation lue. `gone` : l'espace n'existe plus, ou la personne ne le voit plus — un
+ * résultat, pas un échec : rien n'en reste à l'écran, et la lecture n'est pas retentée. */
+type ReadConversation = CompanionConversation & { gone?: boolean }
+
+function conversationKey(id: string, spaceId: string | null | undefined) {
+  return ['companion-conversation', id, spaceId ?? null]
+}
+
+async function readConversation(id: string, spaceId: string | null): Promise<ReadConversation> {
+  try {
+    return await api.getCompanionConversation(id, spaceId)
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.body.error === 'space_not_found') return { messages: [], gone: true }
+    throw error
+  }
+}
+
 export function CompanionProvider({ email, children }: { email: string; children: ReactNode }) {
   const queryClient = useQueryClient()
   const { pathname } = useLocation()
-  const spaceId = useOptionalWorkspace()?.spaceId ?? null
+  const workspace = useOptionalWorkspace()
+  const spaceId = workspace === null ? null : workspace.knownSpaceId
   const [prefs, setPrefs] = useState<Prefs>(() => readPrefs(email))
   const [selection, setSelection] = useState<SelectedObject | null>(null)
   const [chosenTab, setChosenTab] = useState<DockTab>('companion')
@@ -323,12 +372,18 @@ export function CompanionProvider({ email, children }: { email: string; children
   const needsChoice = Boolean(
     companion?.connection_engine && !(engine?.valid && engine.choice?.companion_id === companion.id),
   )
-  const conversationKey = useMemo(() => ['companion-conversation', id], [id])
+  const linked = Boolean(companion?.linked)
   const conversation = useQuery({
-    queryKey: conversationKey,
-    queryFn: () => api.getCompanionConversation(id),
-    enabled: Boolean(companion?.linked),
+    queryKey: conversationKey(id, spaceId),
+    queryFn: () => readConversation(id, spaceId ?? null),
+    enabled: linked && spaceId !== undefined,
   })
+  // Espace supprimé, ou retiré à la personne, pendant qu'elle le regarde : la liste des
+  // espaces est relue, et l'en-tête en choisit un autre.
+  const gone = conversation.data?.gone === true
+  useEffect(() => {
+    if (gone) void queryClient.invalidateQueries({ queryKey: ['spaces'] })
+  }, [gone, queryClient])
 
   // L'écran de gauche relit ses données (le brouillon a pu changer), sans toucher à
   // l'état du volet lui-même.
@@ -354,8 +409,11 @@ export function CompanionProvider({ email, children }: { email: string; children
       started: false,
       onEvent: (event: CompanionEvent) => {
         if (event.type === 'queued' || event.type === 'started') {
-          if (event.type === 'queued') follower.queued = true
-          else follower.started = true
+          if (event.type === 'queued') {
+            follower.queued = true
+            // Rien d'autre n'est suivi ici : c'est un autre onglet qui fait attendre.
+            if (known.current.size === 1) void adoptElsewhere()
+          } else follower.started = true
           setPhase(key, follower.started ? 'live' : 'queued')
           return
         }
@@ -423,11 +481,13 @@ export function CompanionProvider({ email, children }: { email: string; children
    * qui retire le message lit déjà la conversation relue (`useQuery` lit le dernier
    * résultat au rendu) : ni bulle en double ni réponse absente entre les deux. Relecture
    * en échec (ticket 54859478) : la réponse en cours reste affichée plutôt que de
-   * disparaître, jusqu'à la prochaine relecture réussie. */
-  const finishTurn = async (key: string) => {
-    await queryClient.invalidateQueries({ queryKey: conversationKey })
+   * disparaître, jusqu'à la prochaine relecture réussie. C'est la conversation de l'espace
+   * du message qui est relue, même si la personne en regarde une autre (`all`). */
+  const finishTurn = async (key: string, turnSpace: string | null) => {
+    const queryKey = conversationKey(id, turnSpace)
+    await queryClient.invalidateQueries({ queryKey, refetchType: 'all' })
     known.current.delete(key)
-    const read = queryClient.getQueryState(conversationKey)
+    const read = queryClient.getQueryState(queryKey)
     if (read?.status === 'error') {
       const ended = read.errorUpdatedAt
       setTurns((list) => list.map((t) => (t.key === key ? { ...t, ended } : t)))
@@ -438,14 +498,19 @@ export function CompanionProvider({ email, children }: { email: string; children
   // Un tour resté affiché faute de relecture s'efface dans le rendu même où la
   // conversation relue depuis arrive (ticket 54859478).
   const readAt = conversation.dataUpdatedAt
-  const shownTurns = turns.filter((t) => t.ended === undefined || readAt <= t.ended)
-  const stale = shownTurns.length < turns.length
+  const here = turns.filter((t) => t.spaceId === spaceId)
+  const shownTurns = here.filter((t) => t.ended === undefined || readAt <= t.ended)
+  const stale = shownTurns.length < here.length
   useEffect(() => {
-    if (stale) setTurns((list) => list.filter((t) => t.ended === undefined || readAt <= t.ended))
-  }, [stale, readAt])
+    if (!stale) return
+    setTurns((list) => list.filter((t) => t.spaceId !== spaceId || t.ended === undefined || readAt <= t.ended))
+  }, [stale, readAt, spaceId])
 
   const send = async (text: string, attachments: CompanionAttachment[] = []): Promise<boolean> => {
-    // L'espace regardé n'est pas dans le chemin : joint pour get_current_page (08/12/2026).
+    // Espace pas encore connu : rien ne part dans une conversation prise au hasard.
+    if (spaceId === undefined) return false
+    // L'espace regardé n'est pas dans le chemin : joint pour get_current_page (08/12/2026),
+    // et parce que le message appartient à la conversation de cet espace (ticket b8198b6f).
     const context: CompanionContext = {
       screen: pathname,
       ...(selection ? { object: selection } : {}),
@@ -458,6 +523,7 @@ export function CompanionProvider({ email, children }: { email: string; children
       ...list,
       {
         key,
+        spaceId,
         phase: 'sending',
         prompt: text,
         attachments: attachments.map((a) => ({ name: a.name, size: new Blob([a.content]).size })),
@@ -515,7 +581,7 @@ export function CompanionProvider({ email, children }: { email: string; children
       else void queryClient.invalidateQueries({ queryKey: ['companion-choice'] })
     } finally {
       arrived()
-      await finishTurn(key)
+      await finishTurn(key, spaceId)
     }
     return received
   }
@@ -527,12 +593,14 @@ export function CompanionProvider({ email, children }: { email: string; children
   const adopt = async (state: CompanionTurnState) => {
     const target = state.client_turn_id ?? ''
     const key = target || newTurnId()
+    const turnSpace = state.space_id ?? null
     if (known.current.has(key)) return
     known.current.add(key)
     setTurns((list) => [
       ...list,
       {
         key,
+        spaceId: turnSpace,
         phase: state.started === false ? 'queued' : 'live',
         prompt: state.text ?? '',
         attachments: state.attachments ?? [],
@@ -549,14 +617,20 @@ export function CompanionProvider({ email, children }: { email: string; children
     } catch {
       // Comme avant : la conversation relue ci-dessous dit où en est l'échange.
     } finally {
-      await finishTurn(key)
+      await finishTurn(key, turnSpace)
     }
+  }
+  /** Un message attend ici derrière une réponse que ce volet ne suit pas : elle a été
+   * demandée d'un autre onglet. Celles des autres espaces sont suivies à leur tour, pour que
+   * le volet dise où le compagnon répond (ticket b8198b6f). */
+  const adoptElsewhere = async () => {
+    const state = await api.getCompanionTurn(id).catch(() => null)
+    if (state?.state === 'running' && (state.space_id ?? null) !== spaceId) await adopt(state)
   }
   const adoptLatest = useRef(adopt)
   useEffect(() => {
     adoptLatest.current = adopt
   })
-  const linked = Boolean(companion?.linked)
   useEffect(() => {
     if (!id || !linked) return
     let gone = false
@@ -577,15 +651,17 @@ export function CompanionProvider({ email, children }: { email: string; children
   }, [id, linked])
 
   const resetMutation = useMutation({
-    mutationFn: () => api.clearCompanionConversation(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: conversationKey }),
+    mutationFn: (space: string | null) => api.clearCompanionConversation(id, space),
+    onSuccess: (_void, space) => queryClient.invalidateQueries({ queryKey: conversationKey(id, space) }),
   })
   // Changer de moteur ou de modèle (ticket 9ab86ed6) : le serveur enregistre le choix, vide
-  // la conversation de chaque moteur et ferme leurs sessions ; l'écran relit tout.
+  // la conversation de chaque moteur dans tous les espaces et ferme leurs sessions ; l'écran
+  // oublie celles qu'il ne montre pas et relit l'autre.
   const chooseMutation = useMutation({
     mutationFn: (input: CompanionEngineChoiceInput) => api.saveMyCompanionChoice(input),
     onSuccess: async (next) => {
       queryClient.setQueryData(['companion-choice'], next)
+      queryClient.removeQueries({ queryKey: ['companion-conversation'], type: 'inactive' })
       await queryClient.invalidateQueries({ queryKey: ['companion-conversation'] })
     },
   })
@@ -617,6 +693,33 @@ export function CompanionProvider({ email, children }: { email: string; children
       },
     })
   }, [toImpose, imposeKey, imposedTried, turnRunning, chooseMutation.isPending, choose, wasStale, queryClient])
+
+  // Le tour auquel le compagnon répond, dans un autre espace que celui regardé.
+  const isWaiting = (turn: LiveTurn) => waitingTurn(turn, running.indexOf(turn))
+  const awaits = (turn: LiveTurn) => turn.confirmations.some((c) => c.accepted === undefined)
+  const answering = running.find((turn) => !isWaiting(turn))
+  const elsewhere: Elsewhere | null =
+    answering !== undefined && spaceId !== undefined && answering.spaceId !== spaceId
+      ? {
+          space: workspace?.spaces.find((s) => s.id === answering.spaceId)?.name ?? null,
+          awaiting: awaits(answering),
+        }
+      : null
+
+  const messages = conversation.data?.messages ?? []
+  const hasConversations = async (): Promise<boolean> => {
+    if (spaceId === undefined || messages.length > 0 || turns.length > 0) return true
+    try {
+      const read = await queryClient.fetchQuery({
+        queryKey: conversationKey(id, spaceId),
+        queryFn: () => readConversation(id, spaceId),
+        staleTime: 0,
+      })
+      return read.gone === true || read.messages.length > 0 || read.other_conversations === true
+    } catch {
+      return true
+    }
+  }
 
   const tabs: DockTab[] = [...(companion !== null ? (['companion'] as const) : []), ...extraTabs.filter((t) => t !== 'companion')]
   const tab: DockTab = tabs.includes(chosenTab) ? chosenTab : (tabs[0] ?? 'companion')
@@ -651,19 +754,24 @@ export function CompanionProvider({ email, children }: { email: string; children
     },
     setTabAvailable,
     setWidth: (width) => update({ width: Math.max(COMPANION_MIN_WIDTH, Math.round(width)) }),
-    messages: conversation.data?.messages ?? [],
-    loading: conversation.isLoading,
+    spaceId,
+    messages,
+    loading: conversation.isLoading || (linked && spaceId === undefined),
     turns: shownTurns,
-    awaiting: running.some((turn) => turn.confirmations.some((c) => c.accepted === undefined)),
+    isWaiting,
+    elsewhere,
+    awaiting: running.some(awaits),
     decide: async (callId, accepted) => {
       await api.decideCompanionWrite(id, callId, accepted)
     },
-    sending: turnRunning,
+    sending: running.some((turn) => turn.spaceId === spaceId),
+    busy: turnRunning,
+    hasConversations,
     // L'erreur reste dans `sendError`, affichée par le volet.
     sendError,
     send,
     reset: async () => {
-      await resetMutation.mutateAsync()
+      if (spaceId !== undefined) await resetMutation.mutateAsync(spaceId)
     },
     resetting: resetMutation.isPending,
     setSelection,

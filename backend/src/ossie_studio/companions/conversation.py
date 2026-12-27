@@ -1,7 +1,12 @@
 """Conversation stockée d'une personne avec un compagnon (volet, ticket 39c6c26c).
 
+Une conversation par espace (ticket b8198b6f, Gael 27/12/2026) : la personne, le compagnon
+et l'espace la désignent ensemble. `space_id` None est la conversation d'une personne qui
+n'a choisi aucun espace, faute d'en voir un ; elle ne se mêle à aucune autre.
+
 Toujours lue et écrite pour une personne désignée par la session de l'IHM : aucune
-fonction ne prend l'identifiant d'un autre compte venu de l'extérieur.
+fonction ne prend l'identifiant d'un autre compte venu de l'extérieur. L'espace, lui, vient
+du navigateur : l'appelant vérifie que la personne le voit avant d'appeler ces fonctions.
 """
 
 from __future__ import annotations
@@ -14,6 +19,8 @@ from datetime import datetime
 
 import asyncpg
 
+from ossie_studio.companions import errors
+from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.runtime import CompanionEvent
 
 # Reprise après redémarrage du serveur : le moteur a perdu le fil, on lui rend les
@@ -21,6 +28,34 @@ from ossie_studio.companions.runtime import CompanionEvent
 # conversation entière au fournisseur ; au-delà, les plus anciens échanges sont omis
 # (le compagnon le sait, il est prévenu dans l'en-tête de la reprise).
 REPLAY_MAX_CHARS = 30_000
+
+# Le lien d'un message vers son espace (migration 0155).
+_SPACE_KEY = "companion_messages_space_id_fkey"
+_SELECT = (
+    "SELECT id, role, content, tools, error, created_at, attachments, unsent, reply_to, "
+    "space_id FROM companion_messages "
+)
+
+
+@dataclass(frozen=True)
+class SpaceScope:
+    """Les conversations qu'un geste vise, parmi celles d'une personne avec un compagnon :
+    celle d'un espace (`one`), ou celles de tous les espaces (`ALL_SPACES`). Un type plutôt
+    qu'un identifiant facultatif : None désigne déjà la conversation sans espace choisi, et
+    vider « tout » faute d'espace serait une perte sans retour."""
+
+    every: bool
+    space_id: uuid.UUID | None = None
+
+    @classmethod
+    def one(cls, space_id: uuid.UUID | None) -> SpaceScope:
+        return cls(every=False, space_id=space_id)
+
+    def covers(self, space_id: uuid.UUID | None) -> bool:
+        return self.every or self.space_id == space_id
+
+
+ALL_SPACES = SpaceScope(every=True)
 
 
 @dataclass(frozen=True)
@@ -37,6 +72,8 @@ class StoredMessage:
     unsent: bool = False
     # Réponse du compagnon : le message de la personne auquel elle répond.
     reply_to: int | None = None
+    # L'espace de la conversation ; None : aucun espace choisi.
+    space_id: uuid.UUID | None = None
 
     def payload(self) -> dict[str, object]:
         return {
@@ -64,15 +101,38 @@ def _json_list(value: object) -> list[dict[str, object]]:
 
 
 async def db_list_messages(
-    conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str
+    conn: asyncpg.Connection,
+    user_id: uuid.UUID,
+    companion_id: str,
+    space_id: uuid.UUID | None,
 ) -> list[StoredMessage]:
     rows = await conn.fetch(
-        "SELECT id, role, content, tools, error, created_at, attachments, unsent, reply_to "
-        "FROM companion_messages WHERE user_id = $1 AND companion_id = $2 ORDER BY id",
+        _SELECT + "WHERE user_id = $1 AND companion_id = $2 "
+        "AND space_id IS NOT DISTINCT FROM $3 ORDER BY id",
         user_id,
         companion_id,
+        space_id,
     )
     return in_reply_order([_stored(r) for r in rows])
+
+
+async def db_has_other_messages(
+    conn: asyncpg.Connection,
+    user_id: uuid.UUID,
+    companion_id: str,
+    space_id: uuid.UUID | None,
+) -> bool:
+    """La personne a-t-elle une autre conversation que celle-ci : dans un autre espace, même
+    un espace qu'elle ne voit plus, ou avec un autre compagnon ? Changer de moteur ou de
+    modèle les efface toutes (ticket b8198b6f, décision 2) : le volet doit le dire avant."""
+    found: bool = await conn.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM companion_messages WHERE user_id = $1 "
+        "AND NOT (companion_id = $2 AND space_id IS NOT DISTINCT FROM $3))",
+        user_id,
+        companion_id,
+        space_id,
+    )
+    return found
 
 
 def _stored(row: asyncpg.Record) -> StoredMessage:
@@ -86,22 +146,29 @@ def _stored(row: asyncpg.Record) -> StoredMessage:
         _json_list(row["attachments"]),
         row["unsent"],
         row["reply_to"],
+        row["space_id"],
     )
 
 
 async def db_unsent_since(
-    conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str, question_id: int
+    conn: asyncpg.Connection,
+    user_id: uuid.UUID,
+    companion_id: str,
+    question_id: int,
+    scope: SpaceScope,
 ) -> list[StoredMessage]:
-    """Les messages jamais envoyés rangés depuis la question d'un tour (`question_id`) : les
-    refus survenus pendant ce tour, chacun avec sa réponse vide. Ni la question ni sa
-    réponse, même marquées jamais envoyées (tour abandonné)."""
+    """Les messages jamais envoyés rangés depuis la question d'un tour (`question_id`), dans
+    les conversations visées : les refus survenus pendant ce tour, chacun avec sa réponse
+    vide. Ni la question ni sa réponse, même marquées jamais envoyées (tour abandonné)."""
     rows = await conn.fetch(
-        "SELECT id, role, content, tools, error, created_at, attachments, unsent, reply_to "
-        "FROM companion_messages WHERE user_id = $1 AND companion_id = $2 AND id > $3 "
-        "AND unsent AND reply_to IS DISTINCT FROM $3 ORDER BY id",
+        _SELECT + "WHERE user_id = $1 AND companion_id = $2 AND id > $3 "
+        "AND unsent AND reply_to IS DISTINCT FROM $3 "
+        "AND ($4 OR space_id IS NOT DISTINCT FROM $5) ORDER BY id",
         user_id,
         companion_id,
         question_id,
+        scope.every,
+        scope.space_id,
     )
     return in_reply_order([_stored(r) for r in rows])
 
@@ -112,8 +179,8 @@ async def db_copy_messages(
     companion_id: str,
     messages: Sequence[StoredMessage],
 ) -> None:
-    """Récrit ces messages, dans cet ordre, à la fin de la conversation de `companion_id`,
-    chaque réponse liée à la copie de sa question."""
+    """Récrit ces messages, dans cet ordre, à la fin de la conversation de `companion_id`
+    dans l'espace de chacun, chaque réponse liée à la copie de sa question."""
     copies: dict[int, int] = {}
     for message in messages:
         question = message.reply_to
@@ -121,6 +188,7 @@ async def db_copy_messages(
             conn,
             user_id,
             companion_id,
+            message.space_id,
             message.role,
             message.content,
             message.tools,
@@ -156,6 +224,7 @@ async def db_add_message(
     conn: asyncpg.Connection,
     user_id: uuid.UUID,
     companion_id: str,
+    space_id: uuid.UUID | None,
     role: str,
     content: str,
     tools: Sequence[dict[str, object]] = (),
@@ -165,22 +234,34 @@ async def db_add_message(
     unsent: bool = False,
     reply_to: int | None = None,
 ) -> int:
-    """Ajoute un message à la conversation ; rend son identifiant. `reply_to` : pour une
-    réponse, le message de la personne auquel elle répond (`in_reply_order`)."""
-    message_id: int = await conn.fetchval(
-        "INSERT INTO companion_messages "
-        "(user_id, companion_id, role, content, tools, error, attachments, unsent, reply_to) "
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
-        user_id,
-        companion_id,
-        role,
-        content,
-        json.dumps(list(tools)),
-        error,
-        json.dumps(list(attachments)),
-        unsent,
-        reply_to,
-    )
+    """Ajoute un message à la conversation de cet espace ; rend son identifiant.
+    `reply_to` : pour une réponse, le message de la personne auquel elle répond
+    (`in_reply_order`).
+
+    L'espace a pu être supprimé depuis l'envoi — pendant l'attente dans la file, ou pendant
+    la réponse : `SPACE_NOT_FOUND`, sans rien écrire. La transaction de l'appelant reste
+    utilisable (point de reprise)."""
+    try:
+        async with conn.transaction():
+            message_id: int = await conn.fetchval(
+                "INSERT INTO companion_messages (user_id, companion_id, space_id, role, "
+                "content, tools, error, attachments, unsent, reply_to) "
+                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+                user_id,
+                companion_id,
+                space_id,
+                role,
+                content,
+                json.dumps(list(tools)),
+                error,
+                json.dumps(list(attachments)),
+                unsent,
+                reply_to,
+            )
+    except asyncpg.ForeignKeyViolationError as exc:
+        if exc.constraint_name == _SPACE_KEY:
+            raise CompanionError(errors.SPACE_NOT_FOUND) from exc
+        raise
     return message_id
 
 
@@ -191,12 +272,15 @@ async def db_mark_unsent(conn: asyncpg.Connection, message_id: int) -> None:
 
 
 async def db_clear_messages(
-    conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str
+    conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str, scope: SpaceScope
 ) -> None:
     await conn.execute(
-        "DELETE FROM companion_messages WHERE user_id = $1 AND companion_id = $2",
+        "DELETE FROM companion_messages WHERE user_id = $1 AND companion_id = $2 "
+        "AND ($3 OR space_id IS NOT DISTINCT FROM $4)",
         user_id,
         companion_id,
+        scope.every,
+        scope.space_id,
     )
 
 

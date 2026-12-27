@@ -117,8 +117,8 @@ async def test_le_contexte_d_ecran_accompagne_le_message_sans_etre_stocke(
     }
     response = await ana.post(MESSAGES, json={"text": "décris-le", "context": context})
     assert _delta_text(_events(response)).endswith(
-        "[Ossie-studio context: screen /cartographie/types/application (document carto_type "
-        '{"slug": "application"}); selected application CRM]'
+        "[Ossie-studio context: no space selected; screen /cartographie/types/application "
+        '(document carto_type {"slug": "application"}); selected application CRM]'
         "\n\ndécris-le"
     )
     # La page regardée est gardée pour get_current_page (08/12/2026).
@@ -130,7 +130,9 @@ async def test_le_contexte_d_ecran_accompagne_le_message_sans_etre_stocke(
     response = await ana.post(
         MESSAGES, json={"text": "et ici ?", "context": {"screen": "/sources"}}
     )
-    assert "[Ossie-studio context: screen /sources]\n\net ici ?" in _delta_text(_events(response))
+    assert "[Ossie-studio context: no space selected; screen /sources]\n\net ici ?" in _delta_text(
+        _events(response)
+    )
     stored = [
         m["content"]
         for m in (await ana.get(CONVERSATION)).json()["messages"]
