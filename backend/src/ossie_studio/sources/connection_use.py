@@ -173,6 +173,26 @@ async def _owner_label(conn: asyncpg.Connection, owner_id: uuid.UUID) -> str:
     return (await db_owner_labels(conn, {owner_id})).get(owner_id, "")
 
 
+async def _personal_refusal(
+    conn: asyncpg.Connection,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    manifest: SourceManifest,
+    found: Cited,
+) -> str | None:
+    """Le refus qu'oppose une connexion personnelle à son usage par cette source (son
+    propriétaire n'a plus les droits, ou l'empreinte manque), None si elle sert. None aussi
+    pour une connexion d'espace, qui n'a ni propriétaire ni empreinte."""
+    if found.owner_id is None:
+        return None
+    if not await owner_serves(conn, found.owner_id, space_id):
+        return OWNER_LOST
+    digest = access_digest(manifest.type, manifest.connection, manifest.parameters, found)
+    if not await db_print_known(conn, space_id, branch_id, manifest.slug, digest):
+        return PRINT_MISMATCH
+    return None
+
+
 async def _guard_personal(
     conn: asyncpg.Connection,
     space_id: uuid.UUID,
@@ -183,10 +203,10 @@ async def _guard_personal(
     """Les contrôles d'une connexion personnelle à l'usage : propriétaire, puis empreinte."""
     if found.owner_id is None:
         return
-    if not await owner_serves(conn, found.owner_id, space_id):
+    refusal = await _personal_refusal(conn, space_id, branch_id, manifest, found)
+    if refusal == OWNER_LOST:
         raise SourceError(OWNER_LOST, 409, connection=manifest.connection)
-    digest = access_digest(manifest.type, manifest.connection, manifest.parameters, found)
-    if not await db_print_known(conn, space_id, branch_id, manifest.slug, digest):
+    if refusal == PRINT_MISMATCH:
         log.info(
             "source_connection_print_refused",
             space_id=str(space_id),
@@ -229,6 +249,23 @@ async def forge_for_source(
     recherche dans le dépôt) et quel que soit l'état du manifeste (brouillon ou publié)."""
     found = await _for_source(conn, space_id, branch_id, manifest)
     assert isinstance(found, Connection)
+    return found
+
+
+async def db_linkable_forge(
+    conn: asyncpg.Connection, space_id: uuid.UUID, branch_id: uuid.UUID, manifest: SourceManifest
+) -> Connection | None:
+    """La forge d'une source Git pour bâtir ses liens « Ouvrir dans la forge », ou None.
+    Mêmes règles que `forge_for_source` (connexion de l'espace, ou personnelle déclarée
+    dans l'espace avec son propriétaire en droits et l'empreinte sur la branche), mais sans
+    refus ni journal d'usage : un lien ne lit aucun jeton, et l'absence de lien suffit
+    (« pas de lien plutôt qu'un lien faux », ticket d6c0e8f2). Le lien se montre à toute
+    personne qui explore la source (décision de Gael, 28/12/2026)."""
+    found = await db_cited_connection(conn, space_id, manifest.type, manifest.connection)
+    if not isinstance(found, Connection):
+        return None
+    if await _personal_refusal(conn, space_id, branch_id, manifest, found) is not None:
+        return None
     return found
 
 

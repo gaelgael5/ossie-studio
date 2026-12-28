@@ -785,13 +785,14 @@ def _json_object(text: str) -> dict[str, object]:
 async def _forge_link(
     conn: ConnDep,
     space_id: uuid.UUID,
+    branch_id: uuid.UUID,
     manifest_text: str | None,
     path: str,
     line: int | None,
 ) -> str | None:
-    """« Ouvrir dans la forge » : seulement pour une source Git dont la connexion est une
-    connexion de l'espace (ticket d6c0e8f2) ; absent pour une base ou un contrat déposé."""
-    link = await source_forge_linker(conn, space_id, manifest_text)
+    """« Ouvrir dans la forge » : seulement pour une source Git dont la connexion lui sert
+    (`connection_use.db_linkable_forge`) ; absent pour une base ou un contrat déposé."""
+    link = await source_forge_linker(conn, space_id, branch_id, manifest_text)
     return link(path, line) if link is not None else None
 
 
@@ -867,7 +868,7 @@ async def get_explorer_object(
     ]
     origin = detail["origin"]
     detail["forge_url"] = await _forge_link(
-        conn, space_id, manifest_text, obj.origin, origin["line"]
+        conn, space_id, branch_id, manifest_text, obj.origin, origin["line"]
     )
     return detail
 
