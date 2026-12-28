@@ -92,6 +92,8 @@ DB_TYPES = (
     "carto_import",
     # Les paramètres généraux de la page « Paramètres » (ticket ae8fc4b6).
     "app_setting",
+    # Les styles de couleur des réglages ; le choix d'un espace est une ligne « space ».
+    "color_style",
     # Création et suppression d'un espace, attribution et retrait de son administration
     # et du droit de le supprimer (décision de Gael, ticket 19a24032).
     "space",

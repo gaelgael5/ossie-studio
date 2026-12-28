@@ -32,6 +32,12 @@
   /* Chasse fixe : identifiants (tags, slugs, références) et lettrage d'étiquettes. */
   --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
+  /*
+   * Un style de couleur (réglage global, un par espace ; `colorStyle.ts`) redéfinit sur la
+   * page les jetons `--nav-*`, `--primary*`, `--link` et `--chip-*`. Tout le reste ne bouge
+   * pas. Pour une couleur qui ne doit pas suivre l'espace : les jetons `--ossie-*`
+   * (dessins), `--valid` (élément valide) et `--ink-*` (encarts foncés).
+   */
   --nav-bg: #0b1a24;
   --nav-fg: #9fb3c0;
   --nav-fg-active: #ffffff;
@@ -42,6 +48,13 @@
   --nav-chip-bg: #132b38;
   --nav-chip-fg: #d2e4ea;
   --nav-chip-border: #25475a;
+  /* L'enveloppe des remarques non lues, posée sur la barre. */
+  --nav-mark: var(--warn-fg);
+
+  /* Encarts foncés hors de la barre : messages passagers, aperçu d'un fichier. */
+  --ink-bg: #0b1a24;
+  --ink-fg: #ffffff;
+  --ink-fg-soft: #d2e4ea;
 
   --bg: #f1f5f7;
   /* Points de la trame posée sur --bg. */
@@ -56,8 +69,10 @@
   --surface-muted: #e6edf1;
 
   /* Sarcelle : la même ligne que --nav-accent, en version lisible sur clair. */
-  --primary: #0b6e6a;
-  --primary-hover: #095955;
+  --ossie-primary: #0b6e6a;
+  --ossie-primary-hover: #095955;
+  --primary: var(--ossie-primary);
+  --primary-hover: var(--ossie-primary-hover);
   --primary-fg: #ffffff;
   --link: var(--primary);
 
@@ -68,6 +83,8 @@
   --danger: #e03131;
   --danger-fg: #b42318;
   --danger-bg: #fdecec;
+  /* Élément valide, lié, terminé : jamais la couleur des boutons d'un espace. */
+  --valid: var(--ossie-primary);
   --success: #137333;
   --success-bg: #e6f4ea;
   --warn-bg: #fdf6e3;
@@ -83,8 +100,10 @@
   --badge-black: #000000;
   --gauge-t: 0;
 
-  --chip-bg: #dcf1ee;
-  --chip-fg: #0a5a56;
+  --ossie-chip-bg: #dcf1ee;
+  --ossie-chip-fg: #0a5a56;
+  --chip-bg: var(--ossie-chip-bg);
+  --chip-fg: var(--ossie-chip-fg);
 
   /* Anneau de focus clavier ; redéfini sur les fonds sombres (nav). */
   --focus-ring: var(--primary);
@@ -1478,7 +1497,7 @@ input[type='radio'] {
   color: var(--muted);
 }
 .collect-steps li.is-done .collect-step-icon {
-  color: var(--primary);
+  color: var(--valid);
   font-weight: 700;
 }
 .collect-step-icon {
@@ -2278,7 +2297,7 @@ td .raw-ref-menu {
 }
 .raw-graph-legend-inherits::before {
   border-top-style: dashed !important;
-  border-top-color: var(--primary) !important;
+  border-top-color: var(--ossie-primary) !important;
 }
 .raw-graph-legend-external::before {
   border-top-style: dotted !important;
@@ -2308,7 +2327,7 @@ td .raw-ref-menu {
   stroke-width: 1.5;
 }
 .raw-graph-edge.inherits path {
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-dasharray: 6 4;
 }
 .raw-graph-edge.virtual path {
@@ -2331,11 +2350,11 @@ td .raw-ref-menu {
   stroke-width: 1.2;
 }
 .raw-graph-node:hover rect {
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
 }
 .raw-graph-node.center rect {
-  fill: var(--chip-bg);
-  stroke: var(--primary);
+  fill: var(--ossie-chip-bg);
+  stroke: var(--ossie-primary);
   stroke-width: 2;
 }
 .raw-graph-node.external {
@@ -2963,11 +2982,11 @@ td .raw-ref-menu {
   stroke-width: 1.5;
 }
 .domain-graph .domain-edge-relationship {
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
 }
 .domain-graph .domain-node {
   fill: #fff;
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 1.5;
 }
 .domain-graph .domain-node-virtual {
@@ -3683,10 +3702,10 @@ td.cell-error {
   cursor: pointer;
   font: inherit;
 }
-/* Lien complet : marqué de la couleur principale, pas du fond neutre de `.badge`
+/* Lien complet : marqué de la couleur d'un élément valide, pas du fond neutre de `.badge`
    (relevé sur l'écran du domaine, ticket 80bb56af). */
 .badge-ok {
-  background: var(--primary);
+  background: var(--valid);
   color: var(--primary-fg);
 }
 .link-composite {
@@ -3837,7 +3856,7 @@ td.cell-error {
   stroke-width: 3px;
 }
 .oas-edge.hot path:not(.oas-edge-hit) {
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 2.5;
 }
 .oas-edge.hot text {
@@ -3853,7 +3872,7 @@ td.cell-error {
 }
 .oas-node-mark {
   font-size: 12px;
-  fill: var(--primary);
+  fill: var(--ossie-primary);
 }
 .oas-node-response.oas-node-clickable {
   cursor: pointer;
@@ -3866,15 +3885,15 @@ td.cell-error {
 /* Énumération (ticket 407d6b87) : une liste de choix, pas un objet ; teinte des puces,
    cadre en tirets serrés. */
 .oas-node.oas-tone-enum rect {
-  fill: var(--chip-bg);
-  stroke: var(--chip-fg);
+  fill: var(--ossie-chip-bg);
+  stroke: var(--ossie-chip-fg);
   stroke-dasharray: 2 2;
 }
 .oas-enum-pill {
   margin-left: 8px;
-  background: var(--chip-bg);
-  color: var(--chip-fg);
-  border-color: var(--chip-bg);
+  background: var(--ossie-chip-bg);
+  color: var(--ossie-chip-fg);
+  border-color: var(--ossie-chip-bg);
   font-size: 0.75rem;
   vertical-align: middle;
 }
@@ -3910,7 +3929,7 @@ td.cell-error {
 }
 .raw-app-block[role='button']:focus-visible rect,
 .raw-app-block.selected rect {
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 2.4;
 }
 .raw-app-block.contract rect {
@@ -3927,12 +3946,12 @@ td.cell-error {
   fill: var(--muted);
 }
 .raw-app-tag {
-  fill: var(--primary);
+  fill: var(--ossie-primary);
   font-size: 10px;
 }
 .raw-app-link {
   font-size: 10.5px;
-  fill: var(--primary);
+  fill: var(--ossie-primary);
   text-decoration: underline;
   cursor: pointer;
 }
@@ -3945,23 +3964,23 @@ td.cell-error {
 }
 .raw-app-edge.selected path:not(.raw-app-hit),
 .raw-app-edge[role='button']:focus-visible path:not(.raw-app-hit) {
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 2.6;
 }
 .raw-app-slot {
   fill: var(--panel);
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 1.4;
   cursor: pointer;
 }
 .raw-app-slot.current {
-  fill: var(--primary);
+  fill: var(--ossie-primary);
 }
 .raw-app-slot:focus-visible {
   stroke-width: 3;
 }
 .raw-app-handle {
-  fill: var(--primary);
+  fill: var(--ossie-primary);
   stroke: var(--panel);
   stroke-width: 2;
   cursor: grab;
@@ -4796,17 +4815,17 @@ td.cell-error {
 }
 .carto-rel-edge:hover path:not(.carto-rel-hit),
 .carto-rel-edge.selected path:not(.carto-rel-hit) {
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
 }
 .carto-rel-edge.selected path:not(.carto-rel-hit) {
   stroke-width: 2.5;
 }
 .carto-rel-edge.selected text {
-  fill: var(--primary);
+  fill: var(--ossie-primary);
   font-weight: 600;
 }
 .raw-graph-node.selected rect {
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 2.5;
 }
 @media (max-width: 800px) {
@@ -5000,7 +5019,7 @@ button.contract-owner-card {
 }
 .carto-preview-box {
   fill: var(--panel);
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 1;
 }
 .carto-preview-cadre {
@@ -5015,7 +5034,7 @@ button.contract-owner-card {
   stroke-dasharray: 3 2;
 }
 .carto-preview-link {
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 1;
 }
 .carto-preview-label {
@@ -5197,11 +5216,11 @@ urban-archimate {
   --ua-fond-discret: var(--surface-muted);
   --ua-bordure: var(--border);
   --ua-bordure-forte: var(--border-strong);
-  --ua-accent: var(--primary);
-  --ua-accent-survol: var(--primary-hover);
+  --ua-accent: var(--ossie-primary);
+  --ua-accent-survol: var(--ossie-primary-hover);
   --ua-accent-texte: var(--primary-fg);
-  --ua-accent-fond: var(--chip-bg);
-  --ua-accent-fond-texte: var(--chip-fg);
+  --ua-accent-fond: var(--ossie-chip-bg);
+  --ua-accent-fond-texte: var(--ossie-chip-fg);
   --ua-erreur: var(--danger-fg);
   --ua-erreur-fond: var(--danger-bg);
   --ua-rayon: var(--radius);
@@ -5227,7 +5246,7 @@ urban-archimate {
 }
 .carto-bpmn-shape {
   fill: var(--panel);
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 1;
 }
 .carto-bpmn-pool,
@@ -5239,7 +5258,7 @@ urban-archimate {
 }
 .carto-bpmn-flow {
   fill: none;
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 1;
 }
 .carto-bpmn-label {
@@ -5249,7 +5268,7 @@ urban-archimate {
 /* Aperçu d'une décision DMN (ticket c5a78542) : mêmes traits que l'aperçu BPMN. */
 .carto-dmn-shape {
   fill: var(--panel);
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 1;
 }
 .carto-dmn-annotation {
@@ -5373,7 +5392,7 @@ urban-archimate {
   font-weight: 700;
 }
 .carto-check-ok .carto-check-mark {
-  color: var(--primary);
+  color: var(--valid);
 }
 .carto-check-warn .carto-check-mark {
   color: var(--warn-fg);
@@ -5406,7 +5425,7 @@ urban-bpmn {
   --ub-texte: var(--text);
   --ub-fond: var(--bg);
   --ub-bordure: var(--border);
-  --ub-accent: var(--primary);
+  --ub-accent: var(--ossie-primary);
 }
 /* L'éditeur d'une décision (ticket 370d1409) : la boîte à outils d'Ossie à gauche, le
    composant urban-dmn au centre, la grille de propriétés d'Ossie à droite (ticket dd4e4967 :
@@ -5476,7 +5495,7 @@ urban-bpmn {
 urban-dmn {
   --urban-dmn-font-family: var(--font-ui);
   --urban-dmn-font-family-mono: var(--mono);
-  --urban-dmn-accent: var(--primary);
+  --urban-dmn-accent: var(--ossie-primary);
   --urban-dmn-background: var(--bg);
   --urban-dmn-surface: var(--panel);
   --urban-dmn-text: var(--text);
@@ -5758,14 +5777,14 @@ urban-sequence {
   --urban-sequence-font-family-mono: var(--mono);
   --urban-sequence-text: var(--text);
   --urban-sequence-muted: var(--muted);
-  --urban-sequence-accent: var(--primary);
+  --urban-sequence-accent: var(--ossie-primary);
   --urban-sequence-surface: var(--panel);
   --urban-sequence-border: var(--border-strong);
   --urban-sequence-note-background: var(--warn-bg);
   --urban-sequence-note-border: var(--warn-border);
   /* Barres d'activation (urban-sequence 1.2.0). */
-  --urban-sequence-activation-background: var(--chip-bg);
-  --urban-sequence-activation-border: var(--primary);
+  --urban-sequence-activation-background: var(--ossie-chip-bg);
+  --urban-sequence-activation-border: var(--ossie-primary);
 }
 /* Raccord du composant urban-class (ticket docflow d06d6ace) : les neuf variables
    --urban-class-* que lit le paquet (les mêmes en 0.1.0 et en 0.2.0), mêmes correspondances
@@ -5775,7 +5794,7 @@ urban-class {
   --urban-class-font-family-mono: var(--mono);
   --urban-class-text: var(--text);
   --urban-class-muted: var(--muted);
-  --urban-class-accent: var(--primary);
+  --urban-class-accent: var(--ossie-primary);
   --urban-class-surface: var(--panel);
   --urban-class-border: var(--border-strong);
   --urban-class-note-background: var(--warn-bg);
@@ -5985,13 +6004,13 @@ urban-class {
 /* Aperçu d'une séquence sur sa vignette : mêmes traits que les aperçus BPMN et DMN. */
 .carto-seq-preview-box {
   fill: var(--panel);
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 1;
 }
 .carto-seq-preview-actor circle,
 .carto-seq-preview-actor path {
   fill: var(--panel);
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 1;
 }
 /* L'icône d'un participant (epic 35d47731) : en `currentColor`, comme le marqueur des acteurs. */
@@ -6005,14 +6024,14 @@ urban-class {
 }
 .carto-seq-preview-message {
   fill: none;
-  stroke: var(--primary);
+  stroke: var(--ossie-primary);
   stroke-width: 1;
 }
 .carto-seq-preview-dotted {
   stroke-dasharray: 3 2;
 }
 .carto-seq-preview-head {
-  fill: var(--primary);
+  fill: var(--ossie-primary);
   stroke: none;
 }
 .carto-seq-preview-more {
@@ -6483,7 +6502,7 @@ body.split-dragging {
   height: 100%;
 }
 .publish-bar-valid {
-  background: var(--primary);
+  background: var(--valid);
 }
 .publish-bar-error {
   background: var(--danger);
@@ -8156,7 +8175,7 @@ body.split-dragging {
 .carto-matrix-empty { background: var(--panel); }
 .carto-matrix-cell { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; height: 100%; min-height: 32px; line-height: 32px; font-weight: 600; text-align: center; }
 .carto-matrix-cell.active { box-shadow: inset 0 0 0 2px var(--text); }
-.carto-matrix .carto-matrix-hl, .carto-matrix tr.carto-matrix-hl > th { box-shadow: inset 0 0 0 9999px rgba(11, 110, 106, 0.08); }
+.carto-matrix .carto-matrix-hl, .carto-matrix tr.carto-matrix-hl > th { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--primary) 8%, transparent); }
 .carto-matrix-legend { gap: 12px; }
 /* Mode Échanges (ticket 1581831e) : l'objet de la fiche mis en évidence, diagonale hachurée. */
 .carto-matrix tr.carto-matrix-self > th, .carto-matrix thead th.carto-matrix-self { background: var(--chip-bg); }
@@ -8193,22 +8212,22 @@ body.split-dragging {
    du nœud en évidence, les autres atténués ; ruban nul : trait en pointillé. */
 .carto-sankey { width: 100%; min-width: 0; overflow: hidden; }
 .carto-sankey svg { display: block; }
-.carto-sankey-ribbon { fill: var(--primary); fill-opacity: 0.28; cursor: pointer; transition: fill-opacity 0.15s; }
+.carto-sankey-ribbon { fill: var(--ossie-primary); fill-opacity: 0.28; cursor: pointer; transition: fill-opacity 0.15s; }
 .carto-sankey-ribbon.lit { fill-opacity: 0.55; }
 .carto-sankey-ribbon.dim { fill-opacity: 0.08; }
-.carto-sankey-zero { fill: none; stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 4 3; stroke-opacity: 0.7; }
+.carto-sankey-zero { fill: none; stroke: var(--ossie-primary); stroke-width: 1.5; stroke-dasharray: 4 3; stroke-opacity: 0.7; }
 .carto-sankey-zero.dim { stroke-opacity: 0.2; }
 .carto-sankey-ribbon:focus, .carto-sankey-node:focus { outline: none; }
 .carto-sankey-ribbon:focus-visible, .carto-sankey-node:focus-visible { stroke: var(--text); stroke-width: 2; }
 .carto-sankey-node { cursor: pointer; }
-.carto-sankey-node rect { fill: var(--primary); }
+.carto-sankey-node rect { fill: var(--ossie-primary); }
 .carto-sankey-node.dim { opacity: 0.35; }
 .carto-sankey-node.active rect { fill: var(--text); }
 .carto-sankey-center rect { fill: var(--text); }
 /* « Autres (n) » (ticket 9e530c39) : barre en pointillé. */
-.carto-sankey-others rect { fill: var(--panel); stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 3 2; }
+.carto-sankey-others rect { fill: var(--panel); stroke: var(--ossie-primary); stroke-width: 1.5; stroke-dasharray: 3 2; }
 .carto-sankey-node text { font-size: 12px; fill: var(--text); }
-.carto-sankey-label { font-weight: 600; fill: var(--primary); }
+.carto-sankey-label { font-weight: 600; fill: var(--ossie-primary); }
 .carto-sankey-value { font-family: var(--mono); fill: var(--muted); }
 .carto-sankey-criterion { margin: 0; }
 .carto-sankey-editor { flex: 1 1 100%; }
@@ -8219,11 +8238,11 @@ body.split-dragging {
 .carto-neighbour-depth { gap: 6px; align-items: center; }
 .carto-neighbour-edge line { stroke: var(--muted); stroke-width: 1.4; }
 .carto-neighbour-edge .carto-neighbour-hit { stroke: transparent; stroke-width: 10; cursor: pointer; }
-.carto-neighbour-edge.lit line:not(.carto-neighbour-hit) { stroke: var(--primary); stroke-width: 2.2; }
+.carto-neighbour-edge.lit line:not(.carto-neighbour-hit) { stroke: var(--ossie-primary); stroke-width: 2.2; }
 .carto-neighbour-edge.dim line:not(.carto-neighbour-hit) { stroke-opacity: 0.18; }
 .carto-neighbour-node { cursor: pointer; }
-.carto-neighbour-node circle { fill: var(--panel); stroke: var(--primary); stroke-width: 2; }
-.carto-neighbour-level-0 circle { fill: var(--primary); }
+.carto-neighbour-node circle { fill: var(--panel); stroke: var(--ossie-primary); stroke-width: 2; }
+.carto-neighbour-level-0 circle { fill: var(--ossie-primary); }
 .carto-neighbour-node text { font-size: 11px; fill: var(--text); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
 .carto-neighbour-level-0 text { font-size: 13px; font-weight: 600; }
 .carto-neighbour-node.dim { opacity: 0.25; }
@@ -10024,8 +10043,8 @@ a.theme-row-label:hover {
   pointer-events: none;
 }
 .toast {
-  background: var(--nav-bg);
-  color: var(--nav-fg-active);
+  background: var(--ink-bg);
+  color: var(--ink-fg);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   padding: 10px 16px;
@@ -10629,7 +10648,7 @@ a.theme-row-label:hover {
 .railmap-station {
   display: inline-block;
   padding: 1px 8px;
-  border: 2px solid var(--primary);
+  border: 2px solid var(--ossie-primary);
   border-radius: 999px;
   font-size: 0.75rem;
   font-weight: 600;
@@ -10779,6 +10798,104 @@ a.theme-row-label:hover {
   width: 100%;
   max-width: 560px;
   height: auto;
+}
+
+/* « Styles de couleur » (28/12/2026) : les styles des Réglages et le choix d'un espace,
+   chacun avec un morceau d'écran à ses couleurs. */
+.color-style-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+/* L'écart vient de la grille, pas de la marge entre deux panneaux empilés. */
+.color-style-grid > .panel {
+  margin-top: 0;
+}
+.color-style-editing {
+  grid-column: 1 / -1;
+}
+.color-style-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 12px 16px;
+}
+.color-style-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.color-style-field input[type='color'] {
+  flex: none;
+  width: 36px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  cursor: pointer;
+}
+.color-style-field .input {
+  flex: 1;
+  min-width: 0;
+}
+.color-style-option {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+}
+.color-style-preview {
+  max-width: 420px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+  font-size: 0.8rem;
+}
+.color-style-preview-bar,
+.color-style-preview-page {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 0 12px;
+  min-height: 40px;
+}
+.color-style-preview-bar {
+  background: var(--nav-bg);
+  color: var(--nav-fg);
+  box-shadow: inset 0 -2px 0 var(--nav-line);
+}
+.color-style-preview-active {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  color: var(--nav-fg-active);
+  border-bottom: 2px solid var(--nav-accent);
+}
+.color-style-preview-chip {
+  margin-left: auto;
+  padding: 2px 8px;
+  background: var(--nav-chip-bg);
+  color: var(--nav-chip-fg);
+  border: 1px solid var(--nav-chip-border);
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+}
+.color-style-preview-page {
+  background: var(--bg);
+}
+.color-style-preview-button {
+  padding: 3px 10px;
+  border-radius: var(--radius);
+  background: var(--primary);
+  color: var(--primary-fg);
+  font-weight: 600;
+}
+.color-style-preview-link {
+  color: var(--link);
+  text-decoration: underline;
 }
 
 /* Contenu d'un contrat collé (08/12/2026). */
@@ -12125,7 +12242,7 @@ html.work-stretched body {
   display: inline-flex;
   vertical-align: -3px;
   margin-left: 6px;
-  color: var(--warn-fg);
+  color: var(--nav-mark);
 }
 .topnav-envelope svg {
   width: 16px;

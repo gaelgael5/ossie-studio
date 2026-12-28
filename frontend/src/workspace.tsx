@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router'
 import { api, setCurrentWorkspace, type GitSpace } from './apiClient'
+import { useSpaceColorStyle } from './colorStyle'
 import { useSession } from './hooks'
 
 export interface WorkspaceBranch {
@@ -86,6 +87,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     retry: false,
   })
   const spaces = useMemo(() => spacesQuery.data?.spaces ?? [], [spacesQuery.data])
+
+  useSpaceColorStyle(session.data?.authenticated, spacesQuery.data?.spaces, spaceId)
 
   // Liste illisible : l'espace choisi tel quel, le serveur le vérifie de toute façon.
   let knownSpaceId: string | null | undefined

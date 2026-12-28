@@ -845,6 +845,30 @@ export interface GitSpace {
   /** Droits de la personne sur cet espace, tenus par personne (ticket 19a24032) :
    * `spaces:admin`, `spaces:delete`. « Supprimer » n'est montré qu'avec le second. */
   my_rights?: string[]
+  /** Le style de couleur de l'espace ; null : les couleurs d'Ossie. */
+  color_style?: ColorStyle | null
+}
+
+/** Un style de couleur (Gael, 28/12/2026), en `#rrggbb` : la barre du haut, son repère (le
+ * trait de l'entrée ouverte, le logo), les boutons et les liens. */
+export interface ColorStyle {
+  id: string
+  name: string
+  bar: string
+  accent: string
+  button: string
+}
+export type ColorStyleBody = Omit<ColorStyle, 'id'>
+/** Dans les réglages : avec les espaces qui le portent. Ceux que la personne ne voit pas
+ * sont comptés, pas nommés. */
+export interface ManagedColorStyle extends ColorStyle {
+  spaces: string[]
+  hidden_spaces: number
+}
+/** Les styles proposés à un espace, et le sien (null : les couleurs d'Ossie). */
+export interface SpaceColorStyle {
+  styles: ColorStyle[]
+  style_id: string | null
 }
 
 // Une branche de publication abandonnée sur la forge (ticket 66f3d824).
@@ -10595,6 +10619,19 @@ export const api = {
   setMermaidTheme: (colors: Record<string, string>) =>
     apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'PUT', body: JSON.stringify({ colors }) }),
   resetMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'DELETE' }),
+  listColorStyles: () => apiFetch<{ styles: ManagedColorStyle[] }>('/api/settings/color-styles'),
+  createColorStyle: (body: ColorStyleBody) =>
+    apiFetch<ColorStyle>('/api/settings/color-styles', { method: 'POST', body: JSON.stringify(body) }),
+  updateColorStyle: (id: string, body: ColorStyleBody) =>
+    apiFetch<ColorStyle>(`/api/settings/color-styles/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteColorStyle: (id: string) => apiFetch<void>(`/api/settings/color-styles/${id}`, { method: 'DELETE' }),
+  /** Le style d'un espace : demande de l'administrer. */
+  getSpaceColorStyle: (spaceId: string) => apiFetch<SpaceColorStyle>(`/api/spaces/${spaceId}/color-style`),
+  setSpaceColorStyle: (spaceId: string, styleId: string | null) =>
+    apiFetch<SpaceColorStyle>(`/api/spaces/${spaceId}/color-style`, {
+      method: 'PUT',
+      body: JSON.stringify({ style_id: styleId }),
+    }),
   getCommit: (spaceId: string, sha: string, branchId?: string | null) =>
     apiFetch<CommitDetails>(`/api/spaces/${spaceId}/commits/${encodeURIComponent(sha)}${branchParam('?', branchId)}`),
   /** L'accès au dépôt (ticket fd8c350e) : une connexion personnelle (`connection_id`, copiée

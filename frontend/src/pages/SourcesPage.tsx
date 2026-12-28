@@ -563,8 +563,8 @@ function ManifestPreview({ manifest }: { manifest: Record<string, unknown> }) {
       <pre
         className="mono"
         style={{
-          background: 'var(--nav-bg)',
-          color: 'var(--nav-chip-fg)',
+          background: 'var(--ink-bg)',
+          color: 'var(--ink-fg-soft)',
           padding: 14,
           borderRadius: 'var(--radius)',
           overflow: 'auto',

@@ -1,0 +1,22 @@
+{
+  "styles": [
+    { "name": "Bleu et jaune", "bar": "#003da6", "accent": "#fcc900", "button": "#003da6", "problems": [] },
+    { "name": "Bleu nuit", "bar": "#101c3d", "accent": "#7aa2ff", "button": "#2450b8", "problems": [] },
+    { "name": "Prune", "bar": "#2a1230", "accent": "#e7a3f5", "button": "#86309b", "problems": [] },
+    { "name": "Brique", "bar": "#2d1510", "accent": "#ffa583", "button": "#a63f1c", "problems": [] },
+    { "name": "Barre blanche", "bar": "#ffffff", "accent": "#003da6", "button": "#003da6", "problems": [] },
+    { "name": "Repère invisible", "bar": "#ffffff", "accent": "#fcc900", "button": "#003da6", "problems": ["accent_unreadable"] },
+    { "name": "Repère au seuil, sous 3", "bar": "#ffffff", "accent": "#959595", "button": "#003da6", "problems": ["accent_unreadable"] },
+    { "name": "Repère au seuil, au-dessus de 3", "bar": "#ffffff", "accent": "#949494", "button": "#003da6", "problems": [] },
+    { "name": "Boutons trop clairs", "bar": "#003da6", "accent": "#fcc900", "button": "#fcc900", "problems": ["button_unreadable"] },
+    { "name": "Boutons au seuil, sous 4,5", "bar": "#003da6", "accent": "#fcc900", "button": "#717171", "problems": ["button_unreadable"] },
+    { "name": "Boutons au seuil, au-dessus de 4,5", "bar": "#003da6", "accent": "#fcc900", "button": "#6f6f6f", "problems": [] },
+    { "name": "Tout illisible", "bar": "#ffffff", "accent": "#ffffff", "button": "#ffffff", "problems": ["accent_unreadable", "button_unreadable"] },
+    { "name": "Couleurs mal écrites", "bar": "bleu", "accent": "#fc9", "button": "#12345g", "problems": ["bar_invalid", "accent_invalid", "button_invalid"] },
+    { "name": "Barre mal écrite, repère non jugé", "bar": "#fffffff", "accent": "#ffffff", "button": "#003da6", "problems": ["bar_invalid"] },
+    { "name": "", "bar": "#003da6", "accent": "#fcc900", "button": "#003da6", "problems": ["name_required"] },
+    { "name": "   ", "bar": "#003da6", "accent": "#fcc900", "button": "#003da6", "problems": ["name_required"] },
+    { "name": "Soixante caractères tout juste, espaces comprises, voilà !!!", "bar": "#003da6", "accent": "#fcc900", "button": "#003da6", "problems": [] },
+    { "name": "Soixante et un caractères, un de trop pour être accepté ici !", "bar": "#003da6", "accent": "#fcc900", "button": "#003da6", "problems": ["name_too_long"] }
+  ]
+}
