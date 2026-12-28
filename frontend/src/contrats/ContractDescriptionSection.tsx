@@ -9,6 +9,7 @@ import { ErrorList } from '../components/ErrorList'
 import { MarkdownView } from '../components/MarkdownView'
 import { lazyChunk } from '../lazyChunk'
 import { useCompanion } from '../companion/CompanionProvider'
+import { useUnsaved } from '../referentiels/unsaved'
 
 // Description d'un contrat (Gael, 07/12/2026 : « sur les contrats il manque un champ pour la
 // description »). Du Markdown, comme la documentation d'un objet de la cartographie : même
@@ -83,6 +84,14 @@ export function ContractDescriptionSection({
       if (asking) generate()
     },
   })
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : quitter la fiche
+  // avec une description en cours d'écriture le demande.
+  useUnsaved(
+    'contrat-description',
+    { label: t('contratDescription'), dirty: editable && dirty, saveable: true },
+    () => save.mutateAsync((draft ?? description).trim()),
+    () => setDraft(null),
+  )
   const generateButton =
     editable && codeVersion ? (
       <button

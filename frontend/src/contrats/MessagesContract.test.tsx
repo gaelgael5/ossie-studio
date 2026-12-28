@@ -383,3 +383,44 @@ describe('Fiche d’un contrat de messages (ticket 49e90b62)', () => {
     expect(within(channel).getByRole('button', { name: 'Copier le schéma' })).toBeInTheDocument()
   })
 })
+
+// Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : fermer une fenêtre de
+// saisie modifiée par « Annuler » le demande.
+describe('Contrat de messages : fermer une fenêtre avec une saisie en cours', () => {
+  const guardDialog = () => screen.queryByRole('dialog', { name: 'Modifications non enregistrées' })
+
+  it('canal saisi : « Annuler » le demande ; « Enregistrer et quitter » écrit puis ferme', async () => {
+    const calls = setup()
+    await screen.findByRole('article', { name: 'Canal commandes.passees' })
+    await userEvent.click(screen.getByRole('button', { name: '+ Nouveau canal' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau canal' })
+    await userEvent.type(within(dialog).getByLabelText('Nom du canal'), 'retours')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    expect(within(guardDialog()!).getByText('Nouveau canal')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer et quitter' }))
+    await waitFor(() => expect(calls.length).toBe(1))
+    expect(calls[0]).toMatchObject({ method: 'PUT', path: `${MOM}/v1/canaux` })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('message saisi : « Annuler » le demande ; « Quitter sans enregistrer » ferme sans écrire', async () => {
+    const calls = setup()
+    const channel = await screen.findByRole('article', { name: 'Canal expeditions' })
+    await userEvent.click(within(channel).getByRole('button', { name: 'Nouveau message dans le canal expeditions' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau message dans expeditions' })
+    await userEvent.type(within(dialog).getByLabelText('Nom du message'), 'ExpeditionPartie')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    expect(guardDialog()).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Quitter sans enregistrer' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(calls).toHaveLength(0)
+  })
+
+  it('fenêtre ouverte sans saisie : « Annuler » ferme tout de suite', async () => {
+    setup()
+    await screen.findByRole('article', { name: 'Canal commandes.passees' })
+    await userEvent.click(screen.getByRole('button', { name: '+ Nouveau canal' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Nouveau canal' })).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})

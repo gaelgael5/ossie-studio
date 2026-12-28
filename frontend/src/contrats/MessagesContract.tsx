@@ -19,7 +19,7 @@ import { BusyButton } from '../components/BusyButton'
 import { CodeViewer } from '../components/CodeViewer'
 import { CopyButton } from '../components/CopyButton'
 import { ErrorList } from '../components/ErrorList'
-import { Dialog } from './FilesDialogs'
+import { Dialog, useChangedSinceOpen } from './FilesDialogs'
 import { problemsUnder, problemText, useApplyDetail } from './filesSpec'
 import { JsonSchemaTree } from './JsonSchemaTree'
 
@@ -813,6 +813,7 @@ function ChannelDialog({ ctx, channel, onClose }: { ctx: Ctx; channel: ContratMe
       {field === 'key' ? <span className="field-hint">{t('contratMessagesKafkaKeyHelp')}</span> : null}
     </label>
   )
+  const dirty = useChangedSinceOpen({ name, description, draft })
   return (
     <Dialog
       title={channel ? t('contratMessagesEditChannelTitle', { name: channel.name }) : t('contratMessagesNewChannelTitle')}
@@ -821,6 +822,7 @@ function ChannelDialog({ ctx, channel, onClose }: { ctx: Ctx; channel: ContratMe
       error={save.error}
       onSave={() => save.mutate()}
       onClose={onClose}
+      guard={{ dirty, save: () => save.mutateAsync() }}
     >
       <label className="field">
         <span className="field-label">{t('contratMessagesChannelName')}</span>
@@ -957,6 +959,7 @@ function MessageDialog({ ctx, channel, message, onClose }: { ctx: Ctx; channel: 
       onClose()
     },
   })
+  const dirty = useChangedSinceOpen({ name, description, format, schema })
   return (
     <Dialog
       title={message ? t('contratMessagesEditMessageTitle', { name: message.name }) : t('contratMessagesNewMessageTitle', { channel })}
@@ -966,6 +969,7 @@ function MessageDialog({ ctx, channel, message, onClose }: { ctx: Ctx; channel: 
       onSave={() => save.mutate()}
       onClose={onClose}
       className="contrat-messages-message-dialog"
+      guard={{ dirty, save: () => save.mutateAsync() }}
     >
       <label className="field">
         <span className="field-label">{t('contratMessagesMessageName')}</span>
