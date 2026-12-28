@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
@@ -7,13 +7,22 @@ import type { ExportTheme } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
+import { useFormEdits } from '../formEdits'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { useSession } from '../hooks'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 
 // « Couleurs des exports » (Gael, 08/12/2026 : « ajoute un paramétrage des couleurs de
 // mermaid pour les exports ; par défaut reprends le thème d'Ossie Studio »). Une couleur
 // laissée au thème d'Ossie le suit ; « Revenir au thème d'Ossie » efface tous les
 // changements. Lecture : settings:read ; modification : settings:write.
+//
+// Seules les couleurs changées ici sont gardées à part de la lecture (`useFormEdits`, cause B
+// du ticket a4bc300a) : une relecture ne remplace plus la saisie, et une couleur changée
+// ailleurs que l'on n'a pas touchée suit la lecture.
+
+const NO_COLORS: Record<string, string> = {}
 
 const GENERAL = ['node_fill', 'node_text', 'line', 'label_background', 'label_text', 'frame_fill', 'frame_border'] as const
 const LAYERS = [
@@ -28,27 +37,47 @@ const LAYERS = [
 ] as const
 
 export function ExportThemePage() {
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : sans ce registre,
+  // `useUnsaved` ne déclare rien.
+  return (
+    <UnsavedProvider>
+      <ExportThemeScreen />
+    </UnsavedProvider>
+  )
+}
+
+function ExportThemeScreen() {
   const { t } = useTranslation()
   const session = useSession()
   const canWrite = globalCapabilities(session.data).includes('settings:write')
   const queryClient = useQueryClient()
   const theme = useQuery({ queryKey: ['export-theme', 'mermaid'], queryFn: api.getMermaidTheme })
-  const [colors, setColors] = useState<Record<string, string>>({})
+  const form = useFormEdits(theme.data?.colors ?? NO_COLORS)
+  const colors = form.values
   const [notice, setNotice] = useState('')
-  useEffect(() => {
-    if (theme.data) setColors(theme.data.colors)
-  }, [theme.data])
   const done = (data: ExportTheme, message: string) => {
     queryClient.setQueryData(['export-theme', 'mermaid'], data)
     setNotice(message)
   }
   const save = useMutation({
-    mutationFn: () => api.setMermaidTheme(colors),
-    onSuccess: (data) => done(data, t('exportThemeSaved')),
+    // Le thème part entier (la route le remplace) : la dernière lecture, les couleurs
+    // changées ici par-dessus.
+    mutationFn: async () => {
+      const sent = form.sending()
+      const data = await api.setMermaidTheme({ ...theme.data?.colors, ...sent } as Record<string, string>)
+      return { data, sent }
+    },
+    onSuccess: ({ data, sent }) => {
+      done(data, t('exportThemeSaved'))
+      form.settle(sent)
+    },
   })
   const reset = useMutation({
     mutationFn: api.resetMermaidTheme,
-    onSuccess: (data) => done(data, t('exportThemeResetDone')),
+    onSuccess: (data) => {
+      done(data, t('exportThemeResetDone'))
+      form.discard()
+    },
   })
   // Chaque geste efface le résultat de l'autre (ticket 3e90f679) : l'erreur d'une mutation
   // reste posée jusqu'à son propre prochain envoi, et s'affichait à côté de la réussite de
@@ -59,7 +88,16 @@ export function ExportThemePage() {
   }
   const error = theme.error ?? save.error ?? reset.error
   const defaults = theme.data?.defaults ?? {}
-  const dirty = theme.data ? Object.keys(colors).some((k) => colors[k] !== theme.data.colors[k]) : false
+  const dirty = form.dirty
+  useUnsaved(
+    'export-theme',
+    { label: t('exportThemeTitle'), dirty: canWrite && dirty, saveable: true, saving: save.isPending },
+    () => {
+      startGesture(reset)
+      return save.mutateAsync()
+    },
+    form.discard,
+  )
 
   const field = (key: string) => (
     <label key={key} className="export-theme-field">
@@ -70,7 +108,7 @@ export function ExportThemePage() {
         aria-label={t(`exportTheme_${key}`)}
         onChange={(e) => {
           setNotice('')
-          setColors((current) => ({ ...current, [key]: e.target.value }))
+          form.set(key, e.target.value)
         }}
       />
       <span className="export-theme-name">{t(`exportTheme_${key}`)}</span>
@@ -83,6 +121,7 @@ export function ExportThemePage() {
     <PageMain>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('exportThemeTitle')} subtitle={t('exportThemeIntro')} />
       <ErrorList messages={error ? errorMessages(t, error) : []} />
+      <EditsChangedElsewhere show={form.changedElsewhere.length > 0 && !save.isPending} onReload={form.discard} />
       {notice ? (
         <div className="banner" role="status">
           {notice}

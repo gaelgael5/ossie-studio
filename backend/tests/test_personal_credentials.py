@@ -12,7 +12,7 @@ from httpx import ASGITransport, AsyncClient
 
 from tests.conftest import bootstrap_admin, create_plain_user, login, wire_fake_idp
 from tests.fake_forge import GITHUB_LOGIN, GOOD_TOKEN, READONLY_TOKEN, fake_github_app
-from tests.space_connection_helpers import insert_space
+from tests.space_connection_helpers import insert_connection, insert_space
 
 PASSWORD = "motdepasse-solide"
 
@@ -34,18 +34,9 @@ async def setup(client: AsyncClient, app: FastAPI) -> dict[str, str]:
         "/api/secrets",
         json={"slug": "gh", "label": "Jeton", "category": "github", "value": GOOD_TOKEN},
     )
-    created = await client.post(
-        "/api/connections",
-        json={
-            "label": "GitHub",
-            "forge": "github",
-            "url": "https://github.com",
-            "secret_slug": "gh",
-        },
-    )
-    connection_id = created.json()["id"]
     await create_plain_user(app, "alice@x.org", PASSWORD)
     async with app.state.pool.acquire() as conn:
+        connection_id = await insert_connection(conn, secret_slug="gh", identity=GITHUB_LOGIN)
         profile = await conn.fetchval(
             "INSERT INTO profiles (name, capabilities) VALUES ('Lecteur', $1) RETURNING id",
             ["spaces:read"],
@@ -61,7 +52,7 @@ async def setup(client: AsyncClient, app: FastAPI) -> dict[str, str]:
                     repo_url=f"https://github.com/octocat/{name}.git",
                 )
             )
-    return {"connection_id": connection_id, "e1": str(spaces[0]), "e2": str(spaces[1])}
+    return {"connection_id": str(connection_id), "e1": str(spaces[0]), "e2": str(spaces[1])}
 
 
 async def _mine(client: AsyncClient, space_id: str) -> dict[str, object]:

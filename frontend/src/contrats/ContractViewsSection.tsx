@@ -8,6 +8,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { useWorkspace } from '../workspace'
+import { useFieldEdit } from '../formEdits'
 import { CONTRAT_FORMATS } from './ContratsPage'
 
 // Section « Vues des contrats » de la page Réglages (ticket 9cfc2116). Gael, 15/12/2026 :
@@ -162,13 +163,15 @@ function ViewRow({
 }) {
   const { t } = useTranslation()
   const [renaming, setRenaming] = useState(false)
-  const [label, setLabel] = useState(view.label)
+  // « Renommer » part du libellé relu, pas de celui du montage (cause C, ticket 133374a1).
+  const label = useFieldEdit(view.label)
   const [removing, setRemoving] = useState(false)
   const rename = useMutation({
-    mutationFn: () => api.renameContractView(spaceId, branchId, view.format, view.key, label.trim()),
-    onSuccess: async () => {
+    mutationFn: (sent: { value: string }) => api.renameContractView(spaceId, branchId, view.format, view.key, sent.value.trim()),
+    onSuccess: async (_saved, sent) => {
       setRenaming(false)
       await onChanged()
+      label.settle(sent)
     },
   })
   const remove = useMutation({
@@ -182,9 +185,9 @@ function ViewRow({
           <input
             className="input"
             aria-label={t('contractViewsLabel')}
-            value={label}
+            value={label.value}
             maxLength={60}
-            onChange={(e) => setLabel(e.target.value)}
+            onChange={(e) => label.set(e.target.value)}
             autoFocus
           />
         ) : (
@@ -205,12 +208,19 @@ function ViewRow({
                 className="btn btn-sm btn-primary"
                 busy={rename.isPending}
                 busyText={t('refSaveBusy')}
-                disabled={!label.trim() || label.trim() === view.label}
-                onClick={() => rename.mutate()}
+                disabled={!label.value.trim() || label.value.trim() === view.label}
+                onClick={() => rename.mutate(label.sending())}
               >
                 {t('refSave')}
               </BusyButton>
-              <button type="button" className="btn btn-sm" onClick={() => setRenaming(false)}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setRenaming(false)
+                  label.discard()
+                }}
+              >
                 {t('cancelEdit')}
               </button>
             </>

@@ -1,12 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { ParsingPlugin, PluginParamItem } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
+import { useFormEdits } from '../formEdits'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 
 export function ParsingPluginsPage() {
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : chaque paramètre
+  // déclare sa saisie. Sans ce registre, `useUnsaved` ne déclare rien.
+  return (
+    <UnsavedProvider>
+      <ParsingPluginsScreen />
+    </UnsavedProvider>
+  )
+}
+
+function ParsingPluginsScreen() {
   const { t } = useTranslation()
   const [messages, setMessages] = useState<string[]>([])
   const [notice, setNotice] = useState('')
@@ -76,6 +89,7 @@ function PluginPanel({
               <ParamRow
                 key={param.slug}
                 pluginId={plugin.id}
+                pluginLabel={plugin.label}
                 param={param}
                 onSaved={() => onSaved(t('paramSaved'))}
                 onError={onError}
@@ -92,30 +106,44 @@ function PluginPanel({
 
 function ParamRow({
   pluginId,
+  pluginLabel,
   param,
   onSaved,
   onError,
 }: {
   pluginId: string
+  pluginLabel: string
   param: PluginParamItem
   onSaved: () => void
   onError: (messages: string[]) => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [value, setValue] = useState(param.value)
-  useEffect(() => {
-    setValue(param.value)
-  }, [param.value])
+  // La saisie est gardée à part de la lecture (`useFormEdits`, cause B du ticket a4bc300a) :
+  // une relecture des greffons ne la remplace plus, ni au retour d'un enregistrement.
+  const read = useMemo(() => ({ value: param.value }), [param.value])
+  const form = useFormEdits(read)
+  const value = form.values.value
 
   const save = useMutation({
-    mutationFn: () => api.setPluginParam(pluginId, param.slug, value),
-    onSuccess: async () => {
+    mutationFn: async () => {
+      const sent = form.sending()
+      await api.setPluginParam(pluginId, param.slug, sent.value ?? param.value)
+      return sent
+    },
+    onSuccess: async (sent) => {
       onSaved()
       await queryClient.invalidateQueries({ queryKey: ['parsing-plugins'] })
+      form.settle(sent)
     },
     onError: (err) => onError(errorMessages(t, err)),
   })
+  useUnsaved(
+    `parsing-plugin:${pluginId}:${param.slug}`,
+    { label: `${pluginLabel} · ${param.label}`, dirty: form.dirty, saveable: true, saving: save.isPending },
+    () => save.mutateAsync(),
+    form.discard,
+  )
 
   return (
     <tr>
@@ -134,8 +162,9 @@ function ParamRow({
           style={{ maxWidth: 200 }}
           aria-label={param.label}
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => form.set('value', e.target.value)}
         />
+        <EditsChangedElsewhere show={form.changedElsewhere.length > 0 && !save.isPending} onReload={form.discard} />
       </td>
       <td>
         <button

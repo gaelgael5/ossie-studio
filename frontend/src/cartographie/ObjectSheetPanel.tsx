@@ -19,6 +19,8 @@ import type { CartoLinkChoices } from '../apiClient'
 import type { PropertySettings } from '../propertyGrid/valueKinds'
 import type { Schema } from '../propertyGrid/controls'
 import { OpenSplitLink } from '../components/OpenSplitLink'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
+import { sameFormValue, useFormEdits } from '../formEdits'
 
 // Onglet « Résumé » d'un type (epic « Property grid », ticket 83c2cf15) : le panneau de
 // droite est la fiche de l'objet sélectionné, en lecture d'abord, groupée par catégories ;
@@ -55,8 +57,11 @@ export function ObjectSheetPanel({
   if (detail.isPending) return <p className="muted">{t('loading')}</p>
   if (detail.error) return <ErrorList messages={errorMessages(t, detail.error)} />
   return (
+    // Une relecture ne remonte pas la fiche (ticket 05af6fbd, suite de C10) : les propriétés
+    // modifiées sont gardées par-dessus la lecture (`useFormEdits`) ; seul un autre objet en
+    // ouvre une neuve.
     <ObjectSheet
-      key={JSON.stringify(detail.data.properties ?? {})}
+      key={`${spaceId}:${branchId}:${objectRef}`}
       spaceId={spaceId}
       branchId={branchId}
       detail={detail.data}
@@ -84,8 +89,16 @@ function ObjectSheet({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const saved = detail.properties ?? {}
-  const [properties, setProperties] = useState<Props>(saved)
+  const saved = useMemo(() => detail.properties ?? {}, [detail.properties])
+  // Chaque propriété est un champ : celle que la personne n'a pas modifiée suit la relecture.
+  const form = useFormEdits<Props>(saved)
+  const properties = form.values
+  /** La fiche rend toutes ses valeurs à chaque frappe : seules celles qui changent sont posées. */
+  const setProperties = (next: Props) => {
+    for (const p of new Set([...Object.keys(next), ...Object.keys(properties)])) {
+      if (!sameFormValue(next[p], properties[p])) form.set(p, next[p])
+    }
+  }
   const [opened, setOpened] = useState<string[]>([])
   const [yaml, setYaml] = useState(false)
   const [sheetErrors, setSheetErrors] = useState<Set<string>>(new Set())
@@ -102,15 +115,20 @@ function ObjectSheet({
   ).length
   const missing = missingRequired(schema, properties)
   const save = useMutation({
-    mutationFn: () =>
-      api.saveCartoObject(spaceId, branchId, detail.ref, { name: detail.name, documentation: detail.documentation, properties }),
-    onSuccess: async (saved) => {
-      queryClient.setQueryData(['carto-object', spaceId, branchId, saved.ref], saved)
+    mutationFn: async () => {
+      // Ce qui part : une frappe faite pendant l'envoi reste après le retour (`settle`).
+      const sent = form.sending()
+      const body = { name: detail.name, documentation: detail.documentation, properties: { ...saved, ...sent } }
+      return { answer: await api.saveCartoObject(spaceId, branchId, detail.ref, body), sent }
+    },
+    onSuccess: async ({ answer, sent }) => {
+      queryClient.setQueryData(['carto-object', spaceId, branchId, answer.ref], answer)
       await Promise.all(
         ['carto-objects', 'carto-object', 'carto-types', 'carto-type', 'draft', 'draftChanges'].map((k) =>
           queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       )
+      form.settle(sent)
     },
   })
   const serverProblems =
@@ -124,7 +142,7 @@ function ObjectSheet({
   const errors = new Set([...sheetErrors, ...problems.keys()]).size
   const saveable = missing.length === 0 && sheetErrors.size === 0
   const reset = () => {
-    setProperties(saved)
+    form.discard()
     setOpened([])
     save.reset()
   }
@@ -170,6 +188,11 @@ function ObjectSheet({
           </>
         ) : null}
       </div>
+      <EditsChangedElsewhere
+        show={writable && form.changedElsewhere.length > 0 && !save.isPending}
+        onReload={reset}
+        message={t('cartoObjectChangedElsewhere')}
+      />
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
       {yaml ? (
         <pre className="code-block carto-type-object-yaml" aria-label={t('cartoTypeObjectYaml', { key: detail.key })}>

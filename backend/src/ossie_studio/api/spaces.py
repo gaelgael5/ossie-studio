@@ -190,11 +190,14 @@ async def _repo_access(
     """L'accès au dépôt choisi à la création (ticket fd8c350e), règle d'hôte vérifiée
     AVANT de déchiffrer ou d'envoyer le jeton (ticket d1a2c1c4)."""
     if body.connection_id.strip():
-        # Seule une connexion que la personne voit se choisit (connexions par personne,
-        # 08/12/2026) ; une autre répond comme une connexion absente.
+        # Seule une connexion dont la personne peut se servir se choisit (connexions par
+        # personne, 08/12/2026) : la sienne, ou une connexion de l'application pour un
+        # administrateur. Celle d'une autre personne, que l'administrateur global voit et
+        # gère (ticket 88bc0595), répond comme une connexion absente : son jeton n'est pas
+        # copié dans un espace.
         chosen = await db_get_connection(conn, uuid.UUID(body.connection_id.strip()))
         who = await ownership.viewer(conn, user)
-        if chosen is None or not ownership.can_see(chosen.owner_id, who):
+        if chosen is None or not ownership.can_use(chosen.owner_id, who):
             raise ApiError("invalid_request", status_code=400, fields=["connection_required"])
         _require_repo_under(repo_url, chosen.url)
         token = (await resolve_connection_token(conn, crypto, chosen)).reveal()

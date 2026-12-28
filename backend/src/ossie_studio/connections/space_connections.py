@@ -47,18 +47,33 @@ def serves_space(connection: Connection | DbConnection, space_id: uuid.UUID) -> 
     personne : l'administrateur global n'ouvre pas une connexion d'espace à un autre espace
     (décision de Gael, 17/12/2026 : « ça doit être étanche »). Les usages (sources, dépôt
     de l'espace, surveillance, imports) l'appellent à chaque fois qu'ils se servent d'une
-    connexion, pas seulement au choix."""
-    return connection.space_id is not None and connection.space_id == space_id
+    connexion, pas seulement au choix.
+
+    Une connexion personnelle déclarée dans l'espace (ticket 88bc0595) n'est pas une
+    connexion d'espace : elle a un propriétaire, et seul lui s'en sert. Cette garde exige
+    donc l'absence de propriétaire, comme toutes les lectures de ce module."""
+    return (
+        connection.owner_id is None
+        and connection.space_id is not None
+        and connection.space_id == space_id
+    )
 
 
 # --- Lectures, toujours dans un espace --------------------------------------------------
+#
+# Chaque lecture, modification ou suppression d'ici exige `owner_id IS NULL` : une connexion
+# personnelle porte aussi l'espace où son propriétaire l'a déclarée (ticket 88bc0595), et
+# sans cette condition elle deviendrait une connexion de l'espace pour tout le monde. Seul
+# le contrôle du slug (`db_space_slug_exists`) les compte toutes : le slug est unique dans
+# l'espace, toutes connexions confondues.
 
 
 async def db_list_space_connections(
     conn: asyncpg.Connection, space_id: uuid.UUID
 ) -> list[Connection]:
     rows = await conn.fetch(
-        "SELECT * FROM connections WHERE space_id = $1 ORDER BY label, slug", space_id
+        "SELECT * FROM connections WHERE space_id = $1 AND owner_id IS NULL ORDER BY label, slug",
+        space_id,
     )
     return [Connection.from_row(row) for row in rows]
 
@@ -67,7 +82,9 @@ async def db_list_space_db_connections(
     conn: asyncpg.Connection, space_id: uuid.UUID
 ) -> list[DbConnection]:
     rows = await conn.fetch(
-        "SELECT * FROM db_connections WHERE space_id = $1 ORDER BY label, slug", space_id
+        "SELECT * FROM db_connections WHERE space_id = $1 AND owner_id IS NULL "
+        "ORDER BY label, slug",
+        space_id,
     )
     return [DbConnection.from_row(row) for row in rows]
 
@@ -78,7 +95,9 @@ async def db_get_space_connection(
     """La connexion de forge `connection_id` de cet espace ; None pour une connexion
     inconnue comme pour celle d'un autre espace (son existence n'est pas révélée)."""
     row = await conn.fetchrow(
-        "SELECT * FROM connections WHERE id = $1 AND space_id = $2", connection_id, space_id
+        "SELECT * FROM connections WHERE id = $1 AND space_id = $2 AND owner_id IS NULL",
+        connection_id,
+        space_id,
     )
     return Connection.from_row(row) if row is not None else None
 
@@ -97,7 +116,9 @@ async def db_get_space_db_connection(
 ) -> DbConnection | None:
     """Comme `db_get_space_connection`, pour une connexion de base ou Salesforce."""
     row = await conn.fetchrow(
-        "SELECT * FROM db_connections WHERE id = $1 AND space_id = $2", connection_id, space_id
+        "SELECT * FROM db_connections WHERE id = $1 AND space_id = $2 AND owner_id IS NULL",
+        connection_id,
+        space_id,
     )
     return DbConnection.from_row(row) if row is not None else None
 
@@ -108,7 +129,9 @@ async def db_space_connection_by_slug(
     """La connexion de forge que cite le slug `slug` dans l'espace `space_id` : celle de
     l'espace, jamais une autre (garde appliquée par la requête et revérifiée)."""
     row = await conn.fetchrow(
-        "SELECT * FROM connections WHERE space_id = $1 AND slug = $2", space_id, slug
+        "SELECT * FROM connections WHERE space_id = $1 AND slug = $2 AND owner_id IS NULL",
+        space_id,
+        slug,
     )
     found = Connection.from_row(row) if row is not None else None
     return found if found is not None and serves_space(found, space_id) else None
@@ -119,7 +142,9 @@ async def db_space_db_connection_by_slug(
 ) -> DbConnection | None:
     """Comme `db_space_connection_by_slug`, pour une connexion de base ou Salesforce."""
     row = await conn.fetchrow(
-        "SELECT * FROM db_connections WHERE space_id = $1 AND slug = $2", space_id, slug
+        "SELECT * FROM db_connections WHERE space_id = $1 AND slug = $2 AND owner_id IS NULL",
+        space_id,
+        slug,
     )
     found = DbConnection.from_row(row) if row is not None else None
     return found if found is not None and serves_space(found, space_id) else None
@@ -128,7 +153,9 @@ async def db_space_db_connection_by_slug(
 async def db_space_slug_exists(
     conn: asyncpg.Connection, table: str, space_id: uuid.UUID, slug: str
 ) -> bool:
-    """Le slug est-il déjà pris dans cet espace ? Les autres espaces n'y changent rien."""
+    """Le slug est-il déjà pris dans cet espace, par une connexion d'espace ou par une
+    connexion personnelle déclarée dans l'espace (ticket 88bc0595 : le slug est la clé de
+    citation d'un manifeste) ? Les autres espaces n'y changent rien."""
     assert table in TABLES
     return bool(
         await conn.fetchval(
@@ -141,7 +168,8 @@ async def db_space_slug_exists(
 
 async def db_count_space_connections(conn: asyncpg.Connection, space_id: uuid.UUID) -> int:
     """Le nombre de connexions (forges et bases) de l'espace : ce que sa suppression
-    emporte, pour le journal d'audit."""
+    emporte, pour le journal d'audit. Les connexions personnelles déclarées dans l'espace
+    comptent aussi : elles partent avec lui (`ON DELETE CASCADE`)."""
     value = await conn.fetchval(
         "SELECT (SELECT count(*) FROM connections WHERE space_id = $1) "
         "+ (SELECT count(*) FROM db_connections WHERE space_id = $1)",
@@ -210,7 +238,8 @@ async def db_put_space_feed_secret(
         conn, space_id, category=category, label=connection.label, value_encrypted=value_encrypted
     )
     await conn.execute(
-        "UPDATE connections SET feed_secret_slug = $3 WHERE id = $1 AND space_id = $2",
+        "UPDATE connections SET feed_secret_slug = $3 "
+        "WHERE id = $1 AND space_id = $2 AND owner_id IS NULL",
         connection.id,
         space_id,
         slug,
@@ -225,7 +254,8 @@ async def db_remove_space_feed_secret(
     if not connection.feed_secret_slug:
         return False
     await conn.execute(
-        "UPDATE connections SET feed_secret_slug = NULL WHERE id = $1 AND space_id = $2",
+        "UPDATE connections SET feed_secret_slug = NULL "
+        "WHERE id = $1 AND space_id = $2 AND owner_id IS NULL",
         connection.id,
         space_id,
     )
@@ -255,7 +285,7 @@ async def db_update_space_connection(
     row = await conn.fetchrow(
         "UPDATE connections SET label = $3, url = $4, identity = $5, last_status = 'valid', "
         "last_error_code = NULL, last_checked_at = $6 "
-        "WHERE id = $1 AND space_id = $2 RETURNING *",
+        "WHERE id = $1 AND space_id = $2 AND owner_id IS NULL RETURNING *",
         connection_id,
         space_id,
         label,
@@ -283,7 +313,7 @@ async def db_update_space_db_connection(
     row = await conn.fetchrow(
         "UPDATE db_connections SET label = $3, target = $4, params = $5, identity = $6, "
         "server_version = $7, last_status = 'valid', last_error_code = NULL, "
-        "last_checked_at = $8 WHERE id = $1 AND space_id = $2 RETURNING *",
+        "last_checked_at = $8 WHERE id = $1 AND space_id = $2 AND owner_id IS NULL RETURNING *",
         connection_id,
         space_id,
         label,
@@ -308,7 +338,7 @@ async def db_delete_space_connection(
         ", token_secret_slug" if table == DATABASES else ", feed_secret_slug AS token_secret_slug"
     )
     row = await conn.fetchrow(
-        f"DELETE FROM {table} WHERE id = $1 AND space_id = $2 "  # noqa: S608 — table fixe
+        f"DELETE FROM {table} WHERE id = $1 AND space_id = $2 AND owner_id IS NULL "  # noqa: S608
         f"RETURNING secret_slug{tokens}",
         connection_id,
         space_id,

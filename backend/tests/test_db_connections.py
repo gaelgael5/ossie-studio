@@ -11,6 +11,7 @@ from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.databases.postgres import PostgresEngine
 from tests.conftest import bootstrap_admin, create_plain_user, db_fetchval, login
+from tests.space_connection_helpers import insert_bare_space
 
 # La vraie base locale sert à éprouver PostgreSQL de bout en bout.
 PG_PARAMS = {
@@ -21,11 +22,15 @@ PG_PARAMS = {
     "tls": "disable",
 }
 PG_PASSWORD = "ossie"
+# L'espace où l'administrateur déclare ses connexions (ticket 88bc0595).
+SPACE = uuid.UUID("00000000-0000-4000-8000-00000000a002")
 
 
 @pytest.fixture
-async def admin(client: AsyncClient) -> AsyncClient:
+async def admin(client: AsyncClient, app: FastAPI) -> AsyncClient:
     await bootstrap_admin(client)
+    async with app.state.pool.acquire() as conn:
+        await insert_bare_space(conn, "Librairie", space_id=SPACE)
     return client
 
 
@@ -42,6 +47,7 @@ async def _create_pg(client: AsyncClient, secret_slug: str, label: str = "PG loc
     return await client.post(
         "/api/db-connections",
         json={
+            "space_id": str(SPACE),
             "label": label,
             "engine": "postgres",
             "params": PG_PARAMS,
@@ -51,6 +57,7 @@ async def _create_pg(client: AsyncClient, secret_slug: str, label: str = "PG loc
 
 
 # --- Moteur PostgreSQL, en vrai ---------------------------------------------
+
 
 async def test_postgres_verifie_et_enregistre(admin: AsyncClient, app: FastAPI) -> None:
     await _pg_secret(admin)
@@ -79,6 +86,7 @@ async def test_postgres_liste_schemas_et_tables(app: FastAPI) -> None:
 
 
 # --- Clé privée Snowflake ----------------------------------------------------
+
 
 def _encrypted_key(passphrase: bytes) -> str:
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -200,7 +208,10 @@ async def test_secret_verifie_a_la_creation(admin: AsyncClient, app: FastAPI) ->
     r = await admin.post(
         "/api/secrets",
         json={
-            "slug": "pg-ok", "label": "PG", "category": "postgres", "value": PG_PASSWORD,
+            "slug": "pg-ok",
+            "label": "PG",
+            "category": "postgres",
+            "value": PG_PASSWORD,
             "verify": {"engine": "postgres", "params": PG_PARAMS},
         },
     )
@@ -215,7 +226,10 @@ async def test_secret_faux_non_enregistre_si_le_test_echoue(
     r = await admin.post(
         "/api/secrets",
         json={
-            "slug": "pg-ko", "label": "PG", "category": "postgres", "value": "mauvais",
+            "slug": "pg-ko",
+            "label": "PG",
+            "category": "postgres",
+            "value": "mauvais",
             "verify": {"engine": "postgres", "params": PG_PARAMS},
         },
     )
@@ -228,7 +242,10 @@ async def test_secret_verify_moteur_incoherent_refuse(admin: AsyncClient) -> Non
     r = await admin.post(
         "/api/secrets",
         json={
-            "slug": "pg-x", "label": "PG", "category": "postgres", "value": "x",
+            "slug": "pg-x",
+            "label": "PG",
+            "category": "postgres",
+            "value": "x",
             "verify": {"engine": "snowflake", "params": {}},
         },
     )
@@ -274,6 +291,7 @@ async def test_schemas_base_injoignable(admin: AsyncClient) -> None:
 
 # --- Menu des moteurs, suppression, 403 -------------------------------------
 
+
 async def test_menu_des_moteurs(admin: AsyncClient) -> None:
     body = (await admin.get("/api/db-connections/engines")).json()
     engines = {e["engine"]: e for e in body["engines"]}
@@ -312,7 +330,13 @@ async def test_secret_mauvaise_categorie_refuse(admin: AsyncClient) -> None:
     )
     r = await admin.post(
         "/api/db-connections",
-        json={"label": "X", "engine": "postgres", "params": PG_PARAMS, "secret_slug": "gh"},
+        json={
+            "space_id": str(SPACE),
+            "label": "X",
+            "engine": "postgres",
+            "params": PG_PARAMS,
+            "secret_slug": "gh",
+        },
     )
     assert r.status_code == 400
     assert r.json()["error"] == "db_connection_secret_invalid"
@@ -335,6 +359,7 @@ async def test_slug_fourni_est_enregistre(admin: AsyncClient, app: FastAPI) -> N
     r = await admin.post(
         "/api/db-connections",
         json={
+            "space_id": str(SPACE),
             "label": "PG local",
             "slug": "entrepot",
             "engine": "postgres",
@@ -351,6 +376,7 @@ async def test_slug_invalide_refuse(admin: AsyncClient, app: FastAPI) -> None:
     r = await admin.post(
         "/api/db-connections",
         json={
+            "space_id": str(SPACE),
             "label": "PG",
             "slug": "Pas Valide",
             "engine": "postgres",
@@ -369,6 +395,7 @@ async def test_slug_deja_pris_refuse(admin: AsyncClient, app: FastAPI) -> None:
     r = await admin.post(
         "/api/db-connections",
         json={
+            "space_id": str(SPACE),
             "label": "Autre",
             "slug": "pg-local",
             "engine": "postgres",

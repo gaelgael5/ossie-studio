@@ -28,13 +28,17 @@ class ConnectionNotFoundError(Exception):
 
 
 # Les lectures de ce module ne voient pas les connexions d'espace (ticket bafcd5de) : elles
-# servent les connexions personnelles et de l'application, et tout ce qui les cite par slug
-# (sources, surveillance, explorateur). Une connexion d'espace ne se lit que par
-# `connections/space_connections.py`, dans son espace : hors de lui, elle n'existe pas.
+# servent les connexions personnelles et de l'application. Une connexion d'espace ne se lit
+# que par `connections/space_connections.py`, dans son espace : hors de lui, elle n'existe
+# pas. Une connexion personnelle porte aussi un espace (ticket 88bc0595) : ce qui distingue
+# une connexion d'espace est l'absence de propriétaire, d'où la condition `NOT_SPACE`.
+NOT_SPACE = "(space_id IS NULL OR owner_id IS NOT NULL)"
 
 
 async def db_list_connections(conn: asyncpg.Connection) -> list[Connection]:
-    rows = await conn.fetch("SELECT * FROM connections WHERE space_id IS NULL ORDER BY label")
+    rows = await conn.fetch(
+        f"SELECT * FROM connections WHERE {NOT_SPACE} ORDER BY label"  # noqa: S608
+    )
     return [Connection.from_row(row) for row in rows]
 
 
@@ -42,21 +46,32 @@ async def db_get_connection(
     conn: asyncpg.Connection, connection_id: uuid.UUID
 ) -> Connection | None:
     row = await conn.fetchrow(
-        "SELECT * FROM connections WHERE id = $1 AND space_id IS NULL", connection_id
+        f"SELECT * FROM connections WHERE id = $1 AND {NOT_SPACE}",  # noqa: S608
+        connection_id,
     )
     return Connection.from_row(row) if row is not None else None
 
 
 async def db_get_connection_by_slug(conn: asyncpg.Connection, slug: str) -> Connection | None:
+    """La connexion sans espace (de l'application, ou personnelle à rattacher) de ce slug :
+    le slug n'est unique qu'entre elles."""
     row = await conn.fetchrow(
         "SELECT * FROM connections WHERE slug = $1 AND space_id IS NULL", slug
     )
     return Connection.from_row(row) if row is not None else None
 
 
-async def db_connection_slug_exists(conn: asyncpg.Connection, slug: str) -> bool:
+async def db_connection_slug_exists(
+    conn: asyncpg.Connection, slug: str, space_id: uuid.UUID | None
+) -> bool:
+    """Le slug est-il pris parmi les connexions de l'espace `space_id`, toutes confondues
+    (d'espace et personnelles, ticket 88bc0595), ou parmi celles sans espace (None) ?"""
     return bool(
-        await conn.fetchval("SELECT 1 FROM connections WHERE slug = $1 AND space_id IS NULL", slug)
+        await conn.fetchval(
+            "SELECT 1 FROM connections WHERE slug = $1 AND space_id IS NOT DISTINCT FROM $2",
+            slug,
+            space_id,
+        )
     )
 
 
@@ -142,9 +157,9 @@ async def db_update_connection(
     repasse « valide » avec l'identité rendue par la vérification."""
     try:
         row = await conn.fetchrow(
-            "UPDATE connections SET label = $2, url = $3, secret_slug = $4, identity = $5, "
+            "UPDATE connections SET label = $2, url = $3, secret_slug = $4, identity = $5, "  # noqa: S608
             "last_status = 'valid', last_error_code = NULL, last_checked_at = $6 "
-            "WHERE id = $1 RETURNING *",
+            f"WHERE id = $1 AND {NOT_SPACE} RETURNING *",
             connection_id,
             label,
             url,

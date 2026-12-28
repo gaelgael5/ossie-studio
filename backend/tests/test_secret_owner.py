@@ -43,6 +43,7 @@ from tests.fake_idp import FakeIdP
 from tests.fake_listmonk import TOKEN as LISTMONK_TOKEN
 from tests.fake_listmonk import URL as LISTMONK_URL
 from tests.fake_listmonk import FakeListmonk
+from tests.space_connection_helpers import insert_bare_space
 from tests.test_db_connections import PG_PARAMS, PG_PASSWORD
 
 PASSWORD = "motdepasse-solide"
@@ -149,6 +150,7 @@ async def test_secret_de_l_application_visible_et_utilisable_par_l_administrateu
     wire_fake_idp(app, fake_github_app())
     await _admin_secret(admin, "ancien", "github", GOOD_TOKEN)
     ana = await join("ana@example.org")
+    await _space(app)
 
     # L'administrateur le voit, le choisit et s'en sert.
     listed = (await admin.get("/api/secrets")).json()["secrets"]
@@ -161,6 +163,7 @@ async def test_secret_de_l_application_visible_et_utilisable_par_l_administrateu
             "forge": "github",
             "url": "https://github.com",
             "secret_slug": "ancien",
+            "space_id": str(SPACE),
         },
     )
     assert connection.status_code == 201, connection.text
@@ -477,16 +480,35 @@ async def _personal_row(app: FastAPI, email: str, slug: str, category: str) -> N
         )
 
 
+# Ticket 88bc0595 : une connexion personnelle se déclare dans un espace où l'on déclare des
+# sources. La connexion du dépôt de cet espace est une connexion de l'espace : les requêtes
+# ci-dessous ne comptent que les connexions personnelles.
+SPACE = uuid.UUID("00000000-0000-4000-8000-00000000a006")
+DECLARE = ["connections:read", "connections:write", "sources:declare"]
+
+
+async def _space(app: FastAPI) -> None:
+    async with app.state.pool.acquire() as conn:
+        await insert_bare_space(conn, "Librairie", space_id=SPACE)
+
+
 def _connection(slug: str, label: str = "GitHub") -> dict[str, str]:
-    return {"label": label, "forge": "github", "url": "https://github.com", "secret_slug": slug}
+    return {
+        "label": label,
+        "forge": "github",
+        "url": "https://github.com",
+        "secret_slug": slug,
+        "space_id": str(SPACE),
+    }
 
 
 async def test_connexion_de_forge_le_secret_doit_pouvoir_etre_choisi(
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
+    await _space(app)
     wire_fake_idp(app, fake_github_app())
     await _admin_secret(admin, "gh-reserve", "github", GOOD_TOKEN)
-    ana = await join("ana@example.org", ["connections:read", "connections:write"])
+    ana = await join("ana@example.org", DECLARE)
     await _personal_row(app, "ana@example.org", "gh-ana", "github")
 
     unknown = await ana.post("/api/connections", json=_connection("inconnu"))
@@ -498,7 +520,9 @@ async def test_connexion_de_forge_le_secret_doit_pouvoir_etre_choisi(
         400,
         {"error": "connection_secret_invalid", "error_args": {"slug": "gh-reserve"}},
     )
-    assert await db_fetchval(app, "SELECT count(*) FROM connections") == 0
+    assert (
+        await db_fetchval(app, "SELECT count(*) FROM connections WHERE owner_id IS NOT NULL") == 0
+    )
 
     # Son propre secret est accepté (connexions par personne, 08/12/2026).
     created = await ana.post("/api/connections", json=_connection("gh-ana"))
@@ -507,7 +531,10 @@ async def test_connexion_de_forge_le_secret_doit_pouvoir_etre_choisi(
     update = {"label": "Renommée", "url": "https://github.com"}
     changed = await ana.put(url, json={**update, "secret_slug": "gh-reserve"})
     assert (changed.status_code, changed.json()["error"]) == (400, "connection_secret_invalid")
-    assert await db_fetchval(app, "SELECT secret_slug FROM connections") == "gh-ana"
+    assert (
+        await db_fetchval(app, "SELECT secret_slug FROM connections WHERE owner_id IS NOT NULL")
+        == "gh-ana"
+    )
 
     # Supprimer la connexion « avec son secret » supprime le sien.
     removed = await ana.delete(f"{url}?delete_secret=true")
@@ -523,9 +550,10 @@ async def test_connexion_qui_citait_un_secret_partage_le_garde_sans_le_rechoisir
     par l'administrateur le garde : modifiée sans changer de secret ni d'adresse, elle reste
     acceptée. Le secret ne peut plus être choisi de nouveau par elle, et supprimer la
     connexion « avec son secret » ne supprime pas celui de l'administrateur."""
+    await _space(app)
     wire_fake_idp(app, fake_github_app())
     await _admin_secret(admin, "gh-commun", "github", GOOD_TOKEN)
-    ana = await join("ana@example.org", ["connections:read", "connections:write"])
+    ana = await join("ana@example.org", DECLARE)
     connection_id = await db_fetchval(
         app,
         "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, last_status, "
@@ -546,11 +574,18 @@ async def test_connexion_qui_citait_un_secret_partage_le_garde_sans_le_rechoisir
 async def test_connexion_de_base_le_secret_doit_pouvoir_etre_choisi(
     admin: AsyncClient, app: FastAPI, join: Join
 ) -> None:
+    await _space(app)
     await _admin_secret(admin, "pg-reserve", "postgres", PG_PASSWORD)
-    ana = await join("ana@example.org", ["connections:read", "connections:write"])
+    ana = await join("ana@example.org", DECLARE)
 
     def body(slug: str) -> dict[str, Any]:
-        return {"label": "PG", "engine": "postgres", "params": PG_PARAMS, "secret_slug": slug}
+        return {
+            "label": "PG",
+            "engine": "postgres",
+            "params": PG_PARAMS,
+            "secret_slug": slug,
+            "space_id": str(SPACE),
+        }
 
     unknown = await ana.post("/api/db-connections", json=body("inconnu"))
     refused = await ana.post("/api/db-connections", json=body("pg-reserve"))
@@ -773,8 +808,12 @@ async def test_supprimer_la_personne_qui_a_cree_un_secret_de_l_application_le_ga
     """Un secret sans propriétaire n'appartient pas à celui qui l'a créé : il survit à
     son départ, avec les objets qui le désignent. Le délégué des secrets le crée ; seul
     l'administrateur de l'instance le choisit pour une connexion (faille H11)."""
+    await _space(app)
     wire_fake_idp(app, fake_github_app())
-    chef = await join("chef@example.org", ["secrets:read", "secrets:write", "connections:write"])
+    chef = await join(
+        "chef@example.org",
+        ["secrets:read", "secrets:write", "connections:write", "sources:declare"],
+    )
     created = await chef.post(
         "/api/secrets",
         json={"slug": "gh", "label": "Jeton", "category": "github", "value": GOOD_TOKEN},
@@ -784,6 +823,11 @@ async def test_supprimer_la_personne_qui_a_cree_un_secret_de_l_application_le_ga
     assert (await admin.post("/api/connections", json=_connection("gh"))).status_code == 201
     async with app.state.pool.acquire() as conn:
         await conn.execute("DELETE FROM users WHERE email = 'chef@example.org'")
-    assert await db_fetchval(app, "SELECT secret_slug FROM connections") == "gh"
+    assert (
+        await db_fetchval(app, "SELECT secret_slug FROM connections WHERE owner_id IS NOT NULL")
+        == "gh"
+    )
     assert await db_fetchval(app, "SELECT owner_id FROM secrets WHERE slug = 'gh'") is None
-    assert uuid.UUID(str(await db_fetchval(app, "SELECT id FROM connections")))
+    assert uuid.UUID(
+        str(await db_fetchval(app, "SELECT id FROM connections WHERE owner_id IS NOT NULL"))
+    )

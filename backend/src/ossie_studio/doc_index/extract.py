@@ -142,7 +142,10 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # Gael, 19/12/2026, réindexation acceptée, faite à la livraison).
 # 40 : liens permis écrits dans le fichier d'extension de chaque type (`liens_permis`), pour
 # que la liste des types du MCP les montre sans relire les fichiers (ticket 8349628a).
-INDEXER_VERSION = 40
+# 41 : nom des fichiers que le registre ne connaît pas (contrats, domaines de la cartographie
+# et des contrats, contrats d'import, préréglages de nommage : `doc_index/names.py`), montré
+# par la page Publier (ticket 24e04c21 ; Gael, 27/12/2026, réindexation acceptée).
+INDEXER_VERSION = 41
 
 ANY_TYPE = "*"
 
@@ -796,6 +799,7 @@ def index_file(path: str, data: bytes) -> IndexedFile:
     # eux-mêmes des modules proches de l'index.
     from ossie_studio.cartographie.indexed import file_facts as carto_facts
     from ossie_studio.contrats.indexed import file_facts as contract_facts
+    from ossie_studio.doc_index.names import file_facts as name_facts
     from ossie_studio.documentation.indexed import file_facts as documentation_facts
     from ossie_studio.domains.indexed import file_facts as domain_facts
     from ossie_studio.governance.files import file_facts as governance_facts
@@ -815,8 +819,9 @@ def index_file(path: str, data: bytes) -> IndexedFile:
         or theme_facts(path, data)
     )
     # La connexion d'API citée par une déclaration d'import (ticket 06e4a2f2), à côté des
-    # faits du référentiel pour un import de référentiel.
-    cited = import_connection_facts(path, data)
-    if cited is not None:
-        facts = {**(facts or {}), **cited}
+    # faits du référentiel pour un import de référentiel. Le nom d'un fichier hors registre
+    # (ticket 24e04c21), à côté du texte que l'index garde d'un contrat ou d'un préréglage.
+    for beside in (import_connection_facts(path, data), name_facts(path, data)):
+        if beside is not None:
+            facts = {**(facts or {}), **beside}
     return IndexedFile(found.documents, list(dict.fromkeys(keys)), refs, facts)

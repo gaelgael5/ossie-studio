@@ -33,6 +33,7 @@ import { GraphqlSource } from './GraphqlSource'
 import { graphqlDraftOf, graphqlTextChanged, parseGraphqlDraft, type GraphqlDraft } from './graphqlRequest'
 import { NO_PAGINATION, checkPagination, paginationDocument, paginationDraftOf, samePagination } from './apiPagination'
 import { DedupTab, dedupProblems, sameDedup } from './DedupTab'
+import { useFormEdits } from '../formEdits'
 
 // Onglet Imports (ticket cda9c43a). Gael : « mets la liste des fichiers d'import sous
 // forme de liste avec un bouton ajouter qui affiche une popup et une sélection dans la
@@ -149,39 +150,53 @@ function AddImportDialog({
 }
 
 interface MappingState {
-  pending: Record<string, string>
-  setPending: (next: Record<string, string>) => void
+  /** La propriété montrée pour chaque colonne : le choix en attente, sinon la dernière lecture. */
+  values: Record<string, string>
+  choose: (column: string, property: string) => void
   dirty: boolean
-  save: { mutate: () => void; reset: () => void; isPending: boolean; error: unknown }
+  save: { isPending: boolean; error: unknown }
 }
 
 // Les choix de propriété des colonnes (ticket 47716786) restent en attente jusqu'au
 // bouton « Enregistrer » de l'en-tête (ticket 2c181a9d : plus de bouton propre sous
 // le tableau ; Gael : le choix doit se voir comme une modification à enregistrer) ; tenus par l'import, ils survivent au passage sur
 // l'onglet JSLT, et quitter l'écran avec des choix en attente le demande.
+// Seuls les choix modifiés sont gardés, par-dessus la dernière lecture (`useFormEdits`,
+// ticket 83b95514) ; au retour d'un enregistrement, seuls les choix envoyés sont retirés :
+// un choix fait pendant l'envoi reste en attente (cause D, ticket 3ec1604d).
 function useMapping(imports: ImportsApi, slug: string, label: string, preview: ImportPreview | undefined, readOnly: boolean): MappingState {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const comparison = preview?.comparison ?? []
-  const [pending, setPending] = useState<Record<string, string>>({})
-  const changed = comparison.filter((c) => c.column in pending && pending[c.column] !== (c.property ?? ''))
-  const dirty = !readOnly && changed.length > 0
+  const read: Record<string, string> = Object.fromEntries(comparison.map((c) => [c.column, c.property ?? '']))
+  const form = useFormEdits(read)
+  // Un choix en attente compte s'il porte sur une colonne lue et diffère de sa propriété.
+  const changedOf = (edits: Partial<Record<string, string>>) =>
+    Object.fromEntries(
+      Object.entries(edits).filter(([column, property]) => column in read && property !== read[column]),
+    ) as Record<string, string>
+  const dirty = !readOnly && Object.keys(changedOf(form.edits)).length > 0
   const save = useMutation({
-    mutationFn: () => imports.setMapping(slug, Object.fromEntries(changed.map((c) => [c.column, pending[c.column]]))),
-    onSuccess: async () => {
+    mutationFn: ({ mapping }: { sent: Partial<Record<string, string>>; mapping: Record<string, string> }) =>
+      imports.setMapping(slug, mapping),
+    onSuccess: async (_, { sent }) => {
       await Promise.all(['referentielImport', 'referentielImportPreview', 'draft', 'draftChanges'].map((k) =>
         queryClient.invalidateQueries({ queryKey: [k] }),
       ))
-      setPending({})
+      form.settle(sent)
     },
   })
+  const submit = () => {
+    const sent = form.sending()
+    return save.mutateAsync({ sent, mapping: changedOf(sent) })
+  }
   useUnsaved(
     `import-mapping:${slug}`,
     { label: `${t('refImportColumns')} · ${label}`, dirty, saveable: true },
-    () => save.mutateAsync(),
-    () => setPending({}),
+    submit,
+    form.discard,
   )
-  return { pending, setPending, dirty, save }
+  return { values: form.values, choose: form.set, dirty, save }
 }
 
 /** Le contenu d'un fichier en base64, pour l'envoyer en JSON (aperçu, essai). */
@@ -298,7 +313,7 @@ function ExampleTab({
   // dans la déclaration, reprise par « Résoudre le template ».
   const comparison = preview?.comparison ?? []
   const properties = preview?.properties ?? []
-  const { pending, setPending, save: setMapping } = mapping
+  const { values: chosen, choose, save: setMapping } = mapping
   return (
     <div className="stack">
       <ErrorList
@@ -493,9 +508,9 @@ function ExampleTab({
                       <select
                         className="input"
                         aria-label={t('refImportMappingFor', { column: c.column })}
-                        value={pending[c.column] ?? c.property ?? ''}
-                        disabled={readOnly || setMapping.isPending}
-                        onChange={(e) => setPending({ ...pending, [c.column]: e.target.value })}
+                        value={chosen[c.column] ?? c.property ?? ''}
+                        disabled={readOnly}
+                        onChange={(e) => choose(c.column, e.target.value)}
                       >
                         <option value="">{t('refImportMappingNone')}</option>
                         {properties.map((p) => (
@@ -508,7 +523,7 @@ function ExampleTab({
                     </span>
                   </td>
                   <td>
-                    {!(pending[c.column] ?? c.property) && !readOnly && !properties.includes(c.proposed) ? (
+                    {!(chosen[c.column] ?? c.property) && !readOnly && !properties.includes(c.proposed) ? (
                       <button
                         type="button"
                         className="btn btn-sm"

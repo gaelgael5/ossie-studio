@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
-import { OwnerBadge } from '../components/ConnectionOwnership'
+import { AttachSpace, ConnectionSpaceField, OwnerBadge } from '../components/ConnectionOwnership'
 import { useGlobalCan } from '../hooks'
 import { api } from '../apiClient'
 import type { DbConnectionItem, DbEngineSpec } from '../apiClient'
 import { errorMessages } from '../errors'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { ConnectionStatus } from '../components/ConnectionStatus'
+import { NO_FILTER, matchesFilter } from '../components/ConnectionFilter'
+import type { ConnectionFilterValue } from '../components/ConnectionFilter'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import {
@@ -52,6 +54,7 @@ function DbEnginePopup({
     Object.fromEntries(spec.fields.map((f) => [f.name, f.default])),
   )
   const [secretSlug, setSecretSlug] = useState('')
+  const [spaceId, setSpaceId] = useState('')
   const [showNew, setShowNew] = useState(false)
   const ns = useLabelSlug()
   const [nsValue, setNsValue] = useState('')
@@ -74,6 +77,7 @@ function DbEnginePopup({
         engine: spec.engine,
         params,
         secret_slug: secretSlug,
+        space_id: spaceId,
       }),
     onSuccess: async () => {
       await invalidate()
@@ -140,6 +144,7 @@ function DbEnginePopup({
         }}
       >
         <LabelSlugFields idPrefix="db" state={conn} labelText={t('colLabel')} slugText={t('slugLabel')} />
+        <ConnectionSpaceField id="db-space" value={spaceId} onChange={setSpaceId} />
         {spec.fields.map((f) => (
           <div key={f.name} className="field">
             <label className="field-label" htmlFor={`db-${f.name}`}>
@@ -267,7 +272,7 @@ function DbEnginePopup({
   )
 }
 
-export function DatabasesSection() {
+export function DatabasesSection({ filter = NO_FILTER }: { filter?: ConnectionFilterValue }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   // Écrire une connexion exige `connections:write` (toutes les routes). Le serveur ne liste que
@@ -344,6 +349,7 @@ export function DatabasesSection() {
     engineName(t, e.engine).toLowerCase().includes(menuSearch.toLowerCase()),
   )
   const connections = list.data?.connections ?? []
+  const shown = connections.filter((c) => matchesFilter(c, filter))
   const salesforceSpec = engineSpecs.find((e) => e.engine === SALESFORCE)
   const connectedRow = sfConnected ? connections.find((c) => c.id === sfConnected) : undefined
   // Refus au retour d'une **reconnexion** (pas de saisie gardée) : le message suffit.
@@ -441,7 +447,7 @@ export function DatabasesSection() {
         <DbEnginePopup key={popupEngine.engine} spec={popupEngine} onClose={closePopup} invalidate={invalidate} />
       ) : null}
 
-      {connections.length > 0 ? (
+      {shown.length > 0 ? (
         <div className="panel table-wrap">
           <table className="table">
             <thead>
@@ -457,11 +463,14 @@ export function DatabasesSection() {
               </tr>
             </thead>
             <tbody>
-              {connections.map((c) => (
+              {shown.map((c) => (
                 <tr key={c.id}>
                   <td>
                     {c.label} <OwnerBadge connection={c} />
                     <div className="mono muted small">{c.slug}</div>
+                    {canWrite && c.needs_space ? (
+                      <AttachSpace kind="database" connectionId={c.id} invalidate={invalidate} />
+                    ) : null}
                   </td>
                   <td>
                     {engineName(t, c.engine)}
@@ -570,7 +579,7 @@ export function DatabasesSection() {
           </table>
         </div>
       ) : (
-        <div className="empty-note">{t('noDatabases')}</div>
+        <div className="empty-note">{t(connections.length > 0 ? 'connectionFilterNone' : 'noDatabases')}</div>
       )}
     </section>
   )

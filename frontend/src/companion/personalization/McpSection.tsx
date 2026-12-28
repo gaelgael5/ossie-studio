@@ -10,6 +10,7 @@ import { ErrorList } from '../../components/ErrorList'
 import { MY_MCP_KEY, McpAccess, McpAccessBadge, accessInTrouble } from '../McpAccess'
 import { McpOAuthReturn } from '../McpOAuthReturn'
 import { ValidationBadge } from '../ValidationBadge'
+import { useUnsaved } from '../../referentiels/unsaved'
 
 // Section « MCP supplémentaires » de la personnalisation (epic « Compagnons — lot 2 »,
 // ticket e1c4c9ae ; Gael : « L'utilisateur pose son lien mais si l'admin ne valide pas ça
@@ -216,6 +217,16 @@ function ProposeForm({ data, onChanged }: { data: MyCompanionMcp; onChanged: (ne
     send()
   }
   const title = t('companionMcpProposeTitle')
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : une proposition
+  // commencée et non envoyée pose la question à la sortie de la page.
+  useUnsaved(
+    'companion-mcp-proposal',
+    { label: title, dirty: label !== '' || url !== '', saveable: ready, saving: propose.isPending },
+    () => {
+      setSent('')
+      return propose.mutateAsync()
+    },
+  )
   return (
     <div className="panel stack" role="group" aria-label={title}>
       <h3 className="panel-title">{title}</h3>

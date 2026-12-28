@@ -29,6 +29,7 @@ import structlog
 
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.branch_watch.store import db_delete_source_watch, db_record_collect
+from ossie_studio.connections.personal import db_owner_labels
 from ossie_studio.connections.service import resolve_connection_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.databases.base import CATALOG_TIMEOUT, DbEngineError
@@ -58,12 +59,13 @@ from ossie_studio.sources.collect import (
 )
 from ossie_studio.sources.collected_settings import settings_differences
 from ossie_studio.sources.connection_use import (
+    NOT_IN_SPACE,
+    Cited,
+    check_may_modify,
+    chosen_connection,
     connection_payload,
-    connection_problem,
     database_for_source,
     forge_for_source,
-    space_database,
-    space_forge,
 )
 from ossie_studio.sources.contract_naming import template_problem
 from ossie_studio.sources.dbt_cloud_env import NOT_APPLIED
@@ -110,11 +112,18 @@ def check_source_type(source_type: str) -> None:
 
 
 async def resolve_connection(
-    conn: asyncpg.Connection, space_id: uuid.UUID, source_type: str, connection: str
-) -> dict[str, object]:
-    """Vérifie que la connexion (désignée par son slug) est une connexion de l'espace
-    `space_id` du bon genre pour le type de source (ticket d6c0e8f2), et rend de quoi
-    l'afficher."""
+    conn: asyncpg.Connection,
+    user: User,
+    space_id: uuid.UUID,
+    source_type: str,
+    connection: str,
+    *,
+    kept: str | None = None,
+) -> tuple[dict[str, object], Cited]:
+    """Vérifie que `user` peut faire citer cette connexion (désignée par son slug) à une
+    source de l'espace `space_id` de ce type (tickets d6c0e8f2 et 7ed258bb,
+    `connection_use.chosen_connection`), et rend de quoi l'afficher avec la connexion.
+    `kept` : la connexion que la source citait déjà, en modification."""
     slug = connection.strip()
     if not slug:
         raise SourceError("invalid_request", 400, fields=["connection_required"])
@@ -122,14 +131,16 @@ async def resolve_connection(
         # Ticket aba7b174 : le même refus que la validation du manifeste, avant que le
         # slug ne serve de paramètre à la recherche de la connexion (la base le refuserait).
         raise SourceError("invalid_request", 400, fields=["connection_unstorable"])
-    if source_type == GIT_TYPE:
-        return connection_payload(await space_forge(conn, space_id, slug))
-    # Type base ou org Salesforce : connexion de base de l'espace, du même moteur.
-    return connection_payload(await space_database(conn, space_id, slug, source_type))
+    # Type Git : une forge ; type base ou org Salesforce : une connexion de base du même
+    # moteur.
+    found = await chosen_connection(conn, user, space_id, source_type, slug, kept=kept)
+    owner = (await db_owner_labels(conn, {found.owner_id})) if found.owner_id else {}
+    return connection_payload(found, owner.get(found.owner_id) if found.owner_id else None), found
 
 
 async def build_manifest(
     conn: asyncpg.Connection,
+    user: User,
     space_id: uuid.UUID,
     slug: str,
     label: str,
@@ -140,11 +151,15 @@ async def build_manifest(
     contract_naming: dict[str, Any] | None = None,
     owner: str = "",
     contract_domain: str = "",
-) -> tuple[SourceManifest, dict[str, object] | None]:
+    *,
+    kept: str | None = None,
+) -> tuple[SourceManifest, dict[str, object], Cited]:
     if not is_valid_source_slug(slug):
         raise SourceError("invalid_request", 400, fields=["slug_invalid"])
     check_contract_naming(contract_naming)
-    connection_info = await resolve_connection(conn, space_id, source_type, connection)
+    connection_info, found = await resolve_connection(
+        conn, user, space_id, source_type, connection, kept=kept
+    )
     try:
         manifest = manifest_from_mapping(
             {
@@ -162,7 +177,7 @@ async def build_manifest(
         )
     except ManifestError as exc:
         raise SourceError("invalid_request", 400, fields=exc.fields) from None
-    return manifest, connection_info
+    return manifest, connection_info, found
 
 
 def check_contract_naming(value: dict[str, Any] | None) -> None:
@@ -206,7 +221,7 @@ async def validate_git_branch(
 ) -> None:
     """Une source Git suit une **branche** du dépôt source : on refuse une branche
     inexistante (et donc un nom de tag ou de commit). `connection` : la forge de l'espace,
-    déjà passée par la garde (`connection_use.space_forge`)."""
+    déjà autorisée par `connection_use.chosen_connection`."""
     token = (await resolve_connection_token(conn, crypto, connection)).reveal()
     strategy = get_strategy(connection.forge)
     async with http_client_factory() as client:
@@ -224,6 +239,7 @@ async def prepare_manifest(
     crypto: CryptoService,
     http_client_factory: Callable[[], httpx.AsyncClient],
     *,
+    user: User,
     space_id: uuid.UUID,
     slug: str,
     label: str,
@@ -234,28 +250,33 @@ async def prepare_manifest(
     contract_naming: dict[str, Any] | None = None,
     owner: str = "",
     contract_domain: str = "",
+    kept: str | None = None,
 ) -> tuple[SourceManifest, dict[str, object] | None]:
-    """Le manifeste d'une déclaration ou d'une modification, validé : type, slug,
-    connexion, paramètres ; pour une source Git, ses parseurs et sa branche.
+    """Le manifeste d'une déclaration ou d'une modification par `user`, validé : type,
+    slug, connexion, paramètres ; pour une source Git, ses parseurs et sa branche.
 
-    La connexion est une connexion de l'espace `space_id` (ticket d6c0e8f2), pour tout le
-    monde : une connexion personnelle, ou celle d'un autre espace, est refusée
-    (`source_connection_not_in_space`), même si la source la citait déjà."""
+    La connexion est une connexion de l'espace `space_id`, ou l'une des connexions
+    personnelles de `user` déclarées dans cet espace ; en modification, un administrateur
+    garde aussi celle que la source citait (`kept`, ticket 7ed258bb). Toute autre est
+    refusée (`source_connection_not_in_space`). L'appelant vérifie d'abord, en
+    modification, que `user` peut modifier la source (`check_may_modify`), et pose ensuite
+    l'empreinte (`record_access_print`)."""
     check_source_type(source_type)
     # Le propriétaire (ticket 83d5fc46) n'est contrôlé qu'à l'écriture, avec la
     # cartographie de la vue (`source_owner.check_source_owner`).
-    manifest, connection_info = await build_manifest(
-        conn, space_id, slug, label, source_type, connection, parameters, triage,
-        contract_naming, owner.strip(), contract_domain.strip(),
+    manifest, connection_info, found = await build_manifest(
+        conn, user, space_id, slug, label, source_type, connection, parameters, triage,
+        contract_naming, owner.strip(), contract_domain.strip(), kept=kept,
     )  # fmt: skip
     if manifest.type == GIT_TYPE:
         await check_git_parsers(conn, manifest)
-        # La forge est relue dans l'espace (garde) avant que son jeton ne sonde la branche.
+        # La forge autorisée ci-dessus sonde la branche avec son jeton.
+        assert isinstance(found, Connection)
         await validate_git_branch(
             conn,
             crypto,
             http_client_factory,
-            await forge_for_source(conn, space_id, manifest),
+            found,
             str(manifest.parameters["repository"]),
             str(manifest.parameters["branch"]),
         )
@@ -309,7 +330,9 @@ def read_entries(root: Path) -> list[SourceEntry]:
     return read_sources_tree(root)
 
 
-def entry_payload(entry: SourceEntry, connection: dict[str, object] | None) -> dict[str, object]:
+def entry_payload(
+    entry: SourceEntry, connection: dict[str, object] | None, problem: str | None = None
+) -> dict[str, object]:
     if entry.manifest is None:
         return {"slug": entry.slug, "ok": False, "error": entry.error}
     manifest = entry.manifest
@@ -320,7 +343,9 @@ def entry_payload(entry: SourceEntry, connection: dict[str, object] | None) -> d
         "label": manifest.label,
         "type": manifest.type,
         "connection": shown,
-        "connection_problem": connection_problem(connection),
+        # Ce qui empêche la source de servir (`connection_use.connection_problem`) ; None
+        # sans problème, et pour une source qu'on vient d'enregistrer.
+        "connection_problem": problem if connection is not None else NOT_IN_SPACE,
         "parameters": manifest.parameters,
         # Nombre de règles de tri : la liste des sources les montre, comme les
         # répertoires exclus (elles se règlent dans la configuration de la source).
@@ -382,6 +407,26 @@ async def existing_manifest(
         if entry.slug == slug and entry.manifest is not None:
             return entry.manifest
     raise SourceError("source_not_found", 404, slug=slug)
+
+
+async def check_source_modifiable(
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    workdir: DraftWorkdir,
+    user: User,
+    space_id: uuid.UUID,
+    branch_slug: str,
+    slug: str,
+) -> None:
+    """Supprimer une source suit les droits de sa modification (ticket 7ed258bb) : refus
+    403 si elle cite la connexion personnelle d'une autre personne et que `user`
+    n'administre pas l'espace. Une source absente ou illisible n'est pas refusée ici : la
+    suppression dit ce qu'il en est."""
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    entries = await list_sources(workdir, space, branch_slug, username, token)
+    entry = next((e for e in entries if e.slug == slug and e.manifest is not None), None)
+    if entry is not None and entry.manifest is not None:
+        await check_may_modify(conn, user, space_id, entry.manifest)
 
 
 async def forget_source(
@@ -585,6 +630,7 @@ def start_collect(
             workdir,
             state.source_collector,
             space_id,
+            branch_id,
             branch_ref,
             slug,
             force,
@@ -612,6 +658,7 @@ async def collect(
     workdir: Callable[[asyncpg.Connection | None], DraftWorkdir],
     collector: SourceCollector,
     space_id: uuid.UUID,
+    branch_id: uuid.UUID,
     branch_slug: str,
     slug: str,
     force: bool,
@@ -632,6 +679,7 @@ async def collect(
             workdir(conn),
             collector,
             space_id,
+            branch_id,
             branch_slug,
             slug,
             force,
@@ -651,6 +699,7 @@ async def _prepare_collect(
     workdir: DraftWorkdir,
     collector: SourceCollector,
     space_id: uuid.UUID,
+    branch_id: uuid.UUID,
     branch_slug: str,
     slug: str,
     force: bool,
@@ -664,10 +713,12 @@ async def _prepare_collect(
     if entry is None or entry.manifest is None:
         raise SourceError("source_not_found", 404, slug=slug)
     manifest = entry.manifest
-    # Ticket d6c0e8f2 : la connexion de la source est cherchée dans son espace, avant
-    # toute lecture de son jeton ou de son mot de passe (`forge_for_source`,
-    # `database_for_source` ci-dessous). Une connexion d'un autre espace ou personnelle
-    # n'est pas trouvée, que le manifeste soit au brouillon ou publié, pour tout le monde.
+    # Tickets d6c0e8f2 et 7ed258bb : la connexion de la source est cherchée dans son
+    # espace, avant toute lecture de son jeton ou de son mot de passe (`forge_for_source`,
+    # `database_for_source` ci-dessous). Une connexion d'un autre espace n'est pas trouvée ;
+    # une connexion personnelle de l'espace sert à qui collecte, si son propriétaire en a
+    # encore le droit et si les paramètres ont leur empreinte sur la branche — que le
+    # manifeste soit au brouillon ou publié.
     plugin_params = await db_get_plugin_params(conn)
     common: dict[str, Any] = {
         "branch_slug": branch_slug,
@@ -686,7 +737,7 @@ async def _prepare_collect(
         "conn": None,
     }
     if manifest.type == GIT_TYPE:
-        connection = await forge_for_source(conn, space_id, manifest)
+        connection = await forge_for_source(conn, space_id, branch_id, manifest)
         strategy = get_strategy(connection.forge)
         # Le profil de parsing est relu à chaque collecte : la source le suit (Gael,
         # 08/12/2026). Profil supprimé depuis : refus nommé, rien n'est collecté.
@@ -731,7 +782,7 @@ async def _prepare_collect(
 
         return launch_git
     if manifest.type in DB_TYPES:
-        db = await database_for_source(conn, space_id, manifest)
+        db = await database_for_source(conn, space_id, branch_id, manifest)
         db_params = {k: str(v) for k, v in db.params.items()}
         database = str(manifest.parameters.get("database", "") or db_params.get("database", ""))
         db_params["database"] = database
@@ -755,7 +806,7 @@ async def _prepare_collect(
 
         return launch_sql
     if manifest.type == SALESFORCE_TYPE:
-        sf = await database_for_source(conn, space_id, manifest)
+        sf = await database_for_source(conn, space_id, branch_id, manifest)
         try:
             # Un jeton remplacé pendant la lecture de l'org est rangé par le pool : la
             # session survit à `conn`.
@@ -782,7 +833,7 @@ async def _prepare_collect(
 
         return launch_salesforce
     if manifest.type == DBT_CLOUD_TYPE:
-        dbt = await database_for_source(conn, space_id, manifest)
+        dbt = await database_for_source(conn, space_id, branch_id, manifest)
         token = (await resolve_secret_value(conn, crypto, dbt.secret_slug)).reveal()
         try:
             access = DbtAccess.from_params(dbt.params, token)

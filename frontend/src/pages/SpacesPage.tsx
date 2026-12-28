@@ -80,7 +80,9 @@ export function SpacesPage() {
     retry: false,
   })
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['spaces'] })
-  const conns = connections.data?.connections ?? []
+  // L'administrateur global voit aussi les connexions des autres (ticket 88bc0595) : il
+  // les gère, mais ne copie pas leur jeton dans un nouvel espace.
+  const conns = (connections.data?.connections ?? []).filter((c) => c.owner !== 'person')
   const selected = connectionId || conns[0]?.id || ''
   const mode: RepoAccess = access || (conns.length > 0 ? 'copy' : 'token')
 

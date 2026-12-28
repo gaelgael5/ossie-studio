@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { api, type AgentConnection, type UsableAgentProfile } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
+import { useFieldEdit } from '../formEdits'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 import { PageHeader } from '../components/PageHeader'
 import { CompanionLinks } from '../companion/CompanionLinks'
 
@@ -76,16 +78,33 @@ function MyConnectionRow({
   connection: AgentConnection
   profiles: UsableAgentProfile[]
   formatDate: (iso: string | null) => string
-  invalidate: () => void
+  invalidate: () => Promise<unknown>
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
-  const [profileId, setProfileId] = useState(connection.agent_profile.id)
+  // Le profil suit la relecture tant qu'on n'y touche pas ; un choix en cours y survit (cause C,
+  // ticket 133374a1).
+  const profileId = useFieldEdit(connection.agent_profile.id)
   const change = useMutation({
-    mutationFn: () => api.changeAgentConnectionProfile(connection.id, profileId),
-    onSuccess: invalidate,
+    mutationFn: (sent: { value: string }) => api.changeAgentConnectionProfile(connection.id, sent.value),
+    onSuccess: async (_r, sent) => {
+      await invalidate()
+      profileId.settle(sent)
+    },
     onError,
   })
+  // Garde de sortie (ticket 2, « Ne jamais perdre une saisie ») : un profil choisi et non
+  // appliqué retient la sortie de la page. La ligne est nommée par son client.
+  useUnsaved(
+    `agent-connection-profile-${connection.id}`,
+    {
+      label: connection.client.name || connection.client.id,
+      dirty: connection.state === 'active' && profileId.dirty,
+      saveable: true,
+    },
+    () => change.mutateAsync(profileId.sending()),
+    profileId.discard,
+  )
   // Le profil actuel reste affiché même s'il ne vous donne plus rien.
   const current = profiles.some((p) => p.id === connection.agent_profile.id)
   return (
@@ -97,8 +116,8 @@ function MyConnectionRow({
             <select
               className="select"
               aria-label={t('agentConnectionsColProfile')}
-              value={profileId}
-              onChange={(e) => setProfileId(e.target.value)}
+              value={profileId.value}
+              onChange={(e) => profileId.set(e.target.value)}
             >
               {current ? null : (
                 <option value={connection.agent_profile.id} disabled>
@@ -114,8 +133,8 @@ function MyConnectionRow({
             <button
               type="button"
               className="btn btn-sm"
-              disabled={change.isPending || profileId === connection.agent_profile.id}
-              onClick={() => change.mutate()}
+              disabled={change.isPending || !profileId.dirty}
+              onClick={() => change.mutate(profileId.sending())}
             >
               {t('agentConnectionsApply')}
             </button>
@@ -136,7 +155,15 @@ function MyConnectionRow({
   )
 }
 
-export function AgentConnectionsPage({ canSeeAll, canRevokeAll }: { canSeeAll: boolean; canRevokeAll: boolean }) {
+export function AgentConnectionsPage(props: { canSeeAll: boolean; canRevokeAll: boolean }) {
+  return (
+    <UnsavedProvider>
+      <AgentConnectionsScreen {...props} />
+    </UnsavedProvider>
+  )
+}
+
+function AgentConnectionsScreen({ canSeeAll, canRevokeAll }: { canSeeAll: boolean; canRevokeAll: boolean }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const [messages, setMessages] = useState<string[]>([])
@@ -179,7 +206,7 @@ export function AgentConnectionsPage({ canSeeAll, canRevokeAll }: { canSeeAll: b
               <tbody>
                 {connections.map((c) => (
                   <MyConnectionRow
-                    key={`${c.id}-${c.agent_profile.id}`}
+                    key={c.id}
                     connection={c}
                     profiles={profiles}
                     formatDate={formatDate}

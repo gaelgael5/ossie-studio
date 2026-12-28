@@ -9,9 +9,14 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { useFormEdits } from '../formEdits'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { useSession } from '../hooks'
 import { SignupConfigsSection } from './SignupConfigsSection'
+
+// Ouverte dans les Réglages (`/reglages?section=…`) : changer de section, c'est quitter
+// l'écran, même sur le même chemin.
+const SETTINGS_SECTION = ['section']
 
 // Page « Inscriptions » (epic Inscription, ticket 1061cd69, Gael : « un paramétrage dans
 // l'application pour accepter les inscriptions avec la possibilité de reset de mot de
@@ -39,6 +44,16 @@ function formOf(s: SignupSettings): Form {
 const EMPTY_FORM: Form = { signup_enabled: false, profile_id: '', reset_enabled: false, link_minutes: '' }
 
 export function SignupSettingsPage() {
+  // La garde de sortie couvre la page et sa section « Configurations d'inscription », qui
+  // s'enregistrent chacune par son bouton (ticket 2, « Ne jamais perdre une saisie »).
+  return (
+    <UnsavedProvider>
+      <SignupSettingsScreen />
+    </UnsavedProvider>
+  )
+}
+
+function SignupSettingsScreen() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const session = useSession()
@@ -74,6 +89,17 @@ export function SignupSettingsPage() {
   // qu'on le choisit, avant d'enregistrer.
   const chosenWrites = data?.profiles.find((p) => p.id === form?.profile_id)?.space_writes ?? []
   const dirty = edits.dirty
+  useUnsaved(
+    'signup-settings',
+    {
+      label: t('signupTitle'),
+      dirty: !readOnly && !!read && dirty,
+      saveable: true,
+      leaveParams: SETTINGS_SECTION,
+    },
+    () => save.mutateAsync(),
+    edits.discard,
+  )
   return (
     <PageMain>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('signupTitle')} subtitle={t('signupIntro')} />

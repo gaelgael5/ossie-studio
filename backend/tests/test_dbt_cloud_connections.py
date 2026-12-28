@@ -6,6 +6,7 @@ Aucun compte réel : les réponses de dbt Cloud sont simulées (`tests/dbt_cloud
 from __future__ import annotations
 
 import json
+import uuid
 
 import httpx
 import pytest
@@ -25,8 +26,11 @@ from tests.dbt_cloud_account import (
     TOKEN,
     FakeDbtAccount,
 )
+from tests.space_connection_helpers import insert_bare_space
 
 ENGINE = "dbt-cloud"
+# L'espace où l'administrateur déclare ses connexions (ticket 88bc0595).
+SPACE = uuid.UUID("00000000-0000-4000-8000-00000000a004")
 
 
 @pytest.fixture
@@ -37,8 +41,10 @@ def account(monkeypatch: pytest.MonkeyPatch) -> FakeDbtAccount:
 
 
 @pytest.fixture
-async def admin(client: AsyncClient) -> AsyncClient:
+async def admin(client: AsyncClient, app: FastAPI) -> AsyncClient:
     await bootstrap_admin(client)
+    async with app.state.pool.acquire() as conn:
+        await insert_bare_space(conn, "Librairie", space_id=SPACE)
     return client
 
 
@@ -68,7 +74,7 @@ async def _create(
 ) -> httpx.Response:
     return await client.post(
         "/api/db-connections",
-        json={
+        json={"space_id": str(SPACE),
             "label": label,
             "engine": ENGINE,
             "params": params if params is not None else _params(),

@@ -1,11 +1,16 @@
-import { useState } from 'react'
+import { useMemo } from 'react'
+import type { SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../apiClient'
 import type { CartoTypeLabel } from '../apiClient'
 import { errorMessages } from '../errors'
+import { sameFormValue, useFormEdits } from '../formEdits'
+import { useUnsaved } from '../referentiels/unsaved'
+import { TYPE_SECTION_PREFIX } from './TypeDefinition'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { IconButton } from '../components/IconButton'
 
 // Étiquettes des liens d'un type de relation dans les diagrammes ArchiMate (ticket
@@ -98,24 +103,41 @@ export function RelationLabels({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [rows, setRows] = useState<Row[]>(() => saved.map(rowOf))
-  const [shown, setShown] = useState(saved)
-  // Relues après un enregistrement (ou une propriété renommée), elles remplacent la saisie.
-  if (JSON.stringify(shown) !== JSON.stringify(saved)) {
-    setShown(saved)
-    setRows(saved.map(rowOf))
-  }
+  // La saisie est gardée à part de la lecture (`useFormEdits`, cause B du ticket a4bc300a) :
+  // une relecture du type (enregistrement, propriété renommée, écriture faite ailleurs) ne la
+  // remplace plus ; si les étiquettes ont changé ailleurs pendant qu'on les modifie, l'avis
+  // de la page d'un type le dit.
+  const read = useMemo(() => ({ rows: saved.map(rowOf) }), [saved])
+  const form = useFormEdits(read)
+  const rows = form.values.rows
+  const setRows = (next: SetStateAction<Row[]>) => form.set('rows', next)
   const dirty = JSON.stringify(rows.map(labelOf)) !== JSON.stringify(saved)
   const save = useMutation({
-    mutationFn: () => api.saveCartoTypeLabels(spaceId, branchId, slug, rows.map(labelOf)),
-    onSuccess: async () => {
+    mutationFn: async () => {
+      const sent = form.sending()
+      await api.saveCartoTypeLabels(spaceId, branchId, slug, (sent.rows ?? read.rows).map(labelOf))
+      return sent
+    },
+    onSuccess: async (sent) => {
       await Promise.all(
         [['carto-type'], ['carto-model-hydrated'], ['draft'], ['draftChanges']].map((queryKey) =>
           queryClient.invalidateQueries({ queryKey }),
         ),
       )
+      form.settle(sent)
     },
   })
+  // Comparées sous leur forme enregistrée : la relecture de ce qu'on vient d'envoyer ne passe
+  // pas pour une écriture faite ailleurs.
+  const changedElsewhere = form.edited('rows') && !sameFormValue(form.base('rows').map(labelOf), saved)
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : la page d'un type
+  // demande avant de quitter une saisie non enregistrée de cette section.
+  useUnsaved(
+    `${TYPE_SECTION_PREFIX}labels`,
+    { label: t('cartoLabelsTitle'), dirty: !readOnly && dirty, saveable: true },
+    () => save.mutateAsync(),
+    form.discard,
+  )
   const update = (index: number, patch: Partial<Row>) =>
     setRows((list) => list.map((row, i) => (i === index ? { ...row, ...patch } : row)))
   const move = (index: number, by: number) =>
@@ -136,6 +158,11 @@ export function RelationLabels({
     <section className="panel stack carto-labels" aria-label={t('cartoLabelsTitle')}>
       <div className="carto-detail-title">{t('cartoLabelsTitle')}</div>
       <p className="muted small">{t('cartoLabelsHint')}</p>
+      <EditsChangedElsewhere
+        show={changedElsewhere && !readOnly && !save.isPending}
+        message={t('cartoTypeChangedElsewhere')}
+        onReload={form.discard}
+      />
       {rows.length === 0 ? <p className="empty-note">{t('cartoLabelsNone')}</p> : null}
       <ol className="stack carto-labels-list">
         {rows.map((row, index) => {
@@ -322,7 +349,7 @@ export function RelationLabels({
             {t('cartoLabelsSave')}
           </BusyButton>
           {dirty ? (
-            <button type="button" className="btn btn-sm" onClick={() => setRows(saved.map(rowOf))}>
+            <button type="button" className="btn btn-sm" onClick={form.discard}>
               {t('cancel')}
             </button>
           ) : null}

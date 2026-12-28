@@ -5,6 +5,7 @@ import { api, type RemarkMessage, type RemarkPerson, type RemarkSummary } from '
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { SafeMarkdown } from '../components/SafeMarkdown'
+import { UnsavedCloseDialog } from '../referentiels/unsaved'
 import { useCompanion } from '../companion/CompanionProvider'
 import type { TFunction } from 'i18next'
 import { errorMessages } from '../errors'
@@ -28,6 +29,36 @@ function failures(t: TFunction, error: unknown): string[] {
 }
 
 type View = { kind: 'list' } | { kind: 'new' } | { kind: 'thread'; id: string }
+
+/** Ce qui est en cours de rédaction dans l'onglet (son libellé pour la garde), ou null. */
+type OnDraft = (label: string | null) => void
+
+// Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : une remarque ou
+// une réponse en cours de rédaction est perdue par « Annuler », « Retour » ou la fermeture
+// du volet. Ces gestes passent par la fenêtre de la garde, sans « Enregistrer et quitter » :
+// poser une remarque ou répondre la publie aux destinataires, la garde ne le fait pas à la
+// place de la personne.
+
+/** Un geste qui abandonne la rédaction : tout de suite sans rien en cours, sinon la garde. */
+function useLeaveDraft(label: string, dirty: boolean, onDraft?: OnDraft) {
+  const [pending, setPending] = useState<(() => void) | null>(null)
+  useEffect(() => {
+    onDraft?.(dirty ? label : null)
+  }, [onDraft, dirty, label])
+  useEffect(() => () => onDraft?.(null), [onDraft])
+  const leave = (go: () => void) => (dirty ? setPending(() => go) : go())
+  const dialog = pending ? (
+    <UnsavedCloseDialog
+      label={label}
+      onStay={() => setPending(null)}
+      onDiscard={() => {
+        setPending(null)
+        pending()
+      }}
+    />
+  ) : null
+  return { leave, dialog }
+}
 
 /** L'icône des remarques : une bulle avec deux lignes de texte, au trait comme le robot du
  * compagnon (`currentColor`). */
@@ -58,6 +89,11 @@ export function RemarksPanel() {
   const remarks = useRemarks()
   const companion = useCompanion()
   const target = remarks?.target ?? null
+  // La rédaction en cours dans l'onglet ; l'abandonner remonte l'onglet (`reset`).
+  const [draft, setDraft] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [reset, setReset] = useState(0)
+  const close = () => companion?.setOpen(false)
   return (
     <div className="companion-panel remarks-panel">
       <header className="companion-head">
@@ -73,7 +109,7 @@ export function RemarksPanel() {
           className="btn btn-sm"
           aria-label={t('remarksClose')}
           title={t('remarksClose')}
-          onClick={() => companion?.setOpen(false)}
+          onClick={() => (draft ? setConfirming(true) : close())}
         >
           ×
         </button>
@@ -81,14 +117,27 @@ export function RemarksPanel() {
       {target ? (
         <TargetRemarks
           // Un clic sur une pastille (ticket 2) ramène à la liste, filtrée.
-          key={`${target.spaceId}|${target.branchId}|${target.path}|${remarks?.filter.request ?? 0}`}
+          key={`${target.spaceId}|${target.branchId}|${target.path}|${remarks?.filter.request ?? 0}|${reset}`}
           target={target}
           property={remarks?.filter.property ?? null}
           onClearFilter={() => remarks?.setFilter(null)}
+          onDraft={setDraft}
         />
       ) : (
         <p className="remarks-note">{t('remarksNoTarget')}</p>
       )}
+      {confirming && draft ? (
+        <UnsavedCloseDialog
+          label={draft}
+          onStay={() => setConfirming(false)}
+          onDiscard={() => {
+            setConfirming(false)
+            setDraft(null)
+            setReset((n) => n + 1)
+            close()
+          }}
+        />
+      ) : null}
     </div>
   )
 }
@@ -97,11 +146,13 @@ function TargetRemarks({
   target,
   property,
   onClearFilter,
+  onDraft,
 }: {
   target: RemarkTarget
   /** Le filtre posé par la pastille d'une propriété (ticket 2) ; null : toutes. */
   property: string | null
   onClearFilter: () => void
+  onDraft: OnDraft
 }) {
   const { t } = useTranslation()
   const [view, setView] = useState<View>({ kind: 'list' })
@@ -131,11 +182,20 @@ function TargetRemarks({
         property={property !== null && target.properties.some((p) => p.path === property) ? property : ''}
         onCancel={() => setView({ kind: 'list' })}
         onCreated={(id) => setView({ kind: 'thread', id })}
+        onDraft={onDraft}
       />
     )
   }
   if (view.kind === 'thread') {
-    return <RemarkThread target={target} id={view.id} propertyLabel={propertyLabel} onBack={() => setView({ kind: 'list' })} />
+    return (
+      <RemarkThread
+        target={target}
+        id={view.id}
+        propertyLabel={propertyLabel}
+        onBack={() => setView({ kind: 'list' })}
+        onDraft={onDraft}
+      />
+    )
   }
   const all = list.data?.remarks ?? []
   const items = property === null ? all : all.filter((r) => targets(r, property, true))
@@ -246,6 +306,7 @@ function NewRemark({
   property: initialProperty,
   onCancel,
   onCreated,
+  onDraft,
 }: {
   target: RemarkTarget
   defaults: RemarkPerson[]
@@ -253,6 +314,7 @@ function NewRemark({
   property: string
   onCancel: () => void
   onCreated: (id: string) => void
+  onDraft?: OnDraft
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -287,6 +349,13 @@ function NewRemark({
     if (!text.trim()) return
     create.mutate()
   }
+  // En cours : le texte, ou un choix qui diffère de ce qui était proposé.
+  const dirty =
+    text.trim() !== '' ||
+    property !== initialProperty ||
+    visibility !== 'public' ||
+    recipients.map((r) => r.id).join('\u0000') !== defaults.map((r) => r.id).join('\u0000')
+  const { leave, dialog } = useLeaveDraft(t('remarksNew'), dirty, onDraft)
   const picked = new Set(recipients.map((r) => r.id))
   const choices = (people.data?.people ?? []).filter((p) => !picked.has(p.id))
   return (
@@ -374,10 +443,11 @@ function NewRemark({
         >
           {t('remarksPost')}
         </BusyButton>
-        <button type="button" className="btn btn-sm" onClick={onCancel}>
+        <button type="button" className="btn btn-sm" onClick={() => leave(onCancel)}>
           {t('cancel')}
         </button>
       </div>
+      {dialog}
     </form>
   )
 }
@@ -396,6 +466,7 @@ export function RemarkThread({
   propertyLabel,
   onBack,
   backLabel,
+  onDraft,
 }: {
   target: RemarkTarget
   id: string
@@ -403,6 +474,7 @@ export function RemarkThread({
   onBack: () => void
   /** Le libellé du bouton de retour ; par défaut, le retour à la liste de l'onglet. */
   backLabel?: string
+  onDraft?: OnDraft
 }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
@@ -433,14 +505,16 @@ export function RemarkThread({
     setText('')
   }, [id])
   useMarkRead(target.spaceId, id, remark.dataUpdatedAt)
+  const { leave, dialog } = useLeaveDraft(t('remarksReplyLabel'), text.trim() !== '', onDraft)
   const data = remark.data
   return (
     <div className="remarks-body">
       <div className="remarks-actions">
-        <button type="button" className="btn btn-sm" onClick={onBack}>
+        <button type="button" className="btn btn-sm" onClick={() => leave(onBack)}>
           {backLabel ?? t('remarksBack')}
         </button>
       </div>
+      {dialog}
       <ErrorList messages={failures(t, remark.error)} />
       {data ? (
         <>

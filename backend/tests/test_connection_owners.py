@@ -4,30 +4,42 @@ secrets et mes connexions, et moi je vois sa connexion Snowflake »).
 - une connexion est à qui la crée : lui seul la voit, la teste, la supprime ;
 - elle ne se partage plus (ticket d6c0e8f2) : une source ne cite qu'une connexion de son
   espace, et ce qu'une équipe partage est une connexion de l'espace ;
-- un administrateur ne voit pas la connexion personnelle d'un autre ;
+- l'administrateur global voit et gère la connexion personnelle d'un autre (ticket
+  88bc0595) ; une autre personne ne la voit pas ;
 - une connexion sans propriétaire (reprise) est réservée aux administrateurs ;
 - la reprise donne à chaque connexion le créateur noté au journal d'audit.
 """
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.databases.salesforce import MODE_USER
 from tests.conftest import db_fetchval
 from tests.salesforce_org import CLIENT_ID, DOMAIN
-from tests.space_connection_helpers import insert_space
+from tests.space_connection_helpers import insert_bare_space, insert_space
 from tests.test_db_connections import PG_PARAMS, PG_PASSWORD
 from tests.test_secret_owner import Join, _recording_github, admin, join  # noqa: F401 — fixtures partagées
 
 MIGRATION = (
     Path(__file__).parents[1] / "src/ossie_studio/db/migrations/0092_connection_owners.sql"
 ).read_text()
-CAPS = ["connections:read", "connections:write"]
+# Ticket 88bc0595 : une connexion personnelle se déclare dans un espace où l'on déclare
+# des sources.
+CAPS = ["connections:read", "connections:write", "sources:declare"]
+SPACE = uuid.UUID("00000000-0000-4000-8000-00000000a005")
+
+
+@pytest.fixture(autouse=True)
+async def _space(app: FastAPI) -> None:
+    async with app.state.pool.acquire() as conn:
+        await insert_bare_space(conn, "Librairie", space_id=SPACE)
 
 
 async def _personal_pg(http: AsyncClient, slug: str, label: str) -> str:
@@ -40,7 +52,7 @@ async def _personal_pg(http: AsyncClient, slug: str, label: str) -> str:
     created = await http.post(
         "/api/db-connections",
         json={"label": label, "slug": slug, "engine": "postgres", "params": PG_PARAMS,
-              "secret_slug": slug},
+              "secret_slug": slug, "space_id": str(SPACE)},
     )  # fmt: skip
     assert created.status_code == 201, created.text
     return str(created.json()["id"])
@@ -67,9 +79,14 @@ async def test_une_connexion_est_a_qui_la_cree_et_ne_se_partage_pas(
     assert mine["PG d'Ana"]["owner"] == "me"
     # Qui voit une connexion personnelle la gère : la liste ne porte plus `can_manage`.
     assert "can_manage" not in mine["PG d'Ana"]
-    # Ni Bob, ni l'administrateur ne voient la connexion d'Ana.
+    # Bob ne voit pas la connexion d'Ana ; l'administrateur global la voit, comme celle
+    # d'une autre personne (ticket 88bc0595).
     assert list(await _listed(bob)) == ["PG de Bob"]
-    assert await _listed(admin) == {}
+    seen = await _listed(admin)
+    assert sorted(seen) == ["PG d'Ana", "PG de Bob"]
+    assert (seen["PG d'Ana"]["owner"], seen["PG d'Ana"]["owner_label"]) == (
+        "person", "ana@example.org"
+    )  # fmt: skip
     url = f"/api/db-connections/{ana_pg}"
     for attempt in (bob.get(f"{url}/schemas"), bob.post(f"{url}/test"), bob.delete(url)):
         refused = await attempt
@@ -92,7 +109,7 @@ async def test_connexion_sans_proprietaire_reservee_aux_administrateurs(
     ana = await join("ana@example.org", CAPS)
     connection_id = await _personal_pg(ana, "pg-ana", "Reprise")
     async with app.state.pool.acquire() as conn:
-        await conn.execute("UPDATE db_connections SET owner_id = NULL")
+        await conn.execute("UPDATE db_connections SET owner_id = NULL, space_id = NULL")
     assert await _listed(ana) == {}
     seen = (await _listed(admin))["Reprise"]
     assert seen["owner"] == "application"
@@ -114,7 +131,7 @@ async def test_la_reprise_donne_le_createur_du_journal(
             "DROP INDEX uq_db_connection; DROP INDEX uq_connection_forge_url_identity; "
             "ALTER TABLE db_connections DROP COLUMN owner_id, "
             "ADD CONSTRAINT uq_db_connection UNIQUE (engine, target, identity); "
-            "ALTER TABLE connections DROP COLUMN owner_id, "
+            "ALTER TABLE connections DROP COLUMN owner_id CASCADE, "
             "ADD CONSTRAINT uq_connection_forge_url_identity UNIQUE (forge, url, identity)"
         )
         await conn.execute(MIGRATION)
@@ -175,7 +192,7 @@ async def test_supprimer_aussi_le_secret_d_une_connexion_de_forge_personnelle(
     assert secret.status_code == 201, secret.text
     created = await ana.post(
         "/api/connections",
-        json={
+        json={"space_id": str(SPACE),
             "label": "GH",
             "forge": "github",
             "url": "https://github.com",
@@ -198,7 +215,7 @@ async def test_supprimer_aussi_le_secret_ne_touche_jamais_le_secret_d_un_autre(
     ana = await join("ana@example.org", CAPS)
     connection_id = await _personal_pg(ana, "pg-ana", "Reprise")
     async with app.state.pool.acquire() as conn:
-        await conn.execute("UPDATE db_connections SET owner_id = NULL")
+        await conn.execute("UPDATE db_connections SET owner_id = NULL, space_id = NULL")
     # L'administrateur (secrets:write) gère la connexion, pas le secret d'Ana.
     assert (await _listed(admin))["Reprise"]["secret_deletable"] is False
     removed = await admin.delete(f"/api/db-connections/{connection_id}?delete_secret=true")
@@ -223,7 +240,7 @@ async def test_supprimer_sa_connexion_ne_coupe_pas_les_espaces_crees_avec(
     assert secret.status_code == 201, secret.text
     created = await ana.post(
         "/api/connections",
-        json={
+        json={"space_id": str(SPACE),
             "label": "GH",
             "forge": "github",
             "url": "https://github.com",
@@ -248,7 +265,9 @@ async def test_supprimer_sa_connexion_ne_coupe_pas_les_espaces_crees_avec(
     async with app.state.pool.acquire() as conn:
         rows = await conn.fetch(
             "SELECT s.name, c.space_id = s.id AS own, c.secret_slug "
-            "FROM git_spaces s JOIN connections c ON c.id = s.connection_id ORDER BY s.name"
+            "FROM git_spaces s JOIN connections c ON c.id = s.connection_id "
+            "WHERE s.id <> $1 ORDER BY s.name",
+            SPACE,
         )
         kept = await conn.fetchval(
             "SELECT count(*) FROM secrets WHERE slug = ANY($1::text[]) AND space_id IS NOT NULL",

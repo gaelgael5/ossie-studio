@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -8,9 +8,12 @@ import type { MailServer } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
+import { useFormEdits } from '../formEdits'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { useSession } from '../hooks'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 import { MailTemplates } from './MailTemplates'
 
 // Page « Serveur de mail » (epic Inscription, ticket 97b00ec2, Gael : « il faut une page
@@ -31,7 +34,19 @@ function formOf(server: MailServer): Form {
   return { enabled, url, secret_slug: secret_slug ?? '', from_email, from_name }
 }
 
+const EMPTY_FORM: Form = { enabled: false, url: '', secret_slug: '', from_email: '', from_name: '' }
+
 export function MailServerPage() {
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : la connexion
+  // déclare sa saisie. Sans ce registre, `useUnsaved` ne déclare rien.
+  return (
+    <UnsavedProvider>
+      <MailServerScreen />
+    </UnsavedProvider>
+  )
+}
+
+function MailServerScreen() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const session = useSession()
@@ -43,27 +58,36 @@ export function MailServerPage() {
   const [nsUser, setNsUser] = useState('')
   const [nsToken, setNsToken] = useState('')
   const server = useQuery({ queryKey: ['mail-server'], queryFn: api.getMailServer })
-  const [form, setForm] = useState<Form | null>(null)
-  const [shown, setShown] = useState<MailServer | null>(null)
-  // Relu après un enregistrement : la saisie reprend la valeur enregistrée.
-  if (server.data && server.data !== shown) {
-    // Relu (enregistrement, nouveau secret) : la saisie ne reprend la valeur enregistrée
-    // que si celle-ci a changé ; sinon on perdrait le secret qu'on vient de
-    // créer et de choisir.
-    const savedChanged = !shown || JSON.stringify(formOf(shown)) !== JSON.stringify(formOf(server.data))
-    setShown(server.data)
-    if (savedChanged) setForm(formOf(server.data))
-  }
+  // La saisie est gardée à part de la lecture (`useFormEdits`, cause B du ticket a4bc300a) :
+  // seuls les champs modifiés sont gardés, un champ non modifié suit la lecture. Une relecture
+  // (enregistrement, nouveau secret, écriture faite ailleurs) ne remplace donc plus la saisie,
+  // et le secret qu'on vient de créer et de choisir reste choisi.
+  const read = useMemo(() => (server.data ? formOf(server.data) : null), [server.data])
+  const edits = useFormEdits(read ?? EMPTY_FORM)
+  const form = read ? edits.values : null
   const [testTo, setTestTo] = useState('')
   const [notice, setNotice] = useState('')
-  const update = (patch: Partial<Form>) => setForm((f) => (f ? { ...f, ...patch } : f))
+  const update = (patch: Partial<Form>) => {
+    for (const key of Object.keys(patch) as (keyof Form)[]) edits.set(key, patch[key] as Form[typeof key])
+  }
   const done = (text: string) => {
     setNotice(text)
     void queryClient.invalidateQueries({ queryKey: ['mail-server'] })
   }
   const save = useMutation({
-    mutationFn: () => api.saveMailServer({ ...form!, secret_slug: form!.secret_slug || null }),
-    onSuccess: () => done(t('mailSaved')),
+    // Le réglage part entier (la route le remplace) : la dernière lecture, les champs
+    // modifiés par-dessus.
+    mutationFn: async () => {
+      const sent = edits.sending()
+      const values = { ...read!, ...sent }
+      await api.saveMailServer({ ...values, secret_slug: values.secret_slug || null })
+      return sent
+    },
+    onSuccess: async (sent) => {
+      setNotice(t('mailSaved'))
+      await queryClient.invalidateQueries({ queryKey: ['mail-server'] })
+      edits.settle(sent)
+    },
   })
   const check = useMutation({
     mutationFn: () => api.testMailServer({ ...form!, secret_slug: form!.secret_slug || null }),
@@ -105,18 +129,28 @@ export function MailServerPage() {
   }
   const failure = gestures.find((m) => m.error)?.error
   const data = server.data
-  const dirty = Boolean(form && data && JSON.stringify(form) !== JSON.stringify(formOf(data)))
+  const dirty = Boolean(form && data && edits.dirty)
   const synced = data?.templates.synced.length ?? 0
   const expected = data?.templates.expected ?? 0
   const readOnly = !canWrite
   // La connexion (adresse, identifiant, expéditeur ; tester, enregistrer) : le serveur la
   // refuse à qui n'est pas administrateur.
   const serverReadOnly = !capabilities.includes(ADMIN_ONLY)
+  useUnsaved(
+    'mail-server',
+    { label: t('mailConnection'), dirty: !serverReadOnly && dirty, saveable: true, saving: save.isPending },
+    () => {
+      startGesture(save)
+      return save.mutateAsync()
+    },
+    edits.discard,
+  )
   return (
     <PageMain>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('mailTitle')} subtitle={t('mailIntro')} />
       <ErrorList messages={server.error ? errorMessages(t, server.error) : failure ? errorMessages(t, failure) : []} />
       {notice && !failure ? <p role="status" className="info-note">{notice}</p> : null}
+      <EditsChangedElsewhere show={edits.changedElsewhere.length > 0 && !save.isPending} onReload={edits.discard} />
       {form && data ? (
         <div className="page-body stack">
           <section className="panel stack" aria-label={t('mailConnection')}>

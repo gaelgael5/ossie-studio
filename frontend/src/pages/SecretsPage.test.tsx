@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MySecretsPage, SecretsPage } from './SecretsPage'
 import { stubSessionFetch } from '../sessionStub'
+import { ELSEWHERE, renderUnderDataRouter } from './leaveGuardTesting'
 
 const LIST = {
   secrets: [
@@ -222,5 +223,68 @@ describe('MySecretsPage — « Mes secrets » (ticket 8b109524)', () => {
     mockMine([])
     renderPage(<MySecretsPage />)
     expect(await screen.findByText('Vous n’avez encore aucun secret.')).toBeInTheDocument()
+  })
+})
+
+describe('SecretsPage — garde de sortie (ticket 2, « Ne jamais perdre une saisie »)', () => {
+  function stub(refuse: boolean) {
+    const calls: string[] = []
+    stubSessionFetch(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        calls.push(`${method} ${path} ${init?.body ?? ''}`)
+        if (method === 'PUT' && refuse) {
+          const body = { error: 'forbidden' }
+          return Promise.resolve({ ok: false, status: 403, text: () => Promise.resolve(JSON.stringify(body)) })
+        }
+        const body = method === 'GET' && path.startsWith('/api/secrets') ? LIST : {}
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    return calls
+  }
+
+  it('un libellé modifié retient le changement de page ; « Enregistrer et quitter » l’enregistre puis part', async () => {
+    const calls = stub(false)
+    const user = userEvent.setup()
+    const { leave } = renderUnderDataRouter(<SecretsPage />)
+    const field = await screen.findByRole('textbox', { name: 'Libellé' })
+    await user.clear(field)
+    await user.type(field, 'Jeton du robot')
+    await leave()
+    const dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    expect(dialog).toHaveTextContent('Jeton CI')
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer et quitter' }))
+    expect(await screen.findByText(ELSEWHERE)).toBeInTheDocument()
+    expect(calls).toContain('PUT /api/secrets/gh-ci/label {"label":"Jeton du robot"}')
+  })
+
+  it('modification annulée à la main : aucune question', async () => {
+    stub(true)
+    const user = userEvent.setup()
+    const { leave } = renderUnderDataRouter(<SecretsPage />)
+    const field = await screen.findByRole('textbox', { name: 'Libellé' })
+    await user.type(field, ' 2')
+    await user.clear(field)
+    await user.type(field, 'Jeton CI')
+    // Revenu à la valeur lue : aucune question.
+    await leave()
+    expect(await screen.findByText(ELSEWHERE)).toBeInTheDocument()
+  })
+
+  it('enregistrement refusé : on reste, la saisie est intacte, l’erreur se voit', async () => {
+    stub(true)
+    const user = userEvent.setup()
+    const { leave } = renderUnderDataRouter(<SecretsPage />)
+    const field = await screen.findByRole('textbox', { name: 'Libellé' })
+    await user.type(field, ' 2')
+    await leave()
+    const dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer et quitter' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByText(ELSEWHERE)).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Libellé' })).toHaveValue('Jeton CI 2')
+    expect(screen.getByRole('alert')).toBeInTheDocument()
   })
 })

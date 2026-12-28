@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
@@ -10,7 +10,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { useWorkspace } from '../workspace'
 import SchemaEditor from '../referentiels/SchemaEditor'
 import { ModelInspector } from '../referentiels/ModelInspector'
-import { fromVisual, modelText, parseModel } from '../referentiels/modelRules'
+import { fromVisual, modelText } from '../referentiels/modelRules'
 import type { RefModel } from '../referentiels/modelRules'
 import { technicalNames } from '../cartographie/propertySettings'
 import { followProperties } from '../cartographie/PropertyCategories'
@@ -18,6 +18,8 @@ import type { PropertySettings } from '../propertyGrid/valueKinds'
 import { DEFINITIONS_QUERY } from './paths'
 import { DEFINITION_MODEL_QUERY, useDefinitionModel } from './DefinitionAddedProperties'
 import { useSpaceCapabilities } from '../spaceCapabilities'
+import { useModelEdits } from '../referentiels/modelEdits'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 
 // Section « Définitions » de la page Réglages (ticket 9e8b6b9c, Gael, 15/12/2026 : « On
 // veut le même système d'ajout de propriété que l'on a déjà dans Référentiels et dans les
@@ -45,8 +47,10 @@ function ModelScreen({ spaceId, branchId }: { spaceId: string; branchId: string 
       <ErrorList messages={detail.error ? errorMessages(t, detail.error) : []} />
       {detail.isPending ? <p className="muted">{t('loading')}</p> : null}
       {detail.data ? (
-        // Relu après un enregistrement : le texte en mémoire repart du fichier.
-        <ModelEditor key={detail.data.yaml + JSON.stringify(detail.data.proprietes)} spaceId={spaceId} branchId={branchId} detail={detail.data} readOnly={!canWrite} />
+        // Une relecture ne remonte pas l'éditeur (ticket 05af6fbd) : la saisie en cours est
+        // gardée par-dessus la lecture (`useModelEdits`). Seul un autre espace ou une autre
+        // branche en ouvre un neuf.
+        <ModelEditor key={`${spaceId}:${branchId}`} spaceId={spaceId} branchId={branchId} detail={detail.data} readOnly={!canWrite} />
       ) : null}
     </div>
   )
@@ -85,14 +89,14 @@ function ModelEditor({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const saved = detail.document as RefModel
-  const [text, setText] = useState(detail.yaml)
-  const parsed = useMemo(() => parseModel(text), [text])
-  const [settings, setSettings] = useState<Record<string, PropertySettings>>(detail.proprietes as Record<string, PropertySettings>)
+  const savedSettings = detail.proprietes as Record<string, PropertySettings>
+  const edits = useModelEdits(detail.yaml, saved, savedSettings)
+  const { form, text, parsed, settings, settingsDirty, dirty } = edits
+  const setText = (next: string) => form.set('text', next)
+  const setSettings = (next: Record<string, PropertySettings>) => form.set('settings', next)
   const [picked, setPicked] = useState<string | null>(null)
   const [pickedPath, setPickedPath] = useState<string[] | null>(null)
   const [inspectorInvalid, setInspectorInvalid] = useState(false)
-  const settingsDirty = JSON.stringify(settings) !== JSON.stringify(detail.proprietes)
-  const dirty = (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || settingsDirty
   const model = parsed.ok ? parsed.model : saved
   const reserved = parsed.ok ? reservedOf(parsed.model, detail) : null
   // Ticket 193337c5 (Gael, 15/12/2026 : « oui » au geste des types de la cartographie, bug
@@ -103,17 +107,22 @@ function ModelEditor({
   const [confirmDrop, setConfirmDrop] = useState(false)
   const dropConfirmed = useRef(false)
   const save = useMutation({
-    mutationFn: (next: RefModel) =>
-      api.saveDefinitionModel(spaceId, branchId, next, settingsDirty ? settings : undefined, dropConfirmed.current),
+    mutationFn: async (next: RefModel) => {
+      // Ce qui part : une frappe faite pendant l'envoi reste après le retour (`settle`).
+      const sent = form.sending()
+      await api.saveDefinitionModel(spaceId, branchId, next, settingsDirty ? settings : undefined, dropConfirmed.current)
+      return sent
+    },
     // Les fiches et la liste lisent le modèle (propriétés renommées ou retirées : leurs valeurs suivent).
-    onSuccess: () => {
+    onSuccess: async (sent) => {
       dropConfirmed.current = false
       setConfirmDrop(false)
-      return Promise.all(
+      await Promise.all(
         [DEFINITION_MODEL_QUERY, 'definition', DEFINITIONS_QUERY, 'draft', 'draftChanges'].map((k) =>
           queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       )
+      form.settle(sent)
     },
     // Un refus n'emporte pas la confirmation : le modèle corrigé ensuite peut retirer
     // d'autres propriétés, que la personne n'a pas vues.
@@ -143,8 +152,7 @@ function ModelEditor({
   const cancel = () => {
     dropConfirmed.current = false
     setConfirmDrop(false)
-    setText(detail.yaml)
-    setSettings(detail.proprietes as Record<string, PropertySettings>)
+    form.discard()
     save.reset()
   }
   const fixed = (
@@ -177,6 +185,7 @@ function ModelEditor({
           {t('definitionsModelReserved', { property: reserved })}
         </p>
       ) : null}
+      <EditsChangedElsewhere show={edits.changedElsewhere && !save.isPending} onReload={cancel} />
       <SchemaEditor
         path={detail.path}
         text={text}
@@ -198,7 +207,7 @@ function ModelEditor({
             onApply={(next) => setText(modelText(next))}
             onInvalid={setInspectorInvalid}
             settings={settings}
-            savedSettings={detail.proprietes as Record<string, PropertySettings>}
+            savedSettings={savedSettings}
             onSettings={readOnly ? undefined : setSettings}
             path={pickedPath}
           />

@@ -5,6 +5,7 @@ import { api } from '../apiClient'
 import type { Connection, ForgeSpec } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from './BusyButton'
+import { ConnectionSpaceField } from './ConnectionOwnership'
 import { ErrorList } from './ErrorList'
 import { LabelSlugFields, useLabelSlug } from './LabelSlugFields'
 
@@ -35,6 +36,7 @@ export function ForgePopup({
   // Valeurs initiales seulement : la popup est remontée (key) pour chaque connexion.
   const [url, setUrl] = useState(editing ? editing.url : spec.default_url)
   const [secretSlug, setSecretSlug] = useState(editing ? editing.secret_slug : '')
+  const [spaceId, setSpaceId] = useState('')
   const [showNewSecret, setShowNewSecret] = useState(false)
   const ns = useLabelSlug()
   const [nsValue, setNsValue] = useState('')
@@ -59,6 +61,7 @@ export function ForgePopup({
             forge: spec.forge,
             url,
             secret_slug: secretSlug,
+            space_id: spaceId,
           }),
     onSuccess: async () => {
       await invalidate()
@@ -115,6 +118,7 @@ export function ForgePopup({
           slugText={t('slugLabel')}
           slugLocked={!!editing}
         />
+        {editing ? null : <ConnectionSpaceField id="p-space" value={spaceId} onChange={setSpaceId} />}
         <div className="field">
           <label className="field-label" htmlFor="p-url">
             {t('urlLabel')}

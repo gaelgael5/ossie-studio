@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -13,6 +12,9 @@ import { errorMessages } from '../errors'
 import { useWorkspace } from '../workspace'
 import { DECISIONS_TAB_PATH } from './DecisionsTab'
 import { useSpaceCapabilities } from '../spaceCapabilities'
+import { useFormEdits } from '../formEdits'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 
 // Écran « Personnalisation des diagrammes DMN » (ticket 78636c31, Gael le 05/12 : « il faut un
 // endroit dans la configuration pour paramétrer la personnalisation des diagram dmn »). Deux
@@ -33,7 +35,11 @@ export function DmnSettingsPage() {
   if (!ws.spaceId || !ws.branchId) {
     return <main>{ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}</main>
   }
-  return <SettingsScreen spaceId={ws.spaceId} branchId={ws.branchId} />
+  return (
+    <UnsavedProvider>
+      <SettingsScreen spaceId={ws.spaceId} branchId={ws.branchId} />
+    </UnsavedProvider>
+  )
 }
 
 function SettingsScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
@@ -63,8 +69,16 @@ function SettingsScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
       {space.pending || answer.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {!space.pending && !canWrite ? <div className="empty-note">{t('spaceNoWriteRight')}</div> : null}
       {canWrite && answer.data ? (
-        // Remonté sur la réponse enregistrée : la saisie repart de ce qui est écrit.
-        <SettingsForm key={JSON.stringify(answer.data.reglages)} answer={answer.data} saving={save.isPending} error={save.error} onSave={(body) => save.mutate(body)} />
+        // Une relecture ne remonte pas le formulaire (ticket 05af6fbd) : la saisie est gardée
+        // par-dessus la lecture (`useFormEdits`) ; seul un autre espace ou une autre branche
+        // en ouvre un neuf.
+        <SettingsForm
+          key={`${spaceId}:${branchId}`}
+          answer={answer.data}
+          saving={save.isPending}
+          error={save.error}
+          onSave={(body) => save.mutateAsync(body)}
+        />
       ) : null}
     </main>
   )
@@ -79,39 +93,59 @@ function SettingsForm({
   answer: DmnSettingsAnswer
   saving: boolean
   error: unknown
-  onSave: (body: DmnSettings) => void
+  onSave: (body: DmnSettings) => Promise<unknown>
 }) {
   const { t } = useTranslation()
-  const [draft, setDraft] = useState<DmnSettings>(answer.reglages)
-  const dirty = JSON.stringify(draft) !== JSON.stringify(answer.reglages)
+  // Deux champs, les éléments admis et les styles : l'un modifié ici n'écrase pas l'autre
+  // changé ailleurs.
+  const form = useFormEdits<DmnSettings>(answer.reglages)
+  const draft = form.values
+  const dirty = form.dirty
   const admitted = (element: Element) => draft.admis[element] ?? []
-  const toggle = (element: Element, archimate: string, on: boolean) => {
-    const next = on ? [...admitted(element), archimate] : admitted(element).filter((n) => n !== archimate)
-    const admis = { ...draft.admis }
-    // Plus aucune case : l'élément n'est plus réglé, donc admet tous les objets.
-    if (next.length > 0) admis[element] = next.sort()
-    else delete admis[element]
-    setDraft({ ...draft, admis })
-  }
-  const setStyle = (archimate: string, patch: Partial<DmnShapeStyle>) => {
-    const merged: DmnShapeStyle = { ...draft.styles[archimate], ...patch }
-    const style = Object.fromEntries(Object.entries(merged).filter(([, v]) => v)) as DmnShapeStyle
-    const styles = { ...draft.styles }
-    if (Object.keys(style).length > 0) styles[archimate] = style
-    else delete styles[archimate]
-    setDraft({ ...draft, styles })
-  }
+  const toggle = (element: Element, archimate: string, on: boolean) =>
+    form.set('admis', (prev) => {
+      const current = prev[element] ?? []
+      const next = on ? [...current, archimate] : current.filter((n) => n !== archimate)
+      const admis = { ...prev }
+      // Plus aucune case : l'élément n'est plus réglé, donc admet tous les objets.
+      if (next.length > 0) admis[element] = next.sort()
+      else delete admis[element]
+      return admis
+    })
+  const setStyle = (archimate: string, patch: Partial<DmnShapeStyle>) =>
+    form.set('styles', (prev) => {
+      const merged: DmnShapeStyle = { ...prev[archimate], ...patch }
+      const style = Object.fromEntries(Object.entries(merged).filter(([, v]) => v)) as DmnShapeStyle
+      const styles = { ...prev }
+      if (Object.keys(style).length > 0) styles[archimate] = style
+      else delete styles[archimate]
+      return styles
+    })
   // Critère 9 : un type réglé sans plus aucun type de l'espace dessus se retire d'ici.
   const remove = (archimate: string) => {
-    const admis = Object.fromEntries(
-      Object.entries(draft.admis)
-        .map(([k, names]) => [k, (names ?? []).filter((n) => n !== archimate)] as const)
-        .filter(([, names]) => names.length > 0),
+    form.set('admis', (prev) =>
+      Object.fromEntries(
+        Object.entries(prev)
+          .map(([k, names]) => [k, (names ?? []).filter((n) => n !== archimate)] as const)
+          .filter(([, names]) => names.length > 0),
+      ),
     )
-    const styles = { ...draft.styles }
-    delete styles[archimate]
-    setDraft({ admis, styles })
+    form.set('styles', (prev) => {
+      const styles = { ...prev }
+      delete styles[archimate]
+      return styles
+    })
   }
+  /** « Enregistrer » : une case cochée pendant l'envoi reste après le retour (`settle`). */
+  const saveNow = () => {
+    const sent = form.sending()
+    return onSave({ ...answer.reglages, ...sent }).then(() => form.settle(sent))
+  }
+  // Le refus s'affiche sous l'en-tête ; la saisie reste.
+  const submit = () => void saveNow().catch(() => undefined)
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : quitter l'écran avec
+  // un réglage non enregistré le demande ; « Enregistrer et quitter » passe par le même envoi.
+  useUnsaved('dmn-settings', { label: t('dmnSettingsTitle'), dirty, saveable: true }, saveNow, form.discard)
   const absents = answer.absents.filter((n) => ELEMENTS.some((e) => admitted(e).includes(n)) || draft.styles[n])
   return (
     <>
@@ -125,11 +159,12 @@ function SettingsForm({
           <Link to={DECISIONS_TAB_PATH} className="btn">
             {t('cartoBackToDecisions')}
           </Link>
-          <BusyButton type="button" className="btn btn-primary" busy={saving} busyText={t('cartoModelSaveBusy')} disabled={!dirty} onClick={() => onSave(draft)}>
+          <BusyButton type="button" className="btn btn-primary" busy={saving} busyText={t('cartoModelSaveBusy')} disabled={!dirty} onClick={submit}>
             {t('cartoModelSave')}
           </BusyButton>
         </div>
       </div>
+      <EditsChangedElsewhere show={form.changedElsewhere.length > 0 && !saving} onReload={form.discard} />
       <ErrorList messages={error ? errorMessages(t, error) : []} />
       {answer.problems.length > 0 ? (
         <ErrorList messages={answer.problems.map((p) => t('dmnSettingsProblem', { detail: p.detail }))} />

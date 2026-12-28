@@ -16,6 +16,7 @@ les cibles n'existent plus.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
@@ -25,12 +26,16 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, MockTransport
 
 from tests.conftest import bootstrap_admin, create_plain_user, login
+from tests.space_connection_helpers import insert_bare_space
 
 PASSWORD = "motdepasse-solide"
 JETON = "ghp_jeton-de-l-administrateur"
 FORGE = "https://forge.example.com"
 ATTAQUANT = "https://attacker.example"
-CONNECTIONS = ("connections:read", "connections:write")
+# Ticket 88bc0595 : une connexion personnelle se déclare dans un espace où l'on déclare des
+# sources ; le délégué en a le droit, pour que seul le choix du secret le retienne.
+CONNECTIONS = ("connections:read", "connections:write", "sources:declare")
+SPACE = uuid.UUID("00000000-0000-4000-8000-00000000a007")
 READER = ("secrets:read", *CONNECTIONS)
 WRITER = ("secrets:read", "secrets:write", *CONNECTIONS)
 
@@ -38,8 +43,10 @@ Join = Callable[..., Awaitable[AsyncClient]]
 
 
 @pytest.fixture
-async def admin(client: AsyncClient) -> AsyncClient:
+async def admin(client: AsyncClient, app: FastAPI) -> AsyncClient:
     await bootstrap_admin(client)
+    async with app.state.pool.acquire() as conn:
+        await insert_bare_space(conn, "Librairie", space_id=SPACE)
     return client
 
 
@@ -93,7 +100,13 @@ async def _admin_secret(admin: AsyncClient, slug: str = "forge-admin") -> None:
 async def _connect(http: AsyncClient, url: str, slug: str = "forge-admin") -> Any:
     return await http.post(
         "/api/connections",
-        json={"label": "Forge", "forge": "github", "url": url, "secret_slug": slug},
+        json={
+            "label": "Forge",
+            "forge": "github",
+            "url": url,
+            "secret_slug": slug,
+            "space_id": str(SPACE),
+        },
     )
 
 

@@ -7,9 +7,11 @@ import type { SecretRow as SecretData } from '../apiClient'
 import { errorMessages } from '../errors'
 import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
+import { useFieldEdit } from '../formEdits'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 
 // Deux écrans, les mêmes gestes (ticket 8b109524) : les secrets de l'application, que
 // l'administrateur des secrets gère (`admin`), et « Mes secrets », ceux de la personne
@@ -68,7 +70,7 @@ function SecretRow({
   categoryName: string
   /** La catégorie se saisit en deux champs (utilisateur d'API et jeton). */
   pair: boolean
-  invalidate: () => void
+  invalidate: () => Promise<unknown>
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
@@ -77,17 +79,29 @@ function SecretRow({
   const canWrite = useGlobalCan()('secrets:write') || scope === 'mine'
   const source = SOURCES[scope]
   const labels = pairLabels(t, secret.category)
-  const [label, setLabel] = useState(secret.label)
+  // Le libellé suit la relecture tant qu'on n'y touche pas (cause C, ticket 133374a1).
+  const label = useFieldEdit(secret.label)
   const [newValue, setNewValue] = useState('')
   const [newUser, setNewUser] = useState('')
   // Suppression irréversible (la valeur chiffrée est perdue) : confirmée en ligne.
   const [confirming, setConfirming] = useState(false)
 
   const rename = useMutation({
-    mutationFn: () => source.rename(secret.slug, label.trim()),
-    onSuccess: invalidate,
+    mutationFn: (sent: { value: string }) => source.rename(secret.slug, sent.value.trim()),
+    onSuccess: async (_r, sent) => {
+      await invalidate()
+      label.settle(sent)
+    },
     onError,
   })
+  // Garde de sortie (ticket 2, « Ne jamais perdre une saisie ») : un libellé modifié et non
+  // enregistré retient la sortie de la page. La ligne est nommée par le libellé enregistré.
+  useUnsaved(
+    `secret-label-${secret.slug}`,
+    { label: secret.label, dirty: canWrite && label.dirty, saveable: !!label.value.trim() },
+    () => rename.mutateAsync(label.sending()),
+    label.discard,
+  )
   const replaceValue = useMutation({
     mutationFn: () => source.replaceValue(secret.slug, newValue, pair ? newUser : undefined),
     onSuccess: () => {
@@ -118,14 +132,14 @@ function SecretRow({
           <input
             className="input"
             aria-label={t('colLabel')}
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
+            value={label.value}
+            onChange={(e) => label.set(e.target.value)}
           />
           <button
             type="button"
             className="btn btn-sm"
-            disabled={rename.isPending || !label.trim()}
-            onClick={() => rename.mutate()}
+            disabled={rename.isPending || !label.value.trim()}
+            onClick={() => rename.mutate(label.sending())}
           >
             {t('renameSecret')}
           </button>
@@ -199,12 +213,20 @@ function SecretRow({
 
 /** Les secrets de l'application, gérés par l'administrateur des secrets. */
 export function SecretsPage() {
-  return <SecretsScreen scope="admin" />
+  return (
+    <UnsavedProvider>
+      <SecretsScreen scope="admin" />
+    </UnsavedProvider>
+  )
 }
 
 /** « Mes secrets » : ceux de la personne connectée, ouverts à tous sans capacité. */
 export function MySecretsPage() {
-  return <SecretsScreen scope="mine" />
+  return (
+    <UnsavedProvider>
+      <SecretsScreen scope="mine" />
+    </UnsavedProvider>
+  )
 }
 
 function SecretsScreen({ scope }: { scope: Scope }) {

@@ -158,3 +158,34 @@ export function useFormEdits<T extends object>(server: T): FormEdits<T> {
     discard,
   }
 }
+
+export interface FieldEdit<V> {
+  /** Ce que le champ montre : la modification, sinon la dernière lecture. */
+  value: V
+  /** La personne a changé le champ : « Enregistrer » se propose. */
+  dirty: boolean
+  set: (value: V) => void
+  /** Au départ d'un enregistrement : la valeur qui part, à rendre à `settle`. */
+  sending: () => { value: V }
+  /** Au retour d'un enregistrement réussi, une fois la lecture refaite. */
+  settle: (sent: { value: V }) => void
+  /** « Annuler » : le champ reprend la dernière lecture. */
+  discard: () => void
+}
+
+/**
+ * Un formulaire d'un seul champ (un libellé, un choix dans une liste) : la règle de
+ * `useFormEdits`, sans le nom du champ. Tant que la personne n'y a pas touché, le champ montre
+ * la dernière lecture (cause C de l'epic « Ne jamais perdre une saisie », ticket 133374a1).
+ */
+export function useFieldEdit<V>(server: V): FieldEdit<V> {
+  const form = useFormEdits({ value: server })
+  return {
+    value: form.values.value,
+    dirty: form.dirty,
+    set: (value) => form.set('value', value),
+    sending: () => ({ value: server, ...form.sending() }),
+    settle: form.settle,
+    discard: form.discard,
+  }
+}

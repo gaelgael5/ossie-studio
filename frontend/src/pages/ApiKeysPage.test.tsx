@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiKeysPage } from './ApiKeysPage'
 import { stubSessionFetch } from '../sessionStub'
+import { ELSEWHERE, renderUnderDataRouter } from './leaveGuardTesting'
 
 const SECRET = 'osk_abcdefgh0123456789abcdefgh0123456789abcde'
 
@@ -122,6 +123,23 @@ describe('ApiKeysPage', () => {
     await user.selectOptions(select, 'p-vide')
     await user.click(apply)
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = calls.find((c) => c.method === 'PUT')
+    expect(put?.path).toBe('/api/api-keys/k1/profile')
+    expect(JSON.parse(put?.body ?? '{}')).toEqual({ agent_profile_id: 'p-vide' })
+  })
+})
+
+describe('ApiKeysPage — garde de sortie (ticket 2, « Ne jamais perdre une saisie »)', () => {
+  it('un profil choisi et non appliqué retient le changement de page ; « Enregistrer et quitter » l’applique', async () => {
+    const calls = mockApi()
+    const user = userEvent.setup()
+    const { leave } = renderUnderDataRouter(<ApiKeysPage />)
+    await user.selectOptions(await screen.findByLabelText('Profil agent'), 'p-vide')
+    await leave()
+    const dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    expect(dialog).toHaveTextContent(KEY.label)
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer et quitter' }))
+    expect(await screen.findByText(ELSEWHERE)).toBeInTheDocument()
     const put = calls.find((c) => c.method === 'PUT')
     expect(put?.path).toBe('/api/api-keys/k1/profile')
     expect(JSON.parse(put?.body ?? '{}')).toEqual({ agent_profile_id: 'p-vide' })

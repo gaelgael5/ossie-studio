@@ -91,6 +91,79 @@ async def insert_space(
     return space_id
 
 
+async def insert_connection(
+    conn: asyncpg.Connection,
+    *,
+    secret_slug: str,
+    owner_email: str | None = None,
+    label: str = "GitHub",
+    slug: str = "github",
+    forge: str = "github",
+    url: str = "https://github.com",
+    identity: str = "octocat",
+    space_id: uuid.UUID | None = None,
+) -> uuid.UUID:
+    """Une connexion de forge rangée directement, sans interroger la forge : personnelle
+    (`owner_email`, et son espace `space_id`, ou sans espace comme celles d'avant le
+    ticket 88bc0595) ou de l'application. Pour les tests qui ont besoin d'une connexion à
+    copier dans un espace avant qu'aucun espace n'existe (la création par l'API exige
+    désormais un espace)."""
+    value: uuid.UUID = await conn.fetchval(
+        "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, last_status, "
+        "last_checked_at, owner_id, space_id) VALUES ($1, $2, $3, $4, $5, $6, 'valid', now(), "
+        "(SELECT id FROM users WHERE email = $7), $8) RETURNING id",
+        label,
+        slug,
+        forge,
+        url,
+        secret_slug,
+        identity,
+        owner_email,
+        space_id,
+    )
+    return value
+
+
+async def insert_bare_space(
+    conn: asyncpg.Connection,
+    name: str,
+    *,
+    repo_url: str | None = None,
+    space_id: uuid.UUID | None = None,
+) -> uuid.UUID:
+    """Un espace rangé directement, sans connexion à copier : sa connexion de dépôt est
+    créée avec lui, sur un jeton de test. Pour les tests qui n'ont besoin que d'un espace
+    où déclarer une connexion personnelle (ticket 88bc0595), sans dépôt réel."""
+    space_id = space_id or uuid.uuid4()
+    connection_id = uuid.uuid4()
+    secret = f"espace-{uuid.uuid4().hex[:24]}"
+    async with conn.transaction():
+        await conn.execute(
+            "INSERT INTO git_spaces (id, name, slug, connection_id, repo_url, last_probe_status) "
+            "VALUES ($1, $2, $3, $4, $5, 'valid')",
+            space_id,
+            name,
+            f"espace-{space_id.hex[:12]}",
+            connection_id,
+            repo_url or f"https://github.com/acme/{space_id.hex[:12]}.git",
+        )
+        await conn.execute(
+            "INSERT INTO secrets (slug, label, category, value_encrypted, space_id) "
+            "VALUES ($1, 'Jeton', 'github', '\\x00'::bytea, $2)",
+            secret,
+            space_id,
+        )
+        await conn.execute(
+            "INSERT INTO connections (id, label, slug, forge, url, secret_slug, identity, "
+            "last_status, space_id) VALUES ($1, 'Dépôt', 'depot', 'github', "
+            "'https://github.com', $2, 'depot', 'valid', $3)",
+            connection_id,
+            secret,
+            space_id,
+        )
+    return space_id
+
+
 async def add_space_forge(
     app: FastAPI,
     space_id: uuid.UUID | str,

@@ -183,8 +183,13 @@ export function AccountDeleteDialog({
               <p className="small">{t('accountDeleteReviews', { count: data.reviews.length })}</p>
             ) : null}
             {data.connections.length > 0 ? (
-              <section className="stack stack-tight" aria-label={t('accountDeleteConnections')}>
-                <h3 className="carto-detail-title">{t('accountDeleteConnections')}</h3>
+              <section
+                className="stack stack-tight"
+                aria-label={t(data.connections_follow ? 'accountDeleteConnectionsFollow' : 'accountDeleteConnections')}
+              >
+                <h3 className="carto-detail-title">
+                  {t(data.connections_follow ? 'accountDeleteConnectionsFollow' : 'accountDeleteConnections')}
+                </h3>
                 <ul className="list-plain small">
                   {data.connections.map((c) => (
                     <li key={`${c.kind}-${c.label}`}>

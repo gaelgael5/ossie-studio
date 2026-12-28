@@ -11,6 +11,8 @@ import { useWorkspace } from '../workspace'
 import { LEXICON_CULTURES, cultureName } from './DefinitionCultures'
 import { MANAGED_CULTURES_QUERY, useManagedCultures } from './managedCultures'
 import { useSpaceCapabilities } from '../spaceCapabilities'
+import { useFormEdits } from '../formEdits'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 
 // Section « Cultures » de la page Réglages (ticket 01e335eb). Gael, 15/12/2026 : « Dans
 // les réglages ajoute une section pour selectionner les cultures que l'on veut gérer dans
@@ -38,9 +40,10 @@ function CulturesScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
       <ErrorList messages={detail.error ? errorMessages(t, detail.error) : []} />
       {detail.isPending ? <p className="muted">{t('loading')}</p> : null}
       {detail.data ? (
-        // Relu après un enregistrement : les cases repartent du fichier.
+        // Une relecture ne remonte pas la liste (ticket 05af6fbd) : les cases cochées sont
+        // gardées par-dessus la lecture (`useFormEdits`).
         <CulturesEditor
-          key={detail.data.cultures.join(' ')}
+          key={`${spaceId}:${branchId}`}
           spaceId={spaceId}
           branchId={branchId}
           detail={detail.data}
@@ -70,7 +73,10 @@ function CulturesEditor({
   const { t, i18n } = useTranslation()
   const language = i18n.language
   const queryClient = useQueryClient()
-  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set(detail.cultures))
+  // Un seul champ : la liste triée des codes cochés, telle qu'elle s'enregistre.
+  const server = useMemo(() => ({ cultures: culturesToWrite(new Set(detail.cultures)) }), [detail.cultures])
+  const form = useFormEdits(server)
+  const checked: ReadonlySet<string> = useMemo(() => new Set(form.values.cultures), [form.values.cultures])
   const [filter, setFilter] = useState('')
   // Les cultures de la liste du glossaire, et celles du fichier qui n'y sont pas (écrites à
   // la main) : rangées par nom dans la langue de l'écran.
@@ -82,23 +88,30 @@ function CulturesEditor({
   }, [detail.cultures, language])
   const needle = filter.trim().toLowerCase()
   const shown = needle ? all.filter((c) => c.name.toLowerCase().includes(needle) || c.code.toLowerCase().includes(needle)) : all
-  const dirty = culturesToWrite(checked).join(' ') !== culturesToWrite(new Set(detail.cultures)).join(' ')
+  const dirty = form.dirty
   const save = useMutation({
-    mutationFn: (cultures: string[]) => api.saveManagedCultures(spaceId, branchId, cultures),
-    onSuccess: () =>
-      Promise.all(
+    mutationFn: async () => {
+      // Ce qui part : une case cochée pendant l'envoi reste après le retour (`settle`).
+      const sent = form.sending()
+      await api.saveManagedCultures(spaceId, branchId, sent.cultures ?? server.cultures)
+      return sent
+    },
+    onSuccess: async (sent) => {
+      await Promise.all(
         [MANAGED_CULTURES_QUERY, 'draft', 'draftChanges'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })),
-      ),
+      )
+      form.settle(sent)
+    },
   })
   const toggle = (code: string, on: boolean) =>
-    setChecked((prev) => {
+    form.set('cultures', (prev) => {
       const next = new Set(prev)
       if (on) next.add(code)
       else next.delete(code)
-      return next
+      return culturesToWrite(next)
     })
   const cancel = () => {
-    setChecked(new Set(detail.cultures))
+    form.discard()
     save.reset()
   }
   return (
@@ -120,6 +133,7 @@ function CulturesEditor({
           <ErrorList messages={detail.problems.map((p) => t(`errors.${p.code}`, p.args))} />
         </div>
       ) : null}
+      <EditsChangedElsewhere show={form.changedElsewhere.length > 0 && !save.isPending} onReload={cancel} />
       <p role="status">
         {checked.size === 0 ? t('managedCulturesNone') : t('managedCulturesCount', { count: checked.size })}
       </p>
@@ -155,7 +169,7 @@ function CulturesEditor({
           <button type="button" className="btn" disabled={!dirty} onClick={cancel}>
             {t('refCancel')}
           </button>
-          <button type="button" className="btn" disabled={checked.size === 0} onClick={() => setChecked(new Set())}>
+          <button type="button" className="btn" disabled={checked.size === 0} onClick={() => form.set('cultures', [])}>
             {t('managedCulturesClear')}
           </button>
           <BusyButton
@@ -164,7 +178,7 @@ function CulturesEditor({
             busy={save.isPending}
             busyText={t('refSaveBusy')}
             disabled={!dirty}
-            onClick={() => save.mutate(culturesToWrite(checked))}
+            onClick={() => save.mutate()}
           >
             {t('refSave')}
           </BusyButton>

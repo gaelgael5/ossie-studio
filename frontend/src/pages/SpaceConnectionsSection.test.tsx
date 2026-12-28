@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n'
@@ -35,7 +36,9 @@ function renderSection() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <SpaceConnectionsSection spaceId="s1" />
+      <MemoryRouter>
+        <SpaceConnectionsSection spaceId="s1" />
+      </MemoryRouter>
     </QueryClientProvider>,
   )
 }
@@ -619,5 +622,34 @@ describe('SpaceConnectionsSection — connexions d’API (ticket 06e4a2f2)', () 
     expect(screen.queryByRole('button', { name: 'Ajouter une connexion d’API' })).toBeNull()
     await user.click(within(row).getByRole('button', { name: 'Tester la connexion Client pays' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/apis/a2/test`)).toBe(true))
+  })
+})
+
+describe('SpaceConnectionsSection — partagées ou personnelles (afb659c1)', () => {
+  const session = (capabilities: string[]) => ({
+    status: 200,
+    body: { bootstrap_required: false, authenticated: true, user: null, capabilities },
+  })
+  const mount = (capabilities: string[]) => {
+    mockApi({
+      'GET /api/session': session(capabilities),
+      'GET /api/spaces/s1/me': me(['sources:declare']),
+      [`GET ${BASE}`]: listed(false),
+    })
+    renderSection()
+  }
+
+  it('dit que les connexions sont partagées, avec un lien vers la page des connexions personnelles', async () => {
+    mount(['connections:read'])
+    expect(await screen.findByText(/Les connexions de l’espace sont partagées/)).toHaveTextContent(
+      'Chacun peut aussi déclarer ses connexions personnelles pour cet espace',
+    )
+    expect(await screen.findByRole('link', { name: 'Forges et connexions' })).toHaveAttribute('href', '/forges')
+  })
+
+  it('sans le droit de lire ses connexions : le texte reste, sans lien', async () => {
+    mount([])
+    expect(await screen.findByText(/Les connexions de l’espace sont partagées/)).toBeInTheDocument()
+    expect(screen.queryByRole('link')).toBeNull()
   })
 })

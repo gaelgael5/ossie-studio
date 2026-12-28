@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentConnectionsPage } from './AgentConnectionsPage'
+import { ELSEWHERE, renderUnderDataRouter } from './leaveGuardTesting'
 
 const CONNECTION = {
   id: 'c1',
@@ -89,5 +90,23 @@ describe('AgentConnectionsPage', () => {
     await screen.findByText('Claude')
     expect(screen.queryByRole('region', { name: 'Toutes les connexions' })).not.toBeInTheDocument()
     expect(calls.some((c) => c.path.endsWith('/all'))).toBe(false)
+  })
+})
+
+describe('AgentConnectionsPage — garde de sortie (ticket 2, « Ne jamais perdre une saisie »)', () => {
+  it('un profil choisi et non appliqué retient le changement de page ; « Quitter sans enregistrer » part sans rien envoyer', async () => {
+    const calls = mockApi()
+    const user = userEvent.setup()
+    const { leave } = renderUnderDataRouter(<AgentConnectionsPage canSeeAll={false} canRevokeAll={false} />)
+    await user.selectOptions(await screen.findByLabelText('Profil agent'), 'p-reperage')
+    await leave()
+    const dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    expect(dialog).toHaveTextContent('Claude')
+    await user.click(within(dialog).getByRole('button', { name: 'Rester' }))
+    expect(screen.getByLabelText('Profil agent')).toHaveValue('p-reperage')
+    await leave()
+    await user.click(await screen.findByRole('button', { name: 'Quitter sans enregistrer' }))
+    expect(await screen.findByText(ELSEWHERE)).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 })

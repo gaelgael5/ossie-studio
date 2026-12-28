@@ -153,3 +153,101 @@ describe('Enrichissement — relecture pendant la saisie (bug C11)', () => {
     expect(screen.getAllByLabelText('Nom métier')[0]).toHaveValue('Commande')
   })
 })
+
+// Ticket 2 de l'epic « Ne jamais perdre une saisie » (scénario 3) : fermer le panneau avec
+// une saisie en cours ouvre la fenêtre de la garde.
+describe('Enrichissement — garde de sortie à la fermeture du panneau', () => {
+  let puts: unknown[] = []
+  let onClose = vi.fn()
+
+  function mount() {
+    puts = []
+    onClose = vi.fn()
+    vi.spyOn(api, 'getEnrichment').mockResolvedValue({
+      path: 'orders.yaml',
+      title: 'Order',
+      object: scope('', {}),
+      fields: [scope('id', {})],
+    })
+    vi.spyOn(api, 'enrichAsset').mockImplementation(async (_s, _b, _slug, body) => {
+      puts.push(body)
+      return { ok: true, commit: null }
+    })
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <EnrichPanel spaceId="s" branchId="b" slug="shop" path="orders.yaml" onClose={onClose} onSaved={() => undefined} />
+      </QueryClientProvider>,
+    )
+  }
+  const guard = () => screen.queryByRole('dialog', { name: 'Modifications non enregistrées' })
+
+  it('aucune modification, ou modification annulée à la main : « Annuler » ferme sans fenêtre', async () => {
+    mount()
+    const [name] = await screen.findAllByLabelText('Nom métier')
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(guard()).toBeNull()
+    expect(onClose).toHaveBeenCalledTimes(1)
+    fireEvent.change(name, { target: { value: 'Commande' } })
+    fireEvent.change(name, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(guard()).toBeNull()
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('saisie en cours : « Annuler » ouvre la garde ; « Rester » garde la saisie', async () => {
+    mount()
+    const [name] = await screen.findAllByLabelText('Nom métier')
+    fireEvent.change(name, { target: { value: 'Commande' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(guard()).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Rester' }))
+    expect(guard()).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getAllByLabelText('Nom métier')[0]).toHaveValue('Commande')
+  })
+
+  it('« Quitter sans enregistrer » : le panneau se ferme sans rien envoyer', async () => {
+    mount()
+    const [name] = await screen.findAllByLabelText('Nom métier')
+    fireEvent.change(name, { target: { value: 'Commande' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Quitter sans enregistrer' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(puts).toHaveLength(0)
+  })
+
+  it('« Enregistrer et quitter » réussi : la saisie part, puis le panneau se ferme', async () => {
+    mount()
+    const [name] = await screen.findAllByLabelText('Nom métier')
+    fireEvent.change(name, { target: { value: 'Commande' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer et quitter' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    expect(puts).toEqual([{ path: 'orders.yaml', obj: { business_name: 'Commande' }, fields: {} }])
+  })
+
+  it('« Enregistrer et quitter » refusé : le panneau reste, saisie intacte, erreur visible', async () => {
+    mount()
+    vi.spyOn(api, 'enrichAsset').mockRejectedValue(new Error('refusé'))
+    const [name] = await screen.findAllByLabelText('Nom métier')
+    fireEvent.change(name, { target: { value: 'Commande' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer et quitter' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(guard()).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getAllByLabelText('Nom métier')[0]).toHaveValue('Commande')
+  })
+
+  it('après un enregistrement réussi : « Annuler » ferme sans fenêtre', async () => {
+    mount()
+    const [name] = await screen.findAllByLabelText('Nom métier')
+    fireEvent.change(name, { target: { value: 'Commande' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(puts).toHaveLength(1))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(guard()).toBeNull()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})

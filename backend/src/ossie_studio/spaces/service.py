@@ -61,7 +61,7 @@ async def db_repo_connection_labels(conn: asyncpg.Connection) -> dict[uuid.UUID,
     """Le libellé de la connexion de dépôt de chaque espace (la liste des espaces)."""
     rows = await conn.fetch(
         "SELECT s.id, c.label FROM git_spaces s JOIN connections c "
-        "ON c.id = s.connection_id AND c.space_id = s.id"
+        "ON c.id = s.connection_id AND c.space_id = s.id AND c.owner_id IS NULL"
     )
     return {row["id"]: str(row["label"]) for row in rows}
 

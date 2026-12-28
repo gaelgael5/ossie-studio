@@ -17,6 +17,7 @@ import { SourceContractsSearch } from '../components/SourceContractsSearch'
 import { SourceDiagramsSearch } from '../components/SourceDiagramsSearch'
 import { WatchBadge, WatchPanel } from '../components/BranchWatch'
 import { SOURCE_TYPES, connectionOutOfSpace } from '../sourceTypes'
+import { connectionBlocked, useBlockedMessage } from '../components/PersonalSourceConnection'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 
 
@@ -91,7 +92,11 @@ export function SourceDetailPage() {
   // Ticket 7fb154f5 : une connexion hors de l'espace est dite dès l'ouverture, et
   // « Collecter » reste grisé (le serveur la refuserait).
   const outOfSpace = !!source && connectionOutOfSpace(source)
-  const collectable = !!source?.type && SOURCE_TYPES.includes(source.type) && !outOfSpace
+  // Ticket 7ed258bb : connexion personnelle dont les paramètres ont changé hors d'Ossie, ou
+  // dont le propriétaire n'a plus de droit sur l'espace : refusée à la collecte aussi.
+  const blocked = connectionBlocked(source)
+  const blockedMessage = useBlockedMessage()
+  const collectable = !!source?.type && SOURCE_TYPES.includes(source.type) && !outOfSpace && !blocked
   const tabList: Tab[] = ['overview', 'collectes', 'scan', 'manifeste', 'raw']
   const effectiveTab: Tab = tab ?? 'collectes'
 
@@ -143,7 +148,7 @@ export function SourceDetailPage() {
               {t('forceFullCollect')}
             </label>
           ) : null}
-          {canDeclare ? (
+          {canDeclare && !source?.edit_locked ? (
             <Link to="/sources" className="btn">
               {t('editSource')}
             </Link>
@@ -210,10 +215,16 @@ export function SourceDetailPage() {
 
       {/* Sans doublon : une collecte déjà refusée pour la même raison (état gardé par le
           serveur) redirait le motif affiché d'emblée. */}
+      {source?.edit_locked ? (
+        <p className="info-note" role="status">
+          {t('errors.source_personal_connection_locked', { owner: source.connection?.owner_label ?? '' })}
+        </p>
+      ) : null}
       <ErrorList
         messages={[
           ...new Set([
             ...(outOfSpace ? [t('errors.source_connection_not_in_space', { connection: source?.connection?.slug })] : []),
+            ...(source && blocked ? [blockedMessage(source)] : []),
             ...messages,
             ...collect.messages,
           ]),

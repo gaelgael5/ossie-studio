@@ -12,6 +12,8 @@ import { useWorkspace } from '../workspace'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 import { SOURCE_TYPES } from '../sourceTypes'
 import { useSpaceCapabilities } from '../spaceCapabilities'
+import { sameFormValue } from '../formEdits'
+import { UnsavedProvider, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 
 // Règles de tags (epic « Tags de gouvernance posés par règles ») : une règle
 // pose des tags gouvernés sur les objets raw d'après leur classe de base, leurs
@@ -135,7 +137,19 @@ function explorerHref(e: TagRuleHits['examples'][number]): string {
   return `/sources?${params.toString()}`
 }
 
+// Garde de sortie (ticket 2, « Ne jamais perdre une saisie ») : le formulaire ouvert se
+// déclare sous cet identifiant ; ouvrir une autre règle, la création ou « Annuler » le fermerait.
+const RULE_FORM = 'tag-rule-form'
+
 export function GovernanceTagRulesPage() {
+  return (
+    <UnsavedProvider>
+      <GovernanceTagRulesPageScreen />
+    </UnsavedProvider>
+  )
+}
+
+function GovernanceTagRulesPageScreen() {
   const { t } = useTranslation()
   const ws = useWorkspace()
   const canWrite = useSpaceCapabilities(ws.spaceId).can('governance:write')
@@ -146,6 +160,10 @@ export function GovernanceTagRulesPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [mode, setMode] = useState<Mode>({ kind: 'view' })
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
+  // Le formulaire tel qu'ouvert : « modifié » se lit contre lui.
+  const [opened, setOpened] = useState<FormState>(EMPTY_FORM)
+  const { guard, dialog: unsavedDialog } = useSwitchGuard()
+  const guarded = (go: () => void) => guard([RULE_FORM], go)
 
   const rules = useQuery({ queryKey: ['tag-rules', ws.spaceId, ws.branchId], queryFn: api.listTagRules })
   const vocabulary = useQuery({ queryKey: ['governed-tags'], queryFn: api.listGovernedTags })
@@ -216,14 +234,35 @@ export function GovernanceTagRulesPage() {
     setMessages([])
     setNotice('')
     setForm(EMPTY_FORM)
+    setOpened(EMPTY_FORM)
     setMode({ kind: 'create' })
   }
   const startEdit = (file: TagRuleFile) => {
     setMessages([])
     setNotice('')
     setForm(fromRule(file))
+    setOpened(fromRule(file))
     setMode({ kind: 'edit', id: file.id })
   }
+  // Ticket d86cb6ef : l'identifiant vient du nom, la personne ne sait pas qu'il doit être
+  // unique. En création on le dit au serveur, qui refuse un identifiant déjà pris (409) au
+  // lieu de réécrire la règle existante ; le formulaire reste ouvert avec la saisie. La liste
+  // chargée ici ne suffit pas à en juger : elle peut être périmée.
+  const request = () => ({
+    id: mode.kind === 'edit' ? mode.id : form.id || slugify(form.name),
+    body: toInput(form),
+    create: mode.kind === 'create',
+  })
+  useUnsaved(
+    RULE_FORM,
+    {
+      label: t(mode.kind === 'edit' ? 'editTagRule' : 'createTagRule'),
+      dirty: canWrite && mode.kind !== 'view' && !sameFormValue(form, opened),
+      saveable: true,
+    },
+    () => save.mutateAsync(request()),
+    () => setMode({ kind: 'view' }),
+  )
   const toggleBuiltin = useMutation({
     mutationFn: (file: TagRuleFile) => api.setBuiltinTagRuleState(file.id, !file.rule?.enabled),
     onSuccess: async (res) => {
@@ -249,7 +288,7 @@ export function GovernanceTagRulesPage() {
   }
 
   const actions = canWrite ? (
-    <button type="button" className="btn btn-primary" onClick={startCreate}>
+    <button type="button" className="btn btn-primary" onClick={() => guarded(startCreate)}>
       {t('newTagRule')}
     </button>
   ) : null
@@ -282,10 +321,12 @@ export function GovernanceTagRulesPage() {
                     <button
                       type="button"
                       className={`tree-item${f.id === selectedId ? ' selected' : ''}`}
-                      onClick={() => {
-                        setSelectedId(f.id)
-                        setMode({ kind: 'view' })
-                      }}
+                      onClick={() =>
+                        guarded(() => {
+                          setSelectedId(f.id)
+                          setMode({ kind: 'view' })
+                        })
+                      }
                     >
                       <span className="tag-rule-name">{f.rule?.name ?? f.id}</span>
                       <span className="tag-rule-meta">
@@ -317,15 +358,9 @@ export function GovernanceTagRulesPage() {
               pending={save.isPending}
               onSubmit={() => {
                 setMessages([])
-                const id = mode.kind === 'edit' ? mode.id : form.id || slugify(form.name)
-                // Ticket d86cb6ef : l'identifiant vient du nom, la personne ne sait pas
-                // qu'il doit être unique. En création on le dit au serveur, qui refuse
-                // un identifiant déjà pris (409) au lieu de réécrire la règle existante ;
-                // le formulaire reste ouvert avec la saisie. La liste chargée ici ne
-                // suffit pas à en juger : elle peut être périmée.
-                save.mutate({ id, body: toInput(form), create: mode.kind === 'create' })
+                save.mutate(request())
               }}
-              onCancel={() => setMode({ kind: 'view' })}
+              onCancel={() => guarded(() => setMode({ kind: 'view' }))}
             />
           ) : selected ? (
             <RuleDetail
@@ -346,6 +381,7 @@ export function GovernanceTagRulesPage() {
           )}
         </div>
       </div>
+      {unsavedDialog}
     </GovernanceFrame>
   )
 }

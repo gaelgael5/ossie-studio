@@ -1,12 +1,17 @@
-import { useState } from 'react'
+import { useMemo } from 'react'
+import type { SetStateAction } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { CartoObjectDetail, CartoView } from '../apiClient'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { IconButton } from '../components/IconButton'
 import { errorMessages } from '../errors'
+import { sameFormValue, useFormEdits } from '../formEdits'
+import { useUnsaved } from '../referentiels/unsaved'
+import { TYPE_SECTION_PREFIX } from './TypeDefinition'
 import { VIEW_FORMATS } from './viewFormats'
 
 // Le bloc « Vues des relations » de l'écran d'un type d'élément (ticket 9dcdab3d, epic
@@ -15,6 +20,10 @@ import { VIEW_FORMATS } from './viewFormats'
 // puis les champs du format), ajout, suppression, ordre, enregistrement propre. Une vue
 // d'un format que cet écran ne connaît pas est montrée, déplaçable et supprimable, et
 // renvoyée telle quelle pour être conservée.
+//
+// La liste en cours est gardée à part de la lecture (`useFormEdits`, cause B du ticket
+// a4bc300a) : une relecture du type ne la remplace plus ; si les vues ont changé ailleurs
+// pendant qu'on les modifie, l'avis de la page d'un type le dit.
 
 /** Vues par type (Gael : 5, comme les présentations). */
 const MAX = 5
@@ -39,12 +48,10 @@ export function TypeViews({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [rows, setRows] = useState<CartoView[]>(saved)
-  const [shown, setShown] = useState(saved)
-  if (JSON.stringify(shown) !== JSON.stringify(saved)) {
-    setShown(saved)
-    setRows(saved)
-  }
+  const read = useMemo(() => ({ rows: saved }), [saved])
+  const form = useFormEdits(read)
+  const rows = form.values.rows
+  const setRows = (next: SetStateAction<CartoView[]>) => form.set('rows', next)
   const formats = Object.entries(VIEW_FORMATS)
   // Le titre sans les espaces autour ; une vue d'un format inconnu repart telle quelle.
   const clean = (list: CartoView[]) =>
@@ -55,13 +62,21 @@ export function TypeViews({
     })
   const dirty = JSON.stringify(clean(rows)) !== JSON.stringify(clean(saved))
   const save = useMutation({
-    mutationFn: () => api.saveCartoViews(spaceId, branchId, slug, clean(rows)),
-    onSuccess: async () => {
+    mutationFn: async () => {
+      const sent = form.sending()
+      await api.saveCartoViews(spaceId, branchId, slug, clean(sent.rows ?? saved))
+      return sent
+    },
+    onSuccess: async (sent) => {
       await Promise.all(
         [['carto-type'], ['carto-object'], ['draft'], ['draftChanges']].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       )
+      form.settle(sent)
     },
   })
+  // Comparées nettoyées, comme à l'enregistrement : la relecture de ce qu'on vient d'envoyer
+  // ne passe pas pour une écriture faite ailleurs.
+  const changedElsewhere = form.edited('rows') && !sameFormValue(clean(form.base('rows')), clean(saved))
   const update = (index: number, view: CartoView) => setRows((list) => list.map((row, i) => (i === index ? view : row)))
   const move = (index: number, by: number) =>
     setRows((list) => {
@@ -71,10 +86,23 @@ export function TypeViews({
       return next
     })
   const incomplete = rows.some((v) => VIEW_FORMATS[v.format]?.incomplete?.(v) ?? false)
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : la page d'un type
+  // demande avant de quitter une saisie non enregistrée de cette section.
+  useUnsaved(
+    `${TYPE_SECTION_PREFIX}views`,
+    { label: t('cartoViewsTitle'), dirty: !readOnly && dirty, saveable: !incomplete },
+    () => save.mutateAsync(),
+    form.discard,
+  )
   return (
     <section className="panel stack carto-labels" aria-label={t('cartoViewsTitle')}>
       <div className="carto-detail-title">{t('cartoViewsTitle')}</div>
       <p className="muted small">{t('cartoViewsHint')}</p>
+      <EditsChangedElsewhere
+        show={changedElsewhere && !readOnly && !save.isPending}
+        message={t('cartoTypeChangedElsewhere')}
+        onReload={form.discard}
+      />
       {rows.length === 0 ? <p className="empty-note">{t('cartoViewsNone')}</p> : null}
       <ol className="stack carto-labels-list">
         {rows.map((view, index) => {
@@ -156,7 +184,7 @@ export function TypeViews({
             {t('cartoViewsSave')}
           </BusyButton>
           {dirty ? (
-            <button type="button" className="btn btn-sm" onClick={() => setRows(saved)}>
+            <button type="button" className="btn btn-sm" onClick={form.discard}>
               {t('cancel')}
             </button>
           ) : null}

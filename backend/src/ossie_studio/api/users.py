@@ -26,6 +26,7 @@ from ossie_studio.users.departure import (
     Outcome,
     SecretInUseError,
     SuccessorConflictError,
+    SuccessorConnectionConflictError,
     SuccessorRequiredError,
     WorkItem,
     db_delete_account,
@@ -325,8 +326,9 @@ async def remove_team(
 
 # --- Supprimer un compte (ticket 5f912462) ------------------------------------------------
 # Décision de Gael, 19/12/2026 : réservé à l'administrateur de l'instance (`AdminUser`), pas
-# à `users:write`. Un successeur reprend le travail non publié ; les connexions et secrets
-# personnels partent avec la personne (`users/departure.py`).
+# à `users:write`. Un successeur reprend le travail non publié et les connexions
+# personnelles, avec les secrets qu'elles citent ; sans successeur, elles partent avec la
+# personne, comme ses autres secrets personnels (`users/departure.py`).
 
 
 class AbandonItem(BaseModel):
@@ -393,6 +395,7 @@ def _departure_payload(
         ],
         "connections": [{"kind": kind, "label": label} for kind, label in report.connections],
         "secrets": [{"slug": slug, "label": label} for slug, label in report.secrets],
+        "connections_follow": report.connections_follow,
         "successor_hidden_spaces": [
             {"id": str(space_id), "name": name} for space_id, name in report.successor_hidden_spaces
         ],
@@ -432,6 +435,7 @@ def _outcome_detail(outcome: Outcome) -> dict[str, object]:
         ],
         "reviews_stopped": [f"{item.space_name} / {item.branch_label}" for item in outcome.reviews],
         "connections_removed": outcome.connections,
+        "connections_transferred": outcome.connections_transferred,
         "personal_vault_entries_removed": outcome.secrets,
     }
 
@@ -473,6 +477,8 @@ async def delete_account(
         ) from None
     except SecretInUseError:
         raise ApiError("account_secret_in_use", status_code=409) from None
+    except SuccessorConnectionConflictError:
+        raise ApiError("account_successor_connection_conflict", status_code=409) from None
     except asyncpg.UniqueViolationError:
         # Le successeur a écrit sur une branche reprise entre le bilan et la reprise : le
         # bilan est à refaire.

@@ -10,6 +10,8 @@ import { BusyButton } from '../components/BusyButton'
 import { CreateButton } from '../components/CreatePanel'
 import { ErrorList } from '../components/ErrorList'
 import { useSession } from '../hooks'
+import { sameFormValue } from '../formEdits'
+import { useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 
 // Règles de choix du moteur (epic « Compagnons — lot 3 », ticket ecde63ad ; Gael : « soit
 // l'utilisateur laisse la liste des connexions ouverte […] soit l'admin a choisi pour tout
@@ -19,6 +21,9 @@ import { useSession } from '../hooks'
 // permettent pas. Lecture : companions:read ; le reste : companions:write.
 
 const QUERY_KEY = ['companion-choice-rules']
+// Le formulaire ouvert déclare sa saisie à la garde de sortie (ticket 2 de l'epic « Ne jamais
+// perdre une saisie ») ; le fermer ou ouvrir autre chose à sa place pose la question.
+const FORM_ID = 'companion-rule-form'
 
 type Mode = 'off' | 'all' | 'some'
 type Pick = { mode: Mode; models: string[]; typed: string }
@@ -53,9 +58,12 @@ export function CompanionChoiceRules() {
     // Les connexions affichent les règles qui les citent (confirmation de suppression).
     void queryClient.invalidateQueries({ queryKey: ['companion-connections'] })
   }
+  const { guard, dialog: guardDialog } = useSwitchGuard()
+  const leaving = (go: () => void) => guard([FORM_ID], go)
   const title = t('companionRulesTitle')
   return (
     <section className="panel stack" aria-label={title}>
+      {guardDialog}
       <div className="panel-head">
         <h2 className="carto-detail-title">{title}</h2>
         {!readOnly && data.data ? (
@@ -79,7 +87,7 @@ export function CompanionChoiceRules() {
             queryClient.setQueryData(QUERY_KEY, next)
             done(t('companionRuleSaved', { target: label }))
           }}
-          onCancel={() => setEditing(null)}
+          onCancel={() => leaving(() => setEditing(null))}
         />
       ) : null}
       {deleting ? (
@@ -111,11 +119,11 @@ export function CompanionChoiceRules() {
                   <td>{ruleSummary(t, rule)}</td>
                   <td>
                     <div className="actions">
-                      <button type="button" className="btn btn-sm" onClick={() => (setNotice(''), setDeleting(null), setEditing(rule))}>
+                      <button type="button" className="btn btn-sm" onClick={() => leaving(() => (setNotice(''), setDeleting(null), setEditing(rule)))}>
                         {readOnly ? t('companionRuleView') : t('companionRuleEdit')}
                       </button>
                       {!readOnly ? (
-                        <button type="button" className="btn btn-sm btn-danger" onClick={() => (setNotice(''), setEditing(null), setDeleting(rule))}>
+                        <button type="button" className="btn btn-sm btn-danger" onClick={() => leaving(() => (setNotice(''), setEditing(null), setDeleting(rule)))}>
                           {t('companionRuleDelete')}
                         </button>
                       ) : null}
@@ -150,6 +158,15 @@ function draftOf(rule: CompanionChoiceRule | undefined, admin: CompanionChoiceRu
   return { roleId: rule ? (rule.role_id ?? '') : firstFree, copilot: rule?.copilot ?? false, picks }
 }
 
+/** Deux brouillons qui disent la même chose (l'ordre des modèles cochés ne compte pas). */
+function sameDraft(a: Draft, b: Draft): boolean {
+  const norm = (d: Draft) => ({
+    ...d,
+    picks: Object.fromEntries(Object.entries(d.picks).map(([id, p]) => [id, { ...p, models: [...p.models].sort() }])),
+  })
+  return sameFormValue(norm(a), norm(b))
+}
+
 function inputOf(draft: Draft): CompanionChoiceRuleInput {
   const connections = Object.entries(draft.picks)
     .filter(([, p]) => p.mode !== 'off')
@@ -177,7 +194,8 @@ function RuleForm({
   onCancel: () => void
 }) {
   const { t } = useTranslation()
-  const [draft, setDraft] = useState<Draft>(() => draftOf(rule, admin))
+  const [opening] = useState<Draft>(() => draftOf(rule, admin))
+  const [draft, setDraft] = useState<Draft>(opening)
   const taken = new Set(admin.rules.filter((r) => r.id !== rule?.id).map((r) => r.role_id ?? ''))
   const targets = [{ id: '', label: t('companionRuleEveryone') }, ...admin.roles].filter((r) => !taken.has(r.id))
   const target = targets.find((r) => r.id === draft.roleId)?.label ?? ''
@@ -188,6 +206,12 @@ function RuleForm({
   const setPick = (id: string, patch: Partial<Pick>) =>
     setDraft((d) => ({ ...d, picks: { ...d.picks, [id]: { ...d.picks[id]!, ...patch } } }))
   const title = rule ? t('companionRuleEditTitle', { target: ruleTarget(t, rule) }) : t('companionRuleCreateTitle')
+  // Modifié : le brouillon diffère de celui de l'ouverture.
+  useUnsaved(
+    FORM_ID,
+    { label: title, dirty: !readOnly && !sameDraft(draft, opening), saveable: true, saving: save.isPending },
+    () => save.mutateAsync(),
+  )
   return (
     <form
       className="panel panel-form stack"

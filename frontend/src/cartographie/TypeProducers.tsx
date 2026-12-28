@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
+import type { SetStateAction } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { CartoGabarit, CartoGabaritCase, CartoGabaritTree } from '../apiClient'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { errorMessages } from '../errors'
+import { sameFormValue, useFormEdits } from '../formEdits'
 import { useUnsaved } from '../referentiels/unsaved'
 import { FichesCheck } from './FichesCheck'
 
@@ -125,25 +128,35 @@ export function TypeProducers({
   })
   const saved = useMemo(() => loaded.data?.gabarits ?? [], [loaded.data])
   const tree = loaded.data?.arbre ?? null
-  const [rows, setRows] = useState<CartoGabarit[]>(saved)
-  const [shown, setShown] = useState(saved)
-  if (shown !== saved) {
-    setShown(saved)
-    setRows(saved)
-  }
+  // Les gabarits en cours sont gardés à part de la lecture (`useFormEdits`, cause B du ticket
+  // a4bc300a) : une relecture ne les remplace plus ; s'ils ont changé ailleurs pendant qu'on
+  // les règle, l'avis de la page d'un type le dit.
+  const read = useMemo(() => ({ rows: saved }), [saved])
+  const form = useFormEdits(read)
+  const rows = form.values.rows
+  const setRows = (next: SetStateAction<CartoGabarit[]>) => form.set('rows', next)
   const [selected, setSelected] = useState<string | null>(null)
   const current = rows.find((g) => g.nom === selected) ?? rows[0] ?? null
   const dirty = JSON.stringify(rows.map(settingOf)) !== JSON.stringify(saved.map(settingOf))
   // Un plafond refusé ne s'enregistre pas (le serveur le refuserait aussi).
   const invalid = rows.some((g, index) => capRefusal(g, index + 1) !== null)
   const save = useMutation({
-    mutationFn: () => api.saveCartoGabarits(spaceId, branchId, slug, rows.map(settingOf)),
-    onSuccess: async (answer) => {
+    mutationFn: async () => {
+      const sent = form.sending()
+      const answer = await api.saveCartoGabarits(spaceId, branchId, slug, (sent.rows ?? saved).map(settingOf))
+      return { answer, sent }
+    },
+    onSuccess: async ({ answer, sent }) => {
       queryClient.setQueryData(['carto-gabarits', spaceId, branchId, slug], { gabarits: answer.gabarits, arbre: answer.arbre })
+      form.settle(sent)
       await Promise.all([['draft'], ['draftChanges']].map((queryKey) => queryClient.invalidateQueries({ queryKey })))
     },
   })
-  const discard = () => setRows(saved)
+  const discard = form.discard
+  // Comparés sous leur forme enregistrée (sans `vus`, rangé par le serveur) : la relecture de
+  // ce qu'on vient d'envoyer ne passe pas pour une écriture faite ailleurs.
+  const changedElsewhere =
+    form.edited('rows') && !sameFormValue(form.base('rows').map(settingOf), saved.map(settingOf))
   useUnsaved(
     GABARITS_EDITOR_ID,
     { label: t('cartoGabaritsUnsavedLabel', { type: typeTitle }), dirty: !readOnly && dirty, saveable: !invalid },
@@ -155,6 +168,11 @@ export function TypeProducers({
     <section className="panel stack carto-gabarits" aria-label={t('cartoGabaritsTitle')}>
       <div className="carto-detail-title">{t('cartoGabaritsTitle')}</div>
       <p className="muted small">{t('cartoGabaritsHint')}</p>
+      <EditsChangedElsewhere
+        show={changedElsewhere && !readOnly && !save.isPending}
+        message={t('cartoTypeChangedElsewhere')}
+        onReload={discard}
+      />
       <ErrorList messages={loaded.error ? errorMessages(t, loaded.error) : []} />
       {loaded.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {loaded.data && rows.length === 0 ? <p className="empty-note">{t('cartoGabaritsNone')}</p> : null}

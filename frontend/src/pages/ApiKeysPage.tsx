@@ -5,9 +5,15 @@ import { api, type ApiKeyItem, type ApiKeyOptions } from '../apiClient'
 import { errorMessages } from '../errors'
 import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
+import { useFieldEdit } from '../formEdits'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { CopyButton } from '../components/CopyButton'
+
+// Ouverte dans les Réglages (`/reglages?section=…`) : changer de section, c'est quitter
+// l'écran, même sur le même chemin.
+const SETTINGS_SECTION = ['section']
 
 // Clés d'API de service : un compte de service par clé, qui n'ouvre que la
 // surface MCP avec les droits de son profil agent. La clé n'est montrée qu'une
@@ -151,22 +157,40 @@ function ApiKeyRow({
   apiKey: ApiKeyItem
   profiles: AgentProfileOption[]
   formatDate: (iso: string) => string
-  invalidate: () => void
+  invalidate: () => Promise<unknown>
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
   // Changer le profil et révoquer exigent `api_keys:write` ; en lecture, la ligne reste lisible.
   const canWrite = useGlobalCan()('api_keys:write')
-  const [profileId, setProfileId] = useState(apiKey.agent_profile.id)
+  // Le profil suit la relecture tant qu'on n'y touche pas ; un choix en cours y survit (cause C,
+  // ticket 133374a1).
+  const profileId = useFieldEdit(apiKey.agent_profile.id)
   // Révocation définitive : confirmée en ligne.
   const [confirming, setConfirming] = useState(false)
   const active = apiKey.state === 'active'
 
   const change = useMutation({
-    mutationFn: () => api.changeApiKeyProfile(apiKey.id, profileId),
-    onSuccess: invalidate,
+    mutationFn: (sent: { value: string }) => api.changeApiKeyProfile(apiKey.id, sent.value),
+    onSuccess: async (_r, sent) => {
+      await invalidate()
+      profileId.settle(sent)
+    },
     onError,
   })
+  // Garde de sortie (ticket 2, « Ne jamais perdre une saisie ») : un profil choisi et non
+  // appliqué retient la sortie de la page. La ligne est nommée par le libellé de la clé.
+  useUnsaved(
+    `api-key-profile-${apiKey.id}`,
+    {
+      label: apiKey.label,
+      dirty: canWrite && active && profileId.dirty,
+      saveable: true,
+      leaveParams: SETTINGS_SECTION,
+    },
+    () => change.mutateAsync(profileId.sending()),
+    profileId.discard,
+  )
   const revoke = useMutation({
     mutationFn: () => api.revokeApiKey(apiKey.id),
     onSuccess: () => {
@@ -192,14 +216,14 @@ function ApiKeyRow({
               id={`profile-${apiKey.id}`}
               label={t('apiKeysColProfile')}
               profiles={profiles}
-              value={profileId}
-              onChange={setProfileId}
+              value={profileId.value}
+              onChange={profileId.set}
             />
             <button
               type="button"
               className="btn btn-sm"
-              disabled={change.isPending || profileId === apiKey.agent_profile.id}
-              onClick={() => change.mutate()}
+              disabled={change.isPending || !profileId.dirty}
+              onClick={() => change.mutate(profileId.sending())}
             >
               {t('apiKeysApplyProfile')}
             </button>
@@ -250,6 +274,14 @@ function ApiKeyRow({
 }
 
 export function ApiKeysPage() {
+  return (
+    <UnsavedProvider>
+      <ApiKeysScreen />
+    </UnsavedProvider>
+  )
+}
+
+function ApiKeysScreen() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const canWrite = useGlobalCan()('api_keys:write')
@@ -386,7 +418,7 @@ export function ApiKeysPage() {
               <tbody>
                 {keys.map((k) => (
                   <ApiKeyRow
-                    key={`${k.id}-${k.agent_profile.id}`}
+                    key={k.id}
                     apiKey={k}
                     profiles={profiles}
                     formatDate={formatDate}

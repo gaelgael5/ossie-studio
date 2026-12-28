@@ -141,7 +141,6 @@ from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.connection_use import (
     SpaceConnectionIndex,
     connection_problem,
-    connection_shown,
     db_space_connection_index,
 )
 from ossie_studio.sources.curation import (
@@ -1314,16 +1313,21 @@ def _sources_list(provider: _Provider, query: ListQuery) -> list[Item]:
 
 
 def sources_connection_problem(index: SpaceConnectionIndex, items: list[Item]) -> list[Item]:
-    """Chaque source lisible avec `connection_problem` (ticket 1744d1c0) : la même règle et
-    le même champ que la liste des sources de l'écran, calculés sur les connexions de
-    l'espace lues une fois (`SOURCES_COMPLEMENT`). `connection` reste le slug cité."""
+    """Chaque source lisible avec `connection_problem` (tickets 1744d1c0 et 7ed258bb) : la
+    même règle et le même champ que la liste des sources de l'écran, calculés sur les
+    connexions de l'espace et les empreintes de la branche lues une fois
+    (`SOURCES_COMPLEMENT`). `connection` reste le slug cité."""
     return [
         replace(
             item,
             summary={
                 **item.summary,
                 "connection_problem": connection_problem(
-                    connection_shown(index, item.summary["type"], item.summary["connection"])
+                    index,
+                    item.summary["type"],
+                    item.summary["connection"],
+                    item.identity["source"],
+                    item.summary["parameters"],
                 ),
             },
         )

@@ -16,8 +16,8 @@ from ossie_studio.sources.manifest import (
 from ossie_studio.sources.paths import is_valid_source_slug, safe_source_path
 from ossie_studio.sources.service import read_sources_tree
 from tests.conftest import bootstrap_admin, create_plain_user, login, wire_fake_idp
-from tests.fake_forge import GOOD_TOKEN, fake_github_app
-from tests.space_connection_helpers import insert_space
+from tests.fake_forge import GITHUB_LOGIN, GOOD_TOKEN, fake_github_app
+from tests.space_connection_helpers import insert_connection, insert_space
 
 
 # ---------------------------------------------------------------------------
@@ -251,19 +251,11 @@ async def branch(
         "/api/secrets",
         json={"slug": "gh", "label": "Jeton", "category": "github", "value": GOOD_TOKEN},
     )
-    await client.post(
-        "/api/connections",
-        json={
-            "label": "GitHub",
-            "forge": "github",
-            "url": "https://github.com",
-            "secret_slug": "gh",
-        },
-    )
-    connection = (await client.get("/api/connections")).json()["connections"][0]
     url = _seed_bare(tmp_path / "git")
     async with app.state.pool.acquire() as conn:
-        space_id = await insert_space(conn, name="modele", like=connection["id"], repo_url=url)
+        like = await insert_connection(conn, secret_slug="gh", identity=GITHUB_LOGIN)
+        space_id = await insert_space(conn, name="modele", like=like, repo_url=url)
+    connection = {"slug": "github"}
     # La forge que citent les sources est la connexion du dépôt, copiée dans l'espace avec
     # le même slug (tickets d6c0e8f2 et fd8c350e : une source ne cite qu'une connexion de
     # son espace, et la connexion du dépôt en est une).

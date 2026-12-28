@@ -18,9 +18,9 @@ from httpx import AsyncClient
 
 from ossie_studio.crypto import SecretValue
 from ossie_studio.drafts.workdir import DraftWorkdir
-from tests.conftest import bootstrap_admin, wire_fake_idp
-from tests.fake_forge import GOOD_TOKEN, fake_github_app
-from tests.space_connection_helpers import insert_space
+from tests.conftest import ADMIN_EMAIL, bootstrap_admin, wire_fake_idp
+from tests.fake_forge import GITHUB_LOGIN, GOOD_TOKEN, fake_github_app
+from tests.space_connection_helpers import insert_connection, insert_space
 
 
 @dataclass
@@ -104,15 +104,12 @@ async def make_api_space(client: AsyncClient, app: FastAPI, tmp: Path) -> ApiSpa
         "/api/secrets",
         json={"slug": "gh", "label": "Jeton", "category": "github", "value": GOOD_TOKEN},
     )
-    await client.post(
-        "/api/connections",
-        json={
-            "label": "GitHub",
-            "forge": "github",
-            "url": "https://github.com",
-            "secret_slug": "gh",
-        },
-    )
+    # La connexion à copier, rangée directement : la création par l'API exige un espace
+    # (ticket 88bc0595), et il n'y en a pas encore.
+    async with app.state.pool.acquire() as conn:
+        await insert_connection(
+            conn, secret_slug="gh", owner_email=ADMIN_EMAIL, identity=GITHUB_LOGIN
+        )
     connection = (await client.get("/api/connections")).json()["connections"][0]
     (tmp / "git").mkdir(exist_ok=True)
     url = seed_bare(tmp / "git")

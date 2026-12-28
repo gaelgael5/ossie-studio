@@ -207,28 +207,35 @@ class DraftViewManager:
                 removed += 1
         return removed
 
+    def _last_used(self, view: Path) -> float | None:
+        """Dernier usage d'une vue : son témoin, mis à jour à chaque usage ; sans témoin
+        (supprimé après un échec, ou jamais écrit), son dossier (ticket D24). None si la
+        vue n'existe plus."""
+        for path in (self._stamp_file(view), view):
+            try:
+                return path.stat().st_mtime
+            except FileNotFoundError:
+                continue
+        return None
+
     async def purge_idle(self, max_idle_seconds: int = DEFAULT_MAX_IDLE_SECONDS) -> int:
         """Supprime les vues inutilisées depuis `max_idle_seconds` ; rend leur nombre."""
         root = self._workdir.root
         now = time.time()
         removed = 0
-        for entry in root.glob(f"*/.*{VIEWS_SUFFIX}/*"):
-            # Une vue (son dossier), ou le témoin d'une vue dont le dossier a disparu.
-            if entry.name.endswith(".stamp"):
-                view = entry.parent / entry.name.removesuffix(".stamp")
-                if view.exists():
-                    continue
-            else:
-                view = entry
-            # Âge d'une vue : son témoin, mis à jour à chaque usage ; sans témoin
-            # (supprimé après un échec, ou jamais écrit), son dossier (ticket D24).
-            stamp = self._stamp_file(view)
-            if now - _mtime(stamp if stamp.exists() else view) < max_idle_seconds:
-                continue
+        # Une vue a deux entrées, son dossier et son témoin, dans un ordre quelconque : elle
+        # est examinée et comptée une seule fois. L'une des deux peut manquer.
+        entries = root.glob(f"*/.*{VIEWS_SUFFIX}/*")
+        for view in {e.with_name(e.name.removesuffix(".stamp")) for e in entries}:
             lock = self._lock(str(view))
             if lock.locked():
                 continue
+            # L'âge se lit sous le verrou : une vue réutilisée ou supprimée pendant
+            # l'attente n'est plus à purger.
             async with lock:
+                last_used = self._last_used(view)
+                if last_used is None or now - last_used < max_idle_seconds:
+                    continue
                 await self._remove(view)
             removed += 1
         removed += await _purge_legacy(root, now, max_idle_seconds)

@@ -40,3 +40,53 @@ describe('TypeDefinition', () => {
     expect(screen.queryByRole('button', { name: 'Enregistrer la définition' })).toBeNull()
   })
 })
+
+// Cause B (ticket a4bc300a) : la saisie n'est plus remplacée par une relecture qui change la
+// définition enregistrée, ni au retour de « Enregistrer » quand on a tapé pendant l'envoi.
+describe('TypeDefinition : la saisie survit aux relectures', () => {
+  beforeEach(() => vi.restoreAllMocks())
+
+  function renderLive(saved: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const ui = (value: string) => (
+      <QueryClientProvider client={client}>
+        <TypeDefinition spaceId="s" branchId="b" slug="flux" saved={value} archimateDefinition="" readOnly={false} />
+      </QueryClientProvider>
+    )
+    const view = render(ui(saved))
+    return { relire: (value: string) => view.rerender(ui(value)) }
+  }
+  const box = () => screen.getByRole('textbox', { name: 'Définition' })
+
+  it('une écriture faite ailleurs ne remplace pas la saisie ; l’avis le dit et « Recharger » la reprend', () => {
+    const { relire } = renderLive('Ancienne')
+    fireEvent.change(box(), { target: { value: 'Ma saisie' } })
+    relire('Écrite ailleurs')
+    expect(box()).toHaveValue('Ma saisie')
+    expect(screen.getByText(/Ce type a été modifié ailleurs/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Recharger' }))
+    expect(box()).toHaveValue('Écrite ailleurs')
+  })
+
+  it('sans saisie en cours, la relecture montre la nouvelle valeur', () => {
+    const { relire } = renderLive('Ancienne')
+    relire('Écrite ailleurs')
+    expect(box()).toHaveValue('Écrite ailleurs')
+    expect(screen.queryByText(/modifié ailleurs/)).toBeNull()
+  })
+
+  it('une frappe faite pendant l’envoi est encore là au retour, sans avis', async () => {
+    let answer: (v: { definition: string; revision: null }) => void = () => {}
+    const save = vi.spyOn(api, 'saveCartoTypeDefinition').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const { relire } = renderLive('Ancienne')
+    fireEvent.change(box(), { target: { value: 'Premier' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer la définition' }))
+    await waitFor(() => expect(save).toHaveBeenCalledWith('s', 'b', 'flux', 'Premier'))
+    fireEvent.change(box(), { target: { value: 'Premier et second' } })
+    answer({ definition: 'Premier', revision: null })
+    relire('Premier')
+    await screen.findByRole('button', { name: 'Enregistrer la définition' })
+    expect(box()).toHaveValue('Premier et second')
+    expect(screen.queryByText(/modifié ailleurs/)).toBeNull()
+  })
+})

@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setCurrentWorkspace } from '../apiClient'
 import { GovernanceTagRulesPage } from './GovernanceTagRulesPage'
+import { ELSEWHERE, renderUnderDataRouter } from './leaveGuardTesting'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 
@@ -272,5 +273,51 @@ describe('GovernanceTagRulesPage', () => {
     const put = calls.find((c) => c.path.endsWith('/state'))!
     expect(put.path).toBe(`${BASE}/governance/tag-rules/ossie-data-contact/state`)
     expect(JSON.parse(put.body!)).toEqual({ enabled: false })
+  })
+})
+
+// Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : le formulaire d'une
+// règle retient la sortie de la page, l'ouverture d'une autre règle et « Annuler ».
+describe('GovernanceTagRulesPage — garde de sortie', () => {
+  it('une règle modifiée : une autre règle ou « Annuler » posent la question ; sans modification, rien', async () => {
+    const calls = mockApi()
+    const user = userEvent.setup()
+    renderUnderDataRouter(<GovernanceTagRulesPage />)
+    await user.click(await screen.findByText('Contrôleurs'))
+    await user.click(screen.getByRole('button', { name: 'Modifier la règle' }))
+    // Ouvert sans rien changer : une autre règle s'ouvre sans question.
+    await user.click(screen.getByText('broken'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(screen.getByText('Contrôleurs'))
+    await user.click(screen.getByRole('button', { name: 'Modifier la règle' }))
+    await user.type(screen.getByLabelText('Nom'), ' web')
+
+    await user.click(screen.getByText('broken'))
+    const dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    expect(dialog).toHaveTextContent('Modifier la règle')
+    await user.click(within(dialog).getByRole('button', { name: 'Rester' }))
+    expect(screen.getByLabelText('Nom')).toHaveValue('Contrôleurs web')
+
+    await user.click(screen.getByRole('button', { name: 'Annuler' }))
+    await user.click(await screen.findByRole('button', { name: 'Continuer sans enregistrer' }))
+    expect(screen.queryByLabelText('Nom')).not.toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+  })
+
+  it('création refusée par « Enregistrer et quitter » : on reste, la saisie est intacte, le refus se voit', async () => {
+    mockApi()
+    const user = userEvent.setup()
+    const { leave } = renderUnderDataRouter(<GovernanceTagRulesPage />)
+    await user.click(await screen.findByRole('button', { name: '+ Nouvelle règle' }))
+    await user.type(screen.getByLabelText('Nom'), 'Ctrl')
+    await user.type(screen.getByLabelText('Tags posés'), 'technique/dto')
+    await leave()
+    const dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    expect(dialog).toHaveTextContent('Nouvelle règle de tags')
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer et quitter' }))
+    expect(await screen.findByText(/Une règle de tags porte déjà l'identifiant « ctrl »/)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByText(ELSEWHERE)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Nom')).toHaveValue('Ctrl')
   })
 })
