@@ -11,6 +11,11 @@ import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { CopyButton } from '../components/CopyButton'
 import { useFieldEdit, useFormEdits } from '../formEdits'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
+
+// Ouverte dans les Réglages (`/reglages?section=…`) : changer de section, c'est quitter
+// l'écran, même sur le même chemin.
+const SETTINGS_SECTION = ['section']
 
 // Qui règle quoi (le serveur reste juge, `api/oidc.py`). Un connecteur décide qui peut se
 // connecter et où part le secret du client : le déclarer, ses domaines, sa phrase de connexion
@@ -51,6 +56,19 @@ function ConnectorMappings({
     },
     onError,
   })
+  // Garde de sortie (ticket 2, « Ne jamais perdre une saisie ») : chaque section qui
+  // s'enregistre à part retient la sortie de la page, sous le titre qu'elle affiche.
+  useUnsaved(
+    `connector-roles-claim-${connector.id}`,
+    {
+      label: `${t('roleMappingTitle')} — ${connector.label}`,
+      dirty: isAdmin && claim.dirty,
+      saveable: true,
+      leaveParams: SETTINGS_SECTION,
+    },
+    () => saveClaim.mutateAsync(claim.sending()),
+    claim.discard,
+  )
   const addMapping = useMutation({
     mutationFn: () => api.addRoleMapping(connector.id, roleValue, profileId || profiles[0]?.id || ''),
     onSuccess: () => {
@@ -245,6 +263,17 @@ function ConnectorLoginRouting({
     },
     onError,
   })
+  useUnsaved(
+    `connector-login-routing-${connector.id}`,
+    {
+      label: `${t('loginRoutingTitle')} — ${connector.label}`,
+      dirty: isAdmin && form.dirty,
+      saveable: true,
+      leaveParams: SETTINGS_SECTION,
+    },
+    () => save.mutateAsync(form.sending()),
+    form.discard,
+  )
 
   return (
     <section className="panel stack">
@@ -323,6 +352,17 @@ function ConnectorTeam({
     },
     onError,
   })
+  useUnsaved(
+    `connector-team-claim-${connector.id}`,
+    {
+      label: `${t('teamBlockTitle')} — ${connector.label}`,
+      dirty: isAdmin && claim.dirty,
+      saveable: true,
+      leaveParams: SETTINGS_SECTION,
+    },
+    () => saveClaim.mutateAsync(claim.sending()),
+    claim.discard,
+  )
 
   return (
     <section className="panel stack">
@@ -376,6 +416,14 @@ function ConnectorTeam({
 }
 
 export function ConnectorsPage() {
+  return (
+    <UnsavedProvider>
+      <ConnectorsScreen />
+    </UnsavedProvider>
+  )
+}
+
+function ConnectorsScreen() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const canWrite = useGlobalCan()('oidc:write')

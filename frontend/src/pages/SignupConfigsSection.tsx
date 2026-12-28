@@ -8,6 +8,11 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { useFormEdits } from '../formEdits'
+import { useUnsaved } from '../referentiels/unsaved'
+
+// Ouverte dans les Réglages (`/reglages?section=…`) : changer de section, c'est quitter
+// l'écran, même sur le même chemin.
+const SETTINGS_SECTION = ['section']
 
 // Section « Configurations d'inscription » de la page Inscriptions (epic 0b93ce3a, ticket
 // 572f1c2e ; remplace les règles « domaine → équipe » et « Domaines permis »). Gael,
@@ -71,6 +76,18 @@ export function SignupConfigsSection({ readOnly }: { readOnly: boolean }) {
       setNotice(t('signupConfigsSaved'))
     },
   })
+  // Garde de sortie (ticket 2) : le fournisseur est celui de la page Inscriptions.
+  useUnsaved(
+    'signup-configs',
+    {
+      label: t('signupConfigsSection'),
+      dirty: !readOnly && !!data && dirty,
+      saveable: true,
+      leaveParams: SETTINGS_SECTION,
+    },
+    () => save.mutateAsync(),
+    form.discard,
+  )
   const change = (index: number, patch: Partial<Row>) =>
     setRows((list) => list.map((r, i) => (i === index ? { ...r, ...patch } : r)))
   const accessOf = (teamId: string): TeamSpaceAccess[] =>

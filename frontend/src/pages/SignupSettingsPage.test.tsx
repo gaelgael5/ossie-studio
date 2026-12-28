@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import { SignupSettingsPage } from './SignupSettingsPage'
+import { ELSEWHERE, renderUnderDataRouter } from './leaveGuardTesting'
 
 // Ticket 1061cd69 : la page « Inscriptions ».
 
@@ -160,5 +161,76 @@ describe('Inscriptions', () => {
     await client.invalidateQueries({ queryKey: ['signup-settings'] })
     expect(await screen.findByRole('option', { name: 'Rédacteur' })).toBeInTheDocument()
     expect(screen.getByLabelText('Durée de validité des liens (minutes)')).toHaveValue(45)
+  })
+})
+
+// Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : la page et sa section
+// « Configurations d'inscription » s'enregistrent chacune par son bouton ; une saisie dans
+// l'une ou l'autre retient la sortie.
+describe('Inscriptions — garde de sortie', () => {
+  function serve({ refuseConfigs = false, capabilities = ['settings:read', 'settings:write'] } = {}) {
+    const puts: { path: string; body: unknown }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        let body: unknown = {}
+        if (init?.method === 'PUT') puts.push({ path, body: JSON.parse(String(init.body)) })
+        if (path === '/api/session') body = { user: { email: 'a@example.org' }, capabilities }
+        else if (path === '/api/signup/configs') {
+          if (init?.method === 'PUT' && refuseConfigs) {
+            const refusal = { error: 'signup_config_domain_duplicate', error_args: { domain: 'example.org' } }
+            return Promise.resolve({ ok: false, status: 400, text: () => Promise.resolve(JSON.stringify(refusal)) })
+          }
+          body = { configs: [], teams: [], profiles: [] }
+        } else if (path === '/api/signup/settings') body = SETTINGS
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    return puts
+  }
+
+  it('la durée et une configuration non enregistrées retiennent la sortie ; « Enregistrer et quitter » enregistre les deux', async () => {
+    const puts = serve()
+    const user = userEvent.setup()
+    const { leave } = renderUnderDataRouter(<SignupSettingsPage />)
+    const minutes = await screen.findByLabelText('Durée de validité des liens (minutes)')
+    await user.clear(minutes)
+    await user.type(minutes, '30')
+    await user.click(await screen.findByRole('button', { name: '+ Ajouter une configuration' }))
+    await user.type(screen.getByTestId('signup-config').querySelector('input') as HTMLInputElement, 'example.org')
+    await leave()
+    const dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    expect(dialog).toHaveTextContent('Inscriptions')
+    expect(dialog).toHaveTextContent('Configurations d’inscription')
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer et quitter' }))
+    expect(await screen.findByText(ELSEWHERE)).toBeInTheDocument()
+    expect(puts.find((p) => p.path === '/api/signup/settings')?.body).toMatchObject({ link_minutes: 30 })
+    expect(puts.find((p) => p.path === '/api/signup/configs')?.body).toEqual({
+      configs: [{ domains: ['example.org'], team_id: null, profile_id: null }],
+    })
+  })
+
+  it('configuration refusée : on reste, la saisie est intacte, le refus se voit', async () => {
+    serve({ refuseConfigs: true })
+    const user = userEvent.setup()
+    const { leave } = renderUnderDataRouter(<SignupSettingsPage />)
+    await user.click(await screen.findByRole('button', { name: '+ Ajouter une configuration' }))
+    const domains = screen.getByTestId('signup-config').querySelector('input') as HTMLInputElement
+    await user.type(domains, 'example.org')
+    await leave()
+    const dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer et quitter' }))
+    expect(await screen.findByText(/« example.org » figure dans deux configurations/)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByText(ELSEWHERE)).not.toBeInTheDocument()
+    expect(screen.getByTestId('signup-config').querySelector('input')).toHaveValue('example.org')
+  })
+
+  it('sans droit de modifier : aucune question', async () => {
+    serve({ capabilities: ['settings:read'] })
+    const { leave } = renderUnderDataRouter(<SignupSettingsPage />)
+    expect(await screen.findByLabelText('Durée de validité des liens (minutes)')).toBeDisabled()
+    await leave()
+    expect(await screen.findByText(ELSEWHERE)).toBeInTheDocument()
   })
 })
