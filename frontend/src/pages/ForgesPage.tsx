@@ -20,10 +20,14 @@ function ConnectionPanel({ connection }: { connection: Connection }) {
   const { t } = useTranslation()
   const [filter, setFilter] = useState('')
   const valid = connection.last_status === 'valid'
+  // La connexion d'une autre personne, que voit l'administrateur global : il la gère mais
+  // ne se sert pas de son jeton (ticket 88bc0595), le serveur lui refuse donc la liste des
+  // dépôts. Le panneau ne la demande pas et n'affiche pas « 0 dépôt » (ticket 2d020bda).
+  const explorable = connection.owner !== 'person'
   const repos = useQuery({
     queryKey: ['repos', connection.id],
     queryFn: () => api.listConnectionRepositories(connection.id),
-    enabled: valid,
+    enabled: valid && explorable,
   })
   const all = repos.data?.repositories ?? []
   const shown = all.filter((r) => r.full_name.toLowerCase().includes(filter.toLowerCase()))
@@ -41,7 +45,7 @@ function ConnectionPanel({ connection }: { connection: Connection }) {
       <p className="muted">{t('connectionUsageHint')}</p>
       {!valid ? (
         <p className="text-danger">{t('panelError')}</p>
-      ) : (
+      ) : !explorable ? null : (
         <>
           <p>{t('repositoriesReadable', { count: repos.data?.total ?? 0 })}</p>
           <input

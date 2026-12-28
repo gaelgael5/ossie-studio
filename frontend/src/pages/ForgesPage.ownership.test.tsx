@@ -28,17 +28,19 @@ const SPACES = [
   { id: 's2', name: 'Boutique', my_rights: [] },
 ]
 
-function setup(connections: unknown[], databases: unknown[]) {
+function setup(connections: unknown[], databases: unknown[], extra: Record<string, unknown> = {}) {
   const replies: Record<string, unknown> = {
+    ...extra,
     '/api/connections': { connections },
     '/api/connections/forges': { forges: [] },
     '/api/db-connections': { connections: databases },
     '/api/db-connections/engines': { engines: [] },
     '/api/spaces': { spaces: SPACES },
   }
-  stubSessionFetch('fetch', vi.fn((path: string) =>
+  const fetched = vi.fn((path: string) =>
     Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(replies[path] ?? {})) }),
-  ))
+  )
+  stubSessionFetch('fetch', fetched)
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
@@ -46,6 +48,7 @@ function setup(connections: unknown[], databases: unknown[]) {
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return fetched
 }
 
 const INTRO = /Ce sont vos connexions personnelles : chacune sert dans vos sources de son espace/
@@ -114,5 +117,28 @@ describe('ForgesPage : connexions personnelles', () => {
     await userEvent.selectOptions(space, within(space).getByRole('option', { name: 'à rattacher à un espace' }))
     expect(screen.getByText('Stock de Max')).toBeInTheDocument()
     expect(screen.queryByText('Stock de Léa')).toBeNull()
+  })
+
+  // Ticket 2d020bda : l'administrateur global gère la connexion d'une autre personne mais ne
+  // s'en sert pas (ticket 88bc0595) ; le serveur lui refuse donc la liste des dépôts. Le
+  // panneau ne la demande pas et n'affiche aucun nombre, plutôt que « 0 dépôt » qui ferait
+  // croire que le jeton ne lit rien.
+  it('administrateur global : la forge d’une autre personne ne montre ni dépôts ni nombre', async () => {
+    const fetched = setup([forge({ id: 'f2', label: 'Forge de Max', ...OTHER })], [])
+    await userEvent.click(await rowOf('Forge de Max'))
+    expect(await screen.findByRole('heading', { name: 'Forge de Max' })).toBeInTheDocument()
+    expect(screen.queryByText(/Dépôts lisibles/)).toBeNull()
+    expect(screen.queryByLabelText('Filtrer les dépôts…')).toBeNull()
+    expect(fetched.mock.calls.some(([path]) => String(path).includes('/repositories'))).toBe(false)
+  })
+
+  it('propriétaire : sa forge montre ses dépôts et leur nombre', async () => {
+    const fetched = setup([forge({})], [], {
+      '/api/connections/f1/repositories': { repositories: [{ full_name: 'acme/livres' }], total: 1 },
+    })
+    await userEvent.click(await rowOf('Forge de Léa'))
+    expect(await screen.findByText('Dépôts lisibles : 1')).toBeInTheDocument()
+    expect(screen.getByText('acme/livres')).toBeInTheDocument()
+    expect(fetched.mock.calls.some(([path]) => String(path).includes('/repositories'))).toBe(true)
   })
 })
