@@ -6,6 +6,7 @@ import type { EnrichScope, EnrichValues } from '../apiClient'
 import { errorMessages } from '../errors'
 import { useFormEdits } from '../formEdits'
 import { ErrorList } from './ErrorList'
+import { UnsavedCloseDialog } from '../referentiels/unsaved'
 
 // Enrichissement d'un asset (clés x- humaines : nom métier, description métier,
 // concept, étiquettes), sur l'objet et chacun de ses champs. Partagé par la page
@@ -102,6 +103,17 @@ export function EnrichPanel({
     onError: (err) => setMessages(errorMessages(t, err)),
   })
 
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : « Annuler » ferme
+  // le panneau, et avec lui la saisie ; une valeur qui diffère de la lecture (`form.dirty`)
+  // fait d'abord demander. Le panneau n'est monté qu'avec le droit d'écrire.
+  const [confirming, setConfirming] = useState(false)
+  const requestClose = () => (form.dirty ? setConfirming(true) : onClose())
+  const saveAndClose = () => {
+    setConfirming(false)
+    // Un échec garde le panneau ouvert, avec la saisie et le message.
+    save.mutate(undefined, { onSuccess: () => onClose() })
+  }
+
   const update = (name: string, key: ScopeKey, value: string) => form.set(slot(name, key), value)
   const value = (name: string, key: ScopeKey) => form.values[slot(name, key)] ?? ''
 
@@ -170,7 +182,7 @@ export function EnrichPanel({
             <button type="button" className="btn btn-primary" onClick={() => save.mutate()} disabled={save.isPending}>
               {t('enrichSave')}
             </button>
-            <button type="button" className="btn" onClick={onClose}>
+            <button type="button" className="btn" onClick={requestClose}>
               {t('cancel')}
             </button>
           </div>
@@ -178,6 +190,15 @@ export function EnrichPanel({
       ) : (
         <p className="muted">{t('loading')}</p>
       )}
+      {confirming ? (
+        <UnsavedCloseDialog
+          label={t('enrichTitle', { title: view.data?.title ?? path })}
+          saving={save.isPending}
+          onStay={() => setConfirming(false)}
+          onDiscard={onClose}
+          onSave={saveAndClose}
+        />
+      ) : null}
     </div>
   )
 }
