@@ -34,6 +34,7 @@ import { IconButton } from '../components/IconButton'
 import { lazyChunk } from '../lazyChunk'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 import { useSpaceCapabilities } from '../spaceCapabilities'
+import { UnsavedCloseDialog } from '../referentiels/unsaved'
 
 // Page « Curation » (ticket docflow aeb2e429) : les assets RETENUS de toutes les
 // sources, pour les consulter et rédiger leurs descriptions. Rien à voir avec
@@ -1289,46 +1290,69 @@ function RedactionDialog({
     field === null
       ? t('curationWriteAssetTitle', { name: label })
       : t('curationWriteFieldTitle', { name: label, asset: detail.business_name || detail.title })
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : le texte a changé
+  // (signal `onChange` de l'éditeur), la croix et « Annuler » demandent d'abord, comme la
+  // fenêtre Markdown d'une propriété (ticket C12). La fenêtre ne s'ouvre qu'avec le droit
+  // d'écrire.
+  const [dirty, setDirty] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const requestClose = () => (dirty ? setConfirming(true) : onClose())
   return (
-    <div className="modal-backdrop">
-      <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel modal-editor">
-        <div className="row modal-head">
-          <h2>{title}</h2>
-          <IconButton icon="close" label={t('close')} onClick={onClose} />
-        </div>
-        <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
-        {sourceText ? (
-          // La description de la source reste visible pendant la rédaction :
-          // ce qu'on écrit la remplacera à l'affichage, sans l'effacer.
-          <p className="info-note small">
-            <strong>{t('curationFromSourceLabel')}</strong> {sourceText}
-          </p>
-        ) : null}
-        <Suspense fallback={<p className="muted">{t('loading')}</p>}>
-          <MarkdownEditor
-            initial={initial}
-            label={title}
-            fill
-            onReady={(h) => {
-              handle.current = h
-            }}
-          />
-        </Suspense>
-        <p className="small muted">{t('curationEditorHint')}</p>
-        <div className="row modal-foot">
-          <button type="button" className="btn" onClick={onClose}>
-            {t('cancelEdit')}
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={save.isPending}
-            onClick={() => save.mutate()}
-          >
-            {t('save')}
-          </button>
+    <>
+      <div className="modal-backdrop">
+        <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel modal-editor">
+          <div className="row modal-head">
+            <h2>{title}</h2>
+            <IconButton icon="close" label={t('close')} onClick={requestClose} />
+          </div>
+          <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
+          {sourceText ? (
+            // La description de la source reste visible pendant la rédaction :
+            // ce qu'on écrit la remplacera à l'affichage, sans l'effacer.
+            <p className="info-note small">
+              <strong>{t('curationFromSourceLabel')}</strong> {sourceText}
+            </p>
+          ) : null}
+          <Suspense fallback={<p className="muted">{t('loading')}</p>}>
+            <MarkdownEditor
+              initial={initial}
+              label={title}
+              fill
+              onReady={(h) => {
+                handle.current = h
+              }}
+              onChange={() => setDirty(true)}
+            />
+          </Suspense>
+          <p className="small muted">{t('curationEditorHint')}</p>
+          <div className="row modal-foot">
+            <button type="button" className="btn" onClick={requestClose}>
+              {t('cancelEdit')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={save.isPending}
+              onClick={() => save.mutate()}
+            >
+              {t('save')}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+      {confirming ? (
+        <UnsavedCloseDialog
+          label={title}
+          saving={save.isPending}
+          onStay={() => setConfirming(false)}
+          onDiscard={onClose}
+          onSave={() => {
+            // Un échec garde la fenêtre de rédaction ouverte, avec son message et le texte.
+            setConfirming(false)
+            save.mutate()
+          }}
+        />
+      ) : null}
+    </>
   )
 }
