@@ -703,6 +703,23 @@ describe('Cartographie — relations permises d’un type (ticket 2643fd8f)', ()
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : les vues et les
+  // présentations s'enregistrent par leur propre bouton ; quitter l'onglet les démonte.
+  it('quitter « Relations » avec des vues non enregistrées le demande ; « Rester » les garde', async () => {
+    const calls = setup()
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: 'Relations' }))
+    await user.click(screen.getByRole('button', { name: '+ Ajouter une vue' }))
+    await user.click(screen.getByRole('tab', { name: 'Résumé' }))
+    const dialog = screen.getByRole('dialog', { name: 'Modifications non enregistrées' })
+    expect(within(dialog).getByText('Vues des relations')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Rester' }))
+    expect(screen.getByRole('tab', { name: 'Relations' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: 'Enregistrer les vues' })).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+  })
+
   it('sans le droit de modifier : l’onglet est en lecture seule', async () => {
     setup({ capabilities: ['cartographie:read'] })
     await screen.findByRole('heading', { name: 'Processus de vente' })

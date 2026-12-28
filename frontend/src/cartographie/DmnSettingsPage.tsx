@@ -14,6 +14,7 @@ import { DECISIONS_TAB_PATH } from './DecisionsTab'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 import { useFormEdits } from '../formEdits'
 import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 
 // Écran « Personnalisation des diagrammes DMN » (ticket 78636c31, Gael le 05/12 : « il faut un
 // endroit dans la configuration pour paramétrer la personnalisation des diagram dmn »). Deux
@@ -34,7 +35,11 @@ export function DmnSettingsPage() {
   if (!ws.spaceId || !ws.branchId) {
     return <main>{ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}</main>
   }
-  return <SettingsScreen spaceId={ws.spaceId} branchId={ws.branchId} />
+  return (
+    <UnsavedProvider>
+      <SettingsScreen spaceId={ws.spaceId} branchId={ws.branchId} />
+    </UnsavedProvider>
+  )
 }
 
 function SettingsScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
@@ -132,13 +137,15 @@ function SettingsForm({
     })
   }
   /** « Enregistrer » : une case cochée pendant l'envoi reste après le retour (`settle`). */
-  const submit = () => {
+  const saveNow = () => {
     const sent = form.sending()
-    onSave({ ...answer.reglages, ...sent }).then(
-      () => form.settle(sent),
-      () => undefined, // Le refus s'affiche sous l'en-tête ; la saisie reste.
-    )
+    return onSave({ ...answer.reglages, ...sent }).then(() => form.settle(sent))
   }
+  // Le refus s'affiche sous l'en-tête ; la saisie reste.
+  const submit = () => void saveNow().catch(() => undefined)
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : quitter l'écran avec
+  // un réglage non enregistré le demande ; « Enregistrer et quitter » passe par le même envoi.
+  useUnsaved('dmn-settings', { label: t('dmnSettingsTitle'), dirty, saveable: true }, saveNow, form.discard)
   const absents = answer.absents.filter((n) => ELEMENTS.some((e) => admitted(e).includes(n)) || draft.styles[n])
   return (
     <>

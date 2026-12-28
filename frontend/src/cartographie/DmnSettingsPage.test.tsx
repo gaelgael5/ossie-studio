@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DmnSettingsPage } from './DmnSettingsPage'
 
@@ -104,5 +104,74 @@ describe('Personnalisation des diagrammes DMN (ticket 78636c31)', () => {
     expect(screen.queryByRole('region', { name: 'Types réglés absents de la cartographie' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(puts).toEqual([{ admis: { decision: ['Principle'] }, styles: {} }]))
+  })
+})
+
+// Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : quitter l'écran avec
+// un réglage non enregistré le demande.
+describe('Personnalisation des diagrammes DMN : garde de sortie', () => {
+  function setupRouted() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/dmn',
+          element: (
+            <QueryClientProvider client={client}>
+              <DmnSettingsPage />
+            </QueryClientProvider>
+          ),
+        },
+        { path: '/cartographie/decisions', element: <p>décisions</p> },
+        { path: '*', element: <p>ailleurs</p> },
+      ],
+      { initialEntries: ['/dmn'] },
+    )
+    render(<RouterProvider router={router} />)
+    return router
+  }
+  const guardDialog = () => screen.queryByRole('dialog', { name: 'Modifications non enregistrées' })
+  const box = () => screen.findByRole('checkbox', { name: 'Objet métier admis en Donnée d’entrée' })
+
+  it('une case cochée : « Retour » ouvre la fenêtre ; « Rester » garde la saisie', async () => {
+    const router = setupRouted()
+    const user = userEvent.setup()
+    await user.click(await box())
+    await user.click(screen.getAllByRole('link', { name: /décisions/i }).at(-1)!)
+    expect(guardDialog()).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Rester' }))
+    expect(router.state.location.pathname).toBe('/dmn')
+    expect(await box()).toBeChecked()
+  })
+
+  it('« Enregistrer et quitter » enregistre puis ouvre la page demandée', async () => {
+    const router = setupRouted()
+    const user = userEvent.setup()
+    await user.click(await box())
+    await user.click(screen.getAllByRole('link', { name: /décisions/i }).at(-1)!)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer et quitter' }))
+    await waitFor(() => expect(router.state.location.pathname).not.toBe('/dmn'))
+    expect(puts).toEqual([{ admis: { input_data: ['BusinessObject'] }, styles: {} }])
+  })
+
+  it('case cochée puis décochée : aucune fenêtre', async () => {
+    const router = setupRouted()
+    const user = userEvent.setup()
+    await user.click(await box())
+    await user.click(await box())
+    await user.click(screen.getAllByRole('link', { name: /décisions/i }).at(-1)!)
+    expect(guardDialog()).toBeNull()
+    await waitFor(() => expect(router.state.location.pathname).not.toBe('/dmn'))
+  })
+
+  it('enregistré puis quitté : aucune fenêtre', async () => {
+    const router = setupRouted()
+    const user = userEvent.setup()
+    await user.click(await box())
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled())
+    await user.click(screen.getAllByRole('link', { name: /décisions/i }).at(-1)!)
+    expect(guardDialog()).toBeNull()
+    await waitFor(() => expect(router.state.location.pathname).not.toBe('/dmn'))
   })
 })

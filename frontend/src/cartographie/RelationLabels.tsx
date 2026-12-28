@@ -6,6 +6,8 @@ import { api } from '../apiClient'
 import type { CartoTypeLabel } from '../apiClient'
 import { errorMessages } from '../errors'
 import { sameFormValue, useFormEdits } from '../formEdits'
+import { useUnsaved } from '../referentiels/unsaved'
+import { TYPE_SECTION_PREFIX } from './TypeDefinition'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
@@ -128,6 +130,14 @@ export function RelationLabels({
   // Comparées sous leur forme enregistrée : la relecture de ce qu'on vient d'envoyer ne passe
   // pas pour une écriture faite ailleurs.
   const changedElsewhere = form.edited('rows') && !sameFormValue(form.base('rows').map(labelOf), saved)
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : la page d'un type
+  // demande avant de quitter une saisie non enregistrée de cette section.
+  useUnsaved(
+    `${TYPE_SECTION_PREFIX}labels`,
+    { label: t('cartoLabelsTitle'), dirty: !readOnly && dirty, saveable: true },
+    () => save.mutateAsync(),
+    form.discard,
+  )
   const update = (index: number, patch: Partial<Row>) =>
     setRows((list) => list.map((row, i) => (i === index ? { ...row, ...patch } : row)))
   const move = (index: number, by: number) =>
