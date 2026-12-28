@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import type { RemarkDetail, RemarkMessage, RemarkPerson } from '../apiClient'
 import { RemarksPanel } from './RemarksPanel'
@@ -10,6 +10,14 @@ import { type RemarkTarget, RemarksProvider, useRemarkTarget, useRemarks } from 
 // (cible, visibilité, destinataires proposés et ajoutés), conversation et réponse.
 
 vi.mock('../workspace', () => ({ useOptionalWorkspace: () => ({ spaceId: 's1' }) }))
+
+// Le volet du compagnon, pour les seuls tests de la garde (fermeture du volet) : ailleurs,
+// pas de volet (null), comme avant.
+const dock = vi.hoisted(() => ({ current: null as null | { setOpen: (open: boolean) => void; showTab: () => void } }))
+vi.mock('../companion/CompanionProvider', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../companion/CompanionProvider')>()),
+  useCompanion: () => dock.current,
+}))
 
 const PATH = 'cartographie/objets/livre/liv-1.yaml'
 const TARGET: RemarkTarget = {
@@ -206,5 +214,92 @@ describe('Onglet Remarques', () => {
     expect(items[0]).not.toHaveTextContent('agent')
     expect(items[1]).toHaveTextContent('Bob')
     expect(items[1]).toHaveTextContent('par l’agent Claude, pour son compte')
+  })
+})
+
+// Ticket 2 de l'epic « Ne jamais perdre une saisie » : une remarque ou une réponse en cours
+// de rédaction n'est pas perdue sans question quand on ferme le volet, « Annuler » ou
+// « Retour ».
+describe('Onglet Remarques — garde de sortie', () => {
+  let setOpen = vi.fn()
+  beforeEach(() => {
+    setOpen = vi.fn()
+    dock.current = { setOpen, showTab: () => undefined }
+  })
+  afterEach(() => {
+    dock.current = null
+  })
+  const guard = () => screen.queryByRole('dialog', { name: 'Modifications non enregistrées' })
+
+  it('nouvelle remarque sans rien saisir : « Annuler » et la croix ferment sans question', async () => {
+    setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouvelle remarque' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(guard()).toBeNull()
+    expect(await screen.findByRole('button', { name: /Le bon éditeur/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Nouvelle remarque' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer les remarques' }))
+    expect(guard()).toBeNull()
+    expect(setOpen).toHaveBeenCalledWith(false)
+  })
+
+  it('nouvelle remarque en cours : « Annuler » demande ; « Rester » garde le texte, « Quitter sans enregistrer » revient à la liste', async () => {
+    const calls = setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouvelle remarque' }))
+    const text = screen.getByRole('textbox', { name: 'Remarque' })
+    fireEvent.change(text, { target: { value: 'À revoir' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(guard()).not.toBeNull()
+    // Poser la remarque la publie aux destinataires : la garde ne le fait pas à leur place.
+    expect(screen.queryByRole('button', { name: 'Enregistrer et quitter' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Rester' }))
+    expect(guard()).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Remarque' })).toHaveValue('À revoir')
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Quitter sans enregistrer' }))
+    expect(await screen.findByRole('button', { name: /Le bon éditeur/ })).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
+  it('un destinataire retiré compte aussi comme une saisie en cours', async () => {
+    setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouvelle remarque' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retirer Cyd' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(guard()).not.toBeNull()
+  })
+
+  it('nouvelle remarque en cours : la croix du volet demande ; « Quitter sans enregistrer » ferme et abandonne', async () => {
+    setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouvelle remarque' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Remarque' }), { target: { value: 'À revoir' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer les remarques' }))
+    expect(guard()).not.toBeNull()
+    expect(setOpen).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Rester' }))
+    expect(screen.getByRole('textbox', { name: 'Remarque' })).toHaveValue('À revoir')
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer les remarques' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Quitter sans enregistrer' }))
+    expect(setOpen).toHaveBeenCalledWith(false)
+    expect(screen.queryByRole('textbox', { name: 'Remarque' })).toBeNull()
+  })
+
+  it('réponse en cours : « Retour » et la croix demandent ; après l’envoi, plus de question', async () => {
+    setup()
+    fireEvent.click(await screen.findByRole('button', { name: /Le bon éditeur/ }))
+    await screen.findByRole('list', { name: 'Conversation' })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Votre réponse' }), { target: { value: 'Oui' } })
+    fireEvent.click(screen.getByRole('button', { name: '← Toutes les remarques' }))
+    expect(guard()).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Rester' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer les remarques' }))
+    expect(guard()).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Rester' }))
+    expect(screen.getByRole('textbox', { name: 'Votre réponse' })).toHaveValue('Oui')
+    fireEvent.click(screen.getByRole('button', { name: 'Répondre' }))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Votre réponse' })).toHaveValue(''))
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer les remarques' }))
+    expect(guard()).toBeNull()
+    expect(setOpen).toHaveBeenCalledWith(false)
   })
 })
