@@ -28,6 +28,7 @@ import asyncpg
 import pytest
 from httpx import AsyncClient, Response
 
+from ossie_studio.forges.source_links import source_forge_linker
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.sources import connection_use
 from ossie_studio.sources.connection_prints import access_digest, db_record_print
@@ -722,3 +723,66 @@ async def test_l_empreinte_de_la_base_ne_vaut_pas_dans_un_autre_espace(scene: St
                 await connection_use.forge_for_source(conn, scene.other_space, branch, git)
             assert refused.value.code == PRINT
     assert scene.secrets_read == []
+
+
+# --- Liens « Ouvrir dans la forge » (ticket 65734e5d) --------------------------------------
+#
+# Une source qui cite une connexion personnelle valide a ses liens vers la forge, comme avec
+# une connexion d'espace ; montrés à toute personne qui explore la source (décision de Gael,
+# 28/12/2026). Sans empreinte valide, pas de lien : il montrerait un dépôt que personne n'a
+# validé. Un lien ne lit aucun jeton.
+
+_FILE_LINK = "https://github.com/octocat/r0/blob/main/src/a.py#L3"
+
+
+async def _link(scene: Stage, manifest: str, branch: uuid.UUID | None = None) -> str | None:
+    space_id = uuid.UUID(scene.space.space_id)
+    async with scene.app.state.pool.acquire() as conn:
+        linker = await source_forge_linker(
+            conn, space_id, branch or uuid.UUID(scene.space.branch_id), manifest
+        )
+    return linker("src/a.py", 3) if linker is not None else None
+
+
+async def test_lien_forge_d_une_connexion_personnelle_avec_l_empreinte(scene: Stage) -> None:
+    await _declare(scene)
+    assert await _link(scene, _git("depot", "alice-gh")) == _FILE_LINK
+    # Le même lien qu'avec une connexion d'espace de la même forge.
+    assert await _link(scene, _git("depot", "forge-a")) == _FILE_LINK
+    # Sur une branche de travail, l'empreinte de la base vaut aussi.
+    async with scene.app.state.pool.acquire() as conn:
+        work = await _work_branch(conn, uuid.UUID(scene.space.space_id), "liens")
+    assert await _link(scene, _git("depot", "alice-gh"), work) == _FILE_LINK
+    assert scene.secrets_read == []
+
+
+@pytest.mark.parametrize("change", list(_OUTSIDE_GIT), ids=list(_OUTSIDE_GIT))
+async def test_pas_de_lien_forge_si_le_manifeste_a_change_hors_d_ossie(
+    scene: Stage, change: str
+) -> None:
+    await _declare(scene, exclusions=["vendor"])
+    changed = _git("depot", "alice-gh", **{"exclusions": ["vendor"], **_OUTSIDE_GIT[change]})
+    assert await _link(scene, changed) is None
+    assert scene.secrets_read == []
+
+
+async def test_pas_de_lien_forge_sans_empreinte_ni_hors_de_l_espace(scene: Stage) -> None:
+    # Créée hors d'Ossie : aucune empreinte.
+    assert await _link(scene, _git("depot", "alice-gh")) is None
+    # Personnelle, mais déclarée dans un autre espace.
+    await _personal_forge(scene.alice, "alice-b", scene.other_space)
+    assert await _link(scene, _git("depot", "alice-b")) is None
+    # Slug inconnu.
+    assert await _link(scene, _git("depot", "inconnue")) is None
+    assert scene.secrets_read == []
+
+
+async def test_pas_de_lien_forge_quand_le_proprietaire_a_perdu_ses_droits(scene: Stage) -> None:
+    await _declare(scene)
+    async with scene.app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE profiles SET capabilities = $2 WHERE name = $1",
+            ALICE,
+            ["spaces:read", "sources:read", "sources:collect"],
+        )
+    assert await _link(scene, _git("depot", "alice-gh")) is None

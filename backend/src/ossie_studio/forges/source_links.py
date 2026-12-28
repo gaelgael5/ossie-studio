@@ -12,8 +12,8 @@ from collections.abc import Callable
 
 import asyncpg
 
-from ossie_studio.connections.space_connections import db_space_connection_by_slug
 from ossie_studio.forges.links import forge_file_url
+from ossie_studio.sources.connection_use import db_linkable_forge
 from ossie_studio.sources.explorer import GIT_SOURCE_TYPE
 from ossie_studio.sources.manifest import ManifestError, parse_manifest
 
@@ -22,12 +22,16 @@ ForgeLinker = Callable[[str, int | None], str | None]
 
 
 async def source_forge_linker(
-    conn: asyncpg.Connection, space_id: uuid.UUID, manifest_text: str | None
+    conn: asyncpg.Connection,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    manifest_text: str | None,
 ) -> ForgeLinker | None:
     """Le calcul des liens vers la forge des fichiers de la source dont `manifest_text`
-    est le manifeste, dans l'espace `space_id` ; None pour une source qui n'est pas Git
-    (base, contrat déposé), un manifeste illisible ou une connexion qui n'est pas une
-    connexion de l'espace (ticket d6c0e8f2) : pas de lien plutôt qu'un lien faux."""
+    est le manifeste, sur la branche `branch_id` de l'espace `space_id` ; None pour une
+    source qui n'est pas Git (base, contrat déposé), un manifeste illisible, ou une
+    connexion qui ne sert pas à cette source (`connection_use.db_linkable_forge`) : pas de
+    lien plutôt qu'un lien faux."""
     if not manifest_text:
         return None
     try:
@@ -36,7 +40,7 @@ async def source_forge_linker(
         return None
     if manifest.type != GIT_SOURCE_TYPE:
         return None
-    connection = await db_space_connection_by_slug(conn, space_id, manifest.connection)
+    connection = await db_linkable_forge(conn, space_id, branch_id, manifest)
     if connection is None:
         return None
     repo = str(manifest.parameters.get("repository") or "")
