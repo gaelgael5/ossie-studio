@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
+import { api } from '../apiClient'
 import type { CartoGabarit, CartoGabaritTree } from '../apiClient'
 import { UnsavedProvider } from '../referentiels/unsaved'
 import { TypeProducers, capRefusal, nameRefusal, settingOf, toggleRelationProperty } from './TypeProducers'
@@ -473,5 +474,60 @@ describe('Règles de l’onglet', () => {
         vus: { proprietes: [], relations: [] },
       }),
     ).toEqual({ nom: 'g', relations_decochees: [FLUX_IN] })
+  })
+})
+
+// Cause B (ticket a4bc300a) : le réglage en cours survit à une relecture des gabarits qui
+// change ce qui est enregistré ; une frappe faite pendant l'envoi reste au retour.
+describe('Producteurs de contenu : la saisie survit aux relectures', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+  function tabLive() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <UnsavedProvider>
+          <TypeProducers spaceId="S" branchId="B" slug="application" typeTitle="Application" readOnly={false} />
+        </UnsavedProvider>
+      </QueryClientProvider>,
+    )
+    return client
+  }
+
+  it('une écriture faite ailleurs ne remplace pas le titre saisi ; l’avis le dit', async () => {
+    const state = { gabarits: [{ nom: 'indexation' }] as CartoGabarit[] }
+    serve(state, [])
+    const client = tabLive()
+    const user = userEvent.setup()
+    const box = await screen.findByRole('textbox', { name: 'Titre de la section Flux, l’objet est la source' })
+    await user.clear(box)
+    await user.type(box, 'Transmet')
+    state.gabarits = [{ nom: 'indexation' }, { nom: 'archivage' }]
+    await client.invalidateQueries({ queryKey: ['carto-gabarits'] })
+    // La liste des gabarits est une seule valeur : la saisie reste entière, l'avis le dit.
+    expect(await screen.findByText(/Ce type a été modifié ailleurs/)).toBeInTheDocument()
+    expect(titleBox('l’objet est la source')).toHaveValue('Transmet')
+    await user.click(screen.getByRole('button', { name: 'Recharger' }))
+    expect(await screen.findByRole('tab', { name: 'archivage' })).toBeInTheDocument()
+  })
+
+  it('une frappe faite pendant l’envoi est encore là au retour', async () => {
+    serve({ gabarits: [{ nom: 'indexation' }] }, [])
+    let answer: (v: { gabarits: CartoGabarit[]; arbre: CartoGabaritTree; revision: null }) => void = () => {}
+    const save = vi.spyOn(api, 'saveCartoGabarits').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    tabLive()
+    const user = userEvent.setup()
+    const box = await screen.findByRole('textbox', { name: 'Titre de la section Flux, l’objet est la source' })
+    await user.clear(box)
+    await user.type(box, 'Trans')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les gabarits' }))
+    await waitFor(() => expect(save).toHaveBeenCalled())
+    await user.type(titleBox('l’objet est la source'), 'met')
+    answer({ gabarits: save.mock.calls[0][3], arbre: TREE, revision: null })
+    await screen.findByRole('button', { name: 'Enregistrer les gabarits' })
+    expect(titleBox('l’objet est la source')).toHaveValue('Transmet')
+    expect(screen.queryByText(/modifié ailleurs/)).toBeNull()
   })
 })

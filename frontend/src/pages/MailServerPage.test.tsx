@@ -84,7 +84,11 @@ function setup(
       }
       let body: unknown = {}
       if (path === '/api/session') body = { user: { email: 'a@b.c', capabilities }, capabilities, is_admin: admin }
-      else if (path === '/api/mail/server') body = method === 'PUT' ? { ...server(), ...JSON.parse(String(init!.body)) } : server()
+      else if (path === '/api/mail/server') {
+        // Le réglage enregistré est rangé : la relecture qui suit le rend (ticket a4bc300a).
+        if (method === 'PUT') Object.assign(saved, JSON.parse(String(init!.body)))
+        body = server()
+      }
       else if (path === '/api/mail/server/test') body = { ok: true }
       else if (path === '/api/mail/templates/sync') {
         allSynced = true

@@ -7,6 +7,7 @@ import type { SecretRow as SecretData } from '../apiClient'
 import { errorMessages } from '../errors'
 import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
+import { useFieldEdit } from '../formEdits'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
@@ -68,7 +69,7 @@ function SecretRow({
   categoryName: string
   /** La catégorie se saisit en deux champs (utilisateur d'API et jeton). */
   pair: boolean
-  invalidate: () => void
+  invalidate: () => Promise<unknown>
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
@@ -77,15 +78,19 @@ function SecretRow({
   const canWrite = useGlobalCan()('secrets:write') || scope === 'mine'
   const source = SOURCES[scope]
   const labels = pairLabels(t, secret.category)
-  const [label, setLabel] = useState(secret.label)
+  // Le libellé suit la relecture tant qu'on n'y touche pas (cause C, ticket 133374a1).
+  const label = useFieldEdit(secret.label)
   const [newValue, setNewValue] = useState('')
   const [newUser, setNewUser] = useState('')
   // Suppression irréversible (la valeur chiffrée est perdue) : confirmée en ligne.
   const [confirming, setConfirming] = useState(false)
 
   const rename = useMutation({
-    mutationFn: () => source.rename(secret.slug, label.trim()),
-    onSuccess: invalidate,
+    mutationFn: (sent: { value: string }) => source.rename(secret.slug, sent.value.trim()),
+    onSuccess: async (_r, sent) => {
+      await invalidate()
+      label.settle(sent)
+    },
     onError,
   })
   const replaceValue = useMutation({
@@ -118,14 +123,14 @@ function SecretRow({
           <input
             className="input"
             aria-label={t('colLabel')}
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
+            value={label.value}
+            onChange={(e) => label.set(e.target.value)}
           />
           <button
             type="button"
             className="btn btn-sm"
-            disabled={rename.isPending || !label.trim()}
-            onClick={() => rename.mutate()}
+            disabled={rename.isPending || !label.value.trim()}
+            onClick={() => rename.mutate(label.sending())}
           >
             {t('renameSecret')}
           </button>

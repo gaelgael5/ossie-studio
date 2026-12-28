@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { conflictingFields, mergedValues, noEdits, sameFormValue, settledEdits, useFormEdits, withEdit } from './formEdits'
+import { conflictingFields, mergedValues, noEdits, sameFormValue, settledEdits, useFieldEdit, useFormEdits, withEdit } from './formEdits'
 
 // Cause commune n° 4 (ticket 83b95514) : l'utilitaire seul. Les écrans qui s'en servent ont
 // leurs propres tests de reproduction (C7, C10, C11).
@@ -95,5 +95,30 @@ describe('formEdits — useFormEdits', () => {
     expect(result.current.base('summary')).toBe('Un désert.')
     expect(result.current.base('title')).toBe('Les Sables II')
     expect(result.current.changedElsewhere).toEqual(['summary'])
+  })
+})
+
+describe('useFieldEdit : un formulaire d’un seul champ (cause C, ticket 133374a1)', () => {
+  it('suit la relecture tant qu’on n’y touche pas, garde une saisie, la retire une fois envoyée', () => {
+    const { result, rerender } = renderHook(({ server }) => useFieldEdit(server), { initialProps: { server: 'Ventes' } })
+    rerender({ server: 'Logistique' })
+    expect(result.current.value).toBe('Logistique')
+    expect(result.current.dirty).toBe(false)
+    expect(result.current.sending()).toEqual({ value: 'Logistique' })
+
+    act(() => result.current.set('Achats'))
+    rerender({ server: 'Ventes' })
+    expect(result.current.value).toBe('Achats')
+    expect(result.current.dirty).toBe(true)
+
+    const sent = result.current.sending()
+    rerender({ server: 'Achats' })
+    act(() => result.current.settle(sent))
+    expect(result.current.dirty).toBe(false)
+    expect(result.current.value).toBe('Achats')
+
+    act(() => result.current.set('Ventes'))
+    act(() => result.current.discard())
+    expect(result.current.value).toBe('Achats')
   })
 })

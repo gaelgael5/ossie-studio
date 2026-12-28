@@ -1,10 +1,10 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
-import type { CartoObjectDetail, CartoObjectPresentation, CartoRelationSide } from '../apiClient'
+import type { CartoObjectDetail, CartoObjectPresentation, CartoPresentation, CartoRelationSide } from '../apiClient'
 import { RelationChevrons, orderedSides, withoutPresented } from './RelationChevrons'
 
 // Le rendu Markdown réel (BlockNote) n'a pas sa place ici : le texte suffit.
@@ -242,8 +242,19 @@ describe('Tableau : tri par en-tête et filtre texte (ticket d687d59d)', () => {
 describe('Réglage dans le type', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  // Comme la page du type : la liste enregistrée vient de la lecture `carto-type`, que
+  // l'enregistrement invalide. `stored()` rend ce que le faux serveur a reçu en dernier.
+  function TypePageLike({ stored }: { stored: () => CartoPresentation[] }) {
+    const read = useQuery({ queryKey: ['carto-type', 'S', 'B', 'chaine'], queryFn: () => Promise.resolve(stored()) })
+    if (!read.data) return null
+    return (
+      <TypePresentations spaceId="S" branchId="B" slug="chaine" saved={read.data} relationTypes={[{ slug: 'compose', title: 'Compose' }]} objectTypes={[{ slug: 'etape', title: 'Étape' }, { slug: 'app', title: 'Application' }]} readOnly={false} />
+    )
+  }
+
   it('choisir Chevrons, la relation et la propriété d’ordre, puis enregistrer', async () => {
     const calls: { path: string; method?: string; body?: string }[] = []
+    let stored: CartoPresentation[] = []
     vi.stubGlobal(
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
@@ -251,17 +262,20 @@ describe('Réglage dans le type', () => {
         let body: unknown = {}
         if (path.endsWith('/types/compose')) body = { document: { properties: { ordre: { type: 'integer', title: 'Ordre' } } } }
         if (path.endsWith('/types/etape')) body = { document: { properties: { sortValue: { type: 'integer', title: 'sortValue' } } } }
-        if (init?.method === 'PUT') body = { ...JSON.parse(String(init.body)), revision: 'r1' }
+        if (init?.method === 'PUT') {
+          body = { ...JSON.parse(String(init.body)), revision: 'r1' }
+          stored = (body as { presentations: CartoPresentation[] }).presentations
+        }
         return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
       }),
     )
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <TypePresentations spaceId="S" branchId="B" slug="chaine" saved={[]} relationTypes={[{ slug: 'compose', title: 'Compose' }]} objectTypes={[{ slug: 'etape', title: 'Étape' }, { slug: 'app', title: 'Application' }]} readOnly={false} />
+        <TypePageLike stored={() => stored} />
       </QueryClientProvider>,
     )
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: '+ Ajouter une présentation' }))
+    await user.click(await screen.findByRole('button', { name: '+ Ajouter une présentation' }))
     expect(screen.getByRole('combobox', { name: 'Format de la présentation 1' })).toHaveValue('chevrons')
     expect(screen.getByRole('button', { name: 'Enregistrer la présentation' })).toBeDisabled()
     await user.selectOptions(screen.getByRole('combobox', { name: 'Relation de la présentation 1' }), 'compose')

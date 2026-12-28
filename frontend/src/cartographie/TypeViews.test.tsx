@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
+import { api } from '../apiClient'
 import type { CartoObjectDetail, CartoView } from '../apiClient'
 import { ObjectViews, TypeViews } from './TypeViews'
 import { VIEW_FORMATS } from './viewFormats'
@@ -117,5 +118,60 @@ describe('Vues dans la fiche d’un objet (ticket 9dcdab3d)', () => {
     expect(zones.map((z) => z.getAttribute('aria-label'))).toEqual(['Premier', 'Vues des relations'])
     expect(zones[0]).toHaveTextContent('Contenu 1 de VEL')
     expect(zones[1]).toHaveTextContent('Contenu 2 de VEL')
+  })
+})
+
+// Cause B (ticket a4bc300a) : une vue ajoutée et non enregistrée survit à la relecture du
+// type ; une frappe faite pendant l'envoi reste au retour.
+describe('Vues des relations : la saisie survit aux relectures', () => {
+  const ESSAI: CartoView = { format: 'essai', relation: 'compose' }
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    delete VIEW_FORMATS.essai
+  })
+  function renderLive(saved: CartoView[]) {
+    VIEW_FORMATS.essai = {
+      label: 'cartoViewsTitle',
+      create: () => ({ format: 'essai', relation: 'compose' }),
+      Editor: () => null,
+      Render: () => null,
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const ui = (value: CartoView[]) => (
+      <QueryClientProvider client={client}>
+        <TypeViews spaceId="S" branchId="B" slug="chaine" saved={value} relationTypes={[]} objectTypes={[]} readOnly={false} />
+      </QueryClientProvider>
+    )
+    const view = render(ui(saved))
+    return { relire: (value: CartoView[]) => view.rerender(ui(value)) }
+  }
+  const title = (rank: number) => screen.getByRole('textbox', { name: `Titre de la vue ${rank}` })
+
+  it('une vue ajoutée reste après une écriture faite ailleurs ; l’avis le dit', async () => {
+    const { relire } = renderLive([ESSAI])
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '+ Ajouter une vue' }))
+    await user.type(title(2), 'Flux sortants')
+    relire([{ ...ESSAI, titre: 'Écrite ailleurs' }])
+    expect(title(2)).toHaveValue('Flux sortants')
+    expect(screen.getByText(/Ce type a été modifié ailleurs/)).toBeInTheDocument()
+  })
+
+  it('une frappe faite pendant l’envoi est encore là au retour', async () => {
+    let answer: (v: { vues: CartoView[]; revision: null }) => void = () => {}
+    const save = vi.spyOn(api, 'saveCartoViews').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const { relire } = renderLive([ESSAI])
+    const user = userEvent.setup()
+    await user.type(title(1), 'Flux')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les vues' }))
+    await waitFor(() => expect(save).toHaveBeenCalled())
+    await user.type(title(1), ' sortants')
+    const sent = { ...ESSAI, titre: 'Flux' }
+    answer({ vues: [sent], revision: null })
+    relire([sent])
+    await screen.findByRole('button', { name: 'Enregistrer les vues' })
+    expect(title(1)).toHaveValue('Flux sortants')
+    expect(screen.queryByText(/modifié ailleurs/)).toBeNull()
   })
 })

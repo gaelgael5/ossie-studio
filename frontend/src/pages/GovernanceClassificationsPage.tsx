@@ -10,6 +10,7 @@ import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { GovernanceFrame } from '../components/GovernanceFrame'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 import { useSpaceCapabilities } from '../spaceCapabilities'
+import { useFormEdits } from '../formEdits'
 
 const EMPTY_LEVEL: LevelInput = {
   name: '',
@@ -355,7 +356,7 @@ function SchemeDetail({
 }: {
   scheme: ClassificationScheme
   others: ClassificationScheme[]
-  invalidate: () => void
+  invalidate: () => Promise<unknown>
   onError: (err: unknown) => void
   onDeleted: () => void
   setMessages: (m: string[]) => void
@@ -363,27 +364,29 @@ function SchemeDetail({
   const { t } = useTranslation()
   // Mêmes droits que la page (ticket 86c29891) : sans eux, le schéma se lit seulement.
   const canWrite = useSpaceCapabilities().can('governance:write')
-  const [name, setName] = useState(scheme.name)
-  const [description, setDescription] = useState(scheme.description)
-  const [badgePrefix, setBadgePrefix] = useState(scheme.badge_prefix)
-  const [multiValue, setMultiValue] = useState(scheme.multi_value)
-  const [isPrimary, setIsPrimary] = useState(scheme.is_primary)
+  // Le formulaire reste affiché pendant les relectures : il ne garde que ce que la personne
+  // a modifié, un champ non touché montre la dernière lecture (cause C, ticket 133374a1).
+  const form = useFormEdits({
+    name: scheme.name,
+    description: scheme.description,
+    badge_prefix: scheme.badge_prefix,
+    multi_value: scheme.multi_value,
+    is_primary: scheme.is_primary,
+  })
+  const { name, description, badge_prefix: badgePrefix, multi_value: multiValue, is_primary: isPrimary } = form.values
   const [level, setLevel] = useState<LevelInput>(EMPTY_LEVEL)
   const [editingLevelId, setEditingLevelId] = useState<string | null>(null)
   const setLevelField = <K extends keyof LevelInput>(key: K, value: LevelInput[K]) =>
     setLevel((l) => ({ ...l, [key]: value }))
 
+  // La route remplace le schéma : tous les champs partent, les non modifiés tels que relus.
   const save = useMutation({
-    mutationFn: () =>
-      api.updateScheme(scheme.id, {
-        name,
-        description,
-        badge_prefix: badgePrefix,
-        multi_value: multiValue,
-        is_primary: isPrimary,
-        display_order: scheme.display_order,
-      }),
-    onSuccess: invalidate,
+    mutationFn: (sent: Partial<typeof form.values>) =>
+      api.updateScheme(scheme.id, { ...form.values, ...sent, display_order: scheme.display_order }),
+    onSuccess: async (_saved, sent) => {
+      await invalidate()
+      form.settle(sent)
+    },
     onError,
   })
   const removeScheme = useMutation({
@@ -499,7 +502,7 @@ function SchemeDetail({
           onSubmit={(e) => {
             e.preventDefault()
             setMessages([])
-            save.mutate()
+            save.mutate(form.sending())
           }}
         >
           {/* Lecture seule sans le droit : les champs se lisent, grisés, sans « Enregistrer ». */}
@@ -509,7 +512,7 @@ function SchemeDetail({
               <label className="field-label" htmlFor="d-name">
                 {t('schemeNameLabel')}
               </label>
-              <input id="d-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
+              <input id="d-name" className="input" value={name} onChange={(e) => form.set('name', e.target.value)} />
             </div>
             <div className="field">
               <label className="field-label" htmlFor="d-id">
@@ -522,12 +525,12 @@ function SchemeDetail({
               <label className="field-label" htmlFor="d-prefix">
                 {t('badgePrefixLabel')}
               </label>
-              <input id="d-prefix" className="input" value={badgePrefix} onChange={(e) => setBadgePrefix(e.target.value)} />
+              <input id="d-prefix" className="input" value={badgePrefix} onChange={(e) => form.set('badge_prefix', e.target.value)} />
             </div>
             <div className="field">
               <span className="field-label">{t('multiValueLabel')}</span>
               <label className="row">
-                <input type="checkbox" checked={multiValue} onChange={(e) => setMultiValue(e.target.checked)} />
+                <input type="checkbox" checked={multiValue} onChange={(e) => form.set('multi_value', e.target.checked)} />
                 {multiValue ? t('yes') : t('no')}
               </label>
             </div>
@@ -536,14 +539,14 @@ function SchemeDetail({
             <label className="field-label" htmlFor="d-desc">
               {t('schemeDescriptionLabel')}
             </label>
-            <input id="d-desc" className="input" value={description} onChange={(e) => setDescription(e.target.value)} />
+            <input id="d-desc" className="input" value={description} onChange={(e) => form.set('description', e.target.value)} />
           </div>
           <label className="row">
             <input
               type="checkbox"
               checked={isPrimary}
               disabled={multiValue}
-              onChange={(e) => setIsPrimary(e.target.checked)}
+              onChange={(e) => form.set('is_primary', e.target.checked)}
             />
             {t('primaryLabel')}
           </label>

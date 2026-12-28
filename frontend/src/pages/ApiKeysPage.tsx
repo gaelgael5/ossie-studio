@@ -5,6 +5,7 @@ import { api, type ApiKeyItem, type ApiKeyOptions } from '../apiClient'
 import { errorMessages } from '../errors'
 import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
+import { useFieldEdit } from '../formEdits'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { CopyButton } from '../components/CopyButton'
@@ -151,20 +152,25 @@ function ApiKeyRow({
   apiKey: ApiKeyItem
   profiles: AgentProfileOption[]
   formatDate: (iso: string) => string
-  invalidate: () => void
+  invalidate: () => Promise<unknown>
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
   // Changer le profil et révoquer exigent `api_keys:write` ; en lecture, la ligne reste lisible.
   const canWrite = useGlobalCan()('api_keys:write')
-  const [profileId, setProfileId] = useState(apiKey.agent_profile.id)
+  // Le profil suit la relecture tant qu'on n'y touche pas ; un choix en cours y survit (cause C,
+  // ticket 133374a1).
+  const profileId = useFieldEdit(apiKey.agent_profile.id)
   // Révocation définitive : confirmée en ligne.
   const [confirming, setConfirming] = useState(false)
   const active = apiKey.state === 'active'
 
   const change = useMutation({
-    mutationFn: () => api.changeApiKeyProfile(apiKey.id, profileId),
-    onSuccess: invalidate,
+    mutationFn: (sent: { value: string }) => api.changeApiKeyProfile(apiKey.id, sent.value),
+    onSuccess: async (_r, sent) => {
+      await invalidate()
+      profileId.settle(sent)
+    },
     onError,
   })
   const revoke = useMutation({
@@ -192,14 +198,14 @@ function ApiKeyRow({
               id={`profile-${apiKey.id}`}
               label={t('apiKeysColProfile')}
               profiles={profiles}
-              value={profileId}
-              onChange={setProfileId}
+              value={profileId.value}
+              onChange={profileId.set}
             />
             <button
               type="button"
               className="btn btn-sm"
-              disabled={change.isPending || profileId === apiKey.agent_profile.id}
-              onClick={() => change.mutate()}
+              disabled={change.isPending || !profileId.dirty}
+              onClick={() => change.mutate(profileId.sending())}
             >
               {t('apiKeysApplyProfile')}
             </button>
@@ -386,7 +392,7 @@ export function ApiKeysPage() {
               <tbody>
                 {keys.map((k) => (
                   <ApiKeyRow
-                    key={`${k.id}-${k.agent_profile.id}`}
+                    key={k.id}
                     apiKey={k}
                     profiles={profiles}
                     formatDate={formatDate}

@@ -10,6 +10,7 @@ import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { CopyButton } from '../components/CopyButton'
+import { useFieldEdit, useFormEdits } from '../formEdits'
 
 // Qui règle quoi (le serveur reste juge, `api/oidc.py`). Un connecteur décide qui peut se
 // connecter et où part le secret du client : le déclarer, ses domaines, sa phrase de connexion
@@ -30,19 +31,24 @@ function ConnectorMappings({
   connector: OidcConnectorItem
   profiles: ProfileItem[]
   pinnedCount: number
-  invalidate: () => void
+  invalidate: () => Promise<unknown>
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
   const canWrite = useGlobalCan()('oidc:write')
   const isAdmin = useIsAdmin()
-  const [claim, setClaim] = useState(connector.roles_claim)
+  // Les champs de ces sections suivent la relecture tant qu'on n'y touche pas (cause C,
+  // ticket 133374a1) : « Enregistrer » ne renvoie pas une valeur périmée.
+  const claim = useFieldEdit(connector.roles_claim)
   const [roleValue, setRoleValue] = useState('')
   const [profileId, setProfileId] = useState('')
 
   const saveClaim = useMutation({
-    mutationFn: () => api.setRolesClaim(connector.id, claim),
-    onSuccess: invalidate,
+    mutationFn: (sent: { value: string }) => api.setRolesClaim(connector.id, sent.value),
+    onSuccess: async (_r, sent) => {
+      await invalidate()
+      claim.settle(sent)
+    },
     onError,
   })
   const addMapping = useMutation({
@@ -78,7 +84,7 @@ function ConnectorMappings({
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          saveClaim.mutate()
+          saveClaim.mutate(claim.sending())
         }}
         className="measure"
       >
@@ -90,9 +96,9 @@ function ConnectorMappings({
             <input
               id={`claim-${connector.id}`}
               className="input"
-              value={claim}
+              value={claim.value}
               readOnly={!isAdmin}
-              onChange={(e) => setClaim(e.target.value)}
+              onChange={(e) => claim.set(e.target.value)}
             />
             {isAdmin ? (
               <button type="submit" className="btn" disabled={saveClaim.isPending}>
@@ -215,24 +221,27 @@ function ConnectorLoginRouting({
   onError,
 }: {
   connector: OidcConnectorItem
-  invalidate: () => void
+  invalidate: () => Promise<unknown>
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
   const canWrite = useGlobalCan()('oidc:write')
   const isAdmin = useIsAdmin()
-  const [domains, setDomains] = useState(showDomains(connector.email_domains))
-  const [prompt, setPrompt] = useState(connector.login_prompt)
+  const form = useFormEdits({ domains: showDomains(connector.email_domains), prompt: connector.login_prompt })
+  const { domains, prompt } = form.values
   const [saved, setSaved] = useState(false)
 
+  // La route prend les deux champs : le champ non modifié part tel que relu.
   const save = useMutation({
-    mutationFn: () => api.setLoginRouting(connector.id, domains, prompt),
+    mutationFn: (sent: Partial<typeof form.values>) => {
+      const body = { ...form.values, ...sent }
+      return api.setLoginRouting(connector.id, body.domains, body.prompt)
+    },
     onMutate: () => setSaved(false),
-    onSuccess: (r) => {
-      setDomains(showDomains(r.email_domains))
-      setPrompt(r.login_prompt)
+    onSuccess: async (_r, sent) => {
+      await invalidate()
+      form.settle(sent)
       setSaved(true)
-      invalidate()
     },
     onError,
   })
@@ -246,7 +255,7 @@ function ConnectorLoginRouting({
         className="stack measure"
         onSubmit={(e) => {
           e.preventDefault()
-          save.mutate()
+          save.mutate(form.sending())
         }}
       >
         <div className="field">
@@ -259,7 +268,7 @@ function ConnectorLoginRouting({
             placeholder="@example.com"
             value={domains}
             readOnly={!isAdmin}
-            onChange={(e) => setDomains(e.target.value)}
+            onChange={(e) => form.set('domains', e.target.value)}
           />
           <span className="field-hint">{t('emailDomainsHint')}</span>
         </div>
@@ -274,7 +283,7 @@ function ConnectorLoginRouting({
             maxLength={120}
             value={prompt}
             readOnly={!isAdmin}
-            onChange={(e) => setPrompt(e.target.value)}
+            onChange={(e) => form.set('prompt', e.target.value)}
           />
         </div>
         <div className="row">
@@ -298,17 +307,20 @@ function ConnectorTeam({
   onError,
 }: {
   connector: OidcConnectorItem
-  invalidate: () => void
+  invalidate: () => Promise<unknown>
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
   const canWrite = useGlobalCan()('oidc:write')
   const isAdmin = useIsAdmin()
-  const [claim, setClaim] = useState(connector.team_claim)
+  const claim = useFieldEdit(connector.team_claim)
 
   const saveClaim = useMutation({
-    mutationFn: () => api.setTeamClaim(connector.id, claim),
-    onSuccess: invalidate,
+    mutationFn: (sent: { value: string }) => api.setTeamClaim(connector.id, sent.value),
+    onSuccess: async (_r, sent) => {
+      await invalidate()
+      claim.settle(sent)
+    },
     onError,
   })
 
@@ -324,7 +336,7 @@ function ConnectorTeam({
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          saveClaim.mutate()
+          saveClaim.mutate(claim.sending())
         }}
         className="measure"
       >
@@ -336,9 +348,9 @@ function ConnectorTeam({
             <input
               id={`team-claim-${connector.id}`}
               className="input"
-              value={claim}
+              value={claim.value}
               readOnly={!isAdmin}
-              onChange={(e) => setClaim(e.target.value)}
+              onChange={(e) => claim.set(e.target.value)}
             />
             {isAdmin ? (
               <button type="submit" className="btn" disabled={saveClaim.isPending}>

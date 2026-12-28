@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { ADMIN_ONLY, api } from '../apiClient'
@@ -6,6 +6,8 @@ import { globalCapabilities } from '../spaceCapabilities'
 import type { AppSetting } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
+import { useFormEdits } from '../formEdits'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { useSession } from '../hooks'
 
@@ -13,6 +15,10 @@ import { useSession } from '../hooks'
 // l'application. Chacun a une valeur par défaut dans la configuration du serveur ;
 // une valeur posée ici prime, sans redémarrage. Lecture : settings:read ;
 // modification : settings:write, sauf l'adresse publique (administrateur seulement).
+//
+// Chaque ligne garde sa saisie à part de la lecture (`useFormEdits`, cause B du ticket
+// a4bc300a) : une relecture ne la remplace plus, ni au retour d'un enregistrement (une frappe
+// faite pendant l'envoi reste). « Revenir au défaut » abandonne la saisie de la ligne.
 
 const KB = 1024
 
@@ -116,20 +122,25 @@ function SettingRow({
   const unit = setting.unit ?? 'bytes'
   const scale = unit === 'bytes' ? KB : 1
   const shown = String(Math.round(setting.value / scale))
-  const [value, setValue] = useState(shown)
-  useEffect(() => {
-    setValue(shown)
-  }, [shown])
+  const read = useMemo(() => ({ value: shown }), [shown])
+  const form = useFormEdits(read)
+  const value = form.values.value
+  const setValue = (next: string) => form.set('value', next)
   const entered = Number(value)
   const valid =
     /^\d+$/.test(value.trim()) && entered * scale >= setting.minimum && entered * scale <= setting.maximum
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['app-settings'] })
 
   const save = useMutation({
-    mutationFn: () => api.setSetting(setting.key, entered * scale),
-    onSuccess: async () => {
+    mutationFn: async () => {
+      const sent = form.sending()
+      await api.setSetting(setting.key, Number(sent.value ?? shown) * scale)
+      return sent
+    },
+    onSuccess: async (sent) => {
       onSaved(t('parametersSaved'))
       await refresh()
+      form.settle(sent)
     },
     onError: (err) => onError(errorMessages(t, err)),
   })
@@ -138,6 +149,7 @@ function SettingRow({
     onSuccess: async () => {
       onSaved(t('parametersReset'))
       await refresh()
+      form.discard()
     },
     onError: (err) => onError(errorMessages(t, err)),
   })
@@ -152,6 +164,8 @@ function SettingRow({
         : t('parametersSwitchOff')
       : `${Math.round(setting.default / scale)} ${unitLabel}`
 
+  // Une écriture faite ailleurs sur la valeur modifiée ici (cause B, ticket a4bc300a).
+  const changedElsewhere = form.changedElsewhere.length > 0
   return (
     <tr>
       <td>
@@ -200,6 +214,7 @@ function SettingRow({
             })}
           </div>
         ) : null}
+        <EditsChangedElsewhere show={changedElsewhere && !save.isPending} onReload={form.discard} />
       </td>
       <td>
         {canWrite ? (
@@ -250,22 +265,31 @@ function PublicUrlRow({
   const queryClient = useQueryClient()
   const state = useQuery({ queryKey: ['public-url'], queryFn: api.getPublicUrl })
   const saved = state.data?.public_url ?? ''
-  const [value, setValue] = useState(saved)
-  useEffect(() => {
-    setValue(saved)
-  }, [saved])
+  const read = useMemo(() => ({ value: saved }), [saved])
+  const form = useFormEdits(read)
+  const value = form.values.value
+  // `resetting` : « Revenir au défaut » envoie une adresse vide et abandonne la saisie.
   const save = useMutation({
-    mutationFn: (next: string) => api.savePublicUrl(next.trim()),
-    onSuccess: async (data, next) => {
+    mutationFn: async (resetting: boolean) => {
+      const sent = resetting ? {} : form.sending()
+      const next = resetting ? '' : (sent.value ?? saved).trim()
+      return { data: await api.savePublicUrl(next), next, sent, resetting }
+    },
+    onSuccess: async ({ data, next, sent, resetting }) => {
       queryClient.setQueryData(['public-url'], data)
+      if (resetting) form.discard()
+      else form.settle(sent)
       // La page Inscriptions montre l'adresse utilisée : elle se relit.
       await queryClient.invalidateQueries({ queryKey: ['signup-settings'] })
-      onSaved(next.trim() ? t('parametersSaved') : t('parametersReset'))
+      onSaved(next ? t('parametersSaved') : t('parametersReset'))
     },
     onError: (err) => onError(errorMessages(t, err)),
   })
   const label = t('signupPublicUrl')
   const data = state.data
+  // Comparée sous la forme enregistrée : la relecture de ce qu'on vient d'envoyer ne passe
+  // pas pour une écriture faite ailleurs (cause B, ticket a4bc300a).
+  const changedElsewhere = form.edited('value') && form.base('value').trim() !== saved.trim()
   return (
     <tr>
       <td>
@@ -287,8 +311,9 @@ function PublicUrlRow({
           placeholder={data?.public_url_configured || 'https://studio.exemple.fr'}
           value={value}
           readOnly={!canWrite}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => form.set('value', e.target.value)}
         />
+        <EditsChangedElsewhere show={changedElsewhere && !save.isPending} onReload={form.discard} />
       </td>
       <td>
         {canWrite ? (
@@ -298,7 +323,7 @@ function PublicUrlRow({
               className="btn btn-sm btn-primary"
               aria-label={t('parametersPublicUrlSave')}
               disabled={save.isPending || !data || value.trim() === saved}
-              onClick={() => save.mutate(value)}
+              onClick={() => save.mutate(false)}
             >
               {t('saveValue')}
             </button>
@@ -308,7 +333,7 @@ function PublicUrlRow({
                 className="btn btn-sm"
                 aria-label={t('parametersPublicUrlReset')}
                 disabled={save.isPending}
-                onClick={() => save.mutate('')}
+                onClick={() => save.mutate(true)}
               >
                 {t('parametersResetButton')}
               </button>
@@ -347,20 +372,29 @@ function ImportApiHostsRow({
   const queryClient = useQueryClient()
   const state = useQuery({ queryKey: ['import-api-hosts'], queryFn: api.getImportApiHosts })
   const saved = (state.data?.hosts ?? []).join('\n')
-  const [value, setValue] = useState(saved)
-  useEffect(() => {
-    setValue(saved)
-  }, [saved])
+  const read = useMemo(() => ({ value: saved }), [saved])
+  const form = useFormEdits(read)
+  const value = form.values.value
+  // `resetting` : « Revenir au défaut » envoie une liste vide et abandonne la saisie.
   const save = useMutation({
-    mutationFn: (next: string[]) => api.saveImportApiHosts(next),
-    onSuccess: (data) => {
+    mutationFn: async (resetting: boolean) => {
+      const sent = resetting ? {} : form.sending()
+      const next = resetting ? [] : hostLines(sent.value ?? saved)
+      return { data: await api.saveImportApiHosts(next), sent, resetting }
+    },
+    onSuccess: ({ data, sent, resetting }) => {
       queryClient.setQueryData(['import-api-hosts'], data)
+      if (resetting) form.discard()
+      else form.settle(sent)
       onSaved(data.hosts.length ? t('parametersSaved') : t('parametersReset'))
     },
     onError: (err) => onError(errorMessages(t, err)),
   })
   const label = t('parametersImportApiHosts')
   const entered = hostLines(value)
+  // Comparée sous la forme enregistrée : la relecture de ce qu'on vient d'envoyer ne passe
+  // pas pour une écriture faite ailleurs (cause B, ticket a4bc300a).
+  const changedElsewhere = form.edited('value') && hostLines(form.base('value')).join('\n') !== saved
   return (
     <tr>
       <td>
@@ -375,8 +409,9 @@ function ImportApiHostsRow({
           placeholder={'api.interne.exemple\n10.20.0.0/16'}
           value={value}
           readOnly={!canWrite}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => form.set('value', e.target.value)}
         />
+        <EditsChangedElsewhere show={changedElsewhere && !save.isPending} onReload={form.discard} />
       </td>
       <td>
         {canWrite ? (
@@ -386,7 +421,7 @@ function ImportApiHostsRow({
               className="btn btn-sm btn-primary"
               aria-label={t('parametersImportApiHostsSave')}
               disabled={save.isPending || !state.data || entered.join('\n') === saved}
-              onClick={() => save.mutate(entered)}
+              onClick={() => save.mutate(false)}
             >
               {t('saveValue')}
             </button>
@@ -396,7 +431,7 @@ function ImportApiHostsRow({
                 className="btn btn-sm"
                 aria-label={t('parametersImportApiHostsReset')}
                 disabled={save.isPending}
-                onClick={() => save.mutate([])}
+                onClick={() => save.mutate(true)}
               >
                 {t('parametersResetButton')}
               </button>
@@ -424,20 +459,29 @@ function AppTitleRow({
   const queryClient = useQueryClient()
   const state = useQuery({ queryKey: ['app-title'], queryFn: api.getAppTitle })
   const saved = state.data?.title ?? ''
-  const [value, setValue] = useState(saved)
-  useEffect(() => {
-    setValue(saved)
-  }, [saved])
+  const read = useMemo(() => ({ value: saved }), [saved])
+  const form = useFormEdits(read)
+  const value = form.values.value
+  // `resetting` : « Revenir au défaut » envoie un nom vide et abandonne la saisie.
   const save = useMutation({
-    mutationFn: (next: string) => api.saveAppTitle(next.trim()),
-    onSuccess: (data) => {
+    mutationFn: async (resetting: boolean) => {
+      const sent = resetting ? {} : form.sending()
+      const next = resetting ? '' : (sent.value ?? saved).trim()
+      return { data: await api.saveAppTitle(next), sent, resetting }
+    },
+    onSuccess: ({ data, sent, resetting }) => {
       // Même cache que la marque : la barre change aussitôt, sans recharger.
       queryClient.setQueryData(['app-title'], data)
+      if (resetting) form.discard()
+      else form.settle(sent)
       onSaved(data.title ? t('parametersSaved') : t('parametersReset'))
     },
     onError: (err) => onError(errorMessages(t, err)),
   })
   const label = t('parametersAppTitle')
+  // Comparée sous la forme enregistrée : la relecture de ce qu'on vient d'envoyer ne passe
+  // pas pour une écriture faite ailleurs (cause B, ticket a4bc300a).
+  const changedElsewhere = form.edited('value') && form.base('value').trim() !== saved.trim()
   return (
     <tr>
       <td>
@@ -452,8 +496,9 @@ function AppTitleRow({
           maxLength={60}
           value={value}
           readOnly={!canWrite}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => form.set('value', e.target.value)}
         />
+        <EditsChangedElsewhere show={changedElsewhere && !save.isPending} onReload={form.discard} />
       </td>
       <td>
         {canWrite ? (
@@ -463,7 +508,7 @@ function AppTitleRow({
               className="btn btn-sm btn-primary"
               aria-label={t('parametersAppTitleSave')}
               disabled={save.isPending || !state.data || value.trim() === saved}
-              onClick={() => save.mutate(value)}
+              onClick={() => save.mutate(false)}
             >
               {t('saveValue')}
             </button>
@@ -473,7 +518,7 @@ function AppTitleRow({
                 className="btn btn-sm"
                 aria-label={t('parametersAppTitleReset')}
                 disabled={save.isPending}
-                onClick={() => save.mutate('')}
+                onClick={() => save.mutate(true)}
               >
                 {t('parametersResetButton')}
               </button>

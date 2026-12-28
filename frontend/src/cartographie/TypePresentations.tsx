@@ -1,11 +1,14 @@
-import { useState } from 'react'
+import { useMemo } from 'react'
+import type { SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../apiClient'
 import type { CartoPresentation, CartoPresentationColumn, CartoTreeLabelSpec, CartoTreemapSize } from '../apiClient'
 import { errorMessages } from '../errors'
+import { sameFormValue, useFormEdits } from '../formEdits'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { IconButton } from '../components/IconButton'
 
 // Présentation des objets reliés dans la fiche des objets d'un type (ticket 2db5c355,
@@ -549,12 +552,13 @@ export function TypePresentations({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [rows, setRows] = useState<Row[]>(saved)
-  const [shown, setShown] = useState(saved)
-  if (JSON.stringify(shown) !== JSON.stringify(saved)) {
-    setShown(saved)
-    setRows(saved)
-  }
+  // La liste en cours est gardée à part de la lecture (`useFormEdits`, cause B du ticket
+  // a4bc300a) : une relecture du type ne la remplace plus ; si la présentation a changé
+  // ailleurs pendant qu'on la modifie, l'avis de la page d'un type le dit.
+  const read = useMemo(() => ({ rows: saved }), [saved])
+  const form = useFormEdits(read)
+  const rows = form.values.rows
+  const setRows = (next: SetStateAction<Row[]>) => form.set('rows', next)
   const clean = (list: Row[]) =>
     list.map((r) => ({
       format: r.format,
@@ -589,19 +593,32 @@ export function TypePresentations({
     }))
   const dirty = JSON.stringify(clean(rows)) !== JSON.stringify(clean(saved))
   const save = useMutation({
-    mutationFn: () => api.saveCartoPresentations(spaceId, branchId, slug, clean(rows)),
-    onSuccess: async () => {
+    mutationFn: async () => {
+      const sent = form.sending()
+      await api.saveCartoPresentations(spaceId, branchId, slug, clean(sent.rows ?? saved))
+      return sent
+    },
+    onSuccess: async (sent) => {
       await Promise.all(
         [['carto-type'], ['carto-object'], ['draft'], ['draftChanges']].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       )
+      form.settle(sent)
     },
   })
+  // Comparées nettoyées, comme à l'enregistrement : la relecture de ce qu'on vient d'envoyer
+  // ne passe pas pour une écriture faite ailleurs.
+  const changedElsewhere = form.edited('rows') && !sameFormValue(clean(form.base('rows')), clean(saved))
   const update = (index: number, patch: Partial<Row>) =>
     setRows((list) => list.map((row, i) => (i === index ? { ...row, ...patch } : row)))
   return (
     <section className="panel stack carto-labels" aria-label={t('cartoPresentationsTitle')}>
       <div className="carto-detail-title">{t('cartoPresentationsTitle')}</div>
       <p className="muted small">{t('cartoPresentationsHint')}</p>
+      <EditsChangedElsewhere
+        show={changedElsewhere && !readOnly && !save.isPending}
+        message={t('cartoTypeChangedElsewhere')}
+        onReload={form.discard}
+      />
       {rows.length === 0 ? <p className="empty-note">{t('cartoPresentationsNone')}</p> : null}
       <ol className="stack carto-labels-list">
         {rows.map((row, index) => {
@@ -792,7 +809,7 @@ export function TypePresentations({
             {t('cartoPresentationsSave')}
           </BusyButton>
           {dirty ? (
-            <button type="button" className="btn btn-sm" onClick={() => setRows(saved)}>
+            <button type="button" className="btn btn-sm" onClick={form.discard}>
               {t('cancel')}
             </button>
           ) : null}

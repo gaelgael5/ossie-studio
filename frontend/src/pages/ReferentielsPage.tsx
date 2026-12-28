@@ -43,6 +43,9 @@ import { IconButton, IconLink } from '../components/IconButton'
 import { WikiHelp } from '../components/WikiHelp'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 import { ReferencingColumnsSection } from '../contrats/ReferencingColumns'
+import { useModelEdits } from '../referentiels/modelEdits'
+import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
+import type { PropertySettings } from '../propertyGrid/valueKinds'
 
 // Référentiels (epic dc0bba30, ticket 829a86a7). Gael : « La partie modélisation
 // doit pouvoir gérer un objet JSON avec plusieurs propriétés » ; l'éditeur du modèle
@@ -426,8 +429,10 @@ function ReferentielView({
       {data && !settings ? <ReferencingColumnsSection spaceId={spaceId} branchId={branchId} kind="referentiel" targetRef={name} /> : null}
       {data && settings && opened.has('model') ? (
         <div hidden={tab !== 'model'}>
+          {/* Une relecture ne remonte pas l'onglet (ticket 05af6fbd) : la saisie en cours est
+              gardée par-dessus la lecture (`useModelEdits`). */}
           <ModelTab
-            key={`${name}:${data.model_yaml}`}
+            key={`${spaceId}:${branchId}:${name}`}
             spaceId={spaceId}
             branchId={branchId}
             detail={data}
@@ -767,10 +772,6 @@ function withSvgFormat(model: RefModel): RefModel {
   return { ...model, properties: { ...props, svg: { ...props.svg, format: 'svg-path' } } }
 }
 
-function sameModel(a: RefModel, b: RefModel): boolean {
-  return JSON.stringify(a) === JSON.stringify(b)
-}
-
 function ModelTab({
   spaceId,
   branchId,
@@ -787,10 +788,14 @@ function ModelTab({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const saved = detail.model as RefModel
-  const [text, setText] = useState(detail.model_yaml)
+  // Réglages par propriété du fichier d'extension (contrôle, ticket 2cdb871a) : enregistrés
+  // avec le modèle. Le texte et les réglages modifiés sont gardés par-dessus la lecture.
+  const savedSettings = useMemo(() => (detail.proprietes ?? {}) as Record<string, PropertySettings>, [detail.proprietes])
+  const edits = useModelEdits(detail.model_yaml, saved, savedSettings)
+  const { form, text, parsed, settings, modelDirty, settingsDirty, dirty } = edits
+  const setText = (next: string) => form.set('text', next)
+  const setSettings = (next: Record<string, PropertySettings>) => form.set('settings', next)
   const [violation, setViolation] = useState<KeyViolation | null>(null)
-  const parsed = useMemo(() => parseModel(text), [text])
-  const modelDirty = parsed.ok ? !sameModel(parsed.model, saved) : text !== detail.model_yaml
   const [preview, setPreview] = useState<ReferentielModelPreview | null>(null)
   // Inspecteur commun (ticket 2795a926) : le champ choisi dans l'éditeur visuel, et un
   // réglage refusé qui fait attendre l'enregistrement.
@@ -805,17 +810,6 @@ function ModelTab({
     queryKey: ['referentiels', spaceId, branchId],
     queryFn: () => api.listReferentiels(spaceId, branchId),
   })
-  // Réglages par propriété du fichier d'extension (contrôle, ticket 2cdb871a) : en
-  // mémoire, enregistrés avec le modèle ; relus quand l'enregistré change.
-  const savedSettings = useMemo(() => detail.proprietes ?? {}, [detail.proprietes])
-  const [settings, setSettings] = useState(savedSettings)
-  const [shownSettings, setShownSettings] = useState(savedSettings)
-  if (JSON.stringify(shownSettings) !== JSON.stringify(savedSettings)) {
-    setShownSettings(savedSettings)
-    setSettings(savedSettings)
-  }
-  const settingsDirty = JSON.stringify(settings) !== JSON.stringify(savedSettings)
-  const dirty = modelDirty || settingsDirty
   // « Personnaliser l'affichage » (ticket 1341837e) : les icônes du référentiel `icones`,
   // et de quoi le créer s'il manque.
   const icons = useQuery({
@@ -886,26 +880,32 @@ function ModelTab({
     setViolation(read.ok ? modelViolation(read.model, modelKey(read.model)) : null)
   }
   const save = useMutation({
-    mutationFn: (model: RefModel) =>
-      api.saveReferentielModel(spaceId, branchId, detail.name, model, settingsDirty ? settings : undefined),
-    onSuccess: async () => {
+    mutationFn: async (model: RefModel) => {
+      // Ce qui part : une frappe faite pendant l'envoi reste après le retour (`settle`).
+      const sent = form.sending()
+      await api.saveReferentielModel(spaceId, branchId, detail.name, model, settingsDirty ? settings : undefined)
+      return sent
+    },
+    onSuccess: async (sent) => {
       await Promise.all(
         ['referentiel', 'referentiels', 'draft', 'draftChanges'].map((k) =>
           queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       )
+      form.settle(sent)
     },
   })
   const model = parsed.ok ? parsed.model : saved
+  // « Annuler », « Recharger », « Continuer sans enregistrer » : la version du serveur.
+  const discard = () => {
+    form.discard()
+    setViolation(null)
+  }
   useUnsaved(
     'model',
     { label: t('refTab_model'), dirty: !readOnly && dirty, saveable: parsed.ok && !violation },
     () => (parsed.ok ? save.mutateAsync(parsed.model) : Promise.reject(new Error('unreadable'))),
-    () => {
-      setText(detail.model_yaml)
-      setViolation(null)
-      setSettings(savedSettings)
-    },
+    discard,
   )
   return (
     <div className="stack">
@@ -946,6 +946,7 @@ function ModelTab({
           </button>
         </div>
       ) : null}
+      <EditsChangedElsewhere show={edits.changedElsewhere && !save.isPending} onReload={discard} />
       <SchemaEditor
         path={detail.model_path}
         text={text}
@@ -983,11 +984,7 @@ function ModelTab({
             type="button"
             className="btn"
             disabled={!dirty}
-            onClick={() => {
-              setText(detail.model_yaml)
-              setViolation(null)
-              setSettings(savedSettings)
-            }}
+            onClick={discard}
           >
             {t('refCancel')}
           </button>

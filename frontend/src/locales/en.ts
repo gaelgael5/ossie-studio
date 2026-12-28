@@ -6423,6 +6423,8 @@ export const en = {
     cartoObjectChangedElsewhere:
       'This object was changed elsewhere (companion, another tab) while you were editing it. Your changes are kept; “Reload” discards them and shows the saved version.',
     cartoTypeReload: 'Reload',
+    formChangedElsewhere:
+      'This content was changed elsewhere (companion, another tab) while you were editing it. Your changes are kept; “Reload” discards them and shows the saved version.',
     cartoRelTargets: 'Accepted targets',
     cartoTypeTab_imports: 'Imports',
     cartoTypeTab_producers: 'Content producers',
