@@ -1,15 +1,17 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api } from '../apiClient'
+import { Link } from 'react-router'
+import { api, sessionCapabilities } from '../apiClient'
 import type { Connection, ForgeSpec } from '../apiClient'
 import { errorMessages } from '../errors'
-import { useGlobalCan } from '../hooks'
+import { useGlobalCan, useSession } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 import { ForgePopup, forgeName } from '../components/ForgePopup'
 import { AttachSpace, OwnerBadge } from '../components/ConnectionOwnership'
 import { ConnectionStatus } from '../components/ConnectionStatus'
+import { ConnectionFilter, NO_FILTER, matchesFilter } from '../components/ConnectionFilter'
 import { BusyButton } from '../components/BusyButton'
 import { DatabasesSection } from './DatabasesSection'
 
@@ -66,6 +68,36 @@ function ConnectionPanel({ connection }: { connection: Connection }) {
   )
 }
 
+// Ticket afb659c1 : à qui sont les connexions de cette page, et où se déclarent celles
+// qu'une équipe partage, avec les réglages des espaces que la personne administre.
+function PersonalIntro({ othersListed }: { othersListed: boolean }) {
+  const { t } = useTranslation()
+  const caps = sessionCapabilities(useSession().data)
+  const spaces = useQuery({ queryKey: ['spaces'], queryFn: api.listSpaces })
+  const administered = caps.includes('spaces:read')
+    ? (spaces.data?.spaces ?? []).filter((s) => s.my_rights?.includes('spaces:admin'))
+    : []
+  return (
+    <div className="info-note">
+      <p>
+        {t('connectionsPersonalIntro')}
+        {othersListed ? ` ${t('connectionsPersonalOthers')}` : null}
+      </p>
+      {administered.length > 0 ? (
+        <p>
+          {t('connectionsSpaceSettings')}{' '}
+          {administered.map((s, i) => (
+            <span key={s.id}>
+              {i > 0 ? ', ' : null}
+              <Link to={`/spaces/${s.id}`}>{s.name}</Link>
+            </span>
+          ))}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
 export function ForgesPage() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
@@ -80,7 +112,10 @@ export function ForgesPage() {
   const [selected, setSelected] = useState('')
   const [deleting, setDeleting] = useState('')
   const [alsoDeleteSecret, setAlsoDeleteSecret] = useState(false)
+  const [filter, setFilter] = useState(NO_FILTER)
 
+  // La même lecture que la section des bases : le filtre porte sur les deux listes.
+  const databases = useQuery({ queryKey: ['db-connections'], queryFn: api.listDbConnections })
   const list = useQuery({ queryKey: ['connections'], queryFn: api.listConnections })
   const forges = useQuery({ queryKey: ['forges'], queryFn: api.listForges })
   const invalidate = async () => {
@@ -124,6 +159,10 @@ export function ForgesPage() {
     forgeName(t, f.forge).toLowerCase().includes(menuSearch.toLowerCase()),
   )
   const connections = list.data?.connections ?? []
+  const shown = connections.filter((c) => matchesFilter(c, filter))
+  const everything = [...connections, ...(databases.data?.connections ?? [])]
+  // Seul l'administrateur global reçoit les connexions des autres : le filtre est pour lui.
+  const othersListed = everything.some((c) => c.owner === 'person')
   const selectedConnection = connections.find((c) => c.id === selected)
   const openEdit = (c: Connection) => {
     setMessages([])
@@ -139,6 +178,8 @@ export function ForgesPage() {
   return (
     <main>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('forgesTitle')} subtitle={t('forgesIntro')} />
+      <PersonalIntro othersListed={othersListed} />
+      {othersListed ? <ConnectionFilter connections={everything} value={filter} onChange={setFilter} /> : null}
       <ErrorList messages={messages} />
 
       <section className="page-section">
@@ -203,7 +244,7 @@ export function ForgesPage() {
           />
         ) : null}
 
-        {connections.length > 0 ? (
+        {shown.length > 0 ? (
           <div className="panel table-wrap">
             <table className="table">
               <thead>
@@ -218,7 +259,7 @@ export function ForgesPage() {
                 </tr>
               </thead>
               <tbody>
-                {connections.map((c) => (
+                {shown.map((c) => (
                   // Toute la ligne ouvre la modification (et le panneau des dépôts) ;
                   // les boutons d'action arrêtent la propagation.
                   <tr
@@ -316,13 +357,15 @@ export function ForgesPage() {
             </table>
           </div>
         ) : (
-          <div className="empty-note">{t('noConnections')}</div>
+          <div className="empty-note">
+            {t(connections.length > 0 ? 'connectionFilterNone' : 'noConnections')}
+          </div>
         )}
 
         {selectedConnection ? <ConnectionPanel connection={selectedConnection} /> : null}
       </section>
 
-      <DatabasesSection />
+      <DatabasesSection filter={othersListed ? filter : NO_FILTER} />
     </main>
   )
 }

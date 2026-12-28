@@ -2,6 +2,8 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
+import { useGlobalCan } from '../hooks'
 import { api } from '../apiClient'
 import type {
   ApiAuthMode,
@@ -50,6 +52,7 @@ export function SpaceConnectionsSection({ spaceId }: { spaceId: string }) {
   const [messages, setMessages] = useState<string[]>([])
   const [editing, setEditing] = useState<Editing | null>(null)
   const [deleting, setDeleting] = useState('')
+  const personalPage = useGlobalCan()('connections:read')
 
   const me = useQuery({ queryKey: ['space-me', spaceId], queryFn: () => api.mySpaceCapabilities(spaceId) })
   const canUse = (me.data?.capabilities ?? []).some((c) => USE.includes(c))
@@ -176,6 +179,11 @@ export function SpaceConnectionsSection({ spaceId }: { spaceId: string }) {
         <h2 className="section-title">{t('spaceConnectionsTitle')}</h2>
       </div>
       <p className="muted">{canManage ? t('spaceConnectionsIntroManage') : t('spaceConnectionsIntroUse')}</p>
+      {/* Ticket afb659c1 : partagées ici, personnelles sur la page de chacun. */}
+      <p className="muted">
+        {t('spaceConnectionsPersonalNote')}{' '}
+        {personalPage ? <Link to="/forges">{t('forgesTitle')}</Link> : t('forgesTitle')}
+      </p>
       <ErrorList messages={messages} />
 
       <h3 className="panel-title">{t('spaceConnectionsForges')}</h3>

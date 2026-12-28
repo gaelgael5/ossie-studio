@@ -621,7 +621,7 @@ export const en = {
     scope_azure_devops_write: 'Code read and write',
     connectedAs: 'Connected as {{identity}} · secret {{slug}} ({{category}} category)',
     connectionUsageHint:
-      'The connection is used to create Git spaces: it is then copied into the space, which keeps it even if you delete it here. A source uses a connection of its space, never a personal connection. Write access is proven when a space is created, not here.',
+      'The connection is used to create Git spaces: it is then copied into the space, which keeps it even if you delete it here. A personal connection is also used in the sources its owner declares in its space. Write access is proven when a space is created, not here.',
     dbUsedBySources: 'Used by: {{sources}} source(s)',
     panelError: 'This connection is in error: the repository list is unavailable.',
     repositoriesReadable: 'Readable repositories: {{count}}',
@@ -707,6 +707,20 @@ export const en = {
     connectionNoSpace: 'No space where you can declare sources',
     connectionAttach: 'Attach to a space',
     connectionAttachConfirm: 'Attach',
+    // Ticket afb659c1: screens tell personal connections from space connections.
+    connectionsPersonalIntro:
+      'These are your personal connections: each one is used in your sources of its space. Connections shared by the team of a space, the space connections, are declared in that space’s settings.',
+    connectionsPersonalOthers: 'Those carrying another person’s name are that person’s personal connections.',
+    connectionsSpaceSettings: 'Settings of the spaces you administer:',
+    spaceConnectionsPersonalNote:
+      'Space connections are shared by the space. Everyone can also declare their personal connections for this space, on their page',
+    connectionFilterOwner: 'Owner',
+    connectionFilterAll: 'All',
+    connectionFilterNone: 'No connection matches the filter.',
+    connectionCreateIn: 'To create one:',
+    connectionCreateInSpace: 'Space connection (space settings)',
+    connectionCreateOr: 'or',
+    connectionCreatePersonal: 'Personal connection (Forges and connections)',
     noConnections: 'No connection declared.',
     deleteConnectionConfirm: 'Delete this connection? Its token (secret) is deleted too.',
 
@@ -724,7 +738,7 @@ export const en = {
     spaceAccessCopy: 'One of my connections',
     spaceAccessToken: 'Enter a token',
     spaceAccessHint:
-      'The repository connection belongs to the space, not to you: Ossie copies your connection (it stays yours, unchanged) or stores the entered token in the space. The space administrators manage it afterwards.',
+      'The repository connection belongs to the space, not to you: Ossie copies your personal connection (it stays yours, unchanged) or stores the entered token in the space. The space administrators manage it afterwards.',
     spaceAccessForge: 'Forge',
     repoUrlLabel: 'Repository URL',
     repoPickLabel: 'Repository',
@@ -1393,7 +1407,7 @@ export const en = {
       connection_azure_org_not_found: 'Azure DevOps organization not found',
       watch_feed_token_missing: 'the space connection has no GitLab feed token',
       watch_connection_missing: 'forge connection not found',
-      watch_connection_not_in_space: 'the source does not use a connection of its space',
+      watch_connection_not_in_space: 'the source does not use a space connection',
       watch_target_missing: 'repository or branch not set',
       watch_secret_missing: 'secret not found or unreadable',
       watch_check_failed: 'unexpected response from the forge',
@@ -6922,7 +6936,7 @@ export const en = {
     refImportApiConnectionEmpty:
       'This space has no API connection yet: a space administrator creates one (space page, Space connections).',
     refImportApiConnectionMissing:
-      '“{{connection}}” is not an API connection of this space: no trial or import. Choose a connection of the space.',
+      '“{{connection}}” is not an API connection of this space: no trial or import. Choose a space connection.',
     refImportApiLegacy:
       'This import uses the old format ({{keys}} in the declaration): it is refused until saved with an API connection of the space. The path of the old address is proposed below; choose the connection, check the path, then save.',
     refImportApiPrefillOutside:
@@ -9035,7 +9049,7 @@ export const en = {
     wholeRepo: 'whole repository',
     sourceValid: 'Valid',
     sourceInError: 'Invalid manifest.',
-    sourceConnectionNotInSpace: '“{{slug}}” is not a connection of the space',
+    sourceConnectionNotInSpace: '“{{slug}}” is not a space connection',
     noSources: 'No source declared on this branch.',
     noSpaceYet: 'No space. First create a Git space under “Spaces”.',
     noBranchYet: 'No working branch in this space.',
@@ -9220,13 +9234,13 @@ export const en = {
     connectionPersonalMark: 'personal',
     sourceReadOnly: 'Read-only',
     sourceConnectionOutsideSpace:
-      'This source uses the connection “{{slug}}”, which is not a connection of this space: it is no longer collected. Choose a connection of the space.',
+      'This source uses the connection “{{slug}}”, which is not a connection of this space: it is no longer collected. Choose a space connection or one of your personal connections.',
     chooseRepo: 'Choose a repository…',
     chooseBranch: 'Choose a branch…',
-    noForgeConnections: 'No forge in this space — a space administrator adds them on the space’s page.',
-    noDbConnections: 'No database in this space — a space administrator adds them on the space’s page.',
-    noSalesforceConnections: 'No Salesforce org in this space — a space administrator adds them on the space’s page.',
-    noDbtConnections: 'No dbt Cloud account in this space — a space administrator adds them on the space’s page.',
+    noForgeConnections: 'No forge usable in this space.',
+    noDbConnections: 'No database usable in this space.',
+    noSalesforceConnections: 'No Salesforce org usable in this space.',
+    noDbtConnections: 'No dbt Cloud account usable in this space.',
     fieldDbtEnvironment: 'Deployment environment',
     chooseDbtEnvironment: 'Choose an environment',
     dbtEnvironmentShort: 'environment',
@@ -9906,7 +9920,7 @@ export const en = {
         'The next page (after page {{page}}) leads elsewhere ({{scheme}}, host {{host}}, port {{port}}): refused, the secret is not sent there; nothing was imported.',
       import_api_legacy_format:
         'Import “{{slug}}” uses the old format ({{keys}} in the declaration): it is refused, nothing is converted without you. Choose an API connection of the space in the call tab and save the request.',
-      import_api_connection_required: 'No API connection chosen: choose a connection of the space; no call was made.',
+      import_api_connection_required: 'No API connection chosen: choose a space connection; no call was made.',
       import_api_connection_invalid: '“{{connection}}” is not a connection slug.',
       import_api_connection_not_in_space:
         '“{{connection}}” is not an API connection of this space: no call was made. An import only cites a connection of its space.',
@@ -10198,7 +10212,7 @@ export const en = {
       draft_archive_invalid: 'This file is not a valid draft backup: unreadable zip, brouillon.json missing or incomplete, or an announced file missing.',
       draft_archive_too_large: 'Backup too large to restore (100 MB at most, 256 MB uncompressed).',
       draft_restore_forbidden: 'Restore refused, nothing was restored: the backup touches files you are not allowed to change ({{count}} in all, including “{{path}}”).',
-      draft_restore_connection: 'Restore refused, nothing was restored: the backup brings sources that do not use a connection of this space ({{count}} in all, including “{{path}}”). A source only uses a connection of its space.',
+      draft_restore_connection: 'Restore refused, nothing was restored: the backup brings sources whose connection cannot be used in this space ({{count}} in all, including “{{path}}”). A source uses a space connection or a personal connection declared in this space.',
       merge_unresolved: 'Choose a value for every conflict before validating.',
       impact_not_found: 'This impact no longer exists.',
       validation_busy: 'The validation of your draft is waiting for its turn ({{position}} before it): try again in a moment.',
@@ -10599,7 +10613,7 @@ export const en = {
       connection_used_by_sources:
         'Deletion refused: {{count}} published source(s) use this connection and could no longer be collected. Change their connection first, or delete them. {{sources}}',
       source_connection_not_in_space:
-        'The connection “{{connection}}” is not a connection of this space. A source only uses a connection of its space: choose one in the source’s settings.',
+        'The connection “{{connection}}” is not a connection of this space. A source uses a space connection or a personal connection declared in this space: choose one in the source’s settings.',
       source_connection_print_mismatch:
         'The settings of this source changed outside Ossie; {{owner}} or an administrator must validate them.',
       source_connection_owner_lost_rights:

@@ -623,7 +623,7 @@ export const fr = {
     scope_azure_devops_write: 'Code en lecture et écriture',
     connectedAs: 'Connecté en tant que {{identity}} · secret {{slug}} (catégorie {{category}})',
     connectionUsageHint:
-      'La connexion sert à créer des espaces Git : elle est alors copiée dans l’espace, qui la garde même si vous la supprimez ici. Une source cite une connexion de son espace, jamais une connexion personnelle. L’écriture est éprouvée à la création d’un espace, pas ici.',
+      'La connexion sert à créer des espaces Git : elle est alors copiée dans l’espace, qui la garde même si vous la supprimez ici. Une connexion personnelle sert aussi dans les sources que son propriétaire déclare dans son espace. L’écriture est éprouvée à la création d’un espace, pas ici.',
     dbUsedBySources: 'Utilisée par : {{sources}} source(s)',
     panelError: 'Cette connexion est en erreur : la liste des dépôts n’est pas disponible.',
     repositoriesReadable: 'Dépôts lisibles : {{count}}',
@@ -709,6 +709,20 @@ export const fr = {
     connectionNoSpace: 'Aucun espace où déclarer des sources',
     connectionAttach: 'Rattacher à un espace',
     connectionAttachConfirm: 'Rattacher',
+    // Ticket afb659c1 : les écrans distinguent connexion personnelle et connexion de l'espace.
+    connectionsPersonalIntro:
+      'Ce sont vos connexions personnelles : chacune sert dans vos sources de son espace. Les connexions partagées par l’équipe d’un espace, les connexions de l’espace, se déclarent dans les réglages de cet espace.',
+    connectionsPersonalOthers: 'Celles qui portent le nom d’une autre personne sont ses connexions personnelles.',
+    connectionsSpaceSettings: 'Réglages des espaces que vous administrez :',
+    spaceConnectionsPersonalNote:
+      'Les connexions de l’espace sont partagées par l’espace. Chacun peut aussi déclarer ses connexions personnelles pour cet espace, dans sa page',
+    connectionFilterOwner: 'Propriétaire',
+    connectionFilterAll: 'Tous',
+    connectionFilterNone: 'Aucune connexion ne correspond au filtre.',
+    connectionCreateIn: 'Pour en créer une :',
+    connectionCreateInSpace: 'Connexion de l’espace (réglages de l’espace)',
+    connectionCreateOr: 'ou',
+    connectionCreatePersonal: 'Connexion personnelle (Forges et connexions)',
     noConnections: 'Aucune connexion déclarée.',
     deleteConnectionConfirm: 'Supprimer cette connexion ? Son jeton (secret) est aussi supprimé.',
 
@@ -726,7 +740,7 @@ export const fr = {
     spaceAccessCopy: 'Une de mes connexions',
     spaceAccessToken: 'Saisir un jeton',
     spaceAccessHint:
-      'La connexion du dépôt appartient à l’espace, pas à vous : Ossie copie votre connexion (elle reste à vous, inchangée) ou range le jeton saisi dans l’espace. Les administrateurs de l’espace la gèrent ensuite.',
+      'La connexion du dépôt appartient à l’espace, pas à vous : Ossie copie votre connexion personnelle (elle reste à vous, inchangée) ou range le jeton saisi dans l’espace. Les administrateurs de l’espace la gèrent ensuite.',
     spaceAccessForge: 'Forge',
     repoUrlLabel: 'URL du dépôt',
     repoPickLabel: 'Dépôt',
@@ -1395,7 +1409,7 @@ export const fr = {
       connection_azure_org_not_found: 'organisation Azure DevOps introuvable',
       watch_feed_token_missing: 'la connexion de l’espace n’a pas de jeton de flux GitLab',
       watch_connection_missing: 'connexion de forge introuvable',
-      watch_connection_not_in_space: 'la source ne cite pas une connexion de son espace',
+      watch_connection_not_in_space: 'la source ne cite pas une connexion de l’espace',
       watch_target_missing: 'dépôt ou branche non renseigné',
       watch_secret_missing: 'secret introuvable ou illisible',
       watch_check_failed: 'réponse inattendue de la forge',
@@ -3372,7 +3386,7 @@ export const fr = {
       api_identifier_required: 'L’identifiant est obligatoire avec ce mode.',
       api_identifier_invalid: 'L’identifiant ne peut pas contenir « : ».',
       sf_user_mode_not_in_space:
-        'La connexion utilisateur Salesforce porte l’accès d’une personne : elle reste une connexion personnelle, pas une connexion d’espace.',
+        'La connexion utilisateur Salesforce porte l’accès d’une personne : elle reste une connexion personnelle, pas une connexion de l’espace.',
       key_file_required: 'Choisissez un fichier de clé privée ou saisissez un mot de passe.',
       branch_slug_invalid: 'Le slug ne contient que des minuscules, des chiffres et des tirets simples.',
       base_ref_required: 'Choisissez une branche existante ou saisissez le nom d’une nouvelle branche.',
@@ -9242,13 +9256,13 @@ export const fr = {
     connectionPersonalMark: 'personnelle',
     sourceReadOnly: 'Lecture seule',
     sourceConnectionOutsideSpace:
-      'Cette source cite la connexion « {{slug}} », qui n’est pas une connexion de cet espace : elle ne se collecte plus. Choisissez une connexion de l’espace.',
+      'Cette source cite la connexion « {{slug}} », qui n’est pas une connexion de cet espace : elle ne se collecte plus. Choisissez une connexion de l’espace ou l’une de vos connexions personnelles.',
     chooseRepo: 'Choisir un dépôt…',
     chooseBranch: 'Choisir une branche…',
-    noForgeConnections: 'Aucune forge dans cet espace — un administrateur de l’espace en ajoute dans la page de l’espace.',
-    noDbConnections: 'Aucune base dans cet espace — un administrateur de l’espace en ajoute dans la page de l’espace.',
-    noSalesforceConnections: 'Aucune org Salesforce dans cet espace — un administrateur de l’espace en ajoute dans la page de l’espace.',
-    noDbtConnections: 'Aucun compte dbt Cloud dans cet espace — un administrateur de l’espace en ajoute dans la page de l’espace.',
+    noForgeConnections: 'Aucune forge utilisable dans cet espace.',
+    noDbConnections: 'Aucune base utilisable dans cet espace.',
+    noSalesforceConnections: 'Aucune org Salesforce utilisable dans cet espace.',
+    noDbtConnections: 'Aucun compte dbt Cloud utilisable dans cet espace.',
     fieldDbtEnvironment: 'Environnement de déploiement',
     chooseDbtEnvironment: 'Choisir un environnement',
     dbtEnvironmentShort: 'environnement',
@@ -10227,7 +10241,7 @@ export const fr = {
       draft_archive_invalid: 'Ce fichier n’est pas une sauvegarde de brouillon valide : zip illisible, brouillon.json absent ou incomplet, ou fichier annoncé manquant.',
       draft_archive_too_large: 'Sauvegarde trop volumineuse pour être restaurée (100 Mo au plus, 256 Mo une fois décompressée).',
       draft_restore_forbidden: 'Restauration refusée, rien n’a été restauré : la sauvegarde touche des fichiers que vous n’avez pas le droit de modifier ({{count}} en tout, dont « {{path}} »).',
-      draft_restore_connection: 'Restauration refusée, rien n’a été restauré : la sauvegarde apporte des sources qui ne citent pas une connexion de cet espace ({{count}} en tout, dont « {{path}} »). Une source ne cite qu’une connexion de son espace.',
+      draft_restore_connection: 'Restauration refusée, rien n’a été restauré : la sauvegarde apporte des sources dont la connexion ne sert pas dans cet espace ({{count}} en tout, dont « {{path}} »). Une source cite une connexion de l’espace ou une connexion personnelle déclarée dans cet espace.',
       merge_unresolved: 'Choisissez une valeur pour chaque conflit avant de valider.',
       impact_not_found: 'Cet impact n’existe plus.',
       validation_busy: 'La validation de votre brouillon attend son tour ({{position}} avant elle) : réessayez dans un instant.',
@@ -10628,7 +10642,7 @@ export const fr = {
       connection_used_by_sources:
         'Suppression refusée : {{count}} source(s) publiée(s) citent cette connexion et ne se collecteraient plus. Changez d’abord leur connexion, ou supprimez-les. {{sources}}',
       source_connection_not_in_space:
-        'La connexion « {{connection}} » n’est pas une connexion de cet espace. Une source ne cite qu’une connexion de son espace : choisissez-en une dans la configuration de la source.',
+        'La connexion « {{connection}} » n’est pas une connexion de cet espace. Une source cite une connexion de l’espace ou une connexion personnelle déclarée dans cet espace : choisissez-en une dans la configuration de la source.',
       source_connection_print_mismatch:
         'Les paramètres de cette source ont changé hors d’Ossie ; {{owner}} ou un administrateur doit les valider.',
       source_connection_owner_lost_rights:

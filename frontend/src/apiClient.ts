@@ -641,6 +641,7 @@ export interface Connection {
   space_name?: string
   needs_space?: boolean
   /** Connexion d'une autre personne, que voit l'administrateur global. */
+  owner_id?: string
   owner_label?: string
 }
 
@@ -688,6 +689,7 @@ export interface DbConnectionItem {
   space_id?: string | null
   space_name?: string
   needs_space?: boolean
+  owner_id?: string
   owner_label?: string
 }
 

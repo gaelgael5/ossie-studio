@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { SourceItem } from '../apiClient'
+import { ConnectionPlaces } from './ConnectionPlaces'
 
 // Ticket d6c0e8f2 : une source ne cite qu'une connexion de son espace. Une source écrite
 // avant cette règle (connexion personnelle), ou poussée dans le dépôt de l'espace avec une
@@ -17,12 +18,13 @@ export function connectionOutsideSpace(
   return inSpace.some((c) => c.slug === slug) ? null : slug
 }
 
-/** Le message sous la liste des connexions : la connexion citée n'est pas de l'espace. */
-export function OutsideSpaceNote({ slug }: { slug: string }) {
+/** Le message sous la liste des connexions : la connexion citée ne sert pas dans
+ * l'espace, et où créer celle qui manque (ticket afb659c1). */
+export function OutsideSpaceNote({ slug, spaceId }: { slug: string; spaceId: string }) {
   const { t } = useTranslation()
   return (
     <span className="field-hint text-warn" role="status">
-      {t('sourceConnectionOutsideSpace', { slug })}
+      {t('sourceConnectionOutsideSpace', { slug })} <ConnectionPlaces spaceId={spaceId} />
     </span>
   )
 }

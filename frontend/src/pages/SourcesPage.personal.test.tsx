@@ -68,12 +68,13 @@ beforeEach(() => {
 })
 
 describe('SourcesPage — connexion personnelle citée par une source (7ed258bb)', () => {
-  it('la ligne nomme la connexion et son propriétaire, « Valide » et « Collecter » restent', async () => {
+  it('la ligne dit « personnelle · propriétaire » sous le type, « Valide » et « Collecter » restent', async () => {
     listing(GIT)
     connections([])
     renderPage()
     const row = (await screen.findByText('Librairie')).closest('tr') as HTMLElement
-    expect(within(row).getByText('GitHub d’Alice · Alice')).toBeInTheDocument()
+    expect(within(row).getByText('personnelle · Alice')).toBeInTheDocument()
+    expect(within(row).queryByText(/GitHub d’Alice|alice-gh/)).toBeNull()
     expect(within(row).getByText('Valide')).toBeInTheDocument()
     expect(within(row).getByRole('link', { name: 'Collecter' })).toHaveAttribute('href', '/sources/librairie')
     expect(within(row).getByRole('button', { name: 'Modifier' })).toBeInTheDocument()
@@ -187,5 +188,48 @@ describe('SourcesPage — connexion personnelle citée par une source (7ed258bb)
     expect(update.mock.calls[0][3]).toMatchObject({ connection: 'pg-espace', parameters: { database: 'boutique' } })
     // La connexion d'Alice n'a jamais servi à lire les schémas.
     expect(schemas.mock.calls.every((call) => call[1] !== 'cited')).toBe(true)
+  })
+})
+
+describe('SourcesPage — où créer la connexion qui manque (afb659c1)', () => {
+  const session = (capabilities: string[]) =>
+    vi.spyOn(api, 'session').mockResolvedValue({ bootstrap_required: false, authenticated: true, user: null, capabilities })
+
+  it('espace sans connexion utilisable : la liste vide renvoie vers les deux endroits', async () => {
+    session(['spaces:read', 'connections:read'])
+    listing(GIT)
+    connections([])
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: /Déclarer une source/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Git/ }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Aucune forge utilisable dans cet espace.')).toBeInTheDocument()
+    expect(await within(dialog).findByRole('link', { name: 'Connexion de l’espace (réglages de l’espace)' })).toHaveAttribute('href', '/spaces/s1')
+    expect(within(dialog).getByRole('link', { name: 'Connexion personnelle (Forges et connexions)' })).toHaveAttribute('href', '/forges')
+  })
+
+  it('sans le droit d’ouvrir ces pages : les deux endroits sont nommés, sans lien', async () => {
+    listing(GIT)
+    connections([])
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: /Déclarer une source/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Git/ }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Connexion de l’espace (réglages de l’espace)')).toBeInTheDocument()
+    expect(within(dialog).getByText('Connexion personnelle (Forges et connexions)')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('link')).toBeNull()
+  })
+
+  it('connexion citée inutilisable : le message dit aussi où créer celle qui manque', async () => {
+    session(['spaces:read', 'connections:read'])
+    listing({ ...GIT, connection: { slug: 'ailleurs', kind: 'missing' }, connection_problem: 'source_connection_not_in_space' })
+    connections([], [{ id: 'f1', slug: 'gh-espace', label: 'GitHub de l’espace', identity: 'robot' }])
+    vi.spyOn(api, 'listSpaceForgeRepositories').mockResolvedValue({ repositories: [], total: 0 })
+    renderPage()
+    const dialog = await openEdit('Librairie')
+    const note = (await within(dialog).findByText(/« ailleurs », qui n’est pas une connexion de cet espace/)).closest('[role="status"]') as HTMLElement
+    expect(note).toHaveTextContent('Choisissez une connexion de l’espace ou l’une de vos connexions personnelles.')
+    expect(await within(note).findByRole('link', { name: 'Connexion de l’espace (réglages de l’espace)' })).toBeInTheDocument()
+    expect(within(note).getByRole('link', { name: 'Connexion personnelle (Forges et connexions)' })).toBeInTheDocument()
   })
 })

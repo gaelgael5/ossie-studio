@@ -25,6 +25,7 @@ import { ClassBadges } from '../components/ClassBadges'
 import { useReadingMode } from '../readingMode'
 import { IconButton } from '../components/IconButton'
 import { WatchBadge } from '../components/BranchWatch'
+import { ConnectionPlaces } from '../components/ConnectionPlaces'
 import { OutsideSpaceNote, connectionOutsideSpace } from '../components/OutsideSpaceConnection'
 import {
   connectionBlocked,
@@ -334,9 +335,15 @@ export function SourcesPage() {
                           <>
                             {source.type}
                             <div className={connectionOutOfSpace(source) ? 'muted small mono' : 'muted small'}>
+                              {/* Ticket afb659c1 : une connexion personnelle se dit avec son
+                                  propriétaire. */}
                               {connectionOutOfSpace(source)
                                 ? source.connection?.slug
-                                : [source.connection?.label, source.connection?.owner_label].filter(Boolean).join(' · ')}
+                                : source.connection?.personal
+                                  ? [t('connectionPersonalMark'), source.connection.owner_label]
+                                      .filter(Boolean)
+                                      .join(' · ')
+                                  : source.connection?.label}
                             </div>
                           </>
                         ) : (
@@ -990,9 +997,18 @@ function GitSourceModal({
                 ))}
               </select>
             ) : (
-              <span className="muted">{t('noForgeConnections')}</span>
+              <span className="muted">
+                <span>{t('noForgeConnections')}</span>
+                {/* La note d'une connexion inutilisable dit déjà où en créer une. */}
+                {outside ? null : (
+                  <>
+                    {' '}
+                    <ConnectionPlaces spaceId={spaceId} />
+                  </>
+                )}
+              </span>
             )}
-            {outside && !connectionId ? <OutsideSpaceNote slug={outside} /> : null}
+            {outside && !connectionId ? <OutsideSpaceNote slug={outside} spaceId={spaceId} /> : null}
           </div>
           {/* Listes filtrables : un dépôt Azure en compte des centaines. */}
           <div className="field">
@@ -1338,9 +1354,18 @@ function SqlSourceModal({
                 ))}
               </select>
             ) : (
-              <span className="muted">{t('noDbConnections')}</span>
+              <span className="muted">
+                <span>{t('noDbConnections')}</span>
+                {/* La note d'une connexion inutilisable dit déjà où en créer une. */}
+                {outside ? null : (
+                  <>
+                    {' '}
+                    <ConnectionPlaces spaceId={spaceId} />
+                  </>
+                )}
+              </span>
             )}
-            {outside && !connectionId ? <OutsideSpaceNote slug={outside} /> : null}
+            {outside && !connectionId ? <OutsideSpaceNote slug={outside} spaceId={spaceId} /> : null}
           </div>
           <div className="field">
             <label className="field-label" htmlFor="s-database">
@@ -1535,9 +1560,18 @@ function SalesforceSourceModal({
                 ))}
               </select>
             ) : (
-              <span className="muted">{t('noSalesforceConnections')}</span>
+              <span className="muted">
+                <span>{t('noSalesforceConnections')}</span>
+                {/* La note d'une connexion inutilisable dit déjà où en créer une. */}
+                {outside ? null : (
+                  <>
+                    {' '}
+                    <ConnectionPlaces spaceId={spaceId} />
+                  </>
+                )}
+              </span>
             )}
-            {outside && !connectionId ? <OutsideSpaceNote slug={outside} /> : null}
+            {outside && !connectionId ? <OutsideSpaceNote slug={outside} spaceId={spaceId} /> : null}
           </div>
           <div className="info-note">{t('salesforceSourceScope')}</div>
           <div className="field">
@@ -1712,9 +1746,18 @@ function DbtSourceModal({
                 ))}
               </select>
             ) : (
-              <span className="muted">{t('noDbtConnections')}</span>
+              <span className="muted">
+                <span>{t('noDbtConnections')}</span>
+                {/* La note d'une connexion inutilisable dit déjà où en créer une. */}
+                {outside ? null : (
+                  <>
+                    {' '}
+                    <ConnectionPlaces spaceId={spaceId} />
+                  </>
+                )}
+              </span>
             )}
-            {outside && !connectionId ? <OutsideSpaceNote slug={outside} /> : null}
+            {outside && !connectionId ? <OutsideSpaceNote slug={outside} spaceId={spaceId} /> : null}
           </div>
           <div className="field">
             <label className="field-label" htmlFor="dbt-env">
