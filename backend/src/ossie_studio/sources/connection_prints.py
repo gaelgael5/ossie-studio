@@ -106,10 +106,16 @@ async def db_print_known(
     source_slug: str,
     digest: str,
 ) -> bool:
+    """L'empreinte vaut sur la branche : enregistrée sur elle, ou sur la branche de base de
+    l'espace (décision de Gael, 28/12/2026). Celle d'une branche de travail ne vaut que sur
+    elle ; celle d'un autre espace, jamais : la base est cherchée dans l'espace `space_id`,
+    qui n'en a qu'une (`uq_one_base_per_space`)."""
     return bool(
         await conn.fetchval(
             "SELECT 1 FROM source_connection_prints "
-            "WHERE space_id = $1 AND branch_id = $2 AND source_slug = $3 AND digest = $4",
+            "WHERE space_id = $1 AND source_slug = $3 AND digest = $4 AND "
+            "(branch_id = $2 OR branch_id = "
+            "(SELECT b.id FROM space_branches b WHERE b.space_id = $1 AND b.kind = 'base'))",
             space_id,
             branch_id,
             source_slug,
@@ -121,11 +127,13 @@ async def db_print_known(
 async def db_branch_prints(
     conn: asyncpg.Connection, space_id: uuid.UUID, branch_id: uuid.UUID
 ) -> dict[str, frozenset[str]]:
-    """Les empreintes enregistrées sur une branche, par source : lues une fois pour toute
-    une liste de sources."""
+    """Les empreintes qui valent sur une branche (les siennes et celles de la base de
+    l'espace), par source : lues une fois pour toute une liste de sources."""
     rows = await conn.fetch(
         "SELECT source_slug, digest FROM source_connection_prints "
-        "WHERE space_id = $1 AND branch_id = $2",
+        "WHERE space_id = $1 AND "
+        "(branch_id = $2 OR branch_id = "
+        "(SELECT b.id FROM space_branches b WHERE b.space_id = $1 AND b.kind = 'base'))",
         space_id,
         branch_id,
     )

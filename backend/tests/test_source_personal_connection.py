@@ -30,6 +30,7 @@ from httpx import AsyncClient, Response
 
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.sources import connection_use
+from ossie_studio.sources.connection_prints import access_digest, db_record_print
 from ossie_studio.sources.manifest import dump_manifest, manifest_from_mapping, parse_manifest
 from ossie_studio.sources.source_error import SourceError
 from tests.conftest import db_fetchval
@@ -377,9 +378,9 @@ async def test_une_sauvegarde_restauree_qui_change_ce_qui_est_lu_est_refusee(
 async def test_une_autre_branche_ou_un_autre_espace_n_a_pas_l_empreinte(
     scene: Stage,
 ) -> None:
-    """L'empreinte est liée à l'espace, à la branche et à la source : le même manifeste sur
-    une autre branche, ou copié dans un autre espace où Alice a une connexion du même slug,
-    est refusé."""
+    """L'empreinte est liée à l'espace, à la branche et à la source : le même manifeste copié
+    dans un autre espace où Alice a une connexion du même slug est refusé. (Une branche de
+    travail du même espace hérite de l'empreinte de la base : voir plus bas.)"""
     await _declare(scene)
     manifest = parse_manifest(_git("depot", "alice-gh"))
     space_id = uuid.UUID(scene.space.space_id)
@@ -394,15 +395,9 @@ async def test_une_autre_branche_ou_un_autre_espace_n_a_pas_l_empreinte(
     async with scene.app.state.pool.acquire() as conn:
         found = await connection_use.forge_for_source(conn, space_id, branch_id, manifest)
         assert found.slug == "alice-gh"
-        other_branch = await conn.fetchval(
-            "INSERT INTO space_branches (space_id, git_ref, slug, kind, label) "
-            "VALUES ($1, 'work/autre', 'autre', 'work', 'autre') RETURNING id",
-            space_id,
-        )
-        for where, branch in ((space_id, other_branch), (scene.other_space, branch_id)):
-            with pytest.raises(SourceError) as refused:
-                await connection_use.forge_for_source(conn, where, branch, manifest)
-            assert refused.value.code == PRINT
+        with pytest.raises(SourceError) as refused:
+            await connection_use.forge_for_source(conn, scene.other_space, branch_id, manifest)
+        assert refused.value.code == PRINT
         # Une autre source du même espace, mêmes paramètres : pas d'empreinte non plus.
         copied = parse_manifest(_git("copie", "alice-gh"))
         with pytest.raises(SourceError) as refused:
@@ -566,3 +561,164 @@ async def test_les_parametres_de_la_source_git_ne_changent_pas_l_empreinte(scene
     await _declare(scene, directories=["src", "doc"])
     scene.publish("depot", _git("depot", "alice-gh", directories=["doc", "src"]))
     assert (await _collect(scene, scene.bob)).status_code == 200
+
+
+# --- Empreinte de la branche de base, valable sur ses branches de travail ------------------
+# Décision de Gael (28/12/2026) : une empreinte enregistrée sur la branche de base d'un espace
+# vaut aussi pour ses branches de travail. Une empreinte d'une branche de travail ne vaut ni
+# pour la base ni pour une autre branche ; une empreinte d'un autre espace ne vaut jamais.
+
+
+async def _work_branch(conn: asyncpg.Connection, space_id: uuid.UUID, slug: str) -> uuid.UUID:
+    branch: uuid.UUID = await conn.fetchval(
+        "INSERT INTO space_branches (space_id, git_ref, slug, kind, label) "
+        "VALUES ($1, $2, $3, 'work', $3) RETURNING id",
+        space_id,
+        f"work/{slug}",
+        slug,
+    )
+    return branch
+
+
+async def _base_branch(conn: asyncpg.Connection, space_id: uuid.UUID) -> uuid.UUID:
+    branch: uuid.UUID = await conn.fetchval(
+        "SELECT id FROM space_branches WHERE space_id = $1 AND kind = 'base'", space_id
+    )
+    return branch
+
+
+async def test_la_scene_declare_sur_la_branche_de_base(scene: Stage) -> None:
+    async with scene.app.state.pool.acquire() as conn:
+        base = await _base_branch(conn, uuid.UUID(scene.space.space_id))
+    assert str(base) == scene.space.branch_id
+
+
+async def test_l_empreinte_de_la_base_vaut_sur_une_branche_de_travail(scene: Stage) -> None:
+    await _declare(scene, exclusions=["vendor"])
+    await _declare_pg(scene)
+    space_id = uuid.UUID(scene.space.space_id)
+    git = parse_manifest(_git("depot", "alice-gh", exclusions=["vendor"]))
+    pg = parse_manifest(_pg("erp", "pg-alice"))
+    async with scene.app.state.pool.acquire() as conn:
+        work = await _work_branch(conn, space_id, "travail")
+        assert (await connection_use.forge_for_source(conn, space_id, work, git)).slug == (
+            "alice-gh"
+        )
+        assert (await connection_use.database_for_source(conn, space_id, work, pg)).slug == (
+            "pg-alice"
+        )
+        index = await connection_use.db_space_connection_index(conn, space_id, work)
+    assert index.problem("git", "alice-gh", "depot", git.parameters) is None
+    assert index.problem("postgres", "pg-alice", "erp", pg.parameters) is None
+
+
+@pytest.mark.parametrize("change", list(_OUTSIDE_GIT), ids=list(_OUTSIDE_GIT))
+async def test_un_ecart_sur_la_branche_de_travail_reste_refuse_forge(
+    scene: Stage, change: str
+) -> None:
+    await _declare(scene, exclusions=["vendor"])
+    space_id = uuid.UUID(scene.space.space_id)
+    changed = parse_manifest(
+        _git("depot", "alice-gh", **{"exclusions": ["vendor"], **_OUTSIDE_GIT[change]})
+    )
+    async with scene.app.state.pool.acquire() as conn:
+        work = await _work_branch(conn, space_id, "travail")
+        with pytest.raises(SourceError) as refused:
+            await connection_use.forge_for_source(conn, space_id, work, changed)
+        assert refused.value.code == PRINT
+        index = await connection_use.db_space_connection_index(conn, space_id, work)
+    assert index.problem("git", "alice-gh", "depot", changed.parameters) == PRINT
+    assert scene.secrets_read == []
+
+
+@pytest.mark.parametrize("change", list(_OUTSIDE_DB), ids=list(_OUTSIDE_DB))
+async def test_un_ecart_sur_la_branche_de_travail_reste_refuse_base(
+    scene: Stage, change: str
+) -> None:
+    await _declare_pg(scene)
+    space_id = uuid.UUID(scene.space.space_id)
+    changed = parse_manifest(_pg("erp", "pg-alice", **_OUTSIDE_DB[change]))
+    async with scene.app.state.pool.acquire() as conn:
+        work = await _work_branch(conn, space_id, "travail")
+        with pytest.raises(SourceError) as refused:
+            await connection_use.database_for_source(conn, space_id, work, changed)
+        assert refused.value.code == PRINT
+    assert scene.secrets_read == []
+
+
+async def test_une_autre_connexion_sur_la_branche_de_travail_reste_refusee(
+    scene: Stage,
+    join: Join,  # noqa: F811
+) -> None:
+    await _declare(scene)
+    dave = await join(DAVE, CAPS)
+    await _personal_forge(dave, "dave-gh", scene.space.space_id)
+    space_id = uuid.UUID(scene.space.space_id)
+    async with scene.app.state.pool.acquire() as conn:
+        work = await _work_branch(conn, space_id, "travail")
+        with pytest.raises(SourceError) as refused:
+            await connection_use.forge_for_source(
+                conn, space_id, work, parse_manifest(_git("depot", "dave-gh"))
+            )
+    assert refused.value.code == PRINT
+
+
+async def test_l_empreinte_d_une_branche_de_travail_ne_vaut_ni_pour_la_base_ni_ailleurs(
+    scene: Stage,
+) -> None:
+    """Une empreinte posée sur une branche de travail seulement : la base et une autre
+    branche de travail la refusent ; la branche elle-même l'accepte."""
+    space_id = uuid.UUID(scene.space.space_id)
+    alice_id = uuid.UUID(
+        str(await db_fetchval(scene.app, "SELECT id FROM users WHERE email = $1", ALICE))
+    )
+    await _personal_pg(scene.alice, "pg-alice", scene.space.space_id)
+    git = parse_manifest(_git("depot", "alice-gh"))
+    pg = parse_manifest(_pg("erp", "pg-alice"))
+    async with scene.app.state.pool.acquire() as conn:
+        first = await _work_branch(conn, space_id, "premiere")
+        second = await _work_branch(conn, space_id, "seconde")
+        base = await _base_branch(conn, space_id)
+        for manifest in (git, pg):
+            found = await connection_use.db_cited_connection(
+                conn, space_id, manifest.type, manifest.connection
+            )
+            assert found is not None
+            digest = access_digest(manifest.type, manifest.connection, manifest.parameters, found)
+            await db_record_print(
+                conn, space_id=space_id, branch_id=first, source_slug=manifest.slug,
+                digest=digest, recorded_by=alice_id,
+            )  # fmt: skip
+        assert (await connection_use.forge_for_source(conn, space_id, first, git)).slug
+        assert (await connection_use.database_for_source(conn, space_id, first, pg)).slug
+        for branch in (base, second):
+            with pytest.raises(SourceError) as refused:
+                await connection_use.forge_for_source(conn, space_id, branch, git)
+            assert refused.value.code == PRINT
+            with pytest.raises(SourceError) as refused:
+                await connection_use.database_for_source(conn, space_id, branch, pg)
+            assert refused.value.code == PRINT
+            index = await connection_use.db_space_connection_index(conn, space_id, branch)
+            assert index.problem("git", "alice-gh", "depot", git.parameters) == PRINT
+    assert scene.secrets_read == []
+
+
+async def test_l_empreinte_de_la_base_ne_vaut_pas_dans_un_autre_espace(scene: Stage) -> None:
+    """Alice a une connexion « alice-gh » dans l'autre espace aussi : la base du premier
+    espace ne couvre ni la base ni une branche de travail du second."""
+    await _declare(scene)
+    created = await scene.alice.post(
+        "/api/connections",
+        json={"label": "B", "slug": "alice-gh", "forge": "github", "url": "https://github.com",
+              "secret_slug": "alice-gh-jeton", "space_id": str(scene.other_space)},
+    )  # fmt: skip
+    assert created.status_code == 201, created.text
+    git = parse_manifest(_git("depot", "alice-gh"))
+    async with scene.app.state.pool.acquire() as conn:
+        other_base = await _base_branch(conn, scene.other_space)
+        other_work = await _work_branch(conn, scene.other_space, "travail")
+        for branch in (other_base, other_work):
+            with pytest.raises(SourceError) as refused:
+                await connection_use.forge_for_source(conn, scene.other_space, branch, git)
+            assert refused.value.code == PRINT
+    assert scene.secrets_read == []
