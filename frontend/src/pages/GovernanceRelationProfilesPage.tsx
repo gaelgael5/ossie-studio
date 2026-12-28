@@ -11,6 +11,8 @@ import { slugify } from '../slug'
 import { useWorkspace } from '../workspace'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 import { useSpaceCapabilities } from '../spaceCapabilities'
+import { sameFormValue } from '../formEdits'
+import { UnsavedProvider, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 
 // Profils de relations virtuelles (ticket b5f333b4) : des conventions de nommage
 // (Data Vault : CUSTOMER_HK → CUSTOMER_HUB.CUSTOMER_HK) qui posent des relations
@@ -48,7 +50,19 @@ function toInput(form: FormState): RelationProfileInput {
   }
 }
 
+// Garde de sortie (ticket 2, « Ne jamais perdre une saisie ») : le profil ouvert se déclare
+// sous cet identifiant ; « Annuler » ou l'ouverture d'un autre profil le fermerait.
+const PROFILE_FORM = 'relation-profile-form'
+
 export function GovernanceRelationProfilesPage() {
+  return (
+    <UnsavedProvider>
+      <GovernanceRelationProfilesScreen />
+    </UnsavedProvider>
+  )
+}
+
+function GovernanceRelationProfilesScreen() {
   const { t } = useTranslation()
   const ws = useWorkspace()
   const canWrite = useSpaceCapabilities(ws.spaceId).can('governance:write')
@@ -57,6 +71,10 @@ export function GovernanceRelationProfilesPage() {
   const [notice, setNotice] = useState('')
   const [editing, setEditing] = useState<{ id: string | null } | null>(null)
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
+  // Le profil tel qu'ouvert : « modifié » se lit contre lui.
+  const [opened, setOpened] = useState<FormState>(EMPTY_FORM)
+  const { guard, dialog: unsavedDialog } = useSwitchGuard()
+  const guarded = (go: () => void) => guard([PROFILE_FORM], go)
   const [confirmDelete, setConfirmDelete] = useState('')
   const [previewSource, setPreviewSource] = useState('')
   const [preview, setPreview] = useState<RelationPreview | null>(null)
@@ -126,17 +144,17 @@ export function GovernanceRelationProfilesPage() {
     setNotice('')
     setPreview(null)
     setPreviewSource(sqlSources[0]?.slug ?? '')
-    setForm(
-      file?.profile
-        ? {
-            id: file.id,
-            idTouched: true,
-            name: file.profile.name,
-            description: file.profile.description ?? '',
-            rules: file.profile.rules.map((r) => ({ ...r })),
-          }
-        : EMPTY_FORM,
-    )
+    const start = file?.profile
+      ? {
+          id: file.id,
+          idTouched: true,
+          name: file.profile.name,
+          description: file.profile.description ?? '',
+          rules: file.profile.rules.map((r) => ({ ...r })),
+        }
+      : EMPTY_FORM
+    setForm(start)
+    setOpened(start)
     setEditing({ id: file ? file.id : null })
     // La fenêtre d'édition est sous le tableau : on l'amène à l'écran.
     requestAnimationFrame(() => editorRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }))
@@ -145,6 +163,17 @@ export function GovernanceRelationProfilesPage() {
     setForm((f) => ({ ...f, rules: f.rules.map((r, j) => (j === i ? { ...r, ...patch } : r)) }))
 
   const list = profiles.data?.profiles ?? []
+  useUnsaved(
+    PROFILE_FORM,
+    {
+      label: t('relationProfileEditTitle'),
+      dirty: canWrite && editing !== null && !sameFormValue(form, opened),
+      // Comme le bouton « Enregistrer » : un nom et au moins une règle.
+      saveable: !!form.name.trim() && toInput(form).rules.length > 0,
+    },
+    () => save.mutateAsync(),
+    () => setEditing(null),
+  )
 
   return (
     <GovernanceFrame
@@ -152,7 +181,7 @@ export function GovernanceRelationProfilesPage() {
       subtitle={t('relationProfilesSubtitle')}
       actions={
         canWrite ? (
-          <button type="button" className="btn btn-primary" onClick={() => open(null)}>
+          <button type="button" className="btn btn-primary" onClick={() => guarded(() => open(null))}>
             {t('relationProfileNew')}
           </button>
         ) : null
@@ -178,9 +207,10 @@ export function GovernanceRelationProfilesPage() {
               className={editing?.id === file.id ? 'row-clickable selected' : 'row-clickable'}
               tabIndex={0}
               aria-label={t('relationProfileOpen', { name: file.profile?.name ?? file.id })}
-              onClick={() => file.profile && open(file)}
+              onClick={() => file.profile && editing?.id !== file.id && guarded(() => open(file))}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && e.target === e.currentTarget && file.profile) open(file)
+                if (e.key === 'Enter' && e.target === e.currentTarget && file.profile && editing?.id !== file.id)
+                  guarded(() => open(file))
               }}
             >
               <td>
@@ -230,7 +260,7 @@ export function GovernanceRelationProfilesPage() {
         >
           <div className="panel-head">
             <h3 className="panel-title">{t('relationProfileEditTitle')}</h3>
-            <button type="button" className="btn btn-sm" onClick={() => setEditing(null)}>
+            <button type="button" className="btn btn-sm" onClick={() => guarded(() => setEditing(null))}>
               {t('cancel')}
             </button>
           </div>
@@ -386,6 +416,7 @@ export function GovernanceRelationProfilesPage() {
           ) : null}
         </section>
       ) : null}
+      {unsavedDialog}
     </GovernanceFrame>
   )
 }

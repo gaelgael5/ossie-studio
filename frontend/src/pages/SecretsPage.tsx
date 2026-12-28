@@ -11,6 +11,7 @@ import { useFieldEdit } from '../formEdits'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 
 // Deux écrans, les mêmes gestes (ticket 8b109524) : les secrets de l'application, que
 // l'administrateur des secrets gère (`admin`), et « Mes secrets », ceux de la personne
@@ -93,6 +94,14 @@ function SecretRow({
     },
     onError,
   })
+  // Garde de sortie (ticket 2, « Ne jamais perdre une saisie ») : un libellé modifié et non
+  // enregistré retient la sortie de la page. La ligne est nommée par le libellé enregistré.
+  useUnsaved(
+    `secret-label-${secret.slug}`,
+    { label: secret.label, dirty: canWrite && label.dirty, saveable: !!label.value.trim() },
+    () => rename.mutateAsync(label.sending()),
+    label.discard,
+  )
   const replaceValue = useMutation({
     mutationFn: () => source.replaceValue(secret.slug, newValue, pair ? newUser : undefined),
     onSuccess: () => {
@@ -204,12 +213,20 @@ function SecretRow({
 
 /** Les secrets de l'application, gérés par l'administrateur des secrets. */
 export function SecretsPage() {
-  return <SecretsScreen scope="admin" />
+  return (
+    <UnsavedProvider>
+      <SecretsScreen scope="admin" />
+    </UnsavedProvider>
+  )
 }
 
 /** « Mes secrets » : ceux de la personne connectée, ouverts à tous sans capacité. */
 export function MySecretsPage() {
-  return <SecretsScreen scope="mine" />
+  return (
+    <UnsavedProvider>
+      <SecretsScreen scope="mine" />
+    </UnsavedProvider>
+  )
 }
 
 function SecretsScreen({ scope }: { scope: Scope }) {

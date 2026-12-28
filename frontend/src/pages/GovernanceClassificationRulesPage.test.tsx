@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setCurrentWorkspace } from '../apiClient'
 import { GovernanceClassificationRulesPage } from './GovernanceClassificationRulesPage'
+import { ELSEWHERE, renderUnderDataRouter } from './leaveGuardTesting'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 
@@ -197,5 +198,40 @@ describe('GovernanceClassificationRulesPage (ticket cfc33d51)', () => {
     expect(screen.getByLabelText('Nom')).toHaveValue('Emails')
     expect(screen.getByLabelText('Identifiant (nom du fichier)')).toHaveValue('emails')
     expect(screen.getByLabelText('Valeurs (séparées par des virgules)')).toHaveValue('*mail*')
+  })
+})
+
+// Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : le formulaire d'une
+// règle retient l'ouverture d'une autre règle et la sortie de la page.
+describe('GovernanceClassificationRulesPage — garde de sortie', () => {
+  it('une règle modifiée : « Enregistrer et continuer » l’enregistre puis ouvre l’autre règle', async () => {
+    const calls = mockApi()
+    const user = userEvent.setup()
+    renderUnderDataRouter(<GovernanceClassificationRulesPage />)
+    await user.click(await screen.findByText('Emails'))
+    await user.click(screen.getByRole('button', { name: 'Modifier la règle' }))
+    await user.type(screen.getByLabelText('Nom'), ' clients')
+    await user.click(screen.getByText('Ancienne'))
+    const dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    expect(dialog).toHaveTextContent('Modifier la règle de classification')
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer et continuer' }))
+    expect(await screen.findByText('Le schéma de classification n’existe pas (ou plus).')).toBeInTheDocument()
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(put.path).toBe(`${BASE}/governance/classification-rules/emails`)
+    expect(JSON.parse(put.body!)).toMatchObject({ name: 'Emails clients' })
+  })
+
+  it('une règle en création retient le changement de page ; « Quitter sans enregistrer » part', async () => {
+    const calls = mockApi()
+    const user = userEvent.setup()
+    const { leave } = renderUnderDataRouter(<GovernanceClassificationRulesPage />)
+    await user.click(await screen.findByRole('button', { name: '+ Nouvelle règle' }))
+    await user.type(screen.getByLabelText('Nom'), 'Téléphones')
+    await leave()
+    const dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    expect(dialog).toHaveTextContent('Nouvelle règle de classification')
+    await user.click(within(dialog).getByRole('button', { name: 'Quitter sans enregistrer' }))
+    expect(await screen.findByText(ELSEWHERE)).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 })

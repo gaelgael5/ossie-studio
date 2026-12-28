@@ -6,6 +6,8 @@ import { api } from '../apiClient'
 import type { CartoPresentation, CartoPresentationColumn, CartoTreeLabelSpec, CartoTreemapSize } from '../apiClient'
 import { errorMessages } from '../errors'
 import { sameFormValue, useFormEdits } from '../formEdits'
+import { useUnsaved } from '../referentiels/unsaved'
+import { TYPE_SECTION_PREFIX } from './TypeDefinition'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
@@ -608,6 +610,15 @@ export function TypePresentations({
   // Comparées nettoyées, comme à l'enregistrement : la relecture de ce qu'on vient d'envoyer
   // ne passe pas pour une écriture faite ailleurs.
   const changedElsewhere = form.edited('rows') && !sameFormValue(clean(form.base('rows')), clean(saved))
+  const incomplete = rows.some((r) => !r.relation || (r.etiquettes ?? []).some((e) => !e.relation) || sizeIncomplete(r))
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : la page d'un type
+  // demande avant de quitter une saisie non enregistrée de cette section.
+  useUnsaved(
+    `${TYPE_SECTION_PREFIX}presentations`,
+    { label: t('cartoPresentationsTitle'), dirty: !readOnly && dirty, saveable: !incomplete },
+    () => save.mutateAsync(),
+    form.discard,
+  )
   const update = (index: number, patch: Partial<Row>) =>
     setRows((list) => list.map((row, i) => (i === index ? { ...row, ...patch } : row)))
   return (
@@ -803,7 +814,7 @@ export function TypePresentations({
             className="btn btn-primary btn-sm"
             busy={save.isPending}
             busyText={t('cartoLabelsSaveBusy')}
-            disabled={!dirty || rows.some((r) => !r.relation || (r.etiquettes ?? []).some((e) => !e.relation) || sizeIncomplete(r))}
+            disabled={!dirty || incomplete}
             onClick={() => save.mutate()}
           >
             {t('cartoPresentationsSave')}

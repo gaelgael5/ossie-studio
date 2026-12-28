@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -8,6 +8,7 @@ import { errorMessages } from '../../errors'
 import { BusyButton } from '../../components/BusyButton'
 import { ErrorList } from '../../components/ErrorList'
 import { ValidationBadge } from '../ValidationBadge'
+import { UnsavedCloseDialog, useUnsaved } from '../../referentiels/unsaved'
 import type { SectionProps } from './sections'
 
 // Section « Skills » de la personnalisation (ticket e79a0079 ; Gael : « Il choisit parmi
@@ -205,96 +206,126 @@ function ProposalDialog({
     },
     onSuccess: (saved) => onSaved(t('companionSkillProposed', { name: saved.name })),
   })
+  const title = proposal ? t('companionSkillProposalEditTitle') : t('companionSkillProposeTitle')
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : quitter la page avec
+  // une saisie en cours pose la question ; « Annuler » et Échap demandent d'abord.
+  const dirty =
+    name !== (proposal?.name ?? '') ||
+    description !== (proposal?.description ?? '') ||
+    instructions !== (proposal?.instructions ?? '')
+  useUnsaved('companion-skill-proposal', { label: title, dirty, saveable: true, saving: save.isPending }, () =>
+    save.mutateAsync(),
+  )
+  const [confirming, setConfirming] = useState(false)
+  const requestClose = () => (dirty ? setConfirming(true) : onCancel())
+  const latest = useRef({ requestClose, confirming })
+  latest.current = { requestClose, confirming }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation()
-        onCancel()
+        // Échap sur la confirmation : on reste.
+        if (latest.current.confirming) setConfirming(false)
+        else latest.current.requestClose()
       }
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [onCancel])
-  const title = proposal ? t('companionSkillProposalEditTitle') : t('companionSkillProposeTitle')
+  }, [])
   return createPortal(
-    <div className="modal-backdrop">
-      <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel stack">
-        <div className="row modal-head">
-          <h2>{title}</h2>
-        </div>
-        <p className="muted small">{t('companionSkillProposeIntro')}</p>
-        {proposal?.status === 'refused' ? (
-          <p className="info-note">
-            {proposal.refusal_reason
-              ? t('companionSkillProposalRefusedReason', { reason: proposal.refusal_reason })
-              : t('companionSkillProposalRefusedNoReason')}
-          </p>
-        ) : null}
-        <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
-        <div className="field">
-          <label className="field-label" htmlFor="companion-skill-proposal-name">
-            {t('companionSkillName')}
-          </label>
-          <input
-            id="companion-skill-proposal-name"
-            className="input mono"
-            autoComplete="off"
-            autoFocus
-            spellCheck={false}
-            maxLength={limits?.name}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <span className="field-hint">{t('companionSkillNameHint')}</span>
-        </div>
-        <div className="field">
-          <label className="field-label" htmlFor="companion-skill-proposal-description">
-            {t('companionSkillDescription')}
-          </label>
-          <input
-            id="companion-skill-proposal-description"
-            className="input"
-            autoComplete="off"
-            maxLength={limits?.description}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-          <span className="field-hint">{t('companionSkillDescriptionHint')}</span>
-        </div>
-        <div className="field">
-          <label className="field-label" htmlFor="companion-skill-proposal-instructions">
-            {t('companionSkillInstructions')}
-          </label>
-          <textarea
-            id="companion-skill-proposal-instructions"
-            className="textarea mono"
-            rows={12}
-            spellCheck
-            maxLength={limits?.instructions}
-            value={instructions}
-            onChange={(e) => setInstructions(e.target.value)}
-          />
-          <span className="field-hint">
-            {t('companionSkillInstructionsHint')}{' '}
-            {limits ? t('companionSkillCount', { count: instructions.length, max: limits.instructions }) : null}
-          </span>
-        </div>
-        <div className="row modal-foot">
-          <button type="button" className="btn" onClick={onCancel}>
-            {t('cancel')}
-          </button>
-          <BusyButton
-            type="button"
-            className="btn btn-primary"
-            busy={save.isPending}
-            busyText={t('companionSkillProposeBusy')}
-            onClick={() => save.mutate()}
-          >
-            {proposal ? t('companionSkillProposeAgain') : t('companionSkillProposeConfirm')}
-          </BusyButton>
+    <>
+      <div className="modal-backdrop">
+        <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel stack">
+          <div className="row modal-head">
+            <h2>{title}</h2>
+          </div>
+          <p className="muted small">{t('companionSkillProposeIntro')}</p>
+          {proposal?.status === 'refused' ? (
+            <p className="info-note">
+              {proposal.refusal_reason
+                ? t('companionSkillProposalRefusedReason', { reason: proposal.refusal_reason })
+                : t('companionSkillProposalRefusedNoReason')}
+            </p>
+          ) : null}
+          <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
+          <div className="field">
+            <label className="field-label" htmlFor="companion-skill-proposal-name">
+              {t('companionSkillName')}
+            </label>
+            <input
+              id="companion-skill-proposal-name"
+              className="input mono"
+              autoComplete="off"
+              autoFocus
+              spellCheck={false}
+              maxLength={limits?.name}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <span className="field-hint">{t('companionSkillNameHint')}</span>
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="companion-skill-proposal-description">
+              {t('companionSkillDescription')}
+            </label>
+            <input
+              id="companion-skill-proposal-description"
+              className="input"
+              autoComplete="off"
+              maxLength={limits?.description}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+            <span className="field-hint">{t('companionSkillDescriptionHint')}</span>
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="companion-skill-proposal-instructions">
+              {t('companionSkillInstructions')}
+            </label>
+            <textarea
+              id="companion-skill-proposal-instructions"
+              className="textarea mono"
+              rows={12}
+              spellCheck
+              maxLength={limits?.instructions}
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+            />
+            <span className="field-hint">
+              {t('companionSkillInstructionsHint')}{' '}
+              {limits ? t('companionSkillCount', { count: instructions.length, max: limits.instructions }) : null}
+            </span>
+          </div>
+          <div className="row modal-foot">
+            <button type="button" className="btn" onClick={requestClose}>
+              {t('cancel')}
+            </button>
+            <BusyButton
+              type="button"
+              className="btn btn-primary"
+              busy={save.isPending}
+              busyText={t('companionSkillProposeBusy')}
+              onClick={() => save.mutate()}
+            >
+              {proposal ? t('companionSkillProposeAgain') : t('companionSkillProposeConfirm')}
+            </BusyButton>
+          </div>
         </div>
       </div>
-    </div>,
+      {confirming ? (
+        <UnsavedCloseDialog
+          label={title}
+          saving={save.isPending}
+          onStay={() => setConfirming(false)}
+          onDiscard={onCancel}
+          onSave={() => {
+            // Un échec garde la fenêtre ouverte, avec son message.
+            setConfirming(false)
+            save.mutate()
+          }}
+        />
+      ) : null}
+    </>,
     document.body,
   )
 }

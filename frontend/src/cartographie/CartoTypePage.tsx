@@ -19,7 +19,7 @@ import type { RefModel } from '../referentiels/modelRules'
 import { UnsavedProvider, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import { ImportsTab } from '../imports/ImportsTab'
 import { RelationLabels } from './RelationLabels'
-import { TypeDefinition } from './TypeDefinition'
+import { TYPE_SECTION_PREFIX, TypeDefinition } from './TypeDefinition'
 import { NO_ALLOWED_LINKS, TypeAllowedLinks } from './TypeAllowedLinks'
 import { TypeLocks } from './TypeLocks'
 import { NO_KEY_RULE, TypeKeyRule, sameKeyRule } from './TypeKeyRule'
@@ -609,7 +609,9 @@ function TypeEditor({
   // avec des gabarits modifiés le demande.
   const openTab = (key: Tab) => {
     if (key === tab) return
-    const leaving = tab === 'producers' ? [GABARITS_EDITOR_ID] : []
+    // « Relations » montre des sections enregistrées par leur propre bouton (vues,
+    // présentations, définition, étiquettes) : en sortir les démonte.
+    const leaving = tab === 'producers' ? [GABARITS_EDITOR_ID] : tab === 'relations' ? [TYPE_SECTION_PREFIX] : []
     if (key === 'imports') guardSwitch([EDITOR_ID, 'object:', ...leaving], () => setTab(key))
     else if (tab === 'imports') guardSwitch(['import:', 'import-mapping:'], () => setTab(key))
     // La fiche d'un objet modifiée dans le Résumé (epic « Property grid ») se démonte.

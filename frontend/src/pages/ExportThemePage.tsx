@@ -11,6 +11,7 @@ import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { useFormEdits } from '../formEdits'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { useSession } from '../hooks'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 
 // « Couleurs des exports » (Gael, 08/12/2026 : « ajoute un paramétrage des couleurs de
 // mermaid pour les exports ; par défaut reprends le thème d'Ossie Studio »). Une couleur
@@ -36,6 +37,16 @@ const LAYERS = [
 ] as const
 
 export function ExportThemePage() {
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : sans ce registre,
+  // `useUnsaved` ne déclare rien.
+  return (
+    <UnsavedProvider>
+      <ExportThemeScreen />
+    </UnsavedProvider>
+  )
+}
+
+function ExportThemeScreen() {
   const { t } = useTranslation()
   const session = useSession()
   const canWrite = globalCapabilities(session.data).includes('settings:write')
@@ -78,6 +89,15 @@ export function ExportThemePage() {
   const error = theme.error ?? save.error ?? reset.error
   const defaults = theme.data?.defaults ?? {}
   const dirty = form.dirty
+  useUnsaved(
+    'export-theme',
+    { label: t('exportThemeTitle'), dirty: canWrite && dirty, saveable: true, saving: save.isPending },
+    () => {
+      startGesture(reset)
+      return save.mutateAsync()
+    },
+    form.discard,
+  )
 
   const field = (key: string) => (
     <label key={key} className="export-theme-field">

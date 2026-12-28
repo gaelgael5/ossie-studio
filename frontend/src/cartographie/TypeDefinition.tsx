@@ -7,6 +7,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { sameFormValue, useFormEdits } from '../formEdits'
+import { useUnsaved } from '../referentiels/unsaved'
 
 // Définition propre au type (ticket 46a0d9b1, Gael : « je veux pouvoir personnaliser le
 // message dans le paramétrage de la relation »). Les fenêtres « Relier » la montrent sous
@@ -18,6 +19,11 @@ import { sameFormValue, useFormEdits } from '../formEdits'
 // qu'on la modifie, l'avis de la page d'un type le dit.
 
 const MAX = 500
+
+/** Préfixe des sections de la page d'un type enregistrées par leur propre bouton (définition,
+ *  étiquettes, présentations, vues) dans la garde de sortie : quitter l'onglet qui les montre
+ *  les démonte, la page le demande d'abord. */
+export const TYPE_SECTION_PREFIX = 'type-section:'
 
 export function TypeDefinition({
   spaceId,
@@ -60,6 +66,14 @@ export function TypeDefinition({
   // Comparées sans les espaces autour, comme à l'enregistrement : la relecture de ce qu'on
   // vient d'envoyer ne passe pas pour une écriture faite ailleurs.
   const changedElsewhere = form.edited('text') && !sameFormValue(form.base('text').trim(), saved.trim())
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : la page d'un type
+  // demande avant de quitter une saisie non enregistrée de cette section.
+  useUnsaved(
+    `${TYPE_SECTION_PREFIX}definition`,
+    { label: t('cartoDefinitionTitle'), dirty: !readOnly && dirty, saveable: true },
+    () => save.mutateAsync(),
+    form.discard,
+  )
   return (
     <section className="panel stack carto-labels" aria-label={t('cartoDefinitionTitle')}>
       <div className="carto-detail-title">{t('cartoDefinitionTitle')}</div>

@@ -228,6 +228,9 @@ describe('Catalogue des skills publiques', () => {
     expect(await screen.findByText(taken)).toBeInTheDocument()
     expect(server.skills).toHaveLength(2)
     await user.click(screen.getByRole('button', { name: 'Annuler' }))
+    // La saisie refusée n'est pas enregistrée : la garde demande (ticket 2 de l'epic « Ne
+    // jamais perdre une saisie »).
+    await user.click(await screen.findByRole('button', { name: 'Continuer sans enregistrer' }))
 
     const row = within(skills).getByRole('row', { name: /audit/ })
     await user.click(within(row).getByRole('button', { name: 'Modifier' }))

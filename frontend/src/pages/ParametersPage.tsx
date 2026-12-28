@@ -10,6 +10,7 @@ import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { useFormEdits } from '../formEdits'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { useSession } from '../hooks'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 
 // Page « Paramètres » (Réglages, ticket ae8fc4b6) : les paramètres généraux de
 // l'application. Chacun a une valeur par défaut dans la configuration du serveur ;
@@ -23,6 +24,17 @@ import { useSession } from '../hooks'
 const KB = 1024
 
 export function ParametersPage() {
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : chaque ligne déclare
+  // sa saisie ; la fenêtre les nomme, et « Enregistrer et quitter » les enregistre l'une après
+  // l'autre. Sans ce registre, `useUnsaved` ne déclare rien.
+  return (
+    <UnsavedProvider>
+      <ParametersScreen />
+    </UnsavedProvider>
+  )
+}
+
+function ParametersScreen() {
   const { t } = useTranslation()
   const session = useSession()
   const capabilities = globalCapabilities(session.data)
@@ -154,6 +166,12 @@ function SettingRow({
     onError: (err) => onError(errorMessages(t, err)),
   })
   const label = t(`parameter_${setting.key}`, { defaultValue: setting.key })
+  useUnsaved(
+    `parameters:setting:${setting.key}`,
+    { label, dirty: canWrite && form.dirty, saveable: valid, saving: save.isPending },
+    () => save.mutateAsync(),
+    form.discard,
+  )
   // Chaque réglage dit sa propre unité, dans le texte « Par défaut » comme à côté de la
   // saisie : Ko, minutes, jours, ou l'état d'un interrupteur.
   const unitLabel = unit === 'bytes' ? t('parametersUnitKb') : unit === 'days' ? t('parametersUnitDays') : t('parametersUnitMinutes')
@@ -286,6 +304,12 @@ function PublicUrlRow({
     onError: (err) => onError(errorMessages(t, err)),
   })
   const label = t('signupPublicUrl')
+  useUnsaved(
+    'parameters:public-url',
+    { label, dirty: canWrite && form.dirty, saveable: true, saving: save.isPending },
+    () => save.mutateAsync(false),
+    form.discard,
+  )
   const data = state.data
   // Comparée sous la forme enregistrée : la relecture de ce qu'on vient d'envoyer ne passe
   // pas pour une écriture faite ailleurs (cause B, ticket a4bc300a).
@@ -391,6 +415,12 @@ function ImportApiHostsRow({
     onError: (err) => onError(errorMessages(t, err)),
   })
   const label = t('parametersImportApiHosts')
+  useUnsaved(
+    'parameters:import-api-hosts',
+    { label, dirty: canWrite && form.dirty, saveable: true, saving: save.isPending },
+    () => save.mutateAsync(false),
+    form.discard,
+  )
   const entered = hostLines(value)
   // Comparée sous la forme enregistrée : la relecture de ce qu'on vient d'envoyer ne passe
   // pas pour une écriture faite ailleurs (cause B, ticket a4bc300a).
@@ -479,6 +509,12 @@ function AppTitleRow({
     onError: (err) => onError(errorMessages(t, err)),
   })
   const label = t('parametersAppTitle')
+  useUnsaved(
+    'parameters:app-title',
+    { label, dirty: canWrite && form.dirty, saveable: true, saving: save.isPending },
+    () => save.mutateAsync(false),
+    form.discard,
+  )
   // Comparée sous la forme enregistrée : la relecture de ce qu'on vient d'envoyer ne passe
   // pas pour une écriture faite ailleurs (cause B, ticket a4bc300a).
   const changedElsewhere = form.edited('value') && form.base('value').trim() !== saved.trim()

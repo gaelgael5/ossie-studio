@@ -14,7 +14,7 @@ import type {
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { Dialog } from './FilesDialogs'
+import { Dialog, useChangedSinceOpen } from './FilesDialogs'
 import { obligationLabel, useApplyWrite, type SpecContext } from './filesSpec'
 
 // Colonne qui commande et règles par valeur (ticket docflow ec7c80e2, epic « Contrats de
@@ -394,6 +394,7 @@ function CellDialog({
     },
   })
   const defaultLabel = t('contratFilesCellDefault', { obligation: obligationLabel(t, column.obligation).toLowerCase() })
+  const dirty = useChangedSinceOpen({ obligation, values, keys, note })
   return (
     <Dialog
       title={t('contratFilesCellTitle', { column: column.name, control: control.name, value })}
@@ -402,6 +403,7 @@ function CellDialog({
       error={save.error}
       onSave={() => save.mutate()}
       onClose={onClose}
+      guard={{ dirty, save: () => save.mutateAsync() }}
     >
       <fieldset className="contrat-files-fieldset">
         <legend className="field-label">{t('contratFilesColumnObligation')}</legend>
@@ -498,6 +500,9 @@ function ValueDialog({
   const busy = save.isPending || copy.isPending || clear.isPending
   const others = values.filter((v) => v !== value)
   const listed = control.list_key ? lists.get(control.list_key)?.values.find((v) => v.value === value)?.description : ''
+  // Seuls l'émetteur et la description partent avec « Enregistrer » : les valeurs cochées pour
+  // une copie sont le choix d'une autre action, pas une saisie à enregistrer.
+  const dirty = useChangedSinceOpen({ emitter, description })
   return (
     <Dialog
       title={t('contratFilesValueTitle', { column: control.name, value })}
@@ -506,6 +511,7 @@ function ValueDialog({
       error={save.error ?? copy.error ?? clear.error}
       onSave={() => save.mutate()}
       onClose={onClose}
+      guard={{ dirty, save: () => save.mutateAsync() }}
     >
       {listed ? <p className="muted small">{listed}</p> : null}
       <div className="contrat-files-form-grid">

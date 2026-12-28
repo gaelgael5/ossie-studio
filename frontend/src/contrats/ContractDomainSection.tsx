@@ -6,6 +6,7 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { useFieldEdit } from '../formEdits'
+import { useUnsaved } from '../referentiels/unsaved'
 
 // Domaine d'un contrat (Gael, 07/12/2026) : « Quand on rentre dans un contrat on voit le
 // domaine sous forme de liste déroulante. On peut choisir un autre domaine. Dans ce cas à
@@ -50,6 +51,14 @@ export function ContractDomainSection({
     },
   })
   const dirty = chosen.dirty
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : quitter la fiche
+  // avec un autre domaine choisi mais pas enregistré le demande.
+  useUnsaved(
+    'contrat-domain',
+    { label: t('contratDomain'), dirty: editable && dirty, saveable: true },
+    () => save.mutateAsync(chosen.sending()),
+    chosen.discard,
+  )
   return (
     <section className="panel stack stack-tight" aria-label={t('contratDomain')}>
       <h2 className="panel-label">{t('contratDomain')}</h2>

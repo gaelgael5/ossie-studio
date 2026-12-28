@@ -5,6 +5,7 @@ import { api, type AgentConnection, type UsableAgentProfile } from '../apiClient
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { useFieldEdit } from '../formEdits'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 import { PageHeader } from '../components/PageHeader'
 import { CompanionLinks } from '../companion/CompanionLinks'
 
@@ -92,6 +93,18 @@ function MyConnectionRow({
     },
     onError,
   })
+  // Garde de sortie (ticket 2, « Ne jamais perdre une saisie ») : un profil choisi et non
+  // appliqué retient la sortie de la page. La ligne est nommée par son client.
+  useUnsaved(
+    `agent-connection-profile-${connection.id}`,
+    {
+      label: connection.client.name || connection.client.id,
+      dirty: connection.state === 'active' && profileId.dirty,
+      saveable: true,
+    },
+    () => change.mutateAsync(profileId.sending()),
+    profileId.discard,
+  )
   // Le profil actuel reste affiché même s'il ne vous donne plus rien.
   const current = profiles.some((p) => p.id === connection.agent_profile.id)
   return (
@@ -142,7 +155,15 @@ function MyConnectionRow({
   )
 }
 
-export function AgentConnectionsPage({ canSeeAll, canRevokeAll }: { canSeeAll: boolean; canRevokeAll: boolean }) {
+export function AgentConnectionsPage(props: { canSeeAll: boolean; canRevokeAll: boolean }) {
+  return (
+    <UnsavedProvider>
+      <AgentConnectionsScreen {...props} />
+    </UnsavedProvider>
+  )
+}
+
+function AgentConnectionsScreen({ canSeeAll, canRevokeAll }: { canSeeAll: boolean; canRevokeAll: boolean }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const [messages, setMessages] = useState<string[]>([])

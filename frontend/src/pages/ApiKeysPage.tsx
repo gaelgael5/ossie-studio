@@ -6,9 +6,14 @@ import { errorMessages } from '../errors'
 import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { useFieldEdit } from '../formEdits'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { CopyButton } from '../components/CopyButton'
+
+// Ouverte dans les Réglages (`/reglages?section=…`) : changer de section, c'est quitter
+// l'écran, même sur le même chemin.
+const SETTINGS_SECTION = ['section']
 
 // Clés d'API de service : un compte de service par clé, qui n'ouvre que la
 // surface MCP avec les droits de son profil agent. La clé n'est montrée qu'une
@@ -173,6 +178,19 @@ function ApiKeyRow({
     },
     onError,
   })
+  // Garde de sortie (ticket 2, « Ne jamais perdre une saisie ») : un profil choisi et non
+  // appliqué retient la sortie de la page. La ligne est nommée par le libellé de la clé.
+  useUnsaved(
+    `api-key-profile-${apiKey.id}`,
+    {
+      label: apiKey.label,
+      dirty: canWrite && active && profileId.dirty,
+      saveable: true,
+      leaveParams: SETTINGS_SECTION,
+    },
+    () => change.mutateAsync(profileId.sending()),
+    profileId.discard,
+  )
   const revoke = useMutation({
     mutationFn: () => api.revokeApiKey(apiKey.id),
     onSuccess: () => {
@@ -256,6 +274,14 @@ function ApiKeyRow({
 }
 
 export function ApiKeysPage() {
+  return (
+    <UnsavedProvider>
+      <ApiKeysScreen />
+    </UnsavedProvider>
+  )
+}
+
+function ApiKeysScreen() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const canWrite = useGlobalCan()('api_keys:write')

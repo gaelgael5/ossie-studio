@@ -10,6 +10,7 @@ import { CreateButton } from '../components/CreatePanel'
 import { ErrorList } from '../components/ErrorList'
 import { useSession } from '../hooks'
 import { CompanionImportPanel } from './CompanionImportPanel'
+import { useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 
 // Catalogue des rôles d'agent (epic « Compagnons — lot 2 », ticket 35bdf5ea ; Gael : « On
 // fait un catalogue de rôles qui sont dans l'application. Un utilisateur choisit un
@@ -22,6 +23,9 @@ import { CompanionImportPanel } from './CompanionImportPanel'
 // jamais rendues en HTML ici. Lecture : companions:read ; le reste : companions:write.
 
 const QUERY_KEY = ['companion-roles']
+// Le formulaire ouvert déclare sa saisie à la garde de sortie (ticket 2 de l'epic « Ne jamais
+// perdre une saisie ») ; le fermer ou ouvrir autre chose à sa place pose la question.
+const FORM_ID = 'companion-role-form'
 
 export function CompanionRoles() {
   const { t } = useTranslation()
@@ -51,9 +55,12 @@ export function CompanionRoles() {
     void queryClient.invalidateQueries({ queryKey: ['companion-choice-rules'] })
     await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
   }
+  const { guard, dialog: guardDialog } = useSwitchGuard()
+  const leaving = (go: () => void) => guard([FORM_ID], go)
   const title = t('companionRolesTitle')
   return (
     <section className="panel stack" aria-label={title}>
+      {guardDialog}
       <div className="panel-head">
         <h2 className="carto-detail-title">{title}</h2>
         {!readOnly && catalog.data ? (
@@ -62,22 +69,26 @@ export function CompanionRoles() {
               <button
                 type="button"
                 className="btn"
-                onClick={() => {
-                  close()
-                  setNotice('')
-                  setImporting(true)
-                }}
+                onClick={() =>
+                  leaving(() => {
+                    close()
+                    setNotice('')
+                    setImporting(true)
+                  })
+                }
               >
                 {t('companionImportButton')}
               </button>
             )}
             <CreateButton
               open={creating || opened !== undefined}
-              onOpen={() => {
-                close()
-                setNotice('')
-                setCreating(true)
-              }}
+              onOpen={() =>
+                leaving(() => {
+                  close()
+                  setNotice('')
+                  setCreating(true)
+                })
+              }
             >
               {t('companionRoleNew')}
             </CreateButton>
@@ -98,7 +109,7 @@ export function CompanionRoles() {
           limits={catalog.data.limits}
           readOnly={readOnly}
           onSaved={done}
-          onCancel={close}
+          onCancel={() => leaving(close)}
         />
       ) : null}
       {importing ? (
@@ -143,11 +154,13 @@ export function CompanionRoles() {
                       <button
                         type="button"
                         className="btn btn-sm"
-                        onClick={() => {
-                          close()
-                          setNotice('')
-                          setOpenId(role.id)
-                        }}
+                        onClick={() =>
+                          leaving(() => {
+                            close()
+                            setNotice('')
+                            setOpenId(role.id)
+                          })
+                        }
                       >
                         {readOnly ? t('companionRoleView') : t('companionRoleEdit')}
                       </button>
@@ -155,11 +168,13 @@ export function CompanionRoles() {
                         <button
                           type="button"
                           className="btn btn-sm btn-danger"
-                          onClick={() => {
-                            close()
-                            setNotice('')
-                            setDeletingId(role.id)
-                          }}
+                          onClick={() =>
+                            leaving(() => {
+                              close()
+                              setNotice('')
+                              setDeletingId(role.id)
+                            })
+                          }
                         >
                           {t('companionRoleDelete')}
                         </button>
@@ -208,6 +223,12 @@ function RoleForm({
     : role
       ? t('companionRoleEditTitle')
       : t('companionRoleCreateTitle')
+  // Modifié : une valeur diffère de celle de l'ouverture (le rôle, ou un formulaire vide).
+  const dirty =
+    label !== (role?.label ?? '') || description !== (role?.description ?? '') || instructions !== (role?.instructions ?? '')
+  useUnsaved(FORM_ID, { label: title, dirty: !readOnly && dirty, saveable: true, saving: save.isPending }, () =>
+    save.mutateAsync(),
+  )
   return (
     // Panneau de saisie de la page, élargi : les consignes sont un texte long.
     <section className="panel panel-form panel-form-wide stack" role="region" aria-label={title}>

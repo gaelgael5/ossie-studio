@@ -10,6 +10,8 @@ import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { IconButton } from '../components/IconButton'
 import { errorMessages } from '../errors'
 import { sameFormValue, useFormEdits } from '../formEdits'
+import { useUnsaved } from '../referentiels/unsaved'
+import { TYPE_SECTION_PREFIX } from './TypeDefinition'
 import { VIEW_FORMATS } from './viewFormats'
 
 // Le bloc « Vues des relations » de l'écran d'un type d'élément (ticket 9dcdab3d, epic
@@ -84,6 +86,14 @@ export function TypeViews({
       return next
     })
   const incomplete = rows.some((v) => VIEW_FORMATS[v.format]?.incomplete?.(v) ?? false)
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : la page d'un type
+  // demande avant de quitter une saisie non enregistrée de cette section.
+  useUnsaved(
+    `${TYPE_SECTION_PREFIX}views`,
+    { label: t('cartoViewsTitle'), dirty: !readOnly && dirty, saveable: !incomplete },
+    () => save.mutateAsync(),
+    form.discard,
+  )
   return (
     <section className="panel stack carto-labels" aria-label={t('cartoViewsTitle')}>
       <div className="carto-detail-title">{t('cartoViewsTitle')}</div>

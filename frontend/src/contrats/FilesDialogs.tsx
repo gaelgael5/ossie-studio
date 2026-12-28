@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
@@ -7,6 +7,8 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
+import { sameFormValue } from '../formEdits'
+import { UnsavedCloseDialog, useUnsaved } from '../referentiels/unsaved'
 import { ColumnMetadataSection, metadataOf } from './FilesMetadata'
 import { listLosses, obligationLabel, typeLabel, useApplyWrite, type SpecContext } from './filesSpec'
 
@@ -20,6 +22,24 @@ const SEPARATORS = [';', ',', '|', '\t'] as const
 const OTHER = 'other'
 const ENCODINGS = ['utf-8', 'iso-8859-1', 'windows-1252']
 
+/** Vrai quand `values` diffère de ce qu'il valait à l'ouverture de la fenêtre : une saisie
+ *  revenue à sa valeur de départ ne compte pas. */
+export function useChangedSinceOpen(values: unknown): boolean {
+  const [initial] = useState(values)
+  return !sameFormValue(values, initial)
+}
+
+/** Garde de sortie d'une fenêtre de saisie (ticket 2 de l'epic « Ne jamais perdre une
+ *  saisie ») : `dirty`, une saisie diffère de l'ouverture ; `save`, l'enregistrement de la
+ *  fenêtre, qui rejette en cas d'échec (la fenêtre montre alors son erreur). */
+export interface DialogGuard {
+  dirty: boolean
+  save: () => Promise<unknown>
+  /** Faux quand « Enregistrer et quitter » ne doit pas être proposé (une confirmation reste à
+   *  donner dans la fenêtre) ; par défaut, `canSave`. */
+  saveable?: boolean
+}
+
 export function Dialog({
   title,
   busy,
@@ -29,6 +49,7 @@ export function Dialog({
   onClose,
   saveLabel,
   className,
+  guard,
   children,
 }: {
   title: string
@@ -40,9 +61,30 @@ export function Dialog({
   /** Le libellé du bouton qui écrit ; « Enregistrer » par défaut. */
   saveLabel?: string
   className?: string
+  /** Sans elle, la fenêtre se ferme et se quitte sans rien demander. */
+  guard?: DialogGuard
   children: ReactNode
 }) {
   const { t } = useTranslation()
+  const id = useId()
+  const dirty = guard?.dirty ?? false
+  const saveable = canSave && (guard?.saveable ?? true)
+  // Quitter la page avec la fenêtre ouverte et modifiée : la garde de la page le demande.
+  useUnsaved(`contrat-dialog:${id}`, { label: title, dirty, saveable }, () => guard?.save() ?? Promise.resolve())
+  // « Annuler » avec une saisie en cours : Rester, Quitter sans enregistrer, Enregistrer et quitter.
+  const [closing, setClosing] = useState(false)
+  const [closeSaving, setCloseSaving] = useState(false)
+  const close = () => (dirty ? setClosing(true) : onClose())
+  const saveAndClose = () => {
+    if (!guard) return
+    setCloseSaving(true)
+    // Réussi, la fenêtre se ferme d'elle-même (son enregistrement appelle `onClose`) ; refusé,
+    // elle reste ouverte avec la saisie et son erreur.
+    guard
+      .save()
+      .catch(() => setClosing(false))
+      .finally(() => setCloseSaving(false))
+  }
   return (
     <div className="modal-backdrop">
       <form
@@ -59,7 +101,7 @@ export function Dialog({
         {children}
         <ErrorList messages={error ? errorMessages(t, error) : []} />
         <div className="row modal-foot">
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" onClick={close}>
             {t('cancelEdit')}
           </button>
           <BusyButton type="submit" className="btn btn-primary" busy={busy} busyText={t('contratSaving')} disabled={!canSave}>
@@ -67,6 +109,15 @@ export function Dialog({
           </BusyButton>
         </div>
       </form>
+      {closing ? (
+        <UnsavedCloseDialog
+          label={title}
+          saving={closeSaving}
+          onStay={() => setClosing(false)}
+          onDiscard={onClose}
+          onSave={saveable ? saveAndClose : undefined}
+        />
+      ) : null}
     </div>
   )
 }
@@ -118,6 +169,9 @@ export function FileDialog({ ctx, file, onClose }: { ctx: SpecContext; file: Con
     },
   })
   const parties = ctx.spec.spec.parties
+  const dirty = useChangedSinceOpen({
+    key, name, description, emitters, namePattern, kind, separatorChoice, otherSeparator, encoding, bom, header, quote, escape,
+  })
   return (
     <Dialog
       title={file ? t('contratFilesFileTitleEdit', { name: file.name || file.key }) : t('contratFilesFileTitleNew')}
@@ -126,6 +180,7 @@ export function FileDialog({ ctx, file, onClose }: { ctx: SpecContext; file: Con
       error={save.error}
       onSave={() => save.mutate()}
       onClose={onClose}
+      guard={{ dirty, save: () => save.mutateAsync() }}
     >
       <div className="contrat-files-form-grid">
         <label className="field">
@@ -302,6 +357,9 @@ export function ColumnDialog({
   })
   const lists = ctx.spec.spec.lists
   const setKeyRow = (id: number, change: Partial<ContratFilesCatalogKey>) => setKeys(keys.map((k) => (k.id === id ? { ...k, ...change } : k)))
+  const dirty = useChangedSinceOpen({
+    name, type, length, format, example, description, obligation, listKey, isMultiple, separator, isPairs, pair, keys, metadata,
+  })
   return (
     <Dialog
       title={column ? t('contratFilesColumnTitleEdit', { name: column.name }) : t('contratFilesColumnTitleNew', { file: file.name || file.key })}
@@ -310,6 +368,7 @@ export function ColumnDialog({
       error={save.error}
       onSave={() => save.mutate()}
       onClose={onClose}
+      guard={{ dirty, save: () => save.mutateAsync() }}
     >
       <div className="contrat-files-form-grid">
         <label className="field">
@@ -535,6 +594,7 @@ export function ListDialog({ ctx, list, onClose }: { ctx: SpecContext; list: Con
     },
   })
   const setRow = (id: number, change: Partial<ValueRow>) => setValues(values.map((v) => (v.id === id ? { ...v, ...change } : v)))
+  const dirty = useChangedSinceOpen({ key, name, description, values })
   return (
     <Dialog
       title={list ? t('contratFilesListTitleEdit', { name: list.name || list.key }) : t('contratFilesListTitleNew')}
@@ -544,6 +604,9 @@ export function ListDialog({ ctx, list, onClose }: { ctx: SpecContext; list: Con
       onSave={() => (losses.length > 0 && !confirming ? setConfirming(true) : save.mutate())}
       saveLabel={losses.length > 0 && confirming ? t('contratFilesListLossSave') : undefined}
       onClose={onClose}
+      // Des valeurs retirées servent dans les règles : leur perte se confirme dans la fenêtre,
+      // pas depuis la garde.
+      guard={{ dirty, save: () => save.mutateAsync(), saveable: losses.length === 0 }}
     >
       <div className="contrat-files-form-grid">
         <label className="field">

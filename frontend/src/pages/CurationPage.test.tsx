@@ -17,11 +17,13 @@ vi.mock('../components/MarkdownEditor', async () => {
       initial,
       editable = true,
       onReady,
+      onChange,
       label,
     }: {
       initial: string
       editable?: boolean
       onReady: (h: { getMarkdown: () => string }) => void
+      onChange?: () => void
       label: string
     }) {
       const ref = useRef<HTMLTextAreaElement>(null)
@@ -29,7 +31,7 @@ vi.mock('../components/MarkdownEditor', async () => {
         onReady({ getMarkdown: () => ref.current?.value ?? '' })
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [])
-      return <textarea ref={ref} aria-label={`éditeur ${label}`} defaultValue={initial} readOnly={!editable} />
+      return <textarea ref={ref} aria-label={`éditeur ${label}`} defaultValue={initial} readOnly={!editable} onChange={() => onChange?.()} />
     },
   }
 })
@@ -345,16 +347,87 @@ describe('CurationPage', () => {
     expect(await within(dialog).findByRole('textbox')).toHaveValue('')
   })
 
-  it('« Annuler » ferme sans rien écrire', async () => {
+  it('« Annuler » sans rien taper : ferme tout de suite, sans rien écrire', async () => {
     const calls = mockApi()
     const user = userEvent.setup()
     renderPage('/curation?source=api-boutique&path=commande.schema.yaml')
     await user.click(await screen.findByRole('button', { name: 'Rédiger la description de CreeLe' }))
     const dialog = screen.getByRole('dialog')
-    await user.type(await within(dialog).findByRole('textbox'), 'brouillon')
+    await within(dialog).findByRole('textbox')
     await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+  })
+
+  // Ticket 2 de l'epic « Ne jamais perdre une saisie » : fermer la fenêtre de rédaction
+  // avec un texte modifié ouvre la fenêtre de la garde.
+  describe('garde de sortie de la fenêtre de rédaction', () => {
+    async function openAndType(user: ReturnType<typeof userEvent.setup>) {
+      renderPage('/curation?source=api-boutique&path=commande.schema.yaml')
+      await user.click(await screen.findByRole('button', { name: 'Rédiger la description de CreeLe' }))
+      const dialog = screen.getByRole('dialog', { name: /CreeLe/ })
+      const editor = await within(dialog).findByRole('textbox')
+      await user.type(editor, 'brouillon')
+      return { dialog, editor }
+    }
+
+    it('« Annuler » puis « Rester » : la fenêtre et le texte restent', async () => {
+      mockApi()
+      const user = userEvent.setup()
+      const { dialog, editor } = await openAndType(user)
+      await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+      const guard = screen.getByRole('dialog', { name: 'Modifications non enregistrées' })
+      await user.click(within(guard).getByRole('button', { name: 'Rester' }))
+      expect(screen.queryByRole('dialog', { name: 'Modifications non enregistrées' })).not.toBeInTheDocument()
+      expect(editor).toHaveValue('brouillon')
+    })
+
+    it('la croix puis « Quitter sans enregistrer » : ferme sans rien écrire', async () => {
+      const calls = mockApi()
+      const user = userEvent.setup()
+      const { dialog } = await openAndType(user)
+      await user.click(within(dialog).getByRole('button', { name: 'Fermer' }))
+      const guard = screen.getByRole('dialog', { name: 'Modifications non enregistrées' })
+      await user.click(within(guard).getByRole('button', { name: 'Quitter sans enregistrer' }))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+    })
+
+    it('« Enregistrer et quitter » réussi : le texte part et la fenêtre se ferme', async () => {
+      const calls = mockApi()
+      const user = userEvent.setup()
+      const { dialog } = await openAndType(user)
+      await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+      const guard = screen.getByRole('dialog', { name: 'Modifications non enregistrées' })
+      await user.click(within(guard).getByRole('button', { name: 'Enregistrer et quitter' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)).toEqual({
+        path: 'commande.schema.yaml',
+        fields: { CreeLe: { description: 'brouillon' } },
+      })
+    })
+
+    it('« Enregistrer et quitter » refusé : la fenêtre reste, texte intact, erreur visible', async () => {
+      mockApi()
+      const base = vi.mocked(fetch).getMockImplementation()!
+      vi.mocked(fetch).mockImplementation((path, init) =>
+        init?.method === 'PUT'
+          ? Promise.resolve({
+              ok: false,
+              status: 403,
+              text: () => Promise.resolve(JSON.stringify({ error: 'forbidden' })),
+            } as Response)
+          : base(path, init),
+      )
+      const user = userEvent.setup()
+      const { dialog, editor } = await openAndType(user)
+      await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+      const guard = screen.getByRole('dialog', { name: 'Modifications non enregistrées' })
+      await user.click(within(guard).getByRole('button', { name: 'Enregistrer et quitter' }))
+      expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+      expect(screen.getByRole('dialog', { name: /CreeLe/ })).toBeInTheDocument()
+      expect(editor).toHaveValue('brouillon')
+    })
   })
 
   it('description de l’asset : même fenêtre, sur l’objet', async () => {

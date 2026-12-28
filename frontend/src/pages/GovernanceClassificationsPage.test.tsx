@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setCurrentWorkspace } from '../apiClient'
 import { GovernanceClassificationsPage } from './GovernanceClassificationsPage'
+import { ELSEWHERE, renderUnderDataRouter } from './leaveGuardTesting'
 
 const BASE = '/api/spaces/s1/branches/b1/governance/classifications'
 const LEVEL = { label: '', short_name: '', description: '', criteria: '', color: '', icon: '' }
@@ -191,5 +192,63 @@ describe('GovernanceClassificationsPage : décision de Gael (ticket 3f9c7583)', 
     const message = await screen.findByText(/Le niveau « Interne » est encore utilisé/)
     expect(message).toHaveTextContent('emails')
     expect(message).toHaveTextContent('app/a.schema.yaml')
+  })
+})
+
+// Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : le formulaire d'un
+// schéma retient la sortie de la page, et l'ouverture d'un autre schéma qui le remplacerait.
+describe('GovernanceClassificationsPage : garde de sortie', () => {
+  const OTHER = { ...SCHEME, id: 'portee', name: 'Portée', is_primary: false, display_order: 1, levels: [] }
+  function serve() {
+    const calls: { method: string; path: string; body?: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        calls.push({ method, path, body: init?.body as string | undefined })
+        let body: unknown = {}
+        if (path === BASE) body = { schemes: [SCHEME, OTHER] }
+        else if (path === `${BASE}/invalid-values`) body = { values: [] }
+        else if (path === `${BASE}/sens`) body = SCHEME
+        else if (path === '/api/session') body = { authenticated: true, capabilities: ['governance:read', 'governance:write'] }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    return calls
+  }
+
+  it('ouvrir un autre schéma ou changer de page avec une saisie en cours pose la question', async () => {
+    const calls = serve()
+    const user = userEvent.setup()
+    const { leave } = renderUnderDataRouter(<GovernanceClassificationsPage />)
+    await user.click(await screen.findByRole('button', { name: /Sensibilité/ }))
+    await user.type(screen.getByLabelText('Description'), 'Niveaux de diffusion')
+
+    // Un autre schéma : « Rester » garde la saisie.
+    await user.click(screen.getByRole('button', { name: /Portée/ }))
+    let dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    expect(dialog).toHaveTextContent('Sensibilité')
+    await user.click(within(dialog).getByRole('button', { name: 'Rester' }))
+    expect(screen.getByLabelText('Description')).toHaveValue('Niveaux de diffusion')
+
+    // Changer de page : « Enregistrer et quitter » enregistre le schéma, puis part.
+    await leave()
+    dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer et quitter' }))
+    expect(await screen.findByText(ELSEWHERE)).toBeInTheDocument()
+    const put = calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/sens`)
+    expect(JSON.parse(put?.body ?? '{}')).toMatchObject({ description: 'Niveaux de diffusion' })
+  })
+
+  it('« Continuer sans enregistrer » ouvre l’autre schéma, sans rien envoyer', async () => {
+    const calls = serve()
+    const user = userEvent.setup()
+    renderUnderDataRouter(<GovernanceClassificationsPage />)
+    await user.click(await screen.findByRole('button', { name: /Sensibilité/ }))
+    await user.type(screen.getByLabelText('Description'), 'Niveaux de diffusion')
+    await user.click(screen.getByRole('button', { name: /Portée/ }))
+    await user.click(await screen.findByRole('button', { name: 'Continuer sans enregistrer' }))
+    expect(await screen.findByRole('heading', { name: 'Portée' })).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 })
