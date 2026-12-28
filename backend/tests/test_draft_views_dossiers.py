@@ -4,6 +4,7 @@ vue sans témoin est purgée après le même délai qu'une autre."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import time
@@ -215,6 +216,68 @@ async def test_vue_creee_mais_jamais_marquee_purgee(
     assert not view.exists()
     # La copie a oublié le worktree : la vue se recrée au prochain usage.
     assert await _in_view(views, space, "main", url) == "main"
+
+
+def _idle_views(tmp_path: Path, count: int) -> tuple[DraftViewManager, list[Path]]:
+    """Des vues inutilisées depuis longtemps. Le dossier est créé avant le témoin une fois
+    sur deux : selon le disque, les entrées sortent dans l'ordre de création ou des noms."""
+    views = DraftViewManager(WorkdirManager(tmp_path / "work"))
+    space = uuid.uuid4()
+    paths = [views._view_dir(space, "main", uuid.uuid4()) for _ in range(count)]
+    for i, view in enumerate(paths):
+        view.parent.mkdir(parents=True, exist_ok=True)
+        stamp = views._stamp_file(view)
+        for make in (view.mkdir, stamp.touch) if i % 2 else (stamp.touch, view.mkdir):
+            make()
+        for path in (view, stamp):
+            _age(path, 120)
+    return views, paths
+
+
+async def test_une_vue_et_son_temoin_comptent_pour_une_seule_purge(tmp_path: Path) -> None:
+    views, paths = _idle_views(tmp_path, 20)
+    assert await views.purge_idle(max_idle_seconds=60) == 20
+    assert list(paths[0].parent.iterdir()) == []
+
+
+async def test_temoin_reste_seul_purge(tmp_path: Path) -> None:
+    views, [view] = _idle_views(tmp_path, 1)
+    view.rmdir()
+    assert await views.purge_idle(max_idle_seconds=60) == 1
+    assert not views._stamp_file(view).exists()
+
+
+async def test_vue_reutilisee_pendant_l_attente_du_verrou_gardee(tmp_path: Path) -> None:
+    views, [view] = _idle_views(tmp_path, 1)
+    lock = views._lock(str(view))
+    await lock.acquire()
+
+    async def use() -> None:
+        async with lock:
+            views._stamp_file(view).touch()
+
+    using = asyncio.create_task(use())
+    await asyncio.sleep(0)
+    # Le verrou est rendu, la personne qui l'attendait passe avant la purge.
+    lock.release()
+    assert await views.purge_idle(max_idle_seconds=60) == 0
+    await using
+    assert view.is_dir()
+
+
+async def test_vue_supprimee_pendant_la_purge_pas_comptee(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Une publication supprime une vue pendant que la purge en retire une autre."""
+    views, paths = _idle_views(tmp_path, 2)
+    remove = views._remove
+
+    async def remove_both(_view: Path) -> None:
+        for path in paths:
+            await remove(path)
+
+    monkeypatch.setattr(views, "_remove", remove_both)
+    assert await views.purge_idle(max_idle_seconds=60) == 1
 
 
 async def test_vues_de_l_ancienne_disposition_purgees_sans_toucher_une_branche(
