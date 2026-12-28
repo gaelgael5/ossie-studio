@@ -17,7 +17,7 @@ export function ColorStylePreview({ colors }: { colors: StyleColors }) {
           <circle className="brand-mark-end" cx="23" cy="4" r="2.4" />
         </svg>
         <span className="color-style-preview-active">{t('colorStyleSampleOpened')}</span>
-        <span>{t('colorStyleSampleEntry')}</span>
+        <span className="color-style-preview-entry">{t('colorStyleSampleEntry')}</span>
         <span className="color-style-preview-chip">{t('navSpaceLabel')}</span>
       </div>
       <div className="color-style-preview-page">
