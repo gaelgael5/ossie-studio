@@ -443,6 +443,13 @@ class DraftWorkdir:
 
         return await self.run_in_view(space_id, slug, repo_url, username, token, fn)
 
+    async def refresh_published(self, key: ViewKey, ctx: ViewContext) -> None:
+        """Met la vue publiée d'accord avec Git, seulement si elle est en retard (`_stale`)."""
+        async with self._db() as conn:
+            if await _stale(conn, await db_get_view(conn, key.published), ctx.head):
+                async with conn.transaction():
+                    await compare_published(conn, key, ctx.path, ctx.env, ctx.head)
+
     async def run_in_view(
         self,
         space_id: uuid.UUID,

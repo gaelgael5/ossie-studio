@@ -5142,12 +5142,16 @@ export const fr = {
     // Genres de fichiers de la page Publier (ticket 7027bd01) que `gsType` ne nomme pas :
     // un fichier rattaché à un élément porte le nom de l'élément, son genre dit lequel c'est.
     fileKind: {
+      carto_domaine: 'Domaine de cartographie',
       carto_fiche: 'Fiche produite',
       carto_graphique: 'Modèle, mise en page',
       carto_import: 'Type d’objet, import',
       carto_liens: 'Objet, liens',
       carto_regles: 'Règles de modèle',
       carto_type_extend: 'Type d’objet, réglages',
+      contrat_domaine: 'Domaine de contrats',
+      contrat_import: 'Contrat d’import',
+      contrat_import_version: 'Contrat d’import, version',
       contrat_piece_jointe: 'Contrat, pièce jointe',
       contrat_schema: 'Contrat, schéma',
       contrat_version: 'Contrat, version',
