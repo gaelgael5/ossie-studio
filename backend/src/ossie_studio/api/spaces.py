@@ -19,6 +19,7 @@ from ossie_studio.api.common import (
     SpacesRead,
 )
 from ossie_studio.api.space_connections import verify_forge
+from ossie_studio.app_settings.color_styles import db_styles_by_space
 from ossie_studio.audit.service import CREATED, DELETED, audited
 from ossie_studio.authz.catalog import SPACE_PERSONAL_RIGHTS, SPACE_SCOPED
 from ossie_studio.branch_watch.service import KnownCommits, badge_payload
@@ -230,12 +231,16 @@ async def list_spaces(request: Request, conn: ConnDep, user: CurrentUser) -> dic
             watch = await db_get_watch(conn, watch.space_id, KIND_SPACE) or watch
         watches[watch.space_id] = watch
     labels = await db_repo_connection_labels(conn)
+    # Le style de couleur voyage avec la liste : toute personne de l'espace le voit, sans
+    # droit de lire les réglages, et l'écran change de couleurs sans autre appel.
+    styles = await db_styles_by_space(conn)
     return {
         "spaces": [
             {
                 **_payload(s, labels.get(s.id)),
                 "watch": badge_payload(watches.get(s.id)),
                 "my_rights": sorted(SPACE_PERSONAL_RIGHTS if admin else personal.get(s.id, set())),
+                "color_style": styles[s.id].payload() if s.id in styles else None,
             }
             for s in spaces
         ]

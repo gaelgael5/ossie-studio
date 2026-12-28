@@ -90,6 +90,8 @@ from ossie_studio.api.classification_rules import (
 )
 from ossie_studio.api.classification_rules import router as api_classification_rules_router
 from ossie_studio.api.classifications import router as api_classifications_router
+from ossie_studio.api.color_styles import router as api_color_styles_router
+from ossie_studio.api.color_styles import space_router as api_space_color_style_router
 from ossie_studio.api.companion_choice import router as api_companion_choice_router
 from ossie_studio.api.companion_choice_rules import router as api_companion_choice_rules_router
 from ossie_studio.api.companion_connections import router as api_companion_connections_router
@@ -697,6 +699,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_restore_router)
     app.include_router(api_settings_router)
     app.include_router(api_export_theme_router)
+    app.include_router(api_color_styles_router)
+    app.include_router(api_space_color_style_router)
     app.include_router(api_domains_router)
     app.include_router(api_profiles_router)
     app.include_router(api_users_router)

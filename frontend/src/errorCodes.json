@@ -95,6 +95,8 @@
   "draft_migration_failed",
   "commit_not_found",
   "export_theme_invalid",
+  "color_style_invalid",
+  "color_style_not_found",
   "repo_access_lost",
   "git_failed",
   "tag_id_taken",

@@ -18,6 +18,7 @@ import { MailServerPage } from './MailServerPage'
 import { ParametersPage } from './ParametersPage'
 import { ParsingProfilesPage } from './ParsingProfilesPage'
 import { ExportThemePage } from './ExportThemePage'
+import { ColorStylesPage } from './ColorStylesPage'
 import { SignupSettingsPage } from './SignupSettingsPage'
 import { DefinitionModelSection } from '../definitions/DefinitionModelSection'
 import { DefinitionCulturesSection } from '../definitions/DefinitionCulturesSection'
@@ -45,6 +46,7 @@ const SECTIONS: Record<string, () => ReactElement> = {
   oidc: () => <ConnectorsPage />,
   'api-keys': () => <ApiKeysPage />,
   'profils-parsing': () => <ParsingProfilesPage />,
+  'styles-couleur': () => <ColorStylesPage />,
   'couleurs-exports': () => <ExportThemePage />,
   'journal-compagnon': () => <CompanionJournalPage />,
   definitions: () => <DefinitionModelSection />,
