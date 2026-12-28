@@ -16,6 +16,8 @@ import { CreateButton } from '../components/CreatePanel'
 import { ErrorList } from '../components/ErrorList'
 import { useSession } from '../hooks'
 import { isComposing } from '../keyboard'
+import { sameFormValue } from '../formEdits'
+import { useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 
 // Connexions de modèles (epic « Compagnons — lot 3 », ticket 4c851115 ; Gael : « il peut
 // faire les deux. soit en mettre une à tout le monde soit laisser la possibilité aux
@@ -29,6 +31,9 @@ import { isComposing } from '../keyboard'
 // Lecture : companions:read ; le reste : companions:write.
 
 const QUERY_KEY = ['companion-connections']
+// Le formulaire ouvert déclare sa saisie à la garde de sortie (ticket 2 de l'epic « Ne jamais
+// perdre une saisie ») ; le fermer ou en ouvrir un autre pose la question.
+const FORM_ID = 'companion-connection-form'
 
 export function CompanionConnections() {
   const { t } = useTranslation()
@@ -54,9 +59,12 @@ export function CompanionConnections() {
     void queryClient.invalidateQueries({ queryKey: ['companion-choice-rules'] })
     await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
   }
+  const { guard, dialog: guardDialog } = useSwitchGuard()
+  const leaving = (go: () => void) => guard([FORM_ID], go)
   const title = t('companionConnectionsTitle')
   return (
     <section className="panel stack" aria-label={title}>
+      {guardDialog}
       <div className="panel-head">
         <h2 className="carto-detail-title">{title}</h2>
         {!readOnly && list.data ? (
@@ -86,7 +94,7 @@ export function CompanionConnections() {
           admin={list.data}
           readOnly={readOnly}
           onSaved={done}
-          onCancel={close}
+          onCancel={() => leaving(close)}
         />
       ) : null}
       {deleting ? (
@@ -132,11 +140,13 @@ export function CompanionConnections() {
                       <button
                         type="button"
                         className="btn btn-sm"
-                        onClick={() => {
-                          close()
-                          setNotice('')
-                          setOpenId(c.id)
-                        }}
+                        onClick={() =>
+                          leaving(() => {
+                            close()
+                            setNotice('')
+                            setOpenId(c.id)
+                          })
+                        }
                       >
                         {readOnly ? t('companionConnectionView') : t('companionConnectionEdit')}
                       </button>
@@ -144,11 +154,13 @@ export function CompanionConnections() {
                         <button
                           type="button"
                           className="btn btn-sm btn-danger"
-                          onClick={() => {
-                            close()
-                            setNotice('')
-                            setDeletingId(c.id)
-                          }}
+                          onClick={() =>
+                            leaving(() => {
+                              close()
+                              setNotice('')
+                              setDeletingId(c.id)
+                            })
+                          }
                         >
                           {t('companionConnectionDelete')}
                         </button>
@@ -230,6 +242,20 @@ function ConnectionForm({
     : connection
       ? t('companionConnectionEditTitle')
       : t('companionConnectionCreateTitle')
+  // Modifié : une valeur diffère de celle de l'ouverture (la connexion, ou un formulaire vide).
+  const dirty =
+    label !== (connection?.label ?? '') ||
+    protocol !== (connection?.protocol ?? admin.protocols[0] ?? 'anthropic') ||
+    baseUrl !== (connection?.base_url ?? '') ||
+    key !== '' ||
+    removeKey ||
+    personalKeys !== (connection?.personal_keys ?? false) ||
+    !sameFormValue(models, connection?.models ?? []) ||
+    identityHeader !== (connection?.identity_header ?? '') ||
+    portalUrl !== (connection?.portal_url ?? '')
+  useUnsaved(FORM_ID, { label: title, dirty: !readOnly && dirty, saveable: true, saving: save.isPending }, () =>
+    save.mutateAsync(),
+  )
   return (
     <section className="panel panel-form panel-form-wide stack" role="region" aria-label={title}>
       <div className="panel-head">

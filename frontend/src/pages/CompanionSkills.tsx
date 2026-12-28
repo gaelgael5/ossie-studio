@@ -11,6 +11,7 @@ import { ErrorList } from '../components/ErrorList'
 import { ValidationBadge } from '../companion/ValidationBadge'
 import { useSession } from '../hooks'
 import { CompanionImportPanel } from './CompanionImportPanel'
+import { useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 
 // Catalogue des skills publiques (epic « Compagnons — lot 2 », ticket e79a0079 ; Gael :
 // « Il choisit parmi les publiques (il les coche), et peut faire des propositions à
@@ -25,6 +26,9 @@ import { CompanionImportPanel } from './CompanionImportPanel'
 // Lecture : companions:read ; le reste : companions:write.
 
 const QUERY_KEY = ['companion-skills']
+// Le formulaire ouvert déclare sa saisie à la garde de sortie (ticket 2 de l'epic « Ne jamais
+// perdre une saisie ») ; le fermer ou ouvrir autre chose à sa place pose la question.
+const FORM_ID = 'companion-skill-form'
 
 export function CompanionSkills() {
   const { t } = useTranslation()
@@ -52,12 +56,14 @@ export function CompanionSkills() {
     setDeletingId(null)
     setImporting(false)
   }
-  const open = (action: () => void) => {
-    close()
-    setNotice('')
-    setFailure(null)
-    action()
-  }
+  const { guard, dialog: guardDialog } = useSwitchGuard()
+  const open = (action: () => void) =>
+    guard([FORM_ID], () => {
+      close()
+      setNotice('')
+      setFailure(null)
+      action()
+    })
   const done = async (text: string) => {
     close()
     setFailure(null)
@@ -74,6 +80,7 @@ export function CompanionSkills() {
   const waiting = t('companionSkillsProposalsTitle')
   return (
     <section className="panel stack" aria-label={title}>
+      {guardDialog}
       <div className="panel-head">
         <h2 className="carto-detail-title">{title}</h2>
         {!readOnly && catalog.data ? (
@@ -167,7 +174,7 @@ export function CompanionSkills() {
           limits={catalog.data.limits}
           readOnly={readOnly}
           onSaved={done}
-          onCancel={close}
+          onCancel={() => guard([FORM_ID], close)}
         />
       ) : null}
       {deleting ? <DeleteSkillDialog key={deleting.id} skill={deleting} onDeleted={done} onCancel={close} /> : null}
@@ -379,6 +386,12 @@ function SkillForm({
     : skill
       ? t('companionSkillEditTitle')
       : t('companionSkillCreateTitle')
+  // Modifié : une valeur diffère de celle de l'ouverture (la skill, ou un formulaire vide).
+  const dirty =
+    name !== (skill?.name ?? '') || description !== (skill?.description ?? '') || instructions !== (skill?.instructions ?? '')
+  useUnsaved(FORM_ID, { label: title, dirty: !readOnly && dirty, saveable: true, saving: save.isPending }, () =>
+    save.mutateAsync(),
+  )
   return (
     // Panneau de saisie de la page, élargi : les instructions sont un texte long.
     <section className="panel panel-form panel-form-wide stack" role="region" aria-label={title}>

@@ -440,8 +440,10 @@ describe('Mes propositions de skills', () => {
     await user.type(within(dialog).getByLabelText('Description'), 'Résume.{Enter}')
     expect(calls.filter((c) => c.method !== 'GET')).toEqual([])
 
-    // Échap ferme la fenêtre ; la page garde sa modification, toujours à enregistrer.
+    // Échap ferme la fenêtre, après la question de la garde (ticket 2 de l'epic « Ne jamais
+    // perdre une saisie ») ; la page garde sa modification, toujours à enregistrer.
     await user.keyboard('{Escape}')
+    await user.click(await screen.findByRole('button', { name: 'Quitter sans enregistrer' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(within(skills).getByRole('checkbox', { name: /^audit/ })).toBeChecked()
     expect(saveButton()).toBeEnabled()
@@ -454,6 +456,9 @@ describe('Mes propositions de skills', () => {
     await user.click(within(await mine()).getByRole('button', { name: 'Proposer une skill' }))
     const dialog = await fill(user, 'resume', 'Résume.', 'Résume.')
     await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    // Une saisie en cours : la garde demande d'abord (ticket 2 de l'epic « Ne jamais perdre
+    // une saisie »).
+    await user.click(await screen.findByRole('button', { name: 'Quitter sans enregistrer' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(writes(calls, MINE)).toEqual([])
   })

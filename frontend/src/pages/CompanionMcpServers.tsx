@@ -21,6 +21,7 @@ import { MY_MCP_KEY, McpAccess } from '../companion/McpAccess'
 import { McpOAuthReturn } from '../companion/McpOAuthReturn'
 import { useSession } from '../hooks'
 import { McpAccessModes } from './CompanionMcpAccessModes'
+import { useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 
 // MCP supplémentaires des compagnons (epic « Compagnons — lot 2 », ticket e1c4c9ae ;
 // Gael : « L'admin valide. […] Pour tout le monde. Il valide surtout l'URL et le
@@ -35,6 +36,10 @@ import { McpAccessModes } from './CompanionMcpAccessModes'
 // décide. Lecture : companions:read ; le reste : companions:write.
 
 const QUERY_KEY = ['companion-mcp-admin']
+// Le formulaire d'ajout et la fiche ouverte (réglages, outils de chaque accès) déclarent leur
+// saisie à la garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») ; fermer ou
+// ouvrir autre chose à leur place pose la question.
+const UNSAVED_PREFIX = 'companion-mcp:'
 
 type Mode = { kind: 'add' } | { kind: 'open' | 'refuse' | 'remove'; id: string } | null
 
@@ -53,10 +58,14 @@ export function CompanionMcpServers() {
   const catalog = servers.filter((s) => s.status === 'validated')
   const refused = servers.filter((s) => s.status === 'refused')
   const target = mode && mode.kind !== 'add' ? servers.find((s) => s.id === mode.id) : undefined
-  const show = (next: Mode) => {
-    setNotice('')
-    setMode(next)
-  }
+  const { guard, dialog: guardDialog } = useSwitchGuard()
+  /** Change ce qui est ouvert, puis fait `then` ; une saisie en cours pose d'abord la question. */
+  const show = (next: Mode, then?: () => void) =>
+    guard([UNSAVED_PREFIX], () => {
+      setNotice('')
+      setMode(next)
+      then?.()
+    })
   // Après un geste : la liste est relue, et « mes MCP » aussi (le catalogue a changé).
   const refresh = async () => {
     await Promise.all([
@@ -84,6 +93,7 @@ export function CompanionMcpServers() {
   const title = t('companionMcpAdminTitle')
   return (
     <section className="panel stack" aria-label={title}>
+      {guardDialog}
       <div className="panel-head">
         <h2 className="carto-detail-title">{title}</h2>
         {!readOnly && admin.data ? (
@@ -174,10 +184,7 @@ export function CompanionMcpServers() {
                             busy={decide.isPending && decide.variables?.id === server.id}
                             busyText={t('companionMcpAdminValidateBusy')}
                             disabled={decide.isPending}
-                            onClick={() => {
-                              show(null)
-                              decide.mutate(server)
-                            }}
+                            onClick={() => show(null, () => decide.mutate(server))}
                           >
                             {t('companionMcpAdminValidate')}
                           </BusyButton>
@@ -269,10 +276,7 @@ export function CompanionMcpServers() {
                       busy={drop.isPending && drop.variables?.id === server.id}
                       busyText={t('companionMcpBusy')}
                       disabled={drop.isPending}
-                      onClick={() => {
-                        show(null)
-                        drop.mutate(server)
-                      }}
+                      onClick={() => show(null, () => drop.mutate(server))}
                       aria-label={t('companionMcpAdminDeleteLabel', { label: server.label })}
                     >
                       {t('companionMcpAdminDelete')}
@@ -316,6 +320,11 @@ function AddForm({
   const [label, setLabel] = useState('')
   const [url, setUrl] = useState('')
   const add = useMutation({ mutationFn: () => companionMcpApi.add({ label, url }), onSuccess: onAdded })
+  useUnsaved(
+    `${UNSAVED_PREFIX}add`,
+    { label: t('companionMcpAdminAddTitle'), dirty: label !== '' || url !== '', saveable: true, saving: add.isPending },
+    () => add.mutateAsync(),
+  )
   return (
     <CreatePanel title={t('companionMcpAdminAddTitle')} onCancel={onCancel}>
       <form
@@ -528,6 +537,11 @@ function ServerPanel({
   const mine = useQuery({ queryKey: MY_MCP_KEY, queryFn: companionMcpApi.mine, enabled: !readOnly })
   const entry = mine.data?.catalog?.find((e) => e.id === server.id)
   const title = t('companionMcpAdminPanelTitle', { label: server.label })
+  useUnsaved(
+    `${UNSAVED_PREFIX}server`,
+    { label: title, dirty: !readOnly && !unchanged, saveable: true, saving: save.isPending },
+    () => save.mutateAsync(),
+  )
   return (
     <section className="panel panel-form panel-form-wide stack" role="region" aria-label={title}>
       <div className="panel-head">
@@ -736,8 +750,10 @@ function ToolsEditor({
   // Un outil suspendu se valide à nouveau en enregistrant, une fois la liste relue : c'est
   // la version lue qui est figée.
   const revalidate = listing !== null && rows.some((row) => row.allowed && row.changed)
-  const dirty =
-    revalidate || chosen.length !== stored.size || chosen.some((tool) => stored.get(tool.name) !== tool.read_only)
+  // Les cases diffèrent de ce qui est enregistré (la garde de sortie ne lit que cela : relire
+  // la liste n'est pas une saisie).
+  const edited = chosen.length !== stored.size || chosen.some((tool) => stored.get(tool.name) !== tool.read_only)
+  const dirty = revalidate || edited
   const change = (name: string, patch: Partial<ToolRow>) => {
     save.reset()
     setRows((current) => current.map((row) => (row.name === name ? { ...row, ...patch } : row)))
@@ -754,6 +770,11 @@ function ToolsEditor({
   // Décision 6 du ticket 21ea221f : un outil qui écrit, permis sur l'accès global, agit
   // dans le service distant sous l'identité du compte de cet accès, pas de la personne.
   const writesAsGlobal = global && chosen.some((tool) => !tool.read_only)
+  useUnsaved(
+    `${UNSAVED_PREFIX}tools:${mode}`,
+    { label: title, dirty: !readOnly && edited, saveable: true, saving: save.isPending },
+    () => save.mutateAsync(),
+  )
   return (
     <div className="stack" role="group" aria-label={title}>
       <h4 className="panel-title">{title}</h4>

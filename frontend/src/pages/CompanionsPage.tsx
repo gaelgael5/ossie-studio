@@ -14,6 +14,7 @@ import { useFormEdits } from '../formEdits'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { useSession } from '../hooks'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 import { CompanionImportSources } from './CompanionImportSources'
 import { CompanionConnections } from './CompanionConnections'
 import { CompanionChoiceRules } from './CompanionChoiceRules'
@@ -55,25 +56,29 @@ export function CompanionsPage() {
   const { t } = useTranslation()
   const data = useQuery({ queryKey: QUERY_KEY, queryFn: api.getCompanionsAdmin })
   const admin = data.data
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : chaque section de la
+  // page déclare sa saisie. Sans ce registre, `useUnsaved` ne déclare rien.
   return (
-    <main>
-      <PageHeader breadcrumb={<SettingsCrumb />} title={t('companionsTitle')} subtitle={t('companionsIntro')} />
-      <ErrorList messages={data.error ? errorMessages(t, data.error) : []} />
-      <div className="page-body stack">
-        {admin ? admin.companions.map((c) => <CompanionPanel key={c.id} companion={c} admin={admin} />) : null}
-        {/* Connexions de modèles (ticket 4c851115) : ce que les moteurs Claude et « OpenAI et compatibles » utiliseront. */}
-        <CompanionConnections />
-        {/* Les TOC d'où importer rôles et skills (boutons « Importer » des deux sections suivantes). */}
-        <CompanionImportSources />
-        {/* Catalogue des rôles d'agent (ticket 35bdf5ea) : sa propre lecture, ses propres erreurs. */}
-        <CompanionRoles />
-        {/* Règles de choix du moteur (ticket ecde63ad) : après les connexions et les rôles qu'elles citent. */}
-        <CompanionChoiceRules />
-        <CompanionSkills />
-        {/* MCP supplémentaires (ticket e1c4c9ae) : propositions à valider, catalogue, outils autorisés. */}
-        <CompanionMcpServers />
-      </div>
-    </main>
+    <UnsavedProvider>
+      <main>
+        <PageHeader breadcrumb={<SettingsCrumb />} title={t('companionsTitle')} subtitle={t('companionsIntro')} />
+        <ErrorList messages={data.error ? errorMessages(t, data.error) : []} />
+        <div className="page-body stack">
+          {admin ? admin.companions.map((c) => <CompanionPanel key={c.id} companion={c} admin={admin} />) : null}
+          {/* Connexions de modèles (ticket 4c851115) : ce que les moteurs Claude et « OpenAI et compatibles » utiliseront. */}
+          <CompanionConnections />
+          {/* Les TOC d'où importer rôles et skills (boutons « Importer » des deux sections suivantes). */}
+          <CompanionImportSources />
+          {/* Catalogue des rôles d'agent (ticket 35bdf5ea) : sa propre lecture, ses propres erreurs. */}
+          <CompanionRoles />
+          {/* Règles de choix du moteur (ticket ecde63ad) : après les connexions et les rôles qu'elles citent. */}
+          <CompanionChoiceRules />
+          <CompanionSkills />
+          {/* MCP supplémentaires (ticket e1c4c9ae) : propositions à valider, catalogue, outils autorisés. */}
+          <CompanionMcpServers />
+        </div>
+      </main>
+    </UnsavedProvider>
   )
 }
 
@@ -131,6 +136,15 @@ function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin
   const invalid =
     !withinBounds(form.turn_idle_minutes, bounds.turn_idle_minutes) || !withinBounds(form.queue_max, bounds.queue_max)
   const needsOAuth = companion.app_requires.includes('github_oauth_app')
+  useUnsaved(
+    `companion:${companion.id}`,
+    { label: companion.label, dirty: !readOnly && dirty, saveable: !invalid, saving: save.isPending },
+    () => {
+      setNotice('')
+      return save.mutateAsync()
+    },
+    edits.discard,
+  )
   return (
     <section className="panel stack" aria-label={companion.label}>
       <div className="row">

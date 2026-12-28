@@ -13,6 +13,7 @@ import { useFormEdits } from '../formEdits'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { useSession } from '../hooks'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 import { MailTemplates } from './MailTemplates'
 
 // Page « Serveur de mail » (epic Inscription, ticket 97b00ec2, Gael : « il faut une page
@@ -36,6 +37,16 @@ function formOf(server: MailServer): Form {
 const EMPTY_FORM: Form = { enabled: false, url: '', secret_slug: '', from_email: '', from_name: '' }
 
 export function MailServerPage() {
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : la connexion
+  // déclare sa saisie. Sans ce registre, `useUnsaved` ne déclare rien.
+  return (
+    <UnsavedProvider>
+      <MailServerScreen />
+    </UnsavedProvider>
+  )
+}
+
+function MailServerScreen() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const session = useSession()
@@ -125,6 +136,15 @@ export function MailServerPage() {
   // La connexion (adresse, identifiant, expéditeur ; tester, enregistrer) : le serveur la
   // refuse à qui n'est pas administrateur.
   const serverReadOnly = !capabilities.includes(ADMIN_ONLY)
+  useUnsaved(
+    'mail-server',
+    { label: t('mailConnection'), dirty: !serverReadOnly && dirty, saveable: true, saving: save.isPending },
+    () => {
+      startGesture(save)
+      return save.mutateAsync()
+    },
+    edits.discard,
+  )
   return (
     <PageMain>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('mailTitle')} subtitle={t('mailIntro')} />

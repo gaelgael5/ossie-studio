@@ -130,6 +130,9 @@ describe('Catalogue des rôles d’agent', () => {
     expect(await screen.findByText('Un rôle « rédacteur » existe déjà : choisissez un autre libellé.')).toBeInTheDocument()
 
     await user.click(within(screen.getByRole('row', { name: /Analyste/ })).getByRole('button', { name: 'Modifier' }))
+    // La création refusée n'est pas enregistrée : la garde demande (ticket 2 de l'epic « Ne
+    // jamais perdre une saisie »).
+    await user.click(await screen.findByRole('button', { name: 'Continuer sans enregistrer' }))
     const label = screen.getByLabelText('Libellé')
     expect(label).toHaveValue('Analyste')
     await user.clear(label)

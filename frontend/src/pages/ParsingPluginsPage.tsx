@@ -7,8 +7,19 @@ import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 import { useFormEdits } from '../formEdits'
+import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 
 export function ParsingPluginsPage() {
+  // Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : chaque paramètre
+  // déclare sa saisie. Sans ce registre, `useUnsaved` ne déclare rien.
+  return (
+    <UnsavedProvider>
+      <ParsingPluginsScreen />
+    </UnsavedProvider>
+  )
+}
+
+function ParsingPluginsScreen() {
   const { t } = useTranslation()
   const [messages, setMessages] = useState<string[]>([])
   const [notice, setNotice] = useState('')
@@ -78,6 +89,7 @@ function PluginPanel({
               <ParamRow
                 key={param.slug}
                 pluginId={plugin.id}
+                pluginLabel={plugin.label}
                 param={param}
                 onSaved={() => onSaved(t('paramSaved'))}
                 onError={onError}
@@ -94,11 +106,13 @@ function PluginPanel({
 
 function ParamRow({
   pluginId,
+  pluginLabel,
   param,
   onSaved,
   onError,
 }: {
   pluginId: string
+  pluginLabel: string
   param: PluginParamItem
   onSaved: () => void
   onError: (messages: string[]) => void
@@ -124,6 +138,12 @@ function ParamRow({
     },
     onError: (err) => onError(errorMessages(t, err)),
   })
+  useUnsaved(
+    `parsing-plugin:${pluginId}:${param.slug}`,
+    { label: `${pluginLabel} · ${param.label}`, dirty: form.dirty, saveable: true, saving: save.isPending },
+    () => save.mutateAsync(),
+    form.discard,
+  )
 
   return (
     <tr>
