@@ -12,8 +12,8 @@ refus se font dans l'espace de la connexion.
 - supprimer une connexion citée répond 409 et nomme les premières sources, si la personne
   lit les sources de l'espace ; sinon elles ne sont que comptées ;
 - plus rien ne la cite : elle se supprime comme avant ;
-- une connexion personnelle n'est citée par aucune source : elle n'a pas de compteur et
-  se supprime toujours.
+- une connexion personnelle citée par une source publiée de son espace ne se supprime
+  pas non plus (ticket 88bc0595).
 """
 
 from __future__ import annotations
@@ -285,29 +285,53 @@ async def test_une_connexion_que_plus_rien_ne_cite_se_supprime(stage: Stage) -> 
     assert await db_fetchval(stage.app, "SELECT count(*) FROM db_connections") == 0
 
 
-async def test_une_connexion_personnelle_n_a_pas_de_compteur_et_se_supprime(
+async def test_une_connexion_personnelle_citee_par_une_source_publiee_ne_se_supprime_pas(
     stage: Stage,
     join: Join,  # noqa: F811
 ) -> None:
-    """Une source publiée qui cite le slug d'une connexion personnelle ne la cite pas : elle
-    est refusée à l'usage (`source_connection_not_in_space`), et ne retient rien."""
+    """Ticket 88bc0595 : la règle 7d7afcd3 vaut pour une connexion personnelle, déclarée
+    dans l'espace. Une source publiée de cet espace qui cite son slug la retient ; elle
+    reste sans compteur dans la liste des connexions de l'espace, qui l'ignore."""
     bob = await join("bob@example.org", ["connections:read", "connections:write"])
-    secret = await bob.post(
-        "/api/me/secrets",
-        json={"slug": "bob-jeton", "label": "Jeton", "category": "github", "value": GOOD_TOKEN},
-    )
-    assert secret.status_code == 201, secret.text
-    created = await bob.post(
+    async with stage.app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO space_user_rights (space_id, user_id, right_key) "
+            "SELECT $1, id, 'spaces:admin' FROM users WHERE email = 'bob@example.org'",
+            stage.space_id,
+        )
+    for slug, value, category in (("bob-jeton", GOOD_TOKEN, "github"),
+                                  ("bob-pg", PG_PASSWORD, "postgres")):  # fmt: skip
+        secret = await bob.post(
+            "/api/me/secrets",
+            json={"slug": slug, "label": "Jeton", "category": category, "value": value},
+        )
+        assert secret.status_code == 201, secret.text
+    forge = await bob.post(
         "/api/connections",
         json={"label": "Bob", "slug": "bob-gh", "forge": "github", "url": "https://github.com",
-              "secret_slug": "bob-jeton"},
+              "secret_slug": "bob-jeton", "space_id": str(stage.space_id)},
     )  # fmt: skip
-    assert created.status_code == 201, created.text
-    await stage.publish(_source("depot", "git", "bob-gh"))
+    assert forge.status_code == 201, forge.text
+    base = await bob.post(
+        "/api/db-connections",
+        json={"label": "Base de Bob", "slug": "bob-base", "engine": "postgres",
+              "params": PG_PARAMS, "secret_slug": "bob-pg", "space_id": str(stage.space_id)},
+    )  # fmt: skip
+    assert base.status_code == 201, base.text
+    await stage.publish(
+        {**_source("depot", "git", "bob-gh"), **_source("erp", "postgres", "bob-base")}
+    )
 
-    listed = await bob.get("/api/connections")
-    assert listed.status_code == 200, listed.text
-    (mine,) = listed.json()["connections"]
-    assert "used_by_sources" not in mine
-    removed = await bob.delete(f"/api/connections/{mine['id']}")
-    assert removed.status_code == 204, removed.text
+    used = await _used(stage.space.client, stage)
+    assert "bob-gh" not in used["forges"] and "bob-base" not in used["databases"]
+    forge_url = f"/api/connections/{forge.json()['id']}"
+    base_url = f"/api/db-connections/{base.json()['id']}"
+    for url in (forge_url, base_url):
+        refused = await bob.delete(url)
+        assert (refused.status_code, refused.json()["error"]) == (
+            409, "connection_used_by_sources"
+        ), url  # fmt: skip
+    # Les sources changent de connexion : elles se suppriment.
+    await stage.publish({**_source("depot", "git", "github"), "sources/erp/manifest.yaml": None})
+    assert (await bob.delete(forge_url)).status_code == 204
+    assert (await bob.delete(base_url)).status_code == 204

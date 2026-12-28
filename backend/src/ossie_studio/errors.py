@@ -88,6 +88,10 @@ ERROR_CODES: tuple[str, ...] = (
     "connection_in_use",
     "connection_used_by_sources",
     "source_connection_not_in_space",
+    # Ticket 88bc0595 : une connexion personnelle est déclarée dans un espace où l'on a les
+    # droits (refus unique, l'espace inconnu compris), et rattachée une seule fois.
+    "connection_space_forbidden",
+    "connection_space_already_set",
     "connection_secret_invalid",
     "space_name_taken",
     "space_repo_taken",
@@ -145,6 +149,7 @@ ERROR_CODES: tuple[str, ...] = (
     "account_successor_invalid",
     "account_successor_required",
     "account_successor_conflict",
+    "account_successor_connection_conflict",
     "account_secret_in_use",
     "account_last_space_admin",
     "profile_in_mapping",
@@ -210,6 +215,7 @@ ERROR_CODES: tuple[str, ...] = (
     "sf_mode_invalid",
     "sf_user_flow_required",
     "sf_not_user_connection",
+    "sf_user_mode_reconnect",
     # Collecte d'une org Salesforce (ticket 8ee7db0e).
     "sf_quota_exhausted",
     "sf_reconnect_required",

@@ -27,7 +27,7 @@ import asyncpg
 import structlog
 
 from ossie_studio.audit.service import CREATED, UPDATED, audited
-from ossie_studio.connections import ownership
+from ossie_studio.connections import ownership, personal
 from ossie_studio.crypto import CryptoService, DecryptionFailedError, SecretValue
 from ossie_studio.databases.base import DbEngineError, DbTable
 from ossie_studio.databases.salesforce import (
@@ -75,6 +75,7 @@ NOT_FOUND = "db_connection_not_found"
 SLUG_TAKEN = "db_connection_slug_taken"
 DUPLICATE = "db_connection_duplicate"
 NOT_USER_MODE = "sf_not_user_connection"
+SPACE_FORBIDDEN = personal.SPACE_FORBIDDEN
 
 
 class SalesforceFlowError(Exception):
@@ -210,6 +211,8 @@ class FlowRequest:
     client_id: str = ""
     secret_slug: str = ""
     reconnect: uuid.UUID | None = None
+    # L'espace où la nouvelle connexion est déclarée (ticket 88bc0595) : obligatoire.
+    space_id: str = ""
 
 
 def _hash(state: str) -> str:
@@ -226,7 +229,8 @@ async def _new_flow(conn: asyncpg.Connection, user: User, request: FlowRequest) 
         fields.append("connection_slug_invalid")
     if fields:
         raise SalesforceFlowError("invalid_request", fields)
-    if slug and await db_db_connection_slug_exists(conn, slug):
+    space_id = await _declared_space(conn, user, request.space_id)
+    if slug and await db_db_connection_slug_exists(conn, slug, space_id):
         raise SalesforceFlowError(SLUG_TAKEN)
     # Le secret de la personne est accepté : la connexion est à elle (08/12/2026).
     secret = await ownership.db_connection_secret(conn, user, request.secret_slug.strip())
@@ -244,19 +248,30 @@ async def _new_flow(conn: asyncpg.Connection, user: User, request: FlowRequest) 
         "client_id": access.client_id,
         "secret_slug": secret.slug,
         "reconnect": "",
+        "space_id": str(space_id),
     }
+
+
+async def _declared_space(conn: asyncpg.Connection, user: User, raw: str) -> uuid.UUID:
+    """L'espace où la personne déclare sa connexion : refusé, comme un espace inconnu, si
+    elle n'y a pas les droits (`connections/personal.py`)."""
+    space_id = personal.parse_space_id(raw)
+    if space_id is None or not await personal.can_declare_in(conn, user, space_id):
+        raise SalesforceFlowError(SPACE_FORBIDDEN)
+    return space_id
 
 
 async def _reconnect_flow(
     conn: asyncpg.Connection, user: User, connection_id: uuid.UUID
 ) -> dict[str, Any]:
     connection = await db_get_db_connection(conn, connection_id)
-    # Seul qui gère la connexion la reconnecte (connexions par personne, 08/12/2026).
+    # Seul son propriétaire la reconnecte (connexions par personne, 08/12/2026) : l'accès
+    # rangé est le sien. L'administrateur global qui la gère ne la reconnecte pas.
     who = await ownership.viewer(conn, user)
     if (
         connection is None
         or connection.engine != ENGINE
-        or not ownership.can_see(connection.owner_id, who)
+        or not ownership.can_use(connection.owner_id, who)
     ):
         raise SalesforceFlowError(NOT_FOUND)
     if connection_mode(connection) != MODE_USER:
@@ -395,6 +410,8 @@ async def _created(
     refresh_token: str,
 ) -> DbConnection:
     label = str(flow["label"])
+    # Les droits sur l'espace sont relus au retour : ils ont pu être retirés depuis.
+    space_id = await _declared_space(conn, user, str(flow.get("space_id") or ""))
     token_slug = f"salesforce-token-{uuid.uuid4().hex[:16]}"
     params: dict[str, object] = identity_params(
         {"domain": flow["domain"], "client_id": flow["client_id"], "mode": MODE_USER}, identity
@@ -407,7 +424,7 @@ async def _created(
             user,
             CREATED,
             "db_connection",
-            detail={"engine": ENGINE, "target": flow["domain"]},
+            detail={"engine": ENGINE, "target": flow["domain"], "space_id": str(space_id)},
         ) as entry:
             await db_create_secret(
                 conn,
@@ -427,6 +444,7 @@ async def _created(
                 server_version=db_identity.server_version,
                 slug=str(flow.get("slug") or ""),
                 owner_id=user.id,
+                space_id=space_id,
             )
             await conn.execute(
                 "UPDATE db_connections SET token_secret_slug = $2 WHERE id = $1",

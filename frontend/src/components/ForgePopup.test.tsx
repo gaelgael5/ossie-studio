@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -25,7 +25,9 @@ function setup(editing?: Connection) {
       calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined })
       const body = path.startsWith('/api/me/secrets/choices')
         ? { secrets: [{ slug: 'gl-appli', label: 'Jeton de l’application', category: 'gitlab', updated_at: '', mine: false }] }
-        : EXISTING
+        : path === '/api/connections/spaces'
+          ? { spaces: [{ id: 's1', name: 'Librairie' }] }
+          : EXISTING
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -43,8 +45,11 @@ describe('ForgePopup — les secrets au choix (ticket 8b109524)', () => {
   it('propose les secrets que la personne peut choisir, les siens compris (connexions par personne, 08/12/2026)', async () => {
     const calls = setup()
     expect(await screen.findByRole('option', { name: 'Jeton de l’application (gl-appli)' })).toBeInTheDocument()
-    expect(screen.getAllByRole('option')).toHaveLength(2)
-    expect(calls.map((c) => c.path)).toEqual(['/api/me/secrets/choices?usage=person&category=gitlab'])
+    expect(within(screen.getByLabelText("Jeton d'accès personnel")).getAllByRole('option')).toHaveLength(2)
+    expect(calls.map((c) => c.path).sort()).toEqual([
+      '/api/connections/spaces',
+      '/api/me/secrets/choices?usage=person&category=gitlab',
+    ])
   })
 
   it('en modification, le secret en place qui n’est pas au choix reste montré et gardé', async () => {
@@ -59,5 +64,26 @@ describe('ForgePopup — les secrets au choix (ticket 8b109524)', () => {
       path: '/api/connections/c1',
       body: { secret_slug: 'gl-reserve' },
     })
+  })
+
+  it('une nouvelle connexion est déclarée dans l’espace choisi (ticket 88bc0595)', async () => {
+    const calls = setup()
+    const user = userEvent.setup()
+    await screen.findByRole('option', { name: 'Librairie' })
+    await user.type(screen.getByLabelText('Libellé'), 'GitLab')
+    await user.selectOptions(screen.getByLabelText('Espace'), 's1')
+    await user.selectOptions(screen.getByLabelText("Jeton d'accès personnel"), 'gl-appli')
+    await user.click(screen.getByRole('button', { name: 'Vérifier et enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    expect(calls.find((c) => c.method === 'POST')).toMatchObject({
+      path: '/api/connections',
+      body: { space_id: 's1', secret_slug: 'gl-appli' },
+    })
+  })
+
+  it('en modification, l’espace ne se choisit pas', async () => {
+    setup(EXISTING)
+    await screen.findByRole('option', { name: 'Jeton de l’application (gl-appli)' })
+    expect(screen.queryByLabelText('Espace')).not.toBeInTheDocument()
   })
 })

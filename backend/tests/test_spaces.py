@@ -12,6 +12,7 @@ from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.spaces.git_probe import ProbeResult
 from tests.conftest import (
+    ADMIN_EMAIL,
     bootstrap_admin,
     create_plain_user,
     db_fetch,
@@ -21,7 +22,8 @@ from tests.conftest import (
     wire_fake_idp,
     wire_git_probe,
 )
-from tests.fake_forge import GOOD_TOKEN, fake_github_app
+from tests.fake_forge import GITHUB_LOGIN, GOOD_TOKEN, fake_github_app
+from tests.space_connection_helpers import insert_connection
 
 REPO = "https://github.com/acme/app"
 
@@ -40,23 +42,19 @@ def _ko_probe() -> ProbeResult:
     )
 
 
-async def _make_connection(client: AsyncClient) -> str:
+async def _make_connection(client: AsyncClient, app: FastAPI) -> str:
+    """La connexion personnelle de l'administrateur, à copier dans les espaces qu'il crée.
+    Rangée directement, sans espace, comme celles d'avant le ticket 88bc0595 : l'API exige
+    désormais un espace, et ces tests créent justement le premier."""
     await client.post(
         "/api/secrets",
         json={"slug": "gh", "label": "Jeton", "category": "github", "value": GOOD_TOKEN},
     )
-    response = await client.post(
-        "/api/connections",
-        json={
-            "label": "GitHub",
-            "forge": "github",
-            "url": "https://github.com",
-            "secret_slug": "gh",
-        },
-    )
-    assert response.status_code == 201, response.text
-    body = (await client.get("/api/connections")).json()
-    return body["connections"][0]["id"]
+    async with app.state.pool.acquire() as conn:
+        created = await insert_connection(
+            conn, secret_slug="gh", owner_email=ADMIN_EMAIL, identity=GITHUB_LOGIN
+        )
+    return str(created)
 
 
 @pytest.fixture
@@ -69,7 +67,7 @@ async def admin_client(client: AsyncClient, app: FastAPI) -> AsyncClient:
 async def test_creation_apres_cinq_droits_enregistre_l_espace(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     response = await admin_client.post(
         "/api/spaces", json={"name": "modele", "connection_id": connection_id, "repo_url": REPO}
@@ -84,7 +82,7 @@ async def test_creation_apres_cinq_droits_enregistre_l_espace(
 async def test_un_droit_en_echec_refuse_et_nomme_le_droit(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ko_probe())
     response = await admin_client.post(
         "/api/spaces", json={"name": "modele", "connection_id": connection_id, "repo_url": REPO}
@@ -99,7 +97,7 @@ async def test_un_droit_en_echec_refuse_et_nomme_le_droit(
 
 
 async def test_nom_deja_pris_refuse(admin_client: AsyncClient, app: FastAPI) -> None:
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     await admin_client.post(
         "/api/spaces", json={"name": "modele", "connection_id": connection_id, "repo_url": REPO}
@@ -115,7 +113,7 @@ async def test_nom_deja_pris_refuse(admin_client: AsyncClient, app: FastAPI) -> 
 async def test_meme_depot_refuse_en_nommant_l_espace(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     await admin_client.post(
         "/api/spaces", json={"name": "premier", "connection_id": connection_id, "repo_url": REPO}
@@ -130,7 +128,7 @@ async def test_meme_depot_refuse_en_nommant_l_espace(
 
 
 async def test_reprouver_met_a_jour_l_etat(admin_client: AsyncClient, app: FastAPI) -> None:
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     await admin_client.post(
         "/api/spaces", json={"name": "modele", "connection_id": connection_id, "repo_url": REPO}
@@ -147,7 +145,7 @@ async def test_reprouver_met_a_jour_l_etat(admin_client: AsyncClient, app: FastA
 async def test_suppression_espace_ne_touche_pas_au_depot(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     await admin_client.post(
         "/api/spaces", json={"name": "modele", "connection_id": connection_id, "repo_url": REPO}
@@ -164,7 +162,7 @@ async def test_supprimer_la_connexion_copiee_ne_coupe_pas_l_espace(
     """Ticket fd8c350e : la création copie la connexion choisie dans l'espace. La connexion
     d'origine se supprime librement ; celle de l'espace, qui sert son dépôt, ne se supprime
     pas (refus nommé)."""
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     created = await admin_client.post(
         "/api/spaces", json={"name": "modele", "connection_id": connection_id, "repo_url": REPO}
@@ -222,7 +220,7 @@ async def test_non_admin_refus_403(user_client: AsyncClient) -> None:
 
 async def test_slug_fourni_enregistre(admin_client: AsyncClient, app: FastAPI) -> None:
     wire_git_probe(app, _ok_probe())
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     created = await admin_client.post(
         "/api/spaces",
         json={
@@ -240,7 +238,7 @@ async def test_slug_fourni_enregistre(admin_client: AsyncClient, app: FastAPI) -
 
 async def test_slug_absent_deduit_du_nom(admin_client: AsyncClient, app: FastAPI) -> None:
     wire_git_probe(app, _ok_probe())
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     created = await admin_client.post(
         "/api/spaces",
         json={"name": "Shop Backend", "connection_id": connection_id, "repo_url": REPO},
@@ -252,7 +250,7 @@ async def test_slug_invalide_refuse_avant_l_epreuve(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
     wire_git_probe(app, _ko_probe())  # ne doit pas être atteinte
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     response = await admin_client.post(
         "/api/spaces",
         json={"name": "X", "slug": "Pas Valide", "connection_id": connection_id, "repo_url": REPO},
@@ -263,7 +261,7 @@ async def test_slug_invalide_refuse_avant_l_epreuve(
 
 async def test_slug_deja_pris_refuse(admin_client: AsyncClient, app: FastAPI) -> None:
     wire_git_probe(app, _ok_probe())
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     await admin_client.post(
         "/api/spaces",
         json={"name": "Premier", "slug": "stock", "connection_id": connection_id, "repo_url": REPO},
@@ -355,7 +353,7 @@ async def test_creation_sur_un_hote_hors_de_la_connexion_refusee_sans_sonde(
     enregistré. Décision de Gael du 11/12/2026 (ticket e096c6c5) : le refus a son propre
     champ, `repo_url_outside_connection`, avec l'adresse de la connexion pour le message ;
     une adresse qui n'est pas en http(s) garde `repo_url_invalid`."""
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     called = _probe_spy(app)
     for repo in (
         "https://hote-de-bob.example/x.git",
@@ -392,7 +390,7 @@ async def test_reprouver_un_espace_hors_de_sa_connexion_refuse_sans_sonde(
 ) -> None:
     """Ticket d1a2c1c4 : un espace déjà enregistré dont l'adresse n'est pas sous celle
     de sa connexion ne fait pas partir le jeton à la nouvelle épreuve (refus nommé)."""
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     called = _probe_spy(app)
     created = await admin_client.post(
         "/api/spaces", json={"name": "x", "connection_id": connection_id, "repo_url": REPO}
@@ -475,7 +473,7 @@ async def test_meme_depot_autre_forme_refuse_en_nommant_l_espace(
 ) -> None:
     """Critères 1 et 2 : le même dépôt saisi sous une autre forme → 409
     `space_repo_taken` avec le nom du premier espace ; rien n'est enregistré."""
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     first = await admin_client.post(
         "/api/spaces", json={"name": "premier", "connection_id": connection_id, "repo_url": REPO}
@@ -494,7 +492,7 @@ async def test_depot_deja_pris_refuse_avant_la_sonde(
 ) -> None:
     """Ticket 921333b4 : la sonde des droits écrit sur la forge (branche et commit
     d'essai) ; un dépôt déjà rattaché est refusé avant elle. Dépôt libre : sondé."""
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     called = _probe_spy(app)
     first = await admin_client.post(
         "/api/spaces", json={"name": "premier", "connection_id": connection_id, "repo_url": REPO}
@@ -517,7 +515,7 @@ async def test_autre_depot_de_la_meme_forge_accepte(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
     """Critère 4 : un autre dépôt de la même forge se rattache."""
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     for name, url in (("premier", REPO), ("second", REPO + "-bis.git")):
         response = await admin_client.post(
@@ -530,7 +528,7 @@ async def test_deux_creations_simultanees_du_meme_depot_une_seule_reussit(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
     """Critère 5 : deux créations simultanées du même dépôt sous deux formes."""
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
 
     async def slow_probe(repo_url: str, *, username: str, token: str | None) -> ProbeResult:
         await asyncio.sleep(0.2)  # les deux demandes passent la sonde avant d'enregistrer
@@ -611,7 +609,7 @@ async def test_suppression_avec_spaces_create_et_lecture_refusee_403(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
     """Le défaut du ticket : `spaces:create`, même avec la lecture, ne supprime plus."""
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     space_id = await _space_by(admin_client, connection_id, "modele")
     await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
@@ -626,7 +624,7 @@ async def test_suppression_avec_spaces_create_et_lecture_refusee_403(
 async def test_suppression_ecrit_une_ligne_d_audit_sans_identifiant_dans_l_adresse(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     space_id = await _space_by(admin_client, connection_id, "modele")
     # Un espace ancien a pu garder un identifiant dans son adresse : la ligne ne le recopie pas.
@@ -679,7 +677,7 @@ async def test_suppression_retire_les_copies_locales_sans_suivre_de_lien(
     volumes (clones, vues, code descendu) ; un lien qu'elles contiennent est retiré comme
     lien, sa cible reste ; les copies d'un autre espace et une suppression refusée ne
     retirent rien."""
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     space_id = await _space_by(admin_client, connection_id, "modele")
     other_id = await _space_by(admin_client, connection_id, "autre")
@@ -709,7 +707,7 @@ async def test_suppression_reussie_meme_si_une_copie_ne_part_pas(
 ) -> None:
     """Critère 3 : un retrait du disque qui échoue (fichier verrouillé) est journalisé sans
     faire échouer la suppression de l'espace."""
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     space_id = await _space_by(admin_client, connection_id, "modele")
     work, _sources = _plant_copies(app, space_id)
@@ -734,7 +732,7 @@ async def test_suppression_reussie_meme_si_une_copie_ne_part_pas(
 async def test_creation_ecrit_une_ligne_d_audit_et_fait_du_createur_l_administrateur(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     space_id = await _space_by(admin_client, connection_id, "modele")
     row = await db_fetchrow(
@@ -760,7 +758,7 @@ async def test_creation_ecrit_une_ligne_d_audit_et_fait_du_createur_l_administra
 async def test_creation_sonde_en_echec_ni_audit_ni_droits(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ko_probe())
     response = await admin_client.post(
         "/api/spaces", json={"name": "modele", "connection_id": connection_id, "repo_url": REPO}
@@ -773,7 +771,7 @@ async def test_creation_sonde_en_echec_ni_audit_ni_droits(
 async def test_createur_supprime_son_espace_mais_pas_celui_d_un_autre(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     other_space = await _space_by(admin_client, connection_id, "autre")
     creator_id = await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
@@ -799,7 +797,7 @@ async def test_createur_sans_lecture_ne_supprime_pas_son_espace(
 ) -> None:
     """Supprimer exige aussi de voir l'espace : le créateur sans `spaces:read` garde son
     droit de suppression sans pouvoir s'en servir."""
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     creator_id = await _person(app, "aveugle@example.org", ["spaces:create"])
     own = await _own_connection(app, connection_id, creator_id)
@@ -815,7 +813,7 @@ async def test_admin_global_supprime_un_espace_sans_createur_connu(
 ) -> None:
     """Espace d'avant le ticket 19a24032 : aucune ligne de droits ; l'administrateur
     global le supprime, et la liste le lui dit."""
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     space_id = await _space_by(admin_client, connection_id, "ancien")
     async with app.state.pool.acquire() as conn:
@@ -833,7 +831,7 @@ async def test_admin_global_supprime_un_espace_sans_createur_connu(
 async def test_relance_de_la_sonde_avec_spaces_create_seul_refusee_403(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     space_id = await _space_by(admin_client, connection_id, "modele")
     called = _probe_spy(app)
@@ -848,7 +846,7 @@ async def test_relance_de_la_sonde_par_l_administrateur_de_cet_espace_seulement(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
     # Le créateur administre l'espace qu'il crée (ticket 19a24032), pas les autres.
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     theirs = await _space_by(admin_client, connection_id, "autre")
     creator_id = await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
@@ -866,7 +864,7 @@ async def test_relance_de_la_sonde_par_l_administrateur_de_cet_espace_seulement(
 async def test_relance_de_la_sonde_sans_lecture_refusee_meme_sur_son_espace(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
-    connection_id = await _make_connection(admin_client)
+    connection_id = await _make_connection(admin_client, app)
     wire_git_probe(app, _ok_probe())
     creator_id = await _person(app, "aveugle@example.org", ["spaces:create"])
     own = await _own_connection(app, connection_id, creator_id)

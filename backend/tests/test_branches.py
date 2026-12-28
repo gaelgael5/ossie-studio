@@ -14,8 +14,8 @@ from httpx import ASGITransport, AsyncClient
 from ossie_studio.api import branches as branches_api
 from ossie_studio.drafts.workdir import DraftWorkdir
 from tests.conftest import bootstrap_admin, create_plain_user, login, wire_fake_idp
-from tests.fake_forge import GOOD_TOKEN, fake_github_app
-from tests.space_connection_helpers import insert_space
+from tests.fake_forge import GITHUB_LOGIN, GOOD_TOKEN, fake_github_app
+from tests.space_connection_helpers import insert_connection, insert_space
 
 
 def _seed_bare(tmp_path: Path) -> str:
@@ -50,18 +50,9 @@ async def space(client: AsyncClient, app: FastAPI, tmp_path: Path) -> tuple[Asyn
         "/api/secrets",
         json={"slug": "gh", "label": "Jeton", "category": "github", "value": GOOD_TOKEN},
     )
-    await client.post(
-        "/api/connections",
-        json={
-            "label": "GitHub",
-            "forge": "github",
-            "url": "https://github.com",
-            "secret_slug": "gh",
-        },
-    )
-    connection_id = (await client.get("/api/connections")).json()["connections"][0]["id"]
     url = _seed_bare(tmp_path / "git")
     async with app.state.pool.acquire() as conn:
+        connection_id = await insert_connection(conn, secret_slug="gh", identity=GITHUB_LOGIN)
         space_id = await insert_space(conn, name="modele", like=connection_id, repo_url=url)
     return client, str(space_id), url
 

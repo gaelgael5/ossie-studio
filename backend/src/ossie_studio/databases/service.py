@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import asyncpg
 import structlog
 
+from ossie_studio.connections.service import NOT_SPACE
 from ossie_studio.models import DbConnection
 from ossie_studio.slugs import slugify
 
@@ -22,11 +23,14 @@ class DbConnectionSlugTakenError(Exception):
 
 # Comme `connections/service.py` : ces lectures ne voient pas les connexions d'espace
 # (ticket bafcd5de), qui ne se lisent que dans leur espace
-# (`connections/space_connections.py`).
+# (`connections/space_connections.py`). Une connexion personnelle déclarée dans un espace
+# (ticket 88bc0595) est vue ici : `NOT_SPACE`.
 
 
 async def db_list_db_connections(conn: asyncpg.Connection) -> list[DbConnection]:
-    rows = await conn.fetch("SELECT * FROM db_connections WHERE space_id IS NULL ORDER BY label")
+    rows = await conn.fetch(
+        f"SELECT * FROM db_connections WHERE {NOT_SPACE} ORDER BY label"  # noqa: S608
+    )
     return [DbConnection.from_row(row) for row in rows]
 
 
@@ -34,22 +38,30 @@ async def db_get_db_connection(
     conn: asyncpg.Connection, connection_id: uuid.UUID
 ) -> DbConnection | None:
     row = await conn.fetchrow(
-        "SELECT * FROM db_connections WHERE id = $1 AND space_id IS NULL", connection_id
+        f"SELECT * FROM db_connections WHERE id = $1 AND {NOT_SPACE}",  # noqa: S608
+        connection_id,
     )
     return DbConnection.from_row(row) if row is not None else None
 
 
 async def db_get_db_connection_by_slug(conn: asyncpg.Connection, slug: str) -> DbConnection | None:
+    """Comme `connections.service.db_get_connection_by_slug` : parmi les connexions sans
+    espace."""
     row = await conn.fetchrow(
         "SELECT * FROM db_connections WHERE slug = $1 AND space_id IS NULL", slug
     )
     return DbConnection.from_row(row) if row is not None else None
 
 
-async def db_db_connection_slug_exists(conn: asyncpg.Connection, slug: str) -> bool:
+async def db_db_connection_slug_exists(
+    conn: asyncpg.Connection, slug: str, space_id: uuid.UUID | None
+) -> bool:
+    """Comme `connections.service.db_connection_slug_exists`, pour les bases."""
     return bool(
         await conn.fetchval(
-            "SELECT 1 FROM db_connections WHERE slug = $1 AND space_id IS NULL", slug
+            "SELECT 1 FROM db_connections WHERE slug = $1 AND space_id IS NOT DISTINCT FROM $2",
+            slug,
+            space_id,
         )
     )
 
@@ -135,6 +147,32 @@ async def db_update_db_connection_status(
         server_version,
         datetime.now(UTC),
     )
+
+
+async def db_replace_db_connection_secret(
+    conn: asyncpg.Connection,
+    connection_id: uuid.UUID,
+    *,
+    secret_slug: str,
+    identity: str,
+    server_version: str,
+) -> DbConnection | None:
+    """Pose le secret d'une connexion personnelle ou de l'application, DÉJÀ vérifié par
+    l'appelant : l'état repasse « valide ». Doublon : `DbConnectionDuplicateError`."""
+    try:
+        row = await conn.fetchrow(
+            "UPDATE db_connections SET secret_slug = $2, identity = $3, server_version = $4, "  # noqa: S608
+            "last_status = 'valid', last_error_code = NULL, last_checked_at = $5 "
+            f"WHERE id = $1 AND {NOT_SPACE} RETURNING *",
+            connection_id,
+            secret_slug,
+            identity,
+            server_version,
+            datetime.now(UTC),
+        )
+    except asyncpg.UniqueViolationError as exc:
+        raise DbConnectionDuplicateError from exc
+    return DbConnection.from_row(row) if row is not None else None
 
 
 async def db_delete_db_connection(conn: asyncpg.Connection, connection_id: uuid.UUID) -> str | None:

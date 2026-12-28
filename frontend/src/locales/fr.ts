@@ -703,6 +703,12 @@ export const fr = {
     keyfilePasswordHelp: 'Sans fichier de clé, la connexion se fait avec ce mot de passe ou ce jeton (PAT). La paire de clés reste la méthode recommandée : Snowflake retire peu à peu le mot de passe seul.',
     connectionOwner_me: 'à moi',
     connectionOwner_application: 'application',
+    connectionNeedsSpace: 'à rattacher à un espace',
+    connectionSpaceLabel: 'Espace',
+    connectionChooseSpace: 'Choisir un espace',
+    connectionNoSpace: 'Aucun espace où déclarer des sources',
+    connectionAttach: 'Rattacher à un espace',
+    connectionAttachConfirm: 'Rattacher',
     noConnections: 'Aucune connexion déclarée.',
     deleteConnectionConfirm: 'Supprimer cette connexion ? Son jeton (secret) est aussi supprimé.',
 
@@ -3099,6 +3105,7 @@ export const fr = {
     accountDeleteHidden: 'Le successeur ne voit pas encore ces espaces ; il verra le travail repris quand on lui en donnera l’accès : {{spaces}}.',
     accountDeleteReviews: 'Relectures en cours arrêtées ({{count}}) : la publication revient dans la file.',
     accountDeleteConnections: 'Connexions personnelles supprimées',
+    accountDeleteConnectionsFollow: 'Connexions personnelles reprises par le successeur',
     accountDeleteConnectionKind_forge: 'Forge',
     accountDeleteConnectionKind_database: 'Base',
     accountDeleteSecrets: 'Secrets personnels supprimés',
@@ -10619,6 +10626,9 @@ export const fr = {
         'Suppression refusée : {{count}} source(s) publiée(s) citent cette connexion et ne se collecteraient plus. Changez d’abord leur connexion, ou supprimez-les. {{sources}}',
       source_connection_not_in_space:
         'La connexion « {{connection}} » n’est pas une connexion de cet espace. Une source ne cite qu’une connexion de son espace : choisissez-en une dans la configuration de la source.',
+      connection_space_forbidden:
+        'Choisissez un espace où vous pouvez déclarer des sources.',
+      connection_space_already_set: 'Cette connexion est déjà rattachée à un espace.',
       connection_secret_invalid: 'Le secret choisi est introuvable ou n’est pas de la catégorie de la forge.',
       db_connection_duplicate: 'Une connexion identique existe déjà (même moteur, cible et identité).',
       db_connection_slug_taken: 'Le slug « {{slug}} » désigne déjà une autre connexion de base.',
@@ -10677,6 +10687,8 @@ export const fr = {
         "Une connexion utilisateur s'ouvre par le bouton « Se connecter avec Salesforce ».",
       sf_not_user_connection:
         "Cette connexion utilise un compte technique : il n'y a pas à s'y reconnecter.",
+      sf_user_mode_reconnect:
+        'Cette connexion utilise le compte Salesforce de son propriétaire : lui seul renouvelle son accès, en se reconnectant.',
       sf_reconnect_required:
         "Salesforce n'accepte plus le jeton de la connexion de cette source : la collecte s'est arrêtée sans rien écrire. Reconnectez la connexion (Réglages › Forges, « Se reconnecter »), puis relancez la collecte.",
       sf_quota_exhausted:
@@ -10754,6 +10766,8 @@ export const fr = {
         'Cette personne laisse du travail non publié : choisissez un successeur pour le reprendre.',
       account_successor_conflict:
         'Le successeur a déjà un travail du même genre sur {{count}} branche(s) : abandonnez celui de la personne qui part, ou choisissez un autre successeur. Rechargez le bilan s’il a changé.',
+      account_successor_connection_conflict:
+        'Le successeur a déjà la même connexion personnelle dans le même espace : supprimez l’une des deux, ou choisissez un autre successeur.',
       account_secret_in_use:
         'Un secret personnel de cette personne est encore utilisé par un réglage de l’application : remplacez-le d’abord.',
       account_last_space_admin:

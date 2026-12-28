@@ -41,10 +41,13 @@ from tests.salesforce_org import (
     USERNAME,
     FakeOrg,
 )
+from tests.space_connection_helpers import insert_bare_space
 
 PREFIX = "/api/db-connections/salesforce"
 CALLBACK = f"{PREFIX}/oauth/callback"
 CALLBACK_URL = f"http://test{CALLBACK}"
+# L'espace où l'administrateur déclare ses connexions (ticket 88bc0595).
+SPACE = uuid.UUID("00000000-0000-4000-8000-00000000a003")
 
 
 @pytest.fixture
@@ -55,8 +58,10 @@ def org(monkeypatch: pytest.MonkeyPatch) -> FakeOrg:
 
 
 @pytest.fixture
-async def admin(client: AsyncClient) -> AsyncClient:
+async def admin(client: AsyncClient, app: FastAPI) -> AsyncClient:
     await bootstrap_admin(client)
+    async with app.state.pool.acquire() as conn:
+        await insert_bare_space(conn, "Librairie", space_id=SPACE)
     return client
 
 
@@ -82,6 +87,7 @@ async def _create_technical(
     return await client.post(
         "/api/db-connections",
         json={
+            "space_id": str(SPACE),
             "label": label,
             "engine": "salesforce",
             "params": _params(**over),
@@ -96,6 +102,7 @@ async def _start(client: AsyncClient, **over: object) -> dict[str, str]:
         "domain": DOMAIN,
         "client_id": CLIENT_ID,
         "secret_slug": "sf-app",
+        "space_id": str(SPACE),
         **over,
     }
     r = await client.post(f"{PREFIX}/oauth/start", json=body)
@@ -242,7 +249,7 @@ async def test_secret_eprouve_avant_d_etre_range(
     r = await admin.post("/api/secrets", json=body)
     assert r.status_code == 400
     assert r.json()["error"] == "sf_secret_rejected"
-    assert await db_fetchval(app, "SELECT count(*) FROM secrets") == 0
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE space_id IS NULL") == 0
     r = await admin.post("/api/secrets", json={**body, "value": CLIENT_SECRET})
     assert r.status_code == 201, r.text
     assert r.json()["identity"] == USERNAME
@@ -354,7 +361,9 @@ async def test_connexion_utilisateur_aller_retour(
     # Le jeton de rafraîchissement est un secret, chiffré, que la connexion désigne.
     token = await _token_value(app, str(row["id"]))
     assert org.refresh_tokens == {token}
-    stored = await db_fetch(app, "SELECT slug, category, owner_id FROM secrets ORDER BY category")
+    stored = await db_fetch(
+        app, "SELECT slug, category, owner_id FROM secrets WHERE space_id IS NULL ORDER BY category"
+    )
     assert [(s["category"], s["owner_id"]) for s in stored] == [
         ("salesforce", None),
         ("salesforce-token", None),
@@ -376,7 +385,7 @@ async def test_abandon_chez_salesforce_n_enregistre_rien(
     )
     assert result == {"sf_error": "sf_oauth_denied"}
     assert await db_fetchval(app, "SELECT count(*) FROM db_connections") == 0
-    assert await db_fetchval(app, "SELECT count(*) FROM secrets") == 1
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE space_id IS NULL") == 1
     assert org.requests == []
     # L'état a servi : il ne permet plus rien, même avec un code valable.
     result = await _callback(admin, code=org.approve(query), state=query["state"])
@@ -473,6 +482,7 @@ async def test_depart_saisie_refusee(
         "domain": DOMAIN,
         "client_id": CLIENT_ID,
         "secret_slug": "sf-app",
+        "space_id": str(SPACE),
         **over,
     }
     r = await admin.post(f"{PREFIX}/oauth/start", json=body)
@@ -488,7 +498,7 @@ async def test_retour_refuse_par_salesforce(admin: AsyncClient, app: FastAPI, or
     result = await _callback(admin, code=org.approve(query), state=query["state"])
     assert result == {"sf_error": "sf_secret_rejected"}
     assert await db_fetchval(app, "SELECT count(*) FROM db_connections") == 0
-    assert await db_fetchval(app, "SELECT count(*) FROM secrets") == 1
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE space_id IS NULL") == 1
 
 
 async def test_meme_org_meme_utilisateur_refuse_en_double(
@@ -501,7 +511,7 @@ async def test_meme_org_meme_utilisateur_refuse_en_double(
     assert result == {"sf_error": "db_connection_duplicate"}
     assert await db_fetchval(app, "SELECT count(*) FROM db_connections") == 1
     # Le jeton de la tentative refusée n'est pas resté dans la table des secrets.
-    assert await db_fetchval(app, "SELECT count(*) FROM secrets") == 2
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE space_id IS NULL") == 2
 
 
 # --- Jeton révoqué : le test le dit, « Se reconnecter » remet en service ---------------------
@@ -532,7 +542,7 @@ async def test_jeton_revoque_puis_reconnexion(
     after = await _token_value(app, cid)
     assert after != before
     assert org.refresh_tokens == {after}
-    assert await db_fetchval(app, "SELECT count(*) FROM secrets") == 2
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE space_id IS NULL") == 2
     r = await admin.post(f"/api/db-connections/{cid}/test")
     assert r.json()["last_status"] == "valid"
 
@@ -596,7 +606,9 @@ async def test_suppression_emporte_le_jeton(admin: AsyncClient, app: FastAPI, or
     assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = $1", token_slug) == 1
     assert (await admin.delete(f"/api/db-connections/{cid}")).status_code == 204
     # Le secret client reste (non demandé) ; le jeton, lui, part avec la connexion.
-    slugs = [r["slug"] for r in await db_fetch(app, "SELECT slug FROM secrets")]
+    slugs = [
+        r["slug"] for r in await db_fetch(app, "SELECT slug FROM secrets WHERE space_id IS NULL")
+    ]
     assert slugs == ["sf-app"]
 
 
@@ -641,6 +653,7 @@ async def test_aucun_secret_ni_jeton_ne_sort(
                 "domain": DOMAIN,
                 "client_id": CLIENT_ID,
                 "secret_slug": "sf-app",
+                "space_id": str(SPACE),
             },
         )
     )

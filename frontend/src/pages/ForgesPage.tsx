@@ -8,7 +8,7 @@ import { useGlobalCan } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 import { ForgePopup, forgeName } from '../components/ForgePopup'
-import { OwnerBadge } from '../components/ConnectionOwnership'
+import { AttachSpace, OwnerBadge } from '../components/ConnectionOwnership'
 import { ConnectionStatus } from '../components/ConnectionStatus'
 import { BusyButton } from '../components/BusyButton'
 import { DatabasesSection } from './DatabasesSection'
@@ -234,6 +234,9 @@ export function ForgesPage() {
                     <td>
                       <span className="link-like">{c.label}</span> <OwnerBadge connection={c} />
                       <div className="mono muted small">{c.slug}</div>
+                      {canWrite && c.needs_space ? (
+                        <AttachSpace kind="forge" connectionId={c.id} invalidate={invalidate} />
+                      ) : null}
                     </td>
                     <td>{forgeName(t, c.forge)}</td>
                     <td>

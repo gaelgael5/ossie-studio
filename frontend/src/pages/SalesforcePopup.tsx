@@ -5,6 +5,7 @@ import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
 import type { DbEngineSpec } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
+import { ConnectionSpaceField } from '../components/ConnectionOwnership'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { BusyButton } from '../components/BusyButton'
 import { CopyButton } from '../components/CopyButton'
@@ -35,6 +36,8 @@ export interface SalesforceDraft {
   domain: string
   clientId: string
   secretSlug: string
+  /** L'espace choisi (ticket 88bc0595). */
+  spaceId?: string
 }
 
 const DRAFT_KEY = 'ossie.salesforceDraft'
@@ -60,6 +63,7 @@ export function readSalesforceDraft(): SalesforceDraft | null {
       domain: String(parsed.domain ?? ''),
       clientId: String(parsed.clientId ?? ''),
       secretSlug: String(parsed.secretSlug ?? ''),
+      spaceId: String(parsed.spaceId ?? ''),
     }
   } catch {
     return null
@@ -104,6 +108,7 @@ export function SalesforcePopup({
   const [domain, setDomain] = useState(draft?.domain ?? '')
   const [clientId, setClientId] = useState(draft?.clientId ?? '')
   const [secretSlug, setSecretSlug] = useState(draft?.secretSlug ?? '')
+  const [spaceId, setSpaceId] = useState(draft?.spaceId ?? '')
   const [showNew, setShowNew] = useState(false)
   const ns = useLabelSlug()
   const [nsValue, setNsValue] = useState('')
@@ -126,6 +131,7 @@ export function SalesforcePopup({
         engine: spec.engine,
         params,
         secret_slug: secretSlug,
+        space_id: spaceId,
       }),
     onSuccess: async () => {
       await invalidate()
@@ -140,9 +146,10 @@ export function SalesforcePopup({
         domain,
         client_id: clientId,
         secret_slug: secretSlug,
+        space_id: spaceId,
       }),
     onSuccess: (res) => {
-      saveSalesforceDraft({ label: conn.label, slug: conn.finalSlug, domain, clientId, secretSlug })
+      saveSalesforceDraft({ label: conn.label, slug: conn.finalSlug, domain, clientId, secretSlug, spaceId })
       salesforceNavigation.go(res.url)
     },
   })
@@ -196,6 +203,7 @@ export function SalesforcePopup({
         }}
       >
         <LabelSlugFields idPrefix="sf" state={conn} labelText={t('colLabel')} slugText={t('slugLabel')} />
+        <ConnectionSpaceField id="sf-space" value={spaceId} onChange={setSpaceId} />
         <fieldset className="fieldset">
           <legend>{t('sfModeLegend')}</legend>
           <label className="check">

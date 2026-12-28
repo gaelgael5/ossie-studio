@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
-import { OwnerBadge } from '../components/ConnectionOwnership'
+import { AttachSpace, ConnectionSpaceField, OwnerBadge } from '../components/ConnectionOwnership'
 import { useGlobalCan } from '../hooks'
 import { api } from '../apiClient'
 import type { DbConnectionItem, DbEngineSpec } from '../apiClient'
@@ -52,6 +52,7 @@ function DbEnginePopup({
     Object.fromEntries(spec.fields.map((f) => [f.name, f.default])),
   )
   const [secretSlug, setSecretSlug] = useState('')
+  const [spaceId, setSpaceId] = useState('')
   const [showNew, setShowNew] = useState(false)
   const ns = useLabelSlug()
   const [nsValue, setNsValue] = useState('')
@@ -74,6 +75,7 @@ function DbEnginePopup({
         engine: spec.engine,
         params,
         secret_slug: secretSlug,
+        space_id: spaceId,
       }),
     onSuccess: async () => {
       await invalidate()
@@ -140,6 +142,7 @@ function DbEnginePopup({
         }}
       >
         <LabelSlugFields idPrefix="db" state={conn} labelText={t('colLabel')} slugText={t('slugLabel')} />
+        <ConnectionSpaceField id="db-space" value={spaceId} onChange={setSpaceId} />
         {spec.fields.map((f) => (
           <div key={f.name} className="field">
             <label className="field-label" htmlFor={`db-${f.name}`}>
@@ -462,6 +465,9 @@ export function DatabasesSection() {
                   <td>
                     {c.label} <OwnerBadge connection={c} />
                     <div className="mono muted small">{c.slug}</div>
+                    {canWrite && c.needs_space ? (
+                      <AttachSpace kind="database" connectionId={c.id} invalidate={invalidate} />
+                    ) : null}
                   </td>
                   <td>
                     {engineName(t, c.engine)}

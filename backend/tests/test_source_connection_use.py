@@ -163,8 +163,9 @@ class Stage:
         return {s["slug"]: s for s in answer.json()["sources"]}
 
 
-async def _personal_forge(http: AsyncClient, slug: str) -> str:
-    """Un secret personnel puis une connexion GitHub personnelle ; rend son id."""
+async def _personal_forge(http: AsyncClient, slug: str, space_id: object) -> str:
+    """Un secret personnel puis une connexion GitHub personnelle, déclarée dans l'espace
+    `space_id` (ticket 88bc0595) ; rend son id."""
     secret = await http.post(
         "/api/me/secrets",
         json={"slug": f"{slug}-jeton", "label": "Jeton", "category": "github", "value": GOOD_TOKEN},
@@ -173,13 +174,13 @@ async def _personal_forge(http: AsyncClient, slug: str) -> str:
     created = await http.post(
         "/api/connections",
         json={"label": slug, "slug": slug, "forge": "github", "url": "https://github.com",
-              "secret_slug": f"{slug}-jeton"},
+              "secret_slug": f"{slug}-jeton", "space_id": str(space_id)},
     )  # fmt: skip
     assert created.status_code == 201, created.text
     return str(created.json()["id"])
 
 
-async def _personal_pg(http: AsyncClient, slug: str) -> str:
+async def _personal_pg(http: AsyncClient, slug: str, space_id: object) -> str:
     secret = await http.post(
         "/api/me/secrets",
         json={"slug": slug, "label": "Mot de passe", "category": "postgres", "value": PG_PASSWORD},
@@ -188,7 +189,7 @@ async def _personal_pg(http: AsyncClient, slug: str) -> str:
     created = await http.post(
         "/api/db-connections",
         json={"label": slug, "slug": slug, "engine": "postgres", "params": PG_PARAMS,
-              "secret_slug": slug},
+              "secret_slug": slug, "space_id": str(space_id)},
     )  # fmt: skip
     assert created.status_code == 201, created.text
     return str(created.json()["id"])
@@ -223,7 +224,7 @@ async def stage(
     await add_space_forge(app, other, slug="forge-b", label="Forge B", identity="robot")
     bob = await join(BOB, CAPS)
     alice = await join(ALICE, CAPS)
-    await _personal_forge(alice, "alice-gh")
+    await _personal_forge(alice, "alice-gh", space.space_id)
     url, _work = _make_bare_with(
         tmp_path,
         "depot-local",
@@ -349,7 +350,7 @@ async def test_sa_connexion_personnelle_ou_d_un_autre_espace_est_refusee_a_l_ecr
 
 
 async def test_base_personnelle_refusee_base_de_l_espace_acceptee(stage: Stage) -> None:
-    await _personal_pg(stage.alice, "pg-alice")
+    await _personal_pg(stage.alice, "pg-alice", stage.space.space_id)
     await add_space_database(
         stage.app, stage.space.space_id, slug="pg-a", engine="postgres", params=PG_PARAMS,
         secret=PG_PASSWORD,
@@ -535,7 +536,7 @@ async def test_le_formulaire_lit_les_depots_et_les_schemas_des_connexions_de_l_e
 
 async def test_une_connexion_personnelle_ne_se_partage_plus(stage: Stage) -> None:
     alice_gh = await db_fetchval(stage.app, "SELECT id FROM connections WHERE slug = 'alice-gh'")
-    pg = await _personal_pg(stage.alice, "pg-alice")
+    pg = await _personal_pg(stage.alice, "pg-alice", stage.space.space_id)
     for route in (f"/api/connections/{alice_gh}/shared", f"/api/db-connections/{pg}/shared"):
         assert (await stage.alice.put(route, json={"shared": True})).status_code == 404
     forges = (await stage.alice.get("/api/connections")).json()["connections"]
@@ -567,7 +568,7 @@ async def test_le_proprietaire_teste_sa_connexion_et_explore_sa_base(
         return [DbTable("public", "clients")]
 
     monkeypatch.setattr(db_connections_api, "saved_structure", structure)
-    pg = await _personal_pg(stage.alice, "pg-alice")
+    pg = await _personal_pg(stage.alice, "pg-alice", stage.space.space_id)
     schemas = await stage.alice.get(
         f"/api/db-connections/{pg}/schemas", params={"database": "postgres"}
     )

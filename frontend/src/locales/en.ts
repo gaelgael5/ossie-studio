@@ -701,6 +701,12 @@ export const en = {
     keyfilePasswordHelp: 'Without a key file, the connection uses this password or token (PAT). Key-pair remains the recommended method: Snowflake is phasing out password-only sign-in.',
     connectionOwner_me: 'mine',
     connectionOwner_application: 'application',
+    connectionNeedsSpace: 'to attach to a space',
+    connectionSpaceLabel: 'Space',
+    connectionChooseSpace: 'Choose a space',
+    connectionNoSpace: 'No space where you can declare sources',
+    connectionAttach: 'Attach to a space',
+    connectionAttachConfirm: 'Attach',
     noConnections: 'No connection declared.',
     deleteConnectionConfirm: 'Delete this connection? Its token (secret) is deleted too.',
 
@@ -3091,6 +3097,7 @@ export const en = {
     accountDeleteHidden: 'The successor cannot see these spaces yet; they will see the work taken over once given access: {{spaces}}.',
     accountDeleteReviews: 'Reviews in progress stopped ({{count}}): the publication goes back to the queue.',
     accountDeleteConnections: 'Personal connections deleted',
+    accountDeleteConnectionsFollow: 'Personal connections taken over by the successor',
     accountDeleteConnectionKind_forge: 'Forge',
     accountDeleteConnectionKind_database: 'Database',
     accountDeleteSecrets: 'Personal secrets deleted',
@@ -10590,6 +10597,9 @@ export const en = {
         'Deletion refused: {{count}} published source(s) use this connection and could no longer be collected. Change their connection first, or delete them. {{sources}}',
       source_connection_not_in_space:
         'The connection “{{connection}}” is not a connection of this space. A source only uses a connection of its space: choose one in the source’s settings.',
+      connection_space_forbidden:
+        'Choose a space where you can declare sources.',
+      connection_space_already_set: 'This connection is already attached to a space.',
       connection_secret_invalid: 'The chosen secret is missing or not of the forge’s category.',
       db_connection_duplicate: 'An identical connection already exists (same engine, target and identity).',
       db_connection_slug_taken: 'The slug “{{slug}}” is already used by another database connection.',
@@ -10647,6 +10657,8 @@ export const en = {
       sf_user_flow_required: 'A user sign-in is opened with the "Sign in with Salesforce" button.',
       sf_not_user_connection:
         'This connection uses a technical account: there is nothing to reconnect.',
+      sf_user_mode_reconnect:
+        'This connection uses its owner’s Salesforce account: only they renew its access, by reconnecting.',
       sf_reconnect_required:
         'Salesforce no longer accepts the token of this source’s connection: the collection stopped without writing anything. Reconnect the connection (Settings › Forges, “Reconnect”), then run the collection again.',
       sf_quota_exhausted:
@@ -10724,6 +10736,8 @@ export const en = {
         'This person leaves unpublished work: choose a successor to take it over.',
       account_successor_conflict:
         'The successor already has work of the same kind on {{count}} branch(es): abandon the leaving person’s work, or choose another successor. Reload the summary if it changed.',
+      account_successor_connection_conflict:
+        'The successor already has the same personal connection in the same space: delete one of them, or choose another successor.',
       account_secret_in_use:
         'A personal secret of this person is still used by an application setting: replace it first.',
       account_last_space_admin:
