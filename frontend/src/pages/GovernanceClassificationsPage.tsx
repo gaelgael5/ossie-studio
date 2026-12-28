@@ -11,6 +11,7 @@ import { GovernanceFrame } from '../components/GovernanceFrame'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 import { useSpaceCapabilities } from '../spaceCapabilities'
 import { useFormEdits } from '../formEdits'
+import { UnsavedProvider, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 
 const EMPTY_LEVEL: LevelInput = {
   name: '',
@@ -34,8 +35,22 @@ function LevelBadge({ level, prefix }: { level: ClassificationLevel; prefix?: st
   )
 }
 
+// Garde de sortie (ticket 2, « Ne jamais perdre une saisie ») : le formulaire du schéma ouvert
+// se déclare sous ce préfixe ; ouvrir un autre schéma ou la création le remplacerait.
+const SCHEME_FORM = 'scheme-form-'
+
 export function GovernanceClassificationsPage() {
+  return (
+    <UnsavedProvider>
+      <GovernanceClassificationsScreen />
+    </UnsavedProvider>
+  )
+}
+
+function GovernanceClassificationsScreen() {
   const { t, i18n } = useTranslation()
+  const { guard, dialog: unsavedDialog } = useSwitchGuard()
+  const guarded = (go: () => void) => guard([SCHEME_FORM], go)
   const queryClient = useQueryClient()
   const [messages, setMessages] = useState<string[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -120,8 +135,10 @@ export function GovernanceClassificationsPage() {
               style={{ margin: 4, textAlign: 'left' }}
               onClick={() => {
                 setShowAddMenu(false)
-                setCreating(true)
-                setSelectedId(null)
+                guarded(() => {
+                  setCreating(true)
+                  setSelectedId(null)
+                })
               }}
             >
               {t('addSchemeEmpty')}
@@ -192,8 +209,11 @@ export function GovernanceClassificationsPage() {
                       type="button"
                       className={`tree-item${scheme.id === selectedId ? ' selected' : ''}`}
                       onClick={() => {
-                        setSelectedId(scheme.id)
-                        setCreating(false)
+                        if (scheme.id === selectedId && !creating) return
+                        guarded(() => {
+                          setSelectedId(scheme.id)
+                          setCreating(false)
+                        })
                       }}
                     >
                       <span>{scheme.name}</span>
@@ -264,6 +284,7 @@ export function GovernanceClassificationsPage() {
           )}
         </div>
       </div>
+      {unsavedDialog}
     </GovernanceFrame>
   )
 }
@@ -389,6 +410,12 @@ function SchemeDetail({
     },
     onError,
   })
+  useUnsaved(
+    `${SCHEME_FORM}${scheme.id}`,
+    { label: scheme.name, dirty: canWrite && form.dirty, saveable: true },
+    () => save.mutateAsync(form.sending()),
+    form.discard,
+  )
   const removeScheme = useMutation({
     mutationFn: () => api.deleteScheme(scheme.id),
     onSuccess: async () => {

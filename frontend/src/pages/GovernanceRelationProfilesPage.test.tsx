@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import i18n from '../i18n'
 import { api, setCurrentWorkspace } from '../apiClient'
 import { GovernanceRelationProfilesPage } from './GovernanceRelationProfilesPage'
+import { ELSEWHERE, renderUnderDataRouter } from './leaveGuardTesting'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 vi.mock('../hooks', () => ({ useSession: () => ({ data: { authenticated: true, capabilities: ['governance:read', 'governance:write'] } }) }))
@@ -157,5 +158,35 @@ describe('GovernanceRelationProfilesPage (b5f333b4)', () => {
     expect(screen.queryByText('Profil enregistré dans le brouillon.')).not.toBeInTheDocument()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(screen.getByLabelText('Nom')).toHaveValue('Ossie datavault')
+  })
+})
+
+// Garde de sortie (ticket 2 de l'epic « Ne jamais perdre une saisie ») : le profil en cours de
+// saisie retient « Annuler », l'ouverture d'un autre profil et la sortie de la page.
+describe('GovernanceRelationProfilesPage — garde de sortie', () => {
+  it('un profil saisi : « Annuler » et le changement de page posent la question', async () => {
+    vi.spyOn(api, 'listRelationProfiles').mockResolvedValue({ profiles: [DV] })
+    vi.spyOn(api, 'listSources').mockResolvedValue({ sources: [] } as never)
+    const save = vi.spyOn(api, 'saveRelationProfile').mockResolvedValue(DV as never)
+    const user = userEvent.setup()
+    const { leave } = renderUnderDataRouter(<GovernanceRelationProfilesPage />)
+    await user.click(await screen.findByRole('button', { name: '+ Nouveau profil' }))
+    // Rien de saisi : « Annuler » ferme sans question.
+    await user.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByLabelText('Nom')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '+ Nouveau profil' }))
+    await user.type(screen.getByLabelText('Nom'), 'Étoile')
+    await user.click(screen.getByRole('button', { name: 'Annuler' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    expect(dialog).toHaveTextContent('Profil de relations')
+    await user.click(within(dialog).getByRole('button', { name: 'Rester' }))
+    expect(screen.getByLabelText('Nom')).toHaveValue('Étoile')
+
+    await leave()
+    dialog = await screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer et quitter' }))
+    expect(await screen.findByText(ELSEWHERE)).toBeInTheDocument()
+    expect(save).toHaveBeenCalledWith('etoile', expect.objectContaining({ name: 'Étoile' }), { create: true })
   })
 })
