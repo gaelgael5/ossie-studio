@@ -67,6 +67,7 @@ function setup(options: { url?: string; rows?: unknown[]; refuse?: Record<string
       else if (path === '/api/db-connections/salesforce/setup')
         body = { callback_url: CALLBACK, scopes: ['api', 'refresh_token'], api_version: '68.0' }
       else if (path === '/api/connections') body = { connections: [] }
+      else if (path === '/api/connections/spaces') body = { spaces: [{ id: 's1', name: 'Librairie' }] }
       else if (path === '/api/connections/forges') body = { forges: [] }
       else if (path.startsWith('/api/me/secrets/choices'))
         body = { secrets: [{ slug: 'sf-app', label: 'Secret Salesforce', category: 'salesforce' }] }
@@ -99,6 +100,9 @@ async function openPopup() {
 
 async function fill(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) {
   await user.type(within(dialog).getByLabelText('Libellé'), 'Org Acme')
+  // Ticket 88bc0595 : la connexion est déclarée dans un espace.
+  await within(dialog).findByRole('option', { name: 'Librairie' })
+  await user.selectOptions(within(dialog).getByLabelText('Espace'), 's1')
   await user.type(within(dialog).getByLabelText("Adresse de l'org (My Domain)"), 'https://acme.my.salesforce.com')
   await user.type(within(dialog).getByLabelText('Clé consommateur (Consumer Key)'), '3MVG9cle')
   await within(dialog).findByRole('option', { name: 'Secret Salesforce (sf-app)' })
@@ -136,6 +140,7 @@ describe('Connexion Salesforce (ticket 8f6ce237)', () => {
       engine: 'salesforce',
       params: { domain: 'https://acme.my.salesforce.com', client_id: '3MVG9cle', mode: 'client_credentials' },
       secret_slug: 'sf-app',
+      space_id: 's1',
     })
     expect(go).not.toHaveBeenCalled()
   })
@@ -166,6 +171,7 @@ describe('Connexion Salesforce (ticket 8f6ce237)', () => {
       domain: 'https://acme.my.salesforce.com',
       client_id: '3MVG9cle',
       secret_slug: 'sf-app',
+      space_id: 's1',
     })
     expect(calls.some((c) => c.method === 'POST' && c.path === '/api/db-connections')).toBe(false)
     // Ce qui est gardé pour le retour : la saisie en clair, jamais une valeur de secret.
@@ -175,6 +181,7 @@ describe('Connexion Salesforce (ticket 8f6ce237)', () => {
       domain: 'https://acme.my.salesforce.com',
       clientId: '3MVG9cle',
       secretSlug: 'sf-app',
+      spaceId: 's1',
     })
   })
 

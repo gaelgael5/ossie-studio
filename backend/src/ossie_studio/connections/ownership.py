@@ -1,22 +1,27 @@
 """Connexions par personne (Gael, 08/12/2026 : « quand [un collègue] se connecte il voit mes
-secrets et mes connexions, et moi je vois sa connexion Snowflake »).
+secrets et mes connexions, et moi je vois sa connexion Snowflake »), déclarées dans un
+espace (epic deaa6d1c, ticket 88bc0595).
 
 Une connexion personnelle — forge (`connections`) ou base et org Salesforce
-(`db_connections`) — a un **propriétaire** :
+(`db_connections`) — a un **propriétaire** et l'**espace** où il l'a déclarée
+(`connections/personal.py`). Les connexions d'avant ce ticket n'ont pas d'espace : leur
+propriétaire en choisit un, une fois.
 
-- son propriétaire la voit, la modifie, la teste, la supprime ; elle ne sert qu'à lui :
-  tester, explorer une base, créer un espace. Elle ne se partage pas (Gael, 18/12/2026 :
-  « Un utilisateur garde ses connexions pour lui seul. ») ;
-- **sans propriétaire** : une connexion de l'application (créateur inconnu à la reprise) ;
-  seuls les administrateurs la voient et la gèrent.
+- **la voir et la gérer** (`can_see`) : son propriétaire, et les administrateurs globaux
+  (décision de Gael, 24/12/2026 : « il faut un droit admin global »). Être administrateur
+  d'un espace ne suffit pas. Ils la modifient, la testent, remplacent son jeton (sans
+  jamais voir sa valeur) et la suppriment ;
+- **s'en servir** (`can_use`) : son propriétaire seul — explorer les dépôts ou les schémas
+  qu'elle lit, la choisir à la création d'un espace. L'administrateur global gère la
+  connexion d'une autre personne, il ne se sert pas de son jeton ;
+- **sans propriétaire ni espace** : une connexion de l'application (créateur inconnu à la
+  reprise) ; seuls les administrateurs la voient, la gèrent et s'en servent.
 
 Ce qui sert à plusieurs personnes est une connexion d'espace
-(`connections/space_connections.py`), et une source ne cite qu'une connexion de son
-espace (`sources/connection_use.py`).
+(`connections/space_connections.py`) : elle n'a pas de propriétaire.
 
-Un administrateur ne voit pas les connexions personnelles des autres : la règle protège
-justement ce que chacun déclare pour lui. Une connexion qu'on ne voit pas répond comme
-une connexion inconnue : son existence n'est pas révélée.
+Une connexion qu'on ne voit pas répond comme une connexion inconnue : son existence n'est
+pas révélée.
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ from ossie_studio.secretstore.service import db_get_secret
 @dataclass(frozen=True)
 class Viewer:
     user_id: uuid.UUID
+    # Administrateur global (profil Administrateur, personnel ou d'équipe).
     admin: bool
 
 
@@ -43,14 +49,45 @@ async def viewer(conn: asyncpg.Connection, user: User) -> Viewer:
 
 
 def can_see(owner_id: uuid.UUID | None, who: Viewer) -> bool:
+    """Voir et gérer : le propriétaire, ou un administrateur global (toute connexion
+    personnelle, et les connexions de l'application)."""
+    return owner_id == who.user_id or who.admin
+
+
+def can_use(owner_id: uuid.UUID | None, who: Viewer) -> bool:
+    """Se servir du jeton : le propriétaire, ou un administrateur pour une connexion de
+    l'application. Jamais la connexion personnelle d'un autre."""
     return owner_id == who.user_id or (owner_id is None and who.admin)
 
 
-def kind(owner_id: uuid.UUID | None, who: Viewer) -> dict[str, object]:
-    """Ce que l'écran montre de la propriété d'une connexion qu'il liste. Une connexion
-    vue est à la personne, ou à l'application pour un administrateur : qui la voit la
-    gère (`can_see`)."""
-    return {"owner": "me" if owner_id == who.user_id else "application"}
+def kind(
+    owner_id: uuid.UUID | None,
+    who: Viewer,
+    *,
+    space_id: uuid.UUID | None = None,
+    owners: dict[uuid.UUID, str] | None = None,
+    spaces: dict[uuid.UUID, str] | None = None,
+) -> dict[str, object]:
+    """Ce que l'écran montre de la propriété d'une connexion qu'il liste : à la personne,
+    à une autre personne (vue par un administrateur global, avec son propriétaire), ou à
+    l'application ; et l'espace où elle est déclarée, ou `needs_space` pour une connexion
+    personnelle qui n'en a pas encore."""
+    if owner_id is None:
+        owner = "application"
+    elif owner_id == who.user_id:
+        owner = "me"
+    else:
+        owner = "person"
+    shown: dict[str, object] = {
+        "owner": owner,
+        "space_id": str(space_id) if space_id is not None else None,
+        "space_name": (spaces or {}).get(space_id, "") if space_id is not None else "",
+        "needs_space": owner_id is not None and space_id is None,
+    }
+    if owner == "person" and owner_id is not None:
+        shown["owner_id"] = str(owner_id)
+        shown["owner_label"] = (owners or {}).get(owner_id, "")
+    return shown
 
 
 async def db_connection_secret(

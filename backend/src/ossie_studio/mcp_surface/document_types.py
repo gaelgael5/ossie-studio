@@ -1491,9 +1491,14 @@ DOCUMENT_TYPES = (
             "declare_source, update_source and delete_source; the sorting rules are the "
             "document type 'regles_tri'. In list_documents, a readable source also carries "
             "'connection_problem': 'source_connection_not_in_space' when its connection is "
-            "not a connection of this space for its type (a personal connection, another "
-            "space's, another engine's, or unknown): the source cannot be collected until "
-            "update_source gives it a connection of the space; null otherwise."
+            "neither a connection of this space nor a personal connection declared in this "
+            "space, for its type (another space's, another engine's, or unknown); "
+            "'source_connection_print_mismatch' when it cites a personal connection and its "
+            "access parameters were not saved through Ossie by the connection owner or an "
+            "administrator (saving the source with update_source validates them); "
+            "'source_connection_owner_lost_rights' when the owner of the personal connection "
+            "can no longer declare sources in the space; null otherwise. The source cannot "
+            "be collected while a problem is reported."
         ),
         label="source",
         identity=(_SOURCE_FIELD,),

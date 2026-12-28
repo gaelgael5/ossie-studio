@@ -34,7 +34,7 @@ from ossie_studio.forges.registry import get_strategy
 from ossie_studio.sources import source_actions
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, create_plain_user, login
-from tests.space_connection_helpers import add_space_forge, insert_space
+from tests.space_connection_helpers import add_space_forge, insert_connection, insert_space
 
 GH_TOKEN = "ghp_jeton-connexion-github"
 GL_PAT = "glpat-jeton-connexion-gitlab"
@@ -259,18 +259,13 @@ async def env(
             "/api/secrets", json={"slug": slug, "label": slug, "category": category, "value": value}
         )
         assert r.status_code == 201, r.text
-    connections: dict[str, str] = {}
-    for forge, secret in (("github", "gh"), ("gitlab", "gl"), ("azure_devops", "az")):
-        r = await client.post(
-            "/api/connections",
-            json={"label": forge, "forge": forge, "url": FORGE_URLS[forge], "secret_slug": secret},
-        )
-        assert r.status_code == 201, r.text
-        connections[forge] = r.json()["slug"]
+    # Les slugs des forges que citent les sources ; GitHub sert de modèle à la connexion du
+    # dépôt de l'espace (une connexion rangée directement : l'API exige un espace).
+    connections = {"github": "github", "gitlab": "gitlab", "azure_devops": "azure-devops"}
     space_repo = make_repo(tmp_path, "espace")
     async with app.state.pool.acquire() as conn:
-        github_id = await conn.fetchval(
-            "SELECT id FROM connections WHERE slug = $1", connections["github"]
+        github_id = await insert_connection(
+            conn, secret_slug="gh", label="github", url=FORGE_URLS["github"], identity="octocat"
         )
         space_id = await insert_space(conn, name="modele", like=github_id, repo_url=space_repo.url)
     # GitHub : la connexion du dépôt de l'espace, copie de la connexion GitHub (même slug),

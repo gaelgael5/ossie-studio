@@ -97,7 +97,7 @@ async def test_creation_avec_une_connexion_personnelle_la_copie_dans_l_espace(
     admin_client: AsyncClient,  # noqa: F811
     app: FastAPI,
 ) -> None:
-    model = await _make_connection(admin_client)
+    model = await _make_connection(admin_client, app)
     creator_id = await _person(app, CREATOR, ["spaces:read", "spaces:create"])
     personal = uuid.UUID(await _own_connection(app, model, creator_id))
     before = await db_fetchrow(app, "SELECT * FROM connections WHERE id = $1", personal)
@@ -224,7 +224,7 @@ async def test_le_depart_du_createur_ne_coupe_pas_le_depot(
     app: FastAPI,
     tmp_path: Path,
 ) -> None:
-    model = await _make_connection(admin_client)
+    model = await _make_connection(admin_client, app)
     creator_id = await _person(app, CREATOR, ["spaces:read", "spaces:create"])
     personal = await _own_connection(app, model, creator_id)
     _probe_spy(app)
@@ -289,7 +289,7 @@ async def test_l_administrateur_de_l_espace_change_le_jeton_du_depot(
     admin_client: AsyncClient,  # noqa: F811
     app: FastAPI,
 ) -> None:
-    model = await _make_connection(admin_client)
+    model = await _make_connection(admin_client, app)
     _probe_spy(app)
     created = await admin_client.post(
         "/api/spaces", json={"name": "modele", "connection_id": model, "repo_url": REPO}

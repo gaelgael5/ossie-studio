@@ -41,9 +41,14 @@ from ossie_studio.repo_files import DiskFiles
 from ossie_studio.sources import source_actions as actions
 from ossie_studio.sources.collect import CollectionError, SourceCollector
 from ossie_studio.sources.connection_use import (
+    administers,
+    check_may_modify,
+    connection_problem,
     connection_shown,
     db_space_connection_index,
+    edit_locked,
     forge_for_source,
+    record_access_print,
 )
 from ossie_studio.sources.contract_catalog import db_contract_catalog
 from ossie_studio.sources.contract_naming import (
@@ -218,19 +223,37 @@ async def list_branch_sources(
     # Les parseurs en vigueur, profil de parsing résolu (Gael, 08/12/2026) : l'écran
     # n'a pas à connaître les profils pour savoir si un parseur tourne sur la source.
     profiles = {p.slug: p for p in await db_list_profiles(conn)}
-    # Les connexions de l'espace, lues une fois pour toute la liste (ticket 1744d1c0) :
-    # même règle que l'agent pour dire quelle source cite une connexion hors de l'espace.
-    connections = await db_space_connection_index(conn, space_id)
+    # Les connexions de l'espace et les empreintes de la branche, lues une fois pour toute
+    # la liste (tickets 1744d1c0 et 7ed258bb) : même règle que l'agent pour dire quelle
+    # source ne peut pas servir.
+    connections = await db_space_connection_index(conn, space_id, branch_id)
+    admin = await administers(conn, user, space_id)
     sources: list[dict[str, object]] = []
     for entry in entries:
+        manifest = entry.manifest
         connection = (
-            connection_shown(connections, entry.manifest.type, entry.manifest.connection)
-            if entry.manifest is not None
+            connection_shown(connections, manifest.type, manifest.connection)
+            if manifest is not None
+            else None
+        )
+        problem = (
+            connection_problem(
+                connections,
+                manifest.type,
+                manifest.connection,
+                manifest.slug,
+                manifest.parameters,
+            )
+            if manifest is not None
             else None
         )
         sources.append(
             {
-                **actions.entry_payload(entry, connection),
+                **actions.entry_payload(entry, connection, problem),
+                # La source cite la connexion personnelle d'une autre personne : l'écran
+                # l'ouvre en lecture seule (ticket 7ed258bb) ; le serveur refuse de même.
+                "edit_locked": manifest is not None
+                and edit_locked(connections, user.id, admin, manifest.type, manifest.connection),
                 **(
                     {"parsers": effective_parsers(profiles, entry.manifest.parameters)}
                     if entry.manifest is not None and entry.manifest.type == "git"
@@ -319,6 +342,7 @@ async def declare_branch_source(
         conn,
         crypto,
         http_client_factory,
+        user=user,
         space_id=space_id,
         slug=body.slug.strip(),
         label=body.label,
@@ -345,6 +369,8 @@ async def declare_branch_source(
         raise ApiError("source_slug_taken", status_code=409, slug=manifest.slug) from None
     except WorkdirError as exc:
         raise _workdir_http_error(exc) from None
+    # Enregistrée par Ossie, par une personne autorisée : l'empreinte de ce qu'elle lit.
+    await record_access_print(conn, user, space_id, branch_id, manifest)
     return actions.entry_payload(SourceEntry(manifest.slug, manifest, None), connection)
 
 
@@ -362,10 +388,14 @@ async def update_branch_source(
 ) -> dict[str, object]:
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     existing = await actions.existing_manifest(conn, crypto, workdir, space_id, branch_slug, slug)
+    # La connexion personnelle d'une autre personne : seuls les administrateurs modifient.
+    await check_may_modify(conn, user, space_id, existing)
     manifest, connection = await actions.prepare_manifest(
         conn,
         crypto,
         http_client_factory,
+        user=user,
+        kept=existing.connection,
         space_id=space_id,
         slug=slug,
         label=body.label,
@@ -393,6 +423,7 @@ async def update_branch_source(
         raise ApiError("source_not_found", status_code=404, slug=slug) from None
     except WorkdirError as exc:
         raise _workdir_http_error(exc) from None
+    await record_access_print(conn, user, space_id, branch_id, manifest)
     return actions.entry_payload(SourceEntry(manifest.slug, manifest, None), connection)
 
 
@@ -520,6 +551,8 @@ async def delete_branch_source(
         # déclarer des sources ne suffit pas ; l'écran masque les cases sans ce droit,
         # mais ce masquage n'est pas la protection.
         await require_kind(conn, user, space_id, DATASET, UPDATE)
+    # Mêmes droits que la modification (ticket 7ed258bb).
+    await actions.check_source_modifiable(conn, crypto, workdir, user, space_id, branch_slug, slug)
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
         await delete_source(
@@ -640,9 +673,10 @@ async def _repo_search(
         raise ApiError("invalid_request", status_code=400, fields=["not_git_source"])
     space, _username, _token = await space_credentials(conn, crypto, space_id)
     # Ces recherches descendent le dépôt avec le jeton de la connexion, comme une collecte :
-    # même garde (ticket d6c0e8f2), avant de lire ce jeton — la forge est cherchée dans
-    # l'espace de la source, et nulle part ailleurs.
-    connection = await forge_for_source(conn, space_id, manifest)
+    # même garde (tickets d6c0e8f2 et 7ed258bb), avant de lire ce jeton — la forge est
+    # cherchée dans l'espace de la source, et une connexion personnelle demande son
+    # propriétaire et l'empreinte des paramètres.
+    connection = await forge_for_source(conn, space_id, branch_id, manifest)
     strategy = get_strategy(connection.forge)
     source_token = (await resolve_connection_token(conn, crypto, connection)).reveal()
     return {

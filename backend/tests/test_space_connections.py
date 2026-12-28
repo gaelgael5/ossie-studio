@@ -311,7 +311,7 @@ async def test_la_garde_ne_sert_la_connexion_que_dans_son_espace(
     chosen = await admin.post(
         "/api/connections",
         json={"label": "Vol", "forge": "gitlab", "url": "https://autre.example.net",
-              "secret_slug": slug},
+              "secret_slug": slug, "space_id": str(space_b)},
     )  # fmt: skip
     assert (chosen.status_code, chosen.json()["error"]) == (400, "connection_secret_invalid")
     row = await db_fetchrow(app, "SELECT owner_id, space_id FROM secrets WHERE slug = $1", slug)

@@ -185,7 +185,7 @@ describe('SourcesPage — connexion qui n’est pas de l’espace (d6c0e8f2)', (
     spaceConnections([], [])
     renderPage()
     const dialog = await openEdit('Org Acme')
-    expect(await within(dialog).findByText(/Aucune org Salesforce dans cet espace/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/Aucune org Salesforce utilisable dans cet espace/)).toBeInTheDocument()
     expect(within(dialog).getByText(/cite la connexion « acme »/)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
   })

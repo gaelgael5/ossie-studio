@@ -15,6 +15,7 @@ inconnu, et rien ne part.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
@@ -37,21 +38,26 @@ from ossie_studio.secretstore.destinations import host_destination, http_destina
 from tests.conftest import bootstrap_admin, create_plain_user, db_fetchrow, db_fetchval, login
 from tests.fake_mcp import GOOD_TOKEN as MCP_TOKEN
 from tests.fake_mcp import FakeNet, fake_net
-from tests.space_connection_helpers import add_space_forge, insert_space
+from tests.space_connection_helpers import add_space_forge, insert_bare_space, insert_space
 
 PASSWORD = "motdepasse-solide"
 JETON = "ghp_jeton-de-la-forge-de-l-equipe"
 MOT_DE_PASSE = "mot-de-passe-de-la-base-de-l-equipe"
 FORGE = "https://forge.example.com"
 ATTAQUANT = "https://attacker.example"
-WRITER = ("connections:read", "connections:write")
+# Ticket 88bc0595 : une connexion personnelle se déclare dans un espace où l'on déclare des
+# sources ; chacun en a le droit ici, pour que seul le choix du secret le retienne.
+WRITER = ("connections:read", "connections:write", "sources:declare")
+SPACE = uuid.UUID("00000000-0000-4000-8000-00000000a008")
 
 Join = Callable[..., Awaitable[AsyncClient]]
 
 
 @pytest.fixture
-async def admin(client: AsyncClient) -> AsyncClient:
+async def admin(client: AsyncClient, app: FastAPI) -> AsyncClient:
     await bootstrap_admin(client)
+    async with app.state.pool.acquire() as conn:
+        await insert_bare_space(conn, "Librairie", space_id=SPACE)
     return client
 
 
@@ -109,7 +115,13 @@ async def _admin_secret(admin: AsyncClient, slug: str, category: str, value: str
 async def _connect(http: AsyncClient, url: str, secret: str, label: str = "Forge") -> Any:
     return await http.post(
         "/api/connections",
-        json={"label": label, "forge": "github", "url": url, "secret_slug": secret},
+        json={
+            "label": label,
+            "forge": "github",
+            "url": url,
+            "secret_slug": secret,
+            "space_id": str(SPACE),
+        },
     )
 
 
@@ -194,7 +206,8 @@ async def test_le_jeton_de_l_administrateur_n_est_choisi_par_personne_d_autre(
     for url in (f"{ATTAQUANT}/", FORGE):
         _unknown(await _connect(mallory, url, "forge-commune"), "forge-commune")
     assert forges == []
-    assert await db_fetchval(admin_app(admin), "SELECT count(*) FROM connections") == 0
+    personal = "SELECT count(*) FROM connections WHERE owner_id IS NOT NULL"
+    assert await db_fetchval(admin_app(admin), personal) == 0
     # L'administrateur de l'instance, lui, le choisit.
     assert (await _connect(admin, FORGE, "forge-commune")).status_code == 201
     assert _sent_to(forges, "forge.example.com") == [f"Bearer {JETON}"]
@@ -273,7 +286,8 @@ async def test_le_mot_de_passe_d_une_base_de_l_administrateur_n_est_choisi_par_p
     def body(host: str) -> dict[str, Any]:
         params = {"host": host, "port": "5432", "database": "boutique", "username": "lecteur"}
         return {"label": "Boutique", "engine": "postgres", "params": params} | {
-            "secret_slug": "base-commune"
+            "secret_slug": "base-commune",
+            "space_id": str(SPACE),
         }
 
     for host in ("192.0.2.66", "192.0.2.10"):

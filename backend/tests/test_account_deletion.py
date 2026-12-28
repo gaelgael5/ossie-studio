@@ -29,6 +29,7 @@ from ossie_studio.companions import journal
 from ossie_studio.companions.service import db_issue_mcp_token, resolve_companion_token
 from ossie_studio.oauth.service import db_issue_tokens, db_upsert_connection, resolve_oauth_token
 from tests.conftest import db_fetch, db_fetchval
+from tests.fake_forge import GOOD_TOKEN
 from tests.space_fixture import ApiSpace, forge_read, make_api_space
 from tests.test_publication_reviews import (
     OBJ,
@@ -422,7 +423,7 @@ async def test_connexions_et_secrets_personnels_partent_les_sources_restent(
 ) -> None:
     app = stage.app
     alice_id = await db_fetchval(app, "SELECT id FROM users WHERE email = 'alice@example.org'")
-    await _personal_pg(stage.alice, "alice-pg")
+    await _personal_pg(stage.alice, "alice-pg", stage.space.space_id)
     stage.publish("depot", _git("depot", "forge-a"))
     collected = await stage.alice.post(f"{stage.sources}/depot/collect", params={"force": True})
     assert collected.status_code == 200, collected.text
@@ -456,6 +457,68 @@ async def test_connexions_et_secrets_personnels_partent_les_sources_restent(
     detail = await _audit(app, alice_id)
     assert detail["connections_removed"] == 2
     assert detail["personal_vault_entries_removed"] == 2
+
+
+async def test_avec_un_successeur_les_connexions_personnelles_le_suivent(
+    stage: Stage,  # noqa: F811
+) -> None:
+    """Epic deaa6d1c, décision 8 (24/12/2026) : le successeur reprend les connexions
+    personnelles, forges et bases, dans leur espace, avec les secrets qu'elles citent ; il
+    peut ensuite remplacer leur jeton. Les autres secrets personnels partent."""
+    app = stage.app
+    alice_id = await db_fetchval(app, "SELECT id FROM users WHERE email = 'alice@example.org'")
+    bob_id = await db_fetchval(app, "SELECT id FROM users WHERE email = 'bob@example.org'")
+    await _personal_pg(stage.alice, "alice-pg", stage.space.space_id)
+    other = await stage.alice.post(
+        "/api/me/secrets",
+        json={"slug": "alice-autre", "label": "Autre", "category": "mcp_token", "value": "x"},
+    )
+    assert other.status_code == 201, other.text
+
+    report = await _report(stage.admin, alice_id, Person(stage.bob, bob_id, "bob@example.org"))
+    assert report["connections_follow"] is True
+    assert sorted(c["kind"] for c in report["connections"]) == ["database", "forge"]
+    # Les secrets que citent ses connexions les suivent : seul l'autre part.
+    assert {s["slug"] for s in report["secrets"]} == {"alice-autre"}
+
+    done = await _delete(stage.admin, alice_id, Person(stage.bob, bob_id, "bob@example.org"))
+    assert done.status_code == 200, done.text
+    for table in ("connections", "db_connections"):
+        rows = await db_fetch(
+            app,
+            f"SELECT c.owner_id, c.space_id, s.owner_id AS secret_owner FROM {table} c "  # noqa: S608
+            "JOIN secrets s ON s.slug = c.secret_slug WHERE c.slug LIKE 'alice-%'",
+        )
+        assert [(r["owner_id"], r["space_id"], r["secret_owner"]) for r in rows] == [
+            (bob_id, uuid.UUID(stage.space.space_id), bob_id)
+        ], table
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'alice-autre'") == 0
+    mine = {c["slug"]: c for c in (await stage.bob.get("/api/connections")).json()["connections"]}
+    assert mine["alice-gh"]["owner"] == "me"
+    replaced = await stage.bob.post(
+        f"/api/connections/{mine['alice-gh']['id']}/secret", json={"value": GOOD_TOKEN}
+    )
+    assert replaced.status_code == 200, replaced.text
+    detail = await _audit(app, alice_id)
+    assert (detail["connections_transferred"], detail["connections_removed"]) == (2, 0)
+    assert detail["personal_vault_entries_removed"] == 1
+
+
+async def test_un_successeur_qui_a_deja_la_meme_connexion_bloque_la_suppression(
+    stage: Stage,  # noqa: F811
+) -> None:
+    app = stage.app
+    alice_id = await db_fetchval(app, "SELECT id FROM users WHERE email = 'alice@example.org'")
+    bob_id = await db_fetchval(app, "SELECT id FROM users WHERE email = 'bob@example.org'")
+    # Bob a déjà, dans le même espace, une connexion vers le même compte.
+    await _personal_forge(stage.bob, "bob-gh", stage.space.space_id)
+    done = await _delete(stage.admin, alice_id, Person(stage.bob, bob_id, "bob@example.org"))
+    assert (done.status_code, done.json()["error"]) == (
+        409, "account_successor_connection_conflict"
+    )  # fmt: skip
+    assert await _exists(app, alice_id)
+    owner = await db_fetchval(app, "SELECT owner_id FROM connections WHERE slug = 'alice-gh'")
+    assert owner == alice_id
 
 
 async def test_un_secret_personnel_cite_par_un_reglage_bloque_la_suppression(

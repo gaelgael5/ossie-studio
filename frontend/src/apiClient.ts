@@ -297,6 +297,8 @@ export interface UserDeparture {
   reviews: DepartureItem[]
   last_admin_spaces: { id: string; name: string }[]
   connections: { kind: 'forge' | 'database'; label: string }[]
+  /** Avec un successeur, les connexions le suivent au lieu de partir (epic deaa6d1c). */
+  connections_follow?: boolean
   secrets: { slug: string; label: string }[]
   successor_hidden_spaces: { id: string; name: string }[]
 }
@@ -633,9 +635,23 @@ export interface Connection {
    * Une connexion personnelle ne se partage pas (ticket d6c0e8f2) : ce qui se partage, ce
    * sont les connexions d'un espace. Qui la voit la gère. */
   owner?: ConnectionOwner
+  /** Ticket 88bc0595 : l'espace où la connexion personnelle a été déclarée ; une
+   * connexion d'avant n'en a pas encore (`needs_space`). */
+  space_id?: string | null
+  space_name?: string
+  needs_space?: boolean
+  /** Connexion d'une autre personne, que voit l'administrateur global. */
+  owner_id?: string
+  owner_label?: string
 }
 
-export type ConnectionOwner = 'me' | 'application'
+export type ConnectionOwner = 'me' | 'person' | 'application'
+
+/** Un espace où déclarer une connexion personnelle. */
+export interface ConnectionSpace {
+  id: string
+  name: string
+}
 
 export interface ForgeSpec {
   forge: string
@@ -669,6 +685,12 @@ export interface DbConnectionItem {
   /** Connexions par personne (08/12/2026) : à moi, ou à l'application (sans propriétaire).
    * Qui la voit la gère. */
   owner?: ConnectionOwner
+  /** Ticket 88bc0595 : comme pour une forge. */
+  space_id?: string | null
+  space_name?: string
+  needs_space?: boolean
+  owner_id?: string
+  owner_label?: string
 }
 
 export interface DbEngineField {
@@ -777,6 +799,21 @@ export interface SpaceConnections {
   forges: SpaceForgeConnection[]
   databases: SpaceDbConnection[]
   apis: SpaceApiConnection[]
+  /** Les connexions personnelles de la personne déclarées dans l'espace : elle seule les
+   * choisit dans une source (ticket 7ed258bb). */
+  personal?: { forges: SpacePersonalConnection[]; databases: SpacePersonalConnection[] }
+}
+
+/** Une connexion personnelle de la personne, proposée dans le formulaire d'une source. */
+export interface SpacePersonalConnection {
+  id: string
+  label: string
+  slug: string
+  identity: string
+  last_status: string
+  personal: true
+  forge?: string
+  engine?: string
 }
 
 /** Le secret saisi en valeur : vide à la modification, l'actuel est gardé. `key_file`
@@ -837,6 +874,10 @@ export interface SourceConnectionRef {
   kind: string
   forge?: string
   engine?: string
+  /** Une connexion personnelle (ticket 7ed258bb), avec son propriétaire. */
+  personal?: boolean
+  owner_id?: string
+  owner_label?: string
 }
 export interface SourceItem {
   slug: string
@@ -867,6 +908,10 @@ export interface SourceItem {
   owner_problem?: 'unknown' | 'type_not_allowed' | null
   /** Domaine des contrats exposés depuis la source (slug), présélectionné à l'exposition ; null : aucun. */
   contract_domain?: string | null
+  /** Ce qui empêche la source de servir (code d'erreur de la collecte) ; null : rien. */
+  connection_problem?: string | null
+  /** Elle cite la connexion personnelle d'une autre personne : lecture seule (ticket 7ed258bb). */
+  edit_locked?: boolean
 }
 
 /** Règle de nommage des contrats d'une source : gabarit à variables et mots retirés. */
@@ -7467,6 +7512,10 @@ export interface RemarkInput {
   recipients: string[]
 }
 
+function connectionBase(kind: 'forge' | 'database'): string {
+  return kind === 'forge' ? '/api/connections' : '/api/db-connections'
+}
+
 export const api = {
   /** Télécharger un fichier rendu par une route de branche (les adresses `…Url` ci-dessous),
    * dans la vue choisie au moment du clic : `BranchDownloadLink`. */
@@ -7754,7 +7803,18 @@ export const api = {
     engine: string
     params: Record<string, string>
     secret_slug: string
+    space_id: string
   }) => apiFetch<DbConnectionItem>('/api/db-connections', { method: 'POST', body: JSON.stringify(body) }),
+  /** Ticket 88bc0595 : les espaces où je peux déclarer une connexion personnelle. */
+  listConnectionSpaces: () => apiFetch<{ spaces: ConnectionSpace[] }>('/api/connections/spaces'),
+  /** Pour rattacher une connexion d'avant : les espaces de son propriétaire. */
+  listAttachableSpaces: (kind: 'forge' | 'database', id: string) =>
+    apiFetch<{ spaces: ConnectionSpace[] }>(`${connectionBase(kind)}/${id}/spaces`),
+  attachConnectionSpace: (kind: 'forge' | 'database', id: string, spaceId: string) =>
+    apiFetch(`${connectionBase(kind)}/${id}/space`, {
+      method: 'POST',
+      body: JSON.stringify({ space_id: spaceId }),
+    }),
   testDbConnection: (id: string) =>
     apiFetch<DbConnectionItem>(`/api/db-connections/${id}/test`, { method: 'POST' }),
   deleteDbConnection: (id: string, deleteSecret = false) =>
@@ -7774,6 +7834,7 @@ export const api = {
     client_id?: string
     secret_slug?: string
     reconnect?: string
+    space_id?: string
   }) =>
     apiFetch<{ url: string }>('/api/db-connections/salesforce/oauth/start', {
       method: 'POST',
@@ -7785,6 +7846,7 @@ export const api = {
     forge: string
     url: string
     secret_slug: string
+    space_id: string
   }) =>
     apiFetch<Connection>('/api/connections', { method: 'POST', body: JSON.stringify(body) }),
   updateConnection: (id: string, body: { label: string; url: string; secret_slug: string }) =>

@@ -80,6 +80,46 @@ describe('SourceDetailPage — bouton Collecter', () => {
     await vi.waitFor(() => expect(button).toBeDisabled())
   })
 
+  // Ticket 7ed258bb : connexion personnelle dont les paramètres ont changé hors d'Ossie.
+  it('paramètres changés hors d’Ossie : motif affiché d’emblée, « Collecter » grisé', async () => {
+    const body = JSON.stringify({
+      sources: [
+        {
+          slug: 'stock', label: 'Stock', type: 'postgres', ok: true,
+          connection: { slug: 'pg-alice', kind: 'db', personal: true, owner_label: 'Alice' },
+          parameters: { database: 'boutique' }, connection_problem: 'source_connection_print_mismatch',
+        },
+      ],
+    })
+    renderAt('/sources/stock', body)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Les paramètres de cette source ont changé hors d’Ossie ; Alice ou un administrateur doit les valider.',
+    )
+    const button = await screen.findByRole('button', { name: 'Collecter' })
+    await vi.waitFor(() => expect(button).toBeDisabled())
+  })
+
+  it('connexion personnelle d’une autre personne : lecture seule, « Collecter » actif (7ed258bb)', async () => {
+    const body = JSON.stringify({
+      sources: [
+        {
+          slug: 'stock', label: 'Stock', type: 'postgres', ok: true,
+          connection: { slug: 'pg-alice', kind: 'db', personal: true, owner_label: 'Alice' },
+          parameters: { database: 'boutique' }, connection_problem: null, edit_locked: true,
+        },
+      ],
+    })
+    renderAt('/sources/stock', body)
+    expect(
+      await screen.findByText(
+        'Cette source utilise la connexion personnelle de Alice ; seuls Alice et les administrateurs la modifient.',
+      ),
+    ).toBeInTheDocument()
+    const button = await screen.findByRole('button', { name: 'Collecter' })
+    await vi.waitFor(() => expect(button).toBeEnabled())
+    expect(screen.queryByRole('link', { name: 'Modifier' })).toBeNull()
+  })
+
   it('une source Snowflake se collecte : le bouton est actif (917102e5)', async () => {
     const body = JSON.stringify({
       sources: [

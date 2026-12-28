@@ -81,7 +81,7 @@ async def _connection(conn: ConnDep, connection_id: uuid.UUID) -> Connection:
     d'espace depuis le ticket fd8c350e (l'identifiant suit la connexion de dépôt)."""
     row = await conn.fetchrow(
         "SELECT c.* FROM connections c JOIN git_spaces s "
-        "ON s.connection_id = c.id AND s.id = c.space_id WHERE c.id = $1",
+        "ON s.connection_id = c.id AND s.id = c.space_id WHERE c.id = $1 AND c.owner_id IS NULL",
         connection_id,
     )
     if row is None:

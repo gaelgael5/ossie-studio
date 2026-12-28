@@ -32,6 +32,7 @@ from ossie_studio.databases.salesforce_service import (
     DUPLICATE,
     NOT_FOUND,
     SLUG_TAKEN,
+    SPACE_FORBIDDEN,
     FlowRequest,
     SalesforceFlowError,
     finish,
@@ -51,7 +52,7 @@ PREFIX = "/api/db-connections/salesforce"
 # La page « Forges et connexions », où revient le navigateur.
 RETURN_PAGE = "/forges"
 
-_STATUS = {NOT_FOUND: 404, SLUG_TAKEN: 409, DUPLICATE: 409}
+_STATUS = {NOT_FOUND: 404, SLUG_TAKEN: 409, DUPLICATE: 409, SPACE_FORBIDDEN: 403}
 
 
 def callback_url(request: Request) -> str:
@@ -69,6 +70,8 @@ class OAuthStartBody(BaseModel):
     secret_slug: str = ""
     # Reconnexion d'une connexion existante : les autres champs sont alors ignorés.
     reconnect: uuid.UUID | None = None
+    # L'espace où la nouvelle connexion est déclarée (ticket 88bc0595).
+    space_id: str = ""
 
 
 @router.get(f"{PREFIX}/setup")
@@ -98,6 +101,7 @@ async def salesforce_oauth_start(
         client_id=body.client_id,
         secret_slug=body.secret_slug,
         reconnect=body.reconnect,
+        space_id=body.space_id,
     )
     try:
         url = await start(conn, crypto, user, flow, callback_url(request))

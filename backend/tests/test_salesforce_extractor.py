@@ -1176,29 +1176,24 @@ async def test_api_reglages_de_la_source(
     assert {f["message"] for f in scan} == {QUOTA_RESERVED}
 
 
-async def test_api_une_org_en_mode_utilisateur_ne_sert_pas_a_une_source(
+async def test_api_une_org_en_mode_utilisateur_sert_a_la_source_de_son_proprietaire(
     branch: tuple[AsyncClient, str, str, str], plug: Callable[[FakeOrg], FakeOrg]
 ) -> None:
     """Une org en mode utilisateur porte l'accès d'une personne : elle reste personnelle
-    (ticket bafcd5de), et une source ne cite qu'une connexion de son espace (ticket
-    d6c0e8f2). Le jeton révoqué d'une telle connexion est couvert au niveau du collecteur
-    (`test_collecteur_jeton_revoque_rien_n_est_ecrit`)."""
+    (ticket bafcd5de) et se déclare dans un espace. Son propriétaire la cite dans une source
+    de cet espace (ticket 7ed258bb) ; les autres règles d'usage sont couvertes par
+    `test_source_personal_connection.py`. Le jeton révoqué d'une telle connexion est couvert
+    au niveau du collecteur (`test_collecteur_jeton_revoque_rien_n_est_ecrit`)."""
     client, space_id, branch_id, _forge = branch
     org = plug(full_org())
     base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
     await _secret(client)
-    connection_id = await _connect_user(client, org)
+    connection_id = await _connect_user(client, org, space_id=space_id)
     (row,) = [c for c in await _listed(client) if c["id"] == connection_id]
     org.requests.clear()
     r = await client.post(base, json=_source_body(str(row["slug"])))
-    assert (r.status_code, r.json()) == (
-        400,
-        {
-            "error": "source_connection_not_in_space",
-            "error_args": {"connection": str(row["slug"])},
-        },
-    )
-    # Rien n'a été demandé à l'org.
+    assert r.status_code == 201, r.text
+    # Déclarer ne demande rien à l'org.
     assert org.requests == []
 
 

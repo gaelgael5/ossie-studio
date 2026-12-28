@@ -21,6 +21,12 @@ Une **relecture en cours** de la personne s'arrête comme quand elle la relâche
 (`drafts/settle.end_review`) : son brouillon de traitement, qui porte la publication d'une
 autre personne, est vidé et la publication revient dans la file. Il n'est pas repris.
 
+Les **connexions personnelles** de la personne (forges, bases, orgs Salesforce) passent à
+son successeur, avec les secrets qu'elles citent (epic deaa6d1c, décision 8 de Gael du
+24/12/2026, qui remplace celle du 18/12/2026) : il peut ensuite remplacer leur jeton. Sans
+successeur, elles sont supprimées avec elle. Ses autres secrets personnels partent avec
+le compte.
+
 La base est la seule source : les vues sur disque (`spaces/views.py`) se reconstruisent
 d'elles-mêmes (leur témoin porte l'identifiant du brouillon), et l'index de chaque vue
 reprise est recalculé par une passe demandée ici.
@@ -67,6 +73,12 @@ class SuccessorConflictError(Exception):
         self.conflicts = conflicts
 
 
+class SuccessorConnectionConflictError(Exception):
+    """Le successeur a déjà, dans le même espace, une connexion personnelle vers le même
+    compte (même forge et adresse, ou même base, et même identité) qu'une connexion de la
+    personne qui part : la reprise ferait un doublon."""
+
+
 class SecretInUseError(Exception):
     """Un secret personnel de la personne est encore cité par un objet qui ne part pas
     avec elle (un réglage de l'application, par exemple)."""
@@ -100,6 +112,9 @@ class Departure:
     last_admin_spaces: list[tuple[uuid.UUID, str]]
     connections: list[tuple[str, str]]
     secrets: list[tuple[str, str]]
+    # Les connexions personnelles passent au successeur (avec les secrets qu'elles citent,
+    # absents alors de `secrets`) ; sans successeur, elles sont supprimées.
+    connections_follow: bool
     # Espaces du travail repris que le successeur ne voit pas : il le verra quand on lui en
     # donnera l'accès (avertissement, pas un refus).
     successor_hidden_spaces: list[tuple[uuid.UUID, str]]
@@ -129,6 +144,7 @@ class Outcome:
     reviews: list[WorkItem]
     connections: int
     secrets: int
+    connections_transferred: int = 0
 
 
 _PLACE = "s.id AS space_id, s.name AS space_name, b.id AS branch_id, b.label AS branch_label "
@@ -221,15 +237,19 @@ async def db_departure(
         user_id,
         SPACE_ADMIN,
     )
+    # Une connexion d'espace n'a pas de propriétaire : seules les connexions personnelles,
+    # avec ou sans espace, sont ici.
     connections = await conn.fetch(
-        "SELECT 'forge' AS kind, label FROM connections WHERE owner_id = $1 AND space_id IS NULL "
-        "UNION ALL SELECT 'database', label FROM db_connections "
-        "WHERE owner_id = $1 AND space_id IS NULL "
+        "SELECT 'forge' AS kind, label FROM connections WHERE owner_id = $1 "
+        "UNION ALL SELECT 'database', label FROM db_connections WHERE owner_id = $1 "
         "ORDER BY kind, label",
         user_id,
     )
     secrets = await conn.fetch(
-        "SELECT slug, label FROM secrets WHERE owner_id = $1 ORDER BY label, slug", user_id
+        f"SELECT slug, label FROM secrets WHERE owner_id = $1 "  # noqa: S608 — requête fixe
+        f"AND NOT ($2 AND slug IN ({_CITED})) ORDER BY label, slug",
+        user_id,
+        successor is not None,
     )
     return Departure(
         work=work,
@@ -238,6 +258,7 @@ async def db_departure(
         last_admin_spaces=[(r["id"], r["name"]) for r in last_admin],
         connections=[(r["kind"], r["label"]) for r in connections],
         secrets=[(r["slug"], r["label"]) for r in secrets],
+        connections_follow=successor is not None,
         successor_hidden_spaces=hidden,
     )
 
@@ -330,20 +351,50 @@ async def _transfer(conn: asyncpg.Connection, user_id: uuid.UUID, successor_id: 
     )
 
 
+# Les secrets que citent les connexions personnelles de `$1` : ils les suivent.
+_CITED = (
+    "SELECT secret_slug FROM connections WHERE owner_id = $1 "
+    "UNION SELECT secret_slug FROM db_connections WHERE owner_id = $1"
+)
+
+
+async def _transfer_personal_connections(
+    conn: asyncpg.Connection, user_id: uuid.UUID, successor_id: uuid.UUID
+) -> int:
+    """Les connexions personnelles passent au successeur, dans leur espace, avec les
+    secrets personnels qu'elles citent ; le jeton Salesforce d'une connexion utilisateur,
+    secret du serveur, suit la connexion. Lève `SuccessorConnectionConflictError` si le
+    successeur a déjà la même connexion dans le même espace."""
+    await conn.execute(
+        f"UPDATE secrets SET owner_id = $2, updated_at = now() "  # noqa: S608 — requête fixe
+        f"WHERE owner_id = $1 AND slug IN ({_CITED})",
+        user_id,
+        successor_id,
+    )
+    try:
+        forges = await conn.execute(
+            "UPDATE connections SET owner_id = $2 WHERE owner_id = $1", user_id, successor_id
+        )
+        bases = await conn.execute(
+            "UPDATE db_connections SET owner_id = $2 WHERE owner_id = $1", user_id, successor_id
+        )
+    except asyncpg.UniqueViolationError as exc:
+        raise SuccessorConnectionConflictError from exc
+    return int(forges.split()[-1]) + int(bases.split()[-1])
+
+
 async def _remove_personal_connections(conn: asyncpg.Connection, user_id: uuid.UUID) -> int:
     """Les connexions personnelles partent avec la personne (elles passaient sinon « sans
     propriétaire », donc aux administrateurs). Leurs secrets personnels partent ensuite
     avec le compte ; le jeton Salesforce d'une connexion utilisateur, secret du serveur, est
     supprimé ici."""
     forges = await conn.fetchval(
-        "WITH gone AS (DELETE FROM connections WHERE owner_id = $1 AND space_id IS NULL "
-        "RETURNING 1) "
+        "WITH gone AS (DELETE FROM connections WHERE owner_id = $1 RETURNING 1) "
         "SELECT count(*) FROM gone",
         user_id,
     )
     tokens = await conn.fetch(
-        "DELETE FROM db_connections WHERE owner_id = $1 AND space_id IS NULL "
-        "RETURNING token_secret_slug",
+        "DELETE FROM db_connections WHERE owner_id = $1 RETURNING token_secret_slug",
         user_id,
     )
     for row in tokens:
@@ -362,6 +413,9 @@ async def db_delete_account(
     avant toute autre écriture : tout ou rien. Lève `AdminLockoutError`,
     `LastSpaceAdminError`, `SuccessorRequiredError`, `SuccessorConflictError` ou
     `SecretInUseError` sans rien avoir écrit de durable.
+
+    Lève aussi `SuccessorConnectionConflictError` (connexion personnelle en doublon chez
+    le successeur).
 
     `abandon` : les travaux de la personne, désignés par (genre, branche), que
     l'administrateur a choisi d'abandonner ; il doit couvrir exactement les conflits."""
@@ -388,6 +442,9 @@ async def db_delete_account(
         for space_id, branch_id in sorted({(i.space_id, i.branch_id) for i in transferred}):
             await request_pass(conn, ViewKey(space_id, branch_id, successor.id), WRITE_BATCH)
 
+    transferred_connections = 0
+    if successor is not None:
+        transferred_connections = await _transfer_personal_connections(conn, user_id, successor.id)
     connections = await _remove_personal_connections(conn, user_id)
     try:
         await conn.execute("DELETE FROM users WHERE id = $1", user_id)
@@ -399,6 +456,7 @@ async def db_delete_account(
         abandoned=len(departure.conflicts),
         reviews=len(departure.reviews),
         connections=connections,
+        connections_transferred=transferred_connections,
     )
     return Outcome(
         transferred=transferred,
@@ -407,4 +465,5 @@ async def db_delete_account(
         reviews=departure.reviews,
         connections=connections,
         secrets=len(departure.secrets),
+        connections_transferred=transferred_connections,
     )
