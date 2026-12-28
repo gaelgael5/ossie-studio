@@ -9216,6 +9216,9 @@ export const en = {
     exposeOwnerSet: 'Owner set: {{owner}} (the source’s, the contract has none).',
     declare: 'Declare',
     chooseConnection: 'Choose a connection…',
+    // Ticket 7ed258bb: personal connection offered in a source, read-only source.
+    connectionPersonalMark: 'personal',
+    sourceReadOnly: 'Read-only',
     sourceConnectionOutsideSpace:
       'This source uses the connection “{{slug}}”, which is not a connection of this space: it is no longer collected. Choose a connection of the space.',
     chooseRepo: 'Choose a repository…',
@@ -10597,6 +10600,12 @@ export const en = {
         'Deletion refused: {{count}} published source(s) use this connection and could no longer be collected. Change their connection first, or delete them. {{sources}}',
       source_connection_not_in_space:
         'The connection “{{connection}}” is not a connection of this space. A source only uses a connection of its space: choose one in the source’s settings.',
+      source_connection_print_mismatch:
+        'The settings of this source changed outside Ossie; {{owner}} or an administrator must validate them.',
+      source_connection_owner_lost_rights:
+        'The personal connection “{{connection}}” no longer serves in this space: an administrator must choose another connection.',
+      source_personal_connection_locked:
+        'This source uses the personal connection of {{owner}}; only {{owner}} and administrators can edit it.',
       connection_space_forbidden:
         'Choose a space where you can declare sources.',
       connection_space_already_set: 'This connection is already attached to a space.',

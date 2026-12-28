@@ -180,7 +180,8 @@ class ListComplement:
     l'index, en vue publiée comme en brouillon. Ce n'est pas une règle de validation : rien
     ne bloque la publication."""
 
-    load: Callable[[asyncpg.Connection, uuid.UUID], Awaitable[Any]]
+    # (connexion, espace, branche listée).
+    load: Callable[[asyncpg.Connection, uuid.UUID, uuid.UUID], Awaitable[Any]]
     apply: Callable[[Any, list[Item]], list[Item]]
 
 

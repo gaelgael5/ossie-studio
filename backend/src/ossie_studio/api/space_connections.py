@@ -48,6 +48,12 @@ from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.connections import api_connections as apis
 from ossie_studio.connections.check import check_saved_connection
 from ossie_studio.connections.forms import validate_connection
+from ossie_studio.connections.personal import (
+    db_list_personal_dbs_in_space,
+    db_list_personal_forges_in_space,
+    db_own_db_in_space,
+    db_own_forge_in_space,
+)
 from ossie_studio.connections.service import (
     ConnectionDuplicateError,
     ConnectionSlugTakenError,
@@ -243,6 +249,51 @@ async def _database(conn: ConnDep, space_id: uuid.UUID, connection_id: uuid.UUID
     return found
 
 
+async def _forge_to_explore(
+    conn: ConnDep, user: User, space_id: uuid.UUID, connection_id: uuid.UUID
+) -> Connection:
+    """La forge que le formulaire d'une source explore : une forge de l'espace, ou l'une
+    des forges personnelles de la personne déclarées dans l'espace (ticket 7ed258bb). Celle
+    d'une autre personne répond comme une inconnue, administrateur global compris : il gère
+    la connexion d'une autre personne, il n'explore pas avec son jeton."""
+    found = await db_get_space_connection(conn, space_id, connection_id)
+    if found is None:
+        found = await db_own_forge_in_space(conn, user.id, space_id, connection_id)
+    if found is None:
+        raise ApiError("connection_not_found", status_code=404)
+    return found
+
+
+async def _database_to_explore(
+    conn: ConnDep, user: User, space_id: uuid.UUID, connection_id: uuid.UUID
+) -> DbConnection:
+    """Comme `_forge_to_explore`, pour une base, une org Salesforce ou un compte dbt."""
+    found = await db_get_space_db_connection(conn, space_id, connection_id)
+    if found is None:
+        found = await db_own_db_in_space(conn, user.id, space_id, connection_id)
+    if found is None:
+        raise ApiError("db_connection_not_found", status_code=404)
+    return found
+
+
+def _personal_payload(c: Connection | DbConnection) -> dict[str, object]:
+    """Une connexion personnelle de la personne, proposée dans le formulaire d'une
+    source : de quoi la choisir et l'afficher, rien du secret ni des paramètres."""
+    shown: dict[str, object] = {
+        "id": str(c.id),
+        "label": c.label,
+        "slug": c.slug,
+        "identity": c.identity,
+        "last_status": c.last_status,
+        "personal": True,
+    }
+    if isinstance(c, Connection):
+        shown["forge"] = c.forge
+    else:
+        shown["engine"] = c.engine
+    return shown
+
+
 async def _repo_id(conn: ConnDep, space_id: uuid.UUID) -> uuid.UUID | None:
     space = await db_get_space(conn, space_id)
     return space.connection_id if space else None
@@ -286,6 +337,18 @@ async def list_space_connections(
             _api_payload(c, await db_imports_counts(conn, space_id))
             for c in await apis.db_list_api_connections(conn, space_id)
         ],
+        # Les connexions personnelles de la personne déclarées dans l'espace, qu'elle seule
+        # peut choisir dans une source (ticket 7ed258bb). Celles des autres n'y sont pas.
+        "personal": {
+            "forges": [
+                _personal_payload(c)
+                for c in await db_list_personal_forges_in_space(conn, space_id, user.id)
+            ],
+            "databases": [
+                _personal_payload(c)
+                for c in await db_list_personal_dbs_in_space(conn, space_id, user.id)
+            ],
+        },
     }
 
 
@@ -480,14 +543,15 @@ async def test_space_forge(
 async def list_space_forge_repositories(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: SpaceConnectionsUse,
+    user: SpaceConnectionsUse,
     http_client_factory: HttpFactoryDep,
     space_id: uuid.UUID,
     connection_id: uuid.UUID,
 ) -> dict[str, object]:
-    """Les dépôts que lit une forge de l'espace : le choix du dépôt d'une source
-    (ticket d6c0e8f2). Une connexion d'un autre espace répond comme une inconnue."""
-    forge = await _forge(conn, space_id, connection_id)
+    """Les dépôts que lit une forge de l'espace, ou une forge personnelle de la personne
+    déclarée dans l'espace : le choix du dépôt d'une source (tickets d6c0e8f2 et
+    7ed258bb). Une connexion d'un autre espace répond comme une inconnue."""
+    forge = await _forge_to_explore(conn, user, space_id, connection_id)
     return await forge_repositories(conn, crypto, http_client_factory, forge)
 
 
@@ -495,14 +559,15 @@ async def list_space_forge_repositories(
 async def list_space_forge_branches(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: SpaceConnectionsUse,
+    user: SpaceConnectionsUse,
     http_client_factory: HttpFactoryDep,
     space_id: uuid.UUID,
     connection_id: uuid.UUID,
     repo: str = "",
 ) -> dict[str, object]:
-    """Les branches d'un dépôt lu par une forge de l'espace : la « branche suivie »."""
-    forge = await _forge(conn, space_id, connection_id)
+    """Les branches d'un dépôt lu par une forge de l'espace (ou une forge personnelle de
+    la personne dans l'espace) : la « branche suivie »."""
+    forge = await _forge_to_explore(conn, user, space_id, connection_id)
     return await forge_branches(conn, crypto, http_client_factory, forge, repo)
 
 
@@ -706,14 +771,15 @@ async def test_space_database(
 async def list_space_database_schemas(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: SpaceConnectionsUse,
+    user: SpaceConnectionsUse,
     space_id: uuid.UUID,
     connection_id: uuid.UUID,
     database: str = "",
 ) -> dict[str, object]:
-    """Les schémas d'une base de l'espace, pour la liste à cocher d'une source (ticket
-    d6c0e8f2). Structure seulement, jamais de donnée."""
-    found = await _database(conn, space_id, connection_id)
+    """Les schémas d'une base de l'espace (ou d'une base personnelle de la personne dans
+    l'espace), pour la liste à cocher d'une source (tickets d6c0e8f2 et 7ed258bb).
+    Structure seulement, jamais de donnée."""
+    found = await _database_to_explore(conn, user, space_id, connection_id)
     return await database_schemas(conn, crypto, found, database)
 
 
@@ -721,13 +787,14 @@ async def list_space_database_schemas(
 async def list_space_dbt_environments(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: SpaceConnectionsUse,
+    user: SpaceConnectionsUse,
     space_id: uuid.UUID,
     connection_id: uuid.UUID,
 ) -> dict[str, object]:
-    """Les environnements de déploiement d'un compte dbt Cloud de l'espace, pour qu'une
-    source en choisisse un (ticket 8871061f). Lecture seule, jamais le jeton."""
-    found = await _database(conn, space_id, connection_id)
+    """Les environnements de déploiement d'un compte dbt Cloud de l'espace (ou d'un
+    compte personnel de la personne dans l'espace), pour qu'une source en choisisse un
+    (ticket 8871061f). Lecture seule, jamais le jeton."""
+    found = await _database_to_explore(conn, user, space_id, connection_id)
     if found.engine != DBT_CLOUD:
         raise ApiError("db_connection_not_found", status_code=404)
     token = (await resolve_secret_value(conn, crypto, found.secret_slug)).reveal()

@@ -471,7 +471,11 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
     # Ce que la liste ajoute depuis la base (ticket 1744d1c0), lu une fois pour tout
     # l'appel, quel que soit le chemin de la liste et le nombre d'éléments.
     complement = doc_type.list_complement
-    loaded = await complement.load(ctx.conn, bv.space.id) if complement is not None else None
+    loaded = (
+        await complement.load(ctx.conn, bv.space.id, bv.branch.id)
+        if complement is not None
+        else None
+    )
 
     def page_of(
         items: list[Item], root: Path | None, hidden: set[str], facts: Mapping[str, Any]

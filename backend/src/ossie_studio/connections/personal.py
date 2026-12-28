@@ -24,7 +24,7 @@ import uuid
 
 import asyncpg
 
-from ossie_studio.models import GitSpace, User
+from ossie_studio.models import Connection, DbConnection, GitSpace, User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.spaces.service import db_get_space, db_list_spaces
 
@@ -105,3 +105,86 @@ async def db_space_names(
         "SELECT id, name FROM git_spaces WHERE id = ANY($1::uuid[])", list(space_ids)
     )
     return {row["id"]: str(row["name"]) for row in rows}
+
+
+# --- Une connexion personnelle citée par une source de son espace (ticket 7ed258bb) ------
+#
+# Ces lectures exigent un propriétaire ET l'espace : une connexion personnelle sans espace,
+# ou déclarée dans un autre espace, n'est jamais trouvée. Elles ne remplacent pas les
+# lectures « connexions d'espace » (`space_connections.py`), qui restent scellées par
+# `owner_id IS NULL` : une source les appelle en plus, et la garde de
+# `sources/connection_use.py` contrôle ensuite le propriétaire et l'empreinte.
+
+
+async def db_personal_forge_in_space(
+    conn: asyncpg.Connection, space_id: uuid.UUID, slug: str
+) -> Connection | None:
+    row = await conn.fetchrow(
+        "SELECT * FROM connections WHERE space_id = $1 AND slug = $2 AND owner_id IS NOT NULL",
+        space_id,
+        slug,
+    )
+    return Connection.from_row(row) if row is not None else None
+
+
+async def db_personal_db_in_space(
+    conn: asyncpg.Connection, space_id: uuid.UUID, slug: str
+) -> DbConnection | None:
+    row = await conn.fetchrow(
+        "SELECT * FROM db_connections WHERE space_id = $1 AND slug = $2 AND owner_id IS NOT NULL",
+        space_id,
+        slug,
+    )
+    return DbConnection.from_row(row) if row is not None else None
+
+
+async def db_list_personal_forges_in_space(
+    conn: asyncpg.Connection, space_id: uuid.UUID, owner_id: uuid.UUID | None = None
+) -> list[Connection]:
+    """Les forges personnelles déclarées dans l'espace ; d'une seule personne avec
+    `owner_id`."""
+    rows = await conn.fetch(
+        "SELECT * FROM connections WHERE space_id = $1 AND owner_id IS NOT NULL "
+        "AND ($2::uuid IS NULL OR owner_id = $2) ORDER BY label, slug",
+        space_id,
+        owner_id,
+    )
+    return [Connection.from_row(row) for row in rows]
+
+
+async def db_list_personal_dbs_in_space(
+    conn: asyncpg.Connection, space_id: uuid.UUID, owner_id: uuid.UUID | None = None
+) -> list[DbConnection]:
+    rows = await conn.fetch(
+        "SELECT * FROM db_connections WHERE space_id = $1 AND owner_id IS NOT NULL "
+        "AND ($2::uuid IS NULL OR owner_id = $2) ORDER BY label, slug",
+        space_id,
+        owner_id,
+    )
+    return [DbConnection.from_row(row) for row in rows]
+
+
+async def db_own_forge_in_space(
+    conn: asyncpg.Connection, owner_id: uuid.UUID, space_id: uuid.UUID, connection_id: uuid.UUID
+) -> Connection | None:
+    """La forge personnelle `connection_id` de `owner_id`, déclarée dans cet espace : ce
+    que le formulaire d'une source explore pour son propriétaire, et pour lui seul."""
+    row = await conn.fetchrow(
+        "SELECT * FROM connections WHERE id = $1 AND space_id = $2 AND owner_id = $3",
+        connection_id,
+        space_id,
+        owner_id,
+    )
+    return Connection.from_row(row) if row is not None else None
+
+
+async def db_own_db_in_space(
+    conn: asyncpg.Connection, owner_id: uuid.UUID, space_id: uuid.UUID, connection_id: uuid.UUID
+) -> DbConnection | None:
+    row = await conn.fetchrow(
+        "SELECT * FROM db_connections WHERE id = $1 AND space_id = $2 AND owner_id = $3",
+        connection_id,
+        space_id,
+        owner_id,
+    )
+    return DbConnection.from_row(row) if row is not None else None

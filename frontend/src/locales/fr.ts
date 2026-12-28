@@ -9238,6 +9238,9 @@ export const fr = {
     exposeOwnerSet: 'Propriétaire posé : {{owner}} (celui de la source, le contrat n’en a pas).',
     declare: 'Déclarer',
     chooseConnection: 'Choisir une connexion…',
+    // Ticket 7ed258bb : connexion personnelle proposée dans une source, source en lecture seule.
+    connectionPersonalMark: 'personnelle',
+    sourceReadOnly: 'Lecture seule',
     sourceConnectionOutsideSpace:
       'Cette source cite la connexion « {{slug}} », qui n’est pas une connexion de cet espace : elle ne se collecte plus. Choisissez une connexion de l’espace.',
     chooseRepo: 'Choisir un dépôt…',
@@ -10626,6 +10629,12 @@ export const fr = {
         'Suppression refusée : {{count}} source(s) publiée(s) citent cette connexion et ne se collecteraient plus. Changez d’abord leur connexion, ou supprimez-les. {{sources}}',
       source_connection_not_in_space:
         'La connexion « {{connection}} » n’est pas une connexion de cet espace. Une source ne cite qu’une connexion de son espace : choisissez-en une dans la configuration de la source.',
+      source_connection_print_mismatch:
+        'Les paramètres de cette source ont changé hors d’Ossie ; {{owner}} ou un administrateur doit les valider.',
+      source_connection_owner_lost_rights:
+        'La connexion personnelle « {{connection}} » ne sert plus dans cet espace : un administrateur doit choisir une autre connexion.',
+      source_personal_connection_locked:
+        'Cette source utilise la connexion personnelle de {{owner}} ; seuls {{owner}} et les administrateurs la modifient.',
       connection_space_forbidden:
         'Choisissez un espace où vous pouvez déclarer des sources.',
       connection_space_already_set: 'Cette connexion est déjà rattachée à un espace.',

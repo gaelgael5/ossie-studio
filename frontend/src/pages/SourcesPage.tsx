@@ -26,6 +26,13 @@ import { useReadingMode } from '../readingMode'
 import { IconButton } from '../components/IconButton'
 import { WatchBadge } from '../components/BranchWatch'
 import { OutsideSpaceNote, connectionOutsideSpace } from '../components/OutsideSpaceConnection'
+import {
+  connectionBlocked,
+  explorable,
+  sourceConnectionChoices,
+  useBlockedMessage,
+  useChoiceLabel,
+} from '../components/PersonalSourceConnection'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 import { SOURCE_TYPES, connectionOutOfSpace } from '../sourceTypes'
 
@@ -96,6 +103,7 @@ export function SourcesPage() {
   const space = useSpaceCapabilities(ws.spaceId)
   const canDeclare = space.can('sources:declare')
   const canCollect = space.can('sources:collect')
+  const blockedMessage = useBlockedMessage()
   // L'onglet vit dans l'adresse (?tab=raw) : un lien vers l'explorateur, ouvert
   // sur une source et un dossier, se partage et se rouvre tel quel.
   const [searchParams, setSearchParams] = useSearchParams()
@@ -326,7 +334,9 @@ export function SourcesPage() {
                           <>
                             {source.type}
                             <div className={connectionOutOfSpace(source) ? 'muted small mono' : 'muted small'}>
-                              {connectionOutOfSpace(source) ? source.connection?.slug : source.connection?.label}
+                              {connectionOutOfSpace(source)
+                                ? source.connection?.slug
+                                : [source.connection?.label, source.connection?.owner_label].filter(Boolean).join(' · ')}
                             </div>
                           </>
                         ) : (
@@ -341,6 +351,8 @@ export function SourcesPage() {
                           <span className="text-danger">
                             {t('sourceConnectionNotInSpace', { slug: source.connection?.slug })}
                           </span>
+                        ) : connectionBlocked(source) ? (
+                          <span className="text-danger">{blockedMessage(source)}</span>
                         ) : source.ok ? (
                           <div className="row">
                             <span className="pill text-ok">
@@ -358,12 +370,28 @@ export function SourcesPage() {
                       </td>
                       <td>
                         <div className="row">
-                          {canCollect && source.ok && !connectionOutOfSpace(source) && SOURCE_TYPES.includes(source.type ?? '') ? (
+                          {canCollect &&
+                          source.ok &&
+                          !connectionOutOfSpace(source) &&
+                          !connectionBlocked(source) &&
+                          SOURCE_TYPES.includes(source.type ?? '') ? (
                             <Link to={`/sources/${source.slug}`} className="btn btn-sm btn-primary">
                               {t('collect')}
                             </Link>
                           ) : null}
-                          {canDeclare && source.ok ? (
+                          {/* Ticket 7ed258bb : la connexion personnelle d'une autre personne ;
+                              seuls elle et les administrateurs modifient la source. */}
+                          {canDeclare && source.edit_locked ? (
+                            <span
+                              className="muted small"
+                              title={t('errors.source_personal_connection_locked', {
+                                owner: source.connection?.owner_label ?? '',
+                              })}
+                            >
+                              {t('sourceReadOnly')}
+                            </span>
+                          ) : null}
+                          {canDeclare && source.ok && !source.edit_locked ? (
                             <button
                               type="button"
                               className="btn btn-sm"
@@ -372,7 +400,7 @@ export function SourcesPage() {
                               {t('editSource')}
                             </button>
                           ) : null}
-                          {canDeclare ? (
+                          {canDeclare && !source.edit_locked ? (
                             <button
                               type="button"
                               className="btn btn-sm btn-danger"
@@ -664,20 +692,27 @@ function GitSourceModal({
   const repos = useQuery({
     queryKey: ['space-repos', spaceId, connectionId],
     queryFn: () => api.listSpaceForgeRepositories(spaceId, connectionId),
-    enabled: !!connectionId,
+    // La connexion personnelle d'une autre personne, gardée par un administrateur, ne se
+    // parcourt pas (ticket 7ed258bb) : le dépôt et la branche restent ceux de la source.
+    enabled: explorable(connectionId),
     retry: false,
   })
   const branches = useQuery({
     queryKey: ['space-forge-branches', spaceId, connectionId, repository],
     queryFn: () => api.listSpaceForgeBranches(spaceId, connectionId, repository),
-    enabled: !!connectionId && !!repository,
+    enabled: explorable(connectionId) && !!repository,
     retry: false,
   })
   // Sans choix explicite, la branche par défaut du dépôt (déclarée par la forge,
   // sinon main / master / root) : dérivée au rendu, jamais recopiée en état.
   const branch = branchChoice || (branches.data?.default ?? '')
 
-  const forges = useMemo(() => connections.data?.forges ?? [], [connections.data])
+  // Les forges de l'espace et les connexions personnelles de la personne (ticket 7ed258bb).
+  const forges = useMemo(
+    () => sourceConnectionChoices(connections.data, 'forges', () => true, source),
+    [connections.data, source],
+  )
+  const choiceLabel = useChoiceLabel()
 
   const codePlugins = useQuery({ queryKey: ['code-plugins'], queryFn: api.listCodePlugins })
   const plugins = useMemo(() => codePlugins.data?.plugins ?? [], [codePlugins.data])
@@ -950,7 +985,7 @@ function GitSourceModal({
                 <option value="">{t('chooseConnection')}</option>
                 {forges.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {`${c.label} · ${c.identity}`}
+                    {choiceLabel(c, c.identity)}
                   </option>
                 ))}
               </select>
@@ -1181,11 +1216,15 @@ function SqlSourceModal({
   // modification, le moteur de la source est fixé : seules ses connexions se proposent.
   const dbs = useMemo(
     () =>
-      (connections.data?.databases ?? []).filter((c) =>
-        source?.type ? c.engine === source.type : !NOT_SQL.has(c.engine),
+      sourceConnectionChoices(
+        connections.data,
+        'databases',
+        (c) => (source?.type ? c.engine === source.type : !NOT_SQL.has(c.engine ?? '')),
+        source,
       ),
-    [connections.data, source?.type],
+    [connections.data, source],
   )
+  const choiceLabel = useChoiceLabel()
 
   useEffect(() => {
     if (editMode && !connectionId && source?.connection?.slug) {
@@ -1288,13 +1327,13 @@ function SqlSourceModal({
                 value={connectionId}
                 onChange={(e) => setConnectionId(e.target.value)}
                 // En modification, la connexion ne change que pour remplacer une connexion
-                // qui n'est pas de l'espace.
-                disabled={editMode && !outside}
+                // qui n'est pas de l'espace, ou une connexion personnelle (ticket 7ed258bb).
+                disabled={editMode && !outside && !source?.connection?.personal}
               >
                 <option value="">{t('chooseConnection')}</option>
                 {dbs.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {`${c.label} · ${c.engine}`}
+                    {choiceLabel(c, c.engine)}
                   </option>
                 ))}
               </select>
@@ -1314,7 +1353,7 @@ function SqlSourceModal({
               <label className="field-label" htmlFor="s-schemas">
                 {t('fieldSchemas')}
               </label>
-              <SchemaPicker spaceId={spaceId} connectionId={connectionId} database={database} value={schemas} onChange={setSchemas} autoLoad={editMode} />
+              <SchemaPicker spaceId={spaceId} connectionId={explorable(connectionId) ? connectionId : ''} database={database} value={schemas} onChange={setSchemas} autoLoad={editMode} />
             </div>
             <div className="field">
               <label className="field-label" htmlFor="s-excl">
@@ -1397,9 +1436,10 @@ function SalesforceSourceModal({
     queryFn: () => api.listSpaceConnections(spaceId),
   })
   const orgs = useMemo(
-    () => (connections.data?.databases ?? []).filter((c) => c.engine === 'salesforce'),
-    [connections.data],
+    () => sourceConnectionChoices(connections.data, 'databases', (c) => c.engine === 'salesforce', source),
+    [connections.data, source],
   )
+  const choiceLabel = useChoiceLabel()
 
   useEffect(() => {
     if (editMode && !connectionId && source?.connection?.slug) {
@@ -1484,13 +1524,13 @@ function SalesforceSourceModal({
                 value={connectionId}
                 onChange={(e) => setConnectionId(e.target.value)}
                 // En modification, la connexion ne change que pour remplacer une connexion
-                // qui n'est pas de l'espace.
-                disabled={editMode && !outside}
+                // qui n'est pas de l'espace, ou une connexion personnelle (ticket 7ed258bb).
+                disabled={editMode && !outside && !source?.connection?.personal}
               >
                 <option value="">{t('chooseConnection')}</option>
                 {orgs.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.label}
+                    {choiceLabel(c, undefined)}
                   </option>
                 ))}
               </select>
@@ -1573,9 +1613,10 @@ function DbtSourceModal({
     queryFn: () => api.listSpaceConnections(spaceId),
   })
   const accounts = useMemo(
-    () => (connections.data?.databases ?? []).filter((c) => c.engine === DBT_CLOUD),
-    [connections.data],
+    () => sourceConnectionChoices(connections.data, 'databases', (c) => c.engine === DBT_CLOUD, source),
+    [connections.data, source],
   )
+  const choiceLabel = useChoiceLabel()
   useEffect(() => {
     if (editMode && !connectionId && source?.connection?.slug) {
       const match = accounts.find((c) => c.slug === source.connection?.slug)
@@ -1585,7 +1626,7 @@ function DbtSourceModal({
   const environments = useQuery({
     queryKey: ['dbt-environments', spaceId, connectionId],
     queryFn: () => api.listSpaceDbtEnvironments(spaceId, connectionId),
-    enabled: connectionId !== '',
+    enabled: explorable(connectionId),
     retry: false,
   })
 
@@ -1661,12 +1702,12 @@ function DbtSourceModal({
                   setConnectionId(e.target.value)
                   setEnvironmentId('')
                 }}
-                disabled={editMode && !outside}
+                disabled={editMode && !outside && !source?.connection?.personal}
               >
                 <option value="">{t('chooseConnection')}</option>
                 {accounts.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.label}
+                    {choiceLabel(c, undefined)}
                   </option>
                 ))}
               </select>

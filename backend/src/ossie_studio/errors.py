@@ -88,6 +88,12 @@ ERROR_CODES: tuple[str, ...] = (
     "connection_in_use",
     "connection_used_by_sources",
     "source_connection_not_in_space",
+    # Ticket 7ed258bb : une source qui cite une connexion personnelle de son espace sert
+    # avec une empreinte de ses paramètres, tant que le propriétaire en a le droit ; seuls
+    # lui et les administrateurs la modifient.
+    "source_connection_print_mismatch",
+    "source_connection_owner_lost_rights",
+    "source_personal_connection_locked",
     # Ticket 88bc0595 : une connexion personnelle est déclarée dans un espace où l'on a les
     # droits (refus unique, l'espace inconnu compris), et rattachée une seule fois.
     "connection_space_forbidden",

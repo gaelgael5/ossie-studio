@@ -797,6 +797,21 @@ export interface SpaceConnections {
   forges: SpaceForgeConnection[]
   databases: SpaceDbConnection[]
   apis: SpaceApiConnection[]
+  /** Les connexions personnelles de la personne déclarées dans l'espace : elle seule les
+   * choisit dans une source (ticket 7ed258bb). */
+  personal?: { forges: SpacePersonalConnection[]; databases: SpacePersonalConnection[] }
+}
+
+/** Une connexion personnelle de la personne, proposée dans le formulaire d'une source. */
+export interface SpacePersonalConnection {
+  id: string
+  label: string
+  slug: string
+  identity: string
+  last_status: string
+  personal: true
+  forge?: string
+  engine?: string
 }
 
 /** Le secret saisi en valeur : vide à la modification, l'actuel est gardé. `key_file`
@@ -857,6 +872,10 @@ export interface SourceConnectionRef {
   kind: string
   forge?: string
   engine?: string
+  /** Une connexion personnelle (ticket 7ed258bb), avec son propriétaire. */
+  personal?: boolean
+  owner_id?: string
+  owner_label?: string
 }
 export interface SourceItem {
   slug: string
@@ -887,6 +906,10 @@ export interface SourceItem {
   owner_problem?: 'unknown' | 'type_not_allowed' | null
   /** Domaine des contrats exposés depuis la source (slug), présélectionné à l'exposition ; null : aucun. */
   contract_domain?: string | null
+  /** Ce qui empêche la source de servir (code d'erreur de la collecte) ; null : rien. */
+  connection_problem?: string | null
+  /** Elle cite la connexion personnelle d'une autre personne : lecture seule (ticket 7ed258bb). */
+  edit_locked?: boolean
 }
 
 /** Règle de nommage des contrats d'une source : gabarit à variables et mots retirés. */

@@ -56,7 +56,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.models import Connection, User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources import source_actions as actions
-from ossie_studio.sources.connection_use import forge_for_source
+from ossie_studio.sources.connection_use import space_forge
 from ossie_studio.sources.manifest import GIT_TYPE, SourceManifest
 from ossie_studio.spaces.branch_service import db_get_base, db_get_branch
 from ossie_studio.spaces.service import db_get_space
@@ -156,9 +156,9 @@ async def save_source_watch(
 ) -> dict[str, object]:
     manifest = await _git_manifest(conn, crypto, workdir, space_id, branch_id, slug)
     # Ticket d6c0e8f2 : le flux enregistré fait interroger la forge par le travailleur
-    # avec la connexion du manifeste — même garde que la collecte : une connexion de
-    # l'espace de la source, sinon refus nommé.
-    target = await forge_for_source(conn, space_id, manifest)
+    # avec la connexion du manifeste : une connexion d'espace de l'espace de la source,
+    # sinon refus nommé. Une connexion personnelle n'est pas suivie (epic deaa6d1c).
+    target = await space_forge(conn, space_id, manifest.connection)
     current = await db_get_watch(conn, space_id, KIND_SOURCE, slug)
     validate_settings(
         enabled=body.enabled, interval_minutes=body.interval_minutes, connection=target

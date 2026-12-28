@@ -193,6 +193,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_migration_slug_accents.py",
         "test_migration_space_repo.py",
         "test_migration_personal_connection_space.py",
+        "test_migration_source_connection_prints.py",
         "test_migration_secret_no_sharing.py",
         "test_migration_companion_journal_kept.py",
         "test_migration_companion_conversation_space.py",

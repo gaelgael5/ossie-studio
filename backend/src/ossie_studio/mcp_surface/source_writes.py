@@ -36,6 +36,7 @@ from ossie_studio.mcp_surface.writes import SourceWriteArgs, open_for_write
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources import source_actions as actions
+from ossie_studio.sources.connection_use import check_may_modify, record_access_print
 from ossie_studio.sources.jobs import FAILED, CollectJobs
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.service import (
@@ -175,6 +176,7 @@ async def declare_source_primitive(
             ctx.conn,
             ctx.state.crypto,
             ctx.state.http_client_factory,
+            user=user,
             space_id=bv.space.id,
             slug=args.slug.strip(),
             label=args.label,
@@ -207,6 +209,8 @@ async def declare_source_primitive(
             manifest,
             reads_cartographie=await _reads_cartographie(ctx, user, bv),
         )
+        # Enregistrée par Ossie, par une personne autorisée : l'empreinte (ticket 7ed258bb).
+        await record_access_print(ctx.conn, user, bv.space.id, bv.branch.id, manifest)
     except (ApiError, SourceError) as exc:
         raise _refusal(exc) from None
     except SourceExistsError:
@@ -227,10 +231,15 @@ async def update_source_primitive(ctx: PrimitiveContext, args: UpdateSourceArgs)
         existing = await actions.existing_manifest(
             ctx.conn, ctx.state.crypto, bv.workdir, bv.space.id, bv.branch.git_ref, args.source
         )
+        # Même règle que l'écran (ticket 7ed258bb) : la connexion personnelle d'une autre
+        # personne, seuls les administrateurs modifient la source.
+        await check_may_modify(ctx.conn, user, bv.space.id, existing)
         manifest, connection = await actions.prepare_manifest(
             ctx.conn,
             ctx.state.crypto,
             ctx.state.http_client_factory,
+            user=user,
+            kept=existing.connection,
             space_id=bv.space.id,
             slug=args.source,
             label=args.label,
@@ -258,6 +267,7 @@ async def update_source_primitive(ctx: PrimitiveContext, args: UpdateSourceArgs)
             manifest,
             reads_cartographie=await _reads_cartographie(ctx, user, bv),
         )
+        await record_access_print(ctx.conn, user, bv.space.id, bv.branch.id, manifest)
     except (ApiError, SourceError) as exc:
         raise _refusal(exc) from None
     except SourceNotFoundError:
@@ -323,6 +333,11 @@ async def delete_source_primitive(ctx: PrimitiveContext, args: SourceWriteArgs) 
     bv, user = await open_for_write(ctx, args)
     before = await _snapshot(ctx, user, bv)
     try:
+        # Mêmes droits que la modification (ticket 7ed258bb).
+        await actions.check_source_modifiable(
+            ctx.conn, ctx.state.crypto, bv.workdir, user, bv.space.id, bv.branch.git_ref,
+            args.source,
+        )  # fmt: skip
         await delete_source(
             bv.workdir,
             bv.space,
@@ -348,6 +363,8 @@ async def delete_source_primitive(ctx: PrimitiveContext, args: SourceWriteArgs) 
             bv.token,
             args.source,
         )
+    except SourceError as exc:
+        raise _refusal(exc) from None
     except SourceNotFoundError:
         raise PrimitiveError("source_not_found", source=args.source) from None
     except WorkdirError as exc:
