@@ -167,6 +167,8 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_kind_rights.py",
         "test_app_settings.py",
         "test_app_title.py",
+        # Styles de couleur : réglage global, et style d'un espace.
+        "test_color_styles.py",
         # Remarques sur les objets publiés (epic « Remarques », ticket 1).
         "test_remarks*.py",
     ),
@@ -294,6 +296,7 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "audit/": ("comptes-droits",),
     _SRC + "profiles/": ("comptes-droits",),
     _SRC + "app_settings/": ("comptes-droits",),
+    _SRC + "api/color_styles.py": ("comptes-droits",),
     _SRC + "remarks/": ("comptes-droits",),
     _SRC + "api/remarks.py": ("comptes-droits",),
     _SRC + "api/remark_inbox.py": ("comptes-droits",),

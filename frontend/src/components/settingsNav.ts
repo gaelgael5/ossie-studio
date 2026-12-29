@@ -63,6 +63,8 @@ export const SETTINGS_NAV: SettingsItem[] = [
   { key: 'navMailServer', to: '/serveur-mail', capability: 'settings:read', prefix: '/serveur-mail', group: 'application', section: 'serveur-mail' },
   // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
   { key: 'navSignup', to: '/inscriptions', capability: 'settings:read', prefix: '/inscriptions', group: 'application', section: 'inscriptions' },
+  // Styles de couleur (Gael, 28/12/2026) : un espace en choisit un dans sa fiche.
+  { key: 'navColorStyles', to: '/reglages?section=styles-couleur', capability: 'settings:read', prefix: '/reglages', group: 'application', section: 'styles-couleur' },
   // Couleurs des exports Mermaid (Gael, 08/12/2026) : ouvertes en place, sous leur tuile.
   { key: 'navExportTheme', to: '/reglages?section=couleurs-exports', capability: 'settings:read', prefix: '/reglages', group: 'application', section: 'couleurs-exports' },
   // Le modèle des définitions (ticket 9e8b6b9c, Gael, 15/12/2026 : « Dans réglage on va
