@@ -3120,6 +3120,10 @@ export const fr = {
     accountDeleteReviews: 'Relectures en cours arrêtées ({{count}}) : la publication revient dans la file.',
     accountDeleteConnections: 'Connexions personnelles supprimées',
     accountDeleteConnectionsFollow: 'Connexions personnelles reprises par le successeur',
+    accountDeleteConnectionSources_one: 'citée par {{count}} source publiée',
+    accountDeleteConnectionSources_other: 'citée par {{count}} sources publiées',
+    accountDeleteConnectionsCited:
+      'Des sources publiées citent ces connexions : choisissez un successeur, qui les reprend. Sans lui, elles ne se collecteraient plus.',
     accountDeleteConnectionKind_forge: 'Forge',
     accountDeleteConnectionKind_database: 'Base',
     accountDeleteSecrets: 'Secrets personnels supprimés',

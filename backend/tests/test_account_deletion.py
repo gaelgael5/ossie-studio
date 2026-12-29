@@ -30,7 +30,7 @@ from ossie_studio.companions.service import db_issue_mcp_token, resolve_companio
 from ossie_studio.oauth.service import db_issue_tokens, db_upsert_connection, resolve_oauth_token
 from tests.conftest import db_fetch, db_fetchval
 from tests.fake_forge import GOOD_TOKEN
-from tests.space_fixture import ApiSpace, forge_read, make_api_space
+from tests.space_fixture import ApiSpace, admin_workdir, forge_read, make_api_space
 from tests.test_publication_reviews import (
     OBJ,
     OTHER,
@@ -44,6 +44,7 @@ from tests.test_publication_reviews import (
 from tests.test_secret_owner import Join, join  # noqa: F401 — fixture partagée
 from tests.test_source_connection_use import (  # noqa: F401 — fixture partagée
     Stage,
+    _body,
     _git,
     _personal_forge,
     _personal_pg,
@@ -502,6 +503,54 @@ async def test_avec_un_successeur_les_connexions_personnelles_le_suivent(
     detail = await _audit(app, alice_id)
     assert (detail["connections_transferred"], detail["connections_removed"]) == (2, 0)
     assert detail["personal_vault_entries_removed"] == 1
+
+
+async def _publish_personal_source(scene: Stage) -> None:
+    """Alice déclare une source avec sa connexion personnelle « alice-gh » ; elle est
+    publiée, et la version publiée de la branche est lue par l'index."""
+    declared = await scene.alice.post(
+        scene.sources, json={"slug": "depot", "type": "git", **_body("alice-gh")}
+    )
+    assert declared.status_code == 201, declared.text
+    scene.publish("depot", _git("depot", "alice-gh"))
+    workdir = await admin_workdir(scene.app, scene.space)
+    await workdir.compare_index(
+        uuid.UUID(scene.space.space_id), "work/principale", scene.space.url, "x", None
+    )
+
+
+async def test_une_connexion_citee_par_une_source_publiee_exige_un_successeur(
+    stage: Stage,  # noqa: F811
+) -> None:
+    """Sans successeur, la connexion partirait et la source publiée ne se collecterait
+    plus (son slug, libéré, pourrait même désigner une autre connexion) : le bilan exige un
+    successeur, et la suppression sans lui est refusée."""
+    app = stage.app
+    alice_id = await db_fetchval(app, "SELECT id FROM users WHERE email = 'alice@example.org'")
+    await _publish_personal_source(stage)
+
+    report = await _report(stage.admin, alice_id)
+    assert report["successor_required"] is True
+    assert report["connections"] == [{"kind": "forge", "label": "alice-gh", "sources": 1}]
+    refused = await _delete(stage.admin, alice_id)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"] == "account_successor_required"
+    assert await db_fetchval(app, "SELECT count(*) FROM connections WHERE slug = 'alice-gh'") == 1
+
+
+async def test_la_source_d_une_connexion_reprise_se_collecte_encore(
+    stage: Stage,  # noqa: F811
+) -> None:
+    """L'empreinte de la source ne dépend pas du propriétaire de la connexion : reprise par
+    le successeur, la connexion sert encore la source, sans nouvel enregistrement."""
+    app = stage.app
+    alice_id = await db_fetchval(app, "SELECT id FROM users WHERE email = 'alice@example.org'")
+    bob_id = await db_fetchval(app, "SELECT id FROM users WHERE email = 'bob@example.org'")
+    await _publish_personal_source(stage)
+    done = await _delete(stage.admin, alice_id, Person(stage.bob, bob_id, "bob@example.org"))
+    assert done.status_code == 200, done.text
+    collected = await stage.bob.post(f"{stage.sources}/depot/collect", params={"force": True})
+    assert collected.status_code == 200, collected.text
 
 
 async def test_un_successeur_qui_a_deja_la_meme_connexion_bloque_la_suppression(

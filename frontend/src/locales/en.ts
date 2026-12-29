@@ -3112,6 +3112,10 @@ export const en = {
     accountDeleteReviews: 'Reviews in progress stopped ({{count}}): the publication goes back to the queue.',
     accountDeleteConnections: 'Personal connections deleted',
     accountDeleteConnectionsFollow: 'Personal connections taken over by the successor',
+    accountDeleteConnectionSources_one: 'used by {{count}} published source',
+    accountDeleteConnectionSources_other: 'used by {{count}} published sources',
+    accountDeleteConnectionsCited:
+      'Published sources use these connections: choose a successor to take them over. Without one, those sources could no longer be collected.',
     accountDeleteConnectionKind_forge: 'Forge',
     accountDeleteConnectionKind_database: 'Database',
     accountDeleteSecrets: 'Personal secrets deleted',

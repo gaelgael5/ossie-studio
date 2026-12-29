@@ -117,7 +117,9 @@ describe('UsersPage : supprimer un compte (ticket 5f912462)', () => {
     expect(within(dialog).getByText('Forge · GitHub perso')).toBeInTheDocument()
     expect(within(dialog).getByText('Base · Base perso')).toBeInTheDocument()
     expect(within(dialog).getByText('Mon jeton')).toBeInTheDocument()
-    expect(within(dialog).queryByLabelText('Successeur')).toBeNull()
+    // Un successeur peut reprendre les connexions personnelles ; sans lui, elles partent.
+    expect(within(dialog).getByLabelText('Successeur')).toHaveValue('')
+    expect(within(dialog).queryByText(/Des sources publiées citent ces connexions/)).toBeNull()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Supprimer le compte' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     const posted = calls.find((c) => c.method === 'POST')
@@ -164,6 +166,34 @@ describe('UsersPage : supprimer un compte (ticket 5f912462)', () => {
       successor_id: BEA.id,
       abandon: [{ kind: 'draft', branch_id: 'b1' }],
     })
+  })
+
+  it('connexion citée par une source publiée : un successeur est exigé pour la reprendre', async () => {
+    await i18n.changeLanguage('fr')
+    const cited = [{ kind: 'forge' as const, label: 'GitHub perso', sources: 2 }]
+    const calls = setup((successor) =>
+      successor
+        ? report({
+            successor: { id: BEA.id, email: BEA.email, display_name: BEA.display_name },
+            successor_required: true,
+            connections: cited,
+            connections_follow: true,
+          })
+        : report({ successor_required: true, connections: cited }),
+    )
+    const dialog = await open()
+    expect(await within(dialog).findByText('Forge · GitHub perso · citée par 2 sources publiées')).toBeInTheDocument()
+    expect(within(dialog).getByText(/Des sources publiées citent ces connexions/)).toBeInTheDocument()
+    expect(within(dialog).queryByText(/un successeur n’est pas nécessaire/)).toBeNull()
+    const confirm = within(dialog).getByRole('button', { name: 'Supprimer le compte' })
+    expect(confirm).toBeDisabled()
+    await userEvent.selectOptions(within(dialog).getByLabelText('Successeur'), BEA.id)
+    expect(await within(dialog).findByText('Connexions personnelles reprises par le successeur')).toBeInTheDocument()
+    expect(within(dialog).queryByText(/Des sources publiées citent ces connexions/)).toBeNull()
+    await waitFor(() => expect(confirm).toBeEnabled())
+    await userEvent.click(confirm)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ successor_id: BEA.id, abandon: [] })
   })
 
   it('dernier administrateur d’un espace : la suppression est bloquée, l’espace est lié', async () => {

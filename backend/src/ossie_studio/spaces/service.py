@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import asyncpg
 import structlog
 
+from ossie_studio.databases.salesforce import TOKEN_CATEGORY as SALESFORCE_TOKEN_CATEGORY
 from ossie_studio.doc_index.store import db_clear_space
 from ossie_studio.models import GitSpace, User
 from ossie_studio.profiles.service import load_capabilities, load_capabilities_by_space
@@ -164,5 +165,26 @@ async def db_delete_space(conn: asyncpg.Connection, space_id: uuid.UUID) -> bool
         if found is None:
             return False
         await db_clear_space(conn, space_id)
+        await _delete_personal_tokens(conn, space_id)
         await conn.execute("DELETE FROM git_spaces WHERE id = $1", space_id)
         return True
+
+
+async def _delete_personal_tokens(conn: asyncpg.Connection, space_id: uuid.UUID) -> None:
+    """Les connexions personnelles déclarées dans l'espace partent avec lui (cascade de
+    `space_id`, ticket 88bc0595). Le jeton de rafraîchissement d'une connexion Salesforce
+    utilisateur est un secret du serveur, sans propriétaire ni espace : la cascade ne
+    l'emporte pas. Il part ici, comme à la suppression de la connexion
+    (`salesforce_service.db_delete_token_secret`), sinon l'accès à l'org survivrait."""
+    rows = await conn.fetch(
+        "DELETE FROM db_connections WHERE space_id = $1 AND owner_id IS NOT NULL "
+        "AND token_secret_slug IS NOT NULL RETURNING token_secret_slug",
+        space_id,
+    )
+    if rows:
+        await conn.execute(
+            "DELETE FROM secrets WHERE slug = ANY($1::text[]) AND category = $2 "
+            "AND owner_id IS NULL",
+            [str(row["token_secret_slug"]) for row in rows],
+            SALESFORCE_TOKEN_CATEGORY,
+        )
