@@ -30,7 +30,15 @@ from ossie_studio.databases.salesforce import (
 )
 from ossie_studio.models import ROLE_ADMIN
 from ossie_studio.security import hash_password
-from tests.conftest import bootstrap_admin, create_plain_user, db_fetch, db_fetchval, login
+from ossie_studio.spaces.service import db_delete_space
+from tests.conftest import (
+    bootstrap_admin,
+    create_plain_user,
+    db_fetch,
+    db_fetchrow,
+    db_fetchval,
+    login,
+)
 from tests.salesforce_org import (
     CLIENT_ID,
     CLIENT_SECRET,
@@ -927,3 +935,23 @@ async def test_secrets_absents_de_la_representation() -> None:
     )
     assert CLIENT_SECRET not in repr(access)
     assert "5Aep861" not in repr(access)
+
+
+async def test_suppression_de_l_espace_emporte_le_jeton_personnel(
+    admin: AsyncClient, app: FastAPI, org: FakeOrg
+) -> None:
+    """La connexion utilisateur, personnelle, part avec l'espace où elle est déclarée
+    (cascade). Son jeton de rafraîchissement, secret du serveur sans propriétaire ni espace,
+    part avec elle : l'accès à l'org ne survit pas à l'espace."""
+    await _secret(admin)
+    await _connect_user(admin, org)
+    row = await db_fetchrow(app, "SELECT owner_id, token_secret_slug FROM db_connections")
+    assert row is not None and row["owner_id"] is not None
+    async with app.state.pool.acquire() as conn:
+        assert await db_delete_space(conn, SPACE)
+    assert await db_fetchval(app, "SELECT count(*) FROM db_connections") == 0
+    slugs = [
+        r["slug"] for r in await db_fetch(app, "SELECT slug FROM secrets WHERE space_id IS NULL")
+    ]
+    assert slugs == ["sf-app"]
+    assert row["token_secret_slug"] not in slugs

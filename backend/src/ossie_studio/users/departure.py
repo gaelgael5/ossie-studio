@@ -42,6 +42,7 @@ import structlog
 
 from ossie_studio.api_keys.service import db_revoke_keys_issued_by
 from ossie_studio.authz.catalog import SPACE_ADMIN
+from ossie_studio.connections.usage import DATABASES, FORGES, db_citing_sources
 from ossie_studio.databases.salesforce_service import db_delete_token_secret
 from ossie_studio.doc_index.queue import WRITE_BATCH, request_pass
 from ossie_studio.doc_index.store import ViewKey
@@ -110,7 +111,8 @@ class Departure:
     reviews: list[WorkItem]
     conflicts: list[WorkItem]
     last_admin_spaces: list[tuple[uuid.UUID, str]]
-    connections: list[tuple[str, str]]
+    # (genre, libellé, nombre de sources publiées qui la citent dans son espace).
+    connections: list[tuple[str, str, int]]
     secrets: list[tuple[str, str]]
     # Les connexions personnelles passent au successeur (avec les secrets qu'elles citent,
     # absents alors de `secrets`) ; sans successeur, elles sont supprimées.
@@ -120,8 +122,16 @@ class Departure:
     successor_hidden_spaces: list[tuple[uuid.UUID, str]]
 
     @property
+    def cited_connections(self) -> bool:
+        """Une connexion de la personne sert à des sources publiées de son espace."""
+        return any(sources for _kind, _label, sources in self.connections)
+
+    @property
     def successor_required(self) -> bool:
-        return bool(self.work)
+        # Une connexion citée ne part pas sans successeur : ses sources ne se collecteraient
+        # plus, et son slug, redevenu libre, les ferait pointer sans bruit vers la connexion
+        # créée ensuite sous ce nom (même règle que `connections.usage.refuse_if_cited`).
+        return bool(self.work) or self.cited_connections
 
 
 @dataclass(frozen=True)
@@ -240,9 +250,9 @@ async def db_departure(
     # Une connexion d'espace n'a pas de propriétaire : seules les connexions personnelles,
     # avec ou sans espace, sont ici.
     connections = await conn.fetch(
-        "SELECT 'forge' AS kind, label FROM connections WHERE owner_id = $1 "
-        "UNION ALL SELECT 'database', label FROM db_connections WHERE owner_id = $1 "
-        "ORDER BY kind, label",
+        "SELECT 'forge' AS kind, label, slug, space_id FROM connections WHERE owner_id = $1 "
+        "UNION ALL SELECT 'database', label, slug, space_id FROM db_connections "
+        "WHERE owner_id = $1 ORDER BY kind, label",
         user_id,
     )
     secrets = await conn.fetch(
@@ -256,7 +266,7 @@ async def db_departure(
         reviews=await _reviews(conn, user_id),
         conflicts=conflicts,
         last_admin_spaces=[(r["id"], r["name"]) for r in last_admin],
-        connections=[(r["kind"], r["label"]) for r in connections],
+        connections=[(r["kind"], r["label"], await _citing_count(conn, r)) for r in connections],
         secrets=[(r["slug"], r["label"]) for r in secrets],
         connections_follow=successor is not None,
         successor_hidden_spaces=hidden,
@@ -349,6 +359,15 @@ async def _transfer(conn: asyncpg.Connection, user_id: uuid.UUID, successor_id: 
         user_id,
         successor_id,
     )
+
+
+async def _citing_count(conn: asyncpg.Connection, row: asyncpg.Record) -> int:
+    """Le nombre de sources publiées de son espace qui citent cette connexion personnelle ;
+    0 pour une connexion sans espace, qu'aucune source ne peut citer."""
+    if row["space_id"] is None:
+        return 0
+    table = FORGES if row["kind"] == "forge" else DATABASES
+    return len(await db_citing_sources(conn, table, str(row["slug"]), row["space_id"]))
 
 
 # Les secrets que citent les connexions personnelles de `$1` : ils les suivent.

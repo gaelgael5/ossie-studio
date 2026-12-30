@@ -296,7 +296,9 @@ export interface UserDeparture {
   work: DepartureItem[]
   reviews: DepartureItem[]
   last_admin_spaces: { id: string; name: string }[]
-  connections: { kind: 'forge' | 'database'; label: string }[]
+  /** `sources` : les sources publiées de son espace qui citent la connexion ; sans
+   * successeur, une seule suffit à l'exiger (`successor_required`). */
+  connections: { kind: 'forge' | 'database'; label: string; sources?: number }[]
   /** Avec un successeur, les connexions le suivent au lieu de partir (epic deaa6d1c). */
   connections_follow?: boolean
   secrets: { slug: string; label: string }[]
