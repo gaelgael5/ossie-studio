@@ -11,6 +11,8 @@ import { DraftBar, DraftViewSelect, draftQuery } from './DraftBar'
 import { useBranchHead } from '../useBranchHead'
 import { Brand, useAppTitle } from './Brand'
 import { useNoSpace } from './NoSpaceNote'
+import { BarSelect } from './BarSelect'
+import { useBarFit } from './useBarFit'
 import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
@@ -167,22 +169,36 @@ function WorkspaceChips() {
   // Pas de choix de branche dans l'en-tête (Gael, 07/12/2026 : « s'il faut l'afficher,
   // c'est dans la publication ») : l'application suit la branche regardée de l'espace,
   // réglée dans sa fiche (onglet Branches) ; la page Publier dit sur quelle branche on publie.
+  const label = (name: string) => `${t('navSpaceLabel')} : ${name}`
+  const current = ws.spaces.find((s) => s.id === ws.spaceId)?.name ?? '—'
   return (
-    <>
-      <select
-        className="ctx-select"
-        aria-label={t('navSpaceLabel')}
-        value={ws.spaceId ?? ''}
-        onChange={(e) => ws.setSpace(e.target.value)}
-      >
-        {ws.spaces.map((s) => (
-          <option key={s.id} value={s.id}>
-            {`${t('navSpaceLabel')} : ${s.name}`}
-          </option>
-        ))}
-      </select>
-    </>
+    <BarSelect
+      aria-label={t('navSpaceLabel')}
+      title={label(current)}
+      value={ws.spaceId ?? ''}
+      onChange={(e) => ws.setSpace(e.target.value)}
+      face={
+        <>
+          <span className="bar-space-label">{label('')}</span>
+          <span className="bar-space-name">{current}</span>
+        </>
+      }
+    >
+      {ws.spaces.map((s) => (
+        <option key={s.id} value={s.id}>
+          {label(s.name)}
+        </option>
+      ))}
+    </BarSelect>
   )
+}
+
+/** Les initiales d'une adresse mail, pour la pastille de la barre : « lea.martin@… » → LM,
+ * « lea@… » → LE. */
+export function initials(email: string): string {
+  const name = email.split('@')[0]
+  const words = name.split(/[._+-]+/).filter(Boolean)
+  return (words.length > 1 ? words[0][0] + words[1][0] : name.slice(0, 2)).toUpperCase()
 }
 
 function AppNav({
@@ -200,6 +216,8 @@ function AppNav({
   const branchDraft = useBranchDraft()
   const companion = useCompanion()
   const userRef = useRef<HTMLDivElement>(null)
+  const barRef = useRef<HTMLElement>(null)
+  useBarFit(barRef)
   // Remarques où l'on est tagué (epic « Remarques », ticket 4) : sans le droit sur aucun
   // espace, ni enveloppe ni menu.
   const canRemarks = can(REMARKS_CAPABILITY)
@@ -235,7 +253,7 @@ function AppNav({
   const aboutItems = ABOUT_NAV.filter((item) => item.to && can(item.capability))
 
   return (
-    <nav className="topnav" aria-label={appTitle}>
+    <nav className="topnav" aria-label={appTitle} ref={barRef}>
       <Brand home />
       <div className="topnav-menu">
         {MAIN_NAV.map((item) => {
@@ -296,12 +314,20 @@ function AppNav({
             aria-expanded={userOpen}
             onClick={() => setUserOpen((v) => !v)}
           >
-            {userEmail}
+            <span className="topnav-user-mail">{userEmail}</span>
+            <span className="topnav-user-initials" aria-hidden="true" title={userEmail}>
+              {initials(userEmail)}
+            </span>
             <RemarksEnvelope count={unreadRemarks} />
             {' ▾'}
           </button>
           {userOpen ? (
             <div className="topnav-dropdown-menu" role="menu">
+              {/* La barre n'en montre que les initiales quand la place manque. */}
+              <div className="menu-mail" role="presentation">
+                {userEmail}
+              </div>
+              <hr className="menu-sep" />
               {canRemarks ? (
                 <Link
                   to={MY_REMARKS_PATH}
