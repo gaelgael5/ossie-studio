@@ -4,11 +4,13 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, sessionCapabilities } from '../apiClient'
 import { useSession } from '../hooks'
+import { errorMessages } from '../errors'
 import { CultureSelector } from '../CultureSelector'
 import { useWorkspace } from '../workspace'
 import { DraftBar, DraftViewSelect, draftQuery } from './DraftBar'
 import { useBranchHead } from '../useBranchHead'
 import { Brand, useAppTitle } from './Brand'
+import { useNoSpace } from './NoSpaceNote'
 import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
@@ -123,11 +125,12 @@ function BranchDraftBar() {
   return <DraftBar spaceId={ws.spaceId} branchId={ws.branchId} />
 }
 
-/** Vue de la branche et publication, dans le menu du haut (ticket e7e377b0). La vue
- * de la branche : seulement sur les écrans d'une branche (`shown`). Le nombre de
- * modifications et le lien Publier : sur toutes les pages, dès qu'un espace et une
- * branche sont choisis (Gael, 07/12/2026 : « je voudrais le voir tout le temps » ;
- * il n'apparaissait qu'en revenant à l'accueil). */
+/** Vue de la branche et publication, dans la barre du haut. La vue de la branche (ticket
+ * e7e377b0) : seulement sur les écrans d'une branche (`shown`). « Publier (N) » : sur toutes
+ * les pages, dès qu'un espace et une branche sont choisis (Gael, 07/12/2026 : « je voudrais
+ * le voir tout le temps » ; il n'apparaissait qu'en revenant à l'accueil). Un bouton de la
+ * barre, et non plus une ligne du menu de l'utilisateur (Gael, 30/12/2026) : rangé sous
+ * l'adresse mail, on ne le trouvait pas. */
 function useBranchDraft() {
   const ws = useWorkspace()
   const { pathname } = useLocation()
@@ -144,10 +147,17 @@ function useBranchDraft() {
 function WorkspaceChips() {
   const { t } = useTranslation()
   const ws = useWorkspace()
+  const noSpace = useNoSpace()
   if (ws.spaces.length === 0) {
+    // Même règle que les écrans (`NoSpaceNote`) : « aucun espace » seulement une fois la liste lue.
+    const title = ws.spacesError
+      ? errorMessages(t, ws.spacesError).join(' ')
+      : ws.knownSpaceId === null
+        ? noSpace.text
+        : t('loading')
     return (
       <>
-        <span className="ctx-chip" aria-disabled="true" title={t('navNoSpace')}>
+        <span className="ctx-chip" aria-disabled="true" title={title}>
           {t('navSpaceLabel')}
           {' : —'}
         </span>
@@ -270,6 +280,14 @@ function AppNav({
         {branchDraft.shown ? (
           <DraftViewSelect spaceId={branchDraft.spaceId as string} branchId={branchDraft.branchId as string} />
         ) : null}
+        {branchDraft.count > 0 ? (
+          <Link
+            to={`/spaces/${branchDraft.spaceId}/branches/${branchDraft.branchId}/publish`}
+            className="topnav-publish"
+          >
+            {t('draftPublishLinkCount', { count: branchDraft.count })}
+          </Link>
+        ) : null}
         <div className="topnav-dropdown" ref={userRef}>
           <button
             type="button"
@@ -280,27 +298,10 @@ function AppNav({
           >
             {userEmail}
             <RemarksEnvelope count={unreadRemarks} />
-            {branchDraft.count > 0 ? (
-              <span className="topnav-badge" aria-label={t('draftToPublish', { count: branchDraft.count })}>
-                {branchDraft.count}
-              </span>
-            ) : null}
             {' ▾'}
           </button>
           {userOpen ? (
             <div className="topnav-dropdown-menu" role="menu">
-              {branchDraft.count > 0 ? (
-                <>
-                  <Link
-                    to={`/spaces/${branchDraft.spaceId}/branches/${branchDraft.branchId}/publish`}
-                    role="menuitem"
-                    className="menuitem-strong"
-                  >
-                    {t('draftPublishLinkCount', { count: branchDraft.count })}
-                  </Link>
-                  <hr className="menu-sep" />
-                </>
-              ) : null}
               {canRemarks ? (
                 <Link
                   to={MY_REMARKS_PATH}

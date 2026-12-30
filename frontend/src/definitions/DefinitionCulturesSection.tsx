@@ -7,6 +7,7 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { useWorkspace } from '../workspace'
 import { LEXICON_CULTURES, cultureName } from './DefinitionCultures'
 import { MANAGED_CULTURES_QUERY, useManagedCultures } from './managedCultures'
@@ -23,10 +24,9 @@ import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 // seule.
 
 export function DefinitionCulturesSection() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   if (!ws.spaceId || !ws.branchId) {
-    return ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>
+    return ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />
   }
   return <CulturesScreen spaceId={ws.spaceId} branchId={ws.branchId} />
 }

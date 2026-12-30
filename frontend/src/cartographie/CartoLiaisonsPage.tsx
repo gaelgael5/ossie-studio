@@ -7,6 +7,7 @@ import type { ArchimateTypeInfo, CartoCatalog, CartoLiaisonRelation, CartoLiaiso
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { useWorkspace } from '../workspace'
 import { asciiLower } from '../slug'
 import { ArchimateIcon } from './ArchimateIcon'
@@ -44,12 +45,11 @@ const INDENT = '    '
 const WARN = '⚠'
 
 export function CartoLiaisonsPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

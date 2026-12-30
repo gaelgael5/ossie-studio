@@ -11,6 +11,7 @@ import { Icon } from '../components/IconButton'
 import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
 import { MarkdownView } from '../components/MarkdownView'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { DirectoryIcon, ThemeLocalIcon } from '../documentation/NatureIcon'
 import { ApiRequestError, errorMessages, translateError } from '../errors'
 import { useKindRights } from '../kindRights'
@@ -86,7 +87,7 @@ export function ThemePage() {
     return (
       <main>
         <h1 className="page-title">{t('themesTitle')}</h1>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

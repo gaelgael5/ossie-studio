@@ -19,6 +19,7 @@ import { IconButton } from '../components/IconButton'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { MarkdownView } from '../components/MarkdownView'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { lazyChunk } from '../lazyChunk'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
@@ -73,13 +74,12 @@ function culturesKey(cultures: Record<string, string>): string {
 }
 
 export function DefinitionPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   const { key } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

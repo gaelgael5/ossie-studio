@@ -7,6 +7,7 @@ import type { CartoObjectColumn, DefinitionProblem, DefinitionSummary } from '..
 import { errorMessages, translateError } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { useWorkspace } from '../workspace'
 import { DEFINITIONS_QUERY, NEW_DEFINITION_PATH, definitionPath } from './paths'
 import { useSpaceCapabilities } from '../spaceCapabilities'
@@ -42,7 +43,7 @@ export function DefinitionsPage() {
     return (
       <main>
         <h1 className="page-title">{t('definitionsTitle')}</h1>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

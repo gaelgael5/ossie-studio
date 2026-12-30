@@ -7,6 +7,7 @@ import type { ArchimateTypeInfo, CartoCatalog, CartoDecisionSummary, CartoProces
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { useWorkspace } from '../workspace'
 import { asciiLower } from '../slug'
 import { AddTypeDialog } from '../cartographie/AddTypeDialog'
@@ -69,12 +70,11 @@ export function layerOf(info: ArchimateTypeInfo | undefined): string {
 }
 
 export function CartographiePage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

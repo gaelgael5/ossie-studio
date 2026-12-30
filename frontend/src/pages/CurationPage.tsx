@@ -23,6 +23,7 @@ import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { OrphanAssetsNotice } from '../components/OrphanAssetsNotice'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
 import { ASSET, CREATE, DATASET, UPDATE, useKindRights } from '../kindRights'
 import { useWorkspace } from '../workspace'
@@ -99,12 +100,11 @@ function matches(asset: CurationAssetSummary, filter: Filter): boolean {
 }
 
 export function CurationPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   if (!ws.spaceId) {
     return (
       <main>
-        <div className="empty-note">{t('noSpaceYet')}</div>
+        <NoSpaceNote />
       </main>
     )
   }

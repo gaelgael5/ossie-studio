@@ -6,6 +6,7 @@ import { api } from '../apiClient'
 import type { ThemeSummary } from '../apiClient'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { errorMessages } from '../errors'
 import { asciiLower } from '../slug'
 import { useWorkspace } from '../workspace'
@@ -36,7 +37,7 @@ export function ThemesPage() {
     return (
       <main>
         <h1 className="page-title">{t('themesTitle')}</h1>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

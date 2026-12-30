@@ -14,6 +14,7 @@ import type { ExposeControls } from '../snapshots/ExposeButton'
 import { STRETCHED_CLASS, SaveIconButton, StretchButton, useWorkStretch } from './workStretch'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { DIAGRAM_BPMN, UPDATE, diagramKind, useKindRights } from '../kindRights'
 import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
@@ -58,13 +59,12 @@ const RELATION_ACTION = 'relation'
 const KNOWN_RELATIONS = ['Assignment', 'Access', 'Serving', 'Aggregation']
 
 export function CartoProcessPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   const { key = '' } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

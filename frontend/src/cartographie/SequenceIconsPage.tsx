@@ -7,6 +7,7 @@ import type { CartoProblem, SequenceIcon, SequenceIconsAnswer } from '../apiClie
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { Dialog } from '../contrats/FilesDialogs'
 import { errorMessages } from '../errors'
 import { useSpaceCapabilities } from '../spaceCapabilities'
@@ -27,10 +28,9 @@ import { iconNameFromFile, sequenceIconsKey, SequenceIconPreview, useSequenceIco
 // l'écran devient la personnalisation des séquences, comme celle des diagrammes DMN.
 
 export function SequenceIconsPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   if (!ws.spaceId || !ws.branchId) {
-    return <main>{ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}</main>
+    return <main>{ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}</main>
   }
   return <IconsScreen spaceId={ws.spaceId} branchId={ws.branchId} />
 }

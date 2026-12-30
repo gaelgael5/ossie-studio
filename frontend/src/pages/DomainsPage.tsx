@@ -10,6 +10,7 @@ import { ErrorList } from '../components/ErrorList'
 import { EnumMembersTable } from '../components/EnumMembersTable'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { CREATE, DATASET, DELETE, DOMAIN, UPDATE, useKindRights } from '../kindRights'
 import { useWorkspace } from '../workspace'
 import { DomainDiagrams } from './AddedDiagrams'
@@ -40,11 +41,10 @@ function useBranch(): { spaceId: string; branchId: string } | null {
 }
 
 function NoBranch() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   return (
     <main>
-      {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+      {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
     </main>
   )
 }
