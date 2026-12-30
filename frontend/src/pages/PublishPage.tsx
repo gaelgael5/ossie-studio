@@ -14,7 +14,6 @@ import type {
   RestoreResult,
 } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
-import { CredentialBlock } from '../components/CredentialBlock'
 import { DraftBlocks } from '../components/DraftTree'
 import { DraftLabels } from '../components/FileIdentity'
 import { DraftDiagrams } from '../components/DraftDiagrams'
@@ -27,6 +26,7 @@ import { ImpactsSection } from '../components/ImpactsSection'
 import { MergeDialog } from '../components/MergeDialog'
 import { PageHeader } from '../components/PageHeader'
 import { PublicationQueue } from '../components/PublicationQueue'
+import { PUBLISH_ANCHORS, PublishForm, pendingSourcesText } from '../components/PublishForm'
 import { SnapshotSyncSection } from '../snapshots/SnapshotSyncSection'
 import { useCommitMessage } from './useCommitMessage'
 import {
@@ -36,12 +36,12 @@ import {
   usePublicationState,
 } from '../components/PublicationValidation'
 
-// Écran de publication : la validation de ma vue en direct (progression, filtre,
-// fichiers et leurs problèmes, ticket 48618517), les objets de mon brouillon (un clic
-// ouvre la fenêtre de fusion), les impacts, mon jeton, un commentaire, et « Publier »
-// — actif seulement si rien ne bloque ; chaque raison est dite. L'ouverture de la page
-// demande une passe de validation sans l'attendre. Le serveur revérifie tout : le
-// bouton n'est jamais la protection.
+// Écran de publication. En haut (`PublishForm`), sans faire défiler : ce qui bloque, mon
+// jeton s'il manque, un commentaire, et « Publier », actif seulement si rien ne bloque.
+// Ensuite la validation de ma vue en direct (progression, filtre, fichiers et leurs
+// problèmes, ticket 48618517), les objets de mon brouillon (un clic ouvre la fenêtre de
+// fusion) et les impacts. L'ouverture de la page demande une passe de validation sans
+// l'attendre. Le serveur revérifie tout : le bouton n'est jamais la protection.
 // Ticket ee6b9813 : publier pousse le brouillon sur la branche personnelle, puis selon
 // les droits fusion immédiate, PR ouverte ou « prête pour la fusion » ; une publication
 // en attente est montrée, et désactive « Publier ».
@@ -56,31 +56,7 @@ import {
 // elle touche un domaine où je n'ai pas le droit d'écrire), puis le circuit ordinaire : la version sauvegardée remplace la mienne pour un même fichier, et
 // un objet changé sur la base depuis ouvre la fenêtre de fusion, comme au rappel.
 
-// Relecture de l'avancement pendant que « Publier » attend sa réponse (ticket cae6084d).
-const PROGRESS_POLL_MS = 500
 const NO_LABELS = {}
-
-/** Décision de Gael (ticket 15183a72) : la publication attend les sources déclarées
- * seulement dans le brouillon d'une autre personne ; le message nomme chacune. */
-function pendingSourcesText(t: TFunction, sources: string[]): string {
-  return t('publishReason_source_pending_publication', {
-    count: sources.length,
-    sources: sources.map((source) => t('publishPendingSourceName', { source })).join(', '),
-  })
-}
-
-function reasonText(t: TFunction, reason: string, readiness: PublishReadiness | undefined): string {
-  const v = readiness?.validation
-  if (reason === 'source_pending_publication') return pendingSourcesText(t, readiness?.pending_sources ?? [])
-  if (reason === 'validation_errors' && v)
-    return t('publishReason_validation_errors', { count: v.errors, outside: v.errors_outside_draft })
-  if (reason === 'validation_pending' && v)
-    return v.queue.state
-      ? t('publishReason_validation_running', { count: v.to_validate })
-      : t('publishReason_validation_pending', { count: v.to_validate })
-  if (reason === 'publication_queue') return t('publishReason_publication_queue', { count: readiness?.queue ?? 0 })
-  return t(`publishReason_${reason}`)
-}
 
 /** Refus de « Publier ». Décision de Gael (ticket db72c656) : le serveur arrête la
  * publication quand le brouillon a changé entre la vérification et la lecture des objets
@@ -124,27 +100,6 @@ function PublishOutcome({ result }: { result: PublishResult }) {
   )
 }
 
-/** L'étape visible pendant que « Publier » attend (ticket cae6084d, Gael : « Il faut que le
- * publish soit bloqué le temps que ça finisse ») : l'avancement du calcul des fiches, relu
- * tant que la réponse n'est pas arrivée. */
-function PublishProgressNote({ spaceId, branchId }: { spaceId: string; branchId: string }) {
-  const { t } = useTranslation()
-  const progress = useQuery({
-    queryKey: ['publish-progress', spaceId, branchId],
-    queryFn: () => api.publishProgress(spaceId, branchId),
-    refetchInterval: PROGRESS_POLL_MS,
-    gcTime: 0,
-  })
-  const step = progress.data?.step
-  return (
-    <p className="muted" role="status">
-      {step === 'fiches'
-        ? t('publishProgress_fiches', { done: progress.data?.done ?? 0, total: progress.data?.total ?? 0 })
-        : t('publishProgressRunning')}
-    </p>
-  )
-}
-
 /** Ma publication en attente : ce qui a été publié reste figé dans mon brouillon. */
 function PendingPublicationPanel({
   publication,
@@ -160,7 +115,7 @@ function PendingPublicationPanel({
   const { t, i18n } = useTranslation()
   const date = new Date(publication.created_at).toLocaleString(i18n.language)
   return (
-    <section className="panel stack stack-tight" aria-label={t('publishPendingTitle')}>
+    <section id={PUBLISH_ANCHORS.pending} className="panel stack stack-tight" aria-label={t('publishPendingTitle')}>
       <h2 className="section-title">{t('publishPendingTitle')}</h2>
       <p>{t(`publishPending_${publication.outcome}`, { branch: publication.branch, target: publication.target, date })}</p>
       {publication.comment ? <p className="muted">{publication.comment}</p> : null}
@@ -269,6 +224,8 @@ export function PublishPage() {
   const queryClient = useQueryClient()
   const [opened, setOpened] = useState<string | null>(null)
   const [messages, setMessages] = useState<string[]>([])
+  // Le refus de « Publier » se dit à côté du bouton ; les autres gestes, en haut de la page.
+  const [refusal, setRefusal] = useState<string[]>([])
   const [result, setResult] = useState<PublishResult | null>(null)
   const [notes, setNotes] = useState<string[]>([])
   const [filter, setFilter] = useState<PublicationFilter>('problems')
@@ -286,6 +243,13 @@ export function PublishPage() {
     queryFn: () => api.publishReadiness(spaceId, branchId),
     placeholderData: (previous) => previous,
   })
+  /** Un nouveau geste efface ce que le précédent avait donné. */
+  const clearOutcome = () => {
+    setMessages([])
+    setRefusal([])
+    setResult(null)
+    setNotes([])
+  }
   // Ouvrir (ou réafficher) la page demande une passe de validation, sans l'attendre.
   useEffect(() => {
     let live = true
@@ -299,21 +263,31 @@ export function PublishPage() {
       live = false
     }
   }, [spaceId, branchId, queryClient])
+  // Deux clics de suite : le second arrive avant que le bouton ne soit grisé.
+  const sending = useRef(false)
   const publish = useMutation({
     mutationFn: () => api.publishDraft(spaceId, branchId, comment.text.trim()),
     onSuccess: async (res) => {
-      setMessages([])
       comment.reset()
       setResult(res)
       await queryClient.invalidateQueries()
     },
     onError: async (err) => {
-      setResult(null)
-      setMessages(publishErrorMessages(t, err))
+      setRefusal(publishErrorMessages(t, err))
       await comment.flush()
       await queryClient.invalidateQueries({ queryKey: ['readiness', spaceId, branchId] })
     },
+    onSettled: () => {
+      sending.current = false
+    },
   })
+  const startPublish = () => {
+    if (sending.current) return
+    sending.current = true
+    clearOutcome()
+    comment.hold()
+    publish.mutate()
+  }
 
   // Mettre de côté, rappeler, retirer (ticket e1825225) : tout se relit ensuite.
   const shelfAction = useMutation({
@@ -336,8 +310,7 @@ export function PublishPage() {
       return recallNotes(t, res)
     },
     onSuccess: async (lines) => {
-      setMessages([])
-      setResult(null)
+      clearOutcome()
       setNotes(lines)
       await queryClient.invalidateQueries()
     },
@@ -353,8 +326,7 @@ export function PublishPage() {
   const restore = useMutation({
     mutationFn: (file: File) => api.restoreDraftArchive(spaceId, branchId, file),
     onSuccess: async (res) => {
-      setMessages([])
-      setResult(null)
+      clearOutcome()
       setNotes(restoreNotes(t, res))
       if (res.changed_upstream.length) setOpened(res.changed_upstream[0])
       await queryClient.invalidateQueries()
@@ -368,7 +340,6 @@ export function PublishPage() {
     if (file && window.confirm(t('restoreConfirm', { name: file.name }))) restore.mutate(file)
   }
 
-  const reasons = readiness.data?.reasons ?? []
   const conflicts = new Set(readiness.data?.conflicts ?? [])
   const objects = draft.data?.objects ?? []
   // Les noms des fichiers du brouillon (ticket 7027bd01), relus quand il change ou que la
@@ -379,7 +350,6 @@ export function PublishPage() {
     placeholderData: (previous) => previous,
     enabled: objects.length > 0,
   })
-  const credentialIssue = reasons.includes('credential_missing') || reasons.includes('credential_not_valid')
   // La branche n'est plus dans l'en-tête (Gael, 07/12/2026) : elle se lit ici, où elle compte.
   const branchLabel = branches.find((b) => b.id === branchId)?.label
 
@@ -424,7 +394,7 @@ export function PublishPage() {
             </button>
             {objects.length > 0 ? (
               <>
-                <a className="btn" href="#mes-modifications">
+                <a className="btn" href={`#${PUBLISH_ANCHORS.changes}`}>
                   {t('publishSeeChanges', { count: objects.length })}
                 </a>
                 <a className="btn" href={api.draftArchiveUrl(spaceId, branchId)} download title={t('publishBackupDraftHint')}>
@@ -478,6 +448,32 @@ export function PublishPage() {
             <BranchHistory spaceId={spaceId} branchId={branchId} />
           </section>
         ) : null}
+        <div className="publish-head">
+          <PublishForm
+            spaceId={spaceId}
+            branchId={branchId}
+            count={objects.length}
+            readiness={readiness.data}
+            readinessError={readiness.error}
+            comment={comment}
+            refusal={refusal}
+            publishing={publish.isPending}
+            onPublish={startPublish}
+            onShowErrors={
+              state.data
+                ? () => {
+                    setFilter('errors')
+                    setQuery('')
+                  }
+                : undefined
+            }
+          />
+          <aside className="panel stack stack-tight publish-golden-rule">
+            <h2 className="section-title">{t('publishGoldenRuleTitle')}</h2>
+            <p>{t('publishGoldenRule')}</p>
+            <p className="muted">{t('publishGoldenRuleTypes')}</p>
+          </aside>
+        </div>
         {readiness.data?.pending_publication ? (
           <PendingPublicationPanel
             publication={readiness.data.pending_publication}
@@ -501,6 +497,7 @@ export function PublishPage() {
           <>
             <ValidationProgress state={state.data} />
             <PublicationFiles
+              id={PUBLISH_ANCHORS.files}
               state={state.data}
               filter={filter}
               onFilter={setFilter}
@@ -515,13 +512,12 @@ export function PublishPage() {
           files={objects}
           frozen={Boolean(readiness.data?.pending_publication)}
           onDone={(lines) => {
-            setMessages([])
-            setResult(null)
+            clearOutcome()
             setNotes(lines)
           }}
         >
         <div className="row">
-          <h2 id="mes-modifications" className="section-title">
+          <h2 id={PUBLISH_ANCHORS.changes} className="section-title">
             {t('publishMyChanges')}
           </h2>
           {objects.length > 0 ? <RevertButton selection={{ all: true }} name="" text={t('draftRevertAll')} /> : null}
@@ -546,77 +542,9 @@ export function PublishPage() {
         {/* « Consulter » chaque diagramme tel qu'il sera publié (ticket 9ef5b36e). */}
         <DraftDiagrams spaceId={spaceId} branchId={branchId} files={objects} />
         {opened ? <MergeDialog spaceId={spaceId} branchId={branchId} path={opened} onClose={() => setOpened(null)} /> : null}
-        <ImpactsSection spaceId={spaceId} branchId={branchId} />
+        <ImpactsSection spaceId={spaceId} branchId={branchId} id={PUBLISH_ANCHORS.impacts} />
         {/* Images exposées sur des sites tiers à recalculer avant de publier (ticket 417b9411). */}
-        <SnapshotSyncSection spaceId={spaceId} branchId={branchId} />
-        {credentialIssue ? (
-          <div className="stack stack-tight">
-            <p className="text-warn">{t('publishCredentialHint')}</p>
-            <CredentialBlock spaceId={spaceId} />
-          </div>
-        ) : null}
-        <div className="publish-bottom">
-        <form
-          className="panel panel-form publish-comment-form stack"
-          onSubmit={(e) => {
-            e.preventDefault()
-            setMessages([])
-            comment.hold()
-            publish.mutate()
-          }}
-        >
-          <div className="field">
-            <label className="field-label" htmlFor="publish-comment">
-              {t('publishComment')}
-            </label>
-            <textarea
-              id="publish-comment"
-              className="textarea"
-              rows={9}
-              value={comment.text}
-              maxLength={comment.max}
-              aria-describedby="publish-comment-hint"
-              onChange={(e) => comment.change(e.target.value)}
-            />
-            <span id="publish-comment-hint" className="field-hint">
-              {t('publishCommentHint')}
-            </span>
-            <ErrorList messages={comment.error ? errorMessages(t, comment.error) : []} />
-          </div>
-          {/* Un brouillon vide n'est pas une erreur : rien à publier, dit sans l'encadré rouge
-              des blocages (Gael, 20/12/2026 : « un peu bizarre l'erreur pour dire qu'il n'y a
-              rien à livrer »). Les autres raisons ne comptent pas tant qu'il n'y a rien. */}
-          {reasons.includes('empty_draft') ? (
-            <p className="muted publish-nothing" role="status">
-              {t('publishNothing')}
-            </p>
-          ) : reasons.length > 0 ? (
-            <div className="publish-blocked">
-              <p className="publish-blocked-title">{t('publishBlocked')}</p>
-              <ul className="list-plain stack stack-tight" aria-label={t('publishBlocked')}>
-                {reasons.map((r) => (
-                  <li key={r}>{reasonText(t, r, readiness.data)}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-          <div>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={reasons.length > 0 || !comment.text.trim() || publish.isPending}
-            >
-              {t('publishButton')}
-            </button>
-          </div>
-          {publish.isPending ? <PublishProgressNote spaceId={spaceId} branchId={branchId} /> : null}
-        </form>
-        <aside className="panel stack stack-tight publish-golden-rule">
-          <h2 className="section-title">{t('publishGoldenRuleTitle')}</h2>
-          <p>{t('publishGoldenRule')}</p>
-          <p className="muted">{t('publishGoldenRuleTypes')}</p>
-        </aside>
-        </div>
+        <SnapshotSyncSection spaceId={spaceId} branchId={branchId} id={PUBLISH_ANCHORS.snapshots} />
       </div>
     </main>
   )

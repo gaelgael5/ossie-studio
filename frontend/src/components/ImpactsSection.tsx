@@ -6,19 +6,33 @@ import { errorMessages } from '../errors'
 import { ErrorList } from './ErrorList'
 import { MergeDialog } from './MergeDialog'
 
+/** Lecture des impacts du brouillon : la section, et le lien qui y mène sur la page Publier. */
+export function impactsQuery(spaceId: string, branchId: string) {
+  return {
+    queryKey: ['impacts', spaceId, branchId],
+    queryFn: () => api.draftImpacts(spaceId, branchId),
+  }
+}
+
 // Impacts du brouillon : les objets hors brouillon qui lisent un objet que j'ai
 // modifié. Ça ne se corrige pas tout seul : je corrige l'objet (il entre dans
 // mon brouillon) ou je le marque « vérifié ». Tant qu'il en reste, la
 // publication est bloquée.
-export function ImpactsSection({ spaceId, branchId }: { spaceId: string; branchId: string }) {
+export function ImpactsSection({
+  spaceId,
+  branchId,
+  id,
+}: {
+  spaceId: string
+  branchId: string
+  /** Pour y mener par un lien. */
+  id?: string
+}) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [opened, setOpened] = useState<string | null>(null)
   const [messages, setMessages] = useState<string[]>([])
-  const impacts = useQuery({
-    queryKey: ['impacts', spaceId, branchId],
-    queryFn: () => api.draftImpacts(spaceId, branchId),
-  })
+  const impacts = useQuery(impactsQuery(spaceId, branchId))
   const verify = useMutation({
     mutationFn: (path: string) => api.verifyImpact(spaceId, branchId, path),
     // L'état de publication est relu aussi (ticket b77bcb5b) : la raison `impacts_pending`
@@ -36,7 +50,7 @@ export function ImpactsSection({ spaceId, branchId }: { spaceId: string; branchI
   const list = impacts.data?.impacts ?? []
   if (list.length === 0) return null
   return (
-    <div className="stack stack-tight">
+    <div id={id} className="stack stack-tight">
       <p className="panel-label">{t('impactsTitle', { count: impacts.data?.pending ?? 0 })}</p>
       <ErrorList messages={messages} />
       <ul className="list-plain stack stack-tight">

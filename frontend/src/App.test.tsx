@@ -1350,7 +1350,10 @@ test('en-tête : sans choix de branche, suit la branche regardée et compte le b
   })
   try {
     renderAt('/mes-secrets')
-    expect(await screen.findByLabelText('3 objet(s) à publier')).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Publier (3)' })).toHaveAttribute(
+      'href',
+      '/spaces/s1/branches/b2/publish',
+    )
     expect(screen.queryByRole('combobox', { name: 'Branche' })).not.toBeInTheDocument()
     expect(localStorage.getItem('ossie.branch')).toBe('b2')
   } finally {

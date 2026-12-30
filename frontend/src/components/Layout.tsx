@@ -125,11 +125,12 @@ function BranchDraftBar() {
   return <DraftBar spaceId={ws.spaceId} branchId={ws.branchId} />
 }
 
-/** Vue de la branche et publication, dans le menu du haut (ticket e7e377b0). La vue
- * de la branche : seulement sur les écrans d'une branche (`shown`). Le nombre de
- * modifications et le lien Publier : sur toutes les pages, dès qu'un espace et une
- * branche sont choisis (Gael, 07/12/2026 : « je voudrais le voir tout le temps » ;
- * il n'apparaissait qu'en revenant à l'accueil). */
+/** Vue de la branche et publication, dans la barre du haut. La vue de la branche (ticket
+ * e7e377b0) : seulement sur les écrans d'une branche (`shown`). « Publier (N) » : sur toutes
+ * les pages, dès qu'un espace et une branche sont choisis (Gael, 07/12/2026 : « je voudrais
+ * le voir tout le temps » ; il n'apparaissait qu'en revenant à l'accueil). Un bouton de la
+ * barre, et non plus une ligne du menu de l'utilisateur (Gael, 30/12/2026) : rangé sous
+ * l'adresse mail, on ne le trouvait pas. */
 function useBranchDraft() {
   const ws = useWorkspace()
   const { pathname } = useLocation()
@@ -279,6 +280,14 @@ function AppNav({
         {branchDraft.shown ? (
           <DraftViewSelect spaceId={branchDraft.spaceId as string} branchId={branchDraft.branchId as string} />
         ) : null}
+        {branchDraft.count > 0 ? (
+          <Link
+            to={`/spaces/${branchDraft.spaceId}/branches/${branchDraft.branchId}/publish`}
+            className="topnav-publish"
+          >
+            {t('draftPublishLinkCount', { count: branchDraft.count })}
+          </Link>
+        ) : null}
         <div className="topnav-dropdown" ref={userRef}>
           <button
             type="button"
@@ -289,27 +298,10 @@ function AppNav({
           >
             {userEmail}
             <RemarksEnvelope count={unreadRemarks} />
-            {branchDraft.count > 0 ? (
-              <span className="topnav-badge" aria-label={t('draftToPublish', { count: branchDraft.count })}>
-                {branchDraft.count}
-              </span>
-            ) : null}
             {' ▾'}
           </button>
           {userOpen ? (
             <div className="topnav-dropdown-menu" role="menu">
-              {branchDraft.count > 0 ? (
-                <>
-                  <Link
-                    to={`/spaces/${branchDraft.spaceId}/branches/${branchDraft.branchId}/publish`}
-                    role="menuitem"
-                    className="menuitem-strong"
-                  >
-                    {t('draftPublishLinkCount', { count: branchDraft.count })}
-                  </Link>
-                  <hr className="menu-sep" />
-                </>
-              ) : null}
               {canRemarks ? (
                 <Link
                   to={MY_REMARKS_PATH}

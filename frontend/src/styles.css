@@ -4324,8 +4324,22 @@ td.cell-error {
   min-width: 180px;
 }
 
-/* Publication dans le menu de l'utilisateur (ticket e7e377b0) : une pastille
-   signale qu'il y a un brouillon à publier. */
+/* « Publier (N) » : le bouton plein de la barre, dans la couleur de son texte actif, que
+   le style de l'espace garde lisible sur elle. */
+.topnav-publish {
+  background: var(--nav-fg-active);
+  color: var(--nav-bg);
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.topnav-publish:hover {
+  text-decoration: underline;
+}
+/* Un nombre à voir, dans la barre du haut ou l'un de ses menus. */
 .topnav-badge {
   display: inline-block;
   margin-left: 6px;
@@ -6617,23 +6631,27 @@ body.split-dragging {
 .publish-detail-warning {
   border-left-color: var(--warn-fg);
 }
-.publish-bottom {
+/* Le bloc du haut : ce qui bloque, le commentaire et le bouton, la règle d'or à côté. */
+.publish-head {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
 @media (max-width: 900px) {
-  .publish-bottom {
+  .publish-head {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 /* Le commentaire du commit occupe toute sa colonne (Gael : « la fenêtre de commentaire
    plus large »), et ne s'agrandit qu'en hauteur : élargi à la main, il débordait du cadre. */
-.panel-form.publish-comment-form {
+.panel-form.publish-form {
   max-width: none;
 }
-.publish-comment-form .textarea {
+.publish-head > .panel {
+  margin-block: 0;
+}
+.publish-form .textarea {
   resize: vertical;
 }
 .publish-blocked {
@@ -6647,8 +6665,27 @@ body.split-dragging {
   margin: 0 0 6px;
   font-weight: 700;
 }
+.publish-form .section-title,
 .publish-golden-rule .section-title {
   margin: 0;
+}
+/* Le jeton, dans le bloc du haut : une ligne pour son état, une pour son champ. */
+.publish-credential {
+  border-left: 3px solid var(--warn-border);
+  padding-left: 12px;
+}
+.publish-credential p {
+  margin: 0;
+}
+/* Une raison et le lien vers l'endroit où elle se règle, sur la même ligne s'il y a la place. */
+.publish-reason {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.publish-reason-link {
+  color: inherit;
+  font-weight: 700;
 }
 
 /* File des publications et traitement (ticket 64a91c1c) : la file à gauche, le

@@ -30,11 +30,14 @@ function draftDrawing(genre: SnapshotGenre, at: At): DrawFn {
 export function SnapshotSyncSection({
   spaceId,
   branchId,
+  id,
   drawingFor = draftDrawing,
   rasterize = rasterizeSvg,
 }: {
   spaceId: string
   branchId: string
+  /** Pour y mener par un lien. */
+  id?: string
   /** Pour les tests : le dessin d'un document ; par défaut son composant, sur le brouillon. */
   drawingFor?: (genre: SnapshotGenre, at: At) => DrawFn
   rasterize?: (svg: string, size: FrameSize) => Promise<Blob>
@@ -94,7 +97,7 @@ export function SnapshotSyncSection({
       return next
     })
   return (
-    <section className="stack stack-tight" aria-label={t('snapshotSyncTitle')}>
+    <section id={id} className="stack stack-tight" aria-label={t('snapshotSyncTitle')}>
       <p className="panel-label">{t('snapshotSyncTitle')}</p>
       <p className="muted small">{t('snapshotSyncIntro')}</p>
       <ErrorList messages={messages} />

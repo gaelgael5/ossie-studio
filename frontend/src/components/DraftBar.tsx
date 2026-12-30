@@ -18,10 +18,10 @@ export function useChooseDraftView(): (branchId: string, mode: DraftViewMode) =>
   }
 }
 
-/** Lecture de mon brouillon par le menu du haut (pastille, liste « Vue », bandeau).
+/** Lecture de mon brouillon par la barre du haut (« Publier (N) », liste « Vue », bandeau).
  * Gardée 30 s entre deux pages (ticket 2daae568) : elle relit tout le brouillon et
  * la tête publiée, et entrait dans la file des lectures Git de chaque page. Toute
- * écriture invalide déjà la requête `draft` : la pastille reste juste. */
+ * écriture invalide déjà la requête `draft` : le nombre reste juste. */
 export function draftQuery(spaceId: string, branchId: string) {
   return {
     queryKey: ['draft', spaceId, branchId],
@@ -57,9 +57,9 @@ export function DraftViewSelect({ spaceId, branchId }: { spaceId: string; branch
 
 // Bandeau du brouillon, sous le menu, sur les écrans d'une branche. Depuis le
 // ticket e7e377b0 (Gael : « la partie push utilise inutilement de la place »),
-// le choix de la vue est dans le menu du haut (DraftViewSelect) et « Voir les
-// modifications » / « Publier » dans le menu de l'utilisateur. Le bandeau ne
-// s'affiche plus que s'il a quelque chose à dire : objets changés côté publié
+// le choix de la vue est dans la barre du haut (DraftViewSelect), et « Publier (N) »
+// aussi depuis le 30/12/2026 (Layout). Le bandeau ne s'affiche plus que s'il a
+// quelque chose à dire : objets changés côté publié
 // depuis le début du brouillon, ou vue « Brouillon » (liste, impacts,
 // validation, fusion). On ne cache jamais ce qui demande une action.
 export function DraftBar({ spaceId, branchId }: { spaceId: string; branchId: string }) {

@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 
-// Ticket aa63e0f2 : la pastille et « Publier (N) » de l'en-tête lisent `draft` (gardée
+// Ticket aa63e0f2 : « Publier (N) », dans la barre du haut, lit `draft` (gardée
 // fraîche 30 s, ticket 2daae568 : elle relit tout le brouillon) et la vue « Modifications »
 // lit `draftChanges`. Rien d'autre ne les relit : une écriture dans le brouillon qui ne les
 // invalide pas laisse le compteur faux jusqu'au retour du focus. Liste explicite par écran

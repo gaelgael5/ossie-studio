@@ -50,7 +50,7 @@ export function useCommitMessage(spaceId: string, branchId: string, draft: Draft
       if (unsaved.current === pending) unsaved.current = null
       // Une lecture du brouillon partie avant ce PUT a lu l'ancien commentaire : revenue
       // après, elle vidait le champ, qui suit de nouveau le serveur (ticket 0bea232e). On
-      // l'annule avant d'écrire le cache, puis on relit : la pastille de l'en-tête garde
+      // l'annule avant d'écrire le cache, puis on relit : « Publier (N) » dans la barre garde
       // des données à jour, et un texte de l'agent écrit depuis arrive quand même.
       const key = ['draft', spaceId, branchId]
       await queryClient.cancelQueries({ queryKey: key, exact: true })
