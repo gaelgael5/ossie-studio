@@ -27,8 +27,9 @@ import { AvroReadableView } from './AvroReadableView'
 import { WsdlReadableView } from './WsdlReadableView'
 import { lazyChunk } from '../lazyChunk'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
-import { CONTRAT_DOCUMENT_PARAM, CONTRAT_VERSION_PARAM, CONTRATS_PATH, contratDomainPath } from './paths'
+import { CONTRAT_DOCUMENT_PARAM, CONTRAT_VERSION_PARAM, CONTRATS_PATH, contratDomainPath, contratPath } from './paths'
 import { useAddressChoice } from './addressChoice'
 import { PickRawContractDialog } from './PickRawContractDialog'
 import { ContractPaste } from './ContractPaste'
@@ -120,6 +121,10 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
     },
   })
   const data = contract.data
+  useOpenedDocument(
+    spaceId,
+    data ? { documentType: 'contrat', name: data.name || contratKey, url: contratPath(contratKey) } : null,
+  )
   const contractProblems = (data?.problems ?? []).filter((p) => !p.field)
   return (
     <main>

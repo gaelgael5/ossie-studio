@@ -29,6 +29,7 @@ import { sameFormValue, useFormEdits } from '../formEdits'
 import { CREATE, DELETE, UPDATE, cartoKind, useKindRights } from '../kindRights'
 import { asciiLower } from '../slug'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import type { FieldProblems } from '../referentiels/ValuePanel'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { ArchimateIcon } from './ArchimateIcon'
@@ -187,6 +188,18 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
           path: detail.data.path,
           title: detail.data.name || detail.data.key,
           properties: remarkProperties(detail.data.schema, t('cartoName'), t('cartoDocumentation')),
+        }
+      : null,
+  )
+  const openedType = types.data?.types.find((ty) => ty.slug === detail.data?.type)
+  useOpenedDocument(
+    spaceId,
+    detail.data && types.data
+      ? {
+          documentType: 'carto_objet',
+          name: detail.data.name || detail.data.key,
+          url: cartoObjectPath(objectRef),
+          context: openedType?.title ?? detail.data.type,
         }
       : null,
   )

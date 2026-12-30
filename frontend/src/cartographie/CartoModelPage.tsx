@@ -12,6 +12,7 @@ import { NoSpaceNote } from '../components/NoSpaceNote'
 import { DIAGRAM_ARCHIMATE, UPDATE, diagramKind, useKindRights } from '../kindRights'
 import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { ModelDiagram } from './ModelDiagram'
 import { ModelInspector } from './ModelInspector'
@@ -19,7 +20,7 @@ import type { DiagramSelection, GenericSelection, ObjectEdit, ObjectRefusal } fr
 import { AttachDialog } from './AttachDialog'
 import type { CartoAttachAdmitted, CartoDropResult } from '../apiClient'
 import { SplitPane } from '../components/SplitPane'
-import { MODELS_TAB_PATH, MODEL_FOCUS_PARAM } from './ModelsTab'
+import { MODELS_TAB_PATH, MODEL_FOCUS_PARAM, cartoModelPath } from './ModelsTab'
 import type {
   ArchimateDelegates,
   ArchimateElement,
@@ -218,6 +219,10 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     queryKey: ['carto-model', spaceId, branchId, slug],
     queryFn: () => api.getCartoModel(spaceId, branchId, slug),
   })
+  useOpenedDocument(
+    spaceId,
+    model.data ? { documentType: 'carto_modele', name: model.data.name || slug, url: cartoModelPath(slug) } : null,
+  )
   // Le composant garde le dessin en cours : on ne le recharge pas dans son dos (lecture
   // partagée avec le volet de la Documentation, ticket 47ee3580).
   const hydratedQuery = cartoModelHydratedQuery(spaceId, branchId, slug)

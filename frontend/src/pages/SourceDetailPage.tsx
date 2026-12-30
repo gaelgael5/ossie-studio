@@ -12,6 +12,7 @@ import { useSourceCollect } from '../useSourceCollect'
 import { CollectChecklist } from '../components/CollectChecklist'
 import { CollectErrorCause, splitScanMessage } from '../components/CollectErrorCause'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import { exclusionsOf } from '../sourceExclusions'
 import { SourceExclusions } from '../components/SourceExclusions'
 import { SourceContractsSearch } from '../components/SourceContractsSearch'
@@ -88,6 +89,10 @@ export function SourceDetailPage() {
     retry: false,
   })
   const source = sources.data?.sources.find((s) => s.slug === slug)
+  useOpenedDocument(
+    ws.spaceId,
+    source ? { documentType: 'source', name: source.label || slug, url: `/sources/${encodeURIComponent(slug)}` } : null,
+  )
   // Types que le serveur sait collecter (sources/manifest.py : git, DB_TYPES).
   // Les bases en étaient absentes : leur bouton restait grisé (917102e5).
   // Ticket 7fb154f5 : une connexion hors de l'espace est dite dès l'ouverture, et

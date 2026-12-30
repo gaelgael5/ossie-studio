@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useParams, useSearchParams } from 'react-router'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router'
 import { api } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
@@ -17,7 +17,7 @@ import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { BaseBranchPicker } from '../components/BaseBranchPicker'
 import { BusyButton } from '../components/BusyButton'
 import { RestoreLostDialog, restoreLostPaths } from '../components/RestoreLostDialog'
-import { CredentialBlock } from '../components/CredentialBlock'
+import { CREDENTIAL_ANCHOR, CredentialBlock } from '../components/CredentialBlock'
 import { SpacePlugins } from './SpacePlugins'
 import { FichesCheck } from '../cartographie/FichesCheck'
 import { WatchPanel } from '../components/BranchWatch'
@@ -182,6 +182,17 @@ export function SpaceDetailPage() {
   const data = branches.data
   const hasBase = data?.branches.some((b) => b.kind === 'base') ?? false
   const versionList = versions.data?.versions ?? []
+
+  // `#mon-identifiant` (étape « Enregistrer votre jeton personnel » de l'accueil) : le bloc est
+  // en bas de la fiche. On y va dès que la fiche s'affiche, et de nouveau quand les versions,
+  // listées au-dessus de lui, l'ont repoussé. Illisibles, elles n'empêchent pas d'y aller.
+  const { hash } = useLocation()
+  const credential = useRef<HTMLElement>(null)
+  const shown = !!data
+  const versionsShown = versions.isSuccess
+  useEffect(() => {
+    if (shown && hash === `#${CREDENTIAL_ANCHOR}`) credential.current?.scrollIntoView?.({ block: 'start' })
+  }, [shown, versionsShown, hash])
 
   return (
     <main>
@@ -476,7 +487,7 @@ export function SpaceDetailPage() {
             </section>
           ) : null}
 
-          <section className="page-section">
+          <section className="page-section" id={CREDENTIAL_ANCHOR} ref={credential}>
             <div className="section-head">
               <h2 className="section-title">{t('myCredentialSection')}</h2>
             </div>

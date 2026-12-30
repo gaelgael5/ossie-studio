@@ -51,6 +51,8 @@ from ossie_studio.deps import (
     get_http_client_factory,
     get_workdir_manager,
 )
+from ossie_studio.drafts.publications import db_branches_with_pending_pr, db_space_published
+from ossie_studio.drafts.settle import reconcile
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import ForgeIdentity
 from ossie_studio.forges.registry import get_strategy
@@ -259,6 +261,31 @@ async def my_space_capabilities(
     # Les droits tenus par personne (administrer, supprimer ; ticket 19a24032) aussi :
     # la fiche de l'espace en dépend pour montrer la section des administrateurs.
     return {"capabilities": sorted(caps & (SPACE_SCOPED | SPACE_PERSONAL_RIGHTS))}
+
+
+@router.get("/{space_id}/published")
+async def space_published(
+    request: Request,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: SpacesRead,
+    user: CurrentUser,
+    space_id: uuid.UUID,
+) -> dict[str, object]:
+    """Une publication a-t-elle déjà été fusionnée dans l'espace, par n'importe qui ?
+    L'accueil montre les étapes de départ jusque-là.
+
+    Une PR fusionnée directement sur la forge n'est connue qu'une fois relue : elle l'est
+    ici, comme avant d'afficher la page Publier (au plus toutes les trente secondes), et
+    seulement tant que l'espace n'a jamais été publié."""
+    if await db_get_space(conn, space_id) is None:
+        raise ApiError("space_not_found", status_code=404)
+    published = await db_space_published(conn, space_id)
+    if not published:
+        for branch_id in await db_branches_with_pending_pr(conn, space_id):
+            await reconcile(request.app.state, conn, crypto, space_id, branch_id, user)
+        published = await db_space_published(conn, space_id)
+    return {"published": published}
 
 
 @router.post("", status_code=201)

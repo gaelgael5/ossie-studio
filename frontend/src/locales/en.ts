@@ -420,7 +420,17 @@ export const en = {
     homeFeedbackTitle: 'Bugs and feature requests',
     homeFeedbackText:
       'Found a bug or want a new feature? Report it in the project’s GitHub issues, describing the screen involved and what you expected:',
-    semanticSoon: 'The semantic layer is coming in the next tickets.',
+    homeDraft_one: '{{count}} change to publish',
+    homeDraft_other: '{{count}} changes to publish',
+    homeSeeRemarks: 'See my remarks',
+    homeRecentTitle: 'Recently opened',
+    homeRecentEmpty: 'The items you open will appear here.',
+    homeStepsTitle: 'Getting started',
+    homeStepSpace: 'Create a space',
+    homeStepBranch: 'Choose your base branch',
+    homeStepToken: 'Save your personal token',
+    homeStepPublish: 'Create a first item and publish it',
+    homeStepDone: 'Step done',
 
     secretsTitle: 'Secrets',
     secretsIntro:
@@ -3141,8 +3151,6 @@ export const en = {
     adminLocked: '🔒 administrator',
     defaultBadge: '⭐ default',
     setDefault: 'Set as default',
-    noAccessYet:
-      'You do not have access to any function yet. An administrator must assign you a profile.',
     // Per-type rights in a team profile (ticket e33f145d).
     kindRightsHeading: 'Rights per type',
     kindRightsIntro:
