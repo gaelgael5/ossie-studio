@@ -345,15 +345,66 @@ input[type='radio'] {
   max-width: 240px;
   cursor: pointer;
 }
-/* La vue de la branche (ticket 829b452b) : ses noms sont plus longs que ceux d'un espace et
-   se lisent en entier ; sur un petit écran, la liste ne dépasse pas la barre. */
-.ctx-select.ctx-select-view {
-  max-width: 100%;
-}
 .ctx-select:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
+/*
+ * Listes de la barre du haut, espace et vue (composant BarSelect) : la liste du navigateur,
+ * transparente, est posée sur le dessin. Elle garde ses couleurs pour ses lignes dépliées.
+ */
+.bar-select {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+}
+.bar-select select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  background: var(--nav-chip-bg);
+  color: var(--nav-chip-fg);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+.bar-select-face {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  background: var(--nav-chip-bg);
+  color: var(--nav-chip-fg);
+  border: 1px solid var(--nav-chip-border);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.bar-select select:focus-visible + .bar-select-face {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.bar-select-arrow {
+  margin-left: 6px;
+}
+.bar-space-label {
+  white-space: pre;
+}
+/* Le nom entier est dans la liste et au survol. */
+.bar-space-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* L'icône ne sert qu'à remplacer le nom de la vue par défaut. */
+.bar-select-face svg {
+  display: none;
+}
+
 /* Sélecteur de langue : libellé + cartouche, dans les deux barres hautes. */
 .lang-select {
   display: inline-flex;
@@ -379,6 +430,44 @@ input[type='radio'] {
   color: var(--nav-fg-active);
   font-size: 0.9rem;
   white-space: nowrap;
+}
+.topnav-user-initials {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--nav-chip-bg);
+  color: var(--nav-chip-fg);
+  border: 1px solid var(--nav-chip-border);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/*
+ * La barre manque de place : ses réductions, dans l'ordre où elles s'ajoutent
+ * (`useBarFit`, qui mesure et pose `data-fit`). L'adresse et le nom de l'application
+ * restent lus par un lecteur d'écran : voir `.sr-only`.
+ */
+.topnav[data-fit~='mail'] .topnav-user-initials {
+  display: inline-flex;
+}
+.topnav[data-fit~='view'] .bar-view-default,
+.topnav[data-fit~='space'] .bar-space-label,
+.topnav[data-fit~='search'] .gs-button-kbd {
+  display: none;
+}
+.topnav[data-fit~='view'] .bar-select-face svg {
+  display: block;
+}
+.topnav[data-fit~='space'] .topnav-item {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+/* Dernier palier : un nom d'espace long ne doit pas coûter une seconde ligne. */
+.topnav[data-fit~='brand'] .bar-space-name {
+  max-width: 96px;
 }
 
 .topnav-dropdown {
@@ -2950,7 +3039,9 @@ td .raw-ref-menu {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.sr-only {
+.sr-only,
+.topnav[data-fit~='mail'] .topnav-user-mail,
+.topnav[data-fit~='brand'] .topnav-brand-name {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -4353,6 +4444,13 @@ td.cell-error {
 }
 .topnav-dropdown-menu .menuitem-strong {
   font-weight: 700;
+}
+.topnav-dropdown-menu .menu-mail {
+  padding: 8px 12px;
+  max-width: 280px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.85rem;
 }
 .topnav-dropdown-menu .menu-sep {
   margin: 4px 0;

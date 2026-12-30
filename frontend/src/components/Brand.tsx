@@ -39,7 +39,7 @@ export function Brand({ home = false }: { home?: boolean }) {
         <circle cx="11" cy="14" r="2.4" />
         <circle className="brand-mark-end" cx="23" cy="4" r="2.4" />
       </svg>
-      {appTitle}
+      <span className="topnav-brand-name">{appTitle}</span>
     </>
   )
   return home ? (

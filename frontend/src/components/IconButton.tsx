@@ -24,6 +24,7 @@ export type IconName =
   | 'history'
   | 'expand'
   | 'search'
+  | 'view'
   | 'center'
   | 'collapse'
   | 'save'
@@ -47,6 +48,13 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <circle cx="8.5" cy="8.5" r="5" />
       <path d="M12.2 12.2l3.8 3.8" />
+    </>
+  ),
+  // La vue de la branche, dans la barre du haut : un œil.
+  view: (
+    <>
+      <path d="M2 9.5c1.8-3.3 4.4-5 7.5-5s5.7 1.7 7.5 5c-1.8 3.3-4.4 5-7.5 5s-5.7-1.7-7.5-5z" />
+      <circle cx="9.5" cy="9.5" r="2.2" />
     </>
   ),
   center: (

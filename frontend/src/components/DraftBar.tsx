@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import { useDraftView, writeDraftView, type DraftViewMode } from '../draftView'
+import { BarSelect } from './BarSelect'
+import { Icon } from './IconButton'
 import { ImpactsSection } from './ImpactsSection'
 import { MergeDialog } from './MergeDialog'
 import { ValidationSummary } from './PublicationValidation'
@@ -30,7 +32,9 @@ export function draftQuery(spaceId: string, branchId: string) {
   }
 }
 
-/** Liste « Vue » du menu du haut (ticket e7e377b0) : seulement si j'ai un brouillon. */
+/** Liste « Vue » du menu du haut (ticket e7e377b0) : seulement si j'ai un brouillon. Quand la
+ * place manque, la vue par défaut se réduit à son icône ; le nom d'une autre vue reste
+ * toujours écrit : sans lui, on croirait avoir perdu ses modifications (30/12/2026). */
 export function DraftViewSelect({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
   const mode = useDraftView(branchId)
@@ -39,19 +43,30 @@ export function DraftViewSelect({ spaceId, branchId }: { spaceId: string; branch
     ...draftQuery(spaceId, branchId),
   })
   if (!draft.data || draft.data.count === 0) return null
+  const label = (m: DraftViewMode) => `${t('draftViewShort')} : ${t(`draftView_${m}`)}`
   return (
-    <select
-      className="ctx-select ctx-select-view"
+    <BarSelect
       aria-label={t('draftViewLabel')}
+      title={label(mode)}
       value={mode}
       onChange={(e) => choose(branchId, e.target.value as DraftViewMode)}
+      face={
+        mode === 'merged' ? (
+          <>
+            <Icon name="view" />
+            <span className="bar-view-default">{label(mode)}</span>
+          </>
+        ) : (
+          label(mode)
+        )
+      }
     >
       {MODES.map((m) => (
         <option key={m} value={m}>
-          {`${t('draftViewShort')} : ${t(`draftView_${m}`)}`}
+          {label(m)}
         </option>
       ))}
-    </select>
+    </BarSelect>
   )
 }
 
