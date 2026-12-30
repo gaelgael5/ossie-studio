@@ -22,6 +22,7 @@ import { useSession } from '../hooks'
 import { DIAGRAM_SEQUENCE, UPDATE, diagramKind, useKindRights, useKindRightsReady } from '../kindRights'
 import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { longDate } from './dates'
 import { cartoObjectPath } from './ObjectsTab'
@@ -50,7 +51,7 @@ import { useEditorContent, useEditorDirty } from './editorContent'
 import { ChangedElsewhereNotice } from './ChangedElsewhereNotice'
 import { useRelatedNames } from './relatedNames'
 import { relationStylesOf } from './relationStyles'
-import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
+import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
 import { SEQUENCE_GAP_KEY, participantAlias, sequenceErrorOf } from './urbanSequence'
 import { SequenceGapField } from './SequenceGap'
 import type { IconChoice } from './SequenceIconField'
@@ -174,6 +175,10 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     queryFn: () => api.getCartoSequence(spaceId, branchId, sequenceKey),
   })
   const data = sequence.data
+  useOpenedDocument(
+    spaceId,
+    data ? { documentType: 'sequence', name: data.name || sequenceKey, url: cartoSequencePath(sequenceKey) } : null,
+  )
   const detail = data?.detail_of ?? null
   const description = useDiagramDescription(data?.description)
   // L'éditeur s'ouvre pour tous ; il ne modifie que pour qui a le droit d'écrire. Le droit

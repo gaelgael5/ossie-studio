@@ -116,6 +116,8 @@ async def db_create_publication(
         commit_sha,
     )
     assert row is not None
+    if status == MERGED:
+        await _mark_space_published(conn, space_id)
     return Publication.from_row(row)
 
 
@@ -185,16 +187,52 @@ async def db_settle(conn: asyncpg.Connection, publication_id: uuid.UUID, status:
     """Règle une publication en attente (fusionnée, refusée, retirée) et oublie ce
     qu'elle avait publié. Rend False si elle n'était plus en attente (déjà réglée par
     une autre requête)."""
-    done = await conn.execute(
-        "UPDATE publications SET status = $2, updated_at = now() WHERE id = $1 AND status = $3",
+    space_id = await conn.fetchval(
+        "UPDATE publications SET status = $2, updated_at = now() WHERE id = $1 AND status = $3 "
+        "RETURNING space_id",
         publication_id,
         status,
         PENDING,
     )
-    if done == "UPDATE 0":
+    if space_id is None:
         return False
+    if status == MERGED:
+        await _mark_space_published(conn, space_id)
     await conn.execute("DELETE FROM publication_objects WHERE publication_id = $1", publication_id)
     return True
+
+
+async def _mark_space_published(conn: asyncpg.Connection, space_id: uuid.UUID) -> None:
+    """La première publication fusionnée d'un espace, retenue une fois pour toutes sur
+    l'espace : la ligne de la publication part avec le compte de son auteur."""
+    await conn.execute(
+        "UPDATE git_spaces SET first_published_at = now() "
+        "WHERE id = $1 AND first_published_at IS NULL",
+        space_id,
+    )
+
+
+async def db_space_published(conn: asyncpg.Connection, space_id: uuid.UUID) -> bool:
+    """Une publication a déjà été fusionnée dans cet espace, par n'importe qui."""
+    return bool(
+        await conn.fetchval(
+            "SELECT first_published_at IS NOT NULL FROM git_spaces WHERE id = $1", space_id
+        )
+    )
+
+
+async def db_branches_with_pending_pr(
+    conn: asyncpg.Connection, space_id: uuid.UUID
+) -> list[uuid.UUID]:
+    """Les branches de l'espace dont une PR attend sa fusion sur la forge."""
+    rows = await conn.fetch(
+        "SELECT DISTINCT branch_id FROM publications "
+        "WHERE space_id = $1 AND status = $2 AND outcome = $3",
+        space_id,
+        PENDING,
+        OUTCOME_PR,
+    )
+    return [r["branch_id"] for r in rows]
 
 
 async def db_mark_merged_at_once(

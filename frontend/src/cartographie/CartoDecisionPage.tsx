@@ -19,6 +19,7 @@ import { useSession } from '../hooks'
 import { DIAGRAM_DMN, UPDATE, diagramKind, useKindRights, useKindRightsReady } from '../kindRights'
 import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
 import { AttachDialog } from './AttachDialog'
@@ -34,7 +35,7 @@ import { useRelatedNames } from './relatedNames'
 import type { DecisionView } from './DecisionEditor'
 import { DecisionToolbox } from './DecisionToolbox'
 import { CollapsibleSide, useCollapsed } from '../components/CollapsibleSide'
-import { DECISIONS_TAB_PATH } from './DecisionsTab'
+import { DECISIONS_TAB_PATH, cartoDecisionPath } from './DecisionsTab'
 import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { cartoObjectPath } from './ObjectsTab'
 import { RelateDialog } from './RelateDialog'
@@ -136,6 +137,10 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
     queryFn: () => api.getCartoDecision(spaceId, branchId, decisionKey),
   })
   const data = decision.data
+  useOpenedDocument(
+    spaceId,
+    data ? { documentType: 'decision', name: data.name || decisionKey, url: cartoDecisionPath(decisionKey) } : null,
+  )
   const detail = data?.detail_of ?? null
   const asking = canWrite && data !== undefined && !detail && !continued
   // L'éditeur s'ouvre pour tous ; il ne modifie que pour qui a le droit d'écrire. Le droit

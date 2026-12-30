@@ -77,6 +77,34 @@ const KIND_PATHS: Record<Kind, ReactNode> = {
   ),
 }
 
+const KIND_OF: Record<string, Kind> = {
+  carto_objet: 'obj',
+  carto_type: 'obj',
+  carto_modele: 'mod',
+  sequence: 'mod',
+  processus: 'proc',
+  decision: 'proc',
+  theme: 'doc',
+  theme_document: 'doc',
+  contrat: 'ctr',
+  contrat_document: 'ctr',
+  referentiel_modele: 'ref',
+  referentiel_valeur: 'ref',
+  definition: 'ref',
+  documentation: 'doc',
+  source: 'src',
+  domaine: 'src',
+  dataset: 'src',
+  tag: 'tag',
+  classification: 'tag',
+  certification: 'tag',
+}
+
+/** La famille d'un type de document ; un type inconnu se montre comme un document. */
+export function kindOf(documentType: string | undefined): Kind {
+  return KIND_OF[documentType ?? ''] ?? 'doc'
+}
+
 export function KindIcon({ kind, large }: { kind: Kind; large?: boolean }) {
   return (
     <span className={`gs-ic gs-k-${kind}${large ? ' gs-ic-large' : ''}`} aria-hidden="true">

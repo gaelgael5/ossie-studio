@@ -13,6 +13,9 @@ const STATUS_CLASS: Record<PersonalCredential['status'], string> = {
   refuse: 'text-danger',
 }
 
+/** L'ancre du jeton personnel dans la fiche de l'espace : `/spaces/<id>#mon-identifiant`. */
+export const CREDENTIAL_ANCHOR = 'mon-identifiant'
+
 // Mon identifiant personnel pour la forge de l'espace : je ne saisis que mon
 // jeton (forge et URL viennent de la connexion de l'espace), puis je le teste
 // contre le droit d'écriture sur le dépôt. La valeur n'est jamais réaffichée.

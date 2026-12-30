@@ -14,7 +14,8 @@ import { AddToThemesEntry } from '../themes/AddToThemesDialog'
 import { DocumentStateBadges, linkUrl } from './DocumentationTree'
 import { NatureIcon } from './NatureIcon'
 import { useDocumentationRefresh } from './dialogs'
-import { DOCUMENTATION_QUERY, DOC_PARAM } from './paths'
+import { DOCUMENTATION_QUERY, DOC_PARAM, documentationDocPath } from './paths'
+import { useOpenedDocument } from '../search/recents'
 import { useRemarkTarget } from '../remarks/RemarksProvider'
 import { RemarksBadge } from '../remarks/RemarksBadge'
 import { ancestorsOf, directoryTitle } from './tree'
@@ -116,6 +117,12 @@ export function DocumentPane({
     queryKey: detailKey,
     queryFn: () => api.getDocumentationDocument(spaceId, branchId, document.id),
     enabled: !isLink,
+  })
+  // L'arborescence connaît déjà le document : pas de lecture à attendre (un lien n'en a pas).
+  useOpenedDocument(spaceId, {
+    documentType: 'documentation',
+    name: document.title || document.id,
+    url: documentationDocPath(document.id),
   })
   const text = detail.data?.text ?? ''
   const [editing, setEditing] = useState(startEditing && isLocal && editable)

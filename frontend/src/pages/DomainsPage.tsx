@@ -13,6 +13,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { NoSpaceNote } from '../components/NoSpaceNote'
 import { CREATE, DATASET, DELETE, DOMAIN, UPDATE, useKindRights } from '../kindRights'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import { DomainDiagrams } from './AddedDiagrams'
 import { DomainLinks } from './DomainLinks'
 import { DomainMetrics } from './DomainMetrics'
@@ -769,6 +770,10 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
     onError: (err) => setMessages(errorMessages(t, err)),
   })
   const domain = detail.data
+  useOpenedDocument(
+    spaceId,
+    domain ? { documentType: 'domaine', name: domain.label || name, url: `/domaines/${encodeURIComponent(name)}` } : null,
+  )
   const consultable = domain?.datasets.filter((d) => d.consultable) ?? []
   const virtual = domain?.datasets.filter((d) => !d.consultable) ?? []
   const linksOf = (dataset: string) =>

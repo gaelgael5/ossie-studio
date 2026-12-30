@@ -6241,6 +6241,91 @@ urban-class {
   max-width: 320px;
 }
 
+/* Accueil : les étapes de départ, ce qui attend la personne, ses derniers éléments ouverts.
+   Même largeur que l'encart du bas : une colonne, lue de haut en bas. */
+.home-blocks {
+  display: grid;
+  gap: 20px;
+  max-width: 720px;
+}
+.home-blocks > .panel {
+  margin: 0;
+}
+.home-title {
+  margin: 0;
+  font-size: 1.1rem;
+}
+.home-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.home-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.home-step.done {
+  color: var(--muted);
+}
+.home-step-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  font-size: 0.82rem;
+}
+.home-step.done .home-step-mark {
+  border-color: transparent;
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.home-waiting-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.home-waiting-line + .home-waiting-line {
+  margin-top: 12px;
+}
+.home-recent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 -8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+.home-recent:hover {
+  background: var(--bg);
+}
+.home-recent-name,
+.home-recent-meta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-recent-name {
+  font-weight: 500;
+}
+.home-recent:hover .home-recent-name {
+  text-decoration: underline;
+}
+.home-recent-meta {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
 /* Accueil : où signaler bugs et demandes d'évolution (ticket 6fcefecf). */
 .home-feedback {
   margin-top: 24px;

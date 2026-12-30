@@ -10,6 +10,10 @@ import { api } from '../apiClient'
 export const MY_REMARKS_KEY = ['my-remarks'] as const
 const UNREAD_KEY = [...MY_REMARKS_KEY, 'unread'] as const
 
+/** Le nombre de remarques non lues, tous espaces confondus : une seule lecture pour
+ * l'enveloppe du bandeau et l'accueil. */
+export const unreadRemarksQuery = { queryKey: UNREAD_KEY, queryFn: api.myUnreadRemarks, retry: false }
+
 /** L'enveloppe se relit à intervalle régulier, au retour sur l'onglet du navigateur et à
  * chaque navigation : une remarque adressée par un autre apparaît sans recharger la page. */
 export const UNREAD_REFRESH_MS = 60_000
@@ -21,12 +25,10 @@ export function useUnreadRemarks(enabled: boolean): number {
   const queryClient = useQueryClient()
   const { pathname } = useLocation()
   const unread = useQuery({
-    queryKey: UNREAD_KEY,
-    queryFn: api.myUnreadRemarks,
+    ...unreadRemarksQuery,
     enabled,
     refetchInterval: enabled ? UNREAD_REFRESH_MS : false,
     refetchOnWindowFocus: true,
-    retry: false,
   })
   useEffect(() => {
     if (enabled) void queryClient.invalidateQueries({ queryKey: UNREAD_KEY })

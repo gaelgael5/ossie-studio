@@ -7885,6 +7885,8 @@ export const api = {
   listSpaces: () => apiFetch<{ spaces: GitSpace[] }>('/api/spaces'),
   mySpaceCapabilities: (spaceId: string) =>
     apiFetch<{ capabilities: string[] }>(`/api/spaces/${spaceId}/me`),
+  /** Une publication a-t-elle déjà été fusionnée dans l'espace, par n'importe qui ? */
+  spacePublished: (spaceId: string) => apiFetch<{ published: boolean }>(`/api/spaces/${spaceId}/published`),
   // Remarques (epic « Remarques », ticket 1) : hors du chemin d'une branche, une remarque
   // n'est pas une écriture du brouillon.
   listRemarks: (spaceId: string, path: string) =>

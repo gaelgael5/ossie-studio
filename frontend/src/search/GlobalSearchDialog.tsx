@@ -24,7 +24,8 @@ import {
   type Scope,
   type ServerSection,
 } from './globalSearch'
-import { Highlighted, KeyHint, KindIcon, SearchFieldIcon, SearchPanel, stepActive, useDelayed, type Kind } from './SearchPanel'
+import { Highlighted, KeyHint, KindIcon, SearchFieldIcon, SearchPanel, kindOf, stepActive, useDelayed, type Kind } from './SearchPanel'
+import { recentMeta } from './recents'
 
 type Can = (capability?: string | string[]) => boolean
 
@@ -88,31 +89,6 @@ function usePages(can: Can): PageEntry[] {
 
 function sameResult(a: GlobalSearchResult, b: GlobalSearchResult): boolean {
   return a.document_type === b.document_type && JSON.stringify(a.identity) === JSON.stringify(b.identity)
-}
-
-// --- Les pictogrammes, par famille de document --------------------------------------------
-
-const KIND_OF: Record<string, Kind> = {
-  carto_objet: 'obj',
-  carto_type: 'obj',
-  carto_modele: 'mod',
-  sequence: 'mod',
-  processus: 'proc',
-  decision: 'proc',
-  theme: 'doc',
-  theme_document: 'doc',
-  contrat: 'ctr',
-  contrat_document: 'ctr',
-  referentiel_modele: 'ref',
-  referentiel_valeur: 'ref',
-  definition: 'ref',
-  documentation: 'doc',
-  source: 'src',
-  domaine: 'src',
-  dataset: 'src',
-  tag: 'tag',
-  classification: 'tag',
-  certification: 'tag',
 }
 
 /**
@@ -497,7 +473,7 @@ function RowContent({ row, query, typeLabel }: { row: Row; query: string; typeLa
     const meta = [typeLabel(r.document_type), r.context, owner].filter(Boolean).join(' · ')
     return (
       <>
-        <KindIcon kind={KIND_OF[r.document_type] ?? 'doc'} />
+        <KindIcon kind={kindOf(r.document_type)} />
         <div className="gs-row-text">
           <div className="gs-t">
             <Highlighted text={r.name} query={query} />
@@ -509,13 +485,9 @@ function RowContent({ row, query, typeLabel }: { row: Row; query: string; typeLa
   }
   const name = row.kind === 'page' ? row.page.name : row.recent.name
   const meta =
-    row.kind === 'page'
-      ? [t('gsType.page'), row.page.trail].filter(Boolean).join(' · ')
-      : [row.recent.kind === 'page' ? t('gsType.page') : typeLabel(row.recent.documentType ?? ''), row.recent.context]
-          .filter(Boolean)
-          .join(' · ')
+    row.kind === 'page' ? [t('gsType.page'), row.page.trail].filter(Boolean).join(' · ') : recentMeta(t, row.recent)
   const kind: Kind =
-    row.kind === 'page' || row.recent.kind === 'page' ? 'page' : (KIND_OF[row.recent.documentType ?? ''] ?? 'doc')
+    row.kind === 'page' || row.recent.kind === 'page' ? 'page' : kindOf(row.recent.documentType)
   return (
     <>
       <KindIcon kind={kind} />
@@ -562,7 +534,7 @@ function Preview({
   let notes: string[] = []
   if (row.kind === 'result') {
     const r = row.result
-    kind = KIND_OF[r.document_type] ?? 'doc'
+    kind = kindOf(r.document_type)
     type = typeLabel(r.document_type)
     name = r.name
     trail = [sectionLabel(r.section), r.context].filter(Boolean).join(' › ')
@@ -588,7 +560,7 @@ function Preview({
     url = row.page.url
   } else {
     const recent = row.recent
-    kind = recent.kind === 'page' ? 'page' : (KIND_OF[recent.documentType ?? ''] ?? 'doc')
+    kind = recent.kind === 'page' ? 'page' : kindOf(recent.documentType)
     type = recent.kind === 'page' ? t('gsType.page') : typeLabel(recent.documentType ?? '')
     name = recent.name
     trail = recent.context ?? ''

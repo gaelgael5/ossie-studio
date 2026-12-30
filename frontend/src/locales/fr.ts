@@ -420,8 +420,17 @@ export const fr = {
     homeFeedbackTitle: 'Bugs et demandes d’évolution',
     homeFeedbackText:
       'Un bug, une demande d’évolution ? Signalez-les dans les issues GitHub du projet, en décrivant l’écran concerné et ce que vous attendiez :',
-    semanticSoon:
-      'La construction de la couche sémantique arrive dans les prochains tickets.',
+    homeDraft_one: '{{count}} modification à publier',
+    homeDraft_other: '{{count}} modifications à publier',
+    homeSeeRemarks: 'Voir mes remarques',
+    homeRecentTitle: 'Derniers éléments ouverts',
+    homeRecentEmpty: 'Vos derniers éléments ouverts apparaîtront ici.',
+    homeStepsTitle: 'Étapes de départ',
+    homeStepSpace: 'Créer un espace',
+    homeStepBranch: 'Choisir votre branche de base',
+    homeStepToken: 'Enregistrer votre jeton personnel',
+    homeStepPublish: 'Créer un premier élément et le publier',
+    homeStepDone: 'Étape faite',
 
     secretsTitle: 'Secrets',
     secretsIntro:
@@ -3149,8 +3158,6 @@ export const fr = {
     adminLocked: '🔒 administrateur',
     defaultBadge: '⭐ par défaut',
     setDefault: 'Définir par défaut',
-    noAccessYet:
-      'Vous n’avez accès à aucune fonction pour l’instant. Un administrateur doit vous attribuer un profil.',
     // Droits par type dans un profil d'équipe (ticket e33f145d).
     kindRightsHeading: 'Droits par type',
     kindRightsIntro:

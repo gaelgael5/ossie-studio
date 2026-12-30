@@ -18,12 +18,13 @@ import { NoSpaceNote } from '../components/NoSpaceNote'
 import { DIAGRAM_BPMN, UPDATE, diagramKind, useKindRights } from '../kindRights'
 import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { cartoObjectPath } from './ObjectsTab'
 import { AttachProcessDialog, AttachPrompt } from './ProcessDialogs'
 import { AttachDialog } from './AttachDialog'
 import { ProcessEditor } from './ProcessEditor'
-import { PROCESSES_TAB_PATH } from './ProcessesTab'
+import { PROCESSES_TAB_PATH, cartoProcessPath } from './ProcessesTab'
 import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { RelateDialog } from './RelateDialog'
 import { DiagramExportDialog } from './DiagramExport'
@@ -118,6 +119,10 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
     queryKey: ['carto-process', spaceId, branchId, processKey],
     queryFn: () => api.getCartoProcess(spaceId, branchId, processKey),
   })
+  useOpenedDocument(
+    spaceId,
+    process.data ? { documentType: 'processus', name: process.data.name || processKey, url: cartoProcessPath(processKey) } : null,
+  )
   // La `bpmn:documentation` du processus (ticket 000d3a27) : le panneau du composant ne la
   // montre pas (il montre celle de l'élément sélectionné).
   const description = useDiagramDescription(process.data?.description)
