@@ -8,6 +8,7 @@ import { errorMessages, translateError } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { PageHeader } from '../components/PageHeader'
 import { asciiLower, slugify } from '../slug'
 import { useWorkspace } from '../workspace'
@@ -31,14 +32,13 @@ import { useSpaceCapabilities } from '../spaceCapabilities'
 export const CONTRAT_FORMATS: ContratFormat[] = ['openapi', 'graphql', 'wsdl', 'avro', 'fichiers', 'messages']
 
 export function ContratsPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   // Un domaine ouvert (`/contrats/domaines/<slug>`, Gael, 07/12/2026) ; sinon la racine.
   const { domain = '' } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

@@ -16,6 +16,7 @@ import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { WikiHelp, wikiUrl } from '../components/WikiHelp'
 import { useSession } from '../hooks'
 import { DIAGRAM_SEQUENCE, UPDATE, diagramKind, useKindRights, useKindRightsReady } from '../kindRights'
@@ -106,13 +107,12 @@ function rawDiagramHref(origin: CartoSequenceOrigin): string {
 }
 
 export function CartoSequencePage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   const { key = '' } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

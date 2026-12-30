@@ -14,6 +14,7 @@ import { ApiRequestError, errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { useSession } from '../hooks'
 import { DIAGRAM_DMN, UPDATE, diagramKind, useKindRights, useKindRightsReady } from '../kindRights'
 import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
@@ -60,13 +61,12 @@ const EDITOR_ID = 'carto-decision'
 const KNOWN_RELATIONS = ['Access', 'Association']
 
 export function CartoDecisionPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   const { key = '' } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

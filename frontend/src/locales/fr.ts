@@ -7545,7 +7545,6 @@ export const fr = {
     navNotReady: 'Module à venir',
     navSpaceLabel: 'Espace',
     navContextSoon: 'Sélection d’espace et de branche à venir (avec les espaces et la Curation).',
-    navNoSpace: 'Aucun espace — créez-en un dans « Espaces ».',
     tabTags: 'Tags',
     tabClassificationRules: 'Règles de classification',
     governanceClassRulesIntro:
@@ -9119,7 +9118,8 @@ export const fr = {
     sourceInError: 'Manifeste invalide.',
     sourceConnectionNotInSpace: '« {{slug}} » n’est pas une connexion de l’espace',
     noSources: 'Aucune source déclarée sur cette branche.',
-    noSpaceYet: 'Aucun espace. Crée d’abord un espace Git dans « Espaces ».',
+    noSpaceIntro: 'Aucun espace pour l’instant. Un espace est le dépôt Git où votre travail est rangé.',
+    createFirstSpace: 'Créer mon premier espace',
     noBranchYet: 'Aucune branche de travail dans cet espace.',
     chooseBaseBranchLink: 'Choisir la branche de base →',
     sourceSecretNote:

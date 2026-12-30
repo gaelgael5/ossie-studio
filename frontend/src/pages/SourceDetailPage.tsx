@@ -6,6 +6,7 @@ import { api } from '../apiClient'
 import type { CollectReport, SourceItem } from '../apiClient'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { BusyButton } from '../components/BusyButton'
 import { useSourceCollect } from '../useSourceCollect'
 import { CollectChecklist } from '../components/CollectChecklist'
@@ -120,7 +121,7 @@ export function SourceDetailPage() {
   if (!ready) {
     return (
       <main>
-        <NoBranchNote spaceId={ws.spaceId} />
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

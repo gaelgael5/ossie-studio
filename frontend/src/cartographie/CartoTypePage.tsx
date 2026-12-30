@@ -9,6 +9,7 @@ import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { useWorkspace } from '../workspace'
 import SchemaEditor from '../referentiels/SchemaEditor'
 import { technicalNames } from './propertySettings'
@@ -84,13 +85,12 @@ const TAB_HELP: Record<Tab, WikiTopic> = {
 
 
 export function CartoTypePage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   const { slug = '' } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

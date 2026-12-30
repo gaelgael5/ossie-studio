@@ -8,6 +8,7 @@ import { api } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { DIAGRAM_ARCHIMATE, UPDATE, diagramKind, useKindRights } from '../kindRights'
 import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
@@ -77,13 +78,12 @@ const EDITOR_ID = 'carto-model'
 const copiedRefs = new Map<string, string>()
 
 export function CartoModelPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   const { slug = '' } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

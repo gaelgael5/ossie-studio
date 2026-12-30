@@ -19,6 +19,7 @@ import { CodeViewer, codeLanguageOf } from '../components/CodeViewer'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { OriginBack, useOrigin } from '../navigation/origin'
 import { ContractReadableView } from '../pages/RawContractPage'
 import { GraphqlReadableView } from './GraphqlReadableView'
@@ -55,13 +56,12 @@ import { CodeOperationLinks, CodeOriginHeader } from './CodeOrigin'
 // raw (lecture seule).
 
 export function ContratPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   const { key = '' } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

@@ -21,6 +21,8 @@ interface WorkspaceValue {
    * Undefined : pas encore connu ; null : la personne ne voit aucun espace. Pour ce qui ne
    * doit pas partir avec un mauvais espace (le compagnon, ticket b8198b6f). */
   knownSpaceId: string | null | undefined
+  /** La liste des espaces n'a pas pu être lue ; null sinon. */
+  spacesError: unknown
   setSpace: (id: string) => void
   branches: WorkspaceBranch[]
   branchId: string | null
@@ -112,6 +114,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, [authenticated, spaces, spaceId])
 
+  // Aucun espace : celui que le navigateur retenait n'existe plus pour cette personne
+  // (supprimé, ou accès retiré). Le garder ouvrait les écrans sur un espace absent, en
+  // erreur, au lieu de dire qu'il n'y en a aucun. Seulement sur une liste lue et vide : une
+  // lecture en échec ne fait rien oublier.
+  const noneListed = !spacesQuery.isError && spacesQuery.data?.spaces?.length === 0
+  useEffect(() => {
+    if (noneListed && spaceId) {
+      setSpaceId(null)
+      setBranchId(null)
+    }
+  }, [noneListed, spaceId])
+
   // Un lien vers un document porte son espace (`?espace=<slug>`, primitive
   // get_document_url, 08/12/2026) : l'espace n'est pas dans le chemin des pages. Il est
   // appliqué à l'ouverture, puis retiré de l'adresse — le sélecteur de l'en-tête reprend
@@ -180,6 +194,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         spaces,
         spaceId,
         knownSpaceId,
+        spacesError: spacesQuery.error,
         setSpace,
         branches,
         branchId,

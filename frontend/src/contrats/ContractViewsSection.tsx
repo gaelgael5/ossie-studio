@@ -7,6 +7,7 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { useWorkspace } from '../workspace'
 import { useFieldEdit } from '../formEdits'
 import { CONTRAT_FORMATS } from './ContratsPage'
@@ -20,10 +21,9 @@ import { CONTRAT_FORMATS } from './ContratsPage'
 export const CONTRACT_VIEWS_QUERY = 'contract-views'
 
 export function ContractViewsSection() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   if (!ws.spaceId || !ws.branchId) {
-    return ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>
+    return ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />
   }
   return <ViewsScreen spaceId={ws.spaceId} branchId={ws.branchId} />
 }

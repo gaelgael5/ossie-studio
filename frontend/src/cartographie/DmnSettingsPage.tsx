@@ -7,6 +7,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { WikiHelp } from '../components/WikiHelp'
 import { errorMessages } from '../errors'
 import { useWorkspace } from '../workspace'
@@ -30,10 +31,9 @@ const COLORS = ['fond', 'trait', 'police'] as const
 const PATTERNS = ['solid', 'dashed', 'dotted'] as const
 
 export function DmnSettingsPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   if (!ws.spaceId || !ws.branchId) {
-    return <main>{ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}</main>
+    return <main>{ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}</main>
   }
   return (
     <UnsavedProvider>

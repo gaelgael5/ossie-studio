@@ -7527,7 +7527,6 @@ export const en = {
     navNotReady: 'Module coming soon',
     navSpaceLabel: 'Space',
     navContextSoon: 'Space and branch selection coming soon (with spaces and Curation).',
-    navNoSpace: 'No space — create one under “Spaces”.',
     tabTags: 'Tags',
     tabClassificationRules: 'Classification rules',
     governanceClassRulesIntro:
@@ -9099,7 +9098,8 @@ export const en = {
     sourceInError: 'Invalid manifest.',
     sourceConnectionNotInSpace: '“{{slug}}” is not a space connection',
     noSources: 'No source declared on this branch.',
-    noSpaceYet: 'No space. First create a Git space under “Spaces”.',
+    noSpaceIntro: 'No space yet. A space is the Git repository where your work is stored.',
+    createFirstSpace: 'Create my first space',
     noBranchYet: 'No working branch in this space.',
     chooseBaseBranchLink: 'Choose the base branch →',
     sourceSecretNote:

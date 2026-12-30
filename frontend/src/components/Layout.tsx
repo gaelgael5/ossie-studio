@@ -4,11 +4,13 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, sessionCapabilities } from '../apiClient'
 import { useSession } from '../hooks'
+import { errorMessages } from '../errors'
 import { CultureSelector } from '../CultureSelector'
 import { useWorkspace } from '../workspace'
 import { DraftBar, DraftViewSelect, draftQuery } from './DraftBar'
 import { useBranchHead } from '../useBranchHead'
 import { Brand, useAppTitle } from './Brand'
+import { useNoSpace } from './NoSpaceNote'
 import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
@@ -144,10 +146,17 @@ function useBranchDraft() {
 function WorkspaceChips() {
   const { t } = useTranslation()
   const ws = useWorkspace()
+  const noSpace = useNoSpace()
   if (ws.spaces.length === 0) {
+    // Même règle que les écrans (`NoSpaceNote`) : « aucun espace » seulement une fois la liste lue.
+    const title = ws.spacesError
+      ? errorMessages(t, ws.spacesError).join(' ')
+      : ws.knownSpaceId === null
+        ? noSpace.text
+        : t('loading')
     return (
       <>
-        <span className="ctx-chip" aria-disabled="true" title={t('navNoSpace')}>
+        <span className="ctx-chip" aria-disabled="true" title={title}>
           {t('navSpaceLabel')}
           {' : —'}
         </span>
