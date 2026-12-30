@@ -364,24 +364,14 @@ input[type='radio'] {
   width: 100%;
   height: 100%;
   margin: 0;
+  max-width: none;
   opacity: 0;
-  cursor: pointer;
-  background: var(--nav-chip-bg);
-  color: var(--nav-chip-fg);
-  font-family: var(--mono);
-  font-size: 0.8rem;
 }
 .bar-select-face {
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  background: var(--nav-chip-bg);
-  color: var(--nav-chip-fg);
-  border: 1px solid var(--nav-chip-border);
-  border-radius: var(--radius-sm);
-  padding: 6px 8px;
-  font-family: var(--mono);
-  font-size: 0.8rem;
+  max-width: none;
   white-space: nowrap;
 }
 .bar-select select:focus-visible + .bar-select-face {

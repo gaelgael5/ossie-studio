@@ -13,8 +13,10 @@ export function BarSelect({
 }: Omit<SelectHTMLAttributes<HTMLSelectElement>, 'title' | 'className'> & { title: string; face: ReactNode }) {
   return (
     <span className="bar-select" title={title}>
-      <select {...select}>{children}</select>
-      <span className="bar-select-face" aria-hidden="true">
+      <select {...select} className="ctx-select">
+        {children}
+      </select>
+      <span className="ctx-select bar-select-face" aria-hidden="true">
         {face}
         <span className="bar-select-arrow">{'▾'}</span>
       </span>
